@@ -78,7 +78,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
 
         // load the example (sidebar), then open its root workflow
         await p.goto(base);
-        await p.click('button[title="Replace the workflow with the PAD-like example"], button[aria-label="Replace the workflow with the PAD-like example"]');
+        await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
         await p.goto(base + '#/workflow/ship');
         await p.waitForSelector('.fb-block[data-step="approve-spec"]');
         await p.click('button:has-text("Fit")'); // the whole workflow in view, at any width

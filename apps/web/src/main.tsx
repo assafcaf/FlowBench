@@ -6,6 +6,7 @@ import { Routes } from './routes';
 import { createEditor, editor, installEditor, routeFromLocation } from './store/editor';
 import { autosave, loadSession, saveFile, trackVersions } from './store/persist';
 import { versions } from './store/versions';
+import { syncCurrentName } from './store/projects';
 import { href, parseRoute } from './store/route';
 import { createDiagFeed, installDiagFeed } from './validate/diagnostics';
 import './ui/tokens.css';
@@ -20,6 +21,11 @@ if (import.meta.env.DEV) (window as unknown as { __flowbench?: unknown }).__flow
 installDiagFeed(createDiagFeed(store));
 autosave(store);
 trackVersions(store, (list) => versions.getState().set(list));
+// The open project's name follows its harness name.
+store.subscribe((s, p) => {
+  const saved = s.draft ? s.draft.base : s.doc;
+  if (saved !== (p.draft ? p.draft.base : p.doc)) syncCurrentName(saved);
+});
 
 // URL hash ⇄ store route.
 window.addEventListener('hashchange', () => {

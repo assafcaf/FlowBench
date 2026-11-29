@@ -4,8 +4,9 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
-import { exampleDoc, keepVersion, readFile, saveFile } from '../store/persist';
-import { versions } from '../store/versions';
+import { exampleDoc, readFile, saveFile } from '../store/persist';
+import { createProject } from '../store/projects';
+import { ProjectSwitcher } from './ProjectSwitcher';
 import { DraftBar, EditControls } from '../claude/draft';
 import { href, workflowHref } from '../store/route';
 import { Button } from '../ui/controls';
@@ -75,7 +76,9 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
         </span>
         <span className="x-t">FlowBench</span>
       </a>
+      <ProjectSwitcher rail={rail} />
       <div className="x-group">
+        {item('project', 'Project', '▣', href({ screen: 'project' }))}
         {item('library', 'Library', ENTITY.agent.glyph, href({ screen: 'library', tab: 'agent' }), ENTITY.agent.hue)}
       </div>
       {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
@@ -96,13 +99,13 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
             const r = await readFile(f);
             const st = editor().getState();
             if (!r.ok) return st.toast(r.message);
-            if (!st.draft) versions.getState().set(keepVersion(st.doc, 'Before you opened another workflow'));
-            st.replace(r.doc);
+            if (st.draft) return st.toast('Update or Discard the open draft first.');
+            createProject(r.doc.harness?.name || f.name.replace(/\..*$/, ''), r.doc);
             st.navigate({ screen: 'workflow', workflow: r.doc.root });
-            st.toast(`Opened ${f.name}${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`, true);
+            st.toast(`Opened ${f.name} as a new project${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`);
           }}
         />
-        <button type="button" className="x-item" onClick={() => file.current?.click()} {...tip('Open a workflow .json')}>
+        <button type="button" className="x-item" onClick={() => file.current?.click()} {...tip('Open a workflow .json as a new project')}>
           <span className="x-g" aria-hidden>↥</span>
           <span className="x-t">Open…</span>
         </button>
@@ -113,14 +116,14 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
         <button
           type="button"
           className="x-item"
-          {...tip('Replace the workflow with the PAD-like example')}
+          {...tip('Open the PAD-like example as a new project')}
           onClick={() => {
             const st = editor().getState();
+            if (st.draft) return st.toast('Update or Discard the open draft first.');
             const d = exampleDoc();
-            if (!st.draft) versions.getState().set(keepVersion(st.doc, 'Before you loaded the example'));
-            st.replace(d);
+            createProject(d.harness.name, d);
             st.navigate({ screen: 'workflow', workflow: d.root });
-            st.toast('Loaded the example', true);
+            st.toast('Opened the example as a new project');
           }}
         >
           <span className="x-g" aria-hidden>↺</span>
@@ -173,6 +176,8 @@ function Header() {
     );
   else if (route.screen === 'compile') title = 'Compile preview';
   else if (route.screen === 'settings') title = 'Settings · Agent';
+  else if (route.screen === 'project') title = 'Project';
+  else if (route.screen === 'projects') title = 'Projects';
   else title = 'Download or dress a repo';
   return (
     <header className="fb-head">

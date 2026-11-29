@@ -42,11 +42,19 @@ export interface AgentSpec {
 const require = createRequire(import.meta.url);
 const win = process.platform === 'win32';
 
+const found = new Map<string, { at: number; path: string | null }>();
+/** Lookups are cached for a minute: the settings page asks for every agent on each load, and
+ *  `where` can be slow on machines with a long PATH (Windows CI). */
+export const PATH_CACHE_MS = 60_000;
+
 /** The full path of a command on PATH, or null. */
-export function onPath(cmd: string): string | null {
-  const r = spawnSync(win ? 'where' : 'which', [cmd], { encoding: 'utf8', windowsHide: true });
-  if (r.status !== 0) return null;
-  return r.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? null;
+export function onPath(cmd: string, now = Date.now()): string | null {
+  const hit = found.get(cmd);
+  if (hit && now - hit.at < PATH_CACHE_MS) return hit.path;
+  const r = spawnSync(win ? 'where' : 'which', [cmd], { encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  const path = r.status === 0 ? (r.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean) ?? null) : null;
+  found.set(cmd, { at: now, path });
+  return path;
 }
 
 function claudeLaunch(): AgentLaunch | null {

@@ -4,7 +4,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { KIT } from '../src/index.js';
-import { KIT_ROOT } from './helpers.js';
+import { BASH, KIT_ROOT } from './helpers.js';
 
 const pkg = JSON.parse(readFileSync(join(KIT_ROOT, 'package.json'), 'utf8')) as { version: string };
 
@@ -57,7 +57,7 @@ describe('scripts parse', () => {
   const hasShellcheck = spawnSync('shellcheck', ['--version']).status === 0;
 
   it.each(scripts.map(([p]) => p))('bash -n %s', (p) => {
-    const r = spawnSync('bash', ['-n'], { input: KIT.files[p]!.content, encoding: 'utf8' });
+    const r = spawnSync(BASH, ['-n'], { input: KIT.files[p]!.content, encoding: 'utf8' });
     expect(r.stderr).toBe('');
     expect(r.status).toBe(0);
   });

@@ -1,11 +1,14 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compile } from '@flowbench/core';
 import type { FileTree } from '@flowbench/schema';
 import { KIT } from '../src/index.js';
+import { BASH, bashArgs } from './bash.js';
+
+export { BASH, IS_WINDOWS, fromBash, toBash } from './bash.js';
 
 export const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const REPO_ROOT = join(KIT_ROOT, '../..');
@@ -17,6 +20,10 @@ const GIT_ENV = {
   GIT_COMMITTER_NAME: 'kit test',
   GIT_COMMITTER_EMAIL: 'kit@test.invalid',
   GIT_CONFIG_NOSYSTEM: '1',
+  // Git for Windows turns autocrlf on (system or global config); the kit hashes files byte for byte
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'core.autocrlf',
+  GIT_CONFIG_VALUE_0: 'false',
 };
 
 export interface Run {
@@ -27,15 +34,26 @@ export interface Run {
   last: string;
 }
 
-export function run(cmd: string, args: string[], cwd: string, env: Record<string, string> = {}): Run {
-  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, ...GIT_ENV, ...env }, timeout: 60_000 });
+/** Runs `cmd`; "bash" is the portable BASH, with native paths in its arguments in bash's form. */
+export function run(cmd: string, args: string[], cwd: string, env: Record<string, string> = {}, input?: string): Run {
+  const isBash = cmd === 'bash';
+  const r = spawnSync(isBash ? BASH : cmd, isBash ? bashArgs(args) : args, {
+    cwd,
+    encoding: 'utf8',
+    env: { ...process.env, ...GIT_ENV, ...env },
+    timeout: 60_000,
+    ...(input !== undefined ? { input } : {}),
+  });
   const out = r.stdout ?? '';
-  const lines = out.split('\n').filter((l) => l !== '');
+  const lines = out.split(/\r?\n/).filter((l) => l !== '');
   return { code: r.status ?? -1, out, err: r.stderr ?? '', lines, last: lines.at(-1) ?? '' };
 }
 
 /** `bash .claude/flowbench/bin/fb.sh <args>` in `cwd`. */
 export const fb = (cwd: string, ...args: string[]): Run => run('bash', [FB, ...args], cwd);
+
+/** `fb.sh <args>` with `input` on stdin (put). */
+export const fbIn = (cwd: string, input: string, ...args: string[]): Run => run('bash', [FB, ...args], cwd, {}, input);
 
 export const git = (cwd: string, ...args: string[]): Run => {
   const r = run('git', ['-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args], cwd);
@@ -45,7 +63,8 @@ export const git = (cwd: string, ...args: string[]): Run => {
 
 const temps: string[] = [];
 export function tempDir(prefix: string): string {
-  const d = mkdtempSync(join(tmpdir(), `fb-kit-${prefix}-`));
+  // the long name: Windows temp folders can be 8.3 short names (RUNNER~1), which git expands
+  const d = realpathSync.native(mkdtempSync(join(tmpdir(), `fb-kit-${prefix}-`)));
   temps.push(d);
   return d;
 }

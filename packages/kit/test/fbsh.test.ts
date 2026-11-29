@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compile } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
 import { KIT } from '../src/index.js';
-import { FB, REPO_ROOT, cleanTemps, fb, git, gitRepo, run, writeFile } from './helpers.js';
+import { BASH, FB, IS_WINDOWS, REPO_ROOT, cleanTemps, fb, fbIn, fromBash, git, gitRepo, run, writeFile } from './helpers.js';
 
 afterAll(cleanTemps);
 
@@ -109,6 +109,8 @@ function start(d: string, ...extra: string[]): string {
 const branchOf = (d: string) => git(d, 'symbolic-ref', '--short', 'HEAD').out.trim();
 const runFile = (d: string, id: string, rel: string) => readFileSync(join(d, '.work/runs', id, rel), 'utf8');
 const isGone = (pid: number) => {
+  // a Git Bash pid is not a Windows pid: ask bash itself (no zombies to tell apart there)
+  if (IS_WINDOWS) return spawnSync(BASH, ['-c', `kill -0 ${pid}`], { encoding: 'utf8' }).status !== 0;
   const r = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
   return r.status !== 0 || r.stdout.trim() === '' || r.stdout.trim().startsWith('Z');
 };
@@ -384,7 +386,7 @@ describe('check and script run only manifest scripts', () => {
     const id = start(d);
     const env = { ...process.env } as Record<string, string>;
     delete env.LC_ALL;
-    const unset = spawnSync('bash', [FB, 'script', id, 's', 'locale'], { cwd: d, encoding: 'utf8', env: { ...env, LANG: 'C.UTF-8' } });
+    const unset = spawnSync(BASH, [FB, 'script', id, 's', 'locale'], { cwd: d, encoding: 'utf8', env: { ...env, LANG: 'C.UTF-8' } });
     expect(unset.stdout.split('\n')[0]).toBe('LC_ALL=unset LANG=C.UTF-8');
     const set = run('bash', [FB, 'script', id, 's', 'locale'], d, { LC_ALL: 'C.UTF-8' });
     expect(set.lines[0]).toMatch(/^LC_ALL=C\.UTF-8 /);
@@ -410,14 +412,14 @@ describe('put and path', () => {
   it('put writes stdin into the run folder; path prints the absolute path', () => {
     const d = kitRepo();
     const id = start(d);
-    const r = spawnSync('bash', [FB, 'put', id, 'notes/implement-1.md'], { cwd: d, input: '# notes\nline\n', encoding: 'utf8' });
-    expect(r.stdout).toBe('PUT notes/implement-1.md\n');
+    const r = fbIn(d, '# notes\nline\n', 'put', id, 'notes/implement-1.md');
+    expect(r.out).toBe('PUT notes/implement-1.md\n');
     expect(runFile(d, id, 'notes/implement-1.md')).toBe('# notes\nline\n');
     const p = fb(d, 'path', id, 'notes/implement-1.md');
-    expect(p.lines).toEqual([join(d, '.work/runs', id, 'notes/implement-1.md')]);
-    expect(fb(d, 'path', id, `.work/runs/${id}/spec.md`).last).toBe(join(d, '.work/runs', id, 'spec.md'));
+    expect(p.lines.map(fromBash)).toEqual([join(d, '.work/runs', id, 'notes/implement-1.md')]);
+    expect(fromBash(fb(d, 'path', id, `.work/runs/${id}/spec.md`).last)).toBe(join(d, '.work/runs', id, 'spec.md'));
     for (const bad of ['../x', '/etc/passwd', 'a/../../x', '', 'dir/'])
-      expect(spawnSync('bash', [FB, 'put', id, bad], { cwd: d, input: 'x', encoding: 'utf8' }).status, bad).toBe(2);
+      expect(fbIn(d, 'x', 'put', id, bad).code, bad).toBe(2);
   });
 });
 
@@ -435,10 +437,10 @@ describe('worktrees share one run', () => {
     fb(wt, 'post', id, 'implement-1', 'write-tests', 'from the worktree');
     expect(fb(d, 'state', id).lines[0]).toBe('STEP build.implement.1 done');
     expect(fb(d, 'inbox', id, 'write-tests').last).toMatch(/from the worktree$/);
-    const put = spawnSync('bash', [FB, 'put', id, 'impl/implement-1.md'], { cwd: wt, input: 'done by 1\n', encoding: 'utf8' });
-    expect(put.stdout).toBe('PUT impl/implement-1.md\n');
+    const put = fbIn(wt, 'done by 1\n', 'put', id, 'impl/implement-1.md');
+    expect(put.out).toBe('PUT impl/implement-1.md\n');
     expect(runFile(d, id, 'impl/implement-1.md')).toBe('done by 1\n');
-    expect(fb(wt, 'path', id, 'impl/implement-1.md').last).toBe(join(d, '.work/runs', id, 'impl/implement-1.md'));
+    expect(fromBash(fb(wt, 'path', id, 'impl/implement-1.md').last)).toBe(join(d, '.work/runs', id, 'impl/implement-1.md'));
     expect(existsSync(join(wt, '.work'))).toBe(false);
     // and from a subfolder of the worktree
     writeFile(wt, 'src/x.txt', 'x\n');
@@ -451,7 +453,7 @@ describe('commit and integrate', () => {
     const d = kitRepo();
     const id = start(d);
     writeFile(d, 'README.md', '# t\nmore\n');
-    spawnSync('bash', [FB, 'put', id, 'tests/plan.md'], { cwd: d, input: 'T1\n', encoding: 'utf8' });
+    fbIn(d, 'T1\n', 'put', id, 'tests/plan.md');
     writeFile(d, 'test/new.test.txt', 'a new test\n');
     const c = fb(d, 'commit', id, 'tests for the run');
     expect(c.last).toMatch(/^COMMITTED [0-9a-f]{40}$/);
@@ -462,7 +464,7 @@ describe('commit and integrate', () => {
     expect(files.some((f) => f.startsWith('.work/'))).toBe(false);
     git(d, 'worktree', 'add', '-q', '.claude/worktrees/w2', '-b', 'w2');
     expect(readFileSync(join(d, '.claude/worktrees/w2/test/new.test.txt'), 'utf8')).toBe('a new test\n');
-    expect(fb(join(d, '.claude/worktrees/w2'), 'path', id, 'tests/plan.md').last).toBe(join(d, '.work/runs', id, 'tests/plan.md'));
+    expect(fromBash(fb(join(d, '.claude/worktrees/w2'), 'path', id, 'tests/plan.md').last)).toBe(join(d, '.work/runs', id, 'tests/plan.md'));
     git(d, 'worktree', 'remove', '--force', '.claude/worktrees/w2');
     expect(fb(d, 'commit', id, 'again').last).toBe('NOTHING TO COMMIT');
   });
@@ -696,7 +698,7 @@ describe('review round 2', () => {
     const id = start(d);
     const fail = (n: number) => {
       const p = fb(d, 'next-path', id, 'reports/run-tests-<attempt>.md').last.split(' ')[1]!;
-      expect(spawnSync('bash', [FB, 'put', id, p], { cwd: d, input: `failure ${n}\n`, encoding: 'utf8' }).status).toBe(0);
+      expect(fbIn(d, `failure ${n}\n`, 'put', id, p).code).toBe(0);
       expect(fb(d, 'check', id, 'build.run-tests', 'say', '1', `fail ${n}`).last).toBe('VERDICT FAIL build.run-tests exit=1');
       return fb(d, 'attempt', id, 'build.n7', '2', '--feedback-from', p, 'build.implement', 'build.run-tests').last;
     };

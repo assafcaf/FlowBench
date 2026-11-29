@@ -52,6 +52,8 @@ die() { printf 'fb.sh: %s\n' "$*" >&2; exit 2; }
 # ───────────────────────── locations ─────────────────────────
 
 FB_SELF="${BASH_SOURCE[0]:-$0}"
+# Git Bash run as `bash C:\path\fb.sh` keeps the backslashes, which dirname does not split on
+case "$FB_SELF" in *\\*) FB_SELF="$(printf '%s' "$FB_SELF" | tr '\\' '/')" ;; esac
 FB_DIR="$(cd "$(dirname "$FB_SELF")/.." && pwd)"   # <checkout>/.claude/flowbench
 FB_TOP="$(cd "$FB_DIR/../.." && pwd)"              # <checkout>
 
@@ -256,17 +258,37 @@ caller_locale() {
   if [ -n "$FB_LC_ALL_SET" ]; then LC_ALL="$FB_LC_ALL"; export LC_ALL; else unset LC_ALL; fi
 }
 
+# Git Bash / MSYS / Cygwin: no exec bits (a file is executable by its #! line), a ps without -o.
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) FB_WINDOWS=1 ;; *) FB_WINDOWS=0 ;; esac
+
+# pids_ppids: "<pid> <ppid>" per process. MSYS ps has no -o: its columns are PID PPID PGID ...,
+# after a header and an optional one-letter status (S, I, O) in front.
+pids_ppids() {
+  ps -A -o pid= -o ppid= 2>/dev/null && return 0
+  ps -e 2>/dev/null | awk 'NR > 1 { i = ($1 ~ /^[0-9]+$/) ? 1 : 2; if ($i ~ /^[0-9]+$/) print $i, $(i + 1) }'
+}
+
 # kill_tree <signal> <pid>: the process group <pid> leads; else <pid> and its descendants.
 kill_tree() {
   local sig="$1" pid="$2" kids k
   kill -"$sig" -- "-$pid" 2>/dev/null && return 0
-  kids="$(ps -A -o pid= -o ppid= 2>/dev/null | awk -v p="$pid" '
+  kids="$(pids_ppids | awk -v p="$pid" '
     { par[$1] = $2 }
     END { want[p] = 1; do { more = 0; for (c in par) if ((par[c] in want) && !(c in want)) { want[c] = 1; more = 1 } } while (more)
           for (c in want) if (c != p) print c }')"
   for k in $kids; do kill -"$sig" "$k" 2>/dev/null; done
   kill -"$sig" "$pid" 2>/dev/null
   return 0
+}
+
+# find_python: python3, else python, that really runs (Windows has python3.exe stubs that only
+# point at the Microsoft Store).
+find_python() {
+  local c
+  for c in python3 python; do
+    command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1 </dev/null && { printf '%s\n' "$c"; return 0; }
+  done
+  return 1
 }
 
 # script_file <name>: the manifest file of script <name> (".claude/flowbench/scripts/...").
@@ -753,6 +775,9 @@ cmd_integrate() {
   printf 'INTEGRATE OK %s\n' "$n"
 }
 
+# interpreted <file>: fb.sh runs it through bash, python or node, so it needs no exec bit.
+interpreted() { case "$1" in *.sh|*.bash|*.py|*.mjs|*.cjs|*.js) return 0 ;; esac; return 1; }
+
 # run_cmd <mode check|script> <run> <key> [--timeout s] [--stdout <relpath>] <script-name> [args...]
 run_cmd() {
   local mode="$1"; shift
@@ -789,13 +814,13 @@ run_cmd() {
   local abs="$FB_TOP/$file" interp=""
   case "$file" in
     *.sh|*.bash) interp=bash ;;
-    *.py) if command -v python3 >/dev/null 2>&1; then interp=python3
-          elif command -v python >/dev/null 2>&1; then interp=python
-          else die "Script \"$name\" needs Python: install python3 and run this again."
-          fi ;;
+    *.py) interp="$(find_python)" || die "Script \"$name\" needs Python: install python3 and run this again." ;;
     *.mjs|*.cjs|*.js) interp=node ;;
     *) [ -x "$abs" ] || die "Script \"$name\" ($file) is not executable. Run: chmod +x $file" ;;
   esac
+
+  # node and python on Windows want C:/..., not Git Bash's /c/...
+  if [ "$FB_WINDOWS" -eq 1 ] && [ -n "$interp" ] && [ "$interp" != bash ] && command -v cygpath >/dev/null 2>&1; then abs="$(cygpath -m "$abs")"; fi
 
   local sd=steps
   is_check_key "$key" && sd=checks
@@ -915,7 +940,7 @@ cmd_preflight() {
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     if [ ! -f "$FB_TOP/$p" ]; then bad "script $p is missing. Dress the repo again."
-    elif [ ! -x "$FB_TOP/$p" ]; then bad "script $p is not executable. Run: chmod +x $p"
+    elif [ ! -x "$FB_TOP/$p" ] && ! { [ "$FB_WINDOWS" -eq 1 ] && interpreted "$p"; }; then bad "script $p is not executable. Run: chmod +x $p"
     else ok "script $p"
     fi
   done <<EOF

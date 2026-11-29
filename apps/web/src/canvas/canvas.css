@@ -13,8 +13,8 @@
 .fb-canvas .fb-block .x-line { display: flex; align-items: center; gap: var(--sp-2); height: 20px; min-width: 0; }
 .fb-canvas .fb-block .x-kind { display: inline-flex; flex: none; }
 .fb-canvas .fb-block .x-name { flex: 1; min-width: 0; padding: 0; font-size: var(--fs-lg); line-height: 20px; font-weight: var(--fw-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fb-canvas .fb-block .x-badge { position: static; flex: none; display: inline-flex; align-items: center; gap: var(--sp-0); height: 20px; padding: 0 var(--sp-1h) 0 var(--sp-1); border: 0; border-radius: var(--r-full); font-size: var(--fs-sm); }
-.fb-canvas .fb-block .x-ref { display: flex; align-items: center; gap: var(--sp-1h); height: 18px; margin-top: var(--sp-1); padding-left: 24px; color: var(--fg-2); font-size: var(--fs-md); min-width: 0; }
+.fb-canvas .fb-block .x-badge { position: static; flex: none; display: inline-flex; align-items: center; gap: var(--sp-0); height: 20px; padding: 0 var(--sp-1) 0 var(--sp-1); border: 0; border-radius: var(--r-full); font-size: var(--fs-sm); }
+.fb-canvas .fb-block .x-ref { display: flex; align-items: center; gap: var(--sp-1); height: 18px; margin-top: var(--sp-1); padding-left: 24px; color: var(--fg-2); font-size: var(--fs-md); min-width: 0; }
 .fb-canvas .fb-block .x-use { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; }
 .fb-canvas .fb-block .x-use .x-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-canvas .fb-block .x-use.is-missing { color: var(--failed-fg); }
@@ -43,7 +43,7 @@
 
 /* ───── sub-workflow peek ───── */
 .fb-canvas .x-peek { position: absolute; top: calc(100% + var(--sp-3)); left: 0; width: 280px; padding: var(--sp-3); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); cursor: default; }
-.fb-canvas .x-peek ol { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-1h); }
+.fb-canvas .x-peek ol { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-1); }
 .fb-canvas .x-peek li { display: flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-md); white-space: nowrap; }
 .fb-canvas .x-peek .x-open { display: inline-flex; align-items: center; gap: var(--sp-1); height: var(--h-md); padding: 0 var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg-raised); color: var(--fg); font: inherit; font-size: var(--fs-md); cursor: pointer; }
 .fb-canvas .x-peek .x-open:hover { background: var(--bg-hover); }
@@ -77,7 +77,7 @@
 /* ───── the selected wire's tools: its kind, and a block on it ───── */
 .fb-wtools { display: flex; align-items: center; gap: var(--sp-1); padding: 3px; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); font-size: var(--fs-sm); white-space: nowrap; }
 .fb-wtools .x-kinds { display: flex; gap: var(--sp-0); }
-.fb-wtools button { display: inline-flex; align-items: center; gap: var(--sp-1); height: 26px; min-width: 32px; padding: 0 var(--sp-1h); justify-content: center; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; font: inherit; }
+.fb-wtools button { display: inline-flex; align-items: center; gap: var(--sp-1); height: 26px; min-width: 32px; padding: 0 var(--sp-1); justify-content: center; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; font: inherit; }
 .fb-wtools button:hover { background: var(--bg-hover); color: var(--fg); }
 .fb-wtools button.is-on { background: var(--bg-selected); color: var(--fg); }
 .fb-wtools button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -93,7 +93,7 @@
 .fb-qa-scrim { position: fixed; inset: 0; z-index: 40; }
 .fb-qa { position: fixed; width: 320px; max-height: min(440px, 70vh); display: flex; flex-direction: column; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); overflow: hidden; }
 .fb-qa header { padding: var(--sp-3) var(--sp-3) var(--sp-2); display: grid; gap: var(--sp-2); }
-.fb-qa .x-title { display: flex; align-items: center; gap: var(--sp-1h); font-size: var(--fs-md); font-weight: var(--fw-strong); color: var(--fg); min-width: 0; }
+.fb-qa .x-title { display: flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-md); font-weight: var(--fw-strong); color: var(--fg); min-width: 0; }
 .fb-qa .x-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-qa .x-back { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; transform: scaleX(-1); }
 .fb-qa .x-back:hover { background: var(--bg-hover); color: var(--fg); }
@@ -112,7 +112,7 @@
 .fb-cmenu .x-it:hover, .fb-cmenu .x-it:focus-visible { background: var(--bg-hover); outline: none; }
 .fb-cmenu .x-it:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .fb-cmenu .x-it.is-danger { color: var(--failed-fg); }
-.fb-cmenu .x-l { display: inline-flex; align-items: center; gap: var(--sp-1h); }
+.fb-cmenu .x-l { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .fb-cmenu .x-check { width: 14px; display: inline-grid; place-items: center; color: var(--fg); }
 
 /* The refused-wire reason stays readable over the canvas. */

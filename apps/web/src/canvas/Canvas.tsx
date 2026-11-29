@@ -13,6 +13,7 @@
  * when a drag or a key move ends, and the shown layout is frozen into the draft on the first
  * edit, so nothing you did not touch moves.
  */
+import { statusWords } from '../ui/stateWords';
 import {
   Background,
   BackgroundVariant,
@@ -605,13 +606,6 @@ function CanvasInner() {
       <ContextMenu />
     </div>
   );
-}
-
-/** "2 errors · 1 warning", "1 warning", or "No errors" (the header's words, ui/stateWords). */
-function statusWords(errors: number, warnings: number): string {
-  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
-  const parts = [errors ? n(errors, 'error') : '', warnings ? n(warnings, 'warning') : ''].filter(Boolean);
-  return parts.length ? parts.join(' · ') : 'No errors';
 }
 
 /** One icon button of the floating chrome. */

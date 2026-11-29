@@ -1,8 +1,4 @@
 {
-  "src/canvas/canvas.css": {
-    "font-size": 26,
-    "font-weight": 5
-  },
   "src/home/home.css": {
     "old-space": 1
   },

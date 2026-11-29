@@ -6,16 +6,17 @@ import { Graph, layout } from '@dagrejs/dagre';
 import type { Slug, Step, Workflow } from '@flowbench/schema';
 
 /** Card width (canvas/canvas.css `.fb-block`). */
-export const CARD_W = 176;
+export const CARD_W = 192;
 /** Room between two columns: a wire with its artifact chip fits in it. */
-export const COL_GAP = 64;
+export const COL_GAP = 120;
 /** Room between two wrapped rows: the wire that wraps and the next row's loops run in it. */
-export const ROW_GAP = 96;
-const HEAD_H = 26;
-const NAME_H = 22;
+export const ROW_GAP = 128;
+const HEAD_H = 30;
+const NAME_H = 30;
 const DETAIL_H = 18;
-const REFS_H = 30;
-const ROW_H = 22;
+const REFS_H = 32;
+const INSIDE_H = 34;
+const ROW_H = 24;
 
 export interface Size {
   width: number;
@@ -33,7 +34,8 @@ export function estimateSize(step: Step, refRows: number): Size {
   const ports = Math.max(step.inputs?.length ?? 0, step.outputs?.length ?? 0, step.kind === 'check' ? 2 : 0, step.kind === 'gate' ? (step.decisions?.length ?? 2) : 0);
   const detail = step.kind === 'trigger' || step.kind === 'gate' ? DETAIL_H : 0;
   const refs = refRows && (step.kind === 'agent' || step.kind === 'script' || step.kind === 'check' || step.kind === 'workflow') ? REFS_H : 0;
-  return { width: CARD_W, height: HEAD_H + NAME_H + detail + refs + (ports ? ports * ROW_H + 12 : 8) };
+  const inside = step.kind === 'workflow' ? INSIDE_H : 0;
+  return { width: CARD_W, height: HEAD_H + NAME_H + detail + refs + inside + (ports ? ports * ROW_H + 21 : 10) };
 }
 
 export function tidy(wf: Workflow, sizes: Map<Slug, Size>, frame?: Frame): Record<Slug, { x: number; y: number }> {
@@ -81,12 +83,15 @@ function cut(cols: number[], per: number, loops: ReadonlyArray<readonly [number,
 }
 
 /** Zoom that is readable: 12–13 px card text stays at 12 px or more on screen. */
-const READABLE = 0.88;
+const READABLE = 0.92;
 
 function wrapRows(boxes: Box[], frame: Frame, loops: ReadonlyArray<readonly [number, number]>): Record<Slug, { x: number; y: number }> {
   const cols = [...new Set(boxes.map((b) => b.x))].sort((a, b) => a - b);
   let best: { zoom: number; pos: Record<Slug, { x: number; y: number }> } | undefined;
-  for (let per = cols.length; per >= 2; per--) {
+  let wide: typeof best;
+  // Balanced rows: 5 columns in two rows are 3 + 2, not 4 + 1.
+  const pers = [...new Set(Array.from({ length: cols.length - 1 }, (_, i) => Math.ceil(cols.length / (i + 1))))].filter((p) => p >= 2);
+  for (const per of pers) {
     const pos: Record<Slug, { x: number; y: number }> = {};
     let top = 0;
     let width = 0;
@@ -104,6 +109,10 @@ function wrapRows(boxes: Box[], frame: Frame, loops: ReadonlyArray<readonly [num
     // Fewer rows win once the text is readable: a row reads better than a column.
     if (!best || zoom > best.zoom + 0.02) best = { zoom, pos };
     if (zoom >= READABLE) break;
+    // A small window: the first layout that is readable across wins; the rest is a pan down
+    // (panning is better than text under 12 px).
+    if (!wide && frame.width / width >= READABLE) wide = { zoom, pos };
   }
+  if (best && best.zoom < READABLE && wide) return wide.pos;
   return best!.pos;
 }

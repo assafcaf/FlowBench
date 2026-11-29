@@ -1,8 +1,6 @@
 /** Screens per route (hash). Compile at #/compile, Dress at #/dress (#/export still works). */
-import { CanvasScreen } from './canvas/Canvas';
-import { LeftPanel } from './canvas/Palette';
+import { WorkflowScreen } from './canvas/WorkflowScreen';
 import { DressExport } from './export';
-import { Inspector } from './inspector/Inspector';
 import { EntityPage } from './library/EntityPage';
 import { LibraryList } from './library/LibraryList';
 import { CompilePreview } from './preview';
@@ -11,7 +9,6 @@ import type { MountProps } from './shell/mounts';
 import { currentWorkflow, editor, useEditor } from './store/editor';
 import { hasErrors } from '@flowbench/core';
 import { useDiagnostics } from './validate/diagnostics';
-import { useLayout } from './shell/layout';
 import { AgentSettings } from './settings/AgentSettings';
 import { ProjectPage, ProjectsPage } from './project/ProjectPage';
 import { href } from './store/route';
@@ -29,18 +26,6 @@ function NotFound({ path }: { path: string }) {
           Open the project's workflow
         </a>
       </p>
-    </div>
-  );
-}
-
-function WorkflowScreen() {
-  const palette = useLayout((s) => s.palette);
-  const inspector = useLayout((s) => s.inspector);
-  return (
-    <div className={`fb-editor${palette ? '' : ' no-left'}${inspector ? '' : ' no-right'}`}>
-      {palette ? <LeftPanel /> : null}
-      <CanvasScreen />
-      {inspector ? <Inspector /> : null}
     </div>
   );
 }

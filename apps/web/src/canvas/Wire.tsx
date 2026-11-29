@@ -4,15 +4,17 @@
  * arrow, no label; loop dashed over the row, "↺ ≤n tries". The artifact chip sits mid-wire.
  */
 import { BaseEdge, EdgeLabelRenderer, EdgeToolbar, getSmoothStepPath, type EdgeProps } from '@xyflow/react';
-import { memo } from 'react';
+import { createContext, memo, useContext } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { editThen } from '../ui/editGate';
+import { Icon } from '../ui/Icon';
 import { ICON } from '../ui/icons';
 import { WIRE } from '../ui/types';
 import { quickOnWire, setWireKind } from './actions';
 import { WireGlyph } from './WireGlyph';
 import { openChipAt, RefChip } from './RefChip';
 import type { WireData, WireEdge } from './derive';
+import { rounded, type WireIn, type WireRoute } from './route';
 
 /** Marker ids defined once in <WireMarkers/>. */
 const END: Record<string, string> = {
@@ -23,24 +25,6 @@ const END: Record<string, string> = {
   loop: 'url(#fb-arrow)',
 };
 
-/** Orthogonal polyline with rounded corners. */
-function rounded(pts: Array<[number, number]>, r = 8): string {
-  let d = `M ${pts[0]![0]} ${pts[0]![1]}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const [px, py] = pts[i - 1]!;
-    const [x, y] = pts[i]!;
-    const [nx, ny] = pts[i + 1]!;
-    const r1 = Math.min(r, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
-    const ax = x - Math.sign(x - px) * r1;
-    const ay = y - Math.sign(y - py) * r1;
-    const bx = x + Math.sign(nx - x) * r1;
-    const by = y + Math.sign(ny - y) * r1;
-    d += ` L ${ax} ${ay} Q ${x} ${y} ${bx} ${by}`;
-  }
-  const last = pts[pts.length - 1]!;
-  return d + ` L ${last[0]} ${last[1]}`;
-}
-
 /** A wire that goes back: leaves right, runs at `y` (over or under the row), enters from the left. */
 function aroundPath(sx: number, sy: number, tx: number, ty: number, y: number): { d: string; lx: number; ly: number } {
   const out = sx + 18;
@@ -48,13 +32,45 @@ function aroundPath(sx: number, sy: number, tx: number, ty: number, y: number): 
   return { d: rounded([[sx, sy], [out, sy], [out, y], [inn, y], [inn, ty], [tx, ty]]), lx: (out + inn) / 2, ly: y };
 }
 
+/** Routes computed by the canvas for every wire (route.ts), so labels never collide. */
+export const RoutesContext = createContext<Map<string, WireRoute>>(new Map());
+
+/** Label sizes the router plans with (flow px). */
+export function labelSize(d: WireData): WireIn['label'] {
+  if (d.kind === 'after') return undefined;
+  const h = 24;
+  if (d.kind === 'loop') return { full: 92, compact: 92, h };
+  const extra = (d.kind === 'message' ? 20 : 0) + (d.kind === 'dispatch' ? 42 : 0);
+  if (!d.artifact) return extra ? { full: extra + 8, compact: extra + 8, h } : undefined;
+  // The name shows when it adds something: not when it repeats the port the wire leaves.
+  const compact = 28 + extra;
+  return { full: d.artifact === d.conn.from.port ? compact : Math.round(d.artifact.length * 7.4 + 34 + extra), compact, h };
+}
+
 function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<WireEdge>) {
   if (!data) return null;
   const { kind, artifact, conn, errors, around, lane } = data;
+  const planned = useContext(RoutesContext).get(id);
   let path: string;
   let lx: number;
   let ly: number;
-  if (around !== undefined || kind === 'loop') {
+  let compact = false;
+  let hidden = false;
+  if (planned) {
+    path = rounded(planned.pts, 10);
+    if (planned.label) {
+      lx = planned.label.x;
+      ly = planned.label.y;
+      compact = planned.label.compact || artifact === conn.from.port;
+    } else {
+      // No free room: shown only while the wire is selected, on its longest stretch.
+      hidden = true;
+      const segs = planned.pts.slice(1).map((p, i) => [planned.pts[i]!, p] as const);
+      const [a, b] = segs.reduce((m, s) => (Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) > Math.hypot(m[1][0] - m[0][0], m[1][1] - m[0][1]) ? s : m));
+      lx = (a[0] + b[0]) / 2;
+      ly = (a[1] + b[1]) / 2;
+    }
+  } else if (around !== undefined || kind === 'loop') {
     const p = aroundPath(sourceX, sourceY, targetX, targetY, around ?? Math.min(sourceY, targetY) - 60);
     path = p.d;
     lx = p.lx;
@@ -65,10 +81,8 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
     path = d;
     lx = x;
     ly = y;
+    compact = Math.abs(targetX - sourceX) < 100;
   }
-  const span = Math.abs(targetX - sourceX);
-  // The name shows when it adds something: the type differs from the port it leaves, and fits.
-  const compact = span < 100 || artifact === conn.from.port;
   const cls = ['fb-wire', `w-${kind}`, selected ? 'is-sel' : '', errors ? 'is-err' : ''].filter(Boolean).join(' ');
   const tries = conn.maxAttempts;
   return (
@@ -81,7 +95,7 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
         {...(kind === 'message' ? { markerStart: 'url(#fb-dot)' } : {})}
         interactionWidth={20}
       />
-      {kind !== 'after' ? (
+      {kind !== 'after' && (!hidden || selected) ? (
         <EdgeLabelRenderer>
           <div
             className={`fb-wlabel nodrag nopan${selected ? ' is-sel' : ''}`}
@@ -93,13 +107,14 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
           >
             {kind === 'loop' ? (
               <span className={`x-loop${errors ? ' is-err' : ''}`} title={`Goes back for another try; at most ${tries ?? '?'} tries${conn.onExhausted ? `, then ${conn.onExhausted}` : ', then the run stops and asks you'}`}>
-                ↺ ≤{tries ?? '?'} tries
+                <Icon name="retry" size={14} className="x-lg" />
+                ≤{tries ?? '?'} tries
               </span>
             ) : (
               <>
                 {kind === 'message' ? (
                   <span className="x-env" title="Message: a note to a running step" aria-label="Message">
-                    ✉
+                    <Icon name="message" size={14} />
                   </span>
                 ) : null}
                 {kind === 'dispatch' ? (

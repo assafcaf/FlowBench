@@ -25,6 +25,7 @@ import {
   type IsValidConnection,
   type NodeChange,
   type Viewport,
+  useViewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import './canvas.css';
@@ -33,7 +34,6 @@ import { workflowPorts } from '@flowbench/core';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { addConnection, inputFor, outputFor, setPosition, wfOf, type WireEnd } from '../store/ops';
-import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { useDiagnostics, errorsOf, warningsOf } from '../validate/diagnostics';
 import { ValidateDrawer } from '../validate/ValidateDrawer';
@@ -49,7 +49,12 @@ import { CARD_W, tidy, type Frame, type Size } from './layout';
 import { QuickAdd, quickFromDrop } from './QuickAdd';
 import { openChipAt } from './RefChip';
 import { useCanvasUi, view } from './ui';
-import { Wire, WireMarkers } from './Wire';
+import { labelSize, RoutesContext, Wire, WireMarkers } from './Wire';
+import { routeWires, type WireIn } from './route';
+import { Icon, TypeIcon } from '../ui/Icon';
+import type { IconName } from '../ui/icons';
+import { layoutStore, useLayout } from '../shell/layout';
+import { useVersions } from '../store/versions';
 import { useWireReason } from './wireReason';
 
 const nodeTypes = { block: BlockNode };
@@ -58,9 +63,12 @@ const edgeTypes = { wire: Wire };
 const MIN_FIT = 0.4;
 /** Below this zoom the cards drop chips and port names, which would be under 9 px. */
 const FAR = 0.62;
-/** Room the floating bars take at the top and bottom of the canvas. */
-const TOP = 48;
-const BOTTOM = 44;
+/** Room the floating bars take at the top and bottom of the canvas, and the left rail. */
+const TOP = 60;
+const BOTTOM = 60;
+const LEFT = 60;
+/** The first view of a workflow keeps card text at 12 px or more; Fit shows it all. */
+const READABLE = 0.92;
 
 export function CanvasScreen() {
   return (
@@ -99,12 +107,13 @@ function CanvasInner() {
   const measureFrame = useCallback(() => {
     const el = wrap.current;
     if (!el) return;
-    setFrame({ width: Math.max(320, el.clientWidth - 48), height: Math.max(240, el.clientHeight - TOP - BOTTOM - 24) });
+    setFrame({ width: Math.max(320, el.clientWidth - LEFT - 48), height: Math.max(240, el.clientHeight - TOP - BOTTOM - 24) });
   }, []);
   useLayoutEffect(measureFrame, [wfId, measureFrame]);
 
   const derived = useMemo(() => buildFlow(doc, wfId, diags, frame), [doc, wfId, diags, frame]);
   const [nodes, setNodes] = useState<BlockNodeT[]>([]);
+  const peek = useCanvasUi((s) => s.peek);
   const measured = useRef(new Map<Slug, Size>());
 
   // Merge derived nodes with React Flow's measurements and the store's selection.
@@ -113,15 +122,36 @@ function CanvasInner() {
       const old = new Map(prev.map((n) => [n.id, n]));
       return derived.nodes.map((n) => {
         const o = old.get(n.id);
-        return { ...n, ...(o?.measured ? { measured: o.measured } : {}), ...(o?.dragging ? { position: o.position, dragging: true } : {}), selected: selection?.kind === 'step' && selection.id === n.id };
+        return { ...n, ...(o?.measured ? { measured: o.measured } : {}), ...(o?.dragging ? { position: o.position, dragging: true } : {}), selected: selection?.kind === 'step' && selection.id === n.id, ...(peek === n.id ? { zIndex: 1000 } : {}) };
       });
     });
-  }, [derived.nodes, selection]);
+  }, [derived.nodes, selection, peek]);
 
   const edges = useMemo(
     () => derived.edges.map((e) => ({ ...e, selected: selection?.kind === 'connection' && selection.id === e.id })),
     [derived.edges, selection],
   );
+
+  // Routes for every wire from the measured ports, labels placed where nothing else is.
+  const routes = useMemo(() => {
+    const boxes = nodes.map((n) => ({ x: n.position.x, y: n.position.y, w: n.measured?.width ?? CARD_W, h: n.measured?.height ?? 120 }));
+    const at = new Map(nodes.map((n) => [n.id, n]));
+    const end = (node: string, handle: string | null | undefined, type: 'source' | 'target') => {
+      const n = at.get(node);
+      const hb = rf.getInternalNode(node)?.internals.handleBounds?.[type]?.find((h) => h.id === handle);
+      if (!n || !hb) return undefined;
+      return { x: n.position.x + hb.x + (type === 'source' ? hb.width : 0), y: n.position.y + hb.y + hb.height / 2 };
+    };
+    const wires: WireIn[] = [];
+    for (const e of derived.edges) {
+      const a = end(e.source, e.sourceHandle, 'source');
+      const b = end(e.target, e.targetHandle, 'target');
+      if (!a || !b || !e.data) continue;
+      const label = labelSize(e.data);
+      wires.push({ id: e.id, sx: a.x, sy: a.y, tx: b.x, ty: b.y, lane: e.data.lane, ...(e.data.around !== undefined ? { around: e.data.around } : {}), ...(label ? { label } : {}), ...(e.data.kind === 'loop' ? { first: true } : {}) });
+    }
+    return routeWires(wires, boxes);
+  }, [nodes, derived.edges, rf]);
 
   // What the canvas shows, for actions that place blocks among them.
   view.wf = wfId;
@@ -264,7 +294,7 @@ function CanvasInner() {
   );
 
   // Fit: the whole flow, centred, at most 1:1 and never under MIN_FIT.
-  const fit = useCallback(() => {
+  const fit = useCallback((first = false) => {
     const el = wrap.current;
     if (!el || !nodes.length) return;
     const xs = nodes.map((n) => n.position.x);
@@ -272,13 +302,19 @@ function CanvasInner() {
     const ws = nodes.map((n) => n.position.x + (n.measured?.width ?? CARD_W));
     const hs = nodes.map((n) => n.position.y + (n.measured?.height ?? 120));
     const arounds = derived.edges.map((e) => e.data?.around).filter((v): v is number => v !== undefined);
-    const b = { x: Math.min(...xs), y: Math.min(...ys, ...arounds.map((v) => v - 14)), x2: Math.max(...ws), y2: Math.max(...hs, ...arounds.map((v) => v + 14)) };
+    // Wires leave a block's right edge and come back round: their stubs count as part of the flow.
+    const stub = derived.edges.some((e) => e.data?.around !== undefined) ? 40 : 12;
+    const b = { x: Math.min(...xs) - stub, y: Math.min(...ys, ...arounds.map((v) => v - 14)), x2: Math.max(...ws) + stub, y2: Math.max(...hs, ...arounds.map((v) => v + 14)) };
     const pad = 24;
-    const W = el.clientWidth;
+    const W = el.clientWidth - LEFT;
     const dh = el.querySelector<HTMLElement>('.fb-drawer')?.offsetHeight ?? 0;
     const H = el.clientHeight - TOP - (dh ? dh + 48 : BOTTOM);
-    const z = Math.max(MIN_FIT, Math.min(1, (W - pad * 2) / (b.x2 - b.x), (H - pad * 2) / (b.y2 - b.y)));
-    const vp: Viewport = { zoom: z, x: (W - (b.x2 - b.x) * z) / 2 - b.x * z, y: TOP + Math.max(pad, (H - (b.y2 - b.y) * z) / 2) - b.y * z };
+    const whole = Math.max(MIN_FIT, Math.min(1, (W - pad * 2) / (b.x2 - b.x), (H - pad * 2) / (b.y2 - b.y)));
+    // The first view stays readable: when the whole flow only fits small, start at the Trigger.
+    const z = first ? Math.max(whole, READABLE) : whole;
+    const fx = (W - (b.x2 - b.x) * z) / 2;
+    const fy = (H - (b.y2 - b.y) * z) / 2;
+    const vp: Viewport = { zoom: z, x: LEFT + Math.max(pad, fx) - b.x * z, y: TOP + Math.max(pad, fy) - b.y * z };
     void rf.setViewport(vp, { duration: 0 });
   }, [nodes, derived.edges, rf]);
 
@@ -288,7 +324,7 @@ function CanvasInner() {
   useEffect(() => {
     if (allMeasured && fitted.current !== wfId) {
       fitted.current = wfId;
-      fit();
+      fit(true);
     }
   }, [allMeasured, wfId, fit]);
   useEffect(() => {
@@ -306,7 +342,7 @@ function CanvasInner() {
   useEffect(() => {
     if (!tidyTick) return;
     const el = wrap.current;
-    const fr = el ? { width: Math.max(320, el.clientWidth - 48), height: Math.max(240, el.clientHeight - TOP - BOTTOM - 24) } : frame;
+    const fr = el ? { width: Math.max(320, el.clientWidth - LEFT - 48), height: Math.max(240, el.clientHeight - TOP - BOTTOM - 24) } : frame;
     const st = editor().getState();
     st.edit((d) => {
       const wf = wfOf(d, wfId);
@@ -333,6 +369,29 @@ function CanvasInner() {
     requestAnimationFrame(run);
   }, [focus?.n]);
 
+  // The inspector slides in over the right of the canvas: a selected block it would cover pans
+  // into the part that shows (the panel never reflows the canvas).
+  useEffect(() => {
+    if (selection?.kind !== 'step') return;
+    const run = () => {
+      const el = wrap.current;
+      const dock = el?.parentElement?.querySelector<HTMLElement>('.fb-idock');
+      const n = rf.getNode(selection.id);
+      if (!el || !dock || !n) return;
+      const r = el.getBoundingClientRect();
+      // Layout box, not the sliding one: the panel may still be moving in.
+      const edge = r.left + dock.offsetLeft - 24;
+      const a = rf.flowToScreenPosition(n.position);
+      const w = (n.measured?.width ?? CARD_W) * rf.getZoom();
+      if (a.x + w <= edge || dock.offsetTop > r.height / 2) return;
+      const dx = Math.min(a.x + w - edge, a.x - r.left - LEFT);
+      if (dx <= 0) return;
+      const vp = rf.getViewport();
+      void rf.setViewport({ ...vp, x: vp.x - dx }, { duration: 200 });
+    };
+    requestAnimationFrame(() => requestAnimationFrame(run));
+  }, [selection]);
+
   // Far view: below FAR zoom, cards show kind and name only.
   const [far, setFar] = useState(false);
 
@@ -340,14 +399,17 @@ function CanvasInner() {
   const errs = errorsOf(diags).filter((d) => d.at.workflow === wfId).length;
   const warns = warningsOf(diags).filter((d) => d.at.workflow === wfId).length;
   const [keysOpen, setKeysOpen] = useState(false);
+  const minimap = useLayout((s) => s.minimap);
 
   return (
     <div
-      className={`fb-canvas${far ? ' is-far' : ''}${editing ? ' is-editing' : ''}`}
+      className={`fb-canvas${far ? ' is-far' : ''}${editing ? ' is-editing' : ' is-locked'}`}
+      data-mode={editing ? 'draft' : 'view'}
       ref={wrap}
       onMouseMove={(e) => (view.pointer = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }))}
     >
       <WireMarkers />
+      <RoutesContext.Provider value={routes}>
       <ReactFlow<BlockNodeT, WireEdge>
         nodes={nodes}
         edges={edges}
@@ -363,7 +425,10 @@ function CanvasInner() {
           if (openChipAt(e)) return;
           editor().getState().select({ kind: 'connection', id: ed.id });
         }}
-        onPaneClick={() => editor().getState().select(null)}
+        onPaneClick={() => {
+          editor().getState().select(null);
+          if (useCanvasUi.getState().peek) useCanvasUi.getState().setPeek(null);
+        }}
         onNodeDoubleClick={(_, n) => {
           if (n.data.step.kind === 'workflow' && wfOf(editor().getState().doc, n.data.step.workflow)) enterWorkflow(n.data.step.workflow, trail);
         }}
@@ -406,55 +471,149 @@ function CanvasInner() {
         zoomOnDoubleClick={false}
       >
         <Background variant={BackgroundVariant.Dots} gap={16} size={1.2} color="var(--canvas-dot)" />
-        {nodes.length > 20 ? <MiniMap pannable zoomable className="fb-minimap" /> : null}
+        {minimap ? <MiniMap pannable zoomable className="fb-minimap" ariaLabel="Minimap" nodeBorderRadius={8} /> : null}
       </ReactFlow>
+      </RoutesContext.Provider>
 
-      <div className="fb-cbar is-top">
-        <div className="x-tools" role="toolbar" aria-label="Canvas">
-          <Button small kind="ghost" onClick={() => editThen(() => editor().getState().setUi({ tidyTick: Date.now() }))} title="Lay the blocks out left to right, in rows that fit the canvas">
-            Tidy up
-          </Button>
-          <Button small kind="ghost" onClick={fit} title="Fit the workflow in view (⇧1)">
-            Fit
-          </Button>
-          <button type="button" className="fb-keysbtn" aria-expanded={keysOpen} aria-label="Canvas keys" title="Canvas keys" onClick={() => setKeysOpen((v) => !v)}>
-            ?
-          </button>
-        </div>
-        {keysOpen ? (
-          <div className="fb-keys" role="dialog" aria-label="Canvas keys">
-            <dl>
-              {CANVAS_KEYS.map(([k, w]) => (
-                <div key={k}>
-                  <dt>
-                    <kbd>{k}</kbd>
-                  </dt>
-                  <dd>{w}</dd>
-                </div>
-              ))}
-            </dl>
-            <p>Drag from a port to connect; let go on empty canvas to add a block there. {MOD}-click a chip to open what it names.</p>
-          </div>
-        ) : null}
-      </div>
+      <WorkflowCard />
+      <ModeBadge editing={editing} />
 
       <div className="fb-cbar is-bottom">
+        <CanvasToolbar editing={editing} fit={() => fit()} keysOpen={keysOpen} setKeysOpen={setKeysOpen} />
         <span className="x-count">
           {wf?.steps.length ?? 0} blocks · {wf?.connections.length ?? 0} connections
         </span>
         <button type="button" className={`fb-probs${drawer ? ' is-on' : ''}`} onClick={() => editor().getState().setUi({ drawer: !drawer })} aria-expanded={drawer}>
-          {errs ? <span className="st-err">✗ {errs} error{errs > 1 ? 's' : ''}</span> : <span className="st-ok">✓ No errors</span>}
-          {warns ? <span className="st-warn">! {warns} warning{warns > 1 ? 's' : ''}</span> : null}
-          <span className="x-caret" aria-hidden>
-            {drawer ? '▾' : '▴'}
-          </span>
+          {errs ? (
+            <span className="st-err">
+              <Icon name="error" size={14} /> {errs} error{errs > 1 ? 's' : ''}
+            </span>
+          ) : (
+            <span className="st-ok">
+              <Icon name="check" size={14} /> No errors
+            </span>
+          )}
+          {warns ? (
+            <span className="st-warn">
+              <Icon name="warn" size={14} /> {warns} warning{warns > 1 ? 's' : ''}
+            </span>
+          ) : null}
         </button>
       </div>
+      {keysOpen ? (
+        <div className="fb-keys" role="dialog" aria-label="Canvas keys">
+          <dl>
+            {CANVAS_KEYS.map(([k, w]) => (
+              <div key={k}>
+                <dt>
+                  <kbd>{k}</kbd>
+                </dt>
+                <dd>{w}</dd>
+              </div>
+            ))}
+          </dl>
+          <p>Drag from a port to connect; let go on empty canvas to add a block there. {MOD}-click a chip to open what it names.</p>
+        </div>
+      ) : null}
 
       {drawer ? <ValidateDrawer /> : null}
       <QuickAdd />
       <ContextMenu />
     </div>
+  );
+}
+
+/** One icon button of the floating toolbar. */
+function Tool({ icon, label, onClick, on, disabled, text }: { icon: IconName; label: string; onClick: () => void; on?: boolean; disabled?: boolean; text?: string }) {
+  return (
+    <button type="button" className={`x-tool${on ? ' is-on' : ''}`} aria-label={label} title={label} onClick={onClick} disabled={disabled} {...(on !== undefined ? { 'aria-pressed': on } : {})}>
+      <Icon name={icon} size={16} />
+      {text ? <span className="sr">{text}</span> : null}
+    </button>
+  );
+}
+
+/** The floating canvas toolbar: zoom, fit, tidy, undo/redo while editing, minimap, keys. */
+function CanvasToolbar({ editing, fit, keysOpen, setKeysOpen }: { editing: boolean; fit: () => void; keysOpen: boolean; setKeysOpen: (v: boolean) => void }) {
+  const rf = useReactFlow();
+  const { zoom } = useViewport();
+  const canUndo = useEditor((s) => s.past.length > 0);
+  const canRedo = useEditor((s) => s.future.length > 0);
+  const minimap = useLayout((s) => s.minimap);
+  return (
+    <div className="fb-ctools" role="toolbar" aria-label="Canvas">
+      <Tool icon="zoomOut" label="Zoom out" onClick={() => void rf.zoomOut({ duration: 150 })} />
+      <button type="button" className="x-zoom" title="Zoom to 100%" aria-label={`Zoom ${Math.round(zoom * 100)}%: set to 100%`} onClick={() => void rf.zoomTo(1, { duration: 150 })}>
+        {Math.round(zoom * 100)}%
+      </button>
+      <Tool icon="zoomIn" label="Zoom in" onClick={() => void rf.zoomIn({ duration: 150 })} />
+      <Tool icon="fit" label="Fit the workflow in view (⇧1)" text="Fit" onClick={fit} />
+      <span className="x-sep" aria-hidden />
+      <Tool icon="tidy" label="Tidy up: lay the blocks out in rows that fit" onClick={() => editThen(() => editor().getState().setUi({ tidyTick: Date.now() }))} />
+      {editing ? (
+        <>
+          <Tool icon="undo" label={`Undo the last change (${MOD}Z)`} disabled={!canUndo} onClick={() => editor().getState().undo()} />
+          <Tool icon="redo" label={`Redo (${MOD}⇧Z)`} disabled={!canRedo} onClick={() => editor().getState().redo()} />
+        </>
+      ) : null}
+      <span className="x-sep" aria-hidden />
+      <Tool icon="minimap" label={minimap ? 'Hide the minimap' : 'Show the minimap'} on={minimap} onClick={() => layoutStore.getState().setMinimap(!minimap)} />
+      <Tool icon="keys" label="Canvas keys" on={keysOpen} onClick={() => setKeysOpen(!keysOpen)} />
+    </div>
+  );
+}
+
+/** Editing vs view-only, felt on the canvas edge: a frame and a badge. */
+function ModeBadge({ editing }: { editing: boolean }) {
+  const v = useVersions()[0]?.n ?? 1;
+  return editing ? (
+    <div className="fb-mode is-draft" role="status">
+      <Icon name="edit" size={14} />
+      Draft · saves as v{v + 1}
+    </div>
+  ) : (
+    <div className="fb-mode is-view" role="status">
+      View only · v{v}
+      <button type="button" onClick={() => editThen()} title="Open a draft of the whole project; nothing is saved until Save version">
+        <Icon name="edit" size={14} /> Edit
+      </button>
+    </div>
+  );
+}
+
+/** The workflow's own details, folded into a small card; the inspector shows them in full. */
+function WorkflowCard() {
+  const doc = useEditor((s) => s.doc);
+  const wfId = useEditor(currentWorkflow);
+  const sel = useEditor((s) => s.ui.selection);
+  const details = useLayout((s) => s.details);
+  const wf = wfOf(doc, wfId);
+  if (!wf) return null;
+  const trig = wf.steps.find((s) => s.kind === 'trigger');
+  const sub = wf.id !== doc.root && !(trig && trig.kind === 'trigger' && trig.on !== 'called');
+  const how = trig && trig.kind === 'trigger' && trig.on !== 'called' ? `/${trig.command ?? trig.id}` : sub ? 'Runs as a block' : undefined;
+  const open = details && !sel;
+  return (
+    <button
+      type="button"
+      className={`fb-wfcard${open ? ' is-on' : ''}`}
+      aria-expanded={open}
+      title={open ? 'Hide the workflow details' : 'Show the workflow details: name, description, what it holds'}
+      onClick={() => {
+        if (sel) editor().getState().select(null);
+        layoutStore.getState().setDetails(!open);
+      }}
+    >
+      <TypeIcon kind={{ entity: 'workflow' }} size={16} />
+      <span className="x-t">
+        <span className="x-k">
+          {sub ? 'Sub-workflow' : 'Workflow'}
+          {how ? <span className="x-how">{how}</span> : null}
+        </span>
+        {wf.description ? <span className="x-d">{wf.description}</span> : null}
+      </span>
+      <Icon name="caret" size={12} className="x-caret" />
+    </button>
   );
 }
 

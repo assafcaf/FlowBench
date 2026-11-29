@@ -24,6 +24,9 @@ export type MenuTarget = { kind: 'step'; id: Slug } | { kind: 'connection'; id: 
 export interface CanvasUi {
   quick: QuickReq | null;
   menu: { x: number; y: number; target: MenuTarget } | null;
+  /** The sub-workflow block whose inside is peeked at, in place. */
+  peek: Slug | null;
+  setPeek: (id: Slug | null) => void;
   openQuick: (q: QuickReq | null) => void;
   openMenu: (m: CanvasUi['menu']) => void;
 }
@@ -31,6 +34,8 @@ export interface CanvasUi {
 export const useCanvasUi = create<CanvasUi>()((set) => ({
   quick: null,
   menu: null,
+  peek: null,
+  setPeek: (peek) => set({ peek }),
   openQuick: (quick) => set({ quick, menu: null }),
   openMenu: (menu) => set({ menu, quick: null }),
 }));

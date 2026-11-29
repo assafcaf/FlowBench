@@ -42,6 +42,19 @@ export const ICON = {
   idle: '○',
   /** "Used in": the uses of a Library entity. */
   uses: '↳',
+  /** Canvas toolbar (round 2, canvas-first editor). */
+  fit: '⤢',
+  tidy: '⇶',
+  minimap: '▭',
+  outline: '☰',
+  keys: '⌨',
+  zoomIn: '⊕',
+  zoomOut: '⊖',
+  /** Wire marks: a loop's retry, a message's envelope. */
+  retry: '↺',
+  message: '✉',
+  /** A sub-workflow's peek (look inside without leaving). */
+  peek: '◫',
   /** Empty states with nothing more specific to show. */
   empty: '∅',
 } as const;

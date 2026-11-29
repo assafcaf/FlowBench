@@ -9,6 +9,7 @@ import { trailTo, wfOf } from '../store/ops';
 import { trailFor } from '../shell/wfTree';
 import { canEdit, copyStep, deleteConnection, deleteStep, duplicate, enterWorkflow, MOD, paste, quickAfter } from './actions';
 import { useCanvasUi, view } from './ui';
+import { layoutStore } from '../shell/layout';
 
 export const CANVAS_KEYS: Array<[keys: string, what: string]> = [
   ['Tab', 'Next block'],
@@ -62,7 +63,10 @@ export function useCanvasKeys(): void {
       const st = editor().getState();
       if (st.ui.picker || useCanvasUi.getState().quick || useCanvasUi.getState().menu) return;
       if (e.key === 'Escape') {
+        if (useCanvasUi.getState().peek) return useCanvasUi.getState().setPeek(null);
         if (st.ui.selection) return st.select(null);
+        if (layoutStore.getState().details) return layoutStore.getState().setDetails(false);
+        if (layoutStore.getState().left) return layoutStore.getState().openLeft(null);
         const trail = trailFor(st.doc, currentWorkflow(st), st.route.screen === 'workflow' ? st.route.via : undefined, trailTo);
         if (trail.length > 1) enterWorkflow(trail[trail.length - 2]!, trail.slice(0, -2));
         return;

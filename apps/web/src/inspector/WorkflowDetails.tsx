@@ -139,7 +139,6 @@ export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
       <p className="fb-note">
         Harness, targets and params are the project&apos;s: <a href={href({ screen: 'project' })}>Project settings</a>.
       </p>
-      <p className="fb-note">Select a block or a connection to see it here. F6 moves between the blocks list, the canvas and this panel.</p>
       <Fold title="Advanced">
         <ReadOnly label="File name" hint="Set when the workflow was made; its files use it.">
           <code>{w.id}</code>

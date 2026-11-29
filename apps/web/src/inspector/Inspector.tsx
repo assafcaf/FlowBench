@@ -11,6 +11,8 @@ import { wfOf } from '../store/ops';
 import { Tabs } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { ICON } from '../ui/icons';
+import { Icon } from '../ui/Icon';
+import { layoutStore } from '../shell/layout';
 import { STEP } from '../ui/types';
 import { forConnection, forStep, useDiagnostics } from '../validate/diagnostics';
 import { ProblemList } from '../validate/ProblemList';
@@ -65,7 +67,7 @@ function useFocusFlow(): void {
         // A block added without a picker (Trigger, Gate, End): name it next.
         const from = document.activeElement;
         requestAnimationFrame(() => {
-          if (lost() || from?.closest('.fb-left')) focusInspectorName();
+          if (lost() || from?.closest('.fb-left, .fb-lrail')) focusInspectorName();
         });
       }
     });
@@ -113,7 +115,7 @@ export function Inspector() {
           )}
         </div>
         <h2 tabIndex={-1}>{title}</h2>
-        {step || conn ? (
+        {
           <div className="x-acts">
             {step ? (
               <button
@@ -130,14 +132,15 @@ export function Inspector() {
                 Delete
               </button>
             ) : null}
-            <button type="button" className="fb-btn is-quiet is-small" aria-label="Close: show the workflow" aria-keyshortcuts="Escape" onClick={() => {
+            <button type="button" className="fb-btn is-quiet is-small x-close" aria-label="Close the inspector" title="Close (Esc)" aria-keyshortcuts="Escape" onClick={() => {
               editor().getState().select(null);
-              requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-inspector h2')?.focus());
+              layoutStore.getState().setDetails(false);
+              requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-canvas .react-flow__pane, .fb-canvas')?.focus());
             }}>
-              {ICON.close}
+              <Icon name="close" size={16} />
             </button>
           </div>
-        ) : null}
+        }
       </header>
       <div className="x-tabs">
         <Tabs

@@ -205,7 +205,7 @@ export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], fr
     .forEach((c, i) => {
       const toY = pos[c.to.step]!.y;
       const row = wf.steps.filter((s) => pos[s.id] && Math.abs(pos[s.id]!.y - toY) < 80).map((s) => pos[s.id]!.y);
-      around.set(c.id, Math.min(...row) - 72 - (i % 3) * 8);
+      around.set(c.id, Math.min(...row) - 72 - (i % 4) * 12);
     });
 
   // Lanes: wires leaving one block spread their vertical runs apart.

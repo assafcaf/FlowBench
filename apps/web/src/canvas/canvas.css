@@ -1,27 +1,74 @@
 /* Canvas as a construction tool (expert review 2026-11-29, W2). Overrides ui/app.css for the
    canvas only; tokens only. */
 
-/* ───── blocks: compact cards, larger type (≥ 12 px at the default fit) ───── */
-.fb-canvas .fb-block { width: 176px; font-size: 13px; border-radius: 8px; }
-.fb-canvas .fb-block .x-head { height: 26px; padding: 0 10px; }
-.fb-canvas .fb-block .x-kind { font-size: 13px; gap: 6px; }
-.fb-canvas .fb-block .x-kind .x-g { font-size: 12px; }
-.fb-canvas .fb-block .x-name { font-size: 15px; line-height: 22px; font-weight: 600; }
-.fb-canvas .fb-block .x-detail { font-size: 13px; line-height: 18px; }
-.fb-canvas .fb-block .x-refs { gap: 4px; padding: 6px 10px 2px; }
-.fb-canvas .fb-block .x-refs .fb-chip { max-width: 156px; height: 22px; font-size: 13px; }
-.fb-canvas .fb-block .x-ports { margin-top: 6px; padding: 3px 0 5px; }
-.fb-canvas .fb-block .x-row { height: 22px; }
+/* ───── blocks (round 2): one card set. Kind band, name, what it uses, compact ports. All canvas
+   text is 13 px or more, so it stays ≥ 12 px at the first view (zoom ≥ 0.92). ───── */
+.fb-canvas .fb-block { width: 192px; font-size: 13px; border-radius: 10px; border: 1px solid var(--block-edge); background: var(--bg-raised); box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+.fb-canvas .fb-block:hover { border-color: var(--fg-2); }
+.fb-canvas .fb-block.is-sel { border-color: var(--fg); box-shadow: 0 0 0 1.5px var(--fg), 0 6px 16px rgba(0,0,0,.10); }
+.fb-canvas .fb-block.has-err { border-color: var(--failed-solid); }
+.fb-canvas .fb-block .x-head { height: 30px; padding: 0 8px; gap: 6px; border-radius: 9px 9px 0 0; background: var(--bg-sunken); color: var(--fg-2); }
+.fb-canvas .fb-block .x-kind { font-size: 13px; gap: 7px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-canvas .fb-block .x-tile { flex: none; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; background: var(--bg-raised); }
+.fb-canvas .fb-block .x-name { padding: 8px 12px 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+.fb-canvas .fb-block .x-detail { padding: 0 12px; font-size: 13px; line-height: 18px; color: var(--fg-2); }
+.fb-canvas .fb-block .x-detail.is-q { font-style: italic; }
+.fb-canvas .fb-block .x-refs { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding: 8px 12px 0; }
+.fb-canvas .fb-block .x-refs .fb-chip { height: 24px; font-size: 13px; min-width: 0; }
+.fb-canvas .fb-block .x-refs .fb-chip:first-child { flex: 0 1 auto; overflow: hidden; }
+.fb-canvas .fb-block .x-refs .fb-chip.is-compact { flex: none; width: 24px; padding: 0; justify-content: center; }
+.fb-canvas .fb-block .x-refs .fb-chip.is-compact .x-plus { display: none; }
+.fb-canvas .fb-block .x-more { font-size: 12px; }
+.fb-canvas .fb-block .x-ports { margin-top: 10px; padding: 4px 0 6px; border-top: 1px solid var(--line); }
+.fb-canvas .fb-block .x-row { height: 24px; }
 .fb-canvas .fb-block .x-in, .fb-canvas .fb-block .x-out { font-size: 13px; }
-.fb-canvas .fb-block:not(:has(.x-ports)) { padding-bottom: 8px; }
+.fb-canvas .fb-block .x-out.is-outcome { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; font-family: var(--font); font-weight: 500; color: var(--fg); }
+.fb-canvas .fb-block .x-out.o-check .x-oc { color: var(--done-fg); }
+.fb-canvas .fb-block .x-out.o-error .x-oc { color: var(--failed-fg); }
+.fb-canvas .fb-block:not(:has(.x-ports)) { padding-bottom: 10px; }
+.fb-canvas .fb-block .x-badge { position: static; height: 20px; gap: 3px; padding: 0 6px; border: 0; border-radius: 6px; font-size: 12px; }
+.fb-canvas .fb-block .x-stack { position: static; height: 20px; padding: 0 6px; border-radius: 6px; font-size: 12px; font-family: var(--font); }
+
+/* Terminals: rounded where the flow starts (Trigger) or stops (End). */
+.fb-canvas .fb-block.k-trigger { border-radius: 26px 10px 10px 26px; }
+.fb-canvas .fb-block.k-trigger .x-head { border-radius: 25px 9px 0 0; padding-left: 14px; }
+.fb-canvas .fb-block.k-trigger .x-name, .fb-canvas .fb-block.k-trigger .x-detail { padding-left: 18px; }
+.fb-canvas .fb-block .x-detail.is-cmd { font-family: var(--mono); }
+.fb-canvas .fb-block.k-end { border-radius: 10px 26px 26px 10px; }
+.fb-canvas .fb-block.k-end .x-head { border-radius: 9px 25px 0 0; padding-right: 14px; }
+.fb-canvas .fb-block.k-trigger .x-tile, .fb-canvas .fb-block.k-end .x-tile { border-radius: 50%; }
+.fb-canvas .fb-block.k-trigger .x-ports, .fb-canvas .fb-block.k-end .x-ports { border-top-style: dashed; }
+
+/* Decisions: the outcomes are what the card is about. */
+.fb-canvas .fb-block.is-decision .x-tile { border-radius: 4px; transform: rotate(45deg); }
+.fb-canvas .fb-block.is-decision .x-tile > * { transform: rotate(-45deg); }
+
+/* A sub-workflow is a container: a second outline, its count and a peek. */
+.fb-canvas .fb-block.k-workflow { outline: 1px dashed var(--block-edge); outline-offset: 3px; }
+.fb-canvas .fb-block .x-inside { display: flex; align-items: center; gap: 6px; margin: 8px 12px 0; height: 26px; padding: 0 8px; width: calc(100% - 24px); border: 0; border-radius: 6px; background: var(--bg-sunken); color: var(--fg-2); font: inherit; font-size: 13px; cursor: pointer; }
+.fb-canvas .fb-block .x-inside:hover { color: var(--fg); background: var(--bg-hover); }
+.fb-canvas .fb-block .x-inside .x-caret { margin-left: auto; transition: transform .15s; }
+.fb-canvas .fb-block .x-inside[aria-expanded="true"] .x-caret { transform: rotate(90deg); }
+.fb-canvas .fb-block .x-inside:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fb-canvas .x-peek { position: absolute; top: calc(100% + 12px); left: -6px; width: 300px; padding: 12px; background: var(--bg-raised); border: 1px dashed var(--block-edge); border-radius: 12px; box-shadow: var(--shadow-float); cursor: default; }
+.fb-canvas .x-peek ol { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-wrap: wrap; align-items: center; row-gap: 6px; }
+.fb-canvas .x-peek li { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 6px; font-size: 13px; white-space: nowrap; }
+.fb-canvas .x-peek li.k-trigger { border-radius: 13px 6px 6px 13px; }
+.fb-canvas .x-peek li.k-end { border-radius: 6px 13px 13px 6px; }
+.fb-canvas .x-peek li + li::before { content: ""; width: 10px; height: 1.5px; margin: 0 4px 0 -17px; background: var(--wire-strong); }
+.fb-canvas .x-peek li + li { margin-left: 16px; }
+.fb-canvas .x-peek .x-open { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: var(--bg-inverse); color: var(--fg-inverse); font: inherit; font-size: 13px; cursor: pointer; }
 
 /* Chips on the canvas are part of what you select, not links (Ctrl/⌘-click opens). */
 .fb-canvas .fb-chip.is-inert { cursor: inherit; }
 .fb-canvas .fb-wlabel { cursor: pointer; padding: 2px; }
-.fb-canvas .fb-wlabel .fb-chip { height: 22px; min-width: 24px; justify-content: center; }
+.fb-canvas .fb-wlabel .fb-chip { height: 24px; min-width: 24px; justify-content: center; font-size: 13px; box-shadow: 0 0 0 3px var(--bg-sunken); }
+.fb-canvas .fb-wlabel .x-loop { height: 24px; gap: 4px; font-size: 13px; box-shadow: 0 0 0 3px var(--bg-sunken); }
+.fb-canvas .fb-wlabel .x-env, .fb-canvas .fb-wlabel .x-multi { font-size: 12px; height: 20px; display: inline-flex; align-items: center; }
 
 /* Far view: when the flow only fits small, cards keep kind and name only. */
 .fb-canvas.is-far .fb-block .x-refs,
+.fb-canvas.is-far .fb-block .x-inside,
 .fb-canvas.is-far .fb-block .x-detail { display: none; }
 .fb-canvas.is-far .fb-block .x-in, .fb-canvas.is-far .fb-block .x-out { color: transparent; }
 .fb-canvas.is-far .fb-block .x-name { font-size: 20px; line-height: 28px; }
@@ -48,14 +95,9 @@
 .fb-wtools .x-ins { border-left: 1px solid var(--line); border-radius: 0 6px 6px 0; padding: 0 8px; }
 .fb-wtools .x-note { padding: 0 6px; color: var(--fg-2); }
 
-/* ───── top bar: tools only (the header carries the path) ───── */
-.fb-canvas .fb-cbar.is-top { justify-content: flex-end; }
-.fb-canvas .fb-cbar .x-tools { padding: 3px 4px; }
-.fb-keysbtn { width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-raised); color: var(--fg-2); cursor: pointer; font-weight: 600; }
-.fb-keysbtn:hover, .fb-keysbtn[aria-expanded="true"] { color: var(--fg); border-color: var(--line-strong); }
-.fb-keys { position: absolute; top: 46px; right: 10px; width: 340px; padding: 10px 12px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); font-size: 12px; z-index: 7; }
+.fb-keys { position: absolute; top: 46px; right: 10px; width: 400px; padding: 10px 12px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); font-size: 12px; z-index: 7; }
 .fb-keys dl { margin: 0; display: grid; gap: 4px; }
-.fb-keys dl > div { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: baseline; }
+.fb-keys dl > div { display: grid; grid-template-columns: 128px 1fr; gap: 8px; align-items: baseline; }
 .fb-keys dd { margin: 0; color: var(--fg-2); }
 .fb-keys p { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--fg-2); }
 .fb-canvas kbd, .fb-cmenu kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg-sunken); color: var(--fg-2); white-space: nowrap; }

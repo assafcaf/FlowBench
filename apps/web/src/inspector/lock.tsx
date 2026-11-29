@@ -60,7 +60,7 @@ export function LockedBar({ panel }: { panel: RefObject<HTMLElement | null> }) {
 
 /* ───────── F6: move between the editor's regions (accessibility F3) ───────── */
 
-const REGIONS = ['.fb-left', '.fb-canvas', '.fb-inspector', '.fb-drawer'];
+const REGIONS = ['.fb-left, .fb-lrail', '.fb-canvas', '.fb-inspector', '.fb-drawer'];
 let installed = 0;
 
 function onKey(e: KeyboardEvent): void {

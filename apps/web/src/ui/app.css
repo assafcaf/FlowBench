@@ -415,3 +415,34 @@ select.fb-input { padding-right: 4px; }
   .fb-head .x-sub { display: none; }
 }
 .fb-field > .fb-seg, .fb-field > .fb-stepper { align-self: flex-start; }
+
+/* ───────── Claude panel (claude/ClaudePanel.tsx) ───────── */
+.fb-app.has-claude { grid-template-columns: 208px minmax(0, 1fr) 360px; }
+.fb-app.has-rail.has-claude { grid-template-columns: 52px minmax(0, 1fr) 360px; }
+.fb-btn.is-on { background: var(--bg-selected); border-color: var(--line-strong); }
+.fb-link { background: none; border: 0; padding: 0; color: var(--fg); text-decoration: underline; cursor: pointer; font: inherit; }
+.fb-claude { display: flex; flex-direction: column; min-height: 0; height: 100vh; border-left: 1px solid var(--line); background: var(--bg); }
+.fb-claude > header { height: 52px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 8px 0 14px; border-bottom: 1px solid var(--line); }
+.fb-claude > header h2 { font-size: 14px; margin: 0 auto 0 0; display: flex; gap: 6px; align-items: center; }
+.fb-claude .x-list { flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.fb-claude .x-msg { font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.fb-claude .x-msg.is-you { align-self: flex-end; max-width: 88%; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; white-space: pre-wrap; }
+.fb-claude .x-msg.is-claude .fb-md { max-width: none; }
+.fb-claude .x-tools { list-style: none; margin: 0 0 6px; padding: 6px 8px; border-left: 2px solid var(--line-strong); color: var(--fg-2); font-size: 12px; display: grid; gap: 2px; }
+.fb-claude .x-tools li.is-bad { color: var(--failed-fg); }
+.fb-claude .x-wait { color: var(--fg-3); margin: 0; }
+.fb-claude .x-err { color: var(--failed-fg); margin: 4px 0 0; }
+.fb-claude .x-foot { color: var(--fg-3); font-size: 12px; margin: 4px 0 0; }
+.fb-claude .x-empty { color: var(--fg-2); font-size: 13px; display: grid; gap: 8px; }
+.fb-claude .x-empty p { margin: 0; }
+.fb-claude .x-empty pre { margin: 0; padding: 6px 10px; background: var(--bg-sunken); border-radius: 6px; font-family: var(--mono); }
+.fb-claude .x-suggest { text-align: left; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-raised); color: var(--fg); cursor: pointer; font: inherit; }
+.fb-claude .x-suggest:hover:not(:disabled) { background: var(--bg-hover); }
+.fb-claude .x-suggest:disabled { opacity: .5; cursor: not-allowed; }
+.fb-claude .x-compose { flex: none; border-top: 1px solid var(--line); padding: 10px; display: flex; gap: 8px; align-items: flex-end; }
+.fb-claude .x-compose textarea { flex: 1; resize: none; font: inherit; font-size: 13px; padding: 7px 9px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--bg-raised); color: var(--fg); }
+.fb-claude .x-compose textarea:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
+@media (max-width: 1180px) {
+  .fb-app.has-claude { grid-template-columns: 208px minmax(0, 1fr) 320px; }
+  .fb-app.has-rail.has-claude { grid-template-columns: 52px minmax(0, 1fr) 320px; }
+}

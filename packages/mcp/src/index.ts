@@ -1,5 +1,5 @@
 /** @flowbench/mcp as a library (tests): the tools, their pure edits and the server. */
-export { TOOLS, EXAMPLES, callTool, type Ctx, type ToolDef, type ToolResult } from './tools.js';
+export { TOOLS, EXAMPLES, FILE_STORE, callTool, type Ctx, type DocStore, type ToolDef, type ToolResult } from './tools.js';
 export { createServer, SERVER_NAME, SERVER_VERSION } from './server.js';
 export { serialize, readDoc, writeDoc } from './file.js';
 export * from './ops.js';

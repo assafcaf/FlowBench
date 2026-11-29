@@ -15,6 +15,7 @@ npm workspaces, TypeScript strict, ESM, Node >= 20.
 | `packages/kit` · @flowbench/kit | core (bundled into dress.mjs only) | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`) |
 | `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; the only package that touches disk |
 | `packages/mcp` · @flowbench/mcp | schema, core, kit, cli, @modelcontextprotocol/sdk, zod | stdio MCP server (bin `flowbench-mcp`, esbuild → `dist/server.js`): tools that read, edit, validate, compile-preview and diff a workflow file (§11) |
+| `packages/studio` · @flowbench/studio | mcp, schema, @anthropic-ai/claude-agent-sdk, zod | the Claude panel's server (§11.3), a connect middleware the web app's Vite dev server loads |
 | `apps/web` · @flowbench/web | schema, core, kit, @xyflow/react, zustand, fflate | the app; core runs in the browser |
 | `fixtures/` | — | `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
 | `tests/e2e/` | cli, kit | dress e2e on throwaway git repos; Playwright for the web app |
@@ -363,6 +364,22 @@ preview hash equals `flowbench compile`. Tests: one block per tool (`test/tools.
 scripted build over an in-memory transport with the CLI hash check (`test/e2e.test.ts`), the skill
 copies (`test/skill.test.ts`), and the web app opening the built file
 (`apps/web/test/editor/mcp-open.test.ts`). Registration: `docs/mcp.example.json`.
+
+3. **Claude panel in the editor** `packages/studio` + `apps/web/src/claude/`. The Vite dev server
+   (`apps/web/vite.config.ts`, plugin `flowbench-claude-panel`, `apply: serve`) loads
+   `@flowbench/studio` through `ssrLoadModule` on the first request under `/__flowbench/claude`:
+   `GET /status` → `{ok, version}`; `POST /turn` with `{message, doc, sessionId?, context?}` → NDJSON
+   `StudioEvent`s: `session`, `text` (streamed deltas), `tool` (one line per call: `did` or `error`,
+   checks), `doc` (the whole workflow after each successful edit), `done`. Only loopback clients are
+   served; closing the request aborts the turn. Each turn is one Agent SDK `query` with `tools: []`
+   (no built-ins), the flowbench tools as an in-process SDK MCP server (`allowedTools:
+   mcp__flowbench__*`, `permissionMode: dontAsk`), `settingSources: []`, a system prompt that holds
+   the skill and `reference.md`, and `resume` for the conversation. The tools run on a `DocStore`
+   (`packages/mcp/src/tools.ts`; files by default) that holds the browser's document in memory; `diff`
+   (disk only) is left out. In the browser, `chat.ts` sends the doc, the open workflow and the
+   selection, and applies each `doc` event with `applyAgent(doc, turn)`, which folds a turn into one
+   undo step. Tests: `packages/studio/test/studio.test.ts` (tools on the memory store, event mapping
+   with a fake `query`, the HTTP middleware) and `apps/web/test/claude/chat.test.ts`.
 
 ## 12 · Stack and sources
 

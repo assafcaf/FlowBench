@@ -147,7 +147,7 @@ export function AgentSettings() {
       const saved = await saveConfig(draft);
       setLoad({ ...load, saved });
       setDraft(saved);
-      setNote('Saved. The next message to the assistant uses it; a chat with another coding agent or model starts a new session.');
+      setNote('Saved. The next message uses it.');
       const s = await claudeStatus();
       chatStore().getState().setAvailable(s.available, s.readDirs, s.agentName ? `${s.agentName}${s.model ? ` · ${s.model}` : ''}` : undefined);
     } catch (e) {
@@ -158,8 +158,7 @@ export function AgentSettings() {
   return (
     <div className="fb-mount fb-settings">
       <p className="x-lede">
-        The Assistant runs one of these coding agents on this machine, through the Agent Client Protocol. Each uses its own sign-in, so the work counts against that subscription (or API key).
-        Pick one, test it, and choose a model.
+        The Assistant runs one of these coding agents on this machine, with its own sign-in.
       </p>
       {load.agents.map((a) => (
         <AgentCard
@@ -187,7 +186,9 @@ export function AgentSettings() {
         {changed ? <span className="x-h">Unsaved changes</span> : null}
         {note ? <span className="x-h" role="status">{note}</span> : null}
       </div>
-      <p className="x-h">Saved on this machine in <code>.flowbench/config.json</code> (not committed). No keys or tokens are stored.</p>
+      <p className="x-h">
+        Saved in <code>.flowbench/config.json</code> on this machine, without keys. To let the assistant read files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.
+      </p>
     </div>
   );
 }

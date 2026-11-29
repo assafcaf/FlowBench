@@ -2,7 +2,7 @@
  * The Assistant: a chat beside the canvas. The coding agent chosen in Assistant settings (Claude
  * Code, Codex, Gemini CLI, over ACP) works on the open project with the flowbench tools (through
  * the local server in packages/studio); each change lands on the canvas as it happens, and one
- * Undo takes back a whole turn. View only until Edit (the lock stays: it asks first).
+ * Undo takes back a whole turn. The lock is the header's Edit: before it, the assistant asks first.
  */
 import { useEffect, useRef, useState } from 'react';
 import { editor } from '../store/editor';
@@ -10,8 +10,8 @@ import { Markdown } from '../ui/Markdown';
 import { claudeStatus } from './client';
 import { attachmentLabel, MAX_FILES, readAttachment, type Attachment } from './attach';
 import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
-import { ModeRow } from './draft';
 import { Icon } from '../ui/Icon';
+import './claude.css';
 
 const SUGGESTIONS = [
   'Explain this workflow in three sentences.',
@@ -34,7 +34,7 @@ function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
     <div className={`x-ask${edit ? ' is-edit' : ''}`} role="group" aria-label="The assistant asks">
       {edit ? (
         <p>
-          <strong>The assistant wants to change the project.</strong> Open a draft? Save version keeps the changes; Discard draft drops them.
+          <strong>Open a draft so the assistant can change the project?</strong>
         </p>
       ) : (
         <p>
@@ -105,7 +105,6 @@ function Message({ m }: { m: ChatMessage }) {
 
 export function ClaudePanel() {
   const available = useChat((s) => s.available);
-  const readDirs = useChat((s) => s.readDirs);
   const agentName = useChat((s) => s.agentName);
   const [files, setFiles] = useState<Attachment[]>([]);
   const [fileNote, setFileNote] = useState<string | null>(null);
@@ -244,24 +243,23 @@ export function ClaudePanel() {
       <div className="x-list" ref={list}>
         {available === false ? (
           <div className="x-empty">
-            <p>The Assistant needs the local server. Start the editor with:</p>
+            <p>Start the local server to use the Assistant:</p>
             <pre>npm run dev</pre>
-            <p>It runs the coding agent you pick in <a href="#/settings">Assistant settings</a> with your own sign-in on this machine.</p>
           </div>
         ) : messages.length ? (
           messages.map((m) => <Message key={m.id} m={m} />)
         ) : (
           <div className="x-empty">
-            <p>Ask the assistant about this project, or describe a change. Its changes land in a draft you watch on the canvas.</p>
-            <p>
-              To build from a document, attach it with <Icon name="attach" size={12} /> or drop it here.{' '}
-              {readDirs.length ? <>The assistant can also read files in {readDirs.map((d) => <code key={d}>{d}</code>)} by path.</> : <>To let the assistant open files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.</>}
-            </p>
-            {SUGGESTIONS.map((s) => (
-              <button key={s} type="button" className="x-suggest" disabled={!available} onClick={() => send(s)}>
-                {s}
-              </button>
-            ))}
+            <p>Ask about this project, or describe a change.</p>
+            <ul className="x-suggests" aria-label="Try">
+              {SUGGESTIONS.map((s) => (
+                <li key={s}>
+                  <button type="button" className="x-suggest" disabled={!available} onClick={() => send(s)}>
+                    {s}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
@@ -278,7 +276,6 @@ export function ClaudePanel() {
           {fileNote ? <p className="x-note">{fileNote}</p> : null}
         </div>
       ) : null}
-      <ModeRow />
       <form
         className="x-compose"
         onSubmit={(e) => {
@@ -297,50 +294,57 @@ export function ClaudePanel() {
             e.target.value = '';
           }}
         />
-        <button type="button" className="fb-btn is-quiet is-small" disabled={available === false || running} onClick={() => picker.current?.click()} title="Attach files (or drop them on the panel)" aria-label="Attach files">
-          <Icon name="attach" />
-        </button>
-        <textarea
-          ref={input}
-          value={text}
-          rows={3}
-          placeholder={available === false ? 'Start npm run dev to use the Assistant' : 'Ask, or describe a change… (Enter to send, Shift+Enter for a new line)'}
-          disabled={available === false}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        {running ? (
-          <button type="button" className="fb-btn is-small" onClick={() => chatStore().getState().stop()}>
-            <Icon name="stop" size={12} /> Stop
-          </button>
-        ) : (
-          <button type="submit" className="fb-btn is-primary is-small" disabled={!text.trim() || available === false}>
-            Send <Icon name="send" size={14} />
-          </button>
-        )}
+        <div className="x-box">
+          <textarea
+            ref={input}
+            value={text}
+            rows={2}
+            aria-label="Message"
+            placeholder={available === false ? 'Start npm run dev to use the Assistant' : 'Ask, or describe a change'}
+            disabled={available === false}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                send();
+              }
+            }}
+          />
+          <div className="x-bar">
+            <button type="button" className="fb-btn is-quiet is-small" disabled={available === false || running} onClick={() => picker.current?.click()} title="Attach files" aria-label="Attach files">
+              <Icon name="attach" />
+            </button>
+            {running ? (
+              <button type="button" className="fb-btn is-small x-send" onClick={() => chatStore().getState().stop()} title="Stop" aria-label="Stop">
+                <Icon name="stop" size={14} />
+              </button>
+            ) : (
+              <button type="submit" className="fb-btn is-primary is-small x-send" disabled={!text.trim() || available === false} title="Send (Enter)" aria-label="Send">
+                <Icon name="send" size={14} />
+              </button>
+            )}
+          </div>
+        </div>
       </form>
     </aside>
   );
 }
 
-/** The header button that opens and closes the Assistant. */
+/** The header button that opens and closes the Assistant: a quiet icon (a tool, not a place). */
 export function ClaudeToggle() {
   const open = useChat((s) => s.open);
   const running = useChat((s) => s.running);
   return (
     <button
       type="button"
-      className={`fb-btn is-small${open ? ' is-on' : ''}`}
+      className={`fb-btn is-quiet is-small${open ? ' is-on' : ''}`}
       aria-pressed={open}
+      aria-busy={running || undefined}
+      aria-label="Assistant"
+      title="Assistant"
       onClick={() => chatStore().getState().setOpen(!open)}
-      title={open ? 'Close the Assistant' : 'Ask the assistant to explain or change this project'}
     >
-      <Icon name="assistant" /> <span className="x-bl">Assistant</span>{running ? '…' : ''}
+      <Icon name="assistant" />
     </button>
   );
 }

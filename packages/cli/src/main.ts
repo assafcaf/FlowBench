@@ -53,7 +53,7 @@ function exec(c: Command, io: IO): number {
 
     case 'validate': {
       const r = readWorkflow(c.file);
-      const diags = r.ok ? validate(r.json) : r.diagnostics;
+      const diags = r.ok ? validate(r.json, { targets: c.targets }) : r.diagnostics;
       if (c.json) json(io, diags);
       else for (const l of validateLines(c.file, diags)) io.out(l);
       return hasErrors(diags) ? 1 : 0;
@@ -62,7 +62,7 @@ function exec(c: Command, io: IO): number {
     case 'compile': {
       const r = readWorkflow(c.file);
       if (!r.ok) return failed(io, c.json, c.file, r.diagnostics);
-      const res = compile(r.json, { kit: KIT, compilerVersion: COMPILER_VERSION });
+      const res = compile(r.json, { kit: KIT, compilerVersion: COMPILER_VERSION, ...(c.targets ? { targets: c.targets } : {}) });
       if (!res.ok || !res.tree) return failed(io, c.json, c.file, res.diagnostics);
       const tree = res.tree;
       const warnings = res.diagnostics;
@@ -89,7 +89,7 @@ function exec(c: Command, io: IO): number {
       if (!isDir(target)) throw new InputError(`${c.target} is not a folder. Give the path to the repo to ${c.cmd}.`);
       let harness: FileTree | undefined;
       if (c.cmd === 'dress') {
-        const r = loadTree(c.harness);
+        const r = loadTree(c.harness, c.targets);
         if (!r.ok) return failed(io, c.json, c.harness, r.diagnostics);
         harness = r.tree;
       }
@@ -133,9 +133,9 @@ function exec(c: Command, io: IO): number {
     }
 
     case 'diff': {
-      const a = loadTree(c.a);
+      const a = loadTree(c.a, c.targets);
       if (!a.ok) return failed(io, c.json, c.a, a.diagnostics);
-      const b = loadTree(c.b);
+      const b = loadTree(c.b, c.targets);
       if (!b.ok) return failed(io, c.json, c.b, b.diagnostics);
       const d = diffTrees(a.tree, b.tree);
       if (c.json) json(io, d);

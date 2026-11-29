@@ -16,6 +16,17 @@ describe('parseCommand', () => {
     expect(usage(['validate', 'a', '--out', 'x'])).toThrow(/does not take --out/);
   });
 
+  it('--target picks targets for validate, compile, dress and diff; diff <a> --target <repo> stays a dress dry run', () => {
+    expect(parseCommand(['compile', 'w.json', '--out', 'h', '--target', 'claude, codex'])).toMatchObject({ targets: ['claude', 'codex'] });
+    expect(parseCommand(['validate', 'w.json', '--target', 'pi'])).toMatchObject({ targets: ['pi'] });
+    expect(parseCommand(['dress', 'h', 'r', '--target', 'codex,codex'])).toMatchObject({ cmd: 'dress', targets: ['codex'] });
+    expect(parseCommand(['diff', 'a', 'b', '--target', 'pi'])).toMatchObject({ cmd: 'diff', targets: ['pi'] });
+    expect(parseCommand(['diff', 'a', '--target', 'repo'])).toMatchObject({ cmd: 'dress', harness: 'a', target: 'repo' });
+    expect(parseCommand(['diff', 'a', '--repo', 'r', '--target', 'codex'])).toMatchObject({ cmd: 'dress', target: 'r', targets: ['codex'] });
+    expect(usage(['compile', 'w.json', '--out', 'h', '--target', 'gemini'])).toThrow(/"gemini" is not a target/);
+    expect(usage(['undress', 'r', '--target', 'pi'])).toThrow(/does not take --target/);
+  });
+
   it('compile needs --out', () => {
     expect(parseCommand(['compile', 'w.json', '--out', 'h', '--force'])).toEqual({ cmd: 'compile', file: 'w.json', out: 'h', force: true, json: false });
     expect(parseCommand(['compile', 'w.json', '-o', 'h']).cmd).toBe('compile');

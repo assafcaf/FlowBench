@@ -22,6 +22,8 @@ const firstBy = <T extends { name: string }>(xs: T[]) => {
 };
 
 /** Everything a check needs, computed once. */
+import { targetConfigs } from '../compile/targets/config.js';
+
 export class Ctx {
   readonly diags: Diagnostic[] = [];
   readonly agents: Map<string, AgentDef>;
@@ -35,7 +37,14 @@ export class Ctx {
   readonly wfIndex = new Map<string, number>();
   readonly ns: string;
 
-  constructor(readonly file: WorkflowFile) {
+  /** The target ids validation is for: `opts.targets`, else the file's, default ["claude"]. */
+  readonly targetIds: string[];
+
+  constructor(
+    readonly file: WorkflowFile,
+    opts: { targets?: readonly string[] } = {},
+  ) {
+    this.targetIds = targetConfigs(file, opts.targets).map((t) => t.id);
     const lib = file.library;
     this.agents = firstBy(lib.agents);
     this.skills = firstBy(lib.skills);

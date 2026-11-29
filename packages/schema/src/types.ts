@@ -59,6 +59,30 @@ export interface HarnessMeta {
    * Default "" (names as authored, PAD style).
    */
   namespace?: string;
+  /**
+   * The coding-agent CLIs to compile for (docs/research/harness-targets.md). Default
+   * [{id: "claude"}]. `flowbench compile|dress|diff --target a,b` overrides the ids.
+   */
+  targets?: TargetConfig[];
+}
+
+/** The targets this compiler can emit. */
+export const TARGET_IDS = ['claude', 'codex', 'pi'] as const;
+export type TargetId = (typeof TARGET_IDS)[number];
+
+/** One target of a harness. */
+export interface TargetConfig {
+  /** "claude", "codex" or "pi"; T1 judges anything else. */
+  id: string;
+  /** native = the CLI's own subagents (Claude only); exec = `fb.sh dispatch` runs each agent
+   *  step headless through the target's launcher (Codex and Pi). Default: claude native, the
+   *  others exec. */
+  orchestration?: 'native' | 'exec';
+  /** Model alias or id as authored → this target's model, e.g. {"sonnet": "gpt-5.5"}. An
+   *  agent's own `models[<target>]` wins over it. */
+  models?: Record<string, string>;
+  /** Effort → this target's reasoning level (Codex model_reasoning_effort, Pi --thinking). */
+  effort?: Partial<Record<Effort, string>>;
 }
 
 export interface Param {
@@ -141,6 +165,10 @@ export interface AgentDef {
   memory?: 'none' | 'project' | 'user' | 'local'; // default "none"
   /** Files copied to `.claude/flowbench/files/<agent>/`; the body is told where they are. */
   files?: BundledFile[];
+  /** Model per target id, e.g. {"codex": "gpt-5.5-pro", "pi": "anthropic/claude-sonnet-5"}.
+   *  Lookup per target: models[target], then the target's alias map applied to `model`, then
+   *  `model` itself when the target takes it (claude), else the CLI default (T2 warns). */
+  models?: Record<string, string>;
 }
 
 /** Library Skill: a SKILL.md folder. */
@@ -480,6 +508,8 @@ export interface KitFiles {
 
 export interface CompileOptions {
   kit: KitFiles;
+  /** Target ids that replace `harness.targets` (config per id is kept when the file has one). */
+  targets?: string[];
   /** @flowbench/core version, written into VERSION, the manifest and the harness lock. */
   compilerVersion: string;
 }

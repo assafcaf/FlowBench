@@ -25,6 +25,7 @@ import {
   type Slug,
   type Step,
   type StepKind,
+  type TargetConfig,
   type Workflow,
   type WorkflowFile,
 } from '@flowbench/schema';
@@ -328,13 +329,14 @@ export interface HarnessSet {
   version?: string;
   description?: string;
   namespace?: string | null;
+  targets?: TargetConfig[] | null;
   params?: Param[];
   removeParams?: Slug[];
 }
 
 export function setHarness(doc: WorkflowFile, o: HarnessSet): void {
   const h = doc.harness as unknown as Record<string, unknown>;
-  for (const k of ['name', 'version', 'description', 'namespace'] as const) {
+  for (const k of ['name', 'version', 'description', 'namespace', 'targets'] as const) {
     const v = o[k];
     if (v === null) delete h[k];
     else if (v !== undefined) h[k] = v;

@@ -5,17 +5,20 @@
 import { parseArgs } from 'node:util';
 
 export const USAGE = `Usage:
-  flowbench validate <workflow.json> [--json]
-  flowbench compile  <workflow.json> --out <dir> [--force] [--json]
-  flowbench dress    <harness-dir|workflow.json> <repo> [--apply] [--force] [--allow-dirty] [--no-git] [--set name=value]... [--json]
+  flowbench validate <workflow.json> [--target t,...] [--json]
+  flowbench compile  <workflow.json> --out <dir> [--target t,...] [--force] [--json]
+  flowbench dress    <harness-dir|workflow.json> <repo> [--target t,...] [--apply] [--force] [--allow-dirty] [--no-git] [--set name=value]... [--json]
   flowbench undress  <repo> [--apply] [--force] [--json]
-  flowbench diff     <a> <b> [--json]          a, b = workflow.json or harness dir
-  flowbench diff     <a> --target <repo>       same as dress <a> <repo> (a dry run)
+  flowbench diff     <a> <b> [--target t,...] [--json]   a, b = workflow.json or harness dir
+  flowbench diff     <a> --repo <repo>                   same as dress <a> <repo> (a dry run)
 
-dress and undress are dry runs unless you pass --apply.
+--target picks the coding agents to compile for: claude, codex, pi (default: the workflow's
+harness.targets, else claude). dress and undress are dry runs unless you pass --apply.
 Exit codes: 0 = ok, 1 = errors, conflicts or differences, 2 = usage error.`;
 
 export interface DressFlags {
+  /** --target ids, when given. */
+  targets?: string[];
   apply: boolean;
   force: boolean;
   allowDirty: boolean;
@@ -26,11 +29,11 @@ export interface DressFlags {
 
 export type Command =
   | { cmd: 'help' }
-  | { cmd: 'validate'; file: string; json: boolean }
-  | { cmd: 'compile'; file: string; out: string; force: boolean; json: boolean }
+  | { cmd: 'validate'; file: string; json: boolean; targets?: string[] }
+  | { cmd: 'compile'; file: string; out: string; force: boolean; json: boolean; targets?: string[] }
   | ({ cmd: 'dress'; harness: string; target: string } & DressFlags)
-  | ({ cmd: 'undress'; target: string } & Omit<DressFlags, 'set'>)
-  | { cmd: 'diff'; a: string; b: string; json: boolean };
+  | ({ cmd: 'undress'; target: string } & Omit<DressFlags, 'set' | 'targets'>)
+  | { cmd: 'diff'; a: string; b: string; json: boolean; targets?: string[] };
 
 export class UsageError extends Error {}
 
@@ -47,16 +50,17 @@ const OPTIONS = {
   set: { type: 'string', multiple: true },
   harness: { type: 'string' },
   target: { type: 'string' },
+  repo: { type: 'string' },
   help: { type: 'boolean', short: 'h' },
 } as const;
 
 /** Which options each command takes; any other one is a usage error. */
 const ALLOWED: Record<(typeof COMMANDS)[number], ReadonlyArray<keyof typeof OPTIONS>> = {
-  validate: ['json'],
-  compile: ['out', 'force', 'json'],
-  dress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'set', 'harness', 'json'],
+  validate: ['json', 'target'],
+  compile: ['out', 'force', 'json', 'target'],
+  dress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'set', 'harness', 'json', 'target'],
   undress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'json'],
-  diff: ['target', 'json'],
+  diff: ['target', 'repo', 'json'],
 };
 
 function parseSet(list: string[] | undefined): Record<string, string> {
@@ -67,6 +71,17 @@ function parseSet(list: string[] | undefined): Record<string, string> {
     set[kv.slice(0, i)] = kv.slice(i + 1);
   }
   return set;
+}
+
+const KNOWN_TARGETS = ['claude', 'codex', 'pi'];
+
+/** `--target claude,codex` → ids; an unknown id is a usage error. */
+function parseTargets(v: string | undefined): { targets?: string[] } {
+  if (v === undefined) return {};
+  const ids = v.split(',').map((x) => x.trim()).filter(Boolean);
+  if (!ids.length) throw new UsageError(`--target needs one or more of: ${KNOWN_TARGETS.join(', ')} (comma-separated).`);
+  for (const id of ids) if (!KNOWN_TARGETS.includes(id)) throw new UsageError(`--target: "${id}" is not a target. Use one or more of: ${KNOWN_TARGETS.join(', ')}.`);
+  return { targets: [...new Set(ids)] };
 }
 
 function count(what: string, n: number, want: string): never {
@@ -94,11 +109,11 @@ export function parseCommand(argv: string[]): Command {
   switch (cmd) {
     case 'validate':
       if (p.length !== 1) count('validate', p.length, 'one workflow.json');
-      return { cmd, file: p[0]!, json };
+      return { cmd, file: p[0]!, json, ...parseTargets(o.target) };
     case 'compile':
       if (p.length !== 1) count('compile', p.length, 'one workflow.json');
       if (!o.out) throw new UsageError('compile needs --out <dir>: the folder to write the harness into.');
-      return { cmd, file: p[0]!, out: o.out, force: !!o.force, json };
+      return { cmd, file: p[0]!, out: o.out, force: !!o.force, json, ...parseTargets(o.target) };
     case 'dress': {
       const want = o.harness ? 1 : 2;
       if (p.length !== want) count('dress', p.length, o.harness ? 'one target repo' : 'a harness (folder or workflow.json) and a target repo');
@@ -111,6 +126,7 @@ export function parseCommand(argv: string[]): Command {
         allowDirty: !!o['allow-dirty'],
         noGit: !!o['no-git'],
         set: parseSet(o.set),
+        ...parseTargets(o.target),
       };
     }
     case 'undress':
@@ -122,12 +138,15 @@ export function parseCommand(argv: string[]): Command {
         allowDirty: !!o['allow-dirty'],
         noGit: !!o['no-git'],
       };
-    case 'diff':
-      if (o.target) {
-        if (p.length !== 1) count('diff --target', p.length, 'one harness (folder or workflow.json)');
-        return { cmd: 'dress', harness: p[0]!, target: o.target, json, apply: false, force: false, allowDirty: false, noGit: false, set: {} };
+    case 'diff': {
+      // `diff <a> --target <repo>` (one harness) is the older spelling of --repo
+      const repo = o.repo ?? (p.length === 1 ? o.target : undefined);
+      if (repo !== undefined) {
+        if (p.length !== 1) count('diff --repo', p.length, 'one harness (folder or workflow.json)');
+        return { cmd: 'dress', harness: p[0]!, target: repo, json, apply: false, force: false, allowDirty: false, noGit: false, set: {}, ...(o.repo !== undefined ? parseTargets(o.target) : {}) };
       }
       if (p.length !== 2) count('diff', p.length, 'two harnesses (folders or workflow.json files)');
-      return { cmd, a: p[0]!, b: p[1]!, json };
+      return { cmd, a: p[0]!, b: p[1]!, json, ...parseTargets(o.target) };
+    }
   }
 }

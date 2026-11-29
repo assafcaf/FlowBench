@@ -11,21 +11,27 @@ import { Ctx } from './context.js';
 import { checkNesting } from './nesting.js';
 import { checkEmitted, checkReferences, checkUnique } from './references.js';
 import { checkStructure } from './structure.js';
+import { checkTargets } from './targets.js';
 
 export { RULES, KNOWN_TOOLS, type RuleInfo } from './rules.js';
 export { MAX_ATTEMPTS, MAX_DEPTH, MAX_FANOUT } from './connections.js';
 export { emittedNames } from './references.js';
 
 /** Parse (S0) then validate. */
-export function validate(input: unknown): Diagnostic[] {
+export function validate(input: unknown, opts: ValidateOptions = {}): Diagnostic[] {
   const parsed = parseWorkflow(input);
   if (!parsed.ok) return parsed.diagnostics;
-  return validateWorkflow(parsed.value);
+  return validateWorkflow(parsed.value, opts);
+}
+
+export interface ValidateOptions {
+  /** Target ids that replace the file's `harness.targets` (the CLI's --target). */
+  targets?: readonly string[];
 }
 
 /** Semantic rules only, for a value already known to match the schema. */
-export function validateWorkflow(file: WorkflowFile): Diagnostic[] {
-  const ctx = new Ctx(file);
+export function validateWorkflow(file: WorkflowFile, opts: ValidateOptions = {}): Diagnostic[] {
+  const ctx = new Ctx(file, opts);
   checkUnique(ctx);
   checkReferences(ctx);
   checkEmitted(ctx);
@@ -33,6 +39,7 @@ export function validateWorkflow(file: WorkflowFile): Diagnostic[] {
   checkConnections(ctx);
   checkNesting(ctx);
   checkContent(ctx);
+  checkTargets(ctx);
   return sortDiagnostics(ctx, ctx.diags);
 }
 

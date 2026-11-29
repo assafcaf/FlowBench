@@ -38,18 +38,36 @@ export function readWorkflow(file: string): { ok: true; json: unknown } | { ok: 
 export type Loaded = { ok: true; tree: FileTree; from: 'workflow' | 'harness' } | { ok: false; diagnostics: Diagnostic[] };
 
 /** A harness folder as it is on disk, or a workflow.json compiled in memory. */
-export function loadTree(path: string): Loaded {
+export function loadTree(path: string, targets?: string[]): Loaded {
   if (isDir(path)) {
+    let tree: FileTree;
     try {
-      return { ok: true, tree: readHarness(path), from: 'harness' };
+      tree = readHarness(path);
     } catch (e) {
       throw new InputError(`${(e as Error).message} Give a folder written by \`flowbench compile\`, or a workflow.json.`, 1);
     }
+    if (targets) {
+      const have = harnessTargets(tree);
+      if ([...have].sort().join(',') !== [...targets].sort().join(','))
+        throw new InputError(`${path} was compiled for ${have.join(', ')}, not ${targets.join(', ')}. Compile it again with --target ${targets.join(',')}, or give the workflow.json.`);
+    }
+    return { ok: true, tree, from: 'harness' };
   }
   const r = readWorkflow(path);
   if (!r.ok) return r;
-  const c = compile(r.json, { kit: KIT, compilerVersion: COMPILER_VERSION });
+  const c = compile(r.json, { kit: KIT, compilerVersion: COMPILER_VERSION, ...(targets ? { targets } : {}) });
   return c.ok && c.tree ? { ok: true, tree: c.tree, from: 'workflow' } : { ok: false, diagnostics: c.diagnostics };
+}
+
+/** The targets a compiled harness is for (its harness.lock.json; older harnesses: claude). */
+export function harnessTargets(tree: FileTree): string[] {
+  try {
+    const lock = JSON.parse(tree.files.find((f) => f.path === 'harness.lock.json')?.content ?? '{}') as { targets?: unknown };
+    if (Array.isArray(lock.targets) && lock.targets.every((t) => typeof t === 'string')) return lock.targets as string[];
+  } catch {
+    /* readHarness already refused bad JSON */
+  }
+  return ['claude'];
 }
 
 function pruneDirs(root: string, rel: string): void {

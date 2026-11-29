@@ -46,6 +46,13 @@ export const RULE_HELP: Record<string, RuleHelp> = {
   F14: { why: 'Claude Code needs a model it knows.', fix: 'sonnet, opus, haiku, inherit, or a claude-… id.' },
   F15: { why: 'An unknown tool name or hook event does nothing.', fix: 'Use a Claude Code tool name or mcp__server__tool. Warning only.' },
   F16: { why: 'This version has no scheduler.', fix: 'Nothing to do: it compiles as a manual command. Warning only.' },
+  T1: { why: 'A harness compiles for claude, codex and pi only, each once; agent models are keyed by those ids.', fix: 'set_harness targets with ids from claude, codex, pi; fix the keys of the agent\'s models.' },
+  T2: { why: 'Without a model for a target, that CLI runs the agent on its own default model.', fix: 'Add the agent\'s model to the target\'s models map, or set agent.models.<target>. Warning only.' },
+  T3: { why: 'A tool that has no counterpart on a target is dropped there.', fix: 'Accept it, or remove the tool from the agent. Warning only.' },
+  T4: { why: 'Some targets cannot enforce some permission rules (path rules on Codex); there the rule is advice in the agent\'s prompt.', fix: 'Accept it, or guard the path another way (a hook script). Warning only.' },
+  T5: { why: 'A feature (memory, a hook event, live messages, JSON item lists) has no counterpart on a target.', fix: 'Accept the degraded behaviour, or remove the feature. Warning only.' },
+  T6: { why: 'Claude runs agent steps as native subagents; Codex and Pi run them through fb.sh dispatch, which cannot run a dispatched nested workflow.', fix: 'Remove orchestration from the target, or hand off to the Workflow block instead of dispatching it.' },
+  T7: { why: 'A name a target already uses (a Codex built-in agent, a Pi command) would be shadowed.', fix: 'set_harness namespace, or rename the entity. Warning only.' },
   F17: { why: 'A message to a step that may already have finished only waits in the channel.', fix: 'Send it to a step that runs at the same time or later, or make them peers. Warning only.' },
 };
 

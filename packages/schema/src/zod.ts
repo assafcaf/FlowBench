@@ -20,6 +20,7 @@ import type {
   EndStep,
   GateStep,
   HarnessMeta,
+  TargetConfig,
   HookDef,
   Layout,
   Library,
@@ -97,6 +98,7 @@ export const AgentDefSchema = z.strictObject({
   workspace: z.enum(['shared', 'worktree', 'readonly']).optional(),
   memory: z.enum(['none', 'project', 'user', 'local']).optional(),
   files: z.array(BundledFileSchema).optional(),
+  models: z.record(z.string(), z.string()).optional(),
 }) satisfies z.ZodType<AgentDef>;
 
 export const SkillDefSchema = z.strictObject({
@@ -264,11 +266,19 @@ export const WorkflowSchema = z.strictObject({
   layout: LayoutSchema.optional(),
 }) satisfies z.ZodType<Workflow>;
 
+export const TargetConfigSchema = z.strictObject({
+  id: z.string().min(1),
+  orchestration: z.enum(['native', 'exec']).optional(),
+  models: z.record(z.string(), z.string()).optional(),
+  effort: z.partialRecord(z.enum(['low', 'medium', 'high', 'xhigh', 'max']), z.string()).optional(),
+}) satisfies z.ZodType<TargetConfig>;
+
 export const HarnessMetaSchema = z.strictObject({
   name: slug(),
   version: z.string().regex(SEMVER_RE, 'must be a semver version such as 0.1.0'),
   description: z.string(),
   namespace: z.string().regex(NAMESPACE_RE, 'must be empty or a short prefix such as "fb-"').optional(),
+  targets: z.array(TargetConfigSchema).optional(),
 }) satisfies z.ZodType<HarnessMeta>;
 
 export const ParamSchema = z.strictObject({

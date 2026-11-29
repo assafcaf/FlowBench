@@ -323,13 +323,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'set_harness',
     title: 'Set harness meta and params',
-    description: 'Change harness name, version, description or namespace (null clears it); upsert params ({name, description, scope: compile|target, value}) used as {{name}} in text; removeParams by name.',
+    description: 'Change harness name, version, description, namespace or targets (null clears it; targets = [{id: claude|codex|pi, models?, effort?}]); upsert params ({name, description, scope: compile|target, value}) used as {{name}} in text; removeParams by name.',
     input: {
       file,
       name: z.string().optional(),
       version: z.string().optional(),
       description: z.string().optional(),
       namespace: z.string().nullable().optional(),
+      targets: z.array(z.object({ id: z.string(), orchestration: z.enum(['native', 'exec']).optional(), models: z.record(z.string(), z.string()).optional(), effort: z.record(z.string(), z.string()).optional() })).nullable().optional(),
       params: z.array(z.object({ name: z.string(), description: z.string(), scope: z.enum(['compile', 'target']), value: z.string().optional() })).optional(),
       removeParams: z.array(z.string()).optional(),
     },

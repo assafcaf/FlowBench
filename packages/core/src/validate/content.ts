@@ -93,8 +93,11 @@ export function checkContent(ctx: Ctx): void {
   const known = (t: string) => t.startsWith('mcp__') || KNOWN_TOOLS.includes(t.replace(/\(.*$/s, '').trim());
   file.library.agents.forEach((ag, i) => {
     const at = (tail: string): DiagnosticTarget => ({ entity: { kind: 'agent', name: ag.name }, pointer: `/library/agents/${i}${tail}` });
-    if (ag.model !== undefined && !MODEL_ALIASES.includes(ag.model) && !MODEL_ID_RE.test(ag.model)) {
-      ctx.report('F14', at('/model'), `Agent "${ag.name}" uses model "${ag.model}". Pick sonnet, opus, haiku, inherit or a claude- model id.`);
+    // the model Claude Code gets (F14 is Claude's rule; other targets map models, T2)
+    const own = ag.models?.claude;
+    const model = own ?? ag.model;
+    if (ctx.targetIds.includes('claude') && model !== undefined && !MODEL_ALIASES.includes(model) && !MODEL_ID_RE.test(model)) {
+      ctx.report('F14', at(own !== undefined ? '/models/claude' : '/model'), `Agent "${ag.name}" uses model "${model}"${own !== undefined ? ' on Claude Code' : ''}. Pick sonnet, opus, haiku, inherit or a claude- model id.`);
     }
     for (const key of ['tools', 'disallowedTools'] as const) {
       (ag[key] ?? []).forEach((t, j) => {

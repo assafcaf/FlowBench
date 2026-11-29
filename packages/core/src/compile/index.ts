@@ -21,18 +21,21 @@ import {
   permissionsOf,
 } from './meta.js';
 import { Model, O } from './model.js';
+import { resolveTargets } from './targets/config.js';
 import { ADAPTERS } from './targets/index.js';
 
 export { Model } from './model.js';
 export { writeJson, tag, Tagged, treeHash } from './files.js';
+export { resolveTargets, targetConfigs, parseTargetList, isTargetId, type ResolvedTarget } from './targets/config.js';
 
 export function compile(input: unknown, opts: CompileOptions): CompileResult {
   const parsed = parseWorkflow(input);
   if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
   const file = parsed.value;
-  const diagnostics = validateWorkflow(file);
+  const diagnostics = validateWorkflow(file, { targets: opts.targets });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
 
+  const targets = resolveTargets(file, opts.targets);
   const m = new Model(file);
   const src = sourceHash(file);
   const kitVersion = opts.kit.version;
@@ -46,7 +49,10 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   for (const s of m.usedScripts) files.push(emitScript(m, s));
   files.push(emitGitignore());
   // each target's own layer
-  for (const t of [ADAPTERS.claude]) files.push(...t.emit(m, { perms }));
+  for (const t of targets) {
+    const a = ADAPTERS[t.id];
+    if (a) files.push(...a.emit(m, { perms }));
+  }
   const config = emitConfig(m);
   if (config) files.push(config);
   const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);

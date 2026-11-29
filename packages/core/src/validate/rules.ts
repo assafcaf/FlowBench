@@ -47,6 +47,8 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F16', 'schedule/event triggers compile as manual commands', 'warning'),
     r('F17', "A message's receiver can be running when it is sent", 'warning'),
     r('F18', 'A step dispatched once per item writes its outputs to paths with {item}', 'warning'),
+    r('T1', 'targets names known targets (claude, codex, pi) without repeats; agent models name known targets'),
+    r('T6', 'The orchestration asked for works on the target'),
     r('F19', 'A script carries its own logic, not only a call to a file the harness does not ship', 'warning'),
   ].map((x) => [x.id, x]),
 );

@@ -385,7 +385,7 @@ function Folder({ d, depth, open, setOpen, touched }: { d: TreeDir; depth: numbe
 function FileRow({ f, depth, on, touched, onOpen }: { f: TreeFile; depth: number; on: boolean; touched: boolean; onOpen: () => void }) {
   return (
     <li role="treeitem" aria-selected={on}>
-      <button type="button" className={`x-item${on ? ' is-on' : ''}${f.mark === '-' ? ' is-gone' : ''}`} style={{ paddingLeft: 8 + depth * 14 }} onClick={onOpen} title={f.entry ? `${f.shown}${f.entry.target ? `  ←  ${f.path}` : ''}` : `${f.shown} (removed)`} data-path={f.path}>
+      <button type="button" className={`x-item${on ? ' is-on' : ''}${f.mark === '-' ? ' is-gone' : ''}`} style={{ paddingLeft: 8 + depth * 14 }} onClick={onOpen} title={f.entry ? `${f.shown}${f.entry.target ? ` · in the harness: ${f.path}` : ''}` : `${f.shown} (removed)`} data-path={f.path}>
         <span className={`x-mark ${MARK_CLASS[f.mark]}`} aria-label={f.mark ? SINCE[f.mark].word : undefined}>
           {f.mark ? SINCE[f.mark].l : ''}
         </span>

@@ -115,17 +115,17 @@ export function parsePlan(text: string): { ok: true; plan: DressPlan } | { ok: f
 /* ───────── display ───────── */
 
 export type Tone = 'done' | 'running' | 'needs' | 'failed' | 'quiet';
-/** `glyph` is the plan's diff mark (Terraform style, ASCII, read in a mono gutter): + ~ - -/+ = ! */
-export const ACTION: Record<DressAction, { word: string; glyph: string; tone: Tone; order: number }> = {
-  conflict: { word: 'Conflict', glyph: '!', tone: 'failed', order: 0 },
-  backup: { word: 'Back up + replace', glyph: '-/+', tone: 'needs', order: 1 },
-  orphan: { word: 'No longer ours · kept', glyph: '·', tone: 'quiet', order: 2 },
-  create: { word: 'Create', glyph: '+', tone: 'done', order: 3 },
-  update: { word: 'Update', glyph: '~', tone: 'running', order: 4 },
-  merge: { word: 'Update · merged', glyph: '~', tone: 'running', order: 5 },
-  delete: { word: 'Delete', glyph: '-', tone: 'failed', order: 6 },
-  keep: { word: 'Keep · yours', glyph: '=', tone: 'quiet', order: 7 },
-  skip: { word: 'Same', glyph: '=', tone: 'quiet', order: 8 },
+/** `mark` is the plan's diff mark (Terraform style, ASCII, read in a mono gutter): + ~ - -/+ = ! */
+export const ACTION: Record<DressAction, { word: string; mark: string; tone: Tone; order: number }> = {
+  conflict: { word: 'Conflict', mark: '!', tone: 'failed', order: 0 },
+  backup: { word: 'Back up + replace', mark: '-/+', tone: 'needs', order: 1 },
+  orphan: { word: 'No longer ours · kept', mark: '·', tone: 'quiet', order: 2 },
+  create: { word: 'Create', mark: '+', tone: 'done', order: 3 },
+  update: { word: 'Update', mark: '~', tone: 'running', order: 4 },
+  merge: { word: 'Update · merged', mark: '~', tone: 'running', order: 5 },
+  delete: { word: 'Delete', mark: '-', tone: 'failed', order: 6 },
+  keep: { word: 'Keep · yours', mark: '=', tone: 'quiet', order: 7 },
+  skip: { word: 'Same', mark: '=', tone: 'quiet', order: 8 },
 };
 
 export const orderSteps = (steps: DressStep[]) => [...steps].sort((a, b) => ACTION[a.action].order - ACTION[b.action].order || (a.path < b.path ? -1 : 1));

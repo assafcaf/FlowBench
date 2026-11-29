@@ -367,7 +367,7 @@ function PreviewStep({ tree, plan, source, onApply }: { tree: FileTree; plan: Dr
               {multiOwner && (i === 0 || ownerOf(rows[i - 1]!.path) !== ownerOf(r.path)) ? <div className="x-owner">{OWNER_TITLE(ownerOf(r.path))}</div> : null}
               <button type="button" className={`x-row${open === r.path ? ' is-on' : ''}`} onClick={() => setOpen(r.path)} title={r.reason}>
                 <b className={`x-op is-${ACTION[r.action].tone}`} aria-hidden>
-                  {ACTION[r.action].glyph}
+                  {ACTION[r.action].mark}
                 </b>
                 <AnyIcon of={fileIcon(r.path)} size={14} className="x-fi" />
                 <code className="x-p">{r.path}</code>
@@ -453,7 +453,7 @@ function SideBySide({ step, yours, ours, known }: { step?: DressStep; yours?: st
         <code>{step.path}</code>
         {note ? <span className="x-snote">{note}</span> : null}
         <span className={`x-act is-${ACTION[step.action].tone}`}>
-          <b aria-hidden>{ACTION[step.action].glyph}</b>
+          <b aria-hidden>{ACTION[step.action].mark}</b>
           {ACTION[step.action].word}
         </span>
       </div>

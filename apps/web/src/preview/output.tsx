@@ -9,7 +9,7 @@ import type { FileTree, WorkflowFile } from '@flowbench/schema';
 import { useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { useVersions } from '../store/versions';
-import { ICON } from '../ui/icons';
+import { Icon } from '../ui/Icon';
 import { diagnose, errorsOf } from '../validate/diagnostics';
 import { shortHash } from './compile';
 import './preview.css';
@@ -71,7 +71,7 @@ export function HarnessId({ id, className = '' }: { id: HarnessIdentity; classNa
         }}
       >
         #{shortHash(id.hash)}
-        {copied ? <span className="x-ok"> {ICON.check} copied</span> : null}
+        {copied ? <span className="x-ok"> <Icon name="check" size={12} /> copied</span> : null}
       </button>
     </span>
   );

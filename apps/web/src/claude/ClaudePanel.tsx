@@ -25,7 +25,7 @@ function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
     const o = p.options.find((x) => x.optionId === p.answer);
     return (
       <p className="x-note">
-        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Draft opened: the changes are in the draft.' : 'Kept view only: nothing was changed.') : <>Asked: {p.title} → {o ? o.name : p.answer}</>}
+        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Draft opened: the changes are in the draft.' : 'Kept view only: nothing was changed.') : <>Asked: {p.title} <Icon name="arrow" size={12} /> {o ? o.name : p.answer}</>}
       </p>
     );
   }

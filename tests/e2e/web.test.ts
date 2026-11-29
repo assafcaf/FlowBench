@@ -203,9 +203,9 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       p.on('pageerror', (e: Error) => errors.push(String(e)));
       await p.goto(base + '#/workflow/ship/build/wave/owner-queue');
       await p.waitForSelector('.fb-side.is-rail .fb-wfbtn');
-      // one button, not one identical glyph per workflow; it wears the open workflow's monogram
+      // one button, not one identical icon per workflow; it names the open workflow's path
       expect(await p.locator('.fb-side .fb-wfbtn').count()).toBe(1);
-      expect((await p.locator('.fb-side .fb-wfbtn .x-mono').textContent())?.trim()).toBe('OQ');
+      expect(await p.locator('.fb-side .fb-wfbtn').getAttribute('aria-label')).toContain('Owner queue');
       // the header's breadcrumb: project › each workflow on the path (monograms left out)
       const crumbs = await p.locator('.fb-ph .x-crumbs .x-c a, .fb-ph .x-crumbs h1').evaluateAll((els: Element[]) =>
         els.map((e) => {

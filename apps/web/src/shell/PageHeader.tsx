@@ -1,16 +1,17 @@
 /**
  * The page header: the one owner of project state (round 3). Breadcrumb (from the project; the
- * last crumb is the page) · status, only when there are problems and not on the canvas, which
- * shows its own · the version chip (`v1 ▾` / `Draft · n changes ▾`) · Edit, or Undo / Redo while
- * drafting · the Assistant · at most one primary. Each fact is said once. Projects and Assistant
- * settings are not in a project: a plain header.
+ * last crumb is the page's title and its only h1) · status, only when there are problems and not
+ * on the canvas, which shows its own · the version chip (`v1 ▾` / `Draft · n changes ▾`) and Edit,
+ * or Undo / Redo while drafting, on pages with something to edit (a quiet version word elsewhere)
+ * · the Assistant · at most one primary. Each fact is said once. Projects and Assistant settings
+ * are not in a project: a plain header. A page that is not there keeps the project's crumb only.
  */
 import { StatusPill } from '../validate/StatusPill';
 import type { Slug } from '@flowbench/schema';
 import type { ReactNode } from 'react';
 import { currentWorkflow, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
-import { href, inProject, workflowHref, type Route } from '../store/route';
+import { href, inProject, isEditable, workflowHref, type Route } from '../store/route';
 import { SaveVersion, VersionControls } from '../claude/draft';
 import { ClaudeToggle } from '../claude/ClaudePanel';
 import { Button } from '../ui/controls';
@@ -19,7 +20,7 @@ import type { IconName } from '../ui/icons';
 import { ENTITY } from '../ui/types';
 import { errorsOf, useDiagnostics } from '../validate/diagnostics';
 import { useTrail } from './WorkflowNav';
-import { isStarted } from './wfTree';
+import { isStarted, unknownWorkflow } from './wfTree';
 
 type Crumb = { label: ReactNode; href: string; title?: string };
 
@@ -31,6 +32,8 @@ const titled = (icon: IconName, text: string): ReactNode => (
   </>
 );
 const libCrumb = (): Crumb => ({ label: titled('library', 'Library'), href: href({ screen: 'library', tab: 'agent' }) });
+// Versions sit under Project settings (the sidebar highlights it there too).
+const setCrumb = (): Crumb => ({ label: titled('settings', 'Project settings'), href: href({ screen: 'project' }) });
 
 function ProjectCrumb() {
   const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
@@ -48,6 +51,8 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
   const wfId = useEditor(currentWorkflow);
   const trail = useTrail();
   const nameOf = (id: Slug) => wfOf(doc, id)?.name ?? id;
+  const missing = useEditor(unknownWorkflow);
+  if (missing) return { crumbs: [], title: 'Nothing here' };
   switch (route.screen) {
     case 'workflow': {
       const started = isStarted(doc, wfId);
@@ -93,10 +98,10 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
     case 'project':
       return { crumbs: [], title: titled('settings', 'Project settings') };
     case 'versions':
-      return { crumbs: [], title: titled('versions', 'Versions') };
+      return { crumbs: [setCrumb()], title: 'Versions' };
     case 'version':
       return {
-        crumbs: [{ label: 'Versions', href: href({ screen: 'versions' }) }],
+        crumbs: [setCrumb(), { label: 'Versions', href: href({ screen: 'versions' }) }],
         title: route.vs !== undefined ? `v${route.n} vs v${route.vs}` : `v${route.n}`,
       };
     case 'projects':
@@ -113,7 +118,8 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
 function NextStep({ route }: { route: Route }) {
   const drafting = useEditor((s) => !!s.draft);
   const errs = errorsOf(useDiagnostics()).length;
-  if (drafting) return <SaveVersion />;
+  // Save version where the draft is edited; an output page (Compile, Dress, Versions) keeps its own.
+  if (drafting) return isEditable(route) ? <SaveVersion /> : null;
   if (route.screen !== 'workflow' && route.screen !== 'home') return null;
   return (
     <Button kind="primary" disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'compile' }))} title={errs ? 'Fix the errors first' : undefined}>
@@ -127,6 +133,7 @@ export function PageHeader() {
   const scoped = inProject(route);
   const { crumbs, title } = useTitle(route);
   const drafting = useEditor((s) => !!s.draft);
+  const missing = useEditor(unknownWorkflow) || route.screen === 'notfound';
   return (
     <header className={`fb-head fb-ph${scoped ? ' is-project' : ' is-plain'}${drafting ? ' is-draft' : ''}`}>
       <nav className="x-crumbs" aria-label="You are here">
@@ -150,7 +157,7 @@ export function PageHeader() {
         ))}
         <h1 aria-current="page">{title}</h1>
       </nav>
-      {scoped ? (
+      {scoped && !missing ? (
         <div className="x-acts">
           {/* the canvas shows status on its own route */}
           {route.screen === 'workflow' ? null : <StatusPill />}

@@ -1,5 +1,5 @@
 /* Project home (round 2). Tokens only. Surfaces group; layout never gets a border, objects do. */
-.fb-home { max-width: 1240px; padding: var(--sp-6) var(--sp-8) var(--sp-10); display: flex; flex-direction: column; gap: var(--sp-6); }
+.fb-home { box-sizing: border-box; width: 100%; max-width: 1440px; margin: 0 auto; padding: var(--sp-6) var(--sp-8) var(--sp-10); display: flex; flex-direction: column; gap: var(--sp-6); }
 .fb-home h2 { font: var(--text-heading); margin: 0; }
 .fb-home h2 a { color: inherit; text-decoration: none; }
 .fb-home h2 a:hover { text-decoration: underline; text-underline-offset: 3px; }
@@ -75,7 +75,7 @@
 .fb-home .x-pb.is-warn { color: var(--needs-fg); background: var(--needs-bg); }
 
 /* sub-workflows nested under their caller, as smaller cards */
-.fb-home .x-subs { list-style: none; margin: var(--sp-2) 0 0; padding: 0 0 0 var(--sp-6); display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--sp-2); position: relative; }
+.fb-home .x-subs { list-style: none; margin: var(--sp-2) 0 0; padding: 0 0 0 var(--sp-6); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2); position: relative; }
 .fb-home .x-subs::before { content: ""; position: absolute; left: var(--sp-3); top: 0; bottom: var(--sp-4); width: 1px; background: var(--line-strong); }
 .fb-home .x-subs.is-flat { padding-left: 0; }
 .fb-home .x-subs.is-flat::before { display: none; }
@@ -147,3 +147,9 @@
   .fb-home .x-first { flex-direction: column; align-items: stretch; }
   .fb-home .x-id { flex-wrap: wrap; }
 }
+
+/* The side column holds objects too: each section is a panel, like the workflow cards (owner, 2026-11-29: it floated). */
+.fb-home .x-side > section { padding: var(--sp-4); border-radius: var(--r-lg); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line); }
+.fb-home .x-side { gap: var(--sp-5); }
+.fb-home .x-body { grid-template-columns: minmax(0, 1fr) 340px; gap: var(--sp-6); }
+.fb-home .x-side { margin-top: calc(26px + var(--sp-3)); }

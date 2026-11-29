@@ -89,7 +89,9 @@ export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, 
     // Room for names: tiles further apart than a short word.
     const xs = [...map.values()].map((p) => p.x).sort((a, b) => a - b);
     const gap = xs.slice(1).reduce((m, x, i) => Math.min(m, x - xs[i]! || Infinity), Infinity);
-    return { map, names: !!labels && gap > 56 };
+    // A name gets the room to the next column (about 6.5 px a character at 11 px).
+    const chars = Math.floor((Math.min(gap, 140) - 8) / 6.5);
+    return { map, names: !!labels && chars >= 4, chars };
   }, [workflow, width, height, labels]);
 
   if (!workflow.steps.length) return null;
@@ -135,7 +137,7 @@ export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, 
             </foreignObject>
             {g.names ? (
               <text className="x-l" x={half} y={NODE + 12} textAnchor="middle">
-                {s.name.length > 14 ? `${s.name.slice(0, 13)}…` : s.name}
+                {s.name.length > g.chars ? `${s.name.slice(0, g.chars - 1)}…` : s.name}
               </text>
             ) : null}
           </g>

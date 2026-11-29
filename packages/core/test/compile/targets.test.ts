@@ -1,10 +1,10 @@
 /** Target adapters: model lookup, Bash rules, and the emitted files checked by the real tools
  *  when they are installed (codex execpolicy, shellcheck). */
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compile } from '../../src/index.js';
 import { bashPrefix, modelFor } from '../../src/compile/targets/exec.js';
@@ -69,11 +69,58 @@ describe('codex', () => {
 });
 
 describe('launchers', () => {
-  it.each([['codex']])('%s: the launcher is shellcheck-clean', (t) => {
+  it.each([['codex'], ['pi']])('%s: the launcher is shellcheck-clean', (t) => {
     if (!has('shellcheck')) return;
     const f = join(tmp, `${t}-launch.sh`);
     writeFileSync(f, fileOf([t], `payload/flowbench/targets/${t}/launch.sh`));
     const r = spawnSync('shellcheck', ['-s', 'bash', '-S', 'warning', f], { encoding: 'utf8' });
     expect(r.stdout + r.stderr).toBe('');
+  });
+});
+
+describe('pi guard extension', () => {
+  const src = fileOf(['pi'], 'payload/pi/extensions/flowbench-guard.ts');
+  const PI = '/opt/node22/lib/node_modules/@earendil-works/pi-coding-agent';
+  const piDir = (() => {
+    const r = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
+    const d = join(r.stdout.trim(), '@earendil-works/pi-coding-agent');
+    return existsSync(d) ? d : existsSync(PI) ? PI : undefined;
+  })();
+
+  it.skipIf(!piDir)('type-checks against the installed pi package', () => {
+    const d = mkdtempSync(join(tmpdir(), 'fb-guard-'));
+    mkdirSync(join(d, 'node_modules/@earendil-works'), { recursive: true });
+    symlinkSync(piDir!, join(d, 'node_modules/@earendil-works/pi-coding-agent'), 'dir');
+    symlinkSync(fileURLToPath(new URL('../../../../node_modules/@types', import.meta.url)), join(d, 'node_modules/@types'), 'dir');
+    writeFileSync(join(d, 'guard.ts'), src);
+    writeFileSync(join(d, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: 'nodenext', moduleResolution: 'nodenext', target: 'es2022', skipLibCheck: true, types: ['node'] }, files: ['guard.ts'] }));
+    const tsc = fileURLToPath(new URL('../../../../node_modules/typescript/bin/tsc', import.meta.url));
+    const r = spawnSync(process.execPath, [tsc, '-p', d], { encoding: 'utf8' });
+    rmSync(d, { recursive: true, force: true });
+    expect(r.stdout + r.stderr).toBe('');
+  });
+
+  it('blocks deny rules, asks for ask rules (blocks them with no UI) and leaves the rest to Pi', async () => {
+    const f = join(tmp, 'guard.ts');
+    writeFileSync(f, src);
+    const mod = (await import(pathToFileURL(f).href)) as {
+      default: (pi: unknown) => void;
+      RULES: { ask: unknown[] };
+    };
+    mod.RULES.ask.push({ tool: 'Bash', tokens: ['npm', 'publish'], exact: false, rule: 'Bash(npm publish *)' });
+    const handlers: Record<string, (e: unknown, c: unknown) => Promise<{ block?: boolean; reason?: string } | undefined>> = {};
+    mod.default({ on: (ev: string, h: (typeof handlers)[string]) => (handlers[ev] = h) });
+    const asked: string[] = [];
+    const ctx = (hasUI: boolean, yes = true) => ({ cwd: tmp, hasUI, ui: { confirm: async (_t: string, m: string) => (asked.push(m), yes) } });
+    const call = (toolName: string, input: Record<string, unknown>, c = ctx(false)) => handlers.tool_call!({ toolName, input }, c);
+    expect(await call('bash', { command: 'git status && git push origin main' })).toMatchObject({ block: true, reason: expect.stringContaining('Bash(git push *)') });
+    expect(await call('edit', { path: '.flowbench/manifest.json' })).toMatchObject({ block: true, reason: expect.stringContaining('Edit(.flowbench/**)') });
+    expect(await call('write', { path: join(tmp, '.flowbench/x.md') })).toMatchObject({ block: true });
+    expect(await call('edit', { path: 'src/app.ts' })).toBeUndefined();
+    expect(await call('bash', { command: 'npm test' })).toBeUndefined();
+    expect(await call('bash', { command: 'npm publish --dry-run' })).toMatchObject({ block: true, reason: expect.stringContaining('nobody can be asked') });
+    expect(await call('bash', { command: 'npm publish' }, ctx(true, true))).toBeUndefined();
+    expect(await call('bash', { command: 'npm publish' }, ctx(true, false))).toMatchObject({ block: true });
+    expect(asked).toEqual(['Allow Bash(npm publish *)?', 'Allow Bash(npm publish *)?']);
   });
 });

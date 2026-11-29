@@ -296,7 +296,7 @@ describe('kit 0.3 → 0.4: the runtime moves from .claude/flowbench/ to .flowben
   });
 });
 
-describe('dress with two targets (claude + codex)', () => {
+describe('dress with several targets', () => {
   const MULTI = join(ROOT, 'fixtures/pad-like/workflow.targets.json');
   const USER_AGENTS_MD = '# Agents\n\nUse pnpm.\n';
   const USER_CODEX_TOML = '[features]\nweb_search = true\n';
@@ -349,7 +349,7 @@ describe('dress with two targets (claude + codex)', () => {
     expect(strays(dir)).toBe('');
   });
 
-  it('with a stub codex on PATH, fb.sh dispatch takes a run to done', () => {
+  it.each([['codex'], ['pi']])('with a stub %s on PATH, fb.sh dispatch takes a run to done', (target) => {
     // a two-step workflow: an agent step, then the End
     const wf = JSON.parse(read(ROOT, 'fixtures/invalid/c2-loop-without-max-attempts.json')) as {
       harness: Record<string, unknown>;
@@ -359,19 +359,19 @@ describe('dress with two targets (claude + codex)', () => {
     w.steps = w.steps.filter((s) => s.id !== 'approve');
     for (const s of w.steps) delete s.doneWhen;
     w.connections = [w.connections[0]!, { id: 'c2', kind: 'handoff', from: { step: 'plan', port: 'plan' }, to: { step: 'done', port: 'plan' } } as never];
-    wf.harness.targets = [{ id: 'codex', models: { sonnet: 'gpt-5.5' } }];
+    wf.harness.targets = [{ id: target, models: { sonnet: target === 'codex' ? 'gpt-5.5' : 'anthropic/claude-sonnet-4-5' } }];
     const src = join(tmp('wf'), 'workflow.json');
     writeFileSync(src, JSON.stringify(wf, null, 2));
     const { dir } = userRepo();
     const d = dress(src, dir);
     expect(d.code, JSON.stringify(d.json)).toBe(0);
-    commit(dir, 'dressed for codex');
+    commit(dir, `dressed for ${target}`);
     const bin = tmp('bin');
-    writeFileSync(
-      join(bin, 'codex'),
-      '#!/usr/bin/env bash\no=""; prev=""\nfor a in "$@"; do [ "$prev" = -o ] && o="$a"; prev="$a"; done\ncat >/dev/null\necho \'{"type":"thread.started","thread_id":"t1"}\'\ninst="${FLOWBENCH_STEP#*.}"\nprintf \'REPORT %s DONE\\n\' "$inst" >"$o"\n',
-      { mode: 0o755 },
-    );
+    const stub =
+      target === 'codex'
+        ? '#!/usr/bin/env bash\no=""; prev=""\nfor a in "$@"; do [ "$prev" = -o ] && o="$a"; prev="$a"; done\ncat >/dev/null\necho \'{"type":"thread.started","thread_id":"t1"}\'\ninst="${FLOWBENCH_STEP#*.}"\nprintf \'REPORT %s DONE\\n\' "$inst" >"$o"\n'
+        : '#!/usr/bin/env bash\ninst="${FLOWBENCH_STEP#*.}"\nprintf \'Done.\\nREPORT %s DONE\\n\' "$inst"\n';
+    writeFileSync(join(bin, target), stub, { mode: 0o755 });
     const env = { ...process.env, PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}` };
     const fbsh = (...a: string[]) => spawnSync('bash', [FB_SH, ...a], { cwd: dir, encoding: 'utf8', env });
     const start = fbsh('run-start', 'start');

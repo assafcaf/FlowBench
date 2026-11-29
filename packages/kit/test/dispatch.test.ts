@@ -219,3 +219,44 @@ describe('fb.sh dispatch with the compiled Codex launcher', () => {
     expect(readFileSync(conc + '.args', 'utf8').trim().split('\n').at(-1)).toMatch(/^exec resume --json .* th-1 -$/);
   });
 });
+
+/** A stub `pi`: records its arguments; prints the REPORT line as its final message on stdout. */
+const PI_STUB = `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$CONC.args"
+last=""; for a in "$@"; do last="$a"; done
+inst="\${FLOWBENCH_STEP#*.}"; inst="\${inst//./-}"
+case "$last" in *ASKME*) printf 'REPORT %s ASK which database?\\n' "$inst" ;; Postgres*) printf 'REPORT %s DONE after %s\\n' "$inst" "$(printf '%s' "$last" | head -n 1)" ;; *) printf 'REPORT %s DONE\\n' "$inst" ;; esac
+`;
+
+describe('fb.sh dispatch with the compiled Pi launcher', () => {
+  it('runs pi -a -p with the role, model, thinking, tools and one session per step, which --answer resumes', () => {
+    const src = JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/pad-like/workflow.targets.json'), 'utf8')) as unknown;
+    const r = compile(src, { kit: KIT, compilerVersion: '0.1.0', targets: ['pi'] });
+    expect(r.ok).toBe(true);
+    const d = gitRepo({ 'README.md': '# t\n', '.gitignore': '.work/\n' });
+    const locked: Array<{ path: string; sha256: string; policy: string }> = [];
+    for (const f of r.tree!.files) {
+      const to = targetOf(f.path);
+      if (!to || !to.startsWith('.flowbench/')) continue;
+      writeFile(d, to, f.content, f.executable);
+      locked.push({ path: to, sha256: sha(f.content), policy: 'managed' });
+    }
+    writeFile(d, '.flowbench/lock.json', JSON.stringify({ format: 'flowbench.lock/v2', files: locked }, null, 2) + '\n');
+    git(d, 'add', '-A');
+    git(d, 'commit', '-q', '-m', 'dress');
+    const bin = tempDir('bin');
+    writeFile(bin, 'pi', PI_STUB, true);
+    const conc = join(tempDir('conc'), 'c').replace(/\\/g, '/');
+    const env = { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, CONC: conc };
+    const id = start(d, env);
+    const job = '.flowbench/jobs/ship/spec.md';
+    expect(fbe(d, env, 'dispatch', id, 'ship.spec', 'spec-writer', job).lines).toEqual(['REPORT spec DONE']);
+    const sid = `${id}-ship.spec`.replace(/[^A-Za-z0-9._-]/g, '-');
+    const args = readFileSync(conc + '.args', 'utf8').trim().split('\n');
+    expect(args[0]).toMatch(new RegExp(`^-a -p --session-dir \\S+/sessions/ship\\.spec/pi --session-id ${sid.replace(/\./g, '\\.')} --append-system-prompt \\S+/\\.flowbench/agents/spec-writer\\.md --model anthropic/claude-opus-4-5 --thinking medium --tools read,grep,find,write,bash -- Run ${id}\\. Job: `));
+    expect(sess(d, id, 'ship.spec', 'session').trim()).toBe(sid);
+    expect(fbe(d, env, 'dispatch', id, 'ship.spec', 'spec-writer', job, '--line', 'ASKME').last).toBe('REPORT spec ASK which database?');
+    expect(fbe(d, env, 'dispatch', id, 'ship.spec', 'spec-writer', job, '--answer', 'Postgres').last).toBe('REPORT spec DONE after Postgres');
+    expect(readFileSync(conc + '.args', 'utf8').split(`--session-id ${sid} `)).toHaveLength(4);
+  });
+});

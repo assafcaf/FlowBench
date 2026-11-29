@@ -1,14 +1,76 @@
-/** Right panel (340 px): the selected block or wire, else the workflow. Tabs Details | Problems. */
+/**
+ * Right panel: the selected block or connection, else the workflow. Tabs Details | Problems.
+ * The lock is designed, not explained (lock.tsx); focus never drops to the page after a pick, an
+ * add, Edit or a delete (accessibility F3); F6 reaches this panel from anywhere in the editor.
+ */
+import type { Slug } from '@flowbench/schema';
+import { useEffect, useRef } from 'react';
+import { deleteSelection } from '../canvas/actions';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
 import { Segmented } from '../ui/controls';
-import { STEP, WIRE } from '../ui/types';
+import { editThen } from '../ui/editGate';
+import { ICON } from '../ui/icons';
+import { STEP } from '../ui/types';
 import { forConnection, forStep, useDiagnostics } from '../validate/diagnostics';
 import { ProblemList } from '../validate/ProblemList';
-import { deleteSelection } from '../canvas/actions';
 import { ConnectionDetails } from './ConnectionDetails';
+import { KIND_WORD } from './connect';
+import { LockedBar, lockGuard, useLockedFields, useRegionKeys } from './lock';
 import { StepDetails } from './StepDetails';
+import { WireGlyph } from './WireGlyph';
 import { WorkflowDetails } from './WorkflowDetails';
+import './inspector.css';
+
+const KIND_WORD_STEP = (k: keyof typeof STEP) => (k === 'workflow' ? 'Sub-workflow' : STEP[k].word);
+
+/** Focus the inspector's Name field (after a block is added). */
+export function focusInspectorName(): void {
+  requestAnimationFrame(() => {
+    const el = document.querySelector<HTMLInputElement>('.fb-inspector .x-name input');
+    if (el) {
+      el.focus();
+      el.select();
+    }
+  });
+}
+
+const lost = () => !document.activeElement || document.activeElement === document.body || !document.activeElement.isConnected;
+
+/** Where focus goes when the Picker closes or a block is added: never the page body. */
+function useFocusFlow(): void {
+  useEffect(() => {
+    const store = editor();
+    let opener: HTMLElement | null = null;
+    let before = new Set<Slug>();
+    const stepsNow = () => new Set((wfOf(store.getState().doc, currentWorkflow(store.getState()))?.steps ?? []).map((s) => s.id));
+    return store.subscribe((s, p) => {
+      if (s.ui.picker && !p.ui.picker) {
+        opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        before = stepsNow();
+      }
+      const sel = s.ui.selection;
+      const fresh = sel?.kind === 'step' && sel !== p.ui.selection && !(wfOf(p.doc, currentWorkflow(p))?.steps.some((x) => x.id === sel.id)) && !!wfOf(s.doc, currentWorkflow(s))?.steps.some((x) => x.id === sel.id);
+      if (!s.ui.picker && p.ui.picker) {
+        const o = opener;
+        requestAnimationFrame(() => {
+          if (!lost()) return;
+          const now = store.getState().ui.selection;
+          const madeNew = now?.kind === 'step' && !before.has(now.id);
+          if (madeNew) return focusInspectorName();
+          if (o?.isConnected) return o.focus();
+          document.querySelector<HTMLElement>('.fb-inspector h2')?.focus();
+        });
+      } else if (fresh && !s.ui.picker) {
+        // A block added without a picker (Trigger, Gate, End): name it next.
+        const from = document.activeElement;
+        requestAnimationFrame(() => {
+          if (lost() || from?.closest('.fb-left')) focusInspectorName();
+        });
+      }
+    });
+  }, []);
+}
 
 export function Inspector() {
   const doc = useEditor((s) => s.doc);
@@ -17,6 +79,10 @@ export function Inspector() {
   const tab = useEditor((s) => s.ui.inspectorTab);
   const editing = useEditor((s) => !!s.draft);
   const diags = useDiagnostics();
+  const body = useRef<HTMLDivElement>(null);
+  useLockedFields(body, !editing);
+  useRegionKeys();
+  useFocusFlow();
   const wf = wfOf(doc, wfId);
   const step = sel?.kind === 'step' ? wf?.steps.find((s) => s.id === sel.id) : undefined;
   const conn = sel?.kind === 'connection' ? wf?.connections.find((c) => c.id === sel.id) : undefined;
@@ -24,34 +90,51 @@ export function Inspector() {
   const probs = step ? forStep(diags, wfId, step.id, conns) : conn ? forConnection(diags, wfId, conn.id) : diags.filter((d) => d.at.workflow === wfId || d.at.workflow === undefined);
   const nErr = probs.filter((d) => d.level === 'error').length;
   const k = step ? STEP[step.kind] : undefined;
+  const nameOf = (id: Slug) => wf?.steps.find((s) => s.id === id)?.name ?? 'missing block';
+  const title = step?.name ?? (conn ? `${nameOf(conn.from.step)} → ${nameOf(conn.to.step)}` : (wf?.name ?? ''));
 
   return (
-    <aside className="fb-inspector" aria-label="Inspector">
+    <aside className="fb-inspector fb-insp" aria-label="Inspector" aria-keyshortcuts="F6">
       <header>
         <div className="x-kind">
-          {k ? (
+          {k && step ? (
             <>
               <span className="x-g" style={{ color: k.hue }} aria-hidden>
                 {k.glyph}
               </span>
-              {k.word}
+              {KIND_WORD_STEP(step.kind)}
             </>
           ) : conn ? (
-            <>{WIRE[conn.kind].word} connection</>
+            <>
+              <WireGlyph kind={conn.kind} word={false} /> {KIND_WORD[conn.kind]} connection
+            </>
           ) : (
-            <>Workflow</>
+            <>{wf && wf.id !== doc.root && !wf.steps.some((s) => s.kind === 'trigger' && s.on !== 'called') ? 'Sub-workflow' : 'Workflow'}</>
           )}
         </div>
-        <h2 title={step?.name ?? wf?.name}>{step?.name ?? (conn ? `${wf?.steps.find((s) => s.id === conn.from.step)?.name ?? '?'} → ${wf?.steps.find((s) => s.id === conn.to.step)?.name ?? '?'}` : wf?.name)}</h2>
+        <h2 tabIndex={-1}>{title}</h2>
         {step || conn ? (
           <div className="x-acts">
             {step ? (
-              <button type="button" className="fb-btn is-quiet is-small" disabled={!editing} title={editing ? 'Delete this block (Delete key)' : 'Press ✎ Edit at the top first'} onClick={deleteSelection}>
+              <button
+                type="button"
+                className="fb-btn is-quiet is-small"
+                aria-keyshortcuts="Delete"
+                onClick={() =>
+                  editThen(() => {
+                    deleteSelection();
+                    requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-inspector h2')?.focus());
+                  })
+                }
+              >
                 Delete
               </button>
             ) : null}
-            <button type="button" className="fb-btn is-quiet is-small" aria-label="Close" title="Show the workflow (Esc)" onClick={() => editor().getState().select(null)}>
-              ✕
+            <button type="button" className="fb-btn is-quiet is-small" aria-label="Close: show the workflow" aria-keyshortcuts="Escape" onClick={() => {
+              editor().getState().select(null);
+              requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-inspector h2')?.focus());
+            }}>
+              {ICON.close}
             </button>
           </div>
         ) : null}
@@ -67,18 +150,21 @@ export function Inspector() {
           ]}
         />
       </div>
-      <div className="x-body">
+      <div className="x-body" ref={body} {...lockGuard(!editing && tab === 'details')}>
+        {!editing && tab === 'details' ? <LockedBar panel={body} /> : null}
         {tab === 'details' && probs.length > 0 && (step || conn) ? (
           <button type="button" className={`fb-callout is-btn ${nErr ? 'is-err' : 'is-warn'}`} onClick={() => editor().getState().setUi({ inspectorTab: 'problems' })}>
-            {nErr ? `✗ ${nErr} error${nErr > 1 ? 's' : ''}` : `! ${probs.length} warning${probs.length > 1 ? 's' : ''}`} on this {step ? 'block' : 'connection'} · Show
+            {nErr ? `${ICON.error} ${nErr} error${nErr > 1 ? 's' : ''}` : `${ICON.warn} ${probs.length} warning${probs.length > 1 ? 's' : ''}`} on this {step ? 'block' : 'connection'} · Show
           </button>
         ) : null}
         {tab === 'problems' ? (
           <ProblemList items={probs} showWorkflow={false} empty={step ? 'No problems on this block.' : conn ? 'No problems on this connection.' : 'No problems in this workflow.'} />
+        ) : step ? (
+          <StepDetails key={step.id} doc={doc} wf={wfId} step={step} />
+        ) : conn ? (
+          <ConnectionDetails key={conn.id} doc={doc} wf={wfId} conn={conn} />
         ) : (
-          <fieldset className="fb-lockset" disabled={!editing}>
-            {step ? <StepDetails key={step.id} doc={doc} wf={wfId} step={step} /> : conn ? <ConnectionDetails key={conn.id} doc={doc} wf={wfId} conn={conn} /> : <WorkflowDetails doc={doc} wf={wfId} />}
-          </fieldset>
+          <WorkflowDetails doc={doc} wf={wfId} />
         )}
       </div>
     </aside>

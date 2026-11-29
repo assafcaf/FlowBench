@@ -23,7 +23,7 @@
 - `path <run> <relpath>` → prints the absolute path in the main checkout (for reading).
 - `reset-loop <run> <loop>` → `RESET <loop>`; `abandon <run> "<reason>"` → `ABANDONED <run>` (run counts as finished).
 - `run-start` on a new run creates and checks out branch `flowbench/<id>` in the main checkout (unless config.env `FLOWBENCH_BRANCH=off`) → extra line `BRANCH flowbench/<id>` before `RUN <id>`; on RESUME checks it out again.
-- `commit <run> "<message>"` commits the main checkout's tracked changes plus `.work/runs/<run>/` (so worktrees started after it see them) → `COMMITTED <sha>` or `NOTHING TO COMMIT`.
+- `commit <run> "<message>"` commits all changes in the main checkout, new files included (`git add -A`; `.work/` stays gitignored and is read via `fb.sh path`), so worktrees started after it see them → `COMMITTED <sha>` or `NOTHING TO COMMIT`.
 - `integrate <run> <branch…>` merges each branch into the current run branch, one at a time (`git merge --no-ff`); on conflict aborts that merge → lines `INTEGRATED <branch>` / `CONFLICT <branch>`, last line `INTEGRATE OK <n>` or `INTEGRATE FAILED <branch>`. Worktree agents report their branch in `REPORT … branch=<name>`.
 - `state` also prints `HALTED <key> <reason>` and `BRANCH <name>`.
 - `default-branch` prints the repo default branch (origin/HEAD, else main/master that exists, else config.env `FLOWBENCH_DEFAULT_BRANCH`).

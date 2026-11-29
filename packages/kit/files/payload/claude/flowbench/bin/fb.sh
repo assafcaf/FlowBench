@@ -583,13 +583,12 @@ cmd_commit() {
   dir="$(run_dir "$1")" || exit 2
   [ -n "$msg" ] || die "Give a commit message."
   in_git || die "$FB_MAIN is not a git repository, so there is nothing to commit to."
-  (cd "$FB_MAIN" && git add -u && git add -f -- ".work/runs/$1") >&2 || { printf 'fb.sh: git add failed in %s.\n' "$FB_MAIN" >&2; exit 1; }
+  (cd "$FB_MAIN" && git add -A) >&2 || { printf 'fb.sh: git add failed in %s.\n' "$FB_MAIN" >&2; exit 1; }
   if git -C "$FB_MAIN" diff --cached --quiet; then
     printf 'NOTHING TO COMMIT\n'; return 0
   fi
-  # logged before the commit and committed with it, so the next commit has nothing left over
+  # run files under .work/ stay out of the repo (gitignored); worktree agents read them with `fb.sh path`
   append_log "$dir" "COMMIT: $msg"
-  git -C "$FB_MAIN" add -f -- ".work/runs/$1/log.md" >&2
   git -C "$FB_MAIN" commit -q -m "$msg" >&2 || { printf 'fb.sh: git commit failed in %s (see above).\n' "$FB_MAIN" >&2; exit 1; }
   sha="$(git -C "$FB_MAIN" rev-parse HEAD)"
   printf 'COMMITTED %s\n' "$sha"

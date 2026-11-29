@@ -407,24 +407,24 @@ describe('worktrees share one run', () => {
 });
 
 describe('commit and integrate', () => {
-  it('commit commits tracked changes plus the run folder, so a later worktree sees them', () => {
+  it('commit commits every change incl. new files (not .work/), so a later worktree sees them', () => {
     const d = kitRepo();
     const id = start(d);
     writeFile(d, 'README.md', '# t\nmore\n');
     spawnSync('bash', [FB, 'put', id, 'tests/plan.md'], { cwd: d, input: 'T1\n', encoding: 'utf8' });
-    writeFile(d, 'untracked.txt', 'not mine\n');
+    writeFile(d, 'test/new.test.txt', 'a new test\n');
     const c = fb(d, 'commit', id, 'tests for the run');
     expect(c.last).toMatch(/^COMMITTED [0-9a-f]{40}$/);
     expect(git(d, 'rev-parse', 'HEAD').out.trim()).toBe(c.last.split(' ')[1]);
     const files = git(d, 'show', '--name-only', '--format=', 'HEAD').out.split('\n').filter(Boolean);
     expect(files).toContain('README.md');
-    expect(files).toContain(`.work/runs/${id}/tests/plan.md`);
-    expect(files).not.toContain('untracked.txt');
+    expect(files).toContain('test/new.test.txt');
+    expect(files.some((f) => f.startsWith('.work/'))).toBe(false);
     git(d, 'worktree', 'add', '-q', '.claude/worktrees/w2', '-b', 'w2');
-    expect(readFileSync(join(d, '.claude/worktrees/w2/.work/runs', id, 'tests/plan.md'), 'utf8')).toBe('T1\n');
+    expect(readFileSync(join(d, '.claude/worktrees/w2/test/new.test.txt'), 'utf8')).toBe('a new test\n');
+    expect(fb(join(d, '.claude/worktrees/w2'), 'path', id, 'tests/plan.md').last).toBe(join(d, '.work/runs', id, 'tests/plan.md'));
     git(d, 'worktree', 'remove', '--force', '.claude/worktrees/w2');
     expect(fb(d, 'commit', id, 'again').last).toBe('NOTHING TO COMMIT');
-    expect(git(d, 'status', '--porcelain', '--untracked-files=no').out).toBe('');
   });
 
   it('integrate merges each worktree branch; a conflict aborts that merge and stops', () => {

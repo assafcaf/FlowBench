@@ -43,7 +43,7 @@ export function splitTriggers(doc: WorkflowFile, wfId: Slug, triggers?: Slug[]):
 export function summaryText(s: SplitSummary, from: string): string {
   const made = s.workflows.map((w) => `"${w.name}"${w.command ? ` (/${w.command})` : ''}, ${w.moved} block${w.moved === 1 ? '' : 's'}`).join('; ');
   const kept = s.shared.length ? ` ${s.shared.map((n) => `"${n}"`).join(', ')} stayed in "${from}" because both flows used ${s.shared.length > 1 ? 'them' : 'it'}; ${s.cut} connection${s.cut === 1 ? '' : 's'} into ${s.shared.length > 1 ? 'them were' : 'it was'} dropped from the moved flow.` : s.cut ? ` ${s.cut} connection${s.cut === 1 ? '' : 's'} between the two were dropped.` : '';
-  return `Moved into its own workflow: ${made}.${kept} Update workflow keeps it.`;
+  return `Moved into its own workflow: ${made}.${kept} Save version keeps it.`;
 }
 
 /** The editor action: open the draft if needed, split, and say what happened. */

@@ -1,8 +1,8 @@
 /**
- * The agent panel: a chat beside the canvas. The agent chosen on the settings page (Claude Code,
- * Codex, Gemini CLI, over ACP) works on the open workflow with the
- * flowbench tools (through the local server in packages/studio); each change lands on the
- * canvas as it happens, and one Undo takes back a whole turn.
+ * The Assistant: a chat beside the canvas. The coding agent chosen in Assistant settings (Claude
+ * Code, Codex, Gemini CLI, over ACP) works on the open project with the flowbench tools (through
+ * the local server in packages/studio); each change lands on the canvas as it happens, and one
+ * Undo takes back a whole turn. View only until Edit (the lock stays: it asks first).
  */
 import { useEffect, useRef, useState } from 'react';
 import { editor } from '../store/editor';
@@ -11,6 +11,7 @@ import { claudeStatus } from './client';
 import { attachmentLabel, MAX_FILES, readAttachment, type Attachment } from './attach';
 import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
 import { ModeRow } from './draft';
+import { ICON } from '../ui/icons';
 
 const SUGGESTIONS = [
   'Explain this workflow in three sentences.',
@@ -18,27 +19,26 @@ const SUGGESTIONS = [
   'Fix every error the checks report.',
 ];
 
-/** The agent asks before running a tool; the person picks one of its options. */
+/** The assistant asks before running a tool; the person picks one of its options. */
 function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
-  const agentName = useChat((s) => s.agentName)?.split(' · ')[0];
   if (p.answer) {
     const o = p.options.find((x) => x.optionId === p.answer);
     return (
       <p className="x-note">
-        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Edit mode opened: the changes are in the draft.' : 'Kept read-only: nothing was changed.') : <>Asked: {p.title} → {o ? o.name : p.answer}</>}
+        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Draft opened: the changes are in the draft.' : 'Kept view only: nothing was changed.') : <>Asked: {p.title} → {o ? o.name : p.answer}</>}
       </p>
     );
   }
   const edit = p.kind === 'edit-mode';
   return (
-    <div className={`x-ask${edit ? ' is-edit' : ''}`} role="group" aria-label="The agent asks">
+    <div className={`x-ask${edit ? ' is-edit' : ''}`} role="group" aria-label="The assistant asks">
       {edit ? (
         <p>
-          <strong>{agentName ?? 'The agent'} wants to change the workflow.</strong> It is locked. Open edit mode? The changes go into a draft you keep with Update workflow or throw away with Discard.
+          <strong>The assistant wants to change the project.</strong> Open a draft? Save version keeps the changes; Discard draft drops them.
         </p>
       ) : (
         <p>
-          The agent wants to: <strong>{p.title}</strong>
+          The assistant wants to: <strong>{p.title}</strong>
         </p>
       )}
       <div className="x-ask-acts">
@@ -95,7 +95,7 @@ function Message({ m }: { m: ChatMessage }) {
               </button>
             </>
           ) : null}
-          {m.costUsd !== undefined ? <span title="What this answer cost, as the agent reports it">{m.changed ? ' · ' : ''}${m.costUsd.toFixed(2)}</span> : null}
+          {m.costUsd !== undefined ? <span title="What this answer cost, as the coding agent reports it">{m.changed ? ' · ' : ''}${m.costUsd.toFixed(2)}</span> : null}
         </p>
       ) : null}
     </div>
@@ -166,7 +166,7 @@ export function ClaudePanel() {
   return (
     <aside
       className={`fb-claude${dragging ? ' is-drop' : ''}`}
-      aria-label="Agent"
+      aria-label="Assistant"
       onDragOver={(e) => {
         if (!available || !e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
@@ -183,11 +183,11 @@ export function ClaudePanel() {
       }}
     >
       <header>
-        <h2>
-          <span aria-hidden>✦</span> {agentName ?? 'Agent'}
+        <h2 title={agentName ? `The Assistant runs ${agentName}` : undefined}>
+          <span aria-hidden>{ICON.assistant}</span> Assistant{agentName ? <span className="x-who"> · {agentName.split(' · ')[0]}</span> : null}
         </h2>
-        <a className="fb-btn is-quiet is-small" href="#/settings" title="Choose the agent and model" aria-label="Agent settings">
-          ⚙
+        <a className="fb-btn is-quiet is-small" href="#/settings" title="Assistant settings: which coding agent and model it runs" aria-label="Assistant settings">
+          {ICON.settings}
         </a>
         <div className="x-hist">
           <button
@@ -196,7 +196,7 @@ export function ClaudePanel() {
             disabled={!history.some((h) => h.id !== chatId) || running}
             aria-expanded={showHistory}
             onClick={() => setShowHistory(!showHistory)}
-            title="Reopen an earlier chat about this workflow"
+            title="Reopen an earlier chat about this project"
           >
             History ▾
           </button>
@@ -230,33 +230,30 @@ export function ClaudePanel() {
           className="fb-btn is-quiet is-small"
           aria-pressed={full}
           onClick={() => chatStore().getState().setFull(!full)}
-          title={full ? 'Show the canvas again' : 'Agent only: hide the canvas'}
-          aria-label={full ? 'Show the canvas again' : 'Agent only: hide the canvas'}
+          title={full ? 'Show the canvas again' : 'Assistant only: hide the canvas'}
+          aria-label={full ? 'Show the canvas again' : 'Assistant only: hide the canvas'}
         >
           {full ? '⤡' : '⤢'}
         </button>
-        <button type="button" className="fb-btn is-quiet is-small" onClick={() => chatStore().getState().setOpen(false)} aria-label="Close the agent panel" title="Close">
-          ✕
+        <button type="button" className="fb-btn is-quiet is-small" onClick={() => chatStore().getState().setOpen(false)} aria-label="Close the Assistant" title="Close">
+          {ICON.close}
         </button>
       </header>
       <div className="x-list" ref={list}>
         {available === false ? (
           <div className="x-empty">
-            <p>The agent panel needs the local server. Start the editor with:</p>
+            <p>The Assistant needs the local server. Start the editor with:</p>
             <pre>npm run dev</pre>
-            <p>It runs the agent you pick in <a href="#/settings">Settings</a> with your own sign-in on this machine.</p>
+            <p>It runs the coding agent you pick in <a href="#/settings">Assistant settings</a> with your own sign-in on this machine.</p>
           </div>
         ) : messages.length ? (
           messages.map((m) => <Message key={m.id} m={m} />)
         ) : (
           <div className="x-empty">
-            <p>
-              Ask {agentName ?? 'the agent'} about this workflow. The workflow is locked until you press <strong>✎ Edit</strong> at the top; then its changes go to a draft you watch on the canvas and save with{' '}
-              <strong>Update workflow</strong>. Every replaced version stays under Versions.
-            </p>
+            <p>Ask the assistant about this project, or describe a change. Its changes land in a draft you watch on the canvas.</p>
             <p>
               To build from a document, attach it with 📎 or drop it here.{' '}
-              {readDirs.length ? <>The agent can also read files in {readDirs.map((d) => <code key={d}>{d}</code>)} by path.</> : <>To let the agent open files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.</>}
+              {readDirs.length ? <>The assistant can also read files in {readDirs.map((d) => <code key={d}>{d}</code>)} by path.</> : <>To let the assistant open files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.</>}
             </p>
             {SUGGESTIONS.map((s) => (
               <button key={s} type="button" className="x-suggest" disabled={!available} onClick={() => send(s)}>
@@ -305,7 +302,7 @@ export function ClaudePanel() {
           ref={input}
           value={text}
           rows={3}
-          placeholder={available === false ? 'Start npm run dev to use the agent panel' : 'Ask, or describe a change… (Enter to send, Shift+Enter for a new line)'}
+          placeholder={available === false ? 'Start npm run dev to use the Assistant' : 'Ask, or describe a change… (Enter to send, Shift+Enter for a new line)'}
           disabled={available === false}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -329,7 +326,7 @@ export function ClaudePanel() {
   );
 }
 
-/** The header button that opens and closes the panel. */
+/** The header button that opens and closes the Assistant. */
 export function ClaudeToggle() {
   const open = useChat((s) => s.open);
   const running = useChat((s) => s.running);
@@ -339,9 +336,9 @@ export function ClaudeToggle() {
       className={`fb-btn is-small${open ? ' is-on' : ''}`}
       aria-pressed={open}
       onClick={() => chatStore().getState().setOpen(!open)}
-      title={open ? 'Close the agent panel' : 'Ask an AI agent to build or change this workflow'}
+      title={open ? 'Close the Assistant' : 'Ask the assistant to explain or change this project'}
     >
-      <span aria-hidden>✦</span> Agent{running ? '…' : ''}
+      <span aria-hidden>{ICON.assistant}</span> <span className="x-bl">Assistant</span>{running ? '…' : ''}
     </button>
   );
 }

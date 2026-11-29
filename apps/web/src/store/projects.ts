@@ -121,7 +121,7 @@ export function blankProject(name: string): WorkflowFile {
 const refuseWhileDraft = (): boolean => {
   const st = editor().getState();
   if (!st.draft) return false;
-  st.toast('Update or Discard the open draft first.');
+  st.toast('Save or discard the open draft first.');
   return true;
 };
 

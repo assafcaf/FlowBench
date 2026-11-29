@@ -1,6 +1,6 @@
 /**
- * Settings · Agent (#/settings): which AI agent the panel runs and with which model. Agents are
- * the ones FlowBench can drive over ACP; each shows whether it is installed here, how it signs in
+ * Assistant settings (#/settings): which coding agent the Assistant runs and with which model.
+ * Coding agents are the ones FlowBench can drive over ACP; each shows whether it is installed here, how it signs in
  * (its own subscription login, or an API key already in the environment), and its models, read
  * from the agent itself by "Test". FlowBench never asks for or stores keys.
  */
@@ -48,7 +48,7 @@ function AgentCard({
           {a.apiKeys.length ? (
             <>
               {' '}
-              An API key is set for the editor (<code>{a.apiKeys.join(', ')}</code>), so the agent may use it instead.
+              An API key is set for the editor (<code>{a.apiKeys.join(', ')}</code>), so it may use that instead.
             </>
           ) : null}
         </dd>
@@ -64,7 +64,7 @@ function AgentCard({
         <dd>
           {models?.length ? (
             <select className="fb-input" value={model ?? ''} onChange={(e) => onModel(e.target.value || undefined)} aria-label={`${a.name} model`}>
-              <option value="">The agent's default</option>
+              <option value="">Its default model</option>
               {models.map((m) => (
                 <option key={m.value} value={m.value}>
                   {m.name}
@@ -73,12 +73,12 @@ function AgentCard({
               ))}
             </select>
           ) : (
-            <span className="x-h">{model ? <code>{model}</code> : "The agent's default"}. Press Test to load the models this agent offers you.</span>
+            <span className="x-h">{model ? <code>{model}</code> : 'Its default model'}. Press Test to load the models this agent offers you.</span>
           )}
         </dd>
       </dl>
       <div className="x-acts">
-        <Button small disabled={!a.installed || testing} onClick={onTest} title="Start the agent, open a session and read its models. Uses no tokens.">
+        <Button small disabled={!a.installed || testing} onClick={onTest} title="Start it, open a session and read its models. Uses no tokens.">
           {testing ? 'Testing…' : 'Test'}
         </Button>
         {test ? (
@@ -114,11 +114,11 @@ export function AgentSettings() {
       .catch(() => setLoad({ state: 'off' }));
   }, []);
 
-  if (load.state === 'loading') return <div className="fb-mount fb-settings"><p className="x-h">Looking for agents on this machine…</p></div>;
+  if (load.state === 'loading') return <div className="fb-mount fb-settings"><p className="x-h">Looking for coding agents on this machine…</p></div>;
   if (load.state === 'off' || !draft)
     return (
       <div className="fb-mount fb-settings">
-        <p>The agent settings need the local server. Start the editor with <code>npm run dev</code>.</p>
+        <p>Assistant settings need the local server. Start the editor with <code>npm run dev</code>.</p>
       </div>
     );
 
@@ -143,7 +143,7 @@ export function AgentSettings() {
       const saved = await saveConfig(draft);
       setLoad({ ...load, saved });
       setDraft(saved);
-      setNote('Saved. The next message in the panel uses this agent; a chat with another agent or model starts a new session.');
+      setNote('Saved. The next message to the assistant uses it; a chat with another coding agent or model starts a new session.');
       const s = await claudeStatus();
       chatStore().getState().setAvailable(s.available, s.readDirs, s.agentName ? `${s.agentName}${s.model ? ` · ${s.model}` : ''}` : undefined);
     } catch (e) {
@@ -154,7 +154,7 @@ export function AgentSettings() {
   return (
     <div className="fb-mount fb-settings">
       <p className="x-lede">
-        The agent panel runs one of these AI coding agents on this machine, through the Agent Client Protocol. Each uses its own sign-in, so the work counts against that subscription (or API key).
+        The Assistant runs one of these coding agents on this machine, through the Agent Client Protocol. Each uses its own sign-in, so the work counts against that subscription (or API key).
         Pick one, test it, and choose a model.
       </p>
       {load.agents.map((a) => (

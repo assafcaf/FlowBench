@@ -1,5 +1,6 @@
 /** Content rules: C24, F12, C4, F9 (item patterns), F13, F14, F15, F16. */
-import type { DiagnosticTarget } from '@flowbench/schema';
+import type { DiagnosticTarget, Slug } from '@flowbench/schema';
+import type { WorkflowGraph } from '../graph/index.js';
 import { downstreamOf } from '../graph/index.js';
 import { paramRefs } from '../text/params.js';
 import { HOOK_EVENTS, KNOWN_TOOLS, MODEL_ALIASES, MODEL_ID_RE } from './rules.js';
@@ -29,7 +30,15 @@ export function checkContent(ctx: Ctx): void {
           if (judge.kind !== 'check' && judge.kind !== 'gate') {
             ctx.report('F12', at, `"${s.name}" is judged by "${judge.name}", which is not a check or gate. Pick a check or gate that comes after.`);
           } else if (!after.has(judge.id)) {
-            ctx.report('F12', at, `"${s.name}" is judged by "${judge.name}", which runs before it. Pick a check or gate that comes after.`);
+            // Half built: the judge is not wired after the step yet. Only say "before" when it is.
+            const before = forwardOf(g, judge.id).has(s.id);
+            ctx.report(
+              'F12',
+              at,
+              before
+                ? `"${s.name}" is judged by "${judge.name}", which runs before it. Pick a check or gate that comes after.`
+                : `"${s.name}" is judged by "${judge.name}", which is not connected after it yet. Connect "${s.name}" (or a step after it) to "${judge.name}".`,
+            );
           }
         });
       }
@@ -94,19 +103,32 @@ export function checkContent(ctx: Ctx): void {
   });
 }
 
+/** Steps after `id` over forward connections (loops left out: a loop goes back). */
+function forwardOf(g: WorkflowGraph, id: Slug): Set<Slug> {
+  const seen = new Set<Slug>();
+  const queue = (g.succ.get(id) ?? []).filter((c) => c.kind !== 'loop').map((c) => c.to.step);
+  while (queue.length) {
+    const v = queue.shift()!;
+    if (seen.has(v)) continue;
+    seen.add(v);
+    for (const c of g.succ.get(v) ?? []) if (c.kind !== 'loop') queue.push(c.to.step);
+  }
+  return seen;
+}
+
 /** C4: params. */
 function checkParams(ctx: Ctx): void {
   const { file } = ctx;
   (file.params ?? []).forEach((p, i) => {
     if (p.scope === 'compile' && p.value === undefined) {
-      ctx.report('C4', { entity: { kind: 'param', name: p.name }, pointer: `/params/${i}/value` }, `Param "${p.name}" is set at compile time but has no value. Give it a value.`);
+      ctx.report('C4', { entity: { kind: 'param', name: p.name }, pointer: `/params/${i}/value` }, `Param "${p.name}" is set at compile time but has no value. Give it a value, or make its scope "target" so each repository sets it.`);
     }
   });
 
   const scan = (text: string | undefined, label: string, at: DiagnosticTarget) => {
     if (!text) return;
     for (const name of paramRefs(text)) {
-      if (!ctx.params.has(name)) ctx.report('C4', { ...at, entity: at.entity ?? { kind: 'param', name } }, `${label} uses {{${name}}}, which is not a param. Add it under Params.`);
+      if (!ctx.params.has(name)) ctx.report('C4', { ...at, entity: at.entity ?? { kind: 'param', name } }, `${label} uses {{${name}}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; a script reads it with fb.sh config ${name}).`);
     }
   };
   const lib = file.library;
@@ -127,7 +149,7 @@ function checkParams(ctx: Ctx): void {
     scan(x.body, `Script "${x.name}"`, at);
     for (const name of paramRefs(x.body)) {
       if (ctx.params.get(name)?.scope === 'target') {
-        ctx.report('C4', at, `Script "${x.name}" uses {{${name}}}, which is set per repository. Read it with \`bash .claude/flowbench/bin/fb.sh config ${name}\` instead.`);
+        ctx.report('C4', at, `Script "${x.name}" uses {{${name}}}, which is set per repository. Either read it in the script with \`bash .claude/flowbench/bin/fb.sh config ${name}\`, or make the param scope "compile" with a value so it is baked in.`);
       }
     }
   });

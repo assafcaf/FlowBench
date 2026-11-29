@@ -55,7 +55,7 @@
     {
       "id": "main",
       "name": "Review loop",
-      "description": "",
+      "description": "Turn a request into a tested change that a human approves.",
       "steps": [
         {
           "id": "start",

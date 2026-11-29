@@ -49,8 +49,18 @@ file the web app opens and the CLI compiles. Two layers:
 - **The MCP server** `@flowbench/mcp` (`npm run build`, then `npm run mcp`, or the `flowbench-mcp`
   bin) gives the agent tools over the same core as the CLI: `describe`, `new_workflow`,
   `add_library_entry`, `add_step`, `connect`, `set_loop`, `validate`, `compile_preview`, `diff` and
-  more. Each edit checks names (an unknown agent comes back with the valid ones), refuses anything
-  that would not parse, keeps the layout and key order, writes atomically and returns the checks.
+  more. Each edit checks names (an unknown agent comes back with the valid ones, under
+  `validNames`), refuses anything that would not parse, keeps the layout and key order, writes
+  atomically and returns the checks: totals plus only the diagnostics it made new or changed
+  (`allDiagnostics: true` for all). `explain_rule` explains a rule id, `get_schema` says what each
+  field means, and `add_step` can wire the new block in the same call (`connectFrom`/`connectTo`).
+
+What agents got wrong in live trials, and what the skill now says about it (see
+[`docs/review/authoring-trials.md`](docs/review/authoring-trials.md)): a retry loop goes back into
+the step's existing work input (the failure report travels along as feedback); a dispatch
+`forEach` names the source's output port, and whatever the dispatched step writes needs `{item}` in
+its artifact path (F18 warns otherwise); a check passes its failure report on when its `args`
+include `{{out.fail}}`.
 
 Register it in Claude Code from the repo root (paths resolve against the folder Claude runs in):
 

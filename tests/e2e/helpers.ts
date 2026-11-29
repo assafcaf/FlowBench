@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileS
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { executablesOf } from '@flowbench/kit/node';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const CLI = join(ROOT, 'packages/cli/dist/cli.js');
@@ -86,9 +87,13 @@ export function treeHashOf(files: Array<{ path: string; bytes: Uint8Array; execu
   return sha(sorted.map((f) => `${f.path}\0${f.executable ? 755 : 644}\0${sha(f.bytes)}\n`).join(''));
 }
 
-/** The tree hash of a folder on disk (executable = any x bit). */
-export const dirHash = (dir: string): string =>
-  treeHashOf(walk(dir).map((p) => ({ path: p, bytes: readFileSync(join(dir, p)), executable: (statSync(join(dir, p)).mode & 0o111) !== 0 })));
+/** The tree hash of a folder on disk (executable = any x bit; on Windows, which keeps none,
+ *  what the harness says, as readHarness does). */
+export const dirHash = (dir: string): string => {
+  const paths = walk(dir);
+  const exe = process.platform === 'win32' ? executablesOf(paths.map((p) => ({ path: p, content: readFileSync(join(dir, p), 'utf8') }))) : undefined;
+  return treeHashOf(paths.map((p) => ({ path: p, bytes: readFileSync(join(dir, p)), executable: exe ? exe.has(p) : (statSync(join(dir, p)).mode & 0o111) !== 0 })));
+};
 
 /** Plan step actions by path, from a `dress --json` / `undress --json` plan. */
 export const actionsOf = (plan: { steps: Array<{ path: string; action: string }> }): Record<string, string> =>

@@ -66,22 +66,58 @@ function walk(root: string, rel = ''): string[] {
 
 const readText = (p: string): string => readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 
-/** Executable: the file mode on POSIX; on Windows (no modes) a file that starts with "#!". */
-function isExecutable(abs: string, content: string): boolean {
-  if (process.platform === 'win32') return content.startsWith('#!');
+interface BundledFiles {
+  files?: Array<{ path?: unknown; executable?: unknown }>;
+  name?: unknown;
+}
+
+/**
+ * Which files of a compiled harness are executable, decided from the harness itself with the
+ * compiler's own rule, not from the file system (a Windows checkout or a zip keeps no exec bit):
+ * the Library files harness.json marks executable, the compiled scripts, and the kit's `.sh`
+ * files. Everything else (bin/dress.mjs too, though it starts with "#!") is 644.
+ */
+export function executablesOf(files: ReadonlyArray<{ path: string; content: string }>): Set<string> {
+  const out = new Set<string>();
+  const authored = new Map<string, boolean>();
+  const src = files.find((f) => f.path === 'harness.json');
+  if (src) {
+    try {
+      const h = JSON.parse(src.content) as { harness?: { namespace?: unknown }; library?: { agents?: BundledFiles[]; skills?: BundledFiles[] } };
+      const ns = typeof h.harness?.namespace === 'string' ? h.harness.namespace : '';
+      const add = (dir: string, es: BundledFiles[] | undefined) => {
+        for (const e of es ?? []) for (const f of e.files ?? []) if (typeof f.path === 'string') authored.set(`${dir}/${String(e.name)}/${f.path}`, f.executable === true);
+      };
+      add('payload/claude/flowbench/files', h.library?.agents);
+      for (const e of h.library?.skills ?? []) for (const f of e.files ?? []) if (typeof f.path === 'string') authored.set(`payload/claude/skills/${ns}${String(e.name)}/${f.path}`, f.executable === true);
+    } catch {
+      // not JSON: readHarness reports the lock; fall back to the path rules
+    }
+  }
+  for (const f of files) {
+    const a = authored.get(f.path);
+    if (a !== undefined ? a : f.path.startsWith('payload/claude/flowbench/scripts/') || f.path.endsWith('.sh')) out.add(f.path);
+  }
+  return out;
+}
+
+/** Executable: the file mode on POSIX; on Windows (no modes) what the harness says (executablesOf). */
+function isExecutable(abs: string, path: string, exe: Set<string>): boolean {
+  if (process.platform === 'win32') return exe.has(path);
   return (statSync(abs).mode & 0o111) !== 0;
 }
 
 export function readHarness(dir: string): FileTree {
-  const files: FileEntry[] = walk(dir).map((path) => {
+  const texts = walk(dir).map((path) => ({ path, content: readText(join(dir, path)) }));
+  const exe = executablesOf(texts);
+  const files: FileEntry[] = texts.map(({ path, content }) => {
     const abs = join(dir, path);
-    const content = readText(abs);
     const target = targetOf(path);
     return {
       path,
       ...(target ? { target } : {}),
       content,
-      executable: isExecutable(abs, content),
+      executable: isExecutable(abs, path, exe),
       policy: policyOf(path),
       lines: [],
       sources: [],

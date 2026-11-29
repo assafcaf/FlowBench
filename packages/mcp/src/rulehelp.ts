@@ -1,0 +1,56 @@
+/**
+ * explain_rule: what a rule id means and how to fix it with the tools. The id, level and summary
+ * come from core's RULES; this adds the why and the usual fix. A test keeps every rule covered.
+ */
+import { RULES } from '@flowbench/core';
+import { ToolError } from './ops.js';
+
+export interface RuleHelp {
+  why: string;
+  fix: string;
+}
+
+export const RULE_HELP: Record<string, RuleHelp> = {
+  S0: { why: 'The file is not flowbench.workflow/v1 (unknown key, bad slug, wrong type); nothing else is checked until it is.', fix: 'Use the field names get_schema lists. The tools refuse edits that would cause it.' },
+  F1: { why: 'A name points at nothing: an agent, skill, rule, artifact type, script, workflow, step, port, peer, judge or onExhausted step.', fix: 'Pick a name from the list in the message, or add the entry first (add_library_entry, add_step, add_workflow). A doneWhen judge may be named before its block exists; add it later.' },
+  C16: { why: 'Ids are how connections, counters and files find a step; two of the same make that ambiguous.', fix: 'Rename one (update_step set.id renames every reference).' },
+  F2: { why: 'Library names become file names; two of the same would clash.', fix: 'Rename one (update_library_entry set.name renames every reference).' },
+  F3: { why: 'Two emitted agents or skills would land on the same path.', fix: 'Rename one, or set_harness namespace (e.g. "fb-").' },
+  F4: { why: 'An emitted name equals a Claude Code built-in agent or command and would shadow it.', fix: 'Rename it or set a namespace. Warning only.' },
+  C26: { why: 'Every workflow needs a start and an end; the root starts by a person (manual), a nested one when its block runs (called, exactly one).', fix: 'Add the missing Trigger or End, or fix trigger.on.' },
+  C25: { why: 'Triggers only produce, Ends only receive; check and gate ports are fixed by the kind.', fix: 'Remove the authored ports named in the message.' },
+  C12: { why: 'A required input with nothing feeding it would wait forever.', fix: 'connect something into it (handoff, dispatch or loop), or update_step the port to required: false.' },
+  C13: { why: 'The two ends of a connection must carry the same artifact type (loops are exempt: they carry feedback), and every kind but after needs a port at both ends.', fix: 'Connect ports of the same type, or change one port\'s artifact.' },
+  C14: { why: 'An output nobody reads is work thrown away.', fix: 'Connect it (often to the End) or remove it. Warning only.' },
+  C27: { why: 'A step nothing starts never runs.', fix: 'connect it from an earlier step (handoff, dispatch, after or loop).' },
+  F5: { why: 'A step from which no path reaches an End leaves the run hanging there.', fix: 'Connect it on towards an End. Warning only.' },
+  F6: { why: 'A cycle of forward connections would never stop.', fix: 'Make the connection that goes back a loop: set_loop with maxAttempts.' },
+  C2: { why: 'A loop needs a bound.', fix: 'set_loop with maxAttempts 1–20.' },
+  C1: { why: 'Only a Script · pass/fail or a Gate decides pass or fail, so only they may send work back.', fix: 'Start the loop at a check\'s "fail" port or a gate decision (usually "reject"). Point it at the existing work input of the step that should redo the work; the failure report or the reviewer\'s words travel along as feedback.' },
+  F7: { why: 'A loop from a check goes back on failure.', fix: 'Start it at the check\'s "fail" port.' },
+  F8: { why: 'A check must say where to go on both verdicts.', fix: 'connect pass forward and fail to a loop back, a Gate or an End.' },
+  C22: { why: 'Each gate decision is a branch; it needs exactly one way out.', fix: 'Connect the first decision (approve) forward or to the End; the others (reject) usually loop back to the work step.' },
+  C21: { why: 'Some fields belong to one connection kind only.', fix: 'forEach/fanOut/join only on dispatch; maxAttempts/onExhausted only on loop. Remove the field or change the kind.' },
+  F9: { why: 'forEach must name an OUTPUT PORT of the dispatch source (the list of items), fanOut is 1–16, and an item pattern must be a regular expression.', fix: 'Set forEach to the source port name (usually the from port), fanOut 1–16.' },
+  F18: { why: 'A step dispatched forEach item runs once per item; if its output artifact path has no {item}, every instance writes the same file and the last one wins.', fix: 'update_library_entry the artifact path to include {item}, e.g. .work/runs/{run}/diff-{item}.md. Warning only.' },
+  F10: { why: 'Claude Code nests subagents at most 3 deep, and an agent that dispatches needs the Agent tool.', fix: 'Dispatch from a higher step, or remove Agent from disallowedTools.' },
+  C18: { why: 'Peers talk with SendMessage; only other agent steps of the same workflow can.', fix: 'Pick another agent step or remove the peer.' },
+  C19: { why: 'Peers that are also connected are linked twice.', fix: 'Keep the peer or the connection.' },
+  C29: { why: 'A workflow that contains itself never ends.', fix: 'Remove the workflow block that closes the circle.' },
+  F11: { why: 'A workflow block\'s ports mirror the nested workflow\'s called Trigger outputs and End inputs.', fix: 'Change the nested workflow\'s Trigger or End; the tools re-sync the block.' },
+  C24: { why: 'A script step may only write its own outputs.', fix: 'Add the port to outputs, or remove the writes key.' },
+  F12: { why: 'A judge decides after the work is done, so it must come after the step.', fix: 'Connect the step (or a step after it) to the judge, or pick a check or gate that comes after.' },
+  C4: { why: '{{name}} must be a param; compile params need a value; script bodies cannot see target params.', fix: 'set_harness params: scope "compile" with a value (baked in), or scope "target" (per repository; a script reads it with `bash .claude/flowbench/bin/fb.sh config <name>`).' },
+  F13: { why: 'Artifacts live in the repo, outside .claude/ (the harness), and per run.', fix: 'Use a repo-relative path such as .work/runs/{run}/<name>.md.' },
+  F14: { why: 'Claude Code needs a model it knows.', fix: 'sonnet, opus, haiku, inherit, or a claude-… id.' },
+  F15: { why: 'An unknown tool name or hook event does nothing.', fix: 'Use a Claude Code tool name or mcp__server__tool. Warning only.' },
+  F16: { why: 'This version has no scheduler.', fix: 'Nothing to do: it compiles as a manual command. Warning only.' },
+  F17: { why: 'A message to a step that may already have finished only waits in the channel.', fix: 'Send it to a step that runs at the same time or later, or make them peers. Warning only.' },
+};
+
+export function explainRule(id: string): { id: string; level: string; summary: string } & RuleHelp {
+  const want = id.trim().toUpperCase();
+  const info = (RULES as Record<string, { id: string; level: string; summary: string }>)[want];
+  if (!info) throw new ToolError(`There is no rule "${id}". Rule ids look like F1, C22 or S0.`, Object.keys(RULES));
+  return { id: info.id, level: info.level, summary: info.summary, ...(RULE_HELP[want] ?? { why: info.summary, fix: 'See docs/04-architecture.md §3.' }) };
+}

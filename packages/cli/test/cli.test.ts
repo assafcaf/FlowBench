@@ -50,9 +50,12 @@ describe('compile → dress → undress', () => {
     const r = fb('compile', WF, '--out', H);
     expect(r.code).toBe(0);
     expect(r.first).toMatch(/^Compiled .* files\.$/);
-    expect(statSync(join(H, 'install.sh')).mode & 0o111).not.toBe(0);
-    expect(statSync(join(H, 'payload/claude/flowbench/bin/fb.sh')).mode & 0o111).not.toBe(0);
-    expect(statSync(join(H, 'README.md')).mode & 0o111).toBe(0);
+    if (process.platform !== 'win32') {
+      // Windows keeps no exec bit; readHarness takes modes from the harness there (kit modes.test.ts).
+      expect(statSync(join(H, 'install.sh')).mode & 0o111).not.toBe(0);
+      expect(statSync(join(H, 'payload/claude/flowbench/bin/fb.sh')).mode & 0o111).not.toBe(0);
+      expect(statSync(join(H, 'README.md')).mode & 0o111).toBe(0);
+    }
     expect(fb('compile', WF, '--out', H).code).toBe(0); // its own previous compile
 
     const foreign = join(TMP, 'foreign');

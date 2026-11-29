@@ -28,13 +28,18 @@ import {
   type WorkflowFile,
 } from '@flowbench/schema';
 
-/** A refusal: nothing is written. `valid` lists the names the caller may pick from. */
+/** A refusal: nothing is written. `validNames` lists the names the caller may pick from. */
 export class ToolError extends Error {
   constructor(
     message: string,
-    readonly valid?: string[],
+    readonly validNames?: string[],
   ) {
     super(message);
+  }
+
+  /** @deprecated the old name of `validNames`. */
+  get valid(): string[] | undefined {
+    return this.validNames;
   }
 }
 
@@ -60,9 +65,25 @@ const list = (xs: string[]): string => (xs.length ? xs.join(', ') : '(none yet)'
 
 /* ───────── a new file ───────── */
 
+/** What the root Trigger hands to the first step: an artifact type (created when the Library
+ *  lacks it) and the Trigger output port carrying it. */
+export interface TriggerInput {
+  /** Port name; default the artifact name with "-" as "_". */
+  name?: string;
+  /** Artifact type; default the port name with "_" as "-". */
+  artifact?: Slug;
+  /** For a new artifact type. */
+  description?: string;
+  format?: ArtifactType['format'];
+}
+
 export interface NewWorkflowOpts {
   name: Slug;
   description?: string;
+  /** Root workflow description; default = description. */
+  rootDescription?: string;
+  /** What the slash command takes, as a Trigger output (and its artifact type). */
+  input?: TriggerInput;
   version?: string;
   /** Root workflow id; default "main". */
   rootId?: Slug;
@@ -72,19 +93,32 @@ export interface NewWorkflowOpts {
   argumentHint?: string;
 }
 
+/** A port name for an artifact type: "bug-report" → "bug_report". */
+export const portFor = (artifact: Slug): string => artifact.replace(/-/g, '_').slice(0, 32);
+
+/** Resolves a TriggerInput into the artifact type to add (if new) and the port. */
+function triggerInput(lib: { artifacts: ArtifactType[] }, i: TriggerInput): { port: Port; add?: ArtifactType } {
+  const artifact = i.artifact ?? (i.name ? i.name.replace(/_/g, '-') : undefined);
+  if (!artifact) throw new ToolError('input needs a name or an artifact (e.g. {"name": "bug_report", "description": "The bug, in words"}).');
+  const port: Port = { name: i.name ?? portFor(artifact), artifact };
+  if (lib.artifacts.some((a) => a.name === artifact)) return { port };
+  return { port, add: { name: artifact, description: i.description ?? '', format: i.format ?? 'markdown' } };
+}
+
 /** A file with an empty Library and a root workflow holding a manual Trigger and an End. */
 export function blankWorkflow(o: NewWorkflowOpts): WorkflowFile {
   const root = o.rootId ?? 'main';
+  const input = o.input ? triggerInput({ artifacts: [] }, o.input) : undefined;
   return {
     format: WORKFLOW_FORMAT,
     harness: { name: o.name, version: o.version ?? '0.1.0', description: o.description ?? '' },
     params: [],
-    library: { agents: [], skills: [], rules: [], artifacts: [], scripts: [] },
+    library: { agents: [], skills: [], rules: [], artifacts: input?.add ? [input.add] : [], scripts: [] },
     workflows: [
       {
         id: root,
         name: o.rootName ?? o.name,
-        description: '',
+        description: o.rootDescription ?? o.description ?? '',
         steps: [
           {
             id: 'start',
@@ -93,7 +127,7 @@ export function blankWorkflow(o: NewWorkflowOpts): WorkflowFile {
             on: 'manual',
             command: o.command ?? o.name,
             ...(o.argumentHint ? { argumentHint: o.argumentHint } : {}),
-            outputs: [],
+            outputs: input ? [input.port] : [],
           },
           { id: 'done', kind: 'end', name: 'Done', inputs: [] },
         ],
@@ -105,15 +139,17 @@ export function blankWorkflow(o: NewWorkflowOpts): WorkflowFile {
 }
 
 /** A nested workflow: a `called` Trigger and an End. Returns its id. */
-export function addWorkflow(doc: WorkflowFile, o: { id?: Slug; name: string; description?: string }): Slug {
+export function addWorkflow(doc: WorkflowFile, o: { id?: Slug; name: string; description?: string; input?: TriggerInput }): Slug {
   const id = o.id ?? uniqueName(slugify(o.name, 'flow'), doc.workflows.map((w) => w.id));
   if (doc.workflows.some((w) => w.id === id)) throw new ToolError(`A workflow with the id "${id}" exists. Pick another id.`, doc.workflows.map((w) => w.id));
+  const input = o.input ? triggerInput(doc.library, o.input) : undefined;
+  if (input?.add) doc.library.artifacts.push(input.add);
   doc.workflows.push({
     id,
     name: o.name,
     description: o.description ?? '',
     steps: [
-      { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
+      { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: input ? [input.port] : [] },
       { id: 'done', kind: 'end', name: 'Done', inputs: [] },
     ],
     connections: [],
@@ -363,8 +399,9 @@ function checkPorts(doc: WorkflowFile, ports: unknown, where: string): void {
   }
 }
 
-/** Every reference a step makes, by name. */
-function stepRefs(doc: WorkflowFile, wf: Workflow, s: Step): void {
+/** Every reference a step makes, by name. A doneWhen judge may be named before it is added
+ *  (a note, and F1 until it exists); every other unknown name is refused. */
+function stepRefs(doc: WorkflowFile, wf: Workflow, s: Step, notes: string[] = []): void {
   const who = `Step "${s.id}"`;
   checkPorts(doc, s.inputs, `${who} inputs`);
   checkPorts(doc, s.outputs, `${who} outputs`);
@@ -378,9 +415,13 @@ function stepRefs(doc: WorkflowFile, wf: Workflow, s: Step): void {
       for (const p of s.peers ?? [])
         if (!agentSteps.includes(p)) throw new ToolError(`${who} names peer "${p}", which is not another agent step of "${wf.id}". Pick one of: ${list(agentSteps)}.`, agentSteps);
       const judges = wf.steps.filter((x) => x.kind === 'check' || x.kind === 'gate').map((x) => x.id);
-      for (const d of s.doneWhen ?? [])
-        if (d.judgedBy !== undefined && !judges.includes(d.judgedBy))
-          throw new ToolError(`${who} is judged by "${d.judgedBy}", which is not a check or gate of "${wf.id}". Pick one of: ${list(judges)} (add the check or gate first).`, judges);
+      for (const d of s.doneWhen ?? []) {
+        if (d.judgedBy === undefined || judges.includes(d.judgedBy)) continue;
+        const other = wf.steps.find((x) => x.id === d.judgedBy);
+        if (other)
+          throw new ToolError(`${who} is judged by "${d.judgedBy}", which is a ${other.kind} block; only a check or gate judges. Pick one of: ${list(judges)}, or a check or gate you add later.`, judges);
+        notes.push(`"${d.judgedBy}" (judge of "${s.id}") is not in "${wf.id}" yet: add a check or gate with that id, after "${s.id}".`);
+      }
       break;
     }
     case 'script':
@@ -449,7 +490,7 @@ const DEFAULTS: Record<StepKind, (doc: WorkflowFile, wf: Workflow) => Record<str
   end: () => ({ inputs: [] }),
 };
 
-export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpec): Slug {
+export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpec, notes: string[] = []): Slug {
   const wf = wfOf(doc, wfId);
   if (!STEP_KINDS.includes(spec.kind)) throw new ToolError(`"${spec.kind}" is not a block kind. Pick one of: ${STEP_KINDS.join(', ')}.`, STEP_KINDS);
   const fields = spec.fields ?? {};
@@ -463,7 +504,7 @@ export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpe
   if (fields.description !== undefined) step.description = fields.description;
   for (const k of STEP_FIELDS[spec.kind]) if (merged[k] !== undefined) step[k] = merged[k];
   const s = step as unknown as Step;
-  stepRefs(doc, wf, s);
+  stepRefs(doc, wf, s, notes);
   // Keep Ends last in the file (reading order = flow order); nothing else moves.
   let at = wf.steps.length;
   if (s.kind !== 'end') while (at > 0 && wf.steps[at - 1]!.kind === 'end') at--;
@@ -475,7 +516,14 @@ export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpe
 }
 
 /** Merges `set` into a step (null removes a field). `set.id` renames it everywhere. */
-export function updateStep(doc: WorkflowFile, wfId: Slug | undefined, id: Slug, set: Record<string, unknown>, position?: { x: number; y: number }): Slug {
+export function updateStep(
+  doc: WorkflowFile,
+  wfId: Slug | undefined,
+  id: Slug,
+  set: Record<string, unknown>,
+  position?: { x: number; y: number },
+  notes: string[] = [],
+): Slug {
   const wf = wfOf(doc, wfId);
   const s = stepOf(wf, id) as unknown as Record<string, unknown>;
   const kind = s.kind as StepKind;
@@ -489,7 +537,7 @@ export function updateStep(doc: WorkflowFile, wfId: Slug | undefined, id: Slug, 
       delete s[k];
     } else s[k] = v;
   }
-  stepRefs(doc, wf, s as unknown as Step);
+  stepRefs(doc, wf, s as unknown as Step, notes);
   if (kind === 'workflow') syncWorkflowPorts(doc, s as unknown as Step);
   let final = id;
   if (typeof newId === 'string' && newId !== id) {
@@ -599,10 +647,19 @@ export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: Connect
       if (outs.length === 1) from.port = outs[0]!.name;
       else throw new ToolError(`Say which output of "${src.id}" to connect ("${src.id}.<port>"). Its outputs: ${list(outs.map((p) => p.name))}.`, outs.map((p) => p.name));
     }
+    const carried = spec.artifact ?? outs.find((p) => p.name === from.port)?.artifact;
     if (!to.port) {
+      const sameType = carried === undefined ? [] : ins.filter((p) => p.artifact === carried);
       if (ins.length === 1) to.port = ins[0]!.name;
-      else if (kind !== 'loop' && ins.length === 0 && AUTHORED[dst.kind].inputs) to.port = from.port;
-      else throw new ToolError(`Say which input of "${dst.id}" to connect ("${dst.id}.<port>"). Its inputs: ${list(ins.map((p) => p.name))}.`, ins.map((p) => p.name));
+      else if (sameType.length === 1) to.port = sameType[0]!.name;
+      // A new input is named after what it carries, not after the sender's port ("approve").
+      else if (kind !== 'loop' && ins.length === 0 && AUTHORED[dst.kind].inputs) to.port = carried !== undefined ? portFor(carried) : from.port;
+      else
+        throw new ToolError(
+          `Say which input of "${dst.id}" to connect ("${dst.id}.<port>"). Its inputs: ${list(ins.map((p) => `${p.name}${p.artifact ? ` (${p.artifact})` : ''}`))}.` +
+            (kind === 'loop' ? ' A loop goes back into the input the step already does its work from; the report travels along as feedback.' : ''),
+          ins.map((p) => p.name),
+        );
     }
     const out = outs.find((p) => p.name === from.port);
     const inp = ins.find((p) => p.name === to.port);
@@ -651,13 +708,14 @@ function matchEnd(r: PortRef, want: PortRef): boolean {
 }
 
 /** Finds connections by id, or by from/to ("step" matches any port of it). */
-export function findConnections(wf: Workflow, o: { connection?: Slug; from?: string; to?: string }): Connection[] {
+export function findConnections(wf: Workflow, o: { id?: Slug; connection?: Slug; from?: string; to?: string }): Connection[] {
+  if (o.id && !o.connection) o = { ...o, connection: o.id };
   if (o.connection) {
     const c = wf.connections.find((x) => x.id === o.connection);
     if (!c) throw new ToolError(`Workflow "${wf.id}" has no connection "${o.connection}". Its connections: ${list(wf.connections.map((x) => x.id))}.`, wf.connections.map((x) => x.id));
     return [c];
   }
-  if (!o.from || !o.to) throw new ToolError('Give connection (its id), or both from and to.');
+  if (!o.from || !o.to) throw new ToolError(`Give id (the connection id), or both from and to. Connections of "${wf.id}": ${list(wf.connections.map((c) => `${c.id} ${endText(c.from)} → ${endText(c.to)}`))}.`, wf.connections.map((c) => c.id));
   const f = parseEnd(o.from);
   const t = parseEnd(o.to);
   const hits = wf.connections.filter((c) => matchEnd(c.from, f) && matchEnd(c.to, t));
@@ -667,10 +725,10 @@ export function findConnections(wf: Workflow, o: { connection?: Slug; from?: str
 
 export const endText = (r: PortRef): string => (r.port ? `${r.step}.${r.port}` : r.step);
 
-export function disconnect(doc: WorkflowFile, wfId: Slug | undefined, o: { connection?: Slug; from?: string; to?: string }): Slug[] {
+export function disconnect(doc: WorkflowFile, wfId: Slug | undefined, o: { id?: Slug; connection?: Slug; from?: string; to?: string }): Slug[] {
   const wf = wfOf(doc, wfId);
   const hits = findConnections(wf, o);
-  if (hits.length > 1) throw new ToolError(`${hits.length} connections match; give connection (one of ${hits.map((c) => c.id).join(', ')}).`, hits.map((c) => c.id));
+  if (hits.length > 1) throw new ToolError(`${hits.length} connections match; give id (one of ${hits.map((c) => c.id).join(', ')}).`, hits.map((c) => c.id));
   wf.connections = wf.connections.filter((c) => c !== hits[0]);
   return [hits[0]!.id];
 }
@@ -679,18 +737,18 @@ export function disconnect(doc: WorkflowFile, wfId: Slug | undefined, o: { conne
 export function setLoop(
   doc: WorkflowFile,
   wfId: Slug | undefined,
-  o: { connection?: Slug; from?: string; to?: string; maxAttempts: number; onExhausted?: Slug | null },
+  o: { id?: Slug; connection?: Slug; from?: string; to?: string; maxAttempts: number; onExhausted?: Slug | null },
 ): ConnectResult {
   const wf = wfOf(doc, wfId);
   let hits: Connection[] = [];
   try {
     hits = findConnections(wf, o);
   } catch (e) {
-    if (o.connection || !o.from || !o.to) throw e;
+    if (o.connection || o.id || !o.from || !o.to) throw e;
   }
   if (!hits.length)
     return connect(doc, wfId, { from: o.from!, to: o.to!, kind: 'loop', maxAttempts: o.maxAttempts, ...(o.onExhausted ? { onExhausted: o.onExhausted } : {}) });
-  if (hits.length > 1) throw new ToolError(`${hits.length} connections match; give connection (one of ${hits.map((c) => c.id).join(', ')}).`, hits.map((c) => c.id));
+  if (hits.length > 1) throw new ToolError(`${hits.length} connections match; give id (one of ${hits.map((c) => c.id).join(', ')}).`, hits.map((c) => c.id));
   const c = hits[0]!;
   if (o.onExhausted) stepOf(wf, o.onExhausted);
   const notes = c.kind === 'loop' ? [] : [`Connection "${c.id}" was a ${c.kind}; it is a loop now.`];

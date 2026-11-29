@@ -46,7 +46,8 @@ All: **id** (slug, unique in the workflow), **kind**, **name**, description, inp
 | workflow | a nested workflow as one block | **workflow** (id) | = the nested `called` Trigger's outputs and End inputs |
 | end | where a flow finishes | result (success, failure, cancelled), deliver | inputs only |
 
-`doneWhen.judgedBy` names a check or gate that comes **after** the step.
+`doneWhen.judgedBy` names a check or gate that comes **after** the step. You may name it before
+you add it (F1 until it exists); F12 says "not connected after it yet" until the wires are in.
 
 ## Connections (`connections[]`)
 
@@ -60,6 +61,57 @@ All: **id** (slug, unique in the workflow), **kind**, **name**, description, inp
 | after | order only; **no ports** | |
 | loop | go back; from a check `fail` or a gate decision | **maxAttempts** (1–20), onExhausted (step; default: halt, ask the human) |
 
+## Loops
+
+- A loop starts at a check's `fail` port or a gate decision (usually `reject`) and needs
+  `maxAttempts` (1–20). `onExhausted` names a step to go to when tries run out; default the run
+  halts and asks the human.
+- **Point it at the existing work input** of the step that should redo the work
+  (`tests.fail` → `code.request`). The target port is only where the step re-enters; the step is
+  started again with its usual inputs plus the feedback. Types need not match (C13 skips loops).
+- **Feedback:** a gate's loop carries the reviewer's words. A check's loop carries its failure
+  report: put `"{{out.fail}}"` in the check's `args` and the script gets the path to write the
+  report to (with a `report` artifact type in the Library, `fail` carries it). Without that, the
+  last lines of the script's output are the feedback. The retried step reads it with
+  `fb.sh feedback <run> <loop>`; no extra input is needed.
+
+```json
+{ "id": "tests", "kind": "check", "name": "Tests pass?", "script": "run-tests", "args": ["{{out.fail}}"] }
+{ "id": "c4", "kind": "loop", "from": { "step": "tests", "port": "fail" }, "to": { "step": "code", "port": "request" }, "maxAttempts": 3 }
+```
+
+## Dispatch and fan-out
+
+- `dispatch` starts new instances of the receiver. Without `forEach`: exactly one. With
+  `forEach`: one per item of the source's **output port named by `forEach`** (usually the same as
+  `from.port`); items are list lines or JSON array elements (artifact `items` narrows them).
+- `fanOut` = instances at once (1–16, default 1 = one after another); `join` = `all` (default)
+  or `first`.
+- **Paths:** every instance writes to its artifact's `path`. Put `{item}` in the path of what the
+  receiver outputs (`.work/runs/{run}/diff-{item}.md`), or the last instance wins (F18 warns).
+  Parallel coders that edit the repo want `workspace: "worktree"` on their agent.
+
+```json
+{ "name": "diff", "description": "One fix", "format": "diff", "path": ".work/runs/{run}/diff-{item}.md" }
+{ "id": "c3", "kind": "dispatch", "from": { "step": "triage", "port": "bugs" }, "to": { "step": "fix", "port": "bug" }, "forEach": "bugs", "fanOut": 3 }
+```
+
+## Params
+
+`{{name}}` in text must be a param. Two scopes, pick one: `compile` (needs `value`; baked in, also
+in script bodies) or `target` (per repository; prose says where to read it, and a script body
+reads it with `bash .claude/flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
+
+## MCP results
+
+- Every edit: `{ok, file, did, notes?, valid, errors, warnings, resolved, diagnosticsShown, diagnostics}`.
+  `diagnostics` holds only the lines the edit made new or changed (`"new"`), or every line with
+  `allDiagnostics: true` (`"all"`). A refusal: `{ok: false, error, validNames?}`; nothing written.
+- `compile_preview`: `{hash, sourceHash, files: [{path, target?, bytes, policy}], content?}`.
+  `hash` equals `flowbench compile --json`'s; `target` is where a payload file lands in a dressed
+  repo; pass `content: ["payload/claude/flowbench/jobs/main/code.md"]` for file texts (keyed by path).
+- `explain_rule {id}` → `{id, level, summary, why, fix}`; `get_schema {part?}` → field meanings.
+
 ## Checks you will meet most
 
 | Rule | Means | Fix |
@@ -69,10 +121,11 @@ All: **id** (slug, unique in the workflow), **kind**, **name**, description, inp
 | C12 | a required input has no incoming handoff, dispatch or loop | connect it, or `required: false` |
 | C13 | the two ends carry different artifact types, or a port is missing | match types |
 | C14 (warning) | an output goes nowhere | connect it or remove it |
-| C22 | a gate decision is not connected | connect it (often a loop back) |
+| C22 | a gate decision is not connected | approve: forward or to the End; reject: a loop back |
 | C26 | no Trigger or no End | add one |
 | C27 | a step can never start | connect it from an earlier step |
 | C1 / F7 | a loop starts at a step that cannot decide | start it at a check `fail` or a gate decision |
 | C2 | a loop without maxAttempts 1–20 | set it |
 | F6 | a cycle that is not a loop | make the back edge a loop |
 | F8 | a check with `pass` or `fail` unconnected | connect both |
+| F18 (warning) | a step run per item writes to a path without `{item}` | add `{item}` to the artifact path |

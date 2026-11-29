@@ -18,6 +18,8 @@ import schemaJson from '@flowbench/schema/workflow.schema.json' with { type: 'js
 import padLike from '../../../fixtures/pad-like/workflow.json' with { type: 'json' };
 import minimal from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
 import { describe } from './describe.js';
+import { FIELD_PARTS, fieldDocs } from './fields.js';
+import { explainRule } from './rulehelp.js';
 import { exists, readDoc, writeDoc } from './file.js';
 import {
   CONNECTION_KINDS,
@@ -37,9 +39,12 @@ import {
   setLoop,
   updateEntry,
   updateStep,
+  wfOf,
+  endText,
   COLLECTION,
   type ConnectSpec,
   type EntityKind,
+  type TriggerInput,
 } from './ops.js';
 
 /** What a handler returns; the server sends it as JSON text (isError when ok is false). */
@@ -63,6 +68,9 @@ export interface Ctx {
   cwd: string;
   /** Default FILE_STORE. */
   store?: DocStore;
+  /** Mutating tools: return every diagnostic, not only the new or changed ones. callTool sets
+   *  it from the `allDiagnostics` argument. */
+  allDiagnostics?: boolean;
 }
 
 export interface ToolDef {
@@ -95,8 +103,25 @@ function checks(diags: Diagnostic[]): { valid: boolean; errors: number; warnings
   return { valid: !hasErrors(diags), errors, warnings: diags.length - errors, diagnostics: diags.map(diagnosticLine) };
 }
 
+/** The checks after an edit: totals, and the diagnostics that are new or changed since before
+ *  the edit (all of them with `all`). `resolved` counts the ones the edit made go away. */
+function editChecks(before: Diagnostic[], after: Diagnostic[], all: boolean): Record<string, unknown> {
+  const c = checks(after);
+  const was = new Set(before.map(diagnosticLine));
+  const now = new Set(c.diagnostics);
+  const resolved = [...was].filter((l) => !now.has(l)).length;
+  return {
+    valid: c.valid,
+    errors: c.errors,
+    warnings: c.warnings,
+    diagnosticsShown: all ? 'all' : 'new',
+    diagnostics: all ? c.diagnostics : c.diagnostics.filter((l) => !was.has(l)),
+    resolved,
+  };
+}
+
 function refuse(e: unknown): ToolResult {
-  if (e instanceof ToolError) return { ok: false, error: e.message, ...(e.valid ? { valid: e.valid } : {}) };
+  if (e instanceof ToolError) return { ok: false, error: e.message, ...(e.validNames ? { validNames: e.validNames } : {}) };
   return { ok: false, error: (e as Error).message ?? String(e) };
 }
 
@@ -109,6 +134,7 @@ interface Change {
 function mutate(ctx: Ctx, file: string, edit: (doc: WorkflowFile) => Change, opts: { create?: boolean; fresh?: WorkflowFile } = {}): ToolResult {
   const path = pathOf(ctx, file);
   const { doc, created } = opts.fresh ? { doc: opts.fresh, created: !storeOf(ctx).exists(path) } : storeOf(ctx).read(path, opts.create ?? true);
+  const before = created || opts.fresh ? [] : validate(doc);
   const draft = structuredClone(doc);
   const change = edit(draft);
   const parsed = parseWorkflow(draft);
@@ -120,7 +146,7 @@ function mutate(ctx: Ctx, file: string, edit: (doc: WorkflowFile) => Change, opt
     };
   storeOf(ctx).write(path, draft);
   const { did, notes, ...extra } = change;
-  return { ok: true, file: path, ...(created ? { created: true } : {}), did, ...(notes?.length ? { notes } : {}), ...extra, ...checks(validate(draft)) };
+  return { ok: true, file: path, ...(created ? { created: true } : {}), did, ...(notes?.length ? { notes } : {}), ...extra, ...editChecks(before, validate(draft), ctx.allDiagnostics === true) };
 }
 
 /* ───────── zod pieces ───────── */
@@ -131,7 +157,16 @@ const kind = z.enum(ENTITY_KINDS).describe('Library kind: agent, skill, rule, ar
 const port = z.object({ name: z.string(), artifact: z.string().optional(), required: z.boolean().optional() });
 const position = z.object({ x: z.number(), y: z.number() }).optional().describe('Canvas position; default: right of the rightmost block when the layout is complete, else left to the editor\'s Tidy up.');
 const record = z.record(z.string(), z.unknown());
-const end = z.string().describe('"step.port", or "step" when the step has one port on that side (or for kind "after").');
+const end = z.string().describe('"step.port", or "step" when the port can be inferred: the step has one port on that side, exactly one port of the carried type, or no inputs yet (a new input named after the artifact is created). Kind "after" takes "step" only.');
+const input = z
+  .object({
+    name: z.string().optional().describe('Port name; default the artifact name with _ for -.'),
+    artifact: z.string().optional().describe('Artifact type; created in the Library when missing. Default the port name with - for _.'),
+    description: z.string().optional().describe('Description of a new artifact type.'),
+    format: z.enum(['markdown', 'json', 'code', 'diff', 'file', 'link']).optional(),
+  })
+  .optional()
+  .describe('What the Trigger hands to the first step, e.g. {"name": "bug_report", "description": "The bug, in words"}: a Trigger output and its artifact type.');
 
 const str = (a: Record<string, unknown>, k: string): string => a[k] as string;
 const opt = <T>(a: Record<string, unknown>, k: string): T | undefined => a[k] as T | undefined;
@@ -142,10 +177,17 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'get_schema',
     title: 'Workflow JSON Schema',
-    description: 'The JSON Schema (draft 2020-12) of flowbench.workflow/v1, generated from the same zod schema the CLI and the web app parse with.',
-    input: {},
+    description:
+      'The JSON Schema (draft 2020-12) of flowbench.workflow/v1, generated from the same zod schema the CLI and the web app parse with, plus `fields`: one line per field saying what it means ("connection.forEach": …). ' +
+      `part narrows fields to one of: ${FIELD_PARTS.join(', ')} (then the schema is left out).`,
+    input: { part: z.string().optional().describe(`Only the field descriptions of one part: ${FIELD_PARTS.join(', ')}.`) },
     readOnly: true,
-    run: () => ({ ok: true, schema: schemaJson }),
+    run: (_ctx, a) => {
+      if (a.part === undefined) return { ok: true, schema: schemaJson, fields: fieldDocs() };
+      const part = str(a, 'part');
+      if (!FIELD_PARTS.includes(part)) throw new ToolError(`There is no part "${part}".`, FIELD_PARTS);
+      return { ok: true, part, fields: fieldDocs(part) };
+    },
   },
   {
     name: 'list_examples',
@@ -163,7 +205,7 @@ export const TOOLS: ToolDef[] = [
     readOnly: true,
     run: (_ctx, a) => {
       const e = EXAMPLES[str(a, 'name')];
-      if (!e) return { ok: false, error: `There is no example "${str(a, 'name')}".`, valid: Object.keys(EXAMPLES) };
+      if (!e) return { ok: false, error: `There is no example "${str(a, 'name')}".`, validNames: Object.keys(EXAMPLES) };
       return { ok: true, name: a.name, workflow: e.json };
     },
   },
@@ -171,11 +213,14 @@ export const TOOLS: ToolDef[] = [
     name: 'new_workflow',
     title: 'New workflow file',
     description:
-      'Create a workflow file: harness meta, an empty Library, and a root workflow with a manual Trigger "start" (the slash command) and an End "done". Refuses an existing file unless overwrite is true.',
+      'Create a workflow file: harness meta, an empty Library, and a root workflow with a manual Trigger "start" (the slash command) and an End "done". ' +
+      'Give input to have the Trigger hand something to the first step (it adds the artifact type too). Refuses an existing file unless overwrite is true.',
     input: {
       file,
       name: z.string().describe('Harness name, a slug ("review-loop"); also the default slash command.'),
-      description: z.string().optional(),
+      description: z.string().optional().describe('What the harness does; also the root workflow description unless rootDescription is given.'),
+      rootDescription: z.string().optional(),
+      input,
       version: z.string().optional().describe('Semver; default 0.1.0.'),
       rootId: z.string().optional().describe('Root workflow id; default "main".'),
       rootName: z.string().optional().describe('Root workflow display name; default = name.'),
@@ -195,8 +240,11 @@ export const TOOLS: ToolDef[] = [
         ...(a.rootName !== undefined ? { rootName: str(a, 'rootName') } : {}),
         ...(a.command !== undefined ? { command: str(a, 'command') } : {}),
         ...(a.argumentHint !== undefined ? { argumentHint: str(a, 'argumentHint') } : {}),
+        ...(a.rootDescription !== undefined ? { rootDescription: str(a, 'rootDescription') } : {}),
+        ...(a.input ? { input: a.input as TriggerInput } : {}),
       });
-      return mutate(ctx, str(a, 'file'), () => ({ did: `Created workflow "${fresh.root}" with steps start (trigger) and done (end).` }), { fresh });
+      const out = fresh.workflows[0]!.steps[0]!.outputs?.[0];
+      return mutate(ctx, str(a, 'file'), () => ({ did: `Created workflow "${fresh.root}" with steps start (trigger${out ? `, output ${out.name}:${String(out.artifact)}` : ''}) and done (end).` }), { fresh });
     },
   },
   {
@@ -296,12 +344,17 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'add_workflow',
     title: 'Add a nested workflow',
-    description: 'Add a nested workflow (a called Trigger "start" and an End "done"); use it from a block with add_step kind "workflow", fields {workflow: id}.',
-    input: { file, name: z.string(), id: z.string().optional(), description: z.string().optional() },
+    description: 'Add a nested workflow (a called Trigger "start" and an End "done"); use it from a block with add_step kind "workflow", fields {workflow: id}. input gives the Trigger an output (the block\'s input).',
+    input: { file, name: z.string(), id: z.string().optional(), description: z.string().optional(), input },
     readOnly: false,
     run: (ctx, a) =>
       mutate(ctx, str(a, 'file'), (doc) => {
-        const id = addWorkflow(doc, { name: str(a, 'name'), ...(a.id ? { id: str(a, 'id') } : {}), ...(a.description ? { description: str(a, 'description') } : {}) });
+        const id = addWorkflow(doc, {
+          name: str(a, 'name'),
+          ...(a.id ? { id: str(a, 'id') } : {}),
+          ...(a.description ? { description: str(a, 'description') } : {}),
+          ...(a.input ? { input: a.input as TriggerInput } : {}),
+        });
         return { did: `Added workflow "${id}".`, workflow: id };
       }),
   },
@@ -328,22 +381,44 @@ export const TOOLS: ToolDef[] = [
       question: z.string().optional().describe('gate: what the human is asked.'),
       inputs: z.array(port).optional(),
       outputs: z.array(port).optional(),
-      fields: record.optional().describe('Any other field of the block, as types.ts names it (doneWhen, decisions, on, command, workflow, deliver…).'),
+      fields: record.optional().describe('Any other field of the block, as types.ts names it (doneWhen, decisions, on, command, workflow, deliver…). get_schema part "agent-step" etc. says what each means.'),
       position,
+      connectFrom: z.string().optional().describe('Also connect "step.port" → this block, in the same call (port of this block inferred or created).'),
+      connectTo: z.string().optional().describe('Also connect this block → "step.port", in the same call.'),
+      connectKind: z.enum(['handoff', 'dispatch', 'message', 'after']).optional().describe('Kind of those connections; default handoff. Loops: use set_loop.'),
     },
     readOnly: false,
     run: (ctx, a) =>
       mutate(ctx, str(a, 'file'), (doc) => {
         const fields: Record<string, unknown> = { ...((a.fields as Record<string, unknown>) ?? {}) };
         for (const k of ['description', 'agent', 'task', 'script', 'question', 'inputs', 'outputs']) if (a[k] !== undefined) fields[k] = a[k];
-        const id = addStep(doc, opt(a, 'workflow'), {
-          kind: a.kind as Step['kind'],
-          name: str(a, 'name'),
-          ...(a.id ? { id: str(a, 'id') } : {}),
-          fields,
-          ...(a.position ? { position: a.position as { x: number; y: number } } : {}),
-        });
-        return { did: `Added ${String(a.kind)} "${str(a, 'name')}" with id "${id}".`, step: id };
+        const notes: string[] = [];
+        const wf = opt<string>(a, 'workflow');
+        const id = addStep(
+          doc,
+          wf,
+          {
+            kind: a.kind as Step['kind'],
+            name: str(a, 'name'),
+            ...(a.id ? { id: str(a, 'id') } : {}),
+            fields,
+            ...(a.position ? { position: a.position as { x: number; y: number } } : {}),
+          },
+          notes,
+        );
+        const kindOf = (a.connectKind as ConnectSpec['kind']) ?? 'handoff';
+        const wired: string[] = [];
+        for (const [from, to] of [
+          [opt<string>(a, 'connectFrom'), id],
+          [id, opt<string>(a, 'connectTo')],
+        ] as const) {
+          if (!from || !to) continue;
+          const r = connect(doc, wf, { from, to, kind: kindOf });
+          const c = wfOf(doc, wf).connections.find((x) => x.id === r.id)!;
+          wired.push(`${endText(c.from)} → ${endText(c.to)} (${kindOf}, id "${r.id}")`);
+          notes.push(...r.notes);
+        }
+        return { did: `Added ${String(a.kind)} "${str(a, 'name')}" with id "${id}"${wired.length ? ` and connected ${wired.join(', ')}` : ''}.`, step: id, notes };
       }),
   },
   {
@@ -354,8 +429,9 @@ export const TOOLS: ToolDef[] = [
     readOnly: false,
     run: (ctx, a) =>
       mutate(ctx, str(a, 'file'), (doc) => {
-        const id = updateStep(doc, opt(a, 'workflow'), str(a, 'step'), (a.set as Record<string, unknown>) ?? {}, opt(a, 'position'));
-        return { did: id === a.step ? `Updated step "${id}".` : `Renamed step "${str(a, 'step')}" to "${id}".`, step: id };
+        const notes: string[] = [];
+        const id = updateStep(doc, opt(a, 'workflow'), str(a, 'step'), (a.set as Record<string, unknown>) ?? {}, opt(a, 'position'), notes);
+        return { did: id === a.step ? `Updated step "${id}".` : `Renamed step "${str(a, 'step')}" to "${id}".`, step: id, notes };
       }),
   },
   {
@@ -374,8 +450,9 @@ export const TOOLS: ToolDef[] = [
     name: 'connect',
     title: 'Connect two blocks',
     description:
-      'Add a connection. kind: handoff (default; passes an artifact, starts the receiver) | dispatch (starts new instances: forEach, fanOut, join) | message (note to a running step) | after (order only, no ports) | loop (go back; from a check "fail" or a gate decision; needs maxAttempts). ' +
-      'A missing port on an agent/script/trigger/gate/end block is created with the other end\'s artifact type (or artifact).',
+      'Add a connection. kind: handoff (default; passes an artifact, starts the receiver) | dispatch (starts new instances: forEach = the name of the source output port listing the items, fanOut, join) | message (note to a running step) | after (order only, no ports) | loop (go back; from a check "fail" or a gate decision; needs maxAttempts). ' +
+      'A loop goes back into the input the step already does its work from (types need not match: it re-enters, and the check\'s report or the reviewer\'s words travel along as feedback). ' +
+      'A missing port on an agent/script/trigger/gate/end block is created, named after and typed with the artifact it carries; `did` says which.',
     input: {
       file,
       workflow,
@@ -397,29 +474,42 @@ export const TOOLS: ToolDef[] = [
       mutate(ctx, str(a, 'file'), (doc) => {
         const { file: _f, workflow: wf, ...spec } = a;
         const r = connect(doc, wf as string | undefined, spec as unknown as ConnectSpec);
-        return { did: `Connected ${str(a, 'from')} → ${str(a, 'to')} (${(a.kind as string) ?? 'handoff'}, id "${r.id}").`, connection: r.id, notes: r.notes };
+        const c = wfOf(doc, wf as string | undefined).connections.find((x) => x.id === r.id)!;
+        const added = r.notes.length ? `; ${r.notes.map((n) => n.replace(/\.$/, '')).join('; ').replace(/^A/, 'a')}` : '';
+        return { did: `Connected ${endText(c.from)} → ${endText(c.to)} (${c.kind}, id "${r.id}")${added}.`, connection: r.id, notes: r.notes };
       }),
   },
   {
     name: 'disconnect',
     title: 'Remove a connection',
     description: 'Remove a connection by id, or by from and to ("step" matches any port).',
-    input: { file, workflow, connection: z.string().optional(), from: z.string().optional(), to: z.string().optional() },
+    input: {
+      file,
+      workflow,
+      id: z.string().optional().describe('Connection id ("c3").'),
+      connection: z.string().optional().describe('Same as id (older name).'),
+      from: z.string().optional(),
+      to: z.string().optional(),
+    },
     readOnly: false,
     run: (ctx, a) =>
       mutate(ctx, str(a, 'file'), (doc) => {
-        const [id] = disconnect(doc, opt(a, 'workflow'), { ...(a.connection ? { connection: str(a, 'connection') } : {}), ...(a.from ? { from: str(a, 'from') } : {}), ...(a.to ? { to: str(a, 'to') } : {}) });
+        const cid = opt<string>(a, 'id') ?? opt<string>(a, 'connection');
+        const [id] = disconnect(doc, opt(a, 'workflow'), { ...(cid ? { connection: cid } : {}), ...(a.from ? { from: str(a, 'from') } : {}), ...(a.to ? { to: str(a, 'to') } : {}) });
         return { did: `Removed connection "${id}".` };
       }),
   },
   {
     name: 'set_loop',
     title: 'Make or tune a loop',
-    description: 'Make a connection a loop with maxAttempts (and optional onExhausted; null clears it), or add a loop from → to. A loop must start at a check "fail" port or a gate decision.',
+    description:
+      'Make a connection a loop with maxAttempts (and optional onExhausted; null clears it), or add a loop from → to. A loop must start at a check "fail" port or a gate decision, ' +
+      'and goes back into the input the step already does its work from (e.g. "code.request"); the report or the reviewer\'s words go along as feedback, so no extra "feedback" input is needed.',
     input: {
       file,
       workflow,
-      connection: z.string().optional(),
+      id: z.string().optional().describe('Connection id to turn into a loop.'),
+      connection: z.string().optional().describe('Same as id (older name).'),
       from: z.string().optional(),
       to: z.string().optional(),
       maxAttempts: z.number().int().describe('1–20.'),
@@ -428,8 +518,9 @@ export const TOOLS: ToolDef[] = [
     readOnly: false,
     run: (ctx, a) =>
       mutate(ctx, str(a, 'file'), (doc) => {
+        const cid = opt<string>(a, 'id') ?? opt<string>(a, 'connection');
         const r = setLoop(doc, opt(a, 'workflow'), {
-          ...(a.connection ? { connection: str(a, 'connection') } : {}),
+          ...(cid ? { connection: cid } : {}),
           ...(a.from ? { from: str(a, 'from') } : {}),
           ...(a.to ? { to: str(a, 'to') } : {}),
           maxAttempts: a.maxAttempts as number,
@@ -453,7 +544,9 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'compile_preview',
     title: 'Compile preview',
-    description: 'Compile in memory (nothing written): the harness file list (path, where it lands, bytes), tree hash and source hash, the same as `flowbench compile`. content: paths whose text to include.',
+    description:
+      'Compile in memory (nothing written), the same as `flowbench compile`. Returns {hash (tree hash, = the CLI\'s), sourceHash, files: [{path, target? (where it lands in a dressed repo), bytes, policy}], content?: {<path>: text}}. ' +
+      'content: paths from files whose text to return, e.g. ["payload/claude/flowbench/jobs/main/code.md", "payload/claude/skills/main-run/SKILL.md"]. Errors → ok false with the diagnostics.',
     input: { file, content: z.array(z.string()).optional().describe('Harness paths (as listed) whose content to return.') },
     readOnly: true,
     run: (ctx, a) => {
@@ -476,6 +569,14 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: 'explain_rule',
+    title: 'Explain a rule',
+    description: 'What a diagnostic\'s rule id (F1, C22, S0…) checks, why, and how to fix it with these tools.',
+    input: { id: z.string().describe('Rule id, e.g. "C22".') },
+    readOnly: true,
+    run: (_ctx, a) => ({ ok: true, ...explainRule(str(a, 'id')) }),
+  },
+  {
     name: 'diff',
     title: 'Diff two harnesses',
     description: 'What changes in the compiled harness from against (a workflow.json or a harness folder from `flowbench compile`) to file, as `flowbench diff <against> <file>`: + added, ~ changed, - removed.',
@@ -492,12 +593,18 @@ export const TOOLS: ToolDef[] = [
   },
 ];
 
+const allDiagnostics = z
+  .boolean()
+  .optional()
+  .describe('Return every diagnostic; default only the ones this edit made new or changed (errors/warnings are always totals).');
+for (const t of TOOLS) if (!t.readOnly) t.input = { ...t.input, allDiagnostics };
+
 /** Runs one tool by name; a refusal is a result, never a throw. */
 export function callTool(ctx: Ctx, name: string, args: Record<string, unknown> = {}): ToolResult {
   const t = TOOLS.find((x) => x.name === name);
-  if (!t) return { ok: false, error: `There is no tool "${name}".`, valid: TOOLS.map((x) => x.name) };
+  if (!t) return { ok: false, error: `There is no tool "${name}".`, validNames: TOOLS.map((x) => x.name) };
   try {
-    return t.run(ctx, args);
+    return t.run(t.readOnly ? ctx : { ...ctx, allDiagnostics: args.allDiagnostics === true }, args);
   } catch (e) {
     return refuse(e);
   }

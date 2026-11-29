@@ -8,7 +8,8 @@ const d = (level: Diagnostic['level'], rule: Diagnostic['rule'], message: string
 describe('diagnostics', () => {
   it('names the place by name', () => {
     expect(whereOf({ workflow: 'ship', step: 'plan', port: 'spec' })).toBe('ship › plan.spec');
-    expect(whereOf({ workflow: 'ship', connection: 'c4' })).toBe('ship, connection c4');
+    expect(whereOf({ workflow: 'ship', connection: 'c4' })).toBe('ship › connection c4');
+    expect(whereOf({ workflow: 'main', connection: 'c2', port: 'plan' })).toBe('main › connection c2 (port plan)');
     expect(whereOf({ entity: { kind: 'agent', name: 'planner' } })).toBe('agent planner');
     expect(whereOf({ pointer: '/format' })).toBe('/format');
   });

@@ -95,3 +95,9 @@ export const a = (word: string) => (/^[aeiou]/i.test(word) ? `an ${word}` : `a $
 export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export const list = (xs: string[]) => xs.map(quote).join(', ');
+
+/** The end of an F1 message: the names to pick from (or that there are none yet), then how to add one. */
+export const pickOr = (names: Iterable<string>, add: string): string => {
+  const xs = [...names];
+  return xs.length ? `Pick one of: ${list(xs)}, or ${add}.` : `There are none yet: ${add}.`;
+};

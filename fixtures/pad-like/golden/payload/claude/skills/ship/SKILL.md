@@ -1,0 +1,19 @@
+---
+name: ship
+description: Write and approve a spec, plan it, build it in parallel, test it, and approve the change. Starts the FlowBench workflow "Spec to tested change".
+argument-hint: <request or path to a ticket file>
+disable-model-invocation: true
+---
+# /ship
+
+Starts a run of "Spec to tested change": write and approve a spec, plan it, build it in parallel, test it, and approve the change.
+
+`fb.sh` below is short for `bash .claude/flowbench/bin/fb.sh`; run it exactly as written.
+
+1. Check the harness: `fb.sh preflight`. If its last line is `PREFLIGHT FAILED <n>`, show the user its output and stop.
+2. Start the run: `fb.sh run-start ship`. It prints one line:
+   - `RUN <id>`: a new run. Go to step 3.
+   - `RESUME <id>`: an unfinished run of /ship exists. Ask the user whether to resume it or start a new one. To resume, skip step 3. For a new one, run `fb.sh run-start ship --new` and use the id it prints.
+3. Write the input of the run, from what the user typed after /ship ($ARGUMENTS). If that is the path of an existing file, use the file's content; if it is empty, ask the user for it first.
+   - request (the request as the person gave it): write it to `.work/runs/<id>/request.md`.
+4. Use the Skill tool on `ship-run` with the arguments `<id>`, and follow it until the run ends or halts. Never do a step's work yourself.

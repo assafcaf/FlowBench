@@ -5,13 +5,11 @@
 import { parseWorkflow, type CompileOptions, type CompileResult, type FileEntry } from '@flowbench/schema';
 import { LineWriter, sourceHash } from '../text/index.js';
 import { hasErrors, validateWorkflow } from '../validate/index.js';
-import { emitAgent, emitRunner } from './agents.js';
 import { byPath, entryOf, treeHash } from './files.js';
 import { emitJob } from './jobs.js';
 import { emitArtifact, emitRule, emitScript } from './library.js';
 import {
   buildManifest,
-  emitClaudeMd,
   emitConfig,
   emitGitignore,
   emitHarnessJson,
@@ -19,12 +17,11 @@ import {
   emitManifest,
   emitOrigins,
   emitReadme,
-  emitSettings,
   emitVersions,
   permissionsOf,
 } from './meta.js';
 import { Model, O } from './model.js';
-import { emitEntry, emitOrchestrator, emitSkill, rootTriggers } from './skills.js';
+import { ADAPTERS } from './targets/index.js';
 
 export { Model } from './model.js';
 export { writeJson, tag, Tagged, treeHash } from './files.js';
@@ -42,16 +39,14 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   const perms = permissionsOf(m);
   const files: FileEntry[] = [];
 
-  for (const a of m.usedAgents) files.push(...emitAgent(m, a));
-  if (m.runner) files.push(emitRunner(m));
+  // shared parts, once
   for (const { info, s } of m.agentSteps()) files.push(emitJob(m, info, s));
-  for (const t of rootTriggers(m)) files.push(emitEntry(m, t));
-  for (const info of m.wfs) files.push(emitOrchestrator(m, info));
-  for (const k of m.usedSkills) files.push(...emitSkill(m, k));
   for (const r of m.usedRules) files.push(emitRule(m, r));
   for (const a of m.usedArtifacts) if (a.template !== undefined) files.push(emitArtifact(m, a));
   for (const s of m.usedScripts) files.push(emitScript(m, s));
-  files.push(emitSettings(m, perms), ...emitClaudeMd(m), emitGitignore());
+  files.push(emitGitignore());
+  // each target's own layer
+  for (const t of [ADAPTERS.claude]) files.push(...t.emit(m, { perms }));
   const config = emitConfig(m);
   if (config) files.push(config);
   const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);

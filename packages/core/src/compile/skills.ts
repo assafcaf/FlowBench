@@ -6,6 +6,7 @@
 import type { AgentStep, CheckStep, Connection, EndStep, FileEntry, GateStep, Origin, ScriptStep, SkillDef, Slug, Step, TriggerStep, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf } from '../graph/index.js';
 import { LineWriter, yamlField } from '../text/index.js';
+import { nativeDispatcher, type Dispatcher } from './dispatch.js';
 import { entryOf } from './files.js';
 import { itemsText, jobPath } from './jobs.js';
 import { CHECK_FAIL, CHECK_PASS, FB, MERGE_TRIES, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, relRun, type Model, type WfInfo } from './model.js';
@@ -53,7 +54,7 @@ const pathsOf = (refs: Array<{ path: string }>) => refs.map((r) => onePath(r.pat
 
 /* ──────────────── entry skill ──────────────── */
 
-export function emitEntry(m: Model, t: TriggerStep): FileEntry {
+export function emitEntry(m: Model, t: TriggerStep, d: Dispatcher = nativeDispatcher, dir = 'payload/claude/skills'): FileEntry {
   const root = m.info(m.file.root);
   const wf = root.wf.id;
   const so = (f?: string) => O.step(wf, t.id, f);
@@ -75,16 +76,16 @@ export function emitEntry(m: Model, t: TriggerStep): FileEntry {
     w.add(`This Trigger is meant to run ${t.on === 'schedule' ? `on a schedule (${t.schedule ?? 'not set'})` : `on an event (${t.event ?? 'not set'})`}; this version has no scheduler, so a person starts it with /${name}.`, so('on'));
   }
   w.blank(c);
-  w.add('`fb.sh` below is short for `bash .claude/flowbench/bin/fb.sh`; run it exactly as written.', c);
+  w.add(`\`fb.sh\` below is short for \`${FB}\`; run it exactly as written.`, c);
   w.blank(c);
   w.add(`1. Check the harness: ${fbc('preflight')}. If its last line is \`PREFLIGHT FAILED <n>\`, show the user its output and stop (harness files must be committed before a run). Show the user any \`WARN\` line and go on.`, c);
   w.add(`2. Start the run: ${fbc(`run-start ${name}`)}. Its last line is one of these (a line \`BRANCH <name>\` before it names the run's own branch, which it has checked out):`, c);
   w.add(`   - \`RUN <id>\`: a new run. Go to step 3.`, c);
-  w.add(`   - \`RESUME <id>\`: an unfinished run of /${name} exists. Ask the user whether to resume it or start a new one. To resume, skip step 3. For a new one, run ${fbc(`run-start ${name} --new`)} and use the id on its \`RUN <id>\` line.`, c);
+  w.add(`   - \`RESUME <id>\`: an unfinished run of ${d.mode === 'native' ? '/' : ''}${name} exists. Ask the user whether to resume it or start a new one. To resume, skip step 3. For a new one, run ${fbc(`run-start ${name} --new`)} and use the id on its \`RUN <id>\` line.`, c);
   w.add(`   - neither (it printed a \`fb.sh: …\` message instead): show the user the message and stop. A new run starts on a new branch from the default branch and needs a clean working tree, so the message says what to commit or stash first.`, c);
   const outs = root.ports.get(t.id)?.outputs ?? [];
   if (outs.length) {
-    w.add(`3. Write the input of the run, from what the user typed after /${name} ($ARGUMENTS). If that is the path of an existing file, use the file's content; if it is empty, ask the user for it first.`, so('outputs'));
+    w.add(`3. Write the input of the run, from what the user typed after ${d.mode === 'native' ? `/${name} ($ARGUMENTS)` : `the ${name} command`}. If that is the path of an existing file, use the file's content; if it is empty, ask the user for it first.`, so('outputs'));
     for (const p of outs) {
       const art = p.artifact ? m.artifacts.get(p.artifact) : undefined;
       const path = forOrchestrator(m.outPaths(wf, t.id, p.name)[0]!.path).replace('$RUN', '<id>');
@@ -93,13 +94,13 @@ export function emitEntry(m: Model, t: TriggerStep): FileEntry {
   } else {
     w.add(`3. This run takes no input; nothing to write.`, c);
   }
-  w.add(`4. Use the Skill tool on \`${root.skill}\` with the arguments \`<id>\`, and follow it until the run ends or halts. Never do a step's work yourself, and never switch branches during the run.`, O.wf(wf, 'id'));
-  return entryOf(`payload/claude/skills/${name}/SKILL.md`, w);
+  w.add(`4. ${d.useSkill(root.skill, '`<id>`')}, and follow it until the run ends or halts. Never do a step's work yourself, and never switch branches during the run.`, O.wf(wf, 'id'));
+  return entryOf(`${dir}/${name}/SKILL.md`, w);
 }
 
 /* ──────────────── library skill ──────────────── */
 
-export function emitSkill(m: Model, k: SkillDef): FileEntry[] {
+export function emitSkill(m: Model, k: SkillDef, root = 'payload/claude/skills'): FileEntry[] {
   const o = (f: string) => O.ent('skill', k.name, f);
   const c = O.compiler('frontmatter');
   const w = new LineWriter();
@@ -116,7 +117,7 @@ export function emitSkill(m: Model, k: SkillDef): FileEntry[] {
     w.blank(O.ent('param', p.name));
     w.add(`\`${p.name}\` differs per repository (${decap(oneLine(p.description))}): print it with \`${FB} config ${p.name}\`.`, O.ent('param', p.name));
   }
-  const dir = `payload/claude/skills/${m.ns}${k.name}`;
+  const dir = `${root}/${m.ns}${k.name}`;
   const out = [entryOf(`${dir}/SKILL.md`, w)];
   for (const f of k.files ?? []) out.push(entryOf(`${dir}/${f.path}`, new LineWriter().add(f.content, o('files')), f.executable ?? false));
   return out;
@@ -132,6 +133,7 @@ class Orch {
   constructor(
     readonly m: Model,
     readonly info: WfInfo,
+    readonly d: Dispatcher,
   ) {
     this.wf = info.wf.id;
   }
@@ -249,7 +251,7 @@ class Orch {
     const who = itemized ? `item \`<n>\` (the item whose branch is \`<branch>\`)` : 'the step';
     return (
       `\`<branch>\` conflicts with work already on the run branch, so it goes back to its owner: ${fbc(`attempt $RUN ${lk} ${MERGE_TRIES} --feedback "${fbText}" ${k}${itemized ? '.<n>' : ''}`)}. ` +
-      `On \`ATTEMPT <k>/${MERGE_TRIES}\`: dispatch the \`${agent}\` agent for ${who} again, with a new name and its prompt plus the line \`Retry <k>/${MERGE_TRIES} · loop ${lk}\`, and act on its last line as above; ` +
+      `On \`ATTEMPT <k>/${MERGE_TRIES}\`: ${this.d.redispatch(agent, who, `Retry <k>/${MERGE_TRIES} · loop ${lk}`)}; ` +
       `then run the integrate line again with every ${itemized ? "item's branch, the new one for `<n>`" : 'branch, the new one in place of `<branch>`'} (branches already on the run branch merge as no-ops). ` +
       `On \`EXHAUSTED ${MERGE_TRIES}/${MERGE_TRIES}\`: ${this.halt(k, '<branch> conflicts with the run branch')}. On retry: if the user merged it by hand, run the integrate line again; otherwise retry as "Halt" says`
     );
@@ -258,7 +260,7 @@ class Orch {
   /** The prompt suffix naming the Agent-tool names of the steps this one talks to live. */
   talkTo(id: Slug): string {
     const live = this.m.liveWith(this.wf, id);
-    return live.length ? `. Talk to: <the names you gave ${live.map((x) => `"${this.name(x)}"`).join(', ')}>` : '';
+    return live.length && this.d.mode === 'native' ? `. Talk to: <the names you gave ${live.map((x) => `"${this.name(x)}"`).join(', ')}>` : '';
   }
 
   agentStep(s: AgentStep) {
@@ -285,17 +287,23 @@ class Orch {
     const me = m.instanceName(wf, s.id);
     const prompt = `Run $RUN. Job: ${jobPath(wf, s.id)}${itemized ? `. Item <n>: <the item's line>` : ''}${this.talkTo(s.id)}`;
     const done = fbc(`step $RUN ${this.key(s.id)}${itemized ? '.<n>' : ''} done${wt ? ' "branch=<branch>"' : ''}`);
+    const one = { agent, me, key: this.key(s.id), job: jobPath(wf, s.id), prompt };
     let n = 1;
     this.add(`${n++}. ${fbc(`step $RUN ${this.key(s.id)} start`)}`, so());
     if (m.startsWorktree(wf, s)) this.commitLine(n++, s);
     if (itemized && disp) {
       const o = O.conn(wf, disp.id, 'forEach');
       const list = pathsOf(m.outPaths(wf, disp.from.step, disp.forEach!));
-      this.add(`${n++}. Read the items in ${list}: ${itemsText(m, wf, disp)}. Number them 1, 2, … in file order. Skip each \`<n>\` that ${fbc('state $RUN')} lists as \`STEP ${this.key(s.id)}.<n> done\`.`, o);
-      this.add(`${n++}. For each item \`<n>\`, dispatch the \`${agent}\` agent (Agent tool, name \`${me}\`) with the prompt \`${prompt}\`.`, so('agent'));
-      this.add(`   At most ${disp.fanOut ?? 1} at once: dispatch a batch of up to ${disp.fanOut ?? 1} in one message, wait for all of its reports, then the next batch.`, O.conn(wf, disp.id, 'fanOut'));
+      const src = m.outPaths(wf, disp.from.step, disp.forEach!)[0]!.path;
+      const rel = relRun(src);
+      const [first, second] = this.d.each({ ...one, list, items: itemsText(m, wf, disp), match: m.itemsOf(wf, disp), rel: rel ? forOrchestrator(rel) : undefined, max: disp.fanOut ?? 1, first: disp.join === 'first', doneKey: `${this.key(s.id)}.<n>` });
+      if (this.d.mode === 'native')
+        this.add(`${n++}. Read the items in ${list}: ${itemsText(m, wf, disp)}. Number them 1, 2, … in file order. Skip each \`<n>\` that ${fbc('state $RUN')} lists as \`STEP ${this.key(s.id)}.<n> done\`.`, o);
+      else this.add(`${n++}. The items are in ${list}: ${itemsText(m, wf, disp)}, numbered 1, 2, … in file order.`, o);
+      this.add(`${n++}. ${first}`, so('agent'));
+      this.add(second!, O.conn(wf, disp.id, 'fanOut'));
     } else {
-      this.add(`${n++}. Dispatch the \`${agent}\` agent (Agent tool, name \`${me}\`) with the prompt \`${prompt}\`.`, so('agent'));
+      this.add(`${n++}. ${this.d.one(one)}`, so('agent'));
     }
     this.add(`${n++}. Act on ${itemized ? "each instance's" : 'its'} last line:`, so());
     this.blank(so());
@@ -304,16 +312,18 @@ class Orch {
     rows.push({ cells: [code(`REPORT ${me} DONE${branch}`), itemized || wt ? done : `${done}, then go on`], o: so() });
     if (wt)
       rows.push({
-        cells: [`\`REPORT ${me} DONE\` without \`branch=\``, 'SendMessage it once: "Commit your change on your branch and report again with branch=<your branch>.", then wait for its next REPORT line'],
+        cells: [`\`REPORT ${me} DONE\` without \`branch=\``, this.d.noBranch(one)],
         o: O.ent('agent', s.agent, 'workspace'),
       });
     if (s.canAskHuman)
       rows.push({
-        cells: [code(`REPORT ${me} ASK <question>`), 'Ask the user the question word for word and wait for the answer. Send the answer to it with SendMessage, then wait for its next REPORT line and act on that.'],
+        cells: [code(`REPORT ${me} ASK <question>`), this.d.ask(one)],
         o: so('canAskHuman'),
       });
     rows.push({ cells: [code(`REPORT ${me} BLOCKED <reason>`), this.halt(this.key(s.id), '<reason>')], o: so() });
-    rows.push({ cells: ['anything else', 'SendMessage it once: "End with your REPORT line.", then wait for its next REPORT line. If that has none either, treat it as BLOCKED'], o: O.compiler('report') });
+    const sk = itemized && this.d.skipped ? this.d.skipped(`${this.key(s.id)}.<n>`) : undefined;
+    if (sk) rows.push({ cells: [code(sk.line), sk.text], o: O.compiler('report') });
+    rows.push({ cells: ['anything else', this.d.anythingElse()], o: O.compiler('report') });
     this.table(['Last line', 'Do'], rows, O.compiler('table'));
     if (itemized && disp) {
       this.blank(O.conn(wf, disp.id, 'join'));
@@ -337,7 +347,7 @@ class Orch {
       const mode = m.messageMode(wf, x);
       this.add(
         mode === 'live'
-          ? `While it runs, it may message "${to}" (SendMessage plus the run channel); this is best effort, as "${to}" may finish first. You need not relay these notes.`
+          ? this.d.liveNote(to)
           : mode === 'forward'
             ? `It may leave notes for "${to}" in the run channel; "${to}" reads them when it starts. You need not relay them.`
             : `It may leave notes for "${to}" in the run channel, but "${to}" has already run: nobody reads them in this pass.`,
@@ -485,7 +495,7 @@ class Orch {
       return;
     }
     this.add(`1. ${fbc(`step $RUN ${this.key(s.id)} start`)}`, so());
-    this.add(`2. Use the Skill tool on \`${inner.skill}\` with the arguments \`$RUN\` (on a retry pass, also the \`Retry\` line). Follow it here, in this session, until it says \`WORKFLOW ${inner.wf.id} …\`; then come back to this skill.`, so('workflow'));
+    this.add(`2. ${this.d.useSkill(inner.skill, '`$RUN`')} (on a retry pass, also the \`Retry\` line). Follow it here, in this session, until it says \`WORKFLOW ${inner.wf.id} …\`; then come back to this skill.`, so('workflow'));
     this.add('3. Act on that line:', so());
     this.blank(so());
     this.table(
@@ -545,9 +555,9 @@ class Orch {
   }
 }
 
-export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
+export function emitOrchestrator(m: Model, info: WfInfo, d: Dispatcher = nativeDispatcher, root = 'payload/claude/skills'): FileEntry {
   const wf = info.wf.id;
-  const o = new Orch(m, info);
+  const o = new Orch(m, info, d);
   const c = O.compiler('orchestrator');
   const wo = (f?: string) => O.wf(wf, f);
   const callers = rootTriggers(m).map((t) => '/' + commandOf(m, t));
@@ -573,12 +583,11 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
   o.add('## How to run this workflow', c);
   o.blank(c);
   o.add('- `$RUN` below stands for your run id: write the id itself in every command (each Bash call is a new shell).', c);
-  o.add('- `fb.sh` is short for `bash .claude/flowbench/bin/fb.sh`. Run it exactly as written; never edit files under `.work/runs/` by hand.', c);
+  o.add(`- \`fb.sh\` is short for \`${FB}\`. Run it exactly as written; never edit files under \`.work/runs/\` by hand.`, c);
   o.add(`- The run works on its own branch, which \`fb.sh run-start\` checked out (\`BRANCH <name>\` in ${fbc('state $RUN')}). Never switch branches and never push.`, c);
   o.add(`- First run ${fbc('state $RUN')} and go on as "Resume" says.`, c);
-  o.add('- Go stage by stage, in order. The steps of one stage do not depend on each other: start them in one message.', c);
-  o.add('- An agent ends with one REPORT line. Act on it as its step says. After you SendMessage an agent, wait for its next REPORT line and act on that one.', c);
-  o.add('- Every Agent-tool name must be new in this session: when you already used the name a step gives, add `-a2`, `-a3`, … (the next unused number). Once an agent has reported DONE or BLOCKED, never SendMessage it again: dispatch a new one.', c);
+  o.add(`- Go stage by stage, in order. The steps of one stage do not depend on each other: ${d.mode === 'native' ? 'start them in one message' : 'run them one after another'}.`, c);
+  for (const l of d.howTo()) o.add(l, c);
   o.add('- Never decide a Gate yourself. Never change what an agent or a script wrote: send the work back through its loop instead.', c);
   o.add(`- A loop counts with \`fb.sh attempt\`, which also clears the state of the steps it re-runs and keeps the feedback (${fbc('feedback $RUN <loop>')} prints it). Trust its \`ATTEMPT\` / \`EXHAUSTED\` line, not your own count.`, c);
 
@@ -666,9 +675,9 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
     o.add(`## Stage ${i} · ${steps.map((s) => s.name).join(' + ')}`, so);
     if (steps.length > 1) {
       o.blank(so);
-      o.add(`Start these ${steps.length} steps in one message: ${steps.map((s) => `"${s.name}"`).join(', ')}. Go on to the next stage when all of them are done.`, so);
-      if (steps.some((s) => m.liveWith(wf, s.id).length))
-        o.add('Some of them talk to each other: choose every Agent-tool name of this stage first, so that each `Talk to:` line can name its partners.', so);
+      o.add(d.parallel(steps.length, steps.map((s) => `"${s.name}"`).join(', ')), so);
+      const talk = d.talkNames();
+      if (talk && steps.some((s) => m.liveWith(wf, s.id).length)) o.add(talk, so);
     }
     for (const s of steps) emitStep(o, s);
   });
@@ -698,7 +707,7 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
       c,
     );
   }
-  return entryOf(`payload/claude/skills/${info.skill}/SKILL.md`, o.w);
+  return entryOf(`${root}/${info.skill}/SKILL.md`, o.w);
 }
 
 function emitStep(o: Orch, s: Step): void {

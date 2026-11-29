@@ -1,0 +1,27 @@
+/**
+ * Target adapters (docs/research/harness-targets.md §3.1): the shared parts of a harness are
+ * emitted once by compile(); each selected target adds only its own thin layer (agent files,
+ * entry command, permissions, hooks, instructions block, launcher).
+ */
+import type { Diagnostic, FileEntry } from '@flowbench/schema';
+import type { Perms } from '../meta.js';
+import type { Model } from '../model.js';
+
+export type TargetId = 'claude' | 'codex' | 'pi';
+
+export interface TargetCtx {
+  perms: Perms;
+}
+
+export interface TargetAdapter {
+  id: TargetId;
+  /** native: the orchestrator dispatches agents with the CLI's own subagents; exec: `fb.sh
+   *  dispatch` launches each agent step headless through `.flowbench/targets/<id>/launch.sh`. */
+  orchestration: 'native' | 'exec';
+  /** This target's files (payload paths). */
+  emit(m: Model, ctx: TargetCtx): FileEntry[];
+  /** Diagnostics for what this target cannot carry (T rules). */
+  check(m: Model): Diagnostic[];
+  /** Names the CLI already uses (F4 per target). */
+  builtins: { agents: string[]; commands: string[] };
+}

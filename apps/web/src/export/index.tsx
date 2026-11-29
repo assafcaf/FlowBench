@@ -12,9 +12,10 @@
  */
 import type { DressPlan, DressStep, FileTree, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useState } from 'react';
+import { recordDress } from '../home/dressRecord';
 import type { MountProps } from '../shell/mounts';
 import { useEditor } from '../store/editor';
-import { href } from '../store/route';
+import { href, projectScope } from '../store/route';
 import { Chip } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { ICON } from '../ui/icons';
@@ -157,6 +158,7 @@ function Dress({ tree, doc, id, zipBase: zb, targets }: { tree: FileTree; doc: W
   const set = Object.fromEntries(params.map((p) => [p.name, values[p.name] ?? p.value ?? '']).filter(([, v]) => v !== ''));
   const harness = harnessDir(zb);
   const take = (p: DressPlan, s: Source) => {
+    recordDress(projectScope(), p, s.kind === 'folder' ? s.name : s.kind === 'sample' ? 'Sample repo' : 'Pasted plan');
     setPlan(p);
     setSource(s);
     setStep(2);

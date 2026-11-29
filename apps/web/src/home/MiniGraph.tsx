@@ -1,0 +1,146 @@
+/**
+ * A workflow as a small picture (home cards, version diffs): one tile per block (its kind glyph in
+ * the kind's hue) and its waking connections, placed like the canvas places them (the saved
+ * layout) or, without one, in simple columns along the connections. Drawn in screen units so the
+ * tiles stay readable at any size. Read-only; the card around it is the link.
+ */
+import type { Connection, Slug, Step, Workflow } from '@flowbench/schema';
+import { useMemo } from 'react';
+import { TypeIcon } from '../ui/Icon';
+import { STEP } from '../ui/types';
+import type { Mark } from '../versions/diff';
+
+const CARD_W = 176;
+const CARD_H = 96;
+const NODE = 22;
+
+/** Columns along waking connections (loops and messages never start a step). */
+function layered(wf: Workflow): Map<Slug, { x: number; y: number }> {
+  const ids = wf.steps.map((s) => s.id);
+  const rank = new Map<Slug, number>(ids.map((id) => [id, 0]));
+  const edges = wf.connections.filter((c) => c.kind !== 'loop' && c.kind !== 'message' && rank.has(c.from.step) && rank.has(c.to.step) && c.from.step !== c.to.step);
+  // Longest path, bounded by the number of steps (a cycle cannot run away).
+  for (let i = 0; i < ids.length; i++) {
+    let moved = false;
+    for (const e of edges) {
+      const r = rank.get(e.from.step)! + 1;
+      if (r > rank.get(e.to.step)! && r < ids.length) {
+        rank.set(e.to.step, r);
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  const rows = new Map<number, number>();
+  const out = new Map<Slug, { x: number; y: number }>();
+  for (const id of ids) {
+    const r = rank.get(id)!;
+    const row = rows.get(r) ?? 0;
+    rows.set(r, row + 1);
+    out.set(id, { x: r * (CARD_W + 64), y: row * (CARD_H + 36) });
+  }
+  return out;
+}
+
+/** Centres of the blocks in world units: the saved layout when it places every block. */
+export function placeSteps(wf: Workflow): Map<Slug, { x: number; y: number }> {
+  const pos = wf.layout?.positions ?? {};
+  const saved = wf.steps.length > 0 && wf.steps.every((s) => pos[s.id]);
+  const at = saved ? new Map(wf.steps.map((s) => [s.id, pos[s.id]!])) : layered(wf);
+  return new Map([...at].map(([id, p]) => [id, { x: p.x + CARD_W / 2, y: p.y + CARD_H / 2 }]));
+}
+
+const STROKE: Record<Connection['kind'], { dash?: string; width: number }> = {
+  handoff: { width: 1.25 },
+  dispatch: { width: 2.25 },
+  message: { dash: '1.5 3', width: 1.25 },
+  after: { dash: '1 2.5', width: 1 },
+  loop: { dash: '4 3', width: 1.25 },
+};
+
+export interface MiniGraphProps {
+  workflow: Workflow;
+  width?: number;
+  height?: number;
+  /** Per block / per connection: how it changed (version diffs). */
+  marks?: { steps: Map<Slug, Mark>; wires: Map<Slug, Mark> };
+  /** Show block names under the tiles when there is room. */
+  labels?: boolean;
+  /** What the picture says, for a screen reader (default: n blocks). */
+  label?: string;
+}
+
+export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, label }: MiniGraphProps) {
+  const g = useMemo(() => {
+    const at = placeSteps(workflow);
+    const pts = [...at.values()];
+    const minX = Math.min(...pts.map((p) => p.x));
+    const maxX = Math.max(...pts.map((p) => p.x));
+    const minY = Math.min(...pts.map((p) => p.y));
+    const maxY = Math.max(...pts.map((p) => p.y));
+    const padX = NODE + (labels ? 30 : 4);
+    const padY = NODE / 2 + (labels ? 18 : 6);
+    const bw = Math.max(1, maxX - minX);
+    const bh = Math.max(1, maxY - minY);
+    const s = Math.min((width - padX * 2) / bw, (height - padY * 2) / bh, 0.5);
+    const ox = (width - bw * s) / 2;
+    const oy = (height - bh * s) / 2;
+    const map = new Map([...at].map(([id, p]) => [id, { x: ox + (p.x - minX) * s, y: oy + (p.y - minY) * s }]));
+    // Room for names: tiles further apart than a short word.
+    const xs = [...map.values()].map((p) => p.x).sort((a, b) => a - b);
+    const gap = xs.slice(1).reduce((m, x, i) => Math.min(m, x - xs[i]! || Infinity), Infinity);
+    return { map, names: !!labels && gap > 56 };
+  }, [workflow, width, height, labels]);
+
+  if (!workflow.steps.length) return null;
+  const stepOf = new Map<Slug, Step>(workflow.steps.map((s) => [s.id, s]));
+  const half = NODE / 2;
+
+  return (
+    <svg className="fb-mini" viewBox={`0 0 ${width} ${height}`} width="100%" height={height} role="img" aria-label={label ?? `${workflow.steps.length} blocks`} preserveAspectRatio="xMidYMid meet">
+      {workflow.connections.map((c) => {
+        const a = g.map.get(c.from.step);
+        const b = g.map.get(c.to.step);
+        if (!a || !b) return null;
+        const m = marks?.wires.get(c.id);
+        const st = STROKE[c.kind] ?? STROKE.handoff;
+        const cls = `x-w${m && m !== 'same' ? ` is-${m}` : ''}${marks && m === 'same' ? ' is-quiet' : ''}`;
+        let d: string;
+        if (c.kind === 'loop' || b.x <= a.x) {
+          // Going back: an arc over the row.
+          const lift = 18 + Math.abs(a.x - b.x) * 0.12;
+          const top = Math.min(a.y, b.y) - half - lift;
+          d = `M${a.x},${a.y - half} C${a.x},${top} ${b.x},${top} ${b.x},${b.y - half}`;
+        } else {
+          const x1 = a.x + half;
+          const x2 = b.x - half;
+          const mx = (x1 + x2) / 2;
+          d = `M${x1},${a.y} C${mx},${a.y} ${mx},${b.y} ${x2},${b.y}`;
+        }
+        return <path key={c.id} className={cls} d={d} strokeWidth={st.width} strokeDasharray={st.dash} fill="none" />;
+      })}
+      {[...g.map].map(([id, p]) => {
+        const s = stepOf.get(id)!;
+        const meta = STEP[s.kind];
+        const m = marks?.steps.get(id);
+        const cls = `x-n${m && m !== 'same' ? ` is-${m}` : ''}${marks && m === 'same' ? ' is-quiet' : ''}`;
+        return (
+          <g key={id} className={cls} transform={`translate(${p.x - half},${p.y - half})`}>
+            <title>{`${meta.word} · ${s.name}${m && m !== 'same' ? ` · ${m}` : ''}`}</title>
+            <rect width={NODE} height={NODE} rx={s.kind === 'trigger' || s.kind === 'end' ? NODE / 2 : 5} />
+            <foreignObject width={NODE} height={NODE}>
+              <span className="x-ic">
+                <TypeIcon kind={{ step: s.kind }} size={12} />
+              </span>
+            </foreignObject>
+            {g.names ? (
+              <text className="x-l" x={half} y={NODE + 12} textAnchor="middle">
+                {s.name.length > 14 ? `${s.name.slice(0, 13)}…` : s.name}
+              </text>
+            ) : null}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}

@@ -233,7 +233,7 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
 
       // a breadcrumb segment opens its workflow
       await p.click('.fb-ph .x-crumbs a:has-text("Build")');
-      await p.waitForFunction(() => location.hash === '#/workflow/ship/build');
+      await p.waitForFunction(() => location.hash.endsWith('/workflow/ship/build'));
       await ctx.close();
     } finally {
       await browser.close();

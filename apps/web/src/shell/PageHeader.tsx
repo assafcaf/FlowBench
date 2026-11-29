@@ -18,7 +18,6 @@ import { Button } from '../ui/controls';
 import { ICON } from '../ui/icons';
 import { ENTITY } from '../ui/types';
 import { errorsOf, useDiagnostics } from '../validate/diagnostics';
-import { layoutStore, useLayout } from './layout';
 import { useTrail } from './WorkflowNav';
 import { isStarted, monogram } from './wfTree';
 
@@ -27,7 +26,7 @@ type Crumb = { label: ReactNode; href: string; title?: string };
 function ProjectCrumb() {
   const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
   return (
-    <a className="x-proj" href={href({ screen: 'project' })} title={`Project ${name}: its settings`}>
+    <a className="x-proj" href={href({ screen: 'home' })} title={`Project ${name}: its home`}>
       <span className="x-g" aria-hidden>
         {ICON.project}
       </span>
@@ -89,8 +88,17 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
       return { crumbs: [], title: 'Compile' };
     case 'export':
       return { crumbs: [], title: 'Dress', kind: 'install on a repo' };
+    case 'home':
+      return { crumbs: [], title: 'Home' };
     case 'project':
-      return { crumbs: [], title: 'Project settings' };
+      return { crumbs: [], title: 'Settings' };
+    case 'versions':
+      return { crumbs: [], title: 'Versions' };
+    case 'version':
+      return {
+        crumbs: [{ label: 'Versions', href: href({ screen: 'versions' }) }],
+        title: route.vs !== undefined ? `v${route.n} vs v${route.vs}` : `v${route.n}`,
+      };
     case 'projects':
       return { crumbs: [], title: 'Projects' };
     case 'settings':
@@ -98,22 +106,6 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
     case 'notfound':
       return { crumbs: [], title: 'Nothing here' };
   }
-}
-
-/** Show or hide the Blocks palette and the Inspector beside the canvas. */
-function PanelToggles() {
-  const palette = useLayout((s) => s.palette);
-  const inspector = useLayout((s) => s.inspector);
-  return (
-    <div className="fb-undo">
-      <button type="button" className={`fb-btn is-quiet is-small${palette ? ' is-on' : ''}`} aria-pressed={palette} onClick={() => layoutStore.getState().toggle('palette')} title={palette ? 'Hide the Blocks panel' : 'Show the Blocks panel'} aria-label="Blocks panel">
-        ◧
-      </button>
-      <button type="button" className={`fb-btn is-quiet is-small${inspector ? ' is-on' : ''}`} aria-pressed={inspector} onClick={() => layoutStore.getState().toggle('inspector')} title={inspector ? 'Hide the Inspector' : 'Show the Inspector'} aria-label="Inspector">
-        ◨
-      </button>
-    </div>
-  );
 }
 
 /** The one primary: the next step of the loop for this page. While a draft is open that is
@@ -124,7 +116,7 @@ function NextStep({ route }: { route: Route }) {
   const go = (r: Route) => () => (location.hash = href(r));
   const s = route.screen;
   if (drafting) return <SaveVersion />;
-  if (s === 'workflow' || s === 'project')
+  if (s === 'workflow' || s === 'project' || s === 'home')
     return (
       <Button kind="primary" disabled={errs > 0} onClick={go({ screen: 'compile' })} title={errs ? 'Fix the errors first: Compile stays off while there are errors' : 'See the files this project compiles to'}>
         Compile
@@ -175,7 +167,6 @@ export function PageHeader() {
         <div className="x-acts">
           <VersionControls />
           <span className="x-div" aria-hidden />
-          {route.screen === 'workflow' ? <PanelToggles /> : null}
           <ClaudeToggle />
           <NextStep route={route} />
         </div>

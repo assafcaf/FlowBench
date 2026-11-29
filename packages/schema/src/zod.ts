@@ -118,6 +118,7 @@ export const ArtifactTypeSchema = z.strictObject({
   path: z.string().optional(),
   template: z.string().optional(),
   validator: slug().optional(),
+  items: z.string().min(1).optional(),
 }) satisfies z.ZodType<ArtifactType>;
 
 export const ScriptDefSchema = z.strictObject({

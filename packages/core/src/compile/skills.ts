@@ -7,8 +7,8 @@ import type { AgentStep, CheckStep, Connection, EndStep, FileEntry, GateStep, Or
 import { decisionsOf } from '../graph/index.js';
 import { LineWriter, yamlField } from '../text/index.js';
 import { entryOf } from './files.js';
-import { jobPath } from './jobs.js';
-import { CHECK_FAIL, CHECK_PASS, FB, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, scriptCmd, type Model, type WfInfo } from './model.js';
+import { itemsText, jobPath } from './jobs.js';
+import { CHECK_FAIL, CHECK_PASS, FB, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, relRun, type Model, type WfInfo } from './model.js';
 
 const KIND_WORD: Record<Step['kind'], string> = {
   trigger: 'Trigger',
@@ -77,10 +77,10 @@ export function emitEntry(m: Model, t: TriggerStep): FileEntry {
   w.blank(c);
   w.add('`fb.sh` below is short for `bash .claude/flowbench/bin/fb.sh`; run it exactly as written.', c);
   w.blank(c);
-  w.add(`1. Check the harness: ${fbc('preflight')}. If its last line is \`PREFLIGHT FAILED <n>\`, show the user its output and stop.`, c);
-  w.add(`2. Start the run: ${fbc(`run-start ${name}`)}. It prints one line:`, c);
+  w.add(`1. Check the harness: ${fbc('preflight')}. If its last line is \`PREFLIGHT FAILED <n>\`, show the user its output and stop (harness files must be committed before a run). Show the user any \`WARN\` line and go on.`, c);
+  w.add(`2. Start the run: ${fbc(`run-start ${name}`)}. Its last line is one of these (a line \`BRANCH <name>\` before it names the run's own branch, which it has checked out):`, c);
   w.add(`   - \`RUN <id>\`: a new run. Go to step 3.`, c);
-  w.add(`   - \`RESUME <id>\`: an unfinished run of /${name} exists. Ask the user whether to resume it or start a new one. To resume, skip step 3. For a new one, run ${fbc(`run-start ${name} --new`)} and use the id it prints.`, c);
+  w.add(`   - \`RESUME <id>\`: an unfinished run of /${name} exists. Ask the user whether to resume it or start a new one. To resume, skip step 3. For a new one, run ${fbc(`run-start ${name} --new`)} and use the id on its \`RUN <id>\` line.`, c);
   const outs = root.ports.get(t.id)?.outputs ?? [];
   if (outs.length) {
     w.add(`3. Write the input of the run, from what the user typed after /${name} ($ARGUMENTS). If that is the path of an existing file, use the file's content; if it is empty, ask the user for it first.`, so('outputs'));
@@ -92,7 +92,7 @@ export function emitEntry(m: Model, t: TriggerStep): FileEntry {
   } else {
     w.add(`3. This run takes no input; nothing to write.`, c);
   }
-  w.add(`4. Use the Skill tool on \`${root.skill}\` with the arguments \`<id>\`, and follow it until the run ends or halts. Never do a step's work yourself.`, O.wf(wf, 'id'));
+  w.add(`4. Use the Skill tool on \`${root.skill}\` with the arguments \`<id>\`, and follow it until the run ends or halts. Never do a step's work yourself, and never switch branches during the run.`, O.wf(wf, 'id'));
   return entryOf(`payload/claude/skills/${name}/SKILL.md`, w);
 }
 
@@ -123,6 +123,8 @@ export function emitSkill(m: Model, k: SkillDef): FileEntry[] {
 
 /* ──────────────── orchestrator ──────────────── */
 
+const SEE_HALT = 'then ask the user as "Halt" says';
+
 class Orch {
   readonly w = new LineWriter();
   readonly wf: Slug;
@@ -151,17 +153,19 @@ class Orch {
   blank(o: Origin) {
     this.w.blank(o);
   }
+  halt(key: string, reason: string) {
+    return `halt: ${fbc(`halt $RUN ${key} "${reason}"`)}, ${SEE_HALT}`;
+  }
 
-  /** What happens when a loop is taken. */
+  /** What happens when a loop is taken; `feedback` is the attempt's --feedback option. */
   loopText(c: Connection, feedback: string, haltKey: string): string {
     const max = c.maxAttempts ?? 1;
+    const lk = this.key(c.id);
     const resets = this.m.loopResets(this.wf, c).join(' ');
-    const exhausted = c.onExhausted
-      ? `go to ${this.where(c.onExhausted)}`
-      : `${fbc(`halt $RUN ${haltKey} "sent back ${max} times"`)}, tell the user and stop`;
+    const exhausted = c.onExhausted ? `go to ${this.where(c.onExhausted)}` : this.halt(haltKey, `sent back ${max} times`);
     return (
-      `${fbc(`attempt $RUN ${this.key(c.id)} ${max} ${resets}`)}. On \`ATTEMPT <k>/${max}\`: go back to ${this.where(c.to.step)} ` +
-      `and add \`Retry <k>/${max}: ${feedback}\` to its prompt. On \`EXHAUSTED ${max}/${max}\`: ${exhausted}.`
+      `${fbc(`attempt $RUN ${lk} ${max} ${feedback} ${resets}`)}. On \`ATTEMPT <k>/${max}\`: go back to ${this.where(c.to.step)} ` +
+      `and add the line \`Retry <k>/${max} · loop ${lk}\` to its prompt. On \`EXHAUSTED ${max}/${max}\`: ${exhausted}.`
     );
   }
 
@@ -199,6 +203,42 @@ class Orch {
     for (const r of rows) this.add(`| ${r.cells.map(cell).join(' | ')} |`, r.o);
   }
 
+  /** `fb.sh commit` before work that starts in a worktree (worktrees start from the last commit). */
+  commitLine(n: number, s: Step) {
+    this.add(
+      `${n}. ${fbc(`commit $RUN "${this.wf}: before ${s.name}"`)}. Worktrees start from the last commit, so this lets the agents see every file written so far. Go on after \`COMMITTED <sha>\` or \`NOTHING TO COMMIT\`.`,
+      O.ent('agent', (s as AgentStep).agent ?? '', 'workspace'),
+    );
+  }
+
+  /** Merge the worktree branches of a step's instances into the run branch. */
+  integrateLines(n: number, s: Step, itemized: boolean, fromLog: boolean, when = '') {
+    const k = this.key(s.id);
+    const o = O.ent('agent', (s as AgentStep).agent, 'workspace');
+    const which = itemized
+      ? fromLog
+        ? `with the branch of every item, in item order: for each \`${k}.<n>\`, the last \`branch=\` that \`.work/runs/$RUN/log.md\` records for it`
+        : `with the branch of every item, in item order. An item done in an earlier session has its branch in \`.work/runs/$RUN/log.md\`: the last \`branch=\` recorded for \`${k}.<n>\``
+      : `with the branch it reported (after a resume: the last \`branch=\` that \`.work/runs/$RUN/log.md\` records for \`${k}\`)`;
+    const lead = when ? `${when} bring` : 'Bring';
+    this.add(`${n}. ${lead} the work onto the run branch: ${fbc('integrate $RUN <branch> …')} ${which}. Its last line decides:`, o);
+    this.blank(o);
+    this.table(
+      ['Last line', 'Do'],
+      [
+        { cells: [code('INTEGRATE OK <count>'), `${fbc(`step $RUN ${k} done`)}, then go on`], o },
+        { cells: [code('INTEGRATE FAILED <branch>'), `${this.halt(k, '<branch> conflicts with the run branch')}. On retry (the user may resolve the conflict first), run the integrate line again`], o },
+      ],
+      O.compiler('table'),
+    );
+  }
+
+  /** The prompt suffix naming the Agent-tool names of the steps this one talks to live. */
+  talkTo(id: Slug): string {
+    const live = this.m.liveWith(this.wf, id);
+    return live.length ? `. Talk to: <the names you gave ${live.map((x) => `"${this.name(x)}"`).join(', ')}>` : '';
+  }
+
   agentStep(s: AgentStep) {
     const m = this.m;
     const wf = this.wf;
@@ -207,58 +247,95 @@ class Orch {
     const disp = m.dispatchIn(wf, s.id);
     const itemized = m.itemized(wf, s.id);
     const byAgent = m.dispatcher(wf, s.id);
-    this.head(s, ` (agent \`${agent}\`${itemized ? ', one per item' : ''})`);
+    const wt = m.inWorktree(s);
+    this.head(s, ` (agent \`${agent}\`${itemized ? ', one per item' : ''}${wt ? ', each in its own git worktree' : ''})`);
     this.ioLine(s);
     if (byAgent) {
       const o = O.conn(wf, disp!.id);
-      this.add(`"${byAgent.name}" starts this step itself (its job file says how); you do not dispatch it. When "${byAgent.name}" reports DONE, run ${fbc(`step $RUN ${this.key(s.id)} done`)} if it is not recorded yet.`, o);
+      this.add(`"${byAgent.name}" starts this step itself (its job file says how); you do not dispatch it.`, o);
+      if (wt) {
+        this.add(`When "${byAgent.name}" reports DONE:`, o);
+        this.blank(o);
+        this.integrateLines(1, s, itemized, true);
+      } else this.add(`When "${byAgent.name}" reports DONE, run ${fbc(`step $RUN ${this.key(s.id)} done`)} if it is not recorded yet.`, o);
       return;
     }
-    const prompt = `Run $RUN. Job: ${jobPath(wf, s.id)}`;
     const me = m.instanceName(wf, s.id);
-    const done = `${fbc(`step $RUN ${this.key(s.id)}${itemized ? '.<n>' : ''} done`)}`;
-    this.add(`1. ${fbc(`step $RUN ${this.key(s.id)} start`)}`, so());
+    const prompt = `Run $RUN. Job: ${jobPath(wf, s.id)}${itemized ? `. Item <n>: <the item's line>` : ''}${this.talkTo(s.id)}`;
+    const done = fbc(`step $RUN ${this.key(s.id)}${itemized ? '.<n>' : ''} done${wt ? ' "branch=<branch>"' : ''}`);
+    let n = 1;
+    this.add(`${n++}. ${fbc(`step $RUN ${this.key(s.id)} start`)}`, so());
+    if (m.startsWorktree(wf, s)) this.commitLine(n++, s);
     if (itemized && disp) {
       const o = O.conn(wf, disp.id, 'forEach');
       const list = pathsOf(m.outPaths(wf, disp.from.step, disp.forEach!));
-      this.add(`2. Read the items in ${list}: one item per list line (\`- \` or \`1. \`), or per element of a JSON array. Number them 1, 2, … in order. Skip each \`<n>\` that ${fbc('state')} lists as \`STEP ${this.key(s.id)}.<n> done\`.`, o);
-      this.add(`3. For each item \`<n>\`, dispatch the \`${agent}\` agent (Agent tool, name \`${me}\`) with the prompt \`${prompt}. Item <n>: <the item's text>\`.`, so('agent'));
+      this.add(`${n++}. Read the items in ${list}: ${itemsText(m, wf, disp)}. Number them 1, 2, … in file order. Skip each \`<n>\` that ${fbc('state $RUN')} lists as \`STEP ${this.key(s.id)}.<n> done\`.`, o);
+      this.add(`${n++}. For each item \`<n>\`, dispatch the \`${agent}\` agent (Agent tool, name \`${me}\`) with the prompt \`${prompt}\`.`, so('agent'));
       this.add(`   At most ${disp.fanOut ?? 1} at once: dispatch a batch of up to ${disp.fanOut ?? 1} in one message, wait for all of its reports, then the next batch.`, O.conn(wf, disp.id, 'fanOut'));
     } else {
-      this.add(`2. Dispatch the \`${agent}\` agent (Agent tool, name \`${me}\`) with the prompt \`${prompt}\`.`, so('agent'));
+      this.add(`${n++}. Dispatch the \`${agent}\` agent (Agent tool, name \`${me}\`) with the prompt \`${prompt}\`.`, so('agent'));
     }
-    const n = itemized ? 4 : 3;
-    this.add(`${n}. Act on ${itemized ? "each instance's" : 'its'} last line:`, so());
+    this.add(`${n++}. Act on ${itemized ? "each instance's" : 'its'} last line:`, so());
     this.blank(so());
     const rows: Array<{ cells: string[]; o: Origin }> = [];
-    rows.push({
-      cells: [code(`REPORT ${me} DONE`), itemized ? `${done}` : `${done}, then go on`],
-      o: so(),
-    });
+    const branch = wt ? ' branch=<branch>' : '';
+    rows.push({ cells: [code(`REPORT ${me} DONE${branch}`), itemized || wt ? done : `${done}, then go on`], o: so() });
+    if (wt)
+      rows.push({
+        cells: [`\`REPORT ${me} DONE\` without \`branch=\``, 'SendMessage it once: "Commit your change on your branch and report again with branch=<your branch>.", then wait for its next REPORT line'],
+        o: O.ent('agent', s.agent, 'workspace'),
+      });
     if (s.canAskHuman)
       rows.push({
-        cells: [code(`REPORT ${me} ASK <question>`), `Ask the user the question word for word and wait for the answer. Send it to \`${me}\` with SendMessage; it carries on and reports again.`],
+        cells: [code(`REPORT ${me} ASK <question>`), 'Ask the user the question word for word and wait for the answer. Send the answer to it with SendMessage, then wait for its next REPORT line and act on that.'],
         o: so('canAskHuman'),
       });
-    rows.push({
-      cells: [code(`REPORT ${me} BLOCKED <reason>`), `${fbc(`halt $RUN ${this.key(s.id)} "<reason>"`)}, tell the user the reason and stop`],
-      o: so(),
-    });
-    rows.push({ cells: ['anything else', `send \`${me}\` one SendMessage: "End with your REPORT line." If it still has none, treat it as BLOCKED`], o: O.compiler('report') });
+    rows.push({ cells: [code(`REPORT ${me} BLOCKED <reason>`), this.halt(this.key(s.id), '<reason>')], o: so() });
+    rows.push({ cells: ['anything else', 'SendMessage it once: "End with your REPORT line.", then wait for its next REPORT line. If that has none either, treat it as BLOCKED'], o: O.compiler('report') });
     this.table(['Last line', 'Do'], rows, O.compiler('table'));
     if (itemized && disp) {
       this.blank(O.conn(wf, disp.id, 'join'));
-      this.add(
-        disp.join === 'first'
-          ? `${n + 1}. As soon as one instance reports DONE, stop starting new ones; run ${fbc(`step $RUN ${this.key(s.id)} done`)} and go on.`
-          : `${n + 1}. When every item has reported DONE, run ${fbc(`step $RUN ${this.key(s.id)} done`)} and go on.`,
-        O.conn(wf, disp.id, 'join'),
-      );
+      const first = disp.join === 'first';
+      if (wt) {
+        this.integrateLines(n++, s, true, false, first ? 'As soon as one instance reports DONE, stop starting new ones and' : 'When every item has reported DONE,');
+      } else
+        this.add(
+          first
+            ? `${n++}. As soon as one instance reports DONE, stop starting new ones; run ${fbc(`step $RUN ${this.key(s.id)} done`)} and go on.`
+            : `${n++}. When every item has reported DONE, run ${fbc(`step $RUN ${this.key(s.id)} done`)} and go on.`,
+          O.conn(wf, disp.id, 'join'),
+        );
+    } else if (wt) {
+      this.blank(so());
+      this.integrateLines(n++, s, false, false);
     }
     for (const x of m.messagesFrom(wf, s.id)) {
       this.blank(O.conn(wf, x.id));
-      this.add(`While it runs, \`${me}\` may message "${this.name(x.to.step)}" (SendMessage plus the run channel). You need not relay these notes.`, O.conn(wf, x.id));
+      const to = this.name(x.to.step);
+      const mode = m.messageMode(wf, x);
+      this.add(
+        mode === 'live'
+          ? `While it runs, it may message "${to}" (SendMessage plus the run channel); this is best effort, as "${to}" may finish first. You need not relay these notes.`
+          : mode === 'forward'
+            ? `It may leave notes for "${to}" in the run channel; "${to}" reads them when it starts. You need not relay them.`
+            : `It may leave notes for "${to}" in the run channel, but "${to}" has already run: nobody reads them in this pass.`,
+        O.conn(wf, x.id),
+      );
     }
+  }
+
+  /** `<attempt>` in this step's paths: 1 + the count of the loop that re-runs it. */
+  attemptLine(n: number, s: Step, paths: string[]): boolean {
+    if (!paths.some((p) => p.includes('<attempt>'))) return false;
+    const loop = this.m.attemptLoop(this.wf, s.id);
+    const lk = loop ? this.key(loop.id) : undefined;
+    this.add(
+      lk
+        ? `${n}. Work out \`<attempt>\`: 1 + the count on the line \`LOOP ${lk} <count>\` that ${fbc('state $RUN')} prints (1 when there is no such line).`
+        : `${n}. \`<attempt>\` is 1 here (no loop re-runs this step).`,
+      O.compiler('attempt'),
+    );
+    return true;
   }
 
   scriptStep(s: ScriptStep) {
@@ -270,18 +347,22 @@ class Orch {
     const opts: string[] = [];
     if (s.timeoutSeconds) opts.push(`--timeout ${s.timeoutSeconds}`);
     for (const [port, how] of Object.entries(s.writes ?? {})) {
-      if (how === 'stdout') opts.push(`--stdout ${forOrchestrator(m.outPaths(this.wf, s.id, port)[0]!.path)}`);
+      if (how !== 'stdout') continue;
+      const p = m.outPaths(this.wf, s.id, port)[0]!.path;
+      opts.push(`--stdout ${forOrchestrator(relRun(p) ?? p)}`);
     }
     const args = m.args(this.wf, s).map(forOrchestrator);
-    const cmd = `script $RUN ${this.key(s.id)} ${opts.map((x) => x + ' ').join('')}-- ${scriptCmd(sc)}${args.length ? ' ' + args.join(' ') : ''}`;
-    this.add(`1. Run ${fbc(cmd)} (it records the step's start and end). ${endDot(oneLine(m.sub(sc.description)))}`, so('script'));
-    this.add('2. Act on its last line:', so());
+    const cmd = `script $RUN ${this.key(s.id)} ${opts.map((x) => x + ' ').join('')}${sc.name}${args.length ? ' ' + args.join(' ') : ''}`;
+    let n = 1;
+    if (this.attemptLine(n, s, [cmd])) n++;
+    this.add(`${n++}. Run ${fbc(cmd)} (it records the step's start and end). ${endDot(oneLine(m.sub(sc.description)))}`, so('script'));
+    this.add(`${n++}. Act on its last line:`, so());
     this.blank(so());
     this.table(
       ['Last line', 'Do'],
       [
         { cells: [code(`SCRIPT OK ${this.key(s.id)}`), 'go on'], o: so() },
-        { cells: [code(`SCRIPT FAILED ${this.key(s.id)} exit=<code>`), `${fbc(`halt $RUN ${this.key(s.id)} "<last lines of its output>"`)}, show the user the output and stop`], o: so() },
+        { cells: [code(`SCRIPT FAILED ${this.key(s.id)} exit=<code>`), `show the user the last lines of its output, then ${this.halt(this.key(s.id), '<last lines of its output>')}`], o: so() },
       ],
       O.compiler('table'),
     );
@@ -296,15 +377,22 @@ class Orch {
     this.ioLine(s);
     const args = m.args(wf, s).map(forOrchestrator);
     const opt = s.timeoutSeconds ? `--timeout ${s.timeoutSeconds} ` : '';
-    this.add(`1. Run ${fbc(`check $RUN ${this.key(s.id)} ${opt}-- ${scriptCmd(sc)}${args.length ? ' ' + args.join(' ') : ''}`)} (it records the step). ${endDot(oneLine(m.sub(sc.description)))}`, so('script'));
-    this.add('2. Its last line is the verdict; never judge the output yourself:', so());
+    const cmd = `check $RUN ${this.key(s.id)} ${opt}${sc.name}${args.length ? ' ' + args.join(' ') : ''}`;
+    let n = 1;
+    if (this.attemptLine(n, s, [cmd])) n++;
+    this.add(`${n++}. Run ${fbc(cmd)} (it records the step). ${endDot(oneLine(m.sub(sc.description)))}`, so('script'));
+    this.add(`${n++}. Its last line is the verdict; never judge the output yourself:`, so());
     this.blank(so());
     const ports = [CHECK_PASS, CHECK_FAIL];
+    // the fail report is feedback when the script writes it (its args name the fail port)
     const failPath = m.outPaths(wf, s.id, CHECK_FAIL)[0]!.path;
+    const rel = relRun(failPath);
+    const writesReport = (s.args ?? []).some((x) => /\{\{\s*out\.fail\s*\}\}/.test(x));
+    const feedback = writesReport && rel ? `--feedback-from ${forOrchestrator(rel)}` : '--feedback "<the last lines of its output>"';
     const rows = ports.map((p) => {
       const verdict = p === CHECK_PASS ? code(`VERDICT PASS ${this.key(s.id)}`) : code(`VERDICT FAIL ${this.key(s.id)} exit=<code>`);
       const loop = m.loopAt(wf, s.id, p);
-      if (loop) return { cells: [verdict, this.loopText(loop, forOrchestrator(failPath), this.key(s.id))], o: O.conn(wf, loop.id, 'maxAttempts') };
+      if (loop) return { cells: [verdict, this.loopText(loop, feedback, this.key(s.id))], o: O.conn(wf, loop.id, 'maxAttempts') };
       return { cells: [verdict, this.goOn(s.id, p, ports)], o: so(p) };
     });
     this.table(['Verdict', 'Do'], rows, O.compiler('table'));
@@ -332,7 +420,7 @@ class Orch {
     const rows = decisions.map((d) => {
       const loop = m.loopAt(wf, s.id, d);
       const record = fbc(`gate $RUN ${this.key(s.id)} ${d}${loop ? ' "<their comment>"' : ''}`);
-      if (loop) return { cells: [code(d), `${record}, then ${this.loopText(loop, '<their comment>', this.key(s.id))}`], o: O.conn(wf, loop.id, 'maxAttempts') };
+      if (loop) return { cells: [code(d), `${record}, then ${this.loopText(loop, '--feedback "<their comment>"', this.key(s.id))}`], o: O.conn(wf, loop.id, 'maxAttempts') };
       return { cells: [code(d), `${record}, then ${this.goOn(s.id, d, decisions)}`], o: so('decisions') };
     });
     this.table(['Answer', 'Do'], rows, O.compiler('table'));
@@ -352,24 +440,24 @@ class Orch {
       const o = O.conn(wf, disp.id);
       this.add(`1. ${fbc(`step $RUN ${this.key(s.id)} start`)}`, so());
       if (disp.forEach) {
-        this.add(`2. Read the items in ${pathsOf(m.outPaths(wf, disp.from.step, disp.forEach))}, one per list line, numbered 1, 2, … For each, dispatch the \`${runner}\` agent named \`${me}\` with the prompt \`Run $RUN. Skill: ${inner.skill}. Copy <n>. Item <n>: <the item>\`, at most ${disp.fanOut ?? 1} at once (one batch per message).`, o);
+        this.add(`2. Read the items in ${pathsOf(m.outPaths(wf, disp.from.step, disp.forEach))}: ${itemsText(m, wf, disp)}. Number them 1, 2, … in file order. For each, dispatch the \`${runner}\` agent named \`${me}\` with the prompt \`Run $RUN. Skill: ${inner.skill}. Copy <n>. Item <n>: <the item>\`, at most ${disp.fanOut ?? 1} at once (one batch per message).`, o);
       } else {
         this.add(`2. Dispatch the \`${runner}\` agent named \`${me}\` with the prompt \`Run $RUN. Skill: ${inner.skill}. Copy 1.\``, o);
       }
-      this.add(`3. Each \`REPORT ${me} DONE\`: ${fbc(`step $RUN ${this.key(s.id)}.<n> done`)}. \`REPORT ${me} BLOCKED <reason>\`: ${fbc(`halt $RUN ${this.key(s.id)} "<reason>"`)}, tell the user and stop.`, o);
+      this.add(`3. Each \`REPORT ${me} DONE\`: ${fbc(`step $RUN ${this.key(s.id)}.<n> done`)}. \`REPORT ${me} BLOCKED <reason>\`: ${this.halt(this.key(s.id), '<reason>')}.`, o);
       this.add(`4. ${disp.join === 'first' ? 'After the first DONE' : 'When every copy is DONE'}: ${fbc(`step $RUN ${this.key(s.id)} done`)} and go on.`, O.conn(wf, disp.id, 'join'));
       return;
     }
     this.add(`1. ${fbc(`step $RUN ${this.key(s.id)} start`)}`, so());
-    this.add(`2. Use the Skill tool on \`${inner.skill}\` with the arguments \`$RUN\` (on a retry, also the \`Retry\` line). Follow it here, in this session, until it says \`WORKFLOW ${inner.wf.id} …\`; then come back to this skill.`, so('workflow'));
+    this.add(`2. Use the Skill tool on \`${inner.skill}\` with the arguments \`$RUN\` (on a retry pass, also the \`Retry\` line). Follow it here, in this session, until it says \`WORKFLOW ${inner.wf.id} …\`; then come back to this skill.`, so('workflow'));
     this.add('3. Act on that line:', so());
     this.blank(so());
     this.table(
       ['Line', 'Do'],
       [
         { cells: [code(`WORKFLOW ${inner.wf.id} DONE`), `${fbc(`step $RUN ${this.key(s.id)} done`)}, then go on`], o: so() },
-        { cells: [code(`WORKFLOW ${inner.wf.id} FAILED <reason>`), `${fbc(`halt $RUN ${this.key(s.id)} "<reason>"`)}, tell the user and stop`], o: so() },
-        { cells: [code(`WORKFLOW ${inner.wf.id} HALTED <reason>`), 'the run is already halted: stop'], o: so() },
+        { cells: [code(`WORKFLOW ${inner.wf.id} FAILED <reason>`), this.halt(this.key(s.id), '<reason>')], o: so() },
+        { cells: [code(`WORKFLOW ${inner.wf.id} HALTED <reason>`), 'the run is already halted or abandoned and the user was asked: stop'], o: so() },
       ],
       O.compiler('table'),
     );
@@ -384,11 +472,15 @@ class Orch {
     this.ioLine(s);
     let n = 1;
     if (s.deliver) {
-      this.add(`${n++}. Deliver: ${endDot(oneLine(m.prose(s.deliver).text))} This is the one piece of work you do yourself; ask the user before anything that leaves this machine (a push, a pull request).`, so('deliver'));
+      this.add(`${n++}. Deliver. The workflow asks: "${endDot(oneLine(m.prose(s.deliver).text))}" This is the one piece of work you do yourself, and only its part on this machine: pushing is denied, so never push and never open a pull request yourself.`, so('deliver'));
+      this.add(
+        `   Give the user the commands for the rest. Take the run branch from the \`BRANCH <name>\` line of ${fbc('state $RUN')} and the default branch from ${fbc('default-branch')}, then show: \`git push -u origin <run branch>\` and \`gh pr create --base <default branch> --head <run branch> --title "<one line>" --body-file <file>\`, where \`<file>\` is the run file the delivery names as the description (use \`--fill\` instead when it names none).`,
+        so('deliver'),
+      );
     }
     this.add(`${n++}. ${fbc(`step $RUN ${this.key(s.id)} done`)}`, so());
     if (this.info.isRoot) {
-      this.add(`${n++}. ${fbc(`log $RUN "Run finished: ${result}"`)}, then tell the user the run is finished (${result}) and list the files above.`, so('result'));
+      this.add(`${n++}. ${fbc(`log $RUN "Run finished: ${result}"`)}, then tell the user the run is finished (${result}), name its branch and list the files above.`, so('result'));
     } else {
       const word = result === 'success' ? 'DONE' : `FAILED ${result}`;
       this.add(`${n++}. Say \`WORKFLOW ${wf} ${word}\` and go back to the skill that called you; carry on there.`, so('result'));
@@ -409,7 +501,7 @@ class Orch {
       if (t.on === 'called') {
         const callers = m.wfs.flatMap((pi) => pi.g.steps.filter((b) => b.kind === 'workflow' && b.workflow === wf).map((b) => `"${b.name}" in "${pi.wf.name}"`));
         this.add(`"${t.name}": this workflow is run by ${callers.join(', ') || 'another workflow'}. Its inputs are already written: ${files || 'none'}.`, so);
-        this.add('If you were given a `Retry <k>/<max>: <feedback>` line, add it to the prompt of every agent you dispatch in this pass.', O.step(wf, t.id, 'on'));
+        this.add('If you were given a `Retry <k>/<max> · loop <loop>` line, add it to the prompt of every agent you dispatch in this pass.', O.step(wf, t.id, 'on'));
       } else {
         this.add(`"${t.name}": the run was started with /${commandOf(m, t)}. Its input is already written: ${files || 'none'}.`, so);
       }
@@ -423,6 +515,7 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
   const c = O.compiler('orchestrator');
   const wo = (f?: string) => O.wf(wf, f);
   const callers = rootTriggers(m).map((t) => '/' + commandOf(m, t));
+  const entry = callers.join(' or ') || 'its entry command';
   o.add('---', c);
   o.add(yamlField('name', info.skill), wo('id'));
   o.add(
@@ -431,6 +524,8 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
   );
   o.add(yamlField('user-invocable', false), c);
   o.add('---', c);
+  o.add(`If you were not given a run id, stop and tell the user to run ${entry}.`, c);
+  o.blank(c);
   o.add(`# Orchestrator: ${info.wf.name}`, wo('name'));
   if (info.wf.description) {
     o.blank(c);
@@ -441,14 +536,48 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
   o.blank(c);
   o.add('## How to run this workflow', c);
   o.blank(c);
-  o.add('- You were given a run id. `$RUN` below stands for it: write the id itself in every command (each Bash call is a new shell).', c);
+  o.add('- `$RUN` below stands for your run id: write the id itself in every command (each Bash call is a new shell).', c);
   o.add('- `fb.sh` is short for `bash .claude/flowbench/bin/fb.sh`. Run it exactly as written; never edit files under `.work/runs/` by hand.', c);
-  o.add(`- First run ${fbc('state $RUN')}. Skip every step it lists as \`STEP <key> done\` or \`STEP <key> skip\`; run a step listed as \`start\` again.`, c);
+  o.add(`- The run works on its own branch, which \`fb.sh run-start\` checked out (\`BRANCH <name>\` in ${fbc('state $RUN')}). Never switch branches and never push.`, c);
+  o.add(`- First run ${fbc('state $RUN')} and go on as "Resume" says.`, c);
   o.add('- Go stage by stage, in order. The steps of one stage do not depend on each other: start them in one message.', c);
-  o.add('- An agent ends with one REPORT line. Act on it as its step says.', c);
+  o.add('- An agent ends with one REPORT line. Act on it as its step says. After you SendMessage an agent, wait for its next REPORT line and act on that one.', c);
+  o.add('- Every Agent-tool name must be new in this session: when you already used the name a step gives, add `-a2`, `-a3`, … (the next unused number). Once an agent has reported DONE or BLOCKED, never SendMessage it again: dispatch a new one.', c);
   o.add('- Never decide a Gate yourself. Never change what an agent or a script wrote: send the work back through its loop instead.', c);
-  o.add('- A loop counts with `fb.sh attempt`, which also clears the state of the steps it re-runs. Trust its `ATTEMPT` / `EXHAUSTED` line, not your own count.', c);
-  o.add(`- To halt: ${fbc('halt $RUN <key> "<reason>"')}, tell the user why, and stop. ${info.isRoot ? `Running ${callers[0] ?? 'the command'} again resumes the run.` : `Then say \`WORKFLOW ${wf} HALTED <reason>\`.`}`, c);
+  o.add(`- A loop counts with \`fb.sh attempt\`, which also clears the state of the steps it re-runs and keeps the feedback (${fbc('feedback $RUN <loop>')} prints it). Trust its \`ATTEMPT\` / \`EXHAUSTED\` line, not your own count.`, c);
+
+  o.blank(c);
+  o.add('## Resume', c);
+  o.blank(c);
+  o.add(`${fbc('state $RUN')} prints \`STEP <key> <status>\` for each step (and each item \`<key>.<n>\`) that has started. Go through the stages in order and treat each step by its status; a step it does not list has not started: run it.`, c);
+  o.blank(c);
+  o.table(
+    ['Status', 'Do'],
+    [
+      { cells: ['`done`, `skip`', 'skip the step'], o: c },
+      { cells: ['`start`', 'run the step again from its first line'], o: c },
+      { cells: ['`failed`', 'its check or script failed before you finished its row: do the `VERDICT FAIL` or `SCRIPT FAILED` row of the step again (for a check, work out `<attempt>` first)'], o: c },
+      { cells: ['`rejected`', 'a gate answer sent the run back before you finished its row: do the row of the answer that `GATE <key> <answer>` shows again; if you no longer have their comment, ask the user for it'], o: c },
+      { cells: ['`blocked`', 'the run halted here (`HALTED <key> <reason>` says why): tell the user the reason and ask as "Halt" says'], o: c },
+    ],
+    c,
+  );
+
+  o.blank(c);
+  o.add('## Halt', c);
+  o.blank(c);
+  o.add(`To halt at a step: ${fbc('halt $RUN <key> "<reason>"')}, tell the user the reason, and ask: retry or abandon? Wait for the answer.`, c);
+  o.add(`- Retry: if the step ran out of tries (\`EXHAUSTED\`), first run ${fbc('reset-loop $RUN <loop>')} for its loop (see Loops). Then do the step again; for a loop's row, do the row again from its \`fb.sh attempt\`, with the same feedback.`, c);
+  o.add(
+    info.isRoot
+      ? `- Abandon: ${fbc('abandon $RUN "<their reason>"')}, tell the user the run is abandoned, and stop.`
+      : `- Abandon: ${fbc('abandon $RUN "<their reason>"')}, then say \`WORKFLOW ${wf} HALTED abandoned\` and go back to the skill that called you.`,
+    c,
+  );
+  o.add(
+    `- No answer now: stop${info.isRoot ? '' : ` (say \`WORKFLOW ${wf} HALTED <reason>\` first)`}. Running ${callers[0] ?? 'the entry command'} again resumes the run.`,
+    c,
+  );
 
   // run files
   const rows: Array<{ cells: string[]; o: Origin }> = [];
@@ -466,8 +595,14 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
     o.add('## Run files', c);
     o.blank(c);
     o.table(['Artifact', 'Path', 'Written by'], rows, c);
-    o.blank(c);
-    o.add('`<n>` is the item number of a step that runs once per item (1, 2, …). `<attempt>` is 1 the first time a step runs, and k+1 after `ATTEMPT <k>/…` sent the run back to it.', c);
+    const all = rows.map((r) => r.cells[1]!).join(' ');
+    const notes: string[] = [];
+    if (all.includes('<n>')) notes.push('`<n>` is the item number of a step that runs once per item (1, 2, …).');
+    if (all.includes('<attempt>')) notes.push('`<attempt>` is worked out by the step that writes the file.');
+    if (notes.length) {
+      o.blank(c);
+      o.add(notes.join(' '), c);
+    }
   }
 
   info.st.stages.forEach((ids, i) => {
@@ -490,6 +625,8 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
     if (steps.length > 1) {
       o.blank(so);
       o.add(`Start these ${steps.length} steps in one message: ${steps.map((s) => `"${s.name}"`).join(', ')}. Go on to the next stage when all of them are done.`, so);
+      if (steps.some((s) => m.liveWith(wf, s.id).length))
+        o.add('Some of them talk to each other: choose every Agent-tool name of this stage first, so that each `Talk to:` line can name its partners.', so);
     }
     for (const s of steps) emitStep(o, s);
   });

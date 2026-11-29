@@ -14,7 +14,8 @@ Write the plan for the approved spec, then the task list. Use the write-plan ski
 ## Write these
 
 - plan (plan: how the spec will be built): `.work/runs/<run>/plan.md`.
-- tasks (task-list: one line per task: `- T<n>: <what> (owns: <paths>)`): `.work/runs/<run>/tasks.md`.
+- tasks (task-list: one line per task: `- T<n>: <what> (owns: <paths>)`, and no other lines): `.work/runs/<run>/tasks.md`.
+  Write each item as one line that matches the regular expression `^- T[0-9]+:`; no other line may match it.
 
 Create missing folders. Write only these files and the code your task asks for.
 
@@ -24,12 +25,12 @@ Create missing folders. Write only these files and the code your task asks for.
 
 ## Rules for this job
 
-- Before you report, prove rule no-main-push: `bash .claude/flowbench/bin/fb.sh script <run> ship.plan.no-main-push -- bash .claude/flowbench/scripts/no-main-branch.sh` must end with `SCRIPT OK ship.plan.no-main-push`. If it fails, fix the cause and run it again.
+- Before you report, prove rule no-main-push: `bash .claude/flowbench/bin/fb.sh script <run> ship.plan.no-main-push no-main-branch` must end with `SCRIPT OK ship.plan.no-main-push`. If it fails, fix the cause and run it again.
 
 ## If something is unclear
 
 You cannot ask the user. Take the smallest safe reading, say which in your output, and carry on; report BLOCKED only when you cannot do the job at all.
-If your prompt has a line `Retry <k>/<max>: <feedback>`, an earlier try was sent back: read the feedback (text, or the path of a report) first, fix what it names and keep what already worked.
+If your prompt has a line `Retry <k>/<max> · loop <loop>`, an earlier try was sent back. First run `bash .claude/flowbench/bin/fb.sh feedback <run> <loop>`: it prints why (a reviewer's words, or a failed check's report). Fix what it names and keep what already worked.
 
 ## Report
 

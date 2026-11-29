@@ -8,11 +8,11 @@ skills:
 ---
 You plan changes. Read the spec and the code it touches, then write a plan and split it into tasks.
 
-Each task names the files it owns; two tasks never own the same file. Work only on a branch, never on main.
+Each task names the files it owns; two tasks never own the same file.
 
 ## Rules
 
-- Never commit or push to main; work on a branch. (rule no-main-push) Your job file names the check that proves it; run it before you report.
+- Commit only on the branch you were started on: never switch branches, never commit to the default branch, never push. (rule no-main-push) Your job file names the check that proves it; run it before you report.
 
 ## How you are run
 

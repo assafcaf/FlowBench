@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
@@ -141,10 +144,15 @@ describe('compile', () => {
     }
     const owner = front(file(tree.files, 'payload/claude/agents/owner.md').content);
     expect(owner.isolation).toBe('worktree');
-    expect(owner.tools).toContain('SendMessage');
-    expect(owner.hooks).toEqual({
-      PreToolUse: [{ matcher: 'Edit|Write', hooks: [{ type: 'command', command: 'bash "$CLAUDE_PROJECT_DIR/.claude/flowbench/scripts/no-main-branch.sh" >&2 || exit 2' }] }],
-    });
+    // the message to owners is a forward note (run channel), so owner needs no SendMessage
+    expect(owner.tools).not.toContain('SendMessage');
+    const hooks = owner.hooks as { PreToolUse: Array<{ matcher: string; hooks: Array<{ type: string; command: string }> }> };
+    expect(hooks.PreToolUse[0]!.matcher).toBe('Edit|Write');
+    const cmd = hooks.PreToolUse[0]!.hooks[0]!.command;
+    // reads .cwd from the hook input JSON without jq, and runs the script there
+    expect(cmd).toContain(`grep -o '"cwd"`);
+    expect(cmd).not.toContain('jq');
+    expect(cmd).toContain('export FLOWBENCH_CWD="$cwd"; cd "$cwd"; bash "$CLAUDE_PROJECT_DIR/.claude/flowbench/scripts/no-main-branch.sh" >&2 || exit 2');
     expect(front(file(tree.files, 'payload/claude/agents/planner.md').content).tools).toBe('Read, Grep, Glob, Write, Bash');
   });
 
@@ -163,15 +171,20 @@ describe('compile', () => {
     const { tree } = run();
     const ship = file(tree.files, 'payload/claude/skills/ship-run/SKILL.md').content;
     const build = file(tree.files, 'payload/claude/skills/build-run/SKILL.md').content;
-    expect(ship).toContain('`fb.sh attempt $RUN ship.r4 3 ship.spec ship.approve-spec`');
-    expect(ship).toContain('`fb.sh attempt $RUN ship.r11 2 ship.build build ship.summarize ship.approve-change`');
+    expect(ship).toContain('`fb.sh attempt $RUN ship.r4 3 --feedback "<their comment>" ship.spec ship.approve-spec`');
+    expect(ship).toContain('`fb.sh attempt $RUN ship.r11 2 --feedback "<their comment>" ship.build build ship.summarize ship.approve-change`');
+    expect(ship).toContain('add the line `Retry <k>/3 · loop ship.r4` to its prompt');
     expect(ship).toContain('`fb.sh gate $RUN ship.approve-spec approve`');
     expect(ship).toContain('Stop here and wait for the answer. Never decide yourself');
     expect(ship).toContain('Use the Skill tool on `build-run`');
-    expect(build).toContain('Start these 2 steps in one message');
     expect(build).toContain('name `implement-<n>`');
     expect(build).toContain('At most 3 at once');
-    expect(build).toContain('`fb.sh check $RUN build.run-tests --timeout 900 -- bash .claude/flowbench/scripts/run-tests.sh .work/runs/$RUN/reports/run-tests-<attempt>.md`');
+    // checks and scripts run by manifest name, never as a free command
+    expect(build).toContain('`fb.sh check $RUN build.run-tests --timeout 900 run-tests .work/runs/$RUN/reports/run-tests-<attempt>.md`');
+    expect(build).toContain('--feedback-from reports/run-tests-<attempt>.md');
+    expect(build).toContain('1 + the count on the line `LOOP build.n7 <count>`');
+    expect(ship).toContain('`fb.sh script $RUN ship.summarize diff-stat .work/runs/$RUN/summary.md`');
+    expect([ship, build].join('\n')).not.toMatch(/fb\.sh (check|script) [^`]* -- /);
     expect(build).toContain('`VERDICT FAIL build.run-tests exit=<code>`');
     expect(build).toContain('Say `WORKFLOW build DONE`');
     expect(ship.indexOf('## Stage 1')).toBeLessThan(ship.indexOf('## Stage 7'));
@@ -185,15 +198,17 @@ describe('compile', () => {
     expect(manifest.harness).toEqual({ name: 'ship', version: '0.1.0', sourceHash: tree.sourceHash, compilerVersion: '0.1.0', kitVersion: '0.0.0-stub' });
     expect(manifest.entries).toEqual([{ trigger: 'start', command: '/ship', skill: 'ship', workflow: 'ship' }]);
     const build = manifest.workflows.find((w) => w.id === 'build')!;
-    expect(build.stages).toEqual([['start'], ['write-tests', 'implement'], ['run-tests'], ['finish']]);
+    expect(build.stages).toEqual([['start'], ['write-tests'], ['implement'], ['run-tests'], ['finish']]);
     expect(build.loops).toEqual([{ connection: 'n7', from: 'run-tests', to: 'implement', maxAttempts: 3, counter: 'loops/build.n7.count', onExhausted: 'halt' }]);
     expect(build.steps.find((s) => s.id === 'implement')).toMatchObject({ depth: 1, agent: 'owner', job: '.claude/flowbench/jobs/build/implement.md' });
-    expect(new RegExp(build.steps.find((s) => s.id === 'implement')!.reportLine).test('REPORT implement-2 DONE')).toBe(true);
+    expect(new RegExp(build.steps.find((s) => s.id === 'implement')!.reportLine).test('REPORT implement-2 DONE branch=worktree-x')).toBe(true);
+    expect(manifest.scripts.map((x) => [x.name, x.runtime])).toEqual([['run-tests', 'bash'], ['diff-stat', 'bash'], ['spec-lint', 'node'], ['no-main-branch', 'bash']]);
+    expect(manifest.artifacts.find((a) => a.name === 'task-list')!.items).toBe('^- T[0-9]+:');
     expect(new RegExp(build.steps.find((s) => s.id === 'run-tests')!.reportLine).test('VERDICT FAIL build.run-tests exit=1')).toBe(true);
     const ship = manifest.workflows.find((w) => w.id === 'ship')!;
     expect(ship.gates.map((g) => g.decisions)).toEqual([
-      [{ decision: 'approve', connection: 'r3', to: 'plan' }, { decision: 'reject', connection: 'r4', to: 'spec' }],
-      [{ decision: 'approve', connection: 'r10', to: 'done' }, { decision: 'reject', connection: 'r11', to: 'build' }],
+      [{ decision: 'approve', connection: 'r3', to: 'plan', advances: true }, { decision: 'reject', connection: 'r4', to: 'spec', advances: false }],
+      [{ decision: 'approve', connection: 'r10', to: 'done', advances: true }, { decision: 'reject', connection: 'r11', to: 'build', advances: false }],
     ]);
     for (const s of manifest.workflows.flatMap((w) => w.steps)) {
       if (s.job) expect(tree.files.some((f) => f.target === s.job), s.job).toBe(true);
@@ -202,11 +217,12 @@ describe('compile', () => {
     expect(manifest.params).toEqual([{ name: 'test_command', default: 'npm test' }]);
   });
 
-  it('writes a settings fragment with one allow rule per script and the agents permissions', () => {
+  it('writes a settings fragment that runs scripts only through fb.sh, plus the agents permissions', () => {
     const { tree, manifest } = run();
     const s = JSON.parse(file(tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]>; worktree: unknown };
     expect(s.permissions.allow![0]).toBe('Bash(bash .claude/flowbench/bin/fb.sh *)');
-    for (const sc of manifest.scripts) expect(s.permissions.allow).toContain(sc.allow);
+    for (const sc of manifest.scripts) expect(s.permissions.allow!.join(' ')).not.toContain(sc.file);
+    expect(s.permissions.allow).toContain('Bash(git branch --show-current)');
     expect(s.permissions.allow).toContain('Bash(git commit *)');
     expect(s.permissions.deny).toEqual(['Bash(git push *)']);
     expect(s.worktree).toEqual({ baseRef: 'head' });
@@ -216,9 +232,13 @@ describe('compile', () => {
   it('bakes compile params in and points target params at fb.sh config', () => {
     const { tree } = run();
     const all = tree.files.filter((f) => f.path !== 'harness.json').map((f) => f.content).join('\n');
-    expect(all).not.toContain('{{base_branch}}');
+    expect(all).not.toContain('{{max_task_hours}}');
     expect(all).not.toContain('{{test_command}}');
-    expect(file(tree.files, 'payload/claude/flowbench/scripts/no-main-branch.sh').content).toContain('"main"');
+    expect(file(tree.files, 'payload/claude/skills/write-plan/SKILL.md').content).toContain('at most 2 hours each');
+    // scripts never hard-code a branch: they ask fb.sh for the default branch
+    expect(file(tree.files, 'payload/claude/flowbench/scripts/no-main-branch.sh').content).toContain('fb.sh" default-branch');
+    expect(file(tree.files, 'payload/claude/flowbench/scripts/diff-stat.sh').content).toContain('fb.sh default-branch');
+    expect(all).not.toMatch(/\bmain\.\.\.HEAD|= "main"/);
     expect(file(tree.files, 'payload/claude/flowbench/jobs/build/implement.md').content).toContain('bash .claude/flowbench/bin/fb.sh config test_command');
     expect(file(tree.files, 'payload/config.env').content).toContain('test_command=npm test\n');
   });
@@ -264,5 +284,155 @@ describe('compile', () => {
     expect(changed).toContain('payload/claude/flowbench/jobs/ship/plan.md');
     expect(changed).not.toContain('payload/claude/agents/owner.md');
     expect(b.files.map((f) => f.path)).not.toContain('payload/claude/flowbench/scripts/spec-lint.py');
+  });
+});
+
+/** Review round 1 (docs/review/round-1.md): the compiled harness follows the fb.sh v2 contract. */
+describe('compile · review round 1', () => {
+  const orch = (files: FileEntry[], wf: string) => file(files, `payload/claude/skills/${wf}-run/SKILL.md`).content;
+  const job = (files: FileEntry[], wf: string, step: string) => file(files, `payload/claude/flowbench/jobs/${wf}/${step}.md`).content;
+
+  it('commits before worktree agents start and integrates their branches after the join (findings 1, 3)', () => {
+    const build = orch(run().tree.files, 'build');
+    const impl = build.slice(build.indexOf('### Implement'), build.indexOf('## Stage 3'));
+    const commit = impl.indexOf('`fb.sh commit $RUN "build: before Implement"`');
+    const dispatch = impl.indexOf('dispatch the `owner` agent');
+    expect(commit).toBeGreaterThan(0);
+    expect(commit).toBeLessThan(dispatch);
+    expect(impl).toContain('`REPORT implement-<n> DONE branch=<branch>` | `fb.sh step $RUN build.implement.<n> done "branch=<branch>"`');
+    expect(impl).toContain('`fb.sh integrate $RUN <branch> …`');
+    expect(impl).toContain('`INTEGRATE FAILED <branch>` | halt:');
+    // the step is done only after its branches are on the run branch; tests run after that
+    expect(impl.indexOf('`INTEGRATE OK <count>` | `fb.sh step $RUN build.implement done`')).toBeGreaterThan(impl.indexOf('integrate $RUN'));
+    expect(build.indexOf('### Tests pass?')).toBeGreaterThan(build.indexOf('INTEGRATE OK'));
+    // a step that is not in a worktree is neither committed for nor integrated
+    const wt = build.slice(build.indexOf('### Write tests'), build.indexOf('## Stage 2'));
+    expect(wt).not.toContain('fb.sh commit');
+    expect(wt).not.toContain('integrate');
+  });
+
+  it('a worktree agent writes run files with fb.sh put and reads them with fb.sh path (finding 2)', () => {
+    const { tree } = run();
+    const impl = job(tree.files, 'build', 'implement');
+    expect(impl).toContain('`bash .claude/flowbench/bin/fb.sh put <run> changes/<n>.diff < .work/runs/<run>/changes/<n>.diff`');
+    expect(impl).toContain('fb.sh path <run> <relpath>');
+    expect(impl).toContain('`REPORT implement-<n> DONE branch=<branch>`');
+    expect(impl).toContain('Commit your code change on your branch before you report');
+    const all = tree.files.map((f) => f.content).join('\n');
+    expect(all).not.toContain('git worktree list');
+    // agents in the main checkout write run files directly
+    expect(job(tree.files, 'build', 'write-tests')).not.toContain('fb.sh put');
+  });
+
+  it('a single (not dispatched per item) worktree step is integrated too', () => {
+    const f = load('pad-like/workflow.json');
+    const spec = f.library.agents.find((a) => a.name === 'spec-writer')!;
+    spec.workspace = 'worktree';
+    const ship = orch(run(f).tree.files, 'ship');
+    const sec = ship.slice(ship.indexOf('### Write spec'), ship.indexOf('## Stage 2'));
+    expect(sec).toContain('`fb.sh commit $RUN "ship: before Write spec"`');
+    expect(sec).toContain('`REPORT spec DONE branch=<branch>`');
+    expect(sec).toContain('with the branch it reported');
+    expect(sec).toContain('`INTEGRATE OK <count>` | `fb.sh step $RUN ship.spec done`, then go on');
+  });
+
+  it('says how to resume each status and how to retry, reset or abandon a halted step (findings 4, 8)', () => {
+    const { tree } = run();
+    for (const wf of ['ship', 'build']) {
+      const o = orch(tree.files, wf);
+      for (const st of ['`done`, `skip`', '`start`', '`failed`', '`rejected`', '`blocked`']) expect(o, `${wf} ${st}`).toContain(`| ${st} |`);
+      expect(o).toContain('`fb.sh reset-loop $RUN <loop>`');
+      expect(o).toContain('`fb.sh abandon $RUN "<their reason>"`');
+    }
+    expect(orch(tree.files, 'build')).toContain('say `WORKFLOW build HALTED abandoned`');
+  });
+
+  it('passes feedback through attempt and fb.sh feedback, never as a placeholder path (findings 6, 7)', () => {
+    const { tree } = run();
+    for (const s of ['plan', 'spec']) expect(job(tree.files, 'ship', s)).toContain('First run `bash .claude/flowbench/bin/fb.sh feedback <run> <loop>`');
+    const all = tree.files.map((f) => f.content).join('\n');
+    expect(all).not.toContain('Retry <k>/<max>: <feedback>');
+    expect(all).not.toContain('k+1 after');
+  });
+
+  it('keeps Agent-tool names unique and waits for the next REPORT after a message (finding 9)', () => {
+    const o = orch(run().tree.files, 'build');
+    expect(o).toContain('Every Agent-tool name must be new in this session');
+    expect(o).toContain('never SendMessage it again');
+    expect(o).toContain('then wait for its next REPORT line');
+  });
+
+  it('decides per graph whether a message is a forward note or a best-effort live message (finding 10)', () => {
+    const { tree } = run();
+    // pad-like: Write tests runs before Implement, so its note waits in the run channel
+    expect(job(tree.files, 'build', 'write-tests')).toContain('To "Implement" (it starts after you finish)');
+    expect(job(tree.files, 'build', 'implement')).toContain('Before you start, run `bash .claude/flowbench/bin/fb.sh inbox <run> implement`');
+    // with the after connection moved past Implement both run in one stage: the message is live, best effort
+    const f = load('pad-like/workflow.json');
+    const b = f.workflows.find((w) => w.id === 'build')!;
+    b.connections.find((c) => c.kind === 'after')!.to = { step: 'run-tests' };
+    const r = run(f);
+    expect(r.diagnostics).toEqual([]);
+    const o = orch(r.tree.files, 'build');
+    expect(o).toContain('Start these 2 steps in one message');
+    expect(o).toContain('Talk to: <the names you gave "Implement">');
+    expect(o).toContain('this is best effort');
+    expect(job(r.tree.files, 'build', 'write-tests')).toContain('This is best effort');
+    expect(job(r.tree.files, 'build', 'implement')).toContain('Before you report, run');
+    expect(front(file(r.tree.files, 'payload/claude/agents/owner.md').content).tools).toContain('SendMessage');
+  });
+
+  it('never makes agents switch branches; Deliver prints the push and gh pr create commands (findings 11, 12)', () => {
+    const { tree } = run();
+    const entry = file(tree.files, 'payload/claude/skills/ship/SKILL.md').content;
+    expect(entry).toContain('`BRANCH <name>`');
+    expect(entry).toContain('never switch branches');
+    const ship = orch(tree.files, 'ship');
+    expect(ship).toContain('never push and never open a pull request yourself');
+    expect(ship).toContain('`gh pr create --base <default branch> --head <run branch>');
+    expect(ship).toContain('`fb.sh default-branch`');
+    const s = JSON.parse(file(tree.files, 'payload/settings.json').content) as { permissions: { allow: string[]; deny: string[] } };
+    expect(s.permissions.deny).toContain('Bash(git push *)');
+    expect(s.permissions.allow.some((x) => x.includes('push'))).toBe(false);
+  });
+
+  it('counts items only by the declared item format, else per list line (finding 16)', () => {
+    expect(orch(run().tree.files, 'build')).toContain('each line that matches the regular expression `^- T[0-9]+:` is one item; no other line is an item');
+    expect(job(run().tree.files, 'ship', 'plan')).toContain('Write each item as one line that matches the regular expression `^- T[0-9]+:`');
+    const f = load('pad-like/workflow.json');
+    delete f.library.artifacts.find((a) => a.name === 'task-list')!.items;
+    expect(orch(run(f).tree.files, 'build')).toContain('one item per list line');
+    f.library.artifacts.find((a) => a.name === 'task-list')!.items = '^- T[0-9+:';
+    expect(compile(f, opts).diagnostics.map((d) => [d.rule, d.at.pointer])).toEqual([['F9', '/library/artifacts/3/items']]);
+  });
+
+  it('shows install as a plan and --apply as the write (finding 17)', () => {
+    const readme = file(run().tree.files, 'README.md').content;
+    expect(readme).toContain('./install.sh /path/to/repo             # show the plan');
+    expect(readme).toContain('./install.sh /path/to/repo --apply');
+    expect(readme).not.toContain('--dry-run');
+  });
+
+  it('starts every orchestrator body with the run id guard (finding 19)', () => {
+    const { tree } = run();
+    for (const wf of ['ship', 'build']) {
+      const body = orch(tree.files, wf).replace(/^---\n[\s\S]*?\n---\n/, '');
+      expect(body.split('\n')[0]).toBe('If you were not given a run id, stop and tell the user to run /ship.');
+    }
+  });
+
+  it('ships a spec-lint that fails the unfilled template and passes a filled spec (finding 20)', () => {
+    const { tree } = run();
+    const dir = mkdtempSync(join(tmpdir(), 'fb-lint-'));
+    const lint = join(dir, 'spec-lint.mjs');
+    writeFileSync(lint, file(tree.files, 'payload/claude/flowbench/scripts/spec-lint.mjs').content);
+    const tpl = join(dir, 'template.md');
+    writeFileSync(tpl, file(tree.files, 'payload/claude/flowbench/artifacts/spec.md').content);
+    const good = join(dir, 'good.md');
+    writeFileSync(good, '# Spec\n\n## Goal\n\nFaster lists.\n\n## Behaviours\n\n- B1: the list loads in 1 s — example: 100 rows → 1 s\n\n## Non-goals\n');
+    const lintOf = (p: string) => spawnSync(process.execPath, [lint, p], { encoding: 'utf8' });
+    expect(lintOf(tpl).status).toBe(1);
+    expect(lintOf(good).status).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

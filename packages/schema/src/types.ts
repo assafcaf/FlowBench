@@ -185,6 +185,10 @@ export interface ArtifactType {
   template?: string;
   /** Library script that validates an instance (exit 0 = valid); run by the producer. */
   validator?: Slug;
+  /** When the artifact is a list that a dispatch runs once per item: a regular expression
+   *  (JavaScript/ERE syntax) that matches each item line, e.g. "^- T[0-9]+:". Other lines
+   *  are not items. Without it, every list line (or JSON array element) is an item. */
+  items?: string;
 }
 
 /** Library Script (a ScriptResource): something that runs. Exit code is its verdict. */
@@ -503,8 +507,9 @@ export interface Manifest {
   entries: Array<{ trigger: Slug; command: string; skill: string; workflow: Slug }>;
   workflows: ManifestWorkflow[];
   agents: Array<{ name: string; file: string; model: ModelRef; tools?: string[] }>;
-  artifacts: Array<{ name: Slug; format: ArtifactFormat; path: string; template?: string }>;
-  scripts: Array<{ name: Slug; file: string; allow: string }>;
+  artifacts: Array<{ name: Slug; format: ArtifactFormat; path: string; template?: string; items?: string }>;
+  /** The only scripts `fb.sh check|script` runs, by name. */
+  scripts: Array<{ name: Slug; file: string; runtime: ScriptDef['runtime'] }>;
   /** Target-scope params, with defaults; preflight checks each is set in config.env. */
   params: Array<{ name: Slug; default?: string }>;
   /** The settings.json permission rules this harness needs (preflight checks each). */
@@ -572,7 +577,9 @@ export interface ManifestGate {
   step: Slug;
   question: string;
   approvers: string[];
-  decisions: Array<{ decision: Slug; connection: Slug; to: Slug }>;
+  /** `advances`: the decision moves the run on (its connection is not a loop); `fb.sh gate`
+   *  records the gate `done` for it, else `rejected`. */
+  decisions: Array<{ decision: Slug; connection: Slug; to: Slug; advances: boolean }>;
 }
 
 /* ════════════════════════════ 5 · Dressing (plan + lock) ════════════════════════════ */

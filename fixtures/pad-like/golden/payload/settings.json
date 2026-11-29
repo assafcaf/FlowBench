@@ -2,10 +2,7 @@
   "permissions": {
     "allow": [
       "Bash(bash .claude/flowbench/bin/fb.sh *)",
-      "Bash(bash .claude/flowbench/scripts/run-tests.sh *)",
-      "Bash(bash .claude/flowbench/scripts/diff-stat.sh *)",
-      "Bash(python3 .claude/flowbench/scripts/spec-lint.py *)",
-      "Bash(bash .claude/flowbench/scripts/no-main-branch.sh *)",
+      "Bash(git branch --show-current)",
       "Bash(git status)",
       "Bash(git diff *)",
       "Bash(git add *)",

@@ -13,10 +13,10 @@
       "value": "npm test"
     },
     {
-      "name": "base_branch",
-      "description": "The branch nobody commits to directly",
+      "name": "max_task_hours",
+      "description": "The most hours one task may take",
       "scope": "compile",
-      "value": "main"
+      "value": "2"
     }
   ],
   "library": {
@@ -37,7 +37,7 @@
       {
         "name": "planner",
         "description": "Turns an approved spec into a plan and a list of independent tasks with owned paths.",
-        "system": "You plan changes. Read the spec and the code it touches, then write a plan and split it into tasks.\n\nEach task names the files it owns; two tasks never own the same file. Work only on a branch, never on {{base_branch}}.",
+        "system": "You plan changes. Read the spec and the code it touches, then write a plan and split it into tasks.\n\nEach task names the files it owns; two tasks never own the same file.",
         "model": "sonnet",
         "tools": [
           "Read",
@@ -113,14 +113,14 @@
       {
         "name": "write-plan",
         "description": "How to write a plan and a task list another agent can execute without asking.",
-        "instructions": "# Writing a plan\n\n1. Restate the goal in one sentence.\n2. List the files that change and why.\n3. Split the work into tasks of at most one hour each.\n4. For each task write: `- T<n>: <what> (owns: <paths>)`.\n5. End with the risks you see, one line each.",
+        "instructions": "# Writing a plan\n\nYou write two files: the plan (prose for people) and the task list (one line per task, read by a machine).\n\nThe plan:\n\n1. Restate the goal in one sentence.\n2. List the files that change and why.\n3. End with the risks you see, one line each.\n\nNever start a line of the plan with `- T` and a number: that shape is for tasks only.\n\nThe task list holds only task lines, nothing else:\n\n- Split the work into tasks of at most {{max_task_hours}} hours each.\n- Write each task as one line: `- T<n>: <what> (owns: <paths>)`, numbered T1, T2, … in order.",
         "invocation": "auto"
       }
     ],
     "rules": [
       {
         "name": "no-main-push",
-        "text": "Never commit or push to {{base_branch}}; work on a branch.",
+        "text": "Commit only on the branch you were started on: never switch branches, never commit to the default branch, never push.",
         "appliesTo": "*",
         "check": "no-main-branch"
       },
@@ -155,9 +155,10 @@
       },
       {
         "name": "task-list",
-        "description": "One line per task: `- T<n>: <what> (owns: <paths>)`",
+        "description": "One line per task: `- T<n>: <what> (owns: <paths>)`, and no other lines",
         "format": "markdown",
-        "path": ".work/runs/{run}/tasks.md"
+        "path": ".work/runs/{run}/tasks.md",
+        "items": "^- T[0-9]+:"
       },
       {
         "name": "test-suite",
@@ -201,19 +202,19 @@
         "name": "diff-stat",
         "description": "Writes a summary of the change from git",
         "runtime": "bash",
-        "body": "set -euo pipefail\nout=\"${1:?usage: diff-stat <summary path>}\"\nmkdir -p \"$(dirname \"$out\")\"\n{\n  echo \"# Summary\"\n  echo\n  git diff --stat {{base_branch}}...HEAD\n} >\"$out\"\n"
+        "body": "set -euo pipefail\nout=\"${1:?usage: diff-stat <summary path>}\"\nmkdir -p \"$(dirname \"$out\")\"\nbase=\"$(bash .claude/flowbench/bin/fb.sh default-branch)\"\n{\n  echo \"# Summary\"\n  echo\n  git diff --stat \"$base...HEAD\"\n} >\"$out\"\n"
       },
       {
         "name": "spec-lint",
-        "description": "Checks a spec has a Goal and at least one behaviour",
-        "runtime": "python3",
-        "body": "import re\nimport sys\n\ntext = open(sys.argv[1], encoding='utf-8').read()\nmissing = [h for h in ('## Goal', '## Behaviours') if h not in text]\nif missing or not re.search(r'^- B\\d+:', text, re.M):\n    print('spec is missing: ' + (', '.join(missing) or 'a behaviour line'))\n    sys.exit(1)\n"
+        "description": "Checks a filled-in spec: a Goal, at least one behaviour line, and no template placeholder left",
+        "runtime": "node",
+        "body": "import { readFileSync } from 'node:fs';\n\nconst file = process.argv[2];\nif (!file) {\n  console.error('usage: spec-lint <spec path>');\n  process.exit(2);\n}\nconst text = readFileSync(file, 'utf8');\nconst problems = [];\nconst goal = /^## Goal\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))/m.exec(text);\nif (!goal || !goal[1].trim()) problems.push('the Goal section is missing or empty');\nif (!/^## Behaviours$/m.test(text)) problems.push('the Behaviours section is missing');\nif (!/^- B\\d+: \\S/m.test(text)) problems.push('there is no behaviour line (- B1: ...)');\nconst left = text.match(/<(behaviour|input|output)>/g);\nif (left) problems.push('template placeholders are left: ' + [...new Set(left)].join(', '));\nif (problems.length) {\n  console.log('spec is not filled in: ' + problems.join('; '));\n  process.exit(1);\n}\n"
       },
       {
         "name": "no-main-branch",
-        "description": "Fails when the current branch is the base branch",
+        "description": "Fails when the current branch is the repository's default branch",
         "runtime": "bash",
-        "body": "set -euo pipefail\nbranch=\"$(git rev-parse --abbrev-ref HEAD)\"\nif [ \"$branch\" = \"{{base_branch}}\" ]; then\n  echo \"on {{base_branch}}: switch to a branch first\" >&2\n  exit 1\nfi\n"
+        "body": "set -euo pipefail\n# A hook passes the agent's working folder as FLOWBENCH_CWD; fb.sh script runs where it is called.\ndir=\"${FLOWBENCH_CWD:-$PWD}\"\ntop=\"$(git -C \"$dir\" rev-parse --show-toplevel)\"\ndefault=\"$(bash \"$top/.claude/flowbench/bin/fb.sh\" default-branch)\"\nbranch=\"$(git -C \"$dir\" rev-parse --abbrev-ref HEAD)\"\nif [ \"$branch\" = \"$default\" ]; then\n  echo \"on the default branch $default: work on the run's branch; never switch branches\" >&2\n  exit 1\nfi\n"
       }
     ]
   },
@@ -612,22 +613,21 @@
           "kind": "agent",
           "name": "Write tests",
           "agent": "test-designer",
-          "task": "Write failing tests for every behaviour in the plan and list them in the test suite. Answer owners' questions about the tests.",
+          "task": "Write failing tests for every behaviour in the plan and list them in the test suite. If the owners need to know something the tests do not say (how to run them, a fixture they share), leave them a note.",
           "inputs": [
             {
               "name": "plan",
               "artifact": "plan"
-            },
-            {
-              "name": "question",
-              "artifact": "note",
-              "required": false
             }
           ],
           "outputs": [
             {
               "name": "tests",
               "artifact": "test-suite"
+            },
+            {
+              "name": "note",
+              "artifact": "note"
             }
           ],
           "doneWhen": [
@@ -647,16 +647,17 @@
             {
               "name": "tasks",
               "artifact": "task-list"
+            },
+            {
+              "name": "notes",
+              "artifact": "note",
+              "required": false
             }
           ],
           "outputs": [
             {
               "name": "change",
               "artifact": "diff"
-            },
-            {
-              "name": "question",
-              "artifact": "note"
             }
           ],
           "doneWhen": [
@@ -724,12 +725,12 @@
           "id": "n3",
           "kind": "message",
           "from": {
-            "step": "implement",
-            "port": "question"
+            "step": "write-tests",
+            "port": "note"
           },
           "to": {
-            "step": "write-tests",
-            "port": "question"
+            "step": "implement",
+            "port": "notes"
           }
         },
         {
@@ -739,7 +740,7 @@
             "step": "write-tests"
           },
           "to": {
-            "step": "run-tests"
+            "step": "implement"
           }
         },
         {
@@ -800,18 +801,18 @@
           },
           "write-tests": {
             "x": 200,
-            "y": -100
+            "y": 0
           },
           "implement": {
-            "x": 200,
-            "y": 100
-          },
-          "run-tests": {
             "x": 400,
             "y": 0
           },
-          "finish": {
+          "run-tests": {
             "x": 600,
+            "y": 0
+          },
+          "finish": {
+            "x": 800,
             "y": 0
           }
         }

@@ -6,15 +6,15 @@ In paths below, `<run>` is the run id from your prompt.
 ## Inputs
 
 - plan (plan: how the spec will be built): `.work/runs/<run>/plan.md`
-- question (note: a question or remark from one agent to another, optional): notes from "Implement" arrive by SendMessage and in the run channel; see Messages.
 
 ## Task
 
-Write failing tests for every behaviour in the plan and list them in the test suite. Answer owners' questions about the tests.
+Write failing tests for every behaviour in the plan and list them in the test suite. If the owners need to know something the tests do not say (how to run them, a fixture they share), leave them a note.
 
 ## Write these
 
 - tests (test-suite: the tests written for the plan, one path per line): `.work/runs/<run>/tests.md`.
+- note (note: a question or remark from one agent to another): `.work/runs/<run>/notes/write-tests-1.md`. Only when you have a note to send; see Messages.
 
 Create missing folders. Write only these files and the code your task asks for.
 
@@ -24,16 +24,16 @@ Create missing folders. Write only these files and the code your task asks for.
 
 ## Messages
 
-- "Implement" (instances `implement-<n>`) may send you notes while you work. Before you report, run `bash .claude/flowbench/bin/fb.sh inbox <run> write-tests` and answer every note addressed to you with SendMessage to its sender.
+- To "Implement" (it starts after you finish): write your note to `.work/runs/<run>/notes/write-tests-1.md`, then run `bash .claude/flowbench/bin/fb.sh post <run> write-tests implement ".work/runs/<run>/notes/write-tests-1.md"`. "Implement" reads it when it starts (every instance does); no answer comes back.
 
 ## Rules for this job
 
-- Before you report, prove rule no-main-push: `bash .claude/flowbench/bin/fb.sh script <run> build.write-tests.no-main-push -- bash .claude/flowbench/scripts/no-main-branch.sh` must end with `SCRIPT OK build.write-tests.no-main-push`. If it fails, fix the cause and run it again.
+- Before you report, prove rule no-main-push: `bash .claude/flowbench/bin/fb.sh script <run> build.write-tests.no-main-push no-main-branch` must end with `SCRIPT OK build.write-tests.no-main-push`. If it fails, fix the cause and run it again.
 
 ## If something is unclear
 
 You cannot ask the user. Take the smallest safe reading, say which in your output, and carry on; report BLOCKED only when you cannot do the job at all.
-If your prompt has a line `Retry <k>/<max>: <feedback>`, an earlier try was sent back: read the feedback (text, or the path of a report) first, fix what it names and keep what already worked.
+If your prompt has a line `Retry <k>/<max> · loop <loop>`, an earlier try was sent back. First run `bash .claude/flowbench/bin/fb.sh feedback <run> <loop>`: it prints why (a reviewer's words, or a failed check's report). Fix what it names and keep what already worked.
 
 ## Report
 

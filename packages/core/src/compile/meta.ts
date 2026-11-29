@@ -5,7 +5,7 @@ import { MANIFEST_FORMAT } from '@flowbench/schema';
 import { LineWriter, sortKeys, withoutLayout } from '../text/index.js';
 import { Tagged, entryOf, tag, writeJson } from './files.js';
 import { jobPath } from './jobs.js';
-import { FB, FB_ALLOW, O, decap, endDot, oneLine, scriptAllow, scriptFile, type Model } from './model.js';
+import { BRANCH_ALLOW, FB, FB_ALLOW, O, decap, endDot, oneLine, scriptFile, type Model } from './model.js';
 import { commandOf, reportLineOf, rootTriggers } from './skills.js';
 
 /* ──────────────── permissions ──────────────── */
@@ -22,8 +22,10 @@ export function permissionsOf(m: Model): Perms {
   const push = (list: Perms['allow'], rule: string, o: Perms['allow'][number]['o']) => {
     if (!list.some((x) => x.rule === rule)) list.push({ rule, o });
   };
+  // Scripts run only through `fb.sh check|script <name>` (manifest names), so the fb.sh rule
+  // covers them; no rule lets an agent run a script file, or anything else, directly.
   push(p.allow, FB_ALLOW, O.compiler('permissions'));
-  for (const s of m.usedScripts) push(p.allow, scriptAllow(s), O.ent('script', s.name, 'allow'));
+  if (m.usedAgents.some((a) => a.workspace === 'worktree')) push(p.allow, BRANCH_ALLOW, O.compiler('worktree'));
   for (const a of m.usedAgents) {
     const ps: PermissionSet = a.permissions ?? {};
     for (const r of ps.allow ?? []) push(p.allow, m.sub(r), O.ent('agent', a.name, 'permissions'));
@@ -170,7 +172,7 @@ export function buildManifest(m: Model, opts: { sourceHash: string; compilerVers
                 approvers: s.approvers ?? [],
                 decisions: (info.ports.get(s.id)?.outputs ?? []).map((d) => {
                   const c = info.wf.connections.find((x) => x.from.step === s.id && x.from.port === d.name);
-                  return { decision: d.name, connection: c?.id ?? '', to: c?.to.step ?? '' };
+                  return { decision: d.name, connection: c?.id ?? '', to: c?.to.step ?? '', advances: c?.kind !== 'loop' };
                 }),
               },
               O.step(wf, s.id, 'decisions'),
@@ -191,11 +193,12 @@ export function buildManifest(m: Model, opts: { sourceHash: string; compilerVers
         format: a.format,
         path: a.path ?? `.work/runs/{run}/${a.name}.${a.format === 'json' ? 'json' : 'md'}`,
         template: a.template !== undefined ? `.claude/flowbench/artifacts/${a.name}.md` : undefined,
+        items: a.items,
       },
       O.ent('artifact', a.name),
     ),
   );
-  const scripts = m.usedScripts.map((s) => tag({ name: s.name, file: scriptFile(s), allow: scriptAllow(s) }, O.ent('script', s.name)));
+  const scripts = m.usedScripts.map((s) => tag({ name: s.name, file: scriptFile(s), runtime: s.runtime }, O.ent('script', s.name)));
   const params = [...m.targetParams.values()].map((x) => tag({ name: x.name, default: x.value }, O.ent('param', x.name)));
   const perms = {
     allow: p.allow.map((x) => tag(x.rule, x.o)),
@@ -282,12 +285,14 @@ export function emitReadme(m: Model, p: Perms): FileEntry {
   w.add('Needs Node 20 or later, bash and git. From this folder:', c);
   w.blank(c);
   w.add('```sh', c);
-  w.add('./install.sh /path/to/repo --dry-run   # show the plan', c);
-  w.add('./install.sh /path/to/repo             # dress the repository', c);
-  w.add('./uninstall.sh /path/to/repo           # take it off again', c);
+  w.add('./install.sh /path/to/repo             # show the plan: what it would write; changes nothing', c);
+  w.add('./install.sh /path/to/repo --apply     # dress the repository', c);
+  w.add('./uninstall.sh /path/to/repo           # show what taking it off would do', c);
+  w.add('./uninstall.sh /path/to/repo --apply   # take it off again', c);
   w.add('```', c);
   w.blank(c);
-  w.add(`Then commit the new files in that repository, start Claude Code there and check the harness with \`${FB} preflight\`.`, c);
+  w.add(`Then commit the new files in that repository (a run refuses to start while harness files are uncommitted), start Claude Code there and check the harness with \`${FB} preflight\`.`, c);
+  w.add('Each run works on its own branch `flowbench/<run id>`; nothing is pushed: the run ends by printing the commands to push it and open a pull request.', c);
   w.add('Files you edited are merged on upgrade, never silently overwritten.', c);
   w.blank(c);
   w.add('## Commands', c);

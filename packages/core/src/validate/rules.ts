@@ -32,7 +32,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F8', 'A check has both pass and fail connected'),
     r('C22', 'Every gate decision has exactly one outgoing connection'),
     r('C21', 'forEach/fanOut/join only on dispatch; maxAttempts/onExhausted only on loop'),
-    r('F9', 'forEach names an output of the dispatch source; fanOut from 1 to 16'),
+    r('F9', "forEach names an output of the dispatch source; fanOut from 1 to 16; an artifact's item pattern is a regular expression"),
     r('F10', 'Dispatch depth at most 3 below the main session; an agent that dispatches keeps the Agent tool'),
     r('C18', 'Peers are other agent steps of the same workflow'),
     r('C19', 'Peers have no connection between them'),

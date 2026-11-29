@@ -1,4 +1,4 @@
-/** Content rules: C24, F12, C4, F13, F14, F15, F16. */
+/** Content rules: C24, F12, C4, F9 (item patterns), F13, F14, F15, F16. */
 import type { DiagnosticTarget } from '@flowbench/schema';
 import { downstreamOf } from '../graph/index.js';
 import { paramRefs } from '../text/params.js';
@@ -42,6 +42,16 @@ export function checkContent(ctx: Ctx): void {
   }
 
   checkParams(ctx);
+
+  // F9: an item pattern (artifact `items`) must be a regular expression a dispatch can split by.
+  file.library.artifacts.forEach((art, i) => {
+    if (art.items === undefined) return;
+    try {
+      new RegExp(art.items, 'm');
+    } catch {
+      ctx.report('F9', { entity: { kind: 'artifact', name: art.name }, pointer: `/library/artifacts/${i}/items` }, `Artifact "${art.name}" has item pattern "${art.items}", which is not a regular expression. Use one such as ^- T[0-9]+:.`);
+    }
+  });
 
   // F13: artifact paths.
   file.library.artifacts.forEach((art, i) => {

@@ -11,7 +11,12 @@ function hooksYaml(m: Model, hooks: HookDef[]): Record<string, unknown> {
   for (const h of hooks) {
     const s = m.scripts.get(h.script);
     if (!s) continue;
-    const command = `${s.runtime} "$CLAUDE_PROJECT_DIR/${scriptFile(s)}" >&2 || exit 2`;
+    // The hook runs in the session's process cwd, which is not the worktree of an agent
+    // working in one: take the cwd from the hook input JSON (no jq) and hand it to the
+    // script as FLOWBENCH_CWD, running it there too (scripts use `git -C "$FLOWBENCH_CWD"`).
+    const command =
+      `cwd="$(tr -d '\\n' | grep -o '"cwd"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/^"cwd"[[:space:]]*:[[:space:]]*"//; s/"$//')"; ` +
+      `[ -d "$cwd" ] || cwd="$PWD"; export FLOWBENCH_CWD="$cwd"; cd "$cwd"; ${s.runtime} "$CLAUDE_PROJECT_DIR/${scriptFile(s)}" >&2 || exit 2`;
     (out[h.event] ??= []).push({ ...(h.matcher ? { matcher: h.matcher } : {}), hooks: [{ type: 'command', command }] });
   }
   return out;
@@ -75,7 +80,11 @@ export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
   if (a.workspace === 'worktree') {
     w.blank(ENTITY(a, 'workspace'));
     w.add(
-      'You work in your own git worktree. The run files under `.work/` live in the main checkout, not in your worktree: find it with `git worktree list` (the first line) and read and write every `.work/` path there. `fb.sh` finds the main checkout itself.',
+      'You work in your own git worktree, on its own branch: commit your code there and never switch branches. The run files (`.work/runs/<run>/…`) live in the main checkout, which you cannot write to: read a run file at the path `' +
+        FB +
+        ' path <run> <relpath>` prints, and write one with `' +
+        FB +
+        ' put <run> <relpath> < <file>`. Your job file gives each command.',
       ENTITY(a, 'workspace'),
     );
   }

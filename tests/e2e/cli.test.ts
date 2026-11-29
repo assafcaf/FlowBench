@@ -109,6 +109,9 @@ describe('SC5 dress', () => {
     for (const s of r.json.steps.filter((x) => ['create', 'update', 'merge'].includes(x.action)))
       expect(statSync(join(dir, s.path)).mtimeMs, s.path).toBeLessThanOrEqual(lockTime);
 
+    // a run needs the harness committed (worktrees only see committed files)
+    expect(preflight(dir).out).toMatch(/^PREFLIGHT FAILED 1$/m);
+    commit(dir, 'dressed');
     const pf = preflight(dir);
     expect(pf.code, pf.out + pf.err).toBe(0);
     expect(pf.out).toMatch(/^PREFLIGHT OK$/m);
@@ -147,8 +150,9 @@ describe('SC7 upgrade v1 → v2', () => {
     expect(merged).toContain('Keep a spec under two pages'); // v2's
     expect(acts[PLAN_JOB]).toBe('update');
     expect(read(dir, PLAN_JOB)).toBe(read(v2, 'payload/claude/flowbench/jobs/ship/plan.md'));
-    expect(acts['.claude/flowbench/scripts/spec-lint.py']).toBe('delete');
-    expect(existsSync(join(dir, '.claude/flowbench/scripts/spec-lint.py'))).toBe(false);
+    expect(acts['.claude/flowbench/scripts/spec-lint.mjs']).toBe('delete');
+    expect(existsSync(join(dir, '.claude/flowbench/scripts/spec-lint.mjs'))).toBe(false);
+    commit(dir, 'dressed v2');
     expect(preflight(dir).out).toMatch(/^PREFLIGHT OK$/m);
   });
 
@@ -221,9 +225,9 @@ describe('install.sh from an unzipped harness', () => {
     expect(status(dir)).toBe('');
     const inst = sh(dir, 'bash', [join(out, 'install.sh'), dir, '--apply']);
     expect(inst.code, inst.out + inst.err).toBe(0);
-    expect(preflight(dir).out).toMatch(/^PREFLIGHT OK$/m);
     expect(JSON.parse(read(dir, LOCK)).harness.hash).toBe(v1Hash);
     commit(dir, 'dressed by install.sh');
+    expect(preflight(dir).out).toMatch(/^PREFLIGHT OK$/m);
 
     const un = sh(dir, 'bash', [join(out, 'uninstall.sh'), dir, '--apply']);
     expect(un.code, un.out + un.err).toBe(0);

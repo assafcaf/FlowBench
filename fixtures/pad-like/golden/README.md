@@ -9,12 +9,14 @@ A Claude Code harness compiled by FlowBench. `payload/` is what lands in a repos
 Needs Node 20 or later, bash and git. From this folder:
 
 ```sh
-./install.sh /path/to/repo --dry-run   # show the plan
-./install.sh /path/to/repo             # dress the repository
-./uninstall.sh /path/to/repo           # take it off again
+./install.sh /path/to/repo             # show the plan: what it would write; changes nothing
+./install.sh /path/to/repo --apply     # dress the repository
+./uninstall.sh /path/to/repo           # show what taking it off would do
+./uninstall.sh /path/to/repo --apply   # take it off again
 ```
 
-Then commit the new files in that repository, start Claude Code there and check the harness with `bash .claude/flowbench/bin/fb.sh preflight`.
+Then commit the new files in that repository (a run refuses to start while harness files are uncommitted), start Claude Code there and check the harness with `bash .claude/flowbench/bin/fb.sh preflight`.
+Each run works on its own branch `flowbench/<run id>`; nothing is pushed: the run ends by printing the commands to push it and open a pull request.
 Files you edited are merged on upgrade, never silently overwritten.
 
 ## Commands
@@ -44,10 +46,7 @@ Written once to `.claude/flowbench/config.env`; set them on install with `--set 
 Merged into `.claude/settings.json` (your own rules are kept):
 
 - allow `Bash(bash .claude/flowbench/bin/fb.sh *)`
-- allow `Bash(bash .claude/flowbench/scripts/run-tests.sh *)`
-- allow `Bash(bash .claude/flowbench/scripts/diff-stat.sh *)`
-- allow `Bash(python3 .claude/flowbench/scripts/spec-lint.py *)`
-- allow `Bash(bash .claude/flowbench/scripts/no-main-branch.sh *)`
+- allow `Bash(git branch --show-current)`
 - allow `Bash(git status)`
 - allow `Bash(git diff *)`
 - allow `Bash(git add *)`

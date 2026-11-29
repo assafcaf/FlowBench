@@ -11,9 +11,11 @@ describe('stages (Kahn, ties by step order)', () => {
     expect(st.stages).toEqual([['start'], ['spec'], ['approve-spec'], ['plan'], ['build'], ['summarize'], ['approve-change'], ['done']]);
     expect(st.cyclic).toEqual([]);
   });
-  it('parallel steps share a stage; messages do not order', () => {
-    const st = stagesOf(buildGraph(wfOf('build')));
-    expect(st.stages).toEqual([['start'], ['write-tests', 'implement'], ['run-tests'], ['finish']]);
+  it('an after connection orders; messages do not', () => {
+    expect(stagesOf(buildGraph(wfOf('build'))).stages).toEqual([['start'], ['write-tests'], ['implement'], ['run-tests'], ['finish']]);
+    const wf = wfOf('build');
+    wf.connections = wf.connections.filter((c) => c.kind !== 'after');
+    expect(stagesOf(buildGraph(wf)).stages).toEqual([['start'], ['write-tests', 'implement'], ['run-tests'], ['finish']]);
   });
   it('steps on a cycle are not placed', () => {
     const wf: Workflow = { id: 'w', name: 'W', description: '', steps: [
@@ -79,6 +81,6 @@ describe('ports', () => {
     });
     const ship = workflowPorts(f.workflows[0]!, f.library);
     expect(ship.get('approve-spec')!.outputs.map((p) => [p.name, p.artifact])).toEqual([['approve', 'spec'], ['reject', 'spec']]);
-    expect(build.get('write-tests')!.inputs.map((p) => [p.name, p.required])).toEqual([['plan', true], ['question', false]]);
+    expect(build.get('implement')!.inputs.map((p) => [p.name, p.required])).toEqual([['tasks', true], ['notes', false]]);
   });
 });

@@ -3,7 +3,7 @@
   "harness": {
     "name": "ship",
     "version": "0.1.0",
-    "sourceHash": "cd60b40eab9d774220d07c8d9c0057fa9853260b3625425041916ad468ba7b37",
+    "sourceHash": "b55998fea5f24f6798564fefaca15d72a060380d92460e502da67628475ce83b",
     "compilerVersion": "0.1.0",
     "kitVersion": "0.0.0-stub"
   },
@@ -463,12 +463,14 @@
             {
               "decision": "approve",
               "connection": "r3",
-              "to": "plan"
+              "to": "plan",
+              "advances": true
             },
             {
               "decision": "reject",
               "connection": "r4",
-              "to": "spec"
+              "to": "spec",
+              "advances": false
             }
           ]
         },
@@ -480,12 +482,14 @@
             {
               "decision": "approve",
               "connection": "r10",
-              "to": "done"
+              "to": "done",
+              "advances": true
             },
             {
               "decision": "reject",
               "connection": "r11",
-              "to": "build"
+              "to": "build",
+              "advances": false
             }
           ]
         }
@@ -500,7 +504,9 @@
           "start"
         ],
         [
-          "write-tests",
+          "write-tests"
+        ],
+        [
           "implement"
         ],
         [
@@ -544,11 +550,6 @@
               "port": "plan",
               "artifact": "plan",
               "path": ".work/runs/{run}/plan.md"
-            },
-            {
-              "port": "question",
-              "artifact": "note",
-              "path": ".work/runs/{run}/notes/implement-{item}.md"
             }
           ],
           "outputs": [
@@ -556,6 +557,11 @@
               "port": "tests",
               "artifact": "test-suite",
               "path": ".work/runs/{run}/tests.md"
+            },
+            {
+              "port": "note",
+              "artifact": "note",
+              "path": ".work/runs/{run}/notes/write-tests-1.md"
             }
           ],
           "reportLine": "^REPORT write-tests (DONE|BLOCKED)( .*)?$",
@@ -565,7 +571,7 @@
           "id": "implement",
           "kind": "agent",
           "name": "Implement",
-          "stage": 1,
+          "stage": 2,
           "agent": "owner",
           "job": ".claude/flowbench/jobs/build/implement.md",
           "inputs": [
@@ -573,6 +579,11 @@
               "port": "tasks",
               "artifact": "task-list",
               "path": ".work/runs/{run}/tasks.md"
+            },
+            {
+              "port": "notes",
+              "artifact": "note",
+              "path": ".work/runs/{run}/notes/write-tests-1.md"
             }
           ],
           "outputs": [
@@ -580,11 +591,6 @@
               "port": "change",
               "artifact": "diff",
               "path": ".work/runs/{run}/changes/{item}.diff"
-            },
-            {
-              "port": "question",
-              "artifact": "note",
-              "path": ".work/runs/{run}/notes/implement-{item}.md"
             }
           ],
           "reportLine": "^REPORT implement(-[0-9]+)? (DONE|BLOCKED)( .*)?$",
@@ -594,7 +600,7 @@
           "id": "run-tests",
           "kind": "check",
           "name": "Tests pass?",
-          "stage": 2,
+          "stage": 3,
           "script": ".claude/flowbench/scripts/run-tests.sh",
           "inputs": [
             {
@@ -622,7 +628,7 @@
           "id": "finish",
           "kind": "end",
           "name": "Build done",
-          "stage": 3,
+          "stage": 4,
           "inputs": [
             {
               "port": "change",
@@ -674,12 +680,12 @@
           "id": "n3",
           "kind": "message",
           "from": {
-            "step": "implement",
-            "port": "question"
+            "step": "write-tests",
+            "port": "note"
           },
           "to": {
-            "step": "write-tests",
-            "port": "question"
+            "step": "implement",
+            "port": "notes"
           },
           "on": "DONE",
           "artifact": "note"
@@ -691,7 +697,7 @@
             "step": "write-tests"
           },
           "to": {
-            "step": "run-tests"
+            "step": "implement"
           },
           "on": "DONE"
         },
@@ -800,8 +806,7 @@
         "Glob",
         "Write",
         "Edit",
-        "Bash",
-        "SendMessage"
+        "Bash"
       ]
     },
     {
@@ -814,8 +819,7 @@
         "Write",
         "Bash",
         "Grep",
-        "Glob",
-        "SendMessage"
+        "Glob"
       ]
     }
   ],
@@ -839,7 +843,8 @@
     {
       "name": "task-list",
       "format": "markdown",
-      "path": ".work/runs/{run}/tasks.md"
+      "path": ".work/runs/{run}/tasks.md",
+      "items": "^- T[0-9]+:"
     },
     {
       "name": "test-suite",
@@ -871,22 +876,22 @@
     {
       "name": "run-tests",
       "file": ".claude/flowbench/scripts/run-tests.sh",
-      "allow": "Bash(bash .claude/flowbench/scripts/run-tests.sh *)"
+      "runtime": "bash"
     },
     {
       "name": "diff-stat",
       "file": ".claude/flowbench/scripts/diff-stat.sh",
-      "allow": "Bash(bash .claude/flowbench/scripts/diff-stat.sh *)"
+      "runtime": "bash"
     },
     {
       "name": "spec-lint",
-      "file": ".claude/flowbench/scripts/spec-lint.py",
-      "allow": "Bash(python3 .claude/flowbench/scripts/spec-lint.py *)"
+      "file": ".claude/flowbench/scripts/spec-lint.mjs",
+      "runtime": "node"
     },
     {
       "name": "no-main-branch",
       "file": ".claude/flowbench/scripts/no-main-branch.sh",
-      "allow": "Bash(bash .claude/flowbench/scripts/no-main-branch.sh *)"
+      "runtime": "bash"
     }
   ],
   "params": [
@@ -898,10 +903,7 @@
   "permissions": {
     "allow": [
       "Bash(bash .claude/flowbench/bin/fb.sh *)",
-      "Bash(bash .claude/flowbench/scripts/run-tests.sh *)",
-      "Bash(bash .claude/flowbench/scripts/diff-stat.sh *)",
-      "Bash(python3 .claude/flowbench/scripts/spec-lint.py *)",
-      "Bash(bash .claude/flowbench/scripts/no-main-branch.sh *)",
+      "Bash(git branch --show-current)",
       "Bash(git status)",
       "Bash(git diff *)",
       "Bash(git add *)",

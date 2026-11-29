@@ -67,15 +67,22 @@ const EXT = { bash: 'sh', python3: 'py', node: 'mjs' } as const;
 const SHEBANG = { bash: '#!/usr/bin/env bash', python3: '#!/usr/bin/env python3', node: '#!/usr/bin/env node' } as const;
 
 export const scriptFile = (s: ScriptDef) => `.claude/flowbench/scripts/${s.name}.${EXT[s.runtime]}`;
-export const scriptCmd = (s: ScriptDef) => `${s.runtime} ${scriptFile(s)}`;
-export const scriptAllow = (s: ScriptDef) => `Bash(${scriptCmd(s)} *)`;
 export const shebang = (s: ScriptDef) => SHEBANG[s.runtime];
+/** Agents in a worktree read their branch name with this (fb.sh integrate needs it). */
+export const BRANCH_CMD = 'git branch --show-current';
+export const BRANCH_ALLOW = `Bash(${BRANCH_CMD})`;
 
 /* ──────────────── path rendering ──────────────── */
 
 /** Internal path templates keep `{run}`, `{item}`, `{attempt}`; render for each reader. */
 export const forOrchestrator = (p: string) => p.replace(/\{run\}/g, '$RUN').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>');
 export const forAgent = (p: string) => p.replace(/\{run\}/g, '<run>').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>');
+
+/** A path under the run folder, relative to it (`fb.sh put|path|--stdout|--feedback-from`). */
+export const relRun = (p: string): string | undefined => {
+  const m = /^(?:\.\/)?\.work\/runs\/\{run\}\/(.+)$/.exec(p);
+  return m ? m[1] : undefined;
+};
 
 /** fb.sh state key of a step or loop: `<workflow>.<id>` (slugs never hold a dot). */
 export const keyOf = (wf: Slug, id: Slug) => `${wf}.${id}`;
@@ -404,6 +411,56 @@ export class Model {
 
   /* ──────────────── messages and peers ──────────────── */
 
+  /** How a message connection works at run time, decided by the stages of its ends:
+   *  `live` = both run in one stage (best effort: SendMessage while both still run),
+   *  `forward` = the receiver starts later and reads the note from the run channel,
+   *  `late` = the receiver ran earlier (F17); the note only waits in the channel. */
+  messageMode(wf: Slug, c: Connection): 'live' | 'forward' | 'late' {
+    const st = this.info(wf).st.stageOf;
+    const a = st.get(c.from.step) ?? 0;
+    const b = st.get(c.to.step) ?? 0;
+    return a === b ? 'live' : b > a ? 'forward' : 'late';
+  }
+
+  /** Partners an agent step talks to by SendMessage in its own stage (live messages, peers). */
+  liveWith(wf: Slug, id: Slug): Slug[] {
+    const st = this.info(wf).st.stageOf;
+    const out: Slug[] = [];
+    const add = (x: Slug) => {
+      if (x !== id && !out.includes(x)) out.push(x);
+    };
+    for (const c of this.info(wf).g.messages) {
+      if (this.messageMode(wf, c) !== 'live') continue;
+      if (c.from.step === id) add(c.to.step);
+      if (c.to.step === id) add(c.from.step);
+    }
+    for (const p of this.peersOf(wf, id)) if (st.get(p) === st.get(id)) add(p);
+    return out;
+  }
+
+  /** The agent of an agent step works in its own git worktree. */
+  inWorktree(s: Step): boolean {
+    return s.kind === 'agent' && this.agents.get(s.agent)?.workspace === 'worktree';
+  }
+
+  /** The step starts work that runs in a worktree: its own agent, or a step its agent dispatches. */
+  startsWorktree(wf: Slug, s: Step): boolean {
+    if (this.inWorktree(s)) return true;
+    const g = this.info(wf).g;
+    return g.succ.get(s.id)!.some((c) => c.kind === 'dispatch' && this.inWorktree(g.byId.get(c.to.step)!));
+  }
+
+  /** The item line pattern of the list a dispatch runs over (artifact `items`), if declared. */
+  itemsOf(wf: Slug, disp: Connection): string | undefined {
+    const art = this.info(wf).ports.get(disp.from.step)?.outputs.find((p) => p.name === disp.forEach)?.artifact;
+    return art ? this.artifacts.get(art)?.items : undefined;
+  }
+
+  /** The first loop that re-runs a step: its counter numbers `{attempt}` in the step's paths. */
+  attemptLoop(wf: Slug, id: Slug): Connection | undefined {
+    return this.loopsRerunning(wf, id)[0];
+  }
+
   messagesFrom(wf: Slug, id: Slug): Connection[] {
     return this.info(wf).g.messages.filter((c) => c.from.step === id);
   }
@@ -446,10 +503,11 @@ export class Model {
         if (c.kind === 'dispatch')
           add('Agent', `"${s.name}" dispatches "${g.byId.get(c.to.step)!.name}"`, O.conn(wf, c.id, 'kind'));
       for (const c of this.messagesFrom(wf, s.id))
-        add('SendMessage', `"${s.name}" messages "${g.byId.get(c.to.step)!.name}"`, O.conn(wf, c.id, 'kind'));
+        if (this.messageMode(wf, c) === 'live') add('SendMessage', `"${s.name}" messages "${g.byId.get(c.to.step)!.name}" while both run`, O.conn(wf, c.id, 'kind'));
       for (const c of this.messagesTo(wf, s.id))
-        add('SendMessage', `"${g.byId.get(c.from.step)!.name}" messages "${s.name}" and you answer`, O.conn(wf, c.id, 'kind'));
-      if (this.peersOf(wf, s.id).length) add('SendMessage', `"${s.name}" has peers`, O.step(wf, s.id, 'peers'));
+        if (this.messageMode(wf, c) === 'live') add('SendMessage', `"${g.byId.get(c.from.step)!.name}" messages "${s.name}" and you answer`, O.conn(wf, c.id, 'kind'));
+      if (this.peersOf(wf, s.id).some((p) => this.info(wf).st.stageOf.get(p) === this.info(wf).st.stageOf.get(s.id)))
+        add('SendMessage', `"${s.name}" has peers`, O.step(wf, s.id, 'peers'));
       if ((s.skills ?? []).length) add('Skill', `"${s.name}" uses extra skills`, O.step(wf, s.id, 'skills'));
     }
     return { tools: [...tools, ...added.map((x) => x.tool)], added };

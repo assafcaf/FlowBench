@@ -3,6 +3,8 @@ name: ship-run
 description: Orchestrator of the FlowBench workflow "Spec to tested change". Started by /ship with a run id; not for direct use.
 user-invocable: false
 ---
+If you were not given a run id, stop and tell the user to run /ship.
+
 # Orchestrator: Spec to tested change
 
 Write and approve a spec, plan it, build it in parallel, test it, and approve the change.
@@ -11,14 +13,34 @@ You are the orchestrator of "Spec to tested change". You never do a step's work 
 
 ## How to run this workflow
 
-- You were given a run id. `$RUN` below stands for it: write the id itself in every command (each Bash call is a new shell).
+- `$RUN` below stands for your run id: write the id itself in every command (each Bash call is a new shell).
 - `fb.sh` is short for `bash .claude/flowbench/bin/fb.sh`. Run it exactly as written; never edit files under `.work/runs/` by hand.
-- First run `fb.sh state $RUN`. Skip every step it lists as `STEP <key> done` or `STEP <key> skip`; run a step listed as `start` again.
+- The run works on its own branch, which `fb.sh run-start` checked out (`BRANCH <name>` in `fb.sh state $RUN`). Never switch branches and never push.
+- First run `fb.sh state $RUN` and go on as "Resume" says.
 - Go stage by stage, in order. The steps of one stage do not depend on each other: start them in one message.
-- An agent ends with one REPORT line. Act on it as its step says.
+- An agent ends with one REPORT line. Act on it as its step says. After you SendMessage an agent, wait for its next REPORT line and act on that one.
+- Every Agent-tool name must be new in this session: when you already used the name a step gives, add `-a2`, `-a3`, … (the next unused number). Once an agent has reported DONE or BLOCKED, never SendMessage it again: dispatch a new one.
 - Never decide a Gate yourself. Never change what an agent or a script wrote: send the work back through its loop instead.
-- A loop counts with `fb.sh attempt`, which also clears the state of the steps it re-runs. Trust its `ATTEMPT` / `EXHAUSTED` line, not your own count.
-- To halt: `fb.sh halt $RUN <key> "<reason>"`, tell the user why, and stop. Running /ship again resumes the run.
+- A loop counts with `fb.sh attempt`, which also clears the state of the steps it re-runs and keeps the feedback (`fb.sh feedback $RUN <loop>` prints it). Trust its `ATTEMPT` / `EXHAUSTED` line, not your own count.
+
+## Resume
+
+`fb.sh state $RUN` prints `STEP <key> <status>` for each step (and each item `<key>.<n>`) that has started. Go through the stages in order and treat each step by its status; a step it does not list has not started: run it.
+
+| Status | Do |
+|---|---|
+| `done`, `skip` | skip the step |
+| `start` | run the step again from its first line |
+| `failed` | its check or script failed before you finished its row: do the `VERDICT FAIL` or `SCRIPT FAILED` row of the step again (for a check, work out `<attempt>` first) |
+| `rejected` | a gate answer sent the run back before you finished its row: do the row of the answer that `GATE <key> <answer>` shows again; if you no longer have their comment, ask the user for it |
+| `blocked` | the run halted here (`HALTED <key> <reason>` says why): tell the user the reason and ask as "Halt" says |
+
+## Halt
+
+To halt at a step: `fb.sh halt $RUN <key> "<reason>"`, tell the user the reason, and ask: retry or abandon? Wait for the answer.
+- Retry: if the step ran out of tries (`EXHAUSTED`), first run `fb.sh reset-loop $RUN <loop>` for its loop (see Loops). Then do the step again; for a loop's row, do the row again from its `fb.sh attempt`, with the same feedback.
+- Abandon: `fb.sh abandon $RUN "<their reason>"`, tell the user the run is abandoned, and stop.
+- No answer now: stop. Running /ship again resumes the run.
 
 ## Run files
 
@@ -29,8 +51,6 @@ You are the orchestrator of "Spec to tested change". You never do a step's work 
 | plan | `.work/runs/$RUN/plan.md` | "Plan" (plan) |
 | task-list | `.work/runs/$RUN/tasks.md` | "Plan" (tasks) |
 | summary | `.work/runs/$RUN/summary.md` | "Summarize change" (summary) |
-
-`<n>` is the item number of a step that runs once per item (1, 2, …). `<attempt>` is 1 the first time a step runs, and k+1 after `ATTEMPT <k>/…` sent the run back to it.
 
 ## Start
 
@@ -49,9 +69,9 @@ Key `ship.spec` · reads `.work/runs/$RUN/request.md` · writes `.work/runs/$RUN
 | Last line | Do |
 |---|---|
 | `REPORT spec DONE` | `fb.sh step $RUN ship.spec done`, then go on |
-| `REPORT spec ASK <question>` | Ask the user the question word for word and wait for the answer. Send it to `spec` with SendMessage; it carries on and reports again. |
-| `REPORT spec BLOCKED <reason>` | `fb.sh halt $RUN ship.spec "<reason>"`, tell the user the reason and stop |
-| anything else | send `spec` one SendMessage: "End with your REPORT line." If it still has none, treat it as BLOCKED |
+| `REPORT spec ASK <question>` | Ask the user the question word for word and wait for the answer. Send the answer to it with SendMessage, then wait for its next REPORT line and act on that. |
+| `REPORT spec BLOCKED <reason>` | halt: `fb.sh halt $RUN ship.spec "<reason>"`, then ask the user as "Halt" says |
+| anything else | SendMessage it once: "End with your REPORT line.", then wait for its next REPORT line. If that has none either, treat it as BLOCKED |
 
 ## Stage 2 · Approve spec
 
@@ -66,7 +86,7 @@ Key `ship.approve-spec` · reads `.work/runs/$RUN/spec.md`.
 | Answer | Do |
 |---|---|
 | `approve` | `fb.sh gate $RUN ship.approve-spec approve`, then go on with "Plan" |
-| `reject` | `fb.sh gate $RUN ship.approve-spec reject "<their comment>"`, then `fb.sh attempt $RUN ship.r4 3 ship.spec ship.approve-spec`. On `ATTEMPT <k>/3`: go back to Stage 1 ("Write spec") and add `Retry <k>/3: <their comment>` to its prompt. On `EXHAUSTED 3/3`: `fb.sh halt $RUN ship.approve-spec "sent back 3 times"`, tell the user and stop. |
+| `reject` | `fb.sh gate $RUN ship.approve-spec reject "<their comment>"`, then `fb.sh attempt $RUN ship.r4 3 --feedback "<their comment>" ship.spec ship.approve-spec`. On `ATTEMPT <k>/3`: go back to Stage 1 ("Write spec") and add the line `Retry <k>/3 · loop ship.r4` to its prompt. On `EXHAUSTED 3/3`: halt: `fb.sh halt $RUN ship.approve-spec "sent back 3 times"`, then ask the user as "Halt" says. |
 
 ## Stage 3 · Plan
 
@@ -81,8 +101,8 @@ Key `ship.plan` · reads `.work/runs/$RUN/spec.md` · writes `.work/runs/$RUN/pl
 | Last line | Do |
 |---|---|
 | `REPORT plan DONE` | `fb.sh step $RUN ship.plan done`, then go on |
-| `REPORT plan BLOCKED <reason>` | `fb.sh halt $RUN ship.plan "<reason>"`, tell the user the reason and stop |
-| anything else | send `plan` one SendMessage: "End with your REPORT line." If it still has none, treat it as BLOCKED |
+| `REPORT plan BLOCKED <reason>` | halt: `fb.sh halt $RUN ship.plan "<reason>"`, then ask the user as "Halt" says |
+| anything else | SendMessage it once: "End with your REPORT line.", then wait for its next REPORT line. If that has none either, treat it as BLOCKED |
 
 ## Stage 4 · Build
 
@@ -91,14 +111,14 @@ Key `ship.plan` · reads `.work/runs/$RUN/spec.md` · writes `.work/runs/$RUN/pl
 Key `ship.build` · reads `.work/runs/$RUN/plan.md`, `.work/runs/$RUN/tasks.md` · writes `.work/runs/$RUN/changes/<n>.diff` (one per item), `.work/runs/$RUN/tests.md`.
 
 1. `fb.sh step $RUN ship.build start`
-2. Use the Skill tool on `build-run` with the arguments `$RUN` (on a retry, also the `Retry` line). Follow it here, in this session, until it says `WORKFLOW build …`; then come back to this skill.
+2. Use the Skill tool on `build-run` with the arguments `$RUN` (on a retry pass, also the `Retry` line). Follow it here, in this session, until it says `WORKFLOW build …`; then come back to this skill.
 3. Act on that line:
 
 | Line | Do |
 |---|---|
 | `WORKFLOW build DONE` | `fb.sh step $RUN ship.build done`, then go on |
-| `WORKFLOW build FAILED <reason>` | `fb.sh halt $RUN ship.build "<reason>"`, tell the user and stop |
-| `WORKFLOW build HALTED <reason>` | the run is already halted: stop |
+| `WORKFLOW build FAILED <reason>` | halt: `fb.sh halt $RUN ship.build "<reason>"`, then ask the user as "Halt" says |
+| `WORKFLOW build HALTED <reason>` | the run is already halted or abandoned and the user was asked: stop |
 
 ## Stage 5 · Summarize change
 
@@ -106,13 +126,13 @@ Key `ship.build` · reads `.work/runs/$RUN/plan.md`, `.work/runs/$RUN/tasks.md` 
 
 Key `ship.summarize` · reads `.work/runs/$RUN/changes/<n>.diff` (one per item) · writes `.work/runs/$RUN/summary.md`.
 
-1. Run `fb.sh script $RUN ship.summarize -- bash .claude/flowbench/scripts/diff-stat.sh .work/runs/$RUN/summary.md` (it records the step's start and end). Writes a summary of the change from git.
+1. Run `fb.sh script $RUN ship.summarize diff-stat .work/runs/$RUN/summary.md` (it records the step's start and end). Writes a summary of the change from git.
 2. Act on its last line:
 
 | Last line | Do |
 |---|---|
 | `SCRIPT OK ship.summarize` | go on |
-| `SCRIPT FAILED ship.summarize exit=<code>` | `fb.sh halt $RUN ship.summarize "<last lines of its output>"`, show the user the output and stop |
+| `SCRIPT FAILED ship.summarize exit=<code>` | show the user the last lines of its output, then halt: `fb.sh halt $RUN ship.summarize "<last lines of its output>"`, then ask the user as "Halt" says |
 
 ## Stage 6 · Approve change
 
@@ -127,7 +147,7 @@ Key `ship.approve-change` · reads `.work/runs/$RUN/changes/<n>.diff` (one per i
 | Answer | Do |
 |---|---|
 | `approve` | `fb.sh gate $RUN ship.approve-change approve`, then go on with "Done" |
-| `reject` | `fb.sh gate $RUN ship.approve-change reject "<their comment>"`, then `fb.sh attempt $RUN ship.r11 2 ship.build build ship.summarize ship.approve-change`. On `ATTEMPT <k>/2`: go back to Stage 4 ("Build") and add `Retry <k>/2: <their comment>` to its prompt. On `EXHAUSTED 2/2`: `fb.sh halt $RUN ship.approve-change "sent back 2 times"`, tell the user and stop. |
+| `reject` | `fb.sh gate $RUN ship.approve-change reject "<their comment>"`, then `fb.sh attempt $RUN ship.r11 2 --feedback "<their comment>" ship.build build ship.summarize ship.approve-change`. On `ATTEMPT <k>/2`: go back to Stage 4 ("Build") and add the line `Retry <k>/2 · loop ship.r11` to its prompt. On `EXHAUSTED 2/2`: halt: `fb.sh halt $RUN ship.approve-change "sent back 2 times"`, then ask the user as "Halt" says. |
 
 ## Stage 7 · Done
 
@@ -135,9 +155,10 @@ Key `ship.approve-change` · reads `.work/runs/$RUN/changes/<n>.diff` (one per i
 
 Key `ship.done` · reads `.work/runs/$RUN/changes/<n>.diff` (one per item), `.work/runs/$RUN/tests.md`, `.work/runs/$RUN/summary.md`.
 
-1. Deliver: Open a pull request from the change, with the summary as its description. This is the one piece of work you do yourself; ask the user before anything that leaves this machine (a push, a pull request).
+1. Deliver. The workflow asks: "Open a pull request from the change, with the summary as its description." This is the one piece of work you do yourself, and only its part on this machine: pushing is denied, so never push and never open a pull request yourself.
+   Give the user the commands for the rest. Take the run branch from the `BRANCH <name>` line of `fb.sh state $RUN` and the default branch from `fb.sh default-branch`, then show: `git push -u origin <run branch>` and `gh pr create --base <default branch> --head <run branch> --title "<one line>" --body-file <file>`, where `<file>` is the run file the delivery names as the description (use `--fill` instead when it names none).
 2. `fb.sh step $RUN ship.done done`
-3. `fb.sh log $RUN "Run finished: success"`, then tell the user the run is finished (success) and list the files above.
+3. `fb.sh log $RUN "Run finished: success"`, then tell the user the run is finished (success), name its branch and list the files above.
 
 ## Loops
 

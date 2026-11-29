@@ -114,8 +114,19 @@ describe('canvas: derived nodes and edges', () => {
   it('a dispatch receiver is a stack; a backward message runs under the row', () => {
     const { nodes, edges } = buildFlow(doc, 'build', []);
     expect(nodes.find((n) => n.id === 'implement')!.data.stack).toEqual({ parallel: 3, forEach: 'tasks' });
-    const msg = edges.find((e) => e.data!.kind === 'message')!;
-    expect(msg.data!.around).toBeGreaterThan(Math.max(...nodes.map((n) => n.position.y)));
+    // pad-like's note goes forward (Write tests → Implement): it needs no detour
+    expect(edges.find((e) => e.data!.kind === 'message')!.data!.around).toBeUndefined();
+    // a backward message (Implement → Write tests) runs under the row
+    const d = structuredClone(doc);
+    const b = wfOf(d, 'build')!;
+    const impl = b.steps.find((s) => s.id === 'implement')!;
+    const wt = b.steps.find((s) => s.id === 'write-tests')!;
+    if (impl.kind === 'agent') impl.outputs = [...(impl.outputs ?? []), { name: 'question', artifact: 'note' }];
+    if (wt.kind === 'agent') wt.inputs = [...(wt.inputs ?? []), { name: 'question', artifact: 'note', required: false }];
+    b.connections.push({ id: 'back', kind: 'message', from: { step: 'implement', port: 'question' }, to: { step: 'write-tests', port: 'question' } });
+    const back = buildFlow(d, 'build', []);
+    const msg = back.edges.find((e) => e.data!.kind === 'message' && e.id.includes('back'))!;
+    expect(msg.data!.around).toBeGreaterThan(Math.max(...back.nodes.map((n) => n.position.y)));
   });
 
   it('pins problems to blocks (badge counts)', () => {

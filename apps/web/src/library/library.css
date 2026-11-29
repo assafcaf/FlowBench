@@ -22,9 +22,7 @@
 .fb-ent { display: grid; grid-template-columns: minmax(0, 1fr) 260px; column-gap: var(--sp-10); align-items: start; }
 .fb-ent > .fb-phead { grid-column: 1 / -1; }
 .fb-ent > .x-main { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-8); }
-.fb-ent-head h1 { display: flex; align-items: center; gap: var(--sp-2); }
-.fb-ent-head h1 .fb-input { font: var(--text-title); height: var(--h-lg); max-width: 420px; }
-.fb-ent-head .x-meta textarea { width: 100%; max-width: 72ch; }
+.fb-ent-head h2 { margin: 0; font: var(--text-title); letter-spacing: -.01em; display: flex; align-items: center; gap: var(--sp-2); overflow-wrap: anywhere; }
 
 /* A section: a heading, no box. */
 .fb-esec > .x-sh { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); }
@@ -53,7 +51,7 @@
 .fb-doc .x-prose p { margin: 0 0 var(--sp-3); }
 .fb-doc .x-quote { font-size: var(--fs-lg); line-height: 1.6; margin: 0; max-width: 72ch; }
 .fb-doc .x-foot { padding-top: var(--sp-2); font-size: var(--fs-sm); color: var(--fg-3); }
-.fb-doc textarea { width: 100%; min-height: 200px; }
+.fb-doc textarea:not(.x-doctext) { width: 100%; min-height: 200px; }
 .fb-doc .fb-estate { margin: 0; }
 
 /* code with a line-number gutter */
@@ -79,8 +77,28 @@
 .fb-used .x-menu button:hover { background: var(--bg-hover); }
 .fb-used .x-menu .x-via { margin-left: auto; color: var(--fg-3); }
 
-/* edit mode: same layout, values become controls */
+/* edit mode (round 4): the view with live values. Controls keep the text's place, size and font;
+   a hover tint says "editable", the focus ring says where you type. No boxes, no full-width selects. */
 .fb-ent .x-danger { display: flex; align-items: center; gap: var(--sp-3); }
+.fb-ent.is-editing .fb-ent-head h2 .fb-input,
+.fb-ent.is-editing .fb-ent-head .x-meta textarea,
+.fb-ent.is-editing .fb-defs .fb-input,
+.fb-ent.is-editing .fb-defs .fb-tags,
+.fb-ent.is-editing .fb-defs .fb-stepper { border-color: transparent; background: transparent; margin-left: calc(-1 * var(--sp-1)); }
+.fb-ent.is-editing .fb-ent-head h2 .fb-input { font: var(--text-title); height: auto; padding: 0 var(--sp-1); width: auto; field-sizing: content; min-width: 8ch; max-width: 100%; }
+.fb-ent.is-editing .fb-ent-head .x-meta textarea { font: inherit; color: inherit; padding: 0 var(--sp-1); resize: none; field-sizing: content; min-height: 0; width: 100%; }
+.fb-ent.is-editing .fb-defs .fb-input { width: auto; field-sizing: content; min-width: 12ch; max-width: 100%; height: auto; padding: var(--sp-0) var(--sp-1); }
+.fb-ent.is-editing .fb-defs .fb-input.is-mono { font: var(--text-code); }
+.fb-ent.is-editing .fb-defs .fb-tags { padding: 0 var(--sp-1); min-height: 0; flex: 1 1 auto; }
+.fb-ent.is-editing .fb-defs .fb-stepper { height: auto; }
+.fb-ent.is-editing :is(.fb-ent-head h2 .fb-input, .fb-ent-head .x-meta textarea, .fb-defs .fb-input, .fb-defs .fb-tags, .fb-defs .fb-stepper):hover { background: var(--bg-hover); }
+.fb-ent.is-editing .fb-defs .fb-tags:not(:focus-within) .x-add::placeholder { color: transparent; }
+/* a document's text, edited where it is read */
+.fb-doc .x-doctext { display: block; width: 100%; box-sizing: border-box; border: 0; padding: 0; margin: 0; background: transparent; color: var(--fg); resize: none; field-sizing: content; min-height: 3lh; font: var(--fw-regular) var(--fs-lg)/1.6 var(--font); max-width: 72ch; border-radius: var(--r-sm); }
+.fb-doc .x-doctext:focus { outline: 2px solid var(--focus); outline-offset: var(--sp-2); }
+.fb-doc .x-doctext.is-code { font: var(--text-code); max-width: none; }
+.fb-doc > .x-doctext.is-code { padding: var(--sp-3) var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); }
+
 
 @media (max-width: 1100px) {
   .fb-ent { grid-template-columns: minmax(0, 1fr); row-gap: var(--sp-8); }

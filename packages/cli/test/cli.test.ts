@@ -100,7 +100,10 @@ describe('compile → dress → undress', () => {
     expect(dry.out.at(-1)).toMatch(/^Dry run: nothing was written/);
     expect(git(REPO, 'status', '--porcelain')).toBe('');
 
-    expect(fb('dress', H, REPO, '--apply').code).toBe(0);
+    const applied = fb('dress', H, REPO, '--apply');
+    expect(applied.code).toBe(0);
+    // Commit first, then doctor: an uncommitted harness fails preflight.
+    expect(applied.out.at(-1)).toMatch(/ Next: commit the new files .*, then check it with `flowbench doctor .+`\.$/);
     expect(readFileSync(join(REPO, 'CLAUDE.md'), 'utf8')).toMatch(/flowbench:begin ship/);
     git(REPO, 'add', '-A');
     git(REPO, 'commit', '-qm', 'dressed');

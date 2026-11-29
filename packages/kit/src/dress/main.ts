@@ -152,7 +152,7 @@ function main(argv: string[]): number {
       console.log(
         `Dressed ${target} with ${plan.harness.name} ${plan.harness.version}.` +
           (conflicts ? ' Some files are in conflict: merge each <path>.flowbench-new by hand.' : '') +
-          ' Next: check it with `bash .flowbench/bin/fb.sh preflight`, then commit.',
+          ' Next: commit the new files (a run refuses to start while harness files are uncommitted), then check it with `bash .flowbench/bin/fb.sh preflight`.',
       );
     else console.log(`Undressed ${target}: the harness ${plan.harness.name} ${plan.harness.version} is removed.`);
   }

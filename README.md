@@ -11,28 +11,37 @@ own files are merged, never silently overwritten, and `undress` puts the repo ba
 
 ## Setup
 
+How to install FlowBench on a fresh machine (Windows, macOS or Linux). [Quick start](#quick-start)
+below is the short version.
+
 ### 1. What you need
 
-| Tool | Version | Why |
-|---|---|---|
-| [Node.js](https://nodejs.org) | 20 or newer (22 recommended) | builds and runs everything |
-| git | any recent version | dressing works on git repos |
-| bash | macOS/Linux bash, or Git Bash on Windows ([Git for Windows](https://git-scm.com/download/win)) | the harness runtime `fb.sh` |
-| An AI agent, signed in | [Claude Code](https://docs.claude.com/en/docs/claude-code) (or Codex / Gemini CLI) | the editor's agent panel, and running a dressed repo |
+| Tool | Version | Check | Why |
+|---|---|---|---|
+| [Node.js](https://nodejs.org) (with npm) | 20 or newer (22.13+ recommended) | `node -v` | builds and runs everything |
+| git | 2.28 or newer | `git --version` | dressing works on git repos |
+| bash | macOS/Linux bash, or Git Bash on Windows ([Git for Windows](https://git-scm.com/download/win)) | `bash --version` | the harness runtime `fb.sh`, `npm run demo` |
+| An AI agent, signed in | [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex or Gemini CLI | | the editor's agent panel, and running a dressed repo |
+
+On Windows, run `npm run demo` and `bash …/fb.sh` from **Git Bash**. Everything else also works in
+PowerShell.
 
 ### 2. Install and build
 
 ```sh
 git clone https://github.com/assafcaf/FlowBench.git
 cd FlowBench
-npm install
-npm run build
+git checkout claude/project-thread-tqr82t     # the branch this README describes, until it is merged
+npm install                                   # all workspaces, incl. the Claude Code ACP agent
+npm run build                                 # the kit, the flowbench CLI and the MCP server
 ```
 
-`npm run build` builds the kit, the `flowbench` CLI and the MCP server. Check it worked:
+Run `npm run build` again after pulling changes to `packages/core`, `kit`, `cli` or `mcp`. Check it
+worked:
 
 ```sh
-npm run flowbench -- validate fixtures/pad-like/workflow.json    # prints the check results
+npm run flowbench -- validate fixtures/pad-like/workflow.json    # "… valid, no problems."
+npm run demo                                                     # ends with PREFLIGHT OK
 ```
 
 ### 3. Open the editor
@@ -41,21 +50,35 @@ npm run flowbench -- validate fixtures/pad-like/workflow.json    # prints the ch
 npm run dev
 ```
 
-Open <http://localhost:5173>. The PAD-like example loads; **Open…** opens your own workflow file.
+Open the address Vite prints (usually <http://localhost:5173>). The PAD-like example loads; **Open…**
+opens your own workflow file and **Save .json** saves one. The workflow is also kept in the browser.
 
 ### 4. Set up the agent panel (optional)
 
-1. Sign in to your agent once, in a normal terminal: `claude`, then `/login` (Claude Pro/Max), or set
-   `ANTHROPIC_API_KEY`. For Codex or Gemini CLI, install and sign in as shown in the table under
-   [Or ask an AI agent inside the editor](#or-ask-an-ai-agent-inside-the-editor).
-2. In the editor, open the ✦ Agent panel, then ⚙ **Settings · Agent**. Pick the agent, press
-   **Test** (it checks sign-in without spending tokens), pick a model and **Save**.
-3. To let the agent read files on your disk, start the editor with their folders:
+The ✦ **Agent** panel is a chat with an AI coding agent that edits the open workflow. It runs on your
+machine with **your own** sign-in; FlowBench never asks for or stores keys.
+
+1. Install and sign in to at least one agent, once, in a normal terminal:
+
+   | Agent | Install | Sign in with a subscription | Or an API key in the environment |
+   |---|---|---|---|
+   | Claude Code | included by `npm install` | `claude`, then `/login` (Claude Pro/Max) | `ANTHROPIC_API_KEY` |
+   | Codex | `npm install -g @zed-industries/codex-acp@0.16.0 @openai/codex` | `codex login` (ChatGPT plans) | `OPENAI_API_KEY` |
+   | Gemini CLI | `npm install -g @google/gemini-cli@0.71.1` | `gemini`, then "Login with Google" | `GEMINI_API_KEY` |
+
+2. In the editor, open the panel, then ⚙ **Settings · Agent** (or <http://localhost:5173/#/settings>).
+   Pick the agent and press **Test**: it checks the sign-in without spending tokens and loads the
+   models. Pick a model and **Save** (stored in `.flowbench/config.json`, not committed).
+3. To let the agent read documents on your disk, start the editor with their folders. Reads anywhere
+   else are refused, and the agent never writes files. You can also attach a file with 📎.
 
    ```sh
-   FLOWBENCH_READ_DIRS=/path/to/folder npm run dev                 # macOS / Linux / Git Bash
-   $env:FLOWBENCH_READ_DIRS='D:\path\to\folder'; npm run dev       # Windows PowerShell
+   FLOWBENCH_READ_DIRS=/path/to/folder npm run dev                 # macOS / Linux / Git Bash (: between folders)
+   $env:FLOWBENCH_READ_DIRS='D:\path\to\folder'; npm run dev       # Windows PowerShell (; between folders)
    ```
+
+Also: `FLOWBENCH_CLAUDE_MODEL=sonnet` sets the default Claude model; `FLOWBENCH_CLAUDE=off` turns the
+panel's server off.
 
 ### 5. Dress a repository with your workflow
 
@@ -72,15 +95,19 @@ start `claude` and type the workflow's entry command, e.g. `/ship <request>`.
 
 ### 6. Let Claude Code build workflows from the terminal (optional)
 
-From the FlowBench folder: `claude mcp add --scope project flowbench -- node packages/mcp/dist/server.js`.
-See [Let an agent build a workflow](#let-an-agent-build-a-workflow).
+From the FlowBench folder, after `npm run build`:
+`claude mcp add --scope project flowbench -- node packages/mcp/dist/server.js` (or copy
+[`docs/mcp.example.json`](docs/mcp.example.json) to `.mcp.json`). The `flowbench-author` skill in
+`.claude/skills/` is picked up automatically. See [Let an agent build a workflow](#let-an-agent-build-a-workflow).
 
 ### Troubleshooting
 
 - **Port 5173 is busy:** Vite picks the next free port and prints it.
+- **`npm run demo` fails on Windows:** run it from Git Bash, not PowerShell.
 - **`npm run gate` on Windows:** set `FLOWBENCH_SKIP_E2E=1` first; the end-to-end tests need a Unix shell.
 - **The panel says there is no server:** you opened a static build. Use `npm run dev`.
-- **Test says "not signed in":** run the agent's own login command in a terminal, then press Test again.
+- **Test says "not signed in" or "not installed":** run the agent's login or install command from step 4, then press Test again.
+- **The chat went blank after you pulled or edited code:** the dev server reloaded the page. The chat is saved and comes back; an answer that was running is stopped.
 
 ## Quick start
 
@@ -108,112 +135,6 @@ Then, in the dressed repo: `bash .claude/flowbench/bin/fb.sh preflight` (prints 
 commit, start `claude` and type the entry command, e.g. `/ship <request>`.
 
 `npm run gate` runs typecheck, lint, unit tests, the golden tree and the e2e tests.
-
-## Setup guide
-
-A step-by-step install on a fresh machine (Windows, macOS or Linux). Quick start above is the short
-version.
-
-### 1. Install the prerequisites
-
-| Tool | Version | Check | Get it |
-|---|---|---|---|
-| Node.js | 20 or newer (22.13+ recommended) | `node -v` | [nodejs.org](https://nodejs.org) or nvm / nvm-windows |
-| npm | comes with Node | `npm -v` | |
-| Git | 2.28 or newer | `git --version` | [git-scm.com](https://git-scm.com); on Windows, Git for Windows (it includes Git Bash) |
-| bash | any | `bash --version` | macOS/Linux: built in. Windows: Git Bash, from Git for Windows |
-
-On Windows, run the `npm run demo` and `bash …/fb.sh` commands from **Git Bash**. Everything else
-works in PowerShell too.
-
-### 2. Get the code
-
-```sh
-git clone https://github.com/assafcaf/FlowBench compiler-app
-cd compiler-app
-git checkout claude/project-thread-tqr82t     # the branch this README describes, until it is merged
-```
-
-### 3. Install and build
-
-```sh
-npm install        # all workspaces, including the Claude Code ACP agent for the agent panel
-npm run build      # the runtime kit, the flowbench CLI and the flowbench MCP server
-```
-
-`npm run build` writes `packages/cli/dist/cli.js` and `packages/mcp/dist/server.js`. Run it again after
-pulling changes to `packages/core`, `packages/kit`, `packages/cli` or `packages/mcp`.
-
-### 4. Check it works
-
-```sh
-npm run flowbench -- validate fixtures/pad-like/workflow.json   # prints "… valid, no problems."
-npm run demo                                                    # ends with PREFLIGHT OK
-```
-
-### 5. Start the editor
-
-```sh
-npm run dev
-```
-
-Open the address Vite prints (usually http://localhost:5173). Your workflow is kept in the browser.
-Use **Save .json** and **Open…** in the sidebar to move it to and from a file.
-
-### 6. Set up the agent panel (optional)
-
-The ✦ **Agent** button opens a chat with an AI coding agent that edits the open workflow. It runs on
-your machine with **your own** sign-in, and FlowBench never asks for or stores keys.
-
-1. **Sign in to at least one agent** in a terminal, once:
-
-   | Agent | Install | Sign in with a subscription | Or an API key in the environment |
-   |---|---|---|---|
-   | Claude Code | included by `npm install` | `claude`, then `/login` (needs the [Claude Code CLI](https://docs.claude.com/en/docs/claude-code)) | `ANTHROPIC_API_KEY` |
-   | Codex | `npm install -g @zed-industries/codex-acp@0.16.0 @openai/codex` | `codex login` | `OPENAI_API_KEY` |
-   | Gemini CLI | `npm install -g @google/gemini-cli@0.71.1` | `gemini`, then "Login with Google" | `GEMINI_API_KEY` |
-
-2. In the editor, open **⚙ Settings · Agent** (in the panel header, or http://localhost:5173/#/settings).
-   Pick the agent and press **Test**: it should say "✓ Works" and list the models. Choose a model and
-   press **Save**. The choice is stored in `.flowbench/config.json`, which is not committed.
-3. **Optional, to let the agent read documents by path:** start the editor with the folders it may
-   read. Reads anywhere else are refused, and the agent never writes files.
-
-   ```powershell
-   $env:FLOWBENCH_READ_DIRS = 'D:\docs\my-process'; npm run dev     # PowerShell
-   ```
-
-   ```sh
-   FLOWBENCH_READ_DIRS=~/docs/my-process npm run dev                # bash; separate folders with : (; on Windows)
-   ```
-
-   You can always attach a file to a message with 📎 instead.
-
-Other switches: `FLOWBENCH_CLAUDE_MODEL=sonnet` sets the default Claude model, and
-`FLOWBENCH_CLAUDE=off` turns the panel's server off.
-
-### 7. Use the flowbench tools from Claude Code (optional)
-
-To let a Claude Code session in a terminal build workflows with the same tools, register the MCP
-server from the repo root, after `npm run build`:
-
-```sh
-claude mcp add --scope project flowbench -- node packages/mcp/dist/server.js
-```
-
-Or copy [`docs/mcp.example.json`](docs/mcp.example.json) to `.mcp.json`. The `flowbench-author` skill in
-`.claude/skills/` is picked up automatically.
-
-### Troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| `npm run dev` says the port is in use | Another dev server is running. Stop it, or use the address Vite prints. |
-| The panel says it needs the local server | You opened a static build. Start the editor with `npm run dev`. |
-| Test says the agent is not signed in | Run the sign-in command from step 6 in a terminal, then press Test again. |
-| Test says the agent is not installed | Install it with the command shown on the settings page, then reload the page. |
-| The panel was cleared after you pulled or edited code | The dev server reloaded the page. Your chat is saved and comes back. An answer that was running is stopped. |
-| `npm run demo` fails on Windows | Run it from Git Bash, not PowerShell. |
 
 ## Let an agent build a workflow
 

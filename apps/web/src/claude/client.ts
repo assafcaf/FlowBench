@@ -38,6 +38,8 @@ export interface TurnRequest {
   resume?: { sessionId: string; key: SessionKey };
   context?: { workflow?: string; selection?: { kind: 'step' | 'connection'; id: string } | null };
   attachments?: Attachment[];
+  /** ask: read-only (the server refuses edit tools); edit: the person pressed Edit (a draft). */
+  mode: 'ask' | 'edit';
 }
 
 export interface ClaudeStatus {

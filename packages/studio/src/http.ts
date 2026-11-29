@@ -97,6 +97,7 @@ export function validRequest(v: unknown): v is TurnRequest {
     !!r.doc &&
     typeof r.doc === 'object' &&
     validResume(r.resume) &&
+    (r.mode === undefined || r.mode === 'ask' || r.mode === 'edit') &&
     (r.attachments === undefined || (Array.isArray(r.attachments) && r.attachments.length <= 20 && r.attachments.every(validAttachment)))
   );
 }

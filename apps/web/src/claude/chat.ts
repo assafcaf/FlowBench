@@ -1,7 +1,8 @@
 /**
  * The Claude panel's conversation, kept apart from the workflow store (it is not part of the
- * document and never undone). `send` runs a turn: every `doc` event lands on the canvas through
- * `applyAgent`, so one Undo takes back the whole turn.
+ * document and never undone). The agent may change the workflow only after the person presses
+ * Edit (draft.tsx): the turn is sent with mode "edit" and every `doc` event lands in the draft
+ * through `applyAgent`, so one Undo takes back the whole turn. Without Edit it is read-only.
  *
  * Chats are saved per workflow (keyed by harness name) on the local server, mirrored to
  * localStorage, and restored on load, so a reload of the editor (a Vite full reload when files
@@ -236,6 +237,7 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
         const req: TurnRequest = {
           message: msg,
           doc: st.doc,
+          mode: st.draft ? 'edit' : 'ask',
           ...(get().sessionId && get().session ? { resume: { sessionId: get().sessionId!, key: get().session! } } : {}),
           context: { workflow: currentWorkflow(st), selection: sel },
           ...(attachments.length ? { attachments } : {}),

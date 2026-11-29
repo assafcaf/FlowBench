@@ -4,18 +4,21 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Routes } from './routes';
 import { createEditor, editor, installEditor, routeFromLocation } from './store/editor';
-import { autosave, loadDoc, saveFile } from './store/persist';
+import { autosave, loadSession, saveFile, trackVersions } from './store/persist';
+import { versions } from './store/versions';
 import { href, parseRoute } from './store/route';
 import { createDiagFeed, installDiagFeed } from './validate/diagnostics';
 import './ui/tokens.css';
 import './ui/app.css';
 
-const store = createEditor(loadDoc(), { route: routeFromLocation() });
+const saved = loadSession();
+const store = createEditor(saved.doc, { route: routeFromLocation(), draft: saved.draft });
 installEditor(store);
 // Dev only: the store on window, so a browser check can drive the editor like an edit would.
 if (import.meta.env.DEV) (window as unknown as { __flowbench?: unknown }).__flowbench = { editor };
 installDiagFeed(createDiagFeed(store));
 autosave(store);
+trackVersions(store, (list) => versions.getState().set(list));
 
 // URL hash ⇄ store route.
 window.addEventListener('hashchange', () => {

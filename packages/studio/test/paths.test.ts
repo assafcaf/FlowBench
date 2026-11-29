@@ -100,7 +100,7 @@ describe('attachments', () => {
     expect(content.map((b) => b.type)).toEqual(['text', 'text', 'image', 'text']);
     expect(content[0]!.text).toBe('<attachment name="flow &quot;v2&quot;.html">\nStations: plan, build\n</attachment>');
     expect(content[2]).toEqual({ type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' });
-    expect(content[3]!.text).toBe('Build this');
+    expect(content[3]!.text).toBe('[Editor: the workflow is read-only: do not try to change it; ask them to press Edit if a change is needed.]\n\nBuild this');
   });
   it('are checked by the server', () => {
     const ok = { message: 'x', doc };

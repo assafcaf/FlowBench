@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compile, targetOf } from '@flowbench/core';
 import { KIT } from '../src/index.js';
-import { FB, cleanTemps, git, gitRepo, run, tempDir, writeFile } from './helpers.js';
+import { FB, REPO_ROOT, cleanTemps, git, gitRepo, run, tempDir, writeFile } from './helpers.js';
 
 afterAll(cleanTemps);
 
@@ -164,5 +165,57 @@ describe('fb.sh dispatch', () => {
     const none = fbe(d, { ...env, FLOWBENCH_TARGET: 'pi' }, 'dispatch', id, 'ship.x', 'dev', JOB);
     expect(none.code).toBe(2);
     expect(none.err).toContain('no launcher for "pi"');
+  });
+});
+
+/** A stub `codex` CLI: records its arguments and stdin, prints a thread.started event and
+ *  writes the -o file with a REPORT line (an ASK first for the "asker" prompt). */
+const CODEX_STUB = `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$CONC.args"
+o=""; prev=""
+for a in "$@"; do [ "$prev" = -o ] && o="$a"; prev="$a"; done
+cat >"$CONC.stdin"
+inst="\${FLOWBENCH_STEP#*.}"; inst="\${inst//./-}"
+echo '{"type":"thread.started","thread_id":"th-1"}'
+if [ "$2" = resume ]; then printf 'REPORT %s DONE after %s\\n' "$inst" "$(head -n 1 "$CONC.stdin")" >"$o"
+elif grep -q 'ASKME' "$CONC.stdin"; then printf 'REPORT %s ASK which database?\\n' "$inst" >"$o"
+else printf 'Done.\\nREPORT %s DONE\\n' "$inst" >"$o"; fi
+`;
+
+describe('fb.sh dispatch with the compiled Codex launcher', () => {
+  it('runs codex exec with the model, effort and sandbox roots, the role first on stdin, and resumes with --answer', () => {
+    const src = JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/pad-like/workflow.targets.json'), 'utf8')) as unknown;
+    const r = compile(src, { kit: KIT, compilerVersion: '0.1.0', targets: ['codex'] });
+    expect(r.ok).toBe(true);
+    const d = gitRepo({ 'README.md': '# t\n', '.gitignore': '.work/\n' });
+    const locked: Array<{ path: string; sha256: string; policy: string }> = [];
+    for (const f of r.tree!.files) {
+      const to = targetOf(f.path);
+      if (!to || !to.startsWith('.flowbench/')) continue;
+      writeFile(d, to, f.content, f.executable);
+      locked.push({ path: to, sha256: sha(f.content), policy: 'managed' });
+    }
+    writeFile(d, '.flowbench/lock.json', JSON.stringify({ format: 'flowbench.lock/v1', files: locked }, null, 2) + '\n');
+    git(d, 'add', '-A');
+    git(d, 'commit', '-q', '-m', 'dress');
+    const bin = tempDir('bin');
+    writeFile(bin, 'codex', CODEX_STUB, true);
+    const conc = join(tempDir('conc'), 'c').replace(/\\/g, '/');
+    const env = { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, CONC: conc };
+    const id = start(d, env);
+    const job = '.flowbench/jobs/ship/spec.md';
+    const one = fbe(d, env, 'dispatch', id, 'ship.spec', 'spec-writer', job);
+    expect(one.code, one.err).toBe(0);
+    expect(one.lines).toEqual(['REPORT spec DONE']);
+    const args = readFileSync(conc + '.args', 'utf8').trim().split('\n');
+    expect(args[0]).toMatch(/^exec --json -o \S+last\.md -c approval_policy="never" -c sandbox_mode="workspace-write" -c sandbox_workspace_write\.writable_roots=\["[^"]+\.work\/runs","[^"]+\.git"\] -m gpt-5\.5 -c model_reasoning_effort="high" -$/);
+    const stdin = readFileSync(conc + '.stdin', 'utf8');
+    expect(stdin.startsWith(readFileSync(join(d, '.flowbench/agents/spec-writer.md'), 'utf8'))).toBe(true);
+    expect(stdin.trimEnd().endsWith(`Run ${id}. Job: ${job}`)).toBe(true);
+    expect(sess(d, id, 'ship.spec', 'session').trim()).toBe('th-1');
+    // ASK, then the answer resumes the same thread
+    expect(fbe(d, env, 'dispatch', id, 'ship.spec', 'spec-writer', job, '--line', 'ASKME').last).toBe('REPORT spec ASK which database?');
+    expect(fbe(d, env, 'dispatch', id, 'ship.spec', 'spec-writer', job, '--answer', 'Postgres').last).toBe('REPORT spec DONE after Postgres');
+    expect(readFileSync(conc + '.args', 'utf8').trim().split('\n').at(-1)).toMatch(/^exec resume --json .* th-1 -$/);
   });
 });

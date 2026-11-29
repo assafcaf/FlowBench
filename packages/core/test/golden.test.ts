@@ -15,13 +15,17 @@ import { COMPILER_VERSION, KIT_STUB } from './kit-stub.js';
 
 const FIXTURE = fileURLToPath(new URL('../../../fixtures/pad-like/', import.meta.url));
 const UPDATE = process.env.UPDATE_GOLDEN === '1';
-const SRC = JSON.parse(readFileSync(join(FIXTURE, 'workflow.json'), 'utf8')) as unknown;
+const load = (name: string) => JSON.parse(readFileSync(join(FIXTURE, name), 'utf8')) as unknown;
+/** workflow.json is the Claude harness; workflow.targets.json adds `harness.targets` with model
+ *  alias maps and one agent's own `models`, compiled for each target set. */
+const SRC = load('workflow.json');
+const MULTI_SRC = load('workflow.targets.json');
 
-const SETS: Array<{ dir: string; targets?: string[] }> = [
-  { dir: 'golden' },
-  { dir: 'golden-codex', targets: ['codex'] },
-  { dir: 'golden-pi', targets: ['pi'] },
-  { dir: 'golden-multi', targets: ['claude', 'codex', 'pi'] },
+const SETS: Array<{ dir: string; src: unknown; targets?: string[] }> = [
+  { dir: 'golden', src: SRC },
+  { dir: 'golden-codex', src: MULTI_SRC, targets: ['codex'] },
+  { dir: 'golden-pi', src: MULTI_SRC, targets: ['pi'] },
+  { dir: 'golden-multi', src: MULTI_SRC, targets: ['claude', 'codex', 'pi'] },
 ];
 
 function walk(root: string, dir = root): string[] {
@@ -35,7 +39,7 @@ function walk(root: string, dir = root): string[] {
 
 const isKit = (f: FileEntry) => f.sources.every((s) => s.kind === 'kit');
 function generatedFor(targets?: string[]): FileEntry[] {
-  const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(targets ? { targets } : {}) });
+  const r = compile(MULTI_SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(targets ? { targets } : {}) });
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   return r.tree!.files.filter((f) => !isKit(f));
 }
@@ -43,7 +47,7 @@ function generatedFor(targets?: string[]): FileEntry[] {
 for (const set of SETS) {
   describe(set.dir, () => {
     const GOLDEN = join(FIXTURE, set.dir);
-    const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(set.targets ? { targets: set.targets } : {}) });
+    const r = compile(set.src, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(set.targets ? { targets: set.targets } : {}) });
     const files = r.tree!.files;
     const generated = files.filter((f) => !isKit(f));
 
@@ -75,7 +79,8 @@ for (const set of SETS) {
 const PER_SET = new Set(['README.md', 'harness.lock.json', 'origins.json']);
 
 describe('emitted once', () => {
-  const single = new Map(SETS.filter((s) => s.targets?.length !== 3).map((s) => [s.dir, new Map(generatedFor(s.targets).map((f) => [f.path, f.content]))]));
+  // the same source compiled for one target at a time
+  const single = new Map(['claude', 'codex', 'pi'].map((t) => [t, new Map(generatedFor([t]).map((f) => [f.path, f.content]))]));
   const multi = generatedFor(['claude', 'codex', 'pi']);
 
   it('every file of the three-target harness is byte-identical to the same file of a one-target harness', () => {
@@ -92,8 +97,8 @@ describe('emitted once', () => {
     for (const f of multi) {
       const owner = ownerOf(targetOf(f.path) ?? f.path);
       if (owner === 'shared') continue;
-      const own = owner === 'claude' ? 'golden' : `golden-${owner}`;
-      expect(single.get(own)!.has(f.path), `${f.path} (owner ${owner})`).toBe(true);
+      expect(single.get(owner)!.has(f.path), `${f.path} (owner ${owner})`).toBe(true);
+      for (const [t, files] of single) if (t !== owner) expect(files.has(f.path), `${f.path} (owner ${owner}) in ${t}`).toBe(false);
     }
   });
 });

@@ -2,8 +2,8 @@
   "format": "flowbench.harness-lock/v1",
   "name": "ship",
   "version": "0.1.0",
-  "sourceHash": "2b2f7547351c9b9429e2471336f2e3f690734f1623d050f8530450160b8ccc99",
-  "treeHash": "7d53ad24e99db7bd986637528330c1661bc646c3c5be90ea467d99e54a8d37a0",
+  "sourceHash": "a1a7f9daae467ca421a09d349f1805161ea2f2ae093088af2d8d0fd67b9076e0",
+  "treeHash": "d83c57bd25296df2fe9481612da0a6a22e79af3c534bf4dc30469a6a741ecaa4",
   "compilerVersion": "0.1.0",
   "kitVersion": "0.0.0-stub",
   "targets": [

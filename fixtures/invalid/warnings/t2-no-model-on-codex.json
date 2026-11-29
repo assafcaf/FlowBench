@@ -1,0 +1,176 @@
+{
+  "format": "flowbench.workflow/v1",
+  "root": "ship",
+  "harness": {
+    "name": "ship",
+    "version": "0.1.0",
+    "description": "Ticket to reviewed PR",
+    "targets": [
+      {
+        "id": "codex"
+      }
+    ]
+  },
+  "params": [
+    {
+      "name": "test_command",
+      "scope": "target",
+      "value": "npm test",
+      "description": "Runs the tests"
+    }
+  ],
+  "library": {
+    "skills": [],
+    "rules": [],
+    "scripts": [],
+    "agents": [
+      {
+        "name": "planner",
+        "description": "Turns a ticket into a plan",
+        "model": "sonnet",
+        "system": "You plan changes. Read the ticket and the code, then write the plan.",
+        "tools": [
+          "Read",
+          "Edit",
+          "Write",
+          "Bash",
+          "Grep",
+          "Glob"
+        ]
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "ticket",
+        "format": "markdown",
+        "description": "The request"
+      },
+      {
+        "name": "plan",
+        "format": "markdown",
+        "description": "Steps to build"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "ship",
+      "name": "Ship a ticket",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Ship",
+          "on": "manual",
+          "argumentHint": "<ticket>",
+          "outputs": [
+            {
+              "name": "ticket",
+              "artifact": "ticket"
+            }
+          ]
+        },
+        {
+          "id": "plan",
+          "kind": "agent",
+          "name": "Plan",
+          "agent": "planner",
+          "task": "Write the plan.",
+          "inputs": [
+            {
+              "name": "ticket",
+              "artifact": "ticket"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ],
+          "doneWhen": [
+            {
+              "text": "Every criterion has a step",
+              "judgedBy": "approve"
+            }
+          ]
+        },
+        {
+          "id": "approve",
+          "kind": "gate",
+          "name": "Approve plan",
+          "question": "Build this plan?",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "ticket"
+          },
+          "to": {
+            "step": "plan",
+            "port": "ticket"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "plan",
+            "port": "plan"
+          },
+          "to": {
+            "step": "approve",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "approve",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "loop",
+          "from": {
+            "step": "approve",
+            "port": "reject"
+          },
+          "to": {
+            "step": "plan",
+            "port": "ticket"
+          },
+          "maxAttempts": 3
+        }
+      ]
+    }
+  ]
+}

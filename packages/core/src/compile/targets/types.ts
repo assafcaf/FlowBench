@@ -6,11 +6,14 @@
 import type { Diagnostic, FileEntry } from '@flowbench/schema';
 import type { Perms } from '../meta.js';
 import type { Model } from '../model.js';
+import type { ResolvedTarget } from './config.js';
 
 export type TargetId = 'claude' | 'codex' | 'pi';
 
 export interface TargetCtx {
   perms: Perms;
+  /** This target as configured (model alias map, effort map). */
+  target: ResolvedTarget;
 }
 
 export interface TargetAdapter {

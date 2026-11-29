@@ -1020,7 +1020,7 @@ cmd_dispatch() {
     if [ -n "$n" ]; then k="$key.$n"; inst="$id-$n"; fi
     sdir="$sroot/$k"
     if [ "$has_answer" -eq 1 ]; then
-      [ -f "$sdir/session" ] || die "There is no session of $k to give the answer to (it was never dispatched, or its CLI kept no session id). Dispatch it again without --answer."
+      [ -s "$sdir/session" ] || die "There is no session of $k to give the answer to (it was never dispatched, or its CLI kept no session id). Dispatch it again without --answer."
       pf="$sdir/answer.md"
       printf '%s\n\nCarry on with your job and end with your REPORT line.\n' "$answer" >"$pf"
     else

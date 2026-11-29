@@ -3,6 +3,28 @@
   "harness": {
     "description": "From a request to a reviewed, tested change: spec, plan, parallel owners, a test loop and two human gates.",
     "name": "ship",
+    "targets": [
+      {
+        "id": "claude"
+      },
+      {
+        "id": "codex",
+        "models": {
+          "opus": "gpt-5.5",
+          "sonnet": "gpt-5.5-mini"
+        }
+      },
+      {
+        "effort": {
+          "high": "medium"
+        },
+        "id": "pi",
+        "models": {
+          "opus": "anthropic/claude-opus-4-5",
+          "sonnet": "anthropic/claude-sonnet-4-5"
+        }
+      }
+    ],
     "version": "0.1.0"
   },
   "library": {
@@ -23,6 +45,9 @@
       {
         "description": "Turns an approved spec into a plan and a list of independent tasks with owned paths.",
         "model": "sonnet",
+        "models": {
+          "codex": "gpt-5.5"
+        },
         "name": "planner",
         "skills": [
           "write-plan"

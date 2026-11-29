@@ -56,7 +56,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   // each target's own layer
   for (const t of targets) {
     const a = ADAPTERS[t.id];
-    if (a) files.push(...a.emit(m, { perms }));
+    if (a) files.push(...a.emit(m, { perms, target: t }));
   }
   const config = emitConfig(m);
   if (config) files.push(config);

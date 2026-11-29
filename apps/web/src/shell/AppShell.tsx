@@ -1,7 +1,7 @@
-/** Shell (docs/03 §3): the sidebar (one home per thing: the project switcher, Project, Library,
- *  the workflow tree, Compile, Dress; Settings and Collapse at the foot), the page header
- *  (PageHeader: crumbs from the project, the loop, one primary), the content, picker and toast. */
-import type { ReactNode } from 'react';
+/** Shell (docs/03 §3): the sidebar (one row per place: the project switcher, Home, Library, the
+ *  workflow tree, Compile, Dress, Settings; Preferences and Collapse at the foot), the page header
+ *  (PageHeader: the one owner of project state), the content, picker and toast. */
+import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { ProjectSwitcher } from './ProjectSwitcher';
@@ -40,21 +40,30 @@ export function applyTheme(t: Theme) {
   else document.documentElement.dataset.theme = t;
 }
 
-/** The sidebar foot's small settings menu: theme, Assistant settings. */
-function SettingsMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Record<string, string> }) {
+/** The sidebar foot's Preferences: this browser's theme and the Assistant's settings (yours, not
+ *  the project's; the project's settings have their own row). Drawn fixed beside its button so the
+ *  sidebar's scroll box never clips it. */
+function PreferencesMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Record<string, string> }) {
   const [theme, setTheme] = useState<Theme>(() => (readPref(THEME_KEY) as Theme) || 'system');
-  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState<CSSProperties | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
   const route = useEditor((s) => s.route);
+  const open = at !== null;
   useEffect(() => {
     applyTheme(theme);
     writePref(THEME_KEY, theme === 'system' ? null : theme);
   }, [theme]);
-  useEffect(() => setOpen(false), [route]);
+  useEffect(() => setAt(null), [route]);
   useEffect(() => {
     if (!open) return;
-    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    box.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
+    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && setAt(null);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setAt(null);
+      btn.current?.focus();
+    };
     document.addEventListener('pointerdown', away);
     document.addEventListener('keydown', esc);
     return () => {
@@ -62,18 +71,21 @@ function SettingsMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Re
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  const toggle = () => {
+    if (open || !btn.current) return setAt(null);
+    const r = btn.current.getBoundingClientRect();
+    setAt(rail ? { left: r.right + 8, bottom: window.innerHeight - r.bottom } : { left: r.left, bottom: window.innerHeight - r.top + 6 });
+  };
   return (
     <div className="fb-smenu" ref={box}>
-      <button type="button" className={`x-item${route.screen === 'settings' ? ' is-on' : ''}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} {...tip('Settings')}>
-        <Icon name="settings" className="x-g" />
-        <span className="x-t">Settings</span>
+      <button ref={btn} type="button" className={`x-item${route.screen === 'settings' ? ' is-on' : ''}`} aria-expanded={open} aria-haspopup="menu" onClick={toggle} {...tip('Preferences')}>
+        <Icon name="theme" className="x-g" />
+        <span className="x-t">Preferences</span>
       </button>
-      {open ? (
-        <div className={`x-pop${rail ? ' is-rail' : ''}`} role="menu" aria-label="Settings">
+      {at ? (
+        <div className="x-pop" role="menu" aria-label="Preferences" style={at}>
           <div className="x-row" role="group" aria-label="Theme">
-            <span className="x-l">
-              <Icon name="theme" /> Theme
-            </span>
+            <span className="x-l">Theme</span>
             <span className="x-seg">
               {(['system', 'light', 'dark'] as const).map((t) => (
                 <button key={t} type="button" role="menuitemradio" aria-checked={theme === t} className={theme === t ? 'is-on' : undefined} onClick={() => setTheme(t)}>
@@ -83,7 +95,7 @@ function SettingsMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Re
             </span>
           </div>
           <a role="menuitem" className="x-link" href={href({ screen: 'settings' })}>
-            <Icon name="assistant" /> Assistant settings
+            Assistant settings
           </a>
         </div>
       ) : null}
@@ -94,12 +106,13 @@ function SettingsMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Re
 function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => void }) {
   const route = useEditor((s) => s.route);
   const nav = useRef<HTMLElement>(null);
-  const on = (s: string) => route.screen === s || (s === 'library' && route.screen === 'entity') || (s === 'home' && (route.screen === 'project' || route.screen === 'versions' || route.screen === 'version'));
+  // One row per place; Versions has no row (the header's version chip), so it highlights none.
+  const on = (s: string) => route.screen === s || (s === 'library' && route.screen === 'entity');
   // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
-  const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : { title: label });
+  const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : {});
 
-  const item = (key: string, label: string, icon: IconName, link: string, hint: string) => (
-    <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}`} {...tip(rail ? label : hint)} aria-current={on(key) ? 'page' : undefined}>
+  const item = (key: string, label: string, icon: IconName, link: string) => (
+    <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}`} {...tip(label)} aria-current={on(key) ? 'page' : undefined}>
       <Icon name={icon} className="x-g" />
       <span className="x-t">{label}</span>
     </a>
@@ -109,16 +122,17 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
     <nav ref={nav} className={`fb-side fb-sb${rail ? ' is-rail' : ''}`} aria-label="Main">
       <ProjectSwitcher rail={rail} />
       <div className="x-group">
-        {item('home', 'Home', 'project', href({ screen: 'home' }), "The project's home: its workflows, Library, versions, compile and dress")}
-        {item('library', 'Library', 'library', href({ screen: 'library', tab: 'agent' }), 'Agents, skills, rules, artifact types and scripts the workflows use')}
+        {item('home', 'Home', 'project', href({ screen: 'home' }))}
+        {item('library', 'Library', 'library', href({ screen: 'library', tab: 'agent' }))}
       </div>
       {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
       <div className="x-group">
-        {item('compile', 'Compile', 'compile', href({ screen: 'compile' }), 'See the files each target gets')}
-        {item('export', 'Dress', 'dress', href({ screen: 'export' }), 'Install the harness on a repo, or download it')}
+        {item('compile', 'Compile', 'compile', href({ screen: 'compile' }))}
+        {item('export', 'Dress', 'dress', href({ screen: 'export' }))}
+        {item('project', 'Project settings', 'settings', href({ screen: 'project' }))}
       </div>
       <div className="x-foot">
-        <SettingsMenu rail={rail} tip={tip} />
+        <PreferencesMenu rail={rail} tip={tip} />
         <button type="button" className="x-item" onClick={() => setRail(!rail)} {...tip(rail ? 'Expand the sidebar' : 'Collapse the sidebar')}>
           <Icon name={rail ? 'expand' : 'collapse'} className="x-g" />
           <span className="x-t">Collapse</span>

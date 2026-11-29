@@ -12,6 +12,7 @@ import { trailTo } from '../store/ops';
 import { workflowHref } from '../store/route';
 import { useDiagnostics } from '../validate/diagnostics';
 import { Icon, TypeIcon } from '../ui/Icon';
+import { errorsWord, warningsWord } from '../ui/stateWords';
 import { problemsByWorkflow, trailFor, isStarted, workflowForest, type ForestNode } from './wfTree';
 
 /** The path the canvas shows for the current route (also the breadcrumb's). */
@@ -25,13 +26,13 @@ export function useTrail(): Slug[] {
 function Badge({ errors, warnings }: { errors: number; warnings: number }) {
   if (errors)
     return (
-      <span className="x-pb is-err" title={`${errors} error${errors > 1 ? 's' : ''}`} aria-label={`${errors} error${errors > 1 ? 's' : ''}`}>
+      <span className="x-pb is-err" title={errorsWord(errors)} aria-label={errorsWord(errors)}>
         <Icon name="error" size={12} /> {errors}
       </span>
     );
   if (warnings)
     return (
-      <span className="x-pb is-warn" title={`${warnings} warning${warnings > 1 ? 's' : ''}`} aria-label={`${warnings} warning${warnings > 1 ? 's' : ''}`}>
+      <span className="x-pb is-warn" title={warningsWord(warnings)} aria-label={warningsWord(warnings)}>
         <Icon name="warn" size={12} /> {warnings}
       </span>
     );
@@ -111,7 +112,8 @@ function Tree({ onPick, autoFocus }: { onPick?: () => void; autoFocus?: boolean 
                 loop
               </span>
             ) : null}
-            <Badge {...p} />
+            {/* the open workflow's count is the canvas status; the others say where problems are */}
+            {isHere ? null : <Badge {...p} />}
           </a>
         </div>
         {n.children.length ? (
@@ -161,7 +163,7 @@ export function WorkflowFlyout() {
   const errs = [...probs.values()].reduce((a, p) => a + p.errors, 0);
   const onWf = route.screen === 'workflow';
   const cur = doc.workflows.find((w) => w.id === trail[trail.length - 1]);
-  const label = `Workflows${onWf && cur ? `: ${trail.map((id) => doc.workflows.find((w) => w.id === id)?.name ?? id).join(' › ')}` : ''}${errs ? ` · ${errs} error${errs > 1 ? 's' : ''}` : ''}`;
+  const label = `Workflows${onWf && cur ? `: ${trail.map((id) => doc.workflows.find((w) => w.id === id)?.name ?? id).join(' › ')}` : ''}${errs ? ` · ${errorsWord(errs)}` : ''}`;
 
   useEffect(() => setOpen(false), [route]);
   useEffect(() => {

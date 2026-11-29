@@ -85,14 +85,16 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         await p.waitForSelector('.fb-block[data-step="approve-spec"]');
         await p.click('button:has-text("Fit")'); // the whole workflow in view, at any width
         await p.waitForTimeout(400);
-        const pill = p.locator('.fb-pill');
+        // status has one home on the canvas (its status button); the header adds no pill there
+        const status = p.locator('.fb-probs');
         const compileBtn = p.locator('.fb-head .x-acts button:has-text("Compile")');
-        expect(await pill.getAttribute('data-status')).toBe('ready');
+        expect(await p.locator('.fb-head .fb-pill').count()).toBe(0);
+        expect(await status.textContent()).toMatch(/No errors/);
         expect(await compileBtn.isDisabled()).toBe(false);
         await shot('canvas');
 
         // the workflow is locked until Edit (a draft); Update at the end saves it
-        await p.click('.fb-head .fb-lock .x-edit');
+        await p.click('.fb-head .x-edit');
         // break a gate wire: Approve spec's "approve" → Plan, picked on the canvas and deleted
         const pt = await p.evaluate(() => {
           const path = document.querySelector('[data-testid="rf__edge-r3"] path') as SVGPathElement;
@@ -111,7 +113,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         else await p.locator('[data-testid="rf__edge-r3"]').dispatchEvent('click');
         await p.click('button:has-text("Delete connection")');
         await p.waitForTimeout(300);
-        expect(await pill.getAttribute('data-status')).toBe('errors');
+        expect(await status.textContent()).toMatch(/\d+ errors?/);
         // while drafting, the header's one primary is Save version (Compile is in the sidebar)
         expect(await compileBtn.count()).toBe(0);
         await p.click('.fb-block[data-step="approve-spec"] .x-head', { position: { x: 60, y: 10 } });
@@ -124,7 +126,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // fix it (undo), and the file is clean again
         await p.click('button[aria-label="Undo"]');
         await p.waitForTimeout(300);
-        expect(await pill.getAttribute('data-status')).toBe('ready');
+        expect(await status.textContent()).toMatch(/No errors/);
         // nothing changed: Save version keeps v1 and the project is view-only again
         await p.click('.fb-head button:has-text("Save version")');
         await p.waitForTimeout(200);
@@ -138,7 +140,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         await shot('compile-preview');
 
         // download the zip
-        await p.click('.fb-head button:has-text("Download or dress")');
+        await p.click('.fb-side a[href$="/dress"]'); // Compile has no header primary; Dress is in the sidebar
         await p.waitForSelector('.fb-dx');
         await p.waitForTimeout(200);
         await shot('export');
@@ -285,7 +287,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
         // the targets are the project's settings (Project page), behind ✎ Edit
         await p.goto(base + '#/project');
-        await p.click('.fb-head .fb-lock .x-edit');
+        await p.click('.fb-head .x-edit');
         const targets = p.locator('.fb-targets');
         await targets.waitFor();
         await targets.locator('label:has-text("Codex") input').check();
@@ -298,7 +300,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.waitForTimeout(200);
 
         // compile preview: All shows Shared + each target; Codex shows Shared + Codex only
-        await p.click('.fb-head .x-acts button:has-text("Compile")');
+        await p.click('.fb-side a[href$="/compile"]'); // Project settings has no header primary
         await p.waitForSelector('.fb-cp .x-tswitch');
         const sections = () => p.locator('.fb-cp .x-tree .x-sec > summary .x-l').allTextContents();
         expect(await sections()).toEqual(['Shared', 'Claude Code', 'Codex', 'Pi', 'Stays in the harness']);

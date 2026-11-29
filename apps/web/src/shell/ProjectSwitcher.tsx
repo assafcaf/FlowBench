@@ -100,7 +100,6 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
           <>
             <span className="x-t">
               <span className="x-n">{name}</span>
-              <span className="x-k">FlowBench project</span>
             </span>
             <Icon name="menu" size={14} className="x-caret" />
           </>

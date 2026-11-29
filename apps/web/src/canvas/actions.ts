@@ -1,17 +1,21 @@
 /** Canvas actions shared by the palette, the quick-add, the context menu, keys and the Validate
  *  drawer. Every write goes through one `edit()` (one undo step). */
 import { workflowPorts } from '@flowbench/core';
-import type { Connection, Slug, StepKind } from '@flowbench/schema';
+import type { Connection, Slug, StepKind, WorkflowFile } from '@flowbench/schema';
 import { currentWorkflow, editor, LOCKED } from '../store/editor';
 import {
+  addConnection,
   addConnectedStep,
+  addStep,
+  inputFor,
+  outputFor,
   canGive,
   canTake,
   connectionArtifact,
   copySteps,
   keepPositions,
-  makeRoom,
   pasteSteps,
+  setPosition,
   removeConnection,
   removeStep,
   setConnectionKind,
@@ -25,6 +29,7 @@ import { workflowHref } from '../store/route';
 import { editThen } from '../ui/editGate';
 import { STEP, WIRE } from '../ui/types';
 import { probeKind } from './connect';
+import { endWire, isNoPort } from './derive';
 import { CARD_W, COL_GAP, estimateSize } from './layout';
 import { clipboard, useCanvasUi, view, type QuickReq } from './ui';
 
@@ -67,7 +72,7 @@ export function placeFor(wfId: Slug): { x: number; y: number } {
   if (!wf || !wf.steps.length) return { x: 0, y: 0 };
   const id = st.ui.selection?.kind === 'step' ? st.ui.selection.id : lastBlock(wfId);
   const at = id ? shown()[id] : undefined;
-  if (at) return freeSpot({ x: at.x + CARD_W + COL_GAP, y: at.y });
+  if (at) return freeSpot({ x: at.x + sizeOf(id!).width + COL_GAP, y: at.y });
   const c = view.centre();
   return freeSpot({ x: c.x - CARD_W / 2, y: c.y - 30 });
 }
@@ -107,10 +112,22 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
     keepPositions(wf, shown());
     if (req.splice) {
       const c = wf.connections.find((x) => x.id === req.splice);
-      const at = c && shown()[c.to.step];
-      if (at) makeRoom(wf, at, estimateSize({ id: '', kind, name: '' } as never, 1).height, CARD_W + COL_GAP);
-      const r = spliceStep(d, wfId, req.splice, kind, { ...opts, ...(at ? { position: at } : { position: req.at }) });
-      if (r) ({ id, loopTo } = r);
+      if (!c) return;
+      const at = shown()[c.to.step];
+      const r = kind === 'gate' || kind === 'check' ? spliceStep(d, wfId, c.id, kind, opts) : spliceOwn(d, wfId, c, kind, opts);
+      if (!r) return;
+      ({ id, loopTo } = r);
+      // A column goes in where the wire's receiver was: it and everything right of it shift right
+      // by the new card; every block keeps its row, nothing else moves.
+      const s = wf.steps.find((x) => x.id === id);
+      if (at && s && at.x > (shown()[c.from.step]?.x ?? -Infinity)) {
+        const sz = estimateSize(s);
+        for (const x of wf.steps) {
+          const p = wf.layout?.positions[x.id];
+          if (p && x.id !== id && x.id !== c.from.step && p.x >= at.x - 1) setPosition(wf, x.id, { x: p.x + sz.width + COL_GAP, y: p.y });
+        }
+        setPosition(wf, id, { x: at.x, y: at.y + Math.round((sizeOf(c.to.step).height - sz.height) / 2) });
+      } else setPosition(wf, id, req.at);
       return;
     }
     ({ id } = addConnectedStep(d, wfId, kind, {
@@ -127,27 +144,81 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
   if (back && s) st.toast(`Added "${s.name}". ${kind === 'gate' ? 'Reject' : 'Fail'} goes back to "${back.name}", at most 3 tries.`, true);
 }
 
-/** Opens the quick-add after a block's free output (the rail "+", keys `/` and N, menu "Add
- *  after"); with nothing selected, after the last block. `screen` anchors the popover. */
+/**
+ * Puts a block on a wire with the block's own ports (round 4, ux F1): it takes what the wire
+ * carries; what it gives goes on to the wire's receiver when the types match, and an End takes
+ * whatever it gives (its input fed only by this wire is retyped). A new agent with one untyped
+ * output passes the type on. No pass-through of the upstream artifact past an agent that makes
+ * its own: a Gate put after it then approves the agent's output.
+ */
+function spliceOwn(d: WorkflowFile, wfId: Slug, c: Connection, kind: StepKind, opts: NewStepOpts): { id: Slug; loopTo?: Slug } | undefined {
+  const wf = wfOf(d, wfId);
+  if (!wf || !c.from.port || !c.to.port || c.kind === 'after') return spliceStep(d, wfId, c.id, kind, opts);
+  const art = connectionArtifact(d, wf, c);
+  const target = wf.steps.find((x) => x.id === c.to.step);
+  if (!target) return undefined;
+  wf.connections = wf.connections.filter((x) => x.id !== c.id);
+  const id = addStep(d, wfId, kind, opts);
+  const s = wf.steps.find((x) => x.id === id)!;
+  const inPort = inputFor(wf, s, { step: c.from.step, port: c.from.port, ...(art ? { artifact: art } : {}) });
+  if (inPort) addConnection(wf, { kind: c.kind === 'loop' ? 'handoff' : c.kind, from: { step: c.from.step, port: c.from.port }, to: { step: id, port: inPort } });
+  const outs = workflowPorts(wf, d.library).get(id)?.outputs ?? [];
+  const same = outs.find((p) => art && p.artifact === art);
+  if (same) {
+    addConnection(wf, { kind: 'handoff', from: { step: id, port: same.name }, to: { step: target.id, port: c.to.port } });
+  } else if (!outs.length || (outs.length === 1 && !outs[0]!.artifact)) {
+    const port = outputFor(d, wf, s, { step: target.id, port: c.to.port, ...(art ? { artifact: art } : {}) });
+    if (port) addConnection(wf, { kind: 'handoff', from: { step: id, port }, to: { step: target.id, port: c.to.port } });
+  } else {
+    const own = outs[0]!;
+    if (target.kind === 'end' && !wf.connections.some((x) => x.to.step === target.id && x.to.port === c.to.port)) target.inputs = (target.inputs ?? []).filter((p) => p.name !== c.to.port);
+    const port = inputFor(wf, target, { step: id, port: own.name, ...(own.artifact ? { artifact: own.artifact } : {}) });
+    if (port) addConnection(wf, { kind: 'handoff', from: { step: id, port: own.name }, to: { step: target.id, port } });
+  }
+  return { id };
+}
+
+/** The wire an insert "after this block" goes on: its main way out (not a loop, a message or a
+ *  reject / fail path; artifact wires before After), to the nearest block to its right. */
+export function wireAfter(wfId: Slug, stepId: Slug): Connection | undefined {
+  const wf = wfOf(editor().getState().doc, wfId);
+  if (!wf) return undefined;
+  const p = (id: Slug) => shown()[id] ?? { x: 0, y: 0 };
+  return wf.connections
+    .filter((c) => c.from.step === stepId && c.kind !== 'loop' && c.kind !== 'message' && !isNoPort(c.from.port ?? ''))
+    .sort((a, b) => Number(a.kind === 'after') - Number(b.kind === 'after') || p(a.to.step).x - p(b.to.step).x || p(a.to.step).y - p(b.to.step).y)[0];
+}
+
+/**
+ * The one insert (rail "+", N, "Add a block after it…"; the wire "+" calls quickOnWire): into the
+ * flow, after the selected block (on its way out), else on the wire into End. Only a block with
+ * no way out (a new, unwired one) gets the old "after its free output" placement.
+ */
 export function quickAfter(stepId: Slug | undefined, screen?: { x: number; y: number }): void {
   const st = editor().getState();
   const wfId = currentWorkflow(st);
+  const wf = wfOf(st.doc, wfId);
+  const s = stepId ? wf?.steps.find((x) => x.id === stepId) : undefined;
+  const wire = s && s.kind !== 'end' ? wireAfter(wfId, s.id) : wf ? endWire(wf, shown()) : undefined;
+  if (wire) return quickOnWire(wire.id, screen);
   const anchor = stepId ?? lastBlock(wfId);
   const from = anchor ? freeOutput(wfId, anchor) : undefined;
   const p = anchor ? shown()[anchor] : undefined;
-  const at = p ? freeSpot({ x: p.x + CARD_W + COL_GAP, y: p.y }) : placeFor(wfId);
+  const at = p ? freeSpot({ x: p.x + sizeOf(anchor!).width + COL_GAP, y: p.y }) : placeFor(wfId);
   const sp = screen ?? view.toScreen({ x: at.x, y: at.y + 20 });
   useCanvasUi.getState().openQuick({ screen: sp, at, ...(from ? { from } : {}) });
 }
 
-/** Opens the quick-add to put a block on a wire. */
+/** Opens the quick-add to put a block on a wire, anchored at the wire's middle unless told. */
 export function quickOnWire(connId: Slug, screen?: { x: number; y: number }): void {
   const st = editor().getState();
   const wf = wfOf(st.doc, currentWorkflow(st));
   const c = wf?.connections.find((x) => x.id === connId);
   if (!c || c.kind === 'loop') return;
   const at = shown()[c.to.step] ?? view.centre();
-  useCanvasUi.getState().openQuick({ screen: screen ?? view.toScreen(at), at, splice: connId });
+  const a = shown()[c.from.step];
+  const mid = a ? { x: (a.x + sizeOf(c.from.step).width + at.x) / 2, y: (a.y + at.y) / 2 + 40 } : at;
+  useCanvasUi.getState().openQuick({ screen: screen ?? view.toScreen(mid), at, splice: connId });
 }
 
 /** Changes a wire's kind on the canvas; refused (with the reason) when core would refuse it. */

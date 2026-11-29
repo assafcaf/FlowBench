@@ -50,26 +50,36 @@ export function labelSize(d: WireData): WireIn['label'] {
   return undefined;
 }
 
-/** The middle of the longest horizontal stretch (else the longest one): where "+" and the type go. */
-function midOf(pts: Pt[]): Pt {
+/** The middle of the longest horizontal stretch (else the longest one): where "+" and the type
+ *  go; and that stretch's length if it is horizontal (0 otherwise). */
+function midOf(pts: Pt[]): [Pt, number] {
   const segs = pts.slice(1).map((p, i) => [pts[i]!, p] as const);
   const len = (s: readonly [Pt, Pt]) => Math.abs(s[1][0] - s[0][0]) + Math.abs(s[1][1] - s[0][1]);
   const flat = segs.filter((s) => Math.abs(s[0][1] - s[1][1]) < 0.5);
   const [a, b] = (flat.length ? flat : segs).reduce((m, s) => (len(s) > len(m) ? s : m));
-  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+  return [[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], flat.length ? Math.abs(b[0] - a[0]) : 0];
 }
+
+/** Room an artifact name takes on a wire (flow px; mono 12 px), with air on both sides. */
+const nameRoom = (name: string) => name.length * 7.3 + 20;
 
 function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<WireEdge>) {
   const hovered = useCanvasUi((s) => s.hover === id);
   const planned = useContext(RoutesContext).get(id);
   if (!data) return null;
-  const { kind, artifact, conn, errors, around, lane, no } = data;
+  const { kind, artifact, conn, errors, around, lane, no, vertical, named, intoEnd } = data;
   let path: string;
   let lx: number;
   let ly: number;
   let mid: Pt;
+  let room = 0;
   const showMark = true;
-  if (kind === 'loop') {
+  if (vertical) {
+    // An After between two cards of one column: a short dotted link straight down (or up).
+    path = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`;
+    mid = [(sourceX + targetX) / 2, (sourceY + targetY) / 2];
+    [lx, ly] = mid;
+  } else if (kind === 'loop') {
     const p = loopArc(sourceX, sourceY, targetX, targetY, around ?? Math.min(sourceY, targetY) - 60);
     path = p.d;
     lx = p.lx;
@@ -77,7 +87,7 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
     mid = [lx, ly];
   } else if (planned) {
     path = rounded(planned.pts, 10);
-    mid = midOf(planned.pts);
+    [mid, room] = midOf(planned.pts);
     if (planned.label) {
       lx = planned.label.x;
       ly = planned.label.y;
@@ -92,12 +102,18 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
     lx = x;
     ly = y;
     mid = [x, y];
+    room = Math.abs(targetY - sourceY) < 1 ? Math.abs(targetX - sourceX) - 36 : 0;
   }
   // "+" never sits on the always-shown mark: it moves along the wire past it.
   const plus: Pt = showMark && (kind === 'dispatch' || kind === 'message') && Math.abs(mid[0] - lx) < 40 && Math.abs(mid[1] - ly) < 14 ? [lx + 40, ly] : mid;
   const cls = ['fb-wire', `w-${kind}`, selected ? 'is-sel' : '', errors ? 'is-err' : '', no ? 'is-no' : ''].filter(Boolean).join(' ');
   const tries = conn.maxAttempts;
   const lit = hovered || selected;
+  // The wire into End keeps its "+" (insert into the flow is always one click away).
+  const plusShown = !vertical && kind !== 'loop' && (lit || !!intoEnd);
+  const marked = kind === 'dispatch' || kind === 'message';
+  // At rest the type is plain text on the wire, when there is room for it (and for the "+").
+  const rest = !lit && !!named && !!artifact && room >= nameRoom(artifact) + (marked ? 80 : 0) + (intoEnd ? 56 : 0);
   const select = () => editor().getState().select({ kind: 'connection', id });
   return (
     <>
@@ -118,13 +134,18 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
             <span className="x-art">{(conn.fanOut ?? 1) > 1 ? `|||×${conn.fanOut}` : '1 at a time'}</span>
           </div>
         ) : null}
-        {lit && artifact && kind !== 'loop' ? (
+        {rest ? (
+          <div className="fb-wtype is-rest" style={{ transform: intoEnd ? `translate(-50%, -100%) translate(${plus[0]}px, ${plus[1] - 14}px)` : `translate(-50%, -50%) translate(${plus[0]}px, ${plus[1]}px)` }}>
+            {artifact}
+          </div>
+        ) : null}
+        {lit && artifact && kind !== 'loop' && !vertical ? (
           // Above the wire on hover; under it when selected (the kind switch sits above).
           <div className="fb-wtype" style={{ transform: selected ? `translate(-50%, 0) translate(${plus[0]}px, ${plus[1] + 14}px)` : `translate(-50%, -100%) translate(${plus[0]}px, ${plus[1] - 14}px)` }}>
             {artifact}
           </div>
         ) : null}
-        {lit && kind !== 'loop' ? (
+        {plusShown ? (
           <button
             type="button"
             className="fb-wplus nodrag nopan"
@@ -144,7 +165,7 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
           </button>
         ) : null}
       </EdgeLabelRenderer>
-      {selected && kind !== 'loop' ? <WireTools id={id} kind={kind} x={lx} y={ly} /> : null}
+      {selected && kind !== 'loop' && !vertical ? <WireTools id={id} kind={kind} x={lx} y={ly} /> : null}
     </>
   );
 }

@@ -6,12 +6,12 @@
  * lists. Keyboard: Enter/Space opens, Escape closes and returns focus, ↑/↓ move between rows.
  */
 import type { Slug } from '@flowbench/schema';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { currentWorkflow, useEditor } from '../store/editor';
 import { trailTo } from '../store/ops';
 import { workflowHref } from '../store/route';
 import { useDiagnostics } from '../validate/diagnostics';
-import { monogram, problemsByWorkflow, trailFor, isStarted, workflowLists, type WfItem } from './wfTree';
+import { monogram, problemsByWorkflow, trailFor, isStarted, workflowForest, type ForestNode } from './wfTree';
 
 /** The path the canvas shows for the current route (also the breadcrumb's). */
 export function useTrail(): Slug[] {
@@ -44,7 +44,8 @@ function Tree({ onPick, autoFocus }: { onPick?: () => void; autoFocus?: boolean 
   const doc = useEditor((s) => s.doc);
   const onWorkflow = useEditor((s) => s.route.screen === 'workflow');
   const trail = useTrail();
-  const lists = useMemo(() => workflowLists(doc), [doc]);
+  const forest = useMemo(() => workflowForest(doc), [doc]);
+  const nameOf = (id: Slug) => doc.workflows.find((w) => w.id === id)?.name ?? id;
   const probs = problemsByWorkflow(useDiagnostics());
   const box = useRef<HTMLUListElement>(null);
   const current = onWorkflow ? trail[trail.length - 1] : undefined;
@@ -65,45 +66,78 @@ function Tree({ onPick, autoFocus }: { onPick?: () => void; autoFocus?: boolean 
     links[Math.min(links.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus();
   };
 
-  const row = (n: WfItem, started: boolean) => {
-    const isHere = n.id === current;
+  // The open workflow is marked where the route's path reaches it (else at its first place).
+  const trailKey = trail.join('/');
+  const firstAt = new Map<Slug, string>();
+  const mark = (n: ForestNode) => {
+    if (!firstAt.has(n.id)) firstAt.set(n.id, n.path.join('/'));
+    n.children.forEach(mark);
+  };
+  forest.roots.forEach(mark);
+  forest.unused.forEach(mark);
+  const hereKey = current ? ([...forest.roots, ...forest.unused].some(function has(n): boolean { return n.path.join('/') === trailKey || n.children.some(has); }) ? trailKey : firstAt.get(current)) : undefined;
+
+  const row = (n: ForestNode): ReactNode => {
+    const key = n.path.join('/');
+    const isHere = key === hereKey;
     const p = probs.get(n.id) ?? { errors: 0, warnings: 0 };
     const block = n.usedIn.length > 0;
-    const how = started
+    const others = n.depth > 0 ? n.usedIn.filter((x) => x !== nameOf(n.path[n.path.length - 2]!)) : n.usedIn;
+    const how = n.started
       ? `${n.commands.length ? `Started with ${n.commands.map((c) => '/' + ns + c).join(', ')}` : 'No Trigger yet'}${block ? `; also runs as a block in ${list(n.usedIn)}` : ''}`
       : block
         ? `Runs as a block in ${list(n.usedIn)}`
         : 'Not used by any workflow, so it never runs';
     return (
-      <li key={n.id} className="x-node">
-        <div className={`x-row${isHere ? ' is-on' : ''}`}>
-          <a className="x-wf" href={workflowHref(n.id)} aria-current={isHere ? 'page' : undefined} onClick={() => onPick?.()} title={`${n.name} · ${how}`}>
-            <span className={`x-mono${started ? ' is-root' : ''}${started && block ? ' is-shared' : ''}`} aria-hidden>
+      <li key={key} className="x-node" role="treeitem" aria-expanded={n.children.length ? true : undefined}>
+        <div className={`x-row${isHere ? ' is-on' : ''}`} style={{ paddingLeft: n.depth * 14 }}>
+          <a className="x-wf" href={workflowHref(n.id, n.path.slice(0, -1))} aria-current={isHere ? 'page' : undefined} onClick={() => onPick?.()} title={`${n.name} · ${how}`}>
+            {n.depth ? (
+              <span className="x-elbow" aria-hidden>
+                └
+              </span>
+            ) : null}
+            <span className={`x-mono${n.started ? ' is-root' : ''}${n.started && block ? ' is-shared' : ''}`} aria-hidden>
               {monogram(n.name)}
             </span>
             <span className="x-t">{n.name}</span>
             <span className="sr">, {how}</span>
-            {!started && !block ? (
+            {n.depth > 0 && others.length ? (
+              <span className="x-also" title={`Also runs as a block in ${list(others)}`}>
+                +{others.length}
+              </span>
+            ) : null}
+            {!n.started && !block ? (
               <span className="x-idle" aria-hidden title="Not used by any workflow">
                 unused
+              </span>
+            ) : null}
+            {n.cycle ? (
+              <span className="x-idle" title="This workflow contains itself">
+                loop
               </span>
             ) : null}
             <Badge {...p} />
           </a>
         </div>
+        {n.children.length ? (
+          <ul className="x-kids" role="group">
+            {n.children.map(row)}
+          </ul>
+        ) : null}
       </li>
     );
   };
 
   return (
-    <ul className="fb-wftree" ref={box} onKeyDown={onKey} aria-label="Workflows">
-      {lists.started.map((n) => row(n, true))}
-      {lists.subs.length ? (
+    <ul className="fb-wftree" ref={box} onKeyDown={onKey} aria-label="Workflows" role="tree">
+      {forest.roots.map(row)}
+      {forest.unused.length ? (
         <>
-          <li className="x-sub" title="Workflows that only run as a block inside another workflow">
-            Sub-workflows
+          <li className="x-sub" title="Sub-workflows that no workflow uses as a block, so they never run">
+            Not used
           </li>
-          {lists.subs.map((n) => row(n, false))}
+          {forest.unused.map(row)}
         </>
       ) : null}
     </ul>

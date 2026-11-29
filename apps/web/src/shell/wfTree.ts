@@ -82,10 +82,11 @@ export function flatten(t: WfTree): WfNode[] {
 
 /**
  * The path shown for a workflow route: the `via` the user came through when it is a real path
- * (starts at the root, each workflow uses the next), else the first path from the root.
+ * (starts at the root or another workflow people start, each workflow uses the next), else the
+ * first path from the root.
  */
 export function trailFor(doc: WorkflowFile, target: Slug, via: Slug[] | undefined, fallback: (doc: WorkflowFile, t: Slug) => Slug[]): Slug[] {
-  if (via?.length && via[0] === doc.root) {
+  if (via?.length && (via[0] === doc.root || isStarted(doc, via[0]!))) {
     const full = [...via, target];
     if (full.every((id, i) => i === 0 || childIds(doc, full[i - 1]!).includes(id)) && new Set(full).size === full.length) return full;
   }
@@ -145,4 +146,44 @@ export function workflowLists(doc: WorkflowFile): { started: WfItem[]; subs: WfI
     (commands.length || !hasTrigger ? started : subs).push(item);
   }
   return { started, subs };
+}
+
+export interface ForestNode extends WfItem {
+  /** Ids from the top-level workflow down to and including this one. */
+  path: Slug[];
+  depth: number;
+  started: boolean;
+  children: ForestNode[];
+  /** Closes a loop (a workflow that contains itself): not expanded. */
+  cycle?: true;
+}
+
+/**
+ * The sidebar's tree: each workflow people start at the top, with the sub-workflows its Workflow
+ * blocks use nested under it (and theirs under them). A sub-workflow used in several places shows
+ * under each; one nothing uses is listed apart, so every workflow appears at least once.
+ */
+export function workflowForest(doc: WorkflowFile): { roots: ForestNode[]; unused: ForestNode[] } {
+  const { started, subs } = workflowLists(doc);
+  const items = new Map<Slug, WfItem>([...started, ...subs].map((i) => [i.id, i]));
+  const isTop = new Set(started.map((i) => i.id));
+  const seen = new Set<Slug>();
+  const build = (id: Slug, path: Slug[]): ForestNode => {
+    seen.add(id);
+    const here = [...path, id];
+    const node: ForestNode = { ...items.get(id)!, path: here, depth: path.length, started: isTop.has(id), children: [] };
+    if (path.includes(id)) return { ...node, cycle: true };
+    node.children = childIds(doc, id)
+      .filter((c) => items.has(c))
+      .map((c) => build(c, here));
+    return node;
+  };
+  const roots = started.map((i) => build(i.id, []));
+  const unused: ForestNode[] = [];
+  // Sub-workflows nothing reaches: the ones no other workflow uses first (the tops of their own
+  // little trees), then any left over (loops), each once.
+  const parents = parentsOf(doc);
+  const rest = subs.map((i) => i.id).filter((id) => !seen.has(id));
+  for (const id of [...rest.filter((r) => !(parents.get(r) ?? []).length), ...rest]) if (!seen.has(id)) unused.push(build(id, []));
+  return { roots, unused };
 }

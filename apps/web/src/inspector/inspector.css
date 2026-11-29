@@ -48,7 +48,7 @@
 .fb-prt .x-pn .fb-input { height: var(--h-md); width: 120px; }
 .fb-prt .x-type { font-size: var(--fs-sm); color: var(--fg-3); white-space: nowrap; }
 .x-peers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); flex: 1; min-width: 0; align-items: flex-end; }
-.x-peers > li { display: flex; align-items: center; gap: var(--sp-1); min-height: var(--h-md); max-width: 100%; }
+.x-peers > li { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--sp-1); min-height: var(--h-md); max-width: 100%; }
 .x-peers.is-list { align-items: stretch; }
 .x-peers .x-lead { font-size: var(--fs-sm); color: var(--fg-3); }
 .x-peers .fb-kg { color: var(--fg-3); }

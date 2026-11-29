@@ -88,7 +88,10 @@ function useMountProps(): MountProps {
 }
 
 function CompileRoute() {
-  return <CompilePreview {...useMountProps()} />;
+  // A link to another compiled file (`…/compile/<target>/<path>`) opens it: the preview reads the
+  // file it was linked to when it mounts.
+  const file = useEditor((s) => (s.route.screen === 'compile' ? `${s.route.target ?? ''}/${s.route.file ?? ''}` : ''));
+  return <CompilePreview key={file} {...useMountProps()} />;
 }
 function ExportRoute() {
   return <DressExport {...useMountProps()} />;

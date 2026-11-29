@@ -10,12 +10,19 @@
  * still fits nowhere is left out (it shows when the wire is selected).
  */
 import { useEditor, editor, type EditorState, type Selection } from '../store/editor';
-import { hrefWith, parseSelection } from '../store/route';
+import { href, hrefWith, parseSelection, type Route } from '../store/route';
 import type { StoreApi } from 'zustand/vanilla';
 
 /** Select a block or connection (or nothing); the URL follows, replacing the current entry. */
 export function selectRoute(sel: Selection): void {
   editor().getState().select(sel);
+}
+
+/** Moves to a route in place (no history entry): for a page that shows a choice in its URL, such as
+ *  the file open in Compile (`replaceRoute({ screen: 'compile', file })`). */
+export function replaceRoute(r: Route): void {
+  history.replaceState(history.state, '', href(r));
+  editor().getState().navigate(r);
 }
 
 /** The canvas selection and the link to it (copyable; Back skips selection changes). */

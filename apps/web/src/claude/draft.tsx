@@ -25,7 +25,10 @@ import { useChat } from './chat';
 const when = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 export function startEdit(): void {
-  editor().getState().startDraft();
+  const st = editor().getState();
+  st.startDraft();
+  // A "View only" toast from before Edit no longer holds.
+  if (st.ui.toast?.action?.label === 'Edit') st.setUi({ toast: null });
 }
 
 /** Number of the latest saved version (1 before any is recorded). */

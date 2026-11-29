@@ -3,6 +3,7 @@ import type { Origin, WorkflowFile } from '@flowbench/schema';
 import {
   LineWriter,
   delegatedPath,
+  delegatedPaths,
   canonicalJson,
   countLines,
   coversAllLines,
@@ -110,7 +111,13 @@ describe('delegatedPath', () => {
   it('leaves real scripts and the harness\'s own files alone', () => {
     expect(delegatedPath('set -e\nnpm test')).toBeUndefined();
     expect(delegatedPath('exec .flowbench/bin/fb.sh config x')).toBeUndefined();
-    expect(delegatedPath('set -e\n./a.sh\n./b.sh')).toBeUndefined();
     expect(delegatedPath('')).toBeUndefined();
+  });
+  it('finds a body that only runs several files in a row', () => {
+    expect(delegatedPaths('set -e\nbash .pad/scripts/verify-signatures.sh "$@"\nbash .pad/scripts/cleanup.sh')).toEqual(['.pad/scripts/verify-signatures.sh', '.pad/scripts/cleanup.sh']);
+    expect(delegatedPaths('set -e\n./a.sh\n./b.sh')).toEqual(['a.sh', 'b.sh']);
+    expect(delegatedPaths('.pad/a.sh && .pad/b.sh')).toEqual(['.pad/a.sh', '.pad/b.sh']);
+    expect(delegatedPaths('.pad/a.sh\nnpm test')).toBeUndefined();
+    expect(delegatedPaths('.pad/a.sh\nexec .flowbench/bin/fb.sh x')).toBeUndefined();
   });
 });

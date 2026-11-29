@@ -232,7 +232,7 @@ export function addWorkflow(doc: WorkflowFile, name: string): Slug {
       { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
       { id: 'done', kind: 'end', name: 'Done', inputs: [] },
     ],
-    connections: [],
+    connections: [{ id: 'start-done', kind: 'after', from: { step: 'start' }, to: { step: 'done' } }],
     layout: { positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } },
   });
   return id;
@@ -393,4 +393,35 @@ export function usagesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): Usage
     }
   }
   return out;
+}
+
+/* ───────── workflows in a project ───────── */
+
+/** Blocks (in other workflows) that use workflow `id` as a nested block. */
+export function workflowUsers(doc: WorkflowFile, id: Slug): Array<{ workflow: Slug; step: Slug; name: string }> {
+  const out: Array<{ workflow: Slug; step: Slug; name: string }> = [];
+  for (const w of doc.workflows) for (const s of w.steps) if (s.kind === 'workflow' && s.workflow === id) out.push({ workflow: w.id, step: s.id, name: s.name });
+  return out;
+}
+
+/** Why a workflow cannot be deleted, or undefined when it can. */
+export function cannotDeleteWorkflow(doc: WorkflowFile, id: Slug): string | undefined {
+  if (doc.root === id) return 'It is the entry workflow: make another one the entry first.';
+  const users = workflowUsers(doc, id);
+  if (users.length) return `It is used as a block in ${users.map((u) => `"${wfOf(doc, u.workflow)?.name ?? u.workflow}"`).join(', ')}: remove that block first.`;
+  return undefined;
+}
+
+export function removeWorkflow(doc: WorkflowFile, id: Slug): void {
+  if (cannotDeleteWorkflow(doc, id)) return;
+  doc.workflows = doc.workflows.filter((w) => w.id !== id);
+}
+
+/** Move a workflow up or down in the project's list. */
+export function moveWorkflow(doc: WorkflowFile, id: Slug, by: -1 | 1): void {
+  const i = doc.workflows.findIndex((w) => w.id === id);
+  const j = i + by;
+  if (i < 0 || j < 0 || j >= doc.workflows.length) return;
+  const [w] = doc.workflows.splice(i, 1);
+  doc.workflows.splice(j, 0, w!);
 }

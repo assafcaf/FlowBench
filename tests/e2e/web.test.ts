@@ -276,7 +276,8 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await targets.waitFor();
         await targets.locator('label:has-text("Codex") input').check();
         await targets.locator('label:has-text("Pi") input').check();
-        expect(await p.locator('.fb-target').count()).toBe(3);
+        // the model map gets a column per exec target
+        expect(await p.locator('#model-map thead th').allTextContents()).toEqual(['Agents say', 'Codex', 'Pi']);
         await p.locator('.fb-targets').scrollIntoViewIfNeeded();
         await shot('targets-setting');
         await p.click('.fb-head button:has-text("Update")');
@@ -294,24 +295,25 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.waitForTimeout(200);
         await shot('compile-targets');
 
-        // the targets can also be changed here: locked until Edit, then each toggle recompiles at once
-        await p.click('.fb-cp .x-tswitch button:has-text("All")');
-        const pick = p.locator('.fb-cp .x-tpick');
-        expect(await pick.locator('input:checked').count()).toBe(3);
-        expect(await pick.locator('input').first().isDisabled()).toBe(true);
-        await pick.locator('button:has-text("Edit to change")').click();
-        await pick.locator('label:has-text("Pi") input').uncheck();
+        // targets are set on the Project page only; Compile filters what it shows, and still shows a
+        // target that is not enabled (marked so), without opening a draft
+        await p.goto(base + '#/project');
+        await p.locator('.fb-targets label:has-text("Pi") input').uncheck(); // a write: opens the draft itself
         await p.waitForTimeout(200);
-        expect(await pick.locator('input:checked').count()).toBe(2);
-        // Pi is out: the Degrades row no longer names it, and its files show as removed (−) next to the last compile
-        expect(await p.locator('.fb-cp .x-degrades .x-dn').allTextContents()).toEqual([expect.stringMatching(/^Claude Code /), expect.stringMatching(/^Codex /)]);
-        await shot('compile-target-toggles');
         await p.click('.fb-head button:has-text("Update")');
+        await p.goto(base + '#/compile');
+        await p.waitForSelector('.fb-cp .x-tswitch');
+        expect(await p.locator('.fb-cp .x-tswitch button:has-text("Pi")').textContent()).toContain('not enabled');
+        expect(await p.locator('.fb-cp .x-degrades .x-dn').allTextContents()).toEqual([expect.stringMatching(/^Claude Code /), expect.stringMatching(/^Codex /)]);
+        await p.click('.fb-cp .x-tswitch button:has-text("Pi")');
+        expect(await sections()).toEqual(['Shared', 'Pi', 'Stays in the harness']);
+        await p.waitForSelector('.fb-cp .x-notyet');
+        await shot('compile-target-toggles');
 
         // Download / Dress names the targets
-        await p.click('.fb-head button:has-text("Download or dress")');
+        await p.goto(base + '#/export');
         await p.waitForSelector('.fb-dx');
-        expect(await p.locator('.fb-dx > .x-targets').textContent()).toContain('Claude Code, Codex.');
+        expect(await p.locator('.fb-dx .x-tfor').textContent()).toContain('Claude Code, Codex');
         await ctx.close();
       } finally {
         await browser.close();

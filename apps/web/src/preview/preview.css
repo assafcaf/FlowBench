@@ -54,10 +54,13 @@
 .fb-cp .x-item.is-gone .x-t { text-decoration: line-through; color: var(--fg-3); }
 .fb-cp .x-item .x-t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .fb-cp .x-item .x-caret { transition: none; font-size: 10px; }
-.fb-cp .x-mark { width: 12px; flex: none; text-align: center; font-family: var(--mono); font-weight: 700; }
-.fb-cp .x-mark.is-add { color: var(--done-fg); }
-.fb-cp .x-mark.is-chg { color: var(--needs-fg); }
-.fb-cp .x-mark.is-rem { color: var(--failed-fg); }
+.fb-cp .x-mark { width: 12px; flex: none; text-align: center; font-family: var(--mono); font-size: 11px; font-weight: 700; }
+.fb-cp .x-mark.is-add, .fb-cp .x-since.is-add { color: var(--done-fg); }
+.fb-cp .x-mark.is-chg, .fb-cp .x-since.is-chg { color: var(--running-fg); }
+.fb-cp .x-mark.is-rem, .fb-cp .x-since.is-rem { color: var(--failed-fg); }
+/* changes since a version: a boxed letter (A M D), never Dress's + ~ ! */
+.fb-cp .x-since { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 3px; border: 1px solid currentColor; font-family: var(--mono); font-size: 10px; font-weight: 700; line-height: 1; }
+.fb-cp .x-item .x-merge { font-family: var(--font); font-size: 11px; color: var(--fg-3); margin-left: 4px; }
 .fb-cp .x-item .x-x { font-size: 10px; color: var(--fg-3); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; line-height: 14px; }
 .fb-cp .x-item .x-dot { margin-left: auto; }
 
@@ -123,8 +126,22 @@
 .fb-cp .x-degrades .x-hint { margin-left: auto; color: var(--fg-3); font-size: 12px; }
 .fb-cp .x-degrades .x-dt { padding: 4px 0 10px; }
 .fb-cp .x-degrades .x-dt h4 { margin: 6px 0 4px; font-size: 12px; color: var(--fg-2); }
-.fb-cp .x-tpick { padding: 6px 12px 6px; display: grid; gap: 4px; }
-.fb-cp .x-tpick > .x-l { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-3); }
+.fb-cp .x-tview { padding: 8px 12px; display: grid; gap: 6px; border-bottom: 1px solid var(--line); }
+.fb-cp .x-tview > .x-l { font-size: 12px; color: var(--fg-3); }
+.fb-cp .x-tchips { display: flex; flex-wrap: wrap; gap: 4px; }
+.fb-cp .x-tv { display: inline-flex; align-items: baseline; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg-raised); color: var(--fg); font-size: 12px; cursor: pointer; }
+.fb-cp .x-tv:hover { border-color: var(--line-strong); }
+.fb-cp .x-tv.is-on { background: var(--bg-inverse); color: var(--fg-inverse); border-color: var(--bg-inverse); }
+.fb-cp .x-tv.is-off:not(.is-on) { border-style: dashed; color: var(--fg-2); }
+.fb-cp .x-tv .x-ne { font-size: 11px; opacity: .8; }
+.fb-cp .x-notyet { margin: 8px 12px; padding: 8px 10px; border-radius: 6px; background: var(--needs-bg); color: var(--fg); font-size: 12px; line-height: 1.45; }
+.fb-cp .x-tlegend { padding: 10px 12px 14px; font-size: 12px; color: var(--fg-3); display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.fb-cp .x-out { color: var(--fg-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.fb-cp .x-out b { color: var(--fg); font-weight: 600; }
+.fb-cp .x-vs { display: inline-flex; align-items: center; gap: 10px; }
+.fb-cp .x-count { gap: 5px; align-items: center; font-weight: 500; font-size: 12px; color: var(--fg-2); }
+.fb-cp.is-fallback > :not(.fb-fallback) { opacity: .72; }
+.fb-cp > .fb-fallback { border-radius: 0; border-width: 0 0 1px; }
 
 /* harness identity: name · version · vN · #hash (Compile, Dress, Project) */
 .fb-hid { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }

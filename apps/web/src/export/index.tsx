@@ -127,10 +127,10 @@ function DownloadBand({ tree, id, targets }: { tree: FileTree; id: HarnessIdenti
       </div>
       <div className="x-acts">
         <Button kind="primary" onClick={() => download(zip, name)} title={id.drafting ? 'The unsaved draft: its name says draft and carries its hash' : 'The exact files of the preview, at harness paths'}>
-          {ICON.download} Download {name}
+          {ICON.download} Download .zip
         </Button>
         <span className="x-size">
-          {formatBytes(zip.length)}
+          <code>{name}</code> · {formatBytes(zip.length)}
           {id.drafting ? ' · unsaved draft' : ''}
         </span>
       </div>

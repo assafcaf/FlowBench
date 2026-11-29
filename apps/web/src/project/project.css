@@ -1,0 +1,59 @@
+/* Project page (expert review 2026-11-29, design-system F2): one column of sections separated by
+   space and a heading, no nested boxes. Tokens only. */
+.fb-proj { max-width: 1080px; padding: 24px 32px 48px; display: flex; flex-direction: column; gap: 32px; }
+.fb-proj .x-head { display: flex; gap: 14px; align-items: flex-start; }
+.fb-proj .x-head .x-t { min-width: 0; }
+.fb-proj .x-head .x-kind { font-size: 12px; color: var(--fg-3); }
+.fb-proj .x-head h1 { font-size: 20px; letter-spacing: -.01em; margin: 2px 0 0; }
+.fb-proj .x-head p { margin: 4px 0 0; color: var(--fg-2); max-width: 70ch; }
+.fb-proj .x-sec h2 { font-size: 14px; font-weight: 600; margin: 0; }
+.fb-proj .x-lead { margin: 2px 0 10px; color: var(--fg-3); font-size: 12px; }
+.fb-proj .x-h { font-size: 12px; color: var(--fg-3); }
+
+/* harness identity */
+.fb-proj .x-shead { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.fb-proj .x-go { margin-left: auto; display: inline-flex; gap: 16px; font-size: 12px; }
+.fb-proj .x-grid { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 12px 20px; margin: 0; align-items: start; }
+.fb-proj .x-grid dt { font-size: 12px; font-weight: 600; color: var(--fg-2); padding-top: 8px; }
+.fb-proj .x-grid dd { margin: 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.fb-proj .x-grid dd > .fb-input { max-width: 260px; }
+.fb-proj .x-grid dd.x-wide { flex-direction: column; align-items: stretch; gap: 8px; }
+.fb-proj .x-grid dd.x-wide > .fb-area { max-width: 640px; }
+.fb-proj .x-models { border-collapse: collapse; max-width: 640px; font-size: 12px; }
+.fb-proj .x-models caption { text-align: left; color: var(--fg-3); padding-bottom: 4px; }
+.fb-proj .x-models th { text-align: left; font-weight: 600; color: var(--fg-2); padding: 4px 12px 4px 0; white-space: nowrap; }
+.fb-proj .x-models td { padding: 3px 12px 3px 0; }
+.fb-proj .x-models .fb-input { height: 28px; width: 220px; }
+.fb-proj .x-params { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.fb-proj .x-params li { display: grid; grid-template-columns: 170px auto 200px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.fb-proj .x-params .x-pn { font-size: 12px; }
+.fb-proj .x-params .fb-input { height: 28px; }
+.fb-proj .x-addp { align-self: flex-start; }
+
+/* workflows: plain rows, actions show on hover and focus */
+.fb-proj .x-cols { display: grid; grid-template-columns: 1fr; gap: 32px; }
+.fb-proj .x-wfl { list-style: none; margin: 0; padding: 0; }
+.fb-proj .x-wfl > li { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-top: 1px solid var(--line); }
+.fb-proj .x-wfl > li:last-child { border-bottom: 1px solid var(--line); }
+.fb-proj .x-wfl .x-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fb-proj .x-wfl .x-name { font-weight: 600; color: var(--fg); text-decoration: none; }
+.fb-proj .x-wfl .x-name:hover { text-decoration: underline; }
+.fb-proj .x-wfl .x-sub { font-size: 12px; color: var(--fg-3); }
+.fb-proj .x-wfl .x-warn { color: var(--needs-fg); }
+.fb-proj .x-wfl .x-acts { display: inline-flex; gap: 4px; }
+.fb-proj .x-wfl .x-more { display: inline-flex; gap: 4px; opacity: 0; transition: opacity .12s; }
+.fb-proj .x-wfl > li:hover .x-more, .fb-proj .x-wfl > li:focus-within .x-more { opacity: 1; }
+@media (hover: none) { .fb-proj .x-wfl .x-more { opacity: 1; } }
+.fb-proj .x-add { display: flex; gap: 8px; margin-top: 10px; max-width: 460px; }
+
+/* library: counts as a quiet row */
+.fb-proj .x-lib { display: flex; flex-wrap: wrap; gap: 8px; }
+.fb-proj .x-libc { display: inline-flex; align-items: baseline; gap: 6px; padding: 6px 12px; border-radius: 999px; background: var(--bg-raised); color: var(--fg); text-decoration: none; font-size: 13px; }
+.fb-proj .x-libc:hover { background: var(--bg-hover); }
+.fb-proj .x-libc .x-n { font-weight: 650; font-variant-numeric: tabular-nums; }
+.fb-proj .x-libc .x-t { color: var(--fg-2); }
+
+@media (max-width: 1100px) {
+  .fb-proj { padding: 20px; }
+  .fb-proj .x-params li { grid-template-columns: 1fr auto; }
+}

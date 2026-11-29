@@ -98,3 +98,7 @@
   .fb-cp > .x-main { grid-template-columns: 220px 1fr; }
   .fb-cp .x-ln { grid-template-columns: 112px 36px 14px 1fr; }
 }
+/* round 4: the Degrades panel opens toward the side with room; the code pane is a focusable region */
+.fb-cp .x-degrades.is-right .x-dpanel { left: auto; right: 0; }
+.fb-cp .x-dpanel { max-width: min(560px, calc(100vw - var(--sp-8))); }
+.fb-cp .x-code:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

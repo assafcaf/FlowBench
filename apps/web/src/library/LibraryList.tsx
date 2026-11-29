@@ -11,7 +11,7 @@ import { Badge } from '../ui/Chip';
 import { Button, EmptyState, TabPanel, Tabs } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
-import { PageHeader } from '../ui/PageHeader';
+import { PageHead } from '../ui/PageHead';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 import { useDiagnostics } from '../validate/diagnostics';
 import { problemsOf, referencedBy } from './Relations';
@@ -180,13 +180,16 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
   const m = ENTITY[tab];
   return (
     <div className="fb-page fb-libidx">
-      <PageHeader title="Library" actions={<NewEntity key={tab} kind={tab} />} />
+      <PageHead actions={<NewEntity key={tab} kind={tab} />} />
       <div className="x-filter">
         <LibraryNav tab={tab} />
-        <label className="x-search">
-          <Icon name="search" size={14} />
-          <input className="fb-input" type="search" placeholder={`Search ${m.plural.toLowerCase()}`} value={q} onChange={(e) => editor().getState().setUi({ librarySearch: e.target.value })} aria-label={`Search ${m.plural.toLowerCase()}`} />
-        </label>
+        {/* search earns its place only on a long list (round 4: under 8 cards you read them) */}
+        {q || doc.library[COLLECTION[tab]].length >= 8 ? (
+          <label className="x-search">
+            <Icon name="search" size={14} />
+            <input className="fb-input" type="search" placeholder={`Search ${m.plural.toLowerCase()}`} value={q} onChange={(e) => editor().getState().setUi({ librarySearch: e.target.value })} aria-label={`Search ${m.plural.toLowerCase()}`} />
+          </label>
+        ) : null}
       </div>
       <TabPanel id="lib" value={tab}>
         {rows.length ? (

@@ -1,7 +1,8 @@
 /**
- * The project home (`#/p/<project>`). Round 3 (Apple-style subtraction): the project's name and
- * description, one quiet status line (compile, last dry run), and the workflows as an equal-width
- * gallery of pictures. Everything else on the old home (facts row, Compile and Dress cards,
+ * The project home (`#/p/<project>`). Round 3 (Apple-style subtraction): the project's
+ * description (the header names it), one quiet status line (compile, last dry run), one quiet
+ * Library line (round 4: the project's other half), and the workflows as an equal-width gallery
+ * of pictures, ending in "New workflow" where the next one goes. Everything else on the old home (facts row, Compile and Dress cards,
  * Library and Versions cards) had its own home in the sidebar or the header and is gone.
  * Patterns: Vercel project overview (status line), Apple Freeform / Figma file browser (gallery).
  */
@@ -15,8 +16,8 @@ import { compileDoc } from '../preview/compile';
 import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
-import { PageHeader } from '../ui/PageHeader';
-import { COLLECTION, type EntityKind } from '../ui/types';
+import { PageHead } from '../ui/PageHead';
+import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 import { errorsOf, useDiagnostics, warningsOf } from '../validate/diagnostics';
 import { problemsByWorkflow, workflowForest, type ForestNode } from '../shell/wfTree';
 import { MiniGraph } from './MiniGraph';
@@ -36,18 +37,11 @@ export function HomePage() {
   const [adding, setAdding] = useState(false);
   return (
     <div className="fb-page fb-home">
-      <PageHeader
-        title={doc.harness.name}
-        meta={doc.harness.description || undefined}
-        actions={
-          <Button kind="quiet" onClick={() => setAdding(true)}>
-            <Icon name="add" size={14} /> New workflow
-          </Button>
-        }
-      />
+      {doc.harness.description ? <PageHead line={doc.harness.description} /> : null}
       <StatusLine doc={doc} />
+      <LibraryLine doc={doc} />
       {isBlank(doc) ? <FirstRun doc={doc} /> : null}
-      <Gallery doc={doc} adding={adding} done={() => setAdding(false)} />
+      <Gallery doc={doc} adding={adding} add={() => setAdding(true)} done={() => setAdding(false)} />
     </div>
   );
 }
@@ -86,6 +80,20 @@ function StatusLine({ doc }: { doc: WorkflowFile }) {
         )}
         <Icon name="arrow" size={14} />
       </a>
+    </p>
+  );
+}
+
+/** The Library in one quiet line: what the project has besides its workflows. */
+function LibraryLine({ doc }: { doc: WorkflowFile }) {
+  const parts = KINDS.flatMap((k) => {
+    const n = doc.library[COLLECTION[k]].length;
+    return n ? [`${n} ${(n === 1 ? ENTITY[k].word : ENTITY[k].plural).toLowerCase()}`] : [];
+  });
+  if (!parts.length) return null;
+  return (
+    <p className="x-lib">
+      <a href={href({ screen: 'library', tab: 'agent' })}>{parts.join(' · ')}</a>
     </p>
   );
 }
@@ -138,7 +146,7 @@ function galleryOf(doc: WorkflowFile): Array<{ node: ForestNode; unused: boolean
   return out;
 }
 
-function Gallery({ doc, adding, done }: { doc: WorkflowFile; adding: boolean; done: () => void }) {
+function Gallery({ doc, adding, add, done }: { doc: WorkflowFile; adding: boolean; add: () => void; done: () => void }) {
   const cells = useMemo(() => galleryOf(doc), [doc]);
   const probs = problemsByWorkflow(useDiagnostics());
   const ns = doc.harness.namespace ?? '';
@@ -153,11 +161,15 @@ function Gallery({ doc, adding, done }: { doc: WorkflowFile; adding: boolean; do
           </li>
         );
       })}
-      {adding ? (
-        <li>
+      <li>
+        {adding ? (
           <NewWorkflow done={done} />
-        </li>
-      ) : null}
+        ) : (
+          <button type="button" className="x-card x-ghost" onClick={add}>
+            <Icon name="add" size={16} /> New workflow
+          </button>
+        )}
+      </li>
     </ul>
   );
 }
@@ -171,9 +183,10 @@ function NewWorkflow({ done }: { done: () => void }) {
         e.preventDefault();
         const n = name.trim();
         if (!n) return;
-        edit((d) => void addWorkflow(d, n, true));
-        editor().getState().toast(`Added ${n}, with its own command.`);
+        let id: Slug | undefined;
+        edit((d) => void (id = addWorkflow(d, n, true)));
         done();
+        if (id) location.hash = workflowHref(id); // straight to its canvas
       }}
     >
       <input className="fb-input" autoFocus value={name} placeholder="Workflow name" aria-label="New workflow name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && done()} />

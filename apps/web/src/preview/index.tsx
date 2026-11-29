@@ -8,7 +8,8 @@ import type { Diagnostic, FileEntry, Origin, Slug, WorkflowFile } from '@flowben
 import { OWNER_TITLE, TARGET_NAME, degrades, targetIds, type TargetId } from '../targets/targets';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { MountProps } from '../shell/mounts';
-import { editor } from '../store/editor';
+import { editor, useEditor } from '../store/editor';
+import { useVersions } from '../store/versions';
 import { href } from '../store/route';
 import { Chip, StepChip } from '../ui/Chip';
 import { Button, Segmented } from '../ui/controls';
@@ -17,7 +18,6 @@ import { ProblemList } from '../validate/ProblemList';
 import { download, zipName, zipTree } from '../export/zip';
 import {
   POLICY_WORD,
-  baselineFor,
   compileDoc,
   diffTrees,
   displayTree,
@@ -61,8 +61,13 @@ function Refusal({ items }: { items: MountProps['diagnostics'] }) {
 function Preview({ doc, workflow, selection }: Pick<MountProps, 'doc' | 'workflow' | 'selection'>) {
   const result = compileDoc(doc);
   const tree = result.tree!;
+  // Compared with a version: while editing, the saved one the draft sits on (what this draft
+  // changes); otherwise the one before the latest (what the last Update changed).
+  const draftBase = useEditor((s) => s.draft?.base);
+  const list = useVersions();
+  const against = draftBase ? { n: list[0]?.n, doc: draftBase } : list[1] ? { n: list[1].n, doc: list[1].doc } : undefined;
   const [compare, setCompare] = useState<'last' | 'none'>('last');
-  const baseline = useMemo(() => baselineFor(tree), [tree]);
+  const baseline = useMemo(() => (against ? compileDoc(against.doc).tree : undefined), [against?.doc]);
   const before = compare === 'last' ? baseline : undefined;
   const diff = useMemo(() => diffTrees(before, tree), [before, tree]);
   const shown = useMemo(() => displayTree(tree, diff, before), [tree, diff, before]);
@@ -83,7 +88,7 @@ function Preview({ doc, workflow, selection }: Pick<MountProps, 'doc' | 'workflo
 
   return (
     <div className="fb-cp" data-mount="compile" data-hash={tree.hash}>
-      <Summary doc={doc} hash={tree.hash} diff={diff} baseHash={before?.hash} compare={compare} setCompare={setCompare} hasBaseline={!!baseline} onZip={() => download(zipTree(tree), zipName(doc.harness.name, doc.harness.version))} />
+      <Summary doc={doc} hash={tree.hash} diff={diff} baseHash={before?.hash} baseWord={against?.n ? `v${against.n}` : 'the saved version'} drafting={!!draftBase} compare={compare} setCompare={setCompare} hasBaseline={!!baseline} onZip={() => download(zipTree(tree), zipName(doc.harness.name, doc.harness.version))} />
       <BlockStrip doc={doc} sel={sel} setSel={setSel} touched={touched.size} />
       {multi ? <Degrades deg={deg} view={seen} /> : null}
       <div className="x-main">
@@ -126,6 +131,8 @@ function Summary(props: {
   hash: string;
   diff: ReturnType<typeof diffTrees>;
   baseHash?: string;
+  baseWord: string;
+  drafting: boolean;
   compare: 'last' | 'none';
   setCompare: (v: 'last' | 'none') => void;
   hasBaseline: boolean;
@@ -139,7 +146,7 @@ function Summary(props: {
       <div className="x-id">
         <span className="x-name">{doc.harness.name}</span>
         <span className="x-ver">v{doc.harness.version}</span>
-        <span className="x-from">compiled from the draft</span>
+        <span className="x-from">{props.drafting ? 'compiled from the draft' : 'compiled from the saved version'}</span>
         <button
           type="button"
           className="fb-token x-hash"
@@ -158,14 +165,8 @@ function Summary(props: {
         <Count mark="+" n={s.added} word="new" />
         <Count mark="~" n={s.changed} word="changed" />
         <Count mark="-" n={s.removed} word="removed" />
-        <span className="x-vs" title={baseHash ? `Compared with the compile ${baseHash}` : 'Nothing to compare with: every file is new'}>
-          {baseHash ? (
-            <>
-              vs <code>{shortHash(baseHash)}</code>
-            </>
-          ) : props.compare === 'last' ? (
-            'first compile here'
-          ) : null}
+        <span className="x-vs" title={baseHash ? `Compared with what ${props.baseWord} compiles to (${shortHash(baseHash)})` : 'Nothing to compare with: every file is new'}>
+          {baseHash ? <>vs {props.baseWord}</> : props.compare === 'last' ? 'first version: nothing to compare with' : null}
         </span>
         {props.hasBaseline ? (
           <Segmented
@@ -174,7 +175,7 @@ function Summary(props: {
             value={props.compare}
             onChange={props.setCompare}
             options={[
-              { value: 'last', label: 'Last compile', title: 'Markers against the compile shown before this one' },
+              { value: 'last', label: props.baseWord, title: props.drafting ? `What this draft changes from ${props.baseWord}` : `What the last Update changed from ${props.baseWord}` },
               { value: 'none', label: 'Empty', title: 'Markers against nothing: every file is new' },
             ]}
           />
@@ -430,7 +431,7 @@ function FileView({ doc, file, before, sel }: { doc: WorkflowFile; file: TreeFil
             onChange={setMode}
             options={[
               { value: 'raw', label: 'Raw' },
-              { value: 'diff', label: 'Diff', title: canDiff ? 'Lines added and removed since the last compile' : 'Nothing to compare: this file is new or unchanged' },
+              { value: 'diff', label: 'Diff', disabled: !canDiff, title: canDiff ? 'Lines added and removed against the version compared with (top right)' : before === undefined ? 'Nothing to compare: this file is new in this version' : 'No difference: this file is the same in both versions' },
             ]}
           />
         </div>

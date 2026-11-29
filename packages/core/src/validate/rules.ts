@@ -18,7 +18,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F2', 'Library names are unique per kind; param names are unique'),
     r('F3', 'No two emitted files share a target path (after namespace)'),
     r('F4', 'An emitted name shadows a Claude Code built-in agent or command', 'warning'),
-    r('C26', 'At least one Trigger and one End per workflow; root triggers are manual/schedule/event, a nested workflow has exactly one called Trigger'),
+    r('C26', 'At least one Trigger and one End per workflow; the main workflow can be started (a manual/schedule/event Trigger); a workflow run as a block has exactly one Trigger, where the block enters'),
     r('C25', 'Triggers have no inputs, Ends no outputs; check and gate decision ports are not authored'),
     r('C12', 'Every required input has an incoming handoff, dispatch or loop'),
     r('C13', 'Both ends of a connection carry the same artifact type; after has no ports, the others need both'),
@@ -55,6 +55,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('T6', 'The orchestration asked for works on the target; exec targets cannot run a dispatched workflow block'),
     r('T7', 'An emitted name shadows a built-in of an exec target (Codex bundled skills, Pi commands)', 'warning'),
     r('F19', 'A script carries its own logic, not only a call to a file the harness does not ship', 'warning'),
+    r('F20', 'A sub-workflow (its Trigger is called) is used as a block somewhere, else it never runs', 'warning'),
   ].map((x) => [x.id, x]),
 );
 

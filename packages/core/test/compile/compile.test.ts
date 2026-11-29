@@ -537,3 +537,23 @@ describe('compile · review round 2', () => {
     }
   });
 });
+
+describe('started workflows and sub-workflows', () => {
+  it('gives every started workflow its own command; one people start can also run as a block', () => {
+    const f = load('pad-like/workflow.json');
+    const sub = f.workflows[1]!;
+    const t = sub.steps.find((s) => s.kind === 'trigger') as { on: string; command?: string; id: string };
+    t.on = 'manual';
+    t.command = 'build-alone';
+    const r = run(f);
+    const entries = r.manifest.entries.map((e) => [e.command, e.workflow]);
+    expect(entries).toContainEqual(['/' + (f.harness.namespace ?? '') + 'build-alone', sub.id]);
+    expect(entries.length).toBe(2);
+    const orch = (p: string) => r.tree.files.find((x) => x.path.endsWith(p))!.content;
+    expect(orch(`${sub.id}-run/SKILL.md`)).toMatch(/or called by a parent orchestrator/);
+    expect(orch(`${sub.id}-run/SKILL.md`)).toMatch(/If a parent workflow called you/);
+    // the parent's block copies its inputs to where the sub-workflow's own Trigger writes them
+    // (here both sides use the same run file, so there is nothing to copy)
+    expect(orch(`${f.root}-run/SKILL.md`)).not.toMatch(/Before you start it, copy /);
+  });
+});

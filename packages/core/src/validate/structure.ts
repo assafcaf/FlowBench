@@ -10,23 +10,25 @@ export function checkStructure(ctx: Ctx): void {
     const ends = g.steps.filter((s) => s.kind === 'end');
     const wfAt = { workflow: wf.id, pointer: `/workflows/${wi}` };
     const root = ctx.isRoot(wf);
+    const nested = ctx.usedAsBlock(wf.id);
 
     // C26
     if (!triggers.length) ctx.report('C26', wfAt, `Workflow "${wf.name}" has no Trigger. Add a Trigger block and connect it.`);
     if (!ends.length) ctx.report('C26', wfAt, `Workflow "${wf.name}" has no End. Add an End block and connect it.`);
-    if (root) {
-      for (const t of triggers) {
-        if (t.kind === 'trigger' && t.on === 'called') {
-          ctx.report('C26', stepAt(wf, wi, t, '/on'), `Trigger "${t.name}" is "called", but "${wf.name}" is the main workflow, which nothing calls. Make it manual (a slash command).`);
-        }
+    // A workflow's Trigger says how it starts on its own: manual, schedule or event (people
+    // can start it; one command each) or "called" (only as a block). Used as a block, its one
+    // Trigger is where the block enters, whatever it says.
+    const called = triggers.filter((t) => t.kind === 'trigger' && t.on === 'called');
+    const started = triggers.length - called.length;
+    if (root && !started) {
+      for (const t of called) {
+        ctx.report('C26', stepAt(wf, wi, t, '/on'), `Trigger "${t.name}" is "called", but "${wf.name}" is the main workflow, which people start. Make it manual (a slash command).`);
       }
-    } else {
-      if (triggers.length > 1) ctx.report('C26', wfAt, `Nested workflow "${wf.name}" has ${triggers.length} Triggers; it needs exactly one, "called". Remove the others.`);
-      for (const t of triggers) {
-        if (t.kind === 'trigger' && t.on !== 'called') {
-          ctx.report('C26', stepAt(wf, wi, t, '/on'), `Trigger "${t.name}" of nested workflow "${wf.name}" is "${t.on}"; a nested workflow starts when its block runs. Make it "called".`);
-        }
-      }
+    }
+    if (nested) {
+      if (triggers.length > 1) ctx.report('C26', wfAt, `"${wf.name}" runs as a block and has ${triggers.length} Triggers; a block enters at one. Remove the others.`);
+    } else if (called.length && !started && !root) {
+      ctx.report('F20', wfAt, `Sub-workflow "${wf.name}" is not used by any workflow, so it never runs. Use it as a block in a workflow, or let people start it on its own (make its Trigger manual).`);
     }
 
     // C25

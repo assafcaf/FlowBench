@@ -1,6 +1,8 @@
-/** Nothing selected: the inspector shows the open workflow (and, for the root, the harness). */
+/** Nothing selected: the inspector shows the open workflow. The harness settings are the
+ *  project's (ProjectSettings, on the Project page). */
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { editor } from '../store/editor';
+import { href } from '../store/route';
 import { slugify, wfOf } from '../store/ops';
 import { Field, ReadOnly, Section, Segmented, TextArea, TextInput } from '../ui/controls';
 import { STEP, PALETTE } from '../ui/types';
@@ -60,33 +62,11 @@ function TargetsSection({ doc }: { doc: WorkflowFile }) {
   );
 }
 
-export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
-  const w = wfOf(doc, wf);
-  if (!w) return null;
-  const isRoot = wf === doc.root;
-  const counts = PALETTE.map((k) => [k, w.steps.filter((s) => s.kind === k).length] as const).filter(([, n]) => n);
+/** The project's own settings (one harness per project): name, version, prefix, the targets it
+ *  compiles for, and params. Shown on the Project page. */
+export function ProjectSettings({ doc }: { doc: WorkflowFile }) {
   return (
     <>
-      <Field label="Workflow name">
-        <TextInput value={w.name} onChange={(v) => edit((d) => (wfOf(d, wf)!.name = v), `wf/${wf}/name`)} />
-      </Field>
-      <Field label="Description">
-        <TextArea rows={2} value={w.description} onChange={(v) => edit((d) => (wfOf(d, wf)!.description = v), `wf/${wf}/desc`)} />
-      </Field>
-      <ReadOnly label="Id" hint={isRoot ? 'The root workflow: its Triggers become slash commands.' : 'Nested: runs as one block in its parent.'}>
-        <code>{w.id}</code>
-      </ReadOnly>
-      <div className="fb-counts">
-        {counts.map(([k, n]) => (
-          <span key={k} className="x-c" title={STEP[k].plural}>
-            <span className="x-g" style={{ color: STEP[k].hue }} aria-hidden>
-              {STEP[k].glyph}
-            </span>
-            {n} {n === 1 ? STEP[k].word : STEP[k].plural}
-          </span>
-        ))}
-      </div>
-      {isRoot ? (
         <Section title="Harness">
           <Field label="Name" hint="Also the lock key in a dressed repo.">
             <TextInput mono value={doc.harness.name} onChange={(v) => edit((d) => (d.harness.name = slugify(v, 'harness')), 'h/name')} />
@@ -101,9 +81,7 @@ export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
             <TextInput mono value={doc.harness.namespace ?? ''} onChange={(v) => edit((d) => (v ? (d.harness.namespace = v) : delete d.harness.namespace), 'h/ns')} />
           </Field>
         </Section>
-      ) : null}
-      {isRoot ? <TargetsSection doc={doc} /> : null}
-      {isRoot ? (
+      <TargetsSection doc={doc} />
         <Section title="Params">
           <ul className="fb-params">
             {(doc.params ?? []).map((p, i) => (
@@ -142,7 +120,39 @@ export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
             Param
           </AddButton>
         </Section>
-      ) : null}
+    </>
+  );
+}
+
+export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
+  const w = wfOf(doc, wf);
+  if (!w) return null;
+  const started = w.steps.some((s) => s.kind === 'trigger' && s.on !== 'called');
+  const counts = PALETTE.map((k) => [k, w.steps.filter((s) => s.kind === k).length] as const).filter(([, n]) => n);
+  return (
+    <>
+      <Field label="Workflow name">
+        <TextInput value={w.name} onChange={(v) => edit((d) => (wfOf(d, wf)!.name = v), `wf/${wf}/name`)} />
+      </Field>
+      <Field label="Description">
+        <TextArea rows={2} value={w.description} onChange={(v) => edit((d) => (wfOf(d, wf)!.description = v), `wf/${wf}/desc`)} />
+      </Field>
+      <ReadOnly label="Id" hint={started ? 'People start it: each of its Triggers is a slash command.' : 'A sub-workflow: it runs as a block inside another workflow.'}>
+        <code>{w.id}</code>
+      </ReadOnly>
+      <div className="fb-counts">
+        {counts.map(([k, n]) => (
+          <span key={k} className="x-c" title={STEP[k].plural}>
+            <span className="x-g" style={{ color: STEP[k].hue }} aria-hidden>
+              {STEP[k].glyph}
+            </span>
+            {n} {n === 1 ? STEP[k].word : STEP[k].plural}
+          </span>
+        ))}
+      </div>
+      <p className="fb-note">
+        Harness, targets and params are the project&apos;s: <a href={href({ screen: 'project' })}>Project settings</a>.
+      </p>
       <p className="fb-note">Select a block or a wire to edit it. Double-click a Workflow block to open it.</p>
     </>
   );

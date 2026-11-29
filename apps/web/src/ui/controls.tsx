@@ -36,7 +36,7 @@ export function Segmented<T extends string>({
   small,
 }: {
   value: T;
-  options: Array<{ value: T; label: ReactNode; title?: string }>;
+  options: Array<{ value: T; label: ReactNode; title?: string; disabled?: boolean }>;
   onChange: (v: T) => void;
   label: string;
   small?: boolean;
@@ -44,7 +44,7 @@ export function Segmented<T extends string>({
   return (
     <div className={`fb-seg${small ? ' is-small' : ''}`} role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={o.value === value} title={o.title} className={o.value === value ? 'is-on' : ''} onClick={() => onChange(o.value)}>
+        <button key={o.value} type="button" role="radio" aria-checked={o.value === value} title={o.title} aria-disabled={o.disabled || undefined} className={o.value === value ? 'is-on' : ''} onClick={() => !o.disabled && onChange(o.value)}>
           {o.label}
         </button>
       ))}

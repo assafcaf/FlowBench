@@ -6,7 +6,7 @@ import { nestedPorts, syncWorkflowPorts, wfOf, workflowPortsStale } from '../sto
 import { workflowHref } from '../store/route';
 import { Chip, StepChip } from '../ui/Chip';
 import { Button, Field, Fold, ReadOnly, Section, Segmented, Stepper, TagInput, TextArea, TextInput } from '../ui/controls';
-import { slugify } from '../store/ops';
+import { slugify, workflowUsers } from '../store/ops';
 import { AddButton, ChipRow, editStep, prune, RemovableChip } from './common';
 import { PortsEditor } from './Ports';
 import { PromptPreview } from './Prompt';
@@ -43,17 +43,20 @@ function KindDetails({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Ste
               label="When it starts"
               value={step.on}
               onChange={(on) => editStep<'trigger'>(wf, step.id, (s) => (s.on = on))}
-              options={
-                wf === doc.root
-                  ? [
-                      { value: 'manual', label: 'Command' },
-                      { value: 'schedule', label: 'Schedule' },
-                      { value: 'event', label: 'Event' },
-                    ]
-                  : [{ value: 'called', label: 'Called by its parent' }]
-              }
+              options={[
+                { value: 'manual', label: 'Command' },
+                { value: 'schedule', label: 'Schedule' },
+                { value: 'event', label: 'Event' },
+                ...(wf === doc.root ? [] : [{ value: 'called' as const, label: 'Only as a block' }]),
+              ]}
             />
           </Field>
+          {(() => {
+            const users = workflowUsers(doc, wf);
+            if (!users.length) return step.on === 'called' ? <p className="fb-note">Nothing uses this sub-workflow yet, so it never runs. Use it as a block in a workflow, or let people start it.</p> : null;
+            const where = [...new Set(users.map((u) => doc.workflows.find((w) => w.id === u.workflow)?.name ?? u.workflow))].join(', ');
+            return <p className="fb-note">{step.on === 'called' ? `Runs as a block in ${where}: the block starts it.` : `Also runs as a block in ${where}. There the block starts it instead of this Trigger; nothing else changes.`}</p>;
+          })()}
           {step.on !== 'called' ? (
             <>
               <Field label="Slash command" hint={`Run as /${step.command ?? step.id}`}>

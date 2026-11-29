@@ -1,11 +1,11 @@
 /**
- * A block on the canvas, redesigned as a set (round 2): a kind band (TypeIcon + kind word, problem
- * badge), the name, what it uses as one chip (agent, script or sub-workflow; its skills and rules
- * as icons beside it), and compact ports aligned on the card's edges.
- * - Trigger and End are terminals: rounded on the side where the flow starts or stops.
- * - Gate and Script · pass/fail are decisions: their outcomes are named, marked ports.
- * - A sub-workflow says how many blocks it holds and can be peeked at in place (Windmill style);
- *   double-click or Enter opens it.
+ * A block on the canvas (round 3, compact card; n8n, Retool): the kind icon and the name on one
+ * line, what it uses under it (agent or script, its skills and rules as "+n"), nothing else. The
+ * kind word, the trigger command and the gate question live in the inspector.
+ * - Ports are dots on the card's edges, named on hover, on selection and while a wire is drawn.
+ * - A decision (Gate, Script · pass/fail) names its outcomes in plain words beside their dots.
+ * - A sub-workflow has one stacked edge and a quiet peek ("5 blocks"); double-click opens it.
+ * Geometry comes from layout.ts (`CARD`), so estimates, handles and the card agree.
  */
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { memo, useEffect, useMemo } from 'react';
@@ -14,21 +14,14 @@ import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { trailTo } from '../store/ops';
 import { trailFor } from '../shell/wfTree';
 import { Icon, TypeIcon } from '../ui/Icon';
-import type { IconName } from '../ui/icons';
 import { STEP } from '../ui/types';
 import { enterWorkflow } from './actions';
 import { CTL_IN, CTL_OUT, IN, OUT } from './connect';
 import type { BlockNode as BlockNodeT } from './derive';
 import { positionsOf } from './derive';
-import { RefChip } from './RefChip';
+import { CARD, estimateSize, hasRefLine } from './layout';
+import { refHref } from './RefChip';
 import { useCanvasUi } from './ui';
-
-/** An outcome port's mark: what the decision means, in a glyph and its word. */
-function outcomeIcon(name: string): IconName | undefined {
-  if (/^(approve|approved|pass|yes|ok|accept)/i.test(name)) return 'check';
-  if (/^(reject|rejected|fail|no|deny)/i.test(name)) return 'error';
-  return undefined;
-}
 
 /** The blocks a sub-workflow holds, in reading order (rows, then left to right). */
 function insideOf(doc: WorkflowFile, id: Slug) {
@@ -56,126 +49,107 @@ function Peek({ id, name }: { id: Slug; name: string }) {
     <div className="x-peek nodrag nopan" role="group" aria-label={`Inside ${name}`} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
       <ol>
         {steps.map((s) => (
-          <li key={s.id} className={`k-${s.kind}`}>
-            <TypeIcon kind={{ step: s.kind }} size={12} />
+          <li key={s.id}>
+            <TypeIcon kind={{ step: s.kind }} size={14} />
             <span>{s.name}</span>
           </li>
         ))}
       </ol>
       <button type="button" className="x-open" onClick={open}>
-        Open {name} <Icon name="arrow" size={12} />
+        Open {name} <Icon name="arrow" size={14} />
       </button>
     </div>
   );
 }
 
+/** y of the i-th of n dots spread over a side of height h. */
+const spread = (i: number, n: number, h: number) => Math.round((h * (i + 1)) / (n + 1));
+
 function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
-  const { step, refs, more, inputs, outputs, errors, warnings, stack, detail } = data;
-  // A sub-workflow block named like its workflow: the count and the peek say it; no echo chip.
-  const main = step.kind === 'workflow' && data.main?.name === step.name && !data.main.missing ? undefined : data.main;
+  const { step, refs, inputs, outputs, errors, warnings, stack } = data;
   const k = STEP[step.kind];
-  const rows = Math.max(inputs.length, outputs.length);
   const hasIn = step.kind !== 'trigger';
   const hasOut = step.kind !== 'end';
   const decision = step.kind === 'gate' || step.kind === 'check';
   const doc = useEditor((s) => s.doc);
   const peek = useCanvasUi((s) => s.peek === id);
   const inside = step.kind === 'workflow' ? doc.workflows.find((w) => w.id === step.workflow)?.steps.length : undefined;
-  // React Flow measures handles on mount and on resize only. A port renamed or swapped in place
-  // (the block keeps its size, e.g. an edit from the Claude panel) would leave its wires undrawn,
-  // so re-measure whenever the set of handles changes.
+  // A sub-workflow named like its workflow: the peek says what it runs; no echo of the name.
+  const main = step.kind === 'workflow' && data.main?.name === step.name && !data.main.missing ? undefined : data.main;
+  const h = estimateSize(step).height;
+  const refLine = hasRefLine(step);
+  const outcomeTop = CARD.pad + CARD.line + (refLine ? CARD.ref : 0) + 2;
+  // React Flow measures handles on mount and on resize only: re-measure when the set changes.
   const updateNodeInternals = useUpdateNodeInternals();
   const handles = `${hasIn}|${hasOut}|${inputs.map((p) => p.name).join(',')}|${outputs.map((p) => p.name).join(',')}`;
   useEffect(() => updateNodeInternals(id), [id, handles, updateNodeInternals]);
+  const extra = refs.length;
+  const missing = main?.missing || refs.some((r) => r.missing);
   return (
     <div
       className={['fb-block', `k-${step.kind}`, decision ? 'is-decision' : '', selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : '', peek ? 'is-peek' : ''].filter(Boolean).join(' ')}
       data-step={step.id}
+      style={{ height: h }}
     >
-      <div className="x-head">
-        {hasIn ? <Handle type="target" position={Position.Left} id={CTL_IN} className="fb-h is-ctl" /> : null}
-        <span className="x-kind">
-          <span className="x-tile">
-            <TypeIcon kind={{ step: step.kind }} size={14} />
-          </span>
-          {k.word}
+      {hasIn ? <Handle type="target" position={Position.Left} id={CTL_IN} className="fb-h is-ctl" style={{ top: inputs.length ? 6 : h / 2 }} /> : null}
+      {hasOut ? <Handle type="source" position={Position.Right} id={CTL_OUT} className="fb-h is-ctl" style={{ top: outputs.length ? 6 : h / 2 }} /> : null}
+      <div className="x-line">
+        <span className="x-kind" title={k.word}>
+          <TypeIcon kind={{ step: step.kind }} size={16} />
         </span>
-        {stack ? (
-          <span className="x-stack" title={stack.parallel > 1 ? `Up to ${stack.parallel} instances run at once${stack.forEach ? `, one per item in ${stack.forEach}` : ''}` : `Instances run one at a time${stack.forEach ? `, one per item in ${stack.forEach}` : ''}`}>
-            {stack.parallel > 1 ? `×${stack.parallel}` : '1 at a time'}
-          </span>
-        ) : null}
+        <span className="x-name">{step.name}</span>
         {errors || warnings ? (
-          <span className={`x-badge ${errors ? 'is-err' : 'is-warn'}`} title={`${errors ? `${errors} error${errors > 1 ? 's' : ''}` : ''}${errors && warnings ? ', ' : ''}${warnings ? `${warnings} warning${warnings > 1 ? 's' : ''}` : ''}`}>
-            <Icon name={errors ? 'error' : 'warn'} size={12} />
+          <span className={`x-badge ${errors ? 'is-err' : 'is-warn'}`}>
+            <Icon name={errors ? 'error' : 'warn'} size={14} />
             {errors || warnings}
           </span>
         ) : null}
-        {hasOut ? <Handle type="source" position={Position.Right} id={CTL_OUT} className="fb-h is-ctl" /> : null}
       </div>
-      <div className="x-name" title={step.name}>
-        {step.name}
-      </div>
-      {detail ? (
-        <div className={`x-detail${step.kind === 'gate' ? ' is-q' : ''}${detail.startsWith('/') ? ' is-cmd' : ''}`} title={detail}>
-          {detail}
+      {refLine ? (
+        <div className="x-ref">
+          {main ? (
+            <span className={`x-use${missing ? ' is-missing' : ''}`} {...(refHref(main.kind, main.name, step.kind === 'workflow' ? step.workflow : undefined) ? { 'data-href': refHref(main.kind, main.name, step.kind === 'workflow' ? step.workflow : undefined) } : {})}>
+              {main.missing ? <Icon name="error" size={14} /> : <TypeIcon kind={{ entity: main.kind === 'step' ? 'agent' : (main.kind as 'agent') }} size={14} />}
+              <span className="x-t">{main.name}</span>
+            </span>
+          ) : null}
+          {extra ? <span className="x-more">+{extra}</span> : null}
+          {inside !== undefined ? (
+            <button
+              type="button"
+              className="x-inside nodrag"
+              aria-expanded={peek}
+              aria-label={`${inside} block${inside === 1 ? '' : 's'} inside: peek`}
+              onClick={(e) => {
+                e.stopPropagation();
+                useCanvasUi.getState().setPeek(peek ? null : id);
+              }}
+            >
+              <Icon name="peek" size={14} />
+              {inside} block{inside === 1 ? '' : 's'}
+            </button>
+          ) : null}
         </div>
       ) : null}
-      {main || refs.length ? (
-        <div className="x-refs">
-          {main ? <RefChip kind={main.kind} name={main.name} {...(main.missing ? { missing: true } : {})} {...(main.kind === 'workflow' && step.kind === 'workflow' ? { id: step.workflow } : {})} /> : null}
-          {refs.map((r) => (
-            <RefChip key={`${r.kind}:${r.name}`} kind={r.kind} name={r.name} compact {...(r.missing ? { missing: true } : {})} {...(r.added ? { added: true } : {})} />
+      {decision
+        ? outputs.map((po, i) => (
+            <span key={po.name} className={`x-oc${/^(reject|rejected|fail|no|deny)/i.test(po.name) ? ' is-no' : ''}`} style={{ top: outcomeTop + i * CARD.outcome }}>
+              {po.name}
+              <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" />
+            </span>
+          ))
+        : outputs.map((po, i) => (
+            <span key={po.name} className="x-port is-out" style={{ top: spread(i, outputs.length, h) }}>
+              <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" />
+              <span className="x-pl">{po.name}</span>
+            </span>
           ))}
-          {more ? <span className="x-more" title={`${more} more in the inspector`}>+{more}</span> : null}
-        </div>
-      ) : null}
-      {inside !== undefined ? (
-        <button
-          type="button"
-          className="x-inside nodrag"
-          aria-expanded={peek}
-          title={peek ? 'Hide what is inside' : 'Peek inside without leaving this workflow (double-click opens it)'}
-          onClick={(e) => {
-            e.stopPropagation();
-            useCanvasUi.getState().setPeek(peek ? null : id);
-          }}
-        >
-          <Icon name="peek" size={12} />
-          {inside} block{inside === 1 ? '' : 's'} inside
-          <Icon name="caret" size={10} className="x-caret" />
-        </button>
-      ) : null}
-      {rows ? (
-        <div className="x-ports">
-          {Array.from({ length: rows }, (_, i) => {
-            const pi = inputs[i];
-            const po = outputs[i];
-            const oc = po && decision ? outcomeIcon(po.name) : undefined;
-            return (
-              <div className="x-row" key={i}>
-                {pi ? (
-                  <span className={`x-in${pi.required ? '' : ' is-opt'}`} title={`Input ${pi.name}${pi.artifact ? ` · takes ${pi.artifact}` : ''}${pi.required ? '' : ' · optional'}`}>
-                    <Handle type="target" position={Position.Left} id={IN + pi.name} className="fb-h" aria-label={`Input ${pi.name}${pi.artifact ? `, takes ${pi.artifact}` : ''}`} />
-                    {pi.name}
-                  </span>
-                ) : (
-                  <span />
-                )}
-                {po ? (
-                  <span className={`x-out${po.fixed ? ' is-fixed' : ''}${decision ? ' is-outcome' : ''}${oc ? ` o-${oc}` : ''}`} title={`${decision ? 'Outcome' : 'Output'} ${po.name}${po.artifact ? ` · gives ${po.artifact}` : ''}`}>
-                    {oc ? <Icon name={oc} size={12} className="x-oc" /> : null}
-                    {po.name}
-                    <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" aria-label={`${decision ? 'Outcome' : 'Output'} ${po.name}${po.artifact ? `, gives ${po.artifact}` : ''}`} />
-                  </span>
-                ) : (
-                  <span />
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
+      {inputs.map((pi, i) => (
+        <span key={pi.name} className={`x-port is-in${pi.required ? '' : ' is-opt'}`} style={{ top: spread(i, inputs.length, h) }}>
+          <Handle type="target" position={Position.Left} id={IN + pi.name} className="fb-h" />
+          <span className="x-pl">{pi.name}</span>
+        </span>
+      ))}
       {peek && step.kind === 'workflow' ? <Peek id={step.workflow} name={data.main?.name ?? step.name} /> : null}
     </div>
   );

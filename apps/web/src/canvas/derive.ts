@@ -9,7 +9,7 @@ import type { Edge, Node } from '@xyflow/react';
 import { connectionArtifact, entityOf } from '../store/ops';
 import type { RefKind } from '../ui/types';
 import { CTL_IN, CTL_OUT, IN, OUT } from './connect';
-import { CARD_W, COL_GAP, estimateSize, tidy, type Frame, type Size } from './layout';
+import { CARD_W, estimateSize, placeNear, tidy, type Frame, type Size } from './layout';
 import { STEP, WIRE } from '../ui/types';
 
 export interface Ref {
@@ -35,8 +35,6 @@ export interface BlockData extends Record<string, unknown> {
   warnings: number;
   /** Set when a dispatch starts this block: drawn as a stack. */
   stack?: { parallel: number; forEach?: string };
-  /** Short detail line (trigger command, gate question, end result). */
-  detail?: string;
 }
 
 export interface WireData extends Record<string, unknown> {
@@ -48,6 +46,8 @@ export interface WireData extends Record<string, unknown> {
   around?: number;
   /** Offset of the vertical run from the middle, so wires leaving one block do not merge. */
   lane: number;
+  /** Leaves a reject / fail outcome: the one wire drawn in colour. */
+  no?: boolean;
 }
 
 export type BlockNode = Node<BlockData, 'block'>;
@@ -82,22 +82,9 @@ function refsOf(doc: WorkflowFile, s: Step): { main?: Ref; refs: Ref[] } {
   }
 }
 
-function detailOf(s: Step): string | undefined {
-  switch (s.kind) {
-    case 'trigger':
-      return s.on === 'called' ? 'Called by its parent' : `/${s.command ?? s.id}${s.on !== 'manual' ? ` · ${s.on}` : ''}`;
-    case 'gate':
-      return s.question;
-    case 'end':
-      return s.result && s.result !== 'success' ? `Ends: ${s.result}` : undefined;
-    default:
-      return undefined;
-  }
-}
-
 /** True when two cards drawn at these positions would overlap, or sit too close for the wire
  *  between them to show what it carries. */
-export function layoutOverlaps(wf: Workflow, pos: Record<Slug, { x: number; y: number }>, gap = COL_GAP - 16): boolean {
+export function layoutOverlaps(wf: Workflow, pos: Record<Slug, { x: number; y: number }>, gap = 40): boolean {
   const boxes = wf.steps.map((s) => ({ p: pos[s.id], sz: estimateSize(s, 1) })).filter((b) => b.p);
   for (let i = 0; i < boxes.length; i++)
     for (let j = i + 1; j < boxes.length; j++) {
@@ -111,15 +98,17 @@ export function layoutOverlaps(wf: Workflow, pos: Record<Slug, { x: number; y: n
 }
 
 /**
- * Positions for every step: the saved layout when it is complete and its cards do not overlap
- * at this app's card size; otherwise a Tidy up (shown, not saved until something moves).
+ * Positions for every step (round 3: nothing jumps). A workflow with no saved layout, or one too
+ * tight for this app's cards, is tidied for display. Otherwise the saved places are kept and a
+ * block without one goes next to its neighbour; nothing else moves.
  */
-export function positionsOf(wf: Workflow, sizes: Map<Slug, Size> = new Map(), frame?: Frame): Record<Slug, { x: number; y: number }> {
+export function positionsOf(wf: Workflow, sizes: Map<Slug, Size> = new Map(), _frame?: Frame): Record<Slug, { x: number; y: number }> {
   const saved = wf.layout?.positions ?? {};
-  if (wf.steps.every((s) => saved[s.id]) && !layoutOverlaps(wf, saved)) return saved;
-  const auto = tidy(wf, sizes, frame);
-  if (layoutOverlaps(wf, saved)) return auto;
-  return Object.fromEntries(wf.steps.map((s) => [s.id, saved[s.id] ?? auto[s.id]!]));
+  const have = Object.fromEntries(wf.steps.filter((s) => saved[s.id]).map((s) => [s.id, saved[s.id]!]));
+  if (!Object.keys(have).length || layoutOverlaps(wf, have)) return tidy(wf, sizes);
+  const size = (id: Slug) => sizes.get(id) ?? estimateSize(wf.steps.find((s) => s.id === id)!);
+  for (const s of wf.steps) if (!have[s.id]) have[s.id] = placeNear(wf, s.id, have, size);
+  return have;
 }
 
 export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], frame?: Frame): { nodes: BlockNode[]; edges: WireEdge[] } {
@@ -127,6 +116,7 @@ export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], fr
   if (!wf) return { nodes: [], edges: [] };
   const ports = workflowPorts(wf, doc.library);
   const pos = positionsOf(wf, new Map(), frame);
+  const outPort = (c: Connection) => c.from.port ?? '';
   const here = diags.filter((d) => d.at.workflow === wfId);
   const connIdsOf = new Map<Slug, Set<Slug>>();
   for (const c of wf.connections) {
@@ -161,7 +151,6 @@ export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], fr
         errors,
         warnings: mine.filter((d) => d.level === 'warning').length,
         ...(dispatches.length ? { stack: { parallel: Math.max(...dispatches.map((c) => c.fanOut ?? 1)), ...(fe ? { forEach: fe } : {}) } } : {}),
-        ...(detailOf(s) ? { detail: detailOf(s)! } : {}),
       },
     });
   }
@@ -192,7 +181,7 @@ export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], fr
       const ids = new Set(mine.map((s) => s.id));
       const under = laid.filter((o) => [...ids].some((id) => o.has(id))).length;
       laid.push(ids);
-      around.set(c.id, Math.min(...mine.map((s) => pos[s.id]!.y)) - 34 - under * 18);
+      around.set(c.id, Math.min(...mine.map((s) => pos[s.id]!.y)) - 30 - under * 22);
     });
   wf.connections
     .filter((c) => c.kind === 'message' && (pos[c.to.step]?.x ?? 0) < (pos[c.from.step]?.x ?? 0) + CARD_W + 40)
@@ -235,6 +224,7 @@ export function buildFlow(doc: WorkflowFile, wfId: Slug, diags: Diagnostic[], fr
           errors: here.filter((d) => d.at.connection === c.id && d.level === 'error').length,
           ...(around.has(c.id) ? { around: around.get(c.id)! } : {}),
           lane: lane.get(c.id) ?? 0,
+          ...(/^(reject|rejected|fail|no|deny)/i.test(outPort(c)) ? { no: true } : {}),
         },
         zIndex: 0,
       };

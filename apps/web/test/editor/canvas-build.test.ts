@@ -75,14 +75,12 @@ describe('quick-add lists what fits the wire first', () => {
   });
 });
 
-describe('layout wraps into rows to fit the canvas', () => {
-  it('fits a frame narrower than the row, without overlaps and without cutting a loop', () => {
+describe('Tidy up never wraps', () => {
+  it('ignores the frame: one row, no overlaps, loops stay over their row', () => {
     const ship = wfOf(doc, 'ship')!;
     const pos = tidy(ship, estimatedSizes(ship), { width: 820, height: 700 });
     expect(layoutOverlaps(ship, pos)).toBe(false);
-    const ys = new Set(Object.values(pos).map((p) => Math.round(p.y / 200)));
-    expect(ys.size).toBeGreaterThan(1);
-    expect(Math.max(...Object.values(pos).map((p) => p.x))).toBeLessThan(820);
+    expect(Math.max(...Object.values(pos).map((p) => p.x))).toBeGreaterThan(820);
     for (const c of ship.connections.filter((x) => x.kind === 'loop')) expect(Math.abs(pos[c.from.step]!.y - pos[c.to.step]!.y)).toBeLessThan(150);
   });
 });

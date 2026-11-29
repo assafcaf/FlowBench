@@ -4,8 +4,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compile } from '@flowbench/core';
+import type { WorkflowFile } from '@flowbench/schema';
 import { KIT } from '../src/index.js';
-import { FB, cleanTemps, fb, git, gitRepo, run, writeFile } from './helpers.js';
+import { FB, REPO_ROOT, cleanTemps, fb, git, gitRepo, run, writeFile } from './helpers.js';
 
 afterAll(cleanTemps);
 
@@ -228,6 +230,27 @@ describe('halt, gate, reset-loop, abandon', () => {
     // a gate the manifest does not know: recorded as done
     fb(d, 'gate', id, 'ship.other-gate', 'ok');
     expect(fb(d, 'state', id).lines).toContain('STEP ship.other-gate done');
+  });
+
+  it('gate: a multi-word decision ("not-merged") from a compiled manifest records and routes', () => {
+    const f = JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
+    const ship = f.workflows.find((w) => w.id === 'ship')!;
+    const g = ship.steps.find((s) => s.id === 'approve-change')!;
+    if (g.kind !== 'gate') throw new Error('approve-change is not a gate');
+    g.decisions = ['merged', 'not-merged'];
+    for (const c of ship.connections) if (c.from.step === 'approve-change') c.from.port = c.from.port === 'approve' ? 'merged' : 'not-merged';
+    const r = compile(f, { kit: KIT, compilerVersion: '0.1.0' });
+    expect(r.ok, JSON.stringify(r.diagnostics)).toBe(true);
+    const d = kitRepo(r.manifest);
+    const id = start(d);
+    expect(fb(d, 'gate', id, 'ship.approve-change', 'not-merged', 'conflicts').lines).toEqual(['GATE ship.approve-change not-merged']);
+    expect(fb(d, 'state', id).lines).toContain('STEP ship.approve-change rejected');
+    expect(fb(d, 'state', id).lines).toContain('GATE ship.approve-change not-merged "conflicts"');
+    expect(fb(d, 'gate', id, 'ship.approve-change', 'merged').lines).toEqual(['GATE ship.approve-change merged']);
+    expect(fb(d, 'state', id).lines).toContain('STEP ship.approve-change done');
+    const bad = fb(d, 'gate', id, 'ship.approve-change', 'not_merged');
+    expect(bad.code).toBe(2);
+    expect(bad.err).toMatch(/use one of (merged, not-merged|not-merged, merged)/);
   });
 
   it('reset-loop clears the counter and the halt; abandon finishes the run', () => {

@@ -224,6 +224,15 @@ describe('connections', () => {
     expect(doc().workflows[0].connections.at(-1)).toMatchObject({ to: { step: 'done', port: 'change' } });
     expect(r.did).toContain('added input "change" (change) to "done"');
   });
+  it('a multi-word gate decision ("not-merged") is a port the tools connect', () => {
+    ok('update_step', { step: 'approve', set: { decisions: ['merged', 'not-merged'] } });
+    ok('connect', { from: 'code', to: 'tests' });
+    ok('connect', { from: 'tests.pass', to: 'approve' });
+    ok('connect', { from: 'approve.merged', to: 'done' });
+    ok('connect', { from: 'approve.not-merged', to: 'code', kind: 'loop', maxAttempts: 2 });
+    expect(doc().workflows[0].connections.at(-1)).toMatchObject({ kind: 'loop', from: { step: 'approve', port: 'not-merged' } });
+    expect(call('connect', { from: 'approve.not_merged', to: 'code', kind: 'loop', maxAttempts: 2 })).toMatchObject({ ok: false, validNames: ['merged', 'not-merged'] });
+  });
   it('connect picks the one input of the carried type', () => {
     ok('update_step', { step: 'code', set: { inputs: [{ name: 'request', artifact: 'request' }, { name: 'notes', artifact: 'report', required: false }] } });
     ok('connect', { from: 'code', to: 'tests' });

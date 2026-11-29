@@ -467,7 +467,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -490,7 +490,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -569,7 +569,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -592,7 +592,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -711,7 +711,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -734,7 +734,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -814,7 +814,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -837,7 +837,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -908,7 +908,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -931,7 +931,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -965,7 +965,7 @@
                       "type": "array",
                       "items": {
                         "type": "string",
-                        "pattern": "^[a-z][a-z0-9-]{0,47}$"
+                        "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                       }
                     },
                     "approvers": {
@@ -1004,7 +1004,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -1027,7 +1027,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -1088,7 +1088,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -1111,7 +1111,7 @@
                         "properties": {
                           "name": {
                             "type": "string",
-                            "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                            "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                           },
                           "artifact": {
                             "type": "string",
@@ -1188,7 +1188,7 @@
                     },
                     "port": {
                       "type": "string",
-                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                     }
                   },
                   "required": [
@@ -1205,7 +1205,7 @@
                     },
                     "port": {
                       "type": "string",
-                      "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                     }
                   },
                   "required": [
@@ -1225,7 +1225,7 @@
                 },
                 "forEach": {
                   "type": "string",
-                  "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                  "pattern": "^[a-z][a-z0-9_-]{0,47}$"
                 },
                 "fanOut": {
                   "type": "number"

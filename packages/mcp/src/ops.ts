@@ -10,6 +10,7 @@
  */
 import { workflowPorts } from '@flowbench/core';
 import {
+  PORT_RE,
   WORKFLOW_FORMAT,
   type AgentDef,
   type ArtifactType,
@@ -673,7 +674,7 @@ export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: Connect
           s.kind === 'check' ? ' A Script · pass/fail has fixed ports: in → pass, fail.' : s.kind === 'gate' && side === 'outputs' ? ' A Gate\'s outputs are its decisions.' : s.kind === 'workflow' ? ' A Workflow block\'s ports come from the nested workflow\'s Trigger and End.' : kind === 'loop' ? ' A loop goes back into an existing input.' : '';
         throw new ToolError(`"${s.id}" has no ${side === 'inputs' ? 'input' : 'output'} "${port}". Its ${side}: ${list(have.map((p) => p.name))}.${why}`, have.map((p) => p.name));
       }
-      if (!/^[a-z][a-z0-9_]{0,31}$/.test(port)) throw new ToolError(`"${port}" is not a port name: use lower-case letters, digits and underscores.`);
+      if (!PORT_RE.test(port)) throw new ToolError(`"${port}" is not a port name: use lower-case letters, digits, dashes and underscores, starting with a letter.`);
       if (known === undefined)
         throw new ToolError(`Neither end says what "${port}" carries. Pass artifact: one of ${list(namesOf(doc, 'artifact'))} (or add an artifact type first).`, namesOf(doc, 'artifact'));
       const arr = ((s as unknown as Record<string, Port[] | undefined>)[side] ??= []);

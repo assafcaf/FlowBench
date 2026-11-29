@@ -13,7 +13,7 @@
  *
  * Conventions
  * - Names and ids are slugs: /^[a-z][a-z0-9-]{0,47}$/ (they become file and agent names).
- * - Port names: /^[a-z][a-z0-9_]{0,31}$/.
+ * - Port names and gate decisions: /^[a-z][a-z0-9_-]{0,47}$/ (a decision is the gate output it becomes).
  * - All optional fields have a documented default; core applies defaults, never the editor.
  * - No timestamps anywhere in compile input or output (compile is deterministic).
  * - The zod schema in ./zod.ts must satisfy `z.ZodType<WorkflowFile>` (type test enforces it);
@@ -24,7 +24,7 @@
 
 /** A slug: lower-case letters, digits and dashes, starting with a letter, ≤ 48 chars. */
 export type Slug = string;
-/** A port name: lower-case letters, digits and underscores, ≤ 32 chars. */
+/** A port name (also a gate decision): lower-case letters, digits, dashes and underscores, starting with a letter, ≤ 48 chars. */
 export type PortName = string;
 
 export const WORKFLOW_FORMAT = 'flowbench.workflow/v1' as const;
@@ -314,7 +314,7 @@ export interface GateStep extends StepBase {
   /** What the human is asked, shown with the input artifacts. */
   question: string;
   /** Default ["approve", "reject"]. Each becomes an output port of the same name. */
-  decisions?: Slug[];
+  decisions?: PortName[];
   /** Names only, baked into prose ("Ask Dana or the tech lead"). Default: whoever runs it. */
   approvers?: string[];
 }
@@ -579,7 +579,7 @@ export interface ManifestGate {
   approvers: string[];
   /** `advances`: the decision moves the run on (its connection is not a loop); `fb.sh gate`
    *  records the gate `done` for it, else `rejected`. */
-  decisions: Array<{ decision: Slug; connection: Slug; to: Slug; advances: boolean }>;
+  decisions: Array<{ decision: PortName; connection: Slug; to: Slug; advances: boolean }>;
 }
 
 /* ════════════════════════════ 5 · Dressing (plan + lock) ════════════════════════════ */

@@ -41,7 +41,12 @@ import type {
 import { WORKFLOW_FORMAT } from './types.js';
 
 export const SLUG_RE = /^[a-z][a-z0-9-]{0,47}$/;
-export const PORT_RE = /^[a-z][a-z0-9_]{0,31}$/;
+/** Port names and gate decisions share one pattern: a gate's decisions are its output ports.
+ *  Lower-case letters, digits, dashes and underscores, starting with a letter, ≤ 48 chars. They
+ *  never become file names or shell variables (only fb.sh keys and values, which allow both). */
+export const PORT_RE = /^[a-z][a-z0-9_-]{0,47}$/;
+/** = PORT_RE: a decision ("not-merged") is the name of the gate output it becomes. */
+export const DECISION_RE = PORT_RE;
 /** Semver 2.0.0 (no leading "v"). */
 export const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
@@ -53,7 +58,7 @@ export const NAMESPACE_RE = /^(?:[a-z][a-z0-9-]{0,23})?$/;
 
 const slug = () => z.string().regex(SLUG_RE, 'must be a slug: lower-case letters, digits and dashes, starting with a letter');
 const portName = () =>
-  z.string().regex(PORT_RE, 'must be a port name: lower-case letters, digits and underscores, starting with a letter');
+  z.string().regex(PORT_RE, 'must be a port name: lower-case letters, digits, dashes and underscores, starting with a letter');
 
 export const BundledFileSchema = z.strictObject({
   path: z.string().min(1),
@@ -205,7 +210,7 @@ export const GateStepSchema = z.strictObject({
   ...stepBase,
   kind: z.literal('gate'),
   question: z.string(),
-  decisions: z.array(slug()).optional(),
+  decisions: z.array(z.string().regex(DECISION_RE, 'must be a decision name: lower-case letters, digits, dashes and underscores, starting with a letter')).optional(),
   approvers: z.array(z.string()).optional(),
 }) satisfies z.ZodType<GateStep>;
 

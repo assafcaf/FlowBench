@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { FileEntry, Manifest, WorkflowFile } from '@flowbench/schema';
-import { canonicalJson, compile, coversAllLines, sha256Hex, sourceHash, withoutLayout } from '../../src/index.js';
+import { canonicalJson, compile, coversAllLines, sha256Hex, sourceHash, validate, withoutLayout } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 
 const FIXTURES = fileURLToPath(new URL('../../../../fixtures/', import.meta.url));
@@ -215,6 +215,33 @@ describe('compile', () => {
       if (s.script) expect(tree.files.some((f) => f.target === s.script), s.script).toBe(true);
     }
     expect(manifest.params).toEqual([{ name: 'test_command', default: 'npm test' }]);
+  });
+
+  it('a multi-word gate decision ("not-merged") validates, compiles and lands in the manifest and the GATE line', () => {
+    const f = load('pad-like/workflow.json');
+    const ship = f.workflows.find((w) => w.id === 'ship')!;
+    const gate = ship.steps.find((s) => s.id === 'approve-change')!;
+    if (gate.kind !== 'gate') throw new Error('approve-change is not a gate');
+    gate.decisions = ['merged', 'not-merged'];
+    for (const c of ship.connections) {
+      if (c.from.step !== 'approve-change') continue;
+      c.from.port = c.from.port === 'approve' ? 'merged' : 'not-merged';
+    }
+    expect(validate(f).filter((d) => d.level === 'error')).toEqual([]);
+    const { tree, manifest } = run(f);
+    const g = manifest.workflows.find((w) => w.id === 'ship')!.gates.find((x) => x.step === 'approve-change')!;
+    expect(g.decisions).toEqual([
+      { decision: 'merged', connection: 'r10', to: 'done', advances: true },
+      { decision: 'not-merged', connection: 'r11', to: 'build', advances: false },
+    ]);
+    const line = manifest.workflows.find((w) => w.id === 'ship')!.steps.find((s) => s.id === 'approve-change')!.reportLine;
+    expect(new RegExp(line).test('GATE ship.approve-change not-merged')).toBe(true);
+    expect(new RegExp(line).test('GATE ship.approve-change not')).toBe(false);
+    const skill = tree.files.filter((x) => x.content.includes('fb.sh gate')).map((x) => x.content).join('\n');
+    expect(skill).toContain('not-merged');
+    // a bad decision name is refused by the schema, with the same rule as port names
+    gate.decisions = ['Not Merged', 'merged'];
+    expect(validate(f).some((d) => d.rule === 'S0' && /decision name/.test(d.message))).toBe(true);
   });
 
   it('writes a settings fragment that runs scripts only through fb.sh, plus the agents permissions', () => {

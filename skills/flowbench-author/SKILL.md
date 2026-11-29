@@ -67,5 +67,5 @@ plus a final newline, keep existing key order and `layout.positions`, and change
   items) runs the receiver once per item. Give every artifact that receiver writes a path with
   `{item}` (`.work/runs/{run}/diff-{item}.md`), or the instances overwrite each other (F18).
 - Each workflow needs a Trigger and an End; every step must be reachable from the Trigger.
-- Ids and names are slugs (`spec-writer`); port names use underscores (`test_report`).
+- Ids and names are slugs (`spec-writer`); port names and gate decisions may also use underscores (`test_report`, `not-merged`).
 - Do not invent block kinds, connection kinds or fields: the schema is strict (`get_schema`).

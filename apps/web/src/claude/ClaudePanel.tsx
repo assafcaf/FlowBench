@@ -20,19 +20,27 @@ const SUGGESTIONS = [
 
 /** The agent asks before running a tool; the person picks one of its options. */
 function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
+  const agentName = useChat((s) => s.agentName)?.split(' · ')[0];
   if (p.answer) {
     const o = p.options.find((x) => x.optionId === p.answer);
     return (
       <p className="x-note">
-        Asked: {p.title} → {o ? o.name : p.answer}
+        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Edit mode opened: the changes are in the draft.' : 'Kept read-only: nothing was changed.') : <>Asked: {p.title} → {o ? o.name : p.answer}</>}
       </p>
     );
   }
+  const edit = p.kind === 'edit-mode';
   return (
-    <div className="x-ask" role="group" aria-label="The agent asks">
-      <p>
-        The agent wants to: <strong>{p.title}</strong>
-      </p>
+    <div className={`x-ask${edit ? ' is-edit' : ''}`} role="group" aria-label="The agent asks">
+      {edit ? (
+        <p>
+          <strong>{agentName ?? 'The agent'} wants to change the workflow.</strong> It is locked. Open edit mode? The changes go into a draft you keep with Update workflow or throw away with Discard.
+        </p>
+      ) : (
+        <p>
+          The agent wants to: <strong>{p.title}</strong>
+        </p>
+      )}
       <div className="x-ask-acts">
         {p.options.map((o) => (
           <button key={o.optionId} type="button" className={`fb-btn is-small${o.kind.startsWith('allow') ? ' is-primary' : ''}`} onClick={() => void chatStore().getState().answer(p.id, o.optionId)}>

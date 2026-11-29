@@ -86,8 +86,8 @@ export function systemPrompt(readDirs: string[] = []): string {
     `The open workflow is the file "${OPEN_FILE}": pass file "${OPEN_FILE}" to every flowbench tool; it is not on disk. Change it only through the flowbench tools.`,
     reading,
     'Files the person attaches come inside <attachment name="..."> tags in their message (HTML arrives as its text).',
-    'The workflow is read-only until the person presses Edit in the panel; each message says which. Read-only: the edit tools refuse, so answer, explain, or say what you would change and ask them to press Edit.',
-    'After Edit, your changes go to a draft they watch on the canvas and apply with Update (or throw away with Discard); their saved workflow stays as it was until then. So make the change instead of asking whether to.',
+    'The workflow may be locked (each message says which). Locked, answer questions as they are; when the request needs a change, call the edit tools as usual: the person is asked in the panel to open edit mode, and your call goes on if they do. If they keep it read-only, the tool refuses: then say what you would change.',
+    'In edit mode your changes go to a draft they watch on the canvas and apply with Update (or throw away with Discard); their saved workflow stays as it was until then. So make the change instead of asking whether to.',
     'Ask only when the process itself is unclear (who approves, how many retries). They may have edited the workflow since your last turn: run describe before you edit.',
     'Work until validate reports valid: true when you changed the structure. Reply in a few short sentences: what you changed, and any problem left. No JSON in replies.',
     'Compiling to disk and dressing a repository are buttons in the editor, not your job.',
@@ -117,7 +117,7 @@ export function contextLine(req: TurnRequest): string {
   if (req.context?.workflow) parts.push(`the canvas shows workflow "${req.context.workflow}"`);
   const sel = req.context?.selection;
   if (sel) parts.push(`the selected ${sel.kind === 'step' ? 'block' : 'connection'} is "${sel.id}"`);
-  parts.push(canEdit(req) ? 'Edit is on: you may change the workflow (a draft until they press Update)' : 'the workflow is read-only: do not try to change it; ask them to press Edit if a change is needed');
+  parts.push(canEdit(req) ? 'Edit is on: you may change the workflow (a draft until they press Update)' : 'the workflow is locked: answer questions as they are; when the request needs a change, call the edit tools anyway: the person is asked to open edit mode, and your call goes on if they do');
   return `[Editor: ${parts.join('; ')}.]\n\n`;
 }
 
@@ -153,7 +153,20 @@ export async function runTurn(req: TurnRequest, o: TurnOptions): Promise<void> {
   const readDirs = o.readDirs ?? [];
   const cwd = readDirs[0] ?? emptyDir();
   const store = memoryStore(req.doc, (doc) => o.emit({ type: 'doc', doc }));
-  const { token, release } = bindTools({ store, emit: o.emit, cwd: REPO_DIR, canEdit: canEdit(req) });
+  const editId = `${o.turnId ?? 't'}-edit`;
+  const { token, release } = bindTools({
+    store,
+    emit: o.emit,
+    cwd: REPO_DIR,
+    canEdit: canEdit(req),
+    // Locked and the agent wants to change something: ask the person to open edit mode, in the answer.
+    askEdit: async () => {
+      o.emit({ type: 'permission', id: editId, title: 'change the workflow', kind: 'edit-mode', options: [{ optionId: 'open', name: 'Open edit mode and continue', kind: 'allow_once' }, { optionId: 'keep', name: 'Keep read-only', kind: 'reject_once' }] });
+      const choice = await o.askPermission(editId);
+      o.emit({ type: 'permission-done', id: editId, ...(choice ? { optionId: choice } : {}) });
+      return choice === 'open';
+    },
+  });
   try {
     await runAcpTurn({
       agent,

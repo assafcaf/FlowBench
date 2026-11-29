@@ -41,7 +41,8 @@ export interface ChatMessage {
   /** What the turn cost, when the agent reports it. */
   costUsd?: number;
   /** A question from the agent before it runs a tool. */
-  permission?: { id: string; title: string; options: PermissionOptionView[]; answer?: string };
+  /** kind "edit-mode": locked, and the agent wants to change the workflow (open edit mode?). */
+  permission?: { id: string; title: string; kind?: string; options: PermissionOptionView[]; answer?: string };
   /** Short notes from the agent or the server (a refused read, a compaction). */
   notices?: string[];
   running?: boolean;
@@ -202,6 +203,9 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
       },
       setAvailable: (available, readDirs = [], agentName) => set({ available, readDirs, ...(agentName ? { agentName } : {}) }),
       answer: async (id, optionId) => {
+        // Opening edit mode from the answer: the draft opens first, so the edits that follow land in it.
+        const asked = get().messages.find((m) => m.permission?.id === id)?.permission;
+        if (asked?.kind === 'edit-mode' && optionId === 'open' && !ed().getState().draft) ed().getState().startDraft();
         set((s) => ({ messages: s.messages.map((m) => (m.permission?.id === id ? { ...m, permission: { ...m.permission, answer: optionId ?? '(cancelled)' } } : m)) }));
         await answerFn(id, optionId).catch(() => undefined);
       },
@@ -265,7 +269,7 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
           else if (e.type === 'doc') {
             ed().getState().applyAgent(e.doc, turn);
             patchLast((m) => ({ ...m, changed: true }));
-          } else if (e.type === 'permission') patchLast((m) => ({ ...m, permission: { id: e.id, title: e.title, options: e.options } }));
+          } else if (e.type === 'permission') patchLast((m) => ({ ...m, permission: { id: e.id, title: e.title, ...(e.kind ? { kind: e.kind } : {}), options: e.options } }));
           else if (e.type === 'permission-done') patchLast((m) => (m.permission?.id === e.id && !m.permission.answer ? { ...m, permission: { ...m.permission, answer: e.optionId ?? '(cancelled)' } } : m));
           else if (e.type === 'usage') {
             if (e.costUsd !== undefined) patchLast((m) => ({ ...m, costUsd: e.costUsd }));

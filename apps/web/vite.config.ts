@@ -34,7 +34,17 @@ function claudePanel(): Plugin {
         }
         if (req.url.startsWith('/__flowbench/claude/turn')) {
           running++;
-          res.on('close', () => running--);
+          let ended = false;
+          const end = () => {
+            if (ended) return;
+            ended = true;
+            running = Math.max(0, running - 1);
+          };
+          res.once('finish', end);
+          res.once('close', end);
+          req.once('close', () => {
+            if (res.writableEnded) end();
+          });
         }
         handler ??= server.ssrLoadModule('@flowbench/studio').then((m) => m.claudeMiddleware(model ? { model } : {}));
         handler.then((h) => h(req, res, next)).catch(next);

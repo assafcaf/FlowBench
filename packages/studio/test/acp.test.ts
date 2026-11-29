@@ -129,12 +129,21 @@ describe('ACP turn with a fake agent', () => {
     expect(JSON.stringify(log.prompts[0])).not.toContain('<instructions>');
   });
 
-  it('read-only until the person presses Edit: edit tools refuse and nothing changes', async () => {
+  it('locked: an edit asks to open edit mode; "keep" refuses and nothing changes', async () => {
     const log: FakeLog = { newSessions: 0, resumed: [], setModel: [], prompts: [], mcp: [] };
-    const events = await turn(fakeAgent(log, { http: true, resume: true }), { mode: 'ask' });
+    const events = await turn(fakeAgent(log, { http: true, resume: true }), { mode: 'ask' }, 'keep');
+    expect(events.find((e) => e.type === 'permission')).toMatchObject({ id: 't1-edit', kind: 'edit-mode', options: [{ optionId: 'open' }, { optionId: 'keep' }] });
     expect(events.filter((e) => e.type === 'doc')).toEqual([]);
     expect(events.find((e) => e.type === 'tool')).toMatchObject({ name: 'set_harness', ok: false, error: READ_ONLY });
-    expect(JSON.stringify(log.prompts[0])).toContain('the workflow is read-only');
+    expect(JSON.stringify(log.prompts[0])).toContain('the workflow is locked');
+  });
+
+  it('locked: "Open edit mode and continue" lets the same call go on', async () => {
+    const log: FakeLog = { newSessions: 0, resumed: [], setModel: [], prompts: [], mcp: [] };
+    const events = await turn(fakeAgent(log, { http: true, resume: true }), { mode: 'ask' }, 'open');
+    expect(events.find((e) => e.type === 'permission-done')).toMatchObject({ id: 't1-edit', optionId: 'open' });
+    expect(events.find((e) => e.type === 'tool')).toMatchObject({ name: 'set_harness', ok: true });
+    expect((events.filter((e) => e.type === 'doc').at(-1) as Extract<StudioEvent, { type: 'doc' }>).doc.harness.description).toBe('Set by the fake agent');
   });
 
   it('asks the person before other tools and passes the answer on', async () => {

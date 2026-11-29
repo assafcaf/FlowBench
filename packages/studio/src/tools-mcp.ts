@@ -21,10 +21,12 @@ export interface ToolBinding {
   cwd: string;
   /** False until the person presses Edit: tools that change the workflow refuse. */
   canEdit: boolean;
+  /** Locked, an edit tool asks the person to open edit mode; true = opened, the call goes on. */
+  askEdit?: () => Promise<boolean>;
 }
 
 /** What an edit tool answers while the workflow is read-only. */
-export const READ_ONLY = 'The workflow is read-only: the person has not pressed Edit in the agent panel. Do not retry. Tell them what you would change and ask them to press Edit.';
+export const READ_ONLY = 'The workflow stays read-only: the person chose not to open edit mode. Do not retry. Tell them what you would change; they can press Edit and ask again.';
 
 const live = new Map<string, ToolBinding>();
 let calls = 0;
@@ -36,16 +38,25 @@ export function bindTools(b: ToolBinding): { token: string; release: () => void 
   return { token, release: () => live.delete(token) };
 }
 
+/** One question per turn, however many edit calls arrive at once. */
+const asked = new WeakMap<ToolBinding, Promise<boolean>>();
+function askOnce(b: ToolBinding): Promise<boolean> {
+  let p = asked.get(b);
+  if (!p) asked.set(b, (p = b.askEdit!()));
+  return p;
+}
+
 export function buildServer(b: ToolBinding): McpServer {
   const server = new McpServer(
     { name: MCP_NAME, version: '0.1.0' },
-    { instructions: `The open workflow is the file "workflow.json": pass file "workflow.json" to every tool. ${b.canEdit ? "Every edit appears on the person's canvas at once, in a draft they apply with Update." : 'It is read-only now: edit tools refuse until the person presses Edit.'}` },
+    { instructions: `The open workflow is the file "workflow.json": pass file "workflow.json" to every tool. ${b.canEdit ? "Every edit appears on the person's canvas at once, in a draft they apply with Update." : 'It is locked now: when a change is needed, just call the edit tool; the person is asked to open edit mode, and the call goes on if they do.'}` },
   );
   for (const t of TOOLS.filter((x) => !DISK_ONLY.has(x.name))) {
     server.registerTool(
       t.name,
       { title: t.title, description: t.description, inputSchema: t.input, annotations: { title: t.title, readOnlyHint: t.readOnly, openWorldHint: false } },
-      (args: Record<string, unknown>) => {
+      async (args: Record<string, unknown>) => {
+        if (!t.readOnly && !b.canEdit && b.askEdit) b.canEdit = await askOnce(b);
         const r = !t.readOnly && !b.canEdit ? { ok: false, error: READ_ONLY } : callTool({ cwd: b.cwd, store: b.store }, t.name, args);
         b.emit({
           type: 'tool',

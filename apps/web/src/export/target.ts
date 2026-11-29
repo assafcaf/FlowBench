@@ -1,7 +1,7 @@
 /** Dress planning in the browser: a TargetSnapshot from a folder picked read-only (Chromium) or a
  *  sample repo, a pasted `flowbench dress --dry-run --json` plan, the plan's display order and the
  *  branch + PR text for applying it. planDress itself is core's; nothing here writes a repo. */
-import { CLAUDE_MD_PATH, GITIGNORE_PATH, LEGACY_BASE_DIR, LEGACY_BASE_DIR_03, LEGACY_LOCK_PATH, LOCK_PATH, SETTINGS_PATH, basePath, extraPathsToRead, planDress } from '@flowbench/core';
+import { normalizeLock, CLAUDE_MD_PATH, GITIGNORE_PATH, LEGACY_BASE_DIR, LEGACY_BASE_DIR_03, LEGACY_LOCK_PATH, LOCK_PATH, SETTINGS_PATH, basePath, extraPathsToRead, planDress } from '@flowbench/core';
 import type { DressAction, DressLock, DressOptions, DressPlan, DressStep, FileTree, TargetSnapshot } from '@flowbench/schema';
 
 /** Every target path the planner may look at for this harness and an optional previous lock. */
@@ -49,7 +49,8 @@ function parseLock(text: string | undefined): DressLock | undefined {
   if (!text) return undefined;
   try {
     const v = JSON.parse(text) as DressLock;
-    return v && typeof v === 'object' && v.harness && Array.isArray(v.files) ? v : undefined;
+    // v1 (Claude only) and v2 (several targets, merges) both read as v2.
+    return v && typeof v === 'object' && v.harness && Array.isArray(v.files) ? normalizeLock(v) : undefined;
   } catch {
     return undefined;
   }

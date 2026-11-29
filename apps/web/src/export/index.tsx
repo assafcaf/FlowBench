@@ -12,6 +12,8 @@ import type { MountProps } from '../shell/mounts';
 import { href } from '../store/route';
 import { Button } from '../ui/controls';
 import { ProblemList } from '../validate/ProblemList';
+import { OWNER_TITLE, TARGET_NAME, targetIds } from '../targets/targets';
+import { normalizeLock, ownerOf } from '@flowbench/core';
 import { compileDoc, lineDiff, shortHash } from '../preview/compile';
 import { ACTION, branchName, orderSteps, parsePlan, planFor, planSummary, prText, sampleSnapshot, snapshotFromDir, writes, type DirLike } from './target';
 import { download, formatBytes, zipName, zipTree } from './zip';
@@ -28,9 +30,13 @@ export function DressExport({ doc, diagnostics, hasErrors }: MountProps) {
         </div>
       </div>
     );
-  const tree = compileDoc(doc).tree!;
+  const targets = targetIds(doc);
+  const tree = compileDoc(doc, undefined, targets).tree!;
   return (
     <div className="fb-dx" data-mount="export" data-hash={tree.hash}>
+      <p className="fb-note x-targets">
+        For {targets.map((t) => TARGET_NAME[t]).join(', ')}. Change the targets in the root workflow's settings.
+      </p>
       <DownloadBand tree={tree} name={doc.harness.name} version={doc.harness.version} />
       <Dress tree={tree} name={doc.harness.name} version={doc.harness.version} />
     </div>
@@ -213,7 +219,12 @@ function Target({ tree, dir, onPlan }: { tree: FileTree; dir: string; onPlan: (p
 }
 
 function Plan({ tree, plan, source, onApply }: { tree: FileTree; plan: DressPlan; source: Source | null; onApply: () => void }) {
-  const rows = useMemo(() => orderSteps(plan.steps), [plan]);
+  const rows = useMemo(() => {
+    const o = orderSteps(plan.steps);
+    const rank = (p: string) => { const w = ownerOf(p); return w === 'shared' ? 0 : ['claude', 'codex', 'pi'].indexOf(w) + 1 || 9; };
+    return o.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r.path) - rank(b.r.path) || a.i - b.i).map((x) => x.r);
+  }, [plan]);
+  const multiOwner = new Set(rows.map((r) => ownerOf(r.path))).size > 1;
   const [open, setOpen] = useState<string | null>(() => rows.find((r) => r.action === 'conflict')?.path ?? rows.find(writes)?.path ?? null);
   const stale = plan.harness.hash !== tree.hash;
   const conflicts = plan.summary.conflict ?? 0;
@@ -225,7 +236,7 @@ function Plan({ tree, plan, source, onApply }: { tree: FileTree; plan: DressPlan
       <div className="x-psum">
         <span className="x-where">
           {where}
-          {plan.previous ? <span className="x-prev"> · dressed with {plan.previous.version}</span> : null}
+          {plan.previous ? <span className="x-prev"> · dressed with {plan.previous.version}{snap?.lock ? ` for ${normalizeLock(snap.lock).targets.map((t) => OWNER_TITLE(t)).join(', ')}` : ''}</span> : null}
         </span>
         {planSummary(plan).map(({ action, n }) => (
           <span key={action} className={`x-act is-${ACTION[action].tone}`}>
@@ -249,8 +260,9 @@ function Plan({ tree, plan, source, onApply }: { tree: FileTree; plan: DressPlan
       ))}
       <div className="x-pbody">
         <ul className="x-rows" aria-label="Plan">
-          {rows.map((r) => (
+          {rows.map((r, i) => (
             <li key={r.path}>
+              {multiOwner && (i === 0 || ownerOf(rows[i - 1]!.path) !== ownerOf(r.path)) ? <div className="x-owner">{OWNER_TITLE(ownerOf(r.path))}</div> : null}
               <button type="button" className={`x-row${open === r.path ? ' is-on' : ''}`} onClick={() => setOpen(r.path)} title={r.reason}>
                 <span className={`x-act is-${ACTION[r.action].tone}`}>
                   <b aria-hidden>{ACTION[r.action].glyph}</b>

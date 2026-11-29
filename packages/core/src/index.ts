@@ -5,3 +5,4 @@ export * from './validate/index.js';
 export * from './dress/index.js';
 export { targetOf, policyOf, ownerOf, PAYLOAD_DIRS, PAYLOAD_FILES } from './dress/layout.js';
 export { compile, resolveTargets, targetConfigs, parseTargetList, isTargetId, type ResolvedTarget } from './compile/index.js';
+export { modelFor } from './compile/targets/exec.js';

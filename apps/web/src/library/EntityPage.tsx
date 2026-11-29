@@ -12,6 +12,7 @@ import { Empty } from '../ui/controls';
 import { Markdown } from '../ui/Markdown';
 import { ENTITY, type EntityKind } from '../ui/types';
 import { EntityForm } from './EntityForm';
+import { FROM_WORDS, TARGET_NAME, modelOn, targetsOf } from '../targets/targets';
 import { ArtifactStructure, CLAUDE_TOOLS, CompiledAgentFile, CompiledFile, DelegatedCallout, FilesView, ScriptPeek, modelWords, scriptTarget } from './content';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
@@ -29,6 +30,8 @@ const chips = (kind: EntityKind, xs: string[] | undefined) => (xs?.length ? <spa
 
 function AgentView({ a }: { a: AgentDef }) {
   const rules = useEditor((s) => s.doc.library.rules);
+  const doc = useEditor((s) => s.doc);
+  const targets = targetsOf(doc);
   const applying = rules.filter((r) => !a.rules?.includes(r.name) && (r.appliesTo === '*' || r.appliesTo.includes(a.name)));
   const own = (a.rules ?? []).map((n) => rules.find((r) => r.name === n) ?? { name: n, text: '', appliesTo: [] as Slug[] });
   return (
@@ -43,6 +46,16 @@ function AgentView({ a }: { a: AgentDef }) {
           <Row label="Model">
             <Token>{a.model ?? 'inherit'}</Token> <span className="x-via">{modelWords(a.model)}</span>
           </Row>
+          {targets.length > 1 || targets[0]?.id !== 'claude'
+            ? targets.map((t) => {
+                const m = modelOn(a, t);
+                return (
+                  <Row key={t.id} label={`On ${TARGET_NAME[t.id]}`}>
+                    {m.model ? <Token>{m.model}</Token> : <span className="x-none">{m.from === 'session' ? 'inherit' : 'default'}</span>} <span className="x-via">from {FROM_WORDS[m.from]}</span>
+                  </Row>
+                );
+              })
+            : null}
           {a.effort ? <Row label="Effort">{a.effort}</Row> : null}
           {a.limits?.maxTurns ? <Row label="Max turns">{a.limits.maxTurns}</Row> : null}
         </dl>

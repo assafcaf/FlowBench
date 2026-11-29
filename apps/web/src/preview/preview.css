@@ -110,3 +110,16 @@
 .fb-cp .x-came .fb-chiprow { flex-wrap: nowrap; overflow: hidden; min-width: 0; }
 .fb-cp .x-oc.is-quiet { border-color: transparent; background: none; color: var(--fg-3); }
 .fb-cp .x-oc.is-quiet .x-g { display: none; }
+
+/* Targets: switcher above the tree, "Degrades" list under the block strip */
+.fb-cp .x-tswitch { padding: 4px 12px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.fb-cp .x-tswitch .fb-seg { flex-wrap: wrap; }
+.fb-cp .x-degrades { border-bottom: 1px solid var(--line); padding: 0 16px; background: var(--bg); }
+.fb-cp .x-degrades > summary { display: flex; align-items: center; gap: 10px; height: 34px; cursor: pointer; list-style: none; font-size: 13px; }
+.fb-cp .x-degrades > summary::-webkit-details-marker { display: none; }
+.fb-cp .x-degrades > summary .x-l { font-weight: 600; }
+.fb-cp .x-degrades .x-dn { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--done-bg); color: var(--done-fg); }
+.fb-cp .x-degrades .x-dn.has { background: var(--needs-bg); color: var(--needs-fg); }
+.fb-cp .x-degrades .x-hint { margin-left: auto; color: var(--fg-3); font-size: 12px; }
+.fb-cp .x-degrades .x-dt { padding: 4px 0 10px; }
+.fb-cp .x-degrades .x-dt h4 { margin: 6px 0 4px; font-size: 12px; color: var(--fg-2); }

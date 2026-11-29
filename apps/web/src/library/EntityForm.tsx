@@ -1,6 +1,7 @@
 /** Form mode of an entity page. Fields that reference another entity show a picker. */
-import type { AgentDef, ArtifactType, Effort, RuleDef, ScriptDef, SkillDef, Slug } from '@flowbench/schema';
-import { editor } from '../store/editor';
+import type { AgentDef, ArtifactType, Effort, RuleDef, ScriptDef, SkillDef, Slug, TargetId } from '@flowbench/schema';
+import { FROM_WORDS, TARGET_NAME, modelOn, targetsOf } from '../targets/targets';
+import { editor, useEditor } from '../store/editor';
 import { entityOf, removeEntity, renameEntity, slugify, uniqueName, entitiesOf, usagesOf, type AnyEntity } from '../store/ops';
 import { entityHref, href } from '../store/route';
 import { Chip } from '../ui/Chip';
@@ -94,6 +95,33 @@ function ScriptPick({ value, onPick, onClear, title }: { value: Slug | undefined
   );
 }
 
+/** An agent's own model on one target (models[target]); empty = use the target's model map. */
+function setAgentModel(e: AgentDef, id: TargetId, v: string) {
+  const m = { ...(e.models ?? {}) };
+  if (v.trim()) m[id] = v.trim();
+  else delete m[id];
+  if (Object.keys(m).length) e.models = m;
+  else delete e.models;
+}
+
+/** One "Model on <target>" row per enabled target, with what it resolves to and why. */
+function TargetModels({ a, onSet }: { a: AgentDef; onSet: (id: TargetId, v: string) => void }) {
+  const targets = targetsOf(useEditor((s) => s.doc));
+  if (targets.length === 1 && targets[0]!.id === 'claude') return null;
+  return (
+    <div className="fb-tmodels">
+      {targets.map((t) => {
+        const r = modelOn(a, t);
+        return (
+          <Field key={t.id} label={`Model on ${TARGET_NAME[t.id]}`} hint={`${r.model ? `Runs ${r.model}` : r.from === 'session' ? 'Inherits the session model' : "Runs the CLI's default"}: from ${FROM_WORDS[r.from]}.`}>
+            <TextInput mono value={a.models?.[t.id] ?? ''} placeholder={t.id === 'claude' ? 'same as Model' : 'from the target’s model map'} onChange={(v) => onSet(t.id, v)} />
+          </Field>
+        );
+      })}
+    </div>
+  );
+}
+
 function AgentForm({ a }: { a: AgentDef }) {
   const n = a.name;
   const ed = (fn: (e: AgentDef) => void, key?: string) => editEntity('agent', n, fn, key);
@@ -124,6 +152,7 @@ function AgentForm({ a }: { a: AgentDef }) {
             <TextInput mono value={model} onChange={(v) => ed((e) => (e.model = v), 'model')} />
           </Field>
         ) : null}
+        <TargetModels a={a} onSet={(id, v) => ed((e) => setAgentModel(e, id, v), `models/${id}`)} />
         <Field label="Effort">
           <Segmented<Effort | ''>
             small

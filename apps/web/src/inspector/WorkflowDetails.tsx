@@ -5,8 +5,60 @@ import { slugify, wfOf } from '../store/ops';
 import { Field, ReadOnly, Section, Segmented, TextArea, TextInput } from '../ui/controls';
 import { STEP, PALETTE } from '../ui/types';
 import { AddButton } from './common';
+import { TARGET_BLURB, TARGET_IDS, TARGET_NAME, aliasesInUse, setTargetModel, targetsOf, toggleTarget } from '../targets/targets';
 
 const edit = (fn: (d: WorkflowFile) => void, key?: string) => editor().getState().edit(fn, key);
+
+/** Which coding agents the harness compiles for, and each exec target's model map. */
+function TargetsSection({ doc }: { doc: WorkflowFile }) {
+  const on = targetsOf(doc);
+  const ids = on.map((t) => t.id);
+  const aliases = aliasesInUse(doc);
+  return (
+    <Section title="Targets">
+      <p className="x-h fb-targets-h">The coding agents this harness compiles for. Dressing a repo writes each one&apos;s files; Compile shows what each gets.</p>
+      <div className="fb-targets" role="group" aria-label="Targets">
+        {TARGET_IDS.map((id) => {
+          const checked = ids.includes(id);
+          const last = checked && ids.length === 1;
+          return (
+            <label key={id} className={`fb-tchip${checked ? ' is-on' : ''}`} title={last ? 'At least one target stays on' : TARGET_BLURB[id]}>
+              <input type="checkbox" checked={checked} disabled={last} onChange={(e) => edit((d) => toggleTarget(d, id, e.target.checked))} />
+              {TARGET_NAME[id]}
+            </label>
+          );
+        })}
+      </div>
+      {on.map((t) => (
+        <div key={t.id} className="fb-target">
+          <div className="x-top">
+            <b>{TARGET_NAME[t.id]}</b>
+            <span className="x-orch" title={t.orchestration === 'native' ? 'The orchestrator dispatches agent steps itself' : 'Agent steps run as separate CLI runs through fb.sh dispatch'}>
+              {t.orchestration === 'native' ? 'native subagents' : 'exec (fb.sh dispatch)'}
+            </span>
+          </div>
+          {t.id !== 'claude' && aliases.length ? (
+            <table className="fb-modelmap">
+              <caption>Model map: the agents&apos; model → the {TARGET_NAME[t.id]} model</caption>
+              <tbody>
+                {aliases.map((a) => (
+                  <tr key={a}>
+                    <th scope="row">
+                      <code>{a}</code>
+                    </th>
+                    <td>
+                      <TextInput mono value={t.models[a] ?? ''} placeholder={t.id === 'pi' ? `${a} (matched as a pattern)` : "the CLI's default"} onChange={(v) => edit((d) => setTargetModel(d, t.id, a, v), `t/${t.id}/${a}`)} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </div>
+      ))}
+    </Section>
+  );
+}
 
 export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
   const w = wfOf(doc, wf);
@@ -50,6 +102,7 @@ export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
           </Field>
         </Section>
       ) : null}
+      {isRoot ? <TargetsSection doc={doc} /> : null}
       {isRoot ? (
         <Section title="Params">
           <ul className="fb-params">

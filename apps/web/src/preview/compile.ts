@@ -1,7 +1,7 @@
 /** The compile side of the preview, without React: compile cached on the source hash, the
  *  "last compile" baseline for +/~/- markers, the display tree, origin labels and a line diff.
  *  The kit comes from one import (switch it here only). */
-import { compile, diffTrees, originKey, sourceHash, type TreeDiff, type TreeDiffEntry } from '@flowbench/core';
+import { compile, diffTrees, originKey, ownerOf, sourceHash, type TreeDiff, type TreeDiffEntry } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import type { CompileResult, FileEntry, FileTree, KitFiles, Origin, Slug, WorkflowFile } from '@flowbench/schema';
 
@@ -13,11 +13,11 @@ const cache = new Map<string, CompileResult>();
 
 /** compile(doc, {kit: KIT}) memoised by sourceHash(doc) (layout excluded, so moving blocks
  *  never recompiles). The same call the CLI makes, so the tree and its hash are the CLI's. */
-export function compileDoc(doc: WorkflowFile, kit: KitFiles = KIT): CompileResult {
-  const key = `${kit.version}:${sourceHash(doc)}`;
+export function compileDoc(doc: WorkflowFile, kit: KitFiles = KIT, targets?: string[]): CompileResult {
+  const key = `${kit.version}:${sourceHash(doc)}:${targets?.join(',') ?? ''}`;
   const hit = cache.get(key);
   if (hit) return hit;
-  const r = compile(doc, { kit, compilerVersion: COMPILER_VERSION });
+  const r = compile(doc, { kit, compilerVersion: COMPILER_VERSION, ...(targets?.length ? { targets } : {}) });
   cache.set(key, r);
   if (cache.size > 6) cache.delete(cache.keys().next().value!);
   return r;
@@ -95,7 +95,13 @@ export interface TreeDir {
 const shownOf = (f: Pick<FileEntry, 'path' | 'target'>) => f.target ?? f.path;
 
 /** Group files under two roots: what lands in the repo (target paths) and what stays in the harness. */
-export function displayTree(tree: FileTree, diff: TreeDiff, before?: FileTree): { repo: TreeDir; harness: TreeDir; files: TreeFile[] } {
+/** One section of the repo files: "shared" (every target uses it) or one target's own. */
+export interface OwnerGroup {
+  owner: string;
+  dir: TreeDir;
+}
+
+export function displayTree(tree: FileTree, diff: TreeDiff, before?: FileTree): { repo: TreeDir; harness: TreeDir; files: TreeFile[]; groups: OwnerGroup[] } {
   const marks = new Map<string, TreeDiffEntry>(diff.entries.map((e) => [e.path, e]));
   const files: TreeFile[] = tree.files.map((f) => {
     const shown = shownOf(f);
@@ -128,7 +134,29 @@ export function displayTree(tree: FileTree, diff: TreeDiff, before?: FileTree): 
   };
   sort(repo);
   sort(harness);
-  return { repo, harness, files };
+  // The same repo files again, by owner: shared first, then each target (each file once).
+  const byOwner = new Map<string, TreeDir>();
+  for (const f of files) {
+    const isRepo = f.entry ? !!f.entry.target : f.shown !== f.path;
+    if (!isRepo) continue;
+    const owner = ownerOf(f.shown);
+    let d: TreeDir | undefined = byOwner.get(owner);
+    if (!d) byOwner.set(owner, (d = root(owner)));
+    for (const p of f.shown.split('/').slice(0, -1)) {
+      let n: TreeDir | undefined = d.dirs.find((x) => x.name === p);
+      if (!n) d.dirs.push((n = { name: p, key: `${d.key}/${p}`, dirs: [], files: [] }));
+      d = n;
+    }
+    d.files.push(f);
+  }
+  const rank = (o: string) => (o === 'shared' ? 0 : ['claude', 'codex', 'pi'].indexOf(o) + 1 || 9);
+  const groups = [...byOwner.entries()]
+    .sort(([a], [b]) => rank(a) - rank(b))
+    .map(([owner, dir]) => {
+      sort(dir);
+      return { owner, dir };
+    });
+  return { repo, harness, files, groups };
 }
 
 export function marksIn(d: TreeDir): Record<'+' | '~' | '-', number> {

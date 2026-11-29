@@ -171,38 +171,90 @@ export function trackVersions(store: StoreApi<EditorState>, onKeep: (list: Saved
   });
 }
 
-/** How many things the draft changed: blocks and connections added, removed or changed,
- *  workflows added, removed or renamed, Library entries, project settings. Moving blocks only
- *  counts as one change. */
-export function changeCount(a: WorkflowFile, b: WorkflowFile): number {
-  if (a === b) return 0;
-  let n = 0;
-  const diff = <T extends { id?: string; name?: string }>(xs: T[], ys: T[], key: (x: T) => string) => {
-    const ma = new Map(xs.map((x) => [key(x), JSON.stringify(x)]));
-    const mb = new Map(ys.map((y) => [key(y), JSON.stringify(y)]));
-    let c = 0;
-    for (const [k, v] of mb) if (ma.get(k) !== v) c++;
-    for (const k of ma.keys()) if (!mb.has(k)) c++;
-    return c;
-  };
-  let layout = false;
+/** One change in a draft, as the draft chip's menu lists it: what, in words, and where it is. */
+export interface DraftChange {
+  /** "Added Plan", "Changed planner", "Project settings". */
+  label: string;
+  /** Where it lives now (a workflow, a block, a wire, a Library entry, the settings), if anywhere. */
+  to:
+    | { kind: 'workflow'; workflow: string }
+    | { kind: 'step'; workflow: string; step: string }
+    | { kind: 'wire'; workflow: string; wire: string }
+    | { kind: 'entity'; collection: keyof WorkflowFile['library']; name: string }
+    | { kind: 'settings' }
+    | null;
+}
+
+const same = (x: unknown, y: unknown) => JSON.stringify(x) === JSON.stringify(y);
+
+/**
+ * What the draft changed, one row per thing a person did (round 4): a block added, removed or
+ * changed; a connection added, removed or changed, unless it only follows a block change (the
+ * wires of an added or removed block, or the wire a block was inserted on); a workflow added,
+ * removed or renamed; a Library entry; the project settings. Moving blocks (layout) is not a
+ * change, and the harness version Save version bumps is not one either. Adding then deleting a
+ * block leaves nothing.
+ */
+export function draftChanges(a: WorkflowFile, b: WorkflowFile): DraftChange[] {
+  if (a === b) return [];
+  const out: DraftChange[] = [];
   const aw = new Map(a.workflows.map((w) => [w.id, w]));
   for (const w of b.workflows) {
     const o = aw.get(w.id);
     if (!o) {
-      n++;
+      out.push({ label: `Added ${w.name}`, to: { kind: 'workflow', workflow: w.id } });
       continue;
     }
     if (o === w) continue;
-    n += diff(o.steps, w.steps, (x) => x.id) + diff(o.connections, w.connections, (x) => x.id);
-    if (o.name !== w.name || o.description !== w.description) n++;
-    if (JSON.stringify(o.layout) !== JSON.stringify(w.layout)) layout = true;
+    if (o.name !== w.name || o.description !== w.description) out.push({ label: o.name !== w.name ? `Renamed ${o.name} to ${w.name}` : `Described ${w.name}`, to: { kind: 'workflow', workflow: w.id } });
+    const sa = new Map(o.steps.map((x) => [x.id, x]));
+    const sb = new Map(w.steps.map((x) => [x.id, x]));
+    const added = new Set([...sb.keys()].filter((k) => !sa.has(k)));
+    const removed = new Set([...sa.keys()].filter((k) => !sb.has(k)));
+    for (const x of w.steps) {
+      const was = sa.get(x.id);
+      if (!was) out.push({ label: `Added ${x.name}`, to: { kind: 'step', workflow: w.id, step: x.id } });
+      else if (!same(was, x)) out.push({ label: `Changed ${x.name}`, to: { kind: 'step', workflow: w.id, step: x.id } });
+    }
+    for (const x of o.steps) if (removed.has(x.id)) out.push({ label: `Removed ${x.name}`, to: { kind: 'workflow', workflow: w.id } });
+    // Connections: only the ones no block change explains.
+    const ca = new Map(o.connections.map((c) => [c.id, c]));
+    const cb = new Map(w.connections.map((c) => [c.id, c]));
+    const touches = (c: { from: { step: string }; to: { step: string } }) => added.has(c.from.step) || added.has(c.to.step) || removed.has(c.from.step) || removed.has(c.to.step);
+    const nameOf = (id: string) => (sb.get(id) ?? sa.get(id))?.name ?? id;
+    const wireWords = (c: { from: { step: string }; to: { step: string } }) => `${nameOf(c.from.step)} → ${nameOf(c.to.step)}`;
+    // A block inserted on a wire: the old wire's ends now reach the new block.
+    const spliced = (c: { from: { step: string }; to: { step: string } }) =>
+      [...added].some((s) => w.connections.some((x) => x.from.step === c.from.step && x.to.step === s) && w.connections.some((x) => x.from.step === s && x.to.step === c.to.step));
+    for (const c of w.connections) {
+      const was = ca.get(c.id);
+      if (touches(c)) continue;
+      if (!was) out.push({ label: `Connected ${wireWords(c)}`, to: { kind: 'wire', workflow: w.id, wire: c.id } });
+      else if (!same(was, c)) out.push({ label: `Changed ${wireWords(c)}`, to: { kind: 'wire', workflow: w.id, wire: c.id } });
+    }
+    for (const c of o.connections) if (!cb.has(c.id) && !touches(c) && !spliced(c)) out.push({ label: `Disconnected ${wireWords(c)}`, to: { kind: 'workflow', workflow: w.id } });
   }
-  for (const w of a.workflows) if (!b.workflows.some((x) => x.id === w.id)) n++;
-  for (const k of Object.keys(b.library) as Array<keyof WorkflowFile['library']>) n += diff<{ name: string }>(a.library[k] ?? [], b.library[k] ?? [], (x) => x.name);
-  if (JSON.stringify(a.harness) !== JSON.stringify(b.harness) || JSON.stringify(a.params) !== JSON.stringify(b.params) || a.root !== b.root) n++;
-  return n || (layout ? 1 : 0);
+  for (const w of a.workflows) if (!b.workflows.some((x) => x.id === w.id)) out.push({ label: `Deleted ${w.name}`, to: null });
+  for (const k of Object.keys(b.library) as Array<keyof WorkflowFile['library']>) {
+    const la = new Map((a.library[k] ?? []).map((e) => [e.name, e]));
+    const lb = new Map((b.library[k] ?? []).map((e) => [e.name, e]));
+    for (const [n, e] of lb) {
+      const was = la.get(n);
+      if (!was) out.push({ label: `Added ${n}`, to: { kind: 'entity', collection: k, name: n } });
+      else if (!same(was, e)) out.push({ label: `Changed ${n}`, to: { kind: 'entity', collection: k, name: n } });
+    }
+    for (const n of la.keys()) if (!lb.has(n)) out.push({ label: `Removed ${n}`, to: null });
+  }
+  const settings = (d: WorkflowFile) => [d.harness, d.params, d.root];
+  if (!same(settings(a), settings(b))) out.push({ label: 'Project settings', to: { kind: 'settings' } });
+  return out;
 }
+
+/** How many things the draft changed (the rows of draftChanges): the one count every place shows. */
+export const changeCount = (a: WorkflowFile, b: WorkflowFile): number => draftChanges(a, b).length;
+
+/** True when two docs differ only in where blocks sit (or not at all). */
+export const layoutOnly = (a: WorkflowFile, b: WorkflowFile): boolean => a === b || changeCount(a, b) === 0;
 
 /** The text a saved .json holds (what the CLI reads). */
 export const docText = (doc: WorkflowFile): string => JSON.stringify(doc, null, 2) + '\n';

@@ -14,6 +14,7 @@ import {
   ensureHistory,
   setVersionScope,
   changeCount,
+  draftChanges,
 } from "../../src/store/persist";
 
 const mem = new Map<string, string>();
@@ -173,7 +174,36 @@ describe("assistant draft", () => {
     expect(changeCount(a, b)).toBe(3);
     const c = structuredClone(a);
     c.workflows[0]!.layout = { positions: {} };
-    expect(changeCount(a, c)).toBe(1);
+    // moving blocks is not a change
+    expect(changeCount(a, c)).toBe(0);
+  });
+
+  it("lists one change per thing done: a block inserted on a wire is one; add then delete is none", () => {
+    const a = exampleDoc();
+    const b = structuredClone(a);
+    const w = b.workflows[0]!;
+    const wire = w.connections.find((c) => c.kind === "handoff")!;
+    w.steps.push({ id: "g", kind: "gate", name: "Look", question: "Ok?" } as never);
+    w.connections = w.connections.filter((c) => c !== wire);
+    w.connections.push({ id: "c1", kind: "handoff", from: wire.from, to: { step: "g", port: "in" } }, { id: "c2", kind: "handoff", from: { step: "g", port: "approve" }, to: wire.to });
+    expect(draftChanges(a, b).map((c) => c.label)).toEqual(["Added Look"]);
+    expect(draftChanges(a, b)[0]!.to).toEqual({ kind: "step", workflow: w.id, step: "g" });
+    const back = structuredClone(b);
+    back.workflows[0]!.steps.pop();
+    back.workflows[0]!.connections = structuredClone(a.workflows[0]!.connections);
+    back.workflows[0]!.layout = { positions: { g: { x: 1, y: 2 } } };
+    expect(changeCount(a, back)).toBe(0);
+  });
+
+  it("a layout-only draft saves no new version and keeps the harness version", () => {
+    const ed = createEditor(exampleDoc());
+    const v0 = ed.getState().doc.harness.version;
+    ed.getState().startDraft();
+    ed.getState().edit((d) => void (d.workflows[0]!.layout = { positions: {} }));
+    ed.getState().commitDraft();
+    expect(ed.getState().saves).toBe(0);
+    expect(ed.getState().doc.harness.version).toBe(v0);
+    expect(ed.getState().doc.workflows[0]!.layout).toEqual({ positions: {} });
   });
 
   it("a locked edit offers Edit in its toast", () => {

@@ -14,7 +14,7 @@
 .fb-canvas .fb-block.k-workflow.is-sel { box-shadow: 0 0 0 1px var(--fg), 4px 4px 0 -1px var(--bg-raised), 4px 4px 0 0 var(--fg); }
 .fb-canvas .fb-block .x-line { display: flex; align-items: center; gap: var(--sp-2); height: 20px; min-width: 0; }
 .fb-canvas .fb-block .x-kind { display: inline-flex; flex: none; }
-.fb-canvas .fb-block .x-name { flex: 1; min-width: 0; padding: 0; font-size: var(--fs-lg); line-height: 20px; font-weight: var(--fw-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-canvas .fb-block .x-name { flex: 1; min-width: 0; padding: 0; font-size: var(--fs-md); line-height: 20px; font-weight: var(--fw-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-canvas .fb-block .x-badge { top: -10px; right: -10px; gap: var(--sp-0); padding: 0 var(--sp-1); border-radius: var(--r-full); font-size: var(--fs-sm); }
 .fb-canvas .fb-block .x-ref { display: flex; align-items: center; gap: var(--sp-1); height: 18px; margin-top: var(--sp-1); padding-left: 24px; color: var(--fg-2); font-size: var(--fs-md); min-width: 0; }
 .fb-canvas .fb-block .x-use { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; }
@@ -74,7 +74,7 @@
 .fb-canvas.is-read .fb-wtype.is-rest { display: block; }
 .fb-canvas .fb-wtype { position: absolute; pointer-events: none; z-index: 3; font-family: var(--mono); font-size: var(--fs-sm); color: var(--fg-2); white-space: nowrap; paint-order: stroke; -webkit-text-stroke: 3px var(--bg-sunken); }
 /* "+" on a hovered wire (n8n): put a block on it. */
-.fb-canvas .fb-wplus { position: absolute; z-index: 4; width: 24px; height: 24px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-full); background: var(--bg-raised); color: var(--fg-2); box-shadow: var(--shadow-float); cursor: pointer; pointer-events: all; }
+.fb-canvas .fb-wplus { position: absolute; z-index: 4; width: var(--h-sm); height: var(--h-sm); display: grid; place-items: center; padding: 0; border: 1px solid var(--line-strong); border-radius: var(--r-full); background: var(--bg-raised); color: var(--fg-2); box-shadow: var(--shadow-float); cursor: pointer; pointer-events: all; }
 .fb-canvas .fb-wplus:hover { color: var(--fg); border-color: var(--fg-2); }
 .fb-canvas .fb-wplus:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 
@@ -88,7 +88,7 @@
 /* ───── the selected wire's tools: its kind, and a block on it ───── */
 .fb-wtools { display: flex; align-items: center; gap: var(--sp-1); padding: 3px; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); font-size: var(--fs-sm); white-space: nowrap; }
 .fb-wtools .x-kinds { display: flex; gap: var(--sp-0); }
-.fb-wtools button { display: inline-flex; align-items: center; gap: var(--sp-1); height: 26px; min-width: 32px; padding: 0 var(--sp-1); justify-content: center; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; font: inherit; }
+.fb-wtools button { display: inline-flex; align-items: center; gap: var(--sp-1); height: var(--h-md); min-width: 32px; padding: 0 var(--sp-1); justify-content: center; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; font: inherit; }
 .fb-wtools button:hover { background: var(--bg-hover); color: var(--fg); }
 .fb-wtools button.is-on { background: var(--bg-selected); color: var(--fg); }
 .fb-wtools button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -106,11 +106,11 @@
 .fb-qa header { padding: var(--sp-3) var(--sp-3) var(--sp-2); display: grid; gap: var(--sp-2); }
 .fb-qa .x-title { display: flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-md); font-weight: var(--fw-strong); color: var(--fg); min-width: 0; }
 .fb-qa .x-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fb-qa .x-back { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; transform: scaleX(-1); }
+.fb-qa .x-back { display: grid; place-items: center; width: var(--h-md); height: var(--h-md); padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; transform: scaleX(-1); }
 .fb-qa .x-back:hover { background: var(--bg-hover); color: var(--fg); }
 .fb-qa .x-list { overflow: auto; padding: 0 var(--sp-1) var(--sp-1); }
 .fb-qa .x-gh { font-size: var(--fs-sm); color: var(--fg-3); padding: var(--sp-2) var(--sp-2) var(--sp-1); }
-.fb-qa .x-opt { display: grid; grid-template-columns: 16px minmax(0, auto) minmax(0, 1fr); gap: var(--sp-2); align-items: center; min-height: 32px; padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); cursor: pointer; }
+.fb-qa .x-opt { display: grid; grid-template-columns: 16px minmax(0, auto) minmax(0, 1fr); gap: var(--sp-2); align-items: center; min-height: var(--h-lg); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); cursor: pointer; }
 .fb-qa .x-opt.is-on { background: var(--bg-selected); }
 .fb-qa .x-opt.is-dim .x-l, .fb-qa .x-opt.is-dim .fb-icon { opacity: .55; }
 .fb-qa .x-l { font-weight: var(--fw-medium); white-space: nowrap; }
@@ -119,7 +119,7 @@
 /* ───── context menu ───── */
 .fb-cmenu { position: fixed; z-index: 41; min-width: 220px; padding: var(--sp-1); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); font-size: var(--fs-md); }
 .fb-cmenu .x-grp + .x-grp { border-top: 1px solid var(--line); margin-top: var(--sp-1); padding-top: var(--sp-1); }
-.fb-cmenu .x-it { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: var(--sp-4); height: 30px; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); cursor: pointer; font: inherit; text-align: left; }
+.fb-cmenu .x-it { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: var(--sp-4); height: var(--h-md); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); cursor: pointer; font: inherit; text-align: left; }
 .fb-cmenu .x-it:hover, .fb-cmenu .x-it:focus-visible { background: var(--bg-hover); outline: none; }
 .fb-cmenu .x-it:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .fb-cmenu .x-it.is-danger { color: var(--failed-fg); }
@@ -139,7 +139,7 @@
 .fb-otree .x-b { display: inline-flex; align-items: center; gap: var(--sp-0); }
 
 /* ───── "n more" at the right edge: the flow runs past it; a fade, and one quiet button ───── */
-.fb-canvas .fb-more-right { position: absolute; top: 0; bottom: 0; z-index: 4; width: 96px; display: flex; align-items: center; justify-content: flex-end; background: linear-gradient(to right, transparent, var(--bg-sunken) 70%); pointer-events: none; }
-.fb-canvas .fb-more-right button { display: inline-flex; align-items: center; gap: var(--sp-1); height: var(--h-md); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); font: inherit; font-size: var(--fs-md); white-space: nowrap; cursor: pointer; pointer-events: auto; }
+.fb-canvas .fb-more-right { position: absolute; top: 0; bottom: 0; z-index: 4; width: 96px; background: linear-gradient(to right, transparent, var(--bg-sunken) 75%); pointer-events: none; }
+.fb-canvas .fb-more-right button { position: absolute; right: 0; display: inline-flex; align-items: center; gap: var(--sp-1); height: var(--h-md); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); font: inherit; font-size: var(--fs-md); white-space: nowrap; cursor: pointer; pointer-events: auto; }
 .fb-canvas .fb-more-right button:hover { color: var(--fg); background: var(--bg-hover); }
 .fb-canvas .fb-more-right button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }

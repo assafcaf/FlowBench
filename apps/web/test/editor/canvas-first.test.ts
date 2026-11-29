@@ -2,7 +2,7 @@
  *  another label, Tidy up is one row and keeps what you placed, and the floating panels' state. */
 import { describe, expect, it } from 'vitest';
 import { estimatedSizes, layoutOverlaps, positionsOf } from '../../src/canvas/derive';
-import { tidy } from '../../src/canvas/layout';
+import { CARD_MAX, CARD_MIN, COL_GAP, sharesColumn, tidy } from '../../src/canvas/layout';
 import { routeWires, type Box, type WireIn } from '../../src/canvas/route';
 import { layoutStore } from '../../src/shell/layout';
 import { wfOf } from '../../src/store/ops';
@@ -49,11 +49,34 @@ describe('wire routing and labels', () => {
 });
 
 describe('layout', () => {
-  it('Tidy up is one left-to-right row: no wire but a loop runs back, branches stack', () => {
+  it('Tidy up is one left-to-right row: no wire but a loop runs back, branches stack; an After adds no column', () => {
     for (const wf of exampleDoc().workflows) {
       const pos = tidy(wf, estimatedSizes(wf));
-      for (const c of wf.connections.filter((x) => x.kind !== 'loop' && x.kind !== 'message')) expect(pos[c.to.step]!.x).toBeGreaterThan(pos[c.from.step]!.x);
+      for (const c of wf.connections.filter((x) => x.kind !== 'loop' && x.kind !== 'message'))
+        if (sharesColumn(wf, c)) expect(pos[c.to.step]!.x).toBe(pos[c.from.step]!.x);
+        else expect(pos[c.to.step]!.x).toBeGreaterThan(pos[c.from.step]!.x);
     }
+  });
+
+  it('round 4 geometry: ship is one row of 7 columns, about 1,300 px, 40 px apart, no name cut', () => {
+    const ship = wfOf(exampleDoc(), 'ship')!;
+    const sizes = estimatedSizes(ship);
+    const pos = tidy(ship, sizes);
+    const xs = [...new Set(Object.values(pos).map((p) => p.x))];
+    expect(xs).toHaveLength(7); // Summarize shares Approve change's column
+    expect(pos.summarize!.x).toBe(pos['approve-change']!.x);
+    expect(pos.summarize!.y).toBeGreaterThan(pos['approve-change']!.y);
+    // one centre line for the main row: pills, cards and gates line up
+    const mid = (id: string) => pos[id]!.y + sizes.get(id)!.height / 2;
+    for (const id of ['spec', 'approve-spec', 'plan', 'build', 'approve-change']) expect(Math.abs(mid(id) - mid('start'))).toBeLessThan(1);
+    // Trigger and End are pills, narrower than a card
+    expect(sizes.get('start')!.width).toBeLessThan(CARD_MIN);
+    expect(sizes.get('done')!.width).toBeLessThan(CARD_MIN);
+    // no name is cut: every card is at least as wide as its name needs, within the max
+    for (const s of ship.steps) expect(sizes.get(s.id)!.width).toBeLessThanOrEqual(CARD_MAX);
+    const right = Math.max(...ship.steps.map((s) => pos[s.id]!.x + sizes.get(s.id)!.width));
+    expect(right).toBeLessThan(1400);
+    expect(pos.spec!.x - (pos.start!.x + sizes.get('start')!.width)).toBe(COL_GAP);
   });
 
   it('a block without a saved place goes next to its neighbour; nothing else moves', () => {

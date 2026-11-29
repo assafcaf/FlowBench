@@ -486,10 +486,13 @@ function CanvasInner() {
   // shows it whole, clear of the panels; the zoom stays.
   useEffect(() => {
     if (!focus) return;
-    requestAnimationFrame(() => {
-      const n = rf.getNode(focus.step);
-      if (n) reveal(n.position, n.measured?.width ?? CARD_W, n.measured?.height ?? 60, 250);
-    });
+    // Two frames: a new block is measured and the inspector it opens is laid out by then.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const n = rf.getNode(focus.step);
+        if (n) reveal(n.position, n.measured?.width ?? CARD_W, n.measured?.height ?? 60, 250);
+      }),
+    );
   }, [focus?.n]);
 
   // Nothing moves because you selected (canvas F2): the inspector opens over the canvas. Only a
@@ -696,9 +699,11 @@ function MoreRight({ clear }: { clear: () => { left: number; right: number; top:
     const dx = rf.flowToScreenPosition({ x: end, y: 0 }).x - c.right;
     void rf.setViewport({ x: x - dx, y, zoom }, { duration: 250 });
   };
+  // Under the flow, at the edge: clear of the cards the fade runs over.
+  const under = Math.max(...Object.entries(view.positions).map(([id, p]) => rf.flowToScreenPosition({ x: p.x, y: p.y + (view.sizes.get(id)?.height ?? 60) }).y)) - c.frame.top + 8;
   return (
     <div className="fb-more-right" style={{ right: c.frame.right - c.right - SIDE / 2 }}>
-      <button type="button" onClick={go}>
+      <button type="button" style={{ top: under }} onClick={go}>
         {past.length} more
         <Icon name="caret" size={14} />
       </button>

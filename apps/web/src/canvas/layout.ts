@@ -63,9 +63,9 @@ function measure(text: string, size: number, weight: number): number {
 /** Card width: the wider of the name line and the reference line, within CARD_MIN..CARD_MAX. A
  *  pill hugs its name. `ref` is the text of the second line (agent or script name, "+n", the peek). */
 export function cardWidth(step: Step, ref = ''): number {
-  const name = CARD.padX * 2 + CARD.icon + CARD.gap + measure(step.name, 15, 600) + 4;
+  const name = CARD.padX * 2 + CARD.icon + CARD.gap + measure(step.name, 14, 600) + 4;
   if (isPill(step)) return Math.max(PILL.min, name);
-  const second = ref ? CARD.padX * 2 + 24 + measure(ref, 13, 400) + 4 : 0;
+  const second = ref ? CARD.padX * 2 + 24 + measure(ref, 14, 400) + 4 : 0;
   return Math.min(CARD_MAX, Math.max(CARD_MIN, name, second));
 }
 

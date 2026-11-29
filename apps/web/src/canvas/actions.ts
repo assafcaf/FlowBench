@@ -151,7 +151,7 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
  * output passes the type on. No pass-through of the upstream artifact past an agent that makes
  * its own: a Gate put after it then approves the agent's output.
  */
-function spliceOwn(d: WorkflowFile, wfId: Slug, c: Connection, kind: StepKind, opts: NewStepOpts): { id: Slug; loopTo?: Slug } | undefined {
+export function spliceOwn(d: WorkflowFile, wfId: Slug, c: Connection, kind: StepKind, opts: NewStepOpts): { id: Slug; loopTo?: Slug } | undefined {
   const wf = wfOf(d, wfId);
   if (!wf || !c.from.port || !c.to.port || c.kind === 'after') return spliceStep(d, wfId, c.id, kind, opts);
   const art = connectionArtifact(d, wf, c);

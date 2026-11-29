@@ -7,7 +7,7 @@
 
 /* ───── the tool rail: add a block, the Outline ───── */
 .fb-lrail { position: absolute; top: var(--sp-3); left: var(--sp-3); z-index: 8; display: flex; flex-direction: column; gap: var(--sp-0); padding: var(--sp-1); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
-.fb-lrail .x-tool { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; }
+.fb-lrail .x-tool { width: var(--h-lg); height: var(--h-lg); display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; }
 .fb-lrail .x-tool:hover { background: var(--bg-hover); color: var(--fg); }
 .fb-lrail .x-tool.is-on { background: var(--bg-selected); color: var(--fg); }
 .fb-lrail .x-tool:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
@@ -36,13 +36,13 @@
 .fb-wfx .fb-cbar.is-bottom { left: var(--sp-3); right: var(--sp-3); bottom: var(--sp-3); padding: 0; gap: var(--sp-3); justify-content: space-between; pointer-events: none; }
 .fb-wfx:has(.fb-idock) .fb-cbar.is-bottom { right: 392px; }
 .fb-ctools { position: relative; display: flex; align-items: center; gap: var(--sp-0); padding: var(--sp-1); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
-.fb-ctools .x-tool, .fb-ctools .x-zoom { height: 28px; min-width: 28px; display: grid; place-items: center; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; font: inherit; }
+.fb-ctools .x-tool, .fb-ctools .x-zoom { height: var(--h-md); min-width: var(--h-md); display: grid; place-items: center; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; font: inherit; }
 .fb-ctools .x-zoom { min-width: 48px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--fg); }
 .fb-ctools .x-tool:hover, .fb-ctools .x-zoom:hover { background: var(--bg-hover); color: var(--fg); }
 .fb-ctools .x-tool.is-on { background: var(--bg-selected); color: var(--fg); }
 .fb-ctools button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .fb-ctools .fb-cmenu.x-more { position: absolute; left: auto; right: 0; bottom: calc(100% + var(--sp-2)); }
-.fb-wfx .fb-probs { height: 36px; gap: var(--sp-1); padding: 0 var(--sp-3); border-radius: var(--r-lg); box-shadow: var(--shadow-float); font-weight: var(--fw-medium); color: var(--fg); }
+.fb-wfx .fb-probs { height: calc(var(--h-md) + 2 * var(--sp-1)); gap: var(--sp-1); padding: 0 var(--sp-3); border-radius: var(--r-lg); box-shadow: var(--shadow-float); font-weight: var(--fw-medium); color: var(--fg); }
 .fb-wfx .fb-keys { bottom: 64px; left: var(--sp-3); }
 .fb-wfx .fb-drawer { left: var(--sp-3); right: var(--sp-3); bottom: 60px; }
 .fb-wfx:has(.fb-idock) .fb-drawer { right: 392px; }

@@ -563,7 +563,7 @@ function CanvasToolbar({ editing, fit, keysOpen, setKeysOpen }: { editing: boole
   );
 }
 
-/** Editing vs view-only, felt on the canvas edge: a frame and a badge. */
+/** Editing, felt on the canvas edge: a frame and a badge (view-only lives in the header). */
 function ModeBadge({ editing }: { editing: boolean }) {
   const v = useVersions()[0]?.n ?? 1;
   return editing ? (
@@ -571,14 +571,7 @@ function ModeBadge({ editing }: { editing: boolean }) {
       <Icon name="edit" size={14} />
       Draft · saves as v{v + 1}
     </div>
-  ) : (
-    <div className="fb-mode is-view" role="status">
-      View only · v{v}
-      <button type="button" onClick={() => editThen()} title="Open a draft of the whole project; nothing is saved until Save version">
-        <Icon name="edit" size={14} /> Edit
-      </button>
-    </div>
-  );
+  ) : null; // view-only is shown once, in the header's lock chip
 }
 
 /** The workflow's own details, folded into a small card; the inspector shows them in full. */

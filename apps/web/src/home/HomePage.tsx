@@ -133,7 +133,7 @@ function Identity({ doc, drafting }: { doc: WorkflowFile; drafting: boolean }) {
           <Icon name="versions" size={14} /> Versions
         </a>
         <a className="fb-btn is-small" href={href({ screen: 'project' })}>
-          <Icon name="settings" size={14} /> Settings
+          <Icon name="settings" size={14} /> Project settings
         </a>
       </nav>
     </header>

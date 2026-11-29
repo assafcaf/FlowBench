@@ -226,7 +226,7 @@ describe('settings and agent routes', () => {
     expect((await call('POST', '/__flowbench/claude/agents/test', { agent: 'nope' })).status).toBe(400);
     expect((await call('POST', '/__flowbench/claude/permission', { id: 'gone', optionId: 'yes' })).status).toBe(404);
     expect((await call('POST', '/__flowbench/claude/mcp/unknown-token', { jsonrpc: '2.0', id: 1, method: 'tools/list' })).status).toBe(404);
-  });
+   }, 60_000); // probing installed agents spawns processes, slow on Windows CI
 
   it('keeps FLOWBENCH_CLAUDE_MODEL as the default Claude model', () => {
     expect(configStore(join(TMP, 'env'), { FLOWBENCH_CLAUDE_MODEL: 'sonnet' }).load()).toEqual({ agent: 'claude', models: { claude: 'sonnet' } });

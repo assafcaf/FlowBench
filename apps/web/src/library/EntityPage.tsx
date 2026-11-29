@@ -1,242 +1,159 @@
 /**
- * A Library entity as written (docs/03 §3.1): head, the definition, and a right rail "Used in"
- * with every block as a link into its workflow. Edit opens the same page in form mode.
+ * A Library entity (docs/03 §3.1): one page template for reading and editing (design-system F8).
+ * The head, the sections and the rows stay where they are; Edit only turns each value into its
+ * control. The rail answers both directions (IA F8): which workflows and blocks use it, what it
+ * uses, and which Library entities point at it; an unused agent or script can be added to a
+ * workflow from here (product F8).
  */
-import type { AgentDef, ArtifactType, RuleDef, ScriptDef, SkillDef, Slug, WorkflowFile } from '@flowbench/schema';
-import type { ReactNode } from 'react';
-import { useEditor } from '../store/editor';
-import { entityOf, usagesOf, type AnyEntity } from '../store/ops';
-import { href } from '../store/route';
-import { Chip, StepChip, Token, TypeTile } from '../ui/Chip';
-import { Empty } from '../ui/controls';
-import { Markdown } from '../ui/Markdown';
-import { ENTITY, type EntityKind } from '../ui/types';
-import { EntityForm } from './EntityForm';
-import { FROM_WORDS, TARGET_NAME, modelOn, targetsOf } from '../targets/targets';
-import { ArtifactStructure, CLAUDE_TOOLS, CompiledAgentFile, CompiledFile, DelegatedCallout, FilesView, ScriptPeek, modelWords, scriptTarget } from './content';
+import type { Slug, WorkflowFile } from '@flowbench/schema';
+import { useState } from 'react';
+import { editor, useEditor } from '../store/editor';
+import { addStep, entitiesOf, entityOf, renameEntity, slugify, uniqueName, usagesOf, wfOf, type AnyEntity } from '../store/ops';
+import { entityHref, href } from '../store/route';
+import { Chip, StepChip, TypeTile } from '../ui/Chip';
+import { Button, CommitInput, EmptyState, TextArea } from '../ui/controls';
+import { editThen } from '../ui/editGate';
+import { ICON } from '../ui/icons';
+import { ENTITY, STEP, type EntityKind } from '../ui/types';
+import { DeleteEntity, EntityBody, editEntity } from './EntityForm';
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="fb-dl">
-      <dt>{label}</dt>
-      <dd>{children}</dd>
-    </div>
-  );
-}
-
-const none = <span className="x-none">none</span>;
-const tokens = (xs: string[] | undefined, tone?: 'allow' | 'ask' | 'deny') => (xs?.length ? <span className="fb-chiprow">{xs.map((x) => <Token key={x} {...(tone ? { tone } : {})}>{x}</Token>)}</span> : none);
-const chips = (kind: EntityKind, xs: string[] | undefined) => (xs?.length ? <span className="fb-chiprow">{xs.map((x) => <Chip key={x} kind={kind} name={x} />)}</span> : none);
-
-function AgentView({ a }: { a: AgentDef }) {
-  const rules = useEditor((s) => s.doc.library.rules);
-  const doc = useEditor((s) => s.doc);
-  const targets = targetsOf(doc);
-  const applying = rules.filter((r) => !a.rules?.includes(r.name) && (r.appliesTo === '*' || r.appliesTo.includes(a.name)));
-  const own = (a.rules ?? []).map((n) => rules.find((r) => r.name === n) ?? { name: n, text: '', appliesTo: [] as Slug[] });
-  return (
-    <>
-      <section className="fb-card">
-        <h3>Role</h3>
-        {a.system.trim() ? <Markdown text={a.system} /> : <Empty>No role prompt yet. Edit the agent to write one.</Empty>}
-      </section>
-      <section className="fb-card">
-        <h3>Model</h3>
-        <dl>
-          <Row label="Model">
-            <Token>{a.model ?? 'inherit'}</Token> <span className="x-via">{modelWords(a.model)}</span>
-          </Row>
-          {targets.length > 1 || targets[0]?.id !== 'claude'
-            ? targets.map((t) => {
-                const m = modelOn(a, t);
-                return (
-                  <Row key={t.id} label={`On ${TARGET_NAME[t.id]}`}>
-                    {m.model ? <Token>{m.model}</Token> : <span className="x-none">{m.from === 'session' ? 'inherit' : 'default'}</span>} <span className="x-via">from {FROM_WORDS[m.from]}</span>
-                  </Row>
-                );
-              })
-            : null}
-          {a.effort ? <Row label="Effort">{a.effort}</Row> : null}
-          {a.limits?.maxTurns ? <Row label="Max turns">{a.limits.maxTurns}</Row> : null}
-        </dl>
-      </section>
-      <section className="fb-card">
-        <h3>What it can use</h3>
-        <dl>
-          <Row label="Skills">{chips('skill', a.skills)}</Row>
-          <Row label="Rules">
-            {own.length || applying.length ? (
-              <ul className="fb-rulelist">
-                {[...own, ...applying].map((r) => (
-                  <li key={r.name}>
-                    <Chip kind="rule" name={r.name} title={own.includes(r) ? undefined : `Rules ${r.name} · ${r.appliesTo === '*' ? 'applies to every agent' : 'applies to this agent'}`} />
-                    <span className="x-text">{r.text || <span className="x-none">no text yet</span>}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              none
-            )}
-          </Row>
-          <Row label="Tools">
-            {a.tools ? (
-              tokens(a.tools)
-            ) : (
-              <span className="fb-stack">
-                <span className="x-via">Every Claude Code tool (none listed, so it gets them all):</span>
-                {tokens(CLAUDE_TOOLS.filter((t) => !a.disallowedTools?.includes(t)))}
-              </span>
-            )}
-          </Row>
-          {a.disallowedTools?.length ? <Row label="Never">{tokens(a.disallowedTools, 'deny')}</Row> : null}
-          {a.permissions?.allow?.length ? <Row label="Allow">{tokens(a.permissions.allow, 'allow')}</Row> : null}
-          {a.permissions?.ask?.length ? <Row label="Ask first">{tokens(a.permissions.ask, 'ask')}</Row> : null}
-          {a.permissions?.deny?.length ? <Row label="Deny">{tokens(a.permissions.deny, 'deny')}</Row> : null}
-        </dl>
-      </section>
-      <section className="fb-card">
-        <h3>Its bounds</h3>
-        <dl>
-          <Row label="Workspace">{a.workspace ?? 'shared'}</Row>
-          <Row label="Memory">{a.memory ?? 'none'}</Row>
-          <Row label="Hooks">
-            {a.hooks?.length ? (
-              <span className="fb-stack">
-                {a.hooks.map((h, i) => (
-                  <span key={i} className="fb-chiprow">
-                    <Token>{h.event}</Token>
-                    {h.matcher ? <Token>{h.matcher}</Token> : null}
-                    <span aria-hidden>→</span>
-                    <Chip kind="script" name={h.script} />
-                  </span>
-                ))}
-              </span>
-            ) : (
-              none
-            )}
-          </Row>
-        </dl>
-      </section>
-      <FilesView files={a.files} target={(f) => `.flowbench/files/${a.name}/${f.path}`} />
-      <CompiledAgentFile a={a} />
-    </>
-  );
-}
-
-function SkillView({ s }: { s: SkillDef }) {
-  const doc = useEditor((st) => st.doc);
-  const dir = `${doc.harness.namespace ?? ''}${s.name}`;
-  return (
-    <>
-      <section className="fb-card">
-        <h3>SKILL.md</h3>
-        {s.instructions.trim() ? <Markdown text={s.instructions} /> : <Empty>No instructions yet.</Empty>}
-      </section>
-      <section className="fb-card">
-        <dl>
-          <Row label="Invoked by">{{ auto: 'the model only', manual: 'you only (slash command)', both: 'the model or you' }[s.invocation ?? 'both']}</Row>
-          <Row label="Runs">{s.context === 'fork' ? 'in its own context' : 'inline'}</Row>
-          <Row label="Tools">{tokens(s.allowedTools)}</Row>
-        </dl>
-      </section>
-      <FilesView files={s.files} target={(f) => `.claude/skills/${dir}/${f.path}`} />
-      <CompiledFile doc={doc} path={`payload/claude/skills/${dir}/SKILL.md`} title="The SKILL.md Claude Code reads" />
-    </>
-  );
-}
-
-function RuleView({ r }: { r: RuleDef }) {
-  return (
-    <section className="fb-card">
-      <p className="fb-quote">{r.text || <em>No text yet.</em>}</p>
-      <dl>
-        <Row label="Applies to">{r.appliesTo === '*' ? 'Every agent' : chips('agent', r.appliesTo)}</Row>
-        {r.check ? null : <Row label="Checked by"><span className="x-none">words only</span></Row>}
-      </dl>
-      {r.check ? <ScriptPeek name={r.check} label="Checked by" /> : null}
-    </section>
-  );
-}
-
-function ArtifactView({ a }: { a: ArtifactType }) {
-  return (
-    <>
-    <ArtifactStructure a={a} />
-    <section className="fb-card">
-      <dl>
-        <Row label="Format">{a.format}</Row>
-        <Row label="Lives at">
-          <code>{a.path ?? `.work/runs/{run}/${a.name}.${a.format === 'json' ? 'json' : 'md'}`}</code>
-          {a.path ? null : <span className="x-none"> (default)</span>}
-        </Row>
-        {a.validator ? null : <Row label="Validated by">{none}</Row>}
-      </dl>
-    </section>
-    </>
-  );
-}
-
-function ScriptView({ s }: { s: ScriptDef }) {
-  return (
-    <section className="fb-card">
-      <DelegatedCallout s={s} />
-      <dl>
-        <Row label="Runtime">{s.runtime}</Row>
-        <Row label="Lands at">
-          <code>{scriptTarget(s)}</code>
-        </Row>
-      </dl>
-      <pre className="fb-pre">{s.body || '(empty)'}</pre>
-    </section>
-  );
-}
+type Ref = { kind: EntityKind; name: Slug; via: string };
 
 /** Library entities that point at this one (agents with a skill, rules checked by a script…). */
-function referencedBy(doc: WorkflowFile, kind: EntityKind, name: Slug): Array<{ kind: EntityKind; name: Slug; via: string }> {
+export function referencedBy(doc: WorkflowFile, kind: EntityKind, name: Slug): Ref[] {
   const L = doc.library;
-  const out: Array<{ kind: EntityKind; name: Slug; via: string }> = [];
+  const out: Ref[] = [];
   if (kind === 'skill') for (const a of L.agents) if (a.skills?.includes(name)) out.push({ kind: 'agent', name: a.name, via: 'preloads it' });
   if (kind === 'rule') for (const a of L.agents) if (a.rules?.includes(name)) out.push({ kind: 'agent', name: a.name, via: 'follows it' });
-  if (kind === 'agent') for (const r of L.rules) if (r.appliesTo === '*' || r.appliesTo.includes(name)) out.push({ kind: 'rule', name: r.name, via: r.appliesTo === '*' ? 'applies to every agent' : 'applies to it' });
   if (kind === 'script') {
-    for (const r of L.rules) if (r.check === name) out.push({ kind: 'rule', name: r.name, via: 'checks it' });
-    for (const a of L.artifacts) if (a.validator === name) out.push({ kind: 'artifact', name: a.name, via: 'validates it' });
-    for (const a of L.agents) if (a.hooks?.some((h) => h.script === name)) out.push({ kind: 'agent', name: a.name, via: 'hook' });
+    for (const r of L.rules) if (r.check === name) out.push({ kind: 'rule', name: r.name, via: 'checks with it' });
+    for (const a of L.artifacts) if (a.validator === name) out.push({ kind: 'artifact', name: a.name, via: 'validates with it' });
+    for (const a of L.agents) if (a.hooks?.some((h) => h.script === name)) out.push({ kind: 'agent', name: a.name, via: 'runs it on a hook' });
   }
   return out;
 }
 
-function UsedIn({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKind; name: Slug }) {
+/** What this entity points at in the Library (the other direction). */
+export function referencesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): Ref[] {
+  const e = entityOf(doc, kind, name);
+  if (!e) return [];
+  const out: Ref[] = [];
+  const L = doc.library;
+  if (kind === 'agent') {
+    const a = L.agents.find((x) => x.name === name)!;
+    for (const s of a.skills ?? []) out.push({ kind: 'skill', name: s, via: 'preloads' });
+    for (const r of a.rules ?? []) out.push({ kind: 'rule', name: r, via: 'follows' });
+    for (const r of L.rules) if (!a.rules?.includes(r.name) && (r.appliesTo === '*' || r.appliesTo.includes(name))) out.push({ kind: 'rule', name: r.name, via: r.appliesTo === '*' ? 'applies to every agent' : 'applies to it' });
+    for (const h of a.hooks ?? []) if (!out.some((o) => o.kind === 'script' && o.name === h.script)) out.push({ kind: 'script', name: h.script, via: `on ${h.event}` });
+  }
+  if (kind === 'rule') {
+    const r = L.rules.find((x) => x.name === name)!;
+    if (r.check) out.push({ kind: 'script', name: r.check, via: 'checked by' });
+    if (r.appliesTo !== '*') for (const a of r.appliesTo) out.push({ kind: 'agent', name: a, via: 'applies to' });
+  }
+  if (kind === 'artifact') {
+    const a = L.artifacts.find((x) => x.name === name)!;
+    if (a.validator) out.push({ kind: 'script', name: a.validator, via: 'validated by' });
+  }
+  return out;
+}
+
+/** Add an unused agent or script to a workflow as a block, then show it on the canvas. */
+function AddToWorkflow({ kind, name }: { kind: 'agent' | 'script'; name: Slug }) {
+  const [open, setOpen] = useState(false);
+  const workflows = useEditor((s) => s.doc.workflows);
+  const stepKind = kind === 'agent' ? 'agent' : 'script';
+  const add = (wfId: Slug) =>
+    editThen(() => {
+      const st = editor().getState();
+      let id = '';
+      st.edit((d) => {
+        const wf = wfOf(d, wfId);
+        const ps = Object.values(wf?.layout?.positions ?? {});
+        const right = ps.reduce<{ x: number; y: number } | undefined>((m, p) => (!m || p.x > m.x ? p : m), undefined);
+        id = addStep(d, wfId, stepKind, { ...(kind === 'agent' ? { agent: name } : { script: name }), ...(right ? { position: { x: right.x + 240, y: right.y } } : {}) });
+      });
+      st.goToStep(wfId, id);
+      location.hash = href({ screen: 'workflow', workflow: wfId });
+    });
+  return (
+    <div className="x-addto">
+      <Button small onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+        <span aria-hidden>{ICON.add}</span> Add to a workflow <span aria-hidden>{ICON.menu}</span>
+      </Button>
+      {open ? (
+        <ul className="x-menu" role="menu">
+          {workflows.map((w) => (
+            <li key={w.id} role="none">
+              <button type="button" role="menuitem" onClick={() => add(w.id)}>
+                <span aria-hidden style={{ color: ENTITY.workflow.hue }}>
+                  {ENTITY.workflow.glyph}
+                </span>
+                {w.name}
+                <span className="x-via">as {STEP[stepKind].word.toLowerCase()}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function Relations({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKind; name: Slug }) {
   const uses = usagesOf(doc, kind, name);
   const refs = referencedBy(doc, kind, name);
+  const out = referencesOf(doc, kind, name);
   const byWf = [...new Set(uses.map((u) => u.workflow))];
+  const w = ENTITY.workflow;
   return (
-    <aside className="fb-rail">
-      <h3>Used in</h3>
-      {uses.length ? (
-        byWf.map((w) => (
-          <div key={w} className="x-wf">
-            <a className="x-wfname" href={href({ screen: 'workflow', workflow: w })}>
-              {uses.find((u) => u.workflow === w)!.workflowName}
-            </a>
-            <ul>
-              {uses
-                .filter((u) => u.workflow === w)
-                .map((u) => (
-                  <li key={u.step}>
-                    <StepChip step={{ id: u.step, name: u.stepName, kind: u.kind }} workflow={w} />
-                    <span className="x-via">{u.via}</span>
-                  </li>
-                ))}
-            </ul>
-          </div>
-        ))
-      ) : (
-        <p className="x-none">No block uses it yet.</p>
-      )}
+    <aside className="fb-rail" aria-label="Relations">
+      <section id="used-in">
+        <h3>Used in</h3>
+        {uses.length ? (
+          byWf.map((wf) => (
+            <div key={wf} className="x-wf">
+              <a className="x-wfname" href={href({ screen: 'workflow', workflow: wf })}>
+                <span aria-hidden style={{ color: w.hue }}>
+                  {w.glyph}
+                </span>{' '}
+                {uses.find((u) => u.workflow === wf)!.workflowName}
+              </a>
+              <ul>
+                {uses
+                  .filter((u) => u.workflow === wf)
+                  .map((u) => (
+                    <li key={u.step}>
+                      <StepChip step={{ id: u.step, name: u.stepName, kind: u.kind }} workflow={wf} />
+                      <span className="x-via">{u.via}</span>
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ))
+        ) : (
+          <>
+            <p className="x-empty">No block uses it yet.</p>
+            {kind === 'agent' || kind === 'script' ? <AddToWorkflow kind={kind} name={name} /> : null}
+          </>
+        )}
+      </section>
+      {out.length ? (
+        <section>
+          <h3>Uses</h3>
+          <ul>
+            {out.map((r) => (
+              <li key={`${r.kind}:${r.name}:${r.via}`}>
+                <Chip kind={r.kind} name={r.name} />
+                <span className="x-via">{r.via}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {refs.length ? (
-        <>
-          <h3>In the Library</h3>
+        <section>
+          <h3>Used by in the Library</h3>
           <ul>
             {refs.map((r) => (
               <li key={`${r.kind}:${r.name}`}>
@@ -245,61 +162,85 @@ function UsedIn({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKind; name
               </li>
             ))}
           </ul>
-        </>
+        </section>
       ) : null}
     </aside>
   );
 }
 
+/** The page head: tile, kind, name and description; while editing, the name and description are
+ *  their inputs in the same place. */
+function EntityHead({ kind, e, edit }: { kind: EntityKind; e: AnyEntity; edit: boolean }) {
+  const m = ENTITY[kind];
+  const name = e.name;
+  const blurb = 'description' in e ? e.description : undefined;
+  const rename = (v: string) => {
+    const st = editor().getState();
+    const to = uniqueName(slugify(v, kind), entitiesOf(st.doc, kind).map((x) => x.name).filter((n) => n !== name));
+    if (to === name) return;
+    st.edit((d) => renameEntity(d, kind, name, to));
+    history.replaceState(null, '', entityHref(kind, to));
+    st.navigate({ screen: 'entity', kind, name: to, edit: false });
+  };
+  return (
+    <header className="fb-ehead">
+      <TypeTile kind={kind} size={40} />
+      <div className="x-t">
+        <div className="x-kind">
+          <a href={href({ screen: 'library', tab: kind })}>{m.plural}</a> · Library
+        </div>
+        {edit ? (
+          <h1>
+            <span className="x-namein-wrap">
+              <CommitInput mono value={name} onCommit={rename} ariaLabel="Name" />
+            </span>
+          </h1>
+        ) : (
+          <h1>{name}</h1>
+        )}
+        {blurb !== undefined ? (
+          edit ? (
+            <div className="x-desc">
+              <TextArea rows={2} value={blurb} placeholder={kind === 'agent' ? 'What it does: Claude reads this to pick it' : 'One line on what it is for'} onChange={(v) => editEntity(kind, name, (x: AnyEntity) => ((x as { description: string }).description = v), 'desc')} />
+            </div>
+          ) : blurb ? (
+            <p className="x-desc">{blurb}</p>
+          ) : null
+        ) : null}
+      </div>
+      {edit ? null : (
+        <div className="x-acts">
+          <Button onClick={() => editThen()} title={`Edit this ${m.word.toLowerCase()} in the draft`}>
+            <span aria-hidden>{ICON.edit}</span> Edit
+          </Button>
+        </div>
+      )}
+    </header>
+  );
+}
+
 export function EntityPage({ kind, name }: { kind: EntityKind; name: Slug; edit?: boolean }) {
   const doc = useEditor((s) => s.doc);
-  // One Edit for the whole workflow (header): while it is on, every entity page is its form.
+  // One draft for the whole project: while it is open, every entity page edits in place.
   const edit = useEditor((s) => !!s.draft);
   const e = entityOf(doc, kind, name);
   const m = ENTITY[kind];
   if (!e)
     return (
       <div className="fb-page">
-        <Empty>
-          There is no {m.word.toLowerCase()} called "{name}" in the Library. <a href={href({ screen: 'library', tab: kind })}>Back to {m.plural}</a>
-        </Empty>
+        <EmptyState glyph={m.glyph} glyphColor={m.hue} action={<a className="fb-btn" href={href({ screen: 'library', tab: kind })}>Back to {m.plural.toLowerCase()}</a>}>
+          There is no {m.word.toLowerCase()} called "{name}" in the Library.
+        </EmptyState>
       </div>
     );
-  const blurb = 'description' in e ? e.description : '';
   return (
-    <div className="fb-page fb-entity">
+    <div className={`fb-page fb-entity${edit ? ' is-editing' : ''}`}>
       <div className="x-main">
-        <header className="fb-ehead">
-          <TypeTile kind={kind} size={40} />
-          <div className="x-t">
-            <div className="x-kind">{m.word} · Library</div>
-            <h1>{e.name}</h1>
-            {blurb ? <p>{blurb}</p> : null}
-          </div>
-          {edit ? null : (
-            <div className="x-acts">
-              <span className="fb-note">Locked · ✎ Edit at the top unlocks the whole workflow</span>
-            </div>
-          )}
-        </header>
-        {edit ? <EntityForm kind={kind} entity={e} /> : <View kind={kind} e={e} />}
+        <EntityHead kind={kind} e={e} edit={edit} />
+        <EntityBody kind={kind} e={e} edit={edit} />
+        {edit ? <DeleteEntity kind={kind} name={e.name} /> : null}
       </div>
-      <UsedIn doc={doc} kind={kind} name={e.name} />
+      <Relations doc={doc} kind={kind} name={e.name} />
     </div>
   );
-}
-
-function View({ kind, e }: { kind: EntityKind; e: AnyEntity }) {
-  switch (kind) {
-    case 'agent':
-      return <AgentView a={e as AgentDef} />;
-    case 'skill':
-      return <SkillView s={e as SkillDef} />;
-    case 'rule':
-      return <RuleView r={e as RuleDef} />;
-    case 'artifact':
-      return <ArtifactView a={e as ArtifactType} />;
-    case 'script':
-      return <ScriptView s={e as ScriptDef} />;
-  }
 }

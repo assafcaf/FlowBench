@@ -1,34 +1,79 @@
-/* Design tokens (docs/03-product-design.md §4.1, from POC 06 §8.1). Light on :root; the dark set
-   is written twice: under prefers-color-scheme (unless the user forced light) and under
-   [data-theme="dark"]. Type hues (§4.2) go on glyphs only, never on chip text. */
+/* Design tokens (docs/03-product-design.md §4.1, from POC 06 §8.1; expert review 2026-11-29,
+   design-system F2/F3/F7, accessibility F7/F8). Light on :root; the dark set is written twice:
+   under prefers-color-scheme (unless the user forced light) and under [data-theme="dark"].
+   Type hues (§4.2) go on glyphs only, never on chip text.
+
+   Surfaces: page (--bg) < card (--bg-raised) is a visible step (≥1.14:1 light, ≥1.15:1 dark), so
+   grouping comes from surface and space. Rule: layout never gets a border; objects and controls do.
+   --bg-sunken is the panel surface (sidebar, canvas). Hover and selected are translucent so they
+   read on every surface. Every text token passes 4.5:1 on every surface (test/ui/tokens.test.ts). */
 :root {
   color-scheme: light;
-  --bg: #F7F7F8; --bg-sunken: #F2F2F4; --bg-raised: #FFFFFF;
-  --bg-hover: #F2F2F4; --bg-selected: #EBEBEE; --bg-inverse: #18181B; --fg-inverse: #FAFAFA;
-  --line: #E4E4E7; --line-strong: #D1D1D6;
-  --fg: #18181B; --fg-2: #52525B; --fg-3: #71717A;
+  /* surfaces */
+  --bg: #F0F0F2; --bg-sunken: #E9E9EC; --bg-raised: #FFFFFF;
+  --bg-hover: rgba(24, 24, 27, .05); --bg-selected: rgba(24, 24, 27, .085);
+  --bg-inverse: #18181B; --fg-inverse: #FAFAFA;
+  --surface-page: var(--bg); --surface-panel: var(--bg-sunken); --surface-card: var(--bg-raised);
+  /* lines: --line separates rows inside an object; --line-strong outlines a control */
+  --line: #DEDEE2; --line-strong: #CBCBD1;
+  --border-subtle: var(--line); --border-control: var(--line-strong);
+  /* a block's outline on the canvas: ≥3:1 against --bg-sunken (SC 1.4.11) */
+  --block-edge: #82828B;
+  /* text */
+  --fg: #18181B; --fg-2: #52525B; --fg-3: #62626B;
   --focus: #2563EB; --focus-bg: #EEF4FF;
+  /* the one "selected" treatment: tint + 2px inset bar on the leading edge */
+  --sel-bg: var(--bg-selected); --sel-bar: inset 2px 0 0 var(--fg);
+  /* mode (editing a draft) is not a state: neutral, never the needs-you orange */
+  --mode-edit-bg: #E2E2E7; --mode-edit-fg: var(--fg); --mode-edit-edge: var(--fg);
+  /* state families */
   --needs-fg: #C2410C; --needs-bg: #FFF1E6; --needs-solid: #EA580C;
   --running-fg: #1D4ED8; --running-bg: #EEF4FF; --running-solid: #3B82F6;
   --failed-fg: #B91C1C; --failed-bg: #FEF0F0; --failed-solid: #EF4444;
-  --done-fg: #15803D; --done-bg: #EDFAF1; --done-solid: #22C55E;
+  --done-fg: #166534; --done-bg: #EDFAF1; --done-solid: #22C55E;
   --shadow-float: 0 0 0 1px rgba(24,24,27,.06), 0 8px 24px rgba(24,24,27,.10);
   /* type hues: glyph only */
   --t-agent: #C026D3; --t-skill: #7C3AED; --t-rules: #475569; --t-artifact: #A16207;
   --t-script: #52525B; --t-workflow: #52525B; --t-gate: #52525B; --t-trigger: #52525B; --t-end: #52525B;
   /* wires */
-  --wire: #8B8B94; --wire-strong: #52525B; --canvas-dot: #D9D9DE;
+  --wire: #8B8B94; --wire-strong: #52525B; --canvas-dot: #D2D2D8;
+
+  /* ───── type scale: five sizes, three weights, named by role ───── */
   --font: Inter, "Inter var", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --fs-xs: 11px;  /* captions, counts, meta only */
+  --fs-sm: 12px;  /* labels, chips, help */
+  --fs-md: 13px;  /* body (the base) */
+  --fs-lg: 14px;  /* section headings, dialog titles */
+  --fs-xl: 20px;  /* page titles */
+  --fw-regular: 400; --fw-medium: 500; --fw-strong: 600;
+  --lh-tight: 1.25; --lh-body: 1.45;
+  --text-title: var(--fw-strong) var(--fs-xl)/28px var(--font);
+  --text-heading: var(--fw-strong) var(--fs-lg)/20px var(--font);
+  --text-body: var(--fw-regular) var(--fs-md)/20px var(--font);
+  --text-label: var(--fw-medium) var(--fs-sm)/16px var(--font);
+  --text-caption: var(--fw-regular) var(--fs-xs)/16px var(--font);
+  --text-code: var(--fw-regular) var(--fs-sm)/20px var(--mono);
+
+  /* ───── spacing: one 4px-based scale ───── */
+  --sp-0: 2px; --sp-1: 4px; --sp-1h: 6px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px;
+  /* radii: controls and chips, cards and popovers, badges */
+  --r-sm: 4px; --r-md: 6px; --r-lg: 8px; --r-full: 999px;
+  /* control heights */
+  --h-sm: 24px; --h-md: 28px; --h-lg: 32px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #0B0B0C; --bg-sunken: #09090A; --bg-raised: #111113;
-    --bg-hover: #18181B; --bg-selected: #1F1F23; --bg-inverse: #EDEDEF; --fg-inverse: #111113;
-    --line: #26262B; --line-strong: #34343A;
+    --bg: #0C0C0E; --bg-sunken: #08080A; --bg-raised: #1F1F23;
+    --bg-hover: rgba(255, 255, 255, .06); --bg-selected: rgba(255, 255, 255, .10);
+    --bg-inverse: #EDEDEF; --fg-inverse: #111113;
+    --line: #2A2A30; --line-strong: #3C3C44;
+    --block-edge: #6B6B74;
     --fg: #EDEDEF; --fg-2: #A1A1AA; --fg-3: #8B8B94;
     --focus: #60A5FA; --focus-bg: #0F1E3A;
+    --mode-edit-bg: #26262C;
     --needs-fg: #FDBA74; --needs-bg: #2B1A0E; --needs-solid: #F97316;
     --running-fg: #93C5FD; --running-bg: #0F1E3A; --running-solid: #60A5FA;
     --failed-fg: #FCA5A5; --failed-bg: #2D1213; --failed-solid: #F87171;
@@ -36,16 +81,19 @@
     --shadow-float: 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px rgba(0,0,0,.5);
     --t-agent: #E879F9; --t-skill: #A78BFA; --t-rules: #94A3B8; --t-artifact: #D6A531;
     --t-script: #A1A1AA; --t-workflow: #A1A1AA; --t-gate: #A1A1AA; --t-trigger: #A1A1AA; --t-end: #A1A1AA;
-    --wire: #71717A; --wire-strong: #A1A1AA; --canvas-dot: #232328;
+    --wire: #71717A; --wire-strong: #A1A1AA; --canvas-dot: #222227;
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #0B0B0C; --bg-sunken: #09090A; --bg-raised: #111113;
-  --bg-hover: #18181B; --bg-selected: #1F1F23; --bg-inverse: #EDEDEF; --fg-inverse: #111113;
-  --line: #26262B; --line-strong: #34343A;
+  --bg: #0C0C0E; --bg-sunken: #08080A; --bg-raised: #1F1F23;
+  --bg-hover: rgba(255, 255, 255, .06); --bg-selected: rgba(255, 255, 255, .10);
+  --bg-inverse: #EDEDEF; --fg-inverse: #111113;
+  --line: #2A2A30; --line-strong: #3C3C44;
+  --block-edge: #6B6B74;
   --fg: #EDEDEF; --fg-2: #A1A1AA; --fg-3: #8B8B94;
   --focus: #60A5FA; --focus-bg: #0F1E3A;
+  --mode-edit-bg: #26262C;
   --needs-fg: #FDBA74; --needs-bg: #2B1A0E; --needs-solid: #F97316;
   --running-fg: #93C5FD; --running-bg: #0F1E3A; --running-solid: #60A5FA;
   --failed-fg: #FCA5A5; --failed-bg: #2D1213; --failed-solid: #F87171;
@@ -53,5 +101,5 @@
   --shadow-float: 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px rgba(0,0,0,.5);
   --t-agent: #E879F9; --t-skill: #A78BFA; --t-rules: #94A3B8; --t-artifact: #D6A531;
   --t-script: #A1A1AA; --t-workflow: #A1A1AA; --t-gate: #A1A1AA; --t-trigger: #A1A1AA; --t-end: #A1A1AA;
-  --wire: #71717A; --wire-strong: #A1A1AA; --canvas-dot: #232328;
+  --wire: #71717A; --wire-strong: #A1A1AA; --canvas-dot: #222227;
 }

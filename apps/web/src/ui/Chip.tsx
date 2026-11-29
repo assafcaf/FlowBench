@@ -3,6 +3,7 @@ import type { Slug, Step } from '@flowbench/schema';
 import type { MouseEvent, ReactNode } from 'react';
 import { editor } from '../store/editor';
 import { entityHref, workflowHref } from '../store/route';
+import { ICON } from './icons';
 import { ENTITY, STEP, type EntityKind, type RefKind } from './types';
 
 export interface ChipProps {
@@ -32,7 +33,7 @@ export function Chip({ kind, name, label, missing, added, id, compact, title, on
     <>
       {added ? <span className="x-plus" aria-hidden>+</span> : null}
       <span className="x-g" style={{ color: missing ? 'var(--failed-fg)' : meta.hue }} aria-hidden>
-        {missing ? '✗' : meta.glyph}
+        {missing ? ICON.error : meta.glyph}
       </span>
       {compact ? <span className="sr">{label ?? name}</span> : <span className="x-t">{label ?? name}</span>}
       {trailing}
@@ -82,7 +83,40 @@ export function TypeTile({ kind, size = 28 }: { kind: EntityKind | 'workflow'; s
   );
 }
 
-/** A tool or permission rule: not a Library entity, so a plain mono token (no hue). */
+/** The one entity reference (design-system F6): type glyph in its hue + name in --fg, always a
+ *  link to the entity; states added / missing / compact. Same component as `Chip`. */
+export const EntityChip = Chip;
+export type EntityChipProps = ChipProps;
+
+export type BadgeTone = 'done' | 'failed' | 'needs' | 'running' | 'neutral';
+const BADGE_GLYPH: Record<BadgeTone, string> = { done: ICON.check, failed: ICON.error, needs: ICON.warn, running: ICON.running, neutral: ICON.idle };
+
+/** A state: always glyph + word, never colour alone. Tones map to the state token families. */
+export function Badge({ tone = 'neutral', glyph, children, title, className }: { tone?: BadgeTone; glyph?: string; children: ReactNode; title?: string; className?: string }) {
+  return (
+    <span className={['fb-badge', tone === 'neutral' ? '' : `is-${tone}`, className ?? ''].filter(Boolean).join(' ')} title={title}>
+      <span className="x-g" aria-hidden>
+        {glyph ?? BADGE_GLYPH[tone]}
+      </span>
+      {children}
+    </span>
+  );
+}
+
+/** Neutral metadata (a tool, "managed", a target): no hue, not a link. `tone` marks permission rules. */
+export function Tag({ children, mono, tone, title, className }: { children: ReactNode; mono?: boolean; tone?: 'deny' | 'ask' | 'allow'; title?: string; className?: string }) {
+  return (
+    <span className={['fb-tag', mono ? 'is-mono' : '', tone ? `is-${tone}` : '', className ?? ''].filter(Boolean).join(' ')} title={title}>
+      {children}
+    </span>
+  );
+}
+
+/** A tool or permission rule: not a Library entity, so a plain mono tag (no hue). Delegates to Tag. */
 export function Token({ children, tone }: { children: ReactNode; tone?: 'deny' | 'ask' | 'allow' }) {
-  return <span className={`fb-token${tone ? ` is-${tone}` : ''}`}>{children}</span>;
+  return (
+    <Tag mono tone={tone} className="fb-token">
+      {children}
+    </Tag>
+  );
 }

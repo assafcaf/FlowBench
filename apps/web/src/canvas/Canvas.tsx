@@ -471,7 +471,7 @@ function CanvasInner() {
         zoomOnDoubleClick={false}
       >
         <Background variant={BackgroundVariant.Dots} gap={16} size={1.2} color="var(--canvas-dot)" />
-        {minimap ? <MiniMap pannable zoomable className="fb-minimap" ariaLabel="Minimap" nodeBorderRadius={8} /> : null}
+        {minimap ? <MiniMap pannable zoomable className="fb-minimap" ariaLabel="Minimap" nodeBorderRadius={8} bgColor="var(--bg-raised)" nodeColor="var(--line-strong)" nodeStrokeColor="var(--block-edge)" maskColor="var(--bg-hover)" maskStrokeColor="var(--fg-2)" /> : null}
       </ReactFlow>
       </RoutesContext.Provider>
 
@@ -608,7 +608,7 @@ function WorkflowCard() {
       <span className="x-t">
         <span className="x-k">
           {sub ? 'Sub-workflow' : 'Workflow'}
-          {how ? <span className="x-how">{how}</span> : null}
+          {how ? <span className={`x-how${how.startsWith('/') ? ' is-cmd' : ''}`}>{how}</span> : null}
         </span>
         {wf.description ? <span className="x-d">{wf.description}</span> : null}
       </span>

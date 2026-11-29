@@ -51,7 +51,8 @@
 .fb-wfcard > .fb-ticon { margin-top: 2px; }
 .fb-wfcard .x-t { display: flex; flex-direction: column; min-width: 0; }
 .fb-wfcard .x-k { font: var(--text-label); color: var(--fg-2); display: flex; gap: 8px; align-items: baseline; }
-.fb-wfcard .x-how { font-family: var(--mono); color: var(--fg); }
+.fb-wfcard .x-how { color: var(--fg-2); }
+.fb-wfcard .x-how.is-cmd { font-family: var(--mono); color: var(--fg); }
 .fb-wfcard .x-d { font-size: var(--fs-sm); color: var(--fg-2); line-height: 18px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .fb-wfcard .x-caret { color: var(--fg-3); margin-top: 3px; }
 .fb-lpanel ~ .fb-wfcard { visibility: hidden; }

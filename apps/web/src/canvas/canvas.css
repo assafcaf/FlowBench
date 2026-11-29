@@ -95,9 +95,9 @@
 .fb-wtools .x-ins { border-left: 1px solid var(--line); border-radius: 0 6px 6px 0; padding: 0 8px; }
 .fb-wtools .x-note { padding: 0 6px; color: var(--fg-2); }
 
-.fb-keys { position: absolute; top: 46px; right: 10px; width: 340px; padding: 10px 12px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); font-size: 12px; z-index: 7; }
+.fb-keys { position: absolute; top: 46px; right: 10px; width: 400px; padding: 10px 12px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); font-size: 12px; z-index: 7; }
 .fb-keys dl { margin: 0; display: grid; gap: 4px; }
-.fb-keys dl > div { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: baseline; }
+.fb-keys dl > div { display: grid; grid-template-columns: 128px 1fr; gap: 8px; align-items: baseline; }
 .fb-keys dd { margin: 0; color: var(--fg-2); }
 .fb-keys p { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--fg-2); }
 .fb-canvas kbd, .fb-cmenu kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg-sunken); color: var(--fg-2); white-space: nowrap; }

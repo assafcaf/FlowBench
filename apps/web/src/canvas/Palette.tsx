@@ -6,6 +6,7 @@ import { wfOf } from '../store/ops';
 import { TypeIcon } from '../ui/Icon';
 import { PALETTE, STEP } from '../ui/types';
 import { addBlock } from './actions';
+import { layoutStore } from '../shell/layout';
 
 const HINT: Record<string, string> = {
   trigger: 'Where the flow starts',
@@ -35,7 +36,11 @@ export function Palette() {
             type="button"
             className="x-item"
             disabled={one}
-            onClick={() => addBlock(k)}
+            onClick={() => {
+              // The canvas gets its room back once the block is placed (the inspector names it).
+              addBlock(k);
+              layoutStore.getState().openLeft(null);
+            }}
             title={one ? 'This workflow already starts at a Trigger: a workflow starts at one.' : `Add ${STEP[k].word}: ${HINT[k]}`}
           >
             <span className={`x-tile k-${k}`}>

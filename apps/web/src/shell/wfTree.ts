@@ -6,6 +6,10 @@
  */
 import type { Diagnostic, Slug, WorkflowFile } from '@flowbench/schema';
 import { wfOf } from '../store/ops';
+import type { Route } from '../store/route';
+
+/** True on a workflow route that names a workflow the project does not have (a not-found page). */
+export const unknownWorkflow = (s: { route: Route; doc: WorkflowFile }): boolean => s.route.screen === 'workflow' && !!s.route.workflow && !wfOf(s.doc, s.route.workflow);
 
 export interface WfNode {
   id: Slug;

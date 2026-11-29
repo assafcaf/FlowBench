@@ -1,10 +1,62 @@
 /**
+ * Two kinds of route live here. The URL of a selection (round 4, IA F1): the block or connection
+ * selected on the canvas is in the hash (`…/workflow/<path>/step/<id>`, `…/wire/<id>`), written
+ * with replaceState (no history entry per click) and read back when such a URL is opened.
+ *
  * Wire routing and label placement (round 2). Pure, so it is tested without a DOM.
  * Every wire is an orthogonal polyline whose vertical runs keep out of the blocks; every label
  * (artifact chip, loop "≤n tries") is placed on a free stretch of its own wire, never over a
  * block, a port or another label. A label that fits nowhere shrinks to its icon, and one that
  * still fits nowhere is left out (it shows when the wire is selected).
  */
+import { useEditor, editor, type EditorState, type Selection } from '../store/editor';
+import { hrefWith, parseSelection } from '../store/route';
+import type { StoreApi } from 'zustand/vanilla';
+
+/** Select a block or connection (or nothing); the URL follows, replacing the current entry. */
+export function selectRoute(sel: Selection): void {
+  editor().getState().select(sel);
+}
+
+/** The canvas selection and the link to it (copyable; Back skips selection changes). */
+export function useSelectionRoute(): { selection: Selection; href: string } {
+  const selection = useEditor((s) => s.ui.selection);
+  const route = useEditor((s) => s.route);
+  return { selection, href: hrefWith(route, selection) };
+}
+
+/** The hash the store stands for now: its route plus the selection on a workflow page. */
+export const locationOf = (s: Pick<EditorState, 'route' | 'ui'>): string => hrefWith(s.route, s.ui.selection);
+
+/** Opens the selection a hash names, once its workflow is open: a block is selected and centred,
+ *  a connection selected. An id the workflow does not have is ignored (the URL then drops it). */
+export function selectFromHash(store: StoreApi<EditorState>, hash: string): void {
+  const sel = parseSelection(hash);
+  const st = store.getState();
+  if (!sel || st.route.screen !== 'workflow') return;
+  const cur = st.ui.selection;
+  if (cur && cur.kind === sel.kind && cur.id === sel.id) return;
+  const wfId = st.route.workflow ?? st.doc.root;
+  const wf = st.doc.workflows.find((w) => w.id === wfId);
+  // The route stays as it is (its `via` path too); only the selection and the centring change.
+  if (sel.kind === 'step' && wf?.steps.some((x) => x.id === sel.id)) st.setUi({ selection: sel, focus: { step: sel.id, n: (st.ui.focus?.n ?? 0) + 1 } });
+  else if (sel.kind === 'connection' && wf?.connections.some((x) => x.id === sel.id)) st.select(sel);
+}
+
+/** Keeps the hash on the selection: every selection change replaces the current history entry.
+ *  A route change is written by the app's own hash sync first (a new entry); this then adds the
+ *  selection to that entry. Returns the unsubscribe. */
+export function syncSelectionUrl(store: StoreApi<EditorState>): () => void {
+  return store.subscribe((s, p) => {
+    if (s.ui.selection === p.ui.selection && s.route === p.route) return;
+    queueMicrotask(() => {
+      const st = store.getState();
+      if (st.route.screen !== 'workflow' || !location.hash.includes('/workflow')) return;
+      const h = locationOf(st);
+      if (location.hash !== h) history.replaceState(history.state, '', h);
+    });
+  });
+}
 
 export interface Box {
   x: number;

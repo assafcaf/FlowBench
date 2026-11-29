@@ -16,6 +16,8 @@ import { useDiagnostics } from './validate/diagnostics';
 import { AgentSettings } from './settings/AgentSettings';
 import { ProjectPage, ProjectsPage } from './project/ProjectPage';
 import { href, parseLocation, setProjectScope } from './store/route';
+import { unknownWorkflow } from './shell/wfTree';
+import { locationOf, selectFromHash, syncSelectionUrl } from './canvas/route';
 import { openProject, projects } from './store/projects';
 import { HomePage } from './home/HomePage';
 import { VersionPage, VersionsPage } from './versions/VersionsPage';
@@ -33,7 +35,9 @@ function followLocation() {
     if (!projects.getState().items.some((p) => p.id === project)) st.toast(`No project "${project}" here: showing ${projects.getState().current}.`);
     else openProject(project, route);
   } else if (href(route) !== href(st.route)) st.navigate(route);
-  const h = href(editor().getState().route);
+  // A block or connection in the hash (`…/step/<id>`, `…/wire/<id>`) opens selected.
+  selectFromHash(editor(), location.hash);
+  const h = locationOf(editor().getState());
   if (location.hash !== h) history.replaceState(null, '', h);
 }
 
@@ -54,26 +58,23 @@ if (typeof window !== 'undefined') {
 
 /** On first load: the hash picks the project, and an old unscoped hash becomes the scoped one. */
 function useProjectUrls() {
-  useEffect(() => followLocation(), []);
+  useEffect(() => {
+    followLocation();
+    // Selecting on the canvas writes the selection into the URL (replaceState: no history spam).
+    return syncSelectionUrl(editor());
+  }, []);
 }
 
-/** A hash nothing answers: say so, with the way back, instead of another page under it. */
-function NotFound({ path }: { path: string }) {
-  const root = useEditor((s) => s.doc.root);
+/** A hash nothing answers: the header says "Nothing here"; the page offers the way home. Inside
+ *  a project it keeps the project's chrome. */
+function NotFound() {
+  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const scoped = useEditor((s) => s.route.screen !== 'notfound' || !!s.route.scoped);
   return (
     <div className="fb-mount fb-notfound">
-      <p>
-        No page at <code>#/{path}</code>.
-      </p>
-      <p>
-        <a className="fb-link" href={href({ screen: 'home' })}>
-          Go to the project's home
-        </a>{' '}
-        ·{' '}
-        <a className="fb-link" href={href({ screen: 'workflow', workflow: root })}>
-          Open its workflow
-        </a>
-      </p>
+      <a className="fb-link" href={scoped ? href({ screen: 'home' }) : href({ screen: 'projects' })}>
+        {scoped ? `Go to ${name}` : 'Go to your projects'}
+      </a>
     </div>
   );
 }
@@ -95,6 +96,7 @@ function ExportRoute() {
 
 export function Routes() {
   const route = useEditor((s) => s.route);
+  const unknownWf = useEditor(unknownWorkflow);
   useProjectUrls();
   let screen;
   switch (route.screen) {
@@ -108,7 +110,8 @@ export function Routes() {
       screen = <VersionPage n={route.n} vs={route.vs} />;
       break;
     case 'workflow':
-      screen = <WorkflowScreen />;
+      // A workflow the project does not have is not found (not the root under the wrong URL).
+      screen = unknownWf ? <NotFound /> : <WorkflowScreen />;
       break;
     case 'library':
       screen = <LibraryList tab={route.tab} />;
@@ -132,7 +135,7 @@ export function Routes() {
       screen = <ProjectsPage />;
       break;
     case 'notfound':
-      screen = <NotFound path={route.path} />;
+      screen = <NotFound />;
       break;
   }
   return <AppShell>{screen}</AppShell>;

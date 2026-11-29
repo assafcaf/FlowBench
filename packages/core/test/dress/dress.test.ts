@@ -74,8 +74,15 @@ describe('managed policy (one test per row)', () => {
     const h = tree({ managed: { [A]: v1 } });
     const t = repo({ [A]: 'my own planner\n' });
     const p = planDress(h, t);
-    expect(actions(p)).toEqual({ [A]: 'conflict' });
+    // the harness version goes beside it, as for a conflict on an edited file; the lock does not take it over
+    expect(actions(p)).toEqual({ [A]: 'conflict', [A + '.flowbench-new']: 'create' });
+    expect(p.steps.find((s) => s.path === A)!.reason).toContain(`its version goes beside it as ${A}.flowbench-new`);
     expect(p.lock.files).toEqual([]);
+    const after = apply(t, p, h);
+    expect(after.files[A]).toBe('my own planner\n');
+    expect(after.files[A + '.flowbench-new']).toBe(v1);
+    // dressing again rewrites nothing while it is unresolved
+    expect(actions(planDress(h, after))).toEqual({ [A]: 'conflict', [A + '.flowbench-new']: 'skip' });
     const f = planDress(h, t, { force: true });
     expect(actions(f)).toEqual({ [A]: 'backup' });
     expect(apply(t, f, h).files[A + '.bak']).toBe('my own planner\n');
@@ -240,7 +247,7 @@ describe('blockers', () => {
   });
   it('the lock names a different harness', () => {
     const t = dressed(tree({ name: 'other', managed: { [A]: v1 } }));
-    expect(planDress(h, t).blockers.join(' ')).toMatch(/dressed with the harness "other".*Undress it first/);
+    expect(planDress(h, t).blockers.join(' ')).toMatch(/dressed with the harness "other".*Undress it first: `flowbench undress <repo>` shows what it would remove, then run it again with --apply\./);
   });
 });
 

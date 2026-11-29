@@ -261,7 +261,7 @@ Blockers (nothing written): target not a git repo (`--no-git` overrides); a touc
 | managed | in lock, unedited (sha = lock), new differs | update |
 | managed | in lock, user edited, new = base | keep |
 | managed | in lock, user edited, new ≠ base | 3-way (base, yours, new) with node-diff3 [R9]: clean → merge; else conflict, new beside it as `<path>.flowbench-new` |
-| managed | exists, not in lock (foreign) | conflict; `--force` → backup (`<path>.bak`) then overwrite |
+| managed | exists, not in lock (foreign) | conflict, new beside it as `<path>.flowbench-new` (not in the lock until yours equals it); `--force` → backup (`<path>.bak`) then overwrite |
 | managed | in lock, gone from new harness | unedited → delete; edited → orphan (kept, reported) |
 | once | absent / present | create / keep (`--set k=v` only on create; later edits are the user's) |
 | json-merge | any | parse (absent = `{}`); arrays under `permissions.{allow,ask,deny}` unioned keeping the user's order then ours; missing keys added; existing scalars never changed; record each addition in that file's `lock.merges[]` entry (one per path: `.claude/settings.json`, `.codex/hooks.json`) |

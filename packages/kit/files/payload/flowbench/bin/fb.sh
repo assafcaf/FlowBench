@@ -1243,6 +1243,21 @@ EOF
     ok "lock: $total managed files checked$([ "$edited" -gt 0 ] && printf ', %s edited' "$edited")"
   fi
 
+  # no dress conflict is left: a <path>.flowbench-new beside a file means that file is not the
+  # harness's version yet (yours was kept); the harness only writes under these folders
+  local d nconf=0
+  for d in .claude .flowbench .agents .codex .pi; do
+    [ -d "$FB_TOP/$d" ] || continue
+    while IFS= read -r p; do
+      [ -n "$p" ] || continue
+      p="${p#"$FB_TOP"/}"; nconf=$((nconf + 1))
+      bad "conflict: ${p%.flowbench-new} is still yours, not the harness version, which waits beside it in $p. Merge it into ${p%.flowbench-new} by hand, then delete $p (or dress again with --force to take the harness version, keeping yours as .bak)."
+    done <<EOF
+$(find "$FB_TOP/$d" -path "$FB_TOP/.claude/worktrees" -prune -o -type f -name '*.flowbench-new' -print 2>/dev/null | LC_ALL=C sort)
+EOF
+  done
+  [ "$nconf" -eq 0 ] && ok "no dress conflicts left"
+
   # the harness is committed: worktrees only see what HEAD has
   if (cd "$FB_TOP" && git rev-parse --is-inside-work-tree >/dev/null 2>&1); then
     local hp dirty="" ndirty=0

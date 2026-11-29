@@ -28,6 +28,7 @@
 - `state` also prints `HALTED <key> <reason>` and `BRANCH <name>`.
 - `default-branch` prints the repo default branch (origin/HEAD, else main/master that exists, else config.env `FLOWBENCH_DEFAULT_BRANCH`).
 - `preflight`: FAIL when harness files are untracked or modified vs HEAD (`git ls-files`), with the fix "commit the harness first"; WARN when on the default branch.
+- `preflight`: FAIL `conflict: <path> is still yours, …` for each `<path>.flowbench-new` under `.claude/` (not worktrees), `.flowbench/`, `.agents/`, `.codex/`, `.pi/`: a dress conflict nobody resolved yet (merge it into `<path>`, then delete it).
 - Run ids sort numerically on resume (newest unfinished by mtime/sequence, not lexical).
 
 ## v3 changes (after review round 2, docs/review/round-2.md; kit 0.3.0) — both kit and compiler follow this

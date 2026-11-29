@@ -2,9 +2,9 @@
    sidebar's project switcher and Preferences menu, the Assistant panel's quiet parts. Tokens only. */
 
 /* ───────── page header: one line, quiet crumbs, the page's icon + title, actions on the right ───────── */
-.fb-head.fb-ph { height: 52px; gap: var(--sp-3); padding: 0 var(--sp-3) 0 var(--sp-5); background: var(--bg); }
+.fb-head.fb-ph { height: 52px; gap: var(--sp-3); padding: 0 var(--sp-3) 0 var(--sp-6); background: var(--bg); }
 .fb-ph .x-crumbs { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; }
-.fb-ph .x-crumbs a { display: inline-flex; align-items: center; gap: var(--sp-1h); color: var(--fg-2); text-decoration: none; border-radius: var(--r-md); padding: 3px 6px; margin: 0 -6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: var(--fw-medium); transition: background-color .12s, color .12s; }
+.fb-ph .x-crumbs a { display: inline-flex; align-items: center; gap: var(--sp-2); color: var(--fg-2); text-decoration: none; border-radius: var(--r-md); padding: 3px 6px; margin: 0 -6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: var(--fw-medium); transition: background-color .12s, color .12s; }
 .fb-ph .x-crumbs a:hover { color: var(--fg); background: var(--bg-hover); }
 .fb-ph .x-crumbs a .x-g { color: var(--fg-3); }
 .fb-ph .x-crumbs a:hover .x-g { color: var(--fg-2); }
@@ -45,11 +45,11 @@
 .fb-vmenu .x-open { font-size: var(--fs-xs); color: var(--fg-3); visibility: hidden; }
 .fb-vmenu .x-pop button:hover:not(:disabled) .x-open, .fb-vmenu .x-pop button:focus-visible .x-open { visibility: visible; }
 
-.fb-vmenu .x-all { display: block; padding: var(--sp-1h) var(--sp-2); border-radius: var(--r-md); color: var(--fg-2); text-decoration: none; font-size: var(--fs-sm); }
+.fb-vmenu .x-all { display: block; padding: var(--sp-2) var(--sp-2); border-radius: var(--r-md); color: var(--fg-2); text-decoration: none; font-size: var(--fs-sm); }
 .fb-vmenu .x-all:hover, .fb-vmenu .x-all:focus-visible { background: var(--bg-hover); color: var(--fg); }
 
 /* ───────── sidebar ───────── */
-.fb-sb .fb-psw .x-cur { padding: var(--sp-1h); gap: var(--sp-2); border-color: transparent; background: none; border-radius: var(--r-md); transition: background-color .12s; }
+.fb-sb .fb-psw .x-cur { padding: var(--sp-2); gap: var(--sp-2); border-color: transparent; background: none; border-radius: var(--r-md); transition: background-color .12s; }
 .fb-sb .fb-psw .x-cur:hover, .fb-sb .fb-psw .x-cur[aria-expanded="true"] { background: var(--bg-hover); border-color: transparent; }
 .fb-sb .fb-psw .x-n { font-size: var(--fs-md); letter-spacing: -.005em; }
 .fb-sb .fb-psw .x-logo { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-md); background: var(--bg-inverse); color: var(--fg-inverse); flex: none; box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
@@ -61,7 +61,7 @@
 .fb-sb.is-rail .fb-psw .x-cur { border-color: transparent; background: none; }
 
 .fb-smenu { position: relative; }
-.fb-smenu .x-pop { position: fixed; z-index: 60; width: max-content; min-width: 220px; padding: var(--sp-1h); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); display: grid; gap: var(--sp-1); }
+.fb-smenu .x-pop { position: fixed; z-index: 60; width: max-content; min-width: 220px; padding: var(--sp-2); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); display: grid; gap: var(--sp-1); }
 .fb-smenu .x-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2); }
 .fb-smenu .x-l { color: var(--fg-2); font-size: var(--fs-sm); white-space: nowrap; }
 .fb-smenu .x-seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }

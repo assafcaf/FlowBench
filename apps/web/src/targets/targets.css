@@ -1,5 +1,5 @@
 /* Targets as plain checkboxes (Project settings, workflow details). Tokens only. */
-.fb-targets.fb-tchecks { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); }
-.fb-tcheck { display: inline-flex; align-items: center; gap: var(--sp-1h); font-size: var(--fs-md); cursor: pointer; }
+.fb-targets.fb-tchecks { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-6); }
+.fb-tcheck { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-md); cursor: pointer; }
 .fb-tcheck input { margin: 0; }
 .fb-tchecks.is-compact .fb-tcheck { font-size: var(--fs-sm); }

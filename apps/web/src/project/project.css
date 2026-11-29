@@ -10,7 +10,7 @@
 .fb-proj .x-grid dd.x-wide > .fb-area { max-width: 640px; }
 
 /* targets: plain checkboxes, not pills */
-.fb-proj .fb-targets { gap: var(--sp-5); margin: 0; min-height: var(--h-md); align-items: center; }
+.fb-proj .fb-targets { gap: var(--sp-6); margin: 0; min-height: var(--h-md); align-items: center; }
 .fb-proj .fb-tchip, .fb-proj .fb-tchip.is-on { padding: 0; border: 0; border-radius: 0; background: none; }
 
 .fb-proj .x-models { border-collapse: collapse; max-width: 640px; font-size: var(--fs-sm); }

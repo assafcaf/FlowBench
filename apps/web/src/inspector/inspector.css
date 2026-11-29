@@ -38,7 +38,7 @@
 .fb-argrefs { display: flex; flex-wrap: wrap; gap: var(--sp-1); margin: calc(-1 * var(--sp-2)) 0 var(--sp-3); }
 
 /* ── problems next to the thing they are about ── */
-.x-prob { font-size: var(--fs-sm); margin: var(--sp-1) 0 var(--sp-2); padding: var(--sp-1h) var(--sp-2); border-radius: var(--r-md); line-height: 1.4; }
+.x-prob { font-size: var(--fs-sm); margin: var(--sp-1) 0 var(--sp-2); padding: var(--sp-2) var(--sp-2); border-radius: var(--r-md); line-height: 1.4; }
 .x-prob.is-err { background: var(--failed-bg); color: var(--failed-fg); }
 .x-prob.is-warn { background: var(--needs-bg); color: var(--needs-fg); }
 
@@ -54,7 +54,7 @@
 .x-peers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0; flex: 1; min-width: 0; align-items: flex-end; }
 .fb-ports .x-peers { margin: 0; gap: 0; }
 .x-peers.is-list { align-items: stretch; }
-.x-peer { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; height: 26px; padding: 0 var(--sp-1h); border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font-size: var(--fs-sm); cursor: pointer; }
+.x-peer { display: inline-flex; align-items: center; gap: var(--sp-1); max-width: 100%; height: 26px; padding: 0 var(--sp-2); border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); font-size: var(--fs-sm); cursor: pointer; }
 .x-peer:hover { background: var(--bg-hover); }
 .x-peer .x-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .x-peer code { color: var(--fg-3); font-size: var(--fs-sm); }

@@ -10,6 +10,7 @@ import { Markdown } from '../ui/Markdown';
 import { claudeStatus } from './client';
 import { attachmentLabel, MAX_FILES, readAttachment, type Attachment } from './attach';
 import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
+import { ModeRow, VersionsMenu } from './draft';
 
 const SUGGESTIONS = [
   'Explain this workflow in three sentences.',
@@ -80,7 +81,7 @@ function Message({ m }: { m: ChatMessage }) {
         <p className="x-foot">
           {m.changed ? (
             <>
-              Changed the workflow ·{' '}
+              Changed the draft ·{' '}
               <button type="button" className="fb-link" onClick={() => editor().getState().undo()}>
                 Undo
               </button>
@@ -213,6 +214,7 @@ export function ClaudePanel() {
             </ul>
           ) : null}
         </div>
+        <VersionsMenu />
         <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => void chatStore().getState().reset()} title="Start a new conversation (this one stays in History)">
           New chat
         </button>
@@ -241,7 +243,10 @@ export function ClaudePanel() {
           messages.map((m) => <Message key={m.id} m={m} />)
         ) : (
           <div className="x-empty">
-            <p>Ask {agentName ?? 'the agent'} to build or change this workflow. Its edits show on the canvas as it works, and one Undo takes back a whole answer.</p>
+            <p>
+              Ask {agentName ?? 'the agent'} about this workflow. It is read-only until you press <strong>Edit</strong>; then its changes go to a draft you watch on the canvas and apply with{' '}
+              <strong>Update workflow</strong>. Your saved workflow is kept until then, and every replaced version stays under Versions.
+            </p>
             <p>
               To build from a document, attach it with 📎 or drop it here.{' '}
               {readDirs.length ? <>The agent can also read files in {readDirs.map((d) => <code key={d}>{d}</code>)} by path.</> : <>To let the agent open files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.</>}
@@ -267,6 +272,7 @@ export function ClaudePanel() {
           {fileNote ? <p className="x-note">{fileNote}</p> : null}
         </div>
       ) : null}
+      <ModeRow />
       <form
         className="x-compose"
         onSubmit={(e) => {
@@ -292,7 +298,7 @@ export function ClaudePanel() {
           ref={input}
           value={text}
           rows={3}
-          placeholder={available === false ? 'Start npm run dev to use the agent panel' : 'Describe a change… (Enter to send, Shift+Enter for a new line)'}
+          placeholder={available === false ? 'Start npm run dev to use the agent panel' : 'Ask, or describe a change… (Enter to send, Shift+Enter for a new line)'}
           disabled={available === false}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

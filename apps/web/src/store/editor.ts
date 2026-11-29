@@ -47,8 +47,18 @@ export interface Ui {
   librarySearch: string;
 }
 
+/** An assistant draft: the person pressed Edit in the agent panel. `doc` is the draft the canvas
+ *  shows; `base` is the saved workflow, kept (and autosaved) unchanged until Update. */
+export interface Draft {
+  base: WorkflowFile;
+  /** When Edit was pressed (ms). */
+  since: number;
+}
+
 export interface EditorState {
   doc: WorkflowFile;
+  /** Non-null while the agent may edit: changes land in `doc`, the saved workflow is `draft.base`. */
+  draft: Draft | null;
   past: WorkflowFile[];
   future: WorkflowFile[];
   route: Route;
@@ -58,8 +68,15 @@ export interface EditorState {
   edit: (fn: (draft: WorkflowFile) => void, coalesce?: string) => void;
   /** Replaces the doc (open file, reset); keeps history unless `fresh`. */
   replace: (doc: WorkflowFile, fresh?: boolean) => void;
-  /** A workflow Claude edited (the Claude panel). All edits of one turn fold into one undo step. */
+  /** A workflow Claude edited (the Claude panel). All edits of one turn fold into one undo step.
+   *  Ignored unless a draft is open (the person pressed Edit). */
   applyAgent: (doc: WorkflowFile, turn: string) => void;
+  /** Edit pressed: open a draft over the current workflow (no-op when one is open). */
+  startDraft: () => void;
+  /** Update: the draft becomes the saved workflow. Returns the replaced version (to keep). */
+  commitDraft: () => WorkflowFile | undefined;
+  /** Discard: back to the saved workflow; the draft's changes are dropped. */
+  discardDraft: () => void;
   undo: () => void;
   redo: () => void;
   setUi: (patch: Partial<Ui>) => void;
@@ -82,13 +99,14 @@ export function currentWorkflow(s: Pick<EditorState, 'doc' | 'route'>): Slug {
 
 const clone = <T,>(v: T): T => structuredClone(v);
 
-export function createEditor(doc: WorkflowFile, opts: { now?: () => number; route?: Route } = {}): StoreApi<EditorState> {
+export function createEditor(doc: WorkflowFile, opts: { now?: () => number; route?: Route; draft?: Draft | null } = {}): StoreApi<EditorState> {
   const now = opts.now ?? (() => Date.now());
   let lastKey: string | undefined;
   let lastAt = 0;
   let toastN = 0;
   return createStore<EditorState>()((set, get) => ({
     doc,
+    draft: opts.draft ?? null,
     past: [],
     future: [],
     route: opts.route ?? { screen: 'workflow' },
@@ -120,17 +138,38 @@ export function createEditor(doc: WorkflowFile, opts: { now?: () => number; rout
       const { doc: cur, past } = get();
       set((s) => ({
         doc: d,
+        draft: null,
         past: fresh ? [] : [...past, cur].slice(-HISTORY_MAX),
         future: [],
         ui: { ...s.ui, selection: null, focus: null },
       }));
     },
     applyAgent: (d, turn) => {
+      if (!get().draft) return;
       const key = `agent:${turn}`;
       const { doc: cur, past } = get();
       const fold = lastKey === key;
       lastKey = key;
       set({ doc: d, past: fold ? past : [...past, cur].slice(-HISTORY_MAX), future: [] });
+      get().select(validSelection(get()));
+    },
+    startDraft: () => {
+      if (get().draft) return;
+      set({ draft: { base: get().doc, since: now() } });
+    },
+    commitDraft: () => {
+      const d = get().draft;
+      if (!d) return undefined;
+      lastKey = undefined;
+      set({ draft: null });
+      return d.base;
+    },
+    discardDraft: () => {
+      const d = get().draft;
+      if (!d) return;
+      lastKey = undefined;
+      const { doc: cur, past } = get();
+      set({ doc: d.base, draft: null, past: [...past, cur].slice(-HISTORY_MAX), future: [] });
       get().select(validSelection(get()));
     },
     undo: () => {

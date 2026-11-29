@@ -35,7 +35,13 @@ export interface TurnRequest {
   /** What the person is looking at, told to the agent with the message. */
   context?: { workflow?: string; selection?: { kind: 'step' | 'connection'; id: string } | null };
   attachments?: Attachment[];
+  /** ask (default): the workflow is read-only, edit tools refuse. edit: the person pressed Edit,
+   *  so the tools may change it (the editor keeps the changes in a draft until Update). */
+  mode?: 'ask' | 'edit';
 }
+
+/** Whether the turn may change the workflow. */
+export const canEdit = (req: Pick<TurnRequest, 'mode'>): boolean => req.mode === 'edit';
 
 export interface TurnOptions {
   emit: (e: StudioEvent) => void;
@@ -80,7 +86,8 @@ export function systemPrompt(readDirs: string[] = []): string {
     `The open workflow is the file "${OPEN_FILE}": pass file "${OPEN_FILE}" to every flowbench tool; it is not on disk. Change it only through the flowbench tools.`,
     reading,
     'Files the person attaches come inside <attachment name="..."> tags in their message (HTML arrives as its text).',
-    "Every change a tool makes appears on their canvas at once, and they can undo all of this turn's changes with one Undo, so make the change instead of asking whether to.",
+    'The workflow is read-only until the person presses Edit in the panel; each message says which. Read-only: the edit tools refuse, so answer, explain, or say what you would change and ask them to press Edit.',
+    'After Edit, your changes go to a draft they watch on the canvas and apply with Update (or throw away with Discard); their saved workflow stays as it was until then. So make the change instead of asking whether to.',
     'Ask only when the process itself is unclear (who approves, how many retries). They may have edited the workflow since your last turn: run describe before you edit.',
     'Work until validate reports valid: true when you changed the structure. Reply in a few short sentences: what you changed, and any problem left. No JSON in replies.',
     'Compiling to disk and dressing a repository are buttons in the editor, not your job.',
@@ -110,7 +117,8 @@ export function contextLine(req: TurnRequest): string {
   if (req.context?.workflow) parts.push(`the canvas shows workflow "${req.context.workflow}"`);
   const sel = req.context?.selection;
   if (sel) parts.push(`the selected ${sel.kind === 'step' ? 'block' : 'connection'} is "${sel.id}"`);
-  return parts.length ? `[Editor: ${parts.join('; ')}.]\n\n` : '';
+  parts.push(canEdit(req) ? 'Edit is on: you may change the workflow (a draft until they press Update)' : 'the workflow is read-only: do not try to change it; ask them to press Edit if a change is needed');
+  return `[Editor: ${parts.join('; ')}.]\n\n`;
 }
 
 const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[c]!);
@@ -145,7 +153,7 @@ export async function runTurn(req: TurnRequest, o: TurnOptions): Promise<void> {
   const readDirs = o.readDirs ?? [];
   const cwd = readDirs[0] ?? emptyDir();
   const store = memoryStore(req.doc, (doc) => o.emit({ type: 'doc', doc }));
-  const { token, release } = bindTools({ store, emit: o.emit, cwd: REPO_DIR });
+  const { token, release } = bindTools({ store, emit: o.emit, cwd: REPO_DIR, canEdit: canEdit(req) });
   try {
     await runAcpTurn({
       agent,

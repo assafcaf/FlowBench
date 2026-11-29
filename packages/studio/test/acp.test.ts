@@ -15,7 +15,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import example from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
-import { agentOf, BRIDGE, claudeMiddleware, configStore, hashOf, mcpServerFor, modelOption, runTurn, sameKey, savedChats, type StudioEvent } from '../src/index.js';
+import { agentOf, BRIDGE, READ_ONLY, claudeMiddleware, configStore, hashOf, mcpServerFor, modelOption, runTurn, sameKey, savedChats, type StudioEvent } from '../src/index.js';
 
 const DOC = example as unknown as WorkflowFile;
 const TMP = mkdtempSync(join(tmpdir(), 'fb-acp-'));
@@ -99,7 +99,7 @@ const connectTo = (fake: ReturnType<typeof fakeAgent>) => (app: ClientApp) => {
 async function turn(fake: ReturnType<typeof fakeAgent>, extra: Partial<Parameters<typeof runTurn>[0]> = {}, answer?: string, model?: string) {
   const events: StudioEvent[] = [];
   await runTurn(
-    { message: 'Rename it', doc: DOC, ...extra },
+    { message: 'Rename it', doc: DOC, mode: 'edit', ...extra },
     {
       emit: (e) => events.push(e),
       agent: agentOf('claude')!,
@@ -127,6 +127,14 @@ describe('ACP turn with a fake agent', () => {
     expect(events.at(-1)).toMatchObject({ type: 'done', ok: true, costUsd: 0.25 });
     // An agent that takes a system prompt gets the instructions there, not in the message.
     expect(JSON.stringify(log.prompts[0])).not.toContain('<instructions>');
+  });
+
+  it('read-only until the person presses Edit: edit tools refuse and nothing changes', async () => {
+    const log: FakeLog = { newSessions: 0, resumed: [], setModel: [], prompts: [], mcp: [] };
+    const events = await turn(fakeAgent(log, { http: true, resume: true }), { mode: 'ask' });
+    expect(events.filter((e) => e.type === 'doc')).toEqual([]);
+    expect(events.find((e) => e.type === 'tool')).toMatchObject({ name: 'set_harness', ok: false, error: READ_ONLY });
+    expect(JSON.stringify(log.prompts[0])).toContain('the workflow is read-only');
   });
 
   it('asks the person before other tools and passes the answer on', async () => {
@@ -187,7 +195,7 @@ describe('the stdio bridge', () => {
   it('relays MCP from stdio to the HTTP tools', async () => {
     const store = { exists: () => true, read: () => ({ doc: structuredClone(DOC), created: false }), write: () => {} };
     const { bindTools } = await import('../src/index.js');
-    const { token, release } = bindTools({ store, emit: () => {}, cwd: TMP });
+    const { token, release } = bindTools({ store, emit: () => {}, cwd: TMP, canEdit: false });
     const p = spawn(process.execPath, [BRIDGE, `http://127.0.0.1:${port}/__flowbench/claude/mcp/${token}`], { stdio: ['pipe', 'pipe', 'pipe'] });
     const lines: Array<Record<string, unknown>> = [];
     p.stdout.on('data', (d: Buffer) => lines.push(...d.toString().trim().split('\n').map((l) => JSON.parse(l) as Record<string, unknown>)));

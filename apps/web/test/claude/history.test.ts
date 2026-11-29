@@ -82,6 +82,7 @@ describe('saved chats', () => {
       },
     });
     const before = ed.getState().doc.harness.name;
+    ed.getState().startDraft();
     await chat.getState().send('Replace it with PAD');
     expect(backend.files.get('pad')!.chats).toHaveLength(1);
     expect(backend.files.get(before)!.chats).toHaveLength(0);

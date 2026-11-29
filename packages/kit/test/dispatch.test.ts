@@ -1,0 +1,168 @@
+/** fb.sh dispatch (exec targets): a hand-made launcher calls a stub agent CLI on PATH. */
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { delimiter, join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { KIT } from '../src/index.js';
+import { FB, cleanTemps, git, gitRepo, run, tempDir, writeFile } from './helpers.js';
+
+afterAll(cleanTemps);
+
+const MANIFEST = {
+  format: 'flowbench.manifest/v1',
+  harness: { name: 'ship', version: '0.1.0' },
+  runDir: '.work/runs/{run}',
+  entries: [{ trigger: 'start', command: '/ship', skill: 'ship', workflow: 'ship' }],
+  workflows: [{ id: 'ship', steps: [{ id: 'start', kind: 'trigger' }, { id: 'review', kind: 'agent' }, { id: 'done', kind: 'end' }], loops: [], gates: [] }],
+  scripts: [],
+  params: [],
+  permissions: { allow: [], ask: [], deny: [] },
+};
+
+/** The launcher contract: `launch.sh --info <agent>` → key=value lines (exit 1: unknown agent);
+ *  `launch.sh <agent> <prompt-file> <out-dir>` runs it in the cwd and leaves out-dir/last.md. */
+const LAUNCHER = `#!/usr/bin/env bash
+if [ "$1" = --info ]; then
+  case "$2" in dev|rev|silent|slow|asker|crash) echo "workspace=main" ;; wt) echo "workspace=worktree" ;; *) exit 1 ;; esac
+  exit 0
+fi
+exec stubagent "$@"
+`;
+
+/** The stub CLI: what each agent "does". */
+const STUB = `#!/usr/bin/env bash
+agent="$1"; pf="$2"; out="$3"
+inst="\${FLOWBENCH_STEP#*.}"; inst="\${inst//./-}"
+mkdir -p "$CONC"; : >"$CONC/$inst"; ls "$CONC" | wc -l | tr -d ' ' >>"$CONC.log"
+{ echo "$agent|$FLOWBENCH_RUN|$FLOWBENCH_STEP|$FLOWBENCH_TARGET|$PWD"; cat "$pf"; } >"$out/seen.txt"
+case "$agent" in
+  dev) sleep 1; printf 'Done it.\\n\\n\`REPORT %s DONE wrote x\`\\n' "$inst" >"$out/last.md" ;;
+  rev) printf 'REPORT %s BLOCKED tests fail\\n' "$inst" >"$out/last.md" ;;
+  silent) echo "I forgot" >"$out/last.md" ;;
+  crash) echo "boom" >&2; exit 3 ;;
+  slow) sleep 30 ;;
+  wt) git rev-parse --abbrev-ref HEAD >"$out/branch"; printf 'REPORT %s DONE\\n' "$inst" >"$out/last.md" ;;
+  asker)
+    if [ "$FLOWBENCH_RESUME" = 1 ]; then printf 'REPORT %s DONE used %s\\n' "$inst" "$(head -n 1 "$pf")" >"$out/last.md"
+    else echo "sess-42" >"$out/session"; printf 'REPORT %s ASK which database?\\n' "$inst" >"$out/last.md"; fi ;;
+esac
+rm -f "$CONC/$inst"
+`;
+
+const JOB = '.flowbench/jobs/ship/review.md';
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+
+function repo(): { d: string; env: Record<string, string> } {
+  const d = gitRepo({ 'README.md': '# t\n', '.gitignore': '.work/\n' });
+  const files: Record<string, string> = {
+    [FB]: KIT.files['payload/flowbench/bin/fb.sh']!.content,
+    '.flowbench/manifest.json': JSON.stringify(MANIFEST, null, 2) + '\n',
+    '.flowbench/targets/codex/launch.sh': LAUNCHER,
+    [JOB]: '# Review\\n\\nEnd with REPORT.\n',
+  };
+  for (const [p, c] of Object.entries(files)) writeFile(d, p, c, p.endsWith('.sh'));
+  writeFile(d, '.flowbench/config.env', '# config\n');
+  writeFile(d, '.flowbench/lock.json', JSON.stringify({ format: 'flowbench.lock/v1', files: Object.entries(files).map(([path, c]) => ({ path, sha256: sha(c), policy: 'managed' })) }, null, 2) + '\n');
+  git(d, 'add', '-A');
+  git(d, 'commit', '-q', '-m', 'kit');
+  const bin = tempDir('bin');
+  writeFile(bin, 'stubagent', STUB, true);
+  // native paths: Git Bash converts a Windows PATH it is started with; forward slashes work in both
+  const conc = join(tempDir('conc'), 'c').replace(/\\/g, '/');
+  return { d, env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, CONC: conc } };
+}
+
+const fbe = (d: string, env: Record<string, string>, ...args: string[]) => run('bash', [FB, ...args], d, env);
+function start(d: string, env: Record<string, string>): string {
+  const r = fbe(d, env, 'run-start', 'ship');
+  expect(r.code, r.err).toBe(0);
+  return r.last.split(' ')[1]!;
+}
+const sess = (d: string, id: string, k: string, f: string) => readFileSync(join(d, '.work/runs', id, 'sessions', k, f), 'utf8');
+
+describe('fb.sh dispatch', () => {
+  it('runs one agent step through the launcher and prints its REPORT line', () => {
+    const { d, env } = repo();
+    const id = start(d, env);
+    const r = fbe(d, env, 'dispatch', id, 'ship.review', 'dev', JOB, '--line', 'Spec: .work/runs/x/spec.md');
+    expect(r.code, r.err).toBe(0);
+    expect(r.lines).toEqual(['REPORT review DONE wrote x']);
+    const seen = sess(d, id, 'ship.review', 'seen.txt').split('\n');
+    expect(seen[0]).toMatch(new RegExp(`^dev\\|${id}\\|ship\\.review\\|codex\\|`));
+    expect(seen[1]).toBe(`Run ${id}. Job: ${JOB}`);
+    expect(seen[2]).toBe('Spec: .work/runs/x/spec.md');
+    expect(readFileSync(join(d, '.work/runs', id, 'run.env'), 'utf8')).toMatch(/^target=codex$/m);
+    expect(readFileSync(join(d, '.work/runs', id, 'steps/ship.review.status'), 'utf8').trim()).toBe('start');
+    expect(readFileSync(join(d, '.work/runs', id, 'log.md'), 'utf8')).toContain('DISPATCH ship.review dev on codex');
+  });
+
+  it('BLOCKED passes through; no REPORT line, a crash and a timeout become BLOCKED', () => {
+    const { d, env } = repo();
+    const id = start(d, env);
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'rev', JOB).last).toBe('REPORT review BLOCKED tests fail');
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'silent', JOB).last).toBe('REPORT review BLOCKED no REPORT line');
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'crash', JOB).last).toBe('REPORT review BLOCKED codex exited 3 (boom)');
+    const t0 = Date.now();
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'slow', JOB, '--timeout', '2').last).toBe('REPORT review BLOCKED timed out after 2s (exit 124)');
+    expect(Date.now() - t0).toBeLessThan(20_000);
+    // every fresh dispatch archives the session folder before
+    const names = readdirSync(join(d, '.work/runs', id, 'sessions')).sort();
+    expect(names).toEqual(['ship.review', 'ship.review.try2', 'ship.review.try3', 'ship.review.try4']);
+  });
+
+  it('--answer resumes the session of an ASK', () => {
+    const { d, env } = repo();
+    const id = start(d, env);
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'asker', JOB).last).toBe('REPORT review ASK which database?');
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'asker', JOB, '--answer', 'Postgres').last).toBe('REPORT review DONE used Postgres');
+    expect(sess(d, id, 'ship.review', 'session').trim()).toBe('sess-42');
+    // no session to answer → refused
+    const bad = fbe(d, env, 'dispatch', id, 'ship.other', 'asker', JOB, '--answer', 'x');
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain('no session of ship.other');
+  });
+
+  it('--each fans out one instance per item, at most --max at once, reports in item order, skips done items', () => {
+    const { d, env } = repo();
+    const id = start(d, env);
+    writeFile(d, `.work/runs/${id}/plan.md`, '# Plan\n\n- add model\n- add route\n- add view\n\nnot an item\n');
+    const r = fbe(d, env, 'dispatch', id, 'ship.review', 'dev', JOB, '--each', 'plan.md', '--max', '2');
+    expect(r.code, r.err).toBe(0);
+    expect(r.lines).toEqual(['REPORT review-1 DONE wrote x', 'REPORT review-2 DONE wrote x', 'REPORT review-3 DONE wrote x']);
+    expect(sess(d, id, 'ship.review.2', 'seen.txt').split('\n')[1]).toBe(`Run ${id}. Job: ${JOB}. Item 2: - add route`);
+    const peaks = readFileSync(env.CONC! + '.log', 'utf8').trim().split('\n').map(Number);
+    expect(Math.max(...peaks)).toBeLessThanOrEqual(2);
+    // item 2 done → a second dispatch skips it; --item reruns just one
+    writeFile(d, `.work/runs/${id}/steps/ship.review.2.status`, 'done\n');
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'dev', JOB, '--each', 'plan.md', '--max', '3').lines).toEqual([
+      'REPORT review-1 DONE wrote x',
+      'SKIPPED ship.review.2',
+      'REPORT review-3 DONE wrote x',
+    ]);
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'rev', JOB, '--each', 'plan.md', '--item', '2').lines).toEqual(['REPORT review-2 BLOCKED tests fail']);
+    // --match picks the items; --first stops after the first DONE
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'dev', JOB, '--each', 'plan.md', '--match', 'route|view', '--first').lines).toEqual(['REPORT review-1 DONE wrote x']);
+  });
+
+  it('a worktree agent runs in its own worktree on its own branch', () => {
+    const { d, env } = repo();
+    const id = start(d, env);
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'wt', JOB).last).toBe('REPORT review DONE');
+    expect(sess(d, id, 'ship.review', 'branch').trim()).toBe(`flowbench/${id}-ship.review-1`);
+    expect(existsSync(join(d, '.work/wt', id, 'ship.review-1'))).toBe(true);
+  });
+
+  it('refuses an unknown agent, a job that is not the harness\'s, an edited launcher and a repo with no exec target', () => {
+    const { d, env } = repo();
+    const id = start(d, env);
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'nobody', JOB).err).toContain('not in the codex launcher');
+    expect(fbe(d, env, 'dispatch', id, 'ship.review', 'dev', 'README.md').err).toContain('not a job file');
+    writeFile(d, '.flowbench/targets/codex/launch.sh', LAUNCHER + '# edited\n', true);
+    const ed = fbe(d, env, 'dispatch', id, 'ship.review', 'dev', JOB);
+    expect(ed.code).toBe(2);
+    expect(ed.err).toContain('differs from the dressed harness');
+    const none = fbe(d, { ...env, FLOWBENCH_TARGET: 'pi' }, 'dispatch', id, 'ship.x', 'dev', JOB);
+    expect(none.code).toBe(2);
+    expect(none.err).toContain('no launcher for "pi"');
+  });
+});

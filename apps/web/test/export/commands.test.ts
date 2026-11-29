@@ -2,7 +2,7 @@
  *  so a wrong flag, a missing --apply or an `npx flowbench` fails here, not in someone's repo. */
 import { describe, expect, it } from 'vitest';
 import { parseCommand } from '../../../../packages/cli/src/args';
-import { CLI, PREFLIGHT, SETUP, commandFor, harnessDir, shellQuote, unzipCommand } from '../../src/export/commands';
+import { CLI, PREFLIGHT, SETUP, applySequence, commandFor, harnessDir, shellQuote, unzipCommand } from '../../src/export/commands';
 import { zipBase, zipName } from '../../src/export/zip';
 
 /** A small POSIX word splitter (single and double quotes, backslash in double quotes). */
@@ -86,5 +86,18 @@ describe('commands', () => {
   it('a draft zip says draft and carries its hash', () => {
     expect(zipName('ship', '0.1.0')).toBe('ship-0.1.0.zip');
     expect(zipName('ship', '0.1.0', 'abcdef0123456789')).toBe('ship-0.1.0-draft-abcdef01.zip');
+  });
+
+  it('the copied steps commit the harness before doctor checks it (preflight fails on uncommitted files)', () => {
+    const seq = applySequence({ zipFile: zipName('ship', '0.1.0'), zipBase: zipBase('ship', '0.1.0'), branch: 'flowbench/ship-0.1.0-e221542b', harness: { name: 'ship', version: '0.1.0', hash: 'e221542bdeadbeef' }, set: { test_command: 'npm test' } });
+    expect(seq.map((l) => l.key)).toEqual(['unzip', 'branch', 'apply', 'commit', 'doctor']);
+    const [unzip, branch, apply, commit, doctor] = seq.map((l) => l.text);
+    expect(unzip).toBe('unzip -q ~/Downloads/ship-0.1.0.zip -d ../ship-0.1.0');
+    expect(branch).toBe('git switch -c flowbench/ship-0.1.0-e221542b');
+    expect(parseCommand(argvOf(apply!))).toMatchObject({ cmd: 'dress', harness: '../ship-0.1.0', target: '.', apply: true, set: { test_command: 'npm test' } });
+    expect(commit).toBe(`git add -A && git commit -m 'Dress with ship 0.1.0 (#e221542b)'`);
+    expect(parseCommand(argvOf(doctor!))).toMatchObject({ cmd: 'doctor', target: '.' });
+    // a plan pasted from the dry run: the harness is already unzipped
+    expect(applySequence({ zipFile: 'x.zip', zipBase: 'x', branch: 'b', harness: { name: 'x', version: '1', hash: 'h' }, unzipped: true }).map((l) => l.key)).toEqual(['branch', 'apply', 'commit', 'doctor']);
   });
 });

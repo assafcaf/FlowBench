@@ -1,21 +1,22 @@
 /**
- * Dress: install the harness on a repo (docs/03 §3.5; expert review 2026-11-29, devtools-dx).
- * Top: the harness (one identity: name, version, vN, hash) and its .zip. Then a four-step stepper,
- * safe by default and never writing from the browser:
- *   1 Repo: unzip beside the repo, per-repo values, the dry run (copy) → paste its plan, or pick
- *     the repo folder read-only, or a sample repo;
- *   2 Preview: one Terraform-style line, what the harness may do in the repo (grants, hooks),
- *     then every file, conflicts first, yours beside the result (merges shown as merges);
- *   3 Apply: branch, the command that writes (--apply), the PR text, undo;
- *   4 Run it: preflight, the start command per target, and the run's stops from manifest.json.
- * Every CLI line comes from commands.ts (tested against the CLI's own parser).
+ * Dress: install the harness on a repo (docs/03 §3.5; round-3 review: plain sections, one primary).
+ * The zip (name and size; a click downloads it), then plain sections, safe by default and never
+ * writing from the browser:
+ *   Your repo: per-repo values, then pick the repo folder (read-only; the shortest path) or a
+ *     sample; the terminal route (unzip, dry run, paste the plan) is folded under it;
+ *   Preview: one Terraform-style line, what the harness may do in the repo (grants, hooks), then
+ *     every file, conflicts first, yours beside the result (merges shown as merges);
+ *   Apply: the commands in the order they must run, ending in doctor's PREFLIGHT OK (commands.ts);
+ *     the PR text and Undo folded;
+ *   Start it: one line per target, and the run's stops (from manifest.json) folded under a summary.
+ * The harness identity (name, version, hash, targets) is Compile's; here only the zip names it.
  */
 import type { DressPlan, DressStep, FileTree, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useState } from 'react';
 import { recordDress } from '../home/dressRecord';
 import type { MountProps } from '../shell/mounts';
 import { useEditor } from '../store/editor';
-import { href, projectScope } from '../store/route';
+import { projectScope } from '../store/route';
 import { Chip } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { AnyIcon, Icon, TypeIcon } from '../ui/Icon';
@@ -23,10 +24,10 @@ import { STEP } from '../ui/types';
 import { ProblemList } from '../validate/ProblemList';
 import { OWNER_TITLE, TARGET_NAME, targetIds, type TargetId } from '../targets/targets';
 import { normalizeLock, ownerOf } from '@flowbench/core';
-import { compileDoc, fileIcon, lineDiff, shortHash } from '../preview/compile';
-import { FallbackBanner, HarnessId, outputDoc, useHarnessIdentity, type HarnessIdentity } from '../preview/output';
+import { compileDoc, fileIcon, lineDiff } from '../preview/compile';
+import { FallbackBanner, outputDoc, useHarnessIdentity, type HarnessIdentity } from '../preview/output';
 import { ACTION, branchName, consequences, mergeLines, orderSteps, parsePlan, planFor, planLine, prText, sampleSnapshot, snapshotFromDir, writes, type DirLike } from './target';
-import { CLI, PREFLIGHT, SETUP, commandFor, harnessDir, unzipCommand } from './commands';
+import { SETUP, applySequence, commandFor, harnessDir, unzipCommand } from './commands';
 import { runDirOf, runEntries, startCommand, type RunStop } from './run';
 import { download, formatBytes, zipBase, zipName, zipTree } from './zip';
 import './export.css';
@@ -51,12 +52,10 @@ function Page({ doc, fallback, draftErrors }: { doc: WorkflowFile; fallback: boo
   const targets = targetIds(doc);
   const tree = compileDoc(doc, undefined, targets).tree!;
   const id = useHarnessIdentity(doc, tree, fallback);
-  const base = zipBase(id.name, id.version, id.drafting ? id.hash : undefined);
   return (
     <div className={`fb-dx${fallback ? ' is-fallback' : ''}`} data-mount="export" data-hash={tree.hash}>
       {fallback ? <FallbackBanner n={id.n} errors={draftErrors} /> : null}
-      <DownloadBand tree={tree} id={id} targets={targets} />
-      <Dress tree={tree} doc={doc} id={id} zipBase={base} targets={targets} />
+      <Dress tree={tree} doc={doc} id={id} targets={targets} />
     </div>
   );
 }
@@ -99,132 +98,91 @@ function Cmd({ label, text, note }: { label?: string; text: string; note?: strin
   );
 }
 
-/* ───────── the harness and its download ───────── */
-
-function DownloadBand({ tree, id, targets }: { tree: FileTree; id: HarnessIdentity; targets: TargetId[] }) {
+/** The harness as a file: its name and size; a click downloads it. */
+function ZipLink({ tree, name }: { tree: FileTree; name: string }) {
   const zip = useMemo(() => zipTree(tree), [tree]);
-  const exec = tree.files.filter((f) => f.executable).length;
-  const payload = tree.files.filter((f) => f.target).length;
-  const name = zipName(id.name, id.version, id.drafting ? id.hash : undefined);
   return (
-    <section className="x-dl" aria-label="The harness">
-      <span className="x-pkg" aria-hidden>
-        <Icon name="package" size={20} />
-      </span>
-      <div className="x-what">
-        <div className="x-title">
-          <span className="x-k">Harness</span>
-          <HarnessId id={id} />
-          <span className="x-tfor">for {targets.map((t) => TARGET_NAME[t]).join(', ')}</span>
-        </div>
-        <div className="x-facts">
-          <span>
-            <b>{tree.files.length}</b> files
-          </span>
-          <span>
-            <b>{payload}</b> land in your repo
-          </span>
-          <span>
-            <b>{tree.files.length - payload}</b> stay in the harness
-          </span>
-          <span title="Kept as mode 755 in the zip">
-            <b>{exec}</b> executable
-          </span>
-          <a className="fb-link" href={href({ screen: 'compile' })}>
-            See the files
-          </a>
-        </div>
-      </div>
-      <div className="x-acts">
-        <Button kind="primary" onClick={() => download(zip, name)} title={id.drafting ? 'The unsaved draft: its name says draft and carries its hash' : 'The exact files of the preview, at harness paths'}>
-          <Icon name="download" /> Download .zip
-        </Button>
-        <span className="x-size">
-          <code>{name}</code> · {formatBytes(zip.length)}
-          {id.drafting ? ' · unsaved draft' : ''}
-        </span>
-      </div>
-    </section>
+    <button type="button" className="x-zip" onClick={() => download(zip, name)}>
+      <Icon name="download" size={16} />
+      <code>{name}</code>
+      <span className="x-size">{formatBytes(zip.length)}</span>
+    </button>
   );
 }
 
-/* ───────── dress stepper ───────── */
+/* ───────── dress: plain sections ───────── */
 
 type Source = { kind: 'pasted' } | { kind: 'folder'; name: string; snap: TargetSnapshot } | { kind: 'sample'; snap: TargetSnapshot };
-type StepN = 1 | 2 | 3 | 4;
 
 /** Per-repo params (scope "target") and their defaults: they become `--set name=value`. */
 function repoParams(doc: WorkflowFile) {
   return (doc.params ?? []).filter((p) => p.scope === 'target');
 }
 
-function Dress({ tree, doc, id, zipBase: zb, targets }: { tree: FileTree; doc: WorkflowFile; id: HarnessIdentity; zipBase: string; targets: TargetId[] }) {
-  const [step, setStep] = useState<StepN>(1);
+function Dress({ tree, doc, id, targets }: { tree: FileTree; doc: WorkflowFile; id: HarnessIdentity; targets: TargetId[] }) {
   const [plan, setPlan] = useState<DressPlan | null>(null);
   const [source, setSource] = useState<Source | null>(null);
   const params = repoParams(doc);
   const [values, setValues] = useState<Record<string, string>>({});
   const set = Object.fromEntries(params.map((p) => [p.name, values[p.name] ?? p.value ?? '']).filter(([, v]) => v !== ''));
-  const harness = harnessDir(zb);
+  const draftHash = id.drafting ? id.hash : undefined;
+  const zb = zipBase(id.name, id.version, draftHash);
+  const zf = zipName(id.name, id.version, draftHash);
   const take = (p: DressPlan, s: Source) => {
-    recordDress(projectScope(), p, s.kind === 'folder' ? s.name : s.kind === 'sample' ? 'Sample repo' : 'Pasted plan');
+    // a sample repo is not your repo: it is never recorded as the project's last dry run
+    if (s.kind !== 'sample') recordDress(projectScope(), p, s.kind === 'folder' ? s.name : 'Pasted plan');
     setPlan(p);
     setSource(s);
-    setStep(2);
   };
   // a changed workflow invalidates a plan made from the snapshot: re-plan on the new tree
   const live = useMemo(() => (plan && source && source.kind !== 'pasted' ? planFor(tree, source.snap, { set }) : plan), [plan, source, tree, JSON.stringify(set)]);
-  const steps: Array<[StepN, string]> = [
-    [1, 'Repo'],
-    [2, 'Preview'],
-    [3, 'Apply'],
-    [4, 'Run it'],
-  ];
+  const where = source?.kind === 'folder' ? source.name : source?.kind === 'sample' ? 'Sample repo' : source ? 'Pasted plan' : undefined;
   return (
-    <section className="x-dress" aria-label="Dress: install on a repo">
-      <header className="x-dh">
-        <h2>
-          Dress <span className="x-gloss">install on a repo</span>
-        </h2>
-        <ol className="x-stepper">
-          {steps.map(([n, label]) => (
-            <li key={n} className={n === step ? 'is-on' : n < step ? 'is-done' : ''}>
-              <button type="button" disabled={(n === 2 || n === 3) && !live} onClick={() => setStep(n)} aria-current={n === step ? 'step' : undefined}>
-                <span className="x-n">{n < step ? <Icon name="check" size={12} /> : n}</span>
-                {label}
-              </button>
-            </li>
-          ))}
-        </ol>
-        <span className="x-safe" title="Nothing is written by the browser. The CLI writes only with --apply, never overwrites a file the repo owns, and writes the lock last.">
-          <Icon name="safe" size={14} /> dry run first · your files stay yours
-        </span>
-      </header>
-      {step === 1 || (!live && step !== 4) ? (
-        <RepoStep tree={tree} id={id} zipBase={zb} harness={harness} params={params} values={values} setValues={setValues} set={set} onPlan={take} />
+    <>
+      <ZipLink tree={tree} name={zf} />
+      <section className="x-sec" aria-labelledby="dx-repo">
+        <h2 id="dx-repo">Your repo</h2>
+        <RepoStep tree={tree} zipFile={zf} zipBase={zb} params={params} values={values} setValues={setValues} set={set} onPlan={take} planned={where} />
+      </section>
+      {live ? (
+        <>
+          <section className="x-sec" aria-labelledby="dx-preview">
+            <h2 id="dx-preview">Preview</h2>
+            <PreviewStep tree={tree} plan={live} source={source} />
+          </section>
+          <section className="x-sec" aria-labelledby="dx-apply">
+            <h2 id="dx-apply">Apply</h2>
+            {live.blockers.length || live.harness.hash !== tree.hash ? (
+              <p className="fb-note">Resolve what the preview reports first.</p>
+            ) : (
+              <ApplyStep plan={live} zipFile={zf} zipBase={zb} set={set} unzipped={source?.kind === 'pasted'} />
+            )}
+          </section>
+          <section className="x-sec" aria-labelledby="dx-start">
+            <h2 id="dx-start">Start it</h2>
+            <RunStep tree={tree} targets={targets} />
+          </section>
+        </>
       ) : null}
-      {step === 2 && live ? <PreviewStep tree={tree} plan={live} source={source} onApply={() => setStep(3)} /> : null}
-      {step === 3 && live ? <ApplyStep plan={live} harness={harness} set={set} onRun={() => setStep(4)} /> : null}
-      {step === 4 ? <RunStep tree={tree} targets={targets} /> : null}
-    </section>
+    </>
   );
 }
 
 function RepoStep(props: {
   tree: FileTree;
-  id: HarnessIdentity;
+  zipFile: string;
   zipBase: string;
-  harness: string;
   params: NonNullable<WorkflowFile['params']>;
   values: Record<string, string>;
   setValues: (v: Record<string, string>) => void;
   set: Record<string, string>;
   onPlan: (p: DressPlan, s: Source) => void;
+  planned?: string | undefined;
 }) {
-  const { tree, harness, params, values, setValues, set, onPlan } = props;
+  const { tree, params, values, setValues, set, onPlan, planned } = props;
   const [text, setText] = useState('');
   const [err, setErr] = useState<string | null>(null);
-  const dry = `${commandFor('dress', { harness, set, json: true }).text} > ../plan.json`;
+  const dry = `${commandFor('dress', { harness: harnessDir(props.zipBase), set, json: true }).text} > ../plan.json`;
   const canPick = typeof window !== 'undefined' && 'showDirectoryPicker' in window;
   const pick = async () => {
     try {
@@ -235,75 +193,78 @@ function RepoStep(props: {
       if ((e as Error).name !== 'AbortError') setErr(`Could not read that folder: ${(e as Error).message}`);
     }
   };
+  const sample = () => onPlan(planFor(tree, sampleSnapshot(tree), { set }), { kind: 'sample', snap: sampleSnapshot(tree) });
   return (
-    <div className="x-target">
-      <details className="x-setup">
-        <summary>
-          Commands run in your repo, with the FlowBench CLI from a FlowBench checkout (<code>{CLI}</code>). Set where it is once <Icon name="caret" size={12} className="x-caret" />
-        </summary>
-        <Cmd text={SETUP} note="It is not on npm: never run npx flowbench, that name is someone else's package." />
-      </details>
-      <ol className="x-cmds">
-        <li>
-          <Cmd label="Unzip the harness beside your repo (not inside it)" text={unzipCommand(zipName(props.id.name, props.id.version, props.id.drafting ? props.id.hash : undefined), props.zipBase)} />
-        </li>
-        {params.length ? (
+    <div className="x-repo">
+      {params.length ? (
+        <div className="x-params">
+          {params.map((p) => (
+            <label key={p.name} className="x-param">
+              <code>{p.name}</code>
+              <input className="fb-input is-mono" value={values[p.name] ?? p.value ?? ''} placeholder={p.value ? `default: ${p.value}` : 'no default'} onChange={(e) => setValues({ ...values, [p.name]: e.target.value })} aria-label={`Value of ${p.name} in this repo`} />
+              {p.description ? <span className="x-cnote">{p.description}</span> : null}
+            </label>
+          ))}
+        </div>
+      ) : null}
+      <div className="x-pick">
+        {planned ? (
+          <>
+            <span className="x-where">{planned}</span>
+            <Button small kind="ghost" disabled={!canPick} onClick={() => void pick()}>
+              Choose another folder…
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button kind="primary" disabled={!canPick} onClick={() => void pick()} title={canPick ? undefined : 'Needs a Chromium browser (Chrome, Edge)'}>
+              Choose your repo folder…
+            </Button>
+            <button type="button" className="fb-link x-sample" onClick={sample}>
+              or try it on a sample repo
+            </button>
+          </>
+        )}
+      </div>
+      <details className="x-term">
+        <summary>Prefer the terminal?</summary>
+        <ol className="x-cmds">
+          <li>
+            <Cmd label="Once: where your FlowBench checkout is" text={SETUP} note="Not on npm: never run npx flowbench." />
+          </li>
+          <li>
+            <Cmd label="Unzip the harness beside your repo" text={unzipCommand(props.zipFile, props.zipBase)} />
+          </li>
+          <li>
+            <Cmd label="In your repo, the dry run: it writes nothing" text={dry} />
+          </li>
           <li>
             <div className="x-cmd">
-              <span className="x-l">Values for this repo</span>
-              <div className="x-params">
-                {params.map((p) => (
-                  <label key={p.name} className="x-param">
-                    <code>{p.name}</code>
-                    <input className="fb-input is-mono" value={values[p.name] ?? p.value ?? ''} placeholder={p.value ? `default: ${p.value}` : 'no default'} onChange={(e) => setValues({ ...values, [p.name]: e.target.value })} aria-label={`Value of ${p.name} in this repo`} />
-                    <span className="x-cnote">{p.description || 'Per repo'} · written once to .flowbench/config.env</span>
-                  </label>
-                ))}
-              </div>
+              <span className="x-l">Paste ../plan.json</span>
+              <textarea className="fb-area is-mono" rows={4} value={text} onChange={(e) => setText(e.target.value)} aria-label="Dry-run plan as JSON" />
+              {text.trim() ? (
+                <Button
+                  small
+                  onClick={() => {
+                    const r = parsePlan(text);
+                    if (!r.ok) return setErr(r.message);
+                    setErr(null);
+                    onPlan(r.plan, { kind: 'pasted' });
+                  }}
+                >
+                  Read the plan
+                </Button>
+              ) : null}
             </div>
           </li>
-        ) : null}
-        <li>
-          <Cmd label="In your repo: the dry run. It writes nothing and saves the plan beside the repo" text={dry} />
-        </li>
-      </ol>
-      <div className="x-ways">
-        <div className="x-way">
-          <h3>Paste the plan</h3>
-          <textarea className="fb-area is-mono" rows={5} value={text} placeholder="The content of ../plan.json" onChange={(e) => setText(e.target.value)} aria-label="Dry-run plan as JSON" />
-          <Button
-            small
-            disabled={!text.trim()}
-            onClick={() => {
-              const r = parsePlan(text);
-              if (!r.ok) return setErr(r.message);
-              setErr(null);
-              onPlan(r.plan, { kind: 'pasted' });
-            }}
-          >
-            Read the plan
-          </Button>
-        </div>
-        <div className="x-or" aria-hidden>
-          or
-        </div>
-        <div className="x-way">
-          <h3>Pick the repo folder</h3>
-          <p className="fb-note">Read-only. The plan is worked out here, in the browser; nothing is written.</p>
-          <Button small disabled={!canPick} onClick={() => void pick()} title={canPick ? 'Choose the repo to dress (read-only)' : 'Needs a Chromium browser (Chrome, Edge)'}>
-            Choose a folder…
-          </Button>
-          <button type="button" className="fb-link x-sample" onClick={() => onPlan(planFor(tree, sampleSnapshot(tree), { set }), { kind: 'sample', snap: sampleSnapshot(tree) })}>
-            or try it on a sample repo
-          </button>
-        </div>
-      </div>
+        </ol>
+      </details>
       {err ? <div className="fb-callout is-err">{err}</div> : null}
     </div>
   );
 }
 
-function PreviewStep({ tree, plan, source, onApply }: { tree: FileTree; plan: DressPlan; source: Source | null; onApply: () => void }) {
+function PreviewStep({ tree, plan, source }: { tree: FileTree; plan: DressPlan; source: Source | null }) {
   const rows = useMemo(() => {
     const o = orderSteps(plan.steps);
     const rank = (p: string) => {
@@ -318,26 +279,16 @@ function PreviewStep({ tree, plan, source, onApply }: { tree: FileTree; plan: Dr
   const conflicts = plan.summary.conflict ?? 0;
   const sel = rows.find((r) => r.path === open);
   const snap = source && source.kind !== 'pasted' ? source.snap : undefined;
-  const where = source?.kind === 'folder' ? source.name : source?.kind === 'sample' ? 'Sample repo' : 'Pasted plan';
   const cons = useMemo(() => consequences(plan, snap?.files), [plan, snap]);
-  const inRepo = tree.files.filter((f) => f.target).length;
   return (
     <div className="x-plan">
-      <div className="x-psum">
-        <span className="x-where">
-          {where}
-          {plan.previous ? <span className="x-prev"> · dressed with {plan.previous.version}{snap?.lock ? ` for ${normalizeLock(snap.lock).targets.map((t) => OWNER_TITLE(t)).join(', ')}` : ''}</span> : null}
-        </span>
-        <span className="x-line1">
-          <b>Plan:</b> {planLine(plan)}
-        </span>
-        <span className="x-for" title={`Compile lists ${tree.files.length} files: ${inRepo} land in your repo (one row each here) and ${tree.files.length - inRepo} stay in the harness.`}>
-          {plan.steps.length} files in your repo · for <code>#{shortHash(plan.harness.hash)}</code>
-        </span>
-      </div>
+      <p className="x-psum">
+        {planLine(plan)}
+        {plan.previous ? <span className="x-prev"> · dressed with {plan.previous.version}{snap?.lock ? ` for ${normalizeLock(snap.lock).targets.map((t) => OWNER_TITLE(t)).join(', ')}` : ''}</span> : null}
+      </p>
       {stale ? (
         <div className="fb-callout">
-          This plan was made for the harness #{shortHash(plan.harness.hash)}; the preview is #{shortHash(tree.hash)}. Run the dry run again with this harness, so what you apply is what you previewed.
+          This plan was made for another harness than this one. Run the dry run again with this harness, so what you apply is what you previewed.
         </div>
       ) : null}
       {plan.blockers.map((b) => (
@@ -384,18 +335,7 @@ function PreviewStep({ tree, plan, source, onApply }: { tree: FileTree; plan: Dr
         </ul>
         <SideBySide step={sel} yours={sel ? snap?.files[sel.path] : undefined} ours={sel ? (sel.content ?? tree.files.find((f) => f.target === sel.path)?.content) : undefined} known={!!snap} />
       </div>
-      <div className="x-pfoot">
-        <span className="x-legend" data-label>
-          <span className="x-act is-done"><b>+</b>create</span>
-          <span className="x-act is-running"><b>~</b>update</span>
-          <span className="x-act is-failed"><b>!</b>conflict</span>
-          <span className="x-act is-quiet"><b>=</b>same</span>
-        </span>
-        <span className="fb-note">{conflicts ? `${conflicts} conflict${conflicts > 1 ? 's' : ''}: nothing is written for ${conflicts > 1 ? 'those paths' : 'that path'}; the new version lands beside it as .flowbench-new.` : plan.blockers.length ? 'Resolve the blockers first.' : 'Looks safe: your files stay yours.'}</span>
-        <Button kind="primary" disabled={plan.blockers.length > 0 || stale} onClick={onApply}>
-          Next: apply <Icon name="arrow" size={14} />
-        </Button>
-      </div>
+      {conflicts ? <p className="fb-note x-pnote">{`${conflicts} conflict${conflicts > 1 ? 's' : ''}: nothing is written for ${conflicts > 1 ? 'those paths' : 'that path'}; the new version lands beside it as .flowbench-new.`}</p> : null}
     </div>
   );
 }
@@ -470,106 +410,81 @@ function SideBySide({ step, yours, ours, known }: { step?: DressStep; yours?: st
   );
 }
 
-function ApplyStep({ plan, harness, set, onRun }: { plan: DressPlan; harness: string; set: Record<string, string>; onRun: () => void }) {
-  const cmd = commandFor('dress', { harness, set, apply: true }).text;
-  const undo = commandFor('undress', { apply: true }).text;
+function ApplyStep({ plan, zipFile, zipBase: zb, set, unzipped }: { plan: DressPlan; zipFile: string; zipBase: string; set: Record<string, string>; unzipped: boolean }) {
   const branch = branchName(plan);
-  const pr = prText(plan, undo);
-  const n = plan.steps.filter(writes).length;
+  const seq = applySequence({ zipFile, zipBase: zb, branch, harness: plan.harness, set, unzipped });
+  const pr = prText(plan, 'flowbench undress . --apply');
   return (
     <div className="x-apply">
+      <p className="fb-note">Dry run first · your files stay yours</p>
       <ol className="x-cmds">
-        <li>
-          <Cmd label="On a new branch" text={`git switch -c ${branch}`} />
-        </li>
-        <li>
-          <Cmd label={`Write the ${n} file${n === 1 ? '' : 's'}, then the lock`} text={cmd} note="--apply is what makes it write; without it the same command is the dry run." />
-        </li>
-        <li>
-          <div className="x-cmd x-pr">
-            <span className="x-l">Open a PR with this description</span>
-            <details>
-              <summary>Show the description</summary>
-              <pre>{pr}</pre>
-            </details>
-            <div className="x-prb">
-              <Copy text={pr} label="Copy description" />
-              <Button small kind="ghost" onClick={() => download(pr, `${branch.replace(/\//g, '-')}-pr.md`, 'text/markdown')}>
-                <Icon name="download" size={14} /> .md
-              </Button>
-            </div>
-          </div>
-        </li>
+        {seq.map((l) => (
+          <li key={l.key}>
+            <Cmd label={l.label} text={l.text} />
+          </li>
+        ))}
       </ol>
-      <Cmd label="Undo any time (re-dressing a newer version merges with your edits using the lock)" text={undo} />
-      <div className="x-afoot">
-        <Button kind="primary" onClick={onRun}>
-          Next: run it <Icon name="arrow" size={14} />
-        </Button>
-      </div>
+      <details className="x-fold">
+        <summary>PR description</summary>
+        <pre className="x-pre">{pr}</pre>
+        <Copy text={pr} label="Copy description" />
+      </details>
+      <details className="x-fold">
+        <summary>Undo</summary>
+        <Cmd text={commandFor('undress', { apply: true }).text} />
+      </details>
     </div>
   );
 }
 
-/* ───────── run it ───────── */
+/* ───────── start it ───────── */
+
+/** "2 gates ask you · 2 loops · up to 3 at once": the human stops first. */
+function runSummary(stops: RunStop[]): string {
+  const all: RunStop[] = [];
+  const walk = (xs: RunStop[]) => xs.forEach((s) => (all.push(s), s.inner && walk(s.inner)));
+  walk(stops);
+  const gates = all.filter((s) => s.kind === 'gate').length;
+  const loops = all.filter((s) => s.loop).length;
+  const fan = Math.max(0, ...all.map((s) => s.fanOut ?? 0));
+  const parts = [`${gates} gate${gates === 1 ? '' : 's'} ask${gates === 1 ? 's' : ''} you`];
+  if (loops) parts.push(`${loops} loop${loops === 1 ? '' : 's'}`);
+  if (fan > 1) parts.push(`up to ${fan} at once`);
+  return parts.join(' · ');
+}
 
 function RunStep({ tree, targets }: { tree: FileTree; targets: TargetId[] }) {
   const entries = useMemo(() => runEntries(tree), [tree]);
-  const runDir = runDirOf(tree);
+  if (!entries.length) return <p className="fb-note">No workflow people can start: add a Trigger with a command.</p>;
   return (
     <div className="x-run">
-      <section className="x-rsec">
-        <h3>Check it</h3>
-        <Cmd text={PREFLIGHT} note="In the dressed repo. Prints PREFLIGHT OK when every file is in place; then commit." />
-        <Cmd text={commandFor('doctor').text} note="Also checks that each target's CLI is installed." />
-      </section>
-      <section className="x-rsec">
-        <h3>Start it</h3>
-        {entries.length ? (
-          <table className="x-start">
-            <tbody>
-              {targets.flatMap((t) =>
-                entries.map((e) => {
-                  const s = startCommand(t, e);
-                  return (
-                    <tr key={`${t}-${e.command}`}>
-                      <th scope="row">{TARGET_NAME[t]}</th>
-                      <td>
-                        <code>{s.cli}</code>
-                      </td>
-                      <td className="x-then">then type</td>
-                      <td>
-                        <code>{s.type}</code>
-                      </td>
-                      <td>
-                        <Copy text={s.type.replace(' <request>', ' ')} />
-                      </td>
-                      <td className="x-wf">{entries.length > 1 ? e.workflow : null}</td>
-                    </tr>
-                  );
-                }),
-              )}
-            </tbody>
-          </table>
-        ) : (
-          <p className="fb-note">No workflow people can start: add a Trigger with a command.</p>
+      <ul className="x-start">
+        {targets.flatMap((t) =>
+          entries.map((e) => {
+            const s = startCommand(t, e);
+            return (
+              <li key={`${t}-${e.command}`}>
+                <span className="x-t">{TARGET_NAME[t]}</span>
+                <code>{s.cli}</code>
+                <span className="x-then">then</span>
+                <code>{s.type}</code>
+                <Copy text={s.type.replace(' <request>', ' ')} />
+              </li>
+            );
+          }),
         )}
-      </section>
+      </ul>
       {entries.map((e) => (
-        <section key={e.command} className="x-rsec">
-          <h3>
-            How a run of <code>{e.command}</code> goes
-            <span className="x-src">from .flowbench/manifest.json</span>
-          </h3>
-          <RunStrip stops={e.stops} />
-        </section>
+        <details key={e.command} className="x-fold">
+          <summary>
+            {entries.length > 1 ? <code>{e.command}</code> : null} {runSummary(e.stops)}
+          </summary>
+          <RunStrip stops={e.stops.filter((s) => s.kind !== 'trigger' && s.kind !== 'end')} />
+        </details>
       ))}
-      <section className="x-rsec x-where">
-        <h3>Where to watch it</h3>
-        <p>
-          Each run writes its artifacts, reports and log to <code>{runDir}</code> in the repo.
-        </p>
-      </section>
+      <p className="fb-note">
+        Each run writes to <code>{runDirOf(tree)}</code>.
+      </p>
     </div>
   );
 }

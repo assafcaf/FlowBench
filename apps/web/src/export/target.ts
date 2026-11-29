@@ -148,7 +148,7 @@ export function prText(plan: DressPlan, undo: string): string {
     ['Left as you had them', ['keep', 'orphan']],
     ['Conflicts to resolve', ['conflict']],
   ];
-  const out = [`## ${head}`, '', `Harness tree hash \`${hash.slice(0, 12)}\`. Written by \`flowbench dress --apply\`; \`.flowbench/lock.json\` records it.`];
+  const out = [`## ${head}`, '', `Harness tree hash \`${hash.slice(0, 12)}\`. Written by FlowBench (\`dress --apply\`); \`.flowbench/lock.json\` records it.`];
   const grants = consequences(plan);
   if (grants.length) out.push('', '### What this harness can do in the repo', ...grants.map((g) => `- **${g.title}:** ${g.items.map((i) => `\`${i.text}\``).join(', ')}`));
   for (const [title, acts] of groups) {

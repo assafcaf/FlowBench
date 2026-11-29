@@ -45,24 +45,18 @@ export function useHarnessIdentity(doc: WorkflowFile, tree: FileTree, fallback =
   return { name: doc.harness.name, version: doc.harness.version, ...(n ? { n } : {}), drafting, hash: tree.hash };
 }
 
-/** "ship 0.1.0 · v1 · #fc898229" (or "· draft on v1"); the hash copies on click. */
+/** "ship v1 · #e221542b" (or "ship draft · #…"): the harness, shown once, on Compile. The
+ *  semver is in the zip name; the hash copies on click. */
 export function HarnessId({ id, className = '' }: { id: HarnessIdentity; className?: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <span className={`fb-hid ${className}`}>
       <span className="x-name">{id.name}</span>
-      <span className="x-ver" title="Harness version: written into the harness and a dressed repo's lock">
-        {id.version}
-      </span>
-      {id.n ? (
-        <span className={`x-pv${id.drafting ? ' is-draft' : ''}`} title={id.drafting ? `Not saved: the open draft on top of project version v${id.n}` : `Project version v${id.n}`}>
-          {id.drafting ? `draft on v${id.n}` : `v${id.n}`}
-        </span>
-      ) : null}
+      {id.n ? <span className="x-pv">{id.drafting ? 'draft' : `v${id.n}`}</span> : null}
       <button
         type="button"
         className="x-hash"
-        title={`Tree hash ${id.hash}. Click to copy. The zip, the CLI's compile and a dressed repo's lock carry this exact hash.`}
+        aria-label={`Copy tree hash ${id.hash}`}
         onClick={() => {
           void navigator.clipboard?.writeText(id.hash).then(() => {
             setCopied(true);
@@ -71,11 +65,32 @@ export function HarnessId({ id, className = '' }: { id: HarnessIdentity; classNa
         }}
       >
         #{shortHash(id.hash)}
-        {copied ? <span className="x-ok"> <Icon name="check" size={12} /> copied</span> : null}
+        {copied ? <Icon name="check" size={12} className="x-ok" /> : null}
       </button>
     </span>
   );
 }
+
+/* ───────── a link to one compiled file ───────── */
+
+/**
+ * `#/p/<project>/compile/<repo path>` opens Compile on that file (the route parser ignores what
+ * follows `compile`, and the app rewrites the hash, so the path is caught here, before that).
+ * Pages link to a file with `compileFileHref(href({ screen: 'compile' }), '.claude/agents/planner.md')`.
+ */
+export const compileFileHref = (compileHref: string, path: string) => `${compileHref}/${path.split('/').map(encodeURIComponent).join('/')}`;
+let fileLink: string | null = null;
+function catchFileLink() {
+  const m = /^#\/(?:p\/[^/]+\/)?compile\/(.+)$/.exec(location.hash);
+  fileLink = m ? m[1]!.split('/').map(decodeURIComponent).join('/') : null;
+}
+if (typeof window !== 'undefined') {
+  catchFileLink();
+  // registered when this module loads, before routes.tsx rewrites the hash
+  window.addEventListener('hashchange', catchFileLink);
+}
+/** The file the last link asked for (until the next navigation). */
+export const takeFileLink = (): string | null => fileLink;
 
 /** "The draft has 2 errors; showing v3, the saved version." */
 export function FallbackBanner({ n, errors }: { n?: number; errors: number }) {

@@ -142,7 +142,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         await p.waitForSelector('.fb-dx');
         await p.waitForTimeout(200);
         await shot('export');
-        const [dl] = await Promise.all([p.waitForEvent('download'), p.click('button:has-text("Download .zip")')]);
+        const [dl] = await Promise.all([p.waitForEvent('download'), p.click('.fb-dx .x-zip')]);
         const zipPath = join(tmp('web-zip'), dl.suggestedFilename());
         await dl.saveAs(zipPath);
         expect(dl.suggestedFilename()).toMatch(/\.zip$/);
@@ -300,7 +300,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         // compile preview: All shows Shared + each target; Codex shows Shared + Codex only
         await p.click('.fb-head .x-acts button:has-text("Compile")');
         await p.waitForSelector('.fb-cp .x-tswitch');
-        const sections = () => p.locator('.fb-cp .x-tree .x-sec > summary .x-l').allTextContents();
+        const sections = () => p.locator('.fb-cp .x-tree .x-item.is-sec .x-l').allTextContents();
         expect(await sections()).toEqual(['Shared', 'Claude Code', 'Codex', 'Pi', 'Stays in the harness']);
         await p.click('.fb-cp .x-tswitch button:has-text("Codex")');
         expect(await sections()).toEqual(['Shared', 'Codex', 'Stays in the harness']);
@@ -318,16 +318,14 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.goto(base + '#/compile');
         await p.waitForSelector('.fb-cp .x-tswitch');
         expect(await p.locator('.fb-cp .x-tswitch button:has-text("Pi")').textContent()).toContain('not enabled');
-        expect(await p.locator('.fb-cp .x-degrades .x-dn').allTextContents()).toEqual([expect.stringMatching(/^Claude Code /), expect.stringMatching(/^Codex /)]);
+        expect(await p.locator('.fb-cp .x-degrades .x-dn').allTextContents()).toEqual([expect.stringMatching(/^Codex /)]);
         await p.click('.fb-cp .x-tswitch button:has-text("Pi")');
         expect(await sections()).toEqual(['Shared', 'Pi', 'Stays in the harness']);
-        await p.waitForSelector('.fb-cp .x-notyet');
         await shot('compile-target-toggles');
 
-        // Download / Dress names the targets
+        // the harness identity and its targets are Compile's; Dress names only the zip
         await p.goto(base + '#/export');
-        await p.waitForSelector('.fb-dx');
-        expect(await p.locator('.fb-dx .x-tfor').textContent()).toContain('Claude Code, Codex');
+        await p.waitForSelector('.fb-dx .x-zip');
         await ctx.close();
       } finally {
         await browser.close();

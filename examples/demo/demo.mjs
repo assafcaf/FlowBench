@@ -55,7 +55,8 @@ put('src/cart.js', 'export const total = (items) => items.reduce((sum, i) => sum
 put('test/cart.test.js', "import { test } from 'node:test';\nimport assert from 'node:assert/strict';\nimport { total } from '../src/cart.js';\n\ntest('total adds price × qty', () => {\n  assert.equal(total([{ price: 2, qty: 3 }, { price: 1, qty: 1 }]), 7);\n});\n");
 put('CLAUDE.md', '# sample-app\n\nA tiny shopping cart. Run `npm test` before you commit.\nKeep functions pure; no dependencies.\n');
 put('.claude/settings.json', '{\n  "permissions": {\n    "allow": ["Bash(npm test)", "Bash(ls:*)"]\n  }\n}\n');
-git('init', '-q', '-b', 'main');
+git('init', '-q');
+git('symbolic-ref', 'HEAD', 'refs/heads/main'); // not `init -b main`: that needs git 2.28
 git('add', '-A');
 git('commit', '-q', '-m', 'sample app');
 run('git', ['log', '--oneline'], { cwd: SAMPLE });
@@ -70,18 +71,22 @@ title('3. Dress the sample project (a dry run first, then --apply)');
 flowbench(['dress', rel(HARNESS), rel(SAMPLE)]);
 flowbench(['dress', rel(HARNESS), rel(SAMPLE), '--apply'], { tail: 1 });
 
-/* ── 4. check ── */
-title('4. Check the harness in the project');
-run('bash', ['.claude/flowbench/bin/fb.sh', 'preflight'], { cwd: SAMPLE });
-
-/* ── 5. what changed ── */
-title('5. What the dress changed');
+/* ── 4. what changed ── */
+title('4. What the dress changed');
 run('git', ['status', '--short'], { cwd: SAMPLE });
 run('git', ['diff', '--', '.claude/settings.json'], { cwd: SAMPLE });
+
+/* ── 5. commit, then check ── */
+// worktree agents see only committed files, and a run starts only from a clean tree
+title('5. Commit the harness, then check it');
+const commitArgs = ['-c', 'user.name=FlowBench demo', '-c', 'user.email=demo@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Dress with the ship harness'];
+run('git', ['add', '-A'], { cwd: SAMPLE });
+run('git', commitArgs, { cwd: SAMPLE, shown: ['git', 'commit', '-q', '-m', '"Dress with the ship harness"'] });
+run('bash', ['.claude/flowbench/bin/fb.sh', 'preflight'], { cwd: SAMPLE });
 
 /* ── 6. how to start ── */
 const manifest = JSON.parse(readFileSync(join(SAMPLE, '.claude/flowbench/manifest.json'), 'utf8'));
 title('6. Start the workflow in Claude Code');
 for (const e of manifest.entries)
-  console.log(`Entry skill "${e.skill}" (workflow "${e.workflow}"). In the project:\n\n  cd ${rel(SAMPLE)}\n  git add -A && git commit -m "Dress with ${manifest.harness.name} ${manifest.harness.version}"\n  claude\n  > ${e.command} Add a 10% discount for orders over 100\n`);
+  console.log(`Entry skill "${e.skill}" (workflow "${e.workflow}"). In the project:\n\n  cd ${rel(SAMPLE)}\n  claude\n  > ${e.command} Add a 10% discount for orders over 100\n`);
 console.log(`Take it off again with: flowbench undress ${rel(SAMPLE)} --apply`);

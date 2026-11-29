@@ -1,0 +1,29 @@
+{
+  "name": "@flowbench/kit",
+  "version": "0.4.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "The fixed runtime kit shipped in every compiled harness: fb.sh, install.sh, uninstall.sh and the bundled dresser",
+  "exports": {
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts"
+  },
+  "files": [
+    "src",
+    "files",
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@flowbench/schema": "*"
+  },
+  "devDependencies": {
+    "@flowbench/core": "*",
+    "esbuild": "^0.28.2"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "@flowbench/studio",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "The local server behind the editor's agent panel: an Agent Client Protocol client that runs Claude Code, Codex or Gemini CLI with the flowbench tools on the open workflow",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "bin"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.113.0",
+    "@agentclientprotocol/sdk": "2.12.0",
+    "@flowbench/mcp": "*",
+    "@flowbench/schema": "*",
+    "zod": "^4.6.7",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}

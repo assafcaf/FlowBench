@@ -14,12 +14,14 @@ npm workspaces, TypeScript strict, ESM, Node >= 20.
 | `packages/core` · @flowbench/core | schema, @noble/hashes, node-diff3, yaml | **pure** (no fs, process, Date, randomness): `src/{graph,validate,compile,dress,text}`; `validate`, `compile`, `planDress`, `planUndress`, `diffTrees` |
 | `packages/kit` · @flowbench/kit | core (bundled into dress.mjs only) | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`) |
 | `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; the only package that touches disk |
+| `packages/mcp` · @flowbench/mcp | schema, core, kit, cli, @modelcontextprotocol/sdk, zod | stdio MCP server (bin `flowbench-mcp`, esbuild → `dist/server.js`): tools that read, edit, validate, compile-preview and diff a workflow file (§11) |
+| `packages/studio` · @flowbench/studio | mcp, schema, @agentclientprotocol/sdk, @agentclientprotocol/claude-agent-acp, @modelcontextprotocol/sdk, zod | the agent panel's server (§11.3): an ACP client, a connect middleware the web app's Vite dev server loads |
 | `apps/web` · @flowbench/web | schema, core, kit, @xyflow/react, zustand, fflate | the app; core runs in the browser |
 | `fixtures/` | — | `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
 | `tests/e2e/` | cli, kit | dress e2e on throwaway git repos; Playwright for the web app |
 
 Core takes the kit as an argument (`CompileOptions.kit`), so core never imports kit and the
-build order is linear: schema → core → kit → cli, web.
+build order is linear: schema → core → kit → cli → mcp; web.
 
 ## 2 · Input format (`flowbench.workflow/v1`)
 
@@ -81,11 +83,11 @@ Messages name steps by name in quotes; the table shows the template.
 | Id | Rule | Message template |
 |---|---|---|
 | S0 | File matches `flowbench.workflow/v1` | `The file is not a FlowBench workflow: <path> <zod message>.` |
-| F1 | Every reference resolves (agent, skill, rule, artifact, script, workflow, port, peer, judgedBy, onExhausted, param) | `Step "Plan" uses agent "planer", which is not in the Library. Pick one from the Library or add it.` |
+| F1 | Every reference resolves (agent, skill, rule, artifact, script, workflow, port, peer, judgedBy, onExhausted, param) | `Step "Plan" uses agent "planer", which is not in the Library. Pick one of: "planner", or add the agent to the Library.` |
 | C16/F2 | Ids/names unique: steps and connections per workflow, workflows, Library names per kind | `Two steps in "Ship a ticket" have the id "plan". Give one a new id.` |
 | F3 | No two emitted files share a target path (after namespace) | `Skill "ship" and the command of Trigger "Ship" both become .claude/skills/ship/. Rename one, or set a namespace.` |
 | F4 W | Emitted name shadows a Claude Code built-in (general-purpose, Explore, Plan; init, review…) | `Agent "Plan" has the name of a built-in agent; set a namespace or rename it.` |
-| C26 | ≥ 1 Trigger and ≥ 1 End per workflow; root triggers are manual/schedule/event, nested triggers `called` (exactly one) | `Workflow "Build" has no End. Add an End block and connect it.` |
+| C26 | exactly 1 Trigger and ≥ 1 End per workflow, whether it is the main one, started or used as a block (several ways in = several workflows; fix `split-workflow`, core `splitWorkflow`); the main workflow can be started (manual/schedule/event); a block enters at its workflow's Trigger (`called` = only as a block, manual = people can also start it alone) | `Workflow "Build" has no End. Add an End block and connect it.` · `"PAD line" has 2 Triggers; a workflow starts at one. Move each extra Trigger, with the steps only it reaches, into its own workflow.` |
 | C25 | Trigger has no inputs; End has no outputs; check/gate ports are not authored | `Trigger "Ship" has an input. Triggers only start a flow; remove the input.` |
 | C12 | Every required input has an incoming handoff, dispatch or loop | `Input "plan" of "Review" is not connected. Connect it, or mark it optional.` |
 | C13 | Both ends carry the same artifact type; `after` has no ports, others need both | `"Plan" sends a plan into "tests" of "Write tests", which takes a test-list. Connect matching types.` |
@@ -96,21 +98,24 @@ Messages name steps by name in quotes; the table shows the template.
 | C2 | A loop has `maxAttempts` 1–20 | `The loop from "Approve plan" back to "Plan" has no max attempts. Set how many tries are allowed.` |
 | C1/F7 | A loop starts at a check `fail` port or a gate decision (only these decide pass/fail) | `The loop from "Build" starts at a step that cannot decide pass or fail. Start it at a Script · pass/fail "fail" or a Gate decision.` |
 | F8 | A check has both `pass` and `fail` connected | `"Tests pass?" has no connection on "fail". Connect it to a retry loop, a Gate or an End.` |
-| C22 | Every gate decision has exactly one outgoing connection | `Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).` |
+| C22 | Every gate decision has exactly one outgoing connection | `Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).` (the first decision: "usually a handoff to the next step or an End") |
 | C21 | `forEach/fanOut/join` only on dispatch; `maxAttempts/onExhausted` only on loop | `Connection c3 is a handoff but sets fanOut. Only dispatch connections fan out.` |
 | F9 | `forEach` names an output of the dispatch source; `fanOut` 1–16 | `Dispatch to "Implement" loops over "tasks", which "Plan" does not output.` |
 | F10 | Dispatch depth ≤ 3 from the main session (Claude Code nesting limit [R6]); an agent that dispatches must not disallow `Agent` | `"Implement" would run 4 levels below the main session; Claude Code allows 3. Dispatch it from a higher step.` |
 | C18/C19 | Peers exist, are agent steps in the same workflow, and have no connection with that step | `"Backend" and "Frontend" are peers and also connected. Keep one.` |
 | C29 | A workflow cannot contain itself, directly or deeper | `Workflow "Build" contains itself through "Fix". Remove that block.` |
-| F11 | A workflow step's ports equal the nested workflow's `called` trigger outputs / End inputs | `"Build" block has input "spec", but workflow "Build" starts with "plan".` |
+| F11 | A workflow step's ports equal the nested workflow's Trigger outputs / End inputs | `"Build" block has input "spec", but workflow "Build" starts with "plan".` |
 | C24 | Script outputs: each `writes` key is an output port | `"Lint" writes "log", which is not one of its outputs.` |
-| F12 | `doneWhen.judgedBy` is a check or gate downstream of the step | `"Plan" is judged by "Lint", which runs before it. Pick a check or gate that comes after.` |
-| C4 | Every `{{name}}` is a declared param; compile params have a value; target params not used in script bodies (they read `fb.sh config`) | `Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params.` |
+| F12 | `doneWhen.judgedBy` is a check or gate downstream of the step | `"Plan" is judged by "Lint", which runs before it. Pick a check or gate that comes after.` (not wired yet: "…which is not connected after it yet. Connect …") |
+| C4 | Every `{{name}}` is a declared param; compile params have a value; target params not used in script bodies (they read `fb.sh config`) | `Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; a script reads it with fb.sh config tracker).` |
 | F13 | Artifact `path` relative, no `..`, not under `.claude/`; `{run}` present if under `.work/runs/` | `Artifact "plan" has path "/tmp/plan.md". Use a repo-relative path such as .work/runs/{run}/plan.md.` |
 | F14 | Agent model is an alias or `claude-…` id | `Agent "planner" uses model "gpt-5". Pick sonnet, opus, haiku, inherit or a claude- model id.` |
 | F15 W | Tool names known or `mcp__…`; hook events known | `Agent "planner" lists tool "Grepp", which Claude Code does not have.` |
 | F16 W | `schedule`/`event` triggers compile as manual commands | `Trigger "Nightly" runs on a schedule; this version makes it a manual command /nightly.` |
 | F17 W | A message's receiver can be running when it is sent (same or later stage, or a peer) | `"Review" may not be running when "Build" messages it; the note waits in the channel.` |
+| F18 W | A step dispatched once per item (`forEach`) writes each output to a path with `{item}` | `"Fix" runs once per item of "bugs" (dispatch c4), but every instance writes its output "diff" to .work/runs/{run}/diff.md, so they overwrite each other. Give artifact "diff" a path with {item}, such as .work/runs/{run}/diff-{item}.md.` |
+| F19 W | A library script carries its own logic, not only a call to a file the harness does not ship | `Script "profile-proof" only runs .pad/scripts/profile-proof.sh, a file the harness does not carry, so it fails in every repository that lacks it. Put that file's content in the script body (in the Library: Edit, then Import a file).` |
+| F20 W | A sub-workflow (its Trigger is `called`) is used as a block somewhere | `Sub-workflow "Hotfix" is not used by any workflow, so it never runs. Use it as a block in a workflow, or let people start it on its own (make its Trigger manual).` |
 
 Compile refuses (`ok:false`) on any error. Warnings compile. The CLI prints
 `error C22 ship/approve: Decision "reject"…`, one per line, and `--json` prints `Diagnostic[]`.
@@ -148,14 +153,14 @@ Compile refuses (`ok:false`) on any error. Warnings compile. The CLI prints
 |---|---|
 | root Trigger | `payload/claude/skills/<ns><command>/SKILL.md` — entry skill, `disable-model-invocation: true`, `argument-hint` |
 | Workflow | `payload/claude/skills/<ns><id>-run/SKILL.md` — orchestrator, `user-invocable: false` |
-| Agent step | `payload/claude/flowbench/jobs/<wf>/<step>.md` — job file |
+| Agent step | `payload/flowbench/jobs/<wf>/<step>.md` — job file |
 | Library agent (used) | `payload/claude/agents/<ns><name>.md` (+ `flowbench/files/<name>/…`) |
 | Library skill (used) | `payload/claude/skills/<ns><name>/SKILL.md` + files |
-| Rule | baked into each agent it applies to; also `payload/claude/flowbench/rules/<name>.md` |
-| Artifact type | `payload/claude/flowbench/artifacts/<name>.md` when it has a template |
-| Script (used) | `payload/claude/flowbench/scripts/<name>.{sh,py,mjs}`, executable, one allow rule |
+| Rule | baked into each agent it applies to; also `payload/flowbench/rules/<name>.md` |
+| Artifact type | `payload/flowbench/artifacts/<name>.md` when it has a template |
+| Script (used) | `payload/flowbench/scripts/<name>.{sh,py,mjs}`, executable, one allow rule |
 | Gate, End, Check, Script step | prose sections in the orchestrator; no file of their own |
-| target params | `payload/config.env` (policy `once` → `.claude/flowbench/config.env`) |
+| target params | `payload/config.env` (policy `once` → `.flowbench/config.env`) |
 
 Snippets (golden files are the full truth). **Agent file:**
 ```md
@@ -172,7 +177,7 @@ You plan changes. ...
 
 ## How you are run
 You are dispatched with a run id and a job file. Read the job file first and do only that job.
-Run `bash .claude/flowbench/bin/fb.sh log <run> "<note>"` for anything the human should see.
+Run `bash .flowbench/bin/fb.sh log <run> "<note>"` for anything the human should see.
 End with exactly the one REPORT line your job file gives.
 ```
 **Job file** `jobs/ship/plan.md`: `# Job: Plan` · Inputs (paths) · Task (the step's `task`) ·
@@ -188,7 +193,7 @@ You are the orchestrator of "Ship a ticket". You never do a step's work yourself
 ## Stage 1
 ### Plan · Agent step (planner)
 `fb.sh step $RUN plan start`; dispatch agent `planner` named `plan` with the prompt
-"Run $RUN. Job: .claude/flowbench/jobs/ship/plan.md". On `REPORT plan DONE`: `fb.sh step $RUN plan done`.
+"Run $RUN. Job: .flowbench/jobs/ship/plan.md". On `REPORT plan DONE`: `fb.sh step $RUN plan done`.
 On `REPORT plan BLOCKED …`: `fb.sh halt $RUN plan "<reason>"` and ask the human.
 ## Stage 2
 ### Approve plan · Gate
@@ -198,11 +203,11 @@ Show `.work/runs/$RUN/plan.md` and ask: "Build this plan?". Wait for the answer;
 | approve | `fb.sh gate $RUN approve approve` | Stage 3: Done |
 | reject | `fb.sh gate $RUN approve reject "<comment>"`, then `fb.sh attempt $RUN c4 3` | `ATTEMPT n/3` → back to Plan with the comment; `EXHAUSTED` → `fb.sh halt`, ask the human |
 ```
-A **check** section: `bash .claude/flowbench/bin/fb.sh check $RUN tests-red -- bash .claude/flowbench/scripts/verify-red.sh <args>`
+A **check** section: `bash .flowbench/bin/fb.sh check $RUN tests-red -- bash .flowbench/scripts/verify-red.sh <args>`
 → last line `VERDICT PASS tests-red` / `VERDICT FAIL tests-red exit=<n>` (the kit prints it from the
 exit code; authors only exit 0/non-0), then the pass/fail table. **Settings fragment**
-`payload/settings.json`: `permissions.allow` = `Bash(bash .claude/flowbench/bin/fb.sh *)` + one
-`Bash(bash .claude/flowbench/scripts/<file> *)` per script + union of agents' allow; `ask`, `deny`
+`payload/settings.json`: `permissions.allow` = `Bash(bash .flowbench/bin/fb.sh *)` + one
+`Bash(bash .flowbench/scripts/<file> *)` per script + union of agents' allow; `ask`, `deny`
 unions; `worktree.baseRef: "head"` when any agent uses `workspace: worktree`.
 
 ## 5 · FileTree, origins, output layout
@@ -229,7 +234,7 @@ ranges. A test asserts full coverage for every file. `origins.json` (harness-onl
     ├── settings.json                    json-merge → .claude/settings.json
     ├── claude-md-block.md               md-block   → CLAUDE.md
     ├── gitignore.lines                  lines      → .gitignore (.work/ .claude/worktrees/ *.flowbench-new)
-    └── config.env                       once       → .claude/flowbench/config.env
+    └── config.env                       once       → .flowbench/config.env
 ```
 Run state at run time: `.work/runs/<id>/{log.md, input.md, steps/<step>.status, loops/<id>.count,
 gates/<step>.decision, channel.md, <artifacts>}` — plain files so bash needs no jq and a new session
@@ -243,7 +248,7 @@ config.env, lock hashes of managed files, `.work/` ignored; ends `PREFLIGHT OK` 
 `planDress(harness: FileTree, target: TargetSnapshot, opts: DressOptions) → DressPlan` and `planUndress(target, opts)`
 are pure (core/src/dress; types in types.ts §5). The CLI and `bin/dress.mjs` read the snapshot from disk, call the
 planner, print the plan, and on apply write each file via temp + rename, base copies to
-`.claude/flowbench.base/<path>`, and the lock **last**.
+`.flowbench/base/<path>.base`, and the lock **last**.
 
 Blockers (nothing written): target not a git repo (`--no-git` overrides); a touched path is dirty
 (`--allow-dirty`); the lock names a different harness ("undress first"); `settings.json` is not JSON.
@@ -258,8 +263,8 @@ Blockers (nothing written): target not a git repo (`--no-git` overrides); a touc
 | managed | exists, not in lock (foreign) | conflict; `--force` → backup (`<path>.bak`) then overwrite |
 | managed | in lock, gone from new harness | unedited → delete; edited → orphan (kept, reported) |
 | once | absent / present | create / keep (`--set k=v` only on create; later edits are the user's) |
-| json-merge | any | parse (absent = `{}`); arrays under `permissions.{allow,ask,deny}` unioned keeping the user's order then ours; missing keys added; existing scalars never changed; record each addition in `lock.settings.added` |
-| md-block | any | replace text between `<!-- flowbench:begin <name> -->` and `<!-- flowbench:end <name> -->`, else append the block; create the file if absent |
+| json-merge | any | parse (absent = `{}`); arrays under `permissions.{allow,ask,deny}` unioned keeping the user's order then ours; missing keys added; existing scalars never changed; record each addition in that file's `lock.merges[]` entry (one per path: `.claude/settings.json`, `.codex/hooks.json`) |
+| md-block | any | (CLAUDE.md, AGENTS.md) replace text between `<!-- flowbench:begin <name> -->` and `<!-- flowbench:end <name> -->`, else append the block; create the file if absent |
 | lines | any | append lines not already present (exact match) |
 
 `--force` turns conflicts into backup+overwrite; `--dry-run` prints the plan only. **Idempotent:** a
@@ -274,11 +279,12 @@ remove the CLAUDE.md block (and the file if we created it and it is now empty); 
 
 | Command | Does | Exit |
 |---|---|---|
-| `flowbench validate <workflow.json> [--json]` | parse + validate; one line per diagnostic | 0 clean/warnings, 1 errors |
-| `flowbench compile <workflow.json> --out <dir> [--force] [--json]` | compile, write the tree (refuses a non-empty dir without `harness.lock.json` unless `--force`; removes files of the previous compile) | 0, 1 errors |
+| `flowbench validate <workflow.json> [--target t,…] [--json]` | parse + validate; one line per diagnostic | 0 clean/warnings, 1 errors |
+| `flowbench compile <workflow.json> --out <dir> [--target t,…] [--force] [--json]` | compile, write the tree (refuses a non-empty dir without `harness.lock.json` unless `--force`; removes files of the previous compile) | 0, 1 errors |
 | `flowbench dress <target> --harness <dir\|workflow.json> [--dry-run] [--force] [--allow-dirty] [--no-git] [--set k=v]… [--json]` | plan; print `CREATE path`, `UPDATE`, `MERGE`, `CONFLICT path: reason`… then the summary; apply unless dry run | 0, 1 conflicts/blockers |
 | `flowbench undress <target> [--dry-run] [--force] [--json]` | reverse from the lock | 0, 1 |
-| `flowbench diff <a> <b> [--json]` | a, b = workflow.json or harness dir; `+ ~ -` per file and a summary; `diff <a> --target <repo>` = `dress --dry-run` | 0 same, 1 differs |
+| `flowbench diff <a> <b> [--target t,…] [--json]` | a, b = workflow.json or harness dir; `+ ~ -` per file and a summary; `diff <a> --repo <repo>` = `dress --dry-run` | 0 same, 1 differs |
+| `flowbench doctor <repo> [--json]` | the dressed targets, each CLI's `--version`, then the repo's `fb.sh preflight` | 0, 1 a CLI missing or preflight failed |
 
 Usage errors exit 2. Args parsed with Node's `util.parseArgs` (no dependency). `--json` output is
 the schema types (`Diagnostic[]`, `DressPlan`), so the web app can read a pasted plan.
@@ -330,7 +336,97 @@ the schema types (`Diagnostic[]`, `DressPlan`), so the web app can read a pasted
 | `rules[]`, `plugins[]` | `RuleDef` (scope.roles → appliesTo); plugins dropped with a warning |
 | agent facet `task.done_when "text \| checker"` | `doneWhen[{text, judgedBy}]` |
 
-## 11 · Stack and sources
+## 11 · Agent authoring (skill + MCP server)
+
+Goal (G14): an AI agent defines a workflow without touching the app's code. The workflow file stays
+the one source of truth; the agent edits it in one of two ways.
+
+1. **Skill** `skills/flowbench-author/` (installed for this repo as `.claude/skills/flowbench-author/`,
+   a test keeps the copies identical): `SKILL.md` (the loop), `reference.md` (concepts, fields,
+   common rules), `example.workflow.json` (the minimal example, which is exactly what the scripted
+   MCP build in `packages/mcp/test/e2e.test.ts` writes). Without the server the loop is: edit the
+   JSON → `flowbench validate <file> --json` → fix → `flowbench compile` + `diff`.
+2. **MCP server** `packages/mcp`. Tools take a workflow file path (relative to the server's working
+   folder; a mutating tool on a missing file starts a blank workflow named after it):
+
+| Group | Tools |
+|---|---|
+| Read | `get_schema`, `list_examples`, `get_example`, `describe` (compact summary with effective ports and the checks), `list_library`, `validate`, `compile_preview` (file list, tree hash, optional contents), `diff` (against a workflow.json or harness folder) |
+| Library | `add_library_entry`, `update_library_entry` (null removes a field; a rename follows every reference), `remove_library_entry` (lists what still uses it) |
+| Blocks | `new_workflow`, `set_harness` (meta, params), `add_workflow` (nested), `add_step`, `update_step` (an id rename follows connections, peers, judgedBy, onExhausted, layout), `remove_step` |
+| Wiring | `connect` (creates a missing authored port, typed from the other end; one port on a side may be left out), `disconnect`, `set_loop` |
+
+Every mutation: read the file as JSON → edit a copy (`src/ops.ts`, pure) → `parseWorkflow` (S0; a
+failing edit is refused and nothing is written) → write atomically (temp + rename, `JSON.stringify(doc,
+null, 2)` + LF, the web app's `docText`) → `validate` → return `did`, `notes` and the checks (CLI
+`diagnosticLine` text). Graph-level errors are allowed so a workflow can be built one call at a time.
+References are names; an unknown one is refused with `valid: [...]`. New objects follow the key order of
+`types.ts`; edits keep existing keys in place. Layout: positions of other blocks never move; a new
+block is placed right of the rest only when the layout is complete, otherwise the editor's Tidy up
+lays it out. `compile_preview` and `diff` use the CLI's `COMPILER_VERSION`, kit and `loadTree`, so a
+preview hash equals `flowbench compile`. Tests: one block per tool (`test/tools.test.ts`), the
+scripted build over an in-memory transport with the CLI hash check (`test/e2e.test.ts`), the skill
+copies (`test/skill.test.ts`), and the web app opening the built file
+(`apps/web/test/editor/mcp-open.test.ts`). Registration: `docs/mcp.example.json`.
+
+3. **Agent panel in the editor** `packages/studio` + `apps/web/src/claude/` + `apps/web/src/settings/`.
+   The Vite dev server (`apps/web/vite.config.ts`, plugin `flowbench-claude-panel`) loads
+   `@flowbench/studio` through `ssrLoadModule` on the first request under `/__flowbench/claude`. The
+   server is an **Agent Client Protocol** client (`@agentclientprotocol/sdk` 2.12.0, ACP v1): per turn it
+   starts the agent chosen on Settings · Agent over stdio (`agents.ts`: Claude Code through
+   `@agentclientprotocol/claude-agent-acp`, Codex through `codex-acp`, Gemini CLI with `--acp`),
+   `initialize`s, then `session/resume` (or `session/load`, replay ignored) when the stored session key —
+   agent, model, folder, hash of instructions + readable folders — still matches, else `session/new`; sets
+   the model through the agent's `category: "model"` config option; sends the message (attachments as
+   text/image blocks; instructions as `systemPrompt` when the agent supports it, else ahead of the first
+   message) with `session/prompt`. The flowbench tools reach the agent as an MCP server bound to the open
+   document: Streamable HTTP at `/__flowbench/claude/mcp/<turn token>` (stateless), or the stdio relay
+   `packages/studio/bin/mcp-bridge.mjs` for agents without HTTP MCP. `session/update` maps to panel
+   events (`agent_message_chunk` → text, `tool_call(_update)` → tool lines, `usage_update` → cost);
+   `session/request_permission` is answered automatically for the flowbench tools and for reads inside
+   FLOWBENCH_READ_DIRS (`paths.ts` guard), and otherwise asked in the panel (`POST /permission`). Agent
+   specifics live only in `agents.ts` (e.g. Claude Code gets `_meta.claudeCode.options` with no tools or
+   read-only tools and no settings). Settings: `GET /agents` (installed? API-key env names), `PUT /config`
+   (`.flowbench/config.json`), `POST /agents/test` (initialize + session/new, models, no tokens). Tests:
+   `packages/studio/test/acp.test.ts` (a fake in-process ACP agent: mapping, MCP over HTTP and the
+   bridge, permissions, resume guard, routes), `paths.test.ts`, `chats.test.ts`, `live.test.ts`
+   (`FLOWBENCH_LIVE=claude`, real agents), and `apps/web/test/claude/*`.
+
+## 12a · Targets (Decided 2026-11-29)
+
+A workflow compiles for one or more coding agents: `harness.targets` (default `[{id: "claude"}]`)
+or the CLI's `--target claude,codex,pi`. Design and verification notes:
+`research/harness-targets.md` §5–6. Decided 2026-11-29: the runtime and lock live in
+`.flowbench/` (kit 0.4; a kit 0.3 repo upgrades on its next dress); Codex and Pi run agent steps
+in exec mode (`fb.sh dispatch` + `.flowbench/targets/<t>/launch.sh`), Claude keeps native
+subagents; models come from a per-target alias map plus `AgentDef.models`; no cross-target steps;
+a permission a target cannot enforce is a warning (T4); the orchestrator is always an interactive
+session.
+
+- **compile** (`core/src/compile/targets/`): shared parts once (jobs, rules, artifacts, scripts,
+  agent files, manifest, config, kit), then, when an exec target is on, the exec layer once
+  (`shared.ts`: roles in `.flowbench/agents/`, entries, orchestrators and library skills in
+  `.agents/skills/` with the exec `Dispatcher`, the `AGENTS.md` block), then each adapter's
+  `emit`: `claude.ts` (today's files), `codex.ts` (launcher, `agents/openai.yaml`,
+  `.codex/rules/flowbench.rules`, `.codex/hooks.json`), `pi.ts` (launcher, `.pi/prompts/`,
+  `.pi/extensions/flowbench-guard.ts`). `harness.lock.json` lists `targets` unless it is Claude
+  alone. Goldens: `fixtures/pad-like/golden{,-codex,-pi,-multi}/`, with a test that every file of
+  the three-target tree equals the one-target file.
+- **validate**: T1 (unknown or repeated target, unknown `models` key), T2 (no model on a target),
+  T3 (tool list not enforced or dropped), T4 (permission not enforceable), T5 (memory, hook event,
+  live message or peers, JSON item list), T6 (orchestration, dispatched workflow block on exec),
+  T7 (Codex bundled skill or Pi command name). F4 and F14 only when Claude is a target.
+- **dress**: lock v2 (`flowbench.lock/v2`) has `targets`, an `owner` per file (`ownerOf`, from the
+  target path: `.claude/`, `CLAUDE.md` → claude; `.codex/`, `openai.yaml` → codex; `.pi/` → pi;
+  `.flowbench/targets/<t>/` → t; else shared) and `merges[]`, one per JSON merge or Markdown block
+  (`.claude/settings.json`, `.codex/hooks.json`, `CLAUDE.md`, `AGENTS.md`), each undone on its
+  own. A change of target set is an upgrade; a dropped target's merge is taken back to the user's
+  bytes. `normalizeLock` reads a v1 lock (`settings`, `claudeMd`).
+- **fb.sh** (docs/fb-sh-contract.md v4): `dispatch`; `preflight` checks the settings only when
+  Claude is a target and, per exec target, its launcher and permission file, warns when its CLI
+  is missing and reminds about project trust. `flowbench doctor <repo>` adds each CLI's version.
+
+## 12 · Stack and sources
 
 TypeScript 5.x strict, Node ≥ 20 (ESM, `util.parseArgs`, global `crypto` not needed: sha256 via
 @noble/hashes so core stays sync in Node and browser [R11]); vitest; ESLint flat config; tsup for

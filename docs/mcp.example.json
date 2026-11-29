@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "flowbench": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["packages/mcp/dist/server.js"]
+    }
+  }
+}

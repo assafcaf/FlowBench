@@ -1,0 +1,51 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: gate (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      # The e2e suite (CLI on built dist, web flow with Playwright) runs on Ubuntu only.
+      FLOWBENCH_SKIP_E2E: ${{ matrix.os == 'windows-latest' && '1' || '' }}
+    steps:
+      - name: Keep LF line endings (the kit's shell scripts are hashed byte for byte)
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm scripts run in Git Bash (they use sh syntax)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          gb="$(cygpath -w "$(command -v bash)")"
+          echo "Git Bash: $gb"
+          npm config set script-shell "$gb"
+          echo "FLOWBENCH_BASH=$gb" >> "$GITHUB_ENV"
+
+      - name: Playwright, global as in dev containers (the e2e web flow requires it through NODE_PATH)
+        if: runner.os == 'Linux'
+        run: |
+          npm i -g playwright@1.63.0
+          npx --yes playwright@1.63.0 install --with-deps chromium
+          echo "NODE_PATH=$(npm root -g)" >> "$GITHUB_ENV"
+
+      - run: npm ci
+      - run: npm run build
+      - run: npm run gate

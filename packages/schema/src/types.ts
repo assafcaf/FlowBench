@@ -13,7 +13,7 @@
  *
  * Conventions
  * - Names and ids are slugs: /^[a-z][a-z0-9-]{0,47}$/ (they become file and agent names).
- * - Port names: /^[a-z][a-z0-9_]{0,31}$/.
+ * - Port names and gate decisions: /^[a-z][a-z0-9_-]{0,47}$/ (a decision is the gate output it becomes).
  * - All optional fields have a documented default; core applies defaults, never the editor.
  * - No timestamps anywhere in compile input or output (compile is deterministic).
  * - The zod schema in ./zod.ts must satisfy `z.ZodType<WorkflowFile>` (type test enforces it);
@@ -24,7 +24,7 @@
 
 /** A slug: lower-case letters, digits and dashes, starting with a letter, ≤ 48 chars. */
 export type Slug = string;
-/** A port name: lower-case letters, digits and underscores, ≤ 32 chars. */
+/** A port name (also a gate decision): lower-case letters, digits, dashes and underscores, starting with a letter, ≤ 48 chars. */
 export type PortName = string;
 
 export const WORKFLOW_FORMAT = 'flowbench.workflow/v1' as const;
@@ -43,7 +43,7 @@ export interface WorkflowFile {
   /** The root workflow and any nested ones. Nested workflows are referenced by id from a
    *  `WorkflowStep`; they are separate entries, never inlined. */
   workflows: Workflow[];
-  /** Id of the workflow whose Triggers become the user's slash commands. */
+  /** Id of the main workflow. Each workflow has one Trigger (C26); every started one is a slash command. */
   root: Slug;
 }
 
@@ -59,6 +59,30 @@ export interface HarnessMeta {
    * Default "" (names as authored, PAD style).
    */
   namespace?: string;
+  /**
+   * The coding-agent CLIs to compile for (docs/research/harness-targets.md). Default
+   * [{id: "claude"}]. `flowbench compile|dress|diff --target a,b` overrides the ids.
+   */
+  targets?: TargetConfig[];
+}
+
+/** The targets this compiler can emit. */
+export const TARGET_IDS = ['claude', 'codex', 'pi'] as const;
+export type TargetId = (typeof TARGET_IDS)[number];
+
+/** One target of a harness. */
+export interface TargetConfig {
+  /** "claude", "codex" or "pi"; T1 judges anything else. */
+  id: string;
+  /** native = the CLI's own subagents (Claude only); exec = `fb.sh dispatch` runs each agent
+   *  step headless through the target's launcher (Codex and Pi). Default: claude native, the
+   *  others exec. */
+  orchestration?: 'native' | 'exec';
+  /** Model alias or id as authored → this target's model, e.g. {"sonnet": "gpt-5.5"}. An
+   *  agent's own `models[<target>]` wins over it. */
+  models?: Record<string, string>;
+  /** Effort → this target's reasoning level (Codex model_reasoning_effort, Pi --thinking). */
+  effort?: Partial<Record<Effort, string>>;
 }
 
 export interface Param {
@@ -66,7 +90,7 @@ export interface Param {
   description: string;
   /**
    * compile: substituted into prose and scripts at compile time (baked in; the v1 relaxation).
-   * target:  per repo; written to `.claude/flowbench/config.env` on dress (user-owned once
+   * target:  per repo; written to `.flowbench/config.env` on dress (user-owned once
    *          written, overridable with `flowbench dress --set name=value`), read at run time
    *          by `fb.sh config <name>`. Prose that uses `{{name}}` says where to read it.
    */
@@ -139,8 +163,12 @@ export interface AgentDef {
    *  added to disallowedTools. */
   workspace?: 'shared' | 'worktree' | 'readonly';
   memory?: 'none' | 'project' | 'user' | 'local'; // default "none"
-  /** Files copied to `.claude/flowbench/files/<agent>/`; the body is told where they are. */
+  /** Files copied to `.flowbench/files/<agent>/`; the body is told where they are. */
   files?: BundledFile[];
+  /** Model per target id, e.g. {"codex": "gpt-5.5-pro", "pi": "anthropic/claude-sonnet-5"}.
+   *  Lookup per target: models[target], then the target's alias map applied to `model`, then
+   *  `model` itself when the target takes it (claude), else the CLI default (T2 warns). */
+  models?: Record<string, string>;
 }
 
 /** Library Skill: a SKILL.md folder. */
@@ -181,10 +209,14 @@ export interface ArtifactType {
    * (".json" for json). Never absolute, never "..".
    */
   path?: string;
-  /** Optional template written to `.claude/flowbench/artifacts/<name>.md`; producers follow it. */
+  /** Optional template written to `.flowbench/artifacts/<name>.md`; producers follow it. */
   template?: string;
   /** Library script that validates an instance (exit 0 = valid); run by the producer. */
   validator?: Slug;
+  /** When the artifact is a list that a dispatch runs once per item: a regular expression
+   *  (JavaScript/ERE syntax) that matches each item line, e.g. "^- T[0-9]+:". Other lines
+   *  are not items. Without it, every list line (or JSON array element) is an item. */
+  items?: string;
 }
 
 /** Library Script (a ScriptResource): something that runs. Exit code is its verdict. */
@@ -244,7 +276,7 @@ export interface TriggerStep extends StepBase {
   /** manual = slash command; called = start of a nested workflow; schedule/event compile as a
    *  manual command with a warning (no scheduler in v1). */
   on: 'manual' | 'called' | 'schedule' | 'event';
-  /** Slash command name; default = step id. Root workflow only. */
+  /** Slash command name; default = step id. Any started workflow (not `called`). */
   command?: Slug;
   /** `argument-hint` of the entry skill, e.g. "<ticket key or file>". */
   argumentHint?: string;
@@ -310,7 +342,7 @@ export interface GateStep extends StepBase {
   /** What the human is asked, shown with the input artifacts. */
   question: string;
   /** Default ["approve", "reject"]. Each becomes an output port of the same name. */
-  decisions?: Slug[];
+  decisions?: PortName[];
   /** Names only, baked into prose ("Ask Dana or the tech lead"). Default: whoever runs it. */
   approvers?: string[];
 }
@@ -386,7 +418,7 @@ export interface Diagnostic {
   /** Where it points; the editor badges this target, the CLI prints it. */
   at: DiagnosticTarget;
   /** A one-click fix the editor can offer, when the fix is a pick. */
-  fix?: { action: 'pick-agent' | 'pick-artifact' | 'set-max-attempts' | 'connect-port' | 'remove'; hint?: string };
+  fix?: { action: 'pick-agent' | 'pick-artifact' | 'set-max-attempts' | 'connect-port' | 'remove' | 'split-workflow'; hint?: string };
 }
 
 export interface DiagnosticTarget {
@@ -469,13 +501,15 @@ export interface FileTree {
  *  @flowbench/kit from packages/kit/files/** plus the bundled dresser. */
 export interface KitFiles {
   version: string;
-  /** Path relative to the harness root, e.g. "payload/claude/flowbench/bin/fb.sh",
+  /** Path relative to the harness root, e.g. "payload/flowbench/bin/fb.sh",
    *  "bin/dress.mjs". */
   files: Record<string, { content: string; executable: boolean }>;
 }
 
 export interface CompileOptions {
   kit: KitFiles;
+  /** Target ids that replace `harness.targets` (config per id is kept when the file has one). */
+  targets?: string[];
   /** @flowbench/core version, written into VERSION, the manifest and the harness lock. */
   compilerVersion: string;
 }
@@ -492,7 +526,7 @@ export interface CompileResult {
 
 export const MANIFEST_FORMAT = 'flowbench.manifest/v1' as const;
 
-/** Written to `.claude/flowbench/manifest.json`. Everything the orchestrator prose says about
+/** Written to `.flowbench/manifest.json`. Everything the orchestrator prose says about
  *  control flow is here too; the kit's preflight and a future runtime read it. */
 export interface Manifest {
   format: typeof MANIFEST_FORMAT;
@@ -503,8 +537,9 @@ export interface Manifest {
   entries: Array<{ trigger: Slug; command: string; skill: string; workflow: Slug }>;
   workflows: ManifestWorkflow[];
   agents: Array<{ name: string; file: string; model: ModelRef; tools?: string[] }>;
-  artifacts: Array<{ name: Slug; format: ArtifactFormat; path: string; template?: string }>;
-  scripts: Array<{ name: Slug; file: string; allow: string }>;
+  artifacts: Array<{ name: Slug; format: ArtifactFormat; path: string; template?: string; items?: string }>;
+  /** The only scripts `fb.sh check|script` runs, by name. */
+  scripts: Array<{ name: Slug; file: string; runtime: ScriptDef['runtime'] }>;
   /** Target-scope params, with defaults; preflight checks each is set in config.env. */
   params: Array<{ name: Slug; default?: string }>;
   /** The settings.json permission rules this harness needs (preflight checks each). */
@@ -532,8 +567,8 @@ export interface ManifestStep {
   /** Index into `stages`. */
   stage: number;
   agent?: string; // emitted agent name (namespace applied)
-  job?: string; // ".claude/flowbench/jobs/<wf>/<step>.md"
-  script?: string; // ".claude/flowbench/scripts/<name>.<ext>"
+  job?: string; // ".flowbench/jobs/<wf>/<step>.md"
+  script?: string; // ".flowbench/scripts/<name>.<ext>"
   workflow?: Slug; // nested workflow id
   inputs: Array<{ port: PortName; artifact?: Slug; path?: string }>;
   outputs: Array<{ port: PortName; artifact?: Slug; path?: string }>;
@@ -572,7 +607,9 @@ export interface ManifestGate {
   step: Slug;
   question: string;
   approvers: string[];
-  decisions: Array<{ decision: Slug; connection: Slug; to: Slug }>;
+  /** `advances`: the decision moves the run on (its connection is not a loop); `fb.sh gate`
+   *  records the gate `done` for it, else `rejected`. */
+  decisions: Array<{ decision: PortName; connection: Slug; to: Slug; advances: boolean }>;
 }
 
 /* ════════════════════════════ 5 · Dressing (plan + lock) ════════════════════════════ */
@@ -614,19 +651,33 @@ export interface DressPlan {
   lock: DressLock;
 }
 
-export const LOCK_FORMAT = 'flowbench.lock/v1' as const;
+export const LOCK_FORMAT = 'flowbench.lock/v2' as const;
+/** Kit 0.3 and early 0.4 locks: `settings` and `claudeMd` instead of `merges`, no owners. */
+export const LOCK_FORMAT_V1 = 'flowbench.lock/v1' as const;
 
-/** `.claude/flowbench.lock.json` in a dressed repo. Written last, so a half dress is never
+/** One file a dress merges into rather than owns: our entries of a JSON file, or our block of a
+ *  Markdown file. Undress removes exactly these. */
+export type DressMerge =
+  | { path: string; policy: 'json-merge'; owner: string; added: Array<{ pointer: string; value: unknown }>; created: boolean }
+  | { path: string; policy: 'md-block'; owner: string; block: string; sha256: string; created: boolean };
+
+/** `.flowbench/lock.json` in a dressed repo. Written last, so a half dress is never
  *  recorded. Base copies of managed files live in `.claude/flowbench.base/` for 3-way merge. */
 export interface DressLock {
-  format: typeof LOCK_FORMAT;
+  format: typeof LOCK_FORMAT | typeof LOCK_FORMAT_V1;
   harness: { name: Slug; version: string; hash: string; sourceHash: string; compilerVersion: string; kitVersion: string };
-  /** One per managed/once file we wrote (target paths), with the sha256 we wrote. */
-  files: Array<{ path: string; sha256: string; policy: 'managed' | 'once' }>;
-  /** Entries we added to settings.json (removed again on undress if still present). */
-  settings: { path: '.claude/settings.json'; added: Array<{ pointer: string; value: unknown }>; created: boolean };
-  /** CLAUDE.md block marker id and whether we created the file. */
-  claudeMd: { path: 'CLAUDE.md'; block: string; sha256: string; created: boolean };
+  /** The targets this repo is dressed for (v2; a v1 lock is Claude's). */
+  targets?: string[];
+  /** One per managed/once file we wrote (target paths), with the sha256 we wrote and the target
+   *  it belongs to ("shared" = every target; v2). */
+  files: Array<{ path: string; sha256: string; policy: 'managed' | 'once'; owner?: string }>;
+  /** Every JSON merge and Markdown block we made (v2), e.g. .claude/settings.json, CLAUDE.md,
+   *  AGENTS.md, .codex/hooks.json. */
+  merges?: DressMerge[];
+  /** v1 only: entries we added to settings.json. */
+  settings?: { path: string; added: Array<{ pointer: string; value: unknown }>; created: boolean };
+  /** v1 only: the CLAUDE.md block marker id and whether we created the file. */
+  claudeMd?: { path: string; block: string; sha256: string; created: boolean };
   /** Lines we appended to .gitignore. */
   gitignore: { added: string[]; created: boolean };
 }
@@ -634,8 +685,11 @@ export interface DressLock {
 /** What the planner needs to know about a target repo. Read by the CLI / bin/dress.mjs (from
  *  disk) or the web app (folder picked read-only); `planDress` itself never reads disk. */
 export interface TargetSnapshot {
-  /** The parsed `.claude/flowbench.lock.json`, if present and valid. */
+  /** The parsed `.flowbench/lock.json`, if present and valid (else kit 0.3's
+   *  `.claude/flowbench.lock.json`). */
   lock?: DressLock;
+  /** Where `lock` was read; `.claude/flowbench.lock.json` means the next apply moves it. */
+  lockPath?: string;
   /** Target-relative path → current content, for every path the harness or the lock names
    *  (absent paths are simply missing), plus settings.json, CLAUDE.md and .gitignore. */
   files: Record<string, string>;

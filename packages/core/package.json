@@ -1,0 +1,24 @@
+{
+  "name": "@flowbench/core",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "Pure FlowBench core: validate, compile, dress planning (no fs, no clock, no randomness)",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@flowbench/schema": "*",
+    "@noble/hashes": "^2.4.0",
+    "node-diff3": "^4.0.0",
+    "yaml": "^2.9.1"
+  }
+}

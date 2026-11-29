@@ -1,0 +1,63 @@
+# fb.sh contract (what compiled prose relies on; from T04)
+
+- State keys: `<wf>.<id>`, dispatched instances `<wf>.<id>.<n>`. Run state lives under the MAIN checkout (`git rev-parse --git-common-dir`), so worktree agents share one run. A run is finished when a root End step is `done`.
+- `preflight` → last line `PREFLIGHT OK` or `PREFLIGHT FAILED <n>`.
+- `run-start <command> [--new]` → `RUN <id>`, or `RESUME <id>` if an unfinished run of that command exists; `--new` forces a new one.
+- `state <run>` → lines `STEP <key> <status>`, `GATE <key> <decision>`, `LOOP <key> <count>`.
+- `step <run> <key> start|done|skip|blocked ["note"]` → `STEP <key> <status>`.
+- `log <run> "<note>"` appends to log.md.
+- `halt <run> <key> "<reason>"` → `HALTED <key>`.
+- `gate <run> <key> <decision> ["comment"]` records the decision, marks the step done → `GATE <key> <decision>`.
+- `attempt <run> <loopkey> <max> [resetkey…]` → `ATTEMPT <k>/<max>` or `EXHAUSTED <max>/<max>` (no increment). On ATTEMPT clears for each reset key K: step status, loop count and gate decision for K and every key starting `K.`; a bare workflow id clears that whole nested workflow.
+- `check <run> <key> [--timeout s] -- <cmd…>` runs cmd, records start/done, last line `VERDICT PASS <key>` or `VERDICT FAIL <key> exit=<n>`.
+- `script <run> <key> [--timeout s] [--stdout <path>] -- <cmd…>` same, last line `SCRIPT OK <key>` or `SCRIPT FAILED <key> exit=<n>`.
+- `post <run> <from> <to> "<line>"` appends to channel.md; `inbox <run> <name>` prints lines addressed to `<name>`.
+- `config <name>` prints the value from `.flowbench/config.env`.
+
+## v2 changes (after review round 1, docs/review/round-1.md) — both kit and compiler follow this
+
+- Step statuses: `start | done | failed | rejected | blocked | skip`. `check` records `failed` on VERDICT FAIL; `script` records `failed` on SCRIPT FAILED; `gate` records `done` when the decision is the gate's advancing decision in manifest.json, else `rejected`. Resume rule (prose): `done`/`skip` → skip; `failed`/`rejected` → re-enter that row's retry (call `attempt`); `blocked` → ask the user: retry (`reset-loop`), or abandon (`abandon`); `start` → rerun the step.
+- `check|script <run> <key> [--timeout s] [--stdout <relpath>] <script-name> [args…]`: script-name must be a script listed in manifest.json (file under `.flowbench/scripts/`); anything else → usage error, exit 2. No more `-- <any command>`. Child commands run with the caller's locale (no LC_ALL=C leak) in their own process group; timeout kills the whole group (exit=124).
+- `attempt <run> <loop> <max> [--feedback "<text>" | --feedback-from <relpath>] [resetkey…]`: also stores feedback in `loops/<loop>.feedback` (never cleared by resets). `feedback <run> <loop>` prints it.
+- `put <run> <relpath>` reads stdin and writes `<main checkout>/.work/runs/<run>/<relpath>` → `PUT <relpath>`. Worktree agents use this for every output (they cannot Write into the main checkout).
+- `path <run> <relpath>` → prints the absolute path in the main checkout (for reading).
+- `reset-loop <run> <loop>` → `RESET <loop>`; `abandon <run> "<reason>"` → `ABANDONED <run>` (run counts as finished).
+- `run-start` on a new run creates and checks out branch `flowbench/<id>` in the main checkout (unless config.env `FLOWBENCH_BRANCH=off`) → extra line `BRANCH flowbench/<id>` before `RUN <id>`; on RESUME checks it out again.
+- `commit <run> "<message>"` commits all changes in the main checkout, new files included (`git add -A`; `.work/` stays gitignored and is read via `fb.sh path`), so worktrees started after it see them → `COMMITTED <sha>` or `NOTHING TO COMMIT`.
+- `integrate <run> <branch…>` merges each branch into the current run branch, one at a time (`git merge --no-ff`); on conflict aborts that merge → lines `INTEGRATED <branch>` / `CONFLICT <branch>`, last line `INTEGRATE OK <n>` or `INTEGRATE FAILED <branch>`. Worktree agents report their branch in `REPORT … branch=<name>`.
+- `state` also prints `HALTED <key> <reason>` and `BRANCH <name>`.
+- `default-branch` prints the repo default branch (origin/HEAD, else main/master that exists, else config.env `FLOWBENCH_DEFAULT_BRANCH`).
+- `preflight`: FAIL when harness files are untracked or modified vs HEAD (`git ls-files`), with the fix "commit the harness first"; WARN when on the default branch.
+- Run ids sort numerically on resume (newest unfinished by mtime/sequence, not lexical).
+
+## v3 changes (after review round 2, docs/review/round-2.md; kit 0.3.0) — both kit and compiler follow this
+
+- `run-start` on a new run (2-1, 2-4):
+  - refuses, exit 1 with a `fb.sh: …` message and no run folder, when the main checkout has uncommitted changes (untracked files included, ignored ones not), because `commit` uses `git add -A`. A resume does not check (the tree may hold the run's own work).
+  - branches `flowbench/<id>` (`--no-track`) from the default branch, not from HEAD: config.env `FLOWBENCH_BASE`, else `default-branch`, as the local branch when it exists, else `origin/<default>`. `FLOWBENCH_BASE=HEAD` starts from the current commit. *Deviation from the review's "origin/<default> if present":* the local default comes first, because a freshly dressed harness is usually committed locally and not pushed yet.
+  - refuses (exit 1) when that base's `.flowbench/` tree or `.flowbench/lock.json` differs from HEAD's: the run would start without the harness the session loaded. The message names `FLOWBENCH_BASE=HEAD`.
+  - `run.env` gets `base=<ref>`; the log line says `on branch <b> from <ref>`.
+  - The entry skill: when run-start prints neither `RUN` nor `RESUME`, show the user the message and stop.
+- `preflight` WARNs `tree: <n> uncommitted changes (…)` on a dirty tree (2-4).
+- `check|script` verify the sha256 of the caller's `.flowbench/manifest.json` and of the script file against `.flowbench/lock.json` in the MAIN checkout before running; a mismatch, a file the lock does not list, or no lock at all → usage error, exit 2, nothing recorded (2-2). The compiled settings deny `Edit(…)` and `Write(…)` on `.flowbench/**` and `.flowbench/lock.json`.
+- `next-path <run> <relpath with <attempt>> [--last]` → `NEXT .work/runs/<run>/<relpath>` with `<attempt>` (or `{attempt}`) replaced by the next number of a per-run, per-path sequence in `seq/`. No reset (`attempt`, `reset-loop`, a cleared nested workflow) touches it, so a report is never overwritten. `--last` prints the number given last (and gives 1 when none was). The orchestrator runs it as the first line of a step whose paths hold `<attempt>` and uses the printed path for the command and for `--feedback-from`; on resuming that step's `failed` status it runs it with `--last` (2-3).
+- After `reset-loop`, the halt "Retry" prose re-runs the loop's `attempt` **without** `--feedback`/`--feedback-from`: `attempt` only overwrites feedback when given one, so the latest feedback is kept (2-3).
+- `attempt` also writes `loops/<loop>.max` and `loops/<loop>.target` (its first reset key: the step the loop goes back to). `state` prints `RETRY <loop> <k>/<max>` for each loop with a count > 0 whose target is not `done`/`skip`; the Resume prose adds the `Retry <k>/<max> · loop <loop>` line when it runs that step (2-5). *Deviation:* the target comes from the attempt's reset keys rather than the manifest, so it works for the merge loops below too.
+- Integrate conflict (2-6): the compiled `INTEGRATE FAILED <branch>` row runs `attempt $RUN <step>.merge 2 --feedback "…merge <branch> into your new worktree…" <step>[.<n>]`; on ATTEMPT it re-dispatches that item's owner (new name, Retry line), then integrates again; on EXHAUSTED it halts. The merge loop is listed under Loops. Its counter sits under the step key, so the step's own loop resetting the step gives a fresh budget. Settings allow `Bash(git merge *)` when a worktree agent exists. A worktree step that another agent dispatches still halts on a conflict.
+- Check keys (2-7): a key with more than three dot parts, or a third part that is not a number (e.g. `ship.spec.spec-lint`, `build.implement.2.no-main-push`), is an agent's own check. `check|script` record it under `checks/<key>.status`, and `state` prints `CHECK <key> <status>`, not `STEP`. `attempt` reset keys clear checks under the key too.
+- `state` prints `GATE <key> <decision> "<comment>"` when the gate has a comment (newlines flattened to spaces), else `GATE <key> <decision>` (2-8). `gate`'s own output line is unchanged.
+- `state` line order: `STEP`, `CHECK`, `GATE`, `LOOP`, `RETRY`, `HALTED`, `BRANCH`.
+- Git: fb.sh, install.sh and the dresser need git 2.23 or later (Git for Windows included) and use nothing newer: no `git switch`/`restore`, no `init -b`; branches are made with `checkout -b`. The demo sets its first branch with `git init` + `git symbolic-ref HEAD refs/heads/main`.
+
+## v4 changes (multi-target, kit 0.4.0; docs/research/harness-targets.md)
+
+- The runtime moved: `.flowbench/bin/fb.sh`, `.flowbench/lock.json`, `.flowbench/config.env`, `.flowbench/manifest.json`, `.flowbench/jobs/`, `.flowbench/scripts/` (was `.claude/flowbench/…`). The dresser upgrades a kit 0.3 repo on the next dress.
+- `dispatch <run> <key> <agent> <job> [--each <relpath> [--match <ERE>] [--max <n>] [--first] [--item <n>]] [--line "<text>"]… [--answer "<text>"] [--timeout <s>]` runs an agent step headless on an exec target (Codex, Pi) and prints its `REPORT` line(s). Claude does not use it: it keeps native subagents.
+  - Target: `run.env` `target=`, else `FLOWBENCH_TARGET`, else `pi` inside Pi (`PI_CODING_AGENT=true`), else the first dressed launcher that is not Pi's, else Pi's. The choice is written to `run.env`.
+  - Launcher contract: `.flowbench/targets/<t>/launch.sh --info <agent>` prints `key=value` lines (`workspace=main|worktree`; exit 1 for an unknown agent); `launch.sh <agent> <prompt-file> <session-dir>` runs the agent in the cwd and leaves `<session-dir>/last.md` (its final message) and, when the CLI has one, `<session-dir>/session` (the id `--answer` resumes). Env: `FLOWBENCH_RUN`, `FLOWBENCH_STEP`, `FLOWBENCH_AGENT`, `FLOWBENCH_TARGET`, `FLOWBENCH_RESUME=0|1`. The launcher, the job file and the agent's role are verified against the lock first, like scripts.
+  - Prompt: `Run <run>. Job: <job>[. Item <n>: <item>]`, then each `--line`. Sessions live in `.work/runs/<run>/sessions/<key>[.<n>]/`; a fresh dispatch moves an earlier folder to `<key>.try<n>`.
+  - Result: the last `REPORT <instance> …` line of `last.md` (backticks and list marks stripped). None → `REPORT <instance> BLOCKED no REPORT line`; a failing CLI → `BLOCKED <target> exited <n> (<last stderr line>)`; a timeout (`--timeout`, else config `FLOWBENCH_DISPATCH_TIMEOUT`, else none) kills the process group → `BLOCKED timed out after <s>s (exit 124)`. The step is marked `start`; the prose records the rest, as with native subagents.
+  - `--each`: one instance per list item (`- x`, `* x`, `1. x`, or the lines matching `--match`), keys `<key>.<n>`, instance names `<id>-<n>`; at most `--max` at once (default 1); reports print in item order; an item whose status is `done` prints `SKIPPED <key>.<n>`; `--item <n>` runs only that one; `--first` starts no more after the first `DONE`.
+  - `workspace=worktree`: the instance runs in `.work/wt/<run>/<key>-<seq>` on branch `flowbench/<run>-<key>-<seq>`, which it reports as `branch=` for `integrate`.
+- `preflight` reads the lock's `targets` (a v1 lock is Claude's) and prints `ok    targets: <t…>`. The `.claude/settings.json` permission check runs only when Claude is a target. Each exec target needs `.flowbench/targets/<t>/launch.sh` and its permission file (`.codex/rules/flowbench.rules`, `.pi/extensions/flowbench-guard.ts`) or it FAILs; a CLI not on PATH and the project-trust reminder are WARN lines.
+- `fb.sh` reads `flowbench.lock/v1` and `v2` locks alike (it uses `files[]` and `targets[]` only).

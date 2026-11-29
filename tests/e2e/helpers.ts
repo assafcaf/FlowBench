@@ -1,0 +1,100 @@
+/** Shared bits for the e2e tests: the built CLI, throwaway git repos, tree hashes. */
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { executablesOf } from '@flowbench/kit/node';
+
+export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+export const CLI = join(ROOT, 'packages/cli/dist/cli.js');
+export const FIXTURE = join(ROOT, 'fixtures/pad-like/workflow.json');
+export const FIXTURE_V2 = join(ROOT, 'fixtures/pad-like/workflow.v2.json');
+
+export const tmp = (name: string): string => mkdtempSync(join(tmpdir(), `fb-e2e-${name}-`));
+
+export interface Run {
+  code: number;
+  out: string;
+  err: string;
+}
+const done = (r: SpawnSyncReturns<string>): Run => ({ code: r.status ?? -1, out: r.stdout, err: r.stderr });
+
+/** `flowbench <args>` with the built CLI. */
+export const fb = (...args: string[]): Run => done(spawnSync(process.execPath, [CLI, ...args], { encoding: 'utf8' }));
+
+/** `flowbench <args> --json`, parsed. */
+export function fbJson<T = Record<string, unknown>>(...args: string[]): { code: number; json: T } {
+  const r = fb(...args, '--json');
+  try {
+    return { code: r.code, json: JSON.parse(r.out) as T };
+  } catch {
+    throw new Error(`flowbench ${args.join(' ')} --json printed no JSON (exit ${r.code}):\n${r.out}\n${r.err}`);
+  }
+}
+
+export const sh = (cwd: string, cmd: string, args: string[]): Run => done(spawnSync(cmd, args, { cwd, encoding: 'utf8' }));
+
+export function git(repo: string, ...args: string[]): string {
+  const r = sh(repo, 'git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', ...args]);
+  if (r.code !== 0) throw new Error(`git ${args.join(' ')} failed:\n${r.err}`);
+  return r.out;
+}
+
+export const commit = (repo: string, msg: string): string => {
+  git(repo, 'add', '-A');
+  git(repo, 'commit', '-q', '--allow-empty', '-m', msg);
+  return git(repo, 'rev-parse', 'HEAD').trim();
+};
+
+/** The user's own files before any dress: their settings (one-line arrays, on purpose) and CLAUDE.md. */
+export const USER_SETTINGS = '{\n  "permissions": {\n    "allow": ["Bash(ls:*)", "Bash(npm test)"],\n    "deny": ["Read(.env)"]\n  },\n  "model": "sonnet"\n}\n';
+export const USER_CLAUDE_MD = '# Sample app\n\nRun `npm test` before you commit.\nNever touch `vendor/`.\n';
+
+/** A throwaway git repo with its own .claude/settings.json and CLAUDE.md, committed. */
+export function userRepo(): { dir: string; pre: string } {
+  const dir = tmp('repo');
+  const put = (p: string, c: string) => {
+    mkdirSync(dirname(join(dir, p)), { recursive: true });
+    writeFileSync(join(dir, p), c);
+  };
+  put('.claude/settings.json', USER_SETTINGS);
+  put('CLAUDE.md', USER_CLAUDE_MD);
+  put('src/index.js', 'export const add = (a, b) => a + b;\n');
+  put('package.json', '{ "name": "sample", "private": true, "scripts": { "test": "node -e 0" } }\n');
+  git(dir, 'init', '-q', '-b', 'main');
+  return { dir, pre: commit(dir, 'sample app') };
+}
+
+export const read = (dir: string, p: string): string => readFileSync(join(dir, p), 'utf8');
+
+export function walk(dir: string, rel = ''): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(join(dir, rel)).sort()) {
+    const r = rel ? `${rel}/${name}` : name;
+    if (statSync(join(dir, r)).isDirectory()) out.push(...walk(dir, r));
+    else out.push(r);
+  }
+  return out;
+}
+
+const sha = (b: Uint8Array | string) => createHash('sha256').update(b).digest('hex');
+
+/** FileTree.hash, worked out independently: sha256 over "path\0(755|644)\0sha256\n" in path order. */
+export function treeHashOf(files: Array<{ path: string; bytes: Uint8Array; executable: boolean }>): string {
+  const sorted = [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return sha(sorted.map((f) => `${f.path}\0${f.executable ? 755 : 644}\0${sha(f.bytes)}\n`).join(''));
+}
+
+/** The tree hash of a folder on disk (executable = any x bit; on Windows, which keeps none,
+ *  what the harness says, as readHarness does). */
+export const dirHash = (dir: string): string => {
+  const paths = walk(dir);
+  const exe = process.platform === 'win32' ? executablesOf(paths.map((p) => ({ path: p, content: readFileSync(join(dir, p), 'utf8') }))) : undefined;
+  return treeHashOf(paths.map((p) => ({ path: p, bytes: readFileSync(join(dir, p)), executable: exe ? exe.has(p) : (statSync(join(dir, p)).mode & 0o111) !== 0 })));
+};
+
+/** Plan step actions by path, from a `dress --json` / `undress --json` plan. */
+export const actionsOf = (plan: { steps: Array<{ path: string; action: string }> }): Record<string, string> =>
+  Object.fromEntries(plan.steps.map((s) => [s.path, s.action]));

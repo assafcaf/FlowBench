@@ -1,0 +1,57 @@
+/* Design tokens (docs/03-product-design.md §4.1, from POC 06 §8.1). Light on :root; the dark set
+   is written twice: under prefers-color-scheme (unless the user forced light) and under
+   [data-theme="dark"]. Type hues (§4.2) go on glyphs only, never on chip text. */
+:root {
+  color-scheme: light;
+  --bg: #F7F7F8; --bg-sunken: #F2F2F4; --bg-raised: #FFFFFF;
+  --bg-hover: #F2F2F4; --bg-selected: #EBEBEE; --bg-inverse: #18181B; --fg-inverse: #FAFAFA;
+  --line: #E4E4E7; --line-strong: #D1D1D6;
+  --fg: #18181B; --fg-2: #52525B; --fg-3: #71717A;
+  --focus: #2563EB; --focus-bg: #EEF4FF;
+  --needs-fg: #C2410C; --needs-bg: #FFF1E6; --needs-solid: #EA580C;
+  --running-fg: #1D4ED8; --running-bg: #EEF4FF; --running-solid: #3B82F6;
+  --failed-fg: #B91C1C; --failed-bg: #FEF0F0; --failed-solid: #EF4444;
+  --done-fg: #15803D; --done-bg: #EDFAF1; --done-solid: #22C55E;
+  --shadow-float: 0 0 0 1px rgba(24,24,27,.06), 0 8px 24px rgba(24,24,27,.10);
+  /* type hues: glyph only */
+  --t-agent: #C026D3; --t-skill: #7C3AED; --t-rules: #475569; --t-artifact: #A16207;
+  --t-script: #52525B; --t-workflow: #52525B; --t-gate: #52525B; --t-trigger: #52525B; --t-end: #52525B;
+  /* wires */
+  --wire: #8B8B94; --wire-strong: #52525B; --canvas-dot: #D9D9DE;
+  --font: Inter, "Inter var", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #0B0B0C; --bg-sunken: #09090A; --bg-raised: #111113;
+    --bg-hover: #18181B; --bg-selected: #1F1F23; --bg-inverse: #EDEDEF; --fg-inverse: #111113;
+    --line: #26262B; --line-strong: #34343A;
+    --fg: #EDEDEF; --fg-2: #A1A1AA; --fg-3: #8B8B94;
+    --focus: #60A5FA; --focus-bg: #0F1E3A;
+    --needs-fg: #FDBA74; --needs-bg: #2B1A0E; --needs-solid: #F97316;
+    --running-fg: #93C5FD; --running-bg: #0F1E3A; --running-solid: #60A5FA;
+    --failed-fg: #FCA5A5; --failed-bg: #2D1213; --failed-solid: #F87171;
+    --done-fg: #86EFAC; --done-bg: #0E2417; --done-solid: #4ADE80;
+    --shadow-float: 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px rgba(0,0,0,.5);
+    --t-agent: #E879F9; --t-skill: #A78BFA; --t-rules: #94A3B8; --t-artifact: #D6A531;
+    --t-script: #A1A1AA; --t-workflow: #A1A1AA; --t-gate: #A1A1AA; --t-trigger: #A1A1AA; --t-end: #A1A1AA;
+    --wire: #71717A; --wire-strong: #A1A1AA; --canvas-dot: #232328;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0B0B0C; --bg-sunken: #09090A; --bg-raised: #111113;
+  --bg-hover: #18181B; --bg-selected: #1F1F23; --bg-inverse: #EDEDEF; --fg-inverse: #111113;
+  --line: #26262B; --line-strong: #34343A;
+  --fg: #EDEDEF; --fg-2: #A1A1AA; --fg-3: #8B8B94;
+  --focus: #60A5FA; --focus-bg: #0F1E3A;
+  --needs-fg: #FDBA74; --needs-bg: #2B1A0E; --needs-solid: #F97316;
+  --running-fg: #93C5FD; --running-bg: #0F1E3A; --running-solid: #60A5FA;
+  --failed-fg: #FCA5A5; --failed-bg: #2D1213; --failed-solid: #F87171;
+  --done-fg: #86EFAC; --done-bg: #0E2417; --done-solid: #4ADE80;
+  --shadow-float: 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px rgba(0,0,0,.5);
+  --t-agent: #E879F9; --t-skill: #A78BFA; --t-rules: #94A3B8; --t-artifact: #D6A531;
+  --t-script: #A1A1AA; --t-workflow: #A1A1AA; --t-gate: #A1A1AA; --t-trigger: #A1A1AA; --t-end: #A1A1AA;
+  --wire: #71717A; --wire-strong: #A1A1AA; --canvas-dot: #232328;
+}

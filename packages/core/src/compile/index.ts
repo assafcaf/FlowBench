@@ -1,0 +1,83 @@
+/**
+ * compile(file, {kit, compilerVersion}) → CompileResult (04-architecture §4-5). Pure and
+ * deterministic: the same input and kit always give the same FileTree bytes and hash.
+ */
+import { parseWorkflow, type CompileOptions, type CompileResult, type FileEntry } from '@flowbench/schema';
+import { LineWriter, sourceHash } from '../text/index.js';
+import { hasErrors, validateWorkflow } from '../validate/index.js';
+import { byPath, entryOf, treeHash } from './files.js';
+import { emitAgentFiles } from './agents.js';
+import { emitJob } from './jobs.js';
+import { emitArtifact, emitRule, emitScript } from './library.js';
+import {
+  buildManifest,
+  emitConfig,
+  emitGitignore,
+  emitHarnessJson,
+  emitLock,
+  emitManifest,
+  emitOrigins,
+  emitReadme,
+  emitVersions,
+  permissionsOf,
+} from './meta.js';
+import { Model, O } from './model.js';
+import { resolveTargets } from './targets/config.js';
+import { ADAPTERS } from './targets/index.js';
+import { emitExecShared } from './targets/shared.js';
+
+export { Model } from './model.js';
+export { writeJson, tag, Tagged, treeHash } from './files.js';
+export { resolveTargets, targetConfigs, parseTargetList, isTargetId, type ResolvedTarget } from './targets/config.js';
+
+export function compile(input: unknown, opts: CompileOptions): CompileResult {
+  const parsed = parseWorkflow(input);
+  if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
+  const file = parsed.value;
+  const diagnostics = validateWorkflow(file, { targets: opts.targets });
+  if (hasErrors(diagnostics)) return { ok: false, diagnostics };
+
+  const targets = resolveTargets(file, opts.targets);
+  const m = new Model(file);
+  const src = sourceHash(file);
+  const kitVersion = opts.kit.version;
+  const perms = permissionsOf(m);
+  const files: FileEntry[] = [];
+
+  // shared parts, once
+  for (const { info, s } of m.agentSteps()) files.push(emitJob(m, info, s));
+  for (const r of m.usedRules) files.push(emitRule(m, r));
+  for (const a of m.usedArtifacts) if (a.template !== undefined) files.push(emitArtifact(m, a));
+  for (const s of m.usedScripts) files.push(emitScript(m, s));
+  for (const a of m.usedAgents) files.push(...emitAgentFiles(a));
+  files.push(emitGitignore());
+  // the layer the exec targets share (roles, .agents/skills, AGENTS.md), once
+  if (targets.some((t) => t.orchestration === 'exec')) files.push(...emitExecShared(m));
+  // each target's own layer
+  for (const t of targets) {
+    const a = ADAPTERS[t.id];
+    if (a) files.push(...a.emit(m, { perms, target: t }));
+  }
+  const config = emitConfig(m);
+  if (config) files.push(config);
+  const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);
+  const ids = targets.map((t) => t.id);
+  files.push(...emitManifest(tagged), emitReadme(m, perms, ids), ...emitVersions(m), emitHarnessJson(file));
+
+  // kit files, copied as they are
+  for (const path of Object.keys(opts.kit.files).sort()) {
+    if (files.some((f) => f.path === path)) continue;
+    const k = opts.kit.files[path]!;
+    files.push(entryOf(path, new LineWriter().add(k.content, O.kit(path)), k.executable));
+  }
+
+  // lock + origins: the lock's tree hash covers every file but the lock itself
+  const versions = { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion, targets: ids };
+  const draftLock = emitLock(m, { ...versions, treeHash: '' });
+  files.push(emitOrigins([...files, draftLock].sort(byPath)));
+  files.sort(byPath);
+  files.push(emitLock(m, { ...versions, treeHash: treeHash(files) }));
+  files.sort(byPath);
+
+  return { ok: true, diagnostics, tree: { files, hash: treeHash(files), sourceHash: src }, manifest };
+}

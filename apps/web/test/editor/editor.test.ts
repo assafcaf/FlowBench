@@ -1,0 +1,286 @@
+/** T08 web editor: store, derived canvas, wire refusal, layout, Library ops, validate feed. */
+import { validate } from '@flowbench/core';
+import type { WorkflowFile } from '@flowbench/schema';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { probeConnection } from '../../src/canvas/connect';
+import { buildFlow, layoutOverlaps, positionsOf } from '../../src/canvas/derive';
+import { estimatedSizes } from '../../src/canvas/derive';
+import { tidy } from '../../src/canvas/layout';
+import { libraryRows } from '../../src/library/LibraryList';
+import { createEditor, currentWorkflow, HISTORY_MAX, installEditor } from '../../src/store/editor';
+import { addStep, addWorkflow, nestedPorts, removeStep, renameEntity, slugify, portify, trailTo, usagesOf, wfOf, workflowPortsStale } from '../../src/store/ops';
+import { exampleDoc } from '../../src/store/persist';
+import { href, parseRoute } from '../../src/store/route';
+import { pickOptions } from '../../src/ui/Picker';
+import { createDiagFeed, diagnose, forStep } from '../../src/validate/diagnostics';
+import { applyFix, fixLabel } from '../../src/validate/fixes';
+
+let doc: WorkflowFile;
+beforeEach(() => {
+  doc = exampleDoc();
+});
+
+describe('store: doc, history, ui', () => {
+  it('edits are undoable and redoable; a new edit clears redo', () => {
+    const st = createEditor(doc);
+    st.getState().edit((d) => (d.harness.description = 'one'));
+    st.getState().edit((d) => (d.harness.description = 'two'));
+    expect(st.getState().past).toHaveLength(2);
+    st.getState().undo();
+    expect(st.getState().doc.harness.description).toBe('one');
+    st.getState().redo();
+    expect(st.getState().doc.harness.description).toBe('two');
+    st.getState().undo();
+    st.getState().edit((d) => (d.harness.description = 'three'));
+    expect(st.getState().future).toHaveLength(0);
+  });
+
+  it('never mutates the previous doc (history holds real snapshots)', () => {
+    const st = createEditor(doc);
+    const before = st.getState().doc;
+    st.getState().edit((d) => (d.workflows[0]!.name = 'Changed'));
+    expect(before.workflows[0]!.name).toBe('Spec to tested change');
+  });
+
+  it('keystrokes in one field fold into one undo step', () => {
+    let t = 0;
+    const st = createEditor(doc, { now: () => t });
+    for (const v of ['a', 'ab', 'abc']) {
+      t += 100;
+      st.getState().edit((d) => (d.harness.description = v), 'desc');
+    }
+    expect(st.getState().past).toHaveLength(1);
+    t += 5000;
+    st.getState().edit((d) => (d.harness.description = 'later'), 'desc');
+    expect(st.getState().past).toHaveLength(2);
+  });
+
+  it(`keeps at most ${HISTORY_MAX} undo steps`, () => {
+    const st = createEditor(doc);
+    for (let i = 0; i < HISTORY_MAX + 20; i++) st.getState().edit((d) => (d.harness.description = String(i)));
+    expect(st.getState().past).toHaveLength(HISTORY_MAX);
+  });
+
+  it('undo drops a selection that no longer exists', () => {
+    const st = createEditor(doc);
+    let id = '';
+    st.getState().edit((d) => (id = addStep(d, 'ship', 'gate')));
+    st.getState().select({ kind: 'step', id });
+    st.getState().undo();
+    expect(st.getState().ui.selection).toBeNull();
+  });
+
+  it('goToStep opens the workflow, selects and asks the canvas to centre', () => {
+    const st = createEditor(doc);
+    st.getState().goToStep('build', 'implement');
+    expect(currentWorkflow(st.getState())).toBe('build');
+    expect(st.getState().ui.selection).toEqual({ kind: 'step', id: 'implement' });
+    expect(st.getState().ui.focus?.step).toBe('implement');
+  });
+});
+
+describe('routes', () => {
+  it('parses and formats every screen', () => {
+    for (const h of ['#/workflow/build', '#/library/skills', '#/library/agent/planner', '#/library/agent/planner/edit', '#/compile', '#/export'])
+      expect(href(parseRoute(h))).toBe(h);
+    expect(parseRoute('')).toEqual({ screen: 'workflow' });
+    expect(parseRoute('#/library/nope')).toEqual({ screen: 'library', tab: 'agent' });
+  });
+});
+
+describe('canvas: derived nodes and edges', () => {
+  it('draws every block and connection of the open workflow', () => {
+    const { nodes, edges } = buildFlow(doc, 'ship', validate(doc));
+    expect(nodes).toHaveLength(8);
+    expect(edges).toHaveLength(13);
+    const plan = nodes.find((n) => n.id === 'plan')!.data;
+    expect(plan.main).toEqual({ kind: 'agent', name: 'planner' });
+    expect(plan.refs.map((r) => r.name)).toContain('write-plan');
+    expect(plan.outputs.map((p) => p.name)).toEqual(['plan', 'tasks']);
+  });
+
+  it('typed wires carry the artifact; after wires use node-level handles; loops run over the row', () => {
+    const { edges, nodes } = buildFlow(doc, 'ship', []);
+    const tasks = edges.find((e) => e.data!.conn.from.port === 'tasks')!;
+    expect(tasks.data!.artifact).toBe('task-list');
+    expect(tasks.sourceHandle).toBe('out:tasks');
+    const after = edges.find((e) => e.data!.kind === 'after')!;
+    expect([after.sourceHandle, after.targetHandle]).toEqual(['ctl-out', 'ctl-in']);
+    const loop = edges.find((e) => e.data!.kind === 'loop')!;
+    const top = Math.min(...nodes.map((n) => n.position.y));
+    expect(loop.data!.around).toBeLessThan(top);
+  });
+
+  it('a dispatch receiver is a stack; a backward message runs under the row', () => {
+    const { nodes, edges } = buildFlow(doc, 'build', []);
+    expect(nodes.find((n) => n.id === 'implement')!.data.stack).toEqual({ parallel: 3, forEach: 'tasks' });
+    // pad-like's note goes forward (Write tests → Implement): it needs no detour
+    expect(edges.find((e) => e.data!.kind === 'message')!.data!.around).toBeUndefined();
+    // a backward message (Implement → Write tests) runs under the row
+    const d = structuredClone(doc);
+    const b = wfOf(d, 'build')!;
+    const impl = b.steps.find((s) => s.id === 'implement')!;
+    const wt = b.steps.find((s) => s.id === 'write-tests')!;
+    if (impl.kind === 'agent') impl.outputs = [...(impl.outputs ?? []), { name: 'question', artifact: 'note' }];
+    if (wt.kind === 'agent') wt.inputs = [...(wt.inputs ?? []), { name: 'question', artifact: 'note', required: false }];
+    b.connections.push({ id: 'back', kind: 'message', from: { step: 'implement', port: 'question' }, to: { step: 'write-tests', port: 'question' } });
+    const back = buildFlow(d, 'build', []);
+    const msg = back.edges.find((e) => e.data!.kind === 'message' && e.id.includes('back'))!;
+    expect(msg.data!.around).toBeGreaterThan(Math.max(...back.nodes.map((n) => n.position.y)));
+  });
+
+  it('pins problems to blocks (badge counts)', () => {
+    const d = structuredClone(doc);
+    const spec = wfOf(d, 'ship')!.steps.find((s) => s.id === 'spec')!;
+    if (spec.kind === 'agent') spec.agent = 'nobody';
+    const diags = validate(d);
+    const node = buildFlow(d, 'ship', diags).nodes.find((n) => n.id === 'spec')!;
+    expect(node.data.errors).toBeGreaterThan(0);
+    expect(node.data.main?.missing).toBe(true);
+    expect(forStep(diags, 'ship', 'spec').some((x) => x.rule === 'F1')).toBe(true);
+  });
+});
+
+describe('canvas: refuse bad wires while drawing (core checks)', () => {
+  const w = (source: string, sp: string | null, target: string, tp: string | null) => ({ source, target, sourceHandle: sp && `out:${sp}`, targetHandle: tp && `in:${tp}` });
+
+  it('refuses a type mismatch (C13) with core’s message', () => {
+    const p = probeConnection(doc, 'ship', w('start', 'request', 'plan', 'spec'), 'handoff');
+    expect(p.ok).toBe(false);
+    if (!p.ok) expect(p.reason).toMatch(/request|spec/);
+  });
+
+  it('refuses a cycle that is not a loop (F6)', () => {
+    const p = probeConnection(doc, 'ship', w('plan', 'plan', 'build', 'plan'), 'handoff');
+    expect(p.ok).toBe(false); // already connected
+    const q = probeConnection(doc, 'ship', w('summarize', 'summary', 'spec', 'request'), 'handoff');
+    expect(q.ok).toBe(false);
+  });
+
+  it('a hand-off drawn back from a gate decision becomes a loop with 3 tries', () => {
+    const d = structuredClone(doc);
+    const ship = wfOf(d, 'ship')!;
+    ship.connections = ship.connections.filter((c) => !(c.kind === 'loop' && c.from.step === 'approve-spec'));
+    const p = probeConnection(d, 'ship', w('approve-spec', 'reject', 'spec', 'request'), 'handoff');
+    expect(p).toMatchObject({ ok: true, conn: { kind: 'loop', maxAttempts: 3 } });
+  });
+
+  it('refuses a second wire on one gate decision (C22) and self-wires', () => {
+    expect(probeConnection(doc, 'ship', w('approve-spec', 'approve', 'done', 'change'), 'handoff').ok).toBe(false);
+    expect(probeConnection(doc, 'ship', w('plan', 'plan', 'plan', 'spec'), 'handoff').ok).toBe(false);
+  });
+
+  it('accepts a matching new wire, and After between two blocks without ports', () => {
+    expect(probeConnection(doc, 'ship', w('spec', 'spec', 'done', null), 'after')).toMatchObject({ ok: true, conn: { kind: 'after', from: { step: 'spec' }, to: { step: 'done' } } });
+  });
+});
+
+describe('layout', () => {
+  it('Tidy up places cards left to right without overlap', () => {
+    for (const wf of doc.workflows) {
+      const pos = tidy(wf, estimatedSizes(wf));
+      expect(layoutOverlaps(wf, pos)).toBe(false);
+      expect(pos.start!.x).toBeLessThan(pos[wf.steps[wf.steps.length - 1]!.id]!.x);
+    }
+  });
+
+  it('a saved layout that is too tight for the cards is tidied for display', () => {
+    const ship = wfOf(doc, 'ship')!;
+    expect(layoutOverlaps(ship, ship.layout!.positions)).toBe(true);
+    expect(layoutOverlaps(ship, positionsOf(ship))).toBe(false);
+  });
+});
+
+describe('ops: blocks and Library', () => {
+  it('adds a block with a picked agent and a unique id; removing it removes its wires and references', () => {
+    const d = structuredClone(doc);
+    const id = addStep(d, 'ship', 'agent', { agent: 'planner' });
+    expect(id).toBe('planner');
+    expect(validate(d).filter((x) => x.rule === 'S0')).toEqual([]);
+    removeStep(d, 'ship', 'approve-change');
+    const ship = wfOf(d, 'ship')!;
+    expect(ship.connections.some((c) => c.from.step === 'approve-change' || c.to.step === 'approve-change')).toBe(false);
+    const plan = ship.steps.find((s) => s.id === 'plan');
+    expect(plan?.kind === 'agent' && plan.doneWhen?.some((x) => x.judgedBy === 'approve-change')).toBe(false);
+  });
+
+  it('a new nested workflow starts with a called Trigger and an End; its block ports follow it', () => {
+    const d = structuredClone(doc);
+    const id = addWorkflow(d, 'Review');
+    expect(wfOf(d, id)!.steps.map((s) => s.kind)).toEqual(['trigger', 'end']);
+    expect(nestedPorts(d, 'build')).toEqual({
+      inputs: [
+        { name: 'plan', artifact: 'plan' },
+        { name: 'tasks', artifact: 'task-list' },
+      ],
+      outputs: [
+        { name: 'change', artifact: 'diff' },
+        { name: 'tests', artifact: 'test-suite' },
+      ],
+    });
+    expect(workflowPortsStale(d, wfOf(d, 'ship')!.steps.find((s) => s.id === 'build')!)).toBe(false);
+  });
+
+  it('renaming a Library entity follows every reference, so validation stays clean', () => {
+    const d = structuredClone(doc);
+    renameEntity(d, 'agent', 'planner', 'architect');
+    renameEntity(d, 'artifact', 'task-list', 'tasks');
+    renameEntity(d, 'script', 'run-tests', 'test-runner');
+    renameEntity(d, 'skill', 'write-plan', 'planning');
+    expect(validate(d).filter((x) => x.level === 'error')).toEqual([]);
+    expect(usagesOf(d, 'agent', 'architect').map((u) => u.step)).toEqual(['plan']);
+  });
+
+  it('usage counts: direct, through the agent, and rules for every agent', () => {
+    expect(usagesOf(doc, 'skill', 'write-plan').map((u) => u.via)).toEqual(['through planner']);
+    expect(usagesOf(doc, 'artifact', 'task-list').length).toBeGreaterThan(1);
+    expect(libraryRows(doc, 'agent').map((r) => r.name)).toEqual(['spec-writer', 'planner', 'test-designer', 'owner']);
+    expect(libraryRows(doc, 'agent', 'tests').map((r) => r.name)).toEqual(['test-designer', 'owner']);
+  });
+
+  it('names are cleaned into slugs and port names', () => {
+    expect(slugify('Write Spec!')).toBe('write-spec');
+    expect(slugify('9 lives', 'agent')).toBe('agent-9-lives');
+    expect(portify('Task List')).toBe('task_list');
+  });
+
+  it('breadcrumb trail from the root to a nested workflow', () => {
+    expect(trailTo(doc, 'build')).toEqual(['ship', 'build']);
+    expect(trailTo(doc, 'ship')).toEqual(['ship']);
+  });
+});
+
+describe('picker', () => {
+  it('lists Library entities with what is already chosen marked; prefix matches first', () => {
+    const opts = pickOptions(doc, 'ship', { kind: 'agent', exclude: ['planner'] }, 'p');
+    expect(opts[0]!.value).toBe('planner');
+    expect(opts.find((o) => o.value === 'planner')!.chosen).toBe(true);
+    expect(pickOptions(doc, 'ship', { kind: 'workflow' }).map((o) => o.value)).toEqual(['build']);
+    expect(pickOptions(doc, 'ship', { kind: 'step', steps: ['approve-spec'] })[0]).toMatchObject({ label: 'Approve spec', group: 'This workflow' });
+  });
+});
+
+describe('validate in the browser', () => {
+  it('the example is ready; diagnose memoises on the doc without layout', () => {
+    expect(diagnose(doc).filter((d) => d.level === 'error')).toEqual([]);
+    const moved = structuredClone(doc);
+    wfOf(moved, 'ship')!.layout!.positions.start = { x: 999, y: 999 };
+    expect(diagnose(moved)).toBe(diagnose(doc));
+  });
+
+  it('the feed follows the store (debounced) and a Fix button applies a pick', () => {
+    const d = structuredClone(doc);
+    const loop = wfOf(d, 'ship')!.connections.find((c) => c.kind === 'loop')!;
+    delete loop.maxAttempts;
+    const st = createEditor(d);
+    installEditor(st);
+    const feed = createDiagFeed(st, 0);
+    const c2 = feed.get().find((x) => x.rule === 'C2')!;
+    expect(c2).toBeDefined();
+    expect(fixLabel(c2)).toBe('Allow 3 tries');
+    applyFix(c2);
+    feed.flush();
+    expect(feed.get().some((x) => x.rule === 'C2')).toBe(false);
+    expect(st.getState().ui.selection).toEqual({ kind: 'connection', id: loop.id });
+  });
+});

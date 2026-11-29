@@ -1,0 +1,119 @@
+import type {
+  AgentDef,
+  ArtifactType,
+  Diagnostic,
+  DiagnosticTarget,
+  Param,
+  RuleDef,
+  RuleId,
+  ScriptDef,
+  SkillDef,
+  Step,
+  Workflow,
+  WorkflowFile,
+} from '@flowbench/schema';
+import { fileGraph, workflowPorts, type FileGraph, type StepPorts, type WorkflowGraph } from '../graph/index.js';
+import { RULES } from './rules.js';
+
+const firstBy = <T extends { name: string }>(xs: T[]) => {
+  const m = new Map<string, T>();
+  for (const x of xs) if (!m.has(x.name)) m.set(x.name, x);
+  return m;
+};
+
+/** Everything a check needs, computed once. */
+import { targetConfigs } from '../compile/targets/config.js';
+
+export class Ctx {
+  readonly diags: Diagnostic[] = [];
+  readonly agents: Map<string, AgentDef>;
+  readonly skills: Map<string, SkillDef>;
+  readonly rules: Map<string, RuleDef>;
+  readonly artifacts: Map<string, ArtifactType>;
+  readonly scripts: Map<string, ScriptDef>;
+  readonly params: Map<string, Param>;
+  readonly fg: FileGraph;
+  readonly ports = new Map<string, Map<string, StepPorts>>();
+  readonly wfIndex = new Map<string, number>();
+  readonly ns: string;
+
+  /** The target ids validation is for: `opts.targets`, else the file's, default ["claude"]. */
+  readonly targetIds: string[];
+
+  constructor(
+    readonly file: WorkflowFile,
+    opts: { targets?: readonly string[] } = {},
+  ) {
+    this.targetIds = targetConfigs(file, opts.targets).map((t) => t.id);
+    const lib = file.library;
+    this.agents = firstBy(lib.agents);
+    this.skills = firstBy(lib.skills);
+    this.rules = firstBy(lib.rules);
+    this.artifacts = firstBy(lib.artifacts);
+    this.scripts = firstBy(lib.scripts);
+    this.params = firstBy(file.params ?? []);
+    this.fg = fileGraph(file);
+    this.ns = file.harness.namespace ?? '';
+    file.workflows.forEach((w, i) => {
+      if (!this.wfIndex.has(w.id)) this.wfIndex.set(w.id, i);
+      if (!this.ports.has(w.id)) this.ports.set(w.id, workflowPorts(w, lib));
+    });
+  }
+
+  /** The distinct workflows (first of each id) with their index in the file. */
+  *workflows(): Generator<{ wf: Workflow; wi: number; g: WorkflowGraph }> {
+    for (const [id, wi] of this.wfIndex) yield { wf: this.file.workflows[wi]!, wi, g: this.fg.graphs.get(id)! };
+  }
+
+  portsOf(wf: Workflow, stepId: string): StepPorts | undefined {
+    return this.ports.get(wf.id)?.get(stepId);
+  }
+
+  /** The main workflow (`root`): the one the file opens on; people start it. */
+  isRoot(wf: Workflow): boolean {
+    return wf.id === this.file.root;
+  }
+
+  /** Whether some Workflow block runs this workflow: then it is a sub-workflow. */
+  usedAsBlock(id: string): boolean {
+    for (const g of this.fg.graphs.values()) if (g.steps.some((s) => s.kind === 'workflow' && s.workflow === id)) return true;
+    return false;
+  }
+
+  report(rule: RuleId, at: DiagnosticTarget, message: string, fix?: Diagnostic['fix']): void {
+    const info = RULES[rule];
+    if (!info) throw new Error(`unknown rule ${rule}`);
+    this.diags.push({ rule, level: info.level, message, at, ...(fix ? { fix } : {}) });
+  }
+}
+
+/** Pointer + ids for a step. */
+export function stepAt(wf: Workflow, wi: number, step: Step, tail = ''): DiagnosticTarget {
+  const si = wf.steps.indexOf(step);
+  return { workflow: wf.id, step: step.id, pointer: `/workflows/${wi}/steps/${si}${tail}` };
+}
+
+export function connAt(wf: Workflow, wi: number, ci: number, tail = ''): DiagnosticTarget {
+  const c = wf.connections[ci]!;
+  return { workflow: wf.id, connection: c.id, pointer: `/workflows/${wi}/connections/${ci}${tail}` };
+}
+
+/** `"Plan"` — a step by its name, quoted; falls back to the id. */
+export function q(g: WorkflowGraph, id: string): string {
+  return `"${g.byId.get(id)?.name ?? id}"`;
+}
+
+export const quote = (s: string) => `"${s}"`;
+
+/** "a plan" / "an artifact": the article for an artifact type name. */
+export const a = (word: string) => (/^[aeiou]/i.test(word) ? `an ${word}` : `a ${word}`);
+
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+export const list = (xs: string[]) => xs.map(quote).join(', ');
+
+/** The end of an F1 message: the names to pick from (or that there are none yet), then how to add one. */
+export const pickOr = (names: Iterable<string>, add: string): string => {
+  const xs = [...names];
+  return xs.length ? `Pick one of: ${list(xs)}, or ${add}.` : `There are none yet: ${add}.`;
+};

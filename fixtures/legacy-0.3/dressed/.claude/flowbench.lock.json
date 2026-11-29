@@ -1,0 +1,197 @@
+{
+  "format": "flowbench.lock/v1",
+  "harness": {
+    "name": "ship",
+    "version": "0.1.0",
+    "hash": "a417716849cde970eef8badf6fba1ed5a6145f19e37d61201d14ec63d89d1a38",
+    "sourceHash": "b55998fea5f24f6798564fefaca15d72a060380d92460e502da67628475ce83b",
+    "compilerVersion": "0.1.0",
+    "kitVersion": "0.3.0"
+  },
+  "files": [
+    {
+      "path": ".claude/agents/owner.md",
+      "sha256": "4549f093de580edca78bdf1a49361b8fd793f16de193bfbf8d6612320cfba139",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/agents/planner.md",
+      "sha256": "4db9d9bb4b3d0a06f822342db399808831c2b415e98daad45cc545e615b4c0e0",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/agents/spec-writer.md",
+      "sha256": "1194f26795ecc5b7fc498fd24e60bb632c1bf519bdbbb3ae0eadb7a71350254c",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/agents/test-designer.md",
+      "sha256": "6331692eaf8124b045b18bf349030c22a038f3de8a369893ff230d5b56da217a",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/VERSION",
+      "sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/artifacts/spec.md",
+      "sha256": "ccfa9e50247a8e20c89f91373b54894d1db7dec6c3694e315bb1da63016b842b",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/bin/fb.sh",
+      "sha256": "023fecc311807b6838411d8b20ef9da56fc22928f50af92fc006e5cc71149efd",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/claude-md-snippet.md",
+      "sha256": "64e6690d505011749c93dc1f215c172434bc29eeb655bb74e3131321380aa41e",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/config.env",
+      "sha256": "c55b98a527ad8cb75510c95c351628b621031cd985dc5f194141dbb49357b592",
+      "policy": "once"
+    },
+    {
+      "path": ".claude/flowbench/jobs/build/implement.md",
+      "sha256": "2032f69f1882f4233a367b2f6d70758c181197ae2c72c1848f65e2d33be037f0",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/jobs/build/write-tests.md",
+      "sha256": "75a9f892102c12e967186d42c5b91ab780ba0965ea692cd83ffd4ff42c37a1bf",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/jobs/ship/plan.md",
+      "sha256": "022a3396e5004ec7f984c5d5e8a87ec4fc3e31b024f7f3b3fdfe526ea98b0bde",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/jobs/ship/spec.md",
+      "sha256": "c43861cbcd5b4c8c9ca5314b17f760c70a1ec54bdec5fa442954c4bf5b599c73",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/manifest.json",
+      "sha256": "1dba80df009fbc2e9c6b3837fbfa31959aaff14b8348fea646eaeb17738d6085",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/rules/no-main-push.md",
+      "sha256": "0f53e155a757edecf283c48d9584792c08adc33b03c551915cfc42264e6c3e0a",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/rules/tests-first.md",
+      "sha256": "b55f36a1822e35b43af65cce792380c5ba779e57d518e0b86adffe381a351ecf",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/scripts/diff-stat.sh",
+      "sha256": "ee6a2141bd9693f9394a411c73b5a1e793b7fdc9be25148517cff8800605484e",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/scripts/no-main-branch.sh",
+      "sha256": "61a0031aadc35a9cad4502d51671bc8376ec27da3b1f43e75c20c4aa9bd1f6ec",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/scripts/run-tests.sh",
+      "sha256": "1f8fa6db215b27300da6ce67a72a3e5987d2f3d040686ebccba0f74fd7bc251a",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/flowbench/scripts/spec-lint.mjs",
+      "sha256": "6f680a141b1c6f874fe55ca7046abfb6562d903932bf6f32f4111a6941e2fb1f",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/skills/build-run/SKILL.md",
+      "sha256": "02694f457098276a64903c0116b6ae3c06008ea11869f1b6534cc0d6891d1d70",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/skills/ship-run/SKILL.md",
+      "sha256": "db3f1877e61b370bcbcc64cabe4b127c7b8f85c63bb8b3e1f1b2a5338ca29fef",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/skills/ship/SKILL.md",
+      "sha256": "86a6d195298a524ed74b380ea1c8cc4524d3c927e9f2ef1715fe4d67db6e148a",
+      "policy": "managed"
+    },
+    {
+      "path": ".claude/skills/write-plan/SKILL.md",
+      "sha256": "5c5ee4d66da138c1dbbbb2434119c47a0c7e0c118bc10e755335e157cddeaed8",
+      "policy": "managed"
+    }
+  ],
+  "settings": {
+    "path": ".claude/settings.json",
+    "added": [
+      {
+        "pointer": "/permissions/allow/-",
+        "value": "Bash(bash .claude/flowbench/bin/fb.sh *)"
+      },
+      {
+        "pointer": "/permissions/allow/-",
+        "value": "Bash(git branch --show-current)"
+      },
+      {
+        "pointer": "/permissions/allow/-",
+        "value": "Bash(git merge *)"
+      },
+      {
+        "pointer": "/permissions/allow/-",
+        "value": "Bash(git status)"
+      },
+      {
+        "pointer": "/permissions/allow/-",
+        "value": "Bash(git diff *)"
+      },
+      {
+        "pointer": "/permissions/allow/-",
+        "value": "Bash(git add *)"
+      },
+      {
+        "pointer": "/permissions/allow/-",
+        "value": "Bash(git commit *)"
+      },
+      {
+        "pointer": "/permissions/deny",
+        "value": [
+          "Edit(.claude/flowbench/**)",
+          "Write(.claude/flowbench/**)",
+          "Edit(.claude/flowbench.lock.json)",
+          "Write(.claude/flowbench.lock.json)",
+          "Bash(git push *)"
+        ]
+      },
+      {
+        "pointer": "/worktree",
+        "value": {
+          "baseRef": "head"
+        }
+      }
+    ],
+    "created": false
+  },
+  "claudeMd": {
+    "path": "CLAUDE.md",
+    "block": "ship",
+    "sha256": "e1d842a194d061d692025d389d431d9251145ad8d111f2c560bbbeb99d87ff36",
+    "created": false
+  },
+  "gitignore": {
+    "added": [
+      ".work/",
+      ".claude/worktrees/",
+      "*.flowbench-new"
+    ],
+    "created": true
+  }
+}

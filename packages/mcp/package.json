@@ -1,0 +1,34 @@
+{
+  "name": "@flowbench/mcp",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "MCP server (stdio) that lets an AI agent build and edit a FlowBench workflow.json with the same core as the CLI",
+  "bin": {
+    "flowbench-mcp": "dist/server.js"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@flowbench/cli": "*",
+    "@flowbench/core": "*",
+    "@flowbench/kit": "*",
+    "@flowbench/schema": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

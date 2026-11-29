@@ -1,0 +1,200 @@
+/** Autosave to localStorage, open / save a workflow .json, and the default example. */
+import { parseWorkflowText, type WorkflowFile } from '@flowbench/schema';
+import type { StoreApi } from 'zustand/vanilla';
+import example from '../../../../fixtures/pad-like/workflow.json';
+import type { Draft, EditorState } from './editor';
+
+/** The saved workflow. While an assistant draft is open this stays the version before it. */
+export const STORAGE_KEY = 'flowbench.doc.v1';
+/** The open assistant draft, if any: `{doc, since}`. */
+export const DRAFT_KEY = 'flowbench.draft.v1';
+/** A project's versions, one per Update (newest first, the last VERSIONS_MAX). The key carries
+ *  the open project's id (setVersionScope). */
+export const versionsKey = (project: string) => `flowbench.history.${project}.v1`;
+export const VERSIONS_MAX = 50;
+let scope = 'p1';
+/** Which project's versions loadVersions and recordVersion read and write. */
+export function setVersionScope(project: string): void {
+  scope = project;
+}
+
+/** The PAD-like example (fixtures/pad-like/workflow.json), loaded when nothing is saved. */
+export const exampleDoc = (): WorkflowFile => structuredClone(example as unknown as WorkflowFile);
+
+function storage(): Storage | undefined {
+  try {
+    return typeof localStorage === 'undefined' ? undefined : localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+const isDoc = (v: unknown): v is WorkflowFile => {
+  const o = v as Partial<WorkflowFile> | null;
+  return !!o && typeof o === 'object' && Array.isArray(o.workflows) && !!o.library && typeof o.root === 'string';
+};
+
+function readJson(key: string): unknown {
+  try {
+    const raw = storage()?.getItem(key);
+    return raw ? (JSON.parse(raw) as unknown) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeJson(key: string, v: unknown): void {
+  try {
+    if (v === undefined) storage()?.removeItem(key);
+    else storage()?.setItem(key, JSON.stringify(v));
+  } catch {
+    /* storage full or blocked: the in-memory doc is still the truth */
+  }
+}
+
+/** The saved doc if it is at least a workflow-shaped object; else the example. */
+export function loadDoc(): WorkflowFile {
+  const v = readJson(STORAGE_KEY);
+  return isDoc(v) ? v : exampleDoc();
+}
+
+/** The saved workflow and the assistant draft over it, if one was open when the page closed. */
+export function loadSession(): { doc: WorkflowFile; draft: Draft | null } {
+  const base = loadDoc();
+  const d = readJson(DRAFT_KEY) as { doc?: unknown; since?: unknown } | undefined;
+  if (d && isDoc(d.doc) && typeof d.since === 'number') return { doc: d.doc, draft: { base, since: d.since } };
+  return { doc: base, draft: null };
+}
+
+/** Writes the saved workflow (the draft's base while a draft is open) and the draft, 300 ms
+ *  after the last change. Returns the unsubscribe. */
+export function autosave(store: StoreApi<EditorState>, delay = 300): () => void {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  return store.subscribe((st, prev) => {
+    if (st.doc === prev.doc && st.draft === prev.draft) return;
+    if (t) clearTimeout(t);
+    t = setTimeout(() => {
+      const s = store.getState();
+      writeJson(STORAGE_KEY, s.draft ? s.draft.base : s.doc);
+      writeJson(DRAFT_KEY, s.draft ? { doc: s.doc, since: s.draft.since } : undefined);
+    }, delay);
+  });
+}
+
+/* ───────── versions ───────── */
+
+/** One saved state of the project. v1 is where it started; every Update makes the next one.
+ *  Edits inside a draft (Edit … Update) all land in the one version Update makes. */
+export interface SavedVersion {
+  id: string;
+  /** Its number: v1, v2, … */
+  n: number;
+  /** When it was saved (ms). */
+  at: number;
+  /** What changed from the version before, in words. */
+  note: string;
+  doc: WorkflowFile;
+}
+
+export function loadVersions(): SavedVersion[] {
+  const v = readJson(versionsKey(scope));
+  return Array.isArray(v) ? (v as SavedVersion[]).filter((x) => x && typeof x.id === 'string' && typeof x.n === 'number' && isDoc(x.doc)) : [];
+}
+
+/** Save the next version (newest first). Returns the new list. */
+export function recordVersion(doc: WorkflowFile, note: string, at = Date.now()): SavedVersion[] {
+  const old = loadVersions();
+  const n = (old[0]?.n ?? 0) + 1;
+  const list = [{ id: `${at}-${Math.random().toString(36).slice(2, 7)}`, n, at, note, doc }, ...old].slice(0, VERSIONS_MAX);
+  writeJson(versionsKey(scope), list);
+  return list;
+}
+
+/** A project with no versions yet starts at v1: what it holds now. */
+export function ensureHistory(doc: WorkflowFile): SavedVersion[] {
+  const list = loadVersions();
+  return list.length ? list : recordVersion(doc, 'Starting point');
+}
+
+export function dropHistory(project: string): void {
+  writeJson(versionsKey(project), undefined);
+}
+
+/** What changed between two versions, in a few words: per workflow and for the Library. */
+export function changeSummary(a: WorkflowFile, b: WorkflowFile): string {
+  const parts: string[] = [];
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const ids = (xs: Array<{ id: string }>) => new Map(xs.map((x) => [x.id, JSON.stringify(x)]));
+  const aw = new Map(a.workflows.map((w) => [w.id, w]));
+  for (const w of b.workflows) {
+    const o = aw.get(w.id);
+    if (!o) {
+      parts.push(`added ${w.name}`);
+      continue;
+    }
+    const sa = ids(o.steps);
+    const sb = ids(w.steps);
+    let added = 0;
+    let changed = 0;
+    for (const [k, v] of sb) if (!sa.has(k)) added++;
+    else if (sa.get(k) !== v) changed++;
+    const removed = [...sa.keys()].filter((k) => !sb.has(k)).length;
+    const wires = JSON.stringify(o.connections) !== JSON.stringify(w.connections);
+    const bits = [added ? `+${plural(added, 'block')}` : '', removed ? `−${plural(removed, 'block')}` : '', changed ? `${plural(changed, 'block')} changed` : '', !added && !removed && !changed && wires ? 'connections' : '', o.name !== w.name ? 'renamed' : ''].filter(Boolean);
+    if (!bits.length && (o.description !== w.description || o.layout !== w.layout)) continue;
+    if (bits.length) parts.push(`${w.name}: ${bits.join(', ')}`);
+  }
+  for (const w of a.workflows) if (!b.workflows.some((x) => x.id === w.id)) parts.push(`deleted ${w.name}`);
+  let lib = 0;
+  for (const k of Object.keys(b.library) as Array<keyof WorkflowFile['library']>) {
+    const la = new Map((a.library[k] ?? []).map((e) => [e.name, JSON.stringify(e)]));
+    const lb = new Map((b.library[k] ?? []).map((e) => [e.name, JSON.stringify(e)]));
+    for (const [n, v] of lb) if (la.get(n) !== v) lib++;
+    for (const n of la.keys()) if (!lb.has(n)) lib++;
+  }
+  if (lib) parts.push(`Library: ${plural(lib, 'entry')}`.replace('entrys', 'entries'));
+  if (JSON.stringify(a.harness) !== JSON.stringify(b.harness) || JSON.stringify(a.params) !== JSON.stringify(b.params)) parts.push('project settings');
+  return parts.length ? parts.join(' · ') : 'Layout only';
+}
+
+/**
+ * Update saves the next version: everything changed since Edit, in one. Discard saves nothing
+ * (the saved workflow is still the latest version). `onKeep` lets the UI refresh its list.
+ */
+export function trackVersions(store: StoreApi<EditorState>, onKeep: (list: SavedVersion[]) => void = () => {}): () => void {
+  return store.subscribe((st, prev) => {
+    const was = prev.draft;
+    if (was && !st.draft && st.doc === prev.doc && st.doc !== was.base) onKeep(recordVersion(st.doc, changeSummary(was.base, st.doc)));
+  });
+}
+
+/** The text a saved .json holds (what the CLI reads). */
+export const docText = (doc: WorkflowFile): string => JSON.stringify(doc, null, 2) + '\n';
+
+export function saveFile(doc: WorkflowFile): void {
+  const blob = new Blob([docText(doc)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${doc.harness?.name || 'workflow'}.workflow.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/**
+ * Reads a picked file. Accepts any JSON with workflows + library + root, even with schema
+ * problems (they show in the Validate drawer); refuses non-JSON with a plain message.
+ */
+export async function readFile(file: File): Promise<{ ok: true; doc: WorkflowFile; problems: number } | { ok: false; message: string }> {
+  const text = await file.text();
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch {
+    return { ok: false, message: `${file.name} is not JSON. Pick a FlowBench workflow .json file.` };
+  }
+  const o = v as Partial<WorkflowFile>;
+  if (!o || typeof o !== 'object' || !Array.isArray(o.workflows) || !o.library || typeof o.root !== 'string')
+    return { ok: false, message: `${file.name} is not a FlowBench workflow: it needs format, harness, library, workflows and root.` };
+  const parsed = parseWorkflowText(text);
+  return { ok: true, doc: o as WorkflowFile, problems: parsed.ok ? 0 : parsed.diagnostics.length };
+}

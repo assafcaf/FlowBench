@@ -1,0 +1,151 @@
+/** Connection rules: C2, C1, F7, F8, C22, C21, F9, F18, F10, C18, C19, F17. */
+import type { AgentStep } from '@flowbench/schema';
+import { CHECK_FAIL, CHECK_PASS, decisionsOf, stagesOf } from '../graph/index.js';
+import { connAt, q, stepAt, type Ctx } from './context.js';
+
+export const MAX_ATTEMPTS = 20;
+export const MAX_FANOUT = 16;
+export const MAX_DEPTH = 3;
+
+export function checkConnections(ctx: Ctx): void {
+  for (const { wf, wi, g } of ctx.workflows()) {
+    const st = stagesOf(g);
+    const outgoing = (step: string, port: string) => wf.connections.filter((c) => c.from.step === step && c.from.port === port);
+
+    wf.connections.forEach((c, ci) => {
+      const at = connAt(wf, wi, ci);
+      // C21: kind-specific fields.
+      if (c.kind !== 'dispatch') {
+        const f = (['forEach', 'fanOut', 'join'] as const).find((k) => c[k] !== undefined);
+        if (f) ctx.report('C21', at, `Connection ${c.id} is ${c.kind === 'after' ? 'an' : 'a'} ${c.kind} but sets ${f}. Only dispatch connections fan out.`, { action: 'remove' });
+      }
+      if (c.kind !== 'loop') {
+        const f = (['maxAttempts', 'onExhausted'] as const).find((k) => c[k] !== undefined);
+        if (f) ctx.report('C21', at, `Connection ${c.id} is ${c.kind === 'after' ? 'an' : 'a'} ${c.kind} but sets ${f}. Only loop connections count attempts.`, { action: 'remove' });
+      }
+
+      const from = g.byId.get(c.from.step);
+      const to = g.byId.get(c.to.step);
+      if (c.kind === 'loop') {
+        const desc = `The loop from ${q(g, c.from.step)} back to ${q(g, c.to.step)}`;
+        // C2
+        if (c.maxAttempts === undefined) {
+          ctx.report('C2', at, `${desc} has no max attempts. Set how many tries are allowed.`, { action: 'set-max-attempts' });
+        } else if (!Number.isInteger(c.maxAttempts) || c.maxAttempts < 1 || c.maxAttempts > MAX_ATTEMPTS) {
+          ctx.report('C2', { ...at, pointer: `${at.pointer}/maxAttempts` }, `${desc} allows ${c.maxAttempts} attempts. Set a whole number from 1 to ${MAX_ATTEMPTS}.`, { action: 'set-max-attempts' });
+        }
+        // C1 / F7
+        if (from && from.kind !== 'check' && from.kind !== 'gate') {
+          ctx.report('C1', at, `The loop from "${from.name}" starts at a step that cannot decide pass or fail. Start it at a Script · pass/fail "fail" or a Gate decision.`);
+        } else if (from?.kind === 'check' && c.from.port !== undefined && c.from.port !== CHECK_FAIL) {
+          ctx.report('F7', at, `The loop from "${from.name}" starts at its "${c.from.port}" port. A loop goes back on failure: start it at "fail".`);
+        }
+      }
+
+      if (c.kind === 'dispatch' && from && to) {
+        // F9
+        if (c.forEach !== undefined && !(ctx.portsOf(wf, from.id)?.outputs ?? []).some((p) => p.name === c.forEach)) {
+          ctx.report('F9', { ...at, pointer: `${at.pointer}/forEach` }, `Dispatch to "${to.name}" loops over "${c.forEach}", which "${from.name}" does not output.`);
+        }
+        if (c.fanOut !== undefined && (!Number.isInteger(c.fanOut) || c.fanOut < 1 || c.fanOut > MAX_FANOUT)) {
+          ctx.report('F9', { ...at, pointer: `${at.pointer}/fanOut` }, `Dispatch to "${to.name}" runs ${c.fanOut} at once. Set fanOut to a whole number from 1 to ${MAX_FANOUT}.`);
+        }
+      }
+    });
+
+    for (const s of g.steps) {
+      // F8
+      if (s.kind === 'check') {
+        for (const port of [CHECK_PASS, CHECK_FAIL]) {
+          if (!outgoing(s.id, port).length) {
+            const where = port === CHECK_FAIL ? 'a retry loop, a Gate or an End' : 'the next step';
+            ctx.report('F8', { ...stepAt(wf, wi, s), port }, `"${s.name}" has no connection on "${port}". Connect it to ${where}.`, { action: 'connect-port' });
+          }
+        }
+      }
+      // C22
+      if (s.kind === 'gate') {
+        decisionsOf(s).forEach((d, di) => {
+          const n = outgoing(s.id, d).length;
+          // The first decision (approve) goes on; the others usually send the work back.
+          const usually = di === 0 ? 'usually a handoff to the next step or an End' : 'usually a loop back';
+          if (n === 0) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" is not connected. Connect it (${usually}).`, { action: 'connect-port' });
+          else if (n > 1) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" has ${n} connections. Keep one.`, { action: 'remove' });
+        });
+      }
+    }
+
+    // F18 (warning): a step run once per item writes every output to one path unless it has {item}.
+    for (const s of g.steps) {
+      if (s.kind !== 'agent' && s.kind !== 'script') continue;
+      const each = g.pred.get(s.id)!.find((c) => c.kind === 'dispatch' && c.forEach !== undefined);
+      if (!each || !(ctx.portsOf(wf, each.from.step)?.outputs ?? []).some((p) => p.name === each.forEach)) continue; // F9
+      for (const p of ctx.portsOf(wf, s.id)!.outputs) {
+        const def = p.artifact !== undefined ? ctx.artifacts.get(p.artifact) : undefined;
+        if (!def) continue; // F1
+        const ext = def.format === 'json' ? 'json' : 'md';
+        const path = def.path ?? `.work/runs/{run}/${def.name}.${ext}`;
+        if (path.includes('{item}')) continue;
+        const fix = def.path ? path.replace(/(\.[a-z0-9]+)?$/i, (x) => `-{item}${x}`) : `.work/runs/{run}/${def.name}-{item}.${ext}`;
+        ctx.report(
+          'F18',
+          { ...stepAt(wf, wi, s), port: p.name },
+          `"${s.name}" runs once per item of "${each.forEach}" (dispatch ${each.id}), but every instance writes its output "${p.name}" to ${path}, so they overwrite each other. Give artifact "${def.name}" a path with {item}, such as ${fix}.`,
+        );
+      }
+    }
+
+    // F10: dispatch depth, and dispatching agents keep the Agent tool.
+    const depth = ctx.fg.depth.get(wf.id)!;
+    for (const s of g.steps) {
+      const d = depth.get(s.id) ?? 0;
+      if (d > MAX_DEPTH) {
+        ctx.report('F10', stepAt(wf, wi, s), `"${s.name}" would run ${d} levels below the main session; Claude Code allows ${MAX_DEPTH}. Dispatch it from a higher step.`);
+      }
+      if (s.kind === 'agent' && d >= 1) {
+        const agent = ctx.agents.get(s.agent);
+        const dispatches = g.succ.get(s.id)!.filter((c) => c.kind === 'dispatch');
+        if (agent && dispatches.length && (agent.disallowedTools ?? []).some((t) => t === 'Agent' || t === 'Task')) {
+          ctx.report('F10', stepAt(wf, wi, s), `"${s.name}" dispatches ${q(g, dispatches[0]!.to.step)}, but agent "${agent.name}" disallows the Agent tool. Remove Agent from its disallowed tools.`);
+        }
+      }
+    }
+
+    // C18 / C19: peers.
+    const pairs = new Set<string>();
+    for (const s of g.steps) {
+      if (s.kind !== 'agent') continue;
+      (s.peers ?? []).forEach((p, j) => {
+        const peer = g.byId.get(p);
+        if (!peer) return; // F1
+        const at = stepAt(wf, wi, s, `/peers/${j}`);
+        if (peer.id === s.id || peer.kind !== 'agent') {
+          ctx.report('C18', at, `"${s.name}" lists "${peer.name}" as a peer, but only other Agent steps of the same workflow can be peers.`, { action: 'remove' });
+          return;
+        }
+        const key = [s.id, p].sort().join('\u0000');
+        if (pairs.has(key)) return;
+        pairs.add(key);
+        const linked = wf.connections.some((c) => (c.from.step === s.id && c.to.step === p) || (c.from.step === p && c.to.step === s.id));
+        if (linked) ctx.report('C19', at, `"${s.name}" and "${peer.name}" are peers and also connected. Keep one.`, { action: 'remove' });
+      });
+    }
+
+    // F17 (warning): a message to a step that may have finished.
+    const peersOf = (id: string) => {
+      const s = g.byId.get(id);
+      return s?.kind === 'agent' ? ((s as AgentStep).peers ?? []) : [];
+    };
+    wf.connections.forEach((c, ci) => {
+      if (c.kind !== 'message') return;
+      const from = g.byId.get(c.from.step);
+      const to = g.byId.get(c.to.step);
+      if (!from || !to) return;
+      if (peersOf(from.id).includes(to.id) || peersOf(to.id).includes(from.id)) return;
+      const sf = st.stageOf.get(from.id);
+      const stt = st.stageOf.get(to.id);
+      if (sf === undefined || stt === undefined || stt >= sf) return;
+      ctx.report('F17', connAt(wf, wi, ci), `"${to.name}" may not be running when "${from.name}" messages it; the note waits in the channel.`);
+    });
+  }
+}

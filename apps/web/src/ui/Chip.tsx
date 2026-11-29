@@ -1,9 +1,10 @@
-/** Every entity reference is a linked chip: type glyph (hue) + name (--fg). */
+/** Every entity reference is a linked chip: type icon (hue) + name (--fg). */
 import type { Slug, Step } from '@flowbench/schema';
 import type { MouseEvent, ReactNode } from 'react';
 import { editor } from '../store/editor';
 import { entityHref, workflowHref } from '../store/route';
-import { ICON } from './icons';
+import { GlyphIcon, Icon, TypeIcon } from './Icon';
+import type { IconName } from './icons';
 import { ENTITY, STEP, type EntityKind, type RefKind } from './types';
 
 export interface ChipProps {
@@ -33,7 +34,7 @@ export function Chip({ kind, name, label, missing, added, id, compact, title, on
     <>
       {added ? <span className="x-plus" aria-hidden>+</span> : null}
       <span className="x-g" style={{ color: missing ? 'var(--failed-fg)' : meta.hue }} aria-hidden>
-        {missing ? ICON.error : meta.glyph}
+        {missing ? <Icon name="error" size={14} /> : <TypeIcon kind={kind === 'step' ? { step: 'agent' } : { entity: kind as EntityKind | 'workflow' }} size={14} plain />}
       </span>
       {compact ? <span className="sr">{label ?? name}</span> : <span className="x-t">{label ?? name}</span>}
       {trailing}
@@ -66,19 +67,19 @@ export function StepChip({ step, workflow, compact }: { step: Pick<Step, 'id' | 
       }}
     >
       <span className="x-g" style={{ color: meta.hue }} aria-hidden>
-        {meta.glyph}
+        <TypeIcon kind={{ step: step.kind }} size={14} plain />
       </span>
       <span className="x-t">{step.name}</span>
     </button>
   );
 }
 
-/** A square type tile (Library rows, entity page head). */
+/** A square type tile (Library rows, entity page head): the type icon in its hue on a soft tile. */
 export function TypeTile({ kind, size = 28 }: { kind: EntityKind | 'workflow'; size?: number }) {
   const m = ENTITY[kind];
   return (
-    <span className="fb-tile" style={{ width: size, height: size, color: m.hue, fontSize: size * 0.5 }} aria-hidden>
-      {m.glyph}
+    <span className="fb-tile" style={{ width: size, height: size, color: m.hue }} aria-hidden>
+      <TypeIcon kind={{ entity: kind }} size={size >= 36 ? 20 : 16} plain />
     </span>
   );
 }
@@ -89,14 +90,15 @@ export const EntityChip = Chip;
 export type EntityChipProps = ChipProps;
 
 export type BadgeTone = 'done' | 'failed' | 'needs' | 'running' | 'neutral';
-const BADGE_GLYPH: Record<BadgeTone, string> = { done: ICON.check, failed: ICON.error, needs: ICON.warn, running: ICON.running, neutral: ICON.idle };
+const BADGE_ICON: Record<BadgeTone, IconName> = { done: 'check', failed: 'error', needs: 'warn', running: 'running', neutral: 'idle' };
 
-/** A state: always glyph + word, never colour alone. Tones map to the state token families. */
-export function Badge({ tone = 'neutral', glyph, children, title, className }: { tone?: BadgeTone; glyph?: string; children: ReactNode; title?: string; className?: string }) {
+/** A state: always icon + word, never colour alone. Tones map to the state token families.
+ *  `icon` overrides the tone's icon; `glyph` (a legacy ICON string) still works. */
+export function Badge({ tone = 'neutral', icon, glyph, children, title, className }: { tone?: BadgeTone; icon?: IconName; glyph?: string; children: ReactNode; title?: string; className?: string }) {
   return (
     <span className={['fb-badge', tone === 'neutral' ? '' : `is-${tone}`, className ?? ''].filter(Boolean).join(' ')} title={title}>
       <span className="x-g" aria-hidden>
-        {glyph ?? BADGE_GLYPH[tone]}
+        {glyph && !icon ? <GlyphIcon glyph={glyph} size={12} /> : <Icon name={icon ?? BADGE_ICON[tone]} size={12} />}
       </span>
       {children}
     </span>

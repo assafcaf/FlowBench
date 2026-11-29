@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { changeCount } from '../store/persist';
 import { useVersions, versions } from '../store/versions';
-import { ICON } from '../ui/icons';
+import { Icon } from '../ui/Icon';
 import { useChat } from './chat';
 
 const when = (t: number) => new Date(t).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -76,8 +76,8 @@ function useMenu(): [boolean, (v: boolean) => void, RefObject<HTMLDivElement | n
 }
 
 /** The header's version identity and the lock.
- *  View only: "◷ vN ▾" (the versions) and a "View only · ✎ Edit" chip.
- *  Editing: "✎ Draft · n changes on vN ▾" (versions, Discard draft) and Undo / Redo. */
+ *  View only: the versions icon + "vN" (the versions menu) and a "View only · Edit" chip.
+ *  Editing: the pencil + "Draft · n changes on vN" (versions, Discard draft) and Undo / Redo. */
 export function VersionControls() {
   const draft = useEditor((s) => !!s.draft);
   const canUndo = useEditor((s) => s.past.length > 0);
@@ -90,11 +90,11 @@ export function VersionControls() {
   const v = `v${top?.n ?? 1}`;
   const label = draft ? (
     <>
-      <span aria-hidden>{ICON.edit}</span> Draft{n ? ` · ${plural(n, 'change')}` : ''} on {v}
+      <Icon name="edit" size={14} /> Draft{n ? ` · ${plural(n, 'change')}` : ''} on {v}
     </>
   ) : (
     <>
-      <span aria-hidden>{ICON.versions}</span> {v}
+      <Icon name="versions" size={14} /> {v}
     </>
   );
   return (
@@ -110,9 +110,7 @@ export function VersionControls() {
           title={draft ? `A draft of the whole project on top of ${v}: nothing is saved until Save version` : `The project's saved version. Every Save version makes the next one`}
         >
           {label}
-          <span className="x-caret" aria-hidden>
-            ▾
-          </span>
+          <Icon name="menu" size={12} className="x-caret" />
         </button>
         {open ? (
           <div className="x-pop" role="menu" aria-label="Versions">
@@ -170,17 +168,17 @@ export function VersionControls() {
       {draft ? (
         <div className="fb-undo">
           <button type="button" className="fb-btn is-quiet is-small" disabled={!canUndo} onClick={() => editor().getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
-            {ICON.undo}
+            <Icon name="undo" />
           </button>
           <button type="button" className="fb-btn is-quiet is-small" disabled={!canRedo} onClick={() => editor().getState().redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
-            {ICON.redo}
+            <Icon name="redo" />
           </button>
         </div>
       ) : (
         <span className="fb-lock" role="status">
           <span className="x-l">View only</span>
           <button type="button" className="x-edit" onClick={startEdit} title="Open a draft of the whole project (workflows, Library, settings); nothing is saved until Save version">
-            {ICON.edit} Edit
+            <Icon name="edit" size={14} /> Edit
           </button>
         </span>
       )}
@@ -213,7 +211,7 @@ export function ModeRow() {
   return draft ? (
     <div className="x-mode is-edit" role="status">
       <span>
-        <span aria-hidden>{ICON.edit}</span> Editing the draft: the assistant's changes land on the canvas.
+        <Icon name="edit" size={14} /> Editing the draft: the assistant's changes land on the canvas.
       </span>
     </div>
   ) : (
@@ -221,7 +219,7 @@ export function ModeRow() {
       <span className="fb-lock is-inline">
         <span className="x-l">View only</span>
         <button type="button" className="x-edit" onClick={startEdit} title="Open a draft so the assistant can change the project">
-          {ICON.edit} Edit
+          <Icon name="edit" size={14} /> Edit
         </button>
       </span>
       <span className="x-h">The assistant can look and answer.</span>

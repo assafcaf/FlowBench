@@ -17,12 +17,12 @@ import { useEditor } from '../store/editor';
 import { href } from '../store/route';
 import { Chip } from '../ui/Chip';
 import { Button } from '../ui/controls';
-import { ICON } from '../ui/icons';
+import { AnyIcon, Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
 import { ProblemList } from '../validate/ProblemList';
 import { OWNER_TITLE, TARGET_NAME, targetIds, type TargetId } from '../targets/targets';
 import { normalizeLock, ownerOf } from '@flowbench/core';
-import { compileDoc, lineDiff, shortHash } from '../preview/compile';
+import { compileDoc, fileIcon, lineDiff, shortHash } from '../preview/compile';
 import { FallbackBanner, HarnessId, outputDoc, useHarnessIdentity, type HarnessIdentity } from '../preview/output';
 import { ACTION, branchName, consequences, mergeLines, orderSteps, parsePlan, planFor, planLine, prText, sampleSnapshot, snapshotFromDir, writes, type DirLike } from './target';
 import { CLI, PREFLIGHT, SETUP, commandFor, harnessDir, unzipCommand } from './commands';
@@ -73,7 +73,13 @@ function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
         });
       }}
     >
-      {done ? `${ICON.check} Copied` : label}
+      {done ? (
+        <>
+          <Icon name="check" size={14} /> Copied
+        </>
+      ) : (
+        label
+      )}
     </Button>
   );
 }
@@ -127,7 +133,7 @@ function DownloadBand({ tree, id, targets }: { tree: FileTree; id: HarnessIdenti
       </div>
       <div className="x-acts">
         <Button kind="primary" onClick={() => download(zip, name)} title={id.drafting ? 'The unsaved draft: its name says draft and carries its hash' : 'The exact files of the preview, at harness paths'}>
-          {ICON.download} Download .zip
+          <Icon name="download" /> Download .zip
         </Button>
         <span className="x-size">
           <code>{name}</code> · {formatBytes(zip.length)}
@@ -179,14 +185,14 @@ function Dress({ tree, doc, id, zipBase: zb, targets }: { tree: FileTree; doc: W
           {steps.map(([n, label]) => (
             <li key={n} className={n === step ? 'is-on' : n < step ? 'is-done' : ''}>
               <button type="button" disabled={(n === 2 || n === 3) && !live} onClick={() => setStep(n)} aria-current={n === step ? 'step' : undefined}>
-                <span className="x-n">{n < step ? ICON.check : n}</span>
+                <span className="x-n">{n < step ? <Icon name="check" size={12} /> : n}</span>
                 {label}
               </button>
             </li>
           ))}
         </ol>
         <span className="x-safe" title="Nothing is written by the browser. The CLI writes only with --apply, never overwrites a file the repo owns, and writes the lock last.">
-          <span aria-hidden>⛨</span> dry run first · your files stay yours
+          <Icon name="safe" size={14} /> dry run first · your files stay yours
         </span>
       </header>
       {step === 1 || (!live && step !== 4) ? (
@@ -228,7 +234,7 @@ function RepoStep(props: {
     <div className="x-target">
       <details className="x-setup">
         <summary>
-          Commands run in your repo, with the FlowBench CLI from a FlowBench checkout (<code>{CLI}</code>). Set where it is once ▸
+          Commands run in your repo, with the FlowBench CLI from a FlowBench checkout (<code>{CLI}</code>). Set where it is once <Icon name="caret" size={12} className="x-caret" />
         </summary>
         <Cmd text={SETUP} note="It is not on npm: never run npx flowbench, that name is someone else's package." />
       </details>
@@ -331,7 +337,7 @@ function PreviewStep({ tree, plan, source, onApply }: { tree: FileTree; plan: Dr
       ) : null}
       {plan.blockers.map((b) => (
         <div key={b} className="fb-callout is-err">
-          {ICON.error} {b}
+          <Icon name="error" size={14} /> {b}
         </div>
       ))}
       {cons.length ? (
@@ -339,7 +345,10 @@ function PreviewStep({ tree, plan, source, onApply }: { tree: FileTree; plan: Dr
           <span className="x-ch">What this harness can do in your repo</span>
           {cons.map((c) => (
             <div key={c.key} className={`x-crow is-${c.key}`}>
-              <span className="x-ck">{c.title}</span>
+              <span className="x-ck">
+                {c.key === 'blocks' ? <Icon name="blocked" size={14} /> : c.key === 'grants' ? <Icon name="check" size={14} /> : c.key === 'asks' ? <Icon name="help" size={14} /> : c.key === 'hooks' || c.key === 'exec' ? <TypeIcon kind={{ entity: 'script' }} size={14} plain /> : null}
+                {c.title}
+              </span>
               <span className="x-citems">
                 {c.items.map((it, i) => (
                   <button key={i} type="button" className="fb-token x-cit" title={`In ${it.path}: open it`} onClick={() => setOpen(it.path)}>
@@ -357,11 +366,12 @@ function PreviewStep({ tree, plan, source, onApply }: { tree: FileTree; plan: Dr
             <li key={r.path}>
               {multiOwner && (i === 0 || ownerOf(rows[i - 1]!.path) !== ownerOf(r.path)) ? <div className="x-owner">{OWNER_TITLE(ownerOf(r.path))}</div> : null}
               <button type="button" className={`x-row${open === r.path ? ' is-on' : ''}`} onClick={() => setOpen(r.path)} title={r.reason}>
-                <span className={`x-act is-${ACTION[r.action].tone}`}>
-                  <b aria-hidden>{ACTION[r.action].glyph}</b>
-                  {ACTION[r.action].word}
-                </span>
+                <b className={`x-op is-${ACTION[r.action].tone}`} aria-hidden>
+                  {ACTION[r.action].glyph}
+                </b>
+                <AnyIcon of={fileIcon(r.path)} size={14} className="x-fi" />
                 <code className="x-p">{r.path}</code>
+                <span className={`x-act is-${ACTION[r.action].tone}`}>{ACTION[r.action].word}</span>
                 {r.action !== 'create' && r.action !== 'skip' ? <span className="x-why">{r.reason}</span> : null}
               </button>
             </li>
@@ -374,10 +384,11 @@ function PreviewStep({ tree, plan, source, onApply }: { tree: FileTree; plan: Dr
           <span className="x-act is-done"><b>+</b>create</span>
           <span className="x-act is-running"><b>~</b>update</span>
           <span className="x-act is-failed"><b>!</b>conflict</span>
+          <span className="x-act is-quiet"><b>=</b>same</span>
         </span>
         <span className="fb-note">{conflicts ? `${conflicts} conflict${conflicts > 1 ? 's' : ''}: nothing is written for ${conflicts > 1 ? 'those paths' : 'that path'}; the new version lands beside it as .flowbench-new.` : plan.blockers.length ? 'Resolve the blockers first.' : 'Looks safe: your files stay yours.'}</span>
         <Button kind="primary" disabled={plan.blockers.length > 0 || stale} onClick={onApply}>
-          Next: apply →
+          Next: apply <Icon name="arrow" size={14} />
         </Button>
       </div>
     </div>
@@ -479,7 +490,7 @@ function ApplyStep({ plan, harness, set, onRun }: { plan: DressPlan; harness: st
             <div className="x-prb">
               <Copy text={pr} label="Copy description" />
               <Button small kind="ghost" onClick={() => download(pr, `${branch.replace(/\//g, '-')}-pr.md`, 'text/markdown')}>
-                {ICON.download} .md
+                <Icon name="download" size={14} /> .md
               </Button>
             </div>
           </div>
@@ -488,7 +499,7 @@ function ApplyStep({ plan, harness, set, onRun }: { plan: DressPlan; harness: st
       <Cmd label="Undo any time (re-dressing a newer version merges with your edits using the lock)" text={undo} />
       <div className="x-afoot">
         <Button kind="primary" onClick={onRun}>
-          Next: run it →
+          Next: run it <Icon name="arrow" size={14} />
         </Button>
       </div>
     </div>
@@ -563,16 +574,18 @@ function StopCard({ s }: { s: RunStop }) {
   return (
     <span className={`x-stop is-${s.kind}`}>
       <span className="x-sk">
-        <span className="x-g" style={{ color: meta.hue }} aria-hidden>
-          {meta.glyph}
-        </span>
+        <TypeIcon kind={{ step: s.kind }} size={14} className="x-g" />
         {meta.word}
       </span>
       <span className="x-sn">{s.name}</span>
       {s.agent ? <Chip kind="agent" name={s.agent} /> : null}
       {s.kind === 'gate' ? <span className="x-you">you decide{s.asks ? `: ${s.asks}` : ''}</span> : null}
-      {s.fanOut ? <span className="x-fan" title="One per item, this many at once">||| ×{s.fanOut} at once</span> : null}
-      {s.loop ? <span className="x-loop" title={`On a fail it goes back to ${s.loop.to}`}>↺ ≤{s.loop.max} tries → {s.loop.to}</span> : null}
+      {s.fanOut ? <span className="x-fan" title="One per item, this many at once">{s.fanOut} at once</span> : null}
+      {s.loop ? (
+        <span className="x-loop" title={`On a fail it goes back to ${s.loop.to}`}>
+          <Icon name="loop" size={12} /> up to {s.loop.max} tries, back to {s.loop.to}
+        </span>
+      ) : null}
     </span>
   );
 }

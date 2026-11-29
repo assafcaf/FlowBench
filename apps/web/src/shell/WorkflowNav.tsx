@@ -1,9 +1,9 @@
 /**
- * Workflows in the sidebar, each listed once. Expanded: the workflows people start (black
- * monogram; a stacked one also runs as a block somewhere), then "Sub-workflows" that only run
- * as a block (white), the open one highlighted, a problem badge per row. Folded to icons: one
- * "Workflows" button wearing the open workflow's monogram, which opens a flyout with the same
- * lists. Keyboard: Enter/Space opens, Escape closes and returns focus, ↑/↓ move between rows.
+ * Workflows in the sidebar, each listed once. Expanded: the workflows people start (the workflow
+ * icon), then the sub-workflows under them (the sub-workflow icon; a workflow is always its icon
+ * plus its name, never a monogram), the open one highlighted, a problem badge per row. Folded to
+ * icons: one "Workflows" button, which opens a flyout with the same lists. Keyboard: Enter/Space
+ * opens, Escape closes and returns focus, Up/Down move between rows.
  */
 import type { Slug } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode, type RefObject } from 'react';
@@ -11,7 +11,8 @@ import { currentWorkflow, useEditor } from '../store/editor';
 import { trailTo } from '../store/ops';
 import { workflowHref } from '../store/route';
 import { useDiagnostics } from '../validate/diagnostics';
-import { monogram, problemsByWorkflow, trailFor, isStarted, workflowForest, type ForestNode } from './wfTree';
+import { Icon, TypeIcon } from '../ui/Icon';
+import { problemsByWorkflow, trailFor, isStarted, workflowForest, type ForestNode } from './wfTree';
 
 /** The path the canvas shows for the current route (also the breadcrumb's). */
 export function useTrail(): Slug[] {
@@ -25,13 +26,13 @@ function Badge({ errors, warnings }: { errors: number; warnings: number }) {
   if (errors)
     return (
       <span className="x-pb is-err" title={`${errors} error${errors > 1 ? 's' : ''}`} aria-label={`${errors} error${errors > 1 ? 's' : ''}`}>
-        ✗ {errors}
+        <Icon name="error" size={12} /> {errors}
       </span>
     );
   if (warnings)
     return (
       <span className="x-pb is-warn" title={`${warnings} warning${warnings > 1 ? 's' : ''}`} aria-label={`${warnings} warning${warnings > 1 ? 's' : ''}`}>
-        ! {warnings}
+        <Icon name="warn" size={12} /> {warnings}
       </span>
     );
   return null;
@@ -92,14 +93,7 @@ function Tree({ onPick, autoFocus }: { onPick?: () => void; autoFocus?: boolean 
       <li key={key} className="x-node" role="treeitem" aria-expanded={n.children.length ? true : undefined}>
         <div className={`x-row${isHere ? ' is-on' : ''}`} style={{ paddingLeft: n.depth * 14 }}>
           <a className="x-wf" href={workflowHref(n.id, n.path.slice(0, -1))} aria-current={isHere ? 'page' : undefined} onClick={() => onPick?.()} title={`${n.name} · ${how}`}>
-            {n.depth ? (
-              <span className="x-elbow" aria-hidden>
-                └
-              </span>
-            ) : null}
-            <span className={`x-mono${n.started ? ' is-root' : ''}${n.started && block ? ' is-shared' : ''}`} aria-hidden>
-              {monogram(n.name)}
-            </span>
+            <TypeIcon kind={n.started ? { entity: 'workflow' } : { step: 'workflow' }} className={`x-wi${n.started && block ? ' is-shared' : ''}`} />
             <span className="x-t">{n.name}</span>
             <span className="sr">, {how}</span>
             {n.depth > 0 && others.length ? (
@@ -203,14 +197,7 @@ export function WorkflowFlyout() {
         data-tip={label}
         onClick={() => setOpen(!open)}
       >
-        <span className="x-g" aria-hidden>
-          ⧉
-        </span>
-        {onWf && cur ? (
-          <span className={`x-mono${isStarted(doc, cur.id) ? ' is-root' : ''}`} aria-hidden>
-            {monogram(cur.name)}
-          </span>
-        ) : null}
+        <TypeIcon kind={onWf && cur && !isStarted(doc, cur.id) ? { step: 'workflow' } : { entity: 'workflow' }} className="x-g" />
         {errs ? <span className="x-dot" aria-hidden /> : null}
       </button>
       {onWf && trail.length > 1 ? (

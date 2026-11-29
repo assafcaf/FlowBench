@@ -5,7 +5,9 @@
  * from the agent itself by "Test". FlowBench never asks for or stores keys.
  */
 import { useEffect, useState } from 'react';
+import { Badge } from '../ui/Chip';
 import { Button } from '../ui/controls';
+import { Icon } from '../ui/Icon';
 import { chatStore } from '../claude/chat';
 import { claudeStatus } from '../claude/client';
 import { cacheModels, cachedModels, loadAgents, saveConfig, testAgent, type AgentId, type AgentStatus, type ModelChoice, type PanelConfig, type TestResult } from '../claude/agents';
@@ -39,7 +41,9 @@ function AgentCard({
         <input type="radio" name="agent" checked={chosen} disabled={!a.installed} onChange={onChoose} />
         <span className="x-name">{a.name}</span>
         <span className="x-vendor">{a.vendor}</span>
-        <span className={`x-state ${a.installed ? 'is-ok' : 'is-off'}`}>{a.installed ? 'Installed' : 'Not installed'}</span>
+        <Badge tone={a.installed ? 'done' : 'neutral'} className={`x-state ${a.installed ? 'is-ok' : 'is-off'}`}>
+          {a.installed ? 'Installed' : 'Not installed'}
+        </Badge>
       </label>
       <dl className="fb-dl">
         <dt>Sign-in</dt>
@@ -84,11 +88,11 @@ function AgentCard({
         {test ? (
           test.ok ? (
             <span className="x-ok" role="status">
-              ✓ Works{test.version ? ` (version ${test.version})` : ''}{test.models ? `, ${test.models.options.length} models` : ''}.
+              <Icon name="check" size={14} /> Works{test.version ? ` (version ${test.version})` : ''}{test.models ? `, ${test.models.options.length} models` : ''}.
             </span>
           ) : (
             <span className="x-err" role="alert">
-              ✕ {test.error}
+              <Icon name="error" size={14} /> {test.error}
             </span>
           )
         ) : null}

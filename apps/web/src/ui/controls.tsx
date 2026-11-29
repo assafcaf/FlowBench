@@ -1,6 +1,7 @@
 /** Small controls shared by every screen. */
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ICON } from './icons';
+import { GlyphIcon, Icon, TypeIcon, type TypeIconKind } from './Icon';
+import type { IconName } from './icons';
 
 type BtnProps = {
   children: ReactNode;
@@ -110,7 +111,7 @@ export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: {
   return (
     <div className="fb-stepper" aria-label={ariaLabel}>
       <button type="button" aria-label="Fewer" onClick={() => onChange(clamp((value ?? min + 1) - 1))} disabled={value !== undefined && value <= min}>
-        {ICON.minus}
+        <Icon name="minus" size={14} />
       </button>
       <input
         inputMode="numeric"
@@ -124,7 +125,7 @@ export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: {
         }}
       />
       <button type="button" aria-label="More" onClick={() => onChange(clamp((value ?? min - 1) + 1))} disabled={value !== undefined && value >= max}>
-        +
+        <Icon name="add" size={14} />
       </button>
     </div>
   );
@@ -159,7 +160,7 @@ export function TagInput({
         <span key={v} className={`fb-token${mono ? '' : ' is-sans'}`}>
           {v}
           <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>
-            {ICON.close}
+            <Icon name="close" size={12} />
           </button>
         </span>
       ))}
@@ -194,7 +195,7 @@ export function Fold({ title, children, open, meta }: { title: ReactNode; childr
     <details className="fb-fold" open={open}>
       <summary>
         <span className="x-caret" aria-hidden>
-          {ICON.caret}
+          <Icon name="caret" size={14} />
         </span>
         <span className="x-t">{title}</span>
         {meta ? <span className="x-m">{meta}</span> : null}
@@ -219,7 +220,10 @@ export function Section({ title, children, actions }: { title: ReactNode; childr
 export interface TabItem<T extends string> {
   value: T;
   label: ReactNode;
-  /** Type or nav glyph before the label (hue on the glyph only). */
+  /** A nav icon, or a type icon (in its hue), before the label. */
+  icon?: IconName;
+  type?: TypeIconKind;
+  /** Legacy: a glyph string (ENTITY/STEP/ICON) is drawn as its icon; glyphColor is its hue. */
   glyph?: ReactNode;
   glyphColor?: string;
   count?: number;
@@ -247,9 +251,13 @@ export function Tabs<T extends string>({ value, items, onChange, label, id, smal
         const on = t.value === value;
         return (
           <button key={t.value} type="button" role="tab" id={`${id}-tab-${t.value}`} data-tab={t.value} aria-selected={on} aria-controls={`${id}-panel`} tabIndex={on ? 0 : -1} title={t.title} onClick={() => onChange(t.value)}>
-            {t.glyph !== undefined ? (
+            {t.type ? (
+              <TypeIcon kind={t.type} size={16} className="x-g" />
+            ) : t.icon ? (
+              <Icon name={t.icon} size={16} className="x-g" />
+            ) : t.glyph !== undefined ? (
               <span className="x-g" style={t.glyphColor ? { color: t.glyphColor } : undefined} aria-hidden>
-                {t.glyph}
+                <GlyphIcon glyph={t.glyph} size={16} plain />
               </span>
             ) : null}
             {t.label}
@@ -271,14 +279,16 @@ export function TabPanel<T extends string>({ id, value, children, className }: {
 }
 
 /**
- * The one empty state (design-system F6): a glyph, one sentence that says what is missing, and at
- * most one action. `inline` sits inside a section; the default is a block in the page.
+ * The one empty state (design-system F6, Polaris): an icon on a soft disc, one sentence that says
+ * what is missing, and at most one action. `inline` sits inside a section; the default is a block
+ * in the page. Pass `icon` (nav) or `type` (entity/block, in its hue); `glyph` strings still work.
  */
-export function EmptyState({ glyph = ICON.empty, glyphColor, children, action, inline, ok, className }: { glyph?: ReactNode; glyphColor?: string; children: ReactNode; action?: ReactNode; inline?: boolean; ok?: boolean; className?: string }) {
+export function EmptyState({ icon, type, glyph, glyphColor, children, action, inline, ok, className }: { icon?: IconName; type?: TypeIconKind; glyph?: ReactNode; glyphColor?: string; children: ReactNode; action?: ReactNode; inline?: boolean; ok?: boolean; className?: string }) {
+  const size = inline ? 16 : 20;
   return (
     <div className={['fb-estate', inline ? 'is-inline' : '', ok ? 'is-ok' : '', className ?? ''].filter(Boolean).join(' ')}>
       <span className="x-g" style={glyphColor ? { color: glyphColor } : undefined} aria-hidden>
-        {ok ? ICON.check : glyph}
+        {ok ? <Icon name="check" size={size} /> : type ? <TypeIcon kind={type} size={size} /> : icon ? <Icon name={icon} size={size} /> : glyph !== undefined ? <GlyphIcon glyph={glyph} size={size} plain /> : <Icon name="empty" size={size} />}
       </span>
       <p className="x-t">{children}</p>
       {action ?? null}

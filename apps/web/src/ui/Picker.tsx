@@ -7,6 +7,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor, type PickerRequest } from '../store/editor';
 import { addWorkflow, entitiesOf, entityBlurb, newEntity, wfOf } from '../store/ops';
 import { Chip } from './Chip';
+import { GlyphIcon, Icon } from './Icon';
 import { ENTITY, STEP, isEntityKind } from './types';
 
 export interface PickOption {
@@ -115,7 +116,7 @@ function PickerDialog({ req }: { req: PickerRequest }) {
                     <button key={o.value} type="button" role="option" aria-selected={idx === i} className={`x-opt${idx === i ? ' is-on' : ''}`} onMouseEnter={() => setI(idx)} onClick={() => choose(o.value)}>
                       <span className="fb-chip is-static">
                         <span className="x-g" style={{ color: o.hue }} aria-hidden>
-                          {o.glyph}
+                          <GlyphIcon glyph={o.glyph} size={14} plain />
                         </span>
                         <span className="x-t">{o.label}</span>
                       </span>
@@ -140,7 +141,7 @@ function PickerDialog({ req }: { req: PickerRequest }) {
         <footer>
           {req.allowNew && (isEntityKind(req.kind) || req.kind === 'workflow') ? (
             <button type="button" className="fb-btn is-ghost" onClick={createNew}>
-              + New {kindWord}
+              <Icon name="add" size={14} /> New {kindWord}
             </button>
           ) : (
             <span />

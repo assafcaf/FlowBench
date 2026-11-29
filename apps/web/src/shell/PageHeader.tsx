@@ -15,22 +15,30 @@ import { href, inProject, workflowHref, type Route } from '../store/route';
 import { SaveVersion, VersionControls } from '../claude/draft';
 import { ClaudeToggle } from '../claude/ClaudePanel';
 import { Button } from '../ui/controls';
-import { ICON } from '../ui/icons';
+import { Icon, TypeIcon } from '../ui/Icon';
+import type { IconName } from '../ui/icons';
 import { ENTITY } from '../ui/types';
 import { errorsOf, useDiagnostics } from '../validate/diagnostics';
 import { layoutStore, useLayout } from './layout';
 import { useTrail } from './WorkflowNav';
-import { isStarted, monogram } from './wfTree';
+import { isStarted } from './wfTree';
 
 type Crumb = { label: ReactNode; href: string; title?: string };
+
+/** A top-level page's title: its sidebar icon + its name, the same on every page. */
+const titled = (icon: IconName, text: string): ReactNode => (
+  <>
+    <Icon name={icon} className="x-eg" />
+    {text}
+  </>
+);
+const libCrumb = (): Crumb => ({ label: titled('library', 'Library'), href: href({ screen: 'library', tab: 'agent' }) });
 
 function ProjectCrumb() {
   const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
   return (
     <a className="x-proj" href={href({ screen: 'project' })} title={`Project ${name}: its settings`}>
-      <span className="x-g" aria-hidden>
-        {ICON.project}
-      </span>
+      <Icon name="project" className="x-g" />
       <span className="x-n">{name}</span>
     </a>
   );
@@ -49,9 +57,7 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
         crumbs: trail.slice(0, -1).map((id, i) => ({
           label: (
             <>
-              <span className={`x-mono${i === 0 && isStarted(doc, id) ? ' is-root' : ''}`} aria-hidden>
-                {monogram(nameOf(id))}
-              </span>
+              <TypeIcon kind={i === 0 && isStarted(doc, id) ? { entity: 'workflow' } : { step: 'workflow' }} className="x-g" />
               {nameOf(id)}
             </>
           ),
@@ -59,9 +65,7 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
         })),
         title: (
           <>
-            <span className={`x-mono${started ? ' is-root' : ''}`} aria-hidden>
-              {monogram(nameOf(wfId))}
-            </span>
+            <TypeIcon kind={started ? { entity: 'workflow' } : { step: 'workflow' }} className="x-eg" />
             {nameOf(wfId)}
           </>
         ),
@@ -69,32 +73,30 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
       };
     }
     case 'library':
-      return { crumbs: [{ label: 'Library', href: href({ screen: 'library', tab: 'agent' }) }], title: ENTITY[route.tab].plural };
+      return { crumbs: [libCrumb()], title: ENTITY[route.tab].plural };
     case 'entity':
       return {
         crumbs: [
-          { label: 'Library', href: href({ screen: 'library', tab: 'agent' }) },
+          libCrumb(),
           { label: ENTITY[route.kind].plural, href: href({ screen: 'library', tab: route.kind }) },
         ],
         title: (
           <>
-            <span className="x-eg" aria-hidden style={{ color: ENTITY[route.kind].hue }}>
-              {ENTITY[route.kind].glyph}
-            </span>
+            <TypeIcon kind={{ entity: route.kind }} className="x-eg" />
             {route.name}
           </>
         ),
       };
     case 'compile':
-      return { crumbs: [], title: 'Compile' };
+      return { crumbs: [], title: titled('compile', 'Compile') };
     case 'export':
-      return { crumbs: [], title: 'Dress', kind: 'install on a repo' };
+      return { crumbs: [], title: titled('dress', 'Dress'), kind: 'install on a repo' };
     case 'project':
-      return { crumbs: [], title: 'Project settings' };
+      return { crumbs: [], title: titled('settings', 'Project settings') };
     case 'projects':
-      return { crumbs: [], title: 'Projects' };
+      return { crumbs: [], title: titled('project', 'Projects') };
     case 'settings':
-      return { crumbs: [], title: 'Assistant settings' };
+      return { crumbs: [], title: titled('assistant', 'Assistant settings') };
     case 'notfound':
       return { crumbs: [], title: 'Nothing here' };
   }
@@ -107,10 +109,10 @@ function PanelToggles() {
   return (
     <div className="fb-undo">
       <button type="button" className={`fb-btn is-quiet is-small${palette ? ' is-on' : ''}`} aria-pressed={palette} onClick={() => layoutStore.getState().toggle('palette')} title={palette ? 'Hide the Blocks panel' : 'Show the Blocks panel'} aria-label="Blocks panel">
-        ◧
+        <Icon name="panelLeft" />
       </button>
       <button type="button" className={`fb-btn is-quiet is-small${inspector ? ' is-on' : ''}`} aria-pressed={inspector} onClick={() => layoutStore.getState().toggle('inspector')} title={inspector ? 'Hide the Inspector' : 'Show the Inspector'} aria-label="Inspector">
-        ◨
+        <Icon name="panelRight" />
       </button>
     </div>
   );
@@ -151,7 +153,7 @@ export function PageHeader() {
           <>
             <ProjectCrumb />
             <span className="x-sep" aria-hidden>
-              ›
+              /
             </span>
           </>
         ) : null}
@@ -161,7 +163,7 @@ export function PageHeader() {
               {c.label}
             </a>
             <span className="x-sep" aria-hidden>
-              ›
+              /
             </span>
           </span>
         ))}

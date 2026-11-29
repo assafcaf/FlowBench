@@ -7,7 +7,8 @@ import { editor, useEditor } from '../store/editor';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { href } from '../store/route';
 import { Picker } from '../ui/Picker';
-import { ICON } from '../ui/icons';
+import { Icon } from '../ui/Icon';
+import type { IconName } from '../ui/icons';
 import { ClaudePanel } from '../claude/ClaudePanel';
 import { useChat } from '../claude/chat';
 import { PageHeader } from './PageHeader';
@@ -64,16 +65,14 @@ function SettingsMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Re
   return (
     <div className="fb-smenu" ref={box}>
       <button type="button" className={`x-item${route.screen === 'settings' ? ' is-on' : ''}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} {...tip('Settings')}>
-        <span className="x-g" aria-hidden>
-          {ICON.settings}
-        </span>
+        <Icon name="settings" className="x-g" />
         <span className="x-t">Settings</span>
       </button>
       {open ? (
         <div className={`x-pop${rail ? ' is-rail' : ''}`} role="menu" aria-label="Settings">
           <div className="x-row" role="group" aria-label="Theme">
             <span className="x-l">
-              <span aria-hidden>{ICON.theme}</span> Theme
+              <Icon name="theme" /> Theme
             </span>
             <span className="x-seg">
               {(['system', 'light', 'dark'] as const).map((t) => (
@@ -84,7 +83,7 @@ function SettingsMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Re
             </span>
           </div>
           <a role="menuitem" className="x-link" href={href({ screen: 'settings' })}>
-            <span aria-hidden>{ICON.assistant}</span> Assistant settings
+            <Icon name="assistant" /> Assistant settings
           </a>
         </div>
       ) : null}
@@ -99,11 +98,9 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
   // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
   const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : { title: label });
 
-  const item = (key: string, label: string, glyph: string, link: string, hint: string) => (
+  const item = (key: string, label: string, icon: IconName, link: string, hint: string) => (
     <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}`} {...tip(rail ? label : hint)} aria-current={on(key) ? 'page' : undefined}>
-      <span className="x-g" aria-hidden>
-        {glyph}
-      </span>
+      <Icon name={icon} className="x-g" />
       <span className="x-t">{label}</span>
     </a>
   );
@@ -112,20 +109,18 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
     <nav ref={nav} className={`fb-side fb-sb${rail ? ' is-rail' : ''}`} aria-label="Main">
       <ProjectSwitcher rail={rail} />
       <div className="x-group">
-        {item('project', 'Project', ICON.project, href({ screen: 'project' }), 'The project: harness, targets and parameters')}
-        {item('library', 'Library', ICON.library, href({ screen: 'library', tab: 'agent' }), 'Agents, skills, rules, artifact types and scripts the workflows use')}
+        {item('project', 'Project', 'project', href({ screen: 'project' }), 'The project: harness, targets and parameters')}
+        {item('library', 'Library', 'library', href({ screen: 'library', tab: 'agent' }), 'Agents, skills, rules, artifact types and scripts the workflows use')}
       </div>
       {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
       <div className="x-group">
-        {item('compile', 'Compile', ICON.compile, href({ screen: 'compile' }), 'See the files each target gets')}
-        {item('export', 'Dress', ICON.dress, href({ screen: 'export' }), 'Install the harness on a repo, or download it')}
+        {item('compile', 'Compile', 'compile', href({ screen: 'compile' }), 'See the files each target gets')}
+        {item('export', 'Dress', 'dress', href({ screen: 'export' }), 'Install the harness on a repo, or download it')}
       </div>
       <div className="x-foot">
         <SettingsMenu rail={rail} tip={tip} />
         <button type="button" className="x-item" onClick={() => setRail(!rail)} {...tip(rail ? 'Expand the sidebar' : 'Collapse the sidebar')}>
-          <span className="x-g" aria-hidden>
-            {rail ? ICON.expand : ICON.collapse}
-          </span>
+          <Icon name={rail ? 'expand' : 'collapse'} className="x-g" />
           <span className="x-t">Collapse</span>
         </button>
       </div>
@@ -168,7 +163,7 @@ function ToastView() {
         </button>
       ) : null}
       <button type="button" aria-label="Dismiss" onClick={() => editor().getState().setUi({ toast: null })}>
-        {ICON.close}
+        <Icon name="close" size={14} />
       </button>
     </div>
   );

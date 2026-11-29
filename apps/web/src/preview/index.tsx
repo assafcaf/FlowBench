@@ -13,7 +13,7 @@ import { useVersions } from '../store/versions';
 import { href } from '../store/route';
 import { Chip, StepChip } from '../ui/Chip';
 import { Button, Segmented } from '../ui/controls';
-import { ICON } from '../ui/icons';
+import { AnyIcon, Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
 import { ProblemList } from '../validate/ProblemList';
 import { download, zipName, zipTree } from '../export/zip';
@@ -23,6 +23,7 @@ import {
   compileDoc,
   diffTrees,
   displayTree,
+  fileIcon,
   filesOfStep,
   lineDiff,
   originIsStep,
@@ -51,7 +52,7 @@ function Refusal({ items }: { items: MountProps['diagnostics'] }) {
     <div className="fb-cp is-refused" data-mount="compile">
       <div className="x-refuse">
         <div className="x-big" aria-hidden>
-          {ICON.error}
+          <Icon name="error" size={20} />
         </div>
         <h2>Nothing compiles while there are errors</h2>
         <p className="fb-note">
@@ -241,7 +242,7 @@ function Summary(props: {
       </div>
       <div className="x-acts">
         <Button small kind="ghost" onClick={props.onZip} title={`${props.zipFile}: ${id.drafting ? 'the unsaved draft; its name says draft and carries its hash' : 'these exact files, this hash'}`}>
-          {ICON.download} Download .zip
+          <Icon name="download" /> Download .zip
         </Button>
       </div>
     </div>
@@ -258,15 +259,11 @@ function BlockStrip({ doc, sel, setSel, touched }: { doc: WorkflowFile; sel: Sel
   return (
     <details className="x-blocks" open={!!sel}>
       <summary>
-        <span className="x-caret" aria-hidden>
-          ▸
-        </span>
+        <Icon name="caret" size={14} className="x-caret" />
         <span className="x-l">Blocks</span>
         {selStep ? (
           <span className="x-selnote">
-            <span className="x-dot" aria-hidden>
-              ●
-            </span>
+            <span className="x-dot" aria-hidden />
             {selStep.name} wrote {touched} file{touched === 1 ? '' : 's'}
             <button type="button" className="fb-btn is-quiet is-small" onClick={(e) => (e.preventDefault(), setSel(null))}>
               Clear
@@ -280,7 +277,7 @@ function BlockStrip({ doc, sel, setSel, touched }: { doc: WorkflowFile; sel: Sel
         {wfs.map((w) => (
           <div key={w.id} className="x-row">
             <span className="x-wf" title={`Workflow ${w.name}`}>
-              <span aria-hidden>{w.id === doc.root ? '▶' : '⧉'}</span>
+              <TypeIcon kind={w.id === doc.root ? { entity: 'workflow' } : { step: 'workflow' }} size={14} />
               {w.name}
             </span>
             <div className="x-steps">
@@ -288,14 +285,10 @@ function BlockStrip({ doc, sel, setSel, touched }: { doc: WorkflowFile; sel: Sel
                 const on = sel?.workflow === w.id && sel.step === s.id;
                 return (
                   <span key={s.id} className="x-st">
-                    {i ? (
-                      <span className="x-arrow" aria-hidden>
-                        ›
-                      </span>
-                    ) : null}
+                    {i ? <Icon name="caret" size={12} className="x-arrow" /> : null}
                     <button type="button" className={`fb-chip t-step${on ? ' is-on' : ''}`} aria-pressed={on} title={`${STEP[s.kind].word} "${s.name}": mark its files`} onClick={() => setSel(on ? null : { workflow: w.id, step: s.id })}>
                       <span className="x-g" style={{ color: STEP[s.kind].hue }} aria-hidden>
-                        {STEP[s.kind].glyph}
+                        <TypeIcon kind={{ step: s.kind }} size={14} plain />
                       </span>
                       <span className="x-t">{s.name}</span>
                     </button>
@@ -322,7 +315,7 @@ function Degrades({ deg, view, enabled }: { deg: Record<string, Diagnostic[]>; v
         <span className="x-l">Degrades</span>
         {ids.map((id) => (
           <span key={id} className={`x-dn${deg[id]!.length ? ' has' : ''}`}>
-            {TARGET_NAME[id]} {deg[id]!.length ? deg[id]!.length : '✓'}
+            {TARGET_NAME[id]} {deg[id]!.length ? deg[id]!.length : <Icon name="check" size={12} title="carries it as written" />}
           </span>
         ))}
         <span className="x-hint">What a target cannot carry as written. It still compiles.</span>
@@ -344,9 +337,7 @@ function TreeSection(props: { title: string; hint: string; dir: TreeDir; open: s
   return (
     <details className="x-sec" open={props.defaultOpen}>
       <summary title={props.hint}>
-        <span className="x-caret" aria-hidden>
-          ▸
-        </span>
+        <Icon name="caret" size={12} className="x-caret" />
         <span className="x-l">{props.title}</span>
         <span className="x-n">{n}</span>
       </summary>
@@ -378,15 +369,9 @@ function Folder({ d, depth, open, setOpen, touched }: { d: TreeDir; depth: numbe
   return (
     <li role="treeitem" aria-expanded={exp}>
       <button type="button" className="x-item is-dir" style={{ paddingLeft: 8 + depth * 14 }} onClick={() => setExp(!exp)}>
-        <span className="x-caret" aria-hidden>
-          {exp ? '▾' : '▸'}
-        </span>
-        <span className="x-t">{d.name}/</span>
-        {dot ? (
-          <span className="x-dot" aria-hidden>
-            ●
-          </span>
-        ) : null}
+        <Icon name={exp ? 'folderOpen' : 'folder'} className="x-fi" />
+        <span className="x-t">{d.name}</span>
+        {dot ? <span className="x-dot" aria-hidden /> : null}
       </button>
       {exp ? (
         <ul role="group">
@@ -404,6 +389,7 @@ function FileRow({ f, depth, on, touched, onOpen }: { f: TreeFile; depth: number
         <span className={`x-mark ${MARK_CLASS[f.mark]}`} aria-label={f.mark ? SINCE[f.mark].word : undefined}>
           {f.mark ? SINCE[f.mark].l : ''}
         </span>
+        <AnyIcon of={fileIcon(f.path)} className="x-fi" />
         <span className="x-t">{f.name}</span>
         {f.entry && MERGES.has(f.entry.policy) ? (
           <span className="x-merge" title={`${POLICY_WORD[f.entry.policy].word}: ${POLICY_WORD[f.entry.policy].hint}`}>
@@ -415,11 +401,7 @@ function FileRow({ f, depth, on, touched, onOpen }: { f: TreeFile; depth: number
             x
           </span>
         ) : null}
-        {touched ? (
-          <span className="x-dot" title="Written by the selected block">
-            ●
-          </span>
-        ) : null}
+        {touched ? <span className="x-dot" title="Written by the selected block" /> : null}
       </button>
     </li>
   );
@@ -481,7 +463,7 @@ function FileView({ doc, file, before, sel, baseWord }: { doc: WorkflowFile; fil
         <div className="x-tools">
           {lit && hits ? (
             <span className="x-lit">
-              <span aria-hidden>▍</span>
+              <span className="x-litbar" aria-hidden />
               {hits} line{hits === 1 ? '' : 's'} from {views.get(lit)?.label}
             </span>
           ) : null}
@@ -509,9 +491,7 @@ function FileView({ doc, file, before, sel, baseWord }: { doc: WorkflowFile; fil
               <span className="x-o" role="cell" style={o ? { ['--oh' as string]: o.hue } : undefined}>
                 {o && start ? (
                   <button type="button" className={`x-oc${o.origin.kind === 'compiler' || o.origin.kind === 'kit' ? ' is-quiet' : ''}`} title={`${o.title}${pin === o.key ? ' · click to unpin' : ' · click to keep highlighted'}`} onClick={() => setPin(pin === o.key ? null : o.key)}>
-                    <span className="x-g" aria-hidden>
-                      {o.glyph}
-                    </span>
+                    <AnyIcon of={o.icon} size={12} plain className="x-g" />
                     <span className="x-t">{o.label}</span>
                   </button>
                 ) : null}
@@ -520,7 +500,7 @@ function FileView({ doc, file, before, sel, baseWord }: { doc: WorkflowFile; fil
                 {l.op === '-' ? l.a : l.b}
               </span>
               <span className="x-op" role="cell" aria-hidden>
-                {l.op === ' ' ? '' : l.op === '-' ? '−' : '+'}
+                {l.op === ' ' ? '' : l.op}
               </span>
               <span className="x-tx" role="cell">
                 {l.text || ' '}
@@ -579,16 +559,14 @@ function CameFrom({ doc, sources, pin, setPin }: { doc: WorkflowFile; sources: O
           if (c) editor().getState().goToStep(wf.id, c.from.step);
         }}>
           <span className="x-g" aria-hidden style={{ color: v.hue }}>
-            {v.glyph}
+            <AnyIcon of={v.icon} size={14} plain />
           </span>
           <span className="x-t">{v.label}</span>
         </button>
       );
     return (
       <span key={k} className="fb-token is-sans" title={v.title} {...hover}>
-        <span aria-hidden style={{ color: v.hue }}>
-          {v.glyph}
-        </span>
+        <AnyIcon of={v.icon} size={12} plain className="x-g" />
         {v.label}
       </span>
     );
@@ -601,7 +579,7 @@ function CameFrom({ doc, sources, pin, setPin }: { doc: WorkflowFile; sources: O
         {uniq.length > MAX ? <span className="x-more">+{uniq.length - MAX}</span> : null}
       </div>
       <a className="fb-link x-dress" href={href({ screen: 'export' })}>
-        Dress: install on a repo →
+        Dress: install on a repo <Icon name="arrow" size={14} />
       </a>
     </footer>
   );

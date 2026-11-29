@@ -1,0 +1,2663 @@
+{
+  "$schema": "flowbench.workflow/v0",
+  "blocks": "flowbench.blocks/v0",
+  "protocol": "flowbench.msg/v0",
+  "artifacts": [
+    {
+      "name": "intent",
+      "description": "A request in plain words, from a person",
+      "color": 0,
+      "structure": {
+        "format": "plain text",
+        "sections": [],
+        "item": {
+          "name": "",
+          "id_pattern": ""
+        },
+        "validator": ""
+      },
+      "storage": {
+        "store": "tracker",
+        "path": "issue for {run}",
+        "version_by": "tracker revision",
+        "commit_when": "never"
+      },
+      "lifecycle": {
+        "freeze_at": "",
+        "merge_into": "",
+        "mutability": "immutable",
+        "on_finish": "keep as is",
+        "retention": "permanent"
+      },
+      "access": {
+        "writers": [
+          "Start"
+        ],
+        "hidden_from": []
+      },
+      "lineage": {
+        "derived_from": [],
+        "trace": ""
+      }
+    },
+    {
+      "name": "spec",
+      "description": "What the system must do differently: behaviours, each with a confirmed example",
+      "color": 1,
+      "structure": {
+        "format": "markdown",
+        "sections": [
+          "Goal",
+          "Behaviours",
+          "Non-goals",
+          "Non-functional targets"
+        ],
+        "item": {
+          "name": "behaviour",
+          "id_pattern": "B{n}"
+        },
+        "validator": "spec-lint.sh"
+      },
+      "storage": {
+        "store": "git file",
+        "path": "docs/changes/{run}/spec.md",
+        "version_by": "git commit",
+        "commit_when": "every write"
+      },
+      "lifecycle": {
+        "freeze_at": "Approve spec",
+        "merge_into": "docs/system/",
+        "mutability": "frozen at gate",
+        "on_finish": "merge into another artifact",
+        "retention": "permanent"
+      },
+      "access": {
+        "writers": [
+          "Spec writer"
+        ],
+        "hidden_from": []
+      },
+      "lineage": {
+        "derived_from": [
+          "intent"
+        ],
+        "trace": "Every behaviour cites the goal it serves"
+      }
+    },
+    {
+      "name": "task",
+      "description": "One unit of work a single agent can own end to end",
+      "color": 2,
+      "structure": {
+        "format": "yaml",
+        "sections": [
+          "behaviours",
+          "reference",
+          "after",
+          "out_of_scope"
+        ],
+        "item": {
+          "name": "task",
+          "id_pattern": "T{n}"
+        },
+        "validator": "task-lint.sh"
+      },
+      "storage": {
+        "store": "tracker",
+        "path": "ticket {id} in epic {run}",
+        "version_by": "tracker revision",
+        "commit_when": "never"
+      },
+      "lifecycle": {
+        "freeze_at": "",
+        "merge_into": "",
+        "mutability": "living",
+        "on_finish": "keep as is",
+        "retention": "permanent"
+      },
+      "access": {
+        "writers": [],
+        "hidden_from": []
+      },
+      "lineage": {
+        "derived_from": [
+          "spec",
+          "task"
+        ],
+        "trace": "Each task cites 1–3 behaviour ids"
+      }
+    },
+    {
+      "name": "change",
+      "description": "A diff on a branch",
+      "color": 3,
+      "structure": {
+        "format": "git diff",
+        "sections": [],
+        "item": {
+          "name": "commit",
+          "id_pattern": "{sha}"
+        },
+        "validator": "lint + typecheck"
+      },
+      "storage": {
+        "store": "git branch",
+        "path": "run/{run}/{task}",
+        "version_by": "git commit",
+        "commit_when": "every write"
+      },
+      "lifecycle": {
+        "freeze_at": "",
+        "merge_into": "main",
+        "mutability": "append-only",
+        "on_finish": "merge into another artifact",
+        "retention": "until the run ends"
+      },
+      "access": {
+        "writers": [
+          "Builder",
+          "Firmware builder",
+          "Stage for gate"
+        ],
+        "hidden_from": []
+      },
+      "lineage": {
+        "derived_from": [
+          "spec",
+          "task",
+          "change"
+        ],
+        "trace": "Each commit names the behaviour ids it delivers"
+      }
+    },
+    {
+      "name": "report",
+      "description": "Evidence, or the reason something failed",
+      "color": 4,
+      "structure": {
+        "format": "json",
+        "sections": [
+          "verdict",
+          "reason",
+          "evidence_refs"
+        ],
+        "item": {
+          "name": "",
+          "id_pattern": ""
+        },
+        "validator": "schema report.v0.json"
+      },
+      "storage": {
+        "store": "run record",
+        "path": ".work/runs/{run}/reports/{id}.json",
+        "version_by": "content hash",
+        "commit_when": "never"
+      },
+      "lifecycle": {
+        "freeze_at": "",
+        "merge_into": "",
+        "mutability": "immutable",
+        "on_finish": "keep as is",
+        "retention": "run record (90 days)"
+      },
+      "access": {
+        "writers": [],
+        "hidden_from": []
+      },
+      "lineage": {
+        "derived_from": [],
+        "trace": "Cites the artifact version it judged"
+      }
+    },
+    {
+      "name": "tracker_event",
+      "description": "A status change or comment for the tracker, delivered once by id",
+      "color": 5,
+      "structure": {
+        "format": "json",
+        "sections": [
+          "event_id",
+          "kind",
+          "ticket",
+          "body"
+        ],
+        "item": {
+          "name": "event",
+          "id_pattern": "ev-{n}"
+        },
+        "validator": "schema tracker_event.v0.json"
+      },
+      "storage": {
+        "store": "run record",
+        "path": ".work/runs/{run}/outbox/{id}.json",
+        "version_by": "content hash",
+        "commit_when": "never"
+      },
+      "lifecycle": {
+        "freeze_at": "",
+        "merge_into": "",
+        "mutability": "immutable",
+        "on_finish": "discard",
+        "retention": "until the run ends"
+      },
+      "access": {
+        "writers": [],
+        "hidden_from": []
+      },
+      "lineage": {
+        "derived_from": [],
+        "trace": "Each event names its ticket id"
+      }
+    },
+    {
+      "name": "holdout_tests",
+      "description": "Tests written from the spec by the suite owner, hidden from builders until the gate",
+      "color": 6,
+      "structure": {
+        "format": "any file",
+        "sections": [],
+        "item": {
+          "name": "test",
+          "id_pattern": "H{n}"
+        },
+        "validator": "red-check.sh"
+      },
+      "storage": {
+        "store": "git ref",
+        "path": "refs/pad/holdout/{task}",
+        "version_by": "git commit",
+        "commit_when": "every write"
+      },
+      "lifecycle": {
+        "freeze_at": "",
+        "merge_into": "tests/ (the permanent suite)",
+        "mutability": "append-only",
+        "on_finish": "merge into another artifact",
+        "retention": "permanent"
+      },
+      "access": {
+        "writers": [
+          "Suite owner"
+        ],
+        "hidden_from": [
+          "Builder",
+          "Firmware builder"
+        ]
+      },
+      "lineage": {
+        "derived_from": [
+          "task"
+        ],
+        "trace": "Each test names the behaviour id it checks"
+      }
+    }
+  ],
+  "executors": [
+    {
+      "ref": "upload://spec-writer.agent",
+      "bytes": 6120,
+      "facets": {
+        "identity": {
+          "kind": "agent package",
+          "source": "written in Flowbench (3 files)"
+        },
+        "pin": {
+          "hash": "x19f3c0a1b7e2d4c",
+          "signed": true
+        },
+        "contract": {
+          "role": "Spec writer",
+          "eval": "passed",
+          "score": "8/10"
+        },
+        "declared_access": {
+          "tools": [
+            "Read",
+            "Grep",
+            "Write"
+          ],
+          "scripts": []
+        }
+      }
+    },
+    {
+      "ref": "upload://spec-breakdown.agent",
+      "bytes": 3980,
+      "facets": {
+        "identity": {
+          "kind": "agent package",
+          "source": "written in Flowbench (3 files)"
+        },
+        "pin": {
+          "hash": "x29f3c0a1b7e2d4c",
+          "signed": false
+        },
+        "contract": {
+          "role": "Spec breakdown",
+          "eval": "not run",
+          "score": ""
+        },
+        "declared_access": {
+          "tools": [
+            "Read",
+            "Grep"
+          ],
+          "scripts": []
+        }
+      }
+    },
+    {
+      "ref": "upload://builder.agent",
+      "bytes": 8840,
+      "facets": {
+        "identity": {
+          "kind": "agent package",
+          "source": "written in Flowbench (5 files)"
+        },
+        "pin": {
+          "hash": "x39f3c0a1b7e2d4c",
+          "signed": true
+        },
+        "contract": {
+          "role": "Builder",
+          "eval": "passed",
+          "score": "9/10"
+        },
+        "declared_access": {
+          "tools": [
+            "Read",
+            "Edit",
+            "Bash(run-tests.sh *)"
+          ],
+          "scripts": []
+        }
+      }
+    },
+    {
+      "ref": "upload://builder-tdd.md",
+      "bytes": 4210,
+      "facets": {
+        "identity": {
+          "kind": "agent file",
+          "source": "upload (alternative builder)"
+        },
+        "pin": {
+          "hash": "example0000000000",
+          "signed": true
+        },
+        "contract": {
+          "role": "Builder",
+          "eval": "passed",
+          "score": "7/10"
+        },
+        "declared_access": {
+          "tools": [
+            "Read",
+            "Edit",
+            "Bash(run-tests.sh *)"
+          ],
+          "scripts": []
+        }
+      }
+    },
+    {
+      "ref": "upload://tracker-agent.agent",
+      "bytes": 2140,
+      "facets": {
+        "identity": {
+          "kind": "agent package",
+          "source": "written in Flowbench (2 files)"
+        },
+        "pin": {
+          "hash": "x59f3c0a1b7e2d4c",
+          "signed": true
+        },
+        "contract": {
+          "role": "Tracker agent",
+          "eval": "passed",
+          "score": "10/10"
+        },
+        "declared_access": {
+          "tools": [
+            "Read"
+          ],
+          "scripts": []
+        }
+      }
+    },
+    {
+      "ref": "upload://owner.agent",
+      "bytes": 2600,
+      "facets": {
+        "identity": {
+          "kind": "agent package",
+          "source": "written in Flowbench (2 files)"
+        },
+        "pin": {
+          "hash": "x69f3c0a1b7e2d4c",
+          "signed": true
+        },
+        "contract": {
+          "role": "Owner",
+          "eval": "passed",
+          "score": "8/10"
+        },
+        "declared_access": {
+          "tools": [
+            "Read",
+            "Bash(submit-check.sh *)"
+          ],
+          "scripts": []
+        }
+      }
+    },
+    {
+      "ref": "upload://suite-owner.agent",
+      "bytes": 7300,
+      "facets": {
+        "identity": {
+          "kind": "agent package",
+          "source": "written in Flowbench (3 files)"
+        },
+        "pin": {
+          "hash": "x89f3c0a1b7e2d4c",
+          "signed": true
+        },
+        "contract": {
+          "role": "Suite owner",
+          "eval": "passed",
+          "score": "9/10"
+        },
+        "declared_access": {
+          "tools": [
+            "Read",
+            "Write",
+            "Bash(pad-test.sh *)"
+          ],
+          "scripts": []
+        }
+      }
+    },
+    {
+      "ref": "upload://firmware-builder.agent",
+      "bytes": 5200,
+      "facets": {
+        "identity": {
+          "kind": "agent package",
+          "source": "written in Flowbench (3 files)"
+        },
+        "pin": {
+          "hash": "x79f3c0a1b7e2d4c",
+          "signed": true
+        },
+        "contract": {
+          "role": "Firmware builder",
+          "eval": "passed",
+          "score": "8/10"
+        },
+        "declared_access": {
+          "tools": [
+            "Read",
+            "Edit",
+            "Bash(run-tests.sh *)"
+          ],
+          "scripts": []
+        }
+      }
+    }
+  ],
+  "plugins": [
+    {
+      "name": "trackers/jira",
+      "facets": {
+        "kind": {
+          "name": "trackers/jira",
+          "kind": "adapter"
+        },
+        "adapter": {
+          "slot": "tracker",
+          "script": "trackers/jira.sh",
+          "service": "Jira",
+          "mcp": "atlassian",
+          "ops": [
+            "getJiraIssue",
+            "addCommentToJiraIssue",
+            "transitionJiraIssue"
+          ],
+          "secret": ".secrets/jira.env",
+          "selftest": "passed"
+        },
+        "trust": {
+          "source": "PAD catalogue",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "runners/pytest.sh",
+      "facets": {
+        "kind": {
+          "name": "runners/pytest.sh",
+          "kind": "adapter"
+        },
+        "adapter": {
+          "slot": "runner",
+          "script": "runners/pytest.sh",
+          "mcp": "",
+          "ops": [],
+          "secret": "",
+          "selftest": "passed"
+        },
+        "trust": {
+          "source": "PAD catalogue",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "selectors/changed-tests.sh",
+      "facets": {
+        "kind": {
+          "name": "selectors/changed-tests.sh",
+          "kind": "adapter"
+        },
+        "adapter": {
+          "slot": "selector",
+          "script": "selectors/changed-tests.sh",
+          "mcp": "",
+          "ops": [],
+          "secret": "",
+          "selftest": "passed"
+        },
+        "trust": {
+          "source": "written in this repo",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "pack/sbom-syft.sh",
+      "facets": {
+        "kind": {
+          "name": "pack/sbom-syft.sh",
+          "kind": "adapter"
+        },
+        "adapter": {
+          "slot": "pack",
+          "script": "pack/sbom-syft.sh",
+          "mcp": "",
+          "ops": [],
+          "secret": "",
+          "selftest": "not run"
+        },
+        "trust": {
+          "source": "PAD catalogue",
+          "signed": false
+        }
+      }
+    },
+    {
+      "name": "test-postgres",
+      "facets": {
+        "kind": {
+          "name": "test-postgres",
+          "kind": "prerequisite"
+        },
+        "prerequisite": {
+          "tag": "test-postgres",
+          "owner": "compose-up skill",
+          "teardown": "docker compose -f compose.test.yml down -v",
+          "approval": "nothing",
+          "costs": false
+        },
+        "trust": {
+          "source": "written in this repo",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "pre-commit-hooks",
+      "facets": {
+        "kind": {
+          "name": "pre-commit-hooks",
+          "kind": "extends"
+        },
+        "extends": {
+          "target": "Builder",
+          "steps": [
+            "Run pre-commit (ruff, mypy, secret scan) before submitting"
+          ],
+          "scripts": [
+            "scripts/pre-commit.sh"
+          ]
+        },
+        "trust": {
+          "source": "written in this repo",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "attach-evidence",
+      "facets": {
+        "kind": {
+          "name": "attach-evidence",
+          "kind": "extends"
+        },
+        "extends": {
+          "target": "Tracker agent",
+          "steps": [
+            "Attach the test evidence to the ticket"
+          ],
+          "scripts": [
+            "attach-evidence.sh"
+          ]
+        },
+        "trust": {
+          "source": "written in this repo",
+          "signed": false
+        }
+      }
+    }
+  ],
+  "rules": [
+    {
+      "name": "No test edits after red",
+      "facets": {
+        "statement": {
+          "name": "No test edits after red",
+          "text": "A builder never edits a test after its red commit.",
+          "key": "tests.edit_after_red",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": [
+            "Builder"
+          ]
+        },
+        "enforcement": {
+          "by": "a Check script",
+          "check": "submit-check.sh --locked-evidence"
+        },
+        "trust": {
+          "warrant": "Earlier runs: agents rewrote failing tests to pass",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "Ask before adding a dependency",
+      "facets": {
+        "statement": {
+          "name": "Ask before adding a dependency",
+          "text": "Never add a new third-party dependency without asking first.",
+          "key": "deps.add",
+          "stance": "requires"
+        },
+        "scope": {
+          "roles": []
+        },
+        "enforcement": {
+          "by": "prose the agent reads"
+        },
+        "trust": {
+          "warrant": "Earlier runs pulled in packages nobody reviewed",
+          "signed": false
+        }
+      }
+    },
+    {
+      "name": "Holdout tests stay hidden",
+      "facets": {
+        "statement": {
+          "name": "Holdout tests stay hidden",
+          "text": "Builders never read the holdout store. A failing holdout reaches them only as a behaviour id and a message.",
+          "key": "holdout.read",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": [
+            "Builder",
+            "Firmware builder"
+          ]
+        },
+        "enforcement": {
+          "by": "a settings deny",
+          "deny": "Read(refs/pad/holdout/**)"
+        },
+        "trust": {
+          "warrant": "Agents game the tests they can see",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "Stay inside your domain",
+      "facets": {
+        "statement": {
+          "name": "Stay inside your domain",
+          "text": "A diff may touch only the files of its ticket’s domain. A change elsewhere is a request to that domain’s owner, never an edit.",
+          "key": "scope.cross_domain_edit",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": [
+            "Builder",
+            "Firmware builder"
+          ]
+        },
+        "enforcement": {
+          "by": "a Check script",
+          "check": "submit-check.sh --scope"
+        },
+        "trust": {
+          "warrant": "Cross-domain edits caused most merge conflicts",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "Scripts decide status",
+      "facets": {
+        "statement": {
+          "name": "Scripts decide status",
+          "text": "No agent moves a ticket’s status. Agents report; scripts parse what ran and decide.",
+          "key": "status.write",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": []
+        },
+        "enforcement": {
+          "by": "a settings deny",
+          "deny": "Bash(ledger.sh set-status *)"
+        },
+        "trust": {
+          "warrant": "An agent once marked a ticket done when nothing had run",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "Never prune tests by coverage",
+      "facets": {
+        "statement": {
+          "name": "Never prune tests by coverage",
+          "text": "A test leaves the suite only with a removal rule and mutation evidence that its replacement kills what it killed.",
+          "key": "tests.delete",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": [
+            "Suite owner"
+          ]
+        },
+        "enforcement": {
+          "by": "a Check script",
+          "check": "removal-rule-check.sh"
+        },
+        "trust": {
+          "warrant": "Run E4 deleted 16 tests before a removal rule existed",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "Harness files are protected",
+      "facets": {
+        "statement": {
+          "name": "Harness files are protected",
+          "text": "No work may edit .claude/**, the signed list or the plugins. A change there goes through your sign sheet.",
+          "key": "paths.harness",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": []
+        },
+        "enforcement": {
+          "by": "a settings deny",
+          "deny": "Edit(.claude/**)"
+        },
+        "trust": {
+          "warrant": "A ticket once edited the runner it was judged by",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "One ticket at a time per queue",
+      "facets": {
+        "statement": {
+          "name": "One ticket at a time per queue",
+          "text": "An owner briefs one builder at a time. Parallel work happens only across queues, where scripts can see it.",
+          "key": "queue.parallel",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": [
+            "Owner"
+          ]
+        },
+        "enforcement": {
+          "by": "prose the agent reads"
+        },
+        "trust": {
+          "warrant": "Two tickets in one queue rebased over each other",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "Abort instead of forcing a pass",
+      "facets": {
+        "statement": {
+          "name": "Abort instead of forcing a pass",
+          "text": "“I can’t make this pass honestly” is a valid report. Never weaken an assertion or skip a test to get green.",
+          "key": "tests.weaken",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": [
+            "Builder",
+            "Firmware builder"
+          ]
+        },
+        "enforcement": {
+          "by": "a Check script",
+          "check": "submit-check.sh --cheat-lint"
+        },
+        "trust": {
+          "warrant": "Offering the abort exit cut test cheating from 54% to 9% in one study",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "Conventional commit messages",
+      "facets": {
+        "statement": {
+          "name": "Conventional commit messages",
+          "text": "Every commit message starts with feat, fix, test, refactor, docs or chore, and names the behaviour ids it delivers.",
+          "key": "git.commit_format",
+          "stance": "requires"
+        },
+        "scope": {
+          "roles": []
+        },
+        "enforcement": {
+          "by": "a Check script",
+          "check": "commitlint --edit"
+        },
+        "trust": {
+          "warrant": "The release notes are built from commit subjects",
+          "signed": true
+        }
+      }
+    },
+    {
+      "name": "No network in fast tests",
+      "facets": {
+        "statement": {
+          "name": "No network in fast tests",
+          "text": "Tests in the fast tier never reach the network. Use the recorded fixtures instead.",
+          "key": "tests.network",
+          "stance": "forbids"
+        },
+        "scope": {
+          "roles": [
+            "Builder",
+            "Firmware builder",
+            "Suite owner"
+          ]
+        },
+        "enforcement": {
+          "by": "prose the agent reads"
+        },
+        "trust": {
+          "warrant": "Flaky failures traced to a rate-limited API",
+          "signed": false
+        }
+      }
+    },
+    {
+      "name": "Delete flaky tests after a week",
+      "facets": {
+        "statement": {
+          "name": "Delete flaky tests after a week",
+          "text": "A test that stays in the flaky quarantine for 7 days is deleted. (Proposed; contradicts “Never prune tests by coverage” if signed.)",
+          "key": "tests.delete",
+          "stance": "requires"
+        },
+        "scope": {
+          "roles": [
+            "Suite owner"
+          ]
+        },
+        "enforcement": {
+          "by": "a Check script",
+          "check": "quarantine.sh --expire 7d"
+        },
+        "trust": {
+          "warrant": "Proposed by the run reviewer after run E5",
+          "signed": false
+        }
+      }
+    }
+  ],
+  "agents": [
+    {
+      "id": "ad29eh02",
+      "name": "Builder",
+      "facets": {
+        "identity": {
+          "label": "Builder",
+          "desc": "",
+          "color": 0
+        },
+        "package": {
+          "instructions": "# Builder\n\n## Goal\nDeliver one task so its evidence and the hidden holdout tests pass.\n\n## How you work\n1. Turn each confirmed example into a test. Run it and **see it fail** on its assertion.\n2. Commit that red state. From now on the evidence is locked.\n3. Write the least code that makes it pass.\n4. Send one `tracker_event` with what changed.\n\n## If you can’t do it honestly\nAbort with a one-line reason. That is a valid report, not a failure.\n"
+        },
+        "executor_model": {
+          "executor": "builder.agent",
+          "model": "inherit"
+        },
+        "permissions": {
+          "tools": [
+            "Read",
+            "Edit",
+            "Bash(run-tests.sh *)"
+          ]
+        },
+        "access": {
+          "plugins": [
+            "pre-commit-hooks"
+          ],
+          "isolation": "own worktree",
+          "needs": []
+        },
+        "limits": {
+          "budget_tokens": 200000,
+          "max_turns": 40,
+          "timeout_min": 30
+        },
+        "conduct": {
+          "never": [
+            "Edit a test after its red commit",
+            "Read refs/pad/holdout/**",
+            "Call the tracker directly"
+          ],
+          "memory": "none"
+        }
+      },
+      "files": [
+        {
+          "name": "skills/red-first/SKILL.md",
+          "content": "# Red first\n\nBefore writing code, prove each example test fails **on its assertion**, not on an import error.\n\n1. Run only the new tests.\n2. Read the failure line.\n3. If it fails for the wrong reason, fix the test, not the code.\n"
+        },
+        {
+          "name": "scripts/run-new-tests.sh",
+          "content": "#!/usr/bin/env bash\n# Runs only the tests this task added, through the runner adapter.\nset -euo pipefail\npad-test.sh --only \"$(git diff --name-only HEAD~1 -- tests/)\"\n"
+        },
+        {
+          "name": "config/limits.yaml",
+          "content": "max_files_changed: 12\nstop_on_red_regression: true\n"
+        }
+      ]
+    },
+    {
+      "id": "ade4aupg",
+      "name": "Tracker agent",
+      "facets": {
+        "identity": {
+          "label": "Tracker agent",
+          "desc": "",
+          "color": 1
+        },
+        "package": {
+          "instructions": "# Tracker agent\n\n## Goal\nDeliver every `tracker_event` to Jira exactly once.\n\n## How you work\n1. Read the event and its id.\n2. Post it with the Jira tools from `trackers/jira`.\n3. Acknowledge the id so it is never sent twice.\n\n> You deliver statuses. Scripts decide them.\n"
+        },
+        "executor_model": {
+          "executor": "tracker-agent.agent",
+          "model": "haiku"
+        },
+        "permissions": {
+          "tools": [
+            "Read"
+          ]
+        },
+        "access": {
+          "plugins": [
+            "trackers/jira"
+          ],
+          "isolation": "own worktree",
+          "needs": []
+        },
+        "limits": {
+          "budget_tokens": 50000,
+          "max_turns": 40,
+          "timeout_min": 30
+        },
+        "conduct": {
+          "never": [
+            "Decide a ticket status",
+            "Edit code or tests"
+          ],
+          "memory": "none"
+        }
+      },
+      "files": []
+    },
+    {
+      "id": "ad46m08h",
+      "name": "Spec writer",
+      "facets": {
+        "identity": {
+          "label": "Spec writer",
+          "desc": "",
+          "color": 2
+        },
+        "package": {
+          "instructions": "# Spec writer\n\n## Goal\nTurn a request into a change spec the person confirms, one behaviour at a time.\n\n## How you work\n1. Research the repo before asking anything.\n2. Ask **one question at a time**, most important first, each with a recommended answer.\n3. Write each behaviour as *When …, the system shall …* with one confirmed example.\n4. Mark every behaviour `ADDED`, `MODIFIED` or `REMOVED`.\n\n## Done when\n- Every concern is decided, excluded as a non-goal, or sent to a spike.\n- A fresh reader could build from the spec without asking you.\n"
+        },
+        "executor_model": {
+          "executor": "spec-writer.agent",
+          "model": "inherit"
+        },
+        "permissions": {
+          "tools": [
+            "Read",
+            "Grep",
+            "Write"
+          ]
+        },
+        "access": {
+          "plugins": [],
+          "isolation": "own worktree",
+          "needs": []
+        },
+        "limits": {
+          "budget_tokens": 200000,
+          "max_turns": 40,
+          "timeout_min": 30
+        },
+        "conduct": {
+          "never": [
+            "Propose an approach before the goal is settled"
+          ],
+          "memory": "none"
+        }
+      },
+      "files": [
+        {
+          "name": "skills/grill-me/SKILL.md",
+          "content": "# Grill me\n\nAsk one question at a time, most important first. Give a recommended answer with each, and wait for an active yes.\n"
+        }
+      ]
+    },
+    {
+      "id": "ada4vgl2",
+      "name": "Spec breakdown",
+      "facets": {
+        "identity": {
+          "label": "Spec breakdown",
+          "desc": "",
+          "color": 3
+        },
+        "package": {
+          "instructions": "# Spec breakdown\n\n## Goal\nCut the approved spec into tasks a single builder can own end to end.\n\n## Rules\n- 1–3 behaviours per task, inside **one domain**.\n- Every behaviour lands in exactly one task.\n- A behaviour that crosses domains becomes a *contract task* that lands first.\n- Heavily shared files get one groundwork task.\n\n## Output\nOne `task` per unit, citing its behaviour ids (e.g. `B2`, `B3`).\n"
+        },
+        "executor_model": {
+          "executor": "spec-breakdown.agent",
+          "model": "opus"
+        },
+        "permissions": {
+          "tools": [
+            "Read",
+            "Grep"
+          ]
+        },
+        "access": {
+          "plugins": [],
+          "isolation": "own worktree",
+          "needs": []
+        },
+        "limits": {
+          "budget_tokens": 120000,
+          "max_turns": 40,
+          "timeout_min": 30
+        },
+        "conduct": {
+          "never": [
+            "Change the spec",
+            "Assign a task to a builder",
+            "Write code or tests"
+          ],
+          "memory": "none"
+        }
+      },
+      "files": [
+        {
+          "name": "skills/domain-cut/SKILL.md",
+          "content": "# Domain cut\n\nUse the module map. A cut that leaves each piece in one domain opens one more queue.\n"
+        }
+      ]
+    },
+    {
+      "id": "ad8xm2uo",
+      "name": "Owner",
+      "facets": {
+        "identity": {
+          "label": "Owner",
+          "desc": "",
+          "color": 4
+        },
+        "package": {
+          "instructions": "# Owner\n\n## Goal\nRun one domain queue: brief a builder per ticket, one ticket at a time.\n\n## How you work\n1. Read your inbox before each ticket.\n2. Write a short brief: the ticket, its reading list, the files it may touch.\n3. Run the submit check on what comes back.\n"
+        },
+        "executor_model": {
+          "executor": "owner.agent",
+          "model": "sonnet"
+        },
+        "permissions": {
+          "tools": [
+            "Read",
+            "Bash(submit-check.sh *)"
+          ]
+        },
+        "access": {
+          "plugins": [],
+          "isolation": "own worktree",
+          "needs": []
+        },
+        "limits": {
+          "budget_tokens": 80000,
+          "max_turns": 40,
+          "timeout_min": 30
+        },
+        "conduct": {
+          "never": [
+            "Write code or tests",
+            "Run two tickets at once",
+            "Edit another domain’s files"
+          ],
+          "memory": "none"
+        }
+      },
+      "files": []
+    },
+    {
+      "id": "adrgq8dc",
+      "name": "Firmware builder",
+      "facets": {
+        "identity": {
+          "label": "Firmware builder",
+          "desc": "",
+          "color": 4
+        },
+        "package": {
+          "instructions": "# Firmware builder\n\n## Goal\nBuild one firmware ticket against the hardware-in-the-loop simulator.\n\n## How you work\n1. Write the failing simulator test first.\n2. Keep memory and timing budgets from `config/limits.yaml`.\n"
+        },
+        "executor_model": {
+          "executor": "firmware-builder.agent",
+          "model": "opus"
+        },
+        "permissions": {
+          "tools": [
+            "Read",
+            "Edit",
+            "Bash(run-tests.sh *)"
+          ]
+        },
+        "access": {
+          "plugins": [],
+          "isolation": "own worktree",
+          "needs": [
+            "test-postgres"
+          ]
+        },
+        "limits": {
+          "budget_tokens": 200000,
+          "max_turns": 40,
+          "timeout_min": 30
+        },
+        "conduct": {
+          "never": [
+            "Flash real hardware"
+          ],
+          "memory": "none"
+        }
+      },
+      "files": []
+    },
+    {
+      "id": "adp1s07s",
+      "name": "Suite owner",
+      "facets": {
+        "identity": {
+          "label": "Suite owner",
+          "desc": "",
+          "color": 6
+        },
+        "package": {
+          "instructions": "# Suite owner\n\n## Goal\nFor every ADDED or MODIFIED behaviour, write holdout tests from the spec before the builder finishes.\n\n## How you work\n1. Map each behaviour to the smallest test at the public interface.\n2. Store the tests off the candidate, under `refs/pad/holdout/<task>`.\n3. When the red check says a test passes on the red commit, rewrite it.\n\n> Builders never see these tests. Scripts, not you, decide whether they pass.\n"
+        },
+        "executor_model": {
+          "executor": "suite-owner.agent",
+          "model": "opus"
+        },
+        "permissions": {
+          "tools": [
+            "Read",
+            "Write",
+            "Bash(pad-test.sh *)"
+          ]
+        },
+        "access": {
+          "plugins": [],
+          "isolation": "own worktree",
+          "needs": []
+        },
+        "limits": {
+          "budget_tokens": 150000,
+          "max_turns": 40,
+          "timeout_min": 30
+        },
+        "conduct": {
+          "never": [
+            "Show a test to a builder",
+            "Write product code",
+            "Grade its own tests"
+          ],
+          "memory": "project"
+        }
+      },
+      "files": [
+        {
+          "name": "skills/test-design/SKILL.md",
+          "content": "# Test design\n\nOne behaviour, one public interface, one assertion that would fail if the behaviour were faked.\n"
+        }
+      ]
+    }
+  ],
+  "id": "wzwh76p",
+  "name": "Spec to tested change",
+  "settings": {
+    "runs": {
+      "concurrency": "queue the new run",
+      "max_parallel": 4,
+      "run_timeout_h": 8
+    },
+    "budget": {
+      "budget_tokens": 3000000,
+      "on_budget": "pause and ask a person"
+    },
+    "record": {
+      "audit": "every message",
+      "retention": "run record (90 days)"
+    }
+  },
+  "nodes": [
+    {
+      "id": "n100",
+      "kind": "trigger",
+      "label": "Start",
+      "facets": {
+        "trigger": {
+          "type": "intent",
+          "on": "manual"
+        },
+        "guard": {
+          "started_by": "operator",
+          "input_fields": [
+            "goal",
+            "appetite"
+          ],
+          "dedupe": "tracker issue"
+        }
+      },
+      "files": [],
+      "inputs": [],
+      "outputs": [
+        {
+          "name": "request",
+          "type": "intent"
+        }
+      ],
+      "position": [
+        230,
+        84
+      ]
+    },
+    {
+      "id": "n101",
+      "kind": "agent",
+      "label": "Write spec",
+      "facets": {
+        "assignment": {
+          "agent": "ad46m08h",
+          "by_domain": []
+        },
+        "contract": {
+          "done_when": [
+            "Every behaviour has a confirmed example | spec-lint.sh",
+            "The person approved the spec | Approve spec"
+          ]
+        },
+        "brief": {
+          "brief": ""
+        },
+        "job_verification": {},
+        "concurrency": {
+          "instances": "message",
+          "max_parallel": 3
+        },
+        "overrides": {
+          "budget_override": 0,
+          "timeout_override": 0
+        },
+        "on_failure": {
+          "may_abort": true,
+          "on_failure": "retry once, then ask a person"
+        }
+      },
+      "files": [
+        {
+          "name": "skills/grill-me/SKILL.md",
+          "content": "# Grill me\n\nAsk one question at a time, most important first. Give a recommended answer with each, and wait for an active yes.\n"
+        }
+      ],
+      "inputs": [
+        {
+          "name": "request",
+          "type": "intent",
+          "required": true
+        },
+        {
+          "name": "feedback",
+          "type": "report",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "spec",
+          "type": "spec"
+        }
+      ],
+      "position": [
+        552,
+        300
+      ]
+    },
+    {
+      "id": "n107",
+      "kind": "gate",
+      "label": "Approve spec",
+      "facets": {
+        "reviewers": {
+          "type": "spec",
+          "approvers": [
+            "operator"
+          ],
+          "required": 1,
+          "no_self": false
+        },
+        "what_they_see": {
+          "question": "Is this what you meant?",
+          "shows": "summary and diff",
+          "reason_required": true
+        },
+        "timing": {
+          "wait_min": 0,
+          "timeout_h": 48,
+          "on_timeout": "ask again"
+        },
+        "record": {
+          "record": "run record"
+        }
+      },
+      "files": [],
+      "inputs": [
+        {
+          "name": "in",
+          "type": "spec",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "approve",
+          "type": "spec"
+        },
+        {
+          "name": "reject",
+          "type": "report"
+        }
+      ],
+      "position": [
+        874,
+        542
+      ]
+    },
+    {
+      "id": "n108",
+      "kind": "agent",
+      "label": "Break down spec",
+      "facets": {
+        "assignment": {
+          "agent": "ada4vgl2",
+          "by_domain": []
+        },
+        "contract": {
+          "done_when": [
+            "Every behaviour lands in exactly one task | task-lint.sh"
+          ]
+        },
+        "brief": {
+          "brief": ""
+        },
+        "job_verification": {},
+        "concurrency": {
+          "instances": "run",
+          "max_parallel": 3,
+          "restart_every": 5
+        },
+        "overrides": {
+          "budget_override": 0,
+          "timeout_override": 0
+        },
+        "on_failure": {
+          "may_abort": true,
+          "on_failure": "retry once, then ask a person"
+        }
+      },
+      "files": [
+        {
+          "name": "skills/domain-cut/SKILL.md",
+          "content": "# Domain cut\n\nUse the module map. A cut that leaves each piece in one domain opens one more queue.\n"
+        }
+      ],
+      "inputs": [
+        {
+          "name": "spec",
+          "type": "spec",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "tasks",
+          "type": "task"
+        }
+      ],
+      "position": [
+        1196,
+        784
+      ]
+    },
+    {
+      "id": "n113",
+      "kind": "subflow",
+      "label": "Coding Building",
+      "facets": {
+        "workflow": {
+          "flow": "wzmbhxj"
+        },
+        "boundary": {
+          "budget": "shares the parent run’s budget",
+          "failure": "ask a person"
+        }
+      },
+      "files": [],
+      "inputs": [
+        {
+          "name": "task",
+          "type": "task",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "landed_change",
+          "type": "change"
+        }
+      ],
+      "position": [
+        1518,
+        1000
+      ]
+    },
+    {
+      "id": "n114",
+      "kind": "end",
+      "label": "Tested change",
+      "facets": {
+        "outcome": {
+          "type": "change",
+          "success": "the artifact arrives and the last check was green"
+        },
+        "publish": {
+          "action": "open a pull request",
+          "notify": [
+            "operator"
+          ]
+        },
+        "cleanup": {
+          "release": "when the run ends",
+          "branches": "after the merge"
+        }
+      },
+      "files": [],
+      "inputs": [
+        {
+          "name": "result",
+          "type": "change",
+          "required": true
+        }
+      ],
+      "outputs": [],
+      "position": [
+        1928,
+        1320
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "id": "e115",
+      "kind": "handoff",
+      "from": "n100.request",
+      "to": "n101.request",
+      "type": "intent",
+      "facets": {
+        "kind": {
+          "kind": "handoff"
+        },
+        "content": {
+          "note": "The request in the person’s own words, plus who asked.",
+          "must": [
+            "goal",
+            "appetite"
+          ]
+        },
+        "delivery": {
+          "guarantee": "at least once, deduplicated by id",
+          "order": "in order"
+        },
+        "capacity": {
+          "queue_limit": 10,
+          "when_full": "make the sender wait"
+        }
+      }
+    },
+    {
+      "id": "e116",
+      "kind": "handoff",
+      "from": "n101.spec",
+      "to": "n107.in",
+      "type": "spec",
+      "facets": {
+        "kind": {
+          "kind": "handoff"
+        },
+        "content": {
+          "note": "A spec the person can approve in one read, without opening code.",
+          "must": [
+            "every behaviour as When…, the system shall…",
+            "one confirmed example per behaviour"
+          ]
+        },
+        "delivery": {
+          "guarantee": "at least once, deduplicated by id",
+          "order": "in order"
+        },
+        "capacity": {
+          "queue_limit": 10,
+          "when_full": "make the sender wait"
+        }
+      }
+    },
+    {
+      "id": "e117",
+      "kind": "handoff",
+      "from": "n107.approve",
+      "to": "n108.spec",
+      "type": "spec",
+      "facets": {
+        "kind": {
+          "kind": "handoff"
+        },
+        "content": {
+          "note": "The frozen spec. It no longer changes in this run.",
+          "must": []
+        },
+        "delivery": {
+          "guarantee": "at least once, deduplicated by id",
+          "order": "in order"
+        },
+        "capacity": {
+          "queue_limit": 10,
+          "when_full": "make the sender wait"
+        }
+      }
+    },
+    {
+      "id": "e118",
+      "kind": "handoff",
+      "from": "n107.reject",
+      "to": "n101.feedback",
+      "type": "report",
+      "facets": {
+        "kind": {
+          "kind": "handoff"
+        },
+        "content": {
+          "note": "What the person disagreed with, in their words.",
+          "must": [
+            "the behaviour ids they rejected"
+          ]
+        },
+        "delivery": {
+          "guarantee": "at least once, deduplicated by id",
+          "order": "in order"
+        },
+        "retry": {
+          "max_attempts": 2,
+          "backoff": "none",
+          "on_exhausted": "ask a person"
+        },
+        "capacity": {
+          "queue_limit": 10,
+          "when_full": "make the sender wait"
+        }
+      }
+    },
+    {
+      "id": "e119",
+      "kind": "dispatch",
+      "from": "n108.tasks",
+      "to": "n113.task",
+      "type": "task",
+      "facets": {
+        "kind": {
+          "kind": "dispatch"
+        },
+        "content": {
+          "note": "One task per unit of work, each inside one domain.",
+          "must": [
+            "behaviour ids",
+            "domain",
+            "reference kind"
+          ]
+        },
+        "dispatch": {
+          "spawn": "one per item",
+          "max_live": 4,
+          "context": "a fresh context: only the brief",
+          "workspace": "its own worktree",
+          "join": "waits and collects the result",
+          "on_stuck": "kill it and dispatch again once"
+        },
+        "capacity": {
+          "queue_limit": 10,
+          "when_full": "make the sender wait"
+        }
+      }
+    },
+    {
+      "id": "e120",
+      "kind": "handoff",
+      "from": "n113.landed_change",
+      "to": "n114.result",
+      "type": "change",
+      "facets": {
+        "kind": {
+          "kind": "handoff"
+        },
+        "content": {
+          "note": "",
+          "must": []
+        },
+        "delivery": {
+          "guarantee": "at least once, deduplicated by id",
+          "order": "in order"
+        },
+        "capacity": {
+          "queue_limit": 10,
+          "when_full": "make the sender wait"
+        }
+      }
+    }
+  ],
+  "subflows": [
+    {
+      "id": "wzmbhxj",
+      "name": "Coding Building",
+      "settings": {
+        "runs": {
+          "concurrency": "queue the new run",
+          "max_parallel": 4,
+          "run_timeout_h": 8
+        },
+        "budget": {
+          "budget_tokens": 3000000,
+          "on_budget": "pause and ask a person"
+        },
+        "record": {
+          "audit": "every message",
+          "retention": "run record (90 days)"
+        }
+      },
+      "nodes": [
+        {
+          "id": "n100",
+          "kind": "trigger",
+          "label": "Task",
+          "facets": {
+            "trigger": {
+              "type": "task",
+              "on": "manual"
+            },
+            "guard": {
+              "started_by": "parent workflow",
+              "input_fields": [
+                "goal",
+                "appetite"
+              ],
+              "dedupe": "tracker issue"
+            }
+          },
+          "files": [],
+          "inputs": [],
+          "outputs": [
+            {
+              "name": "request",
+              "type": "task"
+            }
+          ],
+          "position": [
+            230,
+            84
+          ]
+        },
+        {
+          "id": "n119",
+          "kind": "agent",
+          "label": "Brief the queue",
+          "facets": {
+            "assignment": {
+              "agent": "ad8xm2uo",
+              "by_domain": []
+            },
+            "contract": {
+              "done_when": [
+                "Each brief names one ticket and its domain | task-lint.sh"
+              ]
+            },
+            "brief": {
+              "brief": "Section 4 of PAD: one owner per domain queue, restarted every few tickets."
+            },
+            "job_verification": {},
+            "concurrency": {
+              "instances": "domain queue",
+              "queue_mode": "serial inside a queue, parallel across queues",
+              "max_parallel": 4,
+              "restart_every": 5
+            },
+            "overrides": {
+              "budget_override": 0,
+              "timeout_override": 0
+            },
+            "on_failure": {
+              "may_abort": true,
+              "on_failure": "retry once, then ask a person"
+            }
+          },
+          "files": [],
+          "inputs": [
+            {
+              "name": "task",
+              "type": "task",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "briefed",
+              "type": "task"
+            }
+          ],
+          "position": [
+            552,
+            300
+          ]
+        },
+        {
+          "id": "n101",
+          "kind": "agent",
+          "label": "Build ticket",
+          "facets": {
+            "assignment": {
+              "agent": "ad29eh02",
+              "by_domain": [
+                "firmware: Firmware builder"
+              ]
+            },
+            "contract": {
+              "done_when": [
+                "Evidence was red, then green | Submit check",
+                "The diff stays inside the ticket’s domain | Submit check",
+                "Holdout tests pass on the merged tree | Ticket gate"
+              ]
+            },
+            "brief": {
+              "brief": "You are building one ticket from a domain queue. Read the brief from the queue owner, then work only inside that domain."
+            },
+            "job_verification": {},
+            "concurrency": {
+              "instances": "message",
+              "max_parallel": 3
+            },
+            "overrides": {
+              "budget_override": 0,
+              "timeout_override": 0
+            },
+            "on_failure": {
+              "may_abort": true,
+              "on_failure": "retry once, then ask a person"
+            }
+          },
+          "files": [
+            {
+              "name": "skills/red-first/SKILL.md",
+              "content": "# Red first\n\nBefore writing code, prove each example test fails **on its assertion**, not on an import error.\n\n1. Run only the new tests.\n2. Read the failure line.\n3. If it fails for the wrong reason, fix the test, not the code.\n"
+            },
+            {
+              "name": "scripts/run-new-tests.sh",
+              "content": "#!/usr/bin/env bash\n# Runs only the tests this task added, through the runner adapter.\nset -euo pipefail\npad-test.sh --only \"$(git diff --name-only HEAD~1 -- tests/)\"\n"
+            },
+            {
+              "name": "config/limits.yaml",
+              "content": "max_files_changed: 12\nstop_on_red_regression: true\n"
+            }
+          ],
+          "inputs": [
+            {
+              "name": "task",
+              "type": "task",
+              "required": true
+            },
+            {
+              "name": "failures",
+              "type": "report",
+              "required": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "type": "change"
+            },
+            {
+              "name": "event",
+              "type": "tracker_event"
+            }
+          ],
+          "position": [
+            874,
+            1242
+          ]
+        },
+        {
+          "id": "n131",
+          "kind": "check",
+          "label": "Submit check",
+          "facets": {
+            "command": {
+              "type": "change",
+              "command": "submit-check.sh --cheat-lint --scope --locked-evidence",
+              "via": "its own command",
+              "env": []
+            },
+            "verdict": {
+              "pass_when": "exit code is 0",
+              "report": "failing test ids and messages"
+            },
+            "resources": {
+              "size": "small",
+              "timeout_s": 60,
+              "cpus": 2,
+              "memory_gb": 4,
+              "network": "off",
+              "needs": []
+            },
+            "flakiness": {
+              "rerun": 1,
+              "flip": "flaky: logged, blocks nothing",
+              "cache": "same input version and command"
+            }
+          },
+          "files": [],
+          "inputs": [
+            {
+              "name": "in",
+              "type": "change",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "pass",
+              "type": "change"
+            },
+            {
+              "name": "fail",
+              "type": "report"
+            }
+          ],
+          "position": [
+            1196,
+            1000
+          ]
+        },
+        {
+          "id": "n110",
+          "kind": "agent",
+          "label": "Post ticket updates",
+          "facets": {
+            "assignment": {
+              "agent": "ade4aupg",
+              "by_domain": []
+            },
+            "contract": {
+              "done_when": [
+                "Every event is delivered once, by id | trackers/jira"
+              ]
+            },
+            "brief": {
+              "brief": "Deliver events from the build station only. Ignore anything without a ticket id."
+            },
+            "job_verification": {},
+            "concurrency": {
+              "instances": "run",
+              "max_parallel": 3,
+              "restart_every": 5
+            },
+            "overrides": {
+              "budget_override": 0,
+              "timeout_override": 0
+            },
+            "on_failure": {
+              "may_abort": true,
+              "on_failure": "retry once, then ask a person"
+            }
+          },
+          "files": [],
+          "inputs": [
+            {
+              "name": "event",
+              "type": "tracker_event",
+              "required": true
+            }
+          ],
+          "outputs": [],
+          "position": [
+            1196,
+            516
+          ]
+        },
+        {
+          "id": "n124",
+          "kind": "agent",
+          "label": "Write holdout tests",
+          "facets": {
+            "assignment": {
+              "agent": "adp1s07s",
+              "by_domain": []
+            },
+            "contract": {
+              "done_when": [
+                "Every ADDED or MODIFIED behaviour has a holdout test | Red check",
+                "Each holdout fails on the red commit | Red check"
+              ]
+            },
+            "brief": {
+              "brief": "Run beside the builders, not after them. A ticket whose holdouts are not ready waits at the gate."
+            },
+            "job_verification": {},
+            "concurrency": {
+              "instances": "run",
+              "max_parallel": 3,
+              "restart_every": 5
+            },
+            "overrides": {
+              "budget_override": 0,
+              "timeout_override": 0
+            },
+            "on_failure": {
+              "may_abort": true,
+              "on_failure": "retry once, then ask a person"
+            }
+          },
+          "files": [],
+          "inputs": [
+            {
+              "name": "task",
+              "type": "task",
+              "required": true
+            },
+            {
+              "name": "feedback",
+              "type": "report",
+              "required": false
+            },
+            {
+              "name": "evidence",
+              "type": "change",
+              "required": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "tests",
+              "type": "holdout_tests"
+            }
+          ],
+          "position": [
+            1196,
+            732
+          ]
+        },
+        {
+          "id": "n130",
+          "kind": "check",
+          "label": "Red check",
+          "facets": {
+            "command": {
+              "type": "holdout_tests",
+              "command": "red-check.sh --task \"$TASK\"",
+              "via": "the runner adapter",
+              "env": []
+            },
+            "verdict": {
+              "pass_when": "exit code is 0",
+              "report": "failing test ids and messages"
+            },
+            "resources": {
+              "size": "small",
+              "timeout_s": 60,
+              "cpus": 2,
+              "memory_gb": 4,
+              "network": "off",
+              "needs": []
+            },
+            "flakiness": {
+              "rerun": 1,
+              "flip": "flaky: logged, blocks nothing",
+              "cache": "same input version and command"
+            }
+          },
+          "files": [],
+          "inputs": [
+            {
+              "name": "in",
+              "type": "holdout_tests",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "pass",
+              "type": "holdout_tests"
+            },
+            {
+              "name": "fail",
+              "type": "report"
+            }
+          ],
+          "position": [
+            1518,
+            1000
+          ]
+        },
+        {
+          "id": "n132",
+          "kind": "script",
+          "label": "Stage for gate",
+          "facets": {
+            "contract": {
+              "deterministic": true
+            },
+            "command": {
+              "command": "holdout.sh release --task \"$TASK\"",
+              "timeout_s": 60,
+              "needs": []
+            },
+            "side_effects": {
+              "creates": "files or refs, registered for Clean up",
+              "idempotent": true
+            }
+          },
+          "files": [],
+          "inputs": [
+            {
+              "name": "candidate",
+              "type": "change",
+              "required": true
+            },
+            {
+              "name": "holdouts",
+              "type": "holdout_tests",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "staged",
+              "type": "change"
+            }
+          ],
+          "position": [
+            1840,
+            1000
+          ]
+        },
+        {
+          "id": "n108",
+          "kind": "check",
+          "label": "Ticket gate",
+          "facets": {
+            "command": {
+              "type": "change",
+              "command": "gate.sh --affected --holdouts --shuffle 3",
+              "via": "the runner adapter",
+              "env": []
+            },
+            "verdict": {
+              "pass_when": "exit code is 0",
+              "report": "failing test ids and messages"
+            },
+            "resources": {
+              "size": "medium",
+              "timeout_s": 300,
+              "cpus": 2,
+              "memory_gb": 4,
+              "network": "off",
+              "needs": [
+                "test-postgres"
+              ]
+            },
+            "flakiness": {
+              "rerun": 1,
+              "flip": "flaky: logged, blocks nothing",
+              "cache": "same input version and command"
+            }
+          },
+          "files": [],
+          "inputs": [
+            {
+              "name": "in",
+              "type": "change",
+              "required": true
+            }
+          ],
+          "outputs": [
+            {
+              "name": "pass",
+              "type": "change"
+            },
+            {
+              "name": "fail",
+              "type": "report"
+            }
+          ],
+          "position": [
+            2162,
+            1000
+          ]
+        },
+        {
+          "id": "n109",
+          "kind": "end",
+          "label": "Landed change",
+          "facets": {
+            "outcome": {
+              "type": "change",
+              "success": "the artifact arrives and the last check was green"
+            },
+            "publish": {
+              "action": "open a pull request",
+              "notify": [
+                "operator"
+              ]
+            },
+            "cleanup": {
+              "release": "when the run ends",
+              "branches": "after the merge"
+            }
+          },
+          "files": [],
+          "inputs": [
+            {
+              "name": "result",
+              "type": "change",
+              "required": true
+            }
+          ],
+          "outputs": [],
+          "position": [
+            2484,
+            1484
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "e138",
+          "kind": "dispatch",
+          "from": "n100.request",
+          "to": "n119.task",
+          "type": "task",
+          "facets": {
+            "kind": {
+              "kind": "dispatch"
+            },
+            "content": {
+              "note": "A task waiting for its domain queue.",
+              "must": []
+            },
+            "dispatch": {
+              "spawn": "one per domain",
+              "max_live": 4,
+              "context": "a fresh context: only the brief",
+              "workspace": "read-only",
+              "join": "moves on (fire and forget)",
+              "on_stuck": "kill it and dispatch again once"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e139",
+          "kind": "dispatch",
+          "from": "n100.request",
+          "to": "n124.task",
+          "type": "task",
+          "facets": {
+            "kind": {
+              "kind": "dispatch"
+            },
+            "content": {
+              "note": "The same task, so tests can be written before the builder finishes.",
+              "must": [
+                "behaviour ids"
+              ]
+            },
+            "dispatch": {
+              "spawn": "one",
+              "max_live": 1,
+              "context": "a fresh context: only the brief",
+              "workspace": "its own worktree",
+              "join": "moves on (fire and forget)",
+              "on_stuck": "kill it and dispatch again once"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e140",
+          "kind": "dispatch",
+          "from": "n119.briefed",
+          "to": "n101.task",
+          "type": "task",
+          "facets": {
+            "kind": {
+              "kind": "dispatch"
+            },
+            "content": {
+              "note": "One builder per ticket, fresh each time. The brief is everything it knows.",
+              "must": [
+                "ticket id",
+                "domain",
+                "reading list",
+                "files it may touch"
+              ]
+            },
+            "dispatch": {
+              "spawn": "one per item",
+              "max_live": 1,
+              "context": "a fresh context: only the brief",
+              "workspace": "its own worktree",
+              "join": "waits and collects the result",
+              "on_stuck": "kill it and dispatch again once"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e141",
+          "kind": "handoff",
+          "from": "n101.change",
+          "to": "n131.in",
+          "type": "change",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "A red commit with the evidence, then the green commit with the code.",
+              "must": [
+                "locked evidence commit",
+                "code commit"
+              ]
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e142",
+          "kind": "message",
+          "from": "n101.event",
+          "to": "n110.event",
+          "type": "tracker_event",
+          "facets": {
+            "kind": {
+              "kind": "message"
+            },
+            "content": {
+              "note": "One line per state change, for the ticket.",
+              "must": [
+                "ticket id",
+                "event id"
+              ]
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e143",
+          "kind": "handoff",
+          "from": "n131.pass",
+          "to": "n132.candidate",
+          "type": "change",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "",
+              "must": []
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e144",
+          "kind": "handoff",
+          "from": "n131.fail",
+          "to": "n101.failures",
+          "type": "report",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "Which cheat or scope rule failed, and where.",
+              "must": [
+                "rule name",
+                "file and line"
+              ]
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "retry": {
+              "max_attempts": 2,
+              "backoff": "none",
+              "on_exhausted": "ask a person"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e145",
+          "kind": "handoff",
+          "from": "n124.tests",
+          "to": "n130.in",
+          "type": "holdout_tests",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "",
+              "must": []
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e146",
+          "kind": "handoff",
+          "from": "n130.pass",
+          "to": "n132.holdouts",
+          "type": "holdout_tests",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "",
+              "must": []
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e147",
+          "kind": "handoff",
+          "from": "n130.fail",
+          "to": "n124.feedback",
+          "type": "report",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "Holdouts that passed on the red commit, so they test nothing.",
+              "must": [
+                "test ids"
+              ]
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "retry": {
+              "max_attempts": 2,
+              "backoff": "none",
+              "on_exhausted": "ask a person"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e148",
+          "kind": "handoff",
+          "from": "n132.staged",
+          "to": "n108.in",
+          "type": "change",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "",
+              "must": []
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e149",
+          "kind": "handoff",
+          "from": "n108.pass",
+          "to": "n109.result",
+          "type": "change",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "",
+              "must": []
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e150",
+          "kind": "handoff",
+          "from": "n108.fail",
+          "to": "n101.failures",
+          "type": "report",
+          "facets": {
+            "kind": {
+              "kind": "handoff"
+            },
+            "content": {
+              "note": "Failing behaviour ids and messages. Never the holdout code.",
+              "must": [
+                "behaviour id",
+                "message"
+              ]
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "retry": {
+              "max_attempts": 3,
+              "backoff": "none",
+              "on_exhausted": "ask a person"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e151",
+          "kind": "ask",
+          "from": "n101.@ctl",
+          "to": "n119.@ctl",
+          "type": null,
+          "facets": {
+            "kind": {
+              "kind": "ask"
+            },
+            "content": {
+              "note": "Questions about the brief or the domain. The owner answers or asks the orchestrator.",
+              "must": []
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        },
+        {
+          "id": "e153",
+          "kind": "read",
+          "from": "n101.change",
+          "to": "n124.evidence",
+          "type": "change",
+          "facets": {
+            "kind": {
+              "kind": "read"
+            },
+            "content": {
+              "note": "The suite owner may read the evidence for edge cases. It never copies those tests.",
+              "must": []
+            },
+            "delivery": {
+              "guarantee": "at least once, deduplicated by id",
+              "order": "in order"
+            },
+            "capacity": {
+              "queue_limit": 10,
+              "when_full": "make the sender wait"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

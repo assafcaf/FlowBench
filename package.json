@@ -1,0 +1,32 @@
+{
+  "name": "flowbench-compiler",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Compile a FlowBench workflow into a Claude Code harness and dress repositories with it",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "lint": "eslint .",
+    "test": "vitest run --config vitest.workspace.ts",
+    "golden": "vitest run --config vitest.workspace.ts --passWithNoTests golden",
+    "golden:update": "UPDATE_GOLDEN=1 vitest run --config vitest.workspace.ts --passWithNoTests golden",
+    "e2e": "if [ -d tests/e2e ]; then vitest run --root tests/e2e; else echo 'e2e: tests/e2e does not exist yet, skipped'; fi",
+    "gate": "npm run typecheck && npm run lint && npm test && npm run golden && npm run e2e"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "@types/node": "^22.20.7",
+    "eslint": "^9.39.5",
+    "tsx": "^4.23.15",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2"
+  }
+}

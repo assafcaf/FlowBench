@@ -1,0 +1,138 @@
+import { describe, expect, it } from 'vitest';
+import type { AgentStep, Connection, WorkflowFile } from '@flowbench/schema';
+import { validate } from '../../src/index.js';
+import { mini, padLike } from './helpers.js';
+
+const rules = (f: unknown) => validate(f).map((d) => d.rule);
+const base = () => {
+  const f = mini();
+  f.workflows[0]!.connections.find((c) => c.id === 'c4')!.maxAttempts = 3;
+  return f;
+};
+const conn = (f: WorkflowFile, id: string, wi = 0) => f.workflows[wi]!.connections.find((c) => c.id === id) as Connection;
+
+describe('rule edges beyond the fixtures', () => {
+  it('the base is valid', () => expect(validate(base())).toEqual([]));
+
+  it('C2: out of range', () => {
+    const f = base();
+    conn(f, 'c4').maxAttempts = 25;
+    expect(validate(f)[0]!.message).toBe('The loop from "Approve plan" back to "Plan" allows 25 attempts. Set a whole number from 1 to 20.');
+  });
+
+  it('F9: fanOut out of range; C21: attempts on a handoff', () => {
+    const f = base();
+    Object.assign(conn(f, 'c1'), { kind: 'dispatch', fanOut: 20 });
+    expect(rules(f)).toEqual(['F9']);
+    const g = base();
+    conn(g, 'c1').maxAttempts = 2;
+    expect(rules(g)).toEqual(['C21']);
+  });
+
+  it('C22: two connections on one decision', () => {
+    const f = base();
+    f.workflows[0]!.connections.push({ id: 'c9', kind: 'handoff', from: { step: 'approve', port: 'approve' }, to: { step: 'done', port: 'plan' } });
+    expect(validate(f).map((d) => d.message)).toEqual(['Decision "approve" of "Approve plan" has 2 connections. Keep one.']);
+  });
+
+  it('C13: an after with ports, a handoff without one', () => {
+    const f = base();
+    f.workflows[0]!.connections.push({ id: 'c9', kind: 'after', from: { step: 'start', port: 'ticket' }, to: { step: 'plan' } });
+    expect(rules(f)).toEqual(['C13']);
+    const g = base();
+    delete conn(g, 'c2').to.port;
+    expect(rules(g)).toEqual(['C13', 'C12']); // the gate's input is then unfed too
+  });
+
+  it('C26: no End, a nested workflow with a manual trigger', () => {
+    const f = base();
+    const wf = f.workflows[0]!;
+    wf.steps = wf.steps.filter((s) => s.id !== 'done');
+    wf.connections = wf.connections.filter((c) => c.id !== 'c3');
+    expect(rules(f)).toContain('C26');
+    expect(validate(f).find((d) => d.rule === 'C26')!.message).toBe('Workflow "Ship a ticket" has no End. Add an End block and connect it.');
+    const p = padLike();
+    (p.workflows[1]!.steps[0] as { on: string }).on = 'manual';
+    expect(rules(p)).toEqual(['C26']);
+  });
+
+  it('F3/F4: a namespace clears the clash', () => {
+    const f = base();
+    f.library.skills.push({ name: 'start', description: 'x', instructions: 'y' });
+    f.library.agents[0]!.skills = ['start'];
+    expect(rules(f)).toEqual(['F3']);
+    f.harness.namespace = 'fb-';
+    // namespaced skill and command still collide (both get the prefix)
+    expect(rules(f)).toEqual(['F3']);
+    (f.workflows[0]!.steps[0] as { command?: string }).command = 'ship';
+    expect(rules(f)).toEqual([]);
+    const g = base();
+    (g.workflows[0]!.steps[0] as { command?: string }).command = 'review';
+    expect(rules(g)).toEqual(['F4']);
+  });
+
+  it('F10: a dispatched agent that dispatches keeps the Agent tool', () => {
+    const p = padLike();
+    const build = p.workflows[1]!;
+    build.steps.push({ id: 'helper', kind: 'agent', name: 'Helper', agent: 'planner', task: 'Help.', inputs: [{ name: 'change', artifact: 'diff' }] });
+    p.library.agents.find((a) => a.name === 'owner')!.disallowedTools = ['Agent'];
+    build.connections.push({ id: 'n9', kind: 'dispatch', from: { step: 'implement', port: 'change' }, to: { step: 'helper', port: 'change' } });
+    build.connections.push({ id: 'n10', kind: 'after', from: { step: 'helper' }, to: { step: 'finish' } });
+    expect(validate(p).map((d) => d.message)).toEqual(['"Implement" dispatches "Helper", but agent "owner" disallows the Agent tool. Remove Agent from its disallowed tools.']);
+  });
+
+  it('F12: a judge that runs before the step', () => {
+    const p = padLike();
+    (p.workflows[0]!.steps.find((s) => s.id === 'plan') as AgentStep).doneWhen![0]!.judgedBy = 'approve-spec';
+    expect(validate(p).map((d) => d.message)).toEqual(['"Plan" is judged by "Approve spec", which runs before it. Pick a check or gate that comes after.']);
+  });
+
+  it('C4: compile param without value, target param in a script body', () => {
+    const p = padLike();
+    delete p.params![1]!.value;
+    expect(rules(p)).toEqual(['C4']);
+    const q = padLike();
+    q.library.scripts[0]!.body += 'echo {{test_command}}\n';
+    expect(validate(q).map((d) => d.rule)).toEqual(['C4']);
+  });
+
+  it('F13: "..", .claude/, .work/runs without {run}', () => {
+    for (const path of ['../plan.md', '.claude/plan.md', '.work/runs/plan.md']) {
+      const f = base();
+      f.library.artifacts[1]!.path = path;
+      expect(rules(f), path).toEqual(['F13']);
+    }
+  });
+
+  it('F15: hook events; MCP tools and Agent(...) forms are fine', () => {
+    const p = padLike();
+    const owner = p.library.agents.find((a) => a.name === 'owner')!;
+    owner.tools = [...owner.tools!, 'mcp__github__create_pull_request', 'Agent(helper)'];
+    expect(validate(p)).toEqual([]);
+    owner.hooks![0]!.event = 'BeforeTool';
+    expect(rules(p)).toEqual(['F15']);
+  });
+
+  it('F1: unknown port, unknown step, unknown workflow root', () => {
+    const f = base();
+    conn(f, 'c2').from.port = 'plna';
+    expect(validate(f).filter((d) => d.level === 'error').map((d) => d.message)).toEqual(['Connection c2 starts at port "plna" of "Plan", which has no such output. Pick one of: "plan".']);
+    const g = base();
+    g.root = 'nope';
+    expect(rules(g)).toContain('F1');
+  });
+
+  it('S0 stops before the semantic rules', () => {
+    expect(rules({ format: 'flowbench.workflow/v1' })).toEqual(expect.arrayContaining(['S0']));
+    expect(new Set(rules({ format: 'flowbench.workflow/v1' }))).toEqual(new Set(['S0']));
+  });
+
+  it('sorts errors first, then by workflow and step order', () => {
+    const f = base();
+    f.library.agents[0]!.tools = ['Grepp'];
+    conn(f, 'c4').maxAttempts = 0;
+    (f.workflows[0]!.steps[1] as AgentStep).agent = 'nobody';
+    const d = validate(f);
+    expect(d.map((x) => [x.rule, x.level])).toEqual([['F1', 'error'], ['C2', 'error'], ['F15', 'warning']]);
+  });
+});

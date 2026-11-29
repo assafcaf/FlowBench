@@ -1,0 +1,24 @@
+{
+  "name": "@flowbench/schema",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The flowbench.workflow/v1 contract: TS types, zod schema, JSON Schema, parseWorkflow",
+  "exports": {
+    ".": "./src/index.ts",
+    "./workflow.schema.json": "./workflow.schema.json"
+  },
+  "files": [
+    "src",
+    "workflow.schema.json"
+  ],
+  "scripts": {
+    "schema": "tsx scripts/gen-schema.ts",
+    "fixtures": "tsx scripts/gen-invalid-fixtures.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

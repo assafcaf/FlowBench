@@ -1,0 +1,138 @@
+/** Content rules: C24, F12, C4, F13, F14, F15, F16. */
+import type { DiagnosticTarget } from '@flowbench/schema';
+import { downstreamOf } from '../graph/index.js';
+import { paramRefs } from '../text/params.js';
+import { HOOK_EVENTS, KNOWN_TOOLS, MODEL_ALIASES, MODEL_ID_RE } from './rules.js';
+import { stepAt, type Ctx } from './context.js';
+
+export function checkContent(ctx: Ctx): void {
+  const { file } = ctx;
+
+  for (const { wf, wi, g } of ctx.workflows()) {
+    for (const s of g.steps) {
+      // C24
+      if (s.kind === 'script') {
+        for (const key of Object.keys(s.writes ?? {})) {
+          if (!(s.outputs ?? []).some((p) => p.name === key)) {
+            ctx.report('C24', stepAt(wf, wi, s, `/writes/${key}`), `"${s.name}" writes "${key}", which is not one of its outputs.`);
+          }
+        }
+      }
+      // F12
+      if (s.kind === 'agent') {
+        const after = downstreamOf(g, s.id);
+        (s.doneWhen ?? []).forEach((d, j) => {
+          if (d.judgedBy === undefined) return;
+          const judge = g.byId.get(d.judgedBy);
+          if (!judge) return; // F1
+          const at = stepAt(wf, wi, s, `/doneWhen/${j}/judgedBy`);
+          if (judge.kind !== 'check' && judge.kind !== 'gate') {
+            ctx.report('F12', at, `"${s.name}" is judged by "${judge.name}", which is not a check or gate. Pick a check or gate that comes after.`);
+          } else if (!after.has(judge.id)) {
+            ctx.report('F12', at, `"${s.name}" is judged by "${judge.name}", which runs before it. Pick a check or gate that comes after.`);
+          }
+        });
+      }
+      // F16 (warning)
+      if (s.kind === 'trigger' && ctx.isRoot(wf) && (s.on === 'schedule' || s.on === 'event')) {
+        const how = s.on === 'schedule' ? 'on a schedule' : 'on an event';
+        ctx.report('F16', stepAt(wf, wi, s, '/on'), `Trigger "${s.name}" runs ${how}; this version makes it a manual command /${ctx.ns}${s.command ?? s.id}.`);
+      }
+    }
+  }
+
+  checkParams(ctx);
+
+  // F13: artifact paths.
+  file.library.artifacts.forEach((art, i) => {
+    const p = art.path;
+    if (p === undefined) return;
+    const at: DiagnosticTarget = { entity: { kind: 'artifact', name: art.name }, pointer: `/library/artifacts/${i}/path` };
+    const example = `.work/runs/{run}/${art.name}.${art.format === 'json' ? 'json' : 'md'}`;
+    const segs = p.split(/[\\/]/);
+    if (/^([A-Za-z]:)?[\\/]/.test(p) || p.startsWith('~')) {
+      ctx.report('F13', at, `Artifact "${art.name}" has path "${p}". Use a repo-relative path such as ${example}.`);
+    } else if (segs.includes('..')) {
+      ctx.report('F13', at, `Artifact "${art.name}" has path "${p}", which leaves the repository. Remove "..", e.g. ${example}.`);
+    } else if (segs[0] === '.claude' || (segs[0] === '.' && segs[1] === '.claude')) {
+      ctx.report('F13', at, `Artifact "${art.name}" has path "${p}"; .claude/ belongs to the harness. Use a path such as ${example}.`);
+    } else if (/^(\.\/)?\.work\/runs\//.test(p) && !p.includes('{run}')) {
+      ctx.report('F13', at, `Artifact "${art.name}" lives under .work/runs/ but its path "${p}" has no {run}, so runs would overwrite each other. Add {run}.`);
+    }
+  });
+
+  // F14, F15
+  const known = (t: string) => t.startsWith('mcp__') || KNOWN_TOOLS.includes(t.replace(/\(.*$/s, '').trim());
+  file.library.agents.forEach((ag, i) => {
+    const at = (tail: string): DiagnosticTarget => ({ entity: { kind: 'agent', name: ag.name }, pointer: `/library/agents/${i}${tail}` });
+    if (ag.model !== undefined && !MODEL_ALIASES.includes(ag.model) && !MODEL_ID_RE.test(ag.model)) {
+      ctx.report('F14', at('/model'), `Agent "${ag.name}" uses model "${ag.model}". Pick sonnet, opus, haiku, inherit or a claude- model id.`);
+    }
+    for (const key of ['tools', 'disallowedTools'] as const) {
+      (ag[key] ?? []).forEach((t, j) => {
+        if (!known(t)) ctx.report('F15', at(`/${key}/${j}`), `Agent "${ag.name}" lists tool "${t}", which Claude Code does not have.`);
+      });
+    }
+    (ag.hooks ?? []).forEach((h, j) => {
+      if (!HOOK_EVENTS.includes(h.event)) ctx.report('F15', at(`/hooks/${j}/event`), `A hook of agent "${ag.name}" listens to "${h.event}", which is not a Claude Code hook event.`);
+    });
+  });
+  file.library.skills.forEach((sk, i) => {
+    (sk.allowedTools ?? []).forEach((t, j) => {
+      if (!known(t)) ctx.report('F15', { entity: { kind: 'skill', name: sk.name }, pointer: `/library/skills/${i}/allowedTools/${j}` }, `Skill "${sk.name}" allows tool "${t}", which Claude Code does not have.`);
+    });
+  });
+}
+
+/** C4: params. */
+function checkParams(ctx: Ctx): void {
+  const { file } = ctx;
+  (file.params ?? []).forEach((p, i) => {
+    if (p.scope === 'compile' && p.value === undefined) {
+      ctx.report('C4', { entity: { kind: 'param', name: p.name }, pointer: `/params/${i}/value` }, `Param "${p.name}" is set at compile time but has no value. Give it a value.`);
+    }
+  });
+
+  const scan = (text: string | undefined, label: string, at: DiagnosticTarget) => {
+    if (!text) return;
+    for (const name of paramRefs(text)) {
+      if (!ctx.params.has(name)) ctx.report('C4', { ...at, entity: at.entity ?? { kind: 'param', name } }, `${label} uses {{${name}}}, which is not a param. Add it under Params.`);
+    }
+  };
+  const lib = file.library;
+  lib.agents.forEach((x, i) => {
+    const at = { entity: { kind: 'agent' as const, name: x.name } };
+    scan(x.description, `The description of agent "${x.name}"`, { ...at, pointer: `/library/agents/${i}/description` });
+    scan(x.system, `The system prompt of agent "${x.name}"`, { ...at, pointer: `/library/agents/${i}/system` });
+  });
+  lib.skills.forEach((x, i) => {
+    const at = { entity: { kind: 'skill' as const, name: x.name } };
+    scan(x.description, `The description of skill "${x.name}"`, { ...at, pointer: `/library/skills/${i}/description` });
+    scan(x.instructions, `Skill "${x.name}"`, { ...at, pointer: `/library/skills/${i}/instructions` });
+  });
+  lib.rules.forEach((x, i) => scan(x.text, `Rule "${x.name}"`, { entity: { kind: 'rule', name: x.name }, pointer: `/library/rules/${i}/text` }));
+  lib.artifacts.forEach((x, i) => scan(x.template, `The template of artifact "${x.name}"`, { entity: { kind: 'artifact', name: x.name }, pointer: `/library/artifacts/${i}/template` }));
+  lib.scripts.forEach((x, i) => {
+    const at: DiagnosticTarget = { entity: { kind: 'script', name: x.name }, pointer: `/library/scripts/${i}/body` };
+    scan(x.body, `Script "${x.name}"`, at);
+    for (const name of paramRefs(x.body)) {
+      if (ctx.params.get(name)?.scope === 'target') {
+        ctx.report('C4', at, `Script "${x.name}" uses {{${name}}}, which is set per repository. Read it with \`bash .claude/flowbench/bin/fb.sh config ${name}\` instead.`);
+      }
+    }
+  });
+
+  for (const { wf, wi, g } of ctx.workflows()) {
+    for (const s of g.steps) {
+      const at = (tail: string) => stepAt(wf, wi, s, tail);
+      scan(s.description, `The description of "${s.name}"`, at('/description'));
+      if (s.kind === 'agent') {
+        scan(s.task, `Task of "${s.name}"`, at('/task'));
+        (s.doneWhen ?? []).forEach((d, j) => scan(d.text, `A done-when of "${s.name}"`, at(`/doneWhen/${j}/text`)));
+      }
+      if (s.kind === 'script' || s.kind === 'check') (s.args ?? []).forEach((x, j) => scan(x, `An argument of "${s.name}"`, at(`/args/${j}`)));
+      if (s.kind === 'gate') scan(s.question, `The question of "${s.name}"`, at('/question'));
+      if (s.kind === 'end') scan(s.deliver, `What "${s.name}" delivers`, at('/deliver'));
+    }
+  }
+}

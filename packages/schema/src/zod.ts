@@ -1,0 +1,290 @@
+/**
+ * @flowbench/schema · zod.ts — the runtime mirror of types.ts §1 (workflow input).
+ *
+ * Only shape is checked here (rule S0): field names, field types, enums and slug patterns.
+ * Everything the validation rules of docs/04-architecture.md §3 judge (unknown references,
+ * ranges such as maxAttempts 1–20, paths, models, wiring) is deliberately left to
+ * @flowbench/core's validate(), so each rule keeps its own id and message.
+ *
+ * Objects are strict: an unknown key is an S0 error (catches typos such as "maxAttempt").
+ */
+import { z } from 'zod';
+import type {
+  AgentDef,
+  AgentStep,
+  ArtifactType,
+  BundledFile,
+  CheckStep,
+  Connection,
+  DoneWhen,
+  EndStep,
+  GateStep,
+  HarnessMeta,
+  HookDef,
+  Layout,
+  Library,
+  ModelRef,
+  Param,
+  PermissionSet,
+  Port,
+  PortRef,
+  RuleDef,
+  ScriptDef,
+  ScriptStep,
+  SkillDef,
+  Step,
+  TriggerStep,
+  Workflow,
+  WorkflowFile,
+  WorkflowStep,
+} from './types.js';
+import { WORKFLOW_FORMAT } from './types.js';
+
+export const SLUG_RE = /^[a-z][a-z0-9-]{0,47}$/;
+export const PORT_RE = /^[a-z][a-z0-9_]{0,31}$/;
+/** Semver 2.0.0 (no leading "v"). */
+export const SEMVER_RE =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+/** Namespace prefix: empty, or a slug start that may end in a dash ("fb-"). */
+/** Param names: a slug that may also use underscores ("test_command", as in the docs' examples);
+ *  they appear as {{name}} in text and as shell variable names in config.env. */
+export const PARAM_RE = /^[a-z][a-z0-9_-]{0,47}$/;
+export const NAMESPACE_RE = /^(?:[a-z][a-z0-9-]{0,23})?$/;
+
+const slug = () => z.string().regex(SLUG_RE, 'must be a slug: lower-case letters, digits and dashes, starting with a letter');
+const portName = () =>
+  z.string().regex(PORT_RE, 'must be a port name: lower-case letters, digits and underscores, starting with a letter');
+
+export const BundledFileSchema = z.strictObject({
+  path: z.string().min(1),
+  content: z.string(),
+  executable: z.boolean().optional(),
+}) satisfies z.ZodType<BundledFile>;
+
+/** Any string; the known aliases are documented in types.ts, F14 judges the rest. */
+export const ModelRefSchema = z.string() as unknown as z.ZodType<ModelRef, ModelRef>;
+
+export const PermissionSetSchema = z.strictObject({
+  allow: z.array(z.string()).optional(),
+  ask: z.array(z.string()).optional(),
+  deny: z.array(z.string()).optional(),
+}) satisfies z.ZodType<PermissionSet>;
+
+export const HookDefSchema = z.strictObject({
+  event: z.string().min(1),
+  matcher: z.string().optional(),
+  script: slug(),
+}) satisfies z.ZodType<HookDef>;
+
+export const AgentDefSchema = z.strictObject({
+  name: slug(),
+  description: z.string(),
+  system: z.string(),
+  model: ModelRefSchema.optional(),
+  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
+  tools: z.array(z.string()).optional(),
+  disallowedTools: z.array(z.string()).optional(),
+  permissions: PermissionSetSchema.optional(),
+  skills: z.array(slug()).optional(),
+  rules: z.array(slug()).optional(),
+  hooks: z.array(HookDefSchema).optional(),
+  limits: z.strictObject({ maxTurns: z.number().int().positive().optional() }).optional(),
+  workspace: z.enum(['shared', 'worktree', 'readonly']).optional(),
+  memory: z.enum(['none', 'project', 'user', 'local']).optional(),
+  files: z.array(BundledFileSchema).optional(),
+}) satisfies z.ZodType<AgentDef>;
+
+export const SkillDefSchema = z.strictObject({
+  name: slug(),
+  description: z.string(),
+  instructions: z.string(),
+  invocation: z.enum(['auto', 'manual', 'both']).optional(),
+  allowedTools: z.array(z.string()).optional(),
+  context: z.enum(['inline', 'fork']).optional(),
+  files: z.array(BundledFileSchema).optional(),
+}) satisfies z.ZodType<SkillDef>;
+
+export const RuleDefSchema = z.strictObject({
+  name: slug(),
+  text: z.string(),
+  appliesTo: z.union([z.array(slug()), z.literal('*')]),
+  check: slug().optional(),
+}) satisfies z.ZodType<RuleDef>;
+
+export const ArtifactTypeSchema = z.strictObject({
+  name: slug(),
+  description: z.string(),
+  format: z.enum(['markdown', 'json', 'code', 'diff', 'file', 'link']),
+  path: z.string().optional(),
+  template: z.string().optional(),
+  validator: slug().optional(),
+}) satisfies z.ZodType<ArtifactType>;
+
+export const ScriptDefSchema = z.strictObject({
+  name: slug(),
+  description: z.string(),
+  runtime: z.enum(['bash', 'python3', 'node']),
+  body: z.string(),
+}) satisfies z.ZodType<ScriptDef>;
+
+export const LibrarySchema = z.strictObject({
+  agents: z.array(AgentDefSchema),
+  skills: z.array(SkillDefSchema),
+  rules: z.array(RuleDefSchema),
+  artifacts: z.array(ArtifactTypeSchema),
+  scripts: z.array(ScriptDefSchema),
+}) satisfies z.ZodType<Library>;
+
+export const LayoutSchema = z.strictObject({
+  positions: z.record(z.string(), z.strictObject({ x: z.number(), y: z.number() })),
+  collapsed: z.array(slug()).optional(),
+}) satisfies z.ZodType<Layout>;
+
+export const PortSchema = z.strictObject({
+  name: portName(),
+  artifact: slug().optional(),
+  required: z.boolean().optional(),
+}) satisfies z.ZodType<Port>;
+
+const stepBase = {
+  id: slug(),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  inputs: z.array(PortSchema).optional(),
+  outputs: z.array(PortSchema).optional(),
+  reads: z.array(slug()).optional(),
+};
+
+export const TriggerStepSchema = z.strictObject({
+  ...stepBase,
+  kind: z.literal('trigger'),
+  on: z.enum(['manual', 'called', 'schedule', 'event']),
+  command: slug().optional(),
+  argumentHint: z.string().optional(),
+  schedule: z.string().optional(),
+  event: z.string().optional(),
+}) satisfies z.ZodType<TriggerStep>;
+
+export const DoneWhenSchema = z.strictObject({
+  text: z.string(),
+  judgedBy: slug().optional(),
+}) satisfies z.ZodType<DoneWhen>;
+
+export const AgentStepSchema = z.strictObject({
+  ...stepBase,
+  kind: z.literal('agent'),
+  agent: slug(),
+  task: z.string(),
+  doneWhen: z.array(DoneWhenSchema).optional(),
+  limits: z.strictObject({ maxTurns: z.number().int().positive().optional() }).optional(),
+  canAskHuman: z.boolean().optional(),
+  peers: z.array(slug()).optional(),
+  rules: z.array(slug()).optional(),
+  skills: z.array(slug()).optional(),
+}) satisfies z.ZodType<AgentStep>;
+
+export const ScriptStepSchema = z.strictObject({
+  ...stepBase,
+  kind: z.literal('script'),
+  script: slug(),
+  args: z.array(z.string()).optional(),
+  writes: z.record(z.string(), z.string()).optional(),
+  timeoutSeconds: z.number().positive().optional(),
+}) satisfies z.ZodType<ScriptStep>;
+
+export const CheckStepSchema = z.strictObject({
+  ...stepBase,
+  kind: z.literal('check'),
+  script: slug(),
+  args: z.array(z.string()).optional(),
+  timeoutSeconds: z.number().positive().optional(),
+}) satisfies z.ZodType<CheckStep>;
+
+export const GateStepSchema = z.strictObject({
+  ...stepBase,
+  kind: z.literal('gate'),
+  question: z.string(),
+  decisions: z.array(slug()).optional(),
+  approvers: z.array(z.string()).optional(),
+}) satisfies z.ZodType<GateStep>;
+
+export const WorkflowStepSchema = z.strictObject({
+  ...stepBase,
+  kind: z.literal('workflow'),
+  workflow: slug(),
+}) satisfies z.ZodType<WorkflowStep>;
+
+export const EndStepSchema = z.strictObject({
+  ...stepBase,
+  kind: z.literal('end'),
+  result: z.enum(['success', 'failure', 'cancelled']).optional(),
+  deliver: z.string().optional(),
+}) satisfies z.ZodType<EndStep>;
+
+export const StepSchema = z.discriminatedUnion('kind', [
+  TriggerStepSchema,
+  AgentStepSchema,
+  ScriptStepSchema,
+  CheckStepSchema,
+  GateStepSchema,
+  WorkflowStepSchema,
+  EndStepSchema,
+]) satisfies z.ZodType<Step>;
+
+export const PortRefSchema = z.strictObject({
+  step: slug(),
+  port: portName().optional(),
+}) satisfies z.ZodType<PortRef>;
+
+export const ConnectionSchema = z.strictObject({
+  id: slug(),
+  kind: z.enum(['handoff', 'dispatch', 'message', 'after', 'loop']),
+  from: PortRefSchema,
+  to: PortRefSchema,
+  when: z.string().optional(),
+  maxAttempts: z.number().optional(),
+  onExhausted: slug().optional(),
+  forEach: portName().optional(),
+  fanOut: z.number().optional(),
+  join: z.enum(['all', 'first']).optional(),
+}) satisfies z.ZodType<Connection>;
+
+export const WorkflowSchema = z.strictObject({
+  id: slug(),
+  name: z.string().min(1),
+  description: z.string(),
+  steps: z.array(StepSchema),
+  connections: z.array(ConnectionSchema),
+  layout: LayoutSchema.optional(),
+}) satisfies z.ZodType<Workflow>;
+
+export const HarnessMetaSchema = z.strictObject({
+  name: slug(),
+  version: z.string().regex(SEMVER_RE, 'must be a semver version such as 0.1.0'),
+  description: z.string(),
+  namespace: z.string().regex(NAMESPACE_RE, 'must be empty or a short prefix such as "fb-"').optional(),
+}) satisfies z.ZodType<HarnessMeta>;
+
+export const ParamSchema = z.strictObject({
+  name: z.string().regex(PARAM_RE, 'must be a param name: lower-case letters, digits, dashes and underscores, starting with a letter'),
+  description: z.string(),
+  scope: z.enum(['compile', 'target']),
+  value: z.string().optional(),
+}) satisfies z.ZodType<Param>;
+
+export const WorkflowFileSchema = z.strictObject({
+  format: z.literal(WORKFLOW_FORMAT),
+  harness: HarnessMetaSchema,
+  params: z.array(ParamSchema).optional(),
+  library: LibrarySchema,
+  workflows: z.array(WorkflowSchema),
+  root: slug(),
+}) satisfies z.ZodType<WorkflowFile>;
+
+/** The JSON Schema (draft 2020-12) of flowbench.workflow/v1, generated from the zod schema.
+ *  The committed copy is ../workflow.schema.json (`npm run schema -w @flowbench/schema`). */
+export function workflowJsonSchema(): Record<string, unknown> {
+  const generated = z.toJSONSchema(WorkflowFileSchema, { target: 'draft-2020-12', io: 'input' }) as Record<string, unknown>;
+  const { $schema, ...rest } = generated;
+  return { $schema, title: 'FlowBench workflow (flowbench.workflow/v1)', ...rest };
+}

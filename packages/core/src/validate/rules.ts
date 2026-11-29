@@ -1,0 +1,78 @@
+/** The validation rule catalogue (docs/04-architecture.md §3). `C` = compiler-model rule,
+ *  `F` = this compiler's rule, `S0` = schema. Message templates live with each check. */
+import type { Diagnostic, RuleId } from '@flowbench/schema';
+
+export interface RuleInfo {
+  id: RuleId;
+  level: Diagnostic['level'];
+  summary: string;
+}
+
+const r = (id: RuleId, summary: string, level: Diagnostic['level'] = 'error'): RuleInfo => ({ id, level, summary });
+
+export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
+  [
+    r('S0', 'The file matches flowbench.workflow/v1'),
+    r('F1', 'Every reference resolves (agent, skill, rule, artifact, script, workflow, step, port, peer, judgedBy, onExhausted)'),
+    r('C16', 'Step and connection ids are unique per workflow; workflow ids are unique'),
+    r('F2', 'Library names are unique per kind; param names are unique'),
+    r('F3', 'No two emitted files share a target path (after namespace)'),
+    r('F4', 'An emitted name shadows a Claude Code built-in agent or command', 'warning'),
+    r('C26', 'At least one Trigger and one End per workflow; root triggers are manual/schedule/event, a nested workflow has exactly one called Trigger'),
+    r('C25', 'Triggers have no inputs, Ends no outputs; check and gate decision ports are not authored'),
+    r('C12', 'Every required input has an incoming handoff, dispatch or loop'),
+    r('C13', 'Both ends of a connection carry the same artifact type; after has no ports, the others need both'),
+    r('C14', 'An output nobody reads', 'warning'),
+    r('C27', 'Every step is reachable from a Trigger'),
+    r('F5', 'Every step reaches an End', 'warning'),
+    r('F6', 'No cycle of non-loop connections'),
+    r('C2', 'A loop has maxAttempts from 1 to 20'),
+    r('C1', 'A loop starts at a step that decides pass or fail (a check or a gate)'),
+    r('F7', "A loop from a check starts at its 'fail' port"),
+    r('F8', 'A check has both pass and fail connected'),
+    r('C22', 'Every gate decision has exactly one outgoing connection'),
+    r('C21', 'forEach/fanOut/join only on dispatch; maxAttempts/onExhausted only on loop'),
+    r('F9', 'forEach names an output of the dispatch source; fanOut from 1 to 16'),
+    r('F10', 'Dispatch depth at most 3 below the main session; an agent that dispatches keeps the Agent tool'),
+    r('C18', 'Peers are other agent steps of the same workflow'),
+    r('C19', 'Peers have no connection between them'),
+    r('C29', 'A workflow does not contain itself'),
+    r('F11', "A workflow block's ports equal the nested workflow's Trigger outputs and End inputs"),
+    r('C24', 'A script step writes only its output ports'),
+    r('F12', 'doneWhen.judgedBy is a check or gate downstream of the step'),
+    r('C4', 'Every {{name}} is a param; compile params have a value; script bodies do not use target params'),
+    r('F13', 'Artifact paths are repo-relative, outside .claude/, and runs paths contain {run}'),
+    r('F14', 'Agent model is an alias or a claude- model id'),
+    r('F15', 'Tool names and hook events are known to Claude Code', 'warning'),
+    r('F16', 'schedule/event triggers compile as manual commands', 'warning'),
+    r('F17', "A message's receiver can be running when it is sent", 'warning'),
+  ].map((x) => [x.id, x]),
+);
+
+/** Claude Code built-in subagent names (F4), compared case-insensitively. */
+export const BUILTIN_AGENTS = ['general-purpose', 'explore', 'plan', 'statusline-setup', 'output-style-setup'];
+
+/** Claude Code built-in slash commands and bundled skills (F4). */
+export const BUILTIN_COMMANDS = [
+  'add-dir', 'agents', 'bashes', 'bug', 'clear', 'compact', 'config', 'context', 'cost', 'doctor', 'exit', 'export',
+  'help', 'hooks', 'ide', 'init', 'install-github-app', 'login', 'logout', 'mcp', 'memory', 'model', 'output-style',
+  'permissions', 'plugin', 'pr-comments', 'privacy-settings', 'release-notes', 'resume', 'review', 'rewind', 'sandbox',
+  'security-review', 'status', 'statusline', 'terminal-setup', 'todos', 'upgrade', 'usage', 'vim',
+];
+
+/** Claude Code tool names (F15). MCP tools (`mcp__server__tool`) are always accepted. */
+export const KNOWN_TOOLS = [
+  'Agent', 'AskUserQuestion', 'Bash', 'BashOutput', 'Edit', 'ExitPlanMode', 'Glob', 'Grep', 'KillShell', 'LS',
+  'MultiEdit', 'NotebookEdit', 'NotebookRead', 'Read', 'SendMessage', 'Skill', 'SlashCommand', 'Task', 'TodoWrite',
+  'WebFetch', 'WebSearch', 'Write',
+];
+
+/** Claude Code hook events (F15). */
+export const HOOK_EVENTS = [
+  'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Notification', 'UserPromptSubmit', 'Stop',
+  'SubagentStart', 'SubagentStop', 'PreCompact', 'SessionStart', 'SessionEnd',
+];
+
+/** Model aliases Claude Code understands (F14); otherwise a full `claude-…` id. */
+export const MODEL_ALIASES = ['inherit', 'sonnet', 'opus', 'haiku'];
+export const MODEL_ID_RE = /^claude-[a-z0-9][a-z0-9.-]*$/;

@@ -10,7 +10,7 @@ import { Markdown } from '../ui/Markdown';
 import { claudeStatus } from './client';
 import { attachmentLabel, MAX_FILES, readAttachment, type Attachment } from './attach';
 import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
-import { ModeRow, VersionsMenu } from './draft';
+import { ModeRow } from './draft';
 
 const SUGGESTIONS = [
   'Explain this workflow in three sentences.',
@@ -214,7 +214,6 @@ export function ClaudePanel() {
             </ul>
           ) : null}
         </div>
-        <VersionsMenu />
         <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => void chatStore().getState().reset()} title="Start a new conversation (this one stays in History)">
           New chat
         </button>
@@ -244,8 +243,8 @@ export function ClaudePanel() {
         ) : (
           <div className="x-empty">
             <p>
-              Ask {agentName ?? 'the agent'} about this workflow. It is read-only until you press <strong>Edit</strong>; then its changes go to a draft you watch on the canvas and apply with{' '}
-              <strong>Update workflow</strong>. Your saved workflow is kept until then, and every replaced version stays under Versions.
+              Ask {agentName ?? 'the agent'} about this workflow. The workflow is locked until you press <strong>✎ Edit</strong> at the top; then its changes go to a draft you watch on the canvas and save with{' '}
+              <strong>Update workflow</strong>. Every replaced version stays under Versions.
             </p>
             <p>
               To build from a document, attach it with 📎 or drop it here.{' '}

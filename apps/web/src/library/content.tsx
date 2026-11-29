@@ -102,6 +102,7 @@ export function DelegatedCallout({ s, onImport }: { s: ScriptDef; onImport?: (f:
       <span>
         <strong>The real script is not here.</strong> This body only runs <code>{path}</code>, a file in some repository that the harness does not carry. In a repository without it, the
         step fails.
+        {onImport ? null : ' Press ✎ Edit at the top to bring the file in.'}
       </span>
       {onImport ? (
         <ImportButton accept=".sh,.bash,.py,.js,.mjs,.cjs,text/*" onFiles={([f]) => f && onImport(f)}>

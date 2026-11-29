@@ -4,15 +4,15 @@
  */
 import type { AgentDef, ArtifactType, RuleDef, ScriptDef, SkillDef, Slug, WorkflowFile } from '@flowbench/schema';
 import type { ReactNode } from 'react';
-import { editor, useEditor } from '../store/editor';
+import { useEditor } from '../store/editor';
 import { entityOf, usagesOf, type AnyEntity } from '../store/ops';
-import { entityHref, href } from '../store/route';
+import { href } from '../store/route';
 import { Chip, StepChip, Token, TypeTile } from '../ui/Chip';
 import { Empty } from '../ui/controls';
 import { Markdown } from '../ui/Markdown';
 import { ENTITY, type EntityKind } from '../ui/types';
 import { EntityForm } from './EntityForm';
-import { ArtifactStructure, CLAUDE_TOOLS, CompiledAgentFile, CompiledFile, DelegatedCallout, FilesView, ScriptPeek, modelWords, runtimeOf, scriptTarget } from './content';
+import { ArtifactStructure, CLAUDE_TOOLS, CompiledAgentFile, CompiledFile, DelegatedCallout, FilesView, ScriptPeek, modelWords, scriptTarget } from './content';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -164,18 +164,9 @@ function ArtifactView({ a }: { a: ArtifactType }) {
 }
 
 function ScriptView({ s }: { s: ScriptDef }) {
-  const importBody = (f: { name: string; text: string }) =>
-    editor()
-      .getState()
-      .edit((d) => {
-        const e = d.library.scripts.find((x) => x.name === s.name);
-        if (!e) return;
-        e.body = f.text;
-        e.runtime = runtimeOf(f.name, f.text) ?? e.runtime;
-      });
   return (
     <section className="fb-card">
-      <DelegatedCallout s={s} onImport={importBody} />
+      <DelegatedCallout s={s} />
       <dl>
         <Row label="Runtime">{s.runtime}</Row>
         <Row label="Lands at">
@@ -247,8 +238,10 @@ function UsedIn({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKind; name
   );
 }
 
-export function EntityPage({ kind, name, edit }: { kind: EntityKind; name: Slug; edit: boolean }) {
+export function EntityPage({ kind, name }: { kind: EntityKind; name: Slug; edit?: boolean }) {
   const doc = useEditor((s) => s.doc);
+  // One Edit for the whole workflow (header): while it is on, every entity page is its form.
+  const edit = useEditor((s) => !!s.draft);
   const e = entityOf(doc, kind, name);
   const m = ENTITY[kind];
   if (!e)
@@ -270,17 +263,11 @@ export function EntityPage({ kind, name, edit }: { kind: EntityKind; name: Slug;
             <h1>{e.name}</h1>
             {blurb ? <p>{blurb}</p> : null}
           </div>
-          <div className="x-acts">
-            {edit ? (
-              <a className="fb-btn is-primary" href={entityHref(kind, e.name)}>
-                Done
-              </a>
-            ) : (
-              <a className="fb-btn" href={entityHref(kind, e.name, true)}>
-                Edit
-              </a>
-            )}
-          </div>
+          {edit ? null : (
+            <div className="x-acts">
+              <span className="fb-note">Locked · ✎ Edit at the top unlocks the whole workflow</span>
+            </div>
+          )}
         </header>
         {edit ? <EntityForm kind={kind} entity={e} /> : <View kind={kind} e={e} />}
       </div>

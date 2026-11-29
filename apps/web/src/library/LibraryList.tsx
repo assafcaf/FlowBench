@@ -29,16 +29,26 @@ export function libraryRows(doc: WorkflowFile, kind: EntityKind, q = ''): LibRow
     });
 }
 
-export function LibraryHead({ tab }: { tab: EntityKind }) {
+const LIB_HINT: Record<EntityKind, string> = {
+  agent: 'Who does the work',
+  skill: 'Know-how agents load',
+  rule: 'Limits every agent keeps',
+  artifact: 'What steps hand over',
+  script: 'Code that runs or checks',
+};
+
+/** The Library's sections, in the page (not the header): type, what it is for, how many. */
+export function LibraryNav({ tab }: { tab: EntityKind }) {
   const doc = useEditor((s) => s.doc);
   return (
-    <nav className="fb-htabs" aria-label="Library">
+    <nav className="fb-libnav" aria-label="Library sections">
       {LIB_TABS.map((k) => (
         <a key={k} href={href({ screen: 'library', tab: k })} className={k === tab ? 'is-on' : ''} aria-current={k === tab ? 'page' : undefined}>
-          <span className="x-g" style={{ color: ENTITY[k].hue }} aria-hidden>
-            {ENTITY[k].glyph}
+          <TypeTile kind={k} />
+          <span className="x-t">
+            <span className="x-name">{ENTITY[k].plural}</span>
+            <span className="x-hint">{LIB_HINT[k]}</span>
           </span>
-          {ENTITY[k].plural}
           <span className="x-n">{doc.library[COLLECTION[k]].length}</span>
         </a>
       ))}
@@ -61,11 +71,14 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
   const q = useEditor((s) => s.ui.librarySearch);
   const rows = useMemo(() => libraryRows(doc, tab, q), [doc, tab, q]);
   const m = ENTITY[tab];
+  const editing = useEditor((s) => !!s.draft);
   return (
     <div className="fb-page fb-lib">
-      <div className="x-bar">
+      <LibraryNav tab={tab} />
+      <div className="x-list">
+        <div className="x-bar">
         <input className="fb-input x-search" type="search" placeholder={`Search ${m.plural.toLowerCase()}`} value={q} onChange={(e) => editor().getState().setUi({ librarySearch: e.target.value })} aria-label={`Search ${m.plural}`} />
-        <Button kind="primary" onClick={() => newInLibrary(tab)}>
+        <Button kind="primary" disabled={!editing} title={editing ? undefined : 'Press ✎ Edit at the top first'} onClick={() => newInLibrary(tab)}>
           + New {m.word.toLowerCase()}
         </Button>
       </div>
@@ -87,6 +100,7 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
       ) : (
         <div className="fb-empty">{q ? `No ${m.word.toLowerCase()} matches "${q}".` : `No ${m.plural.toLowerCase()} yet. Add one with + New.`}</div>
       )}
+      </div>
     </div>
   );
 }

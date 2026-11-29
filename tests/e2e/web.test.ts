@@ -89,6 +89,8 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         expect(await compileBtn.isDisabled()).toBe(false);
         await shot('canvas');
 
+        // the workflow is locked until Edit (a draft); Update at the end saves it
+        await p.click('.fb-head button:has-text("✎ Edit")');
         // break a gate wire: Approve spec's "approve" → Plan, picked on the canvas and deleted
         const pt = await p.evaluate(() => {
           const path = document.querySelector('[data-testid="rf__edge-r3"] path') as SVGPathElement;

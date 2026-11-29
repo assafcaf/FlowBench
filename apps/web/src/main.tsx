@@ -12,7 +12,8 @@ import './ui/tokens.css';
 import './ui/app.css';
 
 const saved = loadSession();
-const store = createEditor(saved.doc, { route: routeFromLocation(), draft: saved.draft });
+// The workflow is locked until Edit (a draft); Update makes the draft the saved workflow.
+const store = createEditor(saved.doc, { route: routeFromLocation(), draft: saved.draft, requireDraft: true });
 installEditor(store);
 // Dev only: the store on window, so a browser check can drive the editor like an edit would.
 if (import.meta.env.DEV) (window as unknown as { __flowbench?: unknown }).__flowbench = { editor };

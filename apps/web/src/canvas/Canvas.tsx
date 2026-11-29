@@ -204,6 +204,7 @@ function CanvasInner() {
   }, [focus?.n]);
 
   const wf = wfOf(doc, wfId);
+  const editing = useEditor((s) => !!s.draft);
   const trail = useTrail();
   const errs = errorsOf(diags).filter((d) => d.at.workflow === wfId).length;
   const warns = warningsOf(diags).filter((d) => d.at.workflow === wfId).length;
@@ -229,6 +230,8 @@ function CanvasInner() {
         connectionLineComponent={ConnectionLine}
         connectionRadius={24}
         deleteKeyCode={null}
+        nodesDraggable={editing}
+        nodesConnectable={editing}
         minZoom={0.3}
         maxZoom={1.6}
         nodeOrigin={[0, 0]}
@@ -273,7 +276,7 @@ function CanvasInner() {
             onChange={(v) => editor().getState().setUi({ drawKind: v })}
             options={(['handoff', 'dispatch', 'message', 'after'] as const).map((k) => ({ value: k, label: <WireGlyph kind={k} />, title: `${WIRE[k].word}: ${WIRE[k].hint}` }))}
           />
-          <Button small kind="ghost" onClick={() => editor().getState().setUi({ tidyTick: Date.now() })} title="Lay the blocks out left to right">
+          <Button small kind="ghost" disabled={!editing} onClick={() => editor().getState().setUi({ tidyTick: Date.now() })} title={editing ? 'Lay the blocks out left to right' : 'Press Edit at the top to rearrange'}>
             Tidy up
           </Button>
           <Button small kind="ghost" onClick={fit} title="Fit the workflow in view">

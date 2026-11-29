@@ -1,8 +1,8 @@
 /**
- * Protecting the workflow from the agent: it may change the workflow only after the person
- * presses Edit, and then only a draft. Update makes the draft the saved workflow (the version
- * before it is kept); Discard goes back to the saved one (the draft is kept too). Restore brings
- * back any kept version.
+ * One Edit for the whole workflow (header): until it is pressed, the workflow is locked for
+ * everyone (canvas, inspector, Library, the agent). Edit opens a draft; Update makes it the saved
+ * workflow (the version before it is kept); Discard goes back to the saved one (the draft is
+ * kept too). Restore brings back any kept version.
  */
 import { useState } from 'react';
 import { editor, useEditor } from '../store/editor';
@@ -14,6 +14,35 @@ const when = (t: number) => new Date(t).toLocaleString(undefined, { month: 'shor
 
 export function startEdit(): void {
   editor().getState().startDraft();
+}
+
+/** Header: ✎ Edit (and Versions) when locked; Undo, Redo, Discard and Update while editing. */
+export function EditControls() {
+  const draft = useEditor((s) => !!s.draft);
+  const canUndo = useEditor((s) => s.past.length > 0);
+  const canRedo = useEditor((s) => s.future.length > 0);
+  if (!draft)
+    return (
+      <>
+        <VersionsMenu />
+        <button type="button" className="fb-btn is-small fb-editbtn" onClick={startEdit} title="Unlock the whole workflow (blocks, connections, Library, the agent) as a draft; nothing is saved until Update">
+          ✎ Edit
+        </button>
+      </>
+    );
+  return (
+    <>
+      <div className="fb-undo">
+        <button type="button" className="fb-btn is-quiet is-small" disabled={!canUndo} onClick={() => editor().getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
+          ↶
+        </button>
+        <button type="button" className="fb-btn is-quiet is-small" disabled={!canRedo} onClick={() => editor().getState().redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+          ↷
+        </button>
+      </div>
+      <DraftActions />
+    </>
+  );
 }
 
 export function update(): void {
@@ -47,20 +76,16 @@ export function DraftActions({ small = true }: { small?: boolean }) {
   );
 }
 
-/** The bar over the content while a draft is open: what is on screen is not saved yet. */
+/** The strip under the header while a draft is open: what is on screen is not saved yet. */
 export function DraftBar() {
   const draft = useEditor((s) => s.draft);
   const changed = useEditor((s) => (s.draft ? s.doc !== s.draft.base : false));
   if (!draft) return null;
   return (
     <div className="fb-draftbar" role="status">
-      <span className="x-pill">✎ Draft</span>
+      <span className="x-pill">✎ Editing</span>
       <span className="x-t">
-        {changed ? 'You are looking at the draft the agent is editing.' : 'Edit is on: the agent may change this workflow.'} Your saved workflow stays as it was until you press Update.
-      </span>
-      <span className="x-acts">
-        <VersionsMenu />
-        <DraftActions />
+        {changed ? 'You are looking at a draft with unsaved changes.' : 'Everything in this workflow can be changed now, by you and the agent.'} Your saved workflow stays as it was until you press Update workflow.
       </span>
     </div>
   );
@@ -111,25 +136,18 @@ export function VersionsMenu() {
 export function ModeRow() {
   const draft = useEditor((s) => !!s.draft);
   const available = useChat((s) => s.available);
-  const running = useChat((s) => s.running);
   if (available === false) return null;
   return draft ? (
     <div className="x-mode is-edit" role="status">
       <span>
-        <strong>Editing a draft.</strong> Changes show on the canvas; your saved workflow is kept until Update.
-      </span>
-      <span className="x-acts">
-        <DraftActions />
+        <strong>Editing.</strong> The agent's changes go to the draft; Update workflow at the top saves them.
       </span>
     </div>
   ) : (
     <div className="x-mode" role="status">
       <span>
-        <strong>Read-only.</strong> The agent can look and answer, not change the workflow.
+        <strong>Locked.</strong> The agent can look and answer. Press ✎ Edit at the top to let it change the workflow.
       </span>
-      <button type="button" className="fb-btn is-small" onClick={startEdit} disabled={running} title="Let the agent change the workflow, in a draft you review">
-        ✎ Edit
-      </button>
     </div>
   );
 }

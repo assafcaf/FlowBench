@@ -1,4 +1,4 @@
-/** One list of problems, errors first (core's order), one row per cause: glyph + word, the block as
+/** One list of problems, errors first (core's order), one row per cause: icon + word, the block as
  *  a chip, what is wrong and how to fix it in the screen's words, and a Fix button when the fix is
  *  a pick. Problems that only follow from another fold under it. */
 import type { Diagnostic, WorkflowFile } from '@flowbench/schema';
@@ -6,7 +6,7 @@ import { RULES } from '@flowbench/core';
 import { useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
 import { Chip, StepChip } from '../ui/Chip';
-import { ICON } from '../ui/icons';
+import { Icon } from '../ui/Icon';
 import { checkedLine, groupByCause } from './diagnostics';
 import { applyFix, fixLabel, isModelMap, openModelMap, reveal } from './fixes';
 import { ruleWords, screenWords } from './words';
@@ -28,7 +28,7 @@ function Target({ d, doc, showWorkflow }: { d: Diagnostic; doc: WorkflowFile; sh
       parts.push(
         <span key="c" className="x-conn">
           <StepChip step={a} workflow={wf.id} />
-          <span aria-hidden>→</span>
+          <Icon name="arrow" size={12} className="x-arr" />
           <StepChip step={b} workflow={wf.id} />
         </span>,
       );
@@ -37,7 +37,7 @@ function Target({ d, doc, showWorkflow }: { d: Diagnostic; doc: WorkflowFile; sh
   if (isModelMap(d))
     parts.push(
       <button key="map" type="button" className="fb-link x-maplink" onClick={() => openModelMap()}>
-        Model map ›
+        Model map <Icon name="caret" size={12} />
       </button>,
     );
   return <span className="x-target">{parts}</span>;
@@ -48,7 +48,7 @@ export function ProblemList({ items, showWorkflow = true, empty }: { items: Diag
   if (!items.length)
     return (
       <div className="fb-empty is-ok">
-        {ICON.check} {empty ?? `Checked ${checkedLine(doc)}: no problems.`}
+        <Icon name="check" size={14} /> {empty ?? `Checked ${checkedLine(doc)}: no problems.`}
       </div>
     );
   return (
@@ -58,7 +58,10 @@ export function ProblemList({ items, showWorkflow = true, empty }: { items: Diag
         return (
           <li key={`${d.rule}-${i}`} className={d.level === 'error' ? 'is-err' : 'is-warn'} data-rule={d.rule}>
             <button type="button" className="x-main" onClick={() => reveal(d)} title={ruleWords(RULES[d.rule]?.summary)}>
-              <span className="x-lv">{d.level === 'error' ? `${ICON.error} Error` : `${ICON.warn} Warning`}</span>
+              <span className="x-lv">
+                <Icon name={d.level === 'error' ? 'error' : 'warn'} size={14} />
+                {d.level === 'error' ? 'Error' : 'Warning'}
+              </span>
               <span className="x-msg">{screenWords(d.message)}</span>
             </button>
             <Target d={d} doc={doc} showWorkflow={showWorkflow} />

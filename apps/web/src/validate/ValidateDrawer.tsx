@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { entityHref } from '../store/route';
 import { Segmented } from '../ui/controls';
-import { ICON } from '../ui/icons';
+import { Icon } from '../ui/Icon';
 import { checkedLine, errorsOf, todosOf, useDiagnostics, warningsOf } from './diagnostics';
 import { ProblemList } from './ProblemList';
 import './validate.css';
@@ -23,8 +23,20 @@ export function ValidateDrawer() {
       <header>
         <h2>Problems</h2>
         <span className="x-sum">
-          {e ? <span className="st-err">{ICON.error} {e} error{e > 1 ? 's' : ''}</span> : <span className="st-ok">{ICON.check} No errors</span>}
-          {w ? <span className="st-warn">{ICON.warn} {w} warning{w > 1 ? 's' : ''}</span> : null}
+          {e ? (
+            <span className="st-err">
+              <Icon name="error" size={14} /> {e} error{e > 1 ? 's' : ''}
+            </span>
+          ) : (
+            <span className="st-ok">
+              <Icon name="check" size={14} /> No errors
+            </span>
+          )}
+          {w ? (
+            <span className="st-warn">
+              <Icon name="warn" size={14} /> {w} warning{w > 1 ? 's' : ''}
+            </span>
+          ) : null}
           <span className="x-note">{e ? 'Compile shows the saved version until the errors are fixed.' : 'Warnings still compile.'}</span>
           <span className="fb-checked">Checked {checkedLine(doc)}</span>
         </span>
@@ -39,7 +51,7 @@ export function ValidateDrawer() {
           ]}
         />
         <button type="button" className="fb-btn is-quiet is-small" onClick={() => editor().getState().setUi({ drawer: false })} aria-label="Close problems">
-          {ICON.close}
+          <Icon name="close" />
         </button>
       </header>
       <div className="x-body">
@@ -47,9 +59,7 @@ export function ValidateDrawer() {
           <ul className="fb-todos" aria-label="To do">
             {todos.map((t) => (
               <li key={t.text}>
-                <span className="x-g" aria-hidden>
-                  ◌
-                </span>
+                <Icon name="todo" size={14} className="x-g" />
                 {t.agent ? <a href={entityHref('agent', t.agent, true)}>{t.text}</a> : t.text}
               </li>
             ))}

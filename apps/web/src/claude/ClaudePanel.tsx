@@ -11,7 +11,7 @@ import { claudeStatus } from './client';
 import { attachmentLabel, MAX_FILES, readAttachment, type Attachment } from './attach';
 import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
 import { ModeRow } from './draft';
-import { ICON } from '../ui/icons';
+import { Icon } from '../ui/Icon';
 
 const SUGGESTIONS = [
   'Explain this workflow in three sentences.',
@@ -25,7 +25,7 @@ function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
     const o = p.options.find((x) => x.optionId === p.answer);
     return (
       <p className="x-note">
-        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Draft opened: the changes are in the draft.' : 'Kept view only: nothing was changed.') : <>Asked: {p.title} → {o ? o.name : p.answer}</>}
+        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Draft opened: the changes are in the draft.' : 'Kept view only: nothing was changed.') : <>Asked: {p.title} <Icon name="arrow" size={12} /> {o ? o.name : p.answer}</>}
       </p>
     );
   }
@@ -56,7 +56,7 @@ function Message({ m }: { m: ChatMessage }) {
   if (m.role === 'you')
     return (
       <div className="x-msg is-you">
-        {m.files?.length ? <div className="x-files">{m.files.map((f) => <span key={f} className="x-chip">📎 {f}</span>)}</div> : null}
+        {m.files?.length ? <div className="x-files">{m.files.map((f) => <span key={f} className="x-chip"><Icon name="attach" size={12} /> {f}</span>)}</div> : null}
         {m.text}
       </div>
     );
@@ -66,13 +66,14 @@ function Message({ m }: { m: ChatMessage }) {
       {m.tools.length ? (
         <details className="x-tools">
           <summary>
-            {toolSummary(m.tools)}
+            {/^\u270E /.test(toolSummary(m.tools)) ? <Icon name="edit" size={12} /> : null}
+            {toolSummary(m.tools).replace(/^\u270E /, '')}
             {m.running ? ' …' : ''}
           </summary>
           <ul>
             {m.tools.map((t) => (
               <li key={t.id} className={t.ok ? '' : 'is-bad'}>
-                <span aria-hidden>{t.ok ? '✓' : '✕'}</span> {t.text}
+                <Icon name={t.ok ? 'check' : 'close'} size={12} /> {t.text}
               </li>
             ))}
           </ul>
@@ -184,10 +185,10 @@ export function ClaudePanel() {
     >
       <header>
         <h2 title={agentName ? `The Assistant runs ${agentName}` : undefined}>
-          <span aria-hidden>{ICON.assistant}</span> Assistant{agentName ? <span className="x-who"> · {agentName.split(' · ')[0]}</span> : null}
+          <Icon name="assistant" /> Assistant{agentName ? <span className="x-who"> · {agentName.split(' · ')[0]}</span> : null}
         </h2>
         <a className="fb-btn is-quiet is-small" href="#/settings" title="Assistant settings: which coding agent and model it runs" aria-label="Assistant settings">
-          {ICON.settings}
+          <Icon name="settings" />
         </a>
         <div className="x-hist">
           <button
@@ -196,9 +197,10 @@ export function ClaudePanel() {
             disabled={!history.some((h) => h.id !== chatId) || running}
             aria-expanded={showHistory}
             onClick={() => setShowHistory(!showHistory)}
-            title="Reopen an earlier chat about this project"
+            title="History: reopen an earlier chat about this project"
+            aria-label="History"
           >
-            History ▾
+            <Icon name="chats" />
           </button>
           {showHistory ? (
             <ul className="x-menu" role="menu">
@@ -222,8 +224,8 @@ export function ClaudePanel() {
             </ul>
           ) : null}
         </div>
-        <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => void chatStore().getState().reset()} title="Start a new conversation (this one stays in History)">
-          New chat
+        <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => void chatStore().getState().reset()} title="New chat: start a new conversation (this one stays in History)" aria-label="New chat">
+          <Icon name="add" />
         </button>
         <button
           type="button"
@@ -233,10 +235,10 @@ export function ClaudePanel() {
           title={full ? 'Show the canvas again' : 'Assistant only: hide the canvas'}
           aria-label={full ? 'Show the canvas again' : 'Assistant only: hide the canvas'}
         >
-          {full ? '⤡' : '⤢'}
+          <Icon name={full ? 'exitFullscreen' : 'fullscreen'} />
         </button>
         <button type="button" className="fb-btn is-quiet is-small" onClick={() => chatStore().getState().setOpen(false)} aria-label="Close the Assistant" title="Close">
-          {ICON.close}
+          <Icon name="close" />
         </button>
       </header>
       <div className="x-list" ref={list}>
@@ -252,7 +254,7 @@ export function ClaudePanel() {
           <div className="x-empty">
             <p>Ask the assistant about this project, or describe a change. Its changes land in a draft you watch on the canvas.</p>
             <p>
-              To build from a document, attach it with 📎 or drop it here.{' '}
+              To build from a document, attach it with <Icon name="attach" size={12} /> or drop it here.{' '}
               {readDirs.length ? <>The assistant can also read files in {readDirs.map((d) => <code key={d}>{d}</code>)} by path.</> : <>To let the assistant open files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.</>}
             </p>
             {SUGGESTIONS.map((s) => (
@@ -267,9 +269,9 @@ export function ClaudePanel() {
         <div className="x-attached">
           {files.map((a) => (
             <span key={a.name} className="x-chip">
-              📎 {attachmentLabel(a)}
+              <Icon name="attach" size={12} /> {attachmentLabel(a)}
               <button type="button" aria-label={`Remove ${a.name}`} onClick={() => setFiles(files.filter((x) => x !== a))}>
-                ✕
+                <Icon name="close" size={12} />
               </button>
             </span>
           ))}
@@ -296,7 +298,7 @@ export function ClaudePanel() {
           }}
         />
         <button type="button" className="fb-btn is-quiet is-small" disabled={available === false || running} onClick={() => picker.current?.click()} title="Attach files (or drop them on the panel)" aria-label="Attach files">
-          📎
+          <Icon name="attach" />
         </button>
         <textarea
           ref={input}
@@ -314,11 +316,11 @@ export function ClaudePanel() {
         />
         {running ? (
           <button type="button" className="fb-btn is-small" onClick={() => chatStore().getState().stop()}>
-            Stop
+            <Icon name="stop" size={12} /> Stop
           </button>
         ) : (
           <button type="submit" className="fb-btn is-primary is-small" disabled={!text.trim() || available === false}>
-            Send
+            Send <Icon name="send" size={14} />
           </button>
         )}
       </form>
@@ -338,7 +340,7 @@ export function ClaudeToggle() {
       onClick={() => chatStore().getState().setOpen(!open)}
       title={open ? 'Close the Assistant' : 'Ask the assistant to explain or change this project'}
     >
-      <span aria-hidden>{ICON.assistant}</span> <span className="x-bl">Assistant</span>{running ? '…' : ''}
+      <Icon name="assistant" /> <span className="x-bl">Assistant</span>{running ? '…' : ''}
     </button>
   );
 }

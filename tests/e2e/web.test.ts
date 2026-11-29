@@ -92,7 +92,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         await shot('canvas');
 
         // the workflow is locked until Edit (a draft); Update at the end saves it
-        await p.click('.fb-head button:has-text("✎ Edit")');
+        await p.click('.fb-head .fb-lock .x-edit');
         // break a gate wire: Approve spec's "approve" → Plan, picked on the canvas and deleted
         const pt = await p.evaluate(() => {
           const path = document.querySelector('[data-testid="rf__edge-r3"] path') as SVGPathElement;
@@ -203,9 +203,9 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       p.on('pageerror', (e: Error) => errors.push(String(e)));
       await p.goto(base + '#/workflow/ship/build/wave/owner-queue');
       await p.waitForSelector('.fb-side.is-rail .fb-wfbtn');
-      // one button, not one identical glyph per workflow; it wears the open workflow's monogram
+      // one button, not one identical icon per workflow; it names the open workflow's path
       expect(await p.locator('.fb-side .fb-wfbtn').count()).toBe(1);
-      expect((await p.locator('.fb-side .fb-wfbtn .x-mono').textContent())?.trim()).toBe('OQ');
+      expect(await p.locator('.fb-side .fb-wfbtn').getAttribute('aria-label')).toContain('Owner queue');
       // the header's breadcrumb: project › each workflow on the path (monograms left out)
       const crumbs = await p.locator('.fb-ph .x-crumbs .x-c a, .fb-ph .x-crumbs h1').evaluateAll((els: Element[]) =>
         els.map((e) => {
@@ -285,7 +285,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
         // the targets are the project's settings (Project page), behind ✎ Edit
         await p.goto(base + '#/project');
-        await p.click('.fb-head button:has-text("✎ Edit")');
+        await p.click('.fb-head .fb-lock .x-edit');
         const targets = p.locator('.fb-targets');
         await targets.waitFor();
         await targets.locator('label:has-text("Codex") input').check();

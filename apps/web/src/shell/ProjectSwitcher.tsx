@@ -8,7 +8,8 @@ import { editor, useEditor } from '../store/editor';
 import { exampleDoc, readFile, saveFile } from '../store/persist';
 import { createProject, openProject, useProjects } from '../store/projects';
 import { href } from '../store/route';
-import { ICON } from '../ui/icons';
+import { Icon } from '../ui/Icon';
+import type { IconName } from '../ui/icons';
 
 /** A new project is made from outside the open one: refused while its draft is open. */
 const draftOpen = (): boolean => {
@@ -46,7 +47,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
-  const item = (glyph: string, label: string, run: () => void, title?: string) => (
+  const item = (icon: IconName, label: string, run: () => void, title?: string) => (
     <li>
       <button
         type="button"
@@ -57,9 +58,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
           run();
         }}
       >
-        <span className="x-mg" aria-hidden>
-          {glyph}
-        </span>
+        <Icon name={icon} className="x-mg" />
         {label}
       </button>
     </li>
@@ -95,17 +94,15 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
         {...(rail ? { 'data-tip': `Project ${name}` } : {})}
       >
         <span className="x-logo" aria-hidden>
-          {ICON.logo}
+          <Icon name="logo" size={16} />
         </span>
         {rail ? null : (
           <>
             <span className="x-t">
-              <span className="x-k">FlowBench · project</span>
               <span className="x-n">{name}</span>
+              <span className="x-k">FlowBench project</span>
             </span>
-            <span className="x-caret" aria-hidden>
-              ▾
-            </span>
+            <Icon name="menu" size={14} className="x-caret" />
           </>
         )}
       </button>
@@ -123,25 +120,21 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
                   openProject(p.id);
                 }}
               >
-                <span className="x-mg" aria-hidden>
-                  {p.id === current ? ICON.check : ''}
-                </span>
+                {p.id === current ? <Icon name="check" className="x-mg" /> : <Icon name="project" className="x-mg" />}
                 {p.id === current ? name : p.name}
               </button>
             </li>
           ))}
           <li>
             <a role="menuitem" href={href({ screen: 'projects' })} onClick={() => setOpen(false)}>
-              <span className="x-mg" aria-hidden>
-                {ICON.add}
-              </span>
+              <Icon name="add" className="x-mg" />
               All projects · New project
             </a>
           </li>
           <li className="x-sep x-mh">File</li>
-          {item(ICON.download, 'Download .json', () => saveFile(editor().getState().doc), 'Download the open project as a .json file (what the CLI reads)')}
-          {item(ICON.import, 'Import .json…', () => file.current?.click(), 'Open a FlowBench .json file as a new project')}
-          {item(ICON.example, 'Load example', loadExample, 'Open the PAD-like example as a new project')}
+          {item('download', 'Download .json', () => saveFile(editor().getState().doc), 'Download the open project as a .json file (what the CLI reads)')}
+          {item('import', 'Import .json…', () => file.current?.click(), 'Open a FlowBench .json file as a new project')}
+          {item('example', 'Load example', loadExample, 'Open the PAD-like example as a new project')}
         </ul>
       ) : null}
     </div>

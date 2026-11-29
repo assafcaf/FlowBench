@@ -5,7 +5,7 @@
  * its content as a document. Reading and editing share every section and position: only each
  * value swaps for its control. Fields that reference another entity are picked, never typed.
  */
-import type { AgentDef, ArtifactType, Effort, RuleDef, ScriptDef, SkillDef, Slug, TargetId } from '@flowbench/schema';
+import type { AgentDef, ArtifactType, Effort, RuleDef, ScriptDef, SkillDef, Slug, TargetId, WorkflowFile } from '@flowbench/schema';
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { FROM_WORDS, TARGET_NAME, modelOn, targetsOf } from '../targets/targets';
 import { editor, useEditor } from '../store/editor';
@@ -17,7 +17,7 @@ import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
 import { AddButton, ChipRow, RemovableChip } from '../inspector/common';
-import { ENTITY, type EntityKind } from '../ui/types';
+import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 import { CLAUDE_TOOLS, CodeView, CompiledBody, DelegatedCallout, DocPanel, FilesEditor, FilesView, ImportButton, modelWords, runtimeOf, scriptTarget, skeletonOf, useCompiled } from './content';
 
 const TOOLS = CLAUDE_TOOLS;
@@ -69,7 +69,21 @@ function Facet({ label, icon, children, help, wide, none }: { label: string; ico
 
 const none = <span className="x-none">none</span>;
 const tokens = (xs: string[] | undefined, tone?: 'allow' | 'ask' | 'deny') => (xs?.length ? xs.map((x) => <Token key={x} {...(tone ? { tone } : {})}>{x}</Token>) : none);
-const chips = (kind: EntityKind, xs: string[] | undefined) => (xs?.length ? xs.map((x) => <Chip key={x} kind={kind} name={x} />) : none);
+/** Linked chips; a name the Library does not have shows as missing. */
+function Chips({ kind, xs }: { kind: EntityKind; xs: string[] | undefined }) {
+  const lib = useEditor((s) => s.doc.library);
+  if (!xs?.length) return none;
+  const have = new Set(entitiesOfKind(lib, kind));
+  return (
+    <>
+      {xs.map((x) => (
+        <Chip key={x} kind={kind} name={x} missing={!have.has(x)} />
+      ))}
+    </>
+  );
+}
+const entitiesOfKind = (lib: WorkflowFile['library'], kind: EntityKind): string[] => lib[COLLECTION[kind]].map((e: { name: string }) => e.name);
+const chips = (kind: EntityKind, xs: string[] | undefined) => <Chips kind={kind} xs={xs} />;
 
 /** A select used as a picker (narrow places where a segmented control does not fit). */
 function Pick<T extends string>({ value, options, onChange, label }: { value: T; options: Array<{ value: T; label: string }>; onChange: (v: T) => void; label: string }) {
@@ -89,10 +103,12 @@ function Pick<T extends string>({ value, options, onChange, label }: { value: T;
 function PickList({ kind, owner, ownerKind, values, field }: { kind: 'skill' | 'rule' | 'agent'; owner: Slug; ownerKind: EntityKind; values: Slug[]; field: string }) {
   const set = (v: Slug[]) => editEntity(ownerKind, owner, (e: AnyEntity) => setOpt(e as unknown as Record<string, unknown>, field, v));
   const word = ENTITY[kind].word.toLowerCase();
+  const lib = useEditor((s) => s.doc.library);
+  const have = new Set(entitiesOfKind(lib, kind));
   return (
     <ChipRow>
       {values.map((n) => (
-        <RemovableChip key={n} kind={kind} name={n} onRemove={() => set(values.filter((x) => x !== n))} />
+        <RemovableChip key={n} kind={kind} name={n} missing={!have.has(n)} onRemove={() => set(values.filter((x) => x !== n))} />
       ))}
       <AddButton onClick={() => editor().getState().pick({ kind, title: `Add a ${word}`, exclude: values, onPick: (n) => set([...values, n]) })}>Add {word}</AddButton>
     </ChipRow>
@@ -660,7 +676,7 @@ function ScriptBody({ s, edit }: { s: ScriptDef; edit: boolean }) {
       </div>
       <DocPanel
         title="Code"
-        path={`${s.body.split('\n').length} lines`}
+        path={`${s.body.replace(/\n$/, '').split('\n').length} lines`}
         code={!edit}
         actions={edit ? <ImportButton accept=".sh,.bash,.py,.js,.mjs,.cjs,text/*" onFiles={([f]) => f && take(f)}>Import a file</ImportButton> : undefined}
         foot={edit ? <>May use {'{{param}}'} for baked-in parameters.</> : undefined}

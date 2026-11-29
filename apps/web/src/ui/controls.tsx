@@ -140,9 +140,8 @@ export function CommitInput({ value, onCommit, placeholder, mono, ariaLabel }: {
   );
 }
 
-export function TextArea({ value, onChange, rows = 4, placeholder, mono }: { value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; mono?: boolean }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  return <textarea ref={ref} className={`fb-input fb-area${mono ? ' is-mono' : ''}`} rows={rows} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
+export function TextArea({ value, onChange, rows = 4, placeholder, mono, ariaLabel }: { value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; mono?: boolean; ariaLabel?: string }) {
+  return <textarea className={`fb-input fb-area${mono ? ' is-mono' : ''}`} rows={rows} value={value} placeholder={placeholder} aria-label={ariaLabel} onChange={(e) => onChange(e.target.value)} />;
 }
 
 export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: { value: number | undefined; min: number; max: number; onChange: (v: number | undefined) => void; ariaLabel: string; placeholder?: string }) {

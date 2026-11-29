@@ -161,7 +161,7 @@ export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc:
       </fieldset>
 
       <div className="x-acts">
-        <Button type="submit" kind="primary" size="md" disabled={!chosen}>
+        <Button type="submit" size="md" disabled={!chosen}>
           Connect
         </Button>
         <Button kind="quiet" size="md" onClick={onCancel}>

@@ -2,10 +2,10 @@
  *  + "+n", ports with handles, a problem badge and, for dispatch receivers, a stack. */
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { memo, useEffect } from 'react';
-import { Chip } from '../ui/Chip';
 import { ENTITY, STEP } from '../ui/types';
 import { CTL_IN, CTL_OUT, IN, OUT } from './connect';
 import type { BlockNode as BlockNodeT } from './derive';
+import { RefChip } from './RefChip';
 
 function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const { step, main, refs, more, inputs, outputs, errors, warnings, stack, detail } = data;
@@ -40,7 +40,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
           <span className="x-g" style={{ color: k.hue }} aria-hidden>
             {step.kind === 'workflow' ? ENTITY.workflow.glyph : k.glyph}
           </span>
-          {k.word}
+          {step.kind === 'workflow' ? 'Sub-workflow' : k.word}
         </span>
         {hasOut ? <Handle type="source" position={Position.Right} id={CTL_OUT} className="fb-h is-ctl" /> : null}
       </div>
@@ -53,10 +53,10 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
         </div>
       ) : null}
       {main || refs.length ? (
-        <div className="x-refs nodrag">
-          {main ? <Chip kind={main.kind} name={main.name} {...(main.missing ? { missing: true } : {})} {...(main.kind === 'workflow' && step.kind === 'workflow' ? { id: step.workflow } : {})} /> : null}
+        <div className="x-refs">
+          {main ? <RefChip kind={main.kind} name={main.name} {...(main.missing ? { missing: true } : {})} {...(main.kind === 'workflow' && step.kind === 'workflow' ? { id: step.workflow } : {})} /> : null}
           {refs.map((r) => (
-            <Chip key={`${r.kind}:${r.name}`} kind={r.kind} name={r.name} {...(r.missing ? { missing: true } : {})} {...(r.added ? { added: true } : {})} />
+            <RefChip key={`${r.kind}:${r.name}`} kind={r.kind} name={r.name} {...(r.missing ? { missing: true } : {})} {...(r.added ? { added: true } : {})} />
           ))}
           {more ? <span className="x-more" title={`${more} more in the inspector`}>+{more}</span> : null}
         </div>
@@ -70,7 +70,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
               <div className="x-row" key={i}>
                 {pi ? (
                   <span className={`x-in${pi.required ? '' : ' is-opt'}`} title={`Input ${pi.name}${pi.artifact ? ` · takes ${pi.artifact}` : ''}${pi.required ? '' : ' · optional'}`}>
-                    <Handle type="target" position={Position.Left} id={IN + pi.name} className="fb-h" />
+                    <Handle type="target" position={Position.Left} id={IN + pi.name} className="fb-h" aria-label={`Input ${pi.name}${pi.artifact ? `, takes ${pi.artifact}` : ''}`} />
                     {pi.name}
                   </span>
                 ) : (
@@ -79,7 +79,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
                 {po ? (
                   <span className={`x-out${po.fixed ? ' is-fixed' : ''}`} title={`Output ${po.name}${po.artifact ? ` · gives ${po.artifact}` : ''}`}>
                     {po.name}
-                    <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" />
+                    <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" aria-label={`Output ${po.name}${po.artifact ? `, gives ${po.artifact}` : ''}`} />
                   </span>
                 ) : (
                   <span />

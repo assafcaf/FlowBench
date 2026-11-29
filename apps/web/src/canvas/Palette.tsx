@@ -11,7 +11,7 @@ const HINT: Record<string, string> = {
   script: 'Runs a Library script',
   check: 'A script whose exit code picks pass or fail',
   gate: 'A person decides',
-  workflow: 'Another workflow as one block',
+  workflow: 'A workflow used as one block',
   end: 'Where the flow finishes',
 };
 
@@ -36,22 +36,33 @@ export function LeftPanel() {
 }
 
 function Palette() {
-  const editing = useEditor((s) => !!s.draft);
+  const doc = useEditor((s) => s.doc);
+  const wfId = useEditor(currentWorkflow);
+  const hasTrigger = !!wfOf(doc, wfId)?.steps.some((s) => s.kind === 'trigger');
   return (
     <div className="fb-palette">
-      {editing ? null : <p className="fb-note">Press ✎ Edit at the top to add blocks.</p>}
-      {PALETTE.map((k) => (
-        <button key={k} type="button" className="x-item" disabled={!editing} onClick={() => addBlock(k)} title={`Add ${STEP[k].word}: ${HINT[k]}`}>
-          <span className="x-g" style={{ color: STEP[k].hue }} aria-hidden>
-            {STEP[k].glyph}
-          </span>
-          <span className="x-t">
-            <span className="x-word">{STEP[k].word}</span>
-            <span className="x-h">{HINT[k]}</span>
-          </span>
-        </button>
-      ))}
-      <p className="x-tip">Drag from an output port to an input port to connect. Pick the kind under Draw first.</p>
+      {PALETTE.map((k) => {
+        const one = k === 'trigger' && hasTrigger;
+        return (
+          <button
+            key={k}
+            type="button"
+            className="x-item"
+            disabled={one}
+            onClick={() => addBlock(k)}
+            title={one ? 'This workflow already starts at a Trigger: a workflow starts at one.' : `Add ${STEP[k].word}: ${HINT[k]}. It goes after the selected block, connected.`}
+          >
+            <span className="x-g" style={{ color: STEP[k].hue }} aria-hidden>
+              {STEP[k].glyph}
+            </span>
+            <span className="x-t">
+              <span className="x-word">{k === 'workflow' ? 'Sub-workflow' : STEP[k].word}</span>
+              <span className="x-h">{one ? 'Already has one' : HINT[k]}</span>
+            </span>
+          </button>
+        );
+      })}
+      <p className="x-tip">Drag from a port to connect. Let go on empty canvas to add a block there. Right-click for more.</p>
     </div>
   );
 }

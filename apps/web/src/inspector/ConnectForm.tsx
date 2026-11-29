@@ -8,6 +8,8 @@ import type { ConnectionKind, Slug, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor } from '../store/editor';
 import { wfOf } from '../store/ops';
+import { StepChip } from '../ui/Chip';
+import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { applyConnect, KIND_LINE, KIND_WORD, kindOptions, otherBlocks, pairOptions, type Origin } from './connect';
@@ -34,15 +36,7 @@ export function useConnectFlow(wf: Slug) {
 
 function StaticStep({ doc, wf, id }: { doc: WorkflowFile; wf: Slug; id: Slug }) {
   const s = wfOf(doc, wf)?.steps.find((x) => x.id === id);
-  if (!s) return <span>{id}</span>;
-  return (
-    <span className="fb-chip is-static">
-      <span className="x-g" aria-hidden>
-        <TypeIcon kind={{ step: s.kind }} size={14} />
-      </span>
-      <span className="x-t">{s.name}</span>
-    </span>
-  );
+  return s ? <StepChip inert step={s} workflow={wf} /> : <span>{id}</span>;
 }
 
 export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc: WorkflowFile; wf: Slug; origin: Origin; other: Slug; onDone: (id: Slug) => void; onCancel: () => void }) {
@@ -147,9 +141,9 @@ export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc:
           </label>
         ))}
         {badPairs.length > shownBad.length ? (
-          <button type="button" className="fb-link x-more" onClick={() => setShowAll(true)}>
+          <Button kind="quiet" size="md" className="x-more" onClick={() => setShowAll(true)}>
             Show {badPairs.length - shownBad.length} more that cannot connect
-          </button>
+          </Button>
         ) : null}
       </fieldset>
 
@@ -167,12 +161,12 @@ export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc:
       </fieldset>
 
       <div className="x-acts">
-        <button type="submit" className="fb-btn is-small is-primary" disabled={!chosen}>
+        <Button type="submit" kind="primary" size="md" disabled={!chosen}>
           Connect
-        </button>
-        <button type="button" className="fb-btn is-small is-quiet" onClick={onCancel}>
+        </Button>
+        <Button kind="quiet" size="md" onClick={onCancel}>
           Cancel
-        </button>
+        </Button>
       </div>
     </form>
   );

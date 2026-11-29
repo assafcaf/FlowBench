@@ -37,25 +37,29 @@
   /* wires */
   --wire: #8B8B94; --wire-strong: #52525B; --canvas-dot: #D2D2D8;
 
-  /* ───── type scale: six roles with clear steps (HIG text styles, Geist heading/label/copy).
-     Weights: 400 / 500 / 600 only (--fw-*); never 550, 650 or 700. ───── */
+  /* ───── type scale (round 4, visual-product F6; HIG text styles): four steps with real hierarchy,
+     plus code. Title 24/600 (one per page) · Section 17/600 · Body 14/400 · Caption 12/400 (meta,
+     labels, chips). Code is mono at 13 (a mono face reads larger than the sans at the same size).
+     Weights: 400 / 500 / 600 only (--fw-*); never 550, 650 or 700. The --fs-xs…2xl names map onto
+     the four steps so older files follow; new CSS uses the --text-* roles. ───── */
   --font: Inter, "Inter var", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  --fs-xs: 11px;  /* caption: counts and meta only */
-  --fs-sm: 12px;  /* label: chips, field labels, code */
-  --fs-md: 13px;  /* body (the base) */
-  --fs-lg: 15px;  /* heading: section titles, dialog titles, the canvas block name */
-  --fs-xl: 22px;  /* title: one per page */
-  --fs-2xl: 28px; /* display: empty-state and first-run headlines only */
+  --fs-caption: 12px; --fs-body: 14px; --fs-section: 17px; --fs-title: 24px; --fs-code: 13px;
+  --fs-xs: var(--fs-caption);
+  --fs-sm: var(--fs-caption);
+  --fs-md: var(--fs-body);
+  --fs-lg: var(--fs-section);
+  --fs-xl: var(--fs-title);
+  --fs-2xl: var(--fs-title);
   --fw-regular: 400; --fw-medium: 500; --fw-strong: 600;
   --lh-body: 1.45;
-  --text-display: var(--fw-strong) var(--fs-2xl)/34px var(--font);
-  --text-title: var(--fw-strong) var(--fs-xl)/28px var(--font);
-  --text-heading: var(--fw-strong) var(--fs-lg)/20px var(--font);
-  --text-body: var(--fw-regular) var(--fs-md)/20px var(--font);
-  --text-label: var(--fw-medium) var(--fs-sm)/16px var(--font);
-  --text-caption: var(--fw-regular) var(--fs-xs)/16px var(--font);
-  --text-code: var(--fw-regular) var(--fs-sm)/20px var(--mono);
+  --text-title: var(--fw-strong) var(--fs-title)/32px var(--font);
+  --text-display: var(--text-title);
+  --text-heading: var(--fw-strong) var(--fs-section)/24px var(--font);
+  --text-body: var(--fw-regular) var(--fs-body)/20px var(--font);
+  --text-label: var(--fw-medium) var(--fs-caption)/16px var(--font);
+  --text-caption: var(--fw-regular) var(--fs-caption)/16px var(--font);
+  --text-code: var(--fw-regular) var(--fs-code)/20px var(--mono);
 
   /* ───── spacing: 4px steps. The scale is 4 8 12 16 24 32; --sp-0 is a 2px hairline gap.
      Deprecated (kept so older files resolve; scripts/check-css.mjs blocks new uses):
@@ -64,8 +68,9 @@
   --sp-1h: 6px; --sp-5: 20px; --sp-10: 40px;
   /* radii: 4 controls inside controls, 6 controls and chips, 10 cards and popovers, full pills */
   --r-sm: 4px; --r-md: 6px; --r-lg: 10px; --r-full: 999px;
-  /* control heights: buttons and inputs are 28 (small) or 32 */
-  --h-md: 28px; --h-lg: 32px;
+  /* control heights (round 4, system F1; Primer/Radix size enum): every control is 28 (--h-md: header,
+     toolbar, row) or 32 (--h-lg: page and dialog actions, inputs). Chips are 22 (--h-sm). */
+  --h-sm: 22px; --h-md: 28px; --h-lg: 32px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {

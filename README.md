@@ -1,13 +1,17 @@
 # FlowBench compiler
 
-FlowBench turns a workflow you draw (steps, agents, gates, loops, typed artifacts) into a
-**Claude Code harness**: subagents in `.claude/agents/`, entry and runner skills in
-`.claude/skills/`, job prompts, permissions for `settings.json`, a `CLAUDE.md` block and a small
-runtime (`fb.sh`) that counts loops and records gate decisions. The compiler is deterministic
+FlowBench turns a workflow you draw (steps, agents, gates, loops, typed artifacts) into a **harness
+for a coding agent**: Claude Code, Codex or Pi, one or several at once. For Claude Code that is
+subagents in `.claude/agents/`, entry and runner skills in `.claude/skills/`, job prompts,
+permissions for `settings.json` and a `CLAUDE.md` block; Codex and Pi get their own files plus
+`AGENTS.md`. Every target shares a small runtime (`fb.sh`, in `.flowbench/`) that counts loops and
+records gate decisions. The compiler is deterministic
 (same workflow, same bytes, same hash). It **dresses** a repository with the harness safely: your
 own files are merged, never silently overwritten, and `undress` puts the repo back as it was.
 
 ![The workflow editor: the PAD-like example with a block selected](apps/web/screenshots/canvas-selected-light.png)
+
+![The agent panel beside the canvas: an AI agent explains or changes the open workflow](apps/web/screenshots/agent-panel-light.png)
 
 ## Setup
 
@@ -52,6 +56,24 @@ npm run dev
 
 Open the address Vite prints (usually <http://localhost:5173>). The PAD-like example loads; **Open…**
 opens your own workflow file and **Save .json** saves one. The workflow is also kept in the browser.
+
+What to know about the editor:
+
+- **Projects:** each project has its own Library and workflows (switch them at the top of the
+  sidebar). Harness name, version, **Targets** (Claude Code / Codex / Pi) and params are the
+  project's settings, on the **Project** page.
+- **Locked until ✎ Edit:** the workflow is read-only until you press ✎ Edit. Changes, yours or the
+  agent's, go into a draft; **Update workflow** keeps it as a new version, **Discard** drops it.
+  **Versions** lists earlier ones.
+- **Workflows:** each workflow starts at one Trigger. Workflows people start (a slash command each)
+  are at the top of the sidebar, and the sub-workflows they use as blocks are nested under them.
+  A workflow with two Triggers is an error (C26) with a **Move to its own workflow** fix.
+- **Compile:** shows every file the harness would write, with each line's origin. The **Targets**
+  toggles and the **All · Claude Code · Codex · Pi** switcher show what each target gets, and
+  **Degrades** lists what a target cannot carry as written.
+- **Agent panel** (✦ Agent): see [Ask an AI agent inside the editor](#ask-an-ai-agent-inside-the-editor).
+
+![Compile preview for two targets: Shared files once, then each target's own, and what degrades on Codex](tests/e2e/screenshots/1440-compile-targets.png)
 
 ### 4. Set up the agent panel (optional)
 
@@ -183,6 +205,44 @@ or put [`docs/mcp.example.json`](docs/mcp.example.json) in a `.mcp.json`. Then a
 "Use the flowbench tools to build `flows/review.workflow.json`: a request goes to a coder, the tests
 retry up to 3 times, then a human approves." Open the result in the web app with **Open…**.
 
+### Ask an AI agent inside the editor
+
+`npm run dev` also starts the local server behind the editor's **agent panel** (the ✦ Agent button in
+the header). Type what you want ("add a human approval gate before the end, with a retry loop"): the
+agent works on the open workflow with the same flowbench tools, each change shows on the canvas as it
+happens, and one **Undo** takes back a whole answer. The conversation carries on until **New chat**;
+the agent is told what is selected on the canvas. While the workflow is locked, the agent can look
+and answer; when it needs to change something, the panel asks **Open edit mode and continue?** and the
+same answer goes on in a draft if you say yes.
+
+**Pick the agent and model** on **Settings · Agent** (⚙ in the panel, or `#/settings`). The panel is an
+[Agent Client Protocol](https://agentclientprotocol.com) client, so it runs any ACP agent with its own
+sign-in, and the work counts against that subscription:
+
+| Agent | Sign in (subscription) | Install |
+|---|---|---|
+| Claude Code | `claude`, then `/login` (Claude Pro/Max), or `ANTHROPIC_API_KEY` | included (`@agentclientprotocol/claude-agent-acp` 0.113.0) |
+| Codex | `codex login` (ChatGPT plans), or `OPENAI_API_KEY` | `npm i -g @zed-industries/codex-acp@0.16.0 @openai/codex` |
+| Gemini CLI | `gemini`, then Login with Google, or `GEMINI_API_KEY` | `npm i -g @google/gemini-cli@0.71.1` |
+
+**Test** starts the agent and opens a session (no tokens spent): it reports sign-in problems in plain
+words and loads the models the agent offers you. The choice is saved in `.flowbench/config.json`
+(gitignored); FlowBench never asks for or stores keys.
+
+Files: attach them with 📎 or drop them on the panel (text, code, Markdown, JSON, YAML, HTML as its
+text, images if the agent takes them; 256 KB of text per file). To let the agent open files by path,
+name their folders: `FLOWBENCH_READ_DIRS=D:\programing\pad npm run dev` (path-separated). Reads
+outside those folders are refused; the agent runs in an empty folder otherwise.
+
+When the agent asks before running a tool, the question shows in the panel with its options. Chats
+are saved per workflow in `.flowbench/chat/<harness>.json` (gitignored) and in localStorage; a reload
+restores the conversation, and the next message resumes the same agent session when the agent, model,
+folder and instructions are unchanged (otherwise it starts a fresh one). **History** reopens an
+earlier chat. Each answer shows one summary row of its tool calls ("✎ 14 edits · 0 errors left"),
+which opens to the list, and its cost when the agent reports one. ◧ and ◨ in the header hide the
+Blocks panel and the Inspector, and ⤢ in the panel shows the agent only. `FLOWBENCH_CLAUDE=off`
+leaves the server out; a static build (`vite build`) has none, and the panel says so.
+
 ## What a compiled harness looks like
 
 `flowbench compile` writes this folder; the web app's **Download .zip** holds the same files and
@@ -246,42 +306,6 @@ target each file belongs to (`shared` = all of them), and every merge it made. D
 fewer targets is an upgrade: the dropped target's files are removed (edited ones are kept and
 reported) and its merges taken out, so its files come back to your bytes. A repo dressed by kit
 0.3 (runtime in `.claude/flowbench/`) moves to `.flowbench/` on its next dress.
-
-### Or ask an AI agent inside the editor
-
-`npm run dev` also starts the local server behind the editor's **agent panel** (the ✦ Agent button in
-the header). Type what you want ("add a human approval gate before the end, with a retry loop"): the
-agent works on the open workflow with the same flowbench tools, each change shows on the canvas as it
-happens, and one **Undo** takes back a whole answer. The conversation carries on until **New chat**;
-the agent is told what is selected on the canvas.
-
-**Pick the agent and model** on **Settings · Agent** (⚙ in the panel, or `#/settings`). The panel is an
-[Agent Client Protocol](https://agentclientprotocol.com) client, so it runs any ACP agent with its own
-sign-in, and the work counts against that subscription:
-
-| Agent | Sign in (subscription) | Install |
-|---|---|---|
-| Claude Code | `claude`, then `/login` (Claude Pro/Max), or `ANTHROPIC_API_KEY` | included (`@agentclientprotocol/claude-agent-acp` 0.113.0) |
-| Codex | `codex login` (ChatGPT plans), or `OPENAI_API_KEY` | `npm i -g @zed-industries/codex-acp@0.16.0 @openai/codex` |
-| Gemini CLI | `gemini`, then Login with Google, or `GEMINI_API_KEY` | `npm i -g @google/gemini-cli@0.71.1` |
-
-**Test** starts the agent and opens a session (no tokens spent): it reports sign-in problems in plain
-words and loads the models the agent offers you. The choice is saved in `.flowbench/config.json`
-(gitignored); FlowBench never asks for or stores keys.
-
-Files: attach them with 📎 or drop them on the panel (text, code, Markdown, JSON, YAML, HTML as its
-text, images if the agent takes them; 256 KB of text per file). To let the agent open files by path,
-name their folders: `FLOWBENCH_READ_DIRS=D:\programing\pad npm run dev` (path-separated). Reads
-outside those folders are refused; the agent runs in an empty folder otherwise.
-
-When the agent asks before running a tool, the question shows in the panel with its options. Chats
-are saved per workflow in `.flowbench/chat/<harness>.json` (gitignored) and in localStorage; a reload
-restores the conversation, and the next message resumes the same agent session when the agent, model,
-folder and instructions are unchanged (otherwise it starts a fresh one). **History** reopens an
-earlier chat. Each answer shows one summary row of its tool calls ("✎ 14 edits · 0 errors left"),
-which opens to the list, and its cost when the agent reports one. ◧ and ◨ in the header hide the
-Blocks panel and the Inspector, and ⤢ in the panel shows the agent only. `FLOWBENCH_CLAUDE=off`
-leaves the server out; a static build (`vite build`) has none, and the panel says so.
 
 ## Repo layout
 

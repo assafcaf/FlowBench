@@ -155,7 +155,7 @@ export function ModeRow() {
   ) : (
     <div className="x-mode" role="status">
       <span>
-        <strong>Locked.</strong> The agent can look and answer. Press ✎ Edit at the top to let it change the workflow.
+        <strong>Locked.</strong> The agent can look and answer. When a change is needed it asks you to open edit mode (or press ✎ Edit at the top).
       </span>
     </div>
   );

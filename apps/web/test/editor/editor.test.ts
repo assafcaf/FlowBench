@@ -10,7 +10,7 @@ import { libraryRows } from '../../src/library/LibraryList';
 import { createEditor, currentWorkflow, HISTORY_MAX, installEditor } from '../../src/store/editor';
 import { addStep, addWorkflow, nestedPorts, removeStep, renameEntity, slugify, portify, trailTo, usagesOf, wfOf, workflowPortsStale } from '../../src/store/ops';
 import { exampleDoc } from '../../src/store/persist';
-import { href, parseRoute } from '../../src/store/route';
+import { href, parseLocation, parseRoute, setProjectScope } from '../../src/store/route';
 import { pickOptions } from '../../src/ui/Picker';
 import { createDiagFeed, diagnose, forStep } from '../../src/validate/diagnostics';
 import { applyFix, fixLabel } from '../../src/validate/fixes';
@@ -88,8 +88,37 @@ describe('routes', () => {
     // A hash nothing answers is a not-found page, not another page under the wrong URL.
     expect(parseRoute('#/workflows')).toEqual({ screen: 'notfound', path: 'workflows' });
     expect(href(parseRoute('#/workflows'))).toBe('#/workflows');
-    expect(parseRoute('')).toEqual({ screen: 'workflow' });
+    // The landing page is the project's home.
+    expect(parseRoute('')).toEqual({ screen: 'home' });
     expect(parseRoute('#/library/nope')).toEqual({ screen: 'library', tab: 'agent' });
+    // The old Project page was the project's settings.
+    expect(parseRoute('#/project')).toEqual({ screen: 'project' });
+  });
+
+  it('scopes every project page under #/p/<project>; the unscoped forms still parse', () => {
+    const scoped = ['#/p/ship', '#/p/ship/workflow/ship/build', '#/p/ship/library/skills', '#/p/ship/library/agent/planner', '#/p/ship/compile', '#/p/ship/dress', '#/p/ship/settings', '#/p/ship/versions', '#/p/ship/versions/3', '#/p/ship/versions/3/vs/1'];
+    for (const h of scoped) {
+      const { project, route } = parseLocation(h);
+      expect(project).toBe('ship');
+      expect(href(route, 'ship')).toBe(h);
+    }
+    expect(parseLocation('#/p/data/settings').route).toEqual({ screen: 'project' });
+    // Outside a project, settings are the Assistant's; Projects is not in a project either.
+    expect(parseLocation('#/settings')).toEqual({ project: null, route: { screen: 'settings' } });
+    expect(href({ screen: 'settings' }, 'ship')).toBe('#/settings');
+    expect(href({ screen: 'projects' }, 'ship')).toBe('#/projects');
+    expect(parseLocation('#/p/ship/versions/3/vs/1').route).toEqual({ screen: 'version', n: 3, vs: 1 });
+    expect(parseLocation('#/p/ship/versions/latest').route.screen).toBe('notfound');
+    // An old link means the open project: written for it once a scope is known.
+    expect(parseLocation('#/workflow/build')).toEqual({ project: null, route: { screen: 'workflow', workflow: 'build' } });
+    setProjectScope(() => 'p1');
+    try {
+      expect(href(parseRoute('#/workflow/build'))).toBe('#/p/p1/workflow/build');
+      expect(href(parseRoute('#/project'))).toBe('#/p/p1/settings');
+      expect(href(parseRoute(''))).toBe('#/p/p1');
+    } finally {
+      setProjectScope(() => '');
+    }
   });
 });
 

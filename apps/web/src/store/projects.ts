@@ -10,6 +10,7 @@ import { editor } from './editor';
 import { dropHistory, ensureHistory, loadDoc, loadVersions, setVersionScope } from './persist';
 import { slugify, uniqueName } from './ops';
 import { versions } from './versions';
+import type { Route } from './route';
 
 export const PROJECTS_KEY = 'flowbench.projects.v1';
 const slotKey = (id: string) => `flowbench.project.${id}.v1`;
@@ -125,8 +126,8 @@ const refuseWhileDraft = (): boolean => {
   return true;
 };
 
-/** Open another project: the open one is put in its slot, the other one loaded. */
-export function openProject(id: string): void {
+/** Open another project: the open one is put in its slot, the other one loaded, at `route` (its home). */
+export function openProject(id: string, route: Route = { screen: 'home' }): void {
   const r = projects.getState();
   if (id === r.current || refuseWhileDraft()) return;
   const next = read<WorkflowFile>(slotKey(id));
@@ -136,7 +137,7 @@ export function openProject(id: string): void {
   saveRegistry({ current: id, items: r.items.map((p) => (p.id === r.current ? { ...p, updatedAt: Date.now() } : p)) });
   st.replace(next, true);
   openVersions(id, next);
-  st.navigate({ screen: 'project' });
+  st.navigate(route);
 }
 
 /** Create a project and open it. */

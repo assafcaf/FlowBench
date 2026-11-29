@@ -116,7 +116,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         expect(await status.textContent()).toMatch(/\d+ errors?/);
         // while drafting, the header's one primary is Save version (Compile is in the sidebar)
         expect(await compileBtn.count()).toBe(0);
-        await p.click('.fb-block[data-step="approve-spec"] .x-head', { position: { x: 60, y: 10 } });
+        await p.click('.fb-block[data-step="approve-spec"] .x-name');
         await p.click('.fb-inspector [role="tab"]:has-text("Problems (")');
         const row = p.locator('li[data-rule="C22"]');
         await row.first().waitFor();

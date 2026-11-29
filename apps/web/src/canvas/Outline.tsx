@@ -14,8 +14,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { portify, removeConnection, removeStep, uniqueName, wfOf } from '../store/ops';
 import { editThen } from '../ui/editGate';
-import { ICON } from '../ui/icons';
-import { ENTITY, STEP } from '../ui/types';
+import { Icon, TypeIcon } from '../ui/Icon';
+import { STEP } from '../ui/types';
 import { useDiagnostics } from '../validate/diagnostics';
 import { pickThen } from '../inspector/common';
 import { applyKind, KIND_LINE, KIND_WORD, switchOptions, type Origin } from '../inspector/connect';
@@ -88,22 +88,24 @@ function buildRows(doc: WorkflowFile, wfId: Slug, diags: ReturnType<typeof useDi
   return { rows, roots: roots.map((r) => r.id) };
 }
 
-function StaticChip({ glyph, hue, name }: { glyph: string; hue: string; name: string }) {
+/** A reference in a row: its type icon and its name, plain. */
+function Ref({ kind, name }: { kind: 'agent' | 'artifact'; name: string }) {
   return (
-    <span className="fb-chip is-static x-chip">
-      <span className="x-g" style={{ color: hue }} aria-hidden>
-        {glyph}
-      </span>
+    <span className="x-ref">
+      <TypeIcon kind={{ entity: kind }} size={14} />
       <span className="x-t">{name}</span>
     </span>
   );
 }
 
 function Badge({ e, w }: { e: number; w: number }) {
-  if (e) return <span className="x-b is-err">{ICON.error} {e}</span>;
-  if (w) return <span className="x-b is-warn">{ICON.warn} {w}</span>;
+  if (e) return <span className="x-b is-err"><Icon name="error" size={12} /> {e}</span>;
+  if (w) return <span className="x-b is-warn"><Icon name="warn" size={12} /> {w}</span>;
   return null;
 }
+
+/** The disclosure mark of a row with children. */
+const Caret = ({ open }: { open: boolean }) => <Icon name="caret" size={12} className={open ? 'is-open' : undefined} />;
 
 export function Outline() {
   const doc = useEditor((s) => s.doc);
@@ -357,13 +359,11 @@ export function Outline() {
       body = (
         <>
           <span className="x-caret" aria-hidden>
-            {r.children.length ? (isOpen(r) ? '▾' : '▸') : ''}
+            {r.children.length ? <Caret open={isOpen(r)} /> : null}
           </span>
-          <span className="x-g" style={{ color: k.hue }} aria-hidden>
-            {k.glyph}
-          </span>
+          <TypeIcon kind={{ step: r.step.kind }} size={14} title={k.word} />
           <span className="x-t">{r.step.name}</span>
-          {r.step.kind === 'agent' && r.step.agent ? <StaticChip glyph={ENTITY.agent.glyph} hue={ENTITY.agent.hue} name={r.step.agent} /> : null}
+          {r.step.kind === 'agent' && r.step.agent ? <Ref kind="agent" name={r.step.agent} /> : null}
           <Badge e={r.err} w={r.warn} />
         </>
       );
@@ -371,11 +371,11 @@ export function Outline() {
       body = (
         <>
           <span className="x-caret" aria-hidden>
-            {r.children.length ? (isOpen(r) ? '▾' : '▸') : ''}
+            {r.children.length ? <Caret open={isOpen(r)} /> : null}
           </span>
           <span className="x-dir">{r.dir === 'in' ? 'in' : 'out'}</span>
           <code className="x-t">{r.port.name}</code>
-          {r.port.artifact && r.port.artifact !== r.port.name ? <StaticChip glyph={ENTITY.artifact.glyph} hue={ENTITY.artifact.hue} name={r.port.artifact} /> : r.port.artifact ? <span className="x-g" style={{ color: ENTITY.artifact.hue }} aria-hidden>{ENTITY.artifact.glyph}</span> : null}
+          {r.port.artifact && r.port.artifact !== r.port.name ? <Ref kind="artifact" name={r.port.artifact} /> : null}
           {!r.children.length ? <span className="x-none">not connected</span> : null}
           <Badge e={r.err} w={r.warn} />
         </>
@@ -387,7 +387,7 @@ export function Outline() {
       body = (
         <>
           <span className="x-arrow" aria-hidden>
-            {r.dir === 'in' ? '←' : '→'}
+            <Icon name="arrow" size={12} className={r.dir === 'in' ? 'is-back' : undefined} />
           </span>
           <span className="x-t">{os?.name ?? other.step}</span>
           {other.port ? <code className="x-port">{other.port}</code> : null}

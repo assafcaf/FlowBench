@@ -1,7 +1,7 @@
 /** Round 2, canvas-first editor: wires route around blocks, labels never sit on a block or on
- *  another label, a short flow wraps into balanced rows, and the floating panels' state. */
+ *  another label, Tidy up is one row and keeps what you placed, and the floating panels' state. */
 import { describe, expect, it } from 'vitest';
-import { estimatedSizes } from '../../src/canvas/derive';
+import { estimatedSizes, layoutOverlaps, positionsOf } from '../../src/canvas/derive';
 import { tidy } from '../../src/canvas/layout';
 import { routeWires, type Box, type WireIn } from '../../src/canvas/route';
 import { layoutStore } from '../../src/shell/layout';
@@ -49,15 +49,21 @@ describe('wire routing and labels', () => {
 });
 
 describe('layout', () => {
-  it('a five-block flow that does not fit in one row wraps 3 + 2, not 4 + 1', () => {
-    const build = wfOf(exampleDoc(), 'build')!;
-    const pos = tidy(build, estimatedSizes(build), { width: 1000, height: 700 });
-    const rows = new Map<number, number>();
-    for (const p of Object.values(pos)) {
-      const key = [...rows.keys()].find((y) => Math.abs(y - p.y) < 200) ?? p.y;
-      rows.set(key, (rows.get(key) ?? 0) + 1);
+  it('Tidy up is one left-to-right row: no wire but a loop runs back, branches stack', () => {
+    for (const wf of exampleDoc().workflows) {
+      const pos = tidy(wf, estimatedSizes(wf));
+      for (const c of wf.connections.filter((x) => x.kind !== 'loop' && x.kind !== 'message')) expect(pos[c.to.step]!.x).toBeGreaterThan(pos[c.from.step]!.x);
     }
-    expect([...rows.values()].sort()).toEqual([2, 3]);
+  });
+
+  it('a block without a saved place goes next to its neighbour; nothing else moves', () => {
+    const ship = structuredClone(wfOf(exampleDoc(), 'ship')!);
+    const shown = tidy(ship, estimatedSizes(ship));
+    ship.layout = { positions: Object.fromEntries(Object.entries(shown).filter(([id]) => id !== 'summarize')) };
+    const pos = positionsOf(ship);
+    for (const [id, p] of Object.entries(ship.layout.positions)) expect(pos[id]).toEqual(p);
+    expect(pos.summarize!.x).toBeGreaterThan(pos.build!.x);
+    expect(layoutOverlaps(ship, pos)).toBe(false);
   });
 });
 

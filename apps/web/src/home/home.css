@@ -64,3 +64,13 @@
 @media (max-width: 640px) {
   .fb-home .x-gallery { grid-template-columns: 1fr; gap: var(--sp-4); }
 }
+
+/* round 4: the Library in one quiet line under the status line */
+.fb-home .x-status { margin-bottom: var(--sp-1); }
+.fb-home .x-lib { margin: 0 0 var(--sp-8); font-size: var(--fs-sm); }
+.fb-home .x-lib a { color: var(--fg-3); text-decoration: none; }
+.fb-home .x-lib a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
+/* New workflow sits where the next workflow goes: a ghost cell at the end of the gallery */
+.fb-home .x-ghost { width: 100%; min-height: 120px; display: flex; align-items: center; justify-content: center; gap: var(--sp-2); border: 1px dashed var(--line-strong); background: none; color: var(--fg-2); font: var(--text-body); cursor: pointer; }
+.fb-home .x-ghost:hover { color: var(--fg); box-shadow: none; border-color: var(--fg-3); }
+.fb-home .x-ghost:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

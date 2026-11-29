@@ -294,10 +294,10 @@ export const shortHash = (h: string) => h.slice(0, 8);
 
 /** Words for a file policy (where and how it lands). */
 export const POLICY_WORD: Record<FileEntry['policy'], { word: string; hint: string }> = {
-  managed: { word: 'managed', hint: 'Ours: updated on re-dress, merged if you edited it' },
+  managed: { word: 'updated by FlowBench', hint: 'Re-dressing updates it; if you edited it, your edit is merged' },
   once: { word: 'written once', hint: 'Yours after the first dress: never touched again' },
   'json-merge': { word: 'merged into settings', hint: 'Lists are unioned; your values are never changed' },
-  'md-block': { word: 'block in CLAUDE.md', hint: 'Replaces only the text between the FlowBench markers' },
+  'md-block': { word: 'a block in your file', hint: 'Replaces only the text between the FlowBench markers; the rest of the file is yours' },
   lines: { word: 'lines appended', hint: 'Lines added to your file if they are not there yet' },
   'harness-only': { word: 'harness only', hint: 'Stays in the harness; not copied into the repo' },
 };

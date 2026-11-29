@@ -1,0 +1,10 @@
+/* Problems: the to-do pill, folded follow-on problems, what was checked. Tokens only. */
+.fb-pill.is-todo { background: var(--bg-sunken); color: var(--fg-2); box-shadow: inset 0 0 0 1px var(--line); }
+.fb-problems .x-follows { grid-column: 1 / -1; margin: 2px 0 0; font-size: 12px; color: var(--fg-2); }
+.fb-problems .x-follows > summary { cursor: pointer; }
+.fb-problems .x-follows .fb-chiprow { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.fb-problems .x-maplink { font-size: 12px; white-space: nowrap; }
+.fb-checked { font-size: 12px; color: var(--fg-3); }
+.fb-todos { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.fb-todos li { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: var(--bg-sunken); color: var(--fg-2); font-size: 13px; }
+.fb-todos li .x-g { color: var(--fg-3); }

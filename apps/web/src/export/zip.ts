@@ -16,7 +16,13 @@ export function zipTree(tree: FileTree): Uint8Array {
   return zipSync(z);
 }
 
-export const zipName = (name: string, version: string) => `${name}-${version}.zip`;
+/**
+ * The zip's name without ".zip" (also the folder it unzips into): harness name and version. A zip
+ * of an unsaved draft says so and carries the short tree hash, so it never passes for the saved
+ * version with the same number (two different harnesses, one name).
+ */
+export const zipBase = (name: string, version: string, draftHash?: string) => (draftHash ? `${name}-${version}-draft-${draftHash.slice(0, 8)}` : `${name}-${version}`);
+export const zipName = (name: string, version: string, draftHash?: string) => `${zipBase(name, version, draftHash)}.zip`;
 
 /** Offer bytes to the user as a download (the browser never writes into a repo). */
 export function download(bytes: Uint8Array | string, name: string, type = 'application/zip') {

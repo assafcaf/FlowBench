@@ -4,9 +4,8 @@
  * ways (pick a block in the strip → its files get a dot and its lines a mark; a file's "Came from"
  * row leads back to the blocks and entities behind it).
  */
-import type { Diagnostic, FileEntry, Origin, Slug, WorkflowFile } from '@flowbench/schema';
-import { OWNER_TITLE, TARGET_NAME, degrades, targetIds, type TargetId } from '../targets/targets';
-import { TargetToggles } from '../targets/TargetToggles';
+import type { Diagnostic, FileEntry, FileTree, Origin, Slug, WorkflowFile } from '@flowbench/schema';
+import { OWNER_TITLE, TARGET_IDS, TARGET_NAME, degrades, targetIds, type TargetId } from '../targets/targets';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { MountProps } from '../shell/mounts';
 import { editor, useEditor } from '../store/editor';
@@ -14,9 +13,11 @@ import { useVersions } from '../store/versions';
 import { href } from '../store/route';
 import { Chip, StepChip } from '../ui/Chip';
 import { Button, Segmented } from '../ui/controls';
+import { ICON } from '../ui/icons';
 import { STEP } from '../ui/types';
 import { ProblemList } from '../validate/ProblemList';
 import { download, zipName, zipTree } from '../export/zip';
+import { FallbackBanner, HarnessId, outputDoc, useHarnessIdentity, type HarnessIdentity } from './output';
 import {
   POLICY_WORD,
   compileDoc,
@@ -30,6 +31,7 @@ import {
   viewOrigin,
   type DiffLine,
   type OriginView,
+  type TreeDiff,
   type TreeDir,
   type TreeFile,
 } from './compile';
@@ -38,8 +40,10 @@ import './preview.css';
 type Sel = { workflow: Slug; step: Slug } | null;
 
 export function CompilePreview({ doc, diagnostics, hasErrors, workflow, selection }: MountProps) {
-  if (hasErrors) return <Refusal items={diagnostics.filter((d) => d.level === 'error')} />;
-  return <Preview doc={doc} workflow={workflow} selection={selection} />;
+  const base = useEditor((s) => s.draft?.base);
+  const out = outputDoc(doc, hasErrors, base);
+  if (!out) return <Refusal items={diagnostics.filter((d) => d.level === 'error')} />;
+  return <Preview doc={out.doc} fallback={out.fallback} draftErrors={out.draftErrors} workflow={workflow} selection={selection} />;
 }
 
 function Refusal({ items }: { items: MountProps['diagnostics'] }) {
@@ -47,7 +51,7 @@ function Refusal({ items }: { items: MountProps['diagnostics'] }) {
     <div className="fb-cp is-refused" data-mount="compile">
       <div className="x-refuse">
         <div className="x-big" aria-hidden>
-          ✗
+          {ICON.error}
         </div>
         <h2>Nothing compiles while there are errors</h2>
         <p className="fb-note">
@@ -59,54 +63,67 @@ function Refusal({ items }: { items: MountProps['diagnostics'] }) {
   );
 }
 
-function Preview({ doc, workflow, selection }: Pick<MountProps, 'doc' | 'workflow' | 'selection'>) {
-  const result = compileDoc(doc);
+const NO_DIFF: TreeDiff = { entries: [], summary: { added: 0, changed: 0, removed: 0, unchanged: 0 }, same: true };
+
+function Preview({ doc, fallback, draftErrors, workflow, selection }: Pick<MountProps, 'doc' | 'workflow' | 'selection'> & { fallback: boolean; draftErrors: number }) {
+  const ids = targetIds(doc);
+  // Reading is never locked: every target's files can be shown. The download and the hash are
+  // the enabled targets' tree; a target that is not enabled is compiled on the side, read-only.
+  const [view, setView] = useState<'all' | TargetId>('all');
+  const extra = view !== 'all' && !ids.includes(view) ? view : undefined;
+  const result = compileDoc(doc, undefined, ids);
   const tree = result.tree!;
+  const shownTree = extra ? compileDoc(doc, undefined, [...ids, extra]).tree! : tree;
+  const id = useHarnessIdentity(doc, tree, fallback);
   // Compared with a version: while editing, the saved one the draft sits on (what this draft
-  // changes); otherwise the one before the latest (what the last Update changed).
+  // changes); otherwise the one before the latest (what the last Save version changed).
   const draftBase = useEditor((s) => s.draft?.base);
   const list = useVersions();
-  const against = draftBase ? { n: list[0]?.n, doc: draftBase } : list[1] ? { n: list[1].n, doc: list[1].doc } : undefined;
+  const against = fallback ? (list[1] ? { n: list[1].n, doc: list[1].doc } : undefined) : draftBase ? { n: list[0]?.n, doc: draftBase } : list[1] ? { n: list[1].n, doc: list[1].doc } : undefined;
   const [compare, setCompare] = useState<'last' | 'none'>('last');
-  const baseline = useMemo(() => (against ? compileDoc(against.doc).tree : undefined), [against?.doc]);
-  const before = compare === 'last' ? baseline : undefined;
-  const diff = useMemo(() => diffTrees(before, tree), [before, tree]);
-  const shown = useMemo(() => displayTree(tree, diff, before), [tree, diff, before]);
+  const baseline = useMemo(() => (against ? compileDoc(against.doc, undefined, ids).tree : undefined), [against?.doc, ids.join(',')]);
+  const before = compare === 'last' && !extra ? baseline : undefined;
+  const diff = useMemo(() => (before ? diffTrees(before, shownTree) : NO_DIFF), [before, shownTree]);
+  const shown = useMemo(() => displayTree(shownTree, diff, before), [shownTree, diff, before]);
 
   const [sel, setSel] = useState<Sel>(selection?.kind === 'step' ? { workflow, step: selection.id } : null);
-  const touched = useMemo(() => filesOfStep(tree, sel), [tree, sel]);
+  const touched = useMemo(() => filesOfStep(shownTree, sel), [shownTree, sel]);
   const [open, setOpen] = useState<string>(() => firstFile(tree.files, touched));
   useEffect(() => {
-    if (sel && touched.size) setOpen(firstFile(tree.files, touched));
+    if (sel && touched.size) setOpen(firstFile(shownTree.files, touched));
   }, [sel]); // only when the block changes
   const file = shown.files.find((f) => f.path === open) ?? shown.files[0]!;
-  const ids = targetIds(doc);
-  const multi = ids.length > 1 || ids[0] !== 'claude';
-  const [view, setView] = useState<'all' | TargetId>('all');
-  const seen = view !== 'all' && !ids.includes(view) ? 'all' : view;
-  const deg = useMemo(() => degrades(doc, ids), [doc, ids.join(',')]);
-  const groups = shown.groups.filter((g) => seen === 'all' || g.owner === 'shared' || g.owner === seen);
+  const deg = useMemo(() => degrades(doc, extra ? [...ids, extra] : ids), [doc, ids.join(','), extra]);
+  const groups = shown.groups.filter((g) => view === 'all' || g.owner === 'shared' || g.owner === view);
+  const multi = ids.length > 1 || ids[0] !== 'claude' || !!extra;
+  const zipFile = zipName(id.name, id.version, id.drafting ? id.hash : undefined);
 
   return (
-    <div className="fb-cp" data-mount="compile" data-hash={tree.hash}>
-      <Summary doc={doc} hash={tree.hash} diff={diff} baseHash={before?.hash} baseWord={against?.n ? `v${against.n}` : 'the saved version'} drafting={!!draftBase} compare={compare} setCompare={setCompare} hasBaseline={!!baseline} onZip={() => download(zipTree(tree), zipName(doc.harness.name, doc.harness.version))} />
+    <div className={`fb-cp${fallback ? ' is-fallback' : ''}`} data-mount="compile" data-hash={tree.hash}>
+      {fallback ? <FallbackBanner n={id.n} errors={draftErrors} /> : null}
+      <Summary
+        id={id}
+        tree={tree}
+        diff={diff}
+        baseHash={before?.hash}
+        baseWord={against?.n ? `v${against.n}` : 'the saved version'}
+        compare={compare}
+        setCompare={setCompare}
+        hasBaseline={!!baseline && !extra}
+        zipFile={zipFile}
+        onZip={() => download(zipTree(tree), zipFile)}
+      />
       <BlockStrip doc={doc} sel={sel} setSel={setSel} touched={touched.size} />
-      {multi ? <Degrades deg={deg} view={seen} /> : null}
+      {multi ? <Degrades deg={deg} view={view} enabled={ids} /> : null}
       <div className="x-main">
         <aside className="x-tree" aria-label="Files">
-          <div className="x-tpick">
-            <span className="x-l">Targets</span>
-            <TargetToggles doc={doc} compact />
-          </div>
-          {multi ? (
-            <div className="x-tswitch">
-              <Segmented<'all' | TargetId>
-                small
-                label="Show files for"
-                value={seen}
-                onChange={setView}
-                options={[{ value: 'all', label: 'All', title: 'Every target, shared files once' }, ...ids.map((id) => ({ value: id, label: TARGET_NAME[id], title: `Shared files and ${TARGET_NAME[id]}'s own` }))]}
-              />
+          <TargetView ids={ids} view={view} setView={setView} />
+          {extra ? (
+            <div className="x-notyet" role="status">
+              <b>{TARGET_NAME[extra]} is not enabled.</b> These files are not in the download.{' '}
+              <a className="fb-link" href={`${href({ screen: 'project' })}`} onClick={() => setTimeout(() => document.getElementById('targets')?.scrollIntoView({ block: 'center' }), 60)}>
+                Enable in Project
+              </a>
             </div>
           ) : null}
           {multi ? (
@@ -116,9 +133,37 @@ function Preview({ doc, workflow, selection }: Pick<MountProps, 'doc' | 'workflo
           ) : (
             <TreeSection title="In your repo" hint="Where each file lands when you dress a repo" dir={shown.repo} open={open} setOpen={setOpen} touched={touched} defaultOpen />
           )}
-          <TreeSection title="Stays in the harness" hint="Installer, source and lock: not copied into the repo" dir={shown.harness} open={open} setOpen={setOpen} touched={touched} />
+          <TreeSection title="Stays in the harness" hint="The installer, the workflow source and the lock: not copied into the repo" dir={shown.harness} open={open} setOpen={setOpen} touched={touched} />
+          {before ? (
+            <div className="x-tlegend" data-label>
+              Since {against?.n ? `v${against.n}` : 'the saved version'}: <Since mark="+" /> added <Since mark="~" /> changed <Since mark="-" /> removed
+            </div>
+          ) : null}
         </aside>
-        <FileView key={file.path} doc={doc} file={file} before={before?.files.find((f) => f.path === file.path)?.content ?? file.before} sel={sel} />
+        <FileView key={file.path} doc={doc} file={file} before={before?.files.find((f) => f.path === file.path)?.content ?? file.before} sel={sel} baseWord={against?.n ? `v${against.n}` : 'the saved version'} />
+      </div>
+    </div>
+  );
+}
+
+/** Which target's files to read: every target, enabled or not (a view filter, never a setting). */
+function TargetView({ ids, view, setView }: { ids: TargetId[]; view: 'all' | TargetId; setView: (v: 'all' | TargetId) => void }) {
+  return (
+    <div className="x-tview x-tswitch" role="radiogroup" aria-label="Show files for">
+      <span className="x-l">Show files for</span>
+      <div className="x-tchips">
+        <button type="button" role="radio" aria-checked={view === 'all'} className={`x-tv${view === 'all' ? ' is-on' : ''}`} onClick={() => setView('all')} title="Every enabled target, shared files once: the download">
+          {ids.length > 1 ? 'All enabled' : TARGET_NAME[ids[0]!]}
+        </button>
+        {TARGET_IDS.filter((t) => ids.length > 1 || t !== ids[0]).map((t) => {
+          const on = ids.includes(t);
+          return (
+            <button key={t} type="button" role="radio" aria-checked={view === t} className={`x-tv${view === t ? ' is-on' : ''}${on ? '' : ' is-off'}`} onClick={() => setView(t)} title={on ? `Shared files and ${TARGET_NAME[t]}'s own` : `${TARGET_NAME[t]} is not enabled: read what it would get. Enable it in Project.`}>
+              {TARGET_NAME[t]}
+              {on ? null : <span className="x-ne">not enabled</span>}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -131,48 +176,56 @@ function firstFile(files: FileEntry[], touched: Set<string>): string {
 
 /* ───────── summary line ───────── */
 
+/** Changes since a version: a letter, not Dress's + ~ ! (those mean "what the repo gets"). */
+const SINCE = { '+': { l: 'A', word: 'added', cls: 'is-add' }, '~': { l: 'M', word: 'changed', cls: 'is-chg' }, '-': { l: 'D', word: 'removed', cls: 'is-rem' } } as const;
+function Since({ mark }: { mark: '+' | '~' | '-' }) {
+  return (
+    <span className={`x-since ${SINCE[mark].cls}`} aria-hidden>
+      {SINCE[mark].l}
+    </span>
+  );
+}
+
 function Summary(props: {
-  doc: WorkflowFile;
-  hash: string;
-  diff: ReturnType<typeof diffTrees>;
+  id: HarnessIdentity;
+  tree: FileTree;
+  diff: TreeDiff;
   baseHash?: string;
   baseWord: string;
-  drafting: boolean;
   compare: 'last' | 'none';
   setCompare: (v: 'last' | 'none') => void;
   hasBaseline: boolean;
+  zipFile: string;
   onZip: () => void;
 }) {
-  const { doc, hash, diff, baseHash } = props;
-  const [copied, setCopied] = useState(false);
+  const { id, tree, diff, baseHash } = props;
   const s = diff.summary;
+  const inRepo = tree.files.filter((f) => f.target).length;
   return (
     <div className="x-bar">
       <div className="x-id">
-        <span className="x-name">{doc.harness.name}</span>
-        <span className="x-ver">v{doc.harness.version}</span>
-        <span className="x-from">{props.drafting ? 'compiled from the draft' : 'compiled from the saved version'}</span>
-        <button
-          type="button"
-          className="fb-token x-hash"
-          title={`Tree hash ${hash}. Click to copy. The zip and a dressed repo carry this exact hash.`}
-          onClick={() => {
-            void navigator.clipboard?.writeText(hash).then(() => setCopied(true));
-            setTimeout(() => setCopied(false), 1500);
-          }}
-        >
-          <span aria-hidden>#</span>
-          {shortHash(hash)}
-          {copied ? <span className="x-ok">copied</span> : null}
-        </button>
+        <HarnessId id={id} />
       </div>
-      <div className="x-sum" aria-label="Changes">
-        <Count mark="+" n={s.added} word="new" />
-        <Count mark="~" n={s.changed} word="changed" />
-        <Count mark="-" n={s.removed} word="removed" />
-        <span className="x-vs" title={baseHash ? `Compared with what ${props.baseWord} compiles to (${shortHash(baseHash)})` : 'Nothing to compare with: every file is new'}>
-          {baseHash ? <>vs {props.baseWord}</> : props.compare === 'last' ? 'first version: nothing to compare with' : null}
-        </span>
+      <div className="x-out" aria-label="What it compiles to">
+        <b>{tree.files.length}</b> files · <b>{inRepo}</b> in your repo · <b>{tree.files.length - inRepo}</b> stay in the harness
+      </div>
+      <div className="x-sum" aria-label="Changes since a version">
+        {baseHash ? (
+          <span className="x-vs" title={`Compared with what ${props.baseWord} compiles to (#${shortHash(baseHash)})`}>
+            Since {props.baseWord}:
+            {(['+', '~', '-'] as const).map((m) => {
+              const n = m === '+' ? s.added : m === '~' ? s.changed : s.removed;
+              return (
+                <span key={m} className={`x-count${n ? '' : ' is-zero'}`}>
+                  <Since mark={m} />
+                  {n} {SINCE[m].word}
+                </span>
+              );
+            })}
+          </span>
+        ) : !props.hasBaseline ? (
+          <span className="x-vs">First version: nothing to compare with</span>
+        ) : null}
         {props.hasBaseline ? (
           <Segmented
             small
@@ -180,15 +233,15 @@ function Summary(props: {
             value={props.compare}
             onChange={props.setCompare}
             options={[
-              { value: 'last', label: props.baseWord, title: props.drafting ? `What this draft changes from ${props.baseWord}` : `What the last Update changed from ${props.baseWord}` },
-              { value: 'none', label: 'Empty', title: 'Markers against nothing: every file is new' },
+              { value: 'last', label: `Since ${props.baseWord}`, title: id.drafting ? `What this draft changes from ${props.baseWord}` : `What the last saved version changed from ${props.baseWord}` },
+              { value: 'none', label: 'No marks', title: 'Just the files, without change marks' },
             ]}
           />
         ) : null}
       </div>
       <div className="x-acts">
-        <Button small kind="ghost" onClick={props.onZip} title="The harness as a .zip: these exact files, this hash">
-          ↧ Download .zip
+        <Button small kind="ghost" onClick={props.onZip} title={`${props.zipFile}: ${id.drafting ? 'the unsaved draft; its name says draft and carries its hash' : 'these exact files, this hash'}`}>
+          {ICON.download} Download .zip
         </Button>
       </div>
     </div>
@@ -196,14 +249,6 @@ function Summary(props: {
 }
 
 const MARK_CLASS = { '+': 'is-add', '~': 'is-chg', '-': 'is-rem', '': '' } as const;
-function Count({ mark, n, word }: { mark: '+' | '~' | '-'; n: number; word: string }) {
-  return (
-    <span className={`x-count ${MARK_CLASS[mark]}${n ? '' : ' is-zero'}`}>
-      <b aria-hidden>{mark === '-' ? '−' : mark}</b>
-      {n} {word}
-    </span>
-  );
-}
 
 /* ───────── block strip (block → files) ───────── */
 
@@ -268,11 +313,11 @@ function BlockStrip({ doc, sel, setSel, touched }: { doc: WorkflowFile; sel: Sel
 /* ───────── what each target cannot carry ───────── */
 
 /** "Degrades on <target>": each target's T-rule findings, with links to the blocks. */
-function Degrades({ deg, view }: { deg: Record<string, Diagnostic[]>; view: 'all' | TargetId }) {
-  const ids = (Object.keys(deg) as TargetId[]).filter((id) => view === 'all' || id === view);
+function Degrades({ deg, view, enabled }: { deg: Record<string, Diagnostic[]>; view: 'all' | TargetId; enabled: TargetId[] }) {
+  const ids = (Object.keys(deg) as TargetId[]).filter((id) => (view === 'all' ? enabled.includes(id) : id === view));
   const total = ids.reduce((n, id) => n + deg[id]!.length, 0);
   return (
-    <details className="x-degrades" open={total > 0 && total <= 12}>
+    <details className="x-degrades" open={total > 0 && total <= 3}>
       <summary>
         <span className="x-l">Degrades</span>
         {ids.map((id) => (
@@ -280,7 +325,7 @@ function Degrades({ deg, view }: { deg: Record<string, Diagnostic[]>; view: 'all
             {TARGET_NAME[id]} {deg[id]!.length ? deg[id]!.length : '✓'}
           </span>
         ))}
-        <span className="x-hint">What a target cannot carry as written (T rules). It still compiles.</span>
+        <span className="x-hint">What a target cannot carry as written. It still compiles.</span>
       </summary>
       {ids.map((id) => (
         <div key={id} className="x-dt">
@@ -356,10 +401,15 @@ function FileRow({ f, depth, on, touched, onOpen }: { f: TreeFile; depth: number
   return (
     <li role="treeitem" aria-selected={on}>
       <button type="button" className={`x-item${on ? ' is-on' : ''}${f.mark === '-' ? ' is-gone' : ''}`} style={{ paddingLeft: 8 + depth * 14 }} onClick={onOpen} title={f.entry ? `${f.shown}${f.entry.target ? `  ←  ${f.path}` : ''}` : `${f.shown} (removed)`} data-path={f.path}>
-        <span className={`x-mark ${MARK_CLASS[f.mark]}`} aria-label={f.mark ? { '+': 'new', '~': 'changed', '-': 'removed' }[f.mark] : undefined}>
-          {f.mark === '-' ? '−' : f.mark}
+        <span className={`x-mark ${MARK_CLASS[f.mark]}`} aria-label={f.mark ? SINCE[f.mark].word : undefined}>
+          {f.mark ? SINCE[f.mark].l : ''}
         </span>
         <span className="x-t">{f.name}</span>
+        {f.entry && MERGES.has(f.entry.policy) ? (
+          <span className="x-merge" title={`${POLICY_WORD[f.entry.policy].word}: ${POLICY_WORD[f.entry.policy].hint}`}>
+            merges into yours
+          </span>
+        ) : null}
         {f.entry?.executable ? (
           <span className="x-x" title="Executable (755)">
             x
@@ -377,7 +427,9 @@ function FileRow({ f, depth, on, touched, onOpen }: { f: TreeFile; depth: number
 
 /* ───────── file view ───────── */
 
-function FileView({ doc, file, before, sel }: { doc: WorkflowFile; file: TreeFile; before?: string; sel: Sel }) {
+const MERGES = new Set<FileEntry['policy']>(['json-merge', 'md-block', 'lines']);
+
+function FileView({ doc, file, before, sel, baseWord }: { doc: WorkflowFile; file: TreeFile; before?: string; sel: Sel; baseWord: string }) {
   const e = file.entry;
   const canDiff = before !== undefined && e !== undefined && before !== e.content;
   const [mode, setMode] = useState<'raw' | 'diff'>(file.mark === '~' && canDiff ? 'diff' : 'raw');
@@ -409,7 +461,11 @@ function FileView({ doc, file, before, sel }: { doc: WorkflowFile; file: TreeFil
     <section className="x-file" aria-label={`File ${file.shown}`}>
       <header className="x-fh">
         <div className="x-path">
-          <span className={`x-mark ${MARK_CLASS[file.mark]}`}>{file.mark === '-' ? '−' : file.mark}</span>
+          {file.mark ? (
+            <span className={`x-since ${MARK_CLASS[file.mark]}`} title={`${SINCE[file.mark].word} since ${baseWord}`}>
+              {SINCE[file.mark].l}
+            </span>
+          ) : null}
           <code>{file.shown}</code>
           {policy ? (
             <span className="x-tag" title={policy.hint}>
@@ -436,7 +492,7 @@ function FileView({ doc, file, before, sel }: { doc: WorkflowFile; file: TreeFil
             onChange={setMode}
             options={[
               { value: 'raw', label: 'Raw' },
-              { value: 'diff', label: 'Diff', disabled: !canDiff, title: canDiff ? 'Lines added and removed against the version compared with (top right)' : before === undefined ? 'Nothing to compare: this file is new in this version' : 'No difference: this file is the same in both versions' },
+              { value: 'diff', label: 'Diff', disabled: !canDiff, title: canDiff ? `Lines added and removed since ${baseWord}` : before === undefined ? 'Nothing to compare: this file is new, or change marks are off' : `No difference: this file is the same as in ${baseWord}` },
             ]}
           />
         </div>
@@ -545,7 +601,7 @@ function CameFrom({ doc, sources, pin, setPin }: { doc: WorkflowFile; sources: O
         {uniq.length > MAX ? <span className="x-more">+{uniq.length - MAX}</span> : null}
       </div>
       <a className="fb-link x-dress" href={href({ screen: 'export' })}>
-        Dress a repo →
+        Dress: install on a repo →
       </a>
     </footer>
   );

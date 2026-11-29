@@ -88,3 +88,69 @@ export function useDiagnostics(): Diagnostic[] {
   if (!feed) throw new Error('diagnostics feed not installed');
   return useSyncExternalStore(feed.subscribe, feed.get, feed.get);
 }
+
+/* ───────── what was checked, causes, and what is still to do ───────── */
+
+/** What a check covered: "13 blocks and 21 connections in 2 workflows". */
+export function checkedCounts(doc: WorkflowFile): { workflows: number; blocks: number; connections: number } {
+  return {
+    workflows: doc.workflows.length,
+    blocks: doc.workflows.reduce((n, w) => n + w.steps.length, 0),
+    connections: doc.workflows.reduce((n, w) => n + w.connections.length, 0),
+  };
+}
+
+export function checkedLine(doc: WorkflowFile): string {
+  const c = checkedCounts(doc);
+  const pl = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return `${pl(c.blocks, 'block')} and ${pl(c.connections, 'connection')} in ${pl(c.workflows, 'workflow')}`;
+}
+
+/** A row of the list: one problem, or one cause with the problems that follow from it. */
+export interface ProblemGroup {
+  d: Diagnostic;
+  /** Problems that only follow from `d` (shown folded under it). */
+  follows: Diagnostic[];
+}
+
+/**
+ * One row per cause: when a block cannot start (C27), every block after it cannot start either;
+ * the first is the cause and the rest fold under it ("5 later blocks can't start either"). The
+ * same for blocks that cannot reach an End (F5). Everything else is a row of its own.
+ */
+export function groupByCause(ds: Diagnostic[]): ProblemGroup[] {
+  const out: ProblemGroup[] = [];
+  const lead = new Map<string, ProblemGroup>();
+  for (const d of ds) {
+    if (d.rule === 'C27' || d.rule === 'F5') {
+      const k = `${d.rule}:${d.at.workflow ?? ''}`;
+      const g = lead.get(k);
+      if (g) {
+        g.follows.push(d);
+        continue;
+      }
+      const ng = { d, follows: [] };
+      lead.set(k, ng);
+      out.push(ng);
+      continue;
+    }
+    out.push({ d, follows: [] });
+  }
+  return out;
+}
+
+/** Not a problem, not ready either: what a new project still needs before it does anything. */
+export interface Todo {
+  text: string;
+  /** Where to go to do it. */
+  workflow?: Slug;
+  agent?: string;
+}
+
+export function todosOf(doc: WorkflowFile): Todo[] {
+  const out: Todo[] = [];
+  const work = doc.workflows.some((w) => w.steps.some((s) => s.kind !== 'trigger' && s.kind !== 'end'));
+  if (!work) out.push({ text: 'No step yet: add a block between the Trigger and the End.', workflow: doc.root });
+  for (const a of doc.library.agents) if (!a.system?.trim()) out.push({ text: `Agent "${a.name}" has no role prompt yet: say what it does.`, agent: a.name });
+  return out;
+}

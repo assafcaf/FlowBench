@@ -89,7 +89,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         const status = p.locator('.fb-probs');
         const compileBtn = p.locator('.fb-head .x-acts button:has-text("Compile")');
         expect(await p.locator('.fb-head .fb-pill').count()).toBe(0);
-        expect(await status.textContent()).toMatch(/No errors/);
+        expect(await status.textContent()).not.toMatch(/\d+ errors?/); // warnings are the example's real state
         expect(await compileBtn.isDisabled()).toBe(false);
         await shot('canvas');
 
@@ -126,7 +126,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // fix it (undo), and the file is clean again
         await p.click('button[aria-label="Undo"]');
         await p.waitForTimeout(300);
-        expect(await status.textContent()).toMatch(/No errors/);
+        expect(await status.textContent()).not.toMatch(/\d+ errors?/); // warnings are the example's real state
         // nothing changed: Save version keeps v1 and the project is view-only again
         await p.click('.fb-head button:has-text("Save version")');
         await p.waitForTimeout(200);

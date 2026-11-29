@@ -9,6 +9,7 @@ import { Chip, StepChip } from '../ui/Chip';
 import { Icon } from '../ui/Icon';
 import { checkedLine, groupByCause } from './diagnostics';
 import { applyFix, fixLabel, isModelMap, openModelMap, reveal } from './fixes';
+import { WEB_RULES } from './webChecks';
 import { ruleWords, screenWords } from './words';
 import './validate.css';
 
@@ -57,7 +58,7 @@ export function ProblemList({ items, showWorkflow = true, empty }: { items: Diag
         const label = fixLabel(d);
         return (
           <li key={`${d.rule}-${i}`} className={d.level === 'error' ? 'is-err' : 'is-warn'} data-rule={d.rule}>
-            <button type="button" className="x-main" onClick={() => reveal(d)} title={ruleWords(RULES[d.rule]?.summary)}>
+            <button type="button" className="x-main" onClick={() => reveal(d)} title={ruleWords(RULES[d.rule]?.summary ?? WEB_RULES[d.rule])}>
               <span className="x-lv">
                 <Icon name={d.level === 'error' ? 'error' : 'warn'} size={14} />
                 {d.level === 'error' ? 'Error' : 'Warning'}

@@ -221,9 +221,17 @@ function BlockPick({ doc, sel, setSel }: { doc: WorkflowFile; sel: Sel; setSel: 
 function Degrades({ deg, view, enabled }: { deg: Record<string, Diagnostic[]>; view: View; enabled: TargetId[] }) {
   const ids = (Object.keys(deg) as TargetId[]).filter((id) => (view === 'all' ? enabled.includes(id) : id === view));
   const total = ids.reduce((n, id) => n + deg[id]!.length, 0);
+  const [right, setRight] = useState(false);
   if (!total) return null;
   return (
-    <details className="x-degrades">
+    <details
+      className={`x-degrades${right ? ' is-right' : ''}`}
+      onToggle={(e) => {
+        // open toward the side with room: never past the window's right edge
+        const r = e.currentTarget.getBoundingClientRect();
+        setRight(r.left + 560 > window.innerWidth - 16);
+      }}
+    >
       <summary>
         Degrades{' '}
         {ids
@@ -433,7 +441,9 @@ function FileView({ doc, file, before, sel, baseWord }: { doc: WorkflowFile; fil
           ) : null}
         </div>
       </header>
-      <div className="x-code" role="table" aria-label="File content with the origin of each line" onMouseLeave={() => setHover(null)}>
+      {/* a Tab stop, so the keyboard can scroll the file (axe scrollable-region-focusable) */}
+      <div className="x-code" role="region" aria-label="File content" tabIndex={0}>
+      <div role="table" aria-label="Lines with the origin of each" onMouseLeave={() => setHover(null)}>
         {lines.map((l, i) => {
           const o = l.b !== undefined ? originAt[l.b] : undefined;
           // name a source where it changes: compiler lines in between do not count as a change
@@ -464,6 +474,7 @@ function FileView({ doc, file, before, sel, baseWord }: { doc: WorkflowFile; fil
             </div>
           );
         })}
+      </div>
       </div>
     </section>
   );

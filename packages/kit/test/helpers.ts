@@ -27,9 +27,12 @@ const GIT_ENV = {
 };
 
 // A Windows program that starts Git Bash hands it one command line, and the MSYS runtime globs
-// its words (braces too: reports/{attempt}.md becomes reports/attempt.md). A shell calling fb.sh
-// passes its words as they are, so the tests turn that globbing off.
-const MSYS_ENV: Record<string, string> = IS_WINDOWS ? { MSYS: `${process.env.MSYS ?? ''} noglob`.trim() } : {};
+// the unquoted words in it (braces too: reports/{attempt}.md becomes reports/attempt.md). Node
+// quotes only words with spaces or quotes, so on Windows the tests quote every word themselves
+// (MSVC rules, which the MSYS runtime follows): a shell calling fb.sh passes its words as they are.
+const quoteWin = (a: string): string => `"${a.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
+const bashSpawn = (args: string[]) =>
+  IS_WINDOWS ? { args: args.map(quoteWin), opts: { windowsVerbatimArguments: true, argv0: quoteWin(BASH) } } : { args, opts: {} };
 
 export interface Run {
   code: number;
@@ -42,10 +45,12 @@ export interface Run {
 /** Runs `cmd`; "bash" is the portable BASH, with native paths in its arguments in bash's form. */
 export function run(cmd: string, args: string[], cwd: string, env: Record<string, string> = {}, input?: string): Run {
   const isBash = cmd === 'bash';
-  const r = spawnSync(isBash ? BASH : cmd, isBash ? bashArgs(args) : args, {
+  const b = isBash ? bashSpawn(bashArgs(args)) : { args, opts: {} };
+  const r = spawnSync(isBash ? BASH : cmd, b.args, {
+    ...b.opts,
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, ...GIT_ENV, ...(isBash ? MSYS_ENV : {}), ...env },
+    env: { ...process.env, ...GIT_ENV, ...env },
     timeout: 60_000,
     ...(input !== undefined ? { input } : {}),
   });

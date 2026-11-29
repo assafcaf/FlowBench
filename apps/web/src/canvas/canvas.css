@@ -1,0 +1,90 @@
+/* Canvas as a construction tool (expert review 2026-11-29, W2). Overrides ui/app.css for the
+   canvas only; tokens only. */
+
+/* ───── blocks: compact cards, larger type (≥ 12 px at the default fit) ───── */
+.fb-canvas .fb-block { width: 176px; font-size: 13px; border-radius: 8px; }
+.fb-canvas .fb-block .x-head { height: 26px; padding: 0 10px; }
+.fb-canvas .fb-block .x-kind { font-size: 13px; gap: 6px; }
+.fb-canvas .fb-block .x-kind .x-g { font-size: 12px; }
+.fb-canvas .fb-block .x-name { font-size: 15px; line-height: 22px; font-weight: 600; }
+.fb-canvas .fb-block .x-detail { font-size: 13px; line-height: 18px; }
+.fb-canvas .fb-block .x-refs { gap: 4px; padding: 6px 10px 2px; }
+.fb-canvas .fb-block .x-refs .fb-chip { max-width: 156px; height: 22px; font-size: 13px; }
+.fb-canvas .fb-block .x-ports { margin-top: 6px; padding: 3px 0 5px; }
+.fb-canvas .fb-block .x-row { height: 22px; }
+.fb-canvas .fb-block .x-in, .fb-canvas .fb-block .x-out { font-size: 13px; }
+.fb-canvas .fb-block:not(:has(.x-ports)) { padding-bottom: 8px; }
+
+/* Chips on the canvas are part of what you select, not links (Ctrl/⌘-click opens). */
+.fb-canvas .fb-chip.is-inert { cursor: inherit; }
+.fb-canvas .fb-wlabel { cursor: pointer; padding: 2px; }
+.fb-canvas .fb-wlabel .fb-chip { height: 22px; min-width: 24px; justify-content: center; }
+
+/* Far view: when the flow only fits small, cards keep kind and name only. */
+.fb-canvas.is-far .fb-block .x-refs,
+.fb-canvas.is-far .fb-block .x-detail { display: none; }
+.fb-canvas.is-far .fb-block .x-in, .fb-canvas.is-far .fb-block .x-out { color: transparent; }
+.fb-canvas.is-far .fb-block .x-name { font-size: 20px; line-height: 28px; }
+.fb-canvas.is-far .fb-wlabel .fb-chip .x-t { display: none; }
+
+/* ───── focus = selection, visible ───── */
+.fb-canvas .react-flow__node:focus { outline: none; }
+.fb-canvas .react-flow__node:focus-visible .fb-block { outline: 2px solid var(--focus); outline-offset: 3px; }
+.fb-canvas .react-flow__edge:focus { outline: none; }
+.fb-canvas .react-flow__edge:focus-visible .react-flow__edge-path.fb-wire { stroke: var(--focus); stroke-width: 3; }
+.fb-canvas .react-flow__edge:focus-visible .react-flow__edge-interaction { stroke: var(--focus-bg); stroke-opacity: .9; }
+.fb-canvas .react-flow__handle.fb-h { width: 10px; height: 10px; }
+.fb-canvas.is-editing .react-flow__handle.fb-h:not(.is-ctl) { cursor: crosshair; }
+/* While editing, the node-level (After) handles show on hover and focus. */
+.fb-canvas .react-flow__node:focus-within .react-flow__handle.fb-h.is-ctl { opacity: 1; }
+
+/* ───── the selected wire's tools ───── */
+.fb-wtools { display: flex; align-items: center; gap: 4px; padding: 3px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); font-size: 12px; white-space: nowrap; }
+.fb-wtools .x-kinds { display: flex; gap: 2px; }
+.fb-wtools button { display: inline-flex; align-items: center; gap: 4px; height: 26px; min-width: 32px; padding: 0 6px; justify-content: center; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--fg-2); cursor: pointer; font: inherit; }
+.fb-wtools button:hover { background: var(--bg-hover); color: var(--fg); }
+.fb-wtools button.is-on { background: var(--bg-selected); border-color: var(--line-strong); color: var(--fg); }
+.fb-wtools button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fb-wtools .x-ins { border-left: 1px solid var(--line); border-radius: 0 6px 6px 0; padding: 0 8px; }
+.fb-wtools .x-note { padding: 0 6px; color: var(--fg-2); }
+
+/* ───── top bar: tools only (the header carries the path) ───── */
+.fb-canvas .fb-cbar.is-top { justify-content: flex-end; }
+.fb-canvas .fb-cbar .x-tools { padding: 3px 4px; }
+.fb-keysbtn { width: 26px; height: 26px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg-raised); color: var(--fg-2); cursor: pointer; font-weight: 600; }
+.fb-keysbtn:hover, .fb-keysbtn[aria-expanded="true"] { color: var(--fg); border-color: var(--line-strong); }
+.fb-keys { position: absolute; top: 46px; right: 10px; width: 340px; padding: 10px 12px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); font-size: 12px; z-index: 7; }
+.fb-keys dl { margin: 0; display: grid; gap: 4px; }
+.fb-keys dl > div { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: baseline; }
+.fb-keys dd { margin: 0; color: var(--fg-2); }
+.fb-keys p { margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--line); color: var(--fg-2); }
+.fb-canvas kbd, .fb-cmenu kbd { font-family: var(--mono); font-size: 11px; padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; background: var(--bg-sunken); color: var(--fg-2); white-space: nowrap; }
+
+/* ───── quick-add ───── */
+.fb-qa-scrim { position: fixed; inset: 0; z-index: 40; }
+.fb-qa { position: fixed; width: 340px; max-height: min(440px, 70vh); display: flex; flex-direction: column; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 10px; box-shadow: var(--shadow-float); overflow: hidden; }
+.fb-qa header { padding: 10px 10px 8px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
+.fb-qa .x-title { font-size: 13px; font-weight: 600; color: var(--fg); }
+.fb-qa .x-art { font-weight: 400; color: var(--fg-2); }
+.fb-qa .x-list { overflow: auto; padding: 4px; }
+.fb-qa .x-gh { font-size: 12px; color: var(--fg-3); padding: 8px 8px 4px; }
+.fb-qa .x-opt { display: grid; grid-template-columns: 20px minmax(0, auto) minmax(0, 1fr); gap: 8px; align-items: center; min-height: 32px; padding: 4px 8px; border-radius: 6px; cursor: pointer; }
+.fb-qa .x-opt.is-on { background: var(--bg-selected); }
+.fb-qa .x-opt.is-dim .x-l, .fb-qa .x-opt.is-dim .x-g { opacity: .55; }
+.fb-qa .x-opt .x-g { text-align: center; font-size: 13px; }
+.fb-qa .x-l { font-weight: 600; white-space: nowrap; }
+.fb-qa .x-b { color: var(--fg-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-qa footer { padding: 6px 10px; border-top: 1px solid var(--line); color: var(--fg-3); font-size: 12px; }
+
+/* ───── context menu ───── */
+.fb-cmenu { position: fixed; z-index: 41; min-width: 232px; padding: 4px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); font-size: 13px; }
+.fb-cmenu .x-grp + .x-grp { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+.fb-cmenu .x-it { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 16px; height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); cursor: pointer; font: inherit; text-align: left; }
+.fb-cmenu .x-it:hover, .fb-cmenu .x-it:focus-visible { background: var(--bg-hover); outline: none; }
+.fb-cmenu .x-it:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.fb-cmenu .x-it.is-danger { color: var(--failed-fg); }
+.fb-cmenu .x-l { display: inline-flex; align-items: center; gap: 6px; }
+.fb-cmenu .x-check { width: 12px; color: var(--fg); }
+
+/* The refused-wire reason stays readable over the canvas. */
+.fb-canvas .fb-reason { font-size: 13px; }

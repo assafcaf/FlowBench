@@ -87,3 +87,25 @@ export function probeConnection(doc: WorkflowFile, wfId: Slug, w: WireRequest, d
   }
   return { ok: true, conn };
 }
+
+/** The kind a freshly drawn wire gets: After between the node-level handles, else a hand-off
+ *  (a hand-off drawn back from a decision becomes a loop). Change it on the selected wire. */
+export function kindFor(w: WireRequest): Exclude<ConnectionKind, 'loop'> {
+  return w.sourceHandle === CTL_OUT || w.targetHandle === CTL_IN ? 'after' : 'handoff';
+}
+
+/** Whether an existing wire may become `kind`: the same check as drawing it anew. */
+export function probeKind(doc: WorkflowFile, wfId: Slug, c: Connection, kind: Exclude<ConnectionKind, 'loop'>): Probe {
+  if (kind !== 'after' && (!c.from.port || !c.to.port)) return { ok: false, reason: 'An After wire joins no ports. Draw a new wire from an output port to an input port instead.' };
+  const d = structuredClone(doc);
+  const wf = wfOf(d, wfId);
+  if (!wf) return { ok: false, reason: 'No workflow is open.' };
+  wf.connections = wf.connections.filter((x) => x.id !== c.id);
+  const p = probeConnection(
+    d,
+    wfId,
+    { source: c.from.step, target: c.to.step, sourceHandle: kind === 'after' ? CTL_OUT : OUT + c.from.port, targetHandle: kind === 'after' ? CTL_IN : IN + c.to.port },
+    kind,
+  );
+  return p.ok && p.conn.kind === 'loop' && kind !== 'handoff' ? { ok: false, reason: 'This wire goes back from a decision, so it can only be a loop.' } : p;
+}

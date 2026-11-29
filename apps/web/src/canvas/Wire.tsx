@@ -3,10 +3,16 @@
  * fan; message dashed, open circle at the start, open arrow, envelope; after dotted + open
  * arrow, no label; loop dashed over the row, "↺ ≤n tries". The artifact chip sits mid-wire.
  */
-import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, EdgeToolbar, getSmoothStepPath, type EdgeProps } from '@xyflow/react';
 import { memo } from 'react';
-import { Chip } from '../ui/Chip';
-import type { WireEdge } from './derive';
+import { editor, useEditor } from '../store/editor';
+import { editThen } from '../ui/editGate';
+import { ICON } from '../ui/icons';
+import { WIRE } from '../ui/types';
+import { quickOnWire, setWireKind } from './actions';
+import { WireGlyph } from './WireGlyph';
+import { openChipAt, RefChip } from './RefChip';
+import type { WireData, WireEdge } from './derive';
 
 /** Marker ids defined once in <WireMarkers/>. */
 const END: Record<string, string> = {
@@ -73,11 +79,18 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
         className={cls}
         markerEnd={END[kind]}
         {...(kind === 'message' ? { markerStart: 'url(#fb-dot)' } : {})}
-        interactionWidth={14}
+        interactionWidth={20}
       />
       {kind !== 'after' ? (
         <EdgeLabelRenderer>
-          <div className={`fb-wlabel nodrag nopan${selected ? ' is-sel' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}>
+          <div
+            className={`fb-wlabel nodrag nopan${selected ? ' is-sel' : ''}`}
+            style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
+            onClick={(e) => {
+              if (openChipAt(e)) return;
+              editor().getState().select({ kind: 'connection', id });
+            }}
+          >
             {kind === 'loop' ? (
               <span className={`x-loop${errors ? ' is-err' : ''}`} title={`Goes back for another try; at most ${tries ?? '?'} tries${conn.onExhausted ? `, then ${conn.onExhausted}` : ', then the run stops and asks you'}`}>
                 ↺ ≤{tries ?? '?'} tries
@@ -94,13 +107,43 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
                     {(conn.fanOut ?? 1) > 1 ? `|||×${conn.fanOut}` : '≡'}
                   </span>
                 ) : null}
-                {artifact ? <Chip kind="artifact" name={artifact} compact={compact} /> : null}
+                {artifact ? <RefChip kind="artifact" name={artifact} compact={compact && !selected} /> : null}
               </>
             )}
           </div>
         </EdgeLabelRenderer>
       ) : null}
+      {selected ? <WireTools id={id} kind={kind} x={lx} y={ly} /> : null}
     </>
+  );
+}
+
+/** On the selected wire: switch its kind, or put a block on it. Kind is a property of the wire,
+ *  set after drawing (no pre-armed "Draw" mode). */
+function WireTools({ id, kind, x, y }: { id: string; kind: WireData['kind']; x: number; y: number }) {
+  const editing = useEditor((s) => !!s.draft);
+  return (
+    <EdgeToolbar edgeId={id} x={x} y={y - 18} alignY="bottom" isVisible className="fb-wtools nodrag nopan">
+      {kind === 'loop' ? (
+        <span className="x-note">Loop: tries and what happens after them are in the inspector</span>
+      ) : (
+        <>
+          <span role="radiogroup" aria-label="Connection kind" className="x-kinds">
+            {(['handoff', 'dispatch', 'message', 'after'] as const).map((k) => (
+              <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'is-on' : ''} title={`${WIRE[k].word}: ${WIRE[k].hint}${editing ? '' : ' (opens a draft)'}`} onClick={() => setWireKind(id, k)}>
+                <WireGlyph kind={k} bare />
+              </button>
+            ))}
+          </span>
+          <button type="button" className="x-ins" title="Put a block on this wire" onClick={(e) => {
+              const at = { x: e.clientX, y: e.clientY + 16 };
+              editThen(() => quickOnWire(id, at));
+            }}>
+            {ICON.add} Block
+          </button>
+        </>
+      )}
+    </EdgeToolbar>
   );
 }
 

@@ -1,4 +1,4 @@
-/* Project settings (round 3): the page head, then one form as a label | control grid. Space
+/* Project settings (round 3/4): the page head, then one form as a label | control grid. Space
    separates rows; no section strip, no boxes. Tokens only. */
 .fb-proj .x-h { font-size: var(--fs-sm); color: var(--fg-3); }
 
@@ -31,4 +31,17 @@
 @media (max-width: 640px) {
   .fb-proj .x-grid { grid-template-columns: minmax(0, 1fr); gap: var(--sp-1) 0; }
   .fb-proj .x-grid dd { margin-bottom: var(--sp-3); }
+}
+
+/* locked (round 4): the same rows as plain text, the agent page's rhythm */
+.fb-proj .is-locked .x-grid { gap: var(--sp-3) var(--sp-6); }
+.fb-proj .is-locked .x-grid dt, .fb-proj .is-locked .x-grid dd { line-height: var(--h-sm); }
+.fb-proj .is-locked .x-grid dd code { font: var(--text-code); }
+.fb-proj .is-locked .x-text { max-width: 72ch; }
+.fb-proj .x-params.is-read li { grid-template-columns: 140px 80px 160px minmax(0, 1fr); }
+/* remove a parameter: shown on hover or focus, not a standing box */
+.fb-proj .x-params .fb-x { opacity: 0; }
+.fb-proj .x-params li:hover .fb-x, .fb-proj .x-params li:focus-within .fb-x { opacity: 1; }
+@media (max-width: 640px) {
+  .fb-proj .x-params.is-read li { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

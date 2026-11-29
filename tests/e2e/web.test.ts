@@ -314,7 +314,8 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         // targets are set on the Project page only; Compile filters what it shows, and still shows a
         // target that is not enabled (marked so), without opening a draft
         await p.goto(base + '#/project');
-        await p.locator('.fb-targets label:has-text("Pi") input').uncheck(); // a write: opens the draft itself
+        await p.click('.fb-head .x-edit'); // settings are locked until Edit, like every page (round 4)
+        await p.locator('.fb-targets label:has-text("Pi") input').uncheck();
         await p.waitForTimeout(200);
         await p.click('.fb-head button:has-text("Save version")');
         await p.goto(base + '#/compile');

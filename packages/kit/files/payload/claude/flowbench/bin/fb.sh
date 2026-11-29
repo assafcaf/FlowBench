@@ -397,12 +397,16 @@ run_base() {
 }
 
 # same_harness <rev>: <rev> has the same .claude/flowbench/ tree and lock as HEAD.
+# It compares the committed trees (git object ids: content and mode), never the working files.
+# The paths go to ls-tree as their own arguments: a "<rev>:<path>" argument with a slash in
+# <rev> (origin/main:.claude/...) is rewritten as a path list by Git Bash before git sees it.
 same_harness() {
-  local p
-  for p in .claude/flowbench "$FB_LOCK_REL"; do
-    [ "$(git -C "$FB_MAIN" rev-parse --verify --quiet "$1:$p" 2>/dev/null)" = "$(git -C "$FB_MAIN" rev-parse --verify --quiet "HEAD:$p" 2>/dev/null)" ] || return 1
-  done
-  return 0
+  local a b
+  a="$(git -C "$FB_MAIN" rev-parse --verify --quiet "$1^{commit}" 2>/dev/null)" || return 1
+  b="$(git -C "$FB_MAIN" rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null)" || return 1
+  [ "$a" = "$b" ] && return 0
+  [ "$(git -C "$FB_MAIN" ls-tree --full-tree "$a" -- .claude/flowbench "$FB_LOCK_REL" 2>/dev/null)" = \
+    "$(git -C "$FB_MAIN" ls-tree --full-tree "$b" -- .claude/flowbench "$FB_LOCK_REL" 2>/dev/null)" ]
 }
 
 cmd_run_start() {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { compile } from '@flowbench/core';
 import type { FileTree } from '@flowbench/schema';
 import { KIT } from '../src/index.js';
-import { BASH, bashArgs } from './bash.js';
+import { BASH, IS_WINDOWS, bashArgs } from './bash.js';
 
 export { BASH, IS_WINDOWS, fromBash, toBash } from './bash.js';
 
@@ -26,6 +26,11 @@ const GIT_ENV = {
   GIT_CONFIG_VALUE_0: 'false',
 };
 
+// A Windows program that starts Git Bash hands it one command line, and the MSYS runtime globs
+// its words (braces too: reports/{attempt}.md becomes reports/attempt.md). A shell calling fb.sh
+// passes its words as they are, so the tests turn that globbing off.
+const MSYS_ENV: Record<string, string> = IS_WINDOWS ? { MSYS: `${process.env.MSYS ?? ''} noglob`.trim() } : {};
+
 export interface Run {
   code: number;
   out: string;
@@ -40,7 +45,7 @@ export function run(cmd: string, args: string[], cwd: string, env: Record<string
   const r = spawnSync(isBash ? BASH : cmd, isBash ? bashArgs(args) : args, {
     cwd,
     encoding: 'utf8',
-    env: { ...process.env, ...GIT_ENV, ...env },
+    env: { ...process.env, ...GIT_ENV, ...(isBash ? MSYS_ENV : {}), ...env },
     timeout: 60_000,
     ...(input !== undefined ? { input } : {}),
   });

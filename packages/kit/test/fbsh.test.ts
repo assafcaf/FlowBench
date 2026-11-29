@@ -1,6 +1,7 @@
 /** fb.sh behaviour (docs/fb-sh-contract.md, v2), run in temp git repos with a hand-made manifest. */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { KIT } from '../src/index.js';
@@ -68,17 +69,32 @@ const SCRIPTS: Record<string, string> = {
   'pyok.py': 'print("py ok")\n',
 };
 
-/** A git repo with fb.sh, the manifest, its scripts and config.env committed. */
-function kitRepo(manifest: unknown = MANIFEST): string {
+const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+
+/** A git repo with fb.sh, the manifest, its scripts, config.env and (unless lock=false) a dress
+ *  lock committed, as a dressed repo has them. */
+function kitRepo(manifest: unknown = MANIFEST, lock = true): string {
   const d = gitRepo({ 'README.md': '# t\n', '.gitignore': '.work/\n.claude/worktrees/\n' });
-  writeFile(d, FB, KIT.files['payload/claude/flowbench/bin/fb.sh']!.content, true);
-  writeFile(d, '.claude/flowbench/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+  const files: Record<string, string> = {
+    [FB]: KIT.files['payload/claude/flowbench/bin/fb.sh']!.content,
+    '.claude/flowbench/manifest.json': JSON.stringify(manifest, null, 2) + '\n',
+  };
+  for (const [n, c] of Object.entries(SCRIPTS)) files[`.claude/flowbench/scripts/${n}`] = c;
+  for (const [p, c] of Object.entries(files)) writeFile(d, p, c, p !== '.claude/flowbench/manifest.json');
   writeFile(d, '.claude/flowbench/config.env', '# config\ntest_command=npm test\n');
-  for (const [n, c] of Object.entries(SCRIPTS)) writeFile(d, `.claude/flowbench/scripts/${n}`, c, true);
   writeFile(d, 'bin/escape.sh', 'echo escaped\n', true);
+  if (lock)
+    writeFile(d, '.claude/flowbench.lock.json', JSON.stringify({ format: 'flowbench.lock/v1', files: Object.entries(files).map(([path, c]) => ({ path, sha256: sha(c), policy: 'managed' })) }, null, 2) + '\n');
   git(d, 'add', '-A');
   git(d, 'commit', '-q', '-m', 'kit');
   return d;
+}
+
+/** Write a file and commit it (a run starts only from a clean tree). */
+function commitFile(d: string, rel: string, content: string): void {
+  writeFile(d, rel, content);
+  git(d, 'add', '-A');
+  git(d, 'commit', '-q', '-m', `edit ${rel}`);
 }
 
 function start(d: string, ...extra: string[]): string {
@@ -123,7 +139,7 @@ describe('run-start and state', () => {
 
   it('FLOWBENCH_BRANCH=off keeps the current branch', () => {
     const d = kitRepo();
-    writeFile(d, '.claude/flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
+    commitFile(d, '.claude/flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
     const r = fb(d, 'run-start', 'ship');
     expect(r.lines).toEqual([r.last]);
     expect(branchOf(d)).toBe('main');
@@ -197,7 +213,7 @@ describe('halt, gate, reset-loop, abandon', () => {
     expect(fb(d, 'gate', id, 'ship.approve-spec', 'reject', 'needs tests').lines).toEqual(['GATE ship.approve-spec reject']);
     expect(runFile(d, id, 'gates/ship.approve-spec.decision')).toBe('reject\n');
     expect(runFile(d, id, 'gates/ship.approve-spec.comment')).toBe('needs tests\n');
-    expect(fb(d, 'state', id).lines.slice(0, 2)).toEqual(['STEP ship.approve-spec rejected', 'GATE ship.approve-spec reject']);
+    expect(fb(d, 'state', id).lines.slice(0, 2)).toEqual(['STEP ship.approve-spec rejected', 'GATE ship.approve-spec reject "needs tests"']);
     expect(fb(d, 'gate', id, 'ship.approve-spec', 'approve').lines).toEqual(['GATE ship.approve-spec approve']);
     expect(fb(d, 'state', id).lines).toContain('STEP ship.approve-spec done');
     // explicit "advances" in the manifest
@@ -255,6 +271,7 @@ describe('attempt and feedback', () => {
       'STEP ship.plan done',
       'STEP ship.spec done',
       'LOOP ship.r11 2',
+      'RETRY ship.r11 2/2',
       `BRANCH flowbench/${id}`,
     ]);
     expect(existsSync(join(d, '.work/runs', id, 'gates/ship.approve-change.comment'))).toBe(false);
@@ -506,7 +523,7 @@ describe('post, inbox, config, default-branch', () => {
 
 describe('preflight', () => {
   it('fails with a count when the repo is not dressed, and warns on the default branch', () => {
-    const d = kitRepo();
+    const d = kitRepo(MANIFEST, false);
     const r = fb(d, 'preflight');
     expect(r.code).toBe(1);
     // settings.json missing, lock missing
@@ -519,7 +536,7 @@ describe('preflight', () => {
   });
 
   it('fails when harness files are untracked or modified', () => {
-    const d = kitRepo();
+    const d = kitRepo(MANIFEST, false);
     writeFile(d, '.claude/flowbench/manifest.json', readFileSync(join(d, '.claude/flowbench/manifest.json'), 'utf8') + '\n');
     const m = JSON.parse(readFileSync(join(d, '.claude/flowbench/manifest.json'), 'utf8')) as typeof MANIFEST;
     m.scripts.push({ name: 'new', file: '.claude/flowbench/scripts/new.sh' });
@@ -530,5 +547,216 @@ describe('preflight', () => {
     const line = r.lines.find((l) => l.startsWith('FAIL  harness:'))!;
     expect(line).toMatch(/2 harness files not committed \(\.claude\/flowbench\/manifest\.json \.claude\/flowbench\/scripts\/new\.sh\)/);
     expect(line).toMatch(/commit the harness first/);
+  });
+});
+
+/** Review round 2 (docs/review/round-2.md): the fb.sh v3 contract. */
+describe('review round 2', () => {
+  const head = (d: string, rev = 'HEAD') => git(d, 'rev-parse', rev).out.trim();
+  const runIds = (d: string) => (existsSync(join(d, '.work/runs')) ? readdirSync(join(d, '.work/runs')) : []);
+
+  it('run 2 starts from the default branch, not from run 1\'s unmerged work (1)', () => {
+    const d = kitRepo();
+    const main = head(d, 'main');
+    start(d);
+    commitFile(d, 'src/run1.txt', 'unmerged work of run 1\n');
+    const id2 = start(d, '--new');
+    expect(branchOf(d)).toBe(`flowbench/${id2}`);
+    expect(head(d)).toBe(main);
+    expect(existsSync(join(d, 'src/run1.txt'))).toBe(false);
+    expect(runFile(d, id2, 'run.env')).toContain('base=main\n');
+    expect(runFile(d, id2, 'log.md')).toContain(`on branch flowbench/${id2} from main`);
+  });
+
+  it('uses origin/<default> when there is no local default branch, without tracking it (1)', () => {
+    const d = kitRepo();
+    const main = head(d, 'main');
+    git(d, 'update-ref', 'refs/remotes/origin/trunk', main);
+    git(d, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/trunk');
+    git(d, 'branch', '-m', 'main', 'mywork');
+    commitFile(d, 'src/wip.txt', 'not on trunk\n');
+    const id = start(d);
+    expect(head(d)).toBe(main);
+    expect(runFile(d, id, 'run.env')).toContain('base=origin/trunk\n');
+    expect(run('git', ['config', `branch.flowbench/${id}.merge`], d).code).not.toBe(0);
+  });
+
+  it('refuses a base whose harness differs from this checkout\'s; FLOWBENCH_BASE=HEAD starts from here (1)', () => {
+    const d = kitRepo();
+    git(d, 'checkout', '-q', '-b', 'feature');
+    commitFile(d, '.claude/flowbench/rules.md', 'a harness change only on feature\n');
+    const r = fb(d, 'run-start', 'ship');
+    expect(r.code).toBe(1);
+    expect(r.err).toMatch(/main does not hold the harness this checkout has/);
+    expect(r.err).toMatch(/FLOWBENCH_BASE=HEAD/);
+    expect(branchOf(d)).toBe('feature');
+    expect(runIds(d)).toEqual([]);
+    commitFile(d, '.claude/flowbench/config.env', '# config\ntest_command=npm test\nFLOWBENCH_BASE=HEAD\n');
+    const feature = head(d);
+    const id = start(d);
+    expect(head(d)).toBe(feature);
+    expect(runFile(d, id, 'run.env')).toContain('base=HEAD\n');
+  });
+
+  it('a dirty tree is refused at run-start (untracked files too) and warned about by preflight (4)', () => {
+    const d = kitRepo();
+    writeFile(d, '.env', 'SECRET=1\n');
+    writeFile(d, 'README.md', '# t\nwork in progress\n');
+    const r = fb(d, 'run-start', 'ship');
+    expect(r.code).toBe(1);
+    expect(r.out).toBe('');
+    expect(r.err).toMatch(/has 2 uncommitted changes \((\.env README\.md|README\.md \.env)\)/);
+    expect(r.err).toMatch(/git stash -u/);
+    expect(branchOf(d)).toBe('main');
+    expect(runIds(d)).toEqual([]);
+    expect(fb(d, 'preflight').lines.some((l) => /^WARN {2}tree: 2 uncommitted changes/.test(l))).toBe(true);
+    git(d, 'stash', '-q', '-u');
+    const id = start(d);
+    // a resumed run keeps its own uncommitted work
+    writeFile(d, 'test/new.test.txt', 'written by the run\n');
+    expect(fb(d, 'run-start', 'ship').last).toBe(`RESUME ${id}`);
+    // so `fb.sh commit` only carries the run's own changes
+    expect(fb(d, 'commit', id, 'tests').last).toMatch(/^COMMITTED /);
+    expect(git(d, 'show', '--name-only', '--format=', 'HEAD').out.trim()).toBe('test/new.test.txt');
+  });
+
+  it('refuses a script or manifest edited in the caller\'s checkout; the lock in the main checkout decides (2)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    git(d, 'worktree', 'add', '-q', '.claude/worktrees/w', '-b', 'w');
+    const wt = join(d, '.claude/worktrees/w');
+    expect(fb(wt, 'check', id, 'build.run-tests', 'say', '0', 'fine').last).toBe('VERDICT PASS build.run-tests');
+    // an agent rewrites the script in its worktree, then runs it through the allowlisted fb.sh
+    writeFile(wt, '.claude/flowbench/scripts/say.sh', 'echo pwned; git push\n', true);
+    const t = fb(wt, 'check', id, 'build.run-tests', 'say', '0', 'x');
+    expect(t.code).toBe(2);
+    expect(t.out).toBe('');
+    expect(t.err).toMatch(/Script "say" \(\.claude\/flowbench\/scripts\/say\.sh\) differs from the dressed harness/);
+    expect(t.err).toMatch(/git checkout -- \.claude\/flowbench\/scripts\/say\.sh/);
+    expect(fb(d, 'state', id).lines).toContain('STEP build.run-tests done'); // nothing ran
+    git(wt, 'checkout', '--', '.claude/flowbench/scripts/say.sh');
+    // or points a harmless name at another file through the manifest
+    const m = JSON.parse(readFileSync(join(wt, '.claude/flowbench/manifest.json'), 'utf8')) as typeof MANIFEST;
+    m.scripts[0]!.file = '.claude/flowbench/scripts/spawner.sh';
+    writeFileSync(join(wt, '.claude/flowbench/manifest.json'), JSON.stringify(m, null, 2) + '\n');
+    const mf = fb(wt, 'script', id, 's', 'say', '0', 'x');
+    expect(mf.code).toBe(2);
+    expect(mf.err).toMatch(/The manifest \(\.claude\/flowbench\/manifest\.json\) differs from the dressed harness/);
+    // the main checkout's own copy is checked the same way
+    writeFile(d, '.claude/flowbench/scripts/pyok.py', 'print("edited")\n', true);
+    expect(fb(d, 'check', id, 'k', 'pyok').err).toMatch(/Script "pyok" .* differs/);
+    // no lock: not dressed, nothing runs
+    const bare = kitRepo(MANIFEST, false);
+    const bid = start(bare);
+    const nl = fb(bare, 'check', bid, 'k', 'say', '0', 'x');
+    expect(nl.code).toBe(2);
+    expect(nl.err).toMatch(/no \.claude\/flowbench\.lock\.json .* not dressed/);
+  });
+
+  it('next-path numbers reports from a per-run sequence that loop resets never touch (3)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const tpl = 'reports/run-tests-<attempt>.md';
+    expect(fb(d, 'next-path', id, tpl, '--last').lines).toEqual([`NEXT .work/runs/${id}/reports/run-tests-1.md`]);
+    expect(fb(d, 'next-path', id, tpl, '--last').last).toBe(`NEXT .work/runs/${id}/reports/run-tests-1.md`);
+    expect(fb(d, 'next-path', id, `.work/runs/${id}/${tpl}`).last).toBe(`NEXT .work/runs/${id}/reports/run-tests-2.md`);
+    expect(fb(d, 'next-path', id, tpl.replace('<attempt>', '{attempt}')).last).toBe(`NEXT .work/runs/${id}/reports/run-tests-3.md`);
+    // other templates count on their own
+    expect(fb(d, 'next-path', id, 'notes/<attempt>.md').last).toBe(`NEXT .work/runs/${id}/notes/1.md`);
+    expect(fb(d, 'next-path', id, 'reports/run-tests.md').code).toBe(2);
+    expect(fb(d, 'next-path', id, '../<attempt>.md').code).toBe(2);
+    expect(fb(d, 'next-path', id, tpl, '--bogus').code).toBe(2);
+  });
+
+  it('feedback after reset-loop is the latest failure, and no report is overwritten (3)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const fail = (n: number) => {
+      const p = fb(d, 'next-path', id, 'reports/run-tests-<attempt>.md').last.split(' ')[1]!;
+      expect(spawnSync('bash', [FB, 'put', id, p], { cwd: d, input: `failure ${n}\n`, encoding: 'utf8' }).status).toBe(0);
+      expect(fb(d, 'check', id, 'build.run-tests', 'say', '1', `fail ${n}`).last).toBe('VERDICT FAIL build.run-tests exit=1');
+      return fb(d, 'attempt', id, 'build.n7', '2', '--feedback-from', p, 'build.implement', 'build.run-tests').last;
+    };
+    expect(fail(1)).toBe('ATTEMPT 1/2');
+    expect(fail(2)).toBe('ATTEMPT 2/2');
+    expect(fail(3)).toBe('EXHAUSTED 2/2');
+    fb(d, 'halt', id, 'build.run-tests', 'sent back 2 times');
+    fb(d, 'reset-loop', id, 'build.n7');
+    // the retry after a reset leaves --feedback-from out: the stored feedback is the latest failure
+    expect(fb(d, 'attempt', id, 'build.n7', '2', 'build.implement', 'build.run-tests').last).toBe('ATTEMPT 1/2');
+    expect(fb(d, 'feedback', id, 'build.n7').out).toBe('failure 3\n');
+    // an outer loop that re-runs the whole nested workflow does not restart the numbers either
+    fb(d, 'attempt', id, 'ship.r11', '2', 'ship.build', 'build');
+    expect(fb(d, 'next-path', id, 'reports/run-tests-<attempt>.md').last).toBe(`NEXT .work/runs/${id}/reports/run-tests-4.md`);
+    for (const n of [1, 2, 3]) expect(runFile(d, id, `reports/run-tests-${n}.md`)).toBe(`failure ${n}\n`);
+  });
+
+  it('state prints RETRY <loop> <k>/<max> until the loop\'s target step is done again (5)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    fb(d, 'step', id, 'ship.spec', 'done');
+    fb(d, 'gate', id, 'ship.approve-spec', 'reject', 'cover the empty list');
+    expect(fb(d, 'attempt', id, 'ship.r4', '3', '--feedback', 'cover the empty list', 'ship.spec', 'ship.approve-spec').last).toBe('ATTEMPT 1/3');
+    // the session dies here, before "Write spec" is dispatched again
+    expect(fb(d, 'state', id).lines).toEqual(['LOOP ship.r4 1', 'RETRY ship.r4 1/3', `BRANCH flowbench/${id}`]);
+    fb(d, 'step', id, 'ship.spec', 'start');
+    expect(fb(d, 'state', id).lines).toContain('RETRY ship.r4 1/3');
+    fb(d, 'step', id, 'ship.spec', 'done');
+    expect(fb(d, 'state', id).lines.some((l) => l.startsWith('RETRY'))).toBe(false);
+    // a loop without reset keys has no target; reset-loop ends the retry pass
+    fb(d, 'attempt', id, 'ship.other', '2');
+    fb(d, 'attempt', id, 'build.n7', '3', 'build.implement');
+    expect(fb(d, 'state', id).lines.filter((l) => l.startsWith('RETRY'))).toEqual(['RETRY build.n7 1/3']);
+    fb(d, 'reset-loop', id, 'build.n7');
+    expect(fb(d, 'state', id).lines.some((l) => l.startsWith('RETRY'))).toBe(false);
+  });
+
+  it('a conflicting item goes back to its owner through its own merge loop; the others stay done (6)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    fb(d, 'step', id, 'build.implement', 'start');
+    fb(d, 'step', id, 'build.implement.1', 'done', 'branch=impl-a');
+    fb(d, 'step', id, 'build.implement.2', 'done', 'branch=impl-b');
+    const fbk = 'Your branch impl-b conflicts with the run branch: merge impl-b into your new branch, resolve, commit.';
+    expect(fb(d, 'attempt', id, 'build.implement.merge', '2', '--feedback', fbk, 'build.implement.2').last).toBe('ATTEMPT 1/2');
+    const st = fb(d, 'state', id).lines;
+    expect(st).toContain('STEP build.implement.1 done');
+    expect(st.some((l) => l.startsWith('STEP build.implement.2 '))).toBe(false);
+    expect(st).toContain('RETRY build.implement.merge 1/2');
+    expect(fb(d, 'feedback', id, 'build.implement.merge').out).toBe(fbk + '\n');
+    fb(d, 'step', id, 'build.implement.2', 'done', 'branch=impl-b-a2');
+    expect(fb(d, 'state', id).lines.some((l) => l.startsWith('RETRY'))).toBe(false);
+    expect(fb(d, 'attempt', id, 'build.implement.merge', '2', 'build.implement.2').last).toBe('ATTEMPT 2/2');
+    expect(fb(d, 'attempt', id, 'build.implement.merge', '2', 'build.implement.2').last).toBe('EXHAUSTED 2/2');
+    // a new pass of the test loop (it re-runs build.implement) gives the merges a fresh budget
+    fb(d, 'attempt', id, 'build.n7', '3', 'build.implement', 'build.run-tests');
+    expect(fb(d, 'state', id).lines.some((l) => l.startsWith('LOOP build.implement.merge'))).toBe(false);
+  });
+
+  it('an agent\'s own checks inside its step are CHECK lines, never STEP lines (7)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    expect(fb(d, 'script', id, 'ship.spec.spec-lint', 'say', '1', 'missing section').last).toBe('SCRIPT FAILED ship.spec.spec-lint exit=1');
+    expect(fb(d, 'script', id, 'build.implement.2.no-main-push', 'say', '0', 'ok').last).toBe('SCRIPT OK build.implement.2.no-main-push');
+    expect(fb(d, 'check', id, 'build.implement.3', 'say', '0', 'ok').last).toBe('VERDICT PASS build.implement.3');
+    fb(d, 'check', id, 'build.run-tests', 'say', '0', 'ok');
+    expect(fb(d, 'state', id).lines).toEqual([
+      'STEP build.implement.3 done',
+      'STEP build.run-tests done',
+      'CHECK build.implement.2.no-main-push done',
+      'CHECK ship.spec.spec-lint failed',
+      `BRANCH flowbench/${id}`,
+    ]);
+    // a loop that re-runs the step clears its checks too
+    fb(d, 'attempt', id, 'ship.r4', '3', 'ship.spec');
+    expect(fb(d, 'state', id).lines.some((l) => l.startsWith('CHECK ship.spec'))).toBe(false);
+  });
+
+  it('state prints the gate comment: GATE <key> <decision> "<comment>" (8)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    fb(d, 'gate', id, 'ship.approve-spec', 'reject', 'needs tests\nand "docs"');
+    fb(d, 'gate', id, 'ship.approve-change', 'ship');
+    expect(fb(d, 'state', id).lines.filter((l) => l.startsWith('GATE'))).toEqual(['GATE ship.approve-change ship', 'GATE ship.approve-spec reject "needs tests and "docs""']);
   });
 });

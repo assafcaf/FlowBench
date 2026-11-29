@@ -12,7 +12,7 @@
     "apps/*"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tests/e2e",
     "lint": "eslint .",
     "test": "vitest run --config vitest.workspace.ts",
     "golden": "vitest run --config vitest.workspace.ts --passWithNoTests golden",

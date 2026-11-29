@@ -156,6 +156,30 @@ describe('json-merge policy (settings.json)', () => {
     expect(JSON.parse(p.steps[0]!.content!).permissions.allow).toEqual(['Read']);
     expect(p.lock.settings.added.map((a) => a.pointer)).not.toContain('/permissions/allow/-');
   });
+  it('undress restores the original bytes (format too) when nothing else changed', () => {
+    const orig = '{\n  "permissions": {\n    "allow": ["Bash(ls:*)"]\n  }\n}\n';
+    const h = tree({ settings: ours });
+    const d = dressed(h, { [S]: orig });
+    expect(d.base[S]).toBe(orig);
+    // a re-dress and an upgrade keep the original, unchanged
+    const again = planDress(h, d);
+    expect(planIsNoop(again, d, h)).toBe(true);
+    const h2 = tree({ version: '2.0.0', settings: { ...ours, model: 'sonnet', env: { FB: '2', X: '1' } } });
+    const up = apply(d, planDress(h2, d), h2);
+    expect(up.base[S]).toBe(orig);
+    const back = apply(up, planUndress(up), undefined, true);
+    expect(back.files[S]).toBe(orig);
+    expect(back.base).toEqual({});
+  });
+  it('undress keeps the user’s later edits and then only reformats', () => {
+    const orig = '{\n  "permissions": {\n    "allow": ["Bash(ls:*)"]\n  }\n}\n';
+    const d = dressed(tree({ settings: ours }), { [S]: orig });
+    const v = JSON.parse(d.files[S]!);
+    v.permissions.allow.push('Bash(git:*)');
+    d.files[S] = JSON.stringify(v, null, 2) + '\n';
+    const back = apply(d, planUndress(d), undefined, true);
+    expect(JSON.parse(back.files[S]!)).toEqual({ permissions: { allow: ['Bash(ls:*)', 'Bash(git:*)'] } });
+  });
 });
 
 describe('md-block policy (CLAUDE.md)', () => {

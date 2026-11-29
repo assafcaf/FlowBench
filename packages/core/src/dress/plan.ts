@@ -11,6 +11,10 @@
  *   files to write and remove (always the harness version of a managed file, never a merge).
  * - the lock (`LOCK_PATH`) last, and only when `lockChanged(plan, target)`; undress removes it.
  *
+ * - the pre-dress settings.json: the first dress that adds entries to an existing
+ *   `.claude/settings.json` keeps its original bytes at `BASE_DIR + SETTINGS_PATH`; undress
+ *   restores those bytes when the result equals them as JSON (only the format would differ).
+ *
  * Lock sha256 of a managed file = the sha256 of the harness version (= its base copy), so a
  * merged file counts as edited and the next upgrade merges again instead of overwriting.
  */
@@ -28,7 +32,7 @@ import {
 } from '@flowbench/schema';
 import { canonicalJson } from '../text/canonical.js';
 import { sha256Hex } from '../text/hash.js';
-import { hasAddition, mergeJson, parseObject, removeAddition, stringifyLike, type Addition, type Json } from './json.js';
+import { deepEqual, hasAddition, mergeJson, parseObject, removeAddition, stringifyLike, type Addition, type Json } from './json.js';
 import {
   appendLines,
   applySet,
@@ -379,8 +383,13 @@ export function planUndress(target: TargetSnapshot, opts: DressOptions = {}): Dr
       for (const a of [...lock.settings.added].reverse()) if (removeAddition(v, a)) n++;
       if (lock.settings.created && Object.keys(v).length === 0)
         steps.push({ path: lock.settings.path, action: 'delete', policy: 'json-merge', reason: 'created by the harness and holds nothing else' });
-      else if (n)
-        steps.push({ path: lock.settings.path, action: 'update', policy: 'json-merge', reason: `${n} harness entr${n === 1 ? 'y' : 'ies'} removed; yours are kept`, content: stringifyLike(v, s) });
+      else if (n) {
+        // the user's original bytes when nothing else changed, so the format comes back too
+        const orig = Object.hasOwn(target.base, lock.settings.path) ? target.base[lock.settings.path] : undefined;
+        const o = orig === undefined ? undefined : parseObject(orig);
+        const content = o?.ok && deepEqual(o.value, v) ? orig! : stringifyLike(v, s);
+        steps.push({ path: lock.settings.path, action: 'update', policy: 'json-merge', reason: `${n} harness entr${n === 1 ? 'y' : 'ies'} removed; yours are kept`, content });
+      }
     }
   }
 
@@ -429,6 +438,17 @@ export function baseCopies(
       keep.add(l.path);
       const f = byTarget.get(l.path);
       if (f && f.sha256 === l.sha256 && target.base[l.path] !== f.content) write[l.path] = f.content;
+    }
+  }
+  // the pre-dress settings.json: written by the first dress that changes it, kept while dressed
+  const sp = plan.lock.settings.path;
+  if (harness && plan.lock.settings.added.length) {
+    const now = Object.hasOwn(target.files, sp) ? target.files[sp] : undefined;
+    const changes = plan.steps.some((s) => s.path === sp && s.action === 'update');
+    if (Object.hasOwn(target.base, sp)) keep.add(sp);
+    else if (now !== undefined && changes && !target.lock?.settings.added.length) {
+      write[sp] = now;
+      keep.add(sp);
     }
   }
   const remove = Object.keys(target.base).filter((p) => !keep.has(p)).sort();

@@ -8,7 +8,7 @@
  * (`#/workflow/x`, `#/project`, …) still parse and mean the open project, and the app rewrites
  * them to the scoped form.
  */
-import type { Slug } from '@flowbench/schema';
+import { TARGET_IDS, type Slug, type TargetId } from '@flowbench/schema';
 import { COLLECTION, isEntityKind, type EntityKind } from '../ui/types';
 
 export type Route =
@@ -19,8 +19,9 @@ export type Route =
   | { screen: 'workflow'; workflow?: Slug; via?: Slug[] }
   | { screen: 'library'; tab: EntityKind }
   | { screen: 'entity'; kind: EntityKind; name: Slug; edit: boolean }
-  /** Mount point for T09 (apps/web/src/preview). */
-  | { screen: 'compile' }
+  /** Mount point for T09 (apps/web/src/preview). `…/compile/<target>/<file path>` (or
+   *  `…/compile/<file path>`) opens one compiled file; the path stays in the URL. */
+  | { screen: 'compile'; target?: TargetId; file?: string }
   /** Dress (install the harness on a repo) and Download .zip: apps/web/src/export. `…/dress`
    *  (sidebar word = title = route); `#/export` still opens it. */
   | { screen: 'export' }
@@ -35,10 +36,17 @@ export type Route =
   /** Every project: open, create, delete. Not in a project. */
   | { screen: 'projects' }
   /** A hash nothing answers: says so instead of showing another page under the wrong URL. */
-  | { screen: 'notfound'; path: string };
+  | { screen: 'notfound'; path: string; /** Under `#/p/<project>/`: keeps the project's chrome. */ scoped?: boolean };
 
-/** Routes that are about the open project (the header shows its versions, lock and loop). */
-export const inProject = (r: Route): boolean => r.screen !== 'projects' && r.screen !== 'settings' && r.screen !== 'notfound';
+/** Routes that are about the open project (the sidebar and the crumb wear the project). */
+export const inProject = (r: Route): boolean => r.screen !== 'projects' && r.screen !== 'settings' && (r.screen !== 'notfound' || !!r.scoped);
+
+/** Routes with something to edit: they show the version chip and Edit (round 4: one edit model).
+ *  Compile, Dress and the Versions pages are outputs: a quiet version word at most. */
+export const isEditable = (r: Route): boolean => ['home', 'workflow', 'library', 'entity', 'project'].includes(r.screen);
+
+/** The block or connection selected on the canvas, as the URL carries it (`…/step/<id>`, `…/wire/<id>`). */
+export type RouteSelection = { kind: 'step'; id: string } | { kind: 'connection'; id: string } | null;
 
 /* ───────── project scope ───────── */
 
@@ -54,6 +62,7 @@ const num = (s: string | undefined): number | undefined => (s && /^v?\d+$/.test(
 
 /** The route of the parts after `#/p/<project>/` (or of an old unscoped hash). */
 function parseParts(parts: string[], scoped: boolean): Route {
+  const nf = (): Route => (scoped ? { screen: 'notfound', path: parts.join('/'), scoped } : { screen: 'notfound', path: parts.join('/') });
   const [head, a, b, c, d] = parts;
   switch (head) {
     case undefined:
@@ -62,8 +71,12 @@ function parseParts(parts: string[], scoped: boolean): Route {
       if (a && b && isEntityKind(a)) return { screen: 'entity', kind: a, name: b, edit: c === 'edit' };
       return { screen: 'library', tab: (a && TAB_OF[a]) || 'agent' };
     }
-    case 'compile':
-      return { screen: 'compile' };
+    case 'compile': {
+      const rest = parts.slice(1);
+      const target = TARGET_IDS.find((t) => t === rest[0]);
+      const file = (target ? rest.slice(1) : rest).join('/');
+      return { screen: 'compile', ...(target ? { target } : {}), ...(file ? { file } : {}) };
+    }
     case 'export':
     case 'dress':
       return { screen: 'export' };
@@ -80,19 +93,36 @@ function parseParts(parts: string[], scoped: boolean): Route {
     case 'versions': {
       const n = num(a);
       if (a === undefined) return { screen: 'versions' };
-      if (n === undefined) return { screen: 'notfound', path: parts.join('/') };
+      if (n === undefined) return nf();
       const vs = b === 'vs' ? num(c) : undefined;
       return vs !== undefined && d === undefined ? { screen: 'version', n, vs } : { screen: 'version', n };
     }
     case 'workflow': {
-      const ids = parts.slice(1);
+      const ids = workflowIds(parts);
       if (!ids.length) return { screen: 'workflow' };
       const workflow = ids[ids.length - 1]!;
       return ids.length > 1 ? { screen: 'workflow', workflow, via: ids.slice(0, -1) } : { screen: 'workflow', workflow };
     }
     default:
-      return { screen: 'notfound', path: parts.join('/') };
+      return nf();
   }
+}
+
+/** The workflow path of `workflow/<a>/<b>/step/<id>`: what comes before a `step` or `wire` segment. */
+function workflowIds(parts: string[]): string[] {
+  const ids = parts.slice(1);
+  const at = ids.findIndex((x, i) => (x === 'step' || x === 'wire') && i === ids.length - 2);
+  return at >= 0 ? ids.slice(0, at) : ids;
+}
+
+/** The selection a hash names (`…/workflow/<path>/step/<id>` or `…/wire/<id>`), else null. */
+export function parseSelection(hash: string): RouteSelection {
+  const parts = hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const rest = parts[0] === 'p' ? parts.slice(2) : parts;
+  if (rest[0] !== 'workflow' || rest.length < 3) return null;
+  const [k, id] = rest.slice(-2);
+  if (!id) return null;
+  return k === 'step' ? { kind: 'step', id } : k === 'wire' ? { kind: 'connection', id } : null;
 }
 
 /** The project the hash names (null: an unscoped hash, which means the open project) and its route. */
@@ -119,7 +149,7 @@ function inner(r: Route): string {
     case 'entity':
       return `library/${r.kind}/${encodeURIComponent(r.name)}${r.edit ? '/edit' : ''}`;
     case 'compile':
-      return 'compile';
+      return ['compile', r.target ?? '', ...(r.file ? r.file.split('/') : [])].filter(Boolean).map((x, i) => (i ? encodeURIComponent(x) : x)).join('/');
     case 'export':
       return 'dress';
     case 'project':
@@ -128,6 +158,8 @@ function inner(r: Route): string {
       return 'versions';
     case 'version':
       return `versions/${r.n}${r.vs !== undefined ? `/vs/${r.vs}` : ''}`;
+    case 'notfound':
+      return enc(r.path.split('/'));
     default:
       return '';
   }
@@ -141,7 +173,7 @@ export function href(r: Route, project: string = scopeOf()): string {
     case 'projects':
       return '#/projects';
     case 'notfound':
-      return `#/${enc(r.path.split('/'))}`;
+      if (!r.scoped || !project) return `#/${enc(r.path.split('/'))}`;
   }
   const path = inner(r);
   if (project) return `#/p/${encodeURIComponent(project)}${path ? `/${path}` : ''}`;
@@ -154,3 +186,18 @@ export function href(r: Route, project: string = scopeOf()): string {
 export const entityHref = (kind: EntityKind, name: Slug, edit = false): string => href({ screen: 'entity', kind, name, edit });
 export const workflowHref = (id: Slug, via?: Slug[]): string => href({ screen: 'workflow', workflow: id, ...(via?.length ? { via } : {}) });
 export const versionHref = (n: number, vs?: number): string => href({ screen: 'version', n, ...(vs !== undefined ? { vs } : {}) });
+
+/** A block on its workflow's canvas: `…/workflow/<path>/step/<id>` (opens it selected). */
+export const stepHref = (wf: Slug, step: Slug, via?: Slug[]): string => `${workflowHref(wf, via)}/step/${encodeURIComponent(step)}`;
+/** A connection on its workflow's canvas: `…/workflow/<path>/wire/<id>`. */
+export const wireHref = (wf: Slug, wire: Slug, via?: Slug[]): string => `${workflowHref(wf, via)}/wire/${encodeURIComponent(wire)}`;
+/** One compiled file: `…/compile/<target>/<path>` (or `…/compile/<path>` for every target). */
+export const compileHref = (file?: string, target?: TargetId): string => href({ screen: 'compile', ...(target ? { target } : {}), ...(file ? { file } : {}) });
+
+/** The hash of a route with the canvas selection on it (only a workflow route carries one). */
+export function hrefWith(r: Route, sel: RouteSelection, project?: string): string {
+  const h = href(r, project);
+  if (r.screen !== 'workflow' || !sel) return h;
+  return `${h}/${sel.kind === 'step' ? 'step' : 'wire'}/${encodeURIComponent(sel.id)}`;
+}
+

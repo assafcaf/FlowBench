@@ -23,10 +23,10 @@ export function PageHead({ title, icon, line, actions, className }: PageHeadProp
     <header className={['fb-phead', title ? '' : 'is-untitled', className ?? ''].filter(Boolean).join(' ')}>
       <div className="x-t">
         {title ? (
-          <h1>
+          <h2>
             {icon ? <TypeIcon kind={icon} size={20} className="x-icon" /> : null}
             {title}
-          </h1>
+          </h2>
         ) : null}
         {line ? <div className="x-meta">{line}</div> : null}
       </div>

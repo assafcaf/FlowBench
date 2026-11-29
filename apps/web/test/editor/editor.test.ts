@@ -10,7 +10,7 @@ import { libraryRows } from '../../src/library/LibraryList';
 import { createEditor, currentWorkflow, HISTORY_MAX, installEditor } from '../../src/store/editor';
 import { addStep, addWorkflow, nestedPorts, removeStep, renameEntity, slugify, portify, trailTo, usagesOf, wfOf, workflowPortsStale } from '../../src/store/ops';
 import { exampleDoc } from '../../src/store/persist';
-import { href, parseLocation, parseRoute, setProjectScope } from '../../src/store/route';
+import { href, hrefWith, parseLocation, parseRoute, parseSelection, setProjectScope } from '../../src/store/route';
 import { pickOptions } from '../../src/ui/Picker';
 import { createDiagFeed, diagnose, forStep } from '../../src/validate/diagnostics';
 import { applyFix, fixLabel } from '../../src/validate/fixes';
@@ -109,6 +109,18 @@ describe('routes', () => {
     expect(href({ screen: 'projects' }, 'ship')).toBe('#/projects');
     expect(parseLocation('#/p/ship/versions/3/vs/1').route).toEqual({ screen: 'version', n: 3, vs: 1 });
     expect(parseLocation('#/p/ship/versions/latest').route.screen).toBe('notfound');
+    // Not-found inside a project keeps the project.
+    expect(parseLocation('#/p/ship/nope').route).toEqual({ screen: 'notfound', path: 'nope', scoped: true });
+    expect(href(parseLocation('#/p/ship/nope').route, 'ship')).toBe('#/p/ship/nope');
+    // A compiled file's address survives, with or without a target.
+    expect(parseLocation('#/p/ship/compile/codex/AGENTS.md').route).toEqual({ screen: 'compile', target: 'codex', file: 'AGENTS.md' });
+    for (const h of ['#/p/ship/compile/.claude/agents/planner.md', '#/p/ship/compile/codex/AGENTS.md']) expect(href(parseLocation(h).route, 'ship')).toBe(h);
+    // A selection rides on the workflow's address and does not change the route.
+    expect(parseLocation('#/p/ship/workflow/ship/build/step/implement').route).toEqual({ screen: 'workflow', workflow: 'build', via: ['ship'] });
+    expect(parseSelection('#/p/ship/workflow/ship/build/step/implement')).toEqual({ kind: 'step', id: 'implement' });
+    expect(parseSelection('#/p/ship/workflow/ship/wire/r3')).toEqual({ kind: 'connection', id: 'r3' });
+    expect(parseSelection('#/p/ship/workflow/ship')).toBeNull();
+    expect(hrefWith({ screen: 'workflow', workflow: 'ship' }, { kind: 'connection', id: 'r3' }, 'ship')).toBe('#/p/ship/workflow/ship/wire/r3');
     // An old link means the open project: written for it once a scope is known.
     expect(parseLocation('#/workflow/build')).toEqual({ project: null, route: { screen: 'workflow', workflow: 'build' } });
     setProjectScope(() => 'p1');

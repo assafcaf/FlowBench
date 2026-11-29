@@ -23,21 +23,29 @@
 .fb-ph .x-acts { flex: none; display: flex; align-items: center; gap: var(--sp-2); }
 
 /* version identity + the lock */
-.fb-vctl { display: flex; align-items: center; gap: 6px; }
+.fb-vctl { display: flex; align-items: center; gap: var(--sp-1); }
 .fb-vmenu { position: relative; }
 .fb-vmenu .x-vbtn { display: inline-flex; align-items: center; gap: var(--sp-1); height: 28px; padding: 0 var(--sp-2); border-radius: var(--r-md); border: 0; background: none; color: var(--fg); font: inherit; font-size: var(--fs-sm); font-weight: var(--fw-medium); cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .fb-vmenu .x-vbtn:hover { background: var(--bg-hover); }
 .fb-vmenu .x-vbtn .x-caret { color: var(--fg-3); font-size: var(--fs-xs); }
 .fb-vmenu.is-draft .x-vbtn { background: var(--mode-edit-bg); color: var(--mode-edit-fg); border-color: transparent; }
-.fb-vmenu .x-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 40; width: 360px; max-height: 420px; overflow: auto; padding: 4px; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); }
+.fb-vmenu .x-pop { position: absolute; right: 0; top: calc(100% + var(--sp-1)); z-index: 40; width: 360px; max-height: 420px; overflow: auto; padding: var(--sp-1); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
 .fb-vmenu .x-pop ul { list-style: none; margin: 0; padding: 0; }
-.fb-vmenu .x-dsec { padding-bottom: 4px; margin-bottom: 2px; border-bottom: 1px solid var(--line); }
-.fb-vmenu .x-pop button { width: 100%; display: grid; grid-template-columns: auto auto 1fr auto; align-items: baseline; column-gap: 8px; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); cursor: pointer; font: inherit; font-size: var(--fs-md); }
+.fb-vmenu .x-dsec { padding-top: var(--sp-1); margin-top: var(--sp-1); border-top: 1px solid var(--line); }
+/* the draft's changes, each a link to it; a removed thing is a plain row */
+.fb-vmenu .x-chg { display: block; padding: var(--sp-2); border-radius: var(--r-md); color: var(--fg); text-decoration: none; font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-vmenu a.x-chg:hover, .fb-vmenu a.x-chg:focus-visible { background: var(--bg-hover); }
+.fb-vmenu .x-chg.is-gone { color: var(--fg-2); }
+.fb-vmenu .x-none { margin: 0; padding: var(--sp-2); color: var(--fg-3); font-size: var(--fs-sm); }
+/* the version word on a page with nothing to edit (Compile, Dress, Versions): no menu, no Edit */
+.fb-vword { padding: 0 var(--sp-2); color: var(--fg-2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fb-vword.is-draft { color: var(--mode-edit-fg); }
+.fb-vmenu .x-pop button { width: 100%; display: grid; grid-template-columns: auto auto 1fr auto; align-items: baseline; column-gap: var(--sp-2); text-align: left; padding: var(--sp-2) var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); cursor: pointer; font: inherit; font-size: var(--fs-md); }
 .fb-vmenu .x-pop button:hover:not(:disabled) { background: var(--bg-hover); }
 .fb-vmenu .x-pop button:disabled { cursor: default; }
 .fb-vmenu .x-pop button:disabled:not(.is-latest) { color: var(--fg-2); }
-.fb-vmenu .x-pop .x-discard { display: block; color: var(--failed-fg); font-weight: var(--fw-medium); }
-.fb-vmenu .x-pop .x-discard:hover:not(:disabled) { background: var(--failed-bg); }
+.fb-vmenu .x-pop .x-discard { display: block; color: var(--failed-fg); }
+.fb-vmenu .x-pop .x-discard:hover:not(:disabled) { background: var(--bg-hover); }
 .fb-vmenu .x-vn { font-weight: var(--fw-strong); font-variant-numeric: tabular-nums; }
 .fb-vmenu .x-when { color: var(--fg-3); font-size: var(--fs-sm); white-space: nowrap; }
 .fb-vmenu .x-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); font-size: var(--fs-sm); }
@@ -71,4 +79,8 @@
 .fb-smenu .x-link { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; color: var(--fg); text-decoration: none; }
 .fb-smenu .x-link:hover { background: var(--bg-hover); }
 
-.fb-notfound { padding: 32px; }
+.fb-notfound { padding: var(--sp-6); }
+
+/* the Assistant toggle: icon + word while the header has room, the icon (with its tooltip) below */
+.fb-ctog { gap: var(--sp-1); }
+@media (max-width: 1180px) { .fb-ctog .x-l { display: none; } }

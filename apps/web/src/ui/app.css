@@ -535,8 +535,8 @@ select.fb-input { padding-right: var(--sp-1); }
 /* PageHead: icon, title, one line; the page's own actions (one primary at most) */
 .fb-phead { display: flex; align-items: flex-start; gap: var(--sp-4); margin: 0 0 var(--sp-6); }
 .fb-phead > .x-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
-.fb-phead h1 { font: var(--text-title); letter-spacing: -.01em; overflow-wrap: anywhere; display: flex; align-items: center; gap: var(--sp-2); }
-.fb-phead h1 .x-icon { flex: none; }
+.fb-phead h2 { font: var(--text-title); letter-spacing: -.01em; overflow-wrap: anywhere; display: flex; align-items: center; gap: var(--sp-2); }
+.fb-phead h2 .x-icon { flex: none; }
 .fb-phead .x-meta { color: var(--fg-2); max-width: 72ch; margin: 0; }
 .fb-phead > .x-acts { display: flex; align-items: center; gap: var(--sp-2); flex-wrap: wrap; flex: none; }
 @media (max-width: 640px) { .fb-phead { flex-wrap: wrap; } .fb-phead > .x-acts { width: 100%; } }

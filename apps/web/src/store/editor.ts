@@ -9,6 +9,7 @@ import { useStore } from 'zustand';
 import type { EntityKind } from '../ui/types';
 import { parseRoute, type Route } from './route';
 import { wfOf } from './ops';
+import { layoutOnly } from './persist';
 
 export type Selection = { kind: 'step'; id: Slug } | { kind: 'connection'; id: Slug } | null;
 
@@ -196,8 +197,9 @@ export function createEditor(
       if (!d) return undefined;
       lastKey = undefined;
       const cur = get().doc;
-      if (cur === d.base) {
-        set({ draft: null, past: [], future: [] });
+      // Nothing but blocks moved (or added and deleted again): no new version; the layout is kept.
+      if (cur === d.base || layoutOnly(d.base, cur)) {
+        set({ draft: null, discarded: null, past: [], future: [] });
         return d.base;
       }
       // One version line: each saved version is a new harness release, unless the draft set one.

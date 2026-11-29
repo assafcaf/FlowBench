@@ -79,6 +79,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
 
         // load the example (sidebar), then open its root workflow
         await p.goto(base);
+        await p.click('.fb-psw .x-cur'); // the project switcher holds the File actions
         await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
         await p.goto(base + '#/workflow/ship');
         await p.waitForSelector('.fb-block[data-step="approve-spec"]');
@@ -111,9 +112,10 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         await p.click('button:has-text("Delete connection")');
         await p.waitForTimeout(300);
         expect(await pill.getAttribute('data-status')).toBe('errors');
-        expect(await compileBtn.isDisabled()).toBe(true);
+        // while drafting, the header's one primary is Save version (Compile is in the sidebar)
+        expect(await compileBtn.count()).toBe(0);
         await p.click('.fb-block[data-step="approve-spec"] .x-head', { position: { x: 60, y: 10 } });
-        await p.click('button:has-text("Problems (")');
+        await p.click('.fb-inspector [role="tab"]:has-text("Problems (")');
         const row = p.locator('li[data-rule="C22"]');
         await row.first().waitFor();
         expect(await row.count()).toBeGreaterThan(0);
@@ -123,6 +125,9 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         await p.click('button[aria-label="Undo"]');
         await p.waitForTimeout(300);
         expect(await pill.getAttribute('data-status')).toBe('ready');
+        // nothing changed: Save version keeps v1 and the project is view-only again
+        await p.click('.fb-head button:has-text("Save version")');
+        await p.waitForTimeout(200);
         expect(await compileBtn.isDisabled()).toBe(false);
 
         // compile preview: a file with per-line origin chips
@@ -188,7 +193,8 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
     const browser = await pw!.chromium.launch();
     const errors: string[] = [];
     try {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      // the sidebar folds to a rail on the canvas below 1280 px
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
       await ctx.addInitScript((doc: string) => {
         localStorage.clear();
         localStorage.setItem('flowbench.doc.v1', doc);
@@ -200,7 +206,14 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       // one button, not one identical glyph per workflow; it wears the open workflow's monogram
       expect(await p.locator('.fb-side .fb-wfbtn').count()).toBe(1);
       expect((await p.locator('.fb-side .fb-wfbtn .x-mono').textContent())?.trim()).toBe('OQ');
-      const crumbs = await p.locator('.fb-crumbs a .x-n').allTextContents();
+      // the header's breadcrumb: project › each workflow on the path (monograms left out)
+      const crumbs = await p.locator('.fb-ph .x-crumbs .x-c a, .fb-ph .x-crumbs h1').evaluateAll((els: Element[]) =>
+        els.map((e) => {
+          const c = e.cloneNode(true) as Element;
+          c.querySelectorAll('.x-mono').forEach((m) => m.remove());
+          return c.textContent!.trim();
+        }),
+      );
       expect(crumbs).toEqual(['Spec to tested change', 'Build', 'Wave', 'Owner queue']);
 
       await p.locator('.fb-wfbtn').focus();
@@ -219,7 +232,7 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       await pop.waitFor({ state: 'detached' });
 
       // a breadcrumb segment opens its workflow
-      await p.click('.fb-crumbs a:has-text("Build")');
+      await p.click('.fb-ph .x-crumbs a:has-text("Build")');
       await p.waitForFunction(() => location.hash === '#/workflow/ship/build');
       await ctx.close();
     } finally {
@@ -268,6 +281,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         const shot = (name: string) => p.screenshot({ path: join(SHOTS, `${width}-${name}.png`) });
 
         await p.goto(base);
+        await p.click('.fb-psw .x-cur'); // the project switcher holds the File actions
         await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
         // the targets are the project's settings (Project page), behind ✎ Edit
         await p.goto(base + '#/project');
@@ -280,7 +294,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         expect(await p.locator('#model-map thead th').allTextContents()).toEqual(['Agents say', 'Codex', 'Pi']);
         await p.locator('.fb-targets').scrollIntoViewIfNeeded();
         await shot('targets-setting');
-        await p.click('.fb-head button:has-text("Update")');
+        await p.click('.fb-head button:has-text("Save version")');
         await p.waitForTimeout(200);
 
         // compile preview: All shows Shared + each target; Codex shows Shared + Codex only
@@ -300,7 +314,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.goto(base + '#/project');
         await p.locator('.fb-targets label:has-text("Pi") input').uncheck(); // a write: opens the draft itself
         await p.waitForTimeout(200);
-        await p.click('.fb-head button:has-text("Update")');
+        await p.click('.fb-head button:has-text("Save version")');
         await p.goto(base + '#/compile');
         await p.waitForSelector('.fb-cp .x-tswitch');
         expect(await p.locator('.fb-cp .x-tswitch button:has-text("Pi")').textContent()).toContain('not enabled');

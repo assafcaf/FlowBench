@@ -692,3 +692,7 @@ select.fb-input { padding-right: 4px; }
 .fb-targets.is-compact .fb-tchip { padding: 2px 8px; font-size: 12px; }
 .fb-tchip.is-ro { cursor: default; opacity: .85; }
 .fb-targets .x-tedit { font-size: 12px; }
+/* Sidebar tree: sub-workflows nested under the workflows that use them */
+.fb-wftree .x-kids { list-style: none; margin: 0; padding: 0; }
+.fb-wftree .x-elbow { color: var(--fg-3); font-size: 11px; margin-right: -2px; }
+.fb-wftree .x-also { font-size: 10px; color: var(--fg-3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; line-height: 14px; }

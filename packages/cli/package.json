@@ -1,0 +1,30 @@
+{
+  "name": "@flowbench/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The flowbench command: validate, compile, dress, undress, diff (the only package that touches disk)",
+  "bin": {
+    "flowbench": "dist/cli.js"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src",
+    "dist"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@flowbench/core": "*",
+    "@flowbench/kit": "*",
+    "@flowbench/schema": "*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

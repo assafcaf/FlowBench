@@ -1,0 +1,3 @@
+/** @flowbench/kit/node: the node fs adapter around core's dress planner (the same code
+ *  bin/dress.mjs bundles), for the CLI. Node only: the browser imports `@flowbench/kit`. */
+export { applyPlan, policyOf, readHarness, readTarget, targetOf } from './dress/fs.js';

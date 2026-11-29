@@ -18,7 +18,8 @@
     "golden": "vitest run --config vitest.workspace.ts --passWithNoTests golden",
     "golden:update": "UPDATE_GOLDEN=1 vitest run --config vitest.workspace.ts --passWithNoTests golden",
     "e2e": "if [ -d tests/e2e ]; then vitest run --root tests/e2e; else echo 'e2e: tests/e2e does not exist yet, skipped'; fi",
-    "gate": "npm run typecheck && npm run lint && npm test && npm run golden && npm run e2e"
+    "gate": "npm run typecheck && npm run lint && npm test && npm run golden && npm run e2e",
+    "flowbench": "node packages/cli/dist/cli.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

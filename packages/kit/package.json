@@ -5,7 +5,8 @@
   "type": "module",
   "description": "The fixed runtime kit shipped in every compiled harness: fb.sh, install.sh, uninstall.sh and the bundled dresser",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./node": "./src/node.ts"
   },
   "files": [
     "src",

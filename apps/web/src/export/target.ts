@@ -1,12 +1,12 @@
 /** Dress planning in the browser: a TargetSnapshot from a folder picked read-only (Chromium) or a
  *  sample repo, a pasted `flowbench dress --dry-run --json` plan, the plan's display order and the
  *  branch + PR text for applying it. planDress itself is core's; nothing here writes a repo. */
-import { CLAUDE_MD_PATH, GITIGNORE_PATH, LEGACY_BASE_DIR, LEGACY_BASE_DIR_03, LEGACY_LOCK_PATH, LOCK_PATH, SETTINGS_PATH, basePath, planDress } from '@flowbench/core';
+import { CLAUDE_MD_PATH, GITIGNORE_PATH, LEGACY_BASE_DIR, LEGACY_BASE_DIR_03, LEGACY_LOCK_PATH, LOCK_PATH, SETTINGS_PATH, basePath, extraPathsToRead, planDress } from '@flowbench/core';
 import type { DressAction, DressLock, DressOptions, DressPlan, DressStep, FileTree, TargetSnapshot } from '@flowbench/schema';
 
 /** Every target path the planner may look at for this harness and an optional previous lock. */
 export function pathsToRead(tree: FileTree, lock?: DressLock): string[] {
-  const s = new Set<string>([SETTINGS_PATH, CLAUDE_MD_PATH, GITIGNORE_PATH]);
+  const s = new Set<string>(extraPathsToRead(lock));
   for (const f of tree.files) if (f.target) s.add(f.target);
   for (const f of lock?.files ?? []) s.add(f.path);
   return [...s].sort();

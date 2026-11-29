@@ -24,7 +24,9 @@
  */
 import {
   LOCK_FORMAT,
+  LOCK_FORMAT_V1,
   type DressAction,
+  type DressMerge,
   type DressLock,
   type DressOptions,
   type DressPlan,
@@ -36,6 +38,7 @@ import {
 } from '@flowbench/schema';
 import { canonicalJson } from '../text/canonical.js';
 import { sha256Hex } from '../text/hash.js';
+import { ownerOf } from './layout.js';
 import { deepEqual, hasAddition, mergeJson, parseObject, removeAddition, stringifyLike, type Addition, type Json } from './json.js';
 import {
   appendLines,
@@ -75,6 +78,7 @@ export function baseKeyOf(rel: string): string | undefined {
 }
 export const SETTINGS_PATH = '.claude/settings.json';
 export const CLAUDE_MD_PATH = 'CLAUDE.md';
+export const AGENTS_MD_PATH = 'AGENTS.md';
 export const GITIGNORE_PATH = '.gitignore';
 export const NEW_SUFFIX = '.flowbench-new';
 export const BAK_SUFFIX = '.bak';
@@ -116,6 +120,40 @@ export function harnessInfo(tree: FileTree): HarnessInfo {
   };
 }
 
+type JsonMerge = Extract<DressMerge, { policy: 'json-merge' }>;
+type MdMerge = Extract<DressMerge, { policy: 'md-block' }>;
+
+/** Lock formats a reader accepts. */
+export const isLockFormat = (f: unknown): boolean => f === LOCK_FORMAT || f === LOCK_FORMAT_V1;
+
+/** A lock in the v2 shape: a v1 lock's `settings` and `claudeMd` become `merges`, its files get
+ *  owners and its targets are Claude's. A v2 lock is returned as it is. */
+export function normalizeLock(l: DressLock): DressLock & { merges: DressMerge[]; targets: string[] } {
+  if (l.format === LOCK_FORMAT && l.merges) return { ...l, merges: l.merges, targets: l.targets ?? ['claude'] };
+  const merges: DressMerge[] = [];
+  if (l.settings && (l.settings.added.length || l.settings.created))
+    merges.push({ path: l.settings.path, policy: 'json-merge', owner: ownerOf(l.settings.path), added: l.settings.added, created: l.settings.created });
+  if (l.claudeMd?.block) merges.push({ path: l.claudeMd.path, policy: 'md-block', owner: ownerOf(l.claudeMd.path), block: l.claudeMd.block, sha256: l.claudeMd.sha256, created: l.claudeMd.created });
+  const { settings: _s, claudeMd: _c, ...rest } = l;
+  void _s;
+  void _c;
+  return { ...rest, format: LOCK_FORMAT, targets: l.targets ?? ['claude'], files: l.files.map((f) => ({ ...f, owner: f.owner ?? ownerOf(f.path) })), merges };
+}
+
+/** The merge paths a lock names (any format). */
+export const mergePathsOf = (l: DressLock | undefined): string[] => (l ? normalizeLock(l).merges.map((m) => m.path) : []);
+
+/** The targets of a compiled harness (harness.lock.json `targets`, default Claude). */
+export function harnessTargets(tree: FileTree): string[] {
+  const f = tree.files.find((e) => e.path === 'harness.lock.json');
+  try {
+    const v = f ? (JSON.parse(f.content) as { targets?: unknown }) : {};
+    return Array.isArray(v.targets) && v.targets.every((t) => typeof t === 'string') ? (v.targets as string[]) : ['claude'];
+  } catch {
+    return ['claude'];
+  }
+}
+
 function emptySummary(): Record<DressAction, number> {
   return Object.fromEntries(DRESS_ACTIONS.map((a) => [a, 0])) as Record<DressAction, number>;
 }
@@ -152,7 +190,7 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
   const info = harnessInfo(harness);
   const blockers: string[] = [];
   const steps: DressStep[] = [];
-  let prev = target.lock;
+  let prev = target.lock ? normalizeLock(target.lock) : undefined;
   if (prev && prev.harness.name !== info.name) {
     blockers.push(
       `This repo is dressed with the harness "${prev.harness.name}", not "${info.name}". Undress it first (flowbench undress).`,
@@ -173,7 +211,7 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
     const step = (action: DressAction, reason: string, content?: string): void => {
       steps.push({ path: p, action, policy: 'managed', reason, ...(content !== undefined ? { content, executable: f.executable } : {}) });
     };
-    const record = () => lockFiles.push({ path: p, sha256: f.sha256, policy: 'managed' });
+    const record = () => lockFiles.push({ path: p, sha256: f.sha256, policy: 'managed', owner: ownerOf(p) });
     const keepOld = () => inLock && lockFiles.push(inLock);
     const conflict = (reason: string, beside: boolean) => {
       if (opts.force) {
@@ -245,41 +283,56 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
     const legacy = p === CONFIG_PATH && now === undefined ? cur(LEGACY_CONFIG_PATH) : undefined;
     if (legacy !== undefined) {
       steps.push({ path: p, action: 'create', policy: 'once', reason: `moved from ${LEGACY_CONFIG_PATH}, as it is; still yours`, content: legacy, executable: f.executable });
-      lockFiles.push({ path: p, sha256: sha256Hex(legacy), policy: 'once' });
+      lockFiles.push({ path: p, sha256: sha256Hex(legacy), policy: 'once', owner: ownerOf(p) });
     } else if (now === undefined) {
       const content = applySet(f.content, opts.set);
       steps.push({ path: p, action: 'create', policy: 'once', reason: 'new file; yours to edit from now on', content, executable: f.executable });
-      lockFiles.push({ path: p, sha256: sha256Hex(content), policy: 'once' });
+      lockFiles.push({ path: p, sha256: sha256Hex(content), policy: 'once', owner: ownerOf(p) });
     } else {
       steps.push({ path: p, action: 'keep', policy: 'once', reason: 'yours once written; never changed by a dress' });
       const old = prevFiles.get(p);
-      if (old) lockFiles.push(old);
+      if (old) lockFiles.push({ ...old, owner: ownerOf(p) });
     }
   }
 
-  /* json-merge (settings.json) */
-  const settings = planSettings(byPolicy('json-merge')[0], cur(SETTINGS_PATH), prev, steps, blockers);
-  /* md-block (CLAUDE.md) */
-  const claudeMd = planClaudeMd(byPolicy('md-block')[0], cur(CLAUDE_MD_PATH), prev, info.name, steps);
+  /* json-merge (settings.json, .codex/hooks.json, …) and md-block (CLAUDE.md, AGENTS.md):
+     one entry per path, from the new harness or the old lock (a path only the old lock has is
+     a merge to take back: a dropped target) */
+  const merges: DressMerge[] = [];
+  const prevMerges = new Map((prev?.merges ?? []).map((x) => [x.path, x]));
+  const mergePaths = (policy: FilePolicy) => [...new Set([...byPolicy(policy).map((f) => f.target), ...[...prevMerges.values()].filter((x) => x.policy === policy).map((x) => x.path)])].sort();
+  for (const p of mergePaths('json-merge')) {
+    const old = prevMerges.get(p);
+    const base = Object.hasOwn(target.base, p) ? target.base[p] : undefined;
+    const m = planJson(p, byPolicy('json-merge').find((f) => f.target === p), cur(p), old?.policy === 'json-merge' ? old : undefined, steps, blockers, base);
+    if (m.added.length || m.created) merges.push(m);
+  }
+  for (const p of mergePaths('md-block')) {
+    const old = prevMerges.get(p);
+    const m = planMdBlock(p, byPolicy('md-block').find((f) => f.target === p), cur(p), old?.policy === 'md-block' ? old : undefined, info.name, steps);
+    if (m.block) merges.push(m);
+  }
   /* lines (.gitignore) */
   const gitignore = planGitignore(byPolicy('lines')[0], cur(GITIGNORE_PATH), prev, steps);
 
   lockFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const lock: DressLock = { format: LOCK_FORMAT, harness: info, files: lockFiles, settings, claudeMd, gitignore };
+  const lock: DressLock = { format: LOCK_FORMAT, harness: info, targets: harnessTargets(harness), files: lockFiles, merges, gitignore };
   return finish({ name: info.name, version: info.version, hash: info.hash }, target.lock, steps, blockers, lock, target, opts);
 }
 
-function planSettings(
+function planJson(
+  path: string,
   f: FileEntry | undefined,
   now: string | undefined,
-  prev: DressLock | undefined,
+  prev: JsonMerge | undefined,
   steps: DressStep[],
   blockers: string[],
-): DressLock['settings'] {
-  const path = (f?.target ?? SETTINGS_PATH) as typeof SETTINGS_PATH;
-  const prevAdded: Addition[] = prev?.settings.added ?? [];
-  const keepPrev = (): DressLock['settings'] => ({ path, added: prevAdded, created: prev?.settings.created ?? false });
-  if (!f && !prevAdded.length) return { path, added: [], created: false };
+  before?: string,
+): JsonMerge {
+  const owner = ownerOf(path);
+  const prevAdded: Addition[] = prev?.added ?? [];
+  const keepPrev = (): JsonMerge => ({ path, policy: 'json-merge', owner, added: prevAdded, created: prev?.created ?? false });
+  if (!f && !prevAdded.length) return { path, policy: 'json-merge', owner, added: [], created: false };
   let user: Record<string, Json> = {};
   if (now !== undefined) {
     const parsed = parseObject(now);
@@ -304,39 +357,47 @@ function planSettings(
     else if (removeAddition(user, a)) removed++;
   }
   const added = mergeJson(user, ours);
-  const created = (prev?.settings.created ?? false) || now === undefined;
+  const created = (prev?.created ?? false) || (now === undefined && !!f);
   const all = [...kept, ...added];
+  if (!f && created && Object.keys(user).length === 0) {
+    // a dropped target's file that we created and that holds nothing else now
+    steps.push({ path, action: 'delete', policy: 'json-merge', reason: 'the harness no longer merges into it, and it holds nothing else' });
+    return { path, policy: 'json-merge', owner, added: [], created: false };
+  }
   if (!added.length && !removed) {
     if (now !== undefined) steps.push({ path, action: 'skip', policy: 'json-merge', reason: 'already has every entry the harness needs' });
   } else {
-    const content = stringifyLike(user, now);
+    // taking a dropped target's entries out: the user's pre-dress bytes when nothing else changed
+    const o = !f && before !== undefined ? parseObject(before) : undefined;
+    const content = o?.ok && deepEqual(o.value, user) ? before! : stringifyLike(user, now);
     const what = `${added.length} entr${added.length === 1 ? 'y' : 'ies'} added${removed ? `, ${removed} old one${removed === 1 ? '' : 's'} removed` : ''}; your entries are kept`;
     steps.push({ path, action: now === undefined ? 'create' : 'update', policy: 'json-merge', reason: what, content });
   }
-  return { path, added: all, created };
+  return { path, policy: 'json-merge', owner, added: all, created: f ? created : false };
 }
 
-function planClaudeMd(
+function planMdBlock(
+  path: string,
   f: FileEntry | undefined,
   now: string | undefined,
-  prev: DressLock | undefined,
+  prev: MdMerge | undefined,
   harnessName: string,
   steps: DressStep[],
-): DressLock['claudeMd'] {
-  const path = CLAUDE_MD_PATH;
+): MdMerge {
+  const owner = ownerOf(path);
   if (!f) {
-    if (prev?.claudeMd.block && now !== undefined && findBlock(now, prev.claudeMd.block)) {
-      const rest = removeBlock(now, prev.claudeMd.block);
-      if (prev.claudeMd.created && rest.trim() === '')
-        steps.push({ path, action: 'delete', policy: 'md-block', reason: 'the harness no longer has a CLAUDE.md block' });
-      else steps.push({ path, action: 'update', policy: 'md-block', reason: 'the harness no longer has a CLAUDE.md block; removed', content: rest });
+    if (prev?.block && now !== undefined && findBlock(now, prev.block)) {
+      const rest = removeBlock(now, prev.block);
+      if (prev.created && rest.trim() === '')
+        steps.push({ path, action: 'delete', policy: 'md-block', reason: `the harness no longer has a ${path} block` });
+      else steps.push({ path, action: 'update', policy: 'md-block', reason: `the harness no longer has a ${path} block; removed`, content: rest });
     }
-    return { path, block: '', sha256: '', created: false };
+    return { path, policy: 'md-block', owner, block: '', sha256: '', created: false };
   }
   const name = blockNameIn(f.content) ?? harnessName;
   const block = markedBlock(name, f.content);
   const next = upsertBlock(now, block, name);
-  const created = now === undefined || (prev?.claudeMd.created ?? false);
+  const created = now === undefined || (prev?.created ?? false);
   if (now === next) steps.push({ path, action: 'skip', policy: 'md-block', reason: 'the block is up to date' });
   else
     steps.push({
@@ -346,13 +407,13 @@ function planClaudeMd(
       reason: now === undefined ? 'new file with the harness block' : findBlock(now, name) ? 'block replaced; the rest of the file is yours and kept' : 'block appended; the rest of the file is kept',
       content: next,
     });
-  return { path, block: name, sha256: sha256Hex(block), created };
+  return { path, policy: 'md-block', owner, block: name, sha256: sha256Hex(block), created };
 }
 
 function planGitignore(
   f: FileEntry | undefined,
   now: string | undefined,
-  prev: DressLock | undefined,
+  prev: Pick<DressLock, 'gitignore'> | undefined,
   steps: DressStep[],
 ): DressLock['gitignore'] {
   const have = new Set((now ?? '').split('\n'));
@@ -376,7 +437,7 @@ function planGitignore(
 
 /** Reverse a dress from the lock. `plan.lock` is the lock being removed. */
 export function planUndress(target: TargetSnapshot, opts: DressOptions = {}): DressPlan {
-  const lock = target.lock;
+  const lock = target.lock ? normalizeLock(target.lock) : undefined;
   const steps: DressStep[] = [];
   const blockers: string[] = [];
   const cur = (p: string) => (Object.hasOwn(target.files, p) ? target.files[p] : undefined);
@@ -386,8 +447,7 @@ export function planUndress(target: TargetSnapshot, opts: DressOptions = {}): Dr
       format: LOCK_FORMAT,
       harness: { name: '', version: '', hash: '', sourceHash: '', compilerVersion: '', kitVersion: '' },
       files: [],
-      settings: { path: SETTINGS_PATH, added: [], created: false },
-      claudeMd: { path: CLAUDE_MD_PATH, block: '', sha256: '', created: false },
+      merges: [],
       gitignore: { added: [], created: false },
     };
     return finish({ name: '', version: '', hash: '' }, undefined, steps, blockers, empty, target, opts);
@@ -402,34 +462,35 @@ export function planUndress(target: TargetSnapshot, opts: DressOptions = {}): Dr
     else steps.push({ path: f.path, action: 'keep', policy: f.policy, reason: 'you edited it, so it stays (use --force to remove it with a backup)' });
   }
 
-  const s = cur(lock.settings.path);
-  if (s !== undefined && lock.settings.added.length) {
+  for (const mg of lock.merges) {
+    const s = cur(mg.path);
+    if (s === undefined) continue;
+    if (mg.policy === 'md-block') {
+      if (!mg.block || !findBlock(s, mg.block)) continue;
+      const rest = removeBlock(s, mg.block);
+      if (mg.created && rest.trim() === '') steps.push({ path: mg.path, action: 'delete', policy: 'md-block', reason: 'created by the harness and holds nothing else' });
+      else steps.push({ path: mg.path, action: 'update', policy: 'md-block', reason: 'harness block removed; the rest is kept', content: rest });
+      continue;
+    }
+    if (!mg.added.length) continue;
     const parsed = parseObject(s);
     if (!parsed.ok) {
-      blockers.push(`${lock.settings.path} is not valid JSON (${parsed.error}). Fix it, then undress again.`);
-      steps.push({ path: lock.settings.path, action: 'conflict', policy: 'json-merge', reason: 'not valid JSON, so our entries cannot be removed' });
-    } else {
-      const v = parsed.value;
-      let n = 0;
-      for (const a of [...lock.settings.added].reverse()) if (removeAddition(v, a)) n++;
-      if (lock.settings.created && Object.keys(v).length === 0)
-        steps.push({ path: lock.settings.path, action: 'delete', policy: 'json-merge', reason: 'created by the harness and holds nothing else' });
-      else if (n) {
-        // the user's original bytes when nothing else changed, so the format comes back too
-        const orig = Object.hasOwn(target.base, lock.settings.path) ? target.base[lock.settings.path] : undefined;
-        const o = orig === undefined ? undefined : parseObject(orig);
-        const content = o?.ok && deepEqual(o.value, v) ? orig! : stringifyLike(v, s);
-        steps.push({ path: lock.settings.path, action: 'update', policy: 'json-merge', reason: `${n} harness entr${n === 1 ? 'y' : 'ies'} removed; yours are kept`, content });
-      }
+      blockers.push(`${mg.path} is not valid JSON (${parsed.error}). Fix it, then undress again.`);
+      steps.push({ path: mg.path, action: 'conflict', policy: 'json-merge', reason: 'not valid JSON, so our entries cannot be removed' });
+      continue;
     }
-  }
-
-  const md = cur(CLAUDE_MD_PATH);
-  if (md !== undefined && lock.claudeMd.block && findBlock(md, lock.claudeMd.block)) {
-    const rest = removeBlock(md, lock.claudeMd.block);
-    if (lock.claudeMd.created && rest.trim() === '')
-      steps.push({ path: CLAUDE_MD_PATH, action: 'delete', policy: 'md-block', reason: 'created by the harness and holds nothing else' });
-    else steps.push({ path: CLAUDE_MD_PATH, action: 'update', policy: 'md-block', reason: 'harness block removed; the rest is kept', content: rest });
+    const v = parsed.value;
+    let n = 0;
+    for (const a of [...mg.added].reverse()) if (removeAddition(v, a)) n++;
+    if (mg.created && Object.keys(v).length === 0)
+      steps.push({ path: mg.path, action: 'delete', policy: 'json-merge', reason: 'created by the harness and holds nothing else' });
+    else if (n) {
+      // the user's original bytes when nothing else changed, so the format comes back too
+      const orig = Object.hasOwn(target.base, mg.path) ? target.base[mg.path] : undefined;
+      const o = orig === undefined ? undefined : parseObject(orig);
+      const content = o?.ok && deepEqual(o.value, v) ? orig! : stringifyLike(v, s);
+      steps.push({ path: mg.path, action: 'update', policy: 'json-merge', reason: `${n} harness entr${n === 1 ? 'y' : 'ies'} removed; yours are kept`, content });
+    }
   }
 
   const gi = cur(GITIGNORE_PATH);
@@ -471,13 +532,17 @@ export function baseCopies(
       if (f && f.sha256 === l.sha256 && target.base[l.path] !== f.content) write[l.path] = f.content;
     }
   }
-  // the pre-dress settings.json: written by the first dress that changes it, kept while dressed
-  const sp = plan.lock.settings.path;
-  if (harness && plan.lock.settings.added.length) {
+  // the pre-dress bytes of each JSON file we merge into: written by the first dress that
+  // changes it, kept while dressed
+  const before = target.lock ? normalizeLock(target.lock).merges : [];
+  for (const mg of harness ? (plan.lock.merges ?? []) : []) {
+    if (mg.policy !== 'json-merge' || !mg.added.length) continue;
+    const sp = mg.path;
     const now = Object.hasOwn(target.files, sp) ? target.files[sp] : undefined;
     const changes = plan.steps.some((s) => s.path === sp && s.action === 'update');
+    const had = before.some((b) => b.path === sp && b.policy === 'json-merge' && b.added.length);
     if (Object.hasOwn(target.base, sp)) keep.add(sp);
-    else if (now !== undefined && changes && !target.lock?.settings.added.length) {
+    else if (now !== undefined && changes && !had) {
       write[sp] = now;
       keep.add(sp);
     }
@@ -489,6 +554,11 @@ export function baseCopies(
 /** False when applying the plan would leave the lock as it is (then it is not rewritten). */
 export function lockChanged(plan: DressPlan, target: TargetSnapshot): boolean {
   return !target.lock || target.lockPath === LEGACY_LOCK_PATH || canonicalJson(target.lock) !== canonicalJson(plan.lock);
+}
+
+/** Every path a dress or undress may read besides the harness's own targets. */
+export function extraPathsToRead(lock?: DressLock): string[] {
+  return [SETTINGS_PATH, CLAUDE_MD_PATH, AGENTS_MD_PATH, GITIGNORE_PATH, ...mergePathsOf(lock)];
 }
 
 /** True when a plan writes or removes nothing at all (idempotent re-dress). */

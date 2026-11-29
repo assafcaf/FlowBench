@@ -5,7 +5,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { compile } from '@flowbench/core';
+import { compile, harnessTargets } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { readHarness } from '@flowbench/kit/node';
 import { parseWorkflowText, type Diagnostic, type FileTree } from '@flowbench/schema';
@@ -60,15 +60,7 @@ export function loadTree(path: string, targets?: string[]): Loaded {
 }
 
 /** The targets a compiled harness is for (its harness.lock.json; older harnesses: claude). */
-export function harnessTargets(tree: FileTree): string[] {
-  try {
-    const lock = JSON.parse(tree.files.find((f) => f.path === 'harness.lock.json')?.content ?? '{}') as { targets?: unknown };
-    if (Array.isArray(lock.targets) && lock.targets.every((t) => typeof t === 'string')) return lock.targets as string[];
-  } catch {
-    /* readHarness already refused bad JSON */
-  }
-  return ['claude'];
-}
+export { harnessTargets };
 
 function pruneDirs(root: string, rel: string): void {
   let d = dirname(rel);

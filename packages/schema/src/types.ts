@@ -651,19 +651,33 @@ export interface DressPlan {
   lock: DressLock;
 }
 
-export const LOCK_FORMAT = 'flowbench.lock/v1' as const;
+export const LOCK_FORMAT = 'flowbench.lock/v2' as const;
+/** Kit 0.3 and early 0.4 locks: `settings` and `claudeMd` instead of `merges`, no owners. */
+export const LOCK_FORMAT_V1 = 'flowbench.lock/v1' as const;
+
+/** One file a dress merges into rather than owns: our entries of a JSON file, or our block of a
+ *  Markdown file. Undress removes exactly these. */
+export type DressMerge =
+  | { path: string; policy: 'json-merge'; owner: string; added: Array<{ pointer: string; value: unknown }>; created: boolean }
+  | { path: string; policy: 'md-block'; owner: string; block: string; sha256: string; created: boolean };
 
 /** `.flowbench/lock.json` in a dressed repo. Written last, so a half dress is never
  *  recorded. Base copies of managed files live in `.claude/flowbench.base/` for 3-way merge. */
 export interface DressLock {
-  format: typeof LOCK_FORMAT;
+  format: typeof LOCK_FORMAT | typeof LOCK_FORMAT_V1;
   harness: { name: Slug; version: string; hash: string; sourceHash: string; compilerVersion: string; kitVersion: string };
-  /** One per managed/once file we wrote (target paths), with the sha256 we wrote. */
-  files: Array<{ path: string; sha256: string; policy: 'managed' | 'once' }>;
-  /** Entries we added to settings.json (removed again on undress if still present). */
-  settings: { path: '.claude/settings.json'; added: Array<{ pointer: string; value: unknown }>; created: boolean };
-  /** CLAUDE.md block marker id and whether we created the file. */
-  claudeMd: { path: 'CLAUDE.md'; block: string; sha256: string; created: boolean };
+  /** The targets this repo is dressed for (v2; a v1 lock is Claude's). */
+  targets?: string[];
+  /** One per managed/once file we wrote (target paths), with the sha256 we wrote and the target
+   *  it belongs to ("shared" = every target; v2). */
+  files: Array<{ path: string; sha256: string; policy: 'managed' | 'once'; owner?: string }>;
+  /** Every JSON merge and Markdown block we made (v2), e.g. .claude/settings.json, CLAUDE.md,
+   *  AGENTS.md, .codex/hooks.json. */
+  merges?: DressMerge[];
+  /** v1 only: entries we added to settings.json. */
+  settings?: { path: string; added: Array<{ pointer: string; value: unknown }>; created: boolean };
+  /** v1 only: the CLAUDE.md block marker id and whether we created the file. */
+  claudeMd?: { path: string; block: string; sha256: string; created: boolean };
   /** Lines we appended to .gitignore. */
   gitignore: { added: string[]; created: boolean };
 }

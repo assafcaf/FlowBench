@@ -1,4 +1,5 @@
 export {
+  AGENTS_MD_PATH,
   BAK_SUFFIX,
   BASE_DIR,
   BASE_SUFFIX,
@@ -14,6 +15,11 @@ export {
   NEW_SUFFIX,
   SETTINGS_PATH,
   baseCopies,
+  extraPathsToRead,
+  harnessTargets,
+  isLockFormat,
+  mergePathsOf,
+  normalizeLock,
   baseKeyOf,
   basePath,
   harnessInfo,

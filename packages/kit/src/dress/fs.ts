@@ -9,15 +9,14 @@ import { dirname, join } from 'node:path';
 import {
   BAK_SUFFIX,
   BASE_DIR,
-  CLAUDE_MD_PATH,
-  GITIGNORE_PATH,
   LEGACY_BASE_DIR,
   LEGACY_BASE_DIR_03,
   LEGACY_LOCK_PATH,
   LOCK_PATH,
   NEW_SUFFIX,
-  SETTINGS_PATH,
   baseCopies,
+  extraPathsToRead,
+  isLockFormat,
   policyOf,
   targetOf,
   baseKeyOf,
@@ -25,7 +24,7 @@ import {
   lockChanged,
   sha256Hex,
 } from '@flowbench/core';
-import { LOCK_FORMAT, type DressLock, type DressPlan, type FileEntry, type FileTree, type TargetSnapshot } from '@flowbench/schema';
+import { type DressLock, type DressPlan, type FileEntry, type FileTree, type TargetSnapshot } from '@flowbench/schema';
 
 /* ───────────── harness folder → FileTree ───────────── */
 
@@ -162,7 +161,7 @@ function readLock(target: string): { lock: DressLock; path: string } | undefined
     if (text === undefined) continue;
     try {
       const v = JSON.parse(text) as DressLock;
-      if (v && v.format === LOCK_FORMAT) return { lock: v, path };
+      if (v && isLockFormat(v.format)) return { lock: v, path };
     } catch {
       /* not JSON: try the next place */
     }
@@ -175,7 +174,7 @@ function readLock(target: string): { lock: DressLock; path: string } | undefined
 export function readTarget(target: string, harness?: FileTree): TargetSnapshot {
   const found = readLock(target);
   const lock = found?.lock;
-  const paths = new Set<string>([SETTINGS_PATH, CLAUDE_MD_PATH, GITIGNORE_PATH]);
+  const paths = new Set<string>(extraPathsToRead(lock));
   for (const f of harness?.files ?? []) {
     if (f.policy === 'harness-only' || !f.target) continue;
     paths.add(f.target);

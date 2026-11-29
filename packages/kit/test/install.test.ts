@@ -45,7 +45,7 @@ describe('install.sh', () => {
     const r = install(h, t, '--json');
     const plan = JSON.parse(r.out) as { harness: { name: string }; steps: unknown[]; lock: { format: string } };
     expect(plan.harness.name).toBe('ship');
-    expect(plan.lock.format).toBe('flowbench.lock/v1');
+    expect(plan.lock.format).toBe('flowbench.lock/v2');
     expect(status(t)).toBe('');
   });
 

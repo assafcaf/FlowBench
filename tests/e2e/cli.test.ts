@@ -2,7 +2,8 @@
  * e2e CLI (01-goal SC5–SC8, 04-architecture §9): the built `flowbench` dresses throwaway git
  * repos that already have their own .claude/settings.json and CLAUDE.md.
  */
-import { cpSync, existsSync, statSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readHarness } from '@flowbench/kit/node';
@@ -292,5 +293,95 @@ describe('kit 0.3 → 0.4: the runtime moves from .claude/flowbench/ to .flowben
     commit(repo, 'undressed');
     expect(git(repo, 'diff', '--stat', pre, 'HEAD')).toBe('');
     expect(strays(repo)).toBe('');
+  });
+});
+
+describe('dress with two targets (claude + codex)', () => {
+  const MULTI = join(ROOT, 'fixtures/pad-like/workflow.targets.json');
+  const USER_AGENTS_MD = '# Agents\n\nUse pnpm.\n';
+  const USER_CODEX_TOML = '[features]\nweb_search = true\n';
+  const files = (repo: string) => git(repo, 'ls-files').trim().split('\n').sort();
+
+  it('dresses both, re-dresses as a no-op, drops codex cleanly and undresses to the pre-dress commit', () => {
+    const { dir } = userRepo();
+    writeFileSync(join(dir, 'AGENTS.md'), USER_AGENTS_MD);
+    mkdirSync(join(dir, '.codex'));
+    writeFileSync(join(dir, '.codex/config.toml'), USER_CODEX_TOML);
+    const pre = commit(dir, 'agents.md and codex config');
+
+    const both = dress(MULTI, dir, '--target', 'claude,codex');
+    expect(both.code, JSON.stringify(both.json.blockers)).toBe(0);
+    expect(read(dir, 'AGENTS.md').startsWith(USER_AGENTS_MD)).toBe(true);
+    expect(read(dir, 'AGENTS.md')).toContain('<!-- flowbench:begin ship -->');
+    expect(read(dir, 'CLAUDE.md').startsWith(USER_CLAUDE_MD)).toBe(true);
+    expect(read(dir, 'CLAUDE.md')).toContain('<!-- flowbench:begin ship -->');
+    expect(read(dir, '.codex/config.toml')).toBe(USER_CODEX_TOML);
+    expect(JSON.parse(read(dir, '.codex/hooks.json'))).toHaveProperty('hooks.PreToolUse');
+    expect(existsSync(join(dir, '.codex/rules/flowbench.rules'))).toBe(true);
+    expect(existsSync(join(dir, '.flowbench/targets/codex/launch.sh'))).toBe(true);
+    const lock = JSON.parse(read(dir, LOCK)) as { targets: string[]; files: Array<{ path: string; owner: string }>; merges: Array<{ path: string; owner: string }> };
+    expect(lock.targets).toEqual(['claude', 'codex']);
+    const owner = Object.fromEntries(lock.files.map((f) => [f.path, f.owner]));
+    expect(owner['.claude/agents/spec-writer.md']).toBe('claude');
+    expect(owner['.codex/rules/flowbench.rules']).toBe('codex');
+    expect(owner['.agents/skills/ship/agents/openai.yaml']).toBe('codex');
+    expect(owner['.agents/skills/ship/SKILL.md']).toBe('shared');
+    expect(owner[FB_SH]).toBe('shared');
+    expect(lock.merges.map((m) => `${m.path}:${m.owner}`)).toEqual(['.claude/settings.json:claude', '.codex/hooks.json:codex', 'AGENTS.md:shared', 'CLAUDE.md:claude']);
+    commit(dir, 'dressed for claude and codex');
+    expect(preflight(dir).out.trim().split('\n').at(-1)).toBe('PREFLIGHT OK');
+
+    const again = dress(MULTI, dir, '--target', 'claude,codex');
+    expect(again.json.summary.create + again.json.summary.update + again.json.summary.delete).toBe(0);
+    expect(status(dir)).toBe('');
+
+    const one = dress(MULTI, dir, '--target', 'claude');
+    expect(one.code, JSON.stringify(one.json.blockers)).toBe(0);
+    commit(dir, 'claude only');
+    expect(files(dir).filter((p) => p.startsWith('.codex/') || p.startsWith('.agents/') || p.startsWith('.flowbench/targets/') || p.startsWith('.flowbench/agents/'))).toEqual(['.codex/config.toml']);
+    expect(read(dir, '.codex/config.toml')).toBe(USER_CODEX_TOML);
+    expect(read(dir, 'AGENTS.md')).toBe(USER_AGENTS_MD);
+    expect((JSON.parse(read(dir, LOCK)) as { targets: string[] }).targets).toEqual(['claude']);
+
+    expect(undress(dir).code).toBe(0);
+    commit(dir, 'undressed');
+    expect(git(dir, 'diff', '--stat', pre, 'HEAD')).toBe('');
+    expect(strays(dir)).toBe('');
+  });
+
+  it('with a stub codex on PATH, fb.sh dispatch takes a run to done', () => {
+    // a two-step workflow: an agent step, then the End
+    const wf = JSON.parse(read(ROOT, 'fixtures/invalid/c2-loop-without-max-attempts.json')) as {
+      harness: Record<string, unknown>;
+      workflows: Array<{ steps: Array<{ id: string; doneWhen?: unknown }>; connections: Array<{ id: string; from: { step: string }; to: { step: string; port?: string } }> }>;
+    };
+    const w = wf.workflows[0]!;
+    w.steps = w.steps.filter((s) => s.id !== 'approve');
+    for (const s of w.steps) delete s.doneWhen;
+    w.connections = [w.connections[0]!, { id: 'c2', kind: 'handoff', from: { step: 'plan', port: 'plan' }, to: { step: 'done', port: 'plan' } } as never];
+    wf.harness.targets = [{ id: 'codex', models: { sonnet: 'gpt-5.5' } }];
+    const src = join(tmp('wf'), 'workflow.json');
+    writeFileSync(src, JSON.stringify(wf, null, 2));
+    const { dir } = userRepo();
+    const d = dress(src, dir);
+    expect(d.code, JSON.stringify(d.json)).toBe(0);
+    commit(dir, 'dressed for codex');
+    const bin = tmp('bin');
+    writeFileSync(
+      join(bin, 'codex'),
+      '#!/usr/bin/env bash\no=""; prev=""\nfor a in "$@"; do [ "$prev" = -o ] && o="$a"; prev="$a"; done\ncat >/dev/null\necho \'{"type":"thread.started","thread_id":"t1"}\'\ninst="${FLOWBENCH_STEP#*.}"\nprintf \'REPORT %s DONE\\n\' "$inst" >"$o"\n',
+      { mode: 0o755 },
+    );
+    const env = { ...process.env, PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}` };
+    const fbsh = (...a: string[]) => spawnSync('bash', [FB_SH, ...a], { cwd: dir, encoding: 'utf8', env });
+    const start = fbsh('run-start', 'start');
+    const id = start.stdout.trim().split('\n').at(-1)!.split(' ')[1]!;
+    expect(start.stdout).toMatch(/RUN \S+/);
+    expect(fbsh('dispatch', id, 'ship.plan', 'planner', '.flowbench/jobs/ship/plan.md').stdout.trim()).toBe('REPORT plan DONE');
+    expect(fbsh('step', id, 'ship.plan', 'done').status).toBe(0);
+    expect(fbsh('step', id, 'ship.done', 'done').status).toBe(0);
+    expect(fbsh('state', id).stdout).toContain('STEP ship.done done');
+    // a finished run is not resumed
+    expect(fbsh('run-start', 'start').stdout.trim().split('\n').at(-1)).toMatch(/^RUN /);
   });
 });

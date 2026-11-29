@@ -24,11 +24,14 @@ export function tree(opts: {
   gitignore?: string;
   configEnv?: string;
   exec?: string[];
+  /** More payload files: [payload path, target path, policy, content]. */
+  extra?: Array<[string, string, FilePolicy, string]>;
+  targets?: string[];
 }): FileTree {
   const name = opts.name ?? 'pad';
   const version = opts.version ?? '1.0.0';
   const files: FileEntry[] = [
-    entry('harness.lock.json', JSON.stringify({ name, version, compilerVersion: '0.1.0', kitVersion: '0.1.0' }) + '\n', 'harness-only'),
+    entry('harness.lock.json', JSON.stringify({ name, version, compilerVersion: '0.1.0', kitVersion: '0.1.0', ...(opts.targets ? { targets: opts.targets } : {}) }) + '\n', 'harness-only'),
     entry('README.md', `# ${name}\n`, 'harness-only'),
   ];
   for (const [t, c] of Object.entries(opts.managed ?? {}))
@@ -37,6 +40,7 @@ export function tree(opts: {
   if (opts.claudeMd !== undefined) files.push(entry('payload/claude-md-block.md', opts.claudeMd, 'md-block', 'CLAUDE.md'));
   if (opts.gitignore !== undefined) files.push(entry('payload/gitignore.lines', opts.gitignore, 'lines', '.gitignore'));
   if (opts.configEnv !== undefined) files.push(entry('payload/config.env', opts.configEnv, 'once', '.flowbench/config.env'));
+  for (const [p, t, pol, c] of opts.extra ?? []) files.push(entry(p, c, pol, t));
   files.sort((a, b) => (a.path < b.path ? -1 : 1));
   const hash = sha256Hex(files.map((f) => `${f.path}\0${f.executable ? 755 : 644}\0${f.sha256}\n`).join(''));
   return { files, hash, sourceHash: sha256Hex(name + version) };

@@ -95,7 +95,7 @@ function SettingsMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Re
 function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => void }) {
   const route = useEditor((s) => s.route);
   const nav = useRef<HTMLElement>(null);
-  const on = (s: string) => route.screen === s || (s === 'library' && route.screen === 'entity');
+  const on = (s: string) => route.screen === s || (s === 'library' && route.screen === 'entity') || (s === 'home' && (route.screen === 'project' || route.screen === 'versions' || route.screen === 'version'));
   // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
   const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : { title: label });
 
@@ -112,7 +112,7 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
     <nav ref={nav} className={`fb-side fb-sb${rail ? ' is-rail' : ''}`} aria-label="Main">
       <ProjectSwitcher rail={rail} />
       <div className="x-group">
-        {item('project', 'Project', ICON.project, href({ screen: 'project' }), 'The project: harness, targets and parameters')}
+        {item('home', 'Home', ICON.project, href({ screen: 'home' }), "The project's home: its workflows, Library, versions, compile and dress")}
         {item('library', 'Library', ICON.library, href({ screen: 'library', tab: 'agent' }), 'Agents, skills, rules, artifact types and scripts the workflows use')}
       </div>
       {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}

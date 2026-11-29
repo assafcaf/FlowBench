@@ -9,6 +9,79 @@ own files are merged, never silently overwritten, and `undress` puts the repo ba
 
 ![The workflow editor: the PAD-like example with a block selected](apps/web/screenshots/canvas-selected-light.png)
 
+## Setup
+
+### 1. What you need
+
+| Tool | Version | Why |
+|---|---|---|
+| [Node.js](https://nodejs.org) | 20 or newer (22 recommended) | builds and runs everything |
+| git | any recent version | dressing works on git repos |
+| bash | macOS/Linux bash, or Git Bash on Windows ([Git for Windows](https://git-scm.com/download/win)) | the harness runtime `fb.sh` |
+| An AI agent, signed in | [Claude Code](https://docs.claude.com/en/docs/claude-code) (or Codex / Gemini CLI) | the editor's agent panel, and running a dressed repo |
+
+### 2. Install and build
+
+```sh
+git clone https://github.com/assafcaf/FlowBench.git
+cd FlowBench
+npm install
+npm run build
+```
+
+`npm run build` builds the kit, the `flowbench` CLI and the MCP server. Check it worked:
+
+```sh
+npm run flowbench -- validate fixtures/pad-like/workflow.json    # prints the check results
+```
+
+### 3. Open the editor
+
+```sh
+npm run dev
+```
+
+Open <http://localhost:5173>. The PAD-like example loads; **Open…** opens your own workflow file.
+
+### 4. Set up the agent panel (optional)
+
+1. Sign in to your agent once, in a normal terminal: `claude`, then `/login` (Claude Pro/Max), or set
+   `ANTHROPIC_API_KEY`. For Codex or Gemini CLI, install and sign in as shown in the table under
+   [Or ask an AI agent inside the editor](#or-ask-an-ai-agent-inside-the-editor).
+2. In the editor, open the ✦ Agent panel, then ⚙ **Settings · Agent**. Pick the agent, press
+   **Test** (it checks sign-in without spending tokens), pick a model and **Save**.
+3. To let the agent read files on your disk, start the editor with their folders:
+
+   ```sh
+   FLOWBENCH_READ_DIRS=/path/to/folder npm run dev                 # macOS / Linux / Git Bash
+   $env:FLOWBENCH_READ_DIRS='D:\path\to\folder'; npm run dev       # Windows PowerShell
+   ```
+
+### 5. Dress a repository with your workflow
+
+```sh
+npm run flowbench -- compile my.workflow.json --out .work/my-harness
+npm run flowbench -- dress   .work/my-harness ../my-repo            # dry run: shows the plan
+npm run flowbench -- dress   .work/my-harness ../my-repo --apply    # writes it
+```
+
+The target must be a git repo with no uncommitted changes in the files the harness touches. In the
+dressed repo, run `bash .claude/flowbench/bin/fb.sh preflight` (it prints `PREFLIGHT OK`), commit,
+start `claude` and type the workflow's entry command, e.g. `/ship <request>`.
+`npm run flowbench -- undress ../my-repo --apply` puts the repo back as it was.
+
+### 6. Let Claude Code build workflows from the terminal (optional)
+
+From the FlowBench folder: `claude mcp add --scope project flowbench -- node packages/mcp/dist/server.js`.
+See [Let an agent build a workflow](#let-an-agent-build-a-workflow).
+
+### Troubleshooting
+
+- **Port 5173 is busy:** Vite picks the next free port and prints it.
+- **`npm run gate` on Windows:** set `FLOWBENCH_SKIP_E2E=1` first; the end-to-end tests need a Unix shell.
+- **The panel says there is no server:** you opened a static build. Use `npm run dev`.
+- **Test says "not signed in":** run the agent's own login command in a terminal, then press Test again.
+
 ## Quick start
 
 Needs Node 20+, git and bash.

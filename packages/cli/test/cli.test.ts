@@ -165,5 +165,5 @@ describe('doctor', () => {
     } finally {
       process.env.PATH = path;
     }
-  });
+  }, 60_000); // git + dress + bash preflight: slow on Windows CI
 });

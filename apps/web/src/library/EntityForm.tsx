@@ -244,7 +244,7 @@ function AgentDefs({ a, edit }: { a: AgentDef; edit: boolean }) {
             <span key={i} className="x-line">
               <Token>{h.event}</Token>
               {h.matcher ? <Token>{h.matcher}</Token> : null}
-              <Icon name="arrow" size={12} />
+              <Icon name="arrow" size={14} />
               <Chip kind="script" name={h.script} />
             </span>
           ),
@@ -430,9 +430,6 @@ function RuleBody({ r, edit }: { r: RuleDef; edit: boolean }) {
   const check = useEditor((s) => (r.check ? s.doc.library.scripts.find((x) => x.name === r.check) : undefined));
   return (
     <>
-      <DocPanel title="What it says">
-        {edit ? <TextArea rows={4} value={r.text} placeholder="One rule, in plain words" onChange={(v) => ed((e) => (e.text = v), 'text')} /> : <p className="x-quote">{r.text || <span className="x-none">No text yet.</span>}</p>}
-      </DocPanel>
       <Defs label="Where it applies">
         <Def label="Applies to">
           {edit ? (
@@ -461,6 +458,9 @@ function RuleBody({ r, edit }: { r: RuleDef; edit: boolean }) {
           {edit ? <ScriptPick value={r.check} title="Which script checks this rule?" onPick={(n) => ed((e) => (e.check = n))} onClear={() => ed((e) => delete e.check)} /> : r.check ? <Chip kind="script" name={r.check} /> : null}
         </Def>
       </Defs>
+      <DocPanel title="What it says">
+        {edit ? <TextArea rows={4} value={r.text} placeholder="One rule, in plain words" onChange={(v) => ed((e) => (e.text = v), 'text')} /> : <p className="x-quote">{r.text || <span className="x-none">No text yet.</span>}</p>}
+      </DocPanel>
       {check && !edit ? (
         <DocPanel title="The check" path={scriptTarget(check)} code>
           <CodeView text={check.body} />

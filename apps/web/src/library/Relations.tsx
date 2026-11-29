@@ -144,7 +144,7 @@ function AddToWorkflow({ kind, name }: { kind: 'agent' | 'script'; name: Slug })
   return (
     <div className="x-addto">
       <Button small onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <Icon name="add" size={12} /> Add to a workflow <Icon name="menu" size={12} />
+        <Icon name="add" size={14} /> Add to a workflow <Icon name="menu" size={14} />
       </Button>
       {open ? (
         <ul className="x-menu" role="menu">
@@ -213,7 +213,7 @@ export function UsedIn({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKin
         <div className="x-grp">
           <span className="x-gl">Becomes</span>
           {files.map((f) => (
-            <a key={f} className="x-file" href={href({ screen: 'compile' })}>
+            <a key={f} className="x-file" href={`${href({ screen: 'compile' })}/${f.split('/').map(encodeURIComponent).join('/')}`}>
               {f}
             </a>
           ))}

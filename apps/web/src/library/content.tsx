@@ -165,7 +165,7 @@ export function FilesEditor({ files, onChange, target }: { files: BundledFile[];
       {files.map((f, i) => (
         <details key={i} className="fb-fold" open={open === f.path} onToggle={(e) => (e.currentTarget.open ? setOpen(f.path) : open === f.path && setOpen(null))}>
           <summary>
-            <Icon name="caret" size={12} className="x-caret" />
+            <Icon name="caret" size={14} className="x-caret" />
             <code className="x-t">{f.path}</code>
             <span className="x-m">{f.content.split('\n').length} lines</span>
           </summary>

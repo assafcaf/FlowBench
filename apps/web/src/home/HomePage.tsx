@@ -84,7 +84,7 @@ function StatusLine({ doc }: { doc: WorkflowFile }) {
         ) : (
           'Dress a repo'
         )}
-        <Icon name="arrow" size={12} />
+        <Icon name="arrow" size={14} />
       </a>
     </p>
   );

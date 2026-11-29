@@ -73,7 +73,7 @@ export function EntityPage({ kind, name }: { kind: EntityKind; name: Slug; edit?
   if (!e)
     return (
       <div className="fb-page">
-        <EmptyState glyph={<TypeIcon kind={{ entity: kind }} size={24} />} action={<a className="fb-btn" href={href({ screen: 'library', tab: kind })}>Back to {m.plural.toLowerCase()}</a>}>
+        <EmptyState glyph={<TypeIcon kind={{ entity: kind }} size={20} />} action={<a className="fb-btn" href={href({ screen: 'library', tab: kind })}>Back to {m.plural.toLowerCase()}</a>}>
           There is no {m.word.toLowerCase()} called "{name}" in the Library.
         </EmptyState>
       </div>

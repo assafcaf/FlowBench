@@ -4,8 +4,13 @@
  * keeps them equal), so the skill's example is proven buildable by the tools.
  */
 export const MINIMAL_CALLS: Array<[tool: string, args: Record<string, unknown>]> = [
-  ['new_workflow', { name: 'review-loop', description: 'Turn a request into a tested change that a human approves.', rootName: 'Review loop', argumentHint: '<request>' }],
-  ['add_library_entry', { kind: 'artifact', entry: { name: 'request', description: 'What to change, in words', format: 'markdown' } }],
+  [
+    'new_workflow',
+    {
+      name: 'review-loop', description: 'Turn a request into a tested change that a human approves.', rootName: 'Review loop', argumentHint: '<request>',
+      input: { name: 'request', description: 'What to change, in words' },
+    },
+  ],
   ['add_library_entry', { kind: 'artifact', entry: { name: 'change', description: 'The code change', format: 'diff' } }],
   ['add_library_entry', { kind: 'artifact', entry: { name: 'report', description: 'Why the tests failed', format: 'markdown' } }],
   ['add_library_entry', { kind: 'script', entry: { name: 'run-tests', description: 'Runs the tests; exit 0 = pass', runtime: 'bash', body: 'set -euo pipefail\nnpm test\n' } }],
@@ -30,11 +35,9 @@ export const MINIMAL_CALLS: Array<[tool: string, args: Record<string, unknown>]>
       inputs: [{ name: 'request', artifact: 'request' }], outputs: [{ name: 'change', artifact: 'change' }],
     },
   ],
-  ['add_step', { kind: 'check', name: 'Tests pass?', id: 'tests', script: 'run-tests' }],
-  ['add_step', { kind: 'gate', name: 'Approve change', id: 'approve', question: 'Ship this change?' }],
   ['connect', { from: 'start.request', to: 'code.request' }],
-  ['connect', { from: 'code.change', to: 'tests.in' }],
-  ['connect', { from: 'tests.pass', to: 'approve.change' }],
+  ['add_step', { kind: 'check', name: 'Tests pass?', id: 'tests', script: 'run-tests', connectFrom: 'code.change' }],
+  ['add_step', { kind: 'gate', name: 'Approve change', id: 'approve', question: 'Ship this change?', connectFrom: 'tests.pass' }],
   ['set_loop', { from: 'tests.fail', to: 'code.request', maxAttempts: 3 }],
   ['connect', { from: 'approve.approve', to: 'done.change' }],
   ['connect', { from: 'approve.reject', to: 'code.request', kind: 'loop', maxAttempts: 2 }],

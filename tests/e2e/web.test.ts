@@ -111,7 +111,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // a click where the wire is drawn; when it is out of view or covered (at 768, or a label on it), the event goes to the wire directly
         if (pt.inView) await p.mouse.click(pt.x, pt.y);
         else await p.locator('[data-testid="rf__edge-r3"]').dispatchEvent('click');
-        await p.click('button:has-text("Delete connection")');
+        await p.click('.fb-inspector header button:has-text("Delete")');
         await p.waitForTimeout(300);
         expect(await status.textContent()).toMatch(/\d+ errors?/);
         // while drafting, the header's one primary is Save version (Compile is in the sidebar)

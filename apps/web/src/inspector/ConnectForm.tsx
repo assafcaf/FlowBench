@@ -1,14 +1,15 @@
 /**
  * Connect… without a drag (accessibility F1, canvas F1): pick the other block with the shared
  * Picker, then the ports and the kind here, each with its meaning or the reason it is refused.
- * Used by the Outline and by the inspector's port rows.
+ * Used by the Outline and by the inspector's port rows. Started from a port, it fills that port:
+ * the Picker lists only blocks with a fitting port, and it never falls back to After.
  */
 import type { ConnectionKind, Slug, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor } from '../store/editor';
 import { wfOf } from '../store/ops';
 import { editThen } from '../ui/editGate';
-import { ENTITY, STEP } from '../ui/types';
+import { Icon, TypeIcon } from '../ui/Icon';
 import { applyConnect, KIND_LINE, KIND_WORD, kindOptions, otherBlocks, pairOptions, type Origin } from './connect';
 import { WireGlyph } from './WireGlyph';
 
@@ -20,8 +21,11 @@ export function useConnectFlow(wf: Slug) {
       const st = editor().getState();
       const w = wfOf(st.doc, wf);
       const me = w?.steps.find((s) => s.id === origin.step);
-      const steps = otherBlocks(st.doc, wf, origin);
-      if (!steps.length) return st.toast(origin.dir === 'out' ? 'There is no block to connect to yet. Add one first.' : 'There is no block to connect from yet. Add one first.');
+      const all = otherBlocks(st.doc, wf, origin);
+      if (!all.length) return st.toast(origin.dir === 'out' ? 'There is no block to connect to yet. Add one first.' : 'There is no block to connect from yet. Add one first.');
+      // From a port: only blocks that can fill it (a port of the right type, or one made on the way).
+      const steps = origin.port ? all.filter((id) => pairOptions(st.doc, wf, origin, id).some((p) => p.ok)) : all;
+      if (!steps.length) return st.toast(origin.dir === 'in' ? `No block here can send what "${origin.port}" takes. Add one, or change the input's type.` : `No block here can take what "${origin.port}" gives out. Add one, or change the output's type.`);
       const what = origin.port ? `"${me?.name ?? origin.step}" · ${origin.port}` : `"${me?.name ?? origin.step}"`;
       st.pick({ kind: 'step', title: origin.dir === 'out' ? `Connect ${what} to…` : `Connect ${what} from…`, steps, onPick: (other) => setState({ origin, other }) });
     });
@@ -33,8 +37,8 @@ function StaticStep({ doc, wf, id }: { doc: WorkflowFile; wf: Slug; id: Slug }) 
   if (!s) return <span>{id}</span>;
   return (
     <span className="fb-chip is-static">
-      <span className="x-g" style={{ color: STEP[s.kind].hue }} aria-hidden>
-        {STEP[s.kind].glyph}
+      <span className="x-g" aria-hidden>
+        <TypeIcon kind={{ step: s.kind }} size={14} />
       </span>
       <span className="x-t">{s.name}</span>
     </span>
@@ -45,7 +49,8 @@ export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc:
   const pairs = useMemo(() => pairOptions(doc, wf, origin, other), [doc, wf, origin, other]);
   const [pairKey, setPairKey] = useState<string | undefined>(() => pairs.find((p) => p.ok)?.key);
   const pair = pairs.find((p) => p.key === pairKey);
-  const kinds = useMemo(() => kindOptions(doc, wf, origin, other, pair), [doc, wf, origin, other, pair]);
+  // A port asked to be filled: an order-only connection would leave it empty, so it is not offered.
+  const kinds = useMemo(() => kindOptions(doc, wf, origin, other, pair).filter((k) => !(origin.port && k.kind === 'after')), [doc, wf, origin, other, pair]);
   const [kind, setKind] = useState<Exclude<ConnectionKind, 'loop'> | undefined>(undefined);
   const chosen = kinds.find((k) => k.kind === kind && k.ok) ?? kinds.find((k) => k.ok);
   const ref = useRef<HTMLFormElement>(null);
@@ -81,7 +86,7 @@ export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc:
       });
       if ('reason' in res) return st.toast(res.reason);
       const r = res as { id: Slug; conn: { kind: ConnectionKind; maxAttempts?: number } };
-      st.toast(`Connected "${nameOf(srcId)}" → "${nameOf(dstId)}"${r.conn.kind === 'loop' ? ` as a loop (up to ${r.conn.maxAttempts ?? 3} tries)` : r.conn.kind !== 'handoff' ? ` · ${KIND_WORD[r.conn.kind]}` : ''}`, true);
+      st.toast(`Connected "${nameOf(srcId)}" to "${nameOf(dstId)}"${r.conn.kind === 'loop' ? ` as a loop (up to ${r.conn.maxAttempts ?? 3} tries)` : r.conn.kind !== 'handoff' ? ` · ${KIND_WORD[r.conn.kind]}` : ''}`, true);
       onDone(r.id);
     });
   };
@@ -105,27 +110,25 @@ export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc:
     >
       <div className="x-head">
         <StaticStep doc={doc} wf={wf} id={srcId} />
-        <span aria-hidden>→</span>
+        <Icon name="arrow" size={14} />
         <StaticStep doc={doc} wf={wf} id={dstId} />
       </div>
 
       <fieldset>
         <legend>Which ports</legend>
-        {!pairs.length ? <p className="x-why">Neither block has a port for this. Pick After below to only set the order.</p> : null}
+        {!okPairs.length ? <p className="x-why">{origin.port ? `"${nameOf(other)}" has no port that fits ${origin.port}.` : 'Neither block has a port for this. Pick After below to only set the order.'}</p> : null}
         {okPairs.map((p) => (
           <label key={p.key} className="x-opt">
             <input type="radio" name="pair" checked={pairKey === p.key} onChange={() => setPairKey(p.key)} />
             <span className="x-main">
               <code>{p.from.port}</code>
-              <span aria-hidden>→</span>
+              <Icon name="arrow" size={14} />
               {p.newPort?.side === 'to' ? <span className="x-new">new input</span> : null}
               <code>{p.to.port}</code>
               {p.newPort?.side === 'from' ? <span className="x-new">new output</span> : null}
               {p.artifact ? (
                 <span className="x-art">
-                  <span className="x-g" style={{ color: ENTITY.artifact.hue }} aria-hidden>
-                    {ENTITY.artifact.glyph}
-                  </span>
+                  <TypeIcon kind={{ entity: 'artifact' }} size={14} />
                   {p.artifact}
                 </span>
               ) : null}
@@ -137,7 +140,7 @@ export function ConnectForm({ doc, wf, origin, other, onDone, onCancel }: { doc:
             <input type="radio" name="pair" disabled />
             <span className="x-main">
               <code>{p.from.port}</code>
-              <span aria-hidden>→</span>
+              <Icon name="arrow" size={14} />
               <code>{p.to.port}</code>
             </span>
             <span className="x-why">{p.reason}</span>

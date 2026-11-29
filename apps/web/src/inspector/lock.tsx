@@ -1,62 +1,8 @@
 /**
- * The lock, designed (content F5, product F3): while the project is locked, the inspector reads
- * exactly as it edits. Fields stay visible, selectable and copyable but read-only (announced as
- * such); action buttons (Change agent…, Add skill…, Connect…, Delete) stay enabled and go through
- * editThen, which opens the draft and does the action. One quiet line with an Edit button replaces
- * every "Press ✎ Edit at the top" sentence.
+ * F6 / Shift+F6 move between the editor's regions (accessibility F3). The lock itself is the
+ * inspector's LockedCtx (common.tsx): while view only, values render as text and no write is offered.
  */
-import { useEffect, useLayoutEffect, type RefObject, type SyntheticEvent } from 'react';
-import { editThen } from '../ui/editGate';
-import { ICON } from '../ui/icons';
-
-/** Controls that are fields (they change a value in place): read-only while locked. */
-const FIELD_CONTROLS = '.fb-seg button, .fb-stepper button, .fb-tags button, input[type="checkbox"], input[type="radio"]:not([data-free])';
-
-/** Marks the text fields under `ref` read-only (and the button-shaped fields aria-readonly). */
-export function useLockedFields(ref: RefObject<HTMLElement | null>, locked: boolean): void {
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    for (const i of el.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input:not([type="checkbox"]):not([type="radio"]):not([data-free]), textarea')) i.readOnly = locked;
-    for (const g of el.querySelectorAll<HTMLElement>('.fb-seg, .fb-stepper, .fb-tags')) {
-      if (locked) g.setAttribute('aria-readonly', 'true');
-      else g.removeAttribute('aria-readonly');
-    }
-  });
-}
-
-/** Capture handlers that keep field controls from changing anything while locked. */
-export function lockGuard(locked: boolean) {
-  if (!locked) return {};
-  const stop = (e: SyntheticEvent) => {
-    const t = e.target as HTMLElement;
-    if (t.closest(FIELD_CONTROLS) && !t.closest('[data-free]')) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-  };
-  return { onClickCapture: stop };
-}
-
-/** The one line a locked panel shows: what it is, and Edit. Focus moves to the first field. */
-export function LockedBar({ panel }: { panel: RefObject<HTMLElement | null> }) {
-  return (
-    <div className="fb-lockbar" role="note">
-      <span className="x-t">Read-only: the saved version</span>
-      <button
-        type="button"
-        className="fb-btn is-small"
-        onClick={() =>
-          editThen(() =>
-            requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('input:not([type="checkbox"]):not([type="radio"]), textarea, button:not(.fb-lockbar button)')?.focus()),
-          )
-        }
-      >
-        <span aria-hidden>{ICON.edit}</span> Edit
-      </button>
-    </div>
-  );
-}
+import { useEffect } from 'react';
 
 /* ───────── F6: move between the editor's regions (accessibility F3) ───────── */
 

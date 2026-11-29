@@ -5,14 +5,14 @@
  */
 import { buildGraph, downstreamOf, workflowPorts } from '@flowbench/core';
 import type { AgentStep, Slug, Step, WorkflowFile } from '@flowbench/schema';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { editor } from '../store/editor';
-import { nestedPorts, slugify, syncWorkflowPorts, uniqueName, wfOf, workflowPortsStale, workflowUsers } from '../store/ops';
+import { nestedPorts, slugify, syncWorkflowPorts, wfOf, workflowPortsStale, workflowUsers } from '../store/ops';
 import { moveToOwnWorkflow } from '../store/split';
 import { Chip, StepChip, Token } from '../ui/Chip';
-import { Button, Field, Fold, Segmented, Stepper, TagInput, TextArea, TextInput } from '../ui/controls';
-import { Icon, TypeIcon } from '../ui/Icon';
-import { AddButton, ChipRow, editStep, pickThen, prune, RemovableChip, Row, Text, useLocked } from './common';
+import { Button, Field, Fold, ReadOnly, Segmented, Stepper, TagInput, TextArea, TextInput } from '../ui/controls';
+import { Icon } from '../ui/Icon';
+import { AddButton, ChipRow, editStep, pickThen, prune, Removable, RemovableChip, RemoveButton, Row, Text, useLocked } from './common';
 import { PortsEditor } from './Ports';
 import { PromptPreview } from './Prompt';
 
@@ -107,22 +107,21 @@ function kindParts(doc: WorkflowFile, wf: Slug, step: Step, locked: boolean): Pa
         main: (
           <>
             <Row label="Runs">
-              <Chip kind="workflow" name={nested?.name ?? step.workflow} id={step.workflow} {...(nested ? {} : { missing: true })} />
-              {!locked ? (
-                <Button
-                  small
-                  kind="quiet"
-                  onClick={() => pickThen({ kind: 'workflow', title: 'Which sub-workflow does this block run?', allowNew: true, onPick: (n) => editStep<'workflow'>(wf, step.id, (s, d) => ((s.workflow = n), syncWorkflowPorts(d, wf, s.id))) })}
-                >
-                  Change…
-                </Button>
-              ) : null}
+              <Chip
+                kind="workflow"
+                name={nested?.name ?? step.workflow}
+                id={step.workflow}
+                {...(nested ? {} : { missing: true })}
+                {...(locked
+                  ? {}
+                  : { picks: true, 'aria-label': `Runs ${nested?.name ?? step.workflow}. Change the sub-workflow`, onClick: () => pickThen({ kind: 'workflow', title: 'Which sub-workflow does this block run?', allowNew: true, onPick: (n) => editStep<'workflow'>(wf, step.id, (s, d) => ((s.workflow = n), syncWorkflowPorts(d, wf, s.id))) }) })}
+              />
             </Row>
             {stale && nestedPorts(doc, step.workflow) ? (
               <div className="fb-callout">
                 The ports no longer match &quot;{nested?.name}&quot;.
                 {!locked ? (
-                  <Button small onClick={() => editStep<'workflow'>(wf, step.id, (_s, d) => syncWorkflowPorts(d, wf, step.id))}>
+                  <Button size="md" onClick={() => editStep<'workflow'>(wf, step.id, (_s, d) => syncWorkflowPorts(d, wf, step.id))}>
                     Update ports
                   </Button>
                 ) : null}
@@ -212,7 +211,7 @@ function triggerParts(doc: WorkflowFile, wf: Slug, step: Extract<Step, { kind: '
           <div className="fb-callout">
             A workflow starts at one Trigger.
             {!locked ? (
-              <Button small onClick={() => moveToOwnWorkflow(wf, [step.id])}>
+              <Button size="md" onClick={() => moveToOwnWorkflow(wf, [step.id])}>
                 Move this one to its own workflow
               </Button>
             ) : null}
@@ -263,12 +262,14 @@ function scriptParts(doc: WorkflowFile, wf: Slug, step: Extract<Step, { kind: 's
     main: (
       <>
         <Row label="Script">
-          <Chip kind="script" name={step.script} {...(def ? {} : { missing: true })} />
-          {!locked ? (
-            <Button small kind="quiet" onClick={() => pickThen({ kind: 'script', title: step.kind === 'check' ? 'Which script decides pass or fail?' : 'Which script runs?', allowNew: true, onPick: (n) => editStep<'script' | 'check'>(wf, step.id, (s) => (s.script = n)) })}>
-              Change…
-            </Button>
-          ) : null}
+          <Chip
+            kind="script"
+            name={step.script}
+            {...(def ? {} : { missing: true })}
+            {...(locked
+              ? {}
+              : { picks: true, 'aria-label': `Runs ${step.script}. Change the script`, onClick: () => pickThen({ kind: 'script', title: step.kind === 'check' ? 'Which script decides pass or fail?' : 'Which script runs?', allowNew: true, onPick: (n) => editStep<'script' | 'check'>(wf, step.id, (s) => (s.script = n)) }) })}
+          />
         </Row>
         {args.length ? argsField : null}
         {step.timeoutSeconds ? limit : null}
@@ -288,7 +289,7 @@ function scriptParts(doc: WorkflowFile, wf: Slug, step: Extract<Step, { kind: 's
 const list = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 
 /** Swaps the agent and says in one line what the step loses or gains (with Undo). */
-function swapAgent(wf: Slug, step: AgentStep, to: Slug, made?: boolean): void {
+function swapAgent(wf: Slug, step: AgentStep, to: Slug): void {
   const lib = editor().getState().doc.library.agents;
   const was = lib.find((a) => a.name === step.agent);
   const now = lib.find((a) => a.name === to);
@@ -297,65 +298,13 @@ function swapAgent(wf: Slug, step: AgentStep, to: Slug, made?: boolean): void {
   const after = has(now);
   const lost = [...before].filter((x) => !after.has(x));
   const gained = [...after].filter((x) => !before.has(x));
-  editStep<'agent'>(wf, step.id, (s, d) => {
-    if (made && !d.library.agents.some((a) => a.name === to)) d.library.agents.push({ name: to, description: '', system: '', model: 'sonnet' });
+  editStep<'agent'>(wf, step.id, (s) => {
     s.agent = to;
   });
-  const parts = [made ? `New agent "${to}" runs "${step.name}"; its role is empty.` : `"${step.name}" now uses ${to}.`];
+  const parts = [now && !now.system.trim() ? `"${step.name}" now uses ${to}; its role prompt is empty.` : `"${step.name}" now uses ${to}.`];
   if (lost.length) parts.push(`${list(lost)} came with ${step.agent} and ${lost.length > 1 ? 'are' : 'is'} no longer on this step.`);
   if (gained.length) parts.push(`${list(gained)} ${gained.length > 1 ? 'come' : 'comes'} with ${to}.`);
   editor().getState().toast(parts.join(' '), true);
-}
-
-/** "New agent": a name, inline, instead of a silent new-agent. */
-function NewAgent({ wf, step, onClose }: { wf: Slug; step: AgentStep; onClose: () => void }) {
-  const [name, setName] = useState('');
-  const back = () => requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-inspector .x-change')?.focus());
-  const done = () => {
-    const taken = editor().getState().doc.library.agents.map((a) => a.name);
-    const slug = name.trim() ? uniqueName(slugify(name, 'agent'), taken) : '';
-    if (slug) swapAgent(wf, step, slug, true);
-    onClose();
-    back();
-  };
-  return (
-    <form
-      className="fb-newag"
-      onSubmit={(e) => {
-        e.preventDefault();
-        done();
-      }}
-    >
-      <input
-        className="fb-input"
-        autoFocus
-        aria-label="Name of the new agent"
-        placeholder="Name, e.g. reviewer"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault();
-            onClose();
-            back();
-          }
-        }}
-      />
-      <Button small type="submit" disabled={!name.trim()}>
-        Create
-      </Button>
-      <Button
-        small
-        kind="quiet"
-        onClick={() => {
-          onClose();
-          back();
-        }}
-      >
-        Cancel
-      </Button>
-    </form>
-  );
 }
 
 function SkillRules({ wf, step, which }: { wf: Slug; step: AgentStep; which: 'skills' | 'rules' }) {
@@ -384,6 +333,7 @@ function DoneWhen({ wf, step }: { wf: Slug; step: AgentStep }) {
     return w.steps.filter((s) => (s.kind === 'check' || s.kind === 'gate') && after.has(s.id)).map((s) => s.id);
   })();
   const items = step.doneWhen ?? [];
+  const pickJudge = (i: number) => () => pickThen({ kind: 'step', title: 'Which block checks this?', steps: judges, onPick: (id) => editStep<'agent'>(wf, step.id, (s) => (s.doneWhen![i]!.judgedBy = id)) });
   return (
     <div className="fb-crits">
       <span className="x-l">Done when</span>
@@ -403,29 +353,22 @@ function DoneWhen({ wf, step }: { wf: Slug; step: AgentStep }) {
                   checked by{' '}
                   {locked ? (
                     judge ? <StepChip step={judge} workflow={wf} /> : <span>{by}</span>
+                  ) : judge ? (
+                    <StepChip step={judge} workflow={wf} picks aria-label={`Checked by ${by}. Change the checker`} onClick={pickJudge(i)} />
                   ) : (
-                    <button
-                      type="button"
-                      className="fb-btn is-quiet is-small"
-                      aria-label={`Checked by ${by}. Change the checker`}
-                      onClick={() => pickThen({ kind: 'step', title: 'Which block checks this?', steps: judges, onPick: (id) => editStep<'agent'>(wf, step.id, (s) => (s.doneWhen![i]!.judgedBy = id)) })}
-                    >
-                      {judge ? <TypeIcon kind={{ step: judge.kind }} size={14} /> : null}
+                    <Button kind="quiet" size="md" aria-label={`Checked by ${by}. Change the checker`} aria-haspopup="dialog" onClick={pickJudge(i)}>
                       {by}
-                    </button>
+                      <Icon name="menu" size={14} />
+                    </Button>
                   )}
                   {!locked ? (
-                    <button
-                      type="button"
-                      className="x-rm"
-                      aria-label={`Remove criterion ${i + 1}`}
+                    <RemoveButton
+                      label={`Remove criterion ${i + 1}`}
                       onClick={() => {
                         editStep<'agent'>(wf, step.id, (s) => prune(Object.assign(s, { doneWhen: s.doneWhen!.filter((_, j) => j !== i) })));
                         requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-inspector .fb-crits .fb-addt')?.focus());
                       }}
-                    >
-                      <Icon name="close" size={14} />
-                    </button>
+                    />
                   ) : null}
                 </div>
               </li>
@@ -452,25 +395,20 @@ function DoneWhen({ wf, step }: { wf: Slug; step: AgentStep }) {
 
 function AgentMain({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: AgentStep }) {
   const locked = useLocked();
-  const [making, setMaking] = useState(false);
   const agent = doc.library.agents.find((a) => a.name === step.agent);
   const comes = [...(agent?.skills ?? []).map((n) => ['skill', n] as const), ...(agent?.rules ?? []).map((n) => ['rule', n] as const)];
   return (
     <>
       <Row label="Agent">
-        <Chip kind="agent" name={step.agent || 'none'} {...(agent ? {} : { missing: true })} />
-        {!locked && !making ? (
-          <>
-            <Button small kind="quiet" className="x-change" onClick={() => pickThen({ kind: 'agent', title: 'Which agent runs this step?', exclude: [step.agent], onPick: (n) => swapAgent(wf, step, n) })}>
-              Change…
-            </Button>
-            <Button small kind="quiet" onClick={() => setMaking(true)}>
-              New agent
-            </Button>
-          </>
-        ) : null}
+        <Chip
+          kind="agent"
+          name={step.agent || 'none'}
+          {...(agent ? {} : { missing: true })}
+          {...(locked
+            ? {}
+            : { picks: true, className: 'x-change', 'aria-label': `Runs on ${step.agent || 'no agent'}. Change the agent`, onClick: () => pickThen({ kind: 'agent', title: 'Which agent runs this step?', allowNew: true, onPick: (n) => swapAgent(wf, step, n) }) })}
+        />
       </Row>
-      {making ? <NewAgent wf={wf} step={step} onClose={() => setMaking(false)} /> : null}
       {!agent && step.agent ? <p className="x-prob is-err">Not in the Library. Change it, or make it in the Library.</p> : null}
       {comes.length ? (
         <Row label="Comes with">
@@ -482,9 +420,12 @@ function AgentMain({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
         </Row>
       ) : null}
 
-      <h3 className="fb-sech">This step adds</h3>
       {locked ? (
-        step.task ? <Text>{step.task}</Text> : null
+        step.task ? (
+          <ReadOnly label="Task">
+            <Text>{step.task}</Text>
+          </ReadOnly>
+        ) : null
       ) : (
         <Field label="Task">
           <TextArea rows={4} value={step.task} placeholder="What this step does, in Markdown" onChange={(v) => editStep<'agent'>(wf, step.id, (s) => (s.task = v), 'task')} />
@@ -529,16 +470,14 @@ function AgentMore({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
         <Row label="Peers">
           {peers.map((id) => {
             const p = w.steps.find((s) => s.id === id);
-            return p ? (
-              <span key={id} className="fb-rmchip">
+            if (!p) return null;
+            return locked ? (
+              <StepChip key={id} step={p} workflow={wf} />
+            ) : (
+              <Removable key={id} label={`Remove ${p.name}`} onRemove={() => setPeers(peers.filter((x) => x !== id))}>
                 <StepChip step={p} workflow={wf} />
-                {!locked ? (
-                  <button type="button" className="x-rm" aria-label={`Remove ${p.name}`} onClick={() => setPeers(peers.filter((x) => x !== id))}>
-                    <Icon name="close" size={14} />
-                  </button>
-                ) : null}
-              </span>
-            ) : null;
+              </Removable>
+            );
           })}
           {!locked ? (
             <AddButton onClick={() => pickThen({ kind: 'step', title: 'Which Agent step may it message without a connection?', steps: agentSteps, exclude: peers, onPick: (id) => setPeers([...peers, id]) })}>Add peer…</AddButton>

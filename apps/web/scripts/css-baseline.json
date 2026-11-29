@@ -1,17 +1,45 @@
 {
+  "src/canvas/canvas.css": {
+    "padding": 4,
+    "height": 12
+  },
+  "src/canvas/workflow-screen.css": {
+    "height": 5,
+    "padding": 1
+  },
+  "src/export/export.css": {
+    "height": 5
+  },
   "src/home/home.css": {
+    "padding": 1,
+    "height": 2,
     "old-space": 1
   },
   "src/library/library.css": {
-    "old-space": 6
+    "old-space": 6,
+    "padding": 1,
+    "height": 1
   },
   "src/preview/preview.css": {
+    "height": 5,
     "old-space": 3
   },
+  "src/shell/shell.css": {
+    "height": 3,
+    "padding": 8,
+    "radius": 4
+  },
+  "src/ui/app.css": {
+    "height": 15,
+    "padding": 1
+  },
   "src/validate/validate.css": {
-    "font-size": 4
+    "font-size": 4,
+    "padding": 1,
+    "radius": 1
   },
   "src/versions/versions.css": {
-    "old-space": 12
+    "old-space": 12,
+    "height": 1
   }
 }

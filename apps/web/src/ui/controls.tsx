@@ -1,30 +1,33 @@
 /** Small controls shared by every screen. */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { GlyphIcon, Icon, TypeIcon, type TypeIconKind } from './Icon';
 import type { IconName } from './icons';
 
-type BtnProps = {
+export type ButtonKind = 'primary' | 'ghost' | 'quiet' | 'danger';
+/** Two sizes, named by their height token: md = 28 (header, toolbar, row), lg = 32 (page and
+ *  dialog actions). Nothing else. */
+export type ButtonSize = 'md' | 'lg';
+
+export type ButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'type'> & {
   children: ReactNode;
-  onClick?: () => void;
-  kind?: 'primary' | 'ghost' | 'quiet' | 'danger';
-  disabled?: boolean;
-  title?: string;
+  kind?: ButtonKind;
+  size?: ButtonSize;
+  /** @deprecated Use size="md". */
   small?: boolean;
+  /** An icon-only button: square, and `aria-label` is required. */
+  icon?: boolean;
   type?: 'button' | 'submit';
-  className?: string;
-  'aria-pressed'?: boolean;
+  ref?: Ref<HTMLButtonElement>;
 };
 
-export function Button({ children, onClick, kind, disabled, title, small, type = 'button', className, ...rest }: BtnProps) {
+/**
+ * The one button (round 4, system F1; Primer Button, Radix size enum). Kinds: default (bordered),
+ * primary (the one fill on a page), ghost (bordered, no fill), quiet (text only), danger.
+ */
+export function Button({ children, kind, size, small, icon, type = 'button', className, ...rest }: ButtonProps) {
+  const md = size ? size === 'md' : !!small;
   return (
-    <button
-      type={type}
-      className={['fb-btn', kind ? `is-${kind}` : '', small ? 'is-small' : '', className ?? ''].filter(Boolean).join(' ')}
-      onClick={onClick}
-      disabled={disabled}
-      title={title}
-      {...rest}
-    >
+    <button type={type} className={['fb-btn', kind ? `is-${kind}` : '', md ? 'is-md' : '', icon ? 'is-icon' : '', className ?? ''].filter(Boolean).join(' ')} {...rest}>
       {children}
     </button>
   );
@@ -137,9 +140,8 @@ export function CommitInput({ value, onCommit, placeholder, mono, ariaLabel }: {
   );
 }
 
-export function TextArea({ value, onChange, rows = 4, placeholder, mono }: { value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; mono?: boolean }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
-  return <textarea ref={ref} className={`fb-input fb-area${mono ? ' is-mono' : ''}`} rows={rows} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
+export function TextArea({ value, onChange, rows = 4, placeholder, mono, ariaLabel }: { value: string; onChange: (v: string) => void; rows?: number; placeholder?: string; mono?: boolean; ariaLabel?: string }) {
+  return <textarea className={`fb-input fb-area${mono ? ' is-mono' : ''}`} rows={rows} value={value} placeholder={placeholder} aria-label={ariaLabel} onChange={(e) => onChange(e.target.value)} />;
 }
 
 export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: { value: number | undefined; min: number; max: number; onChange: (v: number | undefined) => void; ariaLabel: string; placeholder?: string }) {
@@ -271,7 +273,7 @@ export interface TabItem<T extends string> {
  * tab stop, ←/→ (and Home/End) move and select. Pair with <TabPanel> using the same `id`.
  * Segmented stays a value picker. `icon`, `type` and `glyph` on an item are ignored.
  */
-export function Tabs<T extends string>({ value, items, onChange, label, id, small, className }: { value: T; items: Array<TabItem<T>>; onChange: (v: T) => void; label: string; id: string; small?: boolean; className?: string }) {
+export function Tabs<T extends string>({ value, items, onChange, label, id, className }: { value: T; items: Array<TabItem<T>>; onChange: (v: T) => void; label: string; id: string; /** @deprecated One Tabs size. */ small?: boolean; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const onKey = (e: KeyboardEvent) => {
     const i = items.findIndex((t) => t.value === value);
@@ -282,7 +284,7 @@ export function Tabs<T extends string>({ value, items, onChange, label, id, smal
     requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>(`[data-tab="${items[to]!.value}"]`)?.focus());
   };
   return (
-    <div ref={ref} className={['fb-tabs', small ? 'is-small' : '', className ?? ''].filter(Boolean).join(' ')} role="tablist" aria-label={label} onKeyDown={onKey}>
+    <div ref={ref} className={['fb-tabs', className ?? ''].filter(Boolean).join(' ')} role="tablist" aria-label={label} onKeyDown={onKey}>
       {items.map((t) => {
         const on = t.value === value;
         return (

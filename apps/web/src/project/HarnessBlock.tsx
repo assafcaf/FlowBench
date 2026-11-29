@@ -1,22 +1,112 @@
 /**
- * The project's settings form (round 3): name, version, name prefix, description, the targets it
- * compiles for (with each exec target's model map) and its parameters. A form, not a step in the
- * loop: no harness strip, no links to Compile or Dress (the sidebar has both). Hints only where a
- * user can't see the fact (prefix, version). Fields are always editable: a change opens the draft
- * first (editThen).
+ * The project's settings (round 4): name, version, name prefix, description, the targets it
+ * compiles for (with each exec target's model map) and its parameters. Locked like every other
+ * page: plain values until Edit (the canvas inspector's rule), controls in the same rows while the
+ * draft is open. Nothing here opens a draft. The version is derived (Save version moves it), so
+ * it is never a control. Hints only while editing, where a user can't see the fact.
  */
 import type { WorkflowFile } from '@flowbench/schema';
-import { editor } from '../store/editor';
+import { editor, useEditor } from '../store/editor';
 import { slugify } from '../store/ops';
-import { Segmented, TextArea, TextInput } from '../ui/controls';
-import { editThen } from '../ui/editGate';
-import { ICON } from '../ui/icons';
+import { Segmented, TextInput } from '../ui/controls';
+import { Icon } from '../ui/Icon';
 import { TARGET_NAME, aliasesInUse, setTargetModel, targetsOf } from '../targets/targets';
 import { TargetToggles } from '../targets/TargetToggles';
 
-const edit = (fn: (d: WorkflowFile) => void, key?: string) => editThen(() => editor().getState().edit(fn, key));
+const edit = (fn: (d: WorkflowFile) => void, key?: string) => editor().getState().edit(fn, key);
+const SCOPE = { compile: 'Baked in', target: 'Per repo' } as const;
 
 export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
+  const open = useEditor((st) => !!st.draft);
+  return open ? <SettingsForm doc={doc} /> : <SettingsView doc={doc} />;
+}
+
+/** Locked: the same rows as plain text; empty values are left out. */
+function SettingsView({ doc }: { doc: WorkflowFile }) {
+  const on = targetsOf(doc);
+  const aliases = aliasesInUse(doc);
+  const exec = on.filter((t) => t.id !== 'claude');
+  const params = doc.params ?? [];
+  return (
+    <section className="x-sec x-harness is-locked" aria-label="Settings">
+      <dl className="x-grid">
+        <dt>Name</dt>
+        <dd>
+          <code>{doc.harness.name}</code>
+        </dd>
+        <dt>Version</dt>
+        <dd>
+          <code>{doc.harness.version}</code>
+        </dd>
+        {doc.harness.namespace ? (
+          <>
+            <dt>Name prefix</dt>
+            <dd>
+              <code>{doc.harness.namespace}</code>
+            </dd>
+          </>
+        ) : null}
+        {doc.harness.description ? (
+          <>
+            <dt>Description</dt>
+            <dd className="x-text">{doc.harness.description}</dd>
+          </>
+        ) : null}
+        <dt id="targets">Targets</dt>
+        <dd className="x-wide">
+          <span>{on.map((t) => TARGET_NAME[t.id]).join(' · ')}</span>
+          {exec.length && aliases.length ? (
+            <table className="x-models" id="model-map">
+              <caption>Model map</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Agents say</th>
+                  {exec.map((t) => (
+                    <th key={t.id} scope="col">
+                      {TARGET_NAME[t.id]}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {aliases.map((a) => (
+                  <tr key={a}>
+                    <th scope="row">
+                      <code>{a}</code>
+                    </th>
+                    {exec.map((t) => (
+                      <td key={t.id}>{t.models[a] ? <code>{t.models[a]}</code> : <span className="x-h">the CLI's default</span>}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
+        </dd>
+        {params.length ? (
+          <>
+            <dt>Parameters</dt>
+            <dd className="x-wide">
+              <ul className="x-params is-read">
+                {params.map((p, i) => (
+                  <li key={i}>
+                    <code className="x-pn">{p.name}</code>
+                    <span>{SCOPE[p.scope]}</span>
+                    <span>{p.value ? <code>{p.value}</code> : <span className="x-h">no default</span>}</span>
+                    <span className="x-h">{p.description}</span>
+                  </li>
+                ))}
+              </ul>
+            </dd>
+          </>
+        ) : null}
+      </dl>
+    </section>
+  );
+}
+
+/** While the draft is open: the same rows, each value its control. */
+function SettingsForm({ doc }: { doc: WorkflowFile }) {
   const on = targetsOf(doc);
   const aliases = aliasesInUse(doc);
   const exec = on.filter((t) => t.id !== 'claude');
@@ -29,7 +119,7 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
         </dd>
         <dt>Version</dt>
         <dd>
-          <TextInput mono ariaLabel="Harness version" value={doc.harness.version} onChange={(v) => edit((d) => (d.harness.version = v), 'h/version')} />
+          <code>{doc.harness.version}</code>
           <span className="x-h">Goes up by one on each Save version</span>
         </dd>
         <dt>Name prefix</dt>
@@ -39,7 +129,7 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
         </dd>
         <dt>Description</dt>
         <dd className="x-wide">
-          <TextArea rows={2} value={doc.harness.description} onChange={(v) => edit((d) => (d.harness.description = v), 'h/desc')} />
+          <textarea className="fb-input fb-area" rows={2} aria-label="Description" value={doc.harness.description} onChange={(e) => edit((d) => (d.harness.description = e.target.value), 'h/desc')} />
         </dd>
         <dt id="targets">Targets</dt>
         <dd className="x-wide">
@@ -94,7 +184,7 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
                   <TextInput mono ariaLabel={`Value of ${p.name}`} value={p.value ?? ''} placeholder={p.scope === 'target' ? 'default (optional)' : 'value'} onChange={(v) => edit((d) => (v ? (d.params![i]!.value = v) : delete d.params![i]!.value), `p/${i}`)} />
                   <span className="x-h">{p.description}</span>
                   <button type="button" className="fb-x" aria-label={`Remove ${p.name}`} onClick={() => edit((d) => (d.params = d.params!.filter((_, j) => j !== i)))}>
-                    {ICON.close}
+                    <Icon name="close" size={14} />
                   </button>
                 </li>
               ))}
@@ -112,7 +202,7 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
               })
             }
           >
-            {ICON.add} Add parameter
+            <Icon name="add" size={14} /> Add parameter
           </button>
         </dd>
       </dl>

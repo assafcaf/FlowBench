@@ -89,7 +89,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         const status = p.locator('.fb-probs');
         const compileBtn = p.locator('.fb-head .x-acts button:has-text("Compile")');
         expect(await p.locator('.fb-head .fb-pill').count()).toBe(0);
-        expect(await status.textContent()).toMatch(/No errors/);
+        expect(await status.textContent()).not.toMatch(/\d+ errors?/); // warnings are the example's real state
         expect(await compileBtn.isDisabled()).toBe(false);
         await shot('canvas');
 
@@ -111,7 +111,8 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // a click where the wire is drawn; when it is out of view or covered (at 768, or a label on it), the event goes to the wire directly
         if (pt.inView) await p.mouse.click(pt.x, pt.y);
         else await p.locator('[data-testid="rf__edge-r3"]').dispatchEvent('click');
-        await p.click('.fb-inspector header button:has-text("Delete")');
+        await p.click('.fb-inspector header [aria-haspopup="menu"]'); // Delete lives in the header's ⋯
+        await p.click('.fb-inspector header [role="menuitem"]:has-text("Delete")');
         await p.waitForTimeout(300);
         expect(await status.textContent()).toMatch(/\d+ errors?/);
         // while drafting, the header's one primary is Save version (Compile is in the sidebar)
@@ -126,7 +127,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // fix it (undo), and the file is clean again
         await p.click('button[aria-label="Undo"]');
         await p.waitForTimeout(300);
-        expect(await status.textContent()).toMatch(/No errors/);
+        expect(await status.textContent()).not.toMatch(/\d+ errors?/); // warnings are the example's real state
         // nothing changed: Save version keeps v1 and the project is view-only again
         await p.click('.fb-head button:has-text("Save version")');
         await p.waitForTimeout(200);
@@ -314,7 +315,8 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         // targets are set on the Project page only; Compile filters what it shows, and still shows a
         // target that is not enabled (marked so), without opening a draft
         await p.goto(base + '#/project');
-        await p.locator('.fb-targets label:has-text("Pi") input').uncheck(); // a write: opens the draft itself
+        await p.click('.fb-head .x-edit'); // settings are locked until Edit, like every page (round 4)
+        await p.locator('.fb-targets label:has-text("Pi") input').uncheck();
         await p.waitForTimeout(200);
         await p.click('.fb-head button:has-text("Save version")');
         await p.goto(base + '#/compile');

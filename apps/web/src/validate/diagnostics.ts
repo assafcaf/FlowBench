@@ -8,8 +8,22 @@ import type { Diagnostic, Slug, WorkflowFile } from '@flowbench/schema';
 import { useSyncExternalStore } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
 import type { EditorState } from '../store/editor';
+import { usedEmptyAgents, webChecks } from './webChecks';
 
 const cache = new Map<string, Diagnostic[]>();
+
+/** Core validate() plus the web-side checks (webChecks.ts), in one list: errors first. */
+export function check(doc: WorkflowFile): Diagnostic[] {
+  const core = validate(doc);
+  if (core.some((d) => d.rule === 'S0')) return core;
+  let web: Diagnostic[] = [];
+  try {
+    web = webChecks(doc);
+  } catch {
+    /* a doc core accepts but these checks cannot read: core's answer stands */
+  }
+  return web.length ? [...core, ...web] : core;
+}
 
 /** Validate with a small memo keyed by the canonical doc (layout removed). */
 export function diagnose(doc: WorkflowFile): Diagnostic[] {
@@ -17,11 +31,11 @@ export function diagnose(doc: WorkflowFile): Diagnostic[] {
   try {
     key = canonicalJson(withoutLayout(doc), 0);
   } catch {
-    return validate(doc);
+    return check(doc);
   }
   const hit = cache.get(key);
   if (hit) return hit;
-  const d = validate(doc);
+  const d = check(doc);
   cache.set(key, d);
   if (cache.size > 40) cache.delete(cache.keys().next().value!);
   return d;
@@ -151,6 +165,7 @@ export function todosOf(doc: WorkflowFile): Todo[] {
   const out: Todo[] = [];
   const work = doc.workflows.some((w) => w.steps.some((s) => s.kind !== 'trigger' && s.kind !== 'end'));
   if (!work) out.push({ text: 'No step yet: add a block between the Trigger and the End.', workflow: doc.root });
-  for (const a of doc.library.agents) if (!a.system?.trim()) out.push({ text: `Agent "${a.name}" has no role prompt yet: say what it does.`, agent: a.name });
+  const warned = usedEmptyAgents(doc);
+  for (const a of doc.library.agents) if (!a.system?.trim() && !warned.has(a.name)) out.push({ text: `Agent "${a.name}" has no role prompt yet: say what it does.`, agent: a.name });
   return out;
 }

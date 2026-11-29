@@ -12,7 +12,7 @@ import { editor, useEditor } from '../store/editor';
 import { entityOf, removeEntity, usagesOf, type AnyEntity } from '../store/ops';
 import { href } from '../store/route';
 import { Chip, Token } from '../ui/Chip';
-import { Button, EmptyState, Segmented, Stepper, TagInput, TextArea, TextInput } from '../ui/controls';
+import { Button, EmptyState, Segmented, Stepper, TagInput, TextInput } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
@@ -51,6 +51,12 @@ export function ESec({ title, count, actions, children, id }: { title: string; c
       {children}
     </section>
   );
+}
+
+/** A document's text, edited where it is read: no box, the reading font (code keeps mono), and a
+ *  name for assistive tech (the section heading is not a label). */
+function DocText({ value, onChange, label, placeholder, code, rows = 8 }: { value: string; onChange: (v: string) => void; label: string; placeholder?: string; code?: boolean; rows?: number }) {
+  return <textarea className={`x-doctext${code ? ' is-code' : ''}`} aria-label={label} rows={rows} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
 }
 
 /** The definition list: label / value rows. */
@@ -143,7 +149,7 @@ function setAgentModel(e: AgentDef, id: TargetId, v: string) {
 
 const WORKSPACE = { shared: 'Shared', worktree: 'Own worktree', readonly: 'Read-only' } as const;
 
-function AgentDefs({ a, edit }: { a: AgentDef; edit: boolean }) {
+function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; more: boolean; showMore: () => void }) {
   const n = a.name;
   const ed = (fn: (e: AgentDef) => void, key?: string) => editEntity('agent', n, fn, key);
   const doc = useEditor((s) => s.doc);
@@ -153,6 +159,10 @@ function AgentDefs({ a, edit }: { a: AgentDef; edit: boolean }) {
   const alias = ['inherit', 'sonnet', 'opus', 'haiku'].includes(model);
   const applying = doc.library.rules.filter((r) => !a.rules?.includes(r.name) && (r.appliesTo === '*' || r.appliesTo.includes(a.name)));
   const permWord = { allow: 'Allow', ask: 'Ask first', deny: 'Deny' } as const;
+  // Optional groups that are empty stay folded while editing too, so the page keeps its view
+  // layout; one quiet "Show every setting" opens them (round 4, visual F4).
+  const opt = (has: boolean) => has || (edit && more);
+  const folded = edit && !more && !(a.disallowedTools?.length && a.permissions?.allow?.length && a.permissions?.ask?.length && a.permissions?.deny?.length && a.hooks?.length && a.workspace && a.memory && a.effort && a.limits?.maxTurns && a.files?.length);
   return (
     <Defs label={`What ${n} is`}>
       <Def label="Model">
@@ -205,16 +215,15 @@ function AgentDefs({ a, edit }: { a: AgentDef; edit: boolean }) {
       <Def label="Tools" show={edit || !!a.tools}>
         {edit ? <TagInput mono values={a.tools ?? []} suggestions={TOOLS} placeholder="every tool" onChange={(v) => ed((e) => setOpt(e, 'tools', v))} /> : tokens(a.tools)}
       </Def>
-      <Def label="Never use" show={edit || !!a.disallowedTools?.length}>
+      <Def label="Never use" show={opt(!!a.disallowedTools?.length)}>
         {edit ? <TagInput mono values={a.disallowedTools ?? []} suggestions={TOOLS} onChange={(v) => ed((e) => setOpt(e, 'disallowedTools', v))} /> : tokens(a.disallowedTools, 'deny')}
       </Def>
       {(['allow', 'ask', 'deny'] as const).map((k) => (
-        <Def key={k} label={permWord[k]} show={edit || !!a.permissions?.[k]?.length}>
+        <Def key={k} label={permWord[k]} show={opt(!!a.permissions?.[k]?.length)}>
           {edit ? (
             <TagInput
               mono
               values={a.permissions?.[k] ?? []}
-              placeholder={k === 'allow' ? 'Bash(git status)' : undefined}
               onChange={(v) =>
                 ed((e) => {
                   const p = { ...(e.permissions ?? {}) };
@@ -228,7 +237,7 @@ function AgentDefs({ a, edit }: { a: AgentDef; edit: boolean }) {
           )}
         </Def>
       ))}
-      <Def label="Hooks" show={edit || !!a.hooks?.length}>
+      <Def label="Hooks" show={opt(!!a.hooks?.length)}>
         {(a.hooks ?? []).map((h, i) =>
           edit ? (
             <span key={i} className="x-line">
@@ -255,22 +264,27 @@ function AgentDefs({ a, edit }: { a: AgentDef; edit: boolean }) {
           </ChipRow>
         ) : null}
       </Def>
-      <Def label="Workspace" show={edit || (!!a.workspace && a.workspace !== 'shared')}>
+      <Def label="Workspace" show={opt(!!a.workspace && a.workspace !== 'shared')}>
         {edit ? (
           <Pick label="Workspace" value={a.workspace ?? 'shared'} onChange={(v) => ed((e) => setOpt(e, 'workspace', v === 'shared' ? undefined : v))} options={Object.entries(WORKSPACE).map(([value, label]) => ({ value: value as keyof typeof WORKSPACE, label }))} />
         ) : (
           (WORKSPACE[a.workspace as keyof typeof WORKSPACE] ?? a.workspace)
         )}
       </Def>
-      <Def label="Memory" show={edit || !!a.memory}>
+      <Def label="Memory" show={opt(!!a.memory)}>
         {edit ? <Pick label="Memory" value={a.memory ?? 'none'} onChange={(v) => ed((e) => setOpt(e, 'memory', v === 'none' ? undefined : v))} options={(['none', 'project', 'user', 'local'] as const).map((x) => ({ value: x, label: x === 'none' ? 'None' : `${x[0]!.toUpperCase()}${x.slice(1)}` }))} /> : a.memory}
       </Def>
-      <Def label="Effort" show={edit || !!a.effort}>
+      <Def label="Effort" show={opt(!!a.effort)}>
         {edit ? <Pick<Effort | ''> label="Effort" value={a.effort ?? ''} onChange={(v) => ed((e) => setOpt(e, 'effort', v || undefined))} options={[{ value: '', label: 'Default' }, ...(['low', 'medium', 'high', 'xhigh', 'max'] as const).map((x) => ({ value: x, label: x }))]} /> : a.effort}
       </Def>
-      <Def label="Max turns" show={edit || !!a.limits?.maxTurns}>
+      <Def label="Max turns" show={opt(!!a.limits?.maxTurns)}>
         {edit ? <Stepper ariaLabel="Max turns" min={1} max={500} value={a.limits?.maxTurns} placeholder="none" onChange={(v) => ed((e) => (v ? (e.limits = { maxTurns: v }) : delete e.limits))} /> : a.limits?.maxTurns}
       </Def>
+      {folded ? (
+        <Def label="">
+          <AddButton onClick={showMore}>Show every setting</AddButton>
+        </Def>
+      ) : null}
     </Defs>
   );
 }
@@ -300,7 +314,7 @@ function RolePrompt({ a, edit }: { a: AgentDef; edit: boolean }) {
       {showFile ? (
         <CompiledBody path={path} />
       ) : edit ? (
-        <TextArea mono rows={12} value={a.system} placeholder="You are… (Markdown)" onChange={(v) => editEntity<AgentDef>('agent', a.name, (e) => (e.system = v), 'system')} />
+        <DocText label="Role prompt" value={a.system} placeholder="You are… (Markdown)" onChange={(v) => editEntity<AgentDef>('agent', a.name, (e) => (e.system = v), 'system')} />
       ) : a.system.trim() ? (
         <div className="x-prose">
           <Markdown text={a.system} />
@@ -314,8 +328,8 @@ function RolePrompt({ a, edit }: { a: AgentDef; edit: boolean }) {
   );
 }
 
-function FilesSec({ edit, files, target, onChange }: { edit: boolean; files: AgentDef['files']; target: Parameters<typeof FilesView>[0]['target']; onChange: (v: NonNullable<AgentDef['files']>) => void }) {
-  if (!edit && !files?.length) return null;
+function FilesSec({ edit, files, target, onChange, more = true }: { edit: boolean; files: AgentDef['files']; target: Parameters<typeof FilesView>[0]['target']; onChange: (v: NonNullable<AgentDef['files']>) => void; more?: boolean }) {
+  if (!files?.length && !(edit && more)) return null;
   return (
     <ESec title="Files it carries" count={files?.length || undefined}>
       {edit ? (
@@ -328,11 +342,12 @@ function FilesSec({ edit, files, target, onChange }: { edit: boolean; files: Age
 }
 
 function AgentBody({ a, edit }: { a: AgentDef; edit: boolean }) {
+  const [more, setMore] = useState(false);
   return (
     <>
-      <AgentDefs a={a} edit={edit} />
       <RolePrompt a={a} edit={edit} />
-      <FilesSec edit={edit} files={a.files} target={(f) => `.flowbench/files/${a.name}/${f.path}`} onChange={(v) => editEntity<AgentDef>('agent', a.name, (e) => setOpt(e, 'files', v))} />
+      <AgentDefs a={a} edit={edit} more={more} showMore={() => setMore(true)} />
+      <FilesSec edit={edit} more={more} files={a.files} target={(f) => `.flowbench/files/${a.name}/${f.path}`} onChange={(v) => editEntity<AgentDef>('agent', a.name, (e) => setOpt(e, 'files', v))} />
     </>
   );
 }
@@ -407,7 +422,7 @@ function SkillBody({ s, edit }: { s: SkillDef; edit: boolean }) {
         {showFile ? (
           <CompiledBody path={path} />
         ) : edit ? (
-          <TextArea mono rows={14} value={s.instructions} onChange={(v) => ed((e) => (e.instructions = v), 'instr')} />
+          <DocText label="Instructions" value={s.instructions} onChange={(v) => ed((e) => (e.instructions = v), 'instr')} />
         ) : s.instructions.trim() ? (
           <div className="x-prose">
             <Markdown text={s.instructions} />
@@ -459,7 +474,7 @@ function RuleBody({ r, edit }: { r: RuleDef; edit: boolean }) {
         </Def>
       </Defs>
       <DocPanel title="What it says">
-        {edit ? <TextArea rows={4} value={r.text} placeholder="One rule, in plain words" onChange={(v) => ed((e) => (e.text = v), 'text')} /> : <p className="x-quote">{r.text || <span className="x-none">No text yet.</span>}</p>}
+        {edit ? <DocText label="Rule text" rows={3} value={r.text} placeholder="One rule, in plain words" onChange={(v) => ed((e) => (e.text = v), 'text')} /> : <p className="x-quote">{r.text || <span className="x-none">No text yet.</span>}</p>}
       </DocPanel>
       {check && !edit ? (
         <DocPanel title="The check" path={scriptTarget(check)} code>
@@ -508,7 +523,7 @@ function ArtifactBody({ a, edit }: { a: ArtifactType; edit: boolean }) {
         }
       >
         {edit ? (
-          <TextArea mono rows={10} value={a.template ?? ''} placeholder="Optional: the shape every producer writes" onChange={(v) => ed((e) => setOpt(e, 'template', v || undefined), 'tpl')} />
+          <DocText code label="Template" value={a.template ?? ''} placeholder="Optional: the shape every producer writes" onChange={(v) => ed((e) => setOpt(e, 'template', v || undefined), 'tpl')} />
         ) : a.template ? (
           a.format === 'markdown' ? (
             <div className="x-prose">
@@ -543,7 +558,7 @@ function ScriptBody({ s, edit }: { s: ScriptDef; edit: boolean }) {
         code={!edit}
         actions={edit ? <ImportButton accept=".sh,.bash,.py,.js,.mjs,.cjs,text/*" onFiles={([f]) => f && take(f)}>Import a file</ImportButton> : undefined}
       >
-        {edit ? <TextArea mono rows={18} value={s.body} onChange={(v) => ed((e) => (e.body = v), 'body')} /> : <CodeView text={s.body} />}
+        {edit ? <DocText code label="Script" value={s.body} onChange={(v) => ed((e) => (e.body = v), 'body')} /> : <CodeView text={s.body} />}
       </DocPanel>
     </>
   );

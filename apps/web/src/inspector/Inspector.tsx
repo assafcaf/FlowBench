@@ -1,5 +1,6 @@
 /**
  * Right panel: the selected block or connection, else the workflow. Tabs Details | Problems.
+ * Delete sits in the header's ⋯ (destructive, never next to Close).
  * View only renders values as text with no write offered (LockedCtx); Edit lives in the header.
  * Focus never drops to the page after a pick, an add or a delete (accessibility F3); F6 reaches
  * this panel from anywhere in the editor.
@@ -9,7 +10,8 @@ import { useEffect, useRef } from 'react';
 import { deleteSelection } from '../canvas/actions';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
-import { Tabs } from '../ui/controls';
+import { Button, Tabs } from '../ui/controls';
+import { Menu } from '../ui/Menu';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { layoutStore } from '../shell/layout';
 import { STEP } from '../ui/types';
@@ -122,24 +124,27 @@ export function Inspector() {
         </div>
         <h2 tabIndex={-1}>{title}</h2>
         <div className="x-acts">
-          {editing && (step || conn) ? (
-            <button type="button" className="fb-btn is-quiet is-small" aria-keyshortcuts="Delete" onClick={del}>
-              Delete
-            </button>
-          ) : null}
-          <button type="button" className="fb-btn is-quiet is-small x-close" aria-label="Close the inspector" aria-keyshortcuts="Escape" onClick={() => {
-            editor().getState().select(null);
-            layoutStore.getState().setDetails(false);
-            requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-canvas .react-flow__pane, .fb-canvas')?.focus());
-          }}>
+          {editing && (step || conn) ? <Menu label={step ? `${step.name}: actions` : 'Connection: actions'} items={[{ label: 'Delete', danger: true, keys: 'Delete', run: del }]} /> : null}
+          <Button
+            kind="quiet"
+            size="md"
+            icon
+            className="x-close"
+            aria-label="Close the inspector"
+            aria-keyshortcuts="Escape"
+            onClick={() => {
+              editor().getState().select(null);
+              layoutStore.getState().setDetails(false);
+              requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-canvas .react-flow__pane, .fb-canvas')?.focus());
+            }}
+          >
             <Icon name="close" size={16} />
-          </button>
+          </Button>
         </div>
       </header>
       <div className="x-tabs">
         <Tabs
           id="insp"
-          small
           label="Inspector tab"
           value={tab}
           onChange={(v) => editor().getState().setUi({ inspectorTab: v })}

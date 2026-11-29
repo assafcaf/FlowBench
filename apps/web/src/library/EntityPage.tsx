@@ -11,9 +11,8 @@ import { editor, useEditor } from '../store/editor';
 import { entitiesOf, entityOf, renameEntity, slugify, uniqueName, type AnyEntity } from '../store/ops';
 import { entityHref, href } from '../store/route';
 import { Badge } from '../ui/Chip';
-import { CommitInput, EmptyState, TextArea } from '../ui/controls';
+import { CommitInput, EmptyState } from '../ui/controls';
 import { TypeIcon } from '../ui/Icon';
-import { PageHeader } from '../ui/PageHeader';
 import { ENTITY, type EntityKind } from '../ui/types';
 import { useDiagnostics } from '../validate/diagnostics';
 import { DeleteEntity, EntityBody, editEntity } from './EntityForm';
@@ -37,30 +36,31 @@ function EntityHead({ kind, e, edit }: { kind: EntityKind; e: AnyEntity; edit: b
     history.replaceState(null, '', entityHref(kind, to));
     st.navigate({ screen: 'entity', kind, name: to, edit: false });
   };
+  // The page's subject, not its title: the header's crumb is the one h1 (round 4), so the name is
+  // an h2. Editing changes only the values, in place: the name and the line stay where they are.
   return (
-    <PageHeader
-      className="fb-ent-head"
-      title={
-        <>
+    <header className="fb-phead fb-ent-head">
+      <div className="x-t">
+        <h2>
           <TypeIcon kind={{ entity: kind }} size={20} />
           {edit ? <CommitInput mono value={name} onCommit={rename} ariaLabel="Name" /> : name}
-        </>
-      }
-      meta={
-        blurb === undefined ? undefined : edit ? (
-          <TextArea rows={2} value={blurb} placeholder={kind === 'agent' ? 'What it does: Claude reads this to pick it' : 'One line on what it is for'} onChange={(v) => editEntity(kind, name, (x: AnyEntity) => ((x as { description: string }).description = v), 'desc')} />
-        ) : (
-          blurb || undefined
-        )
-      }
-      actions={
-        problems.length ? (
+        </h2>
+        {blurb === undefined ? null : edit ? (
+          <div className="x-meta">
+            <textarea className="fb-input fb-area" rows={1} aria-label="Description" value={blurb} placeholder={kind === 'agent' ? 'What it does: Claude reads this to pick it' : 'One line on what it is for'} onChange={(ev) => editEntity(kind, name, (x: AnyEntity) => ((x as { description: string }).description = ev.target.value), 'desc')} />
+          </div>
+        ) : blurb ? (
+          <div className="x-meta">{blurb}</div>
+        ) : null}
+      </div>
+      {problems.length ? (
+        <div className="x-acts">
           <Badge tone={errors ? 'failed' : 'needs'} title={problems.map((d) => d.message).join('\n')}>
             {errors ? `${errors} error${errors > 1 ? 's' : ''}` : `${problems.length} warning${problems.length > 1 ? 's' : ''}`}
           </Badge>
-        ) : undefined
-      }
-    />
+        </div>
+      ) : null}
+    </header>
   );
 }
 

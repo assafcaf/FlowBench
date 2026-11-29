@@ -16,6 +16,10 @@ const errorsOn = (d: WorkflowFile, step: string) => validate(d).filter((x) => x.
 describe('connect from the keyboard', () => {
   it('a new Agent step with no ports gets a matching input on the way, and its error clears', () => {
     const id = addStep(doc, 'ship', 'agent', { agent: 'spec-writer' });
+    // addStep now gives default ports; this test is about a block that has none.
+    const blank = wfOf(doc, 'ship')!.steps.find((s) => s.id === id)!;
+    blank.inputs = [];
+    blank.outputs = [];
     const origin = { step: id, dir: 'in' as const };
     const pairs = pairOptions(doc, 'ship', origin, 'spec');
     const ok = pairs.find((p) => p.ok && p.newPort);

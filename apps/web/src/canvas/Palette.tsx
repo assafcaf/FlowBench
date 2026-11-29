@@ -1,5 +1,6 @@
 /** Left panel of the canvas: the block palette and the Outline (every block, problems first). */
-import { editor, useEditor } from '../store/editor';
+import { currentWorkflow, editor, useEditor } from '../store/editor';
+import { wfOf } from '../store/ops';
 import { Segmented } from '../ui/controls';
 import { PALETTE, STEP } from '../ui/types';
 import { addBlock } from './actions';

@@ -160,7 +160,7 @@ function diffWorkflow(a: Workflow | undefined, b: Workflow | undefined): Workflo
   const removedSteps = (a?.steps ?? []).filter((s) => !sb.has(s.id));
   const removedWires = (a?.connections ?? []).filter((c) => !cb.has(c.id));
   const positions = { ...(a?.layout?.positions ?? {}), ...(b?.layout?.positions ?? {}) };
-  const merged: Workflow = { ...w, steps: [...(b?.steps ?? []), ...removedSteps], connections: [...(b?.connections ?? []), ...removedWires] as Connection[], layout: { positions } };
+  const merged: Workflow = { ...w, steps: [...removedSteps, ...(b?.steps ?? [])], connections: [...removedWires, ...(b?.connections ?? [])] as Connection[], layout: { positions } };
 
   const touched = blocks.some((x) => x.mark !== 'same') || [...wires.values()].some((m) => m !== 'same');
   const renamed = a && b && a.name !== b.name ? { from: a.name, to: b.name } : undefined;

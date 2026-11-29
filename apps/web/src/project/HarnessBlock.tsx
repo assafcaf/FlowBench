@@ -1,68 +1,41 @@
 /**
- * The project's harness identity, in one place (expert review 2026-11-29: DX F3/F5, product F3):
- * name, harness version, the project version and hash, the targets it compiles for (with each
- * exec target's model map) and its params. Fields are always editable: a change opens the draft
- * first (editThen); nothing here explains a lock.
+ * The project's settings form (round 3): name, version, name prefix, description, the targets it
+ * compiles for (with each exec target's model map) and its parameters. A form, not a step in the
+ * loop: no harness strip, no links to Compile or Dress (the sidebar has both). Hints only where a
+ * user can't see the fact (prefix, version). Fields are always editable: a change opens the draft
+ * first (editThen).
  */
 import type { WorkflowFile } from '@flowbench/schema';
 import { editor } from '../store/editor';
-import { href } from '../store/route';
 import { slugify } from '../store/ops';
 import { Segmented, TextArea, TextInput } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { ICON } from '../ui/icons';
-import { compileDoc } from '../preview/compile';
-import { HarnessId, useHarnessIdentity } from '../preview/output';
 import { TARGET_NAME, aliasesInUse, setTargetModel, targetsOf } from '../targets/targets';
 import { TargetToggles } from '../targets/TargetToggles';
-import type { FileTree } from '@flowbench/schema';
 
 const edit = (fn: (d: WorkflowFile) => void, key?: string) => editThen(() => editor().getState().edit(fn, key));
 
-function Identity({ doc, tree }: { doc: WorkflowFile; tree: FileTree }) {
-  const id = useHarnessIdentity(doc, tree);
-  return <HarnessId id={id} />;
-}
-
 export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
-  let tree: FileTree | undefined;
-  try {
-    tree = compileDoc(doc).tree;
-  } catch {
-    tree = undefined;
-  }
   const on = targetsOf(doc);
   const aliases = aliasesInUse(doc);
   const exec = on.filter((t) => t.id !== 'claude');
   return (
-    <section className="x-sec x-harness" aria-labelledby="p-harness">
-      <div className="x-shead">
-        <h2 id="p-harness">Harness</h2>
-        {tree ? <Identity doc={doc} tree={tree} /> : <span className="x-lead">Fix the errors to see its hash.</span>}
-        <span className="x-go">
-          <a className="fb-link" href={href({ screen: 'compile' })}>
-            {ICON.compile} See the files
-          </a>
-          <a className="fb-link" href={href({ screen: 'export' })}>
-            {ICON.dress} Dress: install on a repo
-          </a>
-        </span>
-      </div>
+    <section className="x-sec x-harness" aria-label="Settings">
       <dl className="x-grid">
         <dt>Name</dt>
         <dd>
           <TextInput mono ariaLabel="Harness name" value={doc.harness.name} onChange={(v) => edit((d) => (d.harness.name = slugify(v, 'harness')), 'h/name')} />
-          <span className="x-h">Also the lock key in a dressed repo.</span>
         </dd>
         <dt>Version</dt>
         <dd>
           <TextInput mono ariaLabel="Harness version" value={doc.harness.version} onChange={(v) => edit((d) => (d.harness.version = v), 'h/version')} />
-          <span className="x-h">Written into the harness, the zip name and a dressed repo&apos;s lock.</span>
+          <span className="x-h">Goes up by one on each Save version</span>
         </dd>
         <dt>Name prefix</dt>
         <dd>
           <TextInput mono ariaLabel="Name prefix" placeholder="none" value={doc.harness.namespace ?? ''} onChange={(v) => edit((d) => (v ? (d.harness.namespace = v) : delete d.harness.namespace), 'h/ns')} />
-          <span className="x-h">Put in front of every agent and skill name, e.g. &quot;fb-&quot;.</span>
+          <span className="x-h">Goes in front of every agent and skill name, like fb-</span>
         </dd>
         <dt>Description</dt>
         <dd className="x-wide">
@@ -71,10 +44,9 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
         <dt id="targets">Targets</dt>
         <dd className="x-wide">
           <TargetToggles doc={doc} />
-          <span className="x-h">The coding agents it compiles for. Compile shows every target&apos;s files, enabled or not.</span>
           {exec.length && aliases.length ? (
             <table className="x-models" id="model-map">
-              <caption>Model map: the model an agent names → the model each target runs</caption>
+              <caption>Model map</caption>
               <thead>
                 <tr>
                   <th scope="col">Agents say</th>
@@ -102,13 +74,13 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
             </table>
           ) : null}
         </dd>
-        <dt>Params</dt>
+        <dt>Parameters</dt>
         <dd className="x-wide">
           {(doc.params ?? []).length ? (
             <ul className="x-params">
               {(doc.params ?? []).map((p, i) => (
                 <li key={i}>
-                  <code className="x-pn">{`{{${p.name}}}`}</code>
+                  <code className="x-pn">{p.name}</code>
                   <Segmented
                     small
                     label={`Where ${p.name} is set`}
@@ -127,9 +99,7 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
                 </li>
               ))}
             </ul>
-          ) : (
-            <span className="x-h">None. A param is a value used as {'{{name}}'} in prompts and scripts.</span>
-          )}
+          ) : null}
           <button
             type="button"
             className="fb-btn is-small is-quiet x-addp"
@@ -142,7 +112,7 @@ export function HarnessIdentityBlock({ doc }: { doc: WorkflowFile }) {
               })
             }
           >
-            {ICON.add} Param
+            {ICON.add} Add parameter
           </button>
         </dd>
       </dl>

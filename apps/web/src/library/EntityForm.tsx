@@ -7,8 +7,9 @@ import { Chip } from '../ui/Chip';
 import { Button, CommitInput, Field, Section, Segmented, Stepper, TagInput, TextArea, TextInput } from '../ui/controls';
 import { AddButton, ChipRow, RemovableChip } from '../inspector/common';
 import type { EntityKind } from '../ui/types';
+import { CLAUDE_TOOLS, DelegatedCallout, FilesEditor, ImportButton, runtimeOf, scriptTarget, skeletonOf } from './content';
 
-const TOOLS = ['Read', 'Write', 'Edit', 'MultiEdit', 'Bash', 'Grep', 'Glob', 'LS', 'Agent', 'SendMessage', 'WebFetch', 'WebSearch', 'NotebookEdit', 'TodoWrite'];
+const TOOLS = CLAUDE_TOOLS;
 const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'Stop', 'SubagentStop', 'UserPromptSubmit', 'SessionStart', 'Notification'];
 
 function editEntity<T extends AnyEntity>(kind: EntityKind, name: Slug, fn: (e: T) => void, key?: string) {
@@ -143,7 +144,7 @@ function AgentForm({ a }: { a: AgentDef }) {
         <Field label="Rules">
           <PickList kind="rule" owner={n} ownerKind="agent" values={a.rules ?? []} field="rules" />
         </Field>
-        <Field label="Tools" hint="Empty = every tool. The compiler adds Agent, SendMessage and Bash when a step needs them.">
+        <Field label="Tools" hint="Empty = every Claude Code tool. The compiler adds Agent, SendMessage and Bash when a step needs them.">
           <TagInput mono values={a.tools ?? []} suggestions={TOOLS} onChange={(v) => ed((e) => setOpt(e, 'tools', v))} />
         </Field>
         <Field label="Never use">
@@ -209,16 +210,25 @@ function AgentForm({ a }: { a: AgentDef }) {
           <AddButton onClick={() => editor().getState().pick({ kind: 'script', title: 'Which script runs on the hook?', allowNew: true, onPick: (s) => ed((x) => (x.hooks = [...(x.hooks ?? []), { event: 'PreToolUse', script: s }])) })}>Hook</AddButton>
         </Field>
       </Section>
+      <Section title="Files it carries">
+        <p className="fb-note">Reference files the agent reads (checklists, examples). Its prompt is told where they are.</p>
+        <FilesEditor files={a.files ?? []} target={(f) => `.claude/flowbench/files/${n}/${f.path}`} onChange={(v) => ed((e) => setOpt(e, 'files', v))} />
+      </Section>
     </>
   );
 }
 
 function SkillForm({ s }: { s: SkillDef }) {
   const ed = (fn: (e: SkillDef) => void, key?: string) => editEntity('skill', s.name, fn, key);
+  const dir = `${editor().getState().doc.harness.namespace ?? ''}${s.name}`;
   return (
     <>
-      <Section title="SKILL.md">
+      <Section title="SKILL.md" actions={<ImportButton accept=".md,text/*" onFiles={([f]) => f && ed((e) => (e.instructions = f.text.replace(/^---\n[\s\S]*?\n---\n+/, '')))}>Import a file</ImportButton>}>
         <TextArea mono rows={10} value={s.instructions} onChange={(v) => ed((e) => (e.instructions = v), 'instr')} />
+      </Section>
+      <Section title="Files it carries">
+        <p className="fb-note">Scripts, templates and references next to SKILL.md; the skill can point at them by relative path.</p>
+        <FilesEditor files={s.files ?? []} target={(f) => `.claude/skills/${dir}/${f.path}`} onChange={(v) => ed((e) => setOpt(e, 'files', v))} />
       </Section>
       <Section title="How it runs">
         <Field label="Invoked by">
@@ -288,8 +298,19 @@ function ArtifactForm({ a }: { a: ArtifactType }) {
       <Field label="Lives at" hint="Repo-relative. {run} {step} {item} {attempt} are filled in at run time.">
         <TextInput mono value={a.path ?? ''} placeholder={`.work/runs/{run}/${a.name}.md`} onChange={(v) => ed((e) => setOpt(e, 'path', v || undefined), 'path')} />
       </Field>
-      <Field label="Template">
-        <TextArea mono rows={5} value={a.template ?? ''} placeholder="Optional: producers follow it" onChange={(v) => ed((e) => setOpt(e, 'template', v || undefined), 'tpl')} />
+      <Field label="Structure (template)" hint="The shape every producer writes. Optional, but without it each step invents its own.">
+        <div className="fb-chiprow">
+          {a.template ? null : (
+            <Button small onClick={() => ed((e) => (e.template = skeletonOf(e)))}>
+              Start from a skeleton
+            </Button>
+          )}
+          <ImportButton onFiles={([f]) => f && ed((e) => (e.template = f.text))}>Import a file</ImportButton>
+        </div>
+        <TextArea mono rows={10} value={a.template ?? ''} placeholder="Optional: producers follow it" onChange={(v) => ed((e) => setOpt(e, 'template', v || undefined), 'tpl')} />
+      </Field>
+      <Field label="Items" hint="For a list a step runs once per item: a pattern each item line matches, e.g. ^- T[0-9]+:. Empty = every list line.">
+        <TextInput mono value={a.items ?? ''} placeholder="every list line" onChange={(v) => ed((e) => setOpt(e, 'items', v || undefined), 'items')} />
       </Field>
       <Field label="Validated by">
         <ScriptPick value={a.validator} title="Which script validates it?" onPick={(n) => ed((e) => (e.validator = n))} onClear={() => ed((e) => delete e.validator)} />
@@ -305,8 +326,14 @@ function ScriptForm({ s }: { s: ScriptDef }) {
       <Field label="Runtime">
         <Segmented label="Runtime" value={s.runtime} onChange={(v) => ed((e) => (e.runtime = v))} options={(['bash', 'python3', 'node'] as const).map((x) => ({ value: x, label: x }))} />
       </Field>
-      <Field label="Body" hint="Exit code is its verdict. May use {{param}} for baked-in params.">
-        <TextArea mono rows={12} value={s.body} onChange={(v) => ed((e) => (e.body = v), 'body')} />
+      <DelegatedCallout s={s} onImport={(f) => ed((e) => ((e.body = f.text), (e.runtime = runtimeOf(f.name, f.text) ?? e.runtime)))} />
+      <Field label="Body" hint={<>Exit code is its verdict. May use {'{{param}}'} for baked-in params. Ships as <code>{scriptTarget(s)}</code>.</>}>
+        <div className="fb-chiprow">
+          <ImportButton accept=".sh,.bash,.py,.js,.mjs,.cjs,text/*" onFiles={([f]) => f && ed((e) => ((e.body = f.text), (e.runtime = runtimeOf(f.name, f.text) ?? e.runtime)))}>
+            Import a file
+          </ImportButton>
+        </div>
+        <TextArea mono rows={16} value={s.body} onChange={(v) => ed((e) => (e.body = v), 'body')} />
       </Field>
     </Section>
   );

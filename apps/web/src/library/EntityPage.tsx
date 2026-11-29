@@ -4,7 +4,7 @@
  */
 import type { AgentDef, ArtifactType, RuleDef, ScriptDef, SkillDef, Slug, WorkflowFile } from '@flowbench/schema';
 import type { ReactNode } from 'react';
-import { useEditor } from '../store/editor';
+import { editor, useEditor } from '../store/editor';
 import { entityOf, usagesOf, type AnyEntity } from '../store/ops';
 import { entityHref, href } from '../store/route';
 import { Chip, StepChip, Token, TypeTile } from '../ui/Chip';
@@ -12,6 +12,7 @@ import { Empty } from '../ui/controls';
 import { Markdown } from '../ui/Markdown';
 import { ENTITY, type EntityKind } from '../ui/types';
 import { EntityForm } from './EntityForm';
+import { ArtifactStructure, CLAUDE_TOOLS, CompiledAgentFile, CompiledFile, DelegatedCallout, FilesView, ScriptPeek, modelWords, runtimeOf, scriptTarget } from './content';
 
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -29,6 +30,7 @@ const chips = (kind: EntityKind, xs: string[] | undefined) => (xs?.length ? <spa
 function AgentView({ a }: { a: AgentDef }) {
   const rules = useEditor((s) => s.doc.library.rules);
   const applying = rules.filter((r) => !a.rules?.includes(r.name) && (r.appliesTo === '*' || r.appliesTo.includes(a.name)));
+  const own = (a.rules ?? []).map((n) => rules.find((r) => r.name === n) ?? { name: n, text: '', appliesTo: [] as Slug[] });
   return (
     <>
       <section className="fb-card">
@@ -39,7 +41,7 @@ function AgentView({ a }: { a: AgentDef }) {
         <h3>Model</h3>
         <dl>
           <Row label="Model">
-            <Token>{a.model ?? 'inherit'}</Token>
+            <Token>{a.model ?? 'inherit'}</Token> <span className="x-via">{modelWords(a.model)}</span>
           </Row>
           {a.effort ? <Row label="Effort">{a.effort}</Row> : null}
           {a.limits?.maxTurns ? <Row label="Max turns">{a.limits.maxTurns}</Row> : null}
@@ -50,20 +52,29 @@ function AgentView({ a }: { a: AgentDef }) {
         <dl>
           <Row label="Skills">{chips('skill', a.skills)}</Row>
           <Row label="Rules">
-            {a.rules?.length || applying.length ? (
-              <span className="fb-chiprow">
-                {(a.rules ?? []).map((x) => (
-                  <Chip key={x} kind="rule" name={x} />
+            {own.length || applying.length ? (
+              <ul className="fb-rulelist">
+                {[...own, ...applying].map((r) => (
+                  <li key={r.name}>
+                    <Chip kind="rule" name={r.name} title={own.includes(r) ? undefined : `Rules ${r.name} · ${r.appliesTo === '*' ? 'applies to every agent' : 'applies to this agent'}`} />
+                    <span className="x-text">{r.text || <span className="x-none">no text yet</span>}</span>
+                  </li>
                 ))}
-                {applying.map((r) => (
-                  <Chip key={r.name} kind="rule" name={r.name} title={`Rules ${r.name} · ${r.appliesTo === '*' ? 'applies to every agent' : 'applies to this agent'}`} />
-                ))}
-              </span>
+              </ul>
             ) : (
               none
             )}
           </Row>
-          <Row label="Tools">{a.tools ? tokens(a.tools) : <span className="x-none">every tool (inherited)</span>}</Row>
+          <Row label="Tools">
+            {a.tools ? (
+              tokens(a.tools)
+            ) : (
+              <span className="fb-stack">
+                <span className="x-via">Every Claude Code tool (none listed, so it gets them all):</span>
+                {tokens(CLAUDE_TOOLS.filter((t) => !a.disallowedTools?.includes(t)))}
+              </span>
+            )}
+          </Row>
           {a.disallowedTools?.length ? <Row label="Never">{tokens(a.disallowedTools, 'deny')}</Row> : null}
           {a.permissions?.allow?.length ? <Row label="Allow">{tokens(a.permissions.allow, 'allow')}</Row> : null}
           {a.permissions?.ask?.length ? <Row label="Ask first">{tokens(a.permissions.ask, 'ask')}</Row> : null}
@@ -91,14 +102,17 @@ function AgentView({ a }: { a: AgentDef }) {
               none
             )}
           </Row>
-          {a.files?.length ? <Row label="Files">{tokens(a.files.map((f) => f.path))}</Row> : null}
         </dl>
       </section>
+      <FilesView files={a.files} target={(f) => `.claude/flowbench/files/${a.name}/${f.path}`} />
+      <CompiledAgentFile a={a} />
     </>
   );
 }
 
 function SkillView({ s }: { s: SkillDef }) {
+  const doc = useEditor((st) => st.doc);
+  const dir = `${doc.harness.namespace ?? ''}${s.name}`;
   return (
     <>
       <section className="fb-card">
@@ -110,9 +124,10 @@ function SkillView({ s }: { s: SkillDef }) {
           <Row label="Invoked by">{{ auto: 'the model only', manual: 'you only (slash command)', both: 'the model or you' }[s.invocation ?? 'both']}</Row>
           <Row label="Runs">{s.context === 'fork' ? 'in its own context' : 'inline'}</Row>
           <Row label="Tools">{tokens(s.allowedTools)}</Row>
-          {s.files?.length ? <Row label="Files">{tokens(s.files.map((f) => f.path))}</Row> : null}
         </dl>
       </section>
+      <FilesView files={s.files} target={(f) => `.claude/skills/${dir}/${f.path}`} />
+      <CompiledFile doc={doc} path={`payload/claude/skills/${dir}/SKILL.md`} title="The SKILL.md Claude Code reads" />
     </>
   );
 }
@@ -123,14 +138,17 @@ function RuleView({ r }: { r: RuleDef }) {
       <p className="fb-quote">{r.text || <em>No text yet.</em>}</p>
       <dl>
         <Row label="Applies to">{r.appliesTo === '*' ? 'Every agent' : chips('agent', r.appliesTo)}</Row>
-        <Row label="Checked by">{r.check ? <Chip kind="script" name={r.check} /> : <span className="x-none">words only</span>}</Row>
+        {r.check ? null : <Row label="Checked by"><span className="x-none">words only</span></Row>}
       </dl>
+      {r.check ? <ScriptPeek name={r.check} label="Checked by" /> : null}
     </section>
   );
 }
 
 function ArtifactView({ a }: { a: ArtifactType }) {
   return (
+    <>
+    <ArtifactStructure a={a} />
     <section className="fb-card">
       <dl>
         <Row label="Format">{a.format}</Row>
@@ -138,23 +156,31 @@ function ArtifactView({ a }: { a: ArtifactType }) {
           <code>{a.path ?? `.work/runs/{run}/${a.name}.${a.format === 'json' ? 'json' : 'md'}`}</code>
           {a.path ? null : <span className="x-none"> (default)</span>}
         </Row>
-        <Row label="Validated by">{a.validator ? <Chip kind="script" name={a.validator} /> : none}</Row>
+        {a.validator ? null : <Row label="Validated by">{none}</Row>}
       </dl>
-      {a.template ? (
-        <>
-          <h3>Template</h3>
-          <pre className="fb-pre">{a.template}</pre>
-        </>
-      ) : null}
     </section>
+    </>
   );
 }
 
 function ScriptView({ s }: { s: ScriptDef }) {
+  const importBody = (f: { name: string; text: string }) =>
+    editor()
+      .getState()
+      .edit((d) => {
+        const e = d.library.scripts.find((x) => x.name === s.name);
+        if (!e) return;
+        e.body = f.text;
+        e.runtime = runtimeOf(f.name, f.text) ?? e.runtime;
+      });
   return (
     <section className="fb-card">
+      <DelegatedCallout s={s} onImport={importBody} />
       <dl>
         <Row label="Runtime">{s.runtime}</Row>
+        <Row label="Lands at">
+          <code>{scriptTarget(s)}</code>
+        </Row>
       </dl>
       <pre className="fb-pre">{s.body || '(empty)'}</pre>
     </section>

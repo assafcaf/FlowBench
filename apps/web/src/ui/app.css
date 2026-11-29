@@ -561,3 +561,16 @@ select.fb-input { padding-right: 4px; }
 .fb-agent .x-ok { color: var(--done-fg); }
 .fb-agent .x-err { color: var(--failed-fg); }
 .fb-settings .x-save { display: flex; align-items: center; gap: 12px; margin: 16px 0 8px; }
+
+/* Library: what an entity carries (library/content.tsx) */
+.fb-rulelist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.fb-rulelist li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.fb-rulelist .x-text { color: var(--fg-2); flex: 1 1 240px; min-width: 0; }
+.fb-files { display: flex; flex-direction: column; gap: 4px; }
+.fb-files .x-body { display: flex; flex-direction: column; gap: 6px; }
+.fb-filerow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.fb-filerow > .fb-input { flex: 1 1 200px; min-width: 0; }
+.fb-check { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--fg-2); }
+.fb-tpl { border: 1px dashed var(--line-strong); border-radius: 6px; padding: 4px 12px; background: var(--bg-sunken); }
+.fb-delegated code { font-family: var(--mono); }
+.fb-card > .fb-fold:first-child { border-top: 0; margin-top: 0; }

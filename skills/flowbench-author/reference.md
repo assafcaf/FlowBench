@@ -29,7 +29,7 @@ The contract is `packages/schema/src/types.ts`; the JSON Schema is `get_schema` 
 | skill | **name, description, instructions** (SKILL.md body), invocation (auto, manual, both), allowedTools, context (inline, fork), files |
 | rule | **name, text, appliesTo** (`"*"` or agent names), check (script) |
 | artifact | **name, description, format** (markdown, json, code, diff, file, link), path (`.work/runs/{run}/…`, vars {run} {step} {item} {attempt}), template, validator (script), items (regex for list items) |
-| script | **name, description, runtime** (bash, python3, node), **body**; exit code is the verdict |
+| script | **name, description, runtime** (bash, python3, node), **body** (the whole script, never a wrapper around a file in another repository: the harness ships only the body); exit code is the verdict |
 
 ## Blocks (`steps[]`)
 
@@ -129,3 +129,4 @@ reads it with `bash .claude/flowbench/bin/fb.sh config <name>`, never as `{{name
 | F6 | a cycle that is not a loop | make the back edge a loop |
 | F8 | a check with `pass` or `fail` unconnected | connect both |
 | F18 (warning) | a step run per item writes to a path without `{item}` | add `{item}` to the artifact path |
+| F19 (warning) | a script body only runs a file the harness does not carry | paste that file's content into the body |

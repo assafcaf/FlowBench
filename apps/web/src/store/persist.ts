@@ -4,11 +4,11 @@ import type { StoreApi } from 'zustand/vanilla';
 import example from '../../../../fixtures/pad-like/workflow.json';
 import type { Draft, EditorState } from './editor';
 
-/** The saved workflow. While an assistant draft is open this stays the version before it. */
+/** The saved project. While a draft is open this stays the version the draft started from. */
 export const STORAGE_KEY = 'flowbench.doc.v1';
 /** The open assistant draft, if any: `{doc, since}`. */
 export const DRAFT_KEY = 'flowbench.draft.v1';
-/** A project's versions, one per Update (newest first, the last VERSIONS_MAX). The key carries
+/** A project's versions, one per Save version (newest first, the last VERSIONS_MAX). The key carries
  *  the open project's id (setVersionScope). */
 export const versionsKey = (project: string) => `flowbench.history.${project}.v1`;
 export const VERSIONS_MAX = 50;
@@ -83,8 +83,8 @@ export function autosave(store: StoreApi<EditorState>, delay = 300): () => void 
 
 /* ───────── versions ───────── */
 
-/** One saved state of the project. v1 is where it started; every Update makes the next one.
- *  Edits inside a draft (Edit … Update) all land in the one version Update makes. */
+/** One saved state of the project. v1 is where it started; every Save version makes the next one.
+ *  Edits inside a draft (Edit … Save version) all land in the one version Update makes. */
 export interface SavedVersion {
   id: string;
   /** Its number: v1, v2, … */
@@ -141,7 +141,7 @@ export function changeSummary(a: WorkflowFile, b: WorkflowFile): string {
     const removed = [...sa.keys()].filter((k) => !sb.has(k)).length;
     const wires = JSON.stringify(o.connections) !== JSON.stringify(w.connections);
     const bits = [added ? `+${plural(added, 'block')}` : '', removed ? `−${plural(removed, 'block')}` : '', changed ? `${plural(changed, 'block')} changed` : '', !added && !removed && !changed && wires ? 'connections' : '', o.name !== w.name ? 'renamed' : ''].filter(Boolean);
-    if (!bits.length && (o.description !== w.description || o.layout !== w.layout)) continue;
+    if (!bits.length && o.description !== w.description) bits.push('description');
     if (bits.length) parts.push(`${w.name}: ${bits.join(', ')}`);
   }
   for (const w of a.workflows) if (!b.workflows.some((x) => x.id === w.id)) parts.push(`deleted ${w.name}`);
@@ -153,19 +153,55 @@ export function changeSummary(a: WorkflowFile, b: WorkflowFile): string {
     for (const n of la.keys()) if (!lb.has(n)) lib++;
   }
   if (lib) parts.push(`Library: ${plural(lib, 'entry')}`.replace('entrys', 'entries'));
-  if (JSON.stringify(a.harness) !== JSON.stringify(b.harness) || JSON.stringify(a.params) !== JSON.stringify(b.params)) parts.push('project settings');
+  // Save version bumps the harness version itself: that alone is not a settings change.
+  const settings = (d: WorkflowFile) => JSON.stringify([{ ...d.harness, version: '' }, d.params]);
+  if (settings(a) !== settings(b)) parts.push('project settings');
   return parts.length ? parts.join(' · ') : 'Layout only';
 }
 
 /**
- * Update saves the next version: everything changed since Edit, in one. Discard saves nothing
- * (the saved workflow is still the latest version). `onKeep` lets the UI refresh its list.
+ * Save version records the next version: everything changed since Edit, in one (the store bumps
+ * `saves` on each Save version that changed something). Discard draft saves nothing (the saved
+ * version is still the latest). `onKeep` lets the UI refresh its list.
  */
 export function trackVersions(store: StoreApi<EditorState>, onKeep: (list: SavedVersion[]) => void = () => {}): () => void {
   return store.subscribe((st, prev) => {
     const was = prev.draft;
-    if (was && !st.draft && st.doc === prev.doc && st.doc !== was.base) onKeep(recordVersion(st.doc, changeSummary(was.base, st.doc)));
+    if (was && st.saves !== prev.saves && st.doc !== was.base) onKeep(recordVersion(st.doc, changeSummary(was.base, st.doc)));
   });
+}
+
+/** How many things the draft changed: blocks and connections added, removed or changed,
+ *  workflows added, removed or renamed, Library entries, project settings. Moving blocks only
+ *  counts as one change. */
+export function changeCount(a: WorkflowFile, b: WorkflowFile): number {
+  if (a === b) return 0;
+  let n = 0;
+  const diff = <T extends { id?: string; name?: string }>(xs: T[], ys: T[], key: (x: T) => string) => {
+    const ma = new Map(xs.map((x) => [key(x), JSON.stringify(x)]));
+    const mb = new Map(ys.map((y) => [key(y), JSON.stringify(y)]));
+    let c = 0;
+    for (const [k, v] of mb) if (ma.get(k) !== v) c++;
+    for (const k of ma.keys()) if (!mb.has(k)) c++;
+    return c;
+  };
+  let layout = false;
+  const aw = new Map(a.workflows.map((w) => [w.id, w]));
+  for (const w of b.workflows) {
+    const o = aw.get(w.id);
+    if (!o) {
+      n++;
+      continue;
+    }
+    if (o === w) continue;
+    n += diff(o.steps, w.steps, (x) => x.id) + diff(o.connections, w.connections, (x) => x.id);
+    if (o.name !== w.name || o.description !== w.description) n++;
+    if (JSON.stringify(o.layout) !== JSON.stringify(w.layout)) layout = true;
+  }
+  for (const w of a.workflows) if (!b.workflows.some((x) => x.id === w.id)) n++;
+  for (const k of Object.keys(b.library) as Array<keyof WorkflowFile['library']>) n += diff<{ name: string }>(a.library[k] ?? [], b.library[k] ?? [], (x) => x.name);
+  if (JSON.stringify(a.harness) !== JSON.stringify(b.harness) || JSON.stringify(a.params) !== JSON.stringify(b.params) || a.root !== b.root) n++;
+  return n || (layout ? 1 : 0);
 }
 
 /** The text a saved .json holds (what the CLI reads). */

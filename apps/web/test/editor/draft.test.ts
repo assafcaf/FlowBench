@@ -1,7 +1,7 @@
 /** The agent may change the workflow only in a draft the person opened with Edit; Update and
  *  Discard keep the replaced version; a reload keeps the saved workflow and the draft apart. */
 import { beforeEach, describe, expect, it } from "vitest";
-import { createEditor, LOCKED } from "../../src/store/editor";
+import { bumpPatch, createEditor, LOCKED } from "../../src/store/editor";
 import {
   autosave,
   DRAFT_KEY,
@@ -13,6 +13,7 @@ import {
   versionsKey,
   ensureHistory,
   setVersionScope,
+  changeCount,
 } from "../../src/store/persist";
 
 const mem = new Map<string, string>();
@@ -118,5 +119,70 @@ describe("assistant draft", () => {
     expect(ed.getState().doc.harness.description).toBe("one");
     ed.getState().undo();
     expect(ed.getState().doc.harness.description).toBe("one");
+  });
+
+  it("Save version bumps the harness patch, unless the draft set the harness version itself", () => {
+    expect(bumpPatch("0.1.0")).toBe("0.1.1");
+    expect(bumpPatch("2.3.9-rc.1")).toBe("2.3.10");
+    expect(bumpPatch("next")).toBe("next");
+    const ed = createEditor(exampleDoc());
+    const v0 = ed.getState().doc.harness.version;
+    trackVersions(ed);
+    ensureHistory(ed.getState().doc);
+    ed.getState().startDraft();
+    ed.getState().commitDraft(); // nothing changed: no bump, no version
+    expect(ed.getState().doc.harness.version).toBe(v0);
+    ed.getState().startDraft();
+    ed.getState().edit((d) => void (d.workflows[0]!.description = "changed"));
+    ed.getState().commitDraft();
+    expect(ed.getState().doc.harness.version).toBe(bumpPatch(v0));
+    expect(loadVersions()[0]!.doc.harness.version).toBe(bumpPatch(v0));
+    expect(loadVersions()[0]!.note).not.toContain("project settings");
+    ed.getState().startDraft();
+    ed.getState().edit((d) => void (d.harness.version = "1.0.0"));
+    ed.getState().commitDraft();
+    expect(ed.getState().doc.harness.version).toBe("1.0.0");
+    expect(loadVersions().map((v) => v.n)).toEqual([3, 2, 1]);
+  });
+
+  it("Discard draft can be undone while nothing else changed", () => {
+    const ed = createEditor(exampleDoc(), { requireDraft: true });
+    const saved = ed.getState().doc;
+    ed.getState().startDraft();
+    ed.getState().edit((d) => void (d.workflows[0]!.description = "draft work"));
+    const since = ed.getState().draft!.since;
+    ed.getState().discardDraft();
+    expect(ed.getState().doc).toBe(saved);
+    expect(ed.getState().restoreDraft()).toBe(true);
+    expect(ed.getState().doc.workflows[0]!.description).toBe("draft work");
+    expect(ed.getState().draft).toEqual({ base: saved, since });
+    // a new draft replaces the discarded one: nothing to restore
+    ed.getState().discardDraft();
+    ed.getState().startDraft();
+    ed.getState().discardDraft();
+    expect(ed.getState().restoreDraft()).toBe(false);
+  });
+
+  it("counts the draft's changes", () => {
+    const a = exampleDoc();
+    expect(changeCount(a, a)).toBe(0);
+    const b = structuredClone(a);
+    b.workflows[0]!.steps[1]!.name = "x";
+    b.workflows[0]!.connections.pop();
+    b.library.agents.pop();
+    expect(changeCount(a, b)).toBe(3);
+    const c = structuredClone(a);
+    c.workflows[0]!.layout = { positions: {} };
+    expect(changeCount(a, c)).toBe(1);
+  });
+
+  it("a locked edit offers Edit in its toast", () => {
+    const ed = createEditor(exampleDoc(), { requireDraft: true });
+    ed.getState().edit((d) => void (d.root = "x"));
+    const t = ed.getState().ui.toast!;
+    expect(t.text).toBe(LOCKED);
+    expect(t.action?.label).toBe("Edit");
+    t.action!.run();
+    expect(ed.getState().draft).not.toBeNull();
   });
 });

@@ -4,14 +4,15 @@ import type { Diagnostic, DiagnosticTarget, DressAction, DressPlan } from '@flow
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 
-/** Where a diagnostic points, by name: "main › review", "main › review.plan", "agent planner". */
+/** Where a diagnostic points, by name, always workflow first: "main › review", "main › review.plan",
+ *  "main › connection c2 (port plan)", "agent planner". */
 export function whereOf(at: DiagnosticTarget): string {
   const parts: string[] = [];
-  let path = at.workflow ?? '';
-  if (at.step) path += (path ? ' › ' : '') + at.step;
-  if (at.port) path += `.${at.port}`;
-  if (path) parts.push(path);
-  if (at.connection) parts.push(`connection ${at.connection}`);
+  const path: string[] = at.workflow ? [at.workflow] : [];
+  if (at.step) path.push(at.port ? `${at.step}.${at.port}` : at.step);
+  if (at.connection) path.push(`connection ${at.connection}${at.port && !at.step ? ` (port ${at.port})` : ''}`);
+  else if (at.port && !at.step) path.push(`port ${at.port}`);
+  if (path.length) parts.push(path.join(' › '));
   if (at.entity) parts.push(`${at.entity.kind} ${at.entity.name}`);
   if (!parts.length && at.pointer) parts.push(at.pointer);
   return parts.join(', ');

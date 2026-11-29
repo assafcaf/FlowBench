@@ -1,11 +1,33 @@
 /// <reference types="vitest/config" />
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
+
+/**
+ * The Claude panel's local server (packages/studio) on the dev server. It is loaded through
+ * Vite on the first panel request (the workspace packages ship TypeScript), so the config itself
+ * stays plain. FLOWBENCH_CLAUDE=off leaves it out; FLOWBENCH_CLAUDE_MODEL picks the model.
+ */
+function claudePanel(): Plugin {
+  return {
+    name: 'flowbench-claude-panel',
+    apply: 'serve',
+    configureServer(server) {
+      if (process.env.FLOWBENCH_CLAUDE === 'off') return;
+      const model = process.env.FLOWBENCH_CLAUDE_MODEL;
+      let handler: Promise<(req: unknown, res: unknown, next: (e?: unknown) => void) => Promise<void>> | undefined;
+      server.middlewares.use((req, res, next) => {
+        if (!req.url?.startsWith('/__flowbench/claude')) return next();
+        handler ??= server.ssrLoadModule('@flowbench/studio').then((m) => m.claudeMiddleware(model ? { model } : {}));
+        handler.then((h) => h(req, res, next)).catch(next);
+      });
+    },
+  };
+}
 
 // The web app runs @flowbench/core in the browser. Workspace packages export their TS sources,
 // so Vite compiles them with the app; `.js` specifiers in core resolve to the `.ts` files.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), claudePanel()],
   base: './',
   build: { outDir: 'dist', chunkSizeWarningLimit: 1500 },
   test: {

@@ -12,6 +12,8 @@ import { ENTITY } from '../ui/types';
 import { LibraryHead } from '../library/LibraryList';
 import { errorsOf, useDiagnostics } from '../validate/diagnostics';
 import { StatusPill } from '../validate/StatusPill';
+import { ClaudePanel, ClaudeToggle } from '../claude/ClaudePanel';
+import { useChat } from '../claude/chat';
 
 type Theme = 'system' | 'light' | 'dark';
 const THEME_KEY = 'flowbench.theme';
@@ -190,6 +192,7 @@ function Header() {
       {route.screen === 'library' ? <LibraryHead tab={route.tab} /> : null}
       <div className="x-acts">
         <StatusPill />
+        <ClaudeToggle />
         <div className="fb-undo">
           <button type="button" className="fb-btn is-quiet is-small" disabled={!canUndo} onClick={() => editor().getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
             ↶
@@ -246,8 +249,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [pref, setPref] = useState<string | null>(() => readPref(RAIL_KEY));
   // The canvas wants the room: the sidebar folds to icons there unless the user expanded it.
   const rail = pref === null ? screen === 'workflow' : pref === 'rail';
+  const claude = useChat((s) => s.open);
   return (
-    <div className={`fb-app${rail ? ' has-rail' : ''}`}>
+    <div className={`fb-app${rail ? ' has-rail' : ''}${claude ? ' has-claude' : ''}`}>
       <Sidebar
         rail={rail}
         setRail={(v) => {
@@ -260,6 +264,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <Header />
         <main className="fb-content">{children}</main>
       </div>
+      {claude ? <ClaudePanel /> : null}
       <Picker />
       <ToastView />
     </div>

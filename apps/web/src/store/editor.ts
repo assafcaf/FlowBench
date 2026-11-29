@@ -58,6 +58,8 @@ export interface EditorState {
   edit: (fn: (draft: WorkflowFile) => void, coalesce?: string) => void;
   /** Replaces the doc (open file, reset); keeps history unless `fresh`. */
   replace: (doc: WorkflowFile, fresh?: boolean) => void;
+  /** A workflow Claude edited (the Claude panel). All edits of one turn fold into one undo step. */
+  applyAgent: (doc: WorkflowFile, turn: string) => void;
   undo: () => void;
   redo: () => void;
   setUi: (patch: Partial<Ui>) => void;
@@ -122,6 +124,14 @@ export function createEditor(doc: WorkflowFile, opts: { now?: () => number; rout
         future: [],
         ui: { ...s.ui, selection: null, focus: null },
       }));
+    },
+    applyAgent: (d, turn) => {
+      const key = `agent:${turn}`;
+      const { doc: cur, past } = get();
+      const fold = lastKey === key;
+      lastKey = key;
+      set({ doc: d, past: fold ? past : [...past, cur].slice(-HISTORY_MAX), future: [] });
+      get().select(validSelection(get()));
     },
     undo: () => {
       const { past, doc: cur, future } = get();

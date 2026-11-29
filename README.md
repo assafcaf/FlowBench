@@ -105,6 +105,21 @@ last; base copies of what was written live in `.claude/flowbench/base/<path>.bas
 A second dress with the same harness changes nothing (not even the lock). `--force` turns conflicts
 into a `.bak` copy plus overwrite.
 
+### Or ask Claude inside the editor
+
+`npm run dev` also starts the local server behind the editor's **Claude** panel (the ✦ Claude button
+in the header). Type what you want ("add a human approval gate before the end, with a retry loop"):
+Claude works on the open workflow with the same flowbench tools, each change shows on the canvas as
+it happens, and one **Undo** takes back a whole answer. The conversation carries on until **New
+chat**; Claude is told what is selected on the canvas.
+
+The server (`packages/studio`) runs a Claude Agent SDK session on this machine with your Claude Code
+sign-in, so each answer uses your Claude usage. That session has only the flowbench tools: no shell, no
+file access, none of your Claude Code settings or hooks. It answers only requests from this machine.
+`FLOWBENCH_CLAUDE_MODEL=sonnet npm run dev` picks the model (default: your Claude Code default);
+`FLOWBENCH_CLAUDE=off` leaves the server out. A static build (`vite build`) has no server, and the
+panel says so.
+
 ## Repo layout
 
 | Path | What |
@@ -114,6 +129,7 @@ into a `.bak` copy plus overwrite.
 | `packages/kit` | the runtime shipped in every harness: `fb.sh`, `install.sh`, `uninstall.sh`, `bin/dress.mjs` |
 | `packages/cli` | the `flowbench` command, the only package that touches disk |
 | `packages/mcp` | the `flowbench-mcp` server: tools an AI agent uses to build and check a workflow file |
+| `packages/studio` | the local server behind the editor's Claude panel: an Agent SDK session with the flowbench tools on the open workflow |
 | `skills/flowbench-author` | the authoring skill (installed for this repo in `.claude/skills/`) |
 | `apps/web` | the web app (Vite + React + React Flow); core runs in the browser |
 | `fixtures/` | `pad-like/` (the example, v2 and the golden harness), `invalid/` (one file per rule) |

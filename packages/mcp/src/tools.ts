@@ -53,9 +53,21 @@ export interface ToolResult {
   [k: string]: unknown;
 }
 
+/** Where the workflow documents live. Default: files on disk (file.ts). The editor's Claude panel
+ *  passes an in-memory store holding the open workflow, so the same tools edit the canvas. */
+export interface DocStore {
+  exists: (path: string) => boolean;
+  read: (path: string, create?: boolean) => { doc: WorkflowFile; created: boolean };
+  write: (path: string, doc: WorkflowFile) => void;
+}
+
+export const FILE_STORE: DocStore = { exists, read: readDoc, write: writeDoc };
+
 export interface Ctx {
   /** Relative file paths resolve against this folder (the server's working folder). */
   cwd: string;
+  /** Default FILE_STORE. */
+  store?: DocStore;
   /** Mutating tools: return every diagnostic, not only the new or changed ones. callTool sets
    *  it from the `allDiagnostics` argument. */
   allDiagnostics?: boolean;
@@ -84,6 +96,7 @@ export const EXAMPLES: Record<string, { description: string; json: unknown }> = 
 };
 
 const pathOf = (ctx: Ctx, file: string): string => (isAbsolute(file) ? file : resolve(ctx.cwd, file));
+const storeOf = (ctx: Ctx): DocStore => ctx.store ?? FILE_STORE;
 
 function checks(diags: Diagnostic[]): { valid: boolean; errors: number; warnings: number; diagnostics: string[] } {
   const errors = diags.filter((d) => d.level === 'error').length;
@@ -120,7 +133,7 @@ interface Change {
 
 function mutate(ctx: Ctx, file: string, edit: (doc: WorkflowFile) => Change, opts: { create?: boolean; fresh?: WorkflowFile } = {}): ToolResult {
   const path = pathOf(ctx, file);
-  const { doc, created } = opts.fresh ? { doc: opts.fresh, created: !exists(path) } : readDoc(path, opts.create ?? true);
+  const { doc, created } = opts.fresh ? { doc: opts.fresh, created: !storeOf(ctx).exists(path) } : storeOf(ctx).read(path, opts.create ?? true);
   const before = created || opts.fresh ? [] : validate(doc);
   const draft = structuredClone(doc);
   const change = edit(draft);
@@ -131,7 +144,7 @@ function mutate(ctx: Ctx, file: string, edit: (doc: WorkflowFile) => Change, opt
       error: 'This edit would leave a file that is not a FlowBench workflow, so nothing was written. Fix the fields named below.',
       diagnostics: parsed.diagnostics.map(diagnosticLine),
     };
-  writeDoc(path, draft);
+  storeOf(ctx).write(path, draft);
   const { did, notes, ...extra } = change;
   return { ok: true, file: path, ...(created ? { created: true } : {}), did, ...(notes?.length ? { notes } : {}), ...extra, ...editChecks(before, validate(draft), ctx.allDiagnostics === true) };
 }
@@ -217,7 +230,7 @@ export const TOOLS: ToolDef[] = [
     },
     readOnly: false,
     run: (ctx, a) => {
-      if (exists(pathOf(ctx, str(a, 'file'))) && !a.overwrite)
+      if (storeOf(ctx).exists(pathOf(ctx, str(a, 'file'))) && !a.overwrite)
         throw new ToolError(`${str(a, 'file')} exists. Edit it with the other tools, or pass overwrite: true to start again.`);
       const fresh = blankWorkflow({
         name: str(a, 'name'),
@@ -241,7 +254,7 @@ export const TOOLS: ToolDef[] = [
     input: { file },
     readOnly: true,
     run: (ctx, a) => {
-      const { doc } = readDoc(pathOf(ctx, str(a, 'file')));
+      const { doc } = storeOf(ctx).read(pathOf(ctx, str(a, 'file')));
       const diags = validate(doc);
       if (!parseWorkflow(doc).ok) return { ok: true, summary: 'The file does not match flowbench.workflow/v1 yet; fix these first.', ...checks(diags) };
       return { ok: true, summary: describe(doc, diags), ...checks(diags) };
@@ -254,7 +267,7 @@ export const TOOLS: ToolDef[] = [
     input: { file, kind: kind.optional(), name: z.string().optional() },
     readOnly: true,
     run: (ctx, a) => {
-      const { doc } = readDoc(pathOf(ctx, str(a, 'file')));
+      const { doc } = storeOf(ctx).read(pathOf(ctx, str(a, 'file')));
       const kinds = a.kind ? [a.kind as EntityKind] : [...ENTITY_KINDS];
       const out: Record<string, unknown> = {};
       for (const k of kinds) {
@@ -523,7 +536,7 @@ export const TOOLS: ToolDef[] = [
     input: { file },
     readOnly: true,
     run: (ctx, a) => {
-      const { doc } = readDoc(pathOf(ctx, str(a, 'file')));
+      const { doc } = storeOf(ctx).read(pathOf(ctx, str(a, 'file')));
       const diags = validate(doc);
       return { ok: true, ...checks(diags), details: diags };
     },
@@ -537,7 +550,7 @@ export const TOOLS: ToolDef[] = [
     input: { file, content: z.array(z.string()).optional().describe('Harness paths (as listed) whose content to return.') },
     readOnly: true,
     run: (ctx, a) => {
-      const { doc } = readDoc(pathOf(ctx, str(a, 'file')));
+      const { doc } = storeOf(ctx).read(pathOf(ctx, str(a, 'file')));
       const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION });
       if (!res.ok || !res.tree) return { ok: false, error: 'The workflow has errors, so it does not compile. Fix them first.', ...checks(res.diagnostics) };
       const t = res.tree;

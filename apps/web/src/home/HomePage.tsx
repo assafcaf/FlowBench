@@ -1,150 +1,63 @@
 /**
- * The project home (`#/p/<project>`), the landing page (round 2; Vercel project overview,
- * Backstage entity overview, Linear project page). One look answers "what is this project and
- * where is it at": who it is (harness, targets, last saved version), its workflows as pictures
- * (the ones people start large, their sub-workflows nested under them), the Library at a glance,
- * recent versions, and the state of compile and dress. A new project gets its first-run guidance
- * here, in the empty state, never in the chrome. Settings (harness, targets, model map, params)
- * is one link away.
+ * The project home (`#/p/<project>`). Round 3 (Apple-style subtraction): the project's name and
+ * description, one quiet status line (compile, last dry run), and the workflows as an equal-width
+ * gallery of pictures. Everything else on the old home (facts row, Compile and Dress cards,
+ * Library and Versions cards) had its own home in the sidebar or the header and is gone.
+ * Patterns: Vercel project overview (status line), Apple Freeform / Figma file browser (gallery).
  */
 import type { Slug, Workflow, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useRef, useState, useEffect } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { addWorkflow, cannotDeleteWorkflow, cannotSwitchStart, moveWorkflow, removeWorkflow, setStartable } from '../store/ops';
 import { useProjects } from '../store/projects';
-import { href, versionHref, workflowHref } from '../store/route';
-import { useVersions } from '../store/versions';
-import { compileDoc, shortHash } from '../preview/compile';
-import { targetIds } from '../targets/targets';
-import { Chip } from '../ui/Chip';
+import { href, workflowHref } from '../store/route';
+import { compileDoc } from '../preview/compile';
+import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
-import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
-import { errorsOf, todosOf, useDiagnostics, warningsOf } from '../validate/diagnostics';
+import { PageHeader } from '../ui/PageHeader';
+import { COLLECTION, type EntityKind } from '../ui/types';
+import { errorsOf, useDiagnostics, warningsOf } from '../validate/diagnostics';
 import { problemsByWorkflow, workflowForest, type ForestNode } from '../shell/wfTree';
 import { MiniGraph } from './MiniGraph';
 import { readDress } from './dressRecord';
-import { ago, TargetMark } from './bits';
+import { ago } from './bits';
 import './home.css';
 
 const KINDS: EntityKind[] = ['agent', 'skill', 'rule', 'artifact', 'script'];
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const edit = (fn: (d: WorkflowFile) => void) => editThen(() => editor().getState().edit(fn));
 
-/** How often each Library entry is named by a block (most used first on the home). */
-function usesOf(doc: WorkflowFile): Map<string, number> {
-  const n = new Map<string, number>();
-  const bump = (k: EntityKind, name: string | undefined) => name && n.set(`${k}:${name}`, (n.get(`${k}:${name}`) ?? 0) + 1);
-  for (const w of doc.workflows)
-    for (const s of w.steps) {
-      if (s.kind === 'agent') {
-        bump('agent', s.agent);
-        s.skills?.forEach((x) => bump('skill', x));
-        s.rules?.forEach((x) => bump('rule', x));
-      }
-      if (s.kind === 'script' || s.kind === 'check') bump('script', s.script);
-      [...(s.inputs ?? []), ...(s.outputs ?? [])].forEach((p) => bump('artifact', p.artifact));
-    }
-  for (const a of doc.library.agents) {
-    a.skills?.forEach((x) => bump('skill', x));
-    a.rules?.forEach((x) => bump('rule', x));
-  }
-  return n;
-}
-
 /** A project nobody has started on: no Library, and only Trigger → End in its workflows. */
 const isBlank = (doc: WorkflowFile) => KINDS.every((k) => !doc.library[COLLECTION[k]].length) && doc.workflows.every((w) => w.steps.every((s) => s.kind === 'trigger' || s.kind === 'end'));
 
 export function HomePage() {
   const doc = useEditor((s) => s.doc);
-  const drafting = useEditor((s) => !!s.draft);
-  const project = useProjects((r) => r.current);
-  const list = useVersions();
-  const diags = useDiagnostics();
-  const blank = isBlank(doc);
+  const [adding, setAdding] = useState(false);
   return (
     <div className="fb-page fb-home">
-      <Identity doc={doc} drafting={drafting} />
-      <div className="x-state">
-        <CompileCard doc={doc} />
-        <DressCard project={project} hasErrors={errorsOf(diags).length > 0} latest={list[0]?.n} />
-      </div>
-      {blank ? <FirstRun doc={doc} /> : null}
-      <div className="x-body">
-        <Workflows doc={doc} />
-        <aside className="x-side">
-          <LibraryGlance doc={doc} />
-          <RecentVersions />
-        </aside>
-      </div>
+      <PageHeader
+        title={doc.harness.name}
+        meta={doc.harness.description || undefined}
+        actions={
+          <Button kind="quiet" onClick={() => setAdding(true)}>
+            <Icon name="add" size={14} /> New workflow
+          </Button>
+        }
+      />
+      <StatusLine doc={doc} />
+      {isBlank(doc) ? <FirstRun doc={doc} /> : null}
+      <Gallery doc={doc} adding={adding} done={() => setAdding(false)} />
     </div>
   );
 }
 
-function Identity({ doc, drafting }: { doc: WorkflowFile; drafting: boolean }) {
-  const list = useVersions();
-  const top = list[0];
-  const targets = targetIds(doc);
-  return (
-    <header className="x-id">
-      <span className="x-tile" aria-hidden>
-        <Icon name="project" size={22} />
-      </span>
-      <div className="x-who">
-        <h1>{doc.harness.name}</h1>
-        {doc.harness.description ? <p className="x-desc">{doc.harness.description}</p> : null}
-        <dl className="x-facts">
-          <div>
-            <dt>Harness</dt>
-            <dd>
-              <span className="x-mono" title="The harness version: written into the harness and a dressed repo's lock. Save version moves it on.">
-                {doc.harness.version}
-              </span>
-            </dd>
-          </div>
-          <div>
-            <dt>Targets</dt>
-            <dd className="x-targets">
-              {targets.map((t) => (
-                <TargetMark key={t} id={t} />
-              ))}
-            </dd>
-          </div>
-          {top ? (
-            <div>
-              <dt>Saved</dt>
-              <dd>
-                <a className="x-ver" href={versionHref(top.n)} title={top.note}>
-                  v{top.n}
-                </a>
-                <span className="x-when">{ago(top.at)}</span>
-                {drafting ? (
-                  <span className="x-draft">
-                    <Icon name="edit" size={12} /> draft open
-                  </span>
-                ) : null}
-              </dd>
-            </div>
-          ) : null}
-        </dl>
-      </div>
-      <nav className="x-links" aria-label="Project">
-        <a className="fb-btn is-small" href={href({ screen: 'versions' })}>
-          <Icon name="versions" size={14} /> Versions
-        </a>
-        <a className="fb-btn is-small" href={href({ screen: 'project' })}>
-          <Icon name="settings" size={14} /> Project settings
-        </a>
-      </nav>
-    </header>
-  );
-}
-
-function CompileCard({ doc }: { doc: WorkflowFile }) {
+/** One quiet line: does it compile, and the last dry run of a dress (only a real one). */
+function StatusLine({ doc }: { doc: WorkflowFile }) {
   const diags = useDiagnostics();
+  const project = useProjects((r) => r.current);
   const e = errorsOf(diags).length;
   const w = warningsOf(diags).length;
-  const todo = e ? 0 : todosOf(doc).length;
   const tree = useMemo(() => {
     if (e) return undefined;
     try {
@@ -153,57 +66,27 @@ function CompileCard({ doc }: { doc: WorkflowFile }) {
       return undefined;
     }
   }, [doc, e]);
-  const tone = e ? 'is-err' : todo || w ? 'is-warn' : 'is-ok';
-  return (
-    <a className={`x-card x-compile ${tone}`} href={href({ screen: 'compile' })}>
-      <span className="x-k">
-        <Icon name="compile" size={14} /> Compile
-      </span>
-      <span className="x-big">
-        <Icon name={e ? 'error' : todo || w ? 'warn' : 'check'} size={16} className="x-st" />
-        {e ? plural(e, 'error') : todo ? `${todo} to do` : w ? plural(w, 'warning') : 'No problems'}
-      </span>
-      <span className="x-sub">
-        {tree ? (
-          <>
-            {plural(tree.files.length, 'file')} · <span className="x-mono">#{shortHash(tree.hash)}</span>
-          </>
-        ) : e ? (
-          'Fix the errors to compile'
-        ) : (
-          'Nothing to compile yet'
-        )}
-      </span>
-    </a>
-  );
-}
-
-function DressCard({ project, hasErrors, latest }: { project: string; hasErrors: boolean; latest?: number }) {
   const r = readDress(project);
-  const s = r?.summary;
-  const changes = s ? (s.create ?? 0) + (s.update ?? 0) + (s.merge ?? 0) + (s.delete ?? 0) : 0;
   return (
-    <a className={`x-card x-dress${r ? '' : ' is-none'}`} href={href({ screen: 'export' })}>
-      <span className="x-k">
-        <Icon name="dress" size={14} /> Dress
-      </span>
-      {r && s ? (
-        <>
-          <span className="x-big">
-            <Icon name={s.conflict || r.blockers ? 'warn' : 'check'} size={16} className="x-st" />
-            {s.conflict ? plural(s.conflict, 'conflict') : r.blockers ? 'Blocked' : plural(changes, 'file change')}
-          </span>
-          <span className="x-sub">
-            Last plan on {r.where} · {ago(r.at)} · <span className="x-mono">#{shortHash(r.hash)}</span>
-          </span>
-        </>
-      ) : (
-        <>
-          <span className="x-big is-quiet">Not dressed yet</span>
-          <span className="x-sub">{hasErrors ? 'Fix the errors first, then plan a dress' : `Plan a dry run of ${latest ? `v${latest}` : 'the harness'} on a repo`}</span>
-        </>
-      )}
-    </a>
+    <p className="x-status">
+      <a href={href({ screen: 'compile' })} className={e ? 'is-err' : w ? 'is-warn' : 'is-ok'}>
+        <Icon name={e ? 'error' : w ? 'warn' : 'check'} size={14} />
+        {e ? plural(e, 'error') : w ? plural(w, 'warning') : 'No errors'}
+        {tree ? <span> · {plural(tree.files.length, 'file')}</span> : null}
+      </a>
+      <span aria-hidden>·</span>
+      <a href={href({ screen: 'export' })}>
+        {r ? (
+          <>
+            Last dry run on {r.where}, {ago(r.at)}
+            {tree && r.hash !== tree.hash ? ', an older harness' : ''}
+          </>
+        ) : (
+          'Dress a repo'
+        )}
+        <Icon name="arrow" size={12} />
+      </a>
+    </p>
   );
 }
 
@@ -211,148 +94,117 @@ function DressCard({ project, hasErrors, latest }: { project: string; hasErrors:
 function FirstRun({ doc }: { doc: WorkflowFile }) {
   const root = doc.workflows.find((w) => w.id === doc.root) ?? doc.workflows[0];
   return (
-    <section className="x-first" aria-labelledby="h-first">
-      <div className="x-ft">
-        <h2 id="h-first">An empty project</h2>
-        <p>Draw a workflow, give its steps agents from the Library, then compile it into files your coding agent runs.</p>
-      </div>
-      <ol className="x-moves">
-        <li>
-          <a href={root ? workflowHref(root.id) : href({ screen: 'workflow' })}>
-            <TypeIcon kind={{ entity: 'workflow' }} size={18} />
-            <span>
-              <b>Draw the workflow</b>
-              <span>Add blocks between the Trigger and the End</span>
-            </span>
-          </a>
-        </li>
-        <li>
-          <a href={href({ screen: 'library', tab: 'agent' })}>
-            <TypeIcon kind={{ entity: 'agent' }} size={18} />
-            <span>
-              <b>Add an agent</b>
-              <span>Who does the work in an Agent step</span>
-            </span>
-          </a>
-        </li>
-        <li>
-          <a href={href({ screen: 'compile' })}>
-            <Icon name="compile" size={18} />
-            <span>
-              <b>Compile</b>
-              <span>See the files each target gets</span>
-            </span>
-          </a>
-        </li>
-      </ol>
-    </section>
+    <ol className="x-moves" aria-label="Start here">
+      <li>
+        <a href={root ? workflowHref(root.id) : href({ screen: 'workflow' })}>
+          <TypeIcon kind={{ entity: 'workflow' }} size={16} />
+          <b>Draw the workflow</b>
+          <span>Add blocks between the Trigger and the End</span>
+        </a>
+      </li>
+      <li>
+        <a href={href({ screen: 'library', tab: 'agent' })}>
+          <TypeIcon kind={{ entity: 'agent' }} size={16} />
+          <b>Add an agent</b>
+          <span>Who does the work in an Agent step</span>
+        </a>
+      </li>
+      <li>
+        <a href={href({ screen: 'compile' })}>
+          <Icon name="compile" size={16} />
+          <b>Compile</b>
+          <span>See the files each target gets</span>
+        </a>
+      </li>
+    </ol>
   );
 }
 
-/* ───────── workflows ───────── */
+/* ───────── the gallery ───────── */
 
-function Workflows({ doc }: { doc: WorkflowFile }) {
-  const forest = useMemo(() => workflowForest(doc), [doc]);
+/** Every workflow once, in tree order: the ones people start, each followed by what it runs. */
+function galleryOf(doc: WorkflowFile): Array<{ node: ForestNode; unused: boolean }> {
+  const f = workflowForest(doc);
+  const out: Array<{ node: ForestNode; unused: boolean }> = [];
+  const seen = new Set<Slug>();
+  const walk = (n: ForestNode, unused: boolean) => {
+    if (seen.has(n.id)) return;
+    seen.add(n.id);
+    out.push({ node: n, unused });
+    if (!n.cycle) n.children.forEach((c) => walk(c, unused));
+  };
+  f.roots.forEach((n) => walk(n, false));
+  f.unused.forEach((n) => walk(n, true));
+  return out;
+}
+
+function Gallery({ doc, adding, done }: { doc: WorkflowFile; adding: boolean; done: () => void }) {
+  const cells = useMemo(() => galleryOf(doc), [doc]);
   const probs = problemsByWorkflow(useDiagnostics());
-  const [name, setName] = useState('');
-  const [adding, setAdding] = useState(false);
-  const wf = (id: Slug) => doc.workflows.find((w) => w.id === id)!;
   const ns = doc.harness.namespace ?? '';
   return (
-    <section className="x-wfs" aria-labelledby="h-wfs">
-      <div className="x-sh">
-        <h2 id="h-wfs">Workflows</h2>
-        <span className="x-count">{doc.workflows.length}</span>
-        {adding ? (
-          <form
-            className="x-add"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const n = name.trim();
-              if (!n) return;
-              edit((d) => void addWorkflow(d, n, true));
-              editor().getState().toast(`Added ${n}, with its own command.`);
-              setName('');
-              setAdding(false);
-            }}
-          >
-            <input className="fb-input" autoFocus value={name} placeholder="Workflow name" aria-label="New workflow name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setAdding(false)} />
-            <button type="submit" className="fb-btn is-small" disabled={!name.trim()}>
-              Add
-            </button>
-          </form>
-        ) : (
-          <button type="button" className="fb-btn is-small is-quiet x-new" onClick={() => setAdding(true)}>
-            <Icon name="add" size={14} /> New workflow
-          </button>
-        )}
-      </div>
-      <ul className="x-roots">
-        {forest.roots.map((n) => (
-          <li key={n.id}>
-            <WorkflowCard node={n} wf={wf(n.id)} big probs={probs.get(n.id)} command={n.commands.length ? n.commands.map((c) => `/${ns}${c}`).join(' ') : undefined} />
-            {n.children.length ? <SubList nodes={n.children} wf={wf} probs={probs} /> : null}
+    <ul className="x-gallery" aria-label="Workflows">
+      {cells.map(({ node, unused }) => {
+        const wf = doc.workflows.find((w) => w.id === node.id)!;
+        const where = node.commands.length ? node.commands.map((c) => `/${ns}${c}`).join(' ') : unused ? 'Not used' : node.usedIn.length > 1 ? `In ${node.usedIn.length} workflows` : node.usedIn[0] ? `In ${node.usedIn[0]}` : undefined;
+        return (
+          <li key={node.id}>
+            <WorkflowCard node={node} wf={wf} where={where} mono={!!node.commands.length} probs={probs.get(node.id)} />
           </li>
-        ))}
-      </ul>
-      {forest.unused.length ? (
-        <div className="x-unused">
-          <h3>Not used</h3>
-          <p className="x-lead">No workflow runs these as a block, so they never run.</p>
-          <SubList nodes={forest.unused} wf={wf} probs={probs} flat />
-        </div>
-      ) : null}
-    </section>
-  );
-}
-
-function SubList({ nodes, wf, probs, flat }: { nodes: ForestNode[]; wf: (id: Slug) => Workflow; probs: Map<Slug, { errors: number; warnings: number }>; flat?: boolean }) {
-  // Every sub-workflow under its caller, grandchildren indented once more.
-  const rows: ForestNode[] = [];
-  const walk = (n: ForestNode) => {
-    rows.push(n);
-    if (!n.cycle) n.children.forEach(walk);
-  };
-  nodes.forEach(walk);
-  const base = rows[0]?.depth ?? 0;
-  return (
-    <ul className={`x-subs${flat ? ' is-flat' : ''}`}>
-      {rows.map((n) => (
-        <li key={n.path.join('/')} style={{ ['--d' as string]: n.depth - base }}>
-          <WorkflowCard node={n} wf={wf(n.id)} probs={probs.get(n.id)} />
+        );
+      })}
+      {adding ? (
+        <li>
+          <NewWorkflow done={done} />
         </li>
-      ))}
+      ) : null}
     </ul>
   );
 }
 
-function WorkflowCard({ node, wf, big, probs, command }: { node: ForestNode; wf: Workflow; big?: boolean; probs?: { errors: number; warnings: number } | undefined; command?: string | undefined }) {
-  const blocks = wf.steps.length;
-  const agents = new Set(wf.steps.flatMap((s) => (s.kind === 'agent' && s.agent ? [s.agent] : []))).size;
+function NewWorkflow({ done }: { done: () => void }) {
+  const [name, setName] = useState('');
   return (
-    <div className={`x-wfc${big ? ' is-big' : ''}`}>
-      <a className="x-open" href={workflowHref(node.id, node.path.slice(0, -1))} aria-label={`Open ${node.name} on the canvas`}>
+    <form
+      className="x-card x-add"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const n = name.trim();
+        if (!n) return;
+        edit((d) => void addWorkflow(d, n, true));
+        editor().getState().toast(`Added ${n}, with its own command.`);
+        done();
+      }}
+    >
+      <input className="fb-input" autoFocus value={name} placeholder="Workflow name" aria-label="New workflow name" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && done()} />
+      <span className="x-row">
+        <Button kind="primary" small type="submit" disabled={!name.trim()}>
+          Add
+        </Button>
+        <Button kind="quiet" small onClick={done}>
+          Cancel
+        </Button>
+      </span>
+    </form>
+  );
+}
+
+function WorkflowCard({ node, wf, where, mono, probs }: { node: ForestNode; wf: Workflow; where?: string | undefined; mono: boolean; probs?: { errors: number; warnings: number } | undefined }) {
+  const blocks = wf.steps.length;
+  return (
+    <div className="x-card">
+      <a className="x-open" href={workflowHref(node.id, node.path.slice(0, -1))} aria-label={`Open ${node.name}`}>
         <span className="x-pic">
-          <MiniGraph workflow={wf} height={big ? 112 : 56} width={big ? 560 : 220} labels={big} label={`${node.name}: ${plural(blocks, 'block')}`} />
+          <MiniGraph workflow={wf} height={96} width={360} label={`${node.name}: ${plural(blocks, 'block')}`} />
         </span>
-        <span className="x-meta">
-          <TypeIcon kind={big ? { entity: 'workflow' } : { step: 'workflow' }} size={big ? 16 : 14} />
-          <span className="x-name">{node.name}</span>
-          {probs?.errors ? (
-            <span className="x-pb is-err" title={plural(probs.errors, 'error')}>
-              <Icon name="error" size={11} /> {probs.errors}
-            </span>
-          ) : probs?.warnings ? (
-            <span className="x-pb is-warn" title={plural(probs.warnings, 'warning')}>
-              <Icon name="warn" size={11} /> {probs.warnings}
-            </span>
-          ) : null}
-          <span className="x-facts">
-            {command ? <code>{command}</code> : null}
-            <span>{plural(blocks, 'block')}</span>
-            {agents ? <span>{plural(agents, 'agent')}</span> : null}
-            {!big && node.usedIn.length > 1 ? <span title={`Runs as a block in ${node.usedIn.join(', ')}`}>in {node.usedIn.length} workflows</span> : null}
-          </span>
+        <span className="x-name">
+          <TypeIcon kind={node.started ? { entity: 'workflow' } : { step: 'workflow' }} size={16} />
+          {node.name}
+        </span>
+        <span className="x-sub">
+          {where ? mono ? <code>{where}</code> : <span>{where}</span> : null}
+          <span>{plural(blocks, 'block')}</span>
+          {probs?.errors ? <span className="is-err">{plural(probs.errors, 'error')}</span> : probs?.warnings ? <span className="is-warn">{plural(probs.warnings, 'warning')}</span> : null}
         </span>
       </a>
       <CardMenu node={node} wf={wf} />
@@ -425,79 +277,3 @@ function CardMenu({ node, wf }: { node: ForestNode; wf: Workflow }) {
     </div>
   );
 }
-
-/* ───────── Library at a glance ───────── */
-
-function LibraryGlance({ doc }: { doc: WorkflowFile }) {
-  const uses = useMemo(() => usesOf(doc), [doc]);
-  return (
-    <section className="x-lib" aria-labelledby="h-lib">
-      <div className="x-sh">
-        <h2 id="h-lib">
-          <a href={href({ screen: 'library', tab: 'agent' })}>Library</a>
-        </h2>
-      </div>
-      <ul>
-        {KINDS.map((k) => {
-          const items = [...doc.library[COLLECTION[k]]].map((e) => e.name).sort((a, b) => (uses.get(`${k}:${b}`) ?? 0) - (uses.get(`${k}:${a}`) ?? 0));
-          const top = items.slice(0, 3);
-          return (
-            <li key={k}>
-              <a className="x-lk" href={href({ screen: 'library', tab: k })}>
-                <TypeIcon kind={{ entity: k }} size={14} />
-                <span className="x-t">{ENTITY[k].plural}</span>
-                <span className="x-n">{items.length}</span>
-              </a>
-              <span className="x-chips">
-                {top.map((n) => (
-                  <Chip key={n} kind={k} name={n} />
-                ))}
-                {items.length > top.length ? (
-                  <a className="x-more" href={href({ screen: 'library', tab: k })}>
-                    +{items.length - top.length}
-                  </a>
-                ) : null}
-                {!items.length ? <span className="x-none">None yet</span> : null}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    </section>
-  );
-}
-
-/* ───────── recent versions ───────── */
-
-function RecentVersions() {
-  const list = useVersions();
-  const shown = list.slice(0, 5);
-  return (
-    <section className="x-vers" aria-labelledby="h-vers">
-      <div className="x-sh">
-        <h2 id="h-vers">
-          <a href={href({ screen: 'versions' })}>Versions</a>
-        </h2>
-        <span className="x-count">{list.length}</span>
-      </div>
-      <ol className="fb-vtl">
-        {shown.map((v, i) => (
-          <li key={v.id} className={i === 0 ? 'is-latest' : undefined}>
-            <a href={versionHref(v.n)}>
-              <span className="x-dot" aria-hidden />
-              <span className="x-vn">v{v.n}</span>
-              <span className="x-note">{v.note}</span>
-              <span className="x-when">{ago(v.at)}</span>
-            </a>
-          </li>
-        ))}
-      </ol>
-      {list.length > shown.length ? (
-        <a className="fb-link x-all" href={href({ screen: 'versions' })}>
-          All {list.length} versions
-        </a>
-      ) : null}
-    </section>
-  );
-}
-

@@ -134,3 +134,36 @@ describe('compile → dress → undress', () => {
     expect(r.out[1]).toMatch(/^ERROR/);
   });
 });
+
+describe('doctor', () => {
+  it('names the dressed targets, checks each CLI and runs fb.sh preflight', () => {
+    const repo = join(TMP, 'doctor');
+    mkdirSync(repo);
+    git(repo, 'init', '-q');
+    writeFileSync(join(repo, 'README.md'), '# r\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', 'init');
+    expect(fb('doctor', repo)).toMatchObject({ code: 1, err: [expect.stringMatching(/is not dressed/)] });
+    expect(fb('dress', join(ROOT, 'fixtures/pad-like/workflow.targets.json'), repo, '--target', 'pi', '--apply', '--set', 'test_command=npm test').code).toBe(0);
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', 'dressed');
+    const bin = join(TMP, 'doctor-bin');
+    mkdirSync(bin);
+    writeFileSync(join(bin, 'pi'), '#!/bin/sh\necho 1.7.0\n', { mode: 0o755 });
+    const path = process.env.PATH;
+    if (process.platform !== 'win32') process.env.PATH = `${bin}:${path ?? ''}`;
+    try {
+      const r = fb('doctor', repo, '--json');
+      const v = JSON.parse(r.out.join('\n')) as { ok: boolean; targets: string[]; clis: Array<{ target: string; ok: boolean; version?: string }>; preflight: { ok: boolean } };
+      expect(v.targets).toEqual(['pi']);
+      expect(v.preflight.ok).toBe(true);
+      if (process.platform !== 'win32') {
+        expect(v.clis).toEqual([expect.objectContaining({ target: 'pi', ok: true, version: '1.7.0' })]);
+        expect(r.code).toBe(0);
+        expect(fb('doctor', repo).out.slice(0, 2)).toEqual(['Dressed for: pi', `ok    pi: pi 1.7.0`]);
+      }
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+});

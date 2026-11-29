@@ -2,8 +2,9 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
+import { compile } from '@flowbench/core';
 import { KIT } from '../src/index.js';
-import { cleanTemps, fb, git, gitRepo, harnessDir, run, writeFile } from './helpers.js';
+import { FB, IS_WINDOWS, REPO_ROOT, cleanTemps, fb, git, gitRepo, harnessDir, run, writeFile } from './helpers.js';
 
 afterAll(cleanTemps);
 
@@ -194,5 +195,35 @@ describe('install.sh', () => {
     expect(git(t, 'diff', '--stat', before).out).toBe('');
     expect(readFileSync(join(t, '.claude/settings.json'), 'utf8')).toBe(USER_SETTINGS);
     expect(existsSync(join(t, '.flowbench'))).toBe(false);
+  });
+});
+
+describe('preflight per target', () => {
+  const src = JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/pad-like/workflow.targets.json'), 'utf8')) as unknown;
+  const r = compile(src, { kit: KIT, compilerVersion: '0.1.0', targets: ['codex', 'pi'] });
+  const h = harnessDir(r.tree!);
+
+  it('checks each exec target\'s launcher and permission file, warns about its CLI and trust, and skips settings.json without Claude', () => {
+    const t = gitRepo({ 'README.md': '# t\n' });
+    const d = install(h, t, '--apply', '--set', 'test_command=npm test');
+    expect(d.code, d.out + d.err).toBe(0);
+    git(t, 'add', '-A');
+    git(t, 'commit', '-q', '-m', 'dressed');
+    const p = fb(t, 'preflight');
+    expect(p.last, p.out).toBe('PREFLIGHT OK');
+    expect(p.lines).toContain('ok    targets: codex pi');
+    expect(p.lines).toContain('ok    codex: launcher .flowbench/targets/codex/launch.sh');
+    expect(p.lines).toContain('ok    pi: permissions .pi/extensions/flowbench-guard.ts');
+    expect(p.out).not.toMatch(/settings/);
+    expect(p.lines.filter((l) => /^WARN {2}(codex|pi): .* trusted project/.test(l))).toHaveLength(2);
+    if (!IS_WINDOWS) {
+      const bare = run('bash', [FB, 'preflight'], t, { PATH: '/usr/bin:/bin' });
+      expect(bare.out).toMatch(/WARN {2}codex: the codex CLI is not on PATH/);
+      expect(bare.last).toBe('PREFLIGHT OK');
+    }
+    rmSync(join(t, '.flowbench/targets/pi/launch.sh'));
+    const broken = fb(t, 'preflight');
+    expect(broken.out).toMatch(/FAIL {2}pi: the launcher .flowbench\/targets\/pi\/launch.sh is missing/);
+    expect(broken.last).toMatch(/^PREFLIGHT FAILED/);
   });
 });

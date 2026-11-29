@@ -11,6 +11,7 @@ export const USAGE = `Usage:
   flowbench undress  <repo> [--apply] [--force] [--json]
   flowbench diff     <a> <b> [--target t,...] [--json]   a, b = workflow.json or harness dir
   flowbench diff     <a> --repo <repo>                   same as dress <a> <repo> (a dry run)
+  flowbench doctor   <repo> [--json]                     each dressed target's CLI, then fb.sh preflight
 
 --target picks the coding agents to compile for: claude, codex, pi (default: the workflow's
 harness.targets, else claude). dress and undress are dry runs unless you pass --apply.
@@ -33,11 +34,12 @@ export type Command =
   | { cmd: 'compile'; file: string; out: string; force: boolean; json: boolean; targets?: string[] }
   | ({ cmd: 'dress'; harness: string; target: string } & DressFlags)
   | ({ cmd: 'undress'; target: string } & Omit<DressFlags, 'set' | 'targets'>)
-  | { cmd: 'diff'; a: string; b: string; json: boolean; targets?: string[] };
+  | { cmd: 'diff'; a: string; b: string; json: boolean; targets?: string[] }
+  | { cmd: 'doctor'; target: string; json: boolean };
 
 export class UsageError extends Error {}
 
-const COMMANDS = ['validate', 'compile', 'dress', 'undress', 'diff'] as const;
+const COMMANDS = ['validate', 'compile', 'dress', 'undress', 'diff', 'doctor'] as const;
 
 const OPTIONS = {
   json: { type: 'boolean' },
@@ -58,6 +60,7 @@ const OPTIONS = {
 const ALLOWED: Record<(typeof COMMANDS)[number], ReadonlyArray<keyof typeof OPTIONS>> = {
   validate: ['json', 'target'],
   compile: ['out', 'force', 'json', 'target'],
+  doctor: ['json'],
   dress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'set', 'harness', 'json', 'target'],
   undress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'json'],
   diff: ['target', 'repo', 'json'],
@@ -138,6 +141,9 @@ export function parseCommand(argv: string[]): Command {
         allowDirty: !!o['allow-dirty'],
         noGit: !!o['no-git'],
       };
+    case 'doctor':
+      if (p.length !== 1) count('doctor', p.length, 'one dressed repo');
+      return { cmd, target: p[0]!, json };
     case 'diff': {
       // `diff <a> --target <repo>` (one harness) is the older spelling of --repo
       const repo = o.repo ?? (p.length === 1 ? o.target : undefined);

@@ -1160,9 +1160,18 @@ cmd_preflight() {
 $(values "$m" '^scripts[.][0-9]+[.]file$')
 EOF
 
-  # every manifest permission is in .claude/settings.json (literal match)
-  local list rule have
-  if [ ! -f "$FB_TOP/.claude/settings.json" ]; then
+  # the targets this repo is dressed for (lock v2 "targets"; a v1 lock is Claude's)
+  local targets t
+  targets="$(values "$lock" '^targets[.][0-9]+$' | tr '\n' ' ')"
+  [ -n "${targets% }" ] || targets="claude"
+  ok "targets: ${targets% }"
+
+  # every manifest permission is in .claude/settings.json (literal match), when Claude is a target
+  local list rule have claude=0
+  case " $targets " in *" claude "*) claude=1 ;; esac
+  if [ "$claude" -eq 0 ]; then
+    :
+  elif [ ! -f "$FB_TOP/.claude/settings.json" ]; then
     bad "settings: .claude/settings.json is missing. Dress the repo again."
   else
     for list in allow ask deny; do
@@ -1177,6 +1186,29 @@ $(values "$m" "^permissions[.]${list}[.][0-9]+\$")
 EOF
     done
   fi
+
+  # each exec target: its launcher and permission file, its CLI, the trust it needs
+  for t in $targets; do
+    case "$t" in
+      claude) continue ;;
+      codex) f=".codex/rules/flowbench.rules" ;;
+      pi) f=".pi/extensions/flowbench-guard.ts" ;;
+      *) bad "target: \"$t\" is not a target this kit knows. Dress the repo again."; continue ;;
+    esac
+    if [ -f "$FB_DIR/targets/$t/launch.sh" ]; then ok "$t: launcher .flowbench/targets/$t/launch.sh"
+    else bad "$t: the launcher .flowbench/targets/$t/launch.sh is missing, so fb.sh dispatch cannot start its agents. Dress the repo again."
+    fi
+    if [ -f "$FB_TOP/$f" ]; then ok "$t: permissions $f"
+    else bad "$t: $f is missing, so the harness's permissions are not enforced on $t. Dress the repo again."
+    fi
+    if command -v "$t" >/dev/null 2>&1; then ok "$t: $(command -v "$t")"
+    else warn "$t: the $t CLI is not on PATH, so its agent steps cannot run here. Install it ($([ "$t" = codex ] && printf 'npm install -g @openai/codex' || printf 'npm install -g @earendil-works/pi-coding-agent'))."
+    fi
+    case "$t" in
+      codex) warn "codex: Codex loads .codex/rules and .codex/hooks.json only in a trusted project: trust this folder when Codex asks. fb.sh dispatch starts codex exec, which needs the network: approve it outside the sandbox when Codex asks." ;;
+      pi) warn "pi: Pi loads .pi/ (the guard extension, the prompts) only in a trusted project: trust this folder when Pi asks. Headless agent steps pass -a themselves." ;;
+    esac
+  done
 
   # every target param is set in config.env
   cfg="$(config_file)"

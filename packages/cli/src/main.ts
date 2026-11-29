@@ -3,7 +3,8 @@
  * run(argv, io) returns the exit code: 0 ok, 1 errors / conflicts / blockers / differences, 2 usage.
  */
 import { resolve } from 'node:path';
-import { compile, diffTrees, hasErrors, planDress, planIsNoop, planUndress, validate } from '@flowbench/core';
+import { spawnSync } from 'node:child_process';
+import { compile, diffTrees, hasErrors, normalizeLock, planDress, planIsNoop, planUndress, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { Diagnostic, DressOptions, FileTree } from '@flowbench/schema';
@@ -36,6 +37,38 @@ export function run(argv: string[], io: IO = stdio): number {
     io.err(e.message);
     return e.code;
   }
+}
+
+const CLI_OF: Record<string, { bin: string; install: string }> = {
+  claude: { bin: 'claude', install: 'npm install -g @anthropic-ai/claude-code' },
+  codex: { bin: 'codex', install: 'npm install -g @openai/codex' },
+  pi: { bin: 'pi', install: 'npm install -g @earendil-works/pi-coding-agent' },
+};
+
+/** `flowbench doctor <repo>`: the dressed targets (from the lock), each one's CLI and version,
+ *  then the repo's own `fb.sh preflight`. Exit 1 when preflight fails or a CLI is missing. */
+function doctor(repo: string, asJson: boolean, io: IO): number {
+  const snap = readTarget(repo);
+  if (!snap.lock) throw new InputError(`${repo} is not dressed: there is no .flowbench/lock.json. Dress it first (flowbench dress <harness> ${repo} --apply).`, 1);
+  const targets = normalizeLock(snap.lock).targets;
+  const clis = targets.map((t) => {
+    const c = CLI_OF[t];
+    const v = c ? spawnSync(c.bin, ['--version'], { encoding: 'utf8', shell: process.platform === 'win32' }) : undefined;
+    const ok = !!v && v.status === 0;
+    return { target: t, cli: c?.bin ?? t, ok, version: ok ? (v!.stdout || v!.stderr).trim().split('\n')[0]! : undefined, install: c?.install };
+  });
+  const pf = spawnSync('bash', ['.flowbench/bin/fb.sh', 'preflight'], { cwd: repo, encoding: 'utf8' });
+  const lines = (pf.stdout ?? '').split(/\r?\n/).filter(Boolean);
+  const preflightOk = lines.at(-1) === 'PREFLIGHT OK';
+  const ok = preflightOk && clis.every((x) => x.ok);
+  if (asJson) json(io, { ok, targets, clis, preflight: { ok: preflightOk, lines } });
+  else {
+    io.out(`Dressed for: ${targets.join(', ')}`);
+    for (const x of clis) io.out(x.ok ? `ok    ${x.target}: ${x.cli} ${x.version}` : `FAIL  ${x.target}: ${x.cli} is not on PATH. Install it: ${x.install}`);
+    for (const l of lines) io.out(l);
+    if (pf.status === null) io.out('FAIL  bash is not on PATH, so fb.sh preflight could not run.');
+  }
+  return ok ? 0 : 1;
 }
 
 /** Print the diagnostics that stopped a compile (summary line first) and return 1. */
@@ -131,6 +164,9 @@ function exec(c: Command, io: IO): number {
       else say(`Undressed ${c.target}: ${plan.harness.name} ${plan.harness.version} is removed.`);
       return conflicts ? 1 : 0;
     }
+
+    case 'doctor':
+      return doctor(resolve(c.target), c.json, io);
 
     case 'diff': {
       const a = loadTree(c.a, c.targets);

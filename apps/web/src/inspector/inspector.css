@@ -76,9 +76,9 @@
 .fb-connect legend { font-size: 12px; font-weight: 600; color: var(--fg-2); margin-bottom: 4px; padding: 0; }
 .fb-connect .x-acts { display: flex; gap: 6px; }
 .fb-connect .x-more { align-self: flex-start; font-size: 12px; margin-top: 2px; }
-.fb-connect .x-opt, .fb-kinds .x-opt { display: grid; grid-template-columns: 18px 1fr; column-gap: 6px; align-items: center; padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
+.fb-connect .x-opt, .fb-kinds .x-opt { display: grid; grid-template-columns: 18px 1fr; column-gap: 6px; align-items: start; padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 12px; }
 .fb-connect .x-opt:hover, .fb-kinds .x-opt:hover { background: var(--bg-hover); }
-.fb-connect .x-opt input, .fb-kinds .x-opt input { margin: 0; accent-color: var(--fg); }
+.fb-connect .x-opt input, .fb-kinds .x-opt input { margin: 3px 0 0; accent-color: var(--fg); }
 .fb-connect .x-main, .fb-kinds .x-main { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap; color: var(--fg); }
 .fb-connect .x-main code { font-size: 12px; }
 .fb-connect .x-why, .fb-kinds .x-why { grid-column: 2; color: var(--fg-3); font-size: 12px; line-height: 1.35; }

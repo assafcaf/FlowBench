@@ -1,0 +1,212 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "review-loop",
+    "version": "0.1.0",
+    "description": "Turn a request into a tested change that a human approves."
+  },
+  "params": [],
+  "library": {
+    "agents": [
+      {
+        "name": "coder",
+        "description": "Makes a small, tested code change",
+        "system": "You make the smallest change that does what the request asks, with a test for it.",
+        "model": "sonnet",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Edit",
+          "Write",
+          "Bash"
+        ]
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "request",
+        "description": "What to change, in words",
+        "format": "markdown"
+      },
+      {
+        "name": "change",
+        "description": "The code change",
+        "format": "diff"
+      },
+      {
+        "name": "report",
+        "description": "Why the tests failed",
+        "format": "markdown"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "run-tests",
+        "description": "Runs the tests; exit 0 = pass",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nnpm test\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Review loop",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "review-loop",
+          "argumentHint": "<request>",
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ]
+        },
+        {
+          "id": "code",
+          "kind": "agent",
+          "name": "Code",
+          "agent": "coder",
+          "task": "Make the change the request asks for. If a test report comes back, fix what it names.",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "doneWhen": [
+            {
+              "text": "The tests pass",
+              "judgedBy": "tests"
+            },
+            {
+              "text": "A human approves the change",
+              "judgedBy": "approve"
+            }
+          ]
+        },
+        {
+          "id": "tests",
+          "kind": "check",
+          "name": "Tests pass?",
+          "script": "run-tests"
+        },
+        {
+          "id": "approve",
+          "kind": "gate",
+          "name": "Approve change",
+          "question": "Ship this change?",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "code",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "code",
+            "port": "change"
+          },
+          "to": {
+            "step": "tests",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "tests",
+            "port": "pass"
+          },
+          "to": {
+            "step": "approve",
+            "port": "change"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "loop",
+          "from": {
+            "step": "tests",
+            "port": "fail"
+          },
+          "to": {
+            "step": "code",
+            "port": "request"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "approve",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "change"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "loop",
+          "from": {
+            "step": "approve",
+            "port": "reject"
+          },
+          "to": {
+            "step": "code",
+            "port": "request"
+          },
+          "maxAttempts": 2
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

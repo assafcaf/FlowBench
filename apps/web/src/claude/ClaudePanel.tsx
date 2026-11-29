@@ -337,7 +337,7 @@ export function ClaudeToggle() {
   return (
     <button
       type="button"
-      className={`fb-btn is-quiet is-small fb-ctog${open ? ' is-on' : ''}`}
+      className={`fb-btn is-quiet is-md fb-ctog${open ? ' is-on' : ''}`}
       aria-pressed={open}
       aria-busy={running || undefined}
       title="Assistant"

@@ -11,7 +11,7 @@
  * alone. While drafting, the menu lists what changed (each a link to it), Discard draft last. The
  * harness version (semver) is not named here: it lives in Project settings and Compile.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { changeCount, draftChanges, type DraftChange } from '../store/persist';
 import { entityHref, href, isEditable, stepHref, wireHref, workflowHref } from '../store/route';
@@ -19,6 +19,8 @@ import type { EntityKind } from '../ui/types';
 import { COLLECTION } from '../ui/types';
 import { openAsDraft, useVersions, versions } from '../store/versions';
 import { Icon } from '../ui/Icon';
+import { Button } from '../ui/controls';
+import { useMenuKeys } from '../ui/Menu';
 import { DISCARD_DRAFT, draftWords, EDIT, SAVE_VERSION, versionWord } from '../ui/stateWords';
 import { useChat } from './chat';
 
@@ -107,21 +109,6 @@ function useMenu(): [boolean, (v: boolean) => void, RefObject<HTMLDivElement | n
   return [open, setOpen, box];
 }
 
-/** Arrow keys, Home/End and Escape for a menu button's popup (APG menu button). */
-function menuKeys(e: RKeyboardEvent<HTMLElement>, close: () => void) {
-  const items = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
-  const i = items.indexOf(document.activeElement as HTMLElement);
-  const go = (j: number) => {
-    e.preventDefault();
-    items[(j + items.length) % items.length]?.focus();
-  };
-  if (e.key === 'ArrowDown') go(i + 1);
-  else if (e.key === 'ArrowUp') go(i - 1);
-  else if (e.key === 'Home') go(0);
-  else if (e.key === 'End') go(items.length - 1);
-  else if (e.key === 'Escape' || e.key === 'Tab') close();
-}
-
 /** The header's version chip and the lock.
  *  Saved: "vN ▾" and one Edit button. Drafting: "Draft · n changes ▾" and Undo / Redo.
  *  The chip's menu, saved: the versions (Open as draft) and All versions. Drafting: what changed,
@@ -148,6 +135,7 @@ export function VersionControls() {
     setOpen(false);
     chip.current?.focus();
   };
+  const keys = useMenuKeys(close);
   if (!editable)
     return (
       <span className={`fb-vword${draft ? ' is-draft' : ''}`} data-vstate={draft ? 'draft' : 'saved'}>
@@ -162,7 +150,7 @@ export function VersionControls() {
           <Icon name="menu" size={12} className="x-caret" />
         </button>
         {open ? (
-          <div className="x-pop" role="menu" aria-label={draft ? 'Draft' : 'Versions'} ref={pop} onKeyDown={(e) => menuKeys(e, close)}>
+          <div className="x-pop" role="menu" aria-label={draft ? 'Draft' : 'Versions'} ref={pop} onKeyDown={keys}>
             {draft ? (
               <>
                 {changes.length ? (
@@ -234,17 +222,18 @@ export function VersionControls() {
       </div>
       {draft ? (
         <div className="fb-undo">
-          <button type="button" className="fb-btn is-quiet is-small" disabled={!canUndo} onClick={() => editor().getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
+          <button type="button" className="fb-btn is-quiet is-md is-icon" disabled={!canUndo} onClick={() => editor().getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
             <Icon name="undo" />
           </button>
-          <button type="button" className="fb-btn is-quiet is-small" disabled={!canRedo} onClick={() => editor().getState().redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+          <button type="button" className="fb-btn is-quiet is-md is-icon" disabled={!canRedo} onClick={() => editor().getState().redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
             <Icon name="redo" />
           </button>
         </div>
       ) : (
-        <button
-          type="button"
-          className="fb-btn is-small x-edit"
+        <Button
+          kind="ghost"
+          size="md"
+          className="x-edit"
           onClick={() => {
             startEdit();
             // The Edit button goes away; focus lands on the draft chip that replaces it.
@@ -252,7 +241,7 @@ export function VersionControls() {
           }}
         >
           {EDIT}
-        </button>
+        </Button>
       )}
     </div>
   );

@@ -1,20 +1,24 @@
 /**
- * Wires drawn by connection kind (docs/03 §4.3): handoff solid + filled arrow; dispatch heavy +
- * fan; message dashed, open circle at the start, open arrow, envelope; after dotted + open
- * arrow, no label; loop dashed over the row, "↺ ≤n tries". The artifact chip sits mid-wire.
+ * Wires drawn by connection kind (docs/03 §4.3), round 3: the line says the kind, and words appear
+ * only where they carry something.
+ * - hand-off solid + filled arrow; dispatch heavy + fan, "|||×n"; message dashed, open circle at
+ *   the start, open arrow, envelope; after dotted + open arrow;
+ * - a loop is one dashed arc back over the blocks it joins, with "≤n tries" inline;
+ * - a wire from a reject / fail outcome is the one drawn in colour;
+ * - the artifact type shows as text on hover or selection, never as a box on every wire;
+ * - a hovered wire shows a "+" at its middle that puts a block on it (n8n).
  */
 import { BaseEdge, EdgeLabelRenderer, EdgeToolbar, getSmoothStepPath, type EdgeProps } from '@xyflow/react';
 import { createContext, memo, useContext } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { editThen } from '../ui/editGate';
 import { Icon } from '../ui/Icon';
-import { ICON } from '../ui/icons';
 import { WIRE } from '../ui/types';
 import { quickOnWire, setWireKind } from './actions';
 import { WireGlyph } from './WireGlyph';
-import { openChipAt, RefChip } from './RefChip';
 import type { WireData, WireEdge } from './derive';
-import { rounded, type WireIn, type WireRoute } from './route';
+import { rounded, type Pt, type WireIn, type WireRoute } from './route';
+import { hoverWire, useCanvasUi } from './ui';
 
 /** Marker ids defined once in <WireMarkers/>. */
 const END: Record<string, string> = {
@@ -25,139 +29,138 @@ const END: Record<string, string> = {
   loop: 'url(#fb-arrow)',
 };
 
-/** A wire that goes back: leaves right, runs at `y` (over or under the row), enters from the left. */
-function aroundPath(sx: number, sy: number, tx: number, ty: number, y: number): { d: string; lx: number; ly: number } {
-  const out = sx + 18;
-  const inn = tx - 18;
-  return { d: rounded([[sx, sy], [out, sy], [out, y], [inn, y], [inn, ty], [tx, ty]]), lx: (out + inn) / 2, ly: y };
+/** A loop: one arc from the decision back over the row into the block it retries. Its peak is at
+ *  `y`; the label sits on the peak. */
+export function loopArc(sx: number, sy: number, tx: number, ty: number, y: number): { d: string; lx: number; ly: number } {
+  const k = 56;
+  // Control points so the curve's middle (t = 0.5) touches y.
+  const cy = (y - (sy + ty) / 8) * (4 / 3) - 0.0;
+  const c1: Pt = [sx + k, cy];
+  const c2: Pt = [tx - k, cy];
+  return { d: `M ${sx} ${sy} C ${c1[0]} ${c1[1]}, ${c2[0]} ${c2[1]}, ${tx} ${ty}`, lx: (sx + tx) / 2, ly: y };
 }
 
 /** Routes computed by the canvas for every wire (route.ts), so labels never collide. */
 export const RoutesContext = createContext<Map<string, WireRoute>>(new Map());
 
-/** Label sizes the router plans with (flow px). */
+/** Label sizes the router plans with (flow px): only the marks that are always shown. */
 export function labelSize(d: WireData): WireIn['label'] {
-  if (d.kind === 'after') return undefined;
-  const h = 24;
-  if (d.kind === 'loop') return { full: 92, compact: 92, h };
-  const extra = (d.kind === 'message' ? 20 : 0) + (d.kind === 'dispatch' ? 42 : 0);
-  if (!d.artifact) return extra ? { full: extra + 8, compact: extra + 8, h } : undefined;
-  // The name shows when it adds something: not when it repeats the port the wire leaves.
-  const compact = 28 + extra;
-  return { full: d.artifact === d.conn.from.port ? compact : Math.round(d.artifact.length * 7.4 + 34 + extra), compact, h };
+  if (d.kind === 'message') return { full: 28, compact: 28, h: 20 };
+  if (d.kind === 'dispatch') return { full: (d.conn.fanOut ?? 1) > 1 ? 44 : 80, compact: 44, h: 20 };
+  return undefined;
+}
+
+/** The middle of the longest horizontal stretch (else the longest one): where "+" and the type go. */
+function midOf(pts: Pt[]): Pt {
+  const segs = pts.slice(1).map((p, i) => [pts[i]!, p] as const);
+  const len = (s: readonly [Pt, Pt]) => Math.abs(s[1][0] - s[0][0]) + Math.abs(s[1][1] - s[0][1]);
+  const flat = segs.filter((s) => Math.abs(s[0][1] - s[1][1]) < 0.5);
+  const [a, b] = (flat.length ? flat : segs).reduce((m, s) => (len(s) > len(m) ? s : m));
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 }
 
 function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<WireEdge>) {
-  if (!data) return null;
-  const { kind, artifact, conn, errors, around, lane } = data;
+  const hovered = useCanvasUi((s) => s.hover === id);
   const planned = useContext(RoutesContext).get(id);
+  if (!data) return null;
+  const { kind, artifact, conn, errors, around, lane, no } = data;
   let path: string;
   let lx: number;
   let ly: number;
-  let compact = false;
-  let hidden = false;
-  if (planned) {
-    path = rounded(planned.pts, 10);
-    if (planned.label) {
-      lx = planned.label.x;
-      ly = planned.label.y;
-      compact = planned.label.compact || artifact === conn.from.port;
-    } else {
-      // No free room: shown only while the wire is selected, on its longest stretch.
-      hidden = true;
-      const segs = planned.pts.slice(1).map((p, i) => [planned.pts[i]!, p] as const);
-      const [a, b] = segs.reduce((m, s) => (Math.hypot(s[1][0] - s[0][0], s[1][1] - s[0][1]) > Math.hypot(m[1][0] - m[0][0], m[1][1] - m[0][1]) ? s : m));
-      lx = (a[0] + b[0]) / 2;
-      ly = (a[1] + b[1]) / 2;
-    }
-  } else if (around !== undefined || kind === 'loop') {
-    const p = aroundPath(sourceX, sourceY, targetX, targetY, around ?? Math.min(sourceY, targetY) - 60);
+  let mid: Pt;
+  const showMark = true;
+  if (kind === 'loop') {
+    const p = loopArc(sourceX, sourceY, targetX, targetY, around ?? Math.min(sourceY, targetY) - 60);
     path = p.d;
     lx = p.lx;
     ly = p.ly;
+    mid = [lx, ly];
+  } else if (planned) {
+    path = rounded(planned.pts, 10);
+    mid = midOf(planned.pts);
+    if (planned.label) {
+      lx = planned.label.x;
+      ly = planned.label.y;
+    } else {
+      // No free room: the mark still shows on the wire's middle (×n and ✉ say the kind).
+      [lx, ly] = mid;
+    }
   } else {
-    const mid = (sourceX + targetX) / 2 + lane;
-    const [d, x, y] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 10, offset: 18, centerX: Math.min(Math.max(mid, sourceX + 14), targetX - 14) });
+    const c = (sourceX + targetX) / 2 + lane;
+    const [d, x, y] = getSmoothStepPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, borderRadius: 10, offset: 18, centerX: Math.min(Math.max(c, sourceX + 14), targetX - 14) });
     path = d;
     lx = x;
     ly = y;
-    compact = Math.abs(targetX - sourceX) < 100;
+    mid = [x, y];
   }
-  const cls = ['fb-wire', `w-${kind}`, selected ? 'is-sel' : '', errors ? 'is-err' : ''].filter(Boolean).join(' ');
+  // "+" never sits on the always-shown mark: it moves along the wire past it.
+  const plus: Pt = showMark && (kind === 'dispatch' || kind === 'message') && Math.abs(mid[0] - lx) < 40 && Math.abs(mid[1] - ly) < 14 ? [lx + 40, ly] : mid;
+  const cls = ['fb-wire', `w-${kind}`, selected ? 'is-sel' : '', errors ? 'is-err' : '', no ? 'is-no' : ''].filter(Boolean).join(' ');
   const tries = conn.maxAttempts;
+  const lit = hovered || selected;
+  const select = () => editor().getState().select({ kind: 'connection', id });
   return (
     <>
-      <BaseEdge
-        id={id}
-        path={path}
-        className={cls}
-        markerEnd={END[kind]}
-        {...(kind === 'message' ? { markerStart: 'url(#fb-dot)' } : {})}
-        interactionWidth={20}
-      />
-      {kind !== 'after' && (!hidden || selected) ? (
-        <EdgeLabelRenderer>
-          <div
-            className={`fb-wlabel nodrag nopan${selected ? ' is-sel' : ''}`}
-            style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
+      <BaseEdge id={id} path={path} className={cls} markerEnd={END[kind]} {...(kind === 'message' ? { markerStart: 'url(#fb-dot)' } : {})} interactionWidth={20} />
+      <EdgeLabelRenderer>
+        {kind === 'loop' ? (
+          <div className={`fb-wlabel is-loop nodrag nopan${selected ? ' is-sel' : ''}${errors ? ' is-err' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }} onClick={select}>
+            <Icon name="retry" size={14} />≤{tries ?? '?'} tries
+          </div>
+        ) : null}
+        {kind === 'message' && showMark ? (
+          <div className={`fb-wlabel nodrag nopan${selected ? ' is-sel' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }} onClick={select} aria-hidden>
+            <Icon name="message" size={14} />
+          </div>
+        ) : null}
+        {kind === 'dispatch' && showMark ? (
+          <div className={`fb-wlabel nodrag nopan${selected ? ' is-sel' : ''}`} style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }} onClick={select}>
+            <span className="x-art">{(conn.fanOut ?? 1) > 1 ? `|||×${conn.fanOut}` : '1 at a time'}</span>
+          </div>
+        ) : null}
+        {lit && artifact && kind !== 'loop' ? (
+          // Above the wire on hover; under it when selected (the kind switch sits above).
+          <div className="fb-wtype" style={{ transform: selected ? `translate(-50%, 0) translate(${plus[0]}px, ${plus[1] + 14}px)` : `translate(-50%, -100%) translate(${plus[0]}px, ${plus[1] - 14}px)` }}>
+            {artifact}
+          </div>
+        ) : null}
+        {lit && kind !== 'loop' ? (
+          <button
+            type="button"
+            className="fb-wplus nodrag nopan"
+            style={{ transform: `translate(-50%, -50%) translate(${plus[0]}px, ${plus[1]}px)` }}
+            aria-label="Put a block on this wire"
+            title="Put a block on this wire"
+            tabIndex={-1}
+            onMouseEnter={() => hoverWire(id, true)}
+            onMouseLeave={() => hoverWire(null)}
             onClick={(e) => {
-              if (openChipAt(e)) return;
-              editor().getState().select({ kind: 'connection', id });
+              e.stopPropagation();
+              const at = { x: e.clientX, y: e.clientY + 16 };
+              editThen(() => quickOnWire(id, at));
             }}
           >
-            {kind === 'loop' ? (
-              <span className={`x-loop${errors ? ' is-err' : ''}`} title={`Goes back for another try; at most ${tries ?? '?'} tries${conn.onExhausted ? `, then ${conn.onExhausted}` : ', then the run stops and asks you'}`}>
-                <Icon name="retry" size={14} className="x-lg" />
-                ≤{tries ?? '?'} tries
-              </span>
-            ) : (
-              <>
-                {kind === 'message' ? (
-                  <span className="x-env" title="Message: a note to a running step" aria-label="Message">
-                    <Icon name="message" size={14} />
-                  </span>
-                ) : null}
-                {kind === 'dispatch' ? (
-                  <span className="x-multi" title={(conn.fanOut ?? 1) > 1 ? `Up to ${conn.fanOut} at once` : 'One at a time'}>
-                    {(conn.fanOut ?? 1) > 1 ? `|||×${conn.fanOut}` : '≡'}
-                  </span>
-                ) : null}
-                {artifact ? <RefChip kind="artifact" name={artifact} compact={compact && !selected} /> : null}
-              </>
-            )}
-          </div>
-        </EdgeLabelRenderer>
-      ) : null}
-      {selected ? <WireTools id={id} kind={kind} x={lx} y={ly} /> : null}
+            <Icon name="add" size={14} />
+          </button>
+        ) : null}
+      </EdgeLabelRenderer>
+      {selected && kind !== 'loop' ? <WireTools id={id} kind={kind} x={lx} y={ly} /> : null}
     </>
   );
 }
 
-/** On the selected wire: switch its kind, or put a block on it. Kind is a property of the wire,
- *  set after drawing (no pre-armed "Draw" mode). */
+/** On the selected wire: its kind. Kind is a property of the wire, set after drawing. */
 function WireTools({ id, kind, x, y }: { id: string; kind: WireData['kind']; x: number; y: number }) {
   const editing = useEditor((s) => !!s.draft);
   return (
-    <EdgeToolbar edgeId={id} x={x} y={y - 18} alignY="bottom" isVisible className="fb-wtools nodrag nopan">
-      {kind === 'loop' ? (
-        <span className="x-note">Loop: tries and what happens after them are in the inspector</span>
-      ) : (
-        <>
-          <span role="radiogroup" aria-label="Connection kind" className="x-kinds">
-            {(['handoff', 'dispatch', 'message', 'after'] as const).map((k) => (
-              <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'is-on' : ''} title={`${WIRE[k].word}: ${WIRE[k].hint}${editing ? '' : ' (opens a draft)'}`} onClick={() => setWireKind(id, k)}>
-                <WireGlyph kind={k} bare />
-              </button>
-            ))}
-          </span>
-          <button type="button" className="x-ins" title="Put a block on this wire" onClick={(e) => {
-              const at = { x: e.clientX, y: e.clientY + 16 };
-              editThen(() => quickOnWire(id, at));
-            }}>
-            {ICON.add} Block
+    <EdgeToolbar edgeId={id} x={x} y={y - 22} alignY="bottom" isVisible className="fb-wtools nodrag nopan">
+      <span role="radiogroup" aria-label="Connection kind" className="x-kinds">
+        {(['handoff', 'dispatch', 'message', 'after'] as const).map((k) => (
+          <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'is-on' : ''} title={`${WIRE[k].word}: ${WIRE[k].hint}${editing ? '' : ' (opens a draft)'}`} onClick={() => setWireKind(id, k)}>
+            <WireGlyph kind={k} bare />
           </button>
-        </>
-      )}
+        ))}
+      </span>
     </EdgeToolbar>
   );
 }

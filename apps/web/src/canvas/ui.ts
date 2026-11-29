@@ -26,6 +26,8 @@ export interface CanvasUi {
   menu: { x: number; y: number; target: MenuTarget } | null;
   /** The sub-workflow block whose inside is peeked at, in place. */
   peek: Slug | null;
+  /** The wire under the pointer: it shows its type and a "+". */
+  hover: Slug | null;
   setPeek: (id: Slug | null) => void;
   openQuick: (q: QuickReq | null) => void;
   openMenu: (m: CanvasUi['menu']) => void;
@@ -35,6 +37,7 @@ export const useCanvasUi = create<CanvasUi>()((set) => ({
   quick: null,
   menu: null,
   peek: null,
+  hover: null,
   setPeek: (peek) => set({ peek }),
   openQuick: (quick) => set({ quick, menu: null }),
   openMenu: (menu) => set({ menu, quick: null }),
@@ -64,3 +67,16 @@ export const view: {
 
 /** The canvas clipboard (Copy, Paste, Duplicate); kept for the session. */
 export const clipboard: { clip: Clip | null; from?: Slug; pastes: number } = { clip: null, pastes: 0 };
+
+/** Hover on a wire: it lights after a short rest (so a click that selects a wire never lands on a
+ *  "+" that just appeared under the pointer), and stays a moment on leave so the pointer can reach
+ *  its "+". `now` keeps it lit at once (the pointer is on the "+"). */
+let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+export function hoverWire(id: Slug | null, now = false): void {
+  clearTimeout(hoverTimer);
+  if (id && (now || useCanvasUi.getState().hover === id)) {
+    if (useCanvasUi.getState().hover !== id) useCanvasUi.setState({ hover: id });
+    return;
+  }
+  hoverTimer = setTimeout(() => useCanvasUi.setState({ hover: id }), id ? 250 : 180);
+}

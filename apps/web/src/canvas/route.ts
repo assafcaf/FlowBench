@@ -152,7 +152,7 @@ export function routeWires(wires: WireIn[], blocks: Box[]): Map<string, WireRout
     inset.set(w.id, same.indexOf(w) * 10);
   }
   for (const w of wires) routes.set(w.id, { pts: pathOf(w, blocks, inset.get(w.id) ?? 0), label: null });
-  const taken: Box[] = blocks.map((b) => grow(b, 10));
+  const taken: Box[] = blocks.map((b) => grow(b, 4));
   const segLen = (w: WireIn) => Math.max(0, ...routes.get(w.id)!.pts.slice(1).map((p, i) => Math.abs(p[0] - routes.get(w.id)!.pts[i]![0])));
   const order = wires.filter((w) => w.label).sort((a, b) => Number(!!b.first) - Number(!!a.first) || segLen(a) - segLen(b));
   for (const w of order) {

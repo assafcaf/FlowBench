@@ -22,8 +22,12 @@ const KIND_WORD: Record<Step['kind'], string> = {
 };
 
 export const commandOf = (m: Model, t: TriggerStep) => m.ns + (t.command ?? t.id);
+/** Every Trigger a person (or a schedule or event) starts: one command each, across all the
+ *  started workflows of the file, the main workflow first. */
 export const rootTriggers = (m: Model): TriggerStep[] =>
-  m.info(m.file.root).g.steps.filter((s): s is TriggerStep => s.kind === 'trigger' && s.on !== 'called');
+  m.wfs.filter((i) => i.isRoot).flatMap((i) => i.g.steps.filter((s): s is TriggerStep => s.kind === 'trigger' && s.on !== 'called'));
+/** The started workflow a Trigger belongs to. */
+export const triggerWf = (m: Model, t: TriggerStep): WfInfo => m.wfs.find((i) => i.g.steps.includes(t)) ?? m.info(m.file.root);
 
 /** The last line a step's performer prints, as the regex the manifest carries. */
 export function reportLineOf(m: Model, wf: Slug, s: Step): string {
@@ -41,7 +45,8 @@ export function reportLineOf(m: Model, wf: Slug, s: Step): string {
     case 'workflow':
       return m.dispatchIn(wf, s.id) ? `^REPORT ${inst} (DONE|BLOCKED)( .*)?$` : `^WORKFLOW ${escapeRe(s.workflow)} (DONE|FAILED|HALTED)( .*)?$`;
     case 'trigger':
-      return s.on === 'called' ? `^WORKFLOW ${escapeRe(wf)} START$` : '^(RUN|RESUME) [A-Za-z0-9_.-]+$';
+      if (s.on === 'called') return `^WORKFLOW ${escapeRe(wf)} START$`;
+      return m.info(wf).isCalled ? `^((RUN|RESUME) [A-Za-z0-9_.-]+|WORKFLOW ${escapeRe(wf)} START)$` : '^(RUN|RESUME) [A-Za-z0-9_.-]+$';
     case 'end':
       return `^STEP ${key} done$`;
   }
@@ -55,7 +60,7 @@ const pathsOf = (refs: Array<{ path: string }>) => refs.map((r) => onePath(r.pat
 /* ──────────────── entry skill ──────────────── */
 
 export function emitEntry(m: Model, t: TriggerStep, d: Dispatcher = nativeDispatcher, dir = 'payload/claude/skills'): FileEntry {
-  const root = m.info(m.file.root);
+  const root = triggerWf(m, t);
   const wf = root.wf.id;
   const so = (f?: string) => O.step(wf, t.id, f);
   const c = O.compiler('entry');
@@ -480,6 +485,17 @@ class Orch {
     const disp = m.dispatchIn(wf, s.id);
     this.head(s, ` ("${inner.wf.name}")`);
     this.ioLine(s);
+    // A workflow people can also start on its own reads its input where its own Trigger wrote
+    // it: the block puts its inputs there first, the one change from running it alone.
+    const entry = inner.g.steps.find((x): x is TriggerStep => x.kind === 'trigger');
+    if (entry && entry.on !== 'called') {
+      const copies = (inner.ports.get(entry.id)?.outputs ?? []).flatMap((p) => {
+        const from = m.inPaths(wf, s.id, p.name)[0];
+        const to = m.outPaths(inner.wf.id, entry.id, p.name)[0];
+        return from && to && from.path !== to.path ? [`${onePath(from.path)} to ${onePath(to.path)}`] : [];
+      });
+      if (copies.length) this.add(`Before you start it, copy ${copies.join(', ')} (it starts at its own Trigger "${entry.name}", which reads from there).`, so('inputs'));
+    }
     if (disp) {
       const runner = `${m.ns}workflow-runner`;
       const me = m.instanceName(wf, s.id);
@@ -525,10 +541,12 @@ class Orch {
       );
     }
     this.add(`${n++}. ${fbc(`step $RUN ${this.key(s.id)} done`)}`, so());
-    if (this.info.isRoot) {
+    const word = result === 'success' ? 'DONE' : `FAILED ${result}`;
+    if (this.info.isRoot && this.info.isCalled) {
+      this.add(`${n++}. If a parent workflow called you, say \`WORKFLOW ${wf} ${word}\` and go back to the skill that called you; carry on there. Otherwise (you were started by a command) ${fbc(`log $RUN "Run finished: ${result}"`)}, then tell the user the run is finished (${result}), name its branch and list the files above.`, so('result'));
+    } else if (this.info.isRoot) {
       this.add(`${n++}. ${fbc(`log $RUN "Run finished: ${result}"`)}, then tell the user the run is finished (${result}), name its branch and list the files above.`, so('result'));
     } else {
-      const word = result === 'success' ? 'DONE' : `FAILED ${result}`;
       this.add(`${n++}. Say \`WORKFLOW ${wf} ${word}\` and go back to the skill that called you; carry on there.`, so('result'));
     }
   }
@@ -548,6 +566,9 @@ class Orch {
         const callers = m.wfs.flatMap((pi) => pi.g.steps.filter((b) => b.kind === 'workflow' && b.workflow === wf).map((b) => `"${b.name}" in "${pi.wf.name}"`));
         this.add(`"${t.name}": this workflow is run by ${callers.join(', ') || 'another workflow'}. Its inputs are already written: ${files || 'none'}.`, so);
         this.add('If you were given a `Retry <k>/<max> · loop <loop>` line, add it to the prompt of every agent you dispatch in this pass.', O.step(wf, t.id, 'on'));
+      } else if (this.info.isCalled) {
+        this.add(`"${t.name}": the run was started with /${commandOf(m, t)}, or a parent workflow called you (its block copied the inputs here). Its input is already written: ${files || 'none'}.`, so);
+        this.add('If you were given a `Retry <k>/<max> · loop <loop>` line, add it to the prompt of every agent you dispatch in this pass.', O.step(wf, t.id, 'on'));
       } else {
         this.add(`"${t.name}": the run was started with /${commandOf(m, t)}. Its input is already written: ${files || 'none'}.`, so);
       }
@@ -560,12 +581,12 @@ export function emitOrchestrator(m: Model, info: WfInfo, d: Dispatcher = nativeD
   const o = new Orch(m, info, d);
   const c = O.compiler('orchestrator');
   const wo = (f?: string) => O.wf(wf, f);
-  const callers = rootTriggers(m).map((t) => (d.mode === 'native' ? '/' + commandOf(m, t) : `the \`${commandOf(m, t)}\` command`));
+  const callers = rootTriggers(m).filter((t) => !info.isRoot || triggerWf(m, t) === info).map((t) => (d.mode === 'native' ? '/' + commandOf(m, t) : `the \`${commandOf(m, t)}\` command`));
   const entry = callers.join(' or ') || 'its entry command';
   o.add('---', c);
   o.add(yamlField('name', info.skill), wo('id'));
   o.add(
-    yamlField('description', `Orchestrator of the FlowBench workflow "${info.wf.name}". ${info.isRoot ? `Started by ${callers.join(', ') || 'its entry command'} with a run id` : 'Called by a parent orchestrator with a run id'}; not for direct use.`),
+    yamlField('description', `Orchestrator of the FlowBench workflow "${info.wf.name}". ${info.isRoot ? `Started by ${callers.join(', ') || 'its entry command'}${info.isCalled ? ' or called by a parent orchestrator' : ''} with a run id` : 'Called by a parent orchestrator with a run id'}; not for direct use.`),
     wo('name'),
   );
   o.add(yamlField('user-invocable', false), c);
@@ -619,14 +640,17 @@ export function emitOrchestrator(m: Model, info: WfInfo, d: Dispatcher = nativeD
   o.blank(c);
   o.add(`To halt at a step: ${fbc('halt $RUN <key> "<reason>"')}, tell the user the reason, and ask: retry or abandon? Wait for the answer.`, c);
   o.add(`- Retry: if the step ran out of tries (\`EXHAUSTED\`), run ${fbc('reset-loop $RUN <loop>')} for its loop (see Loops), then do the loop's row again from its \`fb.sh attempt\`, but leave out its \`--feedback\` or \`--feedback-from\` option: fb.sh still holds the latest feedback. Otherwise do the step again from its first line.`, c);
+  const both = info.isRoot && info.isCalled;
   o.add(
-    info.isRoot
-      ? `- Abandon: ${fbc('abandon $RUN "<their reason>"')}, tell the user the run is abandoned, and stop.`
-      : `- Abandon: ${fbc('abandon $RUN "<their reason>"')}, then say \`WORKFLOW ${wf} HALTED abandoned\` and go back to the skill that called you.`,
+    both
+      ? `- Abandon: ${fbc('abandon $RUN "<their reason>"')}; then, if a parent workflow called you, say \`WORKFLOW ${wf} HALTED abandoned\` and go back to the skill that called you, otherwise tell the user the run is abandoned and stop.`
+      : info.isRoot
+        ? `- Abandon: ${fbc('abandon $RUN "<their reason>"')}, tell the user the run is abandoned, and stop.`
+        : `- Abandon: ${fbc('abandon $RUN "<their reason>"')}, then say \`WORKFLOW ${wf} HALTED abandoned\` and go back to the skill that called you.`,
     c,
   );
   o.add(
-    `- No answer now: stop${info.isRoot ? '' : ` (say \`WORKFLOW ${wf} HALTED <reason>\` first)`}. Running ${callers[0] ?? 'the entry command'} again resumes the run.`,
+    `- No answer now: stop${both ? ` (if a parent workflow called you, say \`WORKFLOW ${wf} HALTED <reason>\` first)` : info.isRoot ? '' : ` (say \`WORKFLOW ${wf} HALTED <reason>\` first)`}. Running ${callers[0] ?? 'the entry command'} again resumes the run.`,
     c,
   );
 

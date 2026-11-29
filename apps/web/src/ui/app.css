@@ -664,3 +664,8 @@ select.fb-input { padding-right: 4px; }
 .fb-pgrid .x-none { color: var(--fg-3); }
 .fb-pgrid .x-acts { display: flex; gap: 6px; margin-top: 4px; }
 @media (max-width: 767px) { .fb-wflist li { flex-wrap: wrap; } .fb-wflist .x-acts { width: 100%; justify-content: flex-end; } }
+.fb-wftree .x-idle { font-size: 10px; color: var(--fg-3); border: 1px dashed var(--line-strong); border-radius: 4px; padding: 0 4px; line-height: 14px; }
+.fb-wftree .x-row { padding-left: 6px; }
+.fb-wflist .x-warn { color: var(--needs-fg); }
+.fb-wflist .x-sub code { font-family: var(--mono); font-size: 11px; color: var(--fg-2); }
+.fb-card .x-cardhead h3 { display: inline-flex; align-items: center; gap: 6px; }

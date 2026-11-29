@@ -113,3 +113,36 @@ export function monogram(name: string): string {
   if (words.length === 1) return words[0]!.slice(0, 2).replace(/^./, (c) => c.toUpperCase());
   return (words[0]![0]! + words[1]![0]!).toUpperCase();
 }
+
+/** A workflow people (or a schedule or event) can start: it has a Trigger that is not "called". */
+export function isStarted(doc: WorkflowFile, id: Slug): boolean {
+  return !!wfOf(doc, id)?.steps.some((s) => s.kind === 'trigger' && s.on !== 'called');
+}
+
+export interface WfItem {
+  id: Slug;
+  name: string;
+  /** Slash commands its started Triggers become (without the namespace). */
+  commands: string[];
+  /** Names of the distinct workflows whose Workflow blocks run this one. */
+  usedIn: string[];
+}
+
+/**
+ * The sidebar's two flat lists, each workflow once, in file order. Workflows people can start
+ * (black; they may also run as a block somewhere), and sub-workflows that only run as a block
+ * (white: their one Trigger is "called").
+ */
+export function workflowLists(doc: WorkflowFile): { started: WfItem[]; subs: WfItem[] } {
+  const parents = parentsOf(doc);
+  const nameOf = (id: Slug) => wfOf(doc, id)?.name ?? id;
+  const started: WfItem[] = [];
+  const subs: WfItem[] = [];
+  for (const w of doc.workflows) {
+    const commands = w.steps.flatMap((s) => (s.kind === 'trigger' && s.on !== 'called' ? [s.command ?? s.id] : []));
+    const item = { id: w.id, name: w.name, commands, usedIn: (parents.get(w.id) ?? []).map(nameOf) };
+    const hasTrigger = w.steps.some((s) => s.kind === 'trigger');
+    (commands.length || !hasTrigger ? started : subs).push(item);
+  }
+  return { started, subs };
+}

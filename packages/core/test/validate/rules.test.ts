@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AgentStep, Connection, WorkflowFile } from '@flowbench/schema';
 import { validate } from '../../src/index.js';
-import { mini, padLike } from './helpers.js';
+import { load, mini, padLike } from './helpers.js';
 
 const rules = (f: unknown) => validate(f).map((d) => d.rule);
 const base = () => {
@@ -44,7 +44,7 @@ describe('rule edges beyond the fixtures', () => {
     expect(rules(g)).toEqual(['C13', 'C12']); // the gate's input is then unfed too
   });
 
-  it('C26: no End, a nested workflow with a manual trigger', () => {
+  it('C26: no End, a nested workflow with two Triggers', () => {
     const f = base();
     const wf = f.workflows[0]!;
     wf.steps = wf.steps.filter((s) => s.id !== 'done');
@@ -52,8 +52,9 @@ describe('rule edges beyond the fixtures', () => {
     expect(rules(f)).toContain('C26');
     expect(validate(f).find((d) => d.rule === 'C26')!.message).toBe('Workflow "Ship a ticket" has no End. Add an End block and connect it.');
     const p = padLike();
-    (p.workflows[1]!.steps[0] as { on: string }).on = 'manual';
-    expect(rules(p)).toEqual(['C26']);
+    const t = p.workflows[1]!.steps[0]!;
+    p.workflows[1]!.steps.push({ ...structuredClone(t), id: 'again' } as typeof t);
+    expect(rules(p)).toContain('C26');
   });
 
   it('F3/F4: a namespace clears the clash', () => {
@@ -179,5 +180,24 @@ describe('rule edges beyond the fixtures', () => {
     (f.workflows[0]!.steps[1] as AgentStep).agent = 'nobody';
     const d = validate(f);
     expect(d.map((x) => [x.rule, x.level])).toEqual([['F1', 'error'], ['C2', 'error'], ['F15', 'warning']]);
+  });
+});
+
+describe('started workflows and sub-workflows', () => {
+  it('a workflow people start on its own can also run as a block', () => {
+    const p = padLike();
+    const t = p.workflows[1]!.steps.find((s) => s.kind === 'trigger') as { on: string; command?: string };
+    t.on = 'manual';
+    t.command = 'build';
+    expect(rules(p)).toEqual([]);
+  });
+  it('the main workflow can be started', () => {
+    expect(validate(load('invalid/c26-root-trigger-called.json')).map((d) => d.message)).toEqual(['Trigger "Ship" is "called", but "Ship a ticket" is the main workflow, which people start. Make it manual (a slash command).']);
+  });
+  it('a sub-workflow nothing uses is a warning', () => {
+    const p = padLike();
+    const sub = p.workflows[1]!;
+    for (const w of p.workflows) w.steps = w.steps.filter((s) => !(s.kind === 'workflow' && s.workflow === sub.id));
+    expect(validate(p).some((d) => d.rule === 'F20')).toBe(true);
   });
 });

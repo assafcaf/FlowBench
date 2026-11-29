@@ -87,7 +87,7 @@ Messages name steps by name in quotes; the table shows the template.
 | C16/F2 | Ids/names unique: steps and connections per workflow, workflows, Library names per kind | `Two steps in "Ship a ticket" have the id "plan". Give one a new id.` |
 | F3 | No two emitted files share a target path (after namespace) | `Skill "ship" and the command of Trigger "Ship" both become .claude/skills/ship/. Rename one, or set a namespace.` |
 | F4 W | Emitted name shadows a Claude Code built-in (general-purpose, Explore, Plan; init, review…) | `Agent "Plan" has the name of a built-in agent; set a namespace or rename it.` |
-| C26 | ≥ 1 Trigger and ≥ 1 End per workflow; root triggers are manual/schedule/event, nested triggers `called` (exactly one) | `Workflow "Build" has no End. Add an End block and connect it.` |
+| C26 | ≥ 1 Trigger and ≥ 1 End per workflow; the main workflow can be started (manual/schedule/event); a workflow used as a block has exactly one Trigger, where the block enters (`called` = only as a block, manual = people can also start it alone) | `Workflow "Build" has no End. Add an End block and connect it.` |
 | C25 | Trigger has no inputs; End has no outputs; check/gate ports are not authored | `Trigger "Ship" has an input. Triggers only start a flow; remove the input.` |
 | C12 | Every required input has an incoming handoff, dispatch or loop | `Input "plan" of "Review" is not connected. Connect it, or mark it optional.` |
 | C13 | Both ends carry the same artifact type; `after` has no ports, others need both | `"Plan" sends a plan into "tests" of "Write tests", which takes a test-list. Connect matching types.` |
@@ -104,7 +104,7 @@ Messages name steps by name in quotes; the table shows the template.
 | F10 | Dispatch depth ≤ 3 from the main session (Claude Code nesting limit [R6]); an agent that dispatches must not disallow `Agent` | `"Implement" would run 4 levels below the main session; Claude Code allows 3. Dispatch it from a higher step.` |
 | C18/C19 | Peers exist, are agent steps in the same workflow, and have no connection with that step | `"Backend" and "Frontend" are peers and also connected. Keep one.` |
 | C29 | A workflow cannot contain itself, directly or deeper | `Workflow "Build" contains itself through "Fix". Remove that block.` |
-| F11 | A workflow step's ports equal the nested workflow's `called` trigger outputs / End inputs | `"Build" block has input "spec", but workflow "Build" starts with "plan".` |
+| F11 | A workflow step's ports equal the nested workflow's Trigger outputs / End inputs | `"Build" block has input "spec", but workflow "Build" starts with "plan".` |
 | C24 | Script outputs: each `writes` key is an output port | `"Lint" writes "log", which is not one of its outputs.` |
 | F12 | `doneWhen.judgedBy` is a check or gate downstream of the step | `"Plan" is judged by "Lint", which runs before it. Pick a check or gate that comes after.` (not wired yet: "…which is not connected after it yet. Connect …") |
 | C4 | Every `{{name}}` is a declared param; compile params have a value; target params not used in script bodies (they read `fb.sh config`) | `Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; a script reads it with fb.sh config tracker).` |
@@ -115,6 +115,7 @@ Messages name steps by name in quotes; the table shows the template.
 | F17 W | A message's receiver can be running when it is sent (same or later stage, or a peer) | `"Review" may not be running when "Build" messages it; the note waits in the channel.` |
 | F18 W | A step dispatched once per item (`forEach`) writes each output to a path with `{item}` | `"Fix" runs once per item of "bugs" (dispatch c4), but every instance writes its output "diff" to .work/runs/{run}/diff.md, so they overwrite each other. Give artifact "diff" a path with {item}, such as .work/runs/{run}/diff-{item}.md.` |
 | F19 W | A library script carries its own logic, not only a call to a file the harness does not ship | `Script "profile-proof" only runs .pad/scripts/profile-proof.sh, a file the harness does not carry, so it fails in every repository that lacks it. Put that file's content in the script body (in the Library: Edit, then Import a file).` |
+| F20 W | A sub-workflow (its Trigger is `called`) is used as a block somewhere | `Sub-workflow "Hotfix" is not used by any workflow, so it never runs. Use it as a block in a workflow, or let people start it on its own (make its Trigger manual).` |
 
 Compile refuses (`ok:false`) on any error. Warnings compile. The CLI prints
 `error C22 ship/approve: Decision "reject"…`, one per line, and `--json` prints `Diagnostic[]`.

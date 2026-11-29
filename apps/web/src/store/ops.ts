@@ -13,6 +13,7 @@ import type {
   Slug,
   Step,
   StepKind,
+  TriggerStep,
   Workflow,
   WorkflowFile,
 } from '@flowbench/schema';
@@ -221,15 +222,17 @@ export function workflowPortsStale(doc: WorkflowFile, s: Step): boolean {
   return key(want.inputs) !== key(s.inputs) || key(want.outputs) !== key(s.outputs);
 }
 
-/** Creates a new nested workflow with a called Trigger and an End; returns its id. */
-export function addWorkflow(doc: WorkflowFile, name: string): Slug {
+/** Creates a workflow with a Trigger and an End; returns its id. A sub-workflow (the default)
+ *  starts at a "called" Trigger and runs as a block; a started one gets a slash command. */
+export function addWorkflow(doc: WorkflowFile, name: string, started = false): Slug {
   const id = uniqueName(slugify(name, 'flow'), doc.workflows.map((w) => w.id));
+  const taken = doc.workflows.flatMap((w) => w.steps.flatMap((s) => (s.kind === 'trigger' && s.on !== 'called' ? [s.command ?? s.id] : [])));
   doc.workflows.push({
     id,
     name,
     description: '',
     steps: [
-      { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
+      started ? { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: uniqueName(id, taken), outputs: [] } : { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
       { id: 'done', kind: 'end', name: 'Done', inputs: [] },
     ],
     connections: [{ id: 'start-done', kind: 'after', from: { step: 'start' }, to: { step: 'done' } }],
@@ -404,17 +407,61 @@ export function workflowUsers(doc: WorkflowFile, id: Slug): Array<{ workflow: Sl
   return out;
 }
 
+const startedTriggers = (w: Workflow) => w.steps.filter((s): s is TriggerStep => s.kind === 'trigger' && s.on !== 'called');
+
+/** The main workflow (`root`) must be one people start: point it at the first one there is. */
+export function fixRoot(doc: WorkflowFile): void {
+  const root = wfOf(doc, doc.root);
+  if (root && startedTriggers(root).length) return;
+  const first = doc.workflows.find((w) => startedTriggers(w).length);
+  if (first) doc.root = first.id;
+}
+
 /** Why a workflow cannot be deleted, or undefined when it can. */
 export function cannotDeleteWorkflow(doc: WorkflowFile, id: Slug): string | undefined {
-  if (doc.root === id) return 'It is the entry workflow: make another one the entry first.';
   const users = workflowUsers(doc, id);
-  if (users.length) return `It is used as a block in ${users.map((u) => `"${wfOf(doc, u.workflow)?.name ?? u.workflow}"`).join(', ')}: remove that block first.`;
+  if (users.length) return `It runs as a block in ${users.map((u) => `"${wfOf(doc, u.workflow)?.name ?? u.workflow}"`).join(', ')}: remove that block first.`;
+  const w = wfOf(doc, id);
+  if (w && startedTriggers(w).length && !doc.workflows.some((x) => x.id !== id && startedTriggers(x).length)) return 'It is the only workflow people can start: a project needs at least one.';
   return undefined;
 }
 
 export function removeWorkflow(doc: WorkflowFile, id: Slug): void {
   if (cannotDeleteWorkflow(doc, id)) return;
   doc.workflows = doc.workflows.filter((w) => w.id !== id);
+  fixRoot(doc);
+}
+
+/** Why a workflow's start setting cannot be switched, or undefined when it can. */
+export function cannotSwitchStart(doc: WorkflowFile, id: Slug): string | undefined {
+  const w = wfOf(doc, id);
+  if (!w) return 'No such workflow.';
+  const triggers = w.steps.filter((s) => s.kind === 'trigger');
+  if (triggers.length !== 1) return `It has ${triggers.length} Triggers; this switch works on a workflow with one. Change them in the canvas.`;
+  const started = triggers[0]!.on !== 'called';
+  if (started && !doc.workflows.some((x) => x.id !== id && startedTriggers(x).length)) return 'It is the only workflow people can start: a project needs at least one.';
+  return undefined;
+}
+
+/** Switch whether people can start a workflow on its own. Its one Trigger becomes manual (a
+ *  slash command) or "called" (only as a block); used as a block, nothing else changes. */
+export function setStartable(doc: WorkflowFile, id: Slug, on: boolean): void {
+  if (cannotSwitchStart(doc, id)) return;
+  const w = wfOf(doc, id)!;
+  const t = w.steps.find((s): s is TriggerStep => s.kind === 'trigger')!;
+  if (on === (t.on !== 'called')) return;
+  if (on) {
+    const taken = doc.workflows.flatMap((x) => startedTriggers(x).map((s) => s.command ?? s.id));
+    t.on = 'manual';
+    t.command = uniqueName(w.id, taken);
+  } else {
+    t.on = 'called';
+    delete t.command;
+    delete t.argumentHint;
+    delete t.schedule;
+    delete t.event;
+  }
+  fixRoot(doc);
 }
 
 /** Move a workflow up or down in the project's list. */

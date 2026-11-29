@@ -198,13 +198,12 @@ export function emittedNames(ctx: Ctx): Emitted[] {
     if (usedAgents.delete(a)) out.push({ path: `.claude/agents/${ns}${a}.md`, label: `agent "${a}"`, name: ns + a, type: 'agent', at: { entity: { kind: 'agent', name: a } } });
   }
   if (runner) out.push({ path: `.claude/agents/${ns}workflow-runner.md`, label: 'the generated workflow runner', name: `${ns}workflow-runner`, type: 'agent', at: { entity: { kind: 'agent', name: 'workflow-runner' } } });
-  const root = ctx.fg.workflows.get(file.root);
-  if (root) {
-    const wi = ctx.wfIndex.get(root.id)!;
-    for (const s of ctx.fg.graphs.get(root.id)!.steps) {
+  // every started workflow's Triggers become commands
+  for (const { wf, wi, g } of ctx.workflows()) {
+    for (const s of g.steps) {
       if (s.kind !== 'trigger' || s.on === 'called') continue;
       const cmd = s.command ?? s.id;
-      out.push({ path: `.claude/skills/${ns}${cmd}/`, label: `the command of Trigger "${s.name}"`, name: ns + cmd, type: 'skill', at: stepAt(root, wi, s, '/command') });
+      out.push({ path: `.claude/skills/${ns}${cmd}/`, label: `the command of Trigger "${s.name}"`, name: ns + cmd, type: 'skill', at: stepAt(wf, wi, s, '/command') });
     }
   }
   for (const { wf, wi } of ctx.workflows()) {

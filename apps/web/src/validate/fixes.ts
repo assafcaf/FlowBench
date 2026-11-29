@@ -3,6 +3,7 @@ import type { Diagnostic } from '@flowbench/schema';
 import { editor } from '../store/editor';
 import { removeConnection, removeStep, stepOf, wfOf } from '../store/ops';
 import { entityHref } from '../store/route';
+import { moveToOwnWorkflow } from '../store/split';
 
 export function fixLabel(d: Diagnostic): string | undefined {
   switch (d.fix?.action) {
@@ -16,6 +17,8 @@ export function fixLabel(d: Diagnostic): string | undefined {
       return 'Show port';
     case 'remove':
       return 'Remove';
+    case 'split-workflow':
+      return 'Move to its own workflow';
     default:
       return undefined;
   }
@@ -98,6 +101,11 @@ export function applyFix(d: Diagnostic): void {
         st.edit((doc) => removeStep(doc, wf, step));
         return st.toast('Removed the block', true);
       }
+      return reveal(d);
+    }
+    case 'split-workflow': {
+      if (!wf) return reveal(d);
+      moveToOwnWorkflow(wf);
       return reveal(d);
     }
     default:

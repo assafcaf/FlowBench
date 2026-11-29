@@ -9,6 +9,7 @@ import { Button, Field, Fold, ReadOnly, Section, Segmented, Stepper, TagInput, T
 import { slugify, workflowUsers } from '../store/ops';
 import { AddButton, ChipRow, editStep, prune, RemovableChip } from './common';
 import { PortsEditor } from './Ports';
+import { moveToOwnWorkflow } from '../store/split';
 import { PromptPreview } from './Prompt';
 
 export function StepDetails({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Step }) {
@@ -57,6 +58,14 @@ function KindDetails({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Ste
             const where = [...new Set(users.map((u) => doc.workflows.find((w) => w.id === u.workflow)?.name ?? u.workflow))].join(', ');
             return <p className="fb-note">{step.on === 'called' ? `Runs as a block in ${where}: the block starts it.` : `Also runs as a block in ${where}. There the block starts it instead of this Trigger; nothing else changes.`}</p>;
           })()}
+          {(wfOf(doc, wf)?.steps.filter((x) => x.kind === 'trigger').length ?? 0) > 1 ? (
+            <div className="fb-callout">
+              This workflow has more than one Trigger; a workflow starts at one.{' '}
+              <Button small onClick={() => moveToOwnWorkflow(wf, [step.id])} title="This Trigger and the blocks only it reaches become their own workflow; the slash command stays">
+                Move this one to its own workflow
+              </Button>
+            </div>
+          ) : null}
           {step.on !== 'called' ? (
             <>
               <Field label="Slash command" hint={`Run as /${step.command ?? step.id}`}>

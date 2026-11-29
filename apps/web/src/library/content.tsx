@@ -12,6 +12,7 @@ import { useEditor } from '../store/editor';
 import { href } from '../store/route';
 import { Chip } from '../ui/Chip';
 import { Button, CommitInput, Fold, TextArea } from '../ui/controls';
+import { ICON } from '../ui/icons';
 import { Markdown } from '../ui/Markdown';
 
 /** Claude Code tools an agent gets when its tool list is left empty (old aliases left out). */
@@ -102,7 +103,6 @@ export function DelegatedCallout({ s, onImport }: { s: ScriptDef; onImport?: (f:
       <span>
         <strong>The real script is not here.</strong> This body only runs <code>{path}</code>, a file in some repository that the harness does not carry. In a repository without it, the
         step fails.
-        {onImport ? null : ' Press ✎ Edit at the top to bring the file in.'}
       </span>
       {onImport ? (
         <ImportButton accept=".sh,.bash,.py,.js,.mjs,.cjs,text/*" onFiles={([f]) => f && onImport(f)}>
@@ -135,8 +135,7 @@ export function ScriptPeek({ name, label }: { name: Slug; label: ReactNode }) {
 export function FilesView({ files, target }: { files: BundledFile[] | undefined; target: (f: BundledFile) => string }) {
   if (!files?.length) return null;
   return (
-    <section className="fb-card">
-      <h3>Files it carries</h3>
+    <div className="fb-files">
       {files.map((f) => (
         <Fold key={f.path} title={<code>{f.path}</code>} meta={`${f.executable ? 'executable · ' : ''}${f.content.split('\n').length} lines`}>
           <p className="fb-note">
@@ -145,7 +144,7 @@ export function FilesView({ files, target }: { files: BundledFile[] | undefined;
           {/\.md$/i.test(f.path) ? <Markdown text={f.content} /> : <pre className="fb-pre">{f.content}</pre>}
         </Fold>
       ))}
-    </section>
+    </div>
   );
 }
 
@@ -167,7 +166,7 @@ export function FilesEditor({ files, onChange, target }: { files: BundledFile[];
         <details key={i} className="fb-fold" open={open === f.path} onToggle={(e) => (e.currentTarget.open ? setOpen(f.path) : open === f.path && setOpen(null))}>
           <summary>
             <span className="x-caret" aria-hidden>
-              ▸
+              {ICON.caret}
             </span>
             <code className="x-t">{f.path}</code>
             <span className="x-m">{f.content.split('\n').length} lines</span>
@@ -191,7 +190,7 @@ export function FilesEditor({ files, onChange, target }: { files: BundledFile[];
               </label>
               <ImportButton onFiles={([x]) => x && set(i, { content: x.text, executable: f.executable || x.executable })}>Replace from file</ImportButton>
               <button type="button" className="fb-x" aria-label={`Remove ${f.path}`} onClick={() => onChange(files.filter((_, j) => j !== i))}>
-                ×
+                {ICON.close}
               </button>
             </div>
             <p className="fb-note">
@@ -210,7 +209,7 @@ export function FilesEditor({ files, onChange, target }: { files: BundledFile[];
             setOpen(path);
           }}
         >
-          + New file
+          Add file
         </Button>
         <ImportButton multiple onFiles={(xs) => onChange(xs.reduce<BundledFile[]>((acc, x) => [...acc, clean({ path: uniqueIn(acc, safeName(x.name)), content: x.text, executable: x.executable })], files))}>
           Import files…
@@ -262,7 +261,7 @@ export function ArtifactStructure({ a }: { a: ArtifactType }) {
           <pre className="fb-pre">{a.template}</pre>
         )
       ) : (
-        <p className="x-none">No template: producers write whatever their step asks. Edit the artifact to give it one, so every producer writes the same shape.</p>
+        <p className="x-none">No template: each producer writes whatever its step asks.</p>
       )}
       {a.template ? (
         <p className="fb-note">

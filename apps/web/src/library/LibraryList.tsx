@@ -1,12 +1,15 @@
-/** Library list (docs/03 §3.1): tabs per entity type, search, rows with type tile, name,
- *  one-line description and "used in n blocks". `+ New` is the one primary. */
+/** Library list (docs/03 §3.1): one page head with the one primary (+ New …), Tabs per entity
+ *  type, search, and rows with type tile, name, one-line description and how often it is used. */
 import type { WorkflowFile } from '@flowbench/schema';
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { entitiesOf, entityBlurb, newEntity, usagesOf } from '../store/ops';
+import { entitiesOf, entityBlurb, newEntity, renameEntity, slugify, uniqueName, usagesOf } from '../store/ops';
 import { entityHref, href } from '../store/route';
 import { TypeTile } from '../ui/Chip';
-import { Button } from '../ui/controls';
+import { Button, EmptyState, TabPanel, Tabs } from '../ui/controls';
+import { editThen } from '../ui/editGate';
+import { ICON } from '../ui/icons';
+import { PageHeader } from '../ui/PageHeader';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 
 export const LIB_TABS: EntityKind[] = ['agent', 'skill', 'rule', 'artifact', 'script'];
@@ -29,7 +32,7 @@ export function libraryRows(doc: WorkflowFile, kind: EntityKind, q = ''): LibRow
     });
 }
 
-const LIB_HINT: Record<EntityKind, string> = {
+export const LIB_HINT: Record<EntityKind, string> = {
   agent: 'Who does the work',
   skill: 'Know-how agents load',
   rule: 'Limits every agent keeps',
@@ -37,70 +40,122 @@ const LIB_HINT: Record<EntityKind, string> = {
   script: 'Code that runs or checks',
 };
 
-/** The Library's sections, in the page (not the header): type, what it is for, how many. */
+/** The Library's sections as real tabs (type glyph in its hue, count). */
 export function LibraryNav({ tab }: { tab: EntityKind }) {
   const doc = useEditor((s) => s.doc);
   return (
-    <nav className="fb-libnav" aria-label="Library sections">
-      {LIB_TABS.map((k) => (
-        <a key={k} href={href({ screen: 'library', tab: k })} className={k === tab ? 'is-on' : ''} aria-current={k === tab ? 'page' : undefined}>
-          <TypeTile kind={k} />
-          <span className="x-t">
-            <span className="x-name">{ENTITY[k].plural}</span>
-            <span className="x-hint">{LIB_HINT[k]}</span>
-          </span>
-          <span className="x-n">{doc.library[COLLECTION[k]].length}</span>
-        </a>
-      ))}
-    </nav>
+    <Tabs
+      id="lib"
+      label="Library sections"
+      value={tab}
+      onChange={(k) => (location.hash = href({ screen: 'library', tab: k }))}
+      items={LIB_TABS.map((k) => ({ value: k, label: ENTITY[k].plural, glyph: ENTITY[k].glyph, glyphColor: ENTITY[k].hue, count: doc.library[COLLECTION[k]].length, title: LIB_HINT[k] }))}
+    />
   );
 }
 
-export function newInLibrary(kind: EntityKind): void {
-  let name = '';
-  editor()
-    .getState()
-    .edit((d) => {
+/** Creates an entity named `wanted` (cleaned up, unique) in the draft and opens its page. */
+export function newInLibrary(kind: EntityKind, wanted?: string): void {
+  editThen(() => {
+    const st = editor().getState();
+    let name = '';
+    st.edit((d) => {
       name = newEntity(d, kind);
+      if (wanted?.trim()) {
+        const to = uniqueName(slugify(wanted, kind), entitiesOf(d, kind).map((e) => e.name).filter((n) => n !== name));
+        renameEntity(d, kind, name, to);
+        name = to;
+      }
     });
-  location.hash = entityHref(kind, name, true);
+    location.hash = entityHref(kind, name);
+  });
 }
+
+/** "+ New …": asks for a name first, so no placeholder entity is created (product F8). */
+function NewEntity({ kind }: { kind: EntityKind }) {
+  const [asking, setAsking] = useState(false);
+  const [v, setV] = useState('');
+  const ref = useRef<HTMLInputElement>(null);
+  const word = ENTITY[kind].word.toLowerCase();
+  if (!asking)
+    return (
+      <Button
+        kind="primary"
+        onClick={() => {
+          setAsking(true);
+          requestAnimationFrame(() => ref.current?.focus());
+        }}
+      >
+        <span aria-hidden>{ICON.add}</span> New {word}
+      </Button>
+    );
+  const done = () => {
+    newInLibrary(kind, v || undefined);
+    setAsking(false);
+    setV('');
+  };
+  return (
+    <form
+      className="fb-chiprow"
+      onSubmit={(e) => {
+        e.preventDefault();
+        done();
+      }}
+    >
+      <input ref={ref} className="fb-input is-mono" style={{ width: 220 }} value={v} placeholder={`${word} name`} aria-label={`Name of the new ${word}`} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === 'Escape' && setAsking(false)} />
+      <Button kind="primary" type="submit">
+        Create
+      </Button>
+      <Button kind="quiet" onClick={() => setAsking(false)}>
+        Cancel
+      </Button>
+    </form>
+  );
+}
+
+const usedWords = (r: LibRow) => (r.used ? `${r.used} block${r.used > 1 ? 's' : ''}${r.workflows > 1 ? ` · ${r.workflows} workflows` : ''}` : 'not used');
 
 export function LibraryList({ tab }: { tab: EntityKind }) {
   const doc = useEditor((s) => s.doc);
   const q = useEditor((s) => s.ui.librarySearch);
   const rows = useMemo(() => libraryRows(doc, tab, q), [doc, tab, q]);
   const m = ENTITY[tab];
-  const editing = useEditor((s) => !!s.draft);
+  const total = doc.library[COLLECTION[tab]].length;
   return (
-    <div className="fb-page fb-lib">
+    <div className="fb-page fb-library">
+      <PageHeader compact meta="The project's reusable definitions. Workflows use them; editing one changes every block that does." actions={<NewEntity key={tab} kind={tab} />} />
       <LibraryNav tab={tab} />
-      <div className="x-list">
+      <TabPanel id="lib" value={tab}>
         <div className="x-bar">
-        <input className="fb-input x-search" type="search" placeholder={`Search ${m.plural.toLowerCase()}`} value={q} onChange={(e) => editor().getState().setUi({ librarySearch: e.target.value })} aria-label={`Search ${m.plural}`} />
-        <Button kind="primary" disabled={!editing} title={editing ? undefined : 'Press ✎ Edit at the top first'} onClick={() => newInLibrary(tab)}>
-          + New {m.word.toLowerCase()}
-        </Button>
-      </div>
-      {rows.length ? (
-        <ul className="fb-rows">
-          {rows.map((r) => (
-            <li key={r.name}>
-              <a href={entityHref(tab, r.name)} className="x-row">
-                <TypeTile kind={tab} />
-                <span className="x-main">
-                  <span className="x-name">{r.name}</span>
-                  <span className="x-blurb">{r.blurb || <em>No description yet</em>}</span>
-                </span>
-                <span className={`x-used${r.used ? '' : ' is-zero'}`}>{r.used ? `used in ${r.used} block${r.used > 1 ? 's' : ''}` : 'not used'}</span>
-              </a>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <div className="fb-empty">{q ? `No ${m.word.toLowerCase()} matches "${q}".` : `No ${m.plural.toLowerCase()} yet. Add one with + New.`}</div>
-      )}
-      </div>
+          <span className="x-hint">{LIB_HINT[tab]}</span>
+          {total > 4 || q ? <input className="fb-input x-search" type="search" placeholder={`Search ${m.plural.toLowerCase()}`} value={q} onChange={(e) => editor().getState().setUi({ librarySearch: e.target.value })} aria-label={`Search ${m.plural}`} style={{ marginLeft: 'auto' }} /> : null}
+        </div>
+        {rows.length ? (
+          <ul className="fb-rows">
+            {rows.map((r) => (
+              <li key={r.name}>
+                <a href={entityHref(tab, r.name)} className="x-row">
+                  <TypeTile kind={tab} />
+                  <span className="x-main">
+                    <span className="x-name">{r.name}</span>
+                    <span className="x-blurb">{r.blurb || <span className="x-none">No description yet</span>}</span>
+                  </span>
+                  <span className={`x-n${r.used ? '' : ' is-zero'}`}>
+                    {r.used ? <span aria-hidden>{ICON.uses}</span> : null}
+                    {usedWords(r)}
+                  </span>
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : q ? (
+          <EmptyState glyph={ICON.search}>No {m.word.toLowerCase()} matches "{q}".</EmptyState>
+        ) : (
+          <EmptyState glyph={m.glyph} glyphColor={m.hue} action={<Button onClick={() => newInLibrary(tab)}>New {m.word.toLowerCase()}</Button>}>
+            No {m.plural.toLowerCase()} yet.
+          </EmptyState>
+        )}
+      </TabPanel>
     </div>
   );
 }

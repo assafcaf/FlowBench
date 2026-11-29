@@ -446,3 +446,11 @@ select.fb-input { padding-right: 4px; }
   .fb-app.has-claude { grid-template-columns: 208px minmax(0, 1fr) 320px; }
   .fb-app.has-rail.has-claude { grid-template-columns: 52px minmax(0, 1fr) 320px; }
 }
+.fb-claude.is-drop { outline: 2px dashed var(--focus); outline-offset: -6px; }
+.fb-claude .x-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg-raised); color: var(--fg-2); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-claude .x-chip button { background: none; border: 0; padding: 0 0 0 2px; cursor: pointer; color: var(--fg-3); font: inherit; }
+.fb-claude .x-files { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.fb-claude .x-attached { flex: none; padding: 8px 10px 0; display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--line); }
+.fb-claude .x-attached + .x-compose { border-top: 0; }
+.fb-claude .x-note { flex-basis: 100%; margin: 2px 0 0; font-size: 12px; color: var(--fg-3); }
+.fb-claude .x-empty code { font-family: var(--mono); font-size: 12px; }

@@ -7,12 +7,14 @@
  * The session has no built-in tools (no shell, no file access), loads no user or project
  * settings, and is resumed by id on the next message so the conversation carries on.
  */
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createSdkMcpServer, query, tool, type Options, type SDKMessage } from '@anthropic-ai/claude-agent-sdk';
+import { createSdkMcpServer, query, tool, type HookCallback, type Options, type SDKMessage, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { TOOLS, callTool, type DocStore } from '@flowbench/mcp';
 import type { WorkflowFile } from '@flowbench/schema';
+import { READ_TOOLS, readGuard } from './paths.js';
 
 /** The name tools are given the open workflow by; any path means the open workflow. */
 export const OPEN_FILE = 'workflow.json';
@@ -27,6 +29,11 @@ export type StudioEvent =
   | { type: 'doc'; doc: WorkflowFile }
   | { type: 'done'; ok: boolean; error?: string; costUsd?: number; turns?: number };
 
+/** A file the person attached in the panel: text (read in the browser) or an image (base64). */
+export type Attachment =
+  | { kind: 'text'; name: string; text: string }
+  | { kind: 'image'; name: string; mediaType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'; data: string };
+
 export interface TurnRequest {
   message: string;
   doc: WorkflowFile;
@@ -34,9 +41,12 @@ export interface TurnRequest {
   sessionId?: string;
   /** What the person is looking at, told to Claude with the message. */
   context?: { workflow?: string; selection?: { kind: 'step' | 'connection'; id: string } | null };
+  attachments?: Attachment[];
 }
 
 export interface TurnOptions {
+  /** Folders the session may read with Read, Glob and Grep (FLOWBENCH_READ_DIRS). Default none. */
+  readDirs?: string[];
   emit: (e: StudioEvent) => void;
   signal?: AbortSignal;
   /** Model id or alias; default the user's Claude Code default. */
@@ -60,10 +70,15 @@ function skillText(): string {
   return [skill, ref].filter(Boolean).join('\n\n---\n\n');
 }
 
-export function systemPrompt(): string {
+export function systemPrompt(readDirs: string[] = []): string {
+  const reading = readDirs.length
+    ? `You may read files (Read, Glob, Grep; always pass absolute paths) inside these folders only: ${readDirs.join(', ')}. Use that to build a workflow from a document the person points at. You cannot write files.`
+    : 'You cannot read files on disk. If the person points at a file, ask them to attach it with the 📎 button (or drop it on the panel), or to restart the editor with FLOWBENCH_READ_DIRS set to its folder.';
   return [
     'You are Claude, working inside the FlowBench workflow editor next to the person. They see the workflow drawn on a canvas.',
-    `The open workflow is the file "${OPEN_FILE}": pass file "${OPEN_FILE}" to every flowbench tool. There are no other files and no other tools.`,
+    `The open workflow is the file "${OPEN_FILE}": pass file "${OPEN_FILE}" to every flowbench tool; it is not on disk.`,
+    reading,
+    'Files the person attaches come inside <attachment name="..."> tags in their message (HTML arrives as its text).',
     'Every change a tool makes appears on their canvas at once, and they can undo all of this turn\'s changes with one Undo, so make the change instead of asking whether to.',
     'Ask only when the process itself is unclear (who approves, how many retries). They may have edited the workflow since your last turn: run describe before you edit.',
     'Work until validate reports valid: true when you changed the structure. Reply in a few short sentences: what you changed, and any problem left. No JSON in replies.',
@@ -119,22 +134,85 @@ export function studioTools(store: DocStore, emit: (e: StudioEvent) => void) {
   );
 }
 
-export function sessionOptions(store: DocStore, emit: (e: StudioEvent) => void, o: { sessionId?: string; model?: string; abortController: AbortController }): Options {
+/** An empty folder for sessions with no readable folders, so nothing is readable by default. */
+function emptyDir(): string {
+  const d = join(tmpdir(), 'flowbench-claude-panel');
+  mkdirSync(d, { recursive: true });
+  return d;
+}
+
+const FLOWBENCH_TOOL = /^mcp__flowbench__/;
+
+export function sessionOptions(
+  store: DocStore,
+  emit: (e: StudioEvent) => void,
+  o: { sessionId?: string; model?: string; abortController: AbortController; readDirs?: string[] },
+): Options {
+  const readDirs = o.readDirs ?? [];
+  const cwd = readDirs[0] ?? emptyDir();
+  const guard = readGuard(readDirs, cwd);
+  // Read-only tools need no permission in Claude Code, so the guard runs as a PreToolUse hook
+  // (every call passes it) and again as the permission callback.
+  const preToolUse: HookCallback = async (input) => {
+    if (input.hook_event_name !== 'PreToolUse' || FLOWBENCH_TOOL.test(input.tool_name)) return {};
+    const args = (input.tool_input ?? {}) as Record<string, unknown>;
+    const d = guard.check(input.tool_name, args);
+    const what = String(args.file_path ?? args.pattern ?? args.path ?? '');
+    emit({
+      type: 'tool',
+      id: `r-${input.tool_use_id}`,
+      name: input.tool_name,
+      ok: d.behavior === 'allow',
+      ...(d.behavior === 'allow' ? { did: `${input.tool_name === 'Read' ? 'Read' : input.tool_name === 'Glob' ? 'Listed' : 'Searched'} ${what}` } : { error: d.message }),
+    });
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreToolUse',
+        permissionDecision: d.behavior,
+        ...(d.behavior === 'deny' ? { permissionDecisionReason: d.message } : {}),
+      },
+    };
+  };
   return {
     abortController: o.abortController,
-    systemPrompt: systemPrompt(),
-    tools: [],
+    systemPrompt: systemPrompt(readDirs),
+    tools: readDirs.length ? [...READ_TOOLS] : [],
     mcpServers: { flowbench: createSdkMcpServer({ name: 'flowbench', version: '0.1.0', tools: studioTools(store, emit) }) },
     allowedTools: ['mcp__flowbench__*'],
-    permissionMode: 'dontAsk',
+    disallowedTools: ['Bash', 'Write', 'Edit', 'NotebookEdit', 'WebFetch', 'WebSearch'],
+    permissionMode: 'default',
+    canUseTool: async (name, input) => (FLOWBENCH_TOOL.test(name) ? { behavior: 'allow', updatedInput: input } : guard.check(name, input)),
+    hooks: { PreToolUse: [{ hooks: [preToolUse] }] },
     settingSources: [],
     includePartialMessages: true,
     maxTurns: 60,
-    cwd: REPO_DIR,
+    cwd,
     ...(o.sessionId ? { resume: o.sessionId } : {}),
     ...(o.model ? { model: o.model } : {}),
     env: { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: 'flowbench-studio/0.1.0' },
   };
+}
+
+const escapeAttr = (s: string): string => s.replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' })[c]!);
+
+/** The person's message as content blocks: context line + text, attached texts, images. */
+export function userContent(req: TurnRequest): SDKUserMessage['message']['content'] {
+  const blocks: Array<Record<string, unknown>> = [];
+  for (const a of req.attachments ?? []) {
+    if (a.kind === 'text') blocks.push({ type: 'text', text: `<attachment name="${escapeAttr(a.name)}">\n${a.text}\n</attachment>` });
+  }
+  for (const a of req.attachments ?? []) {
+    if (a.kind === 'image') {
+      blocks.push({ type: 'text', text: `Attached image: ${a.name}` });
+      blocks.push({ type: 'image', source: { type: 'base64', media_type: a.mediaType, data: a.data } });
+    }
+  }
+  blocks.push({ type: 'text', text: contextLine(req) + req.message });
+  return blocks as unknown as SDKUserMessage['message']['content'];
+}
+
+async function* userMessages(req: TurnRequest): AsyncGenerator<SDKUserMessage> {
+  yield { type: 'user', message: { role: 'user', content: userContent(req) }, parent_tool_use_id: null, origin: { kind: 'human' } };
 }
 
 /** Run one turn; resolves when the session finishes it (or fails, or is aborted). */
@@ -147,8 +225,13 @@ export async function runTurn(req: TurnRequest, o: TurnOptions): Promise<void> {
   let sentSession = false;
   try {
     const q = (o.queryFn ?? query)({
-      prompt: contextLine(req) + req.message,
-      options: sessionOptions(store, emit, { abortController, ...(req.sessionId ? { sessionId: req.sessionId } : {}), ...(o.model ? { model: o.model } : {}) }),
+      prompt: userMessages(req),
+      options: sessionOptions(store, emit, {
+        abortController,
+        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+        ...(o.model ? { model: o.model } : {}),
+        ...(o.readDirs ? { readDirs: o.readDirs } : {}),
+      }),
     });
     for await (const m of q as AsyncIterable<SDKMessage>) {
       if (!sentSession && 'session_id' in m && typeof m.session_id === 'string') {

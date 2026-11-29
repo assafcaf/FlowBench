@@ -6,7 +6,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { editor } from '../store/editor';
 import { Markdown } from '../ui/Markdown';
-import { claudeAvailable } from './client';
+import { claudeStatus } from './client';
+import { attachmentLabel, MAX_FILES, readAttachment, type Attachment } from './attach';
 import { chatStore, useChat, type ChatMessage } from './chat';
 
 const SUGGESTIONS = [
@@ -16,7 +17,13 @@ const SUGGESTIONS = [
 ];
 
 function Message({ m }: { m: ChatMessage }) {
-  if (m.role === 'you') return <div className="x-msg is-you">{m.text}</div>;
+  if (m.role === 'you')
+    return (
+      <div className="x-msg is-you">
+        {m.files?.length ? <div className="x-files">{m.files.map((f) => <span key={f} className="x-chip">📎 {f}</span>)}</div> : null}
+        {m.text}
+      </div>
+    );
   return (
     <div className="x-msg is-claude" aria-busy={m.running || undefined}>
       {m.tools.length ? (
@@ -30,12 +37,17 @@ function Message({ m }: { m: ChatMessage }) {
       ) : null}
       {m.text ? <Markdown text={m.text} /> : m.running ? <p className="x-wait">Thinking…</p> : null}
       {m.error ? <p className="x-err">{m.error}</p> : null}
-      {m.changed && !m.running ? (
+      {!m.running && (m.changed || m.costUsd !== undefined) ? (
         <p className="x-foot">
-          Changed the workflow ·{' '}
-          <button type="button" className="fb-link" onClick={() => editor().getState().undo()}>
-            Undo
-          </button>
+          {m.changed ? (
+            <>
+              Changed the workflow ·{' '}
+              <button type="button" className="fb-link" onClick={() => editor().getState().undo()}>
+                Undo
+              </button>
+            </>
+          ) : null}
+          {m.costUsd !== undefined ? <span title="What this answer cost, as the Agent SDK reports it">{m.changed ? ' · ' : ''}${m.costUsd.toFixed(2)}</span> : null}
         </p>
       ) : null}
     </div>
@@ -44,6 +56,32 @@ function Message({ m }: { m: ChatMessage }) {
 
 export function ClaudePanel() {
   const available = useChat((s) => s.available);
+  const readDirs = useChat((s) => s.readDirs);
+  const [files, setFiles] = useState<Attachment[]>([]);
+  const [fileNote, setFileNote] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+
+  const addFiles = async (list: FileList | File[]) => {
+    const notes: string[] = [];
+    const next = [...files];
+    for (const f of Array.from(list)) {
+      if (next.length >= MAX_FILES) {
+        notes.push(`At most ${MAX_FILES} files per message.`);
+        break;
+      }
+      const r = await readAttachment(f);
+      if (!r.ok) notes.push(r.error);
+      else {
+        const i = next.findIndex((a) => a.name === r.attachment.name);
+        if (i >= 0) next[i] = r.attachment;
+        else next.push(r.attachment);
+        if (r.note) notes.push(`${f.name}: ${r.note}.`);
+      }
+    }
+    setFiles(next);
+    setFileNote(notes.length ? notes.join(' ') : null);
+  };
   const messages = useChat((s) => s.messages);
   const running = useChat((s) => s.running);
   const [text, setText] = useState('');
@@ -51,7 +89,7 @@ export function ClaudePanel() {
   const input = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
-    if (available === null) void claudeAvailable().then((v) => chatStore().getState().setAvailable(v));
+    if (available === null) void claudeStatus().then((v) => chatStore().getState().setAvailable(v.available, v.readDirs));
   }, [available]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
@@ -60,12 +98,32 @@ export function ClaudePanel() {
 
   const send = (t = text) => {
     if (!t.trim() || running) return;
+    const sent = files;
     setText('');
-    void chatStore().getState().send(t);
+    setFiles([]);
+    setFileNote(null);
+    void chatStore().getState().send(t, sent);
   };
 
   return (
-    <aside className="fb-claude" aria-label="Claude">
+    <aside
+      className={`fb-claude${dragging ? ' is-drop' : ''}`}
+      aria-label="Claude"
+      onDragOver={(e) => {
+        if (!available || !e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setDragging(false);
+      }}
+      onDrop={(e) => {
+        if (!e.dataTransfer.files.length) return;
+        e.preventDefault();
+        setDragging(false);
+        void addFiles(e.dataTransfer.files);
+      }}
+    >
       <header>
         <h2>
           <span aria-hidden>✦</span> Claude
@@ -89,6 +147,10 @@ export function ClaudePanel() {
         ) : (
           <div className="x-empty">
             <p>Ask Claude to build or change this workflow. Its edits show on the canvas as it works, and one Undo takes back a whole answer.</p>
+            <p>
+              To build from a document, attach it with 📎 or drop it here.{' '}
+              {readDirs.length ? <>Claude can also read files in {readDirs.map((d) => <code key={d}>{d}</code>)} by path.</> : <>To let Claude open files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.</>}
+            </p>
             {SUGGESTIONS.map((s) => (
               <button key={s} type="button" className="x-suggest" disabled={!available} onClick={() => send(s)}>
                 {s}
@@ -97,6 +159,19 @@ export function ClaudePanel() {
           </div>
         )}
       </div>
+      {files.length || fileNote ? (
+        <div className="x-attached">
+          {files.map((a) => (
+            <span key={a.name} className="x-chip">
+              📎 {attachmentLabel(a)}
+              <button type="button" aria-label={`Remove ${a.name}`} onClick={() => setFiles(files.filter((x) => x !== a))}>
+                ✕
+              </button>
+            </span>
+          ))}
+          {fileNote ? <p className="x-note">{fileNote}</p> : null}
+        </div>
+      ) : null}
       <form
         className="x-compose"
         onSubmit={(e) => {
@@ -104,6 +179,20 @@ export function ClaudePanel() {
           send();
         }}
       >
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            const l = e.target.files;
+            if (l?.length) void addFiles(Array.from(l));
+            e.target.value = '';
+          }}
+        />
+        <button type="button" className="fb-btn is-quiet is-small" disabled={available === false || running} onClick={() => picker.current?.click()} title="Attach files (or drop them on the panel)" aria-label="Attach files">
+          📎
+        </button>
         <textarea
           ref={input}
           value={text}

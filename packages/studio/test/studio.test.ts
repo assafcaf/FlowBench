@@ -54,8 +54,11 @@ describe('runTurn', () => {
       { type: 'text', text: 'Done.' },
       { type: 'done', ok: true, costUsd: 0.01, turns: 2 },
     ]);
-    expect(seen!.prompt).toBe('[Editor: the canvas shows workflow "main".]\n\nHi');
-    expect(seen!.options).toMatchObject({ tools: [], allowedTools: ['mcp__flowbench__*'], settingSources: [], resume: 'old', permissionMode: 'dontAsk' });
+    const sentMessages: Array<{ message: { content: Array<{ text?: string }> } }> = [];
+    for await (const m of seen!.prompt as AsyncIterable<(typeof sentMessages)[number]>) sentMessages.push(m);
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0]!.message.content.at(-1)!.text).toBe('[Editor: the canvas shows workflow "main".]\n\nHi');
+    expect(seen!.options).toMatchObject({ tools: [], allowedTools: ['mcp__flowbench__*'], settingSources: [], resume: 'old' });
   });
 
   it('reports a failure as a done event', async () => {
@@ -73,6 +76,7 @@ describe('claudeMiddleware over HTTP', () => {
   let port: number;
   beforeAll(async () => {
     const mw = claudeMiddleware({
+      readDirs: [],
       run: async (req, o) => {
         o.emit({ type: 'session', id: 'abc' });
         o.emit({ type: 'doc', doc: { ...req.doc, root: req.message } as WorkflowFile });
@@ -100,7 +104,7 @@ describe('claudeMiddleware over HTTP', () => {
     });
 
   it('answers status, refuses bad turns and passes other paths on', async () => {
-    expect(await call('GET', '/__flowbench/claude/status')).toMatchObject({ status: 200, text: '{"ok":true,"version":"0.1.0"}' });
+    expect(await call('GET', '/__flowbench/claude/status')).toMatchObject({ status: 200, text: '{"ok":true,"version":"0.1.0","readDirs":[]}' });
     expect((await call('POST', '/__flowbench/claude/turn', '{nope')).status).toBe(400);
     expect((await call('POST', '/__flowbench/claude/turn', { message: ' ', doc: {} })).status).toBe(400);
     expect((await call('GET', '/__flowbench/claude/turn')).status).toBe(404);

@@ -7,6 +7,7 @@ import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { currentWorkflow, editor, type EditorState } from '../store/editor';
 import { runTurn as defaultRunTurn, type StudioEvent, type TurnRequest } from './client';
+import type { Attachment } from './attach';
 
 export interface ToolLine {
   id: string;
@@ -19,22 +20,27 @@ export interface ChatMessage {
   id: number;
   role: 'you' | 'claude';
   text: string;
+  /** Names of the files sent with this message. */
+  files?: string[];
   tools: ToolLine[];
   error?: string;
   /** The turn changed the workflow (offer Undo). */
   changed?: boolean;
+  /** What the turn cost, as the Agent SDK reports it. */
+  costUsd?: number;
   running?: boolean;
 }
 
 export interface ChatState {
   open: boolean;
   available: boolean | null;
+  readDirs: string[];
   messages: ChatMessage[];
   sessionId?: string;
   running: boolean;
   setOpen: (v: boolean) => void;
-  setAvailable: (v: boolean) => void;
-  send: (text: string) => Promise<void>;
+  setAvailable: (v: boolean, readDirs?: string[]) => void;
+  send: (text: string, attachments?: Attachment[]) => Promise<void>;
   stop: () => void;
   reset: () => void;
 }
@@ -68,6 +74,7 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
     return {
       open: typeof localStorage === 'undefined' ? false : readOpen(),
       available: null,
+      readDirs: [],
       messages: [],
       running: false,
       setOpen: (open) => {
@@ -78,13 +85,13 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
         }
         set({ open });
       },
-      setAvailable: (available) => set({ available }),
+      setAvailable: (available, readDirs = []) => set({ available, readDirs }),
       stop: () => abort?.abort(),
       reset: () => {
         abort?.abort();
         set({ messages: [], sessionId: undefined, running: false });
       },
-      send: async (text) => {
+      send: async (text, attachments = []) => {
         const msg = text.trim();
         if (!msg || get().running) return;
         const st = ed().getState();
@@ -95,10 +102,11 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
           doc: st.doc,
           ...(get().sessionId ? { sessionId: get().sessionId } : {}),
           context: { workflow: currentWorkflow(st), selection: sel },
+          ...(attachments.length ? { attachments } : {}),
         };
         set((s) => ({
           running: true,
-          messages: [...s.messages, { id: ++n, role: 'you', text: msg, tools: [] }, { id: ++n, role: 'claude', text: '', tools: [], running: true }],
+          messages: [...s.messages, { id: ++n, role: 'you', text: msg, tools: [], ...(attachments.length ? { files: attachments.map((a) => a.name) } : {}) }, { id: ++n, role: 'claude', text: '', tools: [], running: true }],
         }));
         abort = new AbortController();
         const onEvent = (e: StudioEvent) => {
@@ -108,7 +116,7 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
           else if (e.type === 'doc') {
             ed().getState().applyAgent(e.doc, turn);
             patchLast((m) => ({ ...m, changed: true }));
-          } else if (e.type === 'done') patchLast((m) => ({ ...m, running: false, ...(e.ok ? {} : { error: e.error ?? 'Claude stopped.' }) }));
+          } else if (e.type === 'done') patchLast((m) => ({ ...m, running: false, ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.ok ? {} : { error: e.error ?? 'Claude stopped.' }) }));
         };
         try {
           await run(req, onEvent, abort.signal);

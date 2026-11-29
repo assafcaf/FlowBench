@@ -3,6 +3,7 @@
  * GET /status tells whether it is there, POST /turn streams one turn as NDJSON events.
  */
 import type { WorkflowFile } from '@flowbench/schema';
+import type { Attachment } from './attach';
 
 export const BASE = '/__flowbench/claude';
 
@@ -18,17 +19,24 @@ export interface TurnRequest {
   doc: WorkflowFile;
   sessionId?: string;
   context?: { workflow?: string; selection?: { kind: 'step' | 'connection'; id: string } | null };
+  attachments?: Attachment[];
 }
 
-/** True when the local server answers (npm run dev); false for a static build. */
-export async function claudeAvailable(fetchFn: typeof fetch = fetch): Promise<boolean> {
+export interface ClaudeStatus {
+  available: boolean;
+  /** Folders Claude may read on this machine (FLOWBENCH_READ_DIRS). */
+  readDirs: string[];
+}
+
+/** Whether the local server answers (npm run dev; not a static build) and what it may read. */
+export async function claudeStatus(fetchFn: typeof fetch = fetch): Promise<ClaudeStatus> {
   try {
     const r = await fetchFn(`${BASE}/status`);
-    if (!r.ok) return false;
-    const j = (await r.json()) as { ok?: boolean };
-    return j.ok === true;
+    if (!r.ok) return { available: false, readDirs: [] };
+    const j = (await r.json()) as { ok?: boolean; readDirs?: string[] };
+    return { available: j.ok === true, readDirs: Array.isArray(j.readDirs) ? j.readDirs : [] };
   } catch {
-    return false;
+    return { available: false, readDirs: [] };
   }
 }
 

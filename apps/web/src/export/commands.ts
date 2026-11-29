@@ -74,5 +74,40 @@ export const harnessDir = (zipBase: string) => `../${zipBase}`;
 /** Unzip the downloaded harness beside the repo (`unzip` alone would spray it into the repo). */
 export const unzipCommand = (zipFile: string, zipBase: string) => `unzip -q ~/Downloads/${shellQuote(zipFile)} -d ${shellQuote(harnessDir(zipBase))}`;
 
-/** The check every dressed repo runs first (prints PREFLIGHT OK). */
+/** The check every dressed repo runs first (prints PREFLIGHT OK). `doctor` runs it too. */
 export const PREFLIGHT = 'bash .flowbench/bin/fb.sh preflight';
+
+/** Commit what the dress wrote: preflight fails until the harness files are committed. */
+export const commitCommand = (name: string, version: string, hash: string) =>
+  `git add -A && git commit -m ${shellQuote(`Dress with ${name} ${version} (#${hash.slice(0, 8)})`)}`;
+
+export interface ApplyLine {
+  key: 'unzip' | 'branch' | 'apply' | 'commit' | 'doctor';
+  label: string;
+  text: string;
+}
+
+/**
+ * The commands that dress a repo, in the order they must run (devtools-dx F1): unzip beside the
+ * repo, a branch, the write, the commit, then doctor (which runs preflight and ends in PREFLIGHT OK
+ * only once the harness is committed). `unzipped`: the harness folder is already there (the dry run
+ * came from it), so the unzip is left out.
+ */
+export function applySequence(o: {
+  zipFile: string;
+  zipBase: string;
+  branch: string;
+  harness: { name: string; version: string; hash: string };
+  set?: Record<string, string>;
+  unzipped?: boolean;
+}): ApplyLine[] {
+  const lines: ApplyLine[] = [];
+  if (!o.unzipped) lines.push({ key: 'unzip', label: 'Unzip the harness beside your repo', text: unzipCommand(o.zipFile, o.zipBase) });
+  lines.push(
+    { key: 'branch', label: 'In your repo, on a new branch', text: `git switch -c ${o.branch}` },
+    { key: 'apply', label: 'Write the files, then the lock', text: commandFor('dress', { harness: harnessDir(o.zipBase), ...(o.set ? { set: o.set } : {}), apply: true }).text },
+    { key: 'commit', label: 'Commit them', text: commitCommand(o.harness.name, o.harness.version, o.harness.hash) },
+    { key: 'doctor', label: 'Check it: ends in PREFLIGHT OK', text: commandFor('doctor').text },
+  );
+  return lines;
+}

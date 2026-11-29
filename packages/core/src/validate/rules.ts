@@ -31,6 +31,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F7', "A loop from a check starts at its 'fail' port"),
     r('F8', 'A check has both pass and fail connected'),
     r('C22', 'Every gate decision has exactly one outgoing connection'),
+    r('F21', 'Nothing before a gate or check reaches the steps after it without going through it'),
     r('C21', 'forEach/fanOut/join only on dispatch; maxAttempts/onExhausted only on loop'),
     r('F9', "forEach names an output of the dispatch source; fanOut from 1 to 16; an artifact's item pattern is a regular expression"),
     r('F10', 'Dispatch depth at most 3 below the main session; an agent that dispatches keeps the Agent tool'),

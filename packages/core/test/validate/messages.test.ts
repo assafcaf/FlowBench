@@ -24,6 +24,7 @@ describe('message templates', () => {
     ['c1-loop-from-agent-step', 'The loop from "Plan" starts at a step that cannot decide pass or fail. Start it at a Script · pass/fail "fail" or a Gate decision.'],
     ['f8-check-fail-unconnected', '"Lint plan" has no connection on "fail". Connect it to a retry loop, a Gate or an End.'],
     ['c22-gate-decision-unwired', 'Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).'],
+    ['f21-gate-bypassed', '"Plan" reaches "Build" without going through Gate "Approve plan". Route it through the gate, or remove the connection.'],
     ['c21-fanout-on-handoff', 'Connection c1 is a handoff but sets fanOut. Only dispatch connections fan out.'],
     ['f9-foreach-unknown-output', 'Dispatch to "Plan" loops over "items", which "Ship" does not output.'],
     ['f10-dispatch-too-deep', '"Split 4" would run 4 levels below the main session; Claude Code allows 3. Dispatch it from a higher step.'],
@@ -52,6 +53,7 @@ describe('message templates', () => {
   it('targets point at the block, port or connection', () => {
     expect(only('invalid/c22-gate-decision-unwired.json').at).toMatchObject({ workflow: 'ship', step: 'approve', port: 'reject' });
     expect(only('invalid/c2-loop-without-max-attempts.json').at).toMatchObject({ workflow: 'ship', connection: 'c4', pointer: '/workflows/0/connections/3' });
+    expect(only('invalid/f21-gate-bypassed.json')).toMatchObject({ at: { workflow: 'ship', connection: 'c5', pointer: '/workflows/0/connections/4' }, fix: { action: 'remove' } });
     expect(only('invalid/f1-unknown-agent.json')).toMatchObject({ at: { step: 'plan', pointer: '/workflows/0/steps/1/agent' }, fix: { action: 'pick-agent' } });
   });
 });

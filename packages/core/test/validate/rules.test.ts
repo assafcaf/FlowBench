@@ -201,3 +201,64 @@ describe('started workflows and sub-workflows', () => {
     expect(validate(p).some((d) => d.rule === 'F20')).toBe(true);
   });
 });
+
+describe('F21: nothing goes around a gate or a check', () => {
+  const bypassed = () => load('invalid/f21-gate-bypassed.json');
+  const drop = (f: WorkflowFile, id: string) => {
+    const wf = f.workflows[0]!;
+    wf.connections = wf.connections.filter((c) => c.id !== id);
+  };
+  const messages = (f: WorkflowFile) => validate(f).filter((d) => d.rule === 'F21').map((d) => d.message);
+
+  it('is an error on the connection that goes around; removing it is clean', () => {
+    const d = validate(bypassed());
+    expect(d.map((x) => [x.rule, x.level, x.at.connection])).toEqual([['F21', 'error', 'c5']]);
+    const f = bypassed();
+    drop(f, 'c5');
+    const build = f.workflows[0]!.steps.find((s) => s.id === 'build') as AgentStep;
+    build.inputs = build.inputs!.filter((p) => p.name !== 'draft');
+    expect(validate(f)).toEqual([]);
+  });
+
+  it('names the steps on a longer way around', () => {
+    const f = bypassed();
+    const wf = f.workflows[0]!;
+    wf.steps.splice(3, 0, {
+      id: 'sketch', kind: 'agent', name: 'Sketch', agent: 'planner', task: 'Sketch it.',
+      inputs: [{ name: 'plan', artifact: 'plan' }], outputs: [{ name: 'plan', artifact: 'plan' }],
+    } as AgentStep);
+    conn(f, 'c5').to = { step: 'sketch', port: 'plan' };
+    wf.connections.push({ id: 'c7', kind: 'handoff', from: { step: 'sketch', port: 'plan' }, to: { step: 'build', port: 'draft' } });
+    expect(validate(f).map((d) => [d.rule, d.at.connection])).toEqual([['F21', 'c5']]);
+    expect(messages(f)).toEqual(['"Plan" reaches "Build" through "Sketch" without going through Gate "Approve plan". Route it through the gate, or remove the connection.']);
+  });
+
+  it('an after connection goes around too (it starts the step)', () => {
+    const f = bypassed();
+    const wf = f.workflows[0]!;
+    drop(f, 'c5');
+    (wf.steps.find((s) => s.id === 'build') as AgentStep).inputs!.pop();
+    wf.connections.push({ id: 'c5', kind: 'after', from: { step: 'plan' }, to: { step: 'build' } });
+    expect(messages(f)).toHaveLength(1);
+  });
+
+  it('a Script · pass/fail is a guard like a gate', () => {
+    const f = bypassed();
+    const wf = f.workflows[0]!;
+    const gate = wf.steps.findIndex((s) => s.id === 'approve');
+    f.library.scripts.push({ name: 'lint', description: 'Lints the plan', runtime: 'bash', body: 'test -s "$1"\n' });
+    wf.steps[gate] = { id: 'approve', kind: 'check', name: 'Plan ok?', script: 'lint', args: ['{{in.in}}'] };
+    conn(f, 'c2').to = { step: 'approve', port: 'in' };
+    conn(f, 'c3').from = { step: 'approve', port: 'pass' };
+    conn(f, 'c4').from = { step: 'approve', port: 'fail' };
+    (wf.steps[1] as AgentStep).doneWhen = [];
+    expect(messages(f)).toEqual(['"Plan" reaches "Build" without going through Script · pass/fail "Plan ok?". Route it through the pass/fail script, or remove the connection.']);
+  });
+
+  it('a loop back and an End that collects other outputs are no way around', () => {
+    // base(): the reject decision loops back to Plan; the plan reaches the End only through the gate.
+    expect(validate(base())).toEqual([]);
+    // pad-like: Build hands its tests straight to Done while Approve change decides on the change.
+    expect(validate(padLike())).toEqual([]);
+  });
+});

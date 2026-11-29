@@ -1,5 +1,5 @@
-/** Connection rules: C2, C1, F7, F8, C22, C21, F9, F18, F10, C18, C19, F17. */
-import type { AgentStep } from '@flowbench/schema';
+/** Connection rules: C2, C1, F7, F8, C22, F21, C21, F9, F18, F10, C18, C19, F17. */
+import type { AgentStep, Connection, Step } from '@flowbench/schema';
 import { CHECK_FAIL, CHECK_PASS, decisionsOf, stagesOf } from '../graph/index.js';
 import { connAt, q, stepAt, type Ctx } from './context.js';
 
@@ -72,6 +72,35 @@ export function checkConnections(ctx: Ctx): void {
           if (n === 0) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" is not connected. Connect it (${usually}).`, { action: 'connect-port' });
           else if (n > 1) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" has ${n} connections. Keep one.`, { action: 'remove' });
         });
+      }
+    }
+
+    // F21: a gate or check guards the work after it; nothing before it may go around it. Over
+    // starting connections only, so a loop back is no way around. An End is no work: it
+    // finishes once every input is in, the decision's too, so other outputs may go there.
+    for (const guard of g.steps) {
+      if (guard.kind !== 'gate' && guard.kind !== 'check') continue;
+      const goOn = guard.kind === 'check' ? CHECK_PASS : decisionsOf(guard)[0];
+      const guarded = new Set(
+        g.succ.get(guard.id)!.filter((c) => c.from.port === goOn && g.byId.get(c.to.step)!.kind !== 'end').map((c) => c.to.step),
+      );
+      guarded.delete(guard.id);
+      if (!guarded.size) continue;
+      const preds = [...new Set(g.pred.get(guard.id)!.map((c) => c.from.step))].filter((p) => p !== guard.id);
+      for (const p of preds) {
+        for (const first of g.succ.get(p)!) {
+          if (first.to.step === guard.id) continue;
+          const hit = bypass(g.succ, first, guard.id, guarded);
+          if (!hit) continue;
+          const ci = wf.connections.indexOf(first);
+          const via = hit.via.length ? ` through ${hit.via.map((id) => q(g, id)).join(', ')}` : '';
+          ctx.report(
+            'F21',
+            connAt(wf, wi, ci),
+            `${q(g, p)} reaches ${q(g, hit.to)}${via} without going through ${guardWord(guard)}. Route it through the ${guard.kind === 'gate' ? 'gate' : 'pass/fail script'}, or remove the connection.`,
+            { action: 'remove' },
+          );
+        }
       }
     }
 
@@ -148,4 +177,27 @@ export function checkConnections(ctx: Ctx): void {
       ctx.report('F17', connAt(wf, wi, ci), `"${to.name}" may not be running when "${from.name}" messages it; the note waits in the channel.`);
     });
   }
+}
+
+const guardWord = (s: Step): string => (s.kind === 'gate' ? `Gate "${s.name}"` : `Script · pass/fail "${s.name}"`);
+
+/** F21: the first guarded step reached from `first` over starting connections without passing
+ *  `guard`, and the steps on the way (shortest path, breadth first). */
+function bypass(succ: Map<string, Connection[]>, first: Connection, guard: string, guarded: Set<string>): { to: string; via: string[] } | undefined {
+  const prev = new Map<string, string | undefined>([[first.to.step, undefined]]);
+  const queue = [first.to.step];
+  while (queue.length) {
+    const v = queue.shift()!;
+    if (guarded.has(v)) {
+      const via: string[] = [];
+      for (let u = prev.get(v); u !== undefined; u = prev.get(u)) via.unshift(u);
+      return { to: v, via };
+    }
+    for (const c of succ.get(v) ?? []) {
+      if (c.to.step === guard || prev.has(c.to.step)) continue;
+      prev.set(c.to.step, v);
+      queue.push(c.to.step);
+    }
+  }
+  return undefined;
 }

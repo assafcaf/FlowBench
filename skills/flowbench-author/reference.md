@@ -122,6 +122,7 @@ reads it with `bash .flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
 | C13 | the two ends carry different artifact types, or a port is missing | match types |
 | C14 (warning) | an output goes nowhere | connect it or remove it |
 | C22 | a gate decision is not connected | approve: forward or to the End; reject: a loop back |
+| F21 | a step before a gate or check also reaches the step after it another way | remove that connection, or route it through the gate or check |
 | C26 | no Trigger or no End; or more than one Trigger in a workflow | add one; for each extra Trigger make its own workflow (add_workflow, Trigger on manual: the command stays) and move the steps only it reaches there |
 | C27 | a step can never start | connect it from an earlier step |
 | C1 / F7 | a loop starts at a step that cannot decide | start it at a check `fail` or a gate decision |

@@ -9,7 +9,7 @@
  *   `<path>.flowbench-new` holding the new version.
  * - base copies: `baseCopies(harness, target, plan)` says which base copies to write and remove
  *   (always the harness version of a managed file, never a merge). A base copy of `<path>` is
- *   stored at `basePath(<path>)` = `.claude/flowbench/base/<path>.base`: the `.base` suffix keeps
+ *   stored at `basePath(<path>)` = `.flowbench/base/<path>.base`: the `.base` suffix keeps
  *   Claude Code from loading a copy of a skill, agent or command as a second one. Older dresses
  *   kept them in `LEGACY_BASE_DIR` (`.claude/flowbench.base/<path>`); appliers read both and
  *   remove the legacy folder.
@@ -51,11 +51,17 @@ import {
   upsertBlock,
 } from './text.js';
 
-export const LOCK_PATH = '.claude/flowbench.lock.json';
-export const BASE_DIR = '.claude/flowbench/base/';
+export const LOCK_PATH = '.flowbench/lock.json';
+export const BASE_DIR = '.flowbench/base/';
 export const BASE_SUFFIX = '.base';
 /** Where dresses before kit 0.2.0 kept base copies (no suffix). Read on upgrade, then removed. */
 export const LEGACY_BASE_DIR = '.claude/flowbench.base/';
+/** Kit 0.3 (and earlier) kept the runtime under `.claude/flowbench/`: the lock, base copies
+ *  (with the `.base` suffix) and config.env. A dress reads them there and moves them. */
+export const LEGACY_LOCK_PATH = '.claude/flowbench.lock.json';
+export const LEGACY_BASE_DIR_03 = '.claude/flowbench/base/';
+export const CONFIG_PATH = '.flowbench/config.env';
+export const LEGACY_CONFIG_PATH = '.claude/flowbench/config.env';
 
 /** Target-relative path of the base copy of `path`. */
 export function basePath(path: string): string {
@@ -219,11 +225,14 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
 
   /* gone from the new harness (deletes come from the lock) */
   const payloadPaths = new Set(payload.map((f) => f.target));
+  const configMoved = byPolicy('once').some((f) => f.target === CONFIG_PATH) && cur(CONFIG_PATH) === undefined;
   for (const old of prev?.files ?? []) {
     if (payloadPaths.has(old.path)) continue;
     const now = cur(old.path);
     if (now === undefined) continue;
-    if (sha256Hex(now) === old.sha256)
+    if (old.path === LEGACY_CONFIG_PATH && configMoved)
+      steps.push({ path: old.path, action: 'delete', policy: old.policy, reason: `moved to ${CONFIG_PATH}` });
+    else if (sha256Hex(now) === old.sha256)
       steps.push({ path: old.path, action: 'delete', policy: old.policy, reason: 'no longer in the harness and unchanged' });
     else
       steps.push({ path: old.path, action: 'orphan', policy: old.policy, reason: 'no longer in the harness, but you edited it; left in place and now yours' });
@@ -233,7 +242,11 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
   for (const f of byPolicy('once')) {
     const p = f.target;
     const now = cur(p);
-    if (now === undefined) {
+    const legacy = p === CONFIG_PATH && now === undefined ? cur(LEGACY_CONFIG_PATH) : undefined;
+    if (legacy !== undefined) {
+      steps.push({ path: p, action: 'create', policy: 'once', reason: `moved from ${LEGACY_CONFIG_PATH}, as it is; still yours`, content: legacy, executable: f.executable });
+      lockFiles.push({ path: p, sha256: sha256Hex(legacy), policy: 'once' });
+    } else if (now === undefined) {
       const content = applySet(f.content, opts.set);
       steps.push({ path: p, action: 'create', policy: 'once', reason: 'new file; yours to edit from now on', content, executable: f.executable });
       lockFiles.push({ path: p, sha256: sha256Hex(content), policy: 'once' });
@@ -475,7 +488,7 @@ export function baseCopies(
 
 /** False when applying the plan would leave the lock as it is (then it is not rewritten). */
 export function lockChanged(plan: DressPlan, target: TargetSnapshot): boolean {
-  return !target.lock || canonicalJson(target.lock) !== canonicalJson(plan.lock);
+  return !target.lock || target.lockPath === LEGACY_LOCK_PATH || canonicalJson(target.lock) !== canonicalJson(plan.lock);
 }
 
 /** True when a plan writes or removes nothing at all (idempotent re-dress). */

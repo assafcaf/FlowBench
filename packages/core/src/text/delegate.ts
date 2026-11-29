@@ -11,7 +11,7 @@ const CALL = /^(?:exec\s+)?(?:(?:bash|sh|zsh|python3?|node|deno|npx\s+tsx|tsx)\s
 
 /**
  * The path a script body only runs, if that is all it does; undefined when it has real logic
- * or calls something the harness itself ships (under `.claude/flowbench/`).
+ * or calls something the harness itself ships (under `.flowbench/`).
  */
 export function delegatedPath(body: string): string | undefined {
   const lines = body
@@ -22,6 +22,6 @@ export function delegatedPath(body: string): string | undefined {
   const m = CALL.exec(lines[0]!);
   if (!m) return undefined;
   const path = m[2]!.replace(/^\.\//, '');
-  if (path.startsWith('.claude/flowbench/') || path.startsWith('/')) return undefined;
+  if (path.startsWith('.flowbench/') || path.startsWith('/')) return undefined;
   return path;
 }

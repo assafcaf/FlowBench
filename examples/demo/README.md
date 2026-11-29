@@ -49,22 +49,22 @@ CREATE .claude/agents/owner.md
 CREATE .claude/agents/planner.md
 CREATE .claude/agents/spec-writer.md
 CREATE .claude/agents/test-designer.md
-CREATE .claude/flowbench/VERSION
-CREATE .claude/flowbench/artifacts/spec.md
-CREATE .claude/flowbench/bin/fb.sh
-CREATE .claude/flowbench/claude-md-snippet.md
-CREATE .claude/flowbench/config.env
-CREATE .claude/flowbench/jobs/build/implement.md
-CREATE .claude/flowbench/jobs/build/write-tests.md
-CREATE .claude/flowbench/jobs/ship/plan.md
-CREATE .claude/flowbench/jobs/ship/spec.md
-CREATE .claude/flowbench/manifest.json
-CREATE .claude/flowbench/rules/no-main-push.md
-CREATE .claude/flowbench/rules/tests-first.md
-CREATE .claude/flowbench/scripts/diff-stat.sh
-CREATE .claude/flowbench/scripts/no-main-branch.sh
-CREATE .claude/flowbench/scripts/run-tests.sh
-CREATE .claude/flowbench/scripts/spec-lint.mjs
+CREATE .flowbench/VERSION
+CREATE .flowbench/artifacts/spec.md
+CREATE .flowbench/bin/fb.sh
+CREATE .flowbench/claude-md-snippet.md
+CREATE .flowbench/config.env
+CREATE .flowbench/jobs/build/implement.md
+CREATE .flowbench/jobs/build/write-tests.md
+CREATE .flowbench/jobs/ship/plan.md
+CREATE .flowbench/jobs/ship/spec.md
+CREATE .flowbench/manifest.json
+CREATE .flowbench/rules/no-main-push.md
+CREATE .flowbench/rules/tests-first.md
+CREATE .flowbench/scripts/diff-stat.sh
+CREATE .flowbench/scripts/no-main-branch.sh
+CREATE .flowbench/scripts/run-tests.sh
+CREATE .flowbench/scripts/spec-lint.mjs
 UPDATE .claude/settings.json
 CREATE .claude/skills/build-run/SKILL.md
 CREATE .claude/skills/ship-run/SKILL.md
@@ -75,15 +75,15 @@ UPDATE CLAUDE.md
 Dry run: nothing was written. Run again with --apply to dress .demo/sample-app.
 $ flowbench dress .demo/harness .demo/sample-app --apply
   … 28 lines as above …
-Dressed .demo/sample-app with ship 0.1.0. Next: check it with `bash .claude/flowbench/bin/fb.sh preflight`, then commit.
+Dressed .demo/sample-app with ship 0.1.0. Next: check it with `bash .flowbench/bin/fb.sh preflight`, then commit.
 
 ── 4. What the dress changed ─────────────────────────────────────────
 $ git status --short
  M .claude/settings.json
  M CLAUDE.md
 ?? .claude/agents/
-?? .claude/flowbench.lock.json
-?? .claude/flowbench/
+?? .flowbench/lock.json
+?? .flowbench/
 ?? .claude/skills/
 ?? .gitignore
 $ git diff -- .claude/settings.json
@@ -98,7 +98,7 @@ index 7afc87b..1b8b32d 100644
 +    "allow": [
 +      "Bash(npm test)",
 +      "Bash(ls:*)",
-+      "Bash(bash .claude/flowbench/bin/fb.sh *)",
++      "Bash(bash .flowbench/bin/fb.sh *)",
 +      "Bash(git branch --show-current)",
 +      "Bash(git merge *)",
 +      "Bash(git status)",
@@ -107,10 +107,10 @@ index 7afc87b..1b8b32d 100644
 +      "Bash(git commit *)"
 +    ],
 +    "deny": [
-+      "Edit(.claude/flowbench/**)",
-+      "Write(.claude/flowbench/**)",
-+      "Edit(.claude/flowbench.lock.json)",
-+      "Write(.claude/flowbench.lock.json)",
++      "Edit(.flowbench/**)",
++      "Write(.flowbench/**)",
++      "Edit(.flowbench/lock.json)",
++      "Write(.flowbench/lock.json)",
 +      "Bash(git push *)"
 +    ]
 +  },
@@ -122,23 +122,23 @@ index 7afc87b..1b8b32d 100644
 ── 5. Commit the harness, then check it ──────────────────────────────
 $ git add -A
 $ git commit -q -m "Dress with the ship harness"
-$ bash .claude/flowbench/bin/fb.sh preflight
-ok    manifest .claude/flowbench/manifest.json
-ok    script .claude/flowbench/scripts/run-tests.sh
-ok    script .claude/flowbench/scripts/diff-stat.sh
-ok    script .claude/flowbench/scripts/spec-lint.mjs
-ok    script .claude/flowbench/scripts/no-main-branch.sh
-ok    permission allow Bash(bash .claude/flowbench/bin/fb.sh *)
+$ bash .flowbench/bin/fb.sh preflight
+ok    manifest .flowbench/manifest.json
+ok    script .flowbench/scripts/run-tests.sh
+ok    script .flowbench/scripts/diff-stat.sh
+ok    script .flowbench/scripts/spec-lint.mjs
+ok    script .flowbench/scripts/no-main-branch.sh
+ok    permission allow Bash(bash .flowbench/bin/fb.sh *)
 ok    permission allow Bash(git branch --show-current)
 ok    permission allow Bash(git merge *)
 ok    permission allow Bash(git status)
 ok    permission allow Bash(git diff *)
 ok    permission allow Bash(git add *)
 ok    permission allow Bash(git commit *)
-ok    permission deny Edit(.claude/flowbench/**)
-ok    permission deny Write(.claude/flowbench/**)
-ok    permission deny Edit(.claude/flowbench.lock.json)
-ok    permission deny Write(.claude/flowbench.lock.json)
+ok    permission deny Edit(.flowbench/**)
+ok    permission deny Write(.flowbench/**)
+ok    permission deny Edit(.flowbench/lock.json)
+ok    permission deny Write(.flowbench/lock.json)
 ok    permission deny Bash(git push *)
 ok    config test_command
 ok    lock: 23 managed files checked

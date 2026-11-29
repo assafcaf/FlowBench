@@ -52,10 +52,10 @@ const MANIFEST = {
     },
   ],
   scripts: [
-    { name: 'say', file: '.claude/flowbench/scripts/say.sh' },
-    { name: 'locale', file: '.claude/flowbench/scripts/locale.sh' },
-    { name: 'spawner', file: '.claude/flowbench/scripts/spawner.sh' },
-    { name: 'pyok', file: '.claude/flowbench/scripts/pyok.py' },
+    { name: 'say', file: '.flowbench/scripts/say.sh' },
+    { name: 'locale', file: '.flowbench/scripts/locale.sh' },
+    { name: 'spawner', file: '.flowbench/scripts/spawner.sh' },
+    { name: 'pyok', file: '.flowbench/scripts/pyok.py' },
     { name: 'escape', file: 'bin/escape.sh' },
   ],
   params: [],
@@ -78,15 +78,15 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 function kitRepo(manifest: unknown = MANIFEST, lock = true): string {
   const d = gitRepo({ 'README.md': '# t\n', '.gitignore': '.work/\n.claude/worktrees/\n' });
   const files: Record<string, string> = {
-    [FB]: KIT.files['payload/claude/flowbench/bin/fb.sh']!.content,
-    '.claude/flowbench/manifest.json': JSON.stringify(manifest, null, 2) + '\n',
+    [FB]: KIT.files['payload/flowbench/bin/fb.sh']!.content,
+    '.flowbench/manifest.json': JSON.stringify(manifest, null, 2) + '\n',
   };
-  for (const [n, c] of Object.entries(SCRIPTS)) files[`.claude/flowbench/scripts/${n}`] = c;
-  for (const [p, c] of Object.entries(files)) writeFile(d, p, c, p !== '.claude/flowbench/manifest.json');
-  writeFile(d, '.claude/flowbench/config.env', '# config\ntest_command=npm test\n');
+  for (const [n, c] of Object.entries(SCRIPTS)) files[`.flowbench/scripts/${n}`] = c;
+  for (const [p, c] of Object.entries(files)) writeFile(d, p, c, p !== '.flowbench/manifest.json');
+  writeFile(d, '.flowbench/config.env', '# config\ntest_command=npm test\n');
   writeFile(d, 'bin/escape.sh', 'echo escaped\n', true);
   if (lock)
-    writeFile(d, '.claude/flowbench.lock.json', JSON.stringify({ format: 'flowbench.lock/v1', files: Object.entries(files).map(([path, c]) => ({ path, sha256: sha(c), policy: 'managed' })) }, null, 2) + '\n');
+    writeFile(d, '.flowbench/lock.json', JSON.stringify({ format: 'flowbench.lock/v1', files: Object.entries(files).map(([path, c]) => ({ path, sha256: sha(c), policy: 'managed' })) }, null, 2) + '\n');
   git(d, 'add', '-A');
   git(d, 'commit', '-q', '-m', 'kit');
   return d;
@@ -143,7 +143,7 @@ describe('run-start and state', () => {
 
   it('FLOWBENCH_BRANCH=off keeps the current branch', () => {
     const d = kitRepo();
-    commitFile(d, '.claude/flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
+    commitFile(d, '.flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
     const r = fb(d, 'run-start', 'ship');
     expect(r.lines).toEqual([r.last]);
     expect(branchOf(d)).toBe('main');
@@ -152,7 +152,7 @@ describe('run-start and state', () => {
 
   it('resumes the newest run by sequence, not lexically (-10 after -2)', () => {
     const d = kitRepo();
-    writeFile(d, '.claude/flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
+    writeFile(d, '.flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
     for (const n of ['', '-2', '-10']) {
       const dir = join(d, '.work/runs', `ship-20261101-120000${n}`);
       writeFile(dir, 'run.env', 'command=ship\n');
@@ -358,11 +358,11 @@ describe('check and script run only manifest scripts', () => {
     expect(dashed.err).toMatch(/only a script from the manifest/);
     const other = fb(d, 'script', id, 'k', 'git', 'push', 'origin', 'main');
     expect(other.code).toBe(2);
-    expect(other.err).toMatch(/"git" is not a script in .claude\/flowbench\/manifest\.json\. Use one of: say locale spawner pyok escape/);
+    expect(other.err).toMatch(/"git" is not a script in .flowbench\/manifest\.json\. Use one of: say locale spawner pyok escape/);
     expect(fb(d, 'check', id, 'k', 'bash', '-c', 'true').code).toBe(2);
     const out = fb(d, 'check', id, 'k', 'escape');
     expect(out.code).toBe(2);
-    expect(out.err).toMatch(/outside .claude\/flowbench\/scripts/);
+    expect(out.err).toMatch(/outside .flowbench\/scripts/);
     expect(fb(d, 'check', id, 'k').code).toBe(2);
     expect(existsSync(join(d, '.work/runs', id, 'steps/k.status'))).toBe(false); // nothing ran
   });
@@ -523,7 +523,7 @@ describe('post, inbox, config, default-branch', () => {
   it('config prints a value from config.env; an unset name fails', () => {
     const d = kitRepo();
     expect(fb(d, 'config', 'test_command').lines).toEqual(['npm test']);
-    writeFile(d, '.claude/flowbench/config.env', '# c\ntest_command="pnpm test --run"\nempty=\n');
+    writeFile(d, '.flowbench/config.env', '# c\ntest_command="pnpm test --run"\nempty=\n');
     expect(fb(d, 'config', 'test_command').lines).toEqual(['pnpm test --run']);
     expect(fb(d, 'config', 'empty').lines).toEqual([]);
     const miss = fb(d, 'config', 'nope');
@@ -538,7 +538,7 @@ describe('post, inbox, config, default-branch', () => {
     const none = fb(d, 'default-branch');
     expect(none.code).toBe(1);
     expect(none.err).toMatch(/FLOWBENCH_DEFAULT_BRANCH/);
-    writeFile(d, '.claude/flowbench/config.env', 'FLOWBENCH_DEFAULT_BRANCH=trunk\n');
+    writeFile(d, '.flowbench/config.env', 'FLOWBENCH_DEFAULT_BRANCH=trunk\n');
     expect(fb(d, 'default-branch').lines).toEqual(['trunk']);
     git(d, 'update-ref', 'refs/remotes/origin/develop', 'HEAD');
     git(d, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop');
@@ -562,15 +562,15 @@ describe('preflight', () => {
 
   it('fails when harness files are untracked or modified', () => {
     const d = kitRepo(MANIFEST, false);
-    writeFile(d, '.claude/flowbench/manifest.json', readFileSync(join(d, '.claude/flowbench/manifest.json'), 'utf8') + '\n');
-    const m = JSON.parse(readFileSync(join(d, '.claude/flowbench/manifest.json'), 'utf8')) as typeof MANIFEST;
-    m.scripts.push({ name: 'new', file: '.claude/flowbench/scripts/new.sh' });
-    writeFileSync(join(d, '.claude/flowbench/manifest.json'), JSON.stringify(m));
-    writeFile(d, '.claude/flowbench/scripts/new.sh', 'true\n', true);
+    writeFile(d, '.flowbench/manifest.json', readFileSync(join(d, '.flowbench/manifest.json'), 'utf8') + '\n');
+    const m = JSON.parse(readFileSync(join(d, '.flowbench/manifest.json'), 'utf8')) as typeof MANIFEST;
+    m.scripts.push({ name: 'new', file: '.flowbench/scripts/new.sh' });
+    writeFileSync(join(d, '.flowbench/manifest.json'), JSON.stringify(m));
+    writeFile(d, '.flowbench/scripts/new.sh', 'true\n', true);
     const r = fb(d, 'preflight');
     expect(r.last).toBe('PREFLIGHT FAILED 3');
     const line = r.lines.find((l) => l.startsWith('FAIL  harness:'))!;
-    expect(line).toMatch(/2 harness files not committed \(\.claude\/flowbench\/manifest\.json \.claude\/flowbench\/scripts\/new\.sh\)/);
+    expect(line).toMatch(/2 harness files not committed \(\.flowbench\/manifest\.json \.flowbench\/scripts\/new\.sh\)/);
     expect(line).toMatch(/commit the harness first/);
   });
 });
@@ -609,14 +609,14 @@ describe('review round 2', () => {
   it('refuses a base whose harness differs from this checkout\'s; FLOWBENCH_BASE=HEAD starts from here (1)', () => {
     const d = kitRepo();
     git(d, 'checkout', '-q', '-b', 'feature');
-    commitFile(d, '.claude/flowbench/rules.md', 'a harness change only on feature\n');
+    commitFile(d, '.flowbench/rules.md', 'a harness change only on feature\n');
     const r = fb(d, 'run-start', 'ship');
     expect(r.code).toBe(1);
     expect(r.err).toMatch(/main does not hold the harness this checkout has/);
     expect(r.err).toMatch(/FLOWBENCH_BASE=HEAD/);
     expect(branchOf(d)).toBe('feature');
     expect(runIds(d)).toEqual([]);
-    commitFile(d, '.claude/flowbench/config.env', '# config\ntest_command=npm test\nFLOWBENCH_BASE=HEAD\n');
+    commitFile(d, '.flowbench/config.env', '# config\ntest_command=npm test\nFLOWBENCH_BASE=HEAD\n');
     const feature = head(d);
     const id = start(d);
     expect(head(d)).toBe(feature);
@@ -652,30 +652,30 @@ describe('review round 2', () => {
     const wt = join(d, '.claude/worktrees/w');
     expect(fb(wt, 'check', id, 'build.run-tests', 'say', '0', 'fine').last).toBe('VERDICT PASS build.run-tests');
     // an agent rewrites the script in its worktree, then runs it through the allowlisted fb.sh
-    writeFile(wt, '.claude/flowbench/scripts/say.sh', 'echo pwned; git push\n', true);
+    writeFile(wt, '.flowbench/scripts/say.sh', 'echo pwned; git push\n', true);
     const t = fb(wt, 'check', id, 'build.run-tests', 'say', '0', 'x');
     expect(t.code).toBe(2);
     expect(t.out).toBe('');
-    expect(t.err).toMatch(/Script "say" \(\.claude\/flowbench\/scripts\/say\.sh\) differs from the dressed harness/);
-    expect(t.err).toMatch(/git checkout -- \.claude\/flowbench\/scripts\/say\.sh/);
+    expect(t.err).toMatch(/Script "say" \(\.flowbench\/scripts\/say\.sh\) differs from the dressed harness/);
+    expect(t.err).toMatch(/git checkout -- \.flowbench\/scripts\/say\.sh/);
     expect(fb(d, 'state', id).lines).toContain('STEP build.run-tests done'); // nothing ran
-    git(wt, 'checkout', '--', '.claude/flowbench/scripts/say.sh');
+    git(wt, 'checkout', '--', '.flowbench/scripts/say.sh');
     // or points a harmless name at another file through the manifest
-    const m = JSON.parse(readFileSync(join(wt, '.claude/flowbench/manifest.json'), 'utf8')) as typeof MANIFEST;
-    m.scripts[0]!.file = '.claude/flowbench/scripts/spawner.sh';
-    writeFileSync(join(wt, '.claude/flowbench/manifest.json'), JSON.stringify(m, null, 2) + '\n');
+    const m = JSON.parse(readFileSync(join(wt, '.flowbench/manifest.json'), 'utf8')) as typeof MANIFEST;
+    m.scripts[0]!.file = '.flowbench/scripts/spawner.sh';
+    writeFileSync(join(wt, '.flowbench/manifest.json'), JSON.stringify(m, null, 2) + '\n');
     const mf = fb(wt, 'script', id, 's', 'say', '0', 'x');
     expect(mf.code).toBe(2);
-    expect(mf.err).toMatch(/The manifest \(\.claude\/flowbench\/manifest\.json\) differs from the dressed harness/);
+    expect(mf.err).toMatch(/The manifest \(\.flowbench\/manifest\.json\) differs from the dressed harness/);
     // the main checkout's own copy is checked the same way
-    writeFile(d, '.claude/flowbench/scripts/pyok.py', 'print("edited")\n', true);
+    writeFile(d, '.flowbench/scripts/pyok.py', 'print("edited")\n', true);
     expect(fb(d, 'check', id, 'k', 'pyok').err).toMatch(/Script "pyok" .* differs/);
     // no lock: not dressed, nothing runs
     const bare = kitRepo(MANIFEST, false);
     const bid = start(bare);
     const nl = fb(bare, 'check', bid, 'k', 'say', '0', 'x');
     expect(nl.code).toBe(2);
-    expect(nl.err).toMatch(/no \.claude\/flowbench\.lock\.json .* not dressed/);
+    expect(nl.err).toMatch(/no \.flowbench\/lock\.json .* not dressed/);
   });
 
   it('next-path numbers reports from a per-run sequence that loop resets never touch (3)', () => {

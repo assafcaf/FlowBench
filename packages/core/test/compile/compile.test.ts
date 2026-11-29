@@ -112,7 +112,7 @@ describe('compile', () => {
       expect(f.executable).toBe(k.executable);
       expect(f.sources).toEqual([{ kind: 'kit', id: path }]);
     }
-    expect(file(tree.files, 'payload/claude/flowbench/bin/fb.sh').target).toBe('.claude/flowbench/bin/fb.sh');
+    expect(file(tree.files, 'payload/flowbench/bin/fb.sh').target).toBe('.flowbench/bin/fb.sh');
     expect(file(tree.files, 'install.sh').policy).toBe('harness-only');
   });
 
@@ -122,7 +122,7 @@ describe('compile', () => {
     expect(pol('payload/settings.json')).toEqual(['json-merge', '.claude/settings.json']);
     expect(pol('payload/claude-md-block.md')).toEqual(['md-block', 'CLAUDE.md']);
     expect(pol('payload/gitignore.lines')).toEqual(['lines', '.gitignore']);
-    expect(pol('payload/config.env')).toEqual(['once', '.claude/flowbench/config.env']);
+    expect(pol('payload/config.env')).toEqual(['once', '.flowbench/config.env']);
     expect(pol('payload/claude/agents/owner.md')).toEqual(['managed', '.claude/agents/owner.md']);
     expect(pol('harness.json')).toEqual(['harness-only', undefined]);
     for (const f of tree.files) if (!f.path.startsWith('payload/')) expect(f.target, f.path).toBeUndefined();
@@ -152,7 +152,7 @@ describe('compile', () => {
     // reads .cwd from the hook input JSON without jq, and runs the script there
     expect(cmd).toContain(`grep -o '"cwd"`);
     expect(cmd).not.toContain('jq');
-    expect(cmd).toContain('export FLOWBENCH_CWD="$cwd"; cd "$cwd"; bash "$CLAUDE_PROJECT_DIR/.claude/flowbench/scripts/no-main-branch.sh" >&2 || exit 2');
+    expect(cmd).toContain('export FLOWBENCH_CWD="$cwd"; cd "$cwd"; bash "$CLAUDE_PROJECT_DIR/.flowbench/scripts/no-main-branch.sh" >&2 || exit 2');
     expect(front(file(tree.files, 'payload/claude/agents/planner.md').content).tools).toBe('Read, Grep, Glob, Write, Bash');
   });
 
@@ -194,13 +194,13 @@ describe('compile', () => {
     const { tree, manifest } = run();
     const a = JSON.parse(file(tree.files, 'manifest.json').content) as Manifest;
     expect(a).toEqual(manifest);
-    expect(file(tree.files, 'payload/claude/flowbench/manifest.json').content).toBe(file(tree.files, 'manifest.json').content);
+    expect(file(tree.files, 'payload/flowbench/manifest.json').content).toBe(file(tree.files, 'manifest.json').content);
     expect(manifest.harness).toEqual({ name: 'ship', version: '0.1.0', sourceHash: tree.sourceHash, compilerVersion: '0.1.0', kitVersion: '0.0.0-stub' });
     expect(manifest.entries).toEqual([{ trigger: 'start', command: '/ship', skill: 'ship', workflow: 'ship' }]);
     const build = manifest.workflows.find((w) => w.id === 'build')!;
     expect(build.stages).toEqual([['start'], ['write-tests'], ['implement'], ['run-tests'], ['finish']]);
     expect(build.loops).toEqual([{ connection: 'n7', from: 'run-tests', to: 'implement', maxAttempts: 3, counter: 'loops/build.n7.count', onExhausted: 'halt' }]);
-    expect(build.steps.find((s) => s.id === 'implement')).toMatchObject({ depth: 1, agent: 'owner', job: '.claude/flowbench/jobs/build/implement.md' });
+    expect(build.steps.find((s) => s.id === 'implement')).toMatchObject({ depth: 1, agent: 'owner', job: '.flowbench/jobs/build/implement.md' });
     expect(new RegExp(build.steps.find((s) => s.id === 'implement')!.reportLine).test('REPORT implement-2 DONE branch=worktree-x')).toBe(true);
     expect(manifest.scripts.map((x) => [x.name, x.runtime])).toEqual([['run-tests', 'bash'], ['diff-stat', 'bash'], ['spec-lint', 'node'], ['no-main-branch', 'bash']]);
     expect(manifest.artifacts.find((a) => a.name === 'task-list')!.items).toBe('^- T[0-9]+:');
@@ -247,11 +247,11 @@ describe('compile', () => {
   it('writes a settings fragment that runs scripts only through fb.sh, plus the agents permissions', () => {
     const { tree, manifest } = run();
     const s = JSON.parse(file(tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]>; worktree: unknown };
-    expect(s.permissions.allow![0]).toBe('Bash(bash .claude/flowbench/bin/fb.sh *)');
+    expect(s.permissions.allow![0]).toBe('Bash(bash .flowbench/bin/fb.sh *)');
     for (const sc of manifest.scripts) expect(s.permissions.allow!.join(' ')).not.toContain(sc.file);
     expect(s.permissions.allow).toContain('Bash(git branch --show-current)');
     expect(s.permissions.allow).toContain('Bash(git commit *)');
-    expect(s.permissions.deny).toEqual(['Edit(.claude/flowbench/**)', 'Write(.claude/flowbench/**)', 'Edit(.claude/flowbench.lock.json)', 'Write(.claude/flowbench.lock.json)', 'Bash(git push *)']);
+    expect(s.permissions.deny).toEqual(['Edit(.flowbench/**)', 'Write(.flowbench/**)', 'Bash(git push *)']);
     expect(manifest.permissions.deny).toEqual(s.permissions.deny);
     expect(s.worktree).toEqual({ baseRef: 'head' });
     expect(manifest.permissions.allow).toEqual(s.permissions.allow);
@@ -264,10 +264,10 @@ describe('compile', () => {
     expect(all).not.toContain('{{test_command}}');
     expect(file(tree.files, 'payload/claude/skills/write-plan/SKILL.md').content).toContain('at most 2 hours each');
     // scripts never hard-code a branch: they ask fb.sh for the default branch
-    expect(file(tree.files, 'payload/claude/flowbench/scripts/no-main-branch.sh').content).toContain('fb.sh" default-branch');
-    expect(file(tree.files, 'payload/claude/flowbench/scripts/diff-stat.sh').content).toContain('fb.sh default-branch');
+    expect(file(tree.files, 'payload/flowbench/scripts/no-main-branch.sh').content).toContain('fb.sh" default-branch');
+    expect(file(tree.files, 'payload/flowbench/scripts/diff-stat.sh').content).toContain('fb.sh default-branch');
     expect(all).not.toMatch(/\bmain\.\.\.HEAD|= "main"/);
-    expect(file(tree.files, 'payload/claude/flowbench/jobs/build/implement.md').content).toContain('bash .claude/flowbench/bin/fb.sh config test_command');
+    expect(file(tree.files, 'payload/flowbench/jobs/build/implement.md').content).toContain('bash .flowbench/bin/fb.sh config test_command');
     expect(file(tree.files, 'payload/config.env').content).toContain('test_command=npm test\n');
   });
 
@@ -309,16 +309,16 @@ describe('compile', () => {
     const b = run(load('pad-like/workflow.v2.json')).tree;
     const changed = b.files.filter((f) => a.files.find((x) => x.path === f.path)?.sha256 !== f.sha256).map((f) => f.path);
     expect(changed).toContain('payload/claude/agents/spec-writer.md');
-    expect(changed).toContain('payload/claude/flowbench/jobs/ship/plan.md');
+    expect(changed).toContain('payload/flowbench/jobs/ship/plan.md');
     expect(changed).not.toContain('payload/claude/agents/owner.md');
-    expect(b.files.map((f) => f.path)).not.toContain('payload/claude/flowbench/scripts/spec-lint.py');
+    expect(b.files.map((f) => f.path)).not.toContain('payload/flowbench/scripts/spec-lint.py');
   });
 });
 
 /** Review round 1 (docs/review/round-1.md): the compiled harness follows the fb.sh v2 contract. */
 describe('compile · review round 1', () => {
   const orch = (files: FileEntry[], wf: string) => file(files, `payload/claude/skills/${wf}-run/SKILL.md`).content;
-  const job = (files: FileEntry[], wf: string, step: string) => file(files, `payload/claude/flowbench/jobs/${wf}/${step}.md`).content;
+  const job = (files: FileEntry[], wf: string, step: string) => file(files, `payload/flowbench/jobs/${wf}/${step}.md`).content;
 
   it('commits before worktree agents start and integrates their branches after the join (findings 1, 3)', () => {
     const build = orch(run().tree.files, 'build');
@@ -342,7 +342,7 @@ describe('compile · review round 1', () => {
   it('a worktree agent writes run files with fb.sh put and reads them with fb.sh path (finding 2)', () => {
     const { tree } = run();
     const impl = job(tree.files, 'build', 'implement');
-    expect(impl).toContain('`bash .claude/flowbench/bin/fb.sh put <run> changes/<n>.diff < .work/runs/<run>/changes/<n>.diff`');
+    expect(impl).toContain('`bash .flowbench/bin/fb.sh put <run> changes/<n>.diff < .work/runs/<run>/changes/<n>.diff`');
     expect(impl).toContain('fb.sh path <run> <relpath>');
     expect(impl).toContain('`REPORT implement-<n> DONE branch=<branch>`');
     expect(impl).toContain('Commit your code change on your branch before you report');
@@ -377,7 +377,7 @@ describe('compile · review round 1', () => {
 
   it('passes feedback through attempt and fb.sh feedback, never as a placeholder path (findings 6, 7)', () => {
     const { tree } = run();
-    for (const s of ['plan', 'spec']) expect(job(tree.files, 'ship', s)).toContain('First run `bash .claude/flowbench/bin/fb.sh feedback <run> <loop>`');
+    for (const s of ['plan', 'spec']) expect(job(tree.files, 'ship', s)).toContain('First run `bash .flowbench/bin/fb.sh feedback <run> <loop>`');
     const all = tree.files.map((f) => f.content).join('\n');
     expect(all).not.toContain('Retry <k>/<max>: <feedback>');
     expect(all).not.toContain('k+1 after');
@@ -394,7 +394,7 @@ describe('compile · review round 1', () => {
     const { tree } = run();
     // pad-like: Write tests runs before Implement, so its note waits in the run channel
     expect(job(tree.files, 'build', 'write-tests')).toContain('To "Implement" (it starts after you finish)');
-    expect(job(tree.files, 'build', 'implement')).toContain('Before you start, run `bash .claude/flowbench/bin/fb.sh inbox <run> implement`');
+    expect(job(tree.files, 'build', 'implement')).toContain('Before you start, run `bash .flowbench/bin/fb.sh inbox <run> implement`');
     // with the after connection moved past Implement both run in one stage: the message is live, best effort
     const f = load('pad-like/workflow.json');
     const b = f.workflows.find((w) => w.id === 'build')!;
@@ -453,9 +453,9 @@ describe('compile · review round 1', () => {
     const { tree } = run();
     const dir = mkdtempSync(join(tmpdir(), 'fb-lint-'));
     const lint = join(dir, 'spec-lint.mjs');
-    writeFileSync(lint, file(tree.files, 'payload/claude/flowbench/scripts/spec-lint.mjs').content);
+    writeFileSync(lint, file(tree.files, 'payload/flowbench/scripts/spec-lint.mjs').content);
     const tpl = join(dir, 'template.md');
-    writeFileSync(tpl, file(tree.files, 'payload/claude/flowbench/artifacts/spec.md').content);
+    writeFileSync(tpl, file(tree.files, 'payload/flowbench/artifacts/spec.md').content);
     const good = join(dir, 'good.md');
     writeFileSync(good, '# Spec\n\n## Goal\n\nFaster lists.\n\n## Behaviours\n\n- B1: the list loads in 1 s — example: 100 rows → 1 s\n\n## Non-goals\n');
     const lintOf = (p: string) => spawnSync(process.execPath, [lint, p], { encoding: 'utf8' });
@@ -477,14 +477,14 @@ describe('compile · review round 2', () => {
 
   it('denies edits to the harness files fb.sh runs, and lets worktree owners merge (2, 6)', () => {
     const s = JSON.parse(file(run().tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]> };
-    for (const r of ['Edit(.claude/flowbench/**)', 'Edit(.claude/flowbench.lock.json)']) expect(s.permissions.deny).toContain(r);
+    for (const r of ['Edit(.flowbench/**)', 'Write(.flowbench/**)']) expect(s.permissions.deny).toContain(r);
     expect(s.permissions.allow).toContain('Bash(git merge *)');
     // no worktree agent: no merge rule, the deny rules stay
     const f = load('pad-like/workflow.json');
     for (const a of f.library.agents) delete a.workspace;
     const t = JSON.parse(file(run(f).tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]> };
     expect(t.permissions.allow).not.toContain('Bash(git merge *)');
-    expect(t.permissions.deny).toContain('Edit(.claude/flowbench/**)');
+    expect(t.permissions.deny).toContain('Edit(.flowbench/**)');
   });
 
   it('numbers <attempt> paths with fb.sh next-path and keeps the feedback after a reset (3)', () => {

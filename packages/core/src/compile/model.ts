@@ -36,8 +36,8 @@ import {
 } from '../graph/index.js';
 import { substituteParams } from '../text/index.js';
 
-export const FB = 'bash .claude/flowbench/bin/fb.sh';
-export const FB_ALLOW = 'Bash(bash .claude/flowbench/bin/fb.sh *)';
+export const FB = 'bash .flowbench/bin/fb.sh';
+export const FB_ALLOW = 'Bash(bash .flowbench/bin/fb.sh *)';
 
 const firstBy = <T extends { name: string }>(xs: T[]) => {
   const m = new Map<string, T>();
@@ -66,7 +66,7 @@ export const O = {
 const EXT = { bash: 'sh', python3: 'py', node: 'mjs' } as const;
 const SHEBANG = { bash: '#!/usr/bin/env bash', python3: '#!/usr/bin/env python3', node: '#!/usr/bin/env node' } as const;
 
-export const scriptFile = (s: ScriptDef) => `.claude/flowbench/scripts/${s.name}.${EXT[s.runtime]}`;
+export const scriptFile = (s: ScriptDef) => `.flowbench/scripts/${s.name}.${EXT[s.runtime]}`;
 export const shebang = (s: ScriptDef) => SHEBANG[s.runtime];
 /** Agents in a worktree read their branch name with this (fb.sh integrate needs it). */
 export const BRANCH_CMD = 'git branch --show-current';
@@ -75,7 +75,7 @@ export const BRANCH_ALLOW = `Bash(${BRANCH_CMD})`;
 export const MERGE_ALLOW = 'Bash(git merge *)';
 /** fb.sh runs only the harness's own files (it checks them against the lock), and no agent may
  *  edit them: an edited script run through the allowlisted fb.sh would bypass every deny rule. */
-export const HARNESS_DENY = ['Edit(.claude/flowbench/**)', 'Write(.claude/flowbench/**)', 'Edit(.claude/flowbench.lock.json)', 'Write(.claude/flowbench.lock.json)'];
+export const HARNESS_DENY = ['Edit(.flowbench/**)', 'Write(.flowbench/**)'];
 /** How often an item whose branch conflicts at integrate goes back to its owner. */
 export const MERGE_TRIES = 2;
 

@@ -14,12 +14,12 @@ export function emitRule(m: Model, r: RuleDef): FileEntry {
   if (sc) w.add(yamlField('check', scriptFile(sc)), o('check'));
   w.add('---', O.compiler('frontmatter'));
   w.add(m.prose(r.text).text.trim(), o('text'));
-  return entryOf(`payload/claude/flowbench/rules/${r.name}.md`, w);
+  return entryOf(`payload/flowbench/rules/${r.name}.md`, w);
 }
 
 export function emitArtifact(m: Model, a: ArtifactType): FileEntry {
   const w = new LineWriter().add(m.sub(a.template!), O.ent('artifact', a.name, 'template'));
-  return entryOf(`payload/claude/flowbench/artifacts/${a.name}.md`, w);
+  return entryOf(`payload/flowbench/artifacts/${a.name}.md`, w);
 }
 
 export function emitScript(m: Model, s: ScriptDef): FileEntry {
@@ -27,5 +27,5 @@ export function emitScript(m: Model, s: ScriptDef): FileEntry {
   const body = m.sub(s.body);
   if (!body.startsWith('#!')) w.add(shebang(s), O.ent('script', s.name, 'runtime'));
   w.add(body, O.ent('script', s.name, 'body'));
-  return entryOf(`payload/${scriptFile(s).replace(/^\.claude\//, 'claude/')}`, w, true);
+  return entryOf(`payload/${scriptFile(s).replace(/^\.flowbench\//, 'flowbench/')}`, w, true);
 }

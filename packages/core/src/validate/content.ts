@@ -161,7 +161,7 @@ function checkParams(ctx: Ctx): void {
     scan(x.body, `Script "${x.name}"`, at);
     for (const name of paramRefs(x.body)) {
       if (ctx.params.get(name)?.scope === 'target') {
-        ctx.report('C4', at, `Script "${x.name}" uses {{${name}}}, which is set per repository. Either read it in the script with \`bash .claude/flowbench/bin/fb.sh config ${name}\`, or make the param scope "compile" with a value so it is baked in.`);
+        ctx.report('C4', at, `Script "${x.name}" uses {{${name}}}, which is set per repository. Either read it in the script with \`bash .flowbench/bin/fb.sh config ${name}\`, or make the param scope "compile" with a value so it is baked in.`);
       }
     }
   });

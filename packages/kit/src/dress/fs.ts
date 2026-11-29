@@ -12,43 +12,24 @@ import {
   CLAUDE_MD_PATH,
   GITIGNORE_PATH,
   LEGACY_BASE_DIR,
+  LEGACY_BASE_DIR_03,
+  LEGACY_LOCK_PATH,
   LOCK_PATH,
   NEW_SUFFIX,
   SETTINGS_PATH,
   baseCopies,
+  policyOf,
+  targetOf,
   baseKeyOf,
   basePath,
   lockChanged,
   sha256Hex,
 } from '@flowbench/core';
-import { LOCK_FORMAT, type DressLock, type DressPlan, type FileEntry, type FilePolicy, type FileTree, type TargetSnapshot } from '@flowbench/schema';
+import { LOCK_FORMAT, type DressLock, type DressPlan, type FileEntry, type FileTree, type TargetSnapshot } from '@flowbench/schema';
 
 /* ───────────── harness folder → FileTree ───────────── */
 
-/** Where a payload file lands in the target (same table as core's compile/files.ts). */
-export function targetOf(path: string): string | undefined {
-  if (path.startsWith('payload/claude/')) return '.claude/' + path.slice('payload/claude/'.length);
-  return (
-    {
-      'payload/settings.json': SETTINGS_PATH,
-      'payload/claude-md-block.md': CLAUDE_MD_PATH,
-      'payload/gitignore.lines': GITIGNORE_PATH,
-      'payload/config.env': '.claude/flowbench/config.env',
-    } as Record<string, string>
-  )[path];
-}
-
-export function policyOf(path: string): FilePolicy {
-  if (path.startsWith('payload/claude/')) return 'managed';
-  return (
-    ({
-      'payload/settings.json': 'json-merge',
-      'payload/claude-md-block.md': 'md-block',
-      'payload/gitignore.lines': 'lines',
-      'payload/config.env': 'once',
-    }) as Record<string, FilePolicy>
-  )[path] ?? 'harness-only';
-}
+export { targetOf, policyOf };
 
 const SKIP_DIRS = new Set(['.git', 'node_modules']);
 
@@ -88,7 +69,7 @@ export function executablesOf(files: ReadonlyArray<{ path: string; content: stri
       const add = (dir: string, es: BundledFiles[] | undefined) => {
         for (const e of es ?? []) for (const f of e.files ?? []) if (typeof f.path === 'string') authored.set(`${dir}/${String(e.name)}/${f.path}`, f.executable === true);
       };
-      add('payload/claude/flowbench/files', h.library?.agents);
+      add('payload/flowbench/files', h.library?.agents);
       for (const e of h.library?.skills ?? []) for (const f of e.files ?? []) if (typeof f.path === 'string') authored.set(`payload/claude/skills/${ns}${String(e.name)}/${f.path}`, f.executable === true);
     } catch {
       // not JSON: readHarness reports the lock; fall back to the path rules
@@ -96,7 +77,7 @@ export function executablesOf(files: ReadonlyArray<{ path: string; content: stri
   }
   for (const f of files) {
     const a = authored.get(f.path);
-    if (a !== undefined ? a : f.path.startsWith('payload/claude/flowbench/scripts/') || f.path.endsWith('.sh')) out.add(f.path);
+    if (a !== undefined ? a : f.path.startsWith('payload/flowbench/scripts/') || f.path.endsWith('.sh')) out.add(f.path);
   }
   return out;
 }
@@ -174,21 +155,26 @@ function readIf(abs: string): string | undefined {
   }
 }
 
-function readLock(target: string): DressLock | undefined {
-  const text = readIf(join(target, LOCK_PATH));
-  if (text === undefined) return undefined;
-  try {
-    const v = JSON.parse(text) as DressLock;
-    return v && v.format === LOCK_FORMAT ? v : undefined;
-  } catch {
-    return undefined;
+/** The lock: `.flowbench/lock.json`, else where kit 0.3 kept it (`.claude/flowbench.lock.json`). */
+function readLock(target: string): { lock: DressLock; path: string } | undefined {
+  for (const path of [LOCK_PATH, LEGACY_LOCK_PATH]) {
+    const text = readIf(join(target, path));
+    if (text === undefined) continue;
+    try {
+      const v = JSON.parse(text) as DressLock;
+      if (v && v.format === LOCK_FORMAT) return { lock: v, path };
+    } catch {
+      /* not JSON: try the next place */
+    }
   }
+  return undefined;
 }
 
 /** Every path the harness or the lock names, plus settings.json, CLAUDE.md, .gitignore and
  *  the `.flowbench-new` companions; and every base copy. */
 export function readTarget(target: string, harness?: FileTree): TargetSnapshot {
-  const lock = readLock(target);
+  const found = readLock(target);
+  const lock = found?.lock;
   const paths = new Set<string>([SETTINGS_PATH, CLAUDE_MD_PATH, GITIGNORE_PATH]);
   for (const f of harness?.files ?? []) {
     if (f.policy === 'harness-only' || !f.target) continue;
@@ -201,24 +187,27 @@ export function readTarget(target: string, harness?: FileTree): TargetSnapshot {
     const c = readIf(join(target, p));
     if (c !== undefined) files[p] = c;
   }
-  // base copies: `.claude/flowbench/base/<path>.base`; a dress before kit 0.2.0 kept them as
+  // base copies: `.flowbench/base/<path>.base`; a dress before kit 0.2.0 kept them as
   // `.claude/flowbench.base/<path>` (read here, removed by the next apply)
   const base: Record<string, string> = {};
   const legacyRoot = join(target, LEGACY_BASE_DIR);
   if (existsSync(legacyRoot)) for (const p of walk(legacyRoot)) base[p] = readText(join(legacyRoot, p));
-  const baseRoot = join(target, BASE_DIR);
-  if (existsSync(baseRoot))
-    for (const rel of walk(baseRoot)) {
-      const p = baseKeyOf(rel);
-      if (p !== undefined) base[p] = readText(join(baseRoot, rel));
-    }
-  return { ...(lock ? { lock } : {}), files, base, git: gitState(target) };
+  // kit 0.3 kept `<path>.base` copies in `.claude/flowbench/base/`; the current place wins
+  for (const dir of [LEGACY_BASE_DIR_03, BASE_DIR]) {
+    const baseRoot = join(target, dir);
+    if (existsSync(baseRoot))
+      for (const rel of walk(baseRoot)) {
+        const p = baseKeyOf(rel);
+        if (p !== undefined) base[p] = readText(join(baseRoot, rel));
+      }
+  }
+  return { ...(found ? { lock: found.lock, lockPath: found.path } : {}), files, base, git: gitState(target) };
 }
 
 /** True when the target still has base copies in the pre-0.2.0 place, so an apply is due even
  *  when the plan writes nothing else. */
 export function hasLegacyBase(target: string): boolean {
-  return existsSync(join(target, LEGACY_BASE_DIR));
+  return [LEGACY_BASE_DIR, LEGACY_BASE_DIR_03, LEGACY_LOCK_PATH].some((p) => existsSync(join(target, p)));
 }
 
 /* ───────────── apply ───────────── */
@@ -273,15 +262,21 @@ export function applyPlan(target: string, plan: DressPlan, snapshot: TargetSnaps
     }
   }
   const b = baseCopies(harness, snapshot, plan);
-  const legacy = join(target, LEGACY_BASE_DIR);
-  if (existsSync(legacy)) {
+  for (const dir of [LEGACY_BASE_DIR, LEGACY_BASE_DIR_03]) {
+    const legacy = join(target, dir);
+    if (!existsSync(legacy)) continue;
     // move every kept legacy copy to its new place (baseCopies only writes what changed)
-    for (const p of walk(legacy)) {
-      if (b.remove.includes(p) || Object.hasOwn(b.write, p)) continue;
-      writeAtomic(join(target, basePath(p)), readText(join(legacy, p)), 0o644);
+    for (const rel of walk(legacy)) {
+      const p = dir === LEGACY_BASE_DIR ? rel : baseKeyOf(rel);
+      if (p === undefined || b.remove.includes(p) || Object.hasOwn(b.write, p) || !harness) continue;
+      writeAtomic(join(target, basePath(p)), readText(join(legacy, rel)), 0o644);
     }
     rmSync(legacy, { recursive: true, force: true });
-    removed.push(LEGACY_BASE_DIR.slice(0, -1)); // prunes .claude when nothing else is left
+    removed.push(dir.slice(0, -1)); // prunes .claude (and .claude/flowbench) when nothing else is left
+  }
+  if (existsSync(join(target, LEGACY_LOCK_PATH))) {
+    rmSync(join(target, LEGACY_LOCK_PATH), { force: true });
+    removed.push(LEGACY_LOCK_PATH);
   }
   for (const [p, c] of Object.entries(b.write)) writeAtomic(join(target, basePath(p)), c, 0o644);
   for (const p of b.remove) {

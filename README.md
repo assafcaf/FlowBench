@@ -89,7 +89,7 @@ npm run flowbench -- dress   .work/my-harness ../my-repo --apply    # writes it
 ```
 
 The target must be a git repo with no uncommitted changes in the files the harness touches. In the
-dressed repo, run `bash .claude/flowbench/bin/fb.sh preflight` (it prints `PREFLIGHT OK`), commit,
+dressed repo, run `bash .flowbench/bin/fb.sh preflight` (it prints `PREFLIGHT OK`), commit,
 start `claude` and type the workflow's entry command, e.g. `/ship <request>`.
 `npm run flowbench -- undress ../my-repo --apply` puts the repo back as it was.
 
@@ -131,7 +131,7 @@ npm run flowbench -- undress  ../my-repo --apply
 npm run flowbench -- diff     fixtures/pad-like/workflow.json fixtures/pad-like/workflow.v2.json
 ```
 
-Then, in the dressed repo: `bash .claude/flowbench/bin/fb.sh preflight` (prints `PREFLIGHT OK`),
+Then, in the dressed repo: `bash .flowbench/bin/fb.sh preflight` (prints `PREFLIGHT OK`),
 commit, start `claude` and type the entry command, e.g. `/ship <request>`.
 
 `npm run gate` runs typecheck, lint, unit tests, the golden tree and the e2e tests.
@@ -201,16 +201,16 @@ ship-0.1.0/
 
 Dress is a dry run unless you pass `--apply`. Nothing is written when there is a blocker: the target
 is not a git repo, a file it would touch has uncommitted changes, it is dressed with another
-harness, or `settings.json` is not valid JSON. The lock (`.claude/flowbench.lock.json`) is written
-last; base copies of what was written live in `.claude/flowbench/base/<path>.base` (the suffix keeps Claude Code from loading them).
+harness, or `settings.json` is not valid JSON. The lock (`.flowbench/lock.json`) is written
+last; base copies of what was written live in `.flowbench/base/<path>.base` (the suffix keeps Claude Code from loading them).
 
 | File | First dress | Re-dress / upgrade | Undress |
 |---|---|---|---|
-| Harness files (agents, skills, `.claude/flowbench/`) | created; an existing file of yours is a conflict | unchanged → skip; untouched → update; you edited it → 3-way merge, or a conflict with `<file>.flowbench-new` beside it | removed if unedited; edited files are kept and reported |
+| Harness files (agents, skills, `.flowbench/`) | created; an existing file of yours is a conflict | unchanged → skip; untouched → update; you edited it → 3-way merge, or a conflict with `<file>.flowbench-new` beside it | removed if unedited; edited files are kept and reported |
 | `.claude/settings.json` | our entries added after yours; your values never changed | entries the new version dropped are removed | our entries removed; your original bytes come back |
 | `CLAUDE.md` | one marked block appended; your text kept | the block is replaced | the block is removed |
 | `.gitignore` | missing lines appended | missing lines appended | our lines removed |
-| `.claude/flowbench/config.env` | written once, with `--set name=value` | never changed: it is yours | removed if unedited |
+| `.flowbench/config.env` | written once, with `--set name=value` | never changed: it is yours | removed if unedited |
 
 A second dress with the same harness changes nothing (not even the lock). `--force` turns conflicts
 into a `.bak` copy plus overwrite.

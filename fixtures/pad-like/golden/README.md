@@ -15,7 +15,7 @@ Needs Node 20 or later, bash and git. From this folder:
 ./uninstall.sh /path/to/repo --apply   # take it off again
 ```
 
-Then commit the new files in that repository (a run refuses to start while harness files are uncommitted), start Claude Code there and check the harness with `bash .claude/flowbench/bin/fb.sh preflight`.
+Then commit the new files in that repository (a run refuses to start while harness files are uncommitted), start Claude Code there and check the harness with `bash .flowbench/bin/fb.sh preflight`.
 Each run works on its own branch `flowbench/<run id>`; nothing is pushed: the run ends by printing the commands to push it and open a pull request.
 Files you edited are merged on upgrade, never silently overwritten.
 
@@ -37,7 +37,7 @@ Files you edited are merged on upgrade, never silently overwritten.
 
 ## Per-repository values
 
-Written once to `.claude/flowbench/config.env`; set them on install with `--set name=value`, or edit that file.
+Written once to `.flowbench/config.env`; set them on install with `--set name=value`, or edit that file.
 
 - `test_command` (default `npm test`): runs the target repository's tests.
 
@@ -45,15 +45,13 @@ Written once to `.claude/flowbench/config.env`; set them on install with `--set 
 
 Merged into `.claude/settings.json` (your own rules are kept):
 
-- allow `Bash(bash .claude/flowbench/bin/fb.sh *)`
+- allow `Bash(bash .flowbench/bin/fb.sh *)`
 - allow `Bash(git branch --show-current)`
 - allow `Bash(git merge *)`
 - allow `Bash(git status)`
 - allow `Bash(git diff *)`
 - allow `Bash(git add *)`
 - allow `Bash(git commit *)`
-- deny `Edit(.claude/flowbench/**)`
-- deny `Write(.claude/flowbench/**)`
-- deny `Edit(.claude/flowbench.lock.json)`
-- deny `Write(.claude/flowbench.lock.json)`
+- deny `Edit(.flowbench/**)`
+- deny `Write(.flowbench/**)`
 - deny `Bash(git push *)`

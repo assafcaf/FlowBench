@@ -41,7 +41,7 @@ export const RULE_HELP: Record<string, RuleHelp> = {
   F11: { why: 'A workflow block\'s ports mirror the nested workflow\'s called Trigger outputs and End inputs.', fix: 'Change the nested workflow\'s Trigger or End; the tools re-sync the block.' },
   C24: { why: 'A script step may only write its own outputs.', fix: 'Add the port to outputs, or remove the writes key.' },
   F12: { why: 'A judge decides after the work is done, so it must come after the step.', fix: 'Connect the step (or a step after it) to the judge, or pick a check or gate that comes after.' },
-  C4: { why: '{{name}} must be a param; compile params need a value; script bodies cannot see target params.', fix: 'set_harness params: scope "compile" with a value (baked in), or scope "target" (per repository; a script reads it with `bash .claude/flowbench/bin/fb.sh config <name>`).' },
+  C4: { why: '{{name}} must be a param; compile params need a value; script bodies cannot see target params.', fix: 'set_harness params: scope "compile" with a value (baked in), or scope "target" (per repository; a script reads it with `bash .flowbench/bin/fb.sh config <name>`).' },
   F13: { why: 'Artifacts live in the repo, outside .claude/ (the harness), and per run.', fix: 'Use a repo-relative path such as .work/runs/{run}/<name>.md.' },
   F14: { why: 'Claude Code needs a model it knows.', fix: 'sonnet, opus, haiku, inherit, or a claude-… id.' },
   F15: { why: 'An unknown tool name or hook event does nothing.', fix: 'Use a Claude Code tool name or mcp__server__tool. Warning only.' },

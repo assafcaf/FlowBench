@@ -109,7 +109,7 @@ describe('delegatedPath', () => {
   });
   it('leaves real scripts and the harness\'s own files alone', () => {
     expect(delegatedPath('set -e\nnpm test')).toBeUndefined();
-    expect(delegatedPath('exec .claude/flowbench/bin/fb.sh config x')).toBeUndefined();
+    expect(delegatedPath('exec .flowbench/bin/fb.sh config x')).toBeUndefined();
     expect(delegatedPath('set -e\n./a.sh\n./b.sh')).toBeUndefined();
     expect(delegatedPath('')).toBeUndefined();
   });

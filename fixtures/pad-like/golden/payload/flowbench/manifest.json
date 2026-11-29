@@ -3,7 +3,7 @@
   "harness": {
     "name": "ship",
     "version": "0.1.0",
-    "sourceHash": "b55998fea5f24f6798564fefaca15d72a060380d92460e502da67628475ce83b",
+    "sourceHash": "2b2f7547351c9b9429e2471336f2e3f690734f1623d050f8530450160b8ccc99",
     "compilerVersion": "0.1.0",
     "kitVersion": "0.0.0-stub"
   },
@@ -70,7 +70,7 @@
           "name": "Write spec",
           "stage": 1,
           "agent": "spec-writer",
-          "job": ".claude/flowbench/jobs/ship/spec.md",
+          "job": ".flowbench/jobs/ship/spec.md",
           "inputs": [
             {
               "port": "request",
@@ -121,7 +121,7 @@
           "name": "Plan",
           "stage": 3,
           "agent": "planner",
-          "job": ".claude/flowbench/jobs/ship/plan.md",
+          "job": ".flowbench/jobs/ship/plan.md",
           "inputs": [
             {
               "port": "spec",
@@ -182,7 +182,7 @@
           "kind": "script",
           "name": "Summarize change",
           "stage": 5,
-          "script": ".claude/flowbench/scripts/diff-stat.sh",
+          "script": ".flowbench/scripts/diff-stat.sh",
           "inputs": [
             {
               "port": "change",
@@ -544,7 +544,7 @@
           "name": "Write tests",
           "stage": 1,
           "agent": "test-designer",
-          "job": ".claude/flowbench/jobs/build/write-tests.md",
+          "job": ".flowbench/jobs/build/write-tests.md",
           "inputs": [
             {
               "port": "plan",
@@ -573,7 +573,7 @@
           "name": "Implement",
           "stage": 2,
           "agent": "owner",
-          "job": ".claude/flowbench/jobs/build/implement.md",
+          "job": ".flowbench/jobs/build/implement.md",
           "inputs": [
             {
               "port": "tasks",
@@ -601,7 +601,7 @@
           "kind": "check",
           "name": "Tests pass?",
           "stage": 3,
-          "script": ".claude/flowbench/scripts/run-tests.sh",
+          "script": ".flowbench/scripts/run-tests.sh",
           "inputs": [
             {
               "port": "in",
@@ -833,7 +833,7 @@
       "name": "spec",
       "format": "markdown",
       "path": ".work/runs/{run}/spec.md",
-      "template": ".claude/flowbench/artifacts/spec.md"
+      "template": ".flowbench/artifacts/spec.md"
     },
     {
       "name": "plan",
@@ -875,22 +875,22 @@
   "scripts": [
     {
       "name": "run-tests",
-      "file": ".claude/flowbench/scripts/run-tests.sh",
+      "file": ".flowbench/scripts/run-tests.sh",
       "runtime": "bash"
     },
     {
       "name": "diff-stat",
-      "file": ".claude/flowbench/scripts/diff-stat.sh",
+      "file": ".flowbench/scripts/diff-stat.sh",
       "runtime": "bash"
     },
     {
       "name": "spec-lint",
-      "file": ".claude/flowbench/scripts/spec-lint.mjs",
+      "file": ".flowbench/scripts/spec-lint.mjs",
       "runtime": "node"
     },
     {
       "name": "no-main-branch",
-      "file": ".claude/flowbench/scripts/no-main-branch.sh",
+      "file": ".flowbench/scripts/no-main-branch.sh",
       "runtime": "bash"
     }
   ],
@@ -902,7 +902,7 @@
   ],
   "permissions": {
     "allow": [
-      "Bash(bash .claude/flowbench/bin/fb.sh *)",
+      "Bash(bash .flowbench/bin/fb.sh *)",
       "Bash(git branch --show-current)",
       "Bash(git merge *)",
       "Bash(git status)",
@@ -912,10 +912,8 @@
     ],
     "ask": [],
     "deny": [
-      "Edit(.claude/flowbench/**)",
-      "Write(.claude/flowbench/**)",
-      "Edit(.claude/flowbench.lock.json)",
-      "Write(.claude/flowbench.lock.json)",
+      "Edit(.flowbench/**)",
+      "Write(.flowbench/**)",
       "Bash(git push *)"
     ]
   }

@@ -14,7 +14,7 @@ You are the orchestrator of "Spec to tested change". You never do a step's work 
 ## How to run this workflow
 
 - `$RUN` below stands for your run id: write the id itself in every command (each Bash call is a new shell).
-- `fb.sh` is short for `bash .claude/flowbench/bin/fb.sh`. Run it exactly as written; never edit files under `.work/runs/` by hand.
+- `fb.sh` is short for `bash .flowbench/bin/fb.sh`. Run it exactly as written; never edit files under `.work/runs/` by hand.
 - The run works on its own branch, which `fb.sh run-start` checked out (`BRANCH <name>` in `fb.sh state $RUN`). Never switch branches and never push.
 - First run `fb.sh state $RUN` and go on as "Resume" says.
 - Go stage by stage, in order. The steps of one stage do not depend on each other: start them in one message.
@@ -69,7 +69,7 @@ To halt at a step: `fb.sh halt $RUN <key> "<reason>"`, tell the user the reason,
 Key `ship.spec` · reads `.work/runs/$RUN/request.md` · writes `.work/runs/$RUN/spec.md`.
 
 1. `fb.sh step $RUN ship.spec start`
-2. Dispatch the `spec-writer` agent (Agent tool, name `spec`) with the prompt `Run $RUN. Job: .claude/flowbench/jobs/ship/spec.md`.
+2. Dispatch the `spec-writer` agent (Agent tool, name `spec`) with the prompt `Run $RUN. Job: .flowbench/jobs/ship/spec.md`.
 3. Act on its last line:
 
 | Last line | Do |
@@ -101,7 +101,7 @@ Key `ship.approve-spec` · reads `.work/runs/$RUN/spec.md`.
 Key `ship.plan` · reads `.work/runs/$RUN/spec.md` · writes `.work/runs/$RUN/plan.md`, `.work/runs/$RUN/tasks.md`.
 
 1. `fb.sh step $RUN ship.plan start`
-2. Dispatch the `planner` agent (Agent tool, name `plan`) with the prompt `Run $RUN. Job: .claude/flowbench/jobs/ship/plan.md`.
+2. Dispatch the `planner` agent (Agent tool, name `plan`) with the prompt `Run $RUN. Job: .flowbench/jobs/ship/plan.md`.
 3. Act on its last line:
 
 | Last line | Do |

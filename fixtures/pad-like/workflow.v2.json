@@ -195,19 +195,19 @@
         "name": "run-tests",
         "description": "Runs the repository's test command; exit 0 when the tests pass",
         "runtime": "bash",
-        "body": "set -euo pipefail\nreport=\"${1:?usage: run-tests <report path>}\"\nmkdir -p \"$(dirname \"$report\")\"\ncmd=\"$(bash .claude/flowbench/bin/fb.sh config test_command)\"\nif bash -c \"$cmd\" >\"$report\" 2>&1; then\n  exit 0\nfi\nexit 1\n"
+        "body": "set -euo pipefail\nreport=\"${1:?usage: run-tests <report path>}\"\nmkdir -p \"$(dirname \"$report\")\"\ncmd=\"$(bash .flowbench/bin/fb.sh config test_command)\"\nif bash -c \"$cmd\" >\"$report\" 2>&1; then\n  exit 0\nfi\nexit 1\n"
       },
       {
         "name": "diff-stat",
         "description": "Writes a summary of the change from git",
         "runtime": "bash",
-        "body": "set -euo pipefail\nout=\"${1:?usage: diff-stat <summary path>}\"\nmkdir -p \"$(dirname \"$out\")\"\nbase=\"$(bash .claude/flowbench/bin/fb.sh default-branch)\"\n{\n  echo \"# Summary\"\n  echo\n  git diff --stat \"$base...HEAD\"\n} >\"$out\"\n"
+        "body": "set -euo pipefail\nout=\"${1:?usage: diff-stat <summary path>}\"\nmkdir -p \"$(dirname \"$out\")\"\nbase=\"$(bash .flowbench/bin/fb.sh default-branch)\"\n{\n  echo \"# Summary\"\n  echo\n  git diff --stat \"$base...HEAD\"\n} >\"$out\"\n"
       },
       {
         "name": "no-main-branch",
         "description": "Fails when the current branch is the repository's default branch",
         "runtime": "bash",
-        "body": "set -euo pipefail\n# A hook passes the agent's working folder as FLOWBENCH_CWD; fb.sh script runs where it is called.\ndir=\"${FLOWBENCH_CWD:-$PWD}\"\ntop=\"$(git -C \"$dir\" rev-parse --show-toplevel)\"\ndefault=\"$(bash \"$top/.claude/flowbench/bin/fb.sh\" default-branch)\"\nbranch=\"$(git -C \"$dir\" rev-parse --abbrev-ref HEAD)\"\nif [ \"$branch\" = \"$default\" ]; then\n  echo \"on the default branch $default: work on the run's branch; never switch branches\" >&2\n  exit 1\nfi\n"
+        "body": "set -euo pipefail\n# A hook passes the agent's working folder as FLOWBENCH_CWD; fb.sh script runs where it is called.\ndir=\"${FLOWBENCH_CWD:-$PWD}\"\ntop=\"$(git -C \"$dir\" rev-parse --show-toplevel)\"\ndefault=\"$(bash \"$top/.flowbench/bin/fb.sh\" default-branch)\"\nbranch=\"$(git -C \"$dir\" rev-parse --abbrev-ref HEAD)\"\nif [ \"$branch\" = \"$default\" ]; then\n  echo \"on the default branch $default: work on the run's branch; never switch branches\" >&2\n  exit 1\nfi\n"
       }
     ]
   },

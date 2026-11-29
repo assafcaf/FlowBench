@@ -9,7 +9,7 @@ export const KIT_STUB: KitFiles = {
     'install.sh': { content: '#!/usr/bin/env bash\nnode "$(dirname "$0")/bin/dress.mjs" dress "${1:-.}" "$@"\n', executable: true },
     'uninstall.sh': { content: '#!/usr/bin/env bash\nnode "$(dirname "$0")/bin/dress.mjs" undress "${1:-.}" "$@"\n', executable: true },
     'bin/dress.mjs': { content: '// stub dresser\n', executable: false },
-    'payload/claude/flowbench/bin/fb.sh': { content: '#!/usr/bin/env bash\necho "fb.sh stub: $*"\n', executable: true },
+    'payload/flowbench/bin/fb.sh': { content: '#!/usr/bin/env bash\necho "fb.sh stub: $*"\n', executable: true },
   },
 };
 

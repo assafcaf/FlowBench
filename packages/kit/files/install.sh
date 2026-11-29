@@ -4,7 +4,7 @@
 #   bash install.sh [<target repo>] [--apply] [--force] [--allow-dirty] [--no-git] [--set name=value]... [--json]
 #
 # Without --apply it only prints the plan (CREATE, UPDATE, MERGE, CONFLICT ... and a summary).
-# With --apply it writes the files, then the lock (.claude/flowbench.lock.json) last.
+# With --apply it writes the files, then the lock (.flowbench/lock.json) last.
 # Needs node 20 or newer; the plan and the writes are done by bin/dress.mjs.
 set -u
 self="${BASH_SOURCE[0]:-$0}"

@@ -126,7 +126,7 @@ function exec(c: Command, io: IO): number {
         say(
           `Dressed ${c.target} with ${plan.harness.name} ${plan.harness.version}.` +
             (conflicts ? ' Some files are in conflict: merge each <path>.flowbench-new by hand, then delete it.' : '') +
-            ' Next: check it with `bash .claude/flowbench/bin/fb.sh preflight`, then commit.',
+            ' Next: check it with `bash .flowbench/bin/fb.sh preflight`, then commit.',
         );
       else say(`Undressed ${c.target}: ${plan.harness.name} ${plan.harness.version} is removed.`);
       return conflicts ? 1 : 0;

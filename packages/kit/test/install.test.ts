@@ -29,15 +29,15 @@ describe('install.sh', () => {
     const t = target();
     const r = install(h, t);
     expect(r.code).toBe(0);
-    expect(r.lines).toContain('CREATE .claude/flowbench/bin/fb.sh');
+    expect(r.lines).toContain('CREATE .flowbench/bin/fb.sh');
     expect(r.lines).toContain('CREATE .claude/agents/planner.md');
     expect(r.lines).toContain('UPDATE .claude/settings.json');
     expect(r.lines).toContain('UPDATE CLAUDE.md');
-    expect(r.lines).toContain('CREATE .claude/flowbench/config.env');
+    expect(r.lines).toContain('CREATE .flowbench/config.env');
     expect(r.out).toMatch(/\+\d+ new · ~\d+ changed · -0 removed/);
     expect(r.last).toMatch(/^Dry run: nothing was written/);
     expect(status(t)).toBe('');
-    expect(existsSync(join(t, '.claude/flowbench.lock.json'))).toBe(false);
+    expect(existsSync(join(t, '.flowbench/lock.json'))).toBe(false);
   });
 
   it('--json prints the DressPlan', () => {
@@ -55,27 +55,27 @@ describe('install.sh', () => {
     expect(r.code, r.out + r.err).toBe(0);
     expect(r.last).toMatch(/^Dressed .* with ship 0\.1\.0\./);
     if (process.platform !== 'win32') {
-      expect(statSync(join(t, '.claude/flowbench/bin/fb.sh')).mode & 0o111).not.toBe(0);
-      expect(statSync(join(t, '.claude/flowbench/scripts/run-tests.sh')).mode & 0o111).not.toBe(0);
+      expect(statSync(join(t, '.flowbench/bin/fb.sh')).mode & 0o111).not.toBe(0);
+      expect(statSync(join(t, '.flowbench/scripts/run-tests.sh')).mode & 0o111).not.toBe(0);
     }
     const settings = JSON.parse(readFileSync(join(t, '.claude/settings.json'), 'utf8')) as { model: string; permissions: { allow: string[]; deny: string[] } };
     expect(settings.model).toBe('sonnet');
     expect(settings.permissions.allow[0]).toBe('Bash(ls *)');
-    expect(settings.permissions.allow).toContain('Bash(bash .claude/flowbench/bin/fb.sh *)');
+    expect(settings.permissions.allow).toContain('Bash(bash .flowbench/bin/fb.sh *)');
     expect(settings.permissions.deny).toContain('Bash(git push *)');
     const md = readFileSync(join(t, 'CLAUDE.md'), 'utf8');
     expect(md.startsWith(USER_CLAUDE_MD)).toBe(true);
     expect(md).toContain('<!-- flowbench:begin ship -->');
     expect(readFileSync(join(t, '.gitignore'), 'utf8')).toBe('node_modules/\n.work/\n.claude/worktrees/\n*.flowbench-new\n');
-    expect(readFileSync(join(t, '.claude/flowbench/config.env'), 'utf8')).toContain('test_command=make test\n');
-    const lock = JSON.parse(readFileSync(join(t, '.claude/flowbench.lock.json'), 'utf8')) as { harness: { name: string; kitVersion: string } };
+    expect(readFileSync(join(t, '.flowbench/config.env'), 'utf8')).toContain('test_command=make test\n');
+    const lock = JSON.parse(readFileSync(join(t, '.flowbench/lock.json'), 'utf8')) as { harness: { name: string; kitVersion: string } };
     expect(lock.harness.name).toBe('ship');
     expect(lock.harness.kitVersion).toBe(KIT.version);
-    // base copies: under .claude/flowbench/base/ with a .base suffix, so no .md skill/agent copy
+    // base copies: under .flowbench/base/ with a .base suffix, so no .md skill/agent copy
     expect(existsSync(join(t, '.claude/flowbench.base'))).toBe(false);
-    expect(existsSync(join(t, '.claude/flowbench/base/.claude/flowbench/bin/fb.sh.base'))).toBe(true);
-    expect(existsSync(join(t, '.claude/flowbench/base/.claude/settings.json.base'))).toBe(true);
-    const baseFiles = walk(join(t, '.claude/flowbench/base'));
+    expect(existsSync(join(t, '.flowbench/base/.flowbench/bin/fb.sh.base'))).toBe(true);
+    expect(existsSync(join(t, '.flowbench/base/.claude/settings.json.base'))).toBe(true);
+    const baseFiles = walk(join(t, '.flowbench/base'));
     expect(baseFiles.length).toBeGreaterThan(3);
     expect(baseFiles.filter((p) => !p.endsWith('.base'))).toEqual([]);
     expect(baseFiles.some((p) => p.startsWith('.claude/agents/'))).toBe(true);
@@ -100,9 +100,9 @@ describe('install.sh', () => {
   it('preflight counts what is broken', () => {
     const t = target();
     install(h, t, '--apply');
-    writeFile(t, '.claude/flowbench/scripts/run-tests.sh', readFileSync(join(t, '.claude/flowbench/scripts/run-tests.sh'), 'utf8'), false);
+    writeFile(t, '.flowbench/scripts/run-tests.sh', readFileSync(join(t, '.flowbench/scripts/run-tests.sh'), 'utf8'), false);
     writeFile(t, '.claude/settings.json', USER_SETTINGS);
-    writeFile(t, '.claude/flowbench/config.env', 'other=1\n');
+    writeFile(t, '.flowbench/config.env', 'other=1\n');
     writeFile(t, '.claude/agents/planner.md', 'edited\n');
     const pf = fb(t, 'preflight');
     // 1 not executable + every permission + 1 param + the uncommitted harness
@@ -112,7 +112,7 @@ describe('install.sh', () => {
     expect(fails.filter((l) => l.startsWith('FAIL  config:')).length).toBe(1);
     expect(fails.filter((l) => l.startsWith('FAIL  harness:')).length).toBe(1);
     expect(pf.code).toBe(1);
-    if (process.platform !== 'win32') expect(pf.lines).toContain('FAIL  script .claude/flowbench/scripts/run-tests.sh is not executable. Run: chmod +x .claude/flowbench/scripts/run-tests.sh');
+    if (process.platform !== 'win32') expect(pf.lines).toContain('FAIL  script .flowbench/scripts/run-tests.sh is not executable. Run: chmod +x .flowbench/scripts/run-tests.sh');
     expect(pf.lines).toContain('WARN  file .claude/agents/planner.md differs from the harness version (edited here)');
   });
 
@@ -123,7 +123,7 @@ describe('install.sh', () => {
     expect(r.code).toBe(1);
     expect(r.out).toMatch(/BLOCKED CLAUDE\.md has uncommitted changes/);
     expect(r.out).toContain('Nothing was written.');
-    expect(existsSync(join(t, '.claude/flowbench'))).toBe(false);
+    expect(existsSync(join(t, '.flowbench'))).toBe(false);
     expect(install(h, t, '--apply', '--allow-dirty').code).toBe(0);
   });
 
@@ -135,17 +135,17 @@ describe('install.sh', () => {
     git(t, 'commit', '-q', '-m', 'dress');
     const dry = uninstall(h, t);
     expect(dry.code).toBe(0);
-    expect(dry.lines).toContain('DELETE .claude/flowbench/bin/fb.sh');
+    expect(dry.lines).toContain('DELETE .flowbench/bin/fb.sh');
     expect(dry.last).toMatch(/^Dry run/);
     const r = uninstall(h, t, '--apply');
     expect(r.code, r.out + r.err).toBe(0);
     expect(r.last).toMatch(/^Undressed /);
     expect(git(t, 'diff', '--stat', before).out).toBe('');
     expect(status(t).split('\n').filter((l) => l.startsWith('??'))).toEqual([]); // nothing left behind
-    expect(existsSync(join(t, '.claude/flowbench'))).toBe(false);
-    expect(existsSync(join(t, '.claude/flowbench.lock.json'))).toBe(false);
+    expect(existsSync(join(t, '.flowbench'))).toBe(false);
+    expect(existsSync(join(t, '.flowbench/lock.json'))).toBe(false);
     expect(existsSync(join(t, '.claude/flowbench.base'))).toBe(false);
-    expect(existsSync(join(t, '.claude/flowbench/base'))).toBe(false);
+    expect(existsSync(join(t, '.flowbench/base'))).toBe(false);
     expect(readFileSync(join(t, '.claude/settings.json'), 'utf8')).toBe(USER_SETTINGS);
     expect(readFileSync(join(t, 'CLAUDE.md'), 'utf8')).toBe(USER_CLAUDE_MD);
   });
@@ -173,7 +173,7 @@ describe('install.sh', () => {
     const before = git(t, 'rev-parse', 'HEAD').out.trim();
     install(h, t, '--apply');
     // turn it into a pre-0.2.0 layout
-    const nb = join(t, '.claude/flowbench/base');
+    const nb = join(t, '.flowbench/base');
     for (const p of walk(nb)) {
       const to = join(t, '.claude/flowbench.base', p.slice(0, -'.base'.length));
       mkdirSync(dirname(to), { recursive: true });
@@ -185,14 +185,14 @@ describe('install.sh', () => {
     const r = install(h, t, '--apply');
     expect(r.code, r.out + r.err).toBe(0);
     expect(existsSync(join(t, '.claude/flowbench.base'))).toBe(false);
-    expect(existsSync(join(t, '.claude/flowbench/base/.claude/settings.json.base'))).toBe(true);
-    expect(existsSync(join(t, '.claude/flowbench/base/.claude/flowbench/bin/fb.sh.base'))).toBe(true);
+    expect(existsSync(join(t, '.flowbench/base/.claude/settings.json.base'))).toBe(true);
+    expect(existsSync(join(t, '.flowbench/base/.flowbench/bin/fb.sh.base'))).toBe(true);
     git(t, 'add', '-A');
     git(t, 'commit', '-q', '-m', 'moved');
     expect(install(h, t, '--apply').last).toMatch(/^Nothing to do/);
     expect(uninstall(h, t, '--apply').code).toBe(0);
     expect(git(t, 'diff', '--stat', before).out).toBe('');
     expect(readFileSync(join(t, '.claude/settings.json'), 'utf8')).toBe(USER_SETTINGS);
-    expect(existsSync(join(t, '.claude/flowbench'))).toBe(false);
+    expect(existsSync(join(t, '.flowbench'))).toBe(false);
   });
 });

@@ -36,7 +36,7 @@ export function tree(opts: {
   if (opts.settings !== undefined) files.push(entry('payload/settings.json', JSON.stringify(opts.settings, null, 2) + '\n', 'json-merge', '.claude/settings.json'));
   if (opts.claudeMd !== undefined) files.push(entry('payload/claude-md-block.md', opts.claudeMd, 'md-block', 'CLAUDE.md'));
   if (opts.gitignore !== undefined) files.push(entry('payload/gitignore.lines', opts.gitignore, 'lines', '.gitignore'));
-  if (opts.configEnv !== undefined) files.push(entry('payload/config.env', opts.configEnv, 'once', '.claude/flowbench/config.env'));
+  if (opts.configEnv !== undefined) files.push(entry('payload/config.env', opts.configEnv, 'once', '.flowbench/config.env'));
   files.sort((a, b) => (a.path < b.path ? -1 : 1));
   const hash = sha256Hex(files.map((f) => `${f.path}\0${f.executable ? 755 : 644}\0${f.sha256}\n`).join(''));
   return { files, hash, sourceHash: sha256Hex(name + version) };

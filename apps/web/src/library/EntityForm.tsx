@@ -212,7 +212,7 @@ function AgentForm({ a }: { a: AgentDef }) {
       </Section>
       <Section title="Files it carries">
         <p className="fb-note">Reference files the agent reads (checklists, examples). Its prompt is told where they are.</p>
-        <FilesEditor files={a.files ?? []} target={(f) => `.claude/flowbench/files/${n}/${f.path}`} onChange={(v) => ed((e) => setOpt(e, 'files', v))} />
+        <FilesEditor files={a.files ?? []} target={(f) => `.flowbench/files/${n}/${f.path}`} onChange={(v) => ed((e) => setOpt(e, 'files', v))} />
       </Section>
     </>
   );

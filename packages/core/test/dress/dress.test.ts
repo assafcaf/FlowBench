@@ -91,14 +91,14 @@ describe('managed policy (one test per row)', () => {
     expect(apply(t, p, h2).base[B]).toBeUndefined();
   });
   it('carries the executable bit', () => {
-    const S = '.claude/flowbench/bin/fb.sh';
+    const S = '.flowbench/bin/fb.sh';
     const p = planDress(tree({ managed: { [S]: '#!/bin/bash\n' }, exec: [S] }), repo());
     expect(p.steps[0]).toMatchObject({ executable: true });
   });
 });
 
 describe('once policy', () => {
-  const C = '.claude/flowbench/config.env';
+  const C = '.flowbench/config.env';
   it('absent → create, with --set applied', () => {
     const p = planDress(tree({ configEnv: 'base_branch=main\ntracker=local\n' }), repo(), { set: { tracker: 'jira', extra: 'x' } });
     expect(p.steps[0]).toMatchObject({ path: C, action: 'create', policy: 'once', content: 'base_branch=main\ntracker=jira\nextra=x\n' });
@@ -245,9 +245,9 @@ describe('whole dress', () => {
   const full = (version = '1.0.0', planner = v1) =>
     tree({
       version,
-      managed: { [A]: planner, '.claude/flowbench/bin/fb.sh': '#!/bin/bash\necho hi\n' },
-      exec: ['.claude/flowbench/bin/fb.sh'],
-      settings: { permissions: { allow: ['Bash(.claude/flowbench/bin/fb.sh *)'] } },
+      managed: { [A]: planner, '.flowbench/bin/fb.sh': '#!/bin/bash\necho hi\n' },
+      exec: ['.flowbench/bin/fb.sh'],
+      settings: { permissions: { allow: ['Bash(.flowbench/bin/fb.sh *)'] } },
       claudeMd: '## PAD\nRun /ship.\n',
       gitignore: '.work/\n.claude/worktrees/\n*.flowbench-new\n',
       configEnv: 'tracker=local\n',
@@ -326,10 +326,10 @@ describe('diffTrees', () => {
 });
 
 describe('base copy paths', () => {
-  it('live under .claude/flowbench/base/ with a .base suffix, so Claude Code never loads them', () => {
-    expect(BASE_DIR).toBe('.claude/flowbench/base/');
-    expect(basePath('.claude/skills/ship/SKILL.md')).toBe('.claude/flowbench/base/.claude/skills/ship/SKILL.md.base');
-    expect(basePath('.claude/settings.json')).toBe('.claude/flowbench/base/.claude/settings.json.base');
+  it('live under .flowbench/base/ with a .base suffix, so Claude Code never loads them', () => {
+    expect(BASE_DIR).toBe('.flowbench/base/');
+    expect(basePath('.claude/skills/ship/SKILL.md')).toBe('.flowbench/base/.claude/skills/ship/SKILL.md.base');
+    expect(basePath('.claude/settings.json')).toBe('.flowbench/base/.claude/settings.json.base');
     for (const p of ['.claude/agents/planner.md', '.claude/skills/ship/SKILL.md', '.claude/commands/ship.md', '.claude/settings.json'])
       expect(basePath(p)).not.toMatch(/\.(md|json)$/);
     expect(baseKeyOf('.claude/agents/planner.md.base')).toBe('.claude/agents/planner.md');

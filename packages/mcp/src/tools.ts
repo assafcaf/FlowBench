@@ -547,7 +547,7 @@ export const TOOLS: ToolDef[] = [
     title: 'Compile preview',
     description:
       'Compile in memory (nothing written), the same as `flowbench compile`. Returns {hash (tree hash, = the CLI\'s), sourceHash, files: [{path, target? (where it lands in a dressed repo), bytes, policy}], content?: {<path>: text}}. ' +
-      'content: paths from files whose text to return, e.g. ["payload/claude/flowbench/jobs/main/code.md", "payload/claude/skills/main-run/SKILL.md"]. Errors → ok false with the diagnostics.',
+      'content: paths from files whose text to return, e.g. ["payload/flowbench/jobs/main/code.md", "payload/claude/skills/main-run/SKILL.md"]. Errors → ok false with the diagnostics.',
     input: { file, content: z.array(z.string()).optional().describe('Harness paths (as listed) whose content to return.') },
     readOnly: true,
     run: (ctx, a) => {

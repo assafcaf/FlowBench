@@ -66,8 +66,8 @@ export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
     w.blank(ENTITY(a, 'files'));
     w.add('## Your files', ENTITY(a, 'files'));
     w.blank(ENTITY(a, 'files'));
-    w.add(`Reference files for you are in \`.claude/flowbench/files/${a.name}/\`:`, ENTITY(a, 'files'));
-    for (const f of a.files) w.add(`- \`.claude/flowbench/files/${a.name}/${f.path}\``, ENTITY(a, 'files'));
+    w.add(`Reference files for you are in \`.flowbench/files/${a.name}/\`:`, ENTITY(a, 'files'));
+    for (const f of a.files) w.add(`- \`.flowbench/files/${a.name}/${f.path}\``, ENTITY(a, 'files'));
   }
 
   const c = O.compiler('how-you-are-run');
@@ -105,7 +105,7 @@ export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
   const out = [entryOf(`payload/claude/agents/${name}.md`, w)];
   for (const f of a.files ?? []) {
     const fw = new LineWriter().add(f.content, ENTITY(a, 'files'));
-    out.push(entryOf(`payload/claude/flowbench/files/${a.name}/${f.path}`, fw, f.executable ?? false));
+    out.push(entryOf(`payload/flowbench/files/${a.name}/${f.path}`, fw, f.executable ?? false));
   }
   return out;
 }

@@ -21,13 +21,13 @@ describe('KIT', () => {
   it('has the version of the package and the files compile and install rely on', () => {
     expect(KIT.version).toBe(pkg.version);
     expect(Object.keys(KIT.files).sort()).toEqual(
-      ['.gitattributes', 'bin/dress.mjs', 'install.sh', 'payload/claude/flowbench/bin/fb.sh', 'uninstall.sh'].sort(),
+      ['.gitattributes', 'bin/dress.mjs', 'install.sh', 'payload/flowbench/bin/fb.sh', 'uninstall.sh'].sort(),
     );
-    expect(KIT.files['payload/claude/flowbench/bin/fb.sh']!.executable).toBe(true);
+    expect(KIT.files['payload/flowbench/bin/fb.sh']!.executable).toBe(true);
     expect(KIT.files['install.sh']!.executable).toBe(true);
     expect(KIT.files['uninstall.sh']!.executable).toBe(true);
     expect(KIT.files['bin/dress.mjs']!.executable).toBe(false);
-    expect(KIT.files['payload/claude/flowbench/bin/fb.sh']!.content).toContain(`FB_KIT_VERSION="${pkg.version}"`);
+    expect(KIT.files['payload/flowbench/bin/fb.sh']!.content).toContain(`FB_KIT_VERSION="${pkg.version}"`);
   });
 
   it('is up to date with files/** and dist/bin/dress.mjs (run npm run build -w @flowbench/kit)', () => {
@@ -69,7 +69,7 @@ describe('scripts parse', () => {
   });
 
   it('fb.sh uses no GNU-only flags or jq', () => {
-    const sh = KIT.files['payload/claude/flowbench/bin/fb.sh']!.content;
+    const sh = KIT.files['payload/flowbench/bin/fb.sh']!.content;
     const code = sh.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
     expect(code).not.toMatch(/\bjq\b/);
     expect(code).not.toMatch(/\breadlink -f\b|\bsed -i\b|\bdate -d\b|\bstat -c\b|\bgrep -P\b|\btimeout \d/);

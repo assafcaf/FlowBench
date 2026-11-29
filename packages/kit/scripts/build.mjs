@@ -12,7 +12,7 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
 const FILES = join(root, 'files');
 const OUT = join(root, 'dist/bin/dress.mjs');
 
-const fbsh = readFileSync(join(FILES, 'payload/claude/flowbench/bin/fb.sh'), 'utf8');
+const fbsh = readFileSync(join(FILES, 'payload/flowbench/bin/fb.sh'), 'utf8');
 const m = /^FB_KIT_VERSION="([^"]*)"/m.exec(fbsh);
 if (!m || m[1] !== pkg.version) {
   console.error(`fb.sh says FB_KIT_VERSION="${m?.[1]}", package.json says ${pkg.version}. Make them equal.`);

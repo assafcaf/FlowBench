@@ -333,7 +333,7 @@ describe('read-only tools', () => {
     ok('update_step', { step: 'code', set: { task: 'Something else.' } });
     const r = ok('diff', { against: 'before.json' });
     expect(r.same).toBe(false);
-    expect(r.changes).toContain('~ payload/claude/flowbench/jobs/main/code.md → .claude/flowbench/jobs/main/code.md');
+    expect(r.changes).toContain('~ payload/flowbench/jobs/main/code.md → .flowbench/jobs/main/code.md');
   });
 });
 

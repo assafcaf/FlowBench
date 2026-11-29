@@ -104,7 +104,7 @@ function AgentView({ a }: { a: AgentDef }) {
           </Row>
         </dl>
       </section>
-      <FilesView files={a.files} target={(f) => `.claude/flowbench/files/${a.name}/${f.path}`} />
+      <FilesView files={a.files} target={(f) => `.flowbench/files/${a.name}/${f.path}`} />
       <CompiledAgentFile a={a} />
     </>
   );

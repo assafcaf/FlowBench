@@ -12,7 +12,7 @@ export { BASH, IS_WINDOWS, fromBash, toBash } from './bash.js';
 
 export const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
 export const REPO_ROOT = join(KIT_ROOT, '../..');
-export const FB = '.claude/flowbench/bin/fb.sh';
+export const FB = '.flowbench/bin/fb.sh';
 
 const GIT_ENV = {
   GIT_AUTHOR_NAME: 'kit test',
@@ -59,7 +59,7 @@ export function run(cmd: string, args: string[], cwd: string, env: Record<string
   return { code: r.status ?? -1, out, err: r.stderr ?? '', lines, last: lines.at(-1) ?? '' };
 }
 
-/** `bash .claude/flowbench/bin/fb.sh <args>` in `cwd`. */
+/** `bash .flowbench/bin/fb.sh <args>` in `cwd`. */
 export const fb = (cwd: string, ...args: string[]): Run => run('bash', [FB, ...args], cwd);
 
 /** `fb.sh <args>` with `input` on stdin (put). */

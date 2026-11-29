@@ -1,6 +1,9 @@
 /** FileEntry assembly, the origin-tagged JSON writer and the tree hash. */
-import type { FileEntry, FilePolicy, Origin } from '@flowbench/schema';
+import type { FileEntry, Origin } from '@flowbench/schema';
+import { policyOf, targetOf } from '../dress/layout.js';
 import { sha256Hex, type LineWriter } from '../text/index.js';
+
+export { ownerOf, policyOf, targetOf, PAYLOAD_DIRS, PAYLOAD_FILES } from '../dress/layout.js';
 
 /** A JSON value whose lines (including its closing bracket) come from `origin`. */
 export class Tagged {
@@ -38,30 +41,6 @@ export function writeJson(w: LineWriter, value: unknown, origin: Origin): LineWr
   };
   emit(value, origin, '', '', '');
   return w;
-}
-
-/** Where a payload file lands in the target repository. */
-export function targetOf(path: string): string | undefined {
-  if (path.startsWith('payload/claude/')) return '.claude/' + path.slice('payload/claude/'.length);
-  const fixed: Record<string, string> = {
-    'payload/settings.json': '.claude/settings.json',
-    'payload/claude-md-block.md': 'CLAUDE.md',
-    'payload/gitignore.lines': '.gitignore',
-    'payload/config.env': '.claude/flowbench/config.env',
-  };
-  return fixed[path];
-}
-
-export function policyOf(path: string): FilePolicy {
-  if (path.startsWith('payload/claude/')) return 'managed';
-  return (
-    ({
-      'payload/settings.json': 'json-merge',
-      'payload/claude-md-block.md': 'md-block',
-      'payload/gitignore.lines': 'lines',
-      'payload/config.env': 'once',
-    }) as Record<string, FilePolicy>
-  )[path] ?? 'harness-only';
 }
 
 export function entryOf(path: string, w: LineWriter, executable = false): FileEntry {

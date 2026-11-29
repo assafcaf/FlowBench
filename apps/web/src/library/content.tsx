@@ -113,7 +113,7 @@ export function DelegatedCallout({ s, onImport }: { s: ScriptDef; onImport?: (f:
 }
 
 /** Where a script lands in a dressed repository. */
-export const scriptTarget = (s: ScriptDef) => `.claude/flowbench/scripts/${s.name}.${{ bash: 'sh', python3: 'py', node: 'mjs' }[s.runtime]}`;
+export const scriptTarget = (s: ScriptDef) => `.flowbench/scripts/${s.name}.${{ bash: 'sh', python3: 'py', node: 'mjs' }[s.runtime]}`;
 
 /** A referenced script shown inline (an artifact's validator, a rule's check). */
 export function ScriptPeek({ name, label }: { name: Slug; label: ReactNode }) {
@@ -265,7 +265,7 @@ export function ArtifactStructure({ a }: { a: ArtifactType }) {
       )}
       {a.template ? (
         <p className="fb-note">
-          Producers follow it; it ships as <code>.claude/flowbench/artifacts/{a.name}.md</code>.
+          Producers follow it; it ships as <code>.flowbench/artifacts/{a.name}.md</code>.
         </p>
       ) : null}
       {a.items ? (

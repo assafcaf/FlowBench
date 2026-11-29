@@ -100,7 +100,7 @@ you add it (F1 until it exists); F12 says "not connected after it yet" until the
 
 `{{name}}` in text must be a param. Two scopes, pick one: `compile` (needs `value`; baked in, also
 in script bodies) or `target` (per repository; prose says where to read it, and a script body
-reads it with `bash .claude/flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
+reads it with `bash .flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
 
 ## MCP results
 
@@ -109,7 +109,7 @@ reads it with `bash .claude/flowbench/bin/fb.sh config <name>`, never as `{{name
   `allDiagnostics: true` (`"all"`). A refusal: `{ok: false, error, validNames?}`; nothing written.
 - `compile_preview`: `{hash, sourceHash, files: [{path, target?, bytes, policy}], content?}`.
   `hash` equals `flowbench compile --json`'s; `target` is where a payload file lands in a dressed
-  repo; pass `content: ["payload/claude/flowbench/jobs/main/code.md"]` for file texts (keyed by path).
+  repo; pass `content: ["payload/flowbench/jobs/main/code.md"]` for file texts (keyed by path).
 - `explain_rule {id}` → `{id, level, summary, why, fix}`; `get_schema {part?}` → field meanings.
 
 ## Checks you will meet most

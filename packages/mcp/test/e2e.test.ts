@@ -65,7 +65,7 @@ describe('flowbench MCP server', () => {
 
     const p = await tool('compile_preview', { file });
     const files = (p.files as Array<{ path: string }>).map((f) => f.path);
-    expect(files).toEqual(expect.arrayContaining(['payload/claude/agents/coder.md', 'payload/claude/skills/main-run/SKILL.md', 'payload/claude/flowbench/jobs/main/code.md', 'harness.json']));
+    expect(files).toEqual(expect.arrayContaining(['payload/claude/agents/coder.md', 'payload/claude/skills/main-run/SKILL.md', 'payload/flowbench/jobs/main/code.md', 'harness.json']));
 
     const out: string[] = [];
     const code = run(['compile', join(cwd, file), '--out', join(cwd, 'harness'), '--json'], { out: (l) => out.push(l), err: (l) => out.push(l) });

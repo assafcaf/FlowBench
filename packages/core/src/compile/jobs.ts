@@ -1,10 +1,10 @@
-/** Job files: `payload/claude/flowbench/jobs/<wf>/<step>.md`, one per Agent step. */
+/** Job files: `payload/flowbench/jobs/<wf>/<step>.md`, one per Agent step. */
 import type { AgentStep, Connection, FileEntry, Origin, Param, Slug } from '@flowbench/schema';
 import { LineWriter } from '../text/index.js';
 import { entryOf } from './files.js';
 import { BRANCH_CMD, FB, O, decap, endDot, forAgent, keyOf, oneLine, relRun, type Model, type WfInfo } from './model.js';
 
-export const jobPath = (wf: Slug, step: Slug) => `.claude/flowbench/jobs/${wf}/${step}.md`;
+export const jobPath = (wf: Slug, step: Slug) => `.flowbench/jobs/${wf}/${step}.md`;
 
 /** "Plan" (a person, at a gate) — how a judge step decides. */
 export function judgeWords(m: Model, wf: Slug, id: Slug): string {
@@ -160,7 +160,7 @@ export function emitJob(m: Model, info: WfInfo, s: AgentStep): FileEntry {
       const only = msgPorts.has(p.name) && !g.succ.get(s.id)!.some((x) => x.from.port === p.name) ? ' Only when you have a note to send; see Messages.' : '';
       w.add(`- ${p.name} (${what}): ${writeTo(raw)}.${only}`, so('outputs'));
       if (art?.items) w.add(`  Write each item as one line that matches the regular expression \`${art.items}\`; no other line may match it.`, O.ent('artifact', art.name, 'items'));
-      if (art?.template) w.add(`  Follow the template \`.claude/flowbench/artifacts/${art.name}.md\`.`, O.ent('artifact', art.name, 'template'));
+      if (art?.template) w.add(`  Follow the template \`.flowbench/artifacts/${art.name}.md\`.`, O.ent('artifact', art.name, 'template'));
       const v = art?.validator ? m.scripts.get(art.validator) : undefined;
       if (art && v)
         w.add(
@@ -263,5 +263,5 @@ export function emitJob(m: Model, info: WfInfo, s: AgentStep): FileEntry {
   else w.add(`- \`REPORT ${me} DONE\`: every file above is written and the done-when holds as far as you can tell.`, c);
   if (s.canAskHuman) w.add(`- \`REPORT ${me} ASK <one question>\`: you need the user's answer to go on.`, so('canAskHuman'));
   w.add(`- \`REPORT ${me} BLOCKED <one sentence: what stops you>\``, c);
-  return entryOf(`payload/claude/flowbench/jobs/${wf}/${s.id}.md`, w);
+  return entryOf(`payload/flowbench/jobs/${wf}/${s.id}.md`, w);
 }

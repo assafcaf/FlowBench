@@ -1,0 +1,1090 @@
+#!/usr/bin/env bash
+# fb.sh: the FlowBench run kit. The compiled skills call it for every move of a run, so the
+# run's state lives in plain files and a new session can resume it.
+#
+#   Run state: <main checkout>/.work/runs/<id>/{run.env, log.md, steps/<key>.status,
+#              checks/<key>.status, loops/<key>.{count,max,target,feedback},
+#              gates/<key>.decision, gates/<key>.comment, seq/<name>.count, channel.md,
+#              output/<key>.log, halted, abandoned, integrated}
+#   The main checkout comes from `git rev-parse --git-common-dir`, so agents working in a
+#   git worktree share one run with the orchestrator.
+#
+# Portable bash (Linux, macOS bash 3.2, Git Bash on Windows). No jq: JSON is read by a small
+# awk flattener. Do not edit files under .work/runs/ by hand; use these subcommands.
+#
+# <relpath> is relative to the run folder (<main checkout>/.work/runs/<run>/); a leading
+# ".work/runs/<run>/" is accepted too. It may not be absolute or contain "..".
+#
+#   fb.sh preflight
+#   fb.sh run-start <command> [--new]
+#   fb.sh state <run>
+#   fb.sh step <run> <key> start|done|failed|rejected|blocked|skip ["note"]
+#   fb.sh log <run> "<note>"
+#   fb.sh halt <run> <key> "<reason>"
+#   fb.sh gate <run> <key> <decision> ["comment"]
+#   fb.sh attempt <run> <loop> <max> [--feedback "<text>" | --feedback-from <relpath>] [resetkey...]
+#   fb.sh feedback <run> <loop>
+#   fb.sh next-path <run> <relpath-with-<attempt>> [--last]
+#   fb.sh reset-loop <run> <loop>
+#   fb.sh abandon <run> "<reason>"
+#   fb.sh check <run> <key> [--timeout s] [--stdout <relpath>] <script-name> [args...]
+#   fb.sh script <run> <key> [--timeout s] [--stdout <relpath>] <script-name> [args...]
+#   fb.sh put <run> <relpath>  (reads stdin)
+#   fb.sh path <run> <relpath>
+#   fb.sh commit <run> "<message>"
+#   fb.sh integrate <run> <branch...>
+#   fb.sh post <run> <from> <to> "<line>"
+#   fb.sh inbox <run> <name>
+#   fb.sh config <name>
+#   fb.sh default-branch
+
+set -u
+# fb.sh's own text tools run in the C locale; the commands it runs get the caller's locale back.
+FB_LC_ALL_SET="${LC_ALL+x}"
+FB_LC_ALL="${LC_ALL-}"
+LC_ALL=C
+export LC_ALL
+
+FB_KIT_VERSION="0.4.0"   # = @flowbench/kit version (the build checks it)
+
+die() { printf 'fb.sh: %s\n' "$*" >&2; exit 2; }
+
+# ───────────────────────── locations ─────────────────────────
+
+FB_SELF="${BASH_SOURCE[0]:-$0}"
+# Git Bash run as `bash C:\path\fb.sh` keeps the backslashes, which dirname does not split on
+case "$FB_SELF" in *\\*) FB_SELF="$(printf '%s' "$FB_SELF" | tr '\\' '/')" ;; esac
+FB_DIR="$(cd "$(dirname "$FB_SELF")/.." && pwd)"   # <checkout>/.flowbench
+FB_TOP="$(cd "$FB_DIR/.." && pwd)"                 # <checkout>
+
+# The main checkout: the parent of the common .git dir, so every worktree shares one run.
+main_root() {
+  if [ -n "${FLOWBENCH_ROOT:-}" ]; then printf '%s\n' "$FLOWBENCH_ROOT"; return; fi
+  local common abs
+  if common="$(cd "$FB_TOP" && git rev-parse --git-common-dir 2>/dev/null)" && [ -n "$common" ]; then
+    case "$common" in
+      /*|[A-Za-z]:*) abs="$common" ;;
+      *) abs="$FB_TOP/$common" ;;
+    esac
+    if abs="$(cd "$abs" 2>/dev/null && pwd)"; then
+      if [ "$(basename "$abs")" = ".git" ]; then dirname "$abs"; return; fi
+      (cd "$FB_TOP" && git rev-parse --show-toplevel 2>/dev/null) && return
+    fi
+  fi
+  printf '%s\n' "$FB_TOP"
+}
+
+FB_MAIN="$(main_root)"
+FB_RUNS="$FB_MAIN/.work/runs"
+FB_MANIFEST="$FB_DIR/manifest.json"
+
+# ───────────────────────── helpers ─────────────────────────
+
+now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+valid_key() {
+  case "$1" in
+    ''|.*|*..*|*/*|*\\*) return 1 ;;
+  esac
+  case "$1" in
+    *[!A-Za-z0-9._-]*) return 1 ;;
+  esac
+  return 0
+}
+
+need_key() { valid_key "$1" || die "\"$1\" is not a valid key: use letters, digits, '.', '-' and '_' only."; }
+
+# run_dir <id>: the run's folder; dies when the run does not exist.
+run_dir() {
+  valid_key "$1" || die "\"$1\" is not a valid run id."
+  [ -d "$FB_RUNS/$1" ] || die "No run \"$1\" under $FB_RUNS. Start one with: fb.sh run-start <command>"
+  printf '%s\n' "$FB_RUNS/$1"
+}
+
+append_log() { # dir, text
+  printf -- '- %s %s\n' "$(now)" "$2" >>"$1/log.md"
+}
+
+write_file() { # path, content (one line)
+  mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >"$1.tmp.$$" && mv -f "$1.tmp.$$" "$1"
+}
+
+first_line() { local l=""; [ -f "$1" ] || return 0; IFS= read -r l <"$1"; printf '%s\n' "$l"; }
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 <"$1" | awk '{print $1}'
+  else openssl dgst -sha256 <"$1" | awk '{print $NF}'
+  fi
+}
+
+# flat <file.json>: one "path<TAB>value" line per scalar, e.g. "entries.0.command<TAB>/ship".
+FLAT_AWK='
+function here(  p) {
+  if (d == 0) return ""
+  p = (typ[d] == "a") ? idx[d] : key[d]
+  return (pre[d] == "") ? p : pre[d] "." p
+}
+{ buf = buf $0 "\n" }
+END {
+  s = buf; n = length(s); i = 1; d = 0
+  while (i <= n) {
+    c = substr(s, i, 1)
+    if (c == "," ) { if (typ[d] == "a") idx[d]++; else wantkey[d] = 1; i++; continue }
+    if (c == " " || c == "\t" || c == "\n" || c == "\r") { i++; continue }
+    if (c == ":") { wantkey[d] = 0; i++; continue }
+    if (c == "{" || c == "[") {
+      p = here(); d++; typ[d] = (c == "{") ? "o" : "a"; pre[d] = p; idx[d] = 0; wantkey[d] = 1; key[d] = ""
+      i++; continue
+    }
+    if (c == "}" || c == "]") { d--; i++; continue }
+    if (c == "\"") {
+      v = ""; j = i + 1
+      while (j <= n) {
+        ch = substr(s, j, 1)
+        if (ch == "\\") {
+          nx = substr(s, j + 1, 1)
+          if (nx == "\"" || nx == "\\" || nx == "/") v = v nx
+          else if (nx == "t") v = v " "
+          else v = v "\\" nx
+          j += 2; continue
+        }
+        if (ch == "\"") break
+        v = v ch; j++
+      }
+      i = j + 1
+      if (typ[d] == "o" && wantkey[d]) key[d] = v
+      else print here() "\t" v
+      continue
+    }
+    j = i
+    while (j <= n) { ch = substr(s, j, 1); if (ch == "," || ch == "}" || ch == "]" || ch == " " || ch == "\n" || ch == "\r" || ch == "\t") break; j++ }
+    print here() "\t" substr(s, i, j - i)
+    i = j
+  }
+}'
+flat() { [ -f "$1" ] && awk "$FLAT_AWK" "$1"; }
+
+# values <flat-file> <regex on the path>: the values whose path matches.
+values() { awk -F'\t' -v re="$2" '$1 ~ re { sub(/^[^\t]*\t/, ""); print }' "$1"; }
+
+tmpfile() { mktemp "${TMPDIR:-/tmp}/fb.XXXXXX"; }
+
+# Root End steps of the workflow a command starts: "<wf>.<id>" keys, one per line.
+root_ends() { # command
+  local f wf ix
+  f="$(tmpfile)"; flat "$FB_MANIFEST" >"$f" 2>/dev/null
+  wf="$(awk -F'\t' -v c="/$1" '
+    $1 ~ /^entries\.[0-9]+\.command$/ && $2 == c { split($1, a, "."); want[a[2]] = 1 }
+    $1 ~ /^entries\.[0-9]+\.workflow$/ { split($1, a, "."); wf[a[2]] = $2 }
+    END { for (k in want) if (k in wf) { print wf[k]; exit } }' "$f")"
+  [ -n "$wf" ] || wf="$1"
+  ix="$(awk -F'\t' -v w="$wf" '$1 ~ /^workflows\.[0-9]+\.id$/ && $2 == w { split($1, a, "."); print a[2]; exit }' "$f")"
+  if [ -n "$ix" ]; then
+    awk -F'\t' -v ix="$ix" -v w="$wf" '
+      $1 ~ "^workflows\\." ix "\\.steps\\.[0-9]+\\.id$" { split($1, a, "."); id[a[4]] = $2 }
+      $1 ~ "^workflows\\." ix "\\.steps\\.[0-9]+\\.kind$" { split($1, a, "."); kind[a[4]] = $2 }
+      END { for (k in id) if (kind[k] == "end") print w "." id[k] }' "$f"
+  fi
+  rm -f "$f"
+}
+
+run_finished() { # dir, command
+  local k
+  [ -f "$1/abandoned" ] && return 0
+  for k in $(root_ends "$2"); do
+    [ "$(first_line "$1/steps/$k.status")" = "done" ] && return 0
+  done
+  return 1
+}
+
+# run_order <id> <command>: a fixed-width key that sorts runs by start time, then sequence
+# (so <id>-10 comes after <id>-2).
+run_order() {
+  printf '%s\n' "${1#"$2"-}" | awk -F- '{
+    if (NF >= 2 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/) {
+      n = (NF >= 3 && $3 ~ /^[0-9]+$/) ? $3 : 1
+      printf "%08d%06d%09d\n", $1, $2, n
+    } else print "0"
+  }'
+}
+
+env_value() { # file, name
+  [ -f "$1" ] || return 1
+  awk -v k="$2" '
+    { sub(/\r$/, "") }
+    /^[ \t]*#/ { next }
+    index($0, k "=") == 1 { v = substr($0, length(k) + 2); found = 1 }
+    END {
+      if (!found) exit 1
+      if (v ~ /^".*"$/ || v ~ /^\047.*\047$/) v = substr(v, 2, length(v) - 2)
+      print v
+    }' "$1"
+}
+
+config_file() {
+  if [ -f "$FB_DIR/config.env" ]; then printf '%s\n' "$FB_DIR/config.env"
+  else printf '%s\n' "$FB_MAIN/.flowbench/config.env"
+  fi
+}
+
+config_or() { # name, default
+  local v
+  v="$(env_value "$(config_file)" "$1" 2>/dev/null)" && [ -n "$v" ] && { printf '%s\n' "$v"; return; }
+  printf '%s\n' "$2"
+}
+
+# rel_of <run> <relpath>: the path relative to the run folder; fails on an unsafe path.
+rel_of() {
+  local r="$2"
+  case "$r" in ''|/*|[A-Za-z]:*|*\\*|*/) return 1 ;; esac
+  r="${r#./}"
+  case "$r" in ".work/runs/$1/"*) r="${r#".work/runs/$1/"}" ;; esac
+  [ -n "$r" ] || return 1
+  case "/$r/" in */../*|*/./*|*//*) return 1 ;; esac
+  printf '%s\n' "$r"
+}
+
+need_rel() { # run, relpath → run-relative path (dies on a bad one)
+  rel_of "$1" "$2" || die "\"$2\" is not a path inside the run folder: give a relative path like spec.md or notes/x.md (no \"..\", not absolute)."
+}
+
+in_git() { git -C "$FB_MAIN" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
+
+current_branch() { git -C "$FB_MAIN" symbolic-ref --quiet --short HEAD 2>/dev/null; }
+
+# Child commands get the caller's locale back (fb.sh itself runs in C).
+caller_locale() {
+  if [ -n "$FB_LC_ALL_SET" ]; then LC_ALL="$FB_LC_ALL"; export LC_ALL; else unset LC_ALL; fi
+}
+
+# Git Bash / MSYS / Cygwin: no exec bits (a file is executable by its #! line), a ps without -o.
+case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) FB_WINDOWS=1 ;; *) FB_WINDOWS=0 ;; esac
+
+# pids_ppids: "<pid> <ppid>" per process. MSYS ps has no -o: its columns are PID PPID PGID ...,
+# after a header and an optional one-letter status (S, I, O) in front.
+pids_ppids() {
+  ps -A -o pid= -o ppid= 2>/dev/null && return 0
+  ps -e 2>/dev/null | awk 'NR > 1 { i = ($1 ~ /^[0-9]+$/) ? 1 : 2; if ($i ~ /^[0-9]+$/) print $i, $(i + 1) }'
+}
+
+# kill_tree <signal> <pid>: the process group <pid> leads; else <pid> and its descendants.
+kill_tree() {
+  local sig="$1" pid="$2" kids k
+  kill -"$sig" -- "-$pid" 2>/dev/null && return 0
+  kids="$(pids_ppids | awk -v p="$pid" '
+    { par[$1] = $2 }
+    END { want[p] = 1; do { more = 0; for (c in par) if ((par[c] in want) && !(c in want)) { want[c] = 1; more = 1 } } while (more)
+          for (c in want) if (c != p) print c }')"
+  for k in $kids; do kill -"$sig" "$k" 2>/dev/null; done
+  kill -"$sig" "$pid" 2>/dev/null
+  return 0
+}
+
+# find_python: python3, else python, that really runs (Windows has python3.exe stubs that only
+# point at the Microsoft Store).
+find_python() {
+  local c
+  for c in python3 python; do
+    command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys' >/dev/null 2>&1 </dev/null && { printf '%s\n' "$c"; return 0; }
+  done
+  return 1
+}
+
+# script_file <name>: the manifest file of script <name> (".flowbench/scripts/...").
+script_file() {
+  local f
+  f="$(tmpfile)"; flat "$FB_MANIFEST" >"$f" 2>/dev/null
+  awk -F'\t' -v n="$1" '
+    $1 ~ /^scripts\.[0-9]+\.name$/ { split($1, a, "."); name[a[2]] = $2 }
+    $1 ~ /^scripts\.[0-9]+\.file$/ { split($1, a, "."); file[a[2]] = $2 }
+    END { for (k in name) if (name[k] == n && (k in file)) { print file[k]; exit } }' "$f"
+  rm -f "$f"
+}
+
+script_names() {
+  local f
+  f="$(tmpfile)"; flat "$FB_MANIFEST" >"$f" 2>/dev/null
+  values "$f" '^scripts[.][0-9]+[.]name$' | tr '\n' ' ' | sed 's/ $//'
+  rm -f "$f"
+}
+
+# A step key is <wf>.<id>, or <wf>.<id>.<n> for an item. A longer key (or one whose third part
+# is not a number) is an agent's own check inside its step, e.g. ship.spec.spec-lint: its status
+# lives under checks/ and `state` prints it as CHECK, so it never reads as a step.
+is_check_key() {
+  case "$1" in
+    *.*.*.*) return 0 ;;
+    *.*.*) case "${1##*.}" in *[!0-9]*) return 0 ;; esac ;;
+  esac
+  return 1
+}
+
+FB_LOCK_REL=".flowbench/lock.json"
+
+# lock_sha <repo-relative path>: the sha256 the lock in the MAIN checkout records for it.
+lock_sha() {
+  local f
+  f="$(tmpfile)"; flat "$FB_MAIN/$FB_LOCK_REL" >"$f" 2>/dev/null
+  awk -F'\t' -v p="$1" '
+    $1 ~ /^files\.[0-9]+\.path$/ { split($1, a, "."); path[a[2]] = $2 }
+    $1 ~ /^files\.[0-9]+\.sha256$/ { split($1, a, "."); sha[a[2]] = $2 }
+    END { for (k in path) if (path[k] == p) { print sha[k]; exit } }' "$f"
+  rm -f "$f"
+}
+
+# verify_harness_file <repo-relative path> <file> <what>: dies unless <file> has the sha256 that
+# the main checkout's lock records for <path>. Agents can edit files in their own checkout, so
+# fb.sh runs only the harness's own manifest and scripts.
+verify_harness_file() {
+  local want got
+  [ -f "$FB_MAIN/$FB_LOCK_REL" ] || die "There is no $FB_LOCK_REL in $FB_MAIN, so this repo is not dressed and fb.sh cannot tell the harness's own scripts. Run the harness's install.sh."
+  want="$(lock_sha "$1")"
+  [ -n "$want" ] || die "$3 ($1) is not in $FB_LOCK_REL, so it is not part of the dressed harness. Dress the repo again."
+  got="$(sha256_of "$2")"
+  [ "$got" = "$want" ] || die "$3 ($1) differs from the dressed harness ($FB_LOCK_REL in $FB_MAIN), so fb.sh will not run it. Undo the edit (git checkout -- $1) or dress the repo again."
+}
+
+# gate_advances <key> <decision>: prints yes, no, unknown (gate not in the manifest) or
+# bad:<the decisions> (the gate does not have this decision). A decision advances when the
+# manifest says so ("advances": true|false), else when its connection is not a loop.
+gate_advances() {
+  local f wf id
+  wf="${1%%.*}"; id="${1#*.}"
+  f="$(tmpfile)"; flat "$FB_MANIFEST" >"$f" 2>/dev/null
+  awk -F'\t' -v w="$wf" -v id="$id" -v d="$2" '
+    { split($1, a, ".") }
+    $1 ~ /^workflows\.[0-9]+\.id$/ { wid[a[2]] = $2 }
+    $1 ~ /^workflows\.[0-9]+\.loops\.[0-9]+\.connection$/ { loop[a[2] SUBSEP $2] = 1 }
+    $1 ~ /^workflows\.[0-9]+\.gates\.[0-9]+\.step$/ { gstep[a[2] SUBSEP a[4]] = $2 }
+    $1 ~ /^workflows\.[0-9]+\.gates\.[0-9]+\.decisions\.[0-9]+\.decision$/ { dec[a[2] SUBSEP a[4] SUBSEP a[6]] = $2 }
+    $1 ~ /^workflows\.[0-9]+\.gates\.[0-9]+\.decisions\.[0-9]+\.connection$/ { con[a[2] SUBSEP a[4] SUBSEP a[6]] = $2 }
+    $1 ~ /^workflows\.[0-9]+\.gates\.[0-9]+\.decisions\.[0-9]+\.advances$/ { adv[a[2] SUBSEP a[4] SUBSEP a[6]] = $2 }
+    END {
+      # the gate: <wf>.<id>, or <wf>.<id>.<n> for an instance
+      for (pass = 1; pass <= 2; pass++) {
+        want = id; if (pass == 2) sub(/\.[^.]*$/, "", want)
+        for (g in gstep) { split(g, b, SUBSEP); if (wid[b[1]] == w && gstep[g] == want) { W = b[1]; G = b[2]; break } }
+        if (G != "") break
+      }
+      if (G == "") { print "unknown"; exit }
+      all = ""
+      for (k in dec) {
+        split(k, b, SUBSEP); if (b[1] != W || b[2] != G) continue
+        all = all (all == "" ? "" : ", ") dec[k]
+        if (dec[k] != d) continue
+        if (k in adv) { print (adv[k] == "true" ? "yes" : "no"); exit }
+        print ((W SUBSEP con[k]) in loop ? "no" : "yes"); exit
+      }
+      print "bad:" all
+    }' "$f"
+  rm -f "$f"
+}
+
+# ───────────────────────── subcommands ─────────────────────────
+
+# run_base: where a new run branch starts: FLOWBENCH_BASE (HEAD = the current commit), else
+# the default branch, local when it exists, else origin/<default>.
+run_base() {
+  local b
+  b="$(config_or FLOWBENCH_BASE "")"
+  [ "$b" = HEAD ] && { printf 'HEAD\n'; return 0; }
+  [ -n "$b" ] || b="$(default_branch)" || return 1
+  if git -C "$FB_MAIN" show-ref --verify --quiet "refs/heads/$b"; then printf '%s\n' "$b"; return 0; fi
+  if git -C "$FB_MAIN" show-ref --verify --quiet "refs/remotes/origin/$b"; then printf 'origin/%s\n' "$b"; return 0; fi
+  git -C "$FB_MAIN" rev-parse --verify --quiet "$b^{commit}" >/dev/null && { printf '%s\n' "$b"; return 0; }
+  return 1
+}
+
+# same_harness <rev>: <rev> has the same .flowbench/ tree and lock as HEAD.
+# It compares the committed trees (git object ids: content and mode), never the working files.
+# The paths go to ls-tree as their own arguments: a "<rev>:<path>" argument with a slash in
+# <rev> (origin/main:.claude/...) is rewritten as a path list by Git Bash before git sees it.
+same_harness() {
+  local a b
+  a="$(git -C "$FB_MAIN" rev-parse --verify --quiet "$1^{commit}" 2>/dev/null)" || return 1
+  b="$(git -C "$FB_MAIN" rev-parse --verify --quiet "HEAD^{commit}" 2>/dev/null)" || return 1
+  [ "$a" = "$b" ] && return 0
+  [ "$(git -C "$FB_MAIN" ls-tree --full-tree "$a" -- .flowbench "$FB_LOCK_REL" 2>/dev/null)" = \
+    "$(git -C "$FB_MAIN" ls-tree --full-tree "$b" -- .flowbench "$FB_LOCK_REL" 2>/dev/null)" ]
+}
+
+cmd_run_start() {
+  local command="" new=0 a
+  for a in "$@"; do
+    case "$a" in
+      --new) new=1 ;;
+      -*) die "Unknown option \"$a\". usage: fb.sh run-start <command> [--new]" ;;
+      *) [ -z "$command" ] && command="$a" ;;
+    esac
+  done
+  command="${command#/}"
+  [ -n "$command" ] || die "usage: fb.sh run-start <command> [--new]"
+  need_key "$command"
+  mkdir -p "$FB_RUNS" || die "Cannot create $FB_RUNS."
+  local use_branch=0 br
+  if [ "$(config_or FLOWBENCH_BRANCH on)" != off ] && in_git; then use_branch=1; fi
+  if [ "$new" -eq 0 ]; then
+    local d last="" best="" o
+    for d in "$FB_RUNS"/*; do
+      [ -f "$d/run.env" ] || continue
+      [ "$(env_value "$d/run.env" command)" = "$command" ] || continue
+      run_finished "$d" "$command" && continue
+      o="$(run_order "$(basename "$d")" "$command")"
+      if [ -z "$last" ] || [[ "$o" > "$best" ]] || [ "$o" = "$best" ]; then last="$(basename "$d")"; best="$o"; fi
+    done
+    if [ -n "$last" ]; then
+      br="$(env_value "$FB_RUNS/$last/run.env" branch 2>/dev/null)"
+      if [ "$use_branch" -eq 1 ] && [ -n "$br" ]; then
+        if [ "$(current_branch)" != "$br" ]; then
+          git -C "$FB_MAIN" checkout -q "$br" >&2 || {
+            printf 'fb.sh: cannot check out the run branch %s in %s. Commit or stash your changes, then run this again.\n' "$br" "$FB_MAIN" >&2
+            exit 1
+          }
+        fi
+        printf 'BRANCH %s\n' "$br"
+      fi
+      printf 'RESUME %s\n' "$last"; return 0
+    fi
+  fi
+  # a new run commits whatever the checkout holds, so it starts only from a clean tree
+  if in_git; then
+    local dirty nd
+    dirty="$(git -C "$FB_MAIN" status --porcelain --untracked-files=all 2>/dev/null | cut -c4-)"
+    if [ -n "$dirty" ]; then
+      nd="$(printf '%s\n' "$dirty" | wc -l | tr -d ' ')"
+      printf 'fb.sh: %s has %s uncommitted change%s (%s%s). A run commits everything in the checkout, so it would carry them onto its branch. Commit them, or stash them (git stash -u), then run this again.\n' \
+        "$FB_MAIN" "$nd" "$([ "$nd" -gt 1 ] && printf s)" "$(printf '%s\n' "$dirty" | head -n 5 | tr '\n' ' ' | sed 's/ $//')" "$([ "$nd" -gt 5 ] && printf ', ...')" >&2
+      exit 1
+    fi
+  fi
+  local from=""
+  if [ "$use_branch" -eq 1 ]; then
+    from="$(run_base)" || {
+      printf 'fb.sh: cannot tell which branch a run starts from: no origin/HEAD, no main or master. Add a line FLOWBENCH_DEFAULT_BRANCH=<name> to .flowbench/config.env (or FLOWBENCH_BASE=HEAD to start from the current commit).\n' >&2
+      exit 1
+    }
+    if [ "$from" != HEAD ] && ! same_harness "$from"; then
+      printf 'fb.sh: %s does not hold the harness this checkout has (.flowbench/ or %s differ), and a new run starts from %s. Commit the harness on %s first (merge it there), or set FLOWBENCH_BASE=HEAD in .flowbench/config.env to start from the current commit.\n' "$from" "$FB_LOCK_REL" "$from" "$from" >&2
+      exit 1
+    fi
+  fi
+  local base id n=1
+  base="$command-$(date -u +%Y%m%d-%H%M%S)"
+  id="$base"
+  until mkdir "$FB_RUNS/$id" 2>/dev/null; do
+    n=$((n + 1)); id="$base-$n"
+    [ "$n" -lt 1000 ] || die "Cannot create a run folder under $FB_RUNS."
+  done
+  local dir="$FB_RUNS/$id"
+  br=""
+  if [ "$use_branch" -eq 1 ]; then
+    br="flowbench/$id"
+    git -C "$FB_MAIN" checkout -q --no-track -b "$br" "$from" >&2 || {
+      rm -rf "$dir"
+      printf 'fb.sh: cannot create the run branch %s in %s. Fix the git error above, or set FLOWBENCH_BRANCH=off in .flowbench/config.env.\n' "$br" "$FB_MAIN" >&2
+      exit 1
+    }
+  fi
+  mkdir -p "$dir/steps" "$dir/loops" "$dir/gates"
+  printf 'command=%s\nstarted=%s\nkit=%s\n' "$command" "$(now)" "$FB_KIT_VERSION" >"$dir/run.env"
+  [ -n "$br" ] && printf 'branch=%s\nbase=%s\n' "$br" "$from" >>"$dir/run.env"
+  printf '# Run %s\n\n' "$id" >"$dir/log.md"
+  append_log "$dir" "run started (/$command)${br:+ on branch $br from $from}"
+  [ -n "$br" ] && printf 'BRANCH %s\n' "$br"
+  printf 'RUN %s\n' "$id"
+}
+
+cmd_state() {
+  [ $# -ge 1 ] || die "usage: fb.sh state <run>"
+  local dir f k br
+  dir="$(run_dir "$1")" || exit 2
+  for f in "$dir"/steps/*.status; do
+    [ -f "$f" ] || continue; k="$(basename "$f" .status)"
+    printf 'STEP %s %s\n' "$k" "$(first_line "$f")"
+  done
+  for f in "$dir"/checks/*.status; do
+    [ -f "$f" ] || continue; k="$(basename "$f" .status)"
+    printf 'CHECK %s %s\n' "$k" "$(first_line "$f")"
+  done
+  for f in "$dir"/gates/*.decision; do
+    [ -f "$f" ] || continue; k="$(basename "$f" .decision)"
+    if [ -s "$dir/gates/$k.comment" ]; then
+      printf 'GATE %s %s "%s"\n' "$k" "$(first_line "$f")" "$(tr '\n\r\t' '   ' <"$dir/gates/$k.comment" | sed 's/ *$//')"
+    else
+      printf 'GATE %s %s\n' "$k" "$(first_line "$f")"
+    fi
+  done
+  local c mx t st
+  for f in "$dir"/loops/*.count; do
+    [ -f "$f" ] || continue; k="$(basename "$f" .count)"
+    printf 'LOOP %s %s\n' "$k" "$(first_line "$f")"
+  done
+  # a retry pass that has not got past its loop's target step yet (attempt stored max + target)
+  for f in "$dir"/loops/*.count; do
+    [ -f "$f" ] || continue; k="$(basename "$f" .count)"
+    c="$(first_line "$f")"; mx="$(first_line "$dir/loops/$k.max")"; t="$(first_line "$dir/loops/$k.target")"
+    case "$c" in ''|0|*[!0-9]*) continue ;; esac
+    [ -n "$mx" ] && [ -n "$t" ] || continue
+    st="$(first_line "$dir/steps/$t.status")"
+    [ "$st" = "done" ] || [ "$st" = skip ] || printf 'RETRY %s %s/%s\n' "$k" "$c" "$mx"
+  done
+  if [ -f "$dir/halted" ]; then
+    awk -F'\t' 'NR == 1 { r = $0; sub(/^[^\t]*\t?/, "", r); print "HALTED " $1 (r == "" ? "" : " " r) }' "$dir/halted"
+  fi
+  br="$(env_value "$dir/run.env" branch 2>/dev/null)"
+  [ -n "$br" ] && printf 'BRANCH %s\n' "$br"
+  return 0
+}
+
+set_status() { # dir, key, status
+  write_file "$1/steps/$2.status" "$3"
+}
+
+cmd_step() {
+  [ $# -ge 3 ] || die "usage: fb.sh step <run> <key> start|done|failed|rejected|blocked|skip [\"note\"]"
+  local dir key="$2" status="$3" note="${4:-}"
+  dir="$(run_dir "$1")" || exit 2
+  need_key "$key"
+  case "$status" in
+    start|done|failed|rejected|blocked|skip) ;;
+    *) die "Unknown status \"$status\": use start, done, failed, rejected, blocked or skip." ;;
+  esac
+  set_status "$dir" "$key" "$status"
+  [ "$status" = "start" ] && rm -f "$dir/halted"
+  append_log "$dir" "STEP $key $status${note:+: $note}"
+  printf 'STEP %s %s\n' "$key" "$status"
+}
+
+cmd_log() {
+  [ $# -ge 2 ] || die "usage: fb.sh log <run> \"<note>\""
+  local dir
+  dir="$(run_dir "$1")" || exit 2
+  shift
+  append_log "$dir" "$*"
+}
+
+cmd_halt() {
+  [ $# -ge 2 ] || die "usage: fb.sh halt <run> <key> \"<reason>\""
+  local dir key="$2" reason="${3:-}"
+  dir="$(run_dir "$1")" || exit 2
+  need_key "$key"
+  set_status "$dir" "$key" blocked
+  printf '%s\t%s\n' "$key" "$(printf '%s' "$reason" | tr '\n\t' '  ')" >"$dir/halted"
+  append_log "$dir" "HALTED $key${reason:+: $reason}"
+  printf 'HALTED %s\n' "$key"
+}
+
+cmd_gate() {
+  [ $# -ge 3 ] || die "usage: fb.sh gate <run> <key> <decision> [\"comment\"]"
+  local dir key="$2" decision="$3" comment="${4:-}" adv status
+  dir="$(run_dir "$1")" || exit 2
+  need_key "$key"
+  valid_key "$decision" || die "\"$decision\" is not a valid decision."
+  adv="$(gate_advances "$key" "$decision")"
+  case "$adv" in
+    bad:*) die "\"$decision\" is not a decision of gate $key: use one of ${adv#bad:}." ;;
+    no) status=rejected ;;
+    *) status="done" ;;
+  esac
+  write_file "$dir/gates/$key.decision" "$decision"
+  if [ -n "$comment" ]; then printf '%s\n' "$comment" >"$dir/gates/$key.comment"; else rm -f "$dir/gates/$key.comment"; fi
+  set_status "$dir" "$key" "$status"
+  append_log "$dir" "GATE $key $decision${comment:+: $comment}"
+  printf 'GATE %s %s\n' "$key" "$decision"
+}
+
+# clear_key <dir> <key> <keep>: forget key K and every key starting "K." (step status, loop
+# count, gate decision, check status), except the loop counter <keep>. Feedback is never cleared.
+clear_key() {
+  local dir="$1" k="$2" keep="$3" f b sub ext
+  for sub in steps:status checks:status loops:count gates:decision gates:comment; do
+    ext="${sub#*:}"; sub="${sub%%:*}"
+    for f in "$dir/$sub"/*."$ext"; do
+      [ -f "$f" ] || continue
+      b="$(basename "$f" ".$ext")"
+      [ "$sub" = loops ] && [ "$b" = "$keep" ] && continue
+      case "$b" in
+        "$k"|"$k".*) rm -f "$f" ;;
+      esac
+    done
+  done
+}
+
+cmd_attempt() {
+  [ $# -ge 3 ] || die "usage: fb.sh attempt <run> <loop> <max> [--feedback \"<text>\" | --feedback-from <relpath>] [resetkey...]"
+  local run="$1" dir loop="$2" max="$3" count k fb_text="" fb_from="" have_fb=0 rel
+  dir="$(run_dir "$run")" || exit 2
+  need_key "$loop"
+  case "$max" in ''|*[!0-9]*) die "max must be a whole number, got \"$max\"." ;; esac
+  shift 3
+  local resets=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --feedback) [ $# -ge 2 ] || die "--feedback needs the text."
+                  [ "$have_fb" -eq 0 ] || die "Give --feedback or --feedback-from once."
+                  fb_text="$2"; have_fb=1; shift 2 ;;
+      --feedback-from) [ $# -ge 2 ] || die "--feedback-from needs a path in the run folder."
+                  [ "$have_fb" -eq 0 ] || die "Give --feedback or --feedback-from once."
+                  rel="$(need_rel "$run" "$2")" || exit 2
+                  [ -f "$dir/$rel" ] || die "No file $rel in the run folder ($dir)."
+                  fb_from="$dir/$rel"; have_fb=2; shift 2 ;;
+      -*) die "Unknown option \"$1\" for attempt." ;;
+      *) need_key "$1"; resets="$resets $1"; shift ;;
+    esac
+  done
+  mkdir -p "$dir/loops"
+  if [ "$have_fb" -eq 1 ]; then printf '%s\n' "$fb_text" >"$dir/loops/$loop.feedback.tmp.$$" && mv -f "$dir/loops/$loop.feedback.tmp.$$" "$dir/loops/$loop.feedback"
+  elif [ "$have_fb" -eq 2 ]; then cat "$fb_from" >"$dir/loops/$loop.feedback.tmp.$$" && mv -f "$dir/loops/$loop.feedback.tmp.$$" "$dir/loops/$loop.feedback"
+  fi
+  count="$(first_line "$dir/loops/$loop.count")"
+  case "$count" in ''|*[!0-9]*) count=0 ;; esac
+  if [ "$count" -ge "$max" ]; then
+    append_log "$dir" "EXHAUSTED $loop $max/$max"
+    printf 'EXHAUSTED %s/%s\n' "$max" "$max"
+    return 0
+  fi
+  count=$((count + 1))
+  for k in $resets; do clear_key "$dir" "$k" "$loop"; done
+  write_file "$dir/loops/$loop.count" "$count"
+  write_file "$dir/loops/$loop.max" "$max"
+  # the first reset key is the step the loop goes back to: `state` prints RETRY until it is done
+  set -- $resets
+  if [ $# -ge 1 ]; then write_file "$dir/loops/$loop.target" "$1"; else rm -f "$dir/loops/$loop.target"; fi
+  append_log "$dir" "ATTEMPT $loop $count/$max${resets:+ (re-runs:$resets)}"
+  printf 'ATTEMPT %s/%s\n' "$count" "$max"
+}
+
+cmd_feedback() {
+  [ $# -ge 2 ] || die "usage: fb.sh feedback <run> <loop>"
+  local dir
+  dir="$(run_dir "$1")" || exit 2
+  need_key "$2"
+  [ -f "$dir/loops/$2.feedback" ] && cat "$dir/loops/$2.feedback"
+  return 0
+}
+
+# next-path <run> <relpath with <attempt>> [--last]: the path with <attempt> replaced by the
+# next number of a per-run sequence for that path. Loop resets never touch it, so a report is
+# never written twice. --last prints the number given last (the first one when none was).
+cmd_next_path() {
+  local use="usage: fb.sh next-path <run> <relpath with <attempt>> [--last]"
+  [ $# -ge 2 ] || die "$use"
+  local run="$1" dir tpl="$2" last=0 name n rel
+  dir="$(run_dir "$run")" || exit 2
+  case "${3:-}" in '') ;; --last) last=1 ;; *) die "Unknown option \"$3\". $use" ;; esac
+  case "$tpl" in *'<attempt>'*|*'{attempt}'*) ;; *) die "\"$tpl\" has no <attempt> to number. $use" ;; esac
+  tpl="${tpl#./}"; tpl="${tpl#".work/runs/$run/"}"
+  need_rel "$run" "$(printf '%s\n' "$tpl" | sed 's/<attempt>/1/g; s/{attempt}/1/g')" >/dev/null || exit 2
+  name="$(printf '%s' "$tpl" | tr -c 'A-Za-z0-9._-' '_')"
+  mkdir -p "$dir/seq"
+  n="$(first_line "$dir/seq/$name.count")"
+  case "$n" in ''|*[!0-9]*) n=0 ;; esac
+  if [ "$last" -eq 0 ] || [ "$n" -eq 0 ]; then n=$((n + 1)); write_file "$dir/seq/$name.count" "$n"; fi
+  rel="$(printf '%s\n' "$tpl" | sed "s/<attempt>/$n/g; s/{attempt}/$n/g")"
+  printf 'NEXT .work/runs/%s/%s\n' "$run" "$rel"
+}
+
+cmd_reset_loop() {
+  [ $# -ge 2 ] || die "usage: fb.sh reset-loop <run> <loop>"
+  local dir loop="$2" k
+  dir="$(run_dir "$1")" || exit 2
+  need_key "$loop"
+  rm -f "$dir/loops/$loop.count"
+  if [ -f "$dir/halted" ]; then
+    k="$(awk -F'\t' 'NR == 1 { print $1 }' "$dir/halted")"
+    if [ -n "$k" ] && valid_key "$k" && [ "$(first_line "$dir/steps/$k.status")" = blocked ]; then rm -f "$dir/steps/$k.status"; fi
+    rm -f "$dir/halted"
+  fi
+  append_log "$dir" "RESET $loop"
+  printf 'RESET %s\n' "$loop"
+}
+
+cmd_abandon() {
+  [ $# -ge 1 ] || die "usage: fb.sh abandon <run> \"<reason>\""
+  local dir reason="${2:-}"
+  dir="$(run_dir "$1")" || exit 2
+  printf '%s\t%s\n' "$(now)" "$(printf '%s' "$reason" | tr '\n\t' '  ')" >"$dir/abandoned"
+  append_log "$dir" "ABANDONED${reason:+: $reason}"
+  printf 'ABANDONED %s\n' "$1"
+}
+
+cmd_put() {
+  [ $# -ge 2 ] || die "usage: fb.sh put <run> <relpath> < file"
+  local dir rel
+  dir="$(run_dir "$1")" || exit 2
+  rel="$(need_rel "$1" "$2")" || exit 2
+  mkdir -p "$(dirname "$dir/$rel")" || die "Cannot create the folder for $rel."
+  cat >"$dir/$rel.tmp.$$" && mv -f "$dir/$rel.tmp.$$" "$dir/$rel" || { rm -f "$dir/$rel.tmp.$$"; die "Cannot write $dir/$rel."; }
+  printf 'PUT %s\n' "$rel"
+}
+
+cmd_path() {
+  [ $# -ge 2 ] || die "usage: fb.sh path <run> <relpath>"
+  local dir rel
+  dir="$(run_dir "$1")" || exit 2
+  rel="$(need_rel "$1" "$2")" || exit 2
+  printf '%s\n' "$dir/$rel"
+}
+
+cmd_commit() {
+  [ $# -ge 2 ] || die "usage: fb.sh commit <run> \"<message>\""
+  local dir msg="$2" sha
+  dir="$(run_dir "$1")" || exit 2
+  [ -n "$msg" ] || die "Give a commit message."
+  in_git || die "$FB_MAIN is not a git repository, so there is nothing to commit to."
+  (cd "$FB_MAIN" && git add -A) >&2 || { printf 'fb.sh: git add failed in %s.\n' "$FB_MAIN" >&2; exit 1; }
+  if git -C "$FB_MAIN" diff --cached --quiet; then
+    printf 'NOTHING TO COMMIT\n'; return 0
+  fi
+  # run files under .work/ stay out of the repo (gitignored); worktree agents read them with `fb.sh path`
+  append_log "$dir" "COMMIT: $msg"
+  git -C "$FB_MAIN" commit -q -m "$msg" >&2 || { printf 'fb.sh: git commit failed in %s (see above).\n' "$FB_MAIN" >&2; exit 1; }
+  sha="$(git -C "$FB_MAIN" rev-parse HEAD)"
+  printf 'COMMITTED %s\n' "$sha"
+}
+
+cmd_integrate() {
+  [ $# -ge 2 ] || die "usage: fb.sh integrate <run> <branch...>"
+  local run="$1" dir b n=0 gd out
+  dir="$(run_dir "$run")" || exit 2
+  shift
+  in_git || die "$FB_MAIN is not a git repository, so there is nothing to integrate."
+  [ -n "$(current_branch)" ] || die "The main checkout is not on a branch. Check out the run branch first."
+  gd="$(git -C "$FB_MAIN" rev-parse --absolute-git-dir 2>/dev/null || printf '%s/.git' "$FB_MAIN")"
+  out="$(tmpfile)"
+  for b in "$@"; do
+    if ! git -C "$FB_MAIN" rev-parse --verify --quiet "$b^{commit}" >/dev/null; then
+      printf 'fb.sh: there is no branch "%s" to integrate.\n' "$b" >&2
+      append_log "$dir" "INTEGRATE FAILED $b (no such branch)"
+      rm -f "$out"; printf 'INTEGRATE FAILED %s\n' "$b"; return 1
+    fi
+    if git -C "$FB_MAIN" merge --no-ff --no-edit -q -m "flowbench $run: integrate $b" "$b" >"$out" 2>&1; then
+      n=$((n + 1))
+      printf '%s\n' "$b" >>"$dir/integrated"
+      append_log "$dir" "INTEGRATED $b"
+      printf 'INTEGRATED %s\n' "$b"
+    else
+      cat "$out" >&2
+      git -C "$FB_MAIN" diff --name-only --diff-filter=U 2>/dev/null | sed 's/^/conflict in /'
+      [ -f "$gd/MERGE_HEAD" ] && git -C "$FB_MAIN" merge --abort >/dev/null 2>&1
+      append_log "$dir" "CONFLICT $b (merge aborted)"
+      rm -f "$out"
+      printf 'CONFLICT %s\n' "$b"
+      printf 'INTEGRATE FAILED %s\n' "$b"
+      return 1
+    fi
+  done
+  rm -f "$out"
+  printf 'INTEGRATE OK %s\n' "$n"
+}
+
+# interpreted <file>: fb.sh runs it through bash, python or node, so it needs no exec bit.
+interpreted() { case "$1" in *.sh|*.bash|*.py|*.mjs|*.cjs|*.js) return 0 ;; esac; return 1; }
+
+# run_cmd <mode check|script> <run> <key> [--timeout s] [--stdout <relpath>] <script-name> [args...]
+run_cmd() {
+  local mode="$1"; shift
+  local use="usage: fb.sh $mode <run> <key> [--timeout s] [--stdout <relpath>] <script-name> [args...]"
+  [ $# -ge 3 ] || die "$use"
+  local run="$1" dir key="$2" timeout="" stdout="" rel
+  dir="$(run_dir "$run")" || exit 2
+  need_key "$key"
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --timeout) [ $# -ge 2 ] || die "--timeout needs a number of seconds."; timeout="$2"; shift 2 ;;
+      --stdout) [ $# -ge 2 ] || die "--stdout needs a path in the run folder."
+                rel="$(need_rel "$run" "$2")" || exit 2; stdout="$dir/$rel"; shift 2 ;;
+      --) die "fb.sh $mode runs only a script from the manifest, not any command. $use (scripts: $(script_names))" ;;
+      -*) die "Unknown option \"$1\". $use" ;;
+      *) break ;;
+    esac
+  done
+  [ $# -ge 1 ] || die "$use"
+  case "$timeout" in *[!0-9]*) die "--timeout must be a whole number of seconds, got \"$timeout\"." ;; esac
+  local name="$1" file
+  shift
+  file="$(script_file "$name")"
+  [ -n "$file" ] || die "\"$name\" is not a script in .flowbench/manifest.json. Use one of: $(script_names)."
+  case "$file" in
+    .flowbench/scripts/*) ;;
+    *) die "Script \"$name\" points outside .flowbench/scripts/ ($file). Dress the repo again." ;;
+  esac
+  case "/$file/" in */../*) die "Script \"$name\" has an unsafe path ($file). Dress the repo again." ;; esac
+  [ -f "$FB_TOP/$file" ] || die "Script \"$name\" is missing: $file. Dress the repo again."
+  verify_harness_file .flowbench/manifest.json "$FB_MANIFEST" "The manifest"
+  verify_harness_file "$file" "$FB_TOP/$file" "Script \"$name\""
+  local abs="$FB_TOP/$file" interp=""
+  case "$file" in
+    *.sh|*.bash) interp=bash ;;
+    *.py) interp="$(find_python)" || die "Script \"$name\" needs Python: install python3 and run this again." ;;
+    *.mjs|*.cjs|*.js) interp=node ;;
+    *) [ -x "$abs" ] || die "Script \"$name\" ($file) is not executable. Run: chmod +x $file" ;;
+  esac
+
+  # node and python on Windows want C:/..., not Git Bash's /c/...
+  if [ "$FB_WINDOWS" -eq 1 ] && [ -n "$interp" ] && [ "$interp" != bash ] && command -v cygpath >/dev/null 2>&1; then abs="$(cygpath -m "$abs")"; fi
+
+  local sd=steps
+  is_check_key "$key" && sd=checks
+  write_file "$dir/$sd/$key.status" start
+  append_log "$dir" "$(printf '%s' "$mode" | tr '[:lower:]' '[:upper:]') $key started: $name${*:+ $*}"
+  mkdir -p "$dir/output"
+  local out="$dir/output/$key.log" mark="$dir/output/$key.timeout" pid wd="" rc
+  rm -f "$mark"
+  [ -n "$stdout" ] && mkdir -p "$(dirname "$stdout")"
+  # its own process group (job control on), so a timeout can stop everything it started
+  set -m 2>/dev/null
+  if [ -n "$stdout" ]; then
+    ( caller_locale; if [ -n "$interp" ]; then exec "$interp" "$abs" "$@"; else exec "$abs" "$@"; fi ) >"$stdout" 2>"$out" </dev/null &
+  else
+    ( caller_locale; if [ -n "$interp" ]; then exec "$interp" "$abs" "$@"; else exec "$abs" "$@"; fi ) >"$out" 2>&1 </dev/null &
+  fi
+  pid=$!
+  set +m 2>/dev/null
+  if [ -n "$timeout" ]; then
+    (
+      i=0
+      while [ "$i" -lt "$timeout" ]; do
+        sleep 1
+        kill -0 "$pid" 2>/dev/null || exit 0
+        i=$((i + 1))
+      done
+      : >"$mark"; kill_tree TERM "$pid"; sleep 2; kill_tree KILL "$pid"
+    ) >/dev/null 2>&1 </dev/null &
+    wd=$!
+  fi
+  wait "$pid"; rc=$?
+  if [ -n "$wd" ]; then kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null; fi
+  if [ -f "$mark" ]; then
+    rc=124; rm -f "$mark"
+    kill_tree KILL "$pid"
+    printf 'Timed out after %ss.\n' "$timeout" >>"$out"
+  fi
+  if [ -s "$out" ]; then
+    cat "$out"
+    [ -z "$(tail -c 1 "$out")" ] || printf '\n'
+  fi
+  if [ "$rc" -eq 0 ]; then write_file "$dir/$sd/$key.status" "done"; else write_file "$dir/$sd/$key.status" failed; fi
+  if [ "$mode" = check ]; then
+    if [ "$rc" -eq 0 ]; then append_log "$dir" "VERDICT PASS $key"; printf 'VERDICT PASS %s\n' "$key"
+    else append_log "$dir" "VERDICT FAIL $key exit=$rc"; printf 'VERDICT FAIL %s exit=%s\n' "$key" "$rc"
+    fi
+  else
+    if [ "$rc" -eq 0 ]; then append_log "$dir" "SCRIPT OK $key"; printf 'SCRIPT OK %s\n' "$key"
+    else append_log "$dir" "SCRIPT FAILED $key exit=$rc"; printf 'SCRIPT FAILED %s exit=%s\n' "$key" "$rc"
+    fi
+  fi
+}
+
+cmd_post() {
+  [ $# -ge 4 ] || die "usage: fb.sh post <run> <from> <to> \"<line>\""
+  local dir from="$2" to="$3"
+  dir="$(run_dir "$1")" || exit 2
+  need_key "$from"; need_key "$to"
+  shift 3
+  printf -- '- %s %s -> %s: %s\n' "$(now)" "$from" "$to" "$(printf '%s' "$*" | tr '\n' ' ')" >>"$dir/channel.md"
+}
+
+cmd_inbox() {
+  [ $# -ge 2 ] || die "usage: fb.sh inbox <run> <name>"
+  local dir
+  dir="$(run_dir "$1")" || exit 2
+  need_key "$2"
+  [ -f "$dir/channel.md" ] || return 0
+  awk -v to="$2" '$1 == "-" && $4 == "->" && $5 == to ":" { print }' "$dir/channel.md"
+}
+
+cmd_config() {
+  [ $# -ge 1 ] || die "usage: fb.sh config <name>"
+  local f
+  f="$(config_file)"
+  [ -f "$f" ] || die "No config file at .flowbench/config.env. Dress the repo again to create it."
+  env_value "$f" "$1" || die "\"$1\" is not set in .flowbench/config.env. Add a line: $1=<value>"
+}
+
+# default_branch: origin/HEAD, else main or master if it exists, else FLOWBENCH_DEFAULT_BRANCH.
+default_branch() {
+  local b c
+  if in_git; then
+    b="$(git -C "$FB_MAIN" symbolic-ref --quiet refs/remotes/origin/HEAD 2>/dev/null)"
+    if [ -n "$b" ]; then printf '%s\n' "${b#refs/remotes/origin/}"; return 0; fi
+    for c in main master; do
+      git -C "$FB_MAIN" show-ref --verify --quiet "refs/heads/$c" && { printf '%s\n' "$c"; return 0; }
+    done
+  fi
+  b="$(config_or FLOWBENCH_DEFAULT_BRANCH "")"
+  [ -n "$b" ] && { printf '%s\n' "$b"; return 0; }
+  return 1
+}
+
+cmd_default_branch() {
+  default_branch || {
+    printf 'fb.sh: cannot tell the default branch: no origin/HEAD, no main or master. Add a line FLOWBENCH_DEFAULT_BRANCH=<name> to .flowbench/config.env.\n' >&2
+    exit 1
+  }
+}
+
+cmd_preflight() {
+  local fails=0 f m s lock p sha want got cfg
+  ok() { printf 'ok    %s\n' "$*"; }
+  bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+  warn() { printf 'WARN  %s\n' "$*"; }
+  m="$(tmpfile)"; s="$(tmpfile)"; lock="$(tmpfile)"
+  flat "$FB_MANIFEST" >"$m" 2>/dev/null
+  flat "$FB_TOP/.claude/settings.json" >"$s" 2>/dev/null
+  flat "$FB_TOP/.flowbench/lock.json" >"$lock" 2>/dev/null
+
+  if [ "$(values "$m" '^format$')" = "flowbench.manifest/v1" ]; then ok "manifest .flowbench/manifest.json"
+  else bad "manifest: .flowbench/manifest.json is missing or not a FlowBench manifest. Dress the repo again."
+  fi
+
+  # every manifest script exists and is executable
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ ! -f "$FB_TOP/$p" ]; then bad "script $p is missing. Dress the repo again."
+    elif [ ! -x "$FB_TOP/$p" ] && ! { [ "$FB_WINDOWS" -eq 1 ] && interpreted "$p"; }; then bad "script $p is not executable. Run: chmod +x $p"
+    else ok "script $p"
+    fi
+  done <<EOF
+$(values "$m" '^scripts[.][0-9]+[.]file$')
+EOF
+
+  # every manifest permission is in .claude/settings.json (literal match)
+  local list rule have
+  if [ ! -f "$FB_TOP/.claude/settings.json" ]; then
+    bad "settings: .claude/settings.json is missing. Dress the repo again."
+  else
+    for list in allow ask deny; do
+      have="$(values "$s" "^permissions[.]${list}[.][0-9]+\$")"
+      while IFS= read -r rule; do
+        [ -n "$rule" ] || continue
+        if printf '%s\n' "$have" | grep -qxF -- "$rule"; then ok "permission $list $rule"
+        else bad "permission: \"$rule\" is not in permissions.$list of .claude/settings.json. Add it there."
+        fi
+      done <<EOF
+$(values "$m" "^permissions[.]${list}[.][0-9]+\$")
+EOF
+    done
+  fi
+
+  # every target param is set in config.env
+  cfg="$(config_file)"
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    if [ -n "$(env_value "$cfg" "$p" 2>/dev/null)" ]; then ok "config $p"
+    else bad "config: \"$p\" is not set in .flowbench/config.env. Add a line: $p=<value>"
+    fi
+  done <<EOF
+$(values "$m" '^params[.][0-9]+[.]name$')
+EOF
+
+  # managed files match the lock
+  if [ ! -s "$lock" ]; then
+    bad "lock: .flowbench/lock.json is missing, so this repo is not dressed. Run the harness's install.sh."
+  else
+    local edited=0 total=0
+    while IFS="$(printf '\t')" read -r p want pol; do
+      [ -n "$p" ] || continue
+      [ "$pol" = managed ] || continue
+      total=$((total + 1))
+      if [ ! -f "$FB_TOP/$p" ]; then bad "file $p is missing. Dress the repo again to restore it."; continue; fi
+      got="$(sha256_of "$FB_TOP/$p")"
+      if [ "$got" != "$want" ]; then edited=$((edited + 1)); warn "file $p differs from the harness version (edited here)"; fi
+    done <<EOF
+$(awk -F'\t' '
+  $1 ~ /^files\.[0-9]+\.path$/ { split($1, a, "."); path[a[2]] = $2; if (a[2] + 0 > top) top = a[2] + 0; seen = 1 }
+  $1 ~ /^files\.[0-9]+\.sha256$/ { split($1, a, "."); sha[a[2]] = $2 }
+  $1 ~ /^files\.[0-9]+\.policy$/ { split($1, a, "."); pol[a[2]] = $2 }
+  END { if (seen) for (i = 0; i <= top; i++) if (i in path) print path[i] "\t" sha[i] "\t" pol[i] }' "$lock")
+EOF
+    ok "lock: $total managed files checked$([ "$edited" -gt 0 ] && printf ', %s edited' "$edited")"
+  fi
+
+  # the harness is committed: worktrees only see what HEAD has
+  if (cd "$FB_TOP" && git rev-parse --is-inside-work-tree >/dev/null 2>&1); then
+    local hp dirty="" ndirty=0
+    hp="$(tmpfile)"
+    {
+      awk -F'\t' '$1 ~ /^files\.[0-9]+\.path$/ { print $2 }' "$lock"
+      [ -s "$lock" ] && printf '%s\n' .flowbench/lock.json
+      printf '%s\n' .flowbench/manifest.json .flowbench/bin/fb.sh
+      values "$m" '^scripts[.][0-9]+[.]file$'
+    } | awk '!seen[$0]++' >"$hp"
+    while IFS= read -r p; do
+      [ -n "$p" ] && [ -f "$FB_TOP/$p" ] || continue
+      if ! (cd "$FB_TOP" && git ls-files --error-unmatch -- "$p" >/dev/null 2>&1)          || ! (cd "$FB_TOP" && git diff --quiet HEAD -- "$p" >/dev/null 2>&1); then
+        ndirty=$((ndirty + 1)); [ "$ndirty" -le 5 ] && dirty="$dirty $p"
+      fi
+    done <"$hp"
+    rm -f "$hp"
+    if [ "$ndirty" -eq 0 ]; then ok "harness committed"
+    else bad "harness: $ndirty harness file$([ "$ndirty" -gt 1 ] && printf s) not committed (${dirty# }$([ "$ndirty" -gt 5 ] && printf ', ...')). Agents in worktrees only see committed files: commit the harness first (git add -A && git commit)."
+    fi
+    local wip nw
+    wip="$(cd "$FB_TOP" && git status --porcelain --untracked-files=all 2>/dev/null | cut -c4-)"
+    if [ -n "$wip" ]; then
+      nw="$(printf '%s\n' "$wip" | wc -l | tr -d ' ')"
+      warn "tree: $nw uncommitted change$([ "$nw" -gt 1 ] && printf s) ($(printf '%s\n' "$wip" | head -n 3 | tr '\n' ' ' | sed 's/ $//')$([ "$nw" -gt 3 ] && printf ', ...')). A new run will not start until they are committed or stashed, because a run commits everything in the checkout."
+    fi
+    local cur def
+    cur="$(current_branch)"; def="$(default_branch 2>/dev/null)"
+    if [ -n "$cur" ] && [ "$cur" = "$def" ]; then
+      warn "branch: you are on the default branch $cur. Each run works on its own branch flowbench/<run>, made by fb.sh run-start."
+    fi
+  fi
+
+  # .work/ is ignored
+  if (cd "$FB_TOP" && git rev-parse --is-inside-work-tree >/dev/null 2>&1); then
+    if (cd "$FB_TOP" && git check-ignore -q .work/runs/x); then ok "gitignore .work/"
+    else bad "gitignore: .work/ is not ignored by git. Add the line .work/ to .gitignore."
+    fi
+  elif [ -f "$FB_TOP/.gitignore" ] && grep -qxF '.work/' "$FB_TOP/.gitignore"; then ok "gitignore .work/"
+  else bad "gitignore: .work/ is not in .gitignore. Add the line .work/ to it."
+  fi
+
+  rm -f "$m" "$s" "$lock"
+  if [ "$fails" -eq 0 ]; then printf 'PREFLIGHT OK\n'; return 0; fi
+  printf 'PREFLIGHT FAILED %s\n' "$fails"
+  return 1
+}
+
+
+usage() {
+  awk '/^#   fb\.sh / { sub(/^# */, ""); print }' "$FB_SELF"
+}
+
+# ───────────────────────── main ─────────────────────────
+
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+sub="$1"; shift
+case "$sub" in
+  run-start) cmd_run_start "$@" ;;
+  state) cmd_state "$@" ;;
+  step) cmd_step "$@" ;;
+  log) cmd_log "$@" ;;
+  halt) cmd_halt "$@" ;;
+  gate) cmd_gate "$@" ;;
+  attempt) cmd_attempt "$@" ;;
+  feedback) cmd_feedback "$@" ;;
+  next-path) cmd_next_path "$@" ;;
+  reset-loop) cmd_reset_loop "$@" ;;
+  abandon) cmd_abandon "$@" ;;
+  check) run_cmd check "$@" ;;
+  script) run_cmd script "$@" ;;
+  put) cmd_put "$@" ;;
+  path) cmd_path "$@" ;;
+  commit) cmd_commit "$@" ;;
+  integrate) cmd_integrate "$@" ;;
+  post) cmd_post "$@" ;;
+  inbox) cmd_inbox "$@" ;;
+  config) cmd_config "$@" ;;
+  default-branch) cmd_default_branch "$@" ;;
+  preflight) cmd_preflight "$@" ;;
+  version|--version) printf 'fb.sh %s
+' "$FB_KIT_VERSION" ;;
+  help|-h|--help) usage ;;
+  *) printf 'fb.sh: unknown subcommand "%s"
+' "$sub" >&2; usage >&2; exit 2 ;;
+esac

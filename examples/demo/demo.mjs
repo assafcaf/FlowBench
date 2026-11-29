@@ -88,10 +88,10 @@ title('5. Commit the harness, then check it');
 const commitArgs = ['-c', 'user.name=FlowBench demo', '-c', 'user.email=demo@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'Dress with the ship harness'];
 run('git', ['add', '-A'], { cwd: SAMPLE });
 run('git', commitArgs, { cwd: SAMPLE, shown: ['git', 'commit', '-q', '-m', '"Dress with the ship harness"'] });
-run('bash', ['.claude/flowbench/bin/fb.sh', 'preflight'], { cwd: SAMPLE });
+run('bash', ['.flowbench/bin/fb.sh', 'preflight'], { cwd: SAMPLE });
 
 /* ── 6. how to start ── */
-const manifest = JSON.parse(readFileSync(join(SAMPLE, '.claude/flowbench/manifest.json'), 'utf8'));
+const manifest = JSON.parse(readFileSync(join(SAMPLE, '.flowbench/manifest.json'), 'utf8'));
 title('6. Start the workflow in Claude Code');
 for (const e of manifest.entries)
   console.log(`Entry skill "${e.skill}" (workflow "${e.workflow}"). In the project:\n\n  cd ${rel(SAMPLE)}\n  claude\n  > ${e.command} Add a 10% discount for orders over 100\n`);

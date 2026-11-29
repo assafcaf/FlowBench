@@ -90,7 +90,7 @@ export interface Param {
   description: string;
   /**
    * compile: substituted into prose and scripts at compile time (baked in; the v1 relaxation).
-   * target:  per repo; written to `.claude/flowbench/config.env` on dress (user-owned once
+   * target:  per repo; written to `.flowbench/config.env` on dress (user-owned once
    *          written, overridable with `flowbench dress --set name=value`), read at run time
    *          by `fb.sh config <name>`. Prose that uses `{{name}}` says where to read it.
    */
@@ -163,7 +163,7 @@ export interface AgentDef {
    *  added to disallowedTools. */
   workspace?: 'shared' | 'worktree' | 'readonly';
   memory?: 'none' | 'project' | 'user' | 'local'; // default "none"
-  /** Files copied to `.claude/flowbench/files/<agent>/`; the body is told where they are. */
+  /** Files copied to `.flowbench/files/<agent>/`; the body is told where they are. */
   files?: BundledFile[];
   /** Model per target id, e.g. {"codex": "gpt-5.5-pro", "pi": "anthropic/claude-sonnet-5"}.
    *  Lookup per target: models[target], then the target's alias map applied to `model`, then
@@ -209,7 +209,7 @@ export interface ArtifactType {
    * (".json" for json). Never absolute, never "..".
    */
   path?: string;
-  /** Optional template written to `.claude/flowbench/artifacts/<name>.md`; producers follow it. */
+  /** Optional template written to `.flowbench/artifacts/<name>.md`; producers follow it. */
   template?: string;
   /** Library script that validates an instance (exit 0 = valid); run by the producer. */
   validator?: Slug;
@@ -501,7 +501,7 @@ export interface FileTree {
  *  @flowbench/kit from packages/kit/files/** plus the bundled dresser. */
 export interface KitFiles {
   version: string;
-  /** Path relative to the harness root, e.g. "payload/claude/flowbench/bin/fb.sh",
+  /** Path relative to the harness root, e.g. "payload/flowbench/bin/fb.sh",
    *  "bin/dress.mjs". */
   files: Record<string, { content: string; executable: boolean }>;
 }
@@ -526,7 +526,7 @@ export interface CompileResult {
 
 export const MANIFEST_FORMAT = 'flowbench.manifest/v1' as const;
 
-/** Written to `.claude/flowbench/manifest.json`. Everything the orchestrator prose says about
+/** Written to `.flowbench/manifest.json`. Everything the orchestrator prose says about
  *  control flow is here too; the kit's preflight and a future runtime read it. */
 export interface Manifest {
   format: typeof MANIFEST_FORMAT;
@@ -567,8 +567,8 @@ export interface ManifestStep {
   /** Index into `stages`. */
   stage: number;
   agent?: string; // emitted agent name (namespace applied)
-  job?: string; // ".claude/flowbench/jobs/<wf>/<step>.md"
-  script?: string; // ".claude/flowbench/scripts/<name>.<ext>"
+  job?: string; // ".flowbench/jobs/<wf>/<step>.md"
+  script?: string; // ".flowbench/scripts/<name>.<ext>"
   workflow?: Slug; // nested workflow id
   inputs: Array<{ port: PortName; artifact?: Slug; path?: string }>;
   outputs: Array<{ port: PortName; artifact?: Slug; path?: string }>;
@@ -653,7 +653,7 @@ export interface DressPlan {
 
 export const LOCK_FORMAT = 'flowbench.lock/v1' as const;
 
-/** `.claude/flowbench.lock.json` in a dressed repo. Written last, so a half dress is never
+/** `.flowbench/lock.json` in a dressed repo. Written last, so a half dress is never
  *  recorded. Base copies of managed files live in `.claude/flowbench.base/` for 3-way merge. */
 export interface DressLock {
   format: typeof LOCK_FORMAT;
@@ -671,8 +671,11 @@ export interface DressLock {
 /** What the planner needs to know about a target repo. Read by the CLI / bin/dress.mjs (from
  *  disk) or the web app (folder picked read-only); `planDress` itself never reads disk. */
 export interface TargetSnapshot {
-  /** The parsed `.claude/flowbench.lock.json`, if present and valid. */
+  /** The parsed `.flowbench/lock.json`, if present and valid (else kit 0.3's
+   *  `.claude/flowbench.lock.json`). */
   lock?: DressLock;
+  /** Where `lock` was read; `.claude/flowbench.lock.json` means the next apply moves it. */
+  lockPath?: string;
   /** Target-relative path → current content, for every path the harness or the lock names
    *  (absent paths are simply missing), plus settings.json, CLAUDE.md and .gitignore. */
   files: Record<string, string>;

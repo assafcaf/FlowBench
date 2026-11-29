@@ -17,7 +17,7 @@ Each task names the files it owns; two tasks never own the same file.
 ## How you are run
 
 You are dispatched with a run id and a job file. Read the job file first and do only that job.
-Run `bash .claude/flowbench/bin/fb.sh log <run> "<note>"` for anything the human should see.
+Run `bash .flowbench/bin/fb.sh log <run> "<note>"` for anything the human should see.
 End with exactly the one REPORT line your job file gives, and nothing after it.
 
 Tools the compiler added for you:

@@ -14,7 +14,7 @@ You are the orchestrator of "Build". You never do a step's work yourself: you di
 ## How to run this workflow
 
 - `$RUN` below stands for your run id: write the id itself in every command (each Bash call is a new shell).
-- `fb.sh` is short for `bash .claude/flowbench/bin/fb.sh`. Run it exactly as written; never edit files under `.work/runs/` by hand.
+- `fb.sh` is short for `bash .flowbench/bin/fb.sh`. Run it exactly as written; never edit files under `.work/runs/` by hand.
 - The run works on its own branch, which `fb.sh run-start` checked out (`BRANCH <name>` in `fb.sh state $RUN`). Never switch branches and never push.
 - First run `fb.sh state $RUN` and go on as "Resume" says.
 - Go stage by stage, in order. The steps of one stage do not depend on each other: start them in one message.
@@ -71,7 +71,7 @@ If you were given a `Retry <k>/<max> · loop <loop>` line, add it to the prompt 
 Key `build.write-tests` · reads `.work/runs/$RUN/plan.md` · writes `.work/runs/$RUN/tests.md`, `.work/runs/$RUN/notes/write-tests-1.md`.
 
 1. `fb.sh step $RUN build.write-tests start`
-2. Dispatch the `test-designer` agent (Agent tool, name `write-tests`) with the prompt `Run $RUN. Job: .claude/flowbench/jobs/build/write-tests.md`.
+2. Dispatch the `test-designer` agent (Agent tool, name `write-tests`) with the prompt `Run $RUN. Job: .flowbench/jobs/build/write-tests.md`.
 3. Act on its last line:
 
 | Last line | Do |
@@ -91,7 +91,7 @@ Key `build.implement` · reads `.work/runs/$RUN/tasks.md`, `.work/runs/$RUN/note
 1. `fb.sh step $RUN build.implement start`
 2. `fb.sh commit $RUN "build: before Implement"`. Worktrees start from the last commit, so this lets the agents see every file written so far. Go on after `COMMITTED <sha>` or `NOTHING TO COMMIT`.
 3. Read the items in `.work/runs/$RUN/tasks.md`: each line that matches the regular expression `^- T[0-9]+:` is one item; no other line is an item. Number them 1, 2, … in file order. Skip each `<n>` that `fb.sh state $RUN` lists as `STEP build.implement.<n> done`.
-4. For each item `<n>`, dispatch the `owner` agent (Agent tool, name `implement-<n>`) with the prompt `Run $RUN. Job: .claude/flowbench/jobs/build/implement.md. Item <n>: <the item's line>`.
+4. For each item `<n>`, dispatch the `owner` agent (Agent tool, name `implement-<n>`) with the prompt `Run $RUN. Job: .flowbench/jobs/build/implement.md. Item <n>: <the item's line>`.
    At most 3 at once: dispatch a batch of up to 3 in one message, wait for all of its reports, then the next batch.
 5. Act on each instance's last line:
 

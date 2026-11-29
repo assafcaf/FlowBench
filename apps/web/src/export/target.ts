@@ -1,7 +1,7 @@
 /** Dress planning in the browser: a TargetSnapshot from a folder picked read-only (Chromium) or a
  *  sample repo, a pasted `flowbench dress --dry-run --json` plan, the plan's display order and the
  *  branch + PR text for applying it. planDress itself is core's; nothing here writes a repo. */
-import { CLAUDE_MD_PATH, GITIGNORE_PATH, LEGACY_BASE_DIR, LOCK_PATH, SETTINGS_PATH, basePath, planDress } from '@flowbench/core';
+import { CLAUDE_MD_PATH, GITIGNORE_PATH, LEGACY_BASE_DIR, LEGACY_BASE_DIR_03, LEGACY_LOCK_PATH, LOCK_PATH, SETTINGS_PATH, basePath, planDress } from '@flowbench/core';
 import type { DressAction, DressLock, DressOptions, DressPlan, DressStep, FileTree, TargetSnapshot } from '@flowbench/schema';
 
 /** Every target path the planner may look at for this harness and an optional previous lock. */
@@ -58,7 +58,12 @@ function parseLock(text: string | undefined): DressLock | undefined {
 /** Read what the planner needs from a picked folder. The browser cannot run git, so uncommitted
  *  changes are not known here (the CLI checks them before it writes). */
 export async function snapshotFromDir(root: DirLike, tree: FileTree): Promise<TargetSnapshot> {
-  const lock = parseLock(await readText(root, LOCK_PATH));
+  let lockPath = LOCK_PATH;
+  let lock = parseLock(await readText(root, LOCK_PATH));
+  if (!lock) {
+    lock = parseLock(await readText(root, LEGACY_LOCK_PATH));
+    if (lock) lockPath = LEGACY_LOCK_PATH;
+  }
   const files: Record<string, string> = {};
   const base: Record<string, string> = {};
   for (const p of pathsToRead(tree, lock)) {
@@ -66,10 +71,10 @@ export async function snapshotFromDir(root: DirLike, tree: FileTree): Promise<Ta
     if (t !== undefined) files[p] = t;
   }
   for (const f of lock?.files ?? []) {
-    const t = (await readText(root, basePath(f.path))) ?? (await readText(root, LEGACY_BASE_DIR + f.path));
+    const t = (await readText(root, basePath(f.path))) ?? (await readText(root, LEGACY_BASE_DIR_03 + f.path + '.base')) ?? (await readText(root, LEGACY_BASE_DIR + f.path));
     if (t !== undefined) base[f.path] = t;
   }
-  return { ...(lock ? { lock } : {}), files, base, git: { isRepo: await exists(root, '.git'), dirtyPaths: [] } };
+  return { ...(lock ? { lock, lockPath } : {}), files, base, git: { isRepo: await exists(root, '.git'), dirtyPaths: [] } };
 }
 
 /** A small repo that already has its own settings, CLAUDE.md, .gitignore and an agent of its own
@@ -139,7 +144,7 @@ export function prText(plan: DressPlan): string {
     ['Left as you had them', ['keep', 'orphan']],
     ['Conflicts to resolve', ['conflict']],
   ];
-  const out = [`## ${head}`, '', `Harness tree hash \`${hash.slice(0, 12)}\`. Written by \`flowbench dress\`; \`.claude/flowbench.lock.json\` records it.`];
+  const out = [`## ${head}`, '', `Harness tree hash \`${hash.slice(0, 12)}\`. Written by \`flowbench dress\`; \`.flowbench/lock.json\` records it.`];
   for (const [title, acts] of groups) {
     const rows = orderSteps(plan.steps.filter((s) => acts.includes(s.action)));
     if (!rows.length) continue;

@@ -2,13 +2,14 @@
  * e2e CLI (01-goal SC5–SC8, 04-architecture §9): the built `flowbench` dresses throwaway git
  * repos that already have their own .claude/settings.json and CLAUDE.md.
  */
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readHarness } from '@flowbench/kit/node';
 import { zipTree } from '../../apps/web/src/export/zip.js';
 import {
   FIXTURE,
+  ROOT,
   FIXTURE_V2,
   USER_CLAUDE_MD,
   USER_SETTINGS,
@@ -31,10 +32,10 @@ interface Plan {
 }
 
 const SPEC_WRITER = '.claude/agents/spec-writer.md';
-const PLAN_JOB = '.claude/flowbench/jobs/ship/plan.md';
+const PLAN_JOB = '.flowbench/jobs/ship/plan.md';
 const SETTINGS = '.claude/settings.json';
-const LOCK = '.claude/flowbench.lock.json';
-const FB_SH = '.claude/flowbench/bin/fb.sh';
+const LOCK = '.flowbench/lock.json';
+const FB_SH = '.flowbench/bin/fb.sh';
 
 let v1 = '';
 let v2 = '';
@@ -149,9 +150,9 @@ describe('SC7 upgrade v1 → v2', () => {
     expect(merged).toContain('Always link the ticket at the top of the spec.'); // mine
     expect(merged).toContain('Keep a spec under two pages'); // v2's
     expect(acts[PLAN_JOB]).toBe('update');
-    expect(read(dir, PLAN_JOB)).toBe(read(v2, 'payload/claude/flowbench/jobs/ship/plan.md'));
-    expect(acts['.claude/flowbench/scripts/spec-lint.mjs']).toBe('delete');
-    expect(existsSync(join(dir, '.claude/flowbench/scripts/spec-lint.mjs'))).toBe(false);
+    expect(read(dir, PLAN_JOB)).toBe(read(v2, 'payload/flowbench/jobs/ship/plan.md'));
+    expect(acts['.flowbench/scripts/spec-lint.mjs']).toBe('delete');
+    expect(existsSync(join(dir, '.flowbench/scripts/spec-lint.mjs'))).toBe(false);
     commit(dir, 'dressed v2');
     expect(preflight(dir).out).toMatch(/^PREFLIGHT OK$/m);
   });
@@ -171,7 +172,7 @@ describe('SC7 upgrade v1 → v2', () => {
     const acts = actionsOf(r.json);
     expect(acts[PLAN_JOB]).toBe('conflict');
     expect(read(dir, PLAN_JOB)).toBe(mine);
-    expect(read(dir, PLAN_JOB + '.flowbench-new')).toBe(read(v2, 'payload/claude/flowbench/jobs/ship/plan.md'));
+    expect(read(dir, PLAN_JOB + '.flowbench-new')).toBe(read(v2, 'payload/flowbench/jobs/ship/plan.md'));
     expect(acts['.claude/agents/test-designer.md'] ?? 'skip').toMatch(/skip|update/);
   });
 });
@@ -188,7 +189,7 @@ describe('SC8 undress', () => {
     expect(read(dir, SETTINGS)).toBe(USER_SETTINGS);
     expect(read(dir, 'CLAUDE.md')).toBe(USER_CLAUDE_MD);
     expect(existsSync(join(dir, '.claude/flowbench.base'))).toBe(false);
-    expect(existsSync(join(dir, '.claude/flowbench/base'))).toBe(false);
+    expect(existsSync(join(dir, '.flowbench/base'))).toBe(false);
   });
 
   it('after a v1 → v2 upgrade, only the file the user edited is reported and kept', () => {
@@ -233,5 +234,63 @@ describe('install.sh from an unzipped harness', () => {
     expect(un.code, un.out + un.err).toBe(0);
     expect(git(dir, 'diff', pre, '--stat')).toBe('');
     expect(strays(dir)).toBe('');
+  });
+});
+
+describe('kit 0.3 → 0.4: the runtime moves from .claude/flowbench/ to .flowbench/', () => {
+  // fixtures/legacy-0.3: `before/` is a repo before any dress; `dressed/` is the same repo dressed
+  // with pad-like by kit 0.3 (lock .claude/flowbench.lock.json, runtime and base copies under
+  // .claude/flowbench/, config.env there with test_command=npm test).
+  const LEGACY = join(ROOT, 'fixtures/legacy-0.3');
+  const copyTree = (from: string, to: string) => cpSync(from, to, { recursive: true });
+
+  it('the next dress moves everything, keeps config.env, and an undress then gives the pre-dress commit back', () => {
+    const repo = tmp('legacy');
+    git(repo, 'init', '-q');
+    copyTree(join(LEGACY, 'before'), repo);
+    const pre = commit(repo, 'before');
+    copyTree(join(LEGACY, 'dressed'), repo);
+    commit(repo, 'dressed with kit 0.3');
+    const legacyConfig = read(repo, '.claude/flowbench/config.env');
+
+    const up = dress(v1, repo);
+    expect(up.code, JSON.stringify(up.json.blockers)).toBe(0);
+    const act = actionsOf(up.json);
+    expect(act['.claude/flowbench/bin/fb.sh']).toBe('delete');
+    expect(act['.claude/flowbench/config.env']).toBe('delete');
+    expect(act['.flowbench/config.env']).toBe('create');
+    expect(act[FB_SH]).toBe('create');
+    expect(read(repo, '.flowbench/config.env')).toBe(legacyConfig);
+    expect(existsSync(join(repo, '.claude/flowbench'))).toBe(false);
+    expect(existsSync(join(repo, '.claude/flowbench.lock.json'))).toBe(false);
+    expect(existsSync(join(repo, LOCK))).toBe(true);
+    const settings = JSON.parse(read(repo, SETTINGS)) as { permissions: { deny: string[]; allow: string[] } };
+    expect(settings.permissions.deny).toContain('Edit(.flowbench/**)');
+    expect(settings.permissions.deny).not.toContain('Edit(.claude/flowbench/**)');
+    expect(settings.permissions.allow).toContain('Bash(bash .flowbench/bin/fb.sh *)');
+    expect(settings.permissions.allow).not.toContain('Bash(bash .claude/flowbench/bin/fb.sh *)');
+    expect(read(repo, 'CLAUDE.md')).toContain('bash .flowbench/bin/fb.sh preflight');
+    commit(repo, 'upgraded');
+    expect(preflight(repo).out.trim().split('\n').at(-1)).toBe('PREFLIGHT OK');
+    expect(dress(v1, repo).json.summary.create + dress(v1, repo).json.summary.update).toBe(0);
+    expect(status(repo)).toBe('');
+
+    expect(undress(repo).code).toBe(0);
+    commit(repo, 'undressed');
+    expect(git(repo, 'diff', '--stat', pre, 'HEAD')).toBe('');
+    expect(strays(repo)).toBe('');
+  });
+
+  it('a repo still dressed by kit 0.3 undresses clean with the new CLI', () => {
+    const repo = tmp('legacy-undress');
+    git(repo, 'init', '-q');
+    copyTree(join(LEGACY, 'before'), repo);
+    const pre = commit(repo, 'before');
+    copyTree(join(LEGACY, 'dressed'), repo);
+    commit(repo, 'dressed with kit 0.3');
+    expect(undress(repo).code).toBe(0);
+    commit(repo, 'undressed');
+    expect(git(repo, 'diff', '--stat', pre, 'HEAD')).toBe('');
+    expect(strays(repo)).toBe('');
   });
 });

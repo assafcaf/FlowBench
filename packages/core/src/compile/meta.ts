@@ -67,8 +67,8 @@ function snippetLines(m: Model, w: LineWriter): void {
   w.blank(c);
   w.add('A run keeps its state in `.work/runs/<id>/` (ignored by git); start the same command again to resume an unfinished run.', c);
   w.add(`Check the harness with \`${FB} preflight\` (it must print \`PREFLIGHT OK\`).`, c);
-  w.add('`.claude/agents/`, `.claude/skills/` and `.claude/flowbench/` entries of this harness are generated: change the FlowBench workflow and dress again rather than editing them.', c);
-  if (m.targetParams.size) w.add('Per-repository values live in `.claude/flowbench/config.env`; that file is yours.', c);
+  w.add('`.claude/agents/`, `.claude/skills/` and `.flowbench/` entries of this harness are generated: change the FlowBench workflow and dress again rather than editing them.', c);
+  if (m.targetParams.size) w.add('Per-repository values live in `.flowbench/config.env`; that file is yours.', c);
 }
 
 export function emitClaudeMd(m: Model): FileEntry[] {
@@ -79,7 +79,7 @@ export function emitClaudeMd(m: Model): FileEntry[] {
   block.add(`<!-- flowbench:end ${name} -->`, O.compiler('marker'));
   const snip = new LineWriter();
   snippetLines(m, snip);
-  return [entryOf('payload/claude-md-block.md', block), entryOf('payload/claude/flowbench/claude-md-snippet.md', snip)];
+  return [entryOf('payload/claude-md-block.md', block), entryOf('payload/flowbench/claude-md-snippet.md', snip)];
 }
 
 export function emitGitignore(): FileEntry {
@@ -196,7 +196,7 @@ export function buildManifest(m: Model, opts: { sourceHash: string; compilerVers
         name: a.name,
         format: a.format,
         path: a.path ?? `.work/runs/{run}/${a.name}.${a.format === 'json' ? 'json' : 'md'}`,
-        template: a.template !== undefined ? `.claude/flowbench/artifacts/${a.name}.md` : undefined,
+        template: a.template !== undefined ? `.flowbench/artifacts/${a.name}.md` : undefined,
         items: a.items,
       },
       O.ent('artifact', a.name),
@@ -234,7 +234,7 @@ function untag(v: unknown): unknown {
 
 export function emitManifest(tagged: unknown): FileEntry[] {
   const make = (path: string) => entryOf(path, writeJson(new LineWriter(), tagged, O.compiler('manifest')));
-  return [make('manifest.json'), make('payload/claude/flowbench/manifest.json')];
+  return [make('manifest.json'), make('payload/flowbench/manifest.json')];
 }
 
 /* ──────────────── harness.json, VERSION, README ──────────────── */
@@ -271,7 +271,7 @@ export function emitHarnessJson(file: WorkflowFile): FileEntry {
 
 export function emitVersions(m: Model): FileEntry[] {
   const v = () => new LineWriter().add(m.file.harness.version, O.harness('version'));
-  return [entryOf('VERSION', v()), entryOf('payload/claude/flowbench/VERSION', v())];
+  return [entryOf('VERSION', v()), entryOf('payload/flowbench/VERSION', v())];
 }
 
 export function emitReadme(m: Model, p: Perms): FileEntry {
@@ -320,7 +320,7 @@ export function emitReadme(m: Model, p: Perms): FileEntry {
     w.blank(c);
     w.add('## Per-repository values', c);
     w.blank(c);
-    w.add('Written once to `.claude/flowbench/config.env`; set them on install with `--set name=value`, or edit that file.', c);
+    w.add('Written once to `.flowbench/config.env`; set them on install with `--set name=value`, or edit that file.', c);
     w.blank(c);
     for (const x of m.targetParams.values())
       w.add(`- \`${x.name}\`${x.value !== undefined ? ` (default \`${x.value}\`)` : ''}: ${decap(endDot(oneLine(x.description)))}`, O.ent('param', x.name));

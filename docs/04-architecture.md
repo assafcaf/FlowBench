@@ -152,14 +152,14 @@ Compile refuses (`ok:false`) on any error. Warnings compile. The CLI prints
 |---|---|
 | root Trigger | `payload/claude/skills/<ns><command>/SKILL.md` — entry skill, `disable-model-invocation: true`, `argument-hint` |
 | Workflow | `payload/claude/skills/<ns><id>-run/SKILL.md` — orchestrator, `user-invocable: false` |
-| Agent step | `payload/claude/flowbench/jobs/<wf>/<step>.md` — job file |
+| Agent step | `payload/flowbench/jobs/<wf>/<step>.md` — job file |
 | Library agent (used) | `payload/claude/agents/<ns><name>.md` (+ `flowbench/files/<name>/…`) |
 | Library skill (used) | `payload/claude/skills/<ns><name>/SKILL.md` + files |
-| Rule | baked into each agent it applies to; also `payload/claude/flowbench/rules/<name>.md` |
-| Artifact type | `payload/claude/flowbench/artifacts/<name>.md` when it has a template |
-| Script (used) | `payload/claude/flowbench/scripts/<name>.{sh,py,mjs}`, executable, one allow rule |
+| Rule | baked into each agent it applies to; also `payload/flowbench/rules/<name>.md` |
+| Artifact type | `payload/flowbench/artifacts/<name>.md` when it has a template |
+| Script (used) | `payload/flowbench/scripts/<name>.{sh,py,mjs}`, executable, one allow rule |
 | Gate, End, Check, Script step | prose sections in the orchestrator; no file of their own |
-| target params | `payload/config.env` (policy `once` → `.claude/flowbench/config.env`) |
+| target params | `payload/config.env` (policy `once` → `.flowbench/config.env`) |
 
 Snippets (golden files are the full truth). **Agent file:**
 ```md
@@ -176,7 +176,7 @@ You plan changes. ...
 
 ## How you are run
 You are dispatched with a run id and a job file. Read the job file first and do only that job.
-Run `bash .claude/flowbench/bin/fb.sh log <run> "<note>"` for anything the human should see.
+Run `bash .flowbench/bin/fb.sh log <run> "<note>"` for anything the human should see.
 End with exactly the one REPORT line your job file gives.
 ```
 **Job file** `jobs/ship/plan.md`: `# Job: Plan` · Inputs (paths) · Task (the step's `task`) ·
@@ -192,7 +192,7 @@ You are the orchestrator of "Ship a ticket". You never do a step's work yourself
 ## Stage 1
 ### Plan · Agent step (planner)
 `fb.sh step $RUN plan start`; dispatch agent `planner` named `plan` with the prompt
-"Run $RUN. Job: .claude/flowbench/jobs/ship/plan.md". On `REPORT plan DONE`: `fb.sh step $RUN plan done`.
+"Run $RUN. Job: .flowbench/jobs/ship/plan.md". On `REPORT plan DONE`: `fb.sh step $RUN plan done`.
 On `REPORT plan BLOCKED …`: `fb.sh halt $RUN plan "<reason>"` and ask the human.
 ## Stage 2
 ### Approve plan · Gate
@@ -202,11 +202,11 @@ Show `.work/runs/$RUN/plan.md` and ask: "Build this plan?". Wait for the answer;
 | approve | `fb.sh gate $RUN approve approve` | Stage 3: Done |
 | reject | `fb.sh gate $RUN approve reject "<comment>"`, then `fb.sh attempt $RUN c4 3` | `ATTEMPT n/3` → back to Plan with the comment; `EXHAUSTED` → `fb.sh halt`, ask the human |
 ```
-A **check** section: `bash .claude/flowbench/bin/fb.sh check $RUN tests-red -- bash .claude/flowbench/scripts/verify-red.sh <args>`
+A **check** section: `bash .flowbench/bin/fb.sh check $RUN tests-red -- bash .flowbench/scripts/verify-red.sh <args>`
 → last line `VERDICT PASS tests-red` / `VERDICT FAIL tests-red exit=<n>` (the kit prints it from the
 exit code; authors only exit 0/non-0), then the pass/fail table. **Settings fragment**
-`payload/settings.json`: `permissions.allow` = `Bash(bash .claude/flowbench/bin/fb.sh *)` + one
-`Bash(bash .claude/flowbench/scripts/<file> *)` per script + union of agents' allow; `ask`, `deny`
+`payload/settings.json`: `permissions.allow` = `Bash(bash .flowbench/bin/fb.sh *)` + one
+`Bash(bash .flowbench/scripts/<file> *)` per script + union of agents' allow; `ask`, `deny`
 unions; `worktree.baseRef: "head"` when any agent uses `workspace: worktree`.
 
 ## 5 · FileTree, origins, output layout
@@ -233,7 +233,7 @@ ranges. A test asserts full coverage for every file. `origins.json` (harness-onl
     ├── settings.json                    json-merge → .claude/settings.json
     ├── claude-md-block.md               md-block   → CLAUDE.md
     ├── gitignore.lines                  lines      → .gitignore (.work/ .claude/worktrees/ *.flowbench-new)
-    └── config.env                       once       → .claude/flowbench/config.env
+    └── config.env                       once       → .flowbench/config.env
 ```
 Run state at run time: `.work/runs/<id>/{log.md, input.md, steps/<step>.status, loops/<id>.count,
 gates/<step>.decision, channel.md, <artifacts>}` — plain files so bash needs no jq and a new session
@@ -247,7 +247,7 @@ config.env, lock hashes of managed files, `.work/` ignored; ends `PREFLIGHT OK` 
 `planDress(harness: FileTree, target: TargetSnapshot, opts: DressOptions) → DressPlan` and `planUndress(target, opts)`
 are pure (core/src/dress; types in types.ts §5). The CLI and `bin/dress.mjs` read the snapshot from disk, call the
 planner, print the plan, and on apply write each file via temp + rename, base copies to
-`.claude/flowbench/base/<path>.base`, and the lock **last**.
+`.flowbench/base/<path>.base`, and the lock **last**.
 
 Blockers (nothing written): target not a git repo (`--no-git` overrides); a touched path is dirty
 (`--allow-dirty`); the lock names a different harness ("undress first"); `settings.json` is not JSON.

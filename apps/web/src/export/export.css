@@ -104,3 +104,5 @@
   .fb-dx .x-rows { border-right: 0; max-height: 320px; }
 }
 .fb-dx .x-rows, .fb-dx .x-sbs, .fb-dx .x-col { min-height: 0; }
+.fb-dx > .x-targets { margin: 0 0 8px; }
+.fb-dx .x-rows .x-owner { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-3); padding: 8px 10px 2px; }

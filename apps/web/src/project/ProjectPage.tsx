@@ -11,6 +11,7 @@ import { monogram, workflowLists } from '../shell/wfTree';
 import { createProject, deleteProject, openProject, projectDoc, projectStats, useProjects } from '../store/projects';
 import { href, workflowHref } from '../store/route';
 import { TypeTile } from '../ui/Chip';
+import { ProjectSettings } from '../inspector/WorkflowDetails';
 import { Button, CommitInput } from '../ui/controls';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 
@@ -42,6 +43,16 @@ export function ProjectPage() {
 
       <WorkflowSection started editing={editing} />
       <WorkflowSection started={false} editing={editing} />
+
+      <section className="fb-card fb-psettings" aria-labelledby="p-settings" id="settings">
+        <div className="x-cardhead">
+          <h3 id="p-settings">Project settings</h3>
+          <span className="fb-note">{editing ? 'The harness this project compiles to.' : 'Press ✎ Edit at the top to change them.'}</span>
+        </div>
+        <fieldset className="fb-lockset" disabled={!editing}>
+          <ProjectSettings doc={doc} />
+        </fieldset>
+      </section>
 
       <section className="fb-card">
         <div className="x-cardhead">

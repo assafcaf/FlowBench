@@ -37,7 +37,8 @@ beforeAll(async () => {
   cli = { hash: fbJson<{ hash: string }>('compile', FIXTURE, '--out', dir).json.hash, dir };
   if (!pw) return;
   const port = 4900 + Math.floor(Math.random() * 400);
-  server = spawn(join(ROOT, 'node_modules/.bin/vite'), ['preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1', '--bypass-lock'], {
+  // node + vite's own entry: the .bin shim is a shell script on Windows.
+  server = spawn(process.execPath, [join(ROOT, 'node_modules/vite/bin/vite.js'), 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1', '--bypass-lock'], {
     cwd: APP,
     stdio: ['ignore', 'ignore', 'pipe'],
   });
@@ -99,9 +100,12 @@ describe.skipIf(!pw)('SC9 web flow', () => {
           const pane = document.querySelector('.react-flow')!.getBoundingClientRect();
           const x = q.x * m.a + m.e;
           const y = q.y * m.d + m.f;
-          return { x, y, inView: x > pane.left && x < pane.right && y > pane.top && y < pane.bottom };
+          // the click must reach the wire itself, not a chip or block drawn over that point
+          const hit = document.elementFromPoint(x, y);
+          const onWire = !!hit && !!hit.closest('[data-testid="rf__edge-r3"]');
+          return { x, y, inView: onWire && x > pane.left && x < pane.right && y > pane.top && y < pane.bottom };
         });
-        // a click where the wire is drawn; at 768 the narrow canvas may hold it out of view
+        // a click where the wire is drawn; when it is out of view or covered (at 768, or a label on it), the event goes to the wire directly
         if (pt.inView) await p.mouse.click(pt.x, pt.y);
         else await p.locator('[data-testid="rf__edge-r3"]').dispatchEvent('click');
         await p.click('button:has-text("Delete connection")');
@@ -241,3 +245,61 @@ function zipModes(buf: Buffer): Map<string, number> {
   }
   return out;
 }
+
+describe.skipIf(!pw)('harness targets (task 2.3)', () => {
+  for (const width of [1440, 768]) {
+    it(`at ${width} px: tick Codex and Pi → the preview switches per target, with Shared once and Degrades`, async () => {
+      const browser = await pw!.chromium.launch();
+      const errors: string[] = [];
+      try {
+        const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+        await ctx.addInitScript(() => {
+          if (!sessionStorage.getItem('e2e')) {
+            localStorage.clear();
+            sessionStorage.setItem('e2e', '1');
+          }
+        });
+        const p = await ctx.newPage();
+        p.on('pageerror', (e: Error) => errors.push(String(e)));
+        p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
+        const shot = (name: string) => p.screenshot({ path: join(SHOTS, `${width}-${name}.png`) });
+
+        await p.goto(base);
+        await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
+        // the targets are the project's settings (Project page), behind ✎ Edit
+        await p.goto(base + '#/project');
+        await p.click('.fb-head button:has-text("✎ Edit")');
+        const targets = p.locator('.fb-targets');
+        await targets.waitFor();
+        await targets.locator('label:has-text("Codex") input').check();
+        await targets.locator('label:has-text("Pi") input').check();
+        expect(await p.locator('.fb-target').count()).toBe(3);
+        await p.locator('.fb-targets').scrollIntoViewIfNeeded();
+        await shot('targets-setting');
+        await p.click('.fb-head button:has-text("Update")');
+        await p.waitForTimeout(200);
+
+        // compile preview: All shows Shared + each target; Codex shows Shared + Codex only
+        await p.click('.fb-head .x-acts button:has-text("Compile")');
+        await p.waitForSelector('.fb-cp .x-tswitch');
+        const sections = () => p.locator('.fb-cp .x-tree .x-sec > summary .x-l').allTextContents();
+        expect(await sections()).toEqual(['Shared', 'Claude Code', 'Codex', 'Pi', 'Stays in the harness']);
+        await p.click('.fb-cp .x-tswitch button:has-text("Codex")');
+        expect(await sections()).toEqual(['Shared', 'Codex', 'Stays in the harness']);
+        await p.waitForSelector('.fb-cp .x-degrades');
+        expect(await p.locator('.fb-cp .x-degrades .x-dn').allTextContents()).toEqual([expect.stringMatching(/^Codex /)]);
+        await p.waitForTimeout(200);
+        await shot('compile-targets');
+
+        // Download / Dress names the targets
+        await p.click('.fb-head button:has-text("Download or dress")');
+        await p.waitForSelector('.fb-dx');
+        expect(await p.locator('.fb-dx > .x-targets').textContent()).toContain('Claude Code, Codex, Pi');
+        await ctx.close();
+      } finally {
+        await browser.close();
+      }
+      expect(errors).toEqual([]);
+    });
+  }
+});

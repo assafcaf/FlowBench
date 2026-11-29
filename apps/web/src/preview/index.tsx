@@ -4,7 +4,8 @@
  * ways (pick a block in the strip → its files get a dot and its lines a mark; a file's "Came from"
  * row leads back to the blocks and entities behind it).
  */
-import type { FileEntry, Origin, Slug, WorkflowFile } from '@flowbench/schema';
+import type { Diagnostic, FileEntry, Origin, Slug, WorkflowFile } from '@flowbench/schema';
+import { OWNER_TITLE, TARGET_NAME, degrades, targetIds, type TargetId } from '../targets/targets';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { MountProps } from '../shell/mounts';
 import { editor, useEditor } from '../store/editor';
@@ -78,14 +79,38 @@ function Preview({ doc, workflow, selection }: Pick<MountProps, 'doc' | 'workflo
     if (sel && touched.size) setOpen(firstFile(tree.files, touched));
   }, [sel]); // only when the block changes
   const file = shown.files.find((f) => f.path === open) ?? shown.files[0]!;
+  const ids = targetIds(doc);
+  const multi = ids.length > 1 || ids[0] !== 'claude';
+  const [view, setView] = useState<'all' | TargetId>('all');
+  const seen = view !== 'all' && !ids.includes(view) ? 'all' : view;
+  const deg = useMemo(() => degrades(doc, ids), [doc, ids.join(',')]);
+  const groups = shown.groups.filter((g) => seen === 'all' || g.owner === 'shared' || g.owner === seen);
 
   return (
     <div className="fb-cp" data-mount="compile" data-hash={tree.hash}>
       <Summary doc={doc} hash={tree.hash} diff={diff} baseHash={before?.hash} baseWord={against?.n ? `v${against.n}` : 'the saved version'} drafting={!!draftBase} compare={compare} setCompare={setCompare} hasBaseline={!!baseline} onZip={() => download(zipTree(tree), zipName(doc.harness.name, doc.harness.version))} />
       <BlockStrip doc={doc} sel={sel} setSel={setSel} touched={touched.size} />
+      {multi ? <Degrades deg={deg} view={seen} /> : null}
       <div className="x-main">
         <aside className="x-tree" aria-label="Files">
-          <TreeSection title="In your repo" hint="Where each file lands when you dress a repo" dir={shown.repo} open={open} setOpen={setOpen} touched={touched} defaultOpen />
+          {multi ? (
+            <div className="x-tswitch">
+              <Segmented<'all' | TargetId>
+                small
+                label="Show files for"
+                value={seen}
+                onChange={setView}
+                options={[{ value: 'all', label: 'All', title: 'Every target, shared files once' }, ...ids.map((id) => ({ value: id, label: TARGET_NAME[id], title: `Shared files and ${TARGET_NAME[id]}'s own` }))]}
+              />
+            </div>
+          ) : null}
+          {multi ? (
+            groups.map((g) => (
+              <TreeSection key={g.owner} title={OWNER_TITLE(g.owner)} hint={g.owner === 'shared' ? 'Used by every target: written once' : `Only ${OWNER_TITLE(g.owner)} reads these`} dir={g.dir} open={open} setOpen={setOpen} touched={touched} defaultOpen />
+            ))
+          ) : (
+            <TreeSection title="In your repo" hint="Where each file lands when you dress a repo" dir={shown.repo} open={open} setOpen={setOpen} touched={touched} defaultOpen />
+          )}
           <TreeSection title="Stays in the harness" hint="Installer, source and lock: not copied into the repo" dir={shown.harness} open={open} setOpen={setOpen} touched={touched} />
         </aside>
         <FileView key={file.path} doc={doc} file={file} before={before?.files.find((f) => f.path === file.path)?.content ?? file.before} sel={sel} />
@@ -231,6 +256,33 @@ function BlockStrip({ doc, sel, setSel, touched }: { doc: WorkflowFile; sel: Sel
           </div>
         ))}
       </div>
+    </details>
+  );
+}
+
+/* ───────── what each target cannot carry ───────── */
+
+/** "Degrades on <target>": each target's T-rule findings, with links to the blocks. */
+function Degrades({ deg, view }: { deg: Record<string, Diagnostic[]>; view: 'all' | TargetId }) {
+  const ids = (Object.keys(deg) as TargetId[]).filter((id) => view === 'all' || id === view);
+  const total = ids.reduce((n, id) => n + deg[id]!.length, 0);
+  return (
+    <details className="x-degrades" open={total > 0 && total <= 12}>
+      <summary>
+        <span className="x-l">Degrades</span>
+        {ids.map((id) => (
+          <span key={id} className={`x-dn${deg[id]!.length ? ' has' : ''}`}>
+            {TARGET_NAME[id]} {deg[id]!.length ? deg[id]!.length : '✓'}
+          </span>
+        ))}
+        <span className="x-hint">What a target cannot carry as written (T rules). It still compiles.</span>
+      </summary>
+      {ids.map((id) => (
+        <div key={id} className="x-dt">
+          <h4>Degrades on {TARGET_NAME[id]}</h4>
+          <ProblemList items={deg[id]!} empty={`Nothing: ${TARGET_NAME[id]} carries this workflow as written.`} />
+        </div>
+      ))}
     </details>
   );
 }

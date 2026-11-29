@@ -26,7 +26,7 @@ export interface ToolBinding {
 }
 
 /** What an edit tool answers while the workflow is read-only. */
-export const READ_ONLY = 'The workflow stays read-only: the person chose not to open edit mode. Do not retry. Tell them what you would change; they can press Edit and ask again.';
+export const READ_ONLY = 'The workflow stays read-only: the person chose not to open edit mode. Do not retry. Tell them what you would change; they can ask again whenever they want it made.';
 
 const live = new Map<string, ToolBinding>();
 let calls = 0;

@@ -86,7 +86,7 @@ export function systemPrompt(readDirs: string[] = []): string {
     `The open workflow is the file "${OPEN_FILE}": pass file "${OPEN_FILE}" to every flowbench tool; it is not on disk. Change it only through the flowbench tools.`,
     reading,
     'Files the person attaches come inside <attachment name="..."> tags in their message (HTML arrives as its text).',
-    'The workflow may be locked (each message says which). Locked, answer questions as they are; when the request needs a change, call the edit tools as usual: the person is asked in the panel to open edit mode, and your call goes on if they do. If they keep it read-only, the tool refuses: then say what you would change.',
+    'The workflow may be locked (each message says which). Locked, answer questions as they are; when the request needs a change, call the edit tools as usual: the person is asked in the panel to open edit mode, and your call goes on if they do. If they keep it read-only, the tool refuses: then say what you would change. Never tell them to press Edit or to unlock anything yourself: the panel asks them. For a large or risky change (for example writing many new scripts that have not run anywhere) you may confirm the plan first, in your own words, without mentioning Edit; once they agree, call the tools.',
     'In edit mode your changes go to a draft they watch on the canvas and apply with Update (or throw away with Discard); their saved workflow stays as it was until then. So make the change instead of asking whether to.',
     'Ask only when the process itself is unclear (who approves, how many retries). They may have edited the workflow since your last turn: run describe before you edit.',
     'Work until validate reports valid: true when you changed the structure. Reply in a few short sentences: what you changed, and any problem left. No JSON in replies.',
@@ -117,7 +117,7 @@ export function contextLine(req: TurnRequest): string {
   if (req.context?.workflow) parts.push(`the canvas shows workflow "${req.context.workflow}"`);
   const sel = req.context?.selection;
   if (sel) parts.push(`the selected ${sel.kind === 'step' ? 'block' : 'connection'} is "${sel.id}"`);
-  parts.push(canEdit(req) ? 'Edit is on: you may change the workflow (a draft until they press Update)' : 'the workflow is locked: answer questions as they are; when the request needs a change, call the edit tools anyway: the person is asked to open edit mode, and your call goes on if they do');
+  parts.push(canEdit(req) ? 'Edit is on: you may change the workflow (a draft until they press Update)' : 'the workflow is locked: answer questions as they are; when the request needs a change, call the edit tools anyway (never tell them to press Edit): the person is asked to open edit mode, and your call goes on if they do');
   return `[Editor: ${parts.join('; ')}.]\n\n`;
 }
 

@@ -6,12 +6,11 @@ import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
 import { exampleDoc, keepVersion, readFile, saveFile } from '../store/persist';
 import { versions } from '../store/versions';
-import { DraftBar } from '../claude/draft';
+import { DraftBar, EditControls } from '../claude/draft';
 import { href, workflowHref } from '../store/route';
 import { Button } from '../ui/controls';
 import { Picker } from '../ui/Picker';
 import { ENTITY } from '../ui/types';
-import { LibraryHead } from '../library/LibraryList';
 import { errorsOf, useDiagnostics } from '../validate/diagnostics';
 import { StatusPill } from '../validate/StatusPill';
 import { ClaudePanel, ClaudeToggle } from '../claude/ClaudePanel';
@@ -149,8 +148,7 @@ function Header() {
   const route = useEditor((s) => s.route);
   const doc = useEditor((s) => s.doc);
   const wfId = useEditor(currentWorkflow);
-  const canUndo = useEditor((s) => s.past.length > 0);
-  const canRedo = useEditor((s) => s.future.length > 0);
+  const drafting = useEditor((s) => !!s.draft);
   const errs = errorsOf(useDiagnostics()).length;
   let title: ReactNode;
   let sub: ReactNode = null;
@@ -182,21 +180,13 @@ function Header() {
         <h1>{title}</h1>
         {sub}
       </div>
-      {route.screen === 'library' ? <LibraryHead tab={route.tab} /> : null}
       <div className="x-acts">
         <StatusPill />
         {route.screen === 'workflow' ? <PanelToggles /> : null}
         <ClaudeToggle />
-        <div className="fb-undo">
-          <button type="button" className="fb-btn is-quiet is-small" disabled={!canUndo} onClick={() => editor().getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
-            ↶
-          </button>
-          <button type="button" className="fb-btn is-quiet is-small" disabled={!canRedo} onClick={() => editor().getState().redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
-            ↷
-          </button>
-        </div>
+        <EditControls />
         {route.screen !== 'compile' && route.screen !== 'export' ? (
-          <Button kind="primary" disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'compile' }))} title={errs ? 'Fix the errors first: compile stays off while there are errors' : 'Preview the files this compiles to'}>
+          <Button kind={drafting ? undefined : 'primary'} disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'compile' }))} title={errs ? 'Fix the errors first: compile stays off while there are errors' : 'Preview the files this compiles to'}>
             Compile
           </Button>
         ) : route.screen === 'compile' ? (

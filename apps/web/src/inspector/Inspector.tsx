@@ -15,6 +15,7 @@ export function Inspector() {
   const wfId = useEditor(currentWorkflow);
   const sel = useEditor((s) => s.ui.selection);
   const tab = useEditor((s) => s.ui.inspectorTab);
+  const editing = useEditor((s) => !!s.draft);
   const diags = useDiagnostics();
   const wf = wfOf(doc, wfId);
   const step = sel?.kind === 'step' ? wf?.steps.find((s) => s.id === sel.id) : undefined;
@@ -45,7 +46,7 @@ export function Inspector() {
         {step || conn ? (
           <div className="x-acts">
             {step ? (
-              <button type="button" className="fb-btn is-quiet is-small" title="Delete this block (Delete key)" onClick={deleteSelection}>
+              <button type="button" className="fb-btn is-quiet is-small" disabled={!editing} title={editing ? 'Delete this block (Delete key)' : 'Press ✎ Edit at the top first'} onClick={deleteSelection}>
                 Delete
               </button>
             ) : null}
@@ -74,12 +75,10 @@ export function Inspector() {
         ) : null}
         {tab === 'problems' ? (
           <ProblemList items={probs} showWorkflow={false} empty={step ? 'No problems on this block.' : conn ? 'No problems on this connection.' : 'No problems in this workflow.'} />
-        ) : step ? (
-          <StepDetails key={step.id} doc={doc} wf={wfId} step={step} />
-        ) : conn ? (
-          <ConnectionDetails key={conn.id} doc={doc} wf={wfId} conn={conn} />
         ) : (
-          <WorkflowDetails doc={doc} wf={wfId} />
+          <fieldset className="fb-lockset" disabled={!editing}>
+            {step ? <StepDetails key={step.id} doc={doc} wf={wfId} step={step} /> : conn ? <ConnectionDetails key={conn.id} doc={doc} wf={wfId} conn={conn} /> : <WorkflowDetails doc={doc} wf={wfId} />}
+          </fieldset>
         )}
       </div>
     </aside>

@@ -38,10 +38,12 @@ export function LeftPanel() {
 }
 
 function Palette() {
+  const editing = useEditor((s) => !!s.draft);
   return (
     <div className="fb-palette">
+      {editing ? null : <p className="fb-note">Press ✎ Edit at the top to add blocks.</p>}
       {PALETTE.map((k) => (
-        <button key={k} type="button" className="x-item" onClick={() => addBlock(k)} title={`Add ${STEP[k].word}: ${HINT[k]}`}>
+        <button key={k} type="button" className="x-item" disabled={!editing} onClick={() => addBlock(k)} title={`Add ${STEP[k].word}: ${HINT[k]}`}>
           <span className="x-g" style={{ color: STEP[k].hue }} aria-hidden>
             {STEP[k].glyph}
           </span>

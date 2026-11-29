@@ -99,7 +99,13 @@ export function currentWorkflow(s: Pick<EditorState, 'doc' | 'route'>): Slug {
 
 const clone = <T,>(v: T): T => structuredClone(v);
 
-export function createEditor(doc: WorkflowFile, opts: { now?: () => number; route?: Route; draft?: Draft | null } = {}): StoreApi<EditorState> {
+/** What a change outside Edit mode says (the app locks the workflow until Edit). */
+export const LOCKED = 'Press Edit at the top to change this workflow.';
+
+export function createEditor(
+  doc: WorkflowFile,
+  opts: { now?: () => number; route?: Route; draft?: Draft | null; /** Changes need Edit (a draft) first; the app sets it, tests mostly don't. */ requireDraft?: boolean } = {},
+): StoreApi<EditorState> {
   const now = opts.now ?? (() => Date.now());
   let lastKey: string | undefined;
   let lastAt = 0;
@@ -124,6 +130,7 @@ export function createEditor(doc: WorkflowFile, opts: { now?: () => number; rout
       librarySearch: '',
     },
     edit: (fn, coalesce) => {
+      if (opts.requireDraft && !get().draft) return get().toast(LOCKED);
       const { doc: cur, past } = get();
       const next = clone(cur);
       fn(next);
@@ -155,13 +162,15 @@ export function createEditor(doc: WorkflowFile, opts: { now?: () => number; rout
     },
     startDraft: () => {
       if (get().draft) return;
-      set({ draft: { base: get().doc, since: now() } });
+      lastKey = undefined;
+      // Undo stays inside the draft: it never reaches back past the saved workflow.
+      set({ draft: { base: get().doc, since: now() }, past: [], future: [] });
     },
     commitDraft: () => {
       const d = get().draft;
       if (!d) return undefined;
       lastKey = undefined;
-      set({ draft: null });
+      set({ draft: null, past: [], future: [] });
       return d.base;
     },
     discardDraft: () => {
@@ -169,10 +178,11 @@ export function createEditor(doc: WorkflowFile, opts: { now?: () => number; rout
       if (!d) return;
       lastKey = undefined;
       const { doc: cur, past } = get();
-      set({ doc: d.base, draft: null, past: [...past, cur].slice(-HISTORY_MAX), future: [] });
+      set({ doc: d.base, draft: null, past: opts.requireDraft ? [] : [...past, cur].slice(-HISTORY_MAX), future: [] });
       get().select(validSelection(get()));
     },
     undo: () => {
+      if (opts.requireDraft && !get().draft) return;
       const { past, doc: cur, future } = get();
       const prev = past[past.length - 1];
       if (!prev) return;
@@ -181,6 +191,7 @@ export function createEditor(doc: WorkflowFile, opts: { now?: () => number; rout
       get().select(validSelection(get()));
     },
     redo: () => {
+      if (opts.requireDraft && !get().draft) return;
       const { past, doc: cur, future } = get();
       const next = future[0];
       if (!next) return;

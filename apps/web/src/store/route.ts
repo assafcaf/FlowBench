@@ -10,14 +10,20 @@ export type Route =
   | { screen: 'entity'; kind: EntityKind; name: Slug; edit: boolean }
   /** Mount point for T09 (apps/web/src/preview). */
   | { screen: 'compile' }
-  /** Mount point for T09 (apps/web/src/export). */
+  /** Dress (install the harness on a repo) and Download .zip: apps/web/src/export. `#/dress`
+   *  (sidebar word = title = route); `#/export` still opens it. */
   | { screen: 'export' }
-  /** Settings · Agent: which AI agent and model the agent panel runs. */
+  /** Assistant settings: which coding agent and model the Assistant panel runs. Not in a project. */
   | { screen: 'settings' }
-  /** The open project: its workflows and Library. */
+  /** The open project: its settings. */
   | { screen: 'project' }
-  /** Every project: open, create, delete. */
-  | { screen: 'projects' };
+  /** Every project: open, create, delete. Not in a project. */
+  | { screen: 'projects' }
+  /** A hash nothing answers: says so instead of showing another page under the wrong URL. */
+  | { screen: 'notfound'; path: string };
+
+/** Routes that are about the open project (the header shows its versions, lock and loop). */
+export const inProject = (r: Route): boolean => r.screen !== 'projects' && r.screen !== 'settings' && r.screen !== 'notfound';
 
 const TAB_OF: Record<string, EntityKind> = Object.fromEntries(Object.entries(COLLECTION).map(([k, v]) => [v, k as EntityKind]));
 
@@ -32,6 +38,7 @@ export function parseRoute(hash: string): Route {
     case 'compile':
       return { screen: 'compile' };
     case 'export':
+    case 'dress':
       return { screen: 'export' };
     case 'settings':
       return { screen: 'settings' };
@@ -45,8 +52,10 @@ export function parseRoute(hash: string): Route {
       const workflow = ids[ids.length - 1]!;
       return ids.length > 1 ? { screen: 'workflow', workflow, via: ids.slice(0, -1) } : { screen: 'workflow', workflow };
     }
-    default:
+    case undefined:
       return { screen: 'workflow' };
+    default:
+      return { screen: 'notfound', path: parts.join('/') };
   }
 }
 
@@ -61,13 +70,15 @@ export function href(r: Route): string {
     case 'compile':
       return '#/compile';
     case 'export':
-      return '#/export';
+      return '#/dress';
     case 'settings':
       return '#/settings';
     case 'project':
       return '#/project';
     case 'projects':
       return '#/projects';
+    case 'notfound':
+      return `#/${r.path.split('/').map(encodeURIComponent).join('/')}`;
   }
 }
 

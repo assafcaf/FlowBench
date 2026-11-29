@@ -1,4 +1,4 @@
-/** Screens per route (hash). T09 mounts its two screens at #/compile and #/export. */
+/** Screens per route (hash). Compile at #/compile, Dress at #/dress (#/export still works). */
 import { CanvasScreen } from './canvas/Canvas';
 import { LeftPanel } from './canvas/Palette';
 import { DressExport } from './export';
@@ -14,6 +14,24 @@ import { useDiagnostics } from './validate/diagnostics';
 import { useLayout } from './shell/layout';
 import { AgentSettings } from './settings/AgentSettings';
 import { ProjectPage, ProjectsPage } from './project/ProjectPage';
+import { href } from './store/route';
+
+/** A hash nothing answers: say so, with the way back, instead of another page under it. */
+function NotFound({ path }: { path: string }) {
+  const root = useEditor((s) => s.doc.root);
+  return (
+    <div className="fb-mount fb-notfound">
+      <p>
+        No page at <code>#/{path}</code>.
+      </p>
+      <p>
+        <a className="fb-link" href={href({ screen: 'workflow', workflow: root })}>
+          Open the project's workflow
+        </a>
+      </p>
+    </div>
+  );
+}
 
 function WorkflowScreen() {
   const palette = useLayout((s) => s.palette);
@@ -69,6 +87,9 @@ export function Routes() {
       break;
     case 'projects':
       screen = <ProjectsPage />;
+      break;
+    case 'notfound':
+      screen = <NotFound path={route.path} />;
       break;
   }
   return <AppShell>{screen}</AppShell>;

@@ -81,8 +81,13 @@ describe('store: doc, history, ui', () => {
 
 describe('routes', () => {
   it('parses and formats every screen', () => {
-    for (const h of ['#/workflow/build', '#/library/skills', '#/library/agent/planner', '#/library/agent/planner/edit', '#/compile', '#/export'])
+    for (const h of ['#/workflow/build', '#/library/skills', '#/library/agent/planner', '#/library/agent/planner/edit', '#/compile', '#/dress'])
       expect(href(parseRoute(h))).toBe(h);
+    // Dress is #/dress (sidebar word = title = route); the old #/export still opens it.
+    expect(parseRoute('#/export')).toEqual({ screen: 'export' });
+    // A hash nothing answers is a not-found page, not another page under the wrong URL.
+    expect(parseRoute('#/workflows')).toEqual({ screen: 'notfound', path: 'workflows' });
+    expect(href(parseRoute('#/workflows'))).toBe('#/workflows');
     expect(parseRoute('')).toEqual({ screen: 'workflow' });
     expect(parseRoute('#/library/nope')).toEqual({ screen: 'library', tab: 'agent' });
   });

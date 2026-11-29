@@ -221,7 +221,8 @@ export function checkEmitted(ctx: Ctx): void {
     if (es.length < 2) continue;
     ctx.report('F3', es[0]!.at, `${cap(es[0]!.label)} and ${es[1]!.label} both become ${path}. Rename one, or set a namespace.`);
   }
-  for (const e of emitted) {
+  // F4 is Claude Code's own names; the exec targets have T7
+  for (const e of ctx.targetIds.includes('claude') ? emitted : []) {
     const n = e.name.toLowerCase();
     if (e.type === 'agent' && BUILTIN_AGENTS.includes(n)) {
       ctx.report('F4', e.at, `${cap(e.label)} has the name of a built-in agent; set a namespace or rename it.`);

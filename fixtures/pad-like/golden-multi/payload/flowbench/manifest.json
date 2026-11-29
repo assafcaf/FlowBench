@@ -1,0 +1,920 @@
+{
+  "format": "flowbench.manifest/v1",
+  "harness": {
+    "name": "ship",
+    "version": "0.1.0",
+    "sourceHash": "a1a7f9daae467ca421a09d349f1805161ea2f2ae093088af2d8d0fd67b9076e0",
+    "compilerVersion": "0.1.0",
+    "kitVersion": "0.0.0-stub"
+  },
+  "runDir": ".work/runs/{run}",
+  "entries": [
+    {
+      "trigger": "start",
+      "command": "/ship",
+      "skill": "ship",
+      "workflow": "ship"
+    }
+  ],
+  "workflows": [
+    {
+      "id": "ship",
+      "name": "Spec to tested change",
+      "skill": "ship-run",
+      "stages": [
+        [
+          "start"
+        ],
+        [
+          "spec"
+        ],
+        [
+          "approve-spec"
+        ],
+        [
+          "plan"
+        ],
+        [
+          "build"
+        ],
+        [
+          "summarize"
+        ],
+        [
+          "approve-change"
+        ],
+        [
+          "done"
+        ]
+      ],
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Ship",
+          "stage": 0,
+          "inputs": [],
+          "outputs": [
+            {
+              "port": "request",
+              "artifact": "request",
+              "path": ".work/runs/{run}/request.md"
+            }
+          ],
+          "reportLine": "^(RUN|RESUME) [A-Za-z0-9_.-]+$",
+          "depth": 0
+        },
+        {
+          "id": "spec",
+          "kind": "agent",
+          "name": "Write spec",
+          "stage": 1,
+          "agent": "spec-writer",
+          "job": ".flowbench/jobs/ship/spec.md",
+          "inputs": [
+            {
+              "port": "request",
+              "artifact": "request",
+              "path": ".work/runs/{run}/request.md"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "spec",
+              "artifact": "spec",
+              "path": ".work/runs/{run}/spec.md"
+            }
+          ],
+          "reportLine": "^REPORT spec (DONE|BLOCKED|ASK)( .*)?$",
+          "depth": 0
+        },
+        {
+          "id": "approve-spec",
+          "kind": "gate",
+          "name": "Approve spec",
+          "stage": 2,
+          "inputs": [
+            {
+              "port": "spec",
+              "artifact": "spec",
+              "path": ".work/runs/{run}/spec.md"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "approve",
+              "artifact": "spec",
+              "path": ".work/runs/{run}/spec.md"
+            },
+            {
+              "port": "reject",
+              "artifact": "spec",
+              "path": ".work/runs/{run}/spec.md"
+            }
+          ],
+          "reportLine": "^GATE ship\\.approve-spec (approve|reject)$",
+          "depth": 0
+        },
+        {
+          "id": "plan",
+          "kind": "agent",
+          "name": "Plan",
+          "stage": 3,
+          "agent": "planner",
+          "job": ".flowbench/jobs/ship/plan.md",
+          "inputs": [
+            {
+              "port": "spec",
+              "artifact": "spec",
+              "path": ".work/runs/{run}/spec.md"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "plan",
+              "artifact": "plan",
+              "path": ".work/runs/{run}/plan.md"
+            },
+            {
+              "port": "tasks",
+              "artifact": "task-list",
+              "path": ".work/runs/{run}/tasks.md"
+            }
+          ],
+          "reportLine": "^REPORT plan (DONE|BLOCKED)( .*)?$",
+          "depth": 0
+        },
+        {
+          "id": "build",
+          "kind": "workflow",
+          "name": "Build",
+          "stage": 4,
+          "workflow": "build",
+          "inputs": [
+            {
+              "port": "plan",
+              "artifact": "plan",
+              "path": ".work/runs/{run}/plan.md"
+            },
+            {
+              "port": "tasks",
+              "artifact": "task-list",
+              "path": ".work/runs/{run}/tasks.md"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "change",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            },
+            {
+              "port": "tests",
+              "artifact": "test-suite",
+              "path": ".work/runs/{run}/tests.md"
+            }
+          ],
+          "reportLine": "^WORKFLOW build (DONE|FAILED|HALTED)( .*)?$",
+          "depth": 0
+        },
+        {
+          "id": "summarize",
+          "kind": "script",
+          "name": "Summarize change",
+          "stage": 5,
+          "script": ".flowbench/scripts/diff-stat.sh",
+          "inputs": [
+            {
+              "port": "change",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "summary",
+              "artifact": "summary",
+              "path": ".work/runs/{run}/summary.md"
+            }
+          ],
+          "reportLine": "^SCRIPT (OK|FAILED) ship\\.summarize( exit=[0-9]+)?$",
+          "depth": 0
+        },
+        {
+          "id": "approve-change",
+          "kind": "gate",
+          "name": "Approve change",
+          "stage": 6,
+          "inputs": [
+            {
+              "port": "change",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "approve",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            },
+            {
+              "port": "reject",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            }
+          ],
+          "reportLine": "^GATE ship\\.approve-change (approve|reject)$",
+          "depth": 0
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "stage": 7,
+          "inputs": [
+            {
+              "port": "change",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            },
+            {
+              "port": "tests",
+              "artifact": "test-suite",
+              "path": ".work/runs/{run}/tests.md"
+            },
+            {
+              "port": "summary",
+              "artifact": "summary",
+              "path": ".work/runs/{run}/summary.md"
+            }
+          ],
+          "outputs": [],
+          "reportLine": "^STEP ship\\.done done$",
+          "depth": 0
+        }
+      ],
+      "connections": [
+        {
+          "id": "r1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "spec",
+            "port": "request"
+          },
+          "artifact": "request"
+        },
+        {
+          "id": "r2",
+          "kind": "handoff",
+          "from": {
+            "step": "spec",
+            "port": "spec"
+          },
+          "to": {
+            "step": "approve-spec",
+            "port": "spec"
+          },
+          "on": "DONE",
+          "artifact": "spec"
+        },
+        {
+          "id": "r3",
+          "kind": "handoff",
+          "from": {
+            "step": "approve-spec",
+            "port": "approve"
+          },
+          "to": {
+            "step": "plan",
+            "port": "spec"
+          },
+          "on": "approve",
+          "artifact": "spec"
+        },
+        {
+          "id": "r4",
+          "kind": "loop",
+          "from": {
+            "step": "approve-spec",
+            "port": "reject"
+          },
+          "to": {
+            "step": "spec",
+            "port": "request"
+          },
+          "on": "reject",
+          "artifact": "spec"
+        },
+        {
+          "id": "r5",
+          "kind": "handoff",
+          "from": {
+            "step": "plan",
+            "port": "plan"
+          },
+          "to": {
+            "step": "build",
+            "port": "plan"
+          },
+          "on": "DONE",
+          "artifact": "plan"
+        },
+        {
+          "id": "r6",
+          "kind": "handoff",
+          "from": {
+            "step": "plan",
+            "port": "tasks"
+          },
+          "to": {
+            "step": "build",
+            "port": "tasks"
+          },
+          "on": "DONE",
+          "artifact": "task-list"
+        },
+        {
+          "id": "r7",
+          "kind": "handoff",
+          "from": {
+            "step": "build",
+            "port": "change"
+          },
+          "to": {
+            "step": "summarize",
+            "port": "change"
+          },
+          "on": "DONE",
+          "artifact": "diff"
+        },
+        {
+          "id": "r8",
+          "kind": "handoff",
+          "from": {
+            "step": "build",
+            "port": "change"
+          },
+          "to": {
+            "step": "approve-change",
+            "port": "change"
+          },
+          "on": "DONE",
+          "artifact": "diff"
+        },
+        {
+          "id": "r9",
+          "kind": "after",
+          "from": {
+            "step": "summarize"
+          },
+          "to": {
+            "step": "approve-change"
+          },
+          "on": "OK"
+        },
+        {
+          "id": "r10",
+          "kind": "handoff",
+          "from": {
+            "step": "approve-change",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "change"
+          },
+          "on": "approve",
+          "artifact": "diff"
+        },
+        {
+          "id": "r11",
+          "kind": "loop",
+          "from": {
+            "step": "approve-change",
+            "port": "reject"
+          },
+          "to": {
+            "step": "build",
+            "port": "plan"
+          },
+          "on": "reject",
+          "artifact": "diff"
+        },
+        {
+          "id": "r12",
+          "kind": "handoff",
+          "from": {
+            "step": "build",
+            "port": "tests"
+          },
+          "to": {
+            "step": "done",
+            "port": "tests"
+          },
+          "on": "DONE",
+          "artifact": "test-suite"
+        },
+        {
+          "id": "r13",
+          "kind": "handoff",
+          "from": {
+            "step": "summarize",
+            "port": "summary"
+          },
+          "to": {
+            "step": "done",
+            "port": "summary"
+          },
+          "on": "OK",
+          "artifact": "summary"
+        }
+      ],
+      "loops": [
+        {
+          "connection": "r4",
+          "from": "approve-spec",
+          "to": "spec",
+          "maxAttempts": 3,
+          "counter": "loops/ship.r4.count",
+          "onExhausted": "halt"
+        },
+        {
+          "connection": "r11",
+          "from": "approve-change",
+          "to": "build",
+          "maxAttempts": 2,
+          "counter": "loops/ship.r11.count",
+          "onExhausted": "halt"
+        }
+      ],
+      "gates": [
+        {
+          "step": "approve-spec",
+          "question": "Build this spec?",
+          "approvers": [
+            "the tech lead"
+          ],
+          "decisions": [
+            {
+              "decision": "approve",
+              "connection": "r3",
+              "to": "plan",
+              "advances": true
+            },
+            {
+              "decision": "reject",
+              "connection": "r4",
+              "to": "spec",
+              "advances": false
+            }
+          ]
+        },
+        {
+          "step": "approve-change",
+          "question": "Ship this change?",
+          "approvers": [],
+          "decisions": [
+            {
+              "decision": "approve",
+              "connection": "r10",
+              "to": "done",
+              "advances": true
+            },
+            {
+              "decision": "reject",
+              "connection": "r11",
+              "to": "build",
+              "advances": false
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "name": "Build",
+      "skill": "build-run",
+      "stages": [
+        [
+          "start"
+        ],
+        [
+          "write-tests"
+        ],
+        [
+          "implement"
+        ],
+        [
+          "run-tests"
+        ],
+        [
+          "finish"
+        ]
+      ],
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start build",
+          "stage": 0,
+          "inputs": [],
+          "outputs": [
+            {
+              "port": "plan",
+              "artifact": "plan",
+              "path": ".work/runs/{run}/plan.md"
+            },
+            {
+              "port": "tasks",
+              "artifact": "task-list",
+              "path": ".work/runs/{run}/tasks.md"
+            }
+          ],
+          "reportLine": "^WORKFLOW build START$",
+          "depth": 0
+        },
+        {
+          "id": "write-tests",
+          "kind": "agent",
+          "name": "Write tests",
+          "stage": 1,
+          "agent": "test-designer",
+          "job": ".flowbench/jobs/build/write-tests.md",
+          "inputs": [
+            {
+              "port": "plan",
+              "artifact": "plan",
+              "path": ".work/runs/{run}/plan.md"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "tests",
+              "artifact": "test-suite",
+              "path": ".work/runs/{run}/tests.md"
+            },
+            {
+              "port": "note",
+              "artifact": "note",
+              "path": ".work/runs/{run}/notes/write-tests-1.md"
+            }
+          ],
+          "reportLine": "^REPORT write-tests (DONE|BLOCKED)( .*)?$",
+          "depth": 0
+        },
+        {
+          "id": "implement",
+          "kind": "agent",
+          "name": "Implement",
+          "stage": 2,
+          "agent": "owner",
+          "job": ".flowbench/jobs/build/implement.md",
+          "inputs": [
+            {
+              "port": "tasks",
+              "artifact": "task-list",
+              "path": ".work/runs/{run}/tasks.md"
+            },
+            {
+              "port": "notes",
+              "artifact": "note",
+              "path": ".work/runs/{run}/notes/write-tests-1.md"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "change",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            }
+          ],
+          "reportLine": "^REPORT implement(-[0-9]+)? (DONE|BLOCKED)( .*)?$",
+          "depth": 1
+        },
+        {
+          "id": "run-tests",
+          "kind": "check",
+          "name": "Tests pass?",
+          "stage": 3,
+          "script": ".flowbench/scripts/run-tests.sh",
+          "inputs": [
+            {
+              "port": "in",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            }
+          ],
+          "outputs": [
+            {
+              "port": "pass",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            },
+            {
+              "port": "fail",
+              "artifact": "report",
+              "path": ".work/runs/{run}/reports/run-tests-{attempt}.md"
+            }
+          ],
+          "reportLine": "^VERDICT (PASS|FAIL) build\\.run-tests( exit=[0-9]+)?$",
+          "depth": 0
+        },
+        {
+          "id": "finish",
+          "kind": "end",
+          "name": "Build done",
+          "stage": 4,
+          "inputs": [
+            {
+              "port": "change",
+              "artifact": "diff",
+              "path": ".work/runs/{run}/changes/{item}.diff"
+            },
+            {
+              "port": "tests",
+              "artifact": "test-suite",
+              "path": ".work/runs/{run}/tests.md"
+            }
+          ],
+          "outputs": [],
+          "reportLine": "^STEP build\\.finish done$",
+          "depth": 0
+        }
+      ],
+      "connections": [
+        {
+          "id": "n1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "plan"
+          },
+          "to": {
+            "step": "write-tests",
+            "port": "plan"
+          },
+          "artifact": "plan"
+        },
+        {
+          "id": "n2",
+          "kind": "dispatch",
+          "from": {
+            "step": "start",
+            "port": "tasks"
+          },
+          "to": {
+            "step": "implement",
+            "port": "tasks"
+          },
+          "artifact": "task-list",
+          "forEach": "tasks",
+          "fanOut": 3,
+          "join": "all"
+        },
+        {
+          "id": "n3",
+          "kind": "message",
+          "from": {
+            "step": "write-tests",
+            "port": "note"
+          },
+          "to": {
+            "step": "implement",
+            "port": "notes"
+          },
+          "on": "DONE",
+          "artifact": "note"
+        },
+        {
+          "id": "n4",
+          "kind": "after",
+          "from": {
+            "step": "write-tests"
+          },
+          "to": {
+            "step": "implement"
+          },
+          "on": "DONE"
+        },
+        {
+          "id": "n5",
+          "kind": "handoff",
+          "from": {
+            "step": "implement",
+            "port": "change"
+          },
+          "to": {
+            "step": "run-tests",
+            "port": "in"
+          },
+          "on": "DONE",
+          "artifact": "diff"
+        },
+        {
+          "id": "n6",
+          "kind": "handoff",
+          "from": {
+            "step": "run-tests",
+            "port": "pass"
+          },
+          "to": {
+            "step": "finish",
+            "port": "change"
+          },
+          "on": "PASS",
+          "artifact": "diff"
+        },
+        {
+          "id": "n7",
+          "kind": "loop",
+          "from": {
+            "step": "run-tests",
+            "port": "fail"
+          },
+          "to": {
+            "step": "implement",
+            "port": "tasks"
+          },
+          "on": "FAIL",
+          "artifact": "report"
+        },
+        {
+          "id": "n8",
+          "kind": "handoff",
+          "from": {
+            "step": "write-tests",
+            "port": "tests"
+          },
+          "to": {
+            "step": "finish",
+            "port": "tests"
+          },
+          "on": "DONE",
+          "artifact": "test-suite"
+        }
+      ],
+      "loops": [
+        {
+          "connection": "n7",
+          "from": "run-tests",
+          "to": "implement",
+          "maxAttempts": 3,
+          "counter": "loops/build.n7.count",
+          "onExhausted": "halt"
+        }
+      ],
+      "gates": []
+    }
+  ],
+  "agents": [
+    {
+      "name": "spec-writer",
+      "file": ".claude/agents/spec-writer.md",
+      "model": "opus",
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write",
+        "Bash"
+      ]
+    },
+    {
+      "name": "planner",
+      "file": ".claude/agents/planner.md",
+      "model": "sonnet",
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write",
+        "Bash"
+      ]
+    },
+    {
+      "name": "test-designer",
+      "file": ".claude/agents/test-designer.md",
+      "model": "sonnet",
+      "tools": [
+        "Read",
+        "Grep",
+        "Glob",
+        "Write",
+        "Edit",
+        "Bash"
+      ]
+    },
+    {
+      "name": "owner",
+      "file": ".claude/agents/owner.md",
+      "model": "sonnet",
+      "tools": [
+        "Read",
+        "Edit",
+        "Write",
+        "Bash",
+        "Grep",
+        "Glob"
+      ]
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "request",
+      "format": "markdown",
+      "path": ".work/runs/{run}/request.md"
+    },
+    {
+      "name": "spec",
+      "format": "markdown",
+      "path": ".work/runs/{run}/spec.md",
+      "template": ".flowbench/artifacts/spec.md"
+    },
+    {
+      "name": "plan",
+      "format": "markdown",
+      "path": ".work/runs/{run}/plan.md"
+    },
+    {
+      "name": "task-list",
+      "format": "markdown",
+      "path": ".work/runs/{run}/tasks.md",
+      "items": "^- T[0-9]+:"
+    },
+    {
+      "name": "test-suite",
+      "format": "markdown",
+      "path": ".work/runs/{run}/tests.md"
+    },
+    {
+      "name": "diff",
+      "format": "diff",
+      "path": ".work/runs/{run}/changes/{item}.diff"
+    },
+    {
+      "name": "note",
+      "format": "markdown",
+      "path": ".work/runs/{run}/notes/{step}-{item}.md"
+    },
+    {
+      "name": "report",
+      "format": "markdown",
+      "path": ".work/runs/{run}/reports/{step}-{attempt}.md"
+    },
+    {
+      "name": "summary",
+      "format": "markdown",
+      "path": ".work/runs/{run}/summary.md"
+    }
+  ],
+  "scripts": [
+    {
+      "name": "run-tests",
+      "file": ".flowbench/scripts/run-tests.sh",
+      "runtime": "bash"
+    },
+    {
+      "name": "diff-stat",
+      "file": ".flowbench/scripts/diff-stat.sh",
+      "runtime": "bash"
+    },
+    {
+      "name": "spec-lint",
+      "file": ".flowbench/scripts/spec-lint.mjs",
+      "runtime": "node"
+    },
+    {
+      "name": "no-main-branch",
+      "file": ".flowbench/scripts/no-main-branch.sh",
+      "runtime": "bash"
+    }
+  ],
+  "params": [
+    {
+      "name": "test_command",
+      "default": "npm test"
+    }
+  ],
+  "permissions": {
+    "allow": [
+      "Bash(bash .flowbench/bin/fb.sh *)",
+      "Bash(git branch --show-current)",
+      "Bash(git merge *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git add *)",
+      "Bash(git commit *)"
+    ],
+    "ask": [],
+    "deny": [
+      "Edit(.flowbench/**)",
+      "Write(.flowbench/**)",
+      "Bash(git push *)"
+    ]
+  }
+}

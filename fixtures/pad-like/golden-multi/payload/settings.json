@@ -1,0 +1,21 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(bash .flowbench/bin/fb.sh *)",
+      "Bash(git branch --show-current)",
+      "Bash(git merge *)",
+      "Bash(git status)",
+      "Bash(git diff *)",
+      "Bash(git add *)",
+      "Bash(git commit *)"
+    ],
+    "deny": [
+      "Edit(.flowbench/**)",
+      "Write(.flowbench/**)",
+      "Bash(git push *)"
+    ]
+  },
+  "worktree": {
+    "baseRef": "head"
+  }
+}

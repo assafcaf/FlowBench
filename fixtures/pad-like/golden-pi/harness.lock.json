@@ -1,0 +1,12 @@
+{
+  "format": "flowbench.harness-lock/v1",
+  "name": "ship",
+  "version": "0.1.0",
+  "sourceHash": "a1a7f9daae467ca421a09d349f1805161ea2f2ae093088af2d8d0fd67b9076e0",
+  "treeHash": "d83c57bd25296df2fe9481612da0a6a22e79af3c534bf4dc30469a6a741ecaa4",
+  "compilerVersion": "0.1.0",
+  "kitVersion": "0.0.0-stub",
+  "targets": [
+    "pi"
+  ]
+}

@@ -48,7 +48,12 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F17', "A message's receiver can be running when it is sent", 'warning'),
     r('F18', 'A step dispatched once per item writes its outputs to paths with {item}', 'warning'),
     r('T1', 'targets names known targets (claude, codex, pi) without repeats; agent models name known targets'),
-    r('T6', 'The orchestration asked for works on the target'),
+    r('T2', 'An agent has a model on each exec target (the target model map or its own models)', 'warning'),
+    r('T3', 'An agent\'s tool list holds on each target (Codex has none per agent; Pi drops tools it does not have)', 'warning'),
+    r('T4', 'A permission rule can be enforced on each target (else it is advisory there)', 'warning'),
+    r('T5', 'A feature works on each target: memory, hook events, live messages and peers, JSON item lists', 'warning'),
+    r('T6', 'The orchestration asked for works on the target; exec targets cannot run a dispatched workflow block'),
+    r('T7', 'An emitted name shadows a built-in of an exec target (Codex bundled skills, Pi commands)', 'warning'),
     r('F19', 'A script carries its own logic, not only a call to a file the harness does not ship', 'warning'),
   ].map((x) => [x.id, x]),
 );

@@ -43,7 +43,42 @@ export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
   if (a.workspace === 'worktree') fm('isolation', 'worktree', 'workspace');
   if (a.hooks?.length) fm('hooks', hooksYaml(m, a.hooks), 'hooks');
   w.add('---', O.compiler('frontmatter'));
+  roleBody(m, a, w, 'native');
+  return [entryOf(`payload/claude/agents/${name}.md`, w)];
+}
 
+/** An agent's bundled files, shared by every target: `.flowbench/files/<agent>/…`. */
+export function emitAgentFiles(a: AgentDef): FileEntry[] {
+  return (a.files ?? []).map((f) => entryOf(`payload/flowbench/files/${a.name}/${f.path}`, new LineWriter().add(f.content, ENTITY(a, 'files')), f.executable ?? false));
+}
+
+/** What an agent's steps need beyond its job: dispatching, talking while others run, skills, asking. */
+function needsOf(m: Model, a: AgentDef): { dispatches: boolean; talks: boolean; skills: boolean; ask: boolean } {
+  const n = { dispatches: false, talks: false, skills: (a.skills ?? []).length > 0, ask: false };
+  for (const { info, s } of m.agentSteps()) {
+    if (s.agent !== a.name) continue;
+    const wf = info.wf.id;
+    if (info.g.succ.get(s.id)!.some((c) => c.kind === 'dispatch')) n.dispatches = true;
+    if ([...m.messagesFrom(wf, s.id), ...m.messagesTo(wf, s.id)].some((c) => m.messageMode(wf, c) === 'live') || m.peersOf(wf, s.id).length) n.talks = true;
+    if ((s.skills ?? []).length) n.skills = true;
+    if (s.canAskHuman) n.ask = true;
+  }
+  return n;
+}
+
+/**
+ * The neutral role of an agent for exec targets (Codex, Pi): `.flowbench/agents/<name>.md`,
+ * no frontmatter. The launcher passes it as the system prompt with the model, tools and sandbox;
+ * its "How you are run" maps the job file's Claude Code words onto `fb.sh`.
+ */
+export function emitRole(m: Model, a: AgentDef): FileEntry {
+  const w = new LineWriter();
+  roleBody(m, a, w, 'exec');
+  return entryOf(`payload/flowbench/agents/${m.agentName(a.name)}.md`, w);
+}
+
+function roleBody(m: Model, a: AgentDef, w: LineWriter, mode: 'native' | 'exec'): void {
+  const { added } = m.toolsOf(a);
   const sys = m.prose(a.system);
   w.add(sys.text.trim(), ENTITY(a, 'system'));
   for (const p of sys.params) {
@@ -74,9 +109,11 @@ export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
   w.blank(c);
   w.add('## How you are run', c);
   w.blank(c);
-  w.add('You are dispatched with a run id and a job file. Read the job file first and do only that job.', c);
+  if (mode === 'native') w.add('You are dispatched with a run id and a job file. Read the job file first and do only that job.', c);
+  else w.add(`\`${FB} dispatch\` starts you headless, with a run id and a job file in your prompt; nobody reads your messages until you end. Read the job file first and do only that job.`, c);
   w.add(`Run \`${FB} log <run> "<note>"\` for anything the human should see.`, c);
   w.add('End with exactly the one REPORT line your job file gives, and nothing after it.', c);
+  if (mode === 'exec') execNotes(m, a, w);
   if (a.workspace === 'worktree') {
     w.blank(ENTITY(a, 'workspace'));
     w.add(
@@ -92,22 +129,34 @@ export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
     w.blank(ENTITY(a, 'workspace'));
     w.add('You only read the repository: you cannot edit or write files.', ENTITY(a, 'workspace'));
   }
-  if (a.memory && a.memory !== 'none') {
+  if (mode === 'native' && a.memory && a.memory !== 'none') {
     w.blank(ENTITY(a, 'memory'));
     w.add(`You keep a ${a.memory} memory: note what helps the next run, never run state or secrets.`, ENTITY(a, 'memory'));
   }
-  if (added.length) {
+  if (mode === 'native' && added.length) {
     w.blank(c);
     w.add('Tools the compiler added for you:', O.compiler('tools'));
     for (const x of added) w.add(`- \`${x.tool}\`: ${x.why}.`, x.origin);
   }
+}
 
-  const out = [entryOf(`payload/claude/agents/${name}.md`, w)];
-  for (const f of a.files ?? []) {
-    const fw = new LineWriter().add(f.content, ENTITY(a, 'files'));
-    out.push(entryOf(`payload/flowbench/files/${a.name}/${f.path}`, fw, f.executable ?? false));
+/** Exec mode: the job files speak Claude Code's tools; say what each one is here. */
+function execNotes(m: Model, a: AgentDef, w: LineWriter): void {
+  const c = O.compiler('how-you-are-run');
+  const n = needsOf(m, a);
+  if (n.ask) w.add('When your job lets you ask the user and you end with an `ASK` REPORT line, the answer comes back as your next prompt, in this same session.', c);
+  if (n.skills) {
+    const names = (a.skills ?? []).map((s) => `\`${m.ns}${s}\` (\`.agents/skills/${m.ns}${s}/SKILL.md\`)`);
+    if (names.length) w.add(`Your skills: ${names.join(', ')}. Read a skill's SKILL.md when your work calls for it and follow it.`, ENTITY(a, 'skills'));
+    w.add('Where your job file says "Skill tool", read that skill\'s `.agents/skills/<name>/SKILL.md` and follow it.', c);
   }
-  return out;
+  if (n.dispatches)
+    w.add(
+      `Where your job file says to dispatch an agent with the Agent tool, run \`${FB} dispatch <run> <workflow>.<step> <agent> <job file>\` instead (the step is the name it gives, without \`-<n>\`; for a list, add \`--each <list file> --max <n>\`): it runs that agent and prints its REPORT line(s).`,
+      c,
+    );
+  if (n.talks)
+    w.add('There is no SendMessage here, and no agent runs at the same time as you: where your job file says to send a note with SendMessage, only leave it with `fb.sh post` as it says, and read your notes with `fb.sh inbox`.', c);
 }
 
 /** The generated agent that runs one copy of a nested workflow (a dispatched workflow block). */

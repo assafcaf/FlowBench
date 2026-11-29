@@ -6,6 +6,7 @@ import { parseWorkflow, type CompileOptions, type CompileResult, type FileEntry 
 import { LineWriter, sourceHash } from '../text/index.js';
 import { hasErrors, validateWorkflow } from '../validate/index.js';
 import { byPath, entryOf, treeHash } from './files.js';
+import { emitAgentFiles } from './agents.js';
 import { emitJob } from './jobs.js';
 import { emitArtifact, emitRule, emitScript } from './library.js';
 import {
@@ -23,6 +24,7 @@ import {
 import { Model, O } from './model.js';
 import { resolveTargets } from './targets/config.js';
 import { ADAPTERS } from './targets/index.js';
+import { emitExecShared } from './targets/shared.js';
 
 export { Model } from './model.js';
 export { writeJson, tag, Tagged, treeHash } from './files.js';
@@ -47,16 +49,20 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   for (const r of m.usedRules) files.push(emitRule(m, r));
   for (const a of m.usedArtifacts) if (a.template !== undefined) files.push(emitArtifact(m, a));
   for (const s of m.usedScripts) files.push(emitScript(m, s));
+  for (const a of m.usedAgents) files.push(...emitAgentFiles(a));
   files.push(emitGitignore());
+  // the layer the exec targets share (roles, .agents/skills, AGENTS.md), once
+  if (targets.some((t) => t.orchestration === 'exec')) files.push(...emitExecShared(m));
   // each target's own layer
   for (const t of targets) {
     const a = ADAPTERS[t.id];
-    if (a) files.push(...a.emit(m, { perms }));
+    if (a) files.push(...a.emit(m, { perms, target: t }));
   }
   const config = emitConfig(m);
   if (config) files.push(config);
   const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);
-  files.push(...emitManifest(tagged), emitReadme(m, perms), ...emitVersions(m), emitHarnessJson(file));
+  const ids = targets.map((t) => t.id);
+  files.push(...emitManifest(tagged), emitReadme(m, perms, ids), ...emitVersions(m), emitHarnessJson(file));
 
   // kit files, copied as they are
   for (const path of Object.keys(opts.kit.files).sort()) {
@@ -66,7 +72,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   }
 
   // lock + origins: the lock's tree hash covers every file but the lock itself
-  const versions = { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion };
+  const versions = { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion, targets: ids };
   const draftLock = emitLock(m, { ...versions, treeHash: '' });
   files.push(emitOrigins([...files, draftLock].sort(byPath)));
   files.sort(byPath);

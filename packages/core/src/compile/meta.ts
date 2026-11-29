@@ -82,6 +82,32 @@ export function emitClaudeMd(m: Model): FileEntry[] {
   return [entryOf('payload/claude-md-block.md', block), entryOf('payload/flowbench/claude-md-snippet.md', snip)];
 }
 
+/** The AGENTS.md block, read by the exec targets (Codex, Pi): the same bytes for every set of them. */
+export function emitAgentsMd(m: Model): FileEntry {
+  const h = m.file.harness;
+  const w = new LineWriter();
+  const c = O.compiler('agents-md');
+  w.add(`<!-- flowbench:begin ${h.name} -->`, O.compiler('marker'));
+  w.add(`## FlowBench harness: ${h.name} ${h.version}`, O.harness('name'));
+  w.blank(O.harness('description'));
+  w.add(endDot(oneLine(m.sub(h.description))), O.harness('description'));
+  w.blank(c);
+  w.add('Commands (in Codex type `$<command> …`, in Pi `/<command> …`):', c);
+  const root = m.info(m.file.root);
+  for (const t of rootTriggers(m)) {
+    const hint = t.argumentHint ? ` ${t.argumentHint}` : '';
+    w.add(`- \`${commandOf(m, t)}${hint}\`: runs "${root.wf.name}". ${endDot(oneLine(m.sub(t.description ?? root.wf.description)))}`, O.step(root.wf.id, t.id, 'command'));
+  }
+  w.blank(c);
+  w.add('A command starts the orchestrator in this session; each agent step runs headless through `fb.sh dispatch`, which prints its REPORT line. Gates ask you here, in the chat.', c);
+  w.add('A run keeps its state in `.work/runs/<id>/` (ignored by git); start the same command again to resume an unfinished run.', c);
+  w.add(`Check the harness with \`${FB} preflight\` (it must print \`PREFLIGHT OK\`).`, c);
+  w.add('`.agents/skills/` and `.flowbench/` entries of this harness are generated: change the FlowBench workflow and dress again rather than editing them.', c);
+  if (m.targetParams.size) w.add('Per-repository values live in `.flowbench/config.env`; that file is yours.', c);
+  w.add(`<!-- flowbench:end ${h.name} -->`, O.compiler('marker'));
+  return entryOf('payload/agents-md-block.md', w);
+}
+
 export function emitGitignore(): FileEntry {
   const w = new LineWriter();
   for (const l of ['.work/', '.claude/worktrees/', '*.flowbench-new']) w.add(l, O.compiler('gitignore'));
@@ -274,7 +300,13 @@ export function emitVersions(m: Model): FileEntry[] {
   return [entryOf('VERSION', v()), entryOf('payload/flowbench/VERSION', v())];
 }
 
-export function emitReadme(m: Model, p: Perms): FileEntry {
+const TARGET_WORDS: Record<string, string> = {
+  claude: 'Claude Code: `/<command>`; agents run as native subagents (`.claude/agents/`, `.claude/skills/`, `.claude/settings.json`, `CLAUDE.md`).',
+  codex: 'Codex CLI: `$<command>`; each agent step runs headless through `fb.sh dispatch` and `.flowbench/targets/codex/launch.sh` (`codex exec`), with `.agents/skills/`, `.codex/rules/flowbench.rules` and `AGENTS.md`.',
+  pi: 'Pi: `/<command>`; each agent step runs headless through `fb.sh dispatch` and `.flowbench/targets/pi/launch.sh` (`pi -p`), with `.agents/skills/`, `.pi/prompts/`, the `.pi/extensions/flowbench-guard.ts` extension and `AGENTS.md`.',
+};
+
+export function emitReadme(m: Model, p: Perms, targets: string[] = ['claude']): FileEntry {
   const h = m.file.harness;
   const w = new LineWriter();
   const c = O.compiler('readme');
@@ -298,6 +330,12 @@ export function emitReadme(m: Model, p: Perms): FileEntry {
   w.add(`Then commit the new files in that repository (a run refuses to start while harness files are uncommitted), start Claude Code there and check the harness with \`${FB} preflight\`.`, c);
   w.add('Each run works on its own branch `flowbench/<run id>`; nothing is pushed: the run ends by printing the commands to push it and open a pull request.', c);
   w.add('Files you edited are merged on upgrade, never silently overwritten.', c);
+  if (targets.join() !== 'claude') {
+    w.blank(c);
+    w.add('## Targets', c);
+    w.blank(c);
+    for (const t of targets) w.add(`- ${TARGET_WORDS[t] ?? t}`, O.harness('targets'));
+  }
   w.blank(c);
   w.add('## Commands', c);
   w.blank(c);
@@ -335,7 +373,7 @@ export function emitReadme(m: Model, p: Perms): FileEntry {
   return entryOf('README.md', w);
 }
 
-export function emitLock(m: Model, v: { sourceHash: string; treeHash: string; compilerVersion: string; kitVersion: string }): FileEntry {
+export function emitLock(m: Model, v: { sourceHash: string; treeHash: string; compilerVersion: string; kitVersion: string; targets?: string[] }): FileEntry {
   const h = m.file.harness;
   const value = {
     format: 'flowbench.harness-lock/v1',
@@ -345,6 +383,8 @@ export function emitLock(m: Model, v: { sourceHash: string; treeHash: string; co
     treeHash: v.treeHash,
     compilerVersion: v.compilerVersion,
     kitVersion: tag(v.kitVersion, O.compiler('kit')),
+    // left out for the default (Claude alone), so a Claude harness keeps its bytes
+    ...(v.targets && v.targets.join() !== 'claude' ? { targets: tag(v.targets, O.harness('targets')) } : {}),
   };
   return entryOf('harness.lock.json', writeJson(new LineWriter(), value, O.compiler('lock')));
 }

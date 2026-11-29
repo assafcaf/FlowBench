@@ -1,0 +1,10 @@
+# FlowBench harness "ship": command rules for Codex CLI (generated: do not edit; dress again).
+# Codex loads them only in a trusted project; when several match, forbidden > prompt > allow.
+prefix_rule(pattern=["bash", ".flowbench/bin/fb.sh"], decision="allow")
+prefix_rule(pattern=["git", "branch", "--show-current"], decision="allow")
+prefix_rule(pattern=["git", "merge"], decision="allow")
+prefix_rule(pattern=["git", "status"], decision="allow")
+prefix_rule(pattern=["git", "diff"], decision="allow")
+prefix_rule(pattern=["git", "add"], decision="allow")
+prefix_rule(pattern=["git", "commit"], decision="allow")
+prefix_rule(pattern=["git", "push"], decision="forbidden", justification="FlowBench ship: not allowed (Bash(git push *))")

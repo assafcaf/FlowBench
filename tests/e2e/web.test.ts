@@ -43,7 +43,7 @@ beforeAll(async () => {
   });
   server.stderr?.on('data', (d) => console.error(String(d)));
   base = `http://127.0.0.1:${port}/`;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 360; i++) { // up to 90 s: a cold CI runner can be slow to start vite preview
     try {
       if ((await fetch(base)).ok) return;
     } catch {

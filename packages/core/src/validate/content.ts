@@ -44,7 +44,7 @@ export function checkContent(ctx: Ctx): void {
         });
       }
       // F16 (warning)
-      if (s.kind === 'trigger' && ctx.isRoot(wf) && (s.on === 'schedule' || s.on === 'event')) {
+      if (s.kind === 'trigger' && (s.on === 'schedule' || s.on === 'event')) {
         const how = s.on === 'schedule' ? 'on a schedule' : 'on an event';
         ctx.report('F16', stepAt(wf, wi, s, '/on'), `Trigger "${s.name}" runs ${how}; this version makes it a manual command /${ctx.ns}${s.command ?? s.id}.`);
       }

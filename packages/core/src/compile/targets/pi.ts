@@ -10,7 +10,7 @@ import { LineWriter } from '../../text/index.js';
 import { entryOf } from '../files.js';
 import type { Perms } from '../meta.js';
 import { O, endDot, oneLine, scriptFile, type Model } from '../model.js';
-import { commandOf, rootTriggers } from '../skills.js';
+import { commandOf, rootTriggers, triggerWf } from '../skills.js';
 import { PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from './caps.js';
 import { bashPrefix, emitLauncher, rowsOf } from './exec.js';
 import type { TargetAdapter } from './types.js';
@@ -42,7 +42,7 @@ const RUN = [
 
 /** `.pi/prompts/<cmd>.md`: `/cmd <args>` opens the shared entry skill with the arguments. */
 function emitPrompt(m: Model, name: string, t: ReturnType<typeof rootTriggers>[number]): FileEntry {
-  const root = m.info(m.file.root);
+  const root = triggerWf(m, t);
   const so = (f?: string) => O.step(root.wf.id, t.id, f);
   const c = O.compiler('pi-prompt');
   const w = new LineWriter();

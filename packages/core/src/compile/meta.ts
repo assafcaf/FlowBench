@@ -6,7 +6,7 @@ import { LineWriter, sortKeys, withoutLayout } from '../text/index.js';
 import { Tagged, entryOf, tag, writeJson } from './files.js';
 import { jobPath } from './jobs.js';
 import { BRANCH_ALLOW, FB, FB_ALLOW, HARNESS_DENY, MERGE_ALLOW, O, decap, endDot, oneLine, scriptFile, type Model } from './model.js';
-import { commandOf, reportLineOf, rootTriggers } from './skills.js';
+import { commandOf, reportLineOf, rootTriggers, triggerWf } from './skills.js';
 
 /* ──────────────── permissions ──────────────── */
 
@@ -58,8 +58,8 @@ function snippetLines(m: Model, w: LineWriter): void {
   w.add(endDot(oneLine(m.sub(h.description))), O.harness('description'));
   w.blank(O.compiler('claude-md'));
   w.add('Commands:', O.compiler('claude-md'));
-  const root = m.info(m.file.root);
   for (const t of rootTriggers(m)) {
+    const root = triggerWf(m, t);
     const hint = t.argumentHint ? ` ${t.argumentHint}` : '';
     w.add(`- \`/${commandOf(m, t)}${hint}\`: runs "${root.wf.name}". ${endDot(oneLine(m.sub(t.description ?? root.wf.description)))}`, O.step(root.wf.id, t.id, 'command'));
   }
@@ -93,8 +93,8 @@ export function emitAgentsMd(m: Model): FileEntry {
   w.add(endDot(oneLine(m.sub(h.description))), O.harness('description'));
   w.blank(c);
   w.add('Commands (in Codex type `$<command> …`, in Pi `/<command> …`):', c);
-  const root = m.info(m.file.root);
   for (const t of rootTriggers(m)) {
+    const root = triggerWf(m, t);
     const hint = t.argumentHint ? ` ${t.argumentHint}` : '';
     w.add(`- \`${commandOf(m, t)}${hint}\`: runs "${root.wf.name}". ${endDot(oneLine(m.sub(t.description ?? root.wf.description)))}`, O.step(root.wf.id, t.id, 'command'));
   }
@@ -131,11 +131,11 @@ export function emitConfig(m: Model): FileEntry | undefined {
 
 export function buildManifest(m: Model, opts: { sourceHash: string; compilerVersion: string; kitVersion: string }, p: Perms): { manifest: Manifest; tagged: unknown } {
   const h = m.file.harness;
-  const root = m.info(m.file.root);
   const hOrigin = O.harness('version');
-  const entries = rootTriggers(m).map((t) =>
-    tag({ trigger: t.id, command: '/' + commandOf(m, t), skill: commandOf(m, t), workflow: root.wf.id }, O.step(root.wf.id, t.id, 'command')),
-  );
+  const entries = rootTriggers(m).map((t) => {
+    const wf = triggerWf(m, t).wf.id;
+    return tag({ trigger: t.id, command: '/' + commandOf(m, t), skill: commandOf(m, t), workflow: wf }, O.step(wf, t.id, 'command'));
+  });
   const workflows = m.wfs.map((info) => {
     const wf = info.wf.id;
     const steps = info.g.steps.map((s) => {
@@ -339,9 +339,10 @@ export function emitReadme(m: Model, p: Perms, targets: string[] = ['claude']): 
   w.blank(c);
   w.add('## Commands', c);
   w.blank(c);
-  const root = m.info(m.file.root);
-  for (const t of rootTriggers(m))
+  for (const t of rootTriggers(m)) {
+    const root = triggerWf(m, t);
     w.add(`- \`/${commandOf(m, t)}${t.argumentHint ? ' ' + t.argumentHint : ''}\`: runs "${root.wf.name}".`, O.step(root.wf.id, t.id, 'command'));
+  }
   w.blank(c);
   w.add('## Workflows', c);
   w.blank(c);

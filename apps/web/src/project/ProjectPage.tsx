@@ -1,15 +1,17 @@
 /**
  * Projects. A project is one workflow file: its Library and all its workflows (it compiles to
- * one harness). #/project shows the open project: its workflows (open, add, rename, delete,
- * reorder; while editing) and what its Library holds. #/projects lists every project.
+ * one harness). #/project shows the open project: its workflows people start and its
+ * sub-workflows (open; while editing add, rename, reorder, switch, delete) and its Library. #/projects lists every project.
  */
 import type { WorkflowFile } from '@flowbench/schema';
 import { useState } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { addWorkflow, cannotDeleteWorkflow, moveWorkflow, removeWorkflow, workflowUsers } from '../store/ops';
+import { addWorkflow, cannotDeleteWorkflow, cannotSwitchStart, moveWorkflow, removeWorkflow, setStartable } from '../store/ops';
+import { monogram, workflowLists } from '../shell/wfTree';
 import { createProject, deleteProject, openProject, projectDoc, projectStats, useProjects } from '../store/projects';
 import { href, workflowHref } from '../store/route';
 import { TypeTile } from '../ui/Chip';
+import { ProjectSettings } from '../inspector/WorkflowDetails';
 import { Button, CommitInput } from '../ui/controls';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 
@@ -24,7 +26,6 @@ function edit(fn: (d: WorkflowFile) => void) {
 export function ProjectPage() {
   const doc = useEditor((s) => s.doc);
   const editing = useEditor((s) => !!s.draft);
-  const [newName, setNewName] = useState('');
   return (
     <div className="fb-page fb-project">
       <header className="fb-ehead">
@@ -40,92 +41,17 @@ export function ProjectPage() {
         </div>
       </header>
 
-      <section className="fb-card">
+      <WorkflowSection started editing={editing} />
+      <WorkflowSection started={false} editing={editing} />
+
+      <section className="fb-card fb-psettings" aria-labelledby="p-settings" id="settings">
         <div className="x-cardhead">
-          <h3>Workflows</h3>
-          <span className="fb-note">{editing ? 'Rename, reorder, add or delete. Update workflow at the top saves it.' : 'Press ✎ Edit at the top to add, rename, reorder or delete.'}</span>
+          <h3 id="p-settings">Project settings</h3>
+          <span className="fb-note">{editing ? 'The harness this project compiles to.' : 'Press ✎ Edit at the top to change them.'}</span>
         </div>
-        <ol className="fb-wflist">
-          {doc.workflows.map((w, i) => {
-            const users = workflowUsers(doc, w.id);
-            const why = cannotDeleteWorkflow(doc, w.id);
-            return (
-              <li key={w.id}>
-                <span className="x-g" aria-hidden>
-                  {ENTITY.workflow.glyph}
-                </span>
-                <span className="x-main">
-                  {editing ? (
-                    <CommitInput value={w.name} ariaLabel={`Name of ${w.name}`} onCommit={(v) => v.trim() && edit((d) => void (d.workflows.find((x) => x.id === w.id)!.name = v.trim()))} />
-                  ) : (
-                    <a className="x-name" href={workflowHref(w.id)}>
-                      {w.name}
-                    </a>
-                  )}
-                  <span className="x-sub">
-                    {doc.root === w.id ? <span className="x-entry">Entry · its Triggers are the slash commands</span> : users.length ? <>Used in {users.map((u) => doc.workflows.find((x) => x.id === u.workflow)?.name ?? u.workflow).join(', ')}</> : <>Not used by another workflow yet</>}
-                    {' · '}
-                    {w.steps.length} block{w.steps.length === 1 ? '' : 's'}
-                  </span>
-                </span>
-                <span className="x-acts">
-                  <a className="fb-btn is-small" href={workflowHref(w.id)}>
-                    Open
-                  </a>
-                  {editing ? (
-                    <>
-                      <button type="button" className="fb-btn is-quiet is-small" aria-label={`Move ${w.name} up`} disabled={i === 0} onClick={() => edit((d) => moveWorkflow(d, w.id, -1))}>
-                        ↑
-                      </button>
-                      <button type="button" className="fb-btn is-quiet is-small" aria-label={`Move ${w.name} down`} disabled={i === doc.workflows.length - 1} onClick={() => edit((d) => moveWorkflow(d, w.id, 1))}>
-                        ↓
-                      </button>
-                      {doc.root === w.id ? null : (
-                        <button type="button" className="fb-btn is-quiet is-small" title={`Make ${w.name} the entry workflow: its Triggers become the slash commands`} onClick={() => edit((d) => void (d.root = w.id))}>
-                          Make entry
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="fb-btn is-small is-danger"
-                        disabled={!!why}
-                        title={why ?? `Delete ${w.name}`}
-                        onClick={() => {
-                          edit((d) => removeWorkflow(d, w.id));
-                          editor().getState().toast(`Deleted ${w.name}`, true);
-                        }}
-                      >
-                        Delete
-                      </button>
-                    </>
-                  ) : null}
-                </span>
-              </li>
-            );
-          })}
-        </ol>
-        {editing ? (
-          <form
-            className="fb-addrow"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const name = newName.trim();
-              if (!name) return;
-              let id = '';
-              edit((d) => {
-                id = addWorkflow(d, name);
-              });
-              setNewName('');
-              editor().getState().toast(`Added ${name}. Open it to add blocks; use it as a block in another workflow.`);
-              void id;
-            }}
-          >
-            <input className="fb-input" value={newName} placeholder="New workflow name" aria-label="New workflow name" onChange={(e) => setNewName(e.target.value)} />
-            <Button small type="submit" disabled={!newName.trim()}>
-              + Add workflow
-            </Button>
-          </form>
-        ) : null}
+        <fieldset className="fb-lockset" disabled={!editing}>
+          <ProjectSettings doc={doc} />
+        </fieldset>
       </section>
 
       <section className="fb-card">
@@ -147,6 +73,116 @@ export function ProjectPage() {
         </div>
       </section>
     </div>
+  );
+}
+
+const names = (xs: string[]) => (xs.length > 2 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs.join(' and '));
+
+/** One of the two lists: the workflows people start (black), or the sub-workflows that only run
+ *  as a block (white). Each workflow is listed once; while editing, rename, reorder, switch
+ *  whether people can start it, add and delete. */
+function WorkflowSection({ started, editing }: { started: boolean; editing: boolean }) {
+  const doc = useEditor((s) => s.doc);
+  const [newName, setNewName] = useState('');
+  const lists = workflowLists(doc);
+  const items = started ? lists.started : lists.subs;
+  const all = doc.workflows.map((w) => w.id);
+  const ns = doc.harness.namespace ?? '';
+  return (
+    <section className="fb-card" aria-labelledby={started ? 'wf-started' : 'wf-subs'}>
+      <div className="x-cardhead">
+        <h3 id={started ? 'wf-started' : 'wf-subs'}>
+          <span className={`x-mono${started ? ' is-root' : ''}`} aria-hidden>
+            {started ? 'W' : 'S'}
+          </span>{' '}
+          {started ? 'Workflows' : 'Sub-workflows'}
+        </h3>
+        <span className="fb-note">{started ? 'People start these, each with its own command. One can also run as a block inside another workflow.' : 'These only run as a block inside another workflow. Let people start one on its own and it moves up.'}</span>
+      </div>
+      {items.length ? (
+        <ol className="fb-wflist">
+          {items.map((n) => {
+            const w = doc.workflows.find((x) => x.id === n.id)!;
+            const i = all.indexOf(n.id);
+            const why = cannotDeleteWorkflow(doc, n.id);
+            const noSwitch = cannotSwitchStart(doc, n.id);
+            return (
+              <li key={n.id}>
+                <span className={`x-mono${started ? ' is-root' : ''}${started && n.usedIn.length ? ' is-shared' : ''}`} aria-hidden>
+                  {monogram(n.name)}
+                </span>
+                <span className="x-main">
+                  {editing ? (
+                    <CommitInput value={w.name} ariaLabel={`Name of ${w.name}`} onCommit={(v) => v.trim() && edit((d) => void (d.workflows.find((x) => x.id === w.id)!.name = v.trim()))} />
+                  ) : (
+                    <a className="x-name" href={workflowHref(w.id)}>
+                      {w.name}
+                    </a>
+                  )}
+                  <span className="x-sub">
+                    {started ? (n.commands.length ? <code>{n.commands.map((c) => '/' + ns + c).join(' ')}</code> : 'No Trigger yet') : null}
+                    {started && n.usedIn.length ? ' · ' : null}
+                    {n.usedIn.length ? <>{started ? 'also a block in ' : 'A block in '}{names(n.usedIn)}</> : started ? null : <span className="x-warn">Not used by any workflow, so it never runs</span>}
+                    {' · '}
+                    {w.steps.length} block{w.steps.length === 1 ? '' : 's'}
+                  </span>
+                </span>
+                <span className="x-acts">
+                  <a className="fb-btn is-small" href={workflowHref(w.id)}>
+                    Open
+                  </a>
+                  {editing ? (
+                    <>
+                      <button type="button" className="fb-btn is-quiet is-small" disabled={!!noSwitch} title={noSwitch ?? (started ? 'Only run it as a block: its Trigger becomes "called" and its command goes away' : 'Let people start it on its own: its Trigger becomes a slash command; where it is a block, nothing changes')} onClick={() => edit((d) => setStartable(d, n.id, !started))}>
+                        {started ? 'Only as a block' : 'Let people start it'}
+                      </button>
+                      <button type="button" className="fb-btn is-quiet is-small" aria-label={`Move ${w.name} up`} disabled={i === 0} onClick={() => edit((d) => moveWorkflow(d, w.id, -1))}>
+                        ↑
+                      </button>
+                      <button type="button" className="fb-btn is-quiet is-small" aria-label={`Move ${w.name} down`} disabled={i === all.length - 1} onClick={() => edit((d) => moveWorkflow(d, w.id, 1))}>
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="fb-btn is-small is-danger"
+                        disabled={!!why}
+                        title={why ?? `Delete ${w.name}`}
+                        onClick={() => {
+                          edit((d) => removeWorkflow(d, w.id));
+                          editor().getState().toast(`Deleted ${w.name}`, true);
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </>
+                  ) : null}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      ) : (
+        <p className="fb-note">{started ? 'None yet: a project needs at least one workflow people can start.' : 'None yet. A sub-workflow is a part several workflows share.'}</p>
+      )}
+      {editing ? (
+        <form
+          className="fb-addrow"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const name = newName.trim();
+            if (!name) return;
+            edit((d) => void addWorkflow(d, name, started));
+            setNewName('');
+            editor().getState().toast(started ? `Added ${name}, with its own command.` : `Added ${name}. Use it as a block in a workflow.`);
+          }}
+        >
+          <input className="fb-input" value={newName} placeholder={started ? 'New workflow name' : 'New sub-workflow name'} aria-label={started ? 'New workflow name' : 'New sub-workflow name'} onChange={(e) => setNewName(e.target.value)} />
+          <Button small type="submit" disabled={!newName.trim()}>
+            {started ? '+ Add workflow' : '+ Add sub-workflow'}
+          </Button>
+        </form>
+      ) : null}
+    </section>
   );
 }
 

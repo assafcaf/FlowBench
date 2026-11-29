@@ -10,7 +10,9 @@ import {
   loadVersions,
   STORAGE_KEY,
   trackVersions,
-  VERSIONS_KEY,
+  versionsKey,
+  ensureHistory,
+  setVersionScope,
 } from "../../src/store/persist";
 
 const mem = new Map<string, string>();
@@ -40,30 +42,37 @@ describe("assistant draft", () => {
     expect(ed.getState().draft!.base).toBe(saved);
   });
 
-  it("Update keeps the draft and puts the old version aside; Discard goes back and keeps the draft", () => {
+  it("each Update saves the next version with everything since Edit; Discard saves nothing", () => {
     const ed = createEditor(exampleDoc());
-    trackVersions(ed);
     const saved = ed.getState().doc;
+    expect(ensureHistory(saved).map((v) => v.n)).toEqual([1]);
+    trackVersions(ed);
     ed.getState().startDraft();
-    ed.getState().applyAgent(renamed(saved, "v2"), "t1");
+    ed.getState().applyAgent(renamed(saved, "a"), "t1");
+    ed.getState().applyAgent(renamed(ed.getState().doc, "b"), "t2");
     ed.getState().commitDraft();
-    expect(ed.getState().draft).toBeNull();
-    expect(ed.getState().doc.harness.description).toBe("v2");
-    expect(loadVersions()[0]).toMatchObject({
-      note: "Before you applied the assistant's changes",
-      doc: { harness: { description: saved.harness.description } },
-    });
+    expect(loadVersions().map((v) => v.n)).toEqual([2, 1]);
+    expect(loadVersions()[0]!.doc.harness.description).toBe("b");
+    expect(loadVersions()[0]!.note).toBe("project settings");
 
-    const v2 = ed.getState().doc;
     ed.getState().startDraft();
-    ed.getState().applyAgent(renamed(v2, "v3"), "t2");
+    ed.getState().applyAgent(renamed(ed.getState().doc, "c"), "t3");
     ed.getState().discardDraft();
-    expect(ed.getState().doc).toBe(v2);
-    expect(loadVersions().map((v) => v.note)).toEqual([
-      "The assistant's draft you discarded",
-      "Before you applied the assistant's changes",
-    ]);
-    expect(loadVersions()[0]!.doc.harness.description).toBe("v3");
+    expect(loadVersions().map((v) => v.n)).toEqual([2, 1]);
+
+    ed.getState().startDraft();
+    ed.getState().commitDraft(); // nothing changed: no new version
+    expect(loadVersions().map((v) => v.n)).toEqual([2, 1]);
+  });
+
+  it("versions belong to a project", () => {
+    setVersionScope("a");
+    ensureHistory(exampleDoc());
+    setVersionScope("b");
+    expect(loadVersions()).toEqual([]);
+    setVersionScope("a");
+    expect(loadVersions().map((v) => v.n)).toEqual([1]);
+    setVersionScope("p1");
   });
 
   it("autosave writes the saved workflow and the draft apart; a reload restores both", async () => {
@@ -88,7 +97,7 @@ describe("assistant draft", () => {
     await tick();
     expect(mem.has(DRAFT_KEY)).toBe(false);
     expect(JSON.parse(mem.get(STORAGE_KEY)!).harness.description).toBe("draft");
-    expect(mem.has(VERSIONS_KEY)).toBe(false); // trackVersions is not installed here
+    expect(mem.has(versionsKey("p1"))).toBe(false); // trackVersions is not installed here
   });
 
   it("the app locks every change until Edit; undo never reaches past the saved workflow", () => {

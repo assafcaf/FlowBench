@@ -7,7 +7,7 @@ import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { editor } from './editor';
-import { keepVersion, loadDoc } from './persist';
+import { dropHistory, ensureHistory, loadDoc, loadVersions, setVersionScope } from './persist';
 import { slugify, uniqueName } from './ops';
 import { versions } from './versions';
 
@@ -69,6 +69,13 @@ function saveRegistry(r: Registry) {
   projects.setState({ current: r.current, items: r.items });
 }
 
+/** Point the versions at a project (v1 = what it holds when first seen). */
+export function openVersions(id: string, doc: WorkflowFile): void {
+  setVersionScope(id);
+  ensureHistory(doc);
+  versions.getState().set(loadVersions());
+}
+
 /** The saved file of a project (the open one: what the editor saved, not a draft). */
 export function projectDoc(id: string): WorkflowFile | undefined {
   const r = projects.getState();
@@ -128,6 +135,7 @@ export function openProject(id: string): void {
   write(slotKey(r.current), st.doc);
   saveRegistry({ current: id, items: r.items.map((p) => (p.id === r.current ? { ...p, updatedAt: Date.now() } : p)) });
   st.replace(next, true);
+  openVersions(id, next);
   st.navigate({ screen: 'project' });
 }
 
@@ -148,10 +156,10 @@ export function deleteProject(id: string): void {
   const r = projects.getState();
   if (id === r.current) return editor().getState().toast('Open another project before deleting this one.');
   const doc = read<WorkflowFile>(slotKey(id));
-  if (doc) versions.getState().set(keepVersion(doc, `Project ${doc.harness.name}, deleted`));
   write(slotKey(id), undefined);
+  dropHistory(id);
   saveRegistry({ current: r.current, items: r.items.filter((p) => p.id !== id) });
-  editor().getState().toast('Deleted the project. Its file is kept under Versions.');
+  editor().getState().toast(`Deleted ${doc?.harness.name ?? 'the project'} and its versions.`);
 }
 
 /** What a project holds, for its card. */

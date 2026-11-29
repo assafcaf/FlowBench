@@ -6,7 +6,7 @@ import { Routes } from './routes';
 import { createEditor, editor, installEditor, routeFromLocation } from './store/editor';
 import { autosave, loadSession, saveFile, trackVersions } from './store/persist';
 import { versions } from './store/versions';
-import { syncCurrentName } from './store/projects';
+import { openVersions, projects, syncCurrentName } from './store/projects';
 import { href, parseRoute } from './store/route';
 import { createDiagFeed, installDiagFeed } from './validate/diagnostics';
 import './ui/tokens.css';
@@ -20,6 +20,8 @@ installEditor(store);
 if (import.meta.env.DEV) (window as unknown as { __flowbench?: unknown }).__flowbench = { editor };
 installDiagFeed(createDiagFeed(store));
 autosave(store);
+// The open project's versions (v1 = what it holds the first time); each Update saves the next.
+openVersions(projects.getState().current, store.getState().draft?.base ?? store.getState().doc);
 trackVersions(store, (list) => versions.getState().set(list));
 // The open project's name follows its harness name.
 store.subscribe((s, p) => {

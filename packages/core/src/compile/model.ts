@@ -105,7 +105,10 @@ export interface WfInfo {
   ports: Map<Slug, StepPorts>;
   depth: Map<Slug, number>;
   skill: string;
+  /** Started from outside (a command, schedule or event), not run as a block. */
   isRoot: boolean;
+  /** A Workflow block runs it (it enters at its called Trigger). It may also be started. */
+  isCalled: boolean;
 }
 
 export interface PathRef {
@@ -161,13 +164,15 @@ export class Model {
         ports: workflowPorts(wf, lib),
         depth: this.fg.depth.get(id)!,
         skill: `${this.ns}${id}-run`,
-        isRoot: id === file.root,
+        isRoot: g.steps.some((s) => s.kind === 'trigger' && s.on !== 'called'),
+        isCalled: file.workflows.some((w) => w.steps.some((s) => s.kind === 'workflow' && s.workflow === id)),
       };
       this.wfs.push(info);
       this.byWf.set(id, info);
     }
-    // root first, then file order
-    this.wfs.sort((a, b) => (a.isRoot === b.isRoot ? 0 : a.isRoot ? -1 : 1));
+    // the main workflow first, then the other started workflows, then sub-workflows; file order within
+    const rank = (i: WfInfo) => (i.wf.id === file.root ? 0 : i.isRoot ? 1 : 2);
+    this.wfs.sort((a, b) => rank(a) - rank(b));
 
     const agentNames = new Set<string>();
     const skillNames = new Set<string>();

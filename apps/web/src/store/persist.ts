@@ -8,9 +8,15 @@ import type { Draft, EditorState } from './editor';
 export const STORAGE_KEY = 'flowbench.doc.v1';
 /** The open assistant draft, if any: `{doc, since}`. */
 export const DRAFT_KEY = 'flowbench.draft.v1';
-/** Earlier versions kept on Update, Discard and Open (newest first, at most VERSIONS_MAX). */
-export const VERSIONS_KEY = 'flowbench.versions.v1';
-export const VERSIONS_MAX = 20;
+/** A project's versions, one per Update (newest first, the last VERSIONS_MAX). The key carries
+ *  the open project's id (setVersionScope). */
+export const versionsKey = (project: string) => `flowbench.history.${project}.v1`;
+export const VERSIONS_MAX = 50;
+let scope = 'p1';
+/** Which project's versions loadVersions and recordVersion read and write. */
+export function setVersionScope(project: string): void {
+  scope = project;
+}
 
 /** The PAD-like example (fixtures/pad-like/workflow.json), loaded when nothing is saved. */
 export const exampleDoc = (): WorkflowFile => structuredClone(example as unknown as WorkflowFile);
@@ -75,42 +81,90 @@ export function autosave(store: StoreApi<EditorState>, delay = 300): () => void 
   });
 }
 
-/* ───────── earlier versions ───────── */
+/* ───────── versions ───────── */
 
+/** One saved state of the project. v1 is where it started; every Update makes the next one.
+ *  Edits inside a draft (Edit … Update) all land in the one version Update makes. */
 export interface SavedVersion {
   id: string;
-  /** When it was put aside (ms). */
+  /** Its number: v1, v2, … */
+  n: number;
+  /** When it was saved (ms). */
   at: number;
-  /** Why it was kept, in words ("Before the assistant's changes"). */
+  /** What changed from the version before, in words. */
   note: string;
   doc: WorkflowFile;
 }
 
 export function loadVersions(): SavedVersion[] {
-  const v = readJson(VERSIONS_KEY);
-  return Array.isArray(v) ? (v as SavedVersion[]).filter((x) => x && typeof x.id === 'string' && isDoc(x.doc)) : [];
+  const v = readJson(versionsKey(scope));
+  return Array.isArray(v) ? (v as SavedVersion[]).filter((x) => x && typeof x.id === 'string' && typeof x.n === 'number' && isDoc(x.doc)) : [];
 }
 
-/** Keep a version (newest first). Returns the new list. */
-export function keepVersion(doc: WorkflowFile, note: string, at = Date.now()): SavedVersion[] {
-  const list = [{ id: `${at}-${Math.random().toString(36).slice(2, 7)}`, at, note, doc }, ...loadVersions()].slice(0, VERSIONS_MAX);
-  writeJson(VERSIONS_KEY, list);
+/** Save the next version (newest first). Returns the new list. */
+export function recordVersion(doc: WorkflowFile, note: string, at = Date.now()): SavedVersion[] {
+  const old = loadVersions();
+  const n = (old[0]?.n ?? 0) + 1;
+  const list = [{ id: `${at}-${Math.random().toString(36).slice(2, 7)}`, n, at, note, doc }, ...old].slice(0, VERSIONS_MAX);
+  writeJson(versionsKey(scope), list);
   return list;
 }
 
+/** A project with no versions yet starts at v1: what it holds now. */
+export function ensureHistory(doc: WorkflowFile): SavedVersion[] {
+  const list = loadVersions();
+  return list.length ? list : recordVersion(doc, 'Starting point');
+}
+
+export function dropHistory(project: string): void {
+  writeJson(versionsKey(project), undefined);
+}
+
+/** What changed between two versions, in a few words: per workflow and for the Library. */
+export function changeSummary(a: WorkflowFile, b: WorkflowFile): string {
+  const parts: string[] = [];
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const ids = (xs: Array<{ id: string }>) => new Map(xs.map((x) => [x.id, JSON.stringify(x)]));
+  const aw = new Map(a.workflows.map((w) => [w.id, w]));
+  for (const w of b.workflows) {
+    const o = aw.get(w.id);
+    if (!o) {
+      parts.push(`added ${w.name}`);
+      continue;
+    }
+    const sa = ids(o.steps);
+    const sb = ids(w.steps);
+    let added = 0;
+    let changed = 0;
+    for (const [k, v] of sb) if (!sa.has(k)) added++;
+    else if (sa.get(k) !== v) changed++;
+    const removed = [...sa.keys()].filter((k) => !sb.has(k)).length;
+    const wires = JSON.stringify(o.connections) !== JSON.stringify(w.connections);
+    const bits = [added ? `+${plural(added, 'block')}` : '', removed ? `−${plural(removed, 'block')}` : '', changed ? `${plural(changed, 'block')} changed` : '', !added && !removed && !changed && wires ? 'connections' : '', o.name !== w.name ? 'renamed' : ''].filter(Boolean);
+    if (!bits.length && (o.description !== w.description || o.layout !== w.layout)) continue;
+    if (bits.length) parts.push(`${w.name}: ${bits.join(', ')}`);
+  }
+  for (const w of a.workflows) if (!b.workflows.some((x) => x.id === w.id)) parts.push(`deleted ${w.name}`);
+  let lib = 0;
+  for (const k of Object.keys(b.library) as Array<keyof WorkflowFile['library']>) {
+    const la = new Map((a.library[k] ?? []).map((e) => [e.name, JSON.stringify(e)]));
+    const lb = new Map((b.library[k] ?? []).map((e) => [e.name, JSON.stringify(e)]));
+    for (const [n, v] of lb) if (la.get(n) !== v) lib++;
+    for (const n of la.keys()) if (!lb.has(n)) lib++;
+  }
+  if (lib) parts.push(`Library: ${plural(lib, 'entry')}`.replace('entrys', 'entries'));
+  if (JSON.stringify(a.harness) !== JSON.stringify(b.harness) || JSON.stringify(a.params) !== JSON.stringify(b.params)) parts.push('project settings');
+  return parts.length ? parts.join(' · ') : 'Layout only';
+}
+
 /**
- * Keeps the version a change replaces: the saved workflow when a draft is applied (Update), the
- * draft when it is discarded, the open workflow when a file or the example replaces it.
- * `onKeep` lets the UI refresh its list.
+ * Update saves the next version: everything changed since Edit, in one. Discard saves nothing
+ * (the saved workflow is still the latest version). `onKeep` lets the UI refresh its list.
  */
 export function trackVersions(store: StoreApi<EditorState>, onKeep: (list: SavedVersion[]) => void = () => {}): () => void {
   return store.subscribe((st, prev) => {
     const was = prev.draft;
-    if (was && !st.draft) {
-      if (st.doc === was.base) onKeep(keepVersion(prev.doc, "The assistant's draft you discarded"));
-      else if (st.doc === prev.doc) onKeep(keepVersion(was.base, "Before you applied the assistant's changes"));
-      else onKeep(keepVersion(was.base, 'Before you opened another workflow'));
-    }
+    if (was && !st.draft && st.doc === prev.doc && st.doc !== was.base) onKeep(recordVersion(st.doc, changeSummary(was.base, st.doc)));
   });
 }
 

@@ -38,12 +38,12 @@ All: **id** (slug, unique in the workflow), **kind**, **name**, description, inp
 
 | kind | Is | Own fields | Ports |
 |---|---|---|---|
-| trigger | where a flow starts; root = slash command | **on** (manual, called, schedule, event), command, argumentHint | outputs only |
+| trigger | where a flow starts; manual = a slash command people run (any workflow; the main one must be), called = only as a block | **on** (manual, called, schedule, event), command, argumentHint | outputs only |
 | agent | Agent step: a Library agent doing a task | **agent, task**, doneWhen [{text, judgedBy}], limits, canAskHuman, peers, rules, skills | authored |
 | script | runs a Library script, no session | **script**, args (`{{in.p}}` `{{out.p}}`), writes, timeoutSeconds | authored |
 | check | Script · pass/fail: exit 0 → `pass`, else `fail` | **script**, args, timeoutSeconds | fixed: `in` → `pass` (same type), `fail` (`report` if the Library has it) |
 | gate | a human decision in the session | **question**, decisions (default approve, reject), approvers | inputs authored; each decision is an output |
-| workflow | a nested workflow as one block | **workflow** (id) | = the nested `called` Trigger's outputs and End inputs |
+| workflow | a nested workflow as one block | **workflow** (id) | = the nested workflow's one Trigger's outputs and End inputs (the block enters there; a manual Trigger means people can also run it alone) |
 | end | where a flow finishes | result (success, failure, cancelled), deliver | inputs only |
 
 `doneWhen.judgedBy` names a check or gate that comes **after** the step. You may name it before
@@ -130,3 +130,4 @@ reads it with `bash .flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
 | F8 | a check with `pass` or `fail` unconnected | connect both |
 | F18 (warning) | a step run per item writes to a path without `{item}` | add `{item}` to the artifact path |
 | F19 (warning) | a script body only runs a file the harness does not carry | paste that file's content into the body |
+| F20 (warning) | a sub-workflow (called Trigger) that no workflow uses | use it as a block, make its Trigger manual, or delete it |

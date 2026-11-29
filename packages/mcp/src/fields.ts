@@ -76,7 +76,7 @@ export const FIELD_DOCS: Record<string, string> = {
   'step.inputs': '[{name, artifact, required?}]. Authored on agent, script, gate and end blocks.',
   'step.outputs': '[{name, artifact}]. Authored on trigger, agent and script blocks.',
   'step.reads': 'Artifact types read for context only (never start the step).',
-  'trigger.on': 'manual (slash command, root), called (start of a nested workflow), schedule/event (compile as manual, with a warning).',
+  'trigger.on': 'manual (people start it: a slash command; any workflow, the main one must be started), called (only runs as a block, never alone), schedule/event (compile as manual, with a warning). A workflow used as a block has one Trigger: the block enters there whatever `on` says, so a manual one can also run as a block.',
   'trigger.command': 'Slash command; default = step id (root only).',
   'trigger.argumentHint': 'e.g. "<bug report>".',
   'trigger.schedule': 'Kept for later versions; prose only.',
@@ -99,7 +99,7 @@ export const FIELD_DOCS: Record<string, string> = {
   'gate.question': 'What the human is asked, shown with the input artifacts.',
   'gate.decisions': 'Default ["approve", "reject"]; port names (e.g. "not-merged"); each is an output port carrying the input\'s type. Each needs exactly one connection.',
   'gate.approvers': 'Names baked into prose; default whoever runs it.',
-  'workflow-step.workflow': 'Id of the nested workflow; ports = its called Trigger\'s outputs and its Ends\' inputs (synced by the tools).',
+  'workflow-step.workflow': 'Id of the nested workflow; ports = its Trigger\'s outputs and its Ends\' inputs (synced by the tools).',
   'end.result': 'success (default), failure or cancelled.',
   'end.deliver': 'What the run hands back, in words.',
 

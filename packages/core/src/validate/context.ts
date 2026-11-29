@@ -69,8 +69,15 @@ export class Ctx {
     return this.ports.get(wf.id)?.get(stepId);
   }
 
+  /** The main workflow (`root`): the one the file opens on; people start it. */
   isRoot(wf: Workflow): boolean {
     return wf.id === this.file.root;
+  }
+
+  /** Whether some Workflow block runs this workflow: then it is a sub-workflow. */
+  usedAsBlock(id: string): boolean {
+    for (const g of this.fg.graphs.values()) if (g.steps.some((s) => s.kind === 'workflow' && s.workflow === id)) return true;
+    return false;
   }
 
   report(rule: RuleId, at: DiagnosticTarget, message: string, fix?: Diagnostic['fix']): void {

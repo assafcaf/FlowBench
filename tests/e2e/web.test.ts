@@ -184,7 +184,7 @@ function deepDoc(): string {
 }
 
 describe.skipIf(!pw)('sidebar workflow tree', () => {
-  it('folded on the canvas: one Workflows button whose flyout names every workflow; the breadcrumb is the full path', async () => {
+  it('folded on the canvas: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
     const browser = await pw!.chromium.launch();
     const errors: string[] = [];
     try {
@@ -208,7 +208,8 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       const pop = p.locator('.fb-wfpop');
       await pop.waitFor();
       const names = await pop.locator('.x-wf .x-t').allTextContents();
-      expect(names).toEqual(['Spec to tested change', 'Build', 'Wave', 'Owner queue', 'Owner queue']);
+      // each workflow once: the one people start, then the sub-workflows
+      expect(names).toEqual(['Spec to tested change', 'Build', 'Wave', 'Owner queue']);
       expect(await pop.locator('a[aria-current="page"] .x-t').textContent()).toBe('Owner queue');
       expect(await p.evaluate(() => document.activeElement?.closest('.fb-wfpop') !== null)).toBe(true);
       await p.keyboard.press('Escape');
@@ -265,9 +266,8 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
 
         await p.goto(base);
         await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
-        await p.goto(base + '#/workflow/ship');
-        await p.waitForSelector('.fb-block[data-step="approve-spec"]');
-        // the targets live in the root workflow's settings (nothing selected), behind ✎ Edit
+        // the targets are the project's settings (Project page), behind ✎ Edit
+        await p.goto(base + '#/project');
         await p.click('.fb-head button:has-text("✎ Edit")');
         const targets = p.locator('.fb-targets');
         await targets.waitFor();

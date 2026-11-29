@@ -4,6 +4,7 @@ import { createContext, useContext, type ReactNode } from 'react';
 import { editor, type PickerRequest } from '../store/editor';
 import { stepOf } from '../store/ops';
 import { Chip, type ChipProps } from '../ui/Chip';
+import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon } from '../ui/Icon';
 
@@ -33,25 +34,41 @@ export function pickThen(req: PickerRequest): void {
   editThen(() => editor().getState().pick(req));
 }
 
-/** A chip with a remove button that shows on hover or focus. */
-export function RemovableChip({ onRemove, ...chip }: ChipProps & { onRemove: () => void }) {
+/** The one remove control: a quiet × that shows on hover or focus, after the thing it removes. */
+export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <Button kind="quiet" size="md" icon className="x-rm" aria-label={label} onClick={onClick}>
+      <Icon name="close" size={14} />
+    </Button>
+  );
+}
+
+/** Any reference (a Chip or a StepChip) with a remove control. */
+export function Removable({ children, label, onRemove }: { children: ReactNode; label: string; onRemove: () => void }) {
   return (
     <span className="fb-rmchip">
-      <Chip {...chip} />
-      <button type="button" className="x-rm" aria-label={`Remove ${chip.name}`} onClick={onRemove}>
-        <Icon name="close" size={14} />
-      </button>
+      {children}
+      <RemoveButton label={label} onClick={onRemove} />
     </span>
   );
 }
 
-/** The one "Add" style: a plain text button, verb + noun, an ellipsis when it opens a picker. */
+/** A chip with a remove control. */
+export function RemovableChip({ onRemove, ...chip }: ChipProps & { onRemove: () => void }) {
+  return (
+    <Removable label={`Remove ${chip.name}`} onRemove={onRemove}>
+      <Chip {...chip} />
+    </Removable>
+  );
+}
+
+/** The one "Add" style: a quiet text button, verb + noun, an ellipsis when it opens a picker. */
 export function AddButton({ children, onClick, label }: { children: ReactNode; onClick: () => void; label?: string }) {
   return (
-    <button type="button" className="fb-btn is-quiet is-small fb-addt" onClick={onClick} aria-label={label}>
+    <Button kind="quiet" size="md" className="fb-addt" onClick={onClick} aria-label={label}>
       <Icon name="add" size={14} />
       {children}
-    </button>
+    </Button>
   );
 }
 

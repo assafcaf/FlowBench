@@ -292,6 +292,15 @@ describe('picker', () => {
     expect(pickOptions(doc, 'ship', { kind: 'workflow' }).map((o) => o.value)).toEqual(['build']);
     expect(pickOptions(doc, 'ship', { kind: 'step', steps: ['approve-spec'] })[0]).toMatchObject({ label: 'Approve spec', group: 'This workflow' });
   });
+
+  it('picking an agent for a step: takes → gives per agent, the current one first and marked', () => {
+    const opts = pickOptions(doc, 'ship', { kind: 'agent' }, '', 'plan');
+    expect(opts[0]).toMatchObject({ value: 'planner', current: true, chosen: false });
+    expect(opts[0]!.takes).toContain('spec');
+    const writer = opts.find((o) => o.value === 'spec-writer')!;
+    expect(writer.gives).toEqual(['spec']);
+    expect(writer.fits).toBe(false);
+  });
 });
 
 describe('validate in the browser', () => {

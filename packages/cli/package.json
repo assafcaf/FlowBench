@@ -1,6 +1,7 @@
 {
   "name": "@flowbench/cli",
   "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "type": "module",
   "description": "The flowbench command: validate, compile, dress, undress, diff (the only package that touches disk)",

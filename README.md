@@ -307,3 +307,20 @@ leaves the server out; a static build (`vite build`) has none, and the panel say
 - [04 · Architecture](docs/04-architecture.md): format, rules, compile, dress, CLI, tests
 - [05 · Tasks](docs/05-tasks.json)
 - [fb.sh contract](docs/fb-sh-contract.md)
+
+## License
+
+FlowBench is **source-available** under the [PolyForm Noncommercial License 1.0.0](LICENSE.md).
+
+- **Free for non-commercial use:** personal projects, study, research, hobby work, and use by
+  schools, charities, public bodies and other non-profits. You may use, change and share it for
+  those purposes, keeping the license and its `Required Notice` line.
+- **Commercial use** (inside a company, in a paid product or service) needs a separate commercial
+  license. To ask for one, open an issue or contact the owner through
+  [github.com/assafcaf](https://github.com/assafcaf).
+
+This is not an OSI "open source" license, because it does not allow commercial use. The copyright
+holder keeps the right to offer commercial licenses, and to license future versions differently.
+
+**Contributing:** by sending a contribution (a pull request, a patch), you agree that it can be
+distributed under this license and under the commercial licenses the owner offers.

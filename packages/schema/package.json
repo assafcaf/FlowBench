@@ -1,6 +1,7 @@
 {
   "name": "@flowbench/schema",
   "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "type": "module",
   "description": "The flowbench.workflow/v1 contract: TS types, zod schema, JSON Schema, parseWorkflow",

@@ -1,6 +1,7 @@
 {
   "name": "@flowbench/studio",
   "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "type": "module",
   "description": "The local server behind the editor's agent panel: an Agent Client Protocol client that runs Claude Code, Codex or Gemini CLI with the flowbench tools on the open workflow",

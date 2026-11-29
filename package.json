@@ -2,6 +2,7 @@
   "name": "flowbench-compiler",
   "private": true,
   "version": "0.0.0",
+  "license": "SEE LICENSE IN LICENSE.md",
   "type": "module",
   "description": "Compile a FlowBench workflow into a Claude Code harness and dress repositories with it",
   "engines": {

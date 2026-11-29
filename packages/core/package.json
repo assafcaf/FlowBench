@@ -1,6 +1,7 @@
 {
   "name": "@flowbench/core",
   "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "type": "module",
   "description": "Pure FlowBench core: validate, compile, dress planning (no fs, no clock, no randomness)",

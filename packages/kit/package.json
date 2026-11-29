@@ -1,6 +1,7 @@
 {
   "name": "@flowbench/kit",
   "version": "0.4.0",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "type": "module",
   "description": "The fixed runtime kit shipped in every compiled harness: fb.sh, install.sh, uninstall.sh and the bundled dresser",

@@ -1,6 +1,7 @@
 {
   "name": "@flowbench/web",
   "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "type": "module",
   "description": "FlowBench web app: Library, workflow canvas, inspector, Validate drawer; core runs in the browser",

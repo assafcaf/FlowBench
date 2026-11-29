@@ -8,7 +8,7 @@ import { useEffect, useRef } from 'react';
 import { deleteSelection } from '../canvas/actions';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
-import { Segmented } from '../ui/controls';
+import { Tabs } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { ICON } from '../ui/icons';
 import { STEP } from '../ui/types';
@@ -140,17 +140,19 @@ export function Inspector() {
         ) : null}
       </header>
       <div className="x-tabs">
-        <Segmented
+        <Tabs
+          id="insp"
+          small
           label="Inspector tab"
           value={tab}
           onChange={(v) => editor().getState().setUi({ inspectorTab: v })}
-          options={[
+          items={[
             { value: 'details', label: 'Details' },
             { value: 'problems', label: <span className={nErr ? 'x-tab-err' : ''}>Problems ({probs.length})</span> },
           ]}
         />
       </div>
-      <div className="x-body" ref={body} {...lockGuard(!editing && tab === 'details')}>
+      <div className="x-body" role="tabpanel" id="insp-panel" aria-labelledby={`insp-tab-${tab}`} ref={body} {...lockGuard(!editing && tab === 'details')}>
         {!editing && tab === 'details' ? <LockedBar panel={body} /> : null}
         {tab === 'details' && probs.length > 0 && (step || conn) ? (
           <button type="button" className={`fb-callout is-btn ${nErr ? 'is-err' : 'is-warn'}`} onClick={() => editor().getState().setUi({ inspectorTab: 'problems' })}>

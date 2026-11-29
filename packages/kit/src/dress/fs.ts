@@ -11,10 +11,13 @@ import {
   BASE_DIR,
   CLAUDE_MD_PATH,
   GITIGNORE_PATH,
+  LEGACY_BASE_DIR,
   LOCK_PATH,
   NEW_SUFFIX,
   SETTINGS_PATH,
   baseCopies,
+  baseKeyOf,
+  basePath,
   lockChanged,
   sha256Hex,
 } from '@flowbench/core';
@@ -162,10 +165,24 @@ export function readTarget(target: string, harness?: FileTree): TargetSnapshot {
     const c = readIf(join(target, p));
     if (c !== undefined) files[p] = c;
   }
+  // base copies: `.claude/flowbench/base/<path>.base`; a dress before kit 0.2.0 kept them as
+  // `.claude/flowbench.base/<path>` (read here, removed by the next apply)
   const base: Record<string, string> = {};
+  const legacyRoot = join(target, LEGACY_BASE_DIR);
+  if (existsSync(legacyRoot)) for (const p of walk(legacyRoot)) base[p] = readText(join(legacyRoot, p));
   const baseRoot = join(target, BASE_DIR);
-  if (existsSync(baseRoot)) for (const p of walk(baseRoot)) base[p] = readText(join(baseRoot, p));
+  if (existsSync(baseRoot))
+    for (const rel of walk(baseRoot)) {
+      const p = baseKeyOf(rel);
+      if (p !== undefined) base[p] = readText(join(baseRoot, rel));
+    }
   return { ...(lock ? { lock } : {}), files, base, git: gitState(target) };
+}
+
+/** True when the target still has base copies in the pre-0.2.0 place, so an apply is due even
+ *  when the plan writes nothing else. */
+export function hasLegacyBase(target: string): boolean {
+  return existsSync(join(target, LEGACY_BASE_DIR));
 }
 
 /* ───────────── apply ───────────── */
@@ -220,10 +237,20 @@ export function applyPlan(target: string, plan: DressPlan, snapshot: TargetSnaps
     }
   }
   const b = baseCopies(harness, snapshot, plan);
-  for (const [p, c] of Object.entries(b.write)) writeAtomic(join(target, BASE_DIR + p), c, 0o644);
+  const legacy = join(target, LEGACY_BASE_DIR);
+  if (existsSync(legacy)) {
+    // move every kept legacy copy to its new place (baseCopies only writes what changed)
+    for (const p of walk(legacy)) {
+      if (b.remove.includes(p) || Object.hasOwn(b.write, p)) continue;
+      writeAtomic(join(target, basePath(p)), readText(join(legacy, p)), 0o644);
+    }
+    rmSync(legacy, { recursive: true, force: true });
+    removed.push(LEGACY_BASE_DIR.slice(0, -1)); // prunes .claude when nothing else is left
+  }
+  for (const [p, c] of Object.entries(b.write)) writeAtomic(join(target, basePath(p)), c, 0o644);
   for (const p of b.remove) {
-    rmSync(join(target, BASE_DIR + p), { force: true });
-    removed.push(BASE_DIR + p);
+    rmSync(join(target, basePath(p)), { force: true });
+    removed.push(basePath(p));
   }
   if (harness) {
     if (lockChanged(plan, snapshot)) {

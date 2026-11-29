@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TargetSnapshot } from '@flowbench/schema';
-import { blockBegin, blockEnd, diffTrees, planDress, planIsNoop, planUndress, sha256Hex } from '../../src/index.js';
+import { BASE_DIR, LEGACY_BASE_DIR, baseKeyOf, basePath, blockBegin, blockEnd, diffTrees, planDress, planIsNoop, planUndress, sha256Hex } from '../../src/index.js';
 import { actions, apply, repo, tree } from './helpers.js';
 
 const A = '.claude/agents/planner.md';
@@ -322,5 +322,19 @@ describe('diffTrees', () => {
     expect(d.same).toBe(false);
     expect(diffTrees(a, a).same).toBe(true);
     expect(diffTrees(undefined, a).summary.added).toBe(a.files.length);
+  });
+});
+
+describe('base copy paths', () => {
+  it('live under .claude/flowbench/base/ with a .base suffix, so Claude Code never loads them', () => {
+    expect(BASE_DIR).toBe('.claude/flowbench/base/');
+    expect(basePath('.claude/skills/ship/SKILL.md')).toBe('.claude/flowbench/base/.claude/skills/ship/SKILL.md.base');
+    expect(basePath('.claude/settings.json')).toBe('.claude/flowbench/base/.claude/settings.json.base');
+    for (const p of ['.claude/agents/planner.md', '.claude/skills/ship/SKILL.md', '.claude/commands/ship.md', '.claude/settings.json'])
+      expect(basePath(p)).not.toMatch(/\.(md|json)$/);
+    expect(baseKeyOf('.claude/agents/planner.md.base')).toBe('.claude/agents/planner.md');
+    expect(baseKeyOf('.claude/agents/planner.md')).toBeUndefined();
+    expect(baseKeyOf('.base')).toBeUndefined();
+    expect(LEGACY_BASE_DIR).toBe('.claude/flowbench.base/');
   });
 });

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { planDress, planIsNoop, planUndress } from '@flowbench/core';
 import type { DressOptions, DressPlan } from '@flowbench/schema';
-import { applyPlan, readHarness, readTarget } from './fs.js';
+import { applyPlan, hasLegacyBase, readHarness, readTarget } from './fs.js';
 
 const USAGE = `Usage:
   install.sh   [<target repo>] [--apply] [--force] [--allow-dirty] [--no-git] [--set name=value]... [--json]
@@ -54,41 +54,58 @@ function fail(msg: string, code = 2): never {
   process.exit(code);
 }
 
+const OPTIONS = {
+  apply: { type: 'boolean' },
+  'dry-run': { type: 'boolean' },
+  force: { type: 'boolean' },
+  'allow-dirty': { type: 'boolean' },
+  'no-git': { type: 'boolean' },
+  json: { type: 'boolean' },
+  set: { type: 'string', multiple: true },
+  harness: { type: 'string' },
+  help: { type: 'boolean', short: 'h' },
+} as const;
+
+/** The options each mode takes; any other one is a usage error (exit 2). */
+const ALLOWED: Record<'dress' | 'undress', ReadonlyArray<keyof typeof OPTIONS>> = {
+  dress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'json', 'set', 'harness', 'help'],
+  undress: ['apply', 'dry-run', 'force', 'json', 'help'],
+};
+
+const SCRIPT = { dress: 'install.sh', undress: 'uninstall.sh' } as const;
+
 function main(argv: string[]): number {
   const [mode, ...rest] = argv;
   if (mode !== 'dress' && mode !== 'undress') fail(USAGE);
+  const me = SCRIPT[mode];
+  const known = ALLOWED[mode].filter((k) => k !== 'harness' && k !== 'help').map((k) => (k === 'set' ? '--set name=value' : `--${k}`)).join(' ');
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i]!;
+    if (a === '--') break;
+    if (!a.startsWith('-') || a === '-') continue;
+    const name = a.startsWith('--') ? a.slice(2).split('=')[0]! : a === '-h' ? 'help' : a;
+    if (!(ALLOWED[mode] as readonly string[]).includes(name))
+      fail(`${me}: unknown option "${a}". It takes: ${known}.\n\n${USAGE}`);
+    if (OPTIONS[name as keyof typeof OPTIONS].type === 'string' && !a.includes('=')) i++; // its value
+  }
   let parsed;
   try {
-    parsed = parseArgs({
-      args: rest,
-      allowPositionals: true,
-      options: {
-        apply: { type: 'boolean' },
-        'dry-run': { type: 'boolean' },
-        force: { type: 'boolean' },
-        'allow-dirty': { type: 'boolean' },
-        'no-git': { type: 'boolean' },
-        json: { type: 'boolean' },
-        set: { type: 'string', multiple: true },
-        harness: { type: 'string' },
-        help: { type: 'boolean', short: 'h' },
-      },
-    });
+    parsed = parseArgs({ args: rest, allowPositionals: true, strict: true, options: OPTIONS });
   } catch (e) {
-    fail(`${(e as Error).message}\n\n${USAGE}`);
+    fail(`${me}: ${(e as Error).message}\n\n${USAGE}`);
   }
   const { values: o, positionals } = parsed;
   if (o.help) {
     console.log(USAGE);
     return 0;
   }
-  if (positionals.length > 1) fail(`Give one target repo, not ${positionals.length}.\n\n${USAGE}`);
+  if (positionals.length > 1) fail(`${me}: give one target repo, not ${positionals.length}: ${positionals.join(' ')}.\n\n${USAGE}`);
   const target = resolve(positionals[0] ?? '.');
-  if (!existsSync(target) || !statSync(target).isDirectory()) fail(`${target} is not a folder.`);
+  if (!existsSync(target) || !statSync(target).isDirectory()) fail(`${me}: ${target} is not a folder.`);
   const set: Record<string, string> = {};
   for (const kv of o.set ?? []) {
     const i = kv.indexOf('=');
-    if (i < 1) fail(`--set needs name=value, got "${kv}".`);
+    if (i < 1) fail(`${me}: --set needs name=value, got "${kv}".`);
     set[kv.slice(0, i)] = kv.slice(i + 1);
   }
   const apply = !!o.apply && !o['dry-run'];
@@ -119,7 +136,7 @@ function main(argv: string[]): number {
     if (!o.json) console.log('Nothing was written.');
     return 1;
   }
-  const noop = planIsNoop(plan, snapshot, harness);
+  const noop = planIsNoop(plan, snapshot, harness) && !hasLegacyBase(target);
   if (!apply) {
     if (!o.json)
       console.log(noop ? 'Nothing to do.' : `Dry run: nothing was written. Run again with --apply to ${mode === 'dress' ? 'dress' : 'undress'} ${target}.`);

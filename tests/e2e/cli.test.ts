@@ -184,6 +184,7 @@ describe('SC8 undress', () => {
     expect(read(dir, SETTINGS)).toBe(USER_SETTINGS);
     expect(read(dir, 'CLAUDE.md')).toBe(USER_CLAUDE_MD);
     expect(existsSync(join(dir, '.claude/flowbench.base'))).toBe(false);
+    expect(existsSync(join(dir, '.claude/flowbench/base'))).toBe(false);
   });
 
   it('after a v1 → v2 upgrade, only the file the user edited is reported and kept', () => {

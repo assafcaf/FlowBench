@@ -7,12 +7,16 @@
  *   the file when the step has no content (undress --force); skip, keep, orphan and conflict
  *   write nothing. A conflict on an edited file comes with a `create` step for
  *   `<path>.flowbench-new` holding the new version.
- * - base copies: `baseCopies(harness, target, plan)` says which `.claude/flowbench.base/<path>`
- *   files to write and remove (always the harness version of a managed file, never a merge).
+ * - base copies: `baseCopies(harness, target, plan)` says which base copies to write and remove
+ *   (always the harness version of a managed file, never a merge). A base copy of `<path>` is
+ *   stored at `basePath(<path>)` = `.claude/flowbench/base/<path>.base`: the `.base` suffix keeps
+ *   Claude Code from loading a copy of a skill, agent or command as a second one. Older dresses
+ *   kept them in `LEGACY_BASE_DIR` (`.claude/flowbench.base/<path>`); appliers read both and
+ *   remove the legacy folder.
  * - the lock (`LOCK_PATH`) last, and only when `lockChanged(plan, target)`; undress removes it.
  *
  * - the pre-dress settings.json: the first dress that adds entries to an existing
- *   `.claude/settings.json` keeps its original bytes at `BASE_DIR + SETTINGS_PATH`; undress
+ *   `.claude/settings.json` keeps its original bytes at `basePath(SETTINGS_PATH)`; undress
  *   restores those bytes when the result equals them as JSON (only the format would differ).
  *
  * Lock sha256 of a managed file = the sha256 of the harness version (= its base copy), so a
@@ -48,7 +52,21 @@ import {
 } from './text.js';
 
 export const LOCK_PATH = '.claude/flowbench.lock.json';
-export const BASE_DIR = '.claude/flowbench.base/';
+export const BASE_DIR = '.claude/flowbench/base/';
+export const BASE_SUFFIX = '.base';
+/** Where dresses before kit 0.2.0 kept base copies (no suffix). Read on upgrade, then removed. */
+export const LEGACY_BASE_DIR = '.claude/flowbench.base/';
+
+/** Target-relative path of the base copy of `path`. */
+export function basePath(path: string): string {
+  return BASE_DIR + path + BASE_SUFFIX;
+}
+
+/** The target path a file under `BASE_DIR` is the base copy of (`rel` is relative to BASE_DIR);
+ *  `undefined` for a file that is not a base copy. */
+export function baseKeyOf(rel: string): string | undefined {
+  return rel.endsWith(BASE_SUFFIX) && rel.length > BASE_SUFFIX.length ? rel.slice(0, -BASE_SUFFIX.length) : undefined;
+}
 export const SETTINGS_PATH = '.claude/settings.json';
 export const CLAUDE_MD_PATH = 'CLAUDE.md';
 export const GITIGNORE_PATH = '.gitignore';
@@ -422,7 +440,7 @@ export function planUndress(target: TargetSnapshot, opts: DressOptions = {}): Dr
 
 /* ════════════════════════════ helpers for the applier ════════════════════════════ */
 
-/** Base copies to write (target path → content, stored at `BASE_DIR + path`) and to remove.
+/** Base copies to write (target path → content, stored at `basePath(path)`) and to remove.
  *  Pass `undefined` for an undress plan: every base copy is removed. */
 export function baseCopies(
   harness: FileTree | undefined,

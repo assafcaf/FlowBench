@@ -243,7 +243,7 @@ config.env, lock hashes of managed files, `.work/` ignored; ends `PREFLIGHT OK` 
 `planDress(harness: FileTree, target: TargetSnapshot, opts: DressOptions) → DressPlan` and `planUndress(target, opts)`
 are pure (core/src/dress; types in types.ts §5). The CLI and `bin/dress.mjs` read the snapshot from disk, call the
 planner, print the plan, and on apply write each file via temp + rename, base copies to
-`.claude/flowbench.base/<path>`, and the lock **last**.
+`.claude/flowbench/base/<path>.base`, and the lock **last**.
 
 Blockers (nothing written): target not a git repo (`--no-git` overrides); a touched path is dirty
 (`--allow-dirty`); the lock names a different harness ("undress first"); `settings.json` is not JSON.

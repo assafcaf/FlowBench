@@ -5,7 +5,7 @@
 import { resolve } from 'node:path';
 import { compile, diffTrees, hasErrors, planDress, planIsNoop, planUndress, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
-import { applyPlan, readTarget } from '@flowbench/kit/node';
+import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { Diagnostic, DressOptions, FileTree } from '@flowbench/schema';
 import { USAGE, UsageError, parseCommand, type Command } from './args.js';
 import { COMPILER_VERSION, InputError, isDir, loadTree, readWorkflow, writeTree } from './disk.js';
@@ -112,7 +112,7 @@ function exec(c: Command, io: IO): number {
         say('Nothing was written.');
         return 1;
       }
-      const noop = planIsNoop(plan, snapshot, harness);
+      const noop = planIsNoop(plan, snapshot, harness) && !hasLegacyBase(target);
       if (noop) {
         say(`Nothing to do: ${c.target} is already ${c.cmd === 'dress' ? `dressed with ${plan.harness.name} ${plan.harness.version}` : 'undressed'}.`);
         return conflicts ? 1 : 0;

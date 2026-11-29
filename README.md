@@ -66,7 +66,7 @@ ship-0.1.0/
 Dress is a dry run unless you pass `--apply`. Nothing is written when there is a blocker: the target
 is not a git repo, a file it would touch has uncommitted changes, it is dressed with another
 harness, or `settings.json` is not valid JSON. The lock (`.claude/flowbench.lock.json`) is written
-last; base copies of what was written live in `.claude/flowbench.base/`.
+last; base copies of what was written live in `.claude/flowbench/base/<path>.base` (the suffix keeps Claude Code from loading them).
 
 | File | First dress | Re-dress / upgrade | Undress |
 |---|---|---|---|

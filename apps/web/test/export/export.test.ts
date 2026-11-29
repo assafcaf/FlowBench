@@ -90,7 +90,7 @@ describe('dress plan', () => {
     const repo: Record<string, string> = { '.git/HEAD': 'x', '.claude/flowbench.lock.json': JSON.stringify(first.lock) };
     for (const s of first.steps) if (s.content !== undefined) {
       repo[s.path] = s.content;
-      repo['.claude/flowbench.base/' + s.path] = s.content;
+      repo['.claude/flowbench/base/' + s.path + '.base'] = s.content;
     }
     const snap = await snapshotFromDir(fakeDir(repo), tree);
     expect(snap.lock?.harness.hash).toBe(tree.hash);

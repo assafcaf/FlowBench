@@ -1,81 +1,173 @@
-/** fb.sh behaviour (docs/fb-sh-contract.md), run in temp git repos. */
-import { existsSync, readFileSync } from 'node:fs';
+/** fb.sh behaviour (docs/fb-sh-contract.md, v2), run in temp git repos with a hand-made manifest. */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import type { FileTree } from '@flowbench/schema';
+import { afterAll, describe, expect, it } from 'vitest';
 import { KIT } from '../src/index.js';
-import { FB, cleanTemps, fb, git, gitRepo, padTree, run, writeFile } from './helpers.js';
+import { FB, cleanTemps, fb, git, gitRepo, run, writeFile } from './helpers.js';
 
-let tree: FileTree;
-beforeAll(() => {
-  tree = padTree();
-});
 afterAll(cleanTemps);
 
-const content = (path: string) => tree.files.find((f) => f.path === path)!.content;
+/** A manifest shaped like the compiled one: two workflows, two gates, three loops, scripts. */
+const MANIFEST = {
+  format: 'flowbench.manifest/v1',
+  harness: { name: 'ship', version: '0.1.0' },
+  runDir: '.work/runs/{run}',
+  entries: [{ trigger: 'start', command: '/ship', skill: 'ship', workflow: 'ship' }],
+  workflows: [
+    {
+      id: 'ship',
+      steps: [
+        { id: 'start', kind: 'trigger' },
+        { id: 'spec', kind: 'agent' },
+        { id: 'approve-spec', kind: 'gate' },
+        { id: 'plan', kind: 'agent' },
+        { id: 'build', kind: 'workflow' },
+        { id: 'approve-change', kind: 'gate' },
+        { id: 'done', kind: 'end' },
+      ],
+      loops: [
+        { connection: 'r4', from: 'approve-spec', to: 'spec', maxAttempts: 3 },
+        { connection: 'r11', from: 'approve-change', to: 'build', maxAttempts: 2 },
+      ],
+      gates: [
+        { step: 'approve-spec', decisions: [{ decision: 'approve', connection: 'r3', to: 'plan' }, { decision: 'reject', connection: 'r4', to: 'spec' }] },
+        // an explicit "advances" wins over the loop rule
+        { step: 'approve-change', decisions: [{ decision: 'ship', connection: 'r10', to: 'done', advances: true }, { decision: 'hold', connection: 'r12', to: 'done', advances: false }, { decision: 'reject', connection: 'r11', to: 'build' }] },
+      ],
+    },
+    {
+      id: 'build',
+      steps: [
+        { id: 'write-tests', kind: 'agent' },
+        { id: 'implement', kind: 'agent' },
+        { id: 'run-tests', kind: 'script' },
+        { id: 'finish', kind: 'end' },
+      ],
+      loops: [{ connection: 'n7', from: 'run-tests', to: 'implement', maxAttempts: 3 }],
+      gates: [],
+    },
+  ],
+  scripts: [
+    { name: 'say', file: '.claude/flowbench/scripts/say.sh' },
+    { name: 'locale', file: '.claude/flowbench/scripts/locale.sh' },
+    { name: 'spawner', file: '.claude/flowbench/scripts/spawner.sh' },
+    { name: 'pyok', file: '.claude/flowbench/scripts/pyok.py' },
+    { name: 'escape', file: 'bin/escape.sh' },
+  ],
+  params: [],
+  permissions: { allow: [], ask: [], deny: [] },
+};
 
-/** A git repo with fb.sh, the pad-like manifest and its config.env committed. */
-function kitRepo(): string {
+const SCRIPTS: Record<string, string> = {
+  // say <exit code> <stdout text> [stderr text]
+  'say.sh': 'printf "%s" "$2"\n[ -n "${3:-}" ] && printf "%s\\n" "$3" >&2\nexit "$1"\n',
+  'locale.sh': 'echo "LC_ALL=${LC_ALL-unset} LANG=${LANG-unset}"\n',
+  // spawner <pidfile>: starts a grandchild that would outlive a plain kill, then waits
+  'spawner.sh': 'sleep 60 &\necho $! > "$1"\nsleep 60\n',
+  'pyok.py': 'print("py ok")\n',
+};
+
+/** A git repo with fb.sh, the manifest, its scripts and config.env committed. */
+function kitRepo(manifest: unknown = MANIFEST): string {
   const d = gitRepo({ 'README.md': '# t\n', '.gitignore': '.work/\n.claude/worktrees/\n' });
   writeFile(d, FB, KIT.files['payload/claude/flowbench/bin/fb.sh']!.content, true);
-  writeFile(d, '.claude/flowbench/manifest.json', content('payload/claude/flowbench/manifest.json'));
-  writeFile(d, '.claude/flowbench/config.env', content('payload/config.env'));
+  writeFile(d, '.claude/flowbench/manifest.json', JSON.stringify(manifest, null, 2) + '\n');
+  writeFile(d, '.claude/flowbench/config.env', '# config\ntest_command=npm test\n');
+  for (const [n, c] of Object.entries(SCRIPTS)) writeFile(d, `.claude/flowbench/scripts/${n}`, c, true);
+  writeFile(d, 'bin/escape.sh', 'echo escaped\n', true);
   git(d, 'add', '-A');
   git(d, 'commit', '-q', '-m', 'kit');
   return d;
 }
 
-function start(d: string): string {
-  const r = fb(d, 'run-start', 'ship');
-  expect(r.code).toBe(0);
+function start(d: string, ...extra: string[]): string {
+  const r = fb(d, 'run-start', 'ship', ...extra);
+  expect(r.code, r.err).toBe(0);
   expect(r.last).toMatch(/^RUN \S+$/);
   return r.last.split(' ')[1]!;
 }
 
+const branchOf = (d: string) => git(d, 'symbolic-ref', '--short', 'HEAD').out.trim();
+const runFile = (d: string, id: string, rel: string) => readFileSync(join(d, '.work/runs', id, rel), 'utf8');
+const isGone = (pid: number) => {
+  const r = spawnSync('ps', ['-o', 'stat=', '-p', String(pid)], { encoding: 'utf8' });
+  return r.status !== 0 || r.stdout.trim() === '' || r.stdout.trim().startsWith('Z');
+};
+
 describe('run-start and state', () => {
-  it('starts, resumes an unfinished run, --new forces one, a finished run is not resumed', () => {
+  it('starts on its own branch, resumes an unfinished run, --new forces one, a finished run is not resumed', () => {
     const d = kitRepo();
-    const id = start(d);
+    const r = fb(d, 'run-start', 'ship');
+    const id = r.last.split(' ')[1]!;
+    expect(r.lines).toEqual([`BRANCH flowbench/${id}`, `RUN ${id}`]);
+    expect(branchOf(d)).toBe(`flowbench/${id}`);
     expect(existsSync(join(d, '.work/runs', id, 'log.md'))).toBe(true);
-    expect(fb(d, 'run-start', 'ship').lines).toEqual([`RESUME ${id}`]);
-    expect(fb(d, 'run-start', '/ship').lines).toEqual([`RESUME ${id}`]);
-    const n = fb(d, 'run-start', 'ship', '--new');
-    expect(n.last).toMatch(/^RUN /);
-    const id2 = n.last.split(' ')[1]!;
+    expect(fb(d, 'run-start', 'ship').lines).toEqual([`BRANCH flowbench/${id}`, `RESUME ${id}`]);
+    expect(fb(d, 'run-start', '/ship').last).toBe(`RESUME ${id}`);
+    const id2 = start(d, '--new');
     expect(id2).not.toBe(id);
-    // the newest unfinished run is resumed; finishing it (root End done) leaves the older one
+    expect(branchOf(d)).toBe(`flowbench/${id2}`);
+    // the newest unfinished run is resumed, and its branch checked out again
     expect(fb(d, 'run-start', 'ship').last).toBe(`RESUME ${id2}`);
     expect(fb(d, 'step', id2, 'ship.done', 'done').lines).toEqual(['STEP ship.done done']);
-    expect(fb(d, 'run-start', 'ship').last).toBe(`RESUME ${id}`);
+    expect(fb(d, 'run-start', 'ship').lines).toEqual([`BRANCH flowbench/${id}`, `RESUME ${id}`]);
+    expect(branchOf(d)).toBe(`flowbench/${id}`);
     // a nested End being done does not finish the run
     fb(d, 'step', id, 'build.finish', 'done');
     expect(fb(d, 'run-start', 'ship').last).toBe(`RESUME ${id}`);
     fb(d, 'step', id, 'ship.done', 'done');
     expect(fb(d, 'run-start', 'ship').last).toMatch(/^RUN /);
+    expect(fb(d, 'run-start', 'ship', '--bogus').code).toBe(2);
+  });
+
+  it('FLOWBENCH_BRANCH=off keeps the current branch', () => {
+    const d = kitRepo();
+    writeFile(d, '.claude/flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
+    const r = fb(d, 'run-start', 'ship');
+    expect(r.lines).toEqual([r.last]);
+    expect(branchOf(d)).toBe('main');
+    expect(fb(d, 'state', r.last.split(' ')[1]!).lines).toEqual([]);
+  });
+
+  it('resumes the newest run by sequence, not lexically (-10 after -2)', () => {
+    const d = kitRepo();
+    writeFile(d, '.claude/flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
+    for (const n of ['', '-2', '-10']) {
+      const dir = join(d, '.work/runs', `ship-20261101-120000${n}`);
+      writeFile(dir, 'run.env', 'command=ship\n');
+    }
+    writeFile(join(d, '.work/runs'), 'ship-20261031-235959-99/run.env', 'command=ship\n');
+    expect(fb(d, 'run-start', 'ship').last).toBe('RESUME ship-20261101-120000-10');
   });
 
   it('records steps, gates and loops and prints them as state lines', () => {
     const d = kitRepo();
     const id = start(d);
-    expect(fb(d, 'state', id).lines).toEqual([]);
+    const br = `BRANCH flowbench/${id}`;
+    expect(fb(d, 'state', id).lines).toEqual([br]);
     expect(fb(d, 'step', id, 'ship.spec', 'start').lines).toEqual(['STEP ship.spec start']);
     expect(fb(d, 'step', id, 'ship.spec', 'done', 'spec written').lines).toEqual(['STEP ship.spec done']);
     expect(fb(d, 'step', id, 'build.implement.2', 'blocked').lines).toEqual(['STEP build.implement.2 blocked']);
+    expect(fb(d, 'step', id, 'build.implement.1', 'failed').lines).toEqual(['STEP build.implement.1 failed']);
     expect(fb(d, 'step', id, 'ship.plan', 'skip').lines).toEqual(['STEP ship.plan skip']);
+    expect(fb(d, 'step', id, 'ship.x', 'rejected').lines).toEqual(['STEP ship.x rejected']);
     expect(fb(d, 'gate', id, 'ship.approve-spec', 'approve').lines).toEqual(['GATE ship.approve-spec approve']);
     expect(fb(d, 'attempt', id, 'build.n7', '3').lines).toEqual(['ATTEMPT 1/3']);
     expect(fb(d, 'state', id).lines).toEqual([
+      'STEP build.implement.1 failed',
       'STEP build.implement.2 blocked',
       'STEP ship.approve-spec done',
       'STEP ship.plan skip',
       'STEP ship.spec done',
+      'STEP ship.x rejected',
       'GATE ship.approve-spec approve',
       'LOOP build.n7 1',
+      br,
     ]);
-    const log = readFileSync(join(d, '.work/runs', id, 'log.md'), 'utf8');
-    expect(log).toContain('STEP ship.spec done: spec written');
+    expect(runFile(d, id, 'log.md')).toContain('STEP ship.spec done: spec written');
     fb(d, 'log', id, 'a note for the human');
-    expect(readFileSync(join(d, '.work/runs', id, 'log.md'), 'utf8')).toMatch(/- \S+Z a note for the human\n$/);
+    expect(runFile(d, id, 'log.md')).toMatch(/- \S+Z a note for the human\n$/);
   });
 
   it('refuses bad input with exit 2 and a message', () => {
@@ -85,34 +177,59 @@ describe('run-start and state', () => {
     expect(fb(d, 'step', id, 'ship.spec', 'finished').err).toMatch(/Unknown status/);
     expect(fb(d, 'step', id, '../x', 'done').code).toBe(2);
     expect(fb(d, 'attempt', id, 'l', 'three').code).toBe(2);
-    expect(fb(d, 'check', id, 'k', 'true').code).toBe(2);
     expect(fb(d, 'frobnicate').code).toBe(2);
   });
 });
 
-describe('halt and gate', () => {
-  it('halt marks the step blocked and prints HALTED', () => {
+describe('halt, gate, reset-loop, abandon', () => {
+  it('halt marks the step blocked; state prints HALTED with the reason', () => {
     const d = kitRepo();
     const id = start(d);
-    expect(fb(d, 'halt', id, 'ship.plan', 'no spec').lines).toEqual(['HALTED ship.plan']);
-    expect(fb(d, 'state', id).lines).toEqual(['STEP ship.plan blocked']);
-    expect(readFileSync(join(d, '.work/runs', id, 'halted'), 'utf8')).toBe('ship.plan\tno spec\n');
+    expect(fb(d, 'halt', id, 'ship.plan', 'no spec yet').lines).toEqual(['HALTED ship.plan']);
+    expect(fb(d, 'state', id).lines).toEqual(['STEP ship.plan blocked', 'HALTED ship.plan no spec yet', `BRANCH flowbench/${id}`]);
+    expect(runFile(d, id, 'halted')).toBe('ship.plan\tno spec yet\n');
     expect(fb(d, 'run-start', 'ship').last).toBe(`RESUME ${id}`);
   });
 
-  it('gate records the decision and comment and marks the step done', () => {
+  it('gate: the advancing decision marks the step done, any other one rejected', () => {
     const d = kitRepo();
     const id = start(d);
-    expect(fb(d, 'gate', id, 'ship.approve-change', 'reject', 'needs tests').lines).toEqual(['GATE ship.approve-change reject']);
-    expect(readFileSync(join(d, '.work/runs', id, 'gates/ship.approve-change.decision'), 'utf8')).toBe('reject\n');
-    expect(readFileSync(join(d, '.work/runs', id, 'gates/ship.approve-change.comment'), 'utf8')).toBe('needs tests\n');
-    expect(fb(d, 'state', id).lines).toEqual(['STEP ship.approve-change done', 'GATE ship.approve-change reject']);
-    expect(fb(d, 'gate', id, 'ship.approve-change', 'approve').lines).toEqual(['GATE ship.approve-change approve']);
-    expect(fb(d, 'state', id).lines).toContain('GATE ship.approve-change approve');
+    expect(fb(d, 'gate', id, 'ship.approve-spec', 'reject', 'needs tests').lines).toEqual(['GATE ship.approve-spec reject']);
+    expect(runFile(d, id, 'gates/ship.approve-spec.decision')).toBe('reject\n');
+    expect(runFile(d, id, 'gates/ship.approve-spec.comment')).toBe('needs tests\n');
+    expect(fb(d, 'state', id).lines.slice(0, 2)).toEqual(['STEP ship.approve-spec rejected', 'GATE ship.approve-spec reject']);
+    expect(fb(d, 'gate', id, 'ship.approve-spec', 'approve').lines).toEqual(['GATE ship.approve-spec approve']);
+    expect(fb(d, 'state', id).lines).toContain('STEP ship.approve-spec done');
+    // explicit "advances" in the manifest
+    fb(d, 'gate', id, 'ship.approve-change', 'hold');
+    expect(fb(d, 'state', id).lines).toContain('STEP ship.approve-change rejected');
+    fb(d, 'gate', id, 'ship.approve-change', 'ship');
+    expect(fb(d, 'state', id).lines).toContain('STEP ship.approve-change done');
+    // a decision the gate does not have
+    const bad = fb(d, 'gate', id, 'ship.approve-spec', 'maybe');
+    expect(bad.code).toBe(2);
+    expect(bad.err).toMatch(/not a decision of gate ship\.approve-spec: use one of (approve, reject|reject, approve)/);
+    // a gate the manifest does not know: recorded as done
+    fb(d, 'gate', id, 'ship.other-gate', 'ok');
+    expect(fb(d, 'state', id).lines).toContain('STEP ship.other-gate done');
+  });
+
+  it('reset-loop clears the counter and the halt; abandon finishes the run', () => {
+    const d = kitRepo();
+    const id = start(d);
+    fb(d, 'attempt', id, 'build.n7', '1');
+    expect(fb(d, 'attempt', id, 'build.n7', '1').last).toBe('EXHAUSTED 1/1');
+    fb(d, 'halt', id, 'build.run-tests', 'tests still fail after 1 attempt');
+    expect(fb(d, 'reset-loop', id, 'build.n7').lines).toEqual(['RESET build.n7']);
+    expect(fb(d, 'state', id).lines).toEqual([`BRANCH flowbench/${id}`]);
+    expect(fb(d, 'attempt', id, 'build.n7', '1').last).toBe('ATTEMPT 1/1');
+    expect(fb(d, 'abandon', id, 'not worth it').lines).toEqual([`ABANDONED ${id}`]);
+    expect(runFile(d, id, 'log.md')).toContain('ABANDONED: not worth it');
+    expect(fb(d, 'run-start', 'ship').last).toMatch(/^RUN /);
   });
 });
 
-describe('attempt', () => {
+describe('attempt and feedback', () => {
   it('counts ATTEMPT k/max, then EXHAUSTED max/max without incrementing', () => {
     const d = kitRepo();
     const id = start(d);
@@ -121,7 +238,7 @@ describe('attempt', () => {
     expect(fb(d, 'attempt', id, 'ship.r4', '3').last).toBe('ATTEMPT 3/3');
     expect(fb(d, 'attempt', id, 'ship.r4', '3').last).toBe('EXHAUSTED 3/3');
     expect(fb(d, 'attempt', id, 'ship.r4', '3').last).toBe('EXHAUSTED 3/3');
-    expect(fb(d, 'state', id).lines).toEqual(['LOOP ship.r4 3']);
+    expect(fb(d, 'state', id).lines).toEqual(['LOOP ship.r4 3', `BRANCH flowbench/${id}`]);
   });
 
   it('clears the reset keys, their instances and a whole nested workflow; never its own counter', () => {
@@ -131,13 +248,14 @@ describe('attempt', () => {
       fb(d, 'step', id, k, 'done');
     fb(d, 'attempt', id, 'build.n7', '3');
     fb(d, 'gate', id, 'ship.approve-change', 'reject', 'redo');
-    fb(d, 'attempt', id, 'ship.r11', '2'); // r11 = 1, so the next attempt is 2/2
+    fb(d, 'attempt', id, 'ship.r11', '2');
     expect(fb(d, 'attempt', id, 'ship.r11', '2', 'ship.build', 'build', 'ship.summarize', 'ship.approve-change').last).toBe('ATTEMPT 2/2');
     expect(fb(d, 'state', id).lines).toEqual([
       'STEP buildx.other done',
       'STEP ship.plan done',
       'STEP ship.spec done',
       'LOOP ship.r11 2',
+      `BRANCH flowbench/${id}`,
     ]);
     expect(existsSync(join(d, '.work/runs', id, 'gates/ship.approve-change.comment'))).toBe(false);
   });
@@ -150,49 +268,202 @@ describe('attempt', () => {
     expect(fb(d, 'attempt', id, 'ship.r4', '1', 'ship.spec').last).toBe('EXHAUSTED 1/1');
     expect(fb(d, 'state', id).lines).toContain('STEP ship.spec done');
   });
+
+  it('--feedback / --feedback-from store the feedback; resets never clear it; feedback prints it', () => {
+    const d = kitRepo();
+    const id = start(d);
+    expect(fb(d, 'feedback', id, 'ship.r4').out).toBe('');
+    fb(d, 'gate', id, 'ship.approve-spec', 'reject', 'cover the empty list');
+    expect(fb(d, 'attempt', id, 'ship.r4', '3', '--feedback', 'cover the empty list', 'ship.spec', 'ship.approve-spec').last).toBe('ATTEMPT 1/3');
+    expect(existsSync(join(d, '.work/runs', id, 'gates/ship.approve-spec.comment'))).toBe(false); // the reset cleared the comment
+    expect(fb(d, 'feedback', id, 'ship.r4').out).toBe('cover the empty list\n');
+    // an attempt with reset keys that match the loop's own name keeps the feedback
+    expect(fb(d, 'attempt', id, 'ship.r4', '3', 'ship').last).toBe('ATTEMPT 2/3');
+    expect(fb(d, 'feedback', id, 'ship.r4').out).toBe('cover the empty list\n');
+    // from a file in the run folder (e.g. a failing check's output)
+    fb(d, 'check', id, 'build.run-tests', 'say', '1', '2 failing');
+    expect(fb(d, 'attempt', id, 'build.n7', '3', '--feedback-from', 'output/build.run-tests.log', 'build.implement').last).toBe('ATTEMPT 1/3');
+    expect(fb(d, 'feedback', id, 'build.n7').out).toBe('2 failing');
+    expect(fb(d, 'attempt', id, 'build.n7', '3', '--feedback-from', '../../etc/passwd').code).toBe(2);
+    expect(fb(d, 'attempt', id, 'build.n7', '3', '--feedback-from', 'nope.md').code).toBe(2);
+    expect(fb(d, 'attempt', id, 'build.n7', '3', '--bogus').code).toBe(2);
+  });
 });
 
-describe('check and script', () => {
-  it('check prints the output, then VERDICT PASS / VERDICT FAIL exit=<n> as the last line', () => {
+describe('check and script run only manifest scripts', () => {
+  it('check prints the output, then VERDICT PASS / VERDICT FAIL exit=<n>; a fail records failed', () => {
     const d = kitRepo();
     const id = start(d);
-    const pass = fb(d, 'check', id, 'build.run-tests', '--', 'bash', '-c', 'echo all green');
+    const pass = fb(d, 'check', id, 'build.run-tests', 'say', '0', 'all green');
     expect(pass.lines).toEqual(['all green', 'VERDICT PASS build.run-tests']);
-    const failed = fb(d, 'check', id, 'build.run-tests', '--timeout', '30', '--', 'bash', '-c', 'printf "2 failing"; exit 3');
+    expect(fb(d, 'state', id).lines[0]).toBe('STEP build.run-tests done');
+    const failed = fb(d, 'check', id, 'build.run-tests', '--timeout', '30', 'say', '3', '2 failing');
     expect(failed.lines).toEqual(['2 failing', 'VERDICT FAIL build.run-tests exit=3']);
     expect(failed.code).toBe(0);
-    expect(fb(d, 'state', id).lines).toEqual(['STEP build.run-tests done']);
-    const log = readFileSync(join(d, '.work/runs', id, 'log.md'), 'utf8');
+    expect(fb(d, 'state', id).lines[0]).toBe('STEP build.run-tests failed');
+    const log = runFile(d, id, 'log.md');
     expect(log).toContain('VERDICT PASS build.run-tests');
     expect(log).toContain('VERDICT FAIL build.run-tests exit=3');
-    expect(readFileSync(join(d, '.work/runs', id, 'output/build.run-tests.log'), 'utf8')).toBe('2 failing');
+    expect(runFile(d, id, 'output/build.run-tests.log')).toBe('2 failing');
+    expect(fb(d, 'check', id, 'k', 'pyok').lines).toEqual(['py ok', 'VERDICT PASS k']);
   });
 
-  it('a missing command fails with exit=127 and a timeout with exit=124', () => {
+  it('refuses a command that is not a manifest script, and the old "-- <cmd>" form', () => {
     const d = kitRepo();
     const id = start(d);
-    expect(fb(d, 'check', id, 'c', '--', 'no-such-command-here').last).toBe('VERDICT FAIL c exit=127');
+    const dashed = fb(d, 'check', id, 'k', '--', 'git', 'push');
+    expect(dashed.code).toBe(2);
+    expect(dashed.err).toMatch(/only a script from the manifest/);
+    const other = fb(d, 'script', id, 'k', 'git', 'push', 'origin', 'main');
+    expect(other.code).toBe(2);
+    expect(other.err).toMatch(/"git" is not a script in .claude\/flowbench\/manifest\.json\. Use one of: say locale spawner pyok escape/);
+    expect(fb(d, 'check', id, 'k', 'bash', '-c', 'true').code).toBe(2);
+    const out = fb(d, 'check', id, 'k', 'escape');
+    expect(out.code).toBe(2);
+    expect(out.err).toMatch(/outside .claude\/flowbench\/scripts/);
+    expect(fb(d, 'check', id, 'k').code).toBe(2);
+    expect(existsSync(join(d, '.work/runs', id, 'steps/k.status'))).toBe(false); // nothing ran
+  });
+
+  it('a timeout stops the whole process group (grandchildren too) with exit=124', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const pidfile = join(d, '.work/grandchild.pid');
     const t0 = Date.now();
-    const slow = fb(d, 'check', id, 'c', '--timeout', '1', '--', 'sleep', '20');
+    const slow = fb(d, 'check', id, 'c', '--timeout', '1', 'spawner', pidfile);
     expect(slow.last).toBe('VERDICT FAIL c exit=124');
     expect(slow.lines).toContain('Timed out after 1s.');
     expect(Date.now() - t0).toBeLessThan(10_000);
+    const grandchild = Number(readFileSync(pidfile, 'utf8').trim());
+    expect(grandchild).toBeGreaterThan(0);
+    expect(isGone(grandchild)).toBe(true);
   });
 
-  it('script prints SCRIPT OK / SCRIPT FAILED exit=<n>; --stdout sends stdout to a file', () => {
+  it('runs the script with the caller\'s locale: fb.sh\'s LC_ALL=C does not leak', () => {
     const d = kitRepo();
     const id = start(d);
-    const out = `.work/runs/${id}/summary.md`;
-    const ok = fb(d, 'script', id, 'ship.summarize', '--stdout', out, '--', 'bash', '-c', 'echo "# Summary"; echo warn >&2');
+    const env = { ...process.env } as Record<string, string>;
+    delete env.LC_ALL;
+    const unset = spawnSync('bash', [FB, 'script', id, 's', 'locale'], { cwd: d, encoding: 'utf8', env: { ...env, LANG: 'C.UTF-8' } });
+    expect(unset.stdout.split('\n')[0]).toBe('LC_ALL=unset LANG=C.UTF-8');
+    const set = run('bash', [FB, 'script', id, 's', 'locale'], d, { LC_ALL: 'C.UTF-8' });
+    expect(set.lines[0]).toMatch(/^LC_ALL=C\.UTF-8 /);
+  });
+
+  it('script prints SCRIPT OK / SCRIPT FAILED exit=<n>; --stdout writes into the run folder', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const ok = fb(d, 'script', id, 'ship.summarize', '--stdout', 'summary.md', 'say', '0', '# Summary', 'warn');
     expect(ok.lines).toEqual(['warn', 'SCRIPT OK ship.summarize']);
-    expect(readFileSync(join(d, out), 'utf8')).toBe('# Summary\n');
-    const bad = fb(d, 'script', id, 'ship.summarize', '--', 'bash', '-c', 'echo boom; exit 4');
+    expect(runFile(d, id, 'summary.md')).toBe('# Summary');
+    fb(d, 'script', id, 'ship.summarize', '--stdout', `.work/runs/${id}/notes/s.md`, 'say', '0', 'x');
+    expect(runFile(d, id, 'notes/s.md')).toBe('x');
+    const bad = fb(d, 'script', id, 'ship.summarize', 'say', '4', 'boom');
     expect(bad.lines).toEqual(['boom', 'SCRIPT FAILED ship.summarize exit=4']);
-    expect(fb(d, 'check', id, 'k', '--stdout', 'x', '--', 'true').code).toBe(2);
+    expect(fb(d, 'state', id).lines[0]).toBe('STEP ship.summarize failed');
+    expect(fb(d, 'script', id, 'k', '--stdout', '/tmp/x', 'say', '0', 'x').code).toBe(2);
+    expect(fb(d, 'script', id, 'k', '--stdout', '../x', 'say', '0', 'x').code).toBe(2);
   });
 });
 
-describe('post, inbox, config', () => {
+describe('put and path', () => {
+  it('put writes stdin into the run folder; path prints the absolute path', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const r = spawnSync('bash', [FB, 'put', id, 'notes/implement-1.md'], { cwd: d, input: '# notes\nline\n', encoding: 'utf8' });
+    expect(r.stdout).toBe('PUT notes/implement-1.md\n');
+    expect(runFile(d, id, 'notes/implement-1.md')).toBe('# notes\nline\n');
+    const p = fb(d, 'path', id, 'notes/implement-1.md');
+    expect(p.lines).toEqual([join(d, '.work/runs', id, 'notes/implement-1.md')]);
+    expect(fb(d, 'path', id, `.work/runs/${id}/spec.md`).last).toBe(join(d, '.work/runs', id, 'spec.md'));
+    for (const bad of ['../x', '/etc/passwd', 'a/../../x', '', 'dir/'])
+      expect(spawnSync('bash', [FB, 'put', id, bad], { cwd: d, input: 'x', encoding: 'utf8' }).status, bad).toBe(2);
+  });
+});
+
+describe('worktrees share one run', () => {
+  it('state, put and path from a worktree reach the main checkout\'s run', () => {
+    const d = kitRepo();
+    const id = start(d);
+    git(d, 'worktree', 'add', '-q', '.claude/worktrees/w1', '-b', 'w1');
+    const wt = join(d, '.claude/worktrees/w1');
+    expect(existsSync(join(wt, FB))).toBe(true);
+    expect(fb(wt, 'run-start', 'ship').last).toBe(`RESUME ${id}`);
+    expect(branchOf(d)).toBe(`flowbench/${id}`);
+    expect(branchOf(wt)).toBe('w1');
+    expect(fb(wt, 'step', id, 'build.implement.1', 'done').lines).toEqual(['STEP build.implement.1 done']);
+    fb(wt, 'post', id, 'implement-1', 'write-tests', 'from the worktree');
+    expect(fb(d, 'state', id).lines[0]).toBe('STEP build.implement.1 done');
+    expect(fb(d, 'inbox', id, 'write-tests').last).toMatch(/from the worktree$/);
+    const put = spawnSync('bash', [FB, 'put', id, 'impl/implement-1.md'], { cwd: wt, input: 'done by 1\n', encoding: 'utf8' });
+    expect(put.stdout).toBe('PUT impl/implement-1.md\n');
+    expect(runFile(d, id, 'impl/implement-1.md')).toBe('done by 1\n');
+    expect(fb(wt, 'path', id, 'impl/implement-1.md').last).toBe(join(d, '.work/runs', id, 'impl/implement-1.md'));
+    expect(existsSync(join(wt, '.work'))).toBe(false);
+    // and from a subfolder of the worktree
+    writeFile(wt, 'src/x.txt', 'x\n');
+    expect(run('bash', [join(wt, FB), 'state', id], join(wt, 'src')).lines[0]).toBe('STEP build.implement.1 done');
+  });
+});
+
+describe('commit and integrate', () => {
+  it('commit commits tracked changes plus the run folder, so a later worktree sees them', () => {
+    const d = kitRepo();
+    const id = start(d);
+    writeFile(d, 'README.md', '# t\nmore\n');
+    spawnSync('bash', [FB, 'put', id, 'tests/plan.md'], { cwd: d, input: 'T1\n', encoding: 'utf8' });
+    writeFile(d, 'untracked.txt', 'not mine\n');
+    const c = fb(d, 'commit', id, 'tests for the run');
+    expect(c.last).toMatch(/^COMMITTED [0-9a-f]{40}$/);
+    expect(git(d, 'rev-parse', 'HEAD').out.trim()).toBe(c.last.split(' ')[1]);
+    const files = git(d, 'show', '--name-only', '--format=', 'HEAD').out.split('\n').filter(Boolean);
+    expect(files).toContain('README.md');
+    expect(files).toContain(`.work/runs/${id}/tests/plan.md`);
+    expect(files).not.toContain('untracked.txt');
+    git(d, 'worktree', 'add', '-q', '.claude/worktrees/w2', '-b', 'w2');
+    expect(readFileSync(join(d, '.claude/worktrees/w2/.work/runs', id, 'tests/plan.md'), 'utf8')).toBe('T1\n');
+    git(d, 'worktree', 'remove', '--force', '.claude/worktrees/w2');
+    expect(fb(d, 'commit', id, 'again').last).toBe('NOTHING TO COMMIT');
+    expect(git(d, 'status', '--porcelain', '--untracked-files=no').out).toBe('');
+  });
+
+  it('integrate merges each worktree branch; a conflict aborts that merge and stops', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const run = `flowbench/${id}`;
+    git(d, 'worktree', 'add', '-q', '.claude/worktrees/a', '-b', 'impl-a');
+    git(d, 'worktree', 'add', '-q', '.claude/worktrees/b', '-b', 'impl-b');
+    git(d, 'worktree', 'add', '-q', '.claude/worktrees/c', '-b', 'impl-c');
+    const a = join(d, '.claude/worktrees/a');
+    const b = join(d, '.claude/worktrees/b');
+    const c = join(d, '.claude/worktrees/c');
+    writeFile(a, 'src/a.txt', 'a\n');
+    git(a, 'add', '-A'); git(a, 'commit', '-q', '-m', 'a');
+    writeFile(b, 'README.md', '# from b\n');
+    git(b, 'add', '-A'); git(b, 'commit', '-q', '-m', 'b');
+    writeFile(c, 'README.md', '# from c\n');
+    git(c, 'add', '-A'); git(c, 'commit', '-q', '-m', 'c');
+
+    const r = fb(d, 'integrate', id, 'impl-a', 'impl-b', 'impl-c');
+    expect(r.code).toBe(1);
+    expect(r.lines).toEqual(['INTEGRATED impl-a', 'INTEGRATED impl-b', 'conflict in README.md', 'CONFLICT impl-c', 'INTEGRATE FAILED impl-c']);
+    expect(branchOf(d)).toBe(run);
+    expect(existsSync(join(d, '.git/MERGE_HEAD'))).toBe(false); // aborted
+    expect(git(d, 'status', '--porcelain', '--untracked-files=no').out).toBe('');
+    expect(readFileSync(join(d, 'README.md'), 'utf8')).toBe('# from b\n');
+    expect(readFileSync(join(d, 'src/a.txt'), 'utf8')).toBe('a\n');
+    expect(runFile(d, id, 'integrated')).toBe('impl-a\nimpl-b\n');
+    expect(runFile(d, id, 'log.md')).toContain('CONFLICT impl-c');
+
+    const ok = fb(d, 'integrate', id, 'impl-a');
+    expect(ok.lines).toEqual(['INTEGRATED impl-a', 'INTEGRATE OK 1']); // already merged: nothing new
+    const none = fb(d, 'integrate', id, 'no-such-branch');
+    expect(none.last).toBe('INTEGRATE FAILED no-such-branch');
+    expect(none.code).toBe(1);
+  });
+});
+
+describe('post, inbox, config, default-branch', () => {
   it('post appends to channel.md and inbox prints the lines addressed to a name', () => {
     const d = kitRepo();
     const id = start(d);
@@ -217,36 +488,47 @@ describe('post, inbox, config', () => {
     expect(miss.code).not.toBe(0);
     expect(miss.err).toMatch(/not set/);
   });
-});
 
-describe('worktrees share one run', () => {
-  it('state written from a worktree is the main checkout\'s run', () => {
+  it('default-branch: origin/HEAD, else main/master, else FLOWBENCH_DEFAULT_BRANCH', () => {
     const d = kitRepo();
-    const id = start(d);
-    git(d, 'worktree', 'add', '-q', '.claude/worktrees/w1', '-b', 'w1');
-    const wt = join(d, '.claude/worktrees/w1');
-    expect(existsSync(join(wt, FB))).toBe(true);
-    expect(fb(wt, 'run-start', 'ship').lines).toEqual([`RESUME ${id}`]);
-    expect(fb(wt, 'step', id, 'build.implement.1', 'done').lines).toEqual(['STEP build.implement.1 done']);
-    fb(wt, 'post', id, 'implement-1', 'write-tests', 'from the worktree');
-    expect(fb(d, 'state', id).lines).toEqual(['STEP build.implement.1 done']);
-    expect(fb(d, 'inbox', id, 'write-tests').last).toMatch(/from the worktree$/);
-    expect(existsSync(join(wt, '.work'))).toBe(false);
-    // and from a subfolder of the worktree
-    writeFile(wt, 'src/x.txt', 'x\n');
-    expect(spawnFrom(join(wt, 'src'), join(wt, FB), 'state', id).lines).toEqual(['STEP build.implement.1 done']);
+    expect(fb(d, 'default-branch').lines).toEqual(['main']);
+    git(d, 'branch', '-m', 'main', 'trunk');
+    const none = fb(d, 'default-branch');
+    expect(none.code).toBe(1);
+    expect(none.err).toMatch(/FLOWBENCH_DEFAULT_BRANCH/);
+    writeFile(d, '.claude/flowbench/config.env', 'FLOWBENCH_DEFAULT_BRANCH=trunk\n');
+    expect(fb(d, 'default-branch').lines).toEqual(['trunk']);
+    git(d, 'update-ref', 'refs/remotes/origin/develop', 'HEAD');
+    git(d, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/develop');
+    expect(fb(d, 'default-branch').lines).toEqual(['develop']);
   });
 });
 
-const spawnFrom = (cwd: string, script: string, ...args: string[]) => run('bash', [script, ...args], cwd);
-
 describe('preflight', () => {
-  it('fails with a count when the repo is not dressed', () => {
+  it('fails with a count when the repo is not dressed, and warns on the default branch', () => {
     const d = kitRepo();
     const r = fb(d, 'preflight');
     expect(r.code).toBe(1);
-    // 4 scripts missing, settings.json missing, lock missing
-    expect(r.last).toBe('PREFLIGHT FAILED 6');
-    expect(r.lines.filter((l) => l.startsWith('FAIL')).length).toBe(6);
+    // settings.json missing, lock missing
+    expect(r.last, r.out).toBe('PREFLIGHT FAILED 2');
+    expect(r.lines.filter((l) => l.startsWith('FAIL')).length).toBe(2);
+    expect(r.lines).toContain('ok    harness committed');
+    expect(r.lines.some((l) => l.startsWith('WARN  branch: you are on the default branch main.'))).toBe(true);
+    start(d);
+    expect(fb(d, 'preflight').lines.some((l) => l.startsWith('WARN  branch'))).toBe(false);
+  });
+
+  it('fails when harness files are untracked or modified', () => {
+    const d = kitRepo();
+    writeFile(d, '.claude/flowbench/manifest.json', readFileSync(join(d, '.claude/flowbench/manifest.json'), 'utf8') + '\n');
+    const m = JSON.parse(readFileSync(join(d, '.claude/flowbench/manifest.json'), 'utf8')) as typeof MANIFEST;
+    m.scripts.push({ name: 'new', file: '.claude/flowbench/scripts/new.sh' });
+    writeFileSync(join(d, '.claude/flowbench/manifest.json'), JSON.stringify(m));
+    writeFile(d, '.claude/flowbench/scripts/new.sh', 'true\n', true);
+    const r = fb(d, 'preflight');
+    expect(r.last).toBe('PREFLIGHT FAILED 3');
+    const line = r.lines.find((l) => l.startsWith('FAIL  harness:'))!;
+    expect(line).toMatch(/2 harness files not committed \(\.claude\/flowbench\/manifest\.json \.claude\/flowbench\/scripts\/new\.sh\)/);
+    expect(line).toMatch(/commit the harness first/);
   });
 });

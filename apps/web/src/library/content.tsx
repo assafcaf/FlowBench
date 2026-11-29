@@ -5,14 +5,14 @@
  * browser's file picker.
  */
 import { delegatedPath, KNOWN_TOOLS } from '@flowbench/core';
-import type { AgentDef, ArtifactType, BundledFile, ScriptDef, Slug, WorkflowFile } from '@flowbench/schema';
+import type { ArtifactType, BundledFile, ScriptDef, Slug } from '@flowbench/schema';
 import { useRef, useState, type ReactNode } from 'react';
 import { compileDoc } from '../preview/compile';
 import { useEditor } from '../store/editor';
 import { href } from '../store/route';
 import { Chip } from '../ui/Chip';
-import { Button, CommitInput, Fold, TextArea } from '../ui/controls';
-import { ICON } from '../ui/icons';
+import { Button, CommitInput, Fold, Segmented, TextArea } from '../ui/controls';
+import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
 
 /** Claude Code tools an agent gets when its tool list is left empty (old aliases left out). */
@@ -165,9 +165,7 @@ export function FilesEditor({ files, onChange, target }: { files: BundledFile[];
       {files.map((f, i) => (
         <details key={i} className="fb-fold" open={open === f.path} onToggle={(e) => (e.currentTarget.open ? setOpen(f.path) : open === f.path && setOpen(null))}>
           <summary>
-            <span className="x-caret" aria-hidden>
-              {ICON.caret}
-            </span>
+            <Icon name="caret" size={12} className="x-caret" />
             <code className="x-t">{f.path}</code>
             <span className="x-m">{f.content.split('\n').length} lines</span>
           </summary>
@@ -190,7 +188,7 @@ export function FilesEditor({ files, onChange, target }: { files: BundledFile[];
               </label>
               <ImportButton onFiles={([x]) => x && set(i, { content: x.text, executable: f.executable || x.executable })}>Replace from file</ImportButton>
               <button type="button" className="fb-x" aria-label={`Remove ${f.path}`} onClick={() => onChange(files.filter((_, j) => j !== i))}>
-                {ICON.close}
+                <Icon name="close" size={14} />
               </button>
             </div>
             <p className="fb-note">
@@ -246,63 +244,68 @@ export function skeletonOf(a: ArtifactType): string {
   }
 }
 
-/** An artifact type's structure: the template producers follow, how a list splits into items,
- *  and the script that validates an instance. */
-export function ArtifactStructure({ a }: { a: ArtifactType }) {
+/* ───────── the agent file Claude Code reads ───────── */
+
+/** A compiled file of the harness, or why it is not there yet. */
+export function useCompiled(path: string): { content?: string; target?: string; errors: number } {
+  const doc = useEditor((s) => s.doc);
+  const r = compileDoc(doc);
+  const f = r.tree?.files.find((x) => x.path === path);
+  return { content: f?.content, target: f?.target, errors: r.diagnostics.filter((d) => d.level === 'error').length };
+}
+
+/** Body of a compiled-file view: the file, or why it can't be shown. */
+export function CompiledBody({ path }: { path: string }) {
+  const f = useCompiled(path);
+  if (f.content !== undefined) return <CodeView text={f.content} />;
   return (
-    <section className="fb-card">
-      <h3>Structure</h3>
-      {a.template ? (
-        a.format === 'markdown' ? (
-          <div className="fb-tpl">
-            <Markdown text={a.template} />
-          </div>
-        ) : (
-          <pre className="fb-pre">{a.template}</pre>
-        )
+    <div className="x-db">
+      {f.errors ? (
+        <p className="x-none">
+          The harness has {f.errors} error{f.errors > 1 ? 's' : ''}, so it does not compile yet. <a href={href({ screen: 'compile' })}>See them in Compile</a>.
+        </p>
       ) : (
-        <p className="x-none">No template: each producer writes whatever its step asks.</p>
+        <p className="x-none">No workflow uses it, so the compiled harness leaves it out.</p>
       )}
-      {a.template ? (
-        <p className="fb-note">
-          Producers follow it; it ships as <code>.flowbench/artifacts/{a.name}.md</code>.
-        </p>
-      ) : null}
-      {a.items ? (
-        <p className="fb-note">
-          A list: each line matching <code>{a.items}</code> is one item when a step runs once per item.
-        </p>
-      ) : null}
-      {a.validator ? <ScriptPeek name={a.validator} label="Validated by" /> : null}
-    </section>
+    </div>
   );
 }
 
-/* ───────── the agent file Claude Code reads ───────── */
-
-/** The compiled agent file, or why it can't be shown yet. */
-export function CompiledAgentFile({ a }: { a: AgentDef }) {
-  const doc = useEditor((s) => s.doc);
-  return <CompiledFile doc={doc} path={`payload/claude/agents/${doc.harness.namespace ?? ''}${a.name}.md`} title="The agent file Claude Code reads" />;
+/** Code with a line-number gutter. */
+export function CodeView({ text }: { text: string }) {
+  const lines = (text || '').replace(/\n$/, '').split('\n');
+  return (
+    <pre className="fb-code" tabIndex={0} aria-label="Code">
+      <span className="x-ln" aria-hidden>
+        {lines.map((_, i) => i + 1).join('\n')}
+      </span>
+      <code className="x-src">{text || ' '}</code>
+    </pre>
+  );
 }
 
-export function CompiledFile({ doc, path, title }: { doc: WorkflowFile; path: string; title: string }) {
-  const r = compileDoc(doc);
-  const f = r.tree?.files.find((x) => x.path === path);
-  const errors = r.diagnostics.filter((d) => d.level === 'error').length;
+/**
+ * A document panel (role prompt, SKILL.md, rule text, template, script): a header that folds it,
+ * an optional view switch (as written / the compiled file) and actions, then the document on a
+ * raised surface. Reading and editing share it; only the body swaps.
+ */
+export function DocPanel({ title, path, views, actions, children, foot, code, id }: { title: string; path?: ReactNode; views?: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }> }; actions?: ReactNode; children: ReactNode; foot?: ReactNode; code?: boolean; id?: string }) {
+  const [open, setOpen] = useState(true);
   return (
-    <section className="fb-card">
-      <Fold title={title} meta={f?.target ? <code>{f.target}</code> : undefined}>
-        {f ? (
-          <pre className="fb-pre">{f.content}</pre>
-        ) : errors ? (
-          <p className="x-none">
-            The harness has {errors} error{errors > 1 ? 's' : ''}, so it does not compile yet. <a href={href({ screen: 'compile' })}>See them in Compile</a>.
-          </p>
-        ) : (
-          <p className="x-none">No workflow uses it, so the harness does not include it.</p>
-        )}
-      </Fold>
+    <section className={`fb-doc${open ? ' is-open' : ''}`} id={id} aria-label={title}>
+      <header className="x-dh">
+        <button type="button" className="x-fold" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+          <Icon name="caret" size={12} />
+          {title}
+        </button>
+        {path ? <span className="x-path">{path}</span> : null}
+        <span className="x-acts">
+          {actions}
+          {views && open ? <Segmented small label={`${title}: view`} value={views.value} onChange={views.onChange} options={views.options} /> : null}
+        </span>
+      </header>
+      {open ? (code ? children : <div className="x-db">{children}</div>) : null}
+      {open && foot ? <div className="x-foot">{foot}</div> : null}
     </section>
   );
 }

@@ -1,16 +1,21 @@
-/** Library list (docs/03 §3.1): one page head with the one primary (+ New …), Tabs per entity
- *  type, search, and rows with type tile, name, one-line description and how often it is used. */
-import type { WorkflowFile } from '@flowbench/schema';
+/** Library list (round 2): a visual index. One page head with the one primary (New …), type
+ *  tabs with counts and a search on one line, then a grid of cards per type: icon, name, one line,
+ *  what it is at a glance (model, format, runtime) and its state (used in n blocks, unused, has
+ *  problems). Patterns: Vercel/Linear card grids, Backstage catalog. */
+import type { AgentDef, ArtifactType, Diagnostic, RuleDef, ScriptDef, SkillDef, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { entitiesOf, entityBlurb, newEntity, renameEntity, slugify, uniqueName, usagesOf } from '../store/ops';
+import { entitiesOf, entityBlurb, entityOf, newEntity, renameEntity, slugify, uniqueName, usagesOf } from '../store/ops';
 import { entityHref, href } from '../store/route';
-import { TypeTile } from '../ui/Chip';
+import { Badge, Tag, TypeTile } from '../ui/Chip';
 import { Button, EmptyState, TabPanel, Tabs } from '../ui/controls';
 import { editThen } from '../ui/editGate';
-import { ICON } from '../ui/icons';
+import { Icon, TypeIcon } from '../ui/Icon';
 import { PageHeader } from '../ui/PageHeader';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
+import { useDiagnostics } from '../validate/diagnostics';
+import { problemsOf, referencedBy } from './Relations';
+import './library.css';
 
 export const LIB_TABS: EntityKind[] = ['agent', 'skill', 'rule', 'artifact', 'script'];
 
@@ -19,6 +24,8 @@ export interface LibRow {
   blurb: string;
   used: number;
   workflows: number;
+  /** Library entities that point at it (an agent's skill, a rule's check script…). */
+  refs: number;
 }
 
 /** Rows of one Library tab, filtered by `q` (name or description). */
@@ -28,7 +35,7 @@ export function libraryRows(doc: WorkflowFile, kind: EntityKind, q = ''): LibRow
     .filter((e) => !t || e.name.includes(t) || entityBlurb(e).toLowerCase().includes(t))
     .map((e) => {
       const u = usagesOf(doc, kind, e.name);
-      return { name: e.name, blurb: entityBlurb(e), used: u.length, workflows: new Set(u.map((x) => x.workflow)).size };
+      return { name: e.name, blurb: entityBlurb(e), used: u.length, workflows: new Set(u.map((x) => x.workflow)).size, refs: referencedBy(doc, kind, e.name).length };
     });
 }
 
@@ -43,13 +50,15 @@ export const LIB_HINT: Record<EntityKind, string> = {
 /** The Library's sections as real tabs (type glyph in its hue, count). */
 export function LibraryNav({ tab }: { tab: EntityKind }) {
   const doc = useEditor((s) => s.doc);
+  // While searching, each tab counts its matches, so the type that has them shows.
+  const q = useEditor((s) => s.ui.librarySearch);
   return (
     <Tabs
       id="lib"
       label="Library sections"
       value={tab}
       onChange={(k) => (location.hash = href({ screen: 'library', tab: k }))}
-      items={LIB_TABS.map((k) => ({ value: k, label: ENTITY[k].plural, glyph: ENTITY[k].glyph, glyphColor: ENTITY[k].hue, count: doc.library[COLLECTION[k]].length, title: LIB_HINT[k] }))}
+      items={LIB_TABS.map((k) => ({ value: k, label: ENTITY[k].plural, glyph: <TypeIcon kind={{ entity: k }} size={14} />, count: q.trim() ? libraryRows(doc, k, q).length : doc.library[COLLECTION[k]].length, title: LIB_HINT[k] }))}
     />
   );
 }
@@ -86,7 +95,7 @@ function NewEntity({ kind }: { kind: EntityKind }) {
           requestAnimationFrame(() => ref.current?.focus());
         }}
       >
-        <span aria-hidden>{ICON.add}</span> New {word}
+        <Icon name="add" size={14} /> New {word}
       </Button>
     );
   const done = () => {
@@ -113,45 +122,121 @@ function NewEntity({ kind }: { kind: EntityKind }) {
   );
 }
 
-const usedWords = (r: LibRow) => (r.used ? `${r.used} block${r.used > 1 ? 's' : ''}${r.workflows > 1 ? ` · ${r.workflows} workflows` : ''}` : 'not used');
+const usedWords = (r: LibRow) => (r.used ? `${r.used} block${r.used > 1 ? 's' : ''}${r.workflows > 1 ? ` · ${r.workflows} workflows` : ''}` : r.refs ? `${r.refs} in the Library` : 'Unused');
+
+/** What a card says about its entity at a glance (model, format, runtime…): plain tags. */
+function Facts({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKind; name: string }) {
+  const e = entityOf(doc, kind, name);
+  if (!e) return null;
+  switch (kind) {
+    case 'agent': {
+      const a = e as AgentDef;
+      return (
+        <>
+          <Tag mono>{a.model ?? 'inherit'}</Tag>
+          {a.skills?.length ? (
+            <span className="x-fact" title={`Skills: ${a.skills.join(', ')}`}>
+              <TypeIcon kind={{ entity: 'skill' }} size={12} />
+              {a.skills.length}
+            </span>
+          ) : null}
+          {a.rules?.length ? (
+            <span className="x-fact" title={`Rules: ${a.rules.join(', ')}`}>
+              <TypeIcon kind={{ entity: 'rule' }} size={12} />
+              {a.rules.length}
+            </span>
+          ) : null}
+        </>
+      );
+    }
+    case 'skill':
+      return <Tag>{{ auto: 'Agent only', manual: 'You only', both: 'Agent or you' }[(e as SkillDef).invocation ?? 'both']}</Tag>;
+    case 'rule': {
+      const r = e as RuleDef;
+      return (
+        <>
+          <Tag>{r.appliesTo === '*' ? 'Every agent' : `${r.appliesTo.length} agent${r.appliesTo.length === 1 ? '' : 's'}`}</Tag>
+          {r.check ? (
+            <span className="x-fact" title={`Checked by ${r.check}`}>
+              <TypeIcon kind={{ entity: 'script' }} size={12} />
+              {r.check}
+            </span>
+          ) : null}
+        </>
+      );
+    }
+    case 'artifact': {
+      const a = e as ArtifactType;
+      return (
+        <>
+          <Tag>{a.format}</Tag>
+          {a.template ? <Tag>template</Tag> : null}
+        </>
+      );
+    }
+    case 'script':
+      return <Tag mono>{(e as ScriptDef).runtime}</Tag>;
+  }
+}
+
+/** One Library entity as a card: icon, name, one line, what it is at a glance, and its state. */
+function LibCard({ doc, kind, r, problems }: { doc: WorkflowFile; kind: EntityKind; r: LibRow; problems: Diagnostic[] }) {
+  const errors = problems.filter((d) => d.level === 'error').length;
+  return (
+    <a href={entityHref(kind, r.name)} className="fb-lcard">
+      <span className="x-top">
+        <TypeTile kind={kind} size={32} />
+        <span className="x-name">{r.name}</span>
+        {problems.length ? (
+          <Badge tone={errors ? 'failed' : 'needs'} title={problems.map((d) => d.message).join('\n')}>
+            {errors ? `${errors} error${errors > 1 ? 's' : ''}` : `${problems.length} warning${problems.length > 1 ? 's' : ''}`}
+          </Badge>
+        ) : null}
+      </span>
+      <span className="x-blurb">{r.blurb || <span className="x-none">No description yet</span>}</span>
+      <span className="x-foot">
+        <span className="x-facts">
+          <Facts doc={doc} kind={kind} name={r.name} />
+        </span>
+        <span className={`x-used${r.used || r.refs ? '' : ' is-zero'}`} title={r.used ? undefined : r.refs ? 'No block uses it directly; other Library entities do' : 'No block or Library entity uses it'}>
+          {r.used || r.refs ? <Icon name="uses" size={12} /> : null}
+          {usedWords(r)}
+        </span>
+      </span>
+    </a>
+  );
+}
 
 export function LibraryList({ tab }: { tab: EntityKind }) {
   const doc = useEditor((s) => s.doc);
   const q = useEditor((s) => s.ui.librarySearch);
+  const ds = useDiagnostics();
   const rows = useMemo(() => libraryRows(doc, tab, q), [doc, tab, q]);
   const m = ENTITY[tab];
-  const total = doc.library[COLLECTION[tab]].length;
   return (
-    <div className="fb-page fb-library">
+    <div className="fb-page fb-libidx">
       <PageHeader compact meta="The project's reusable definitions. Workflows use them; editing one changes every block that does." actions={<NewEntity key={tab} kind={tab} />} />
-      <LibraryNav tab={tab} />
+      <div className="x-filter">
+        <LibraryNav tab={tab} />
+        <label className="x-search">
+          <Icon name="search" size={14} />
+          <input className="fb-input" type="search" placeholder={`Search ${m.plural.toLowerCase()}`} value={q} onChange={(e) => editor().getState().setUi({ librarySearch: e.target.value })} aria-label={`Search ${m.plural.toLowerCase()}`} />
+        </label>
+      </div>
       <TabPanel id="lib" value={tab}>
-        <div className="x-bar">
-          <span className="x-hint">{LIB_HINT[tab]}</span>
-          {total > 4 || q ? <input className="fb-input x-search" type="search" placeholder={`Search ${m.plural.toLowerCase()}`} value={q} onChange={(e) => editor().getState().setUi({ librarySearch: e.target.value })} aria-label={`Search ${m.plural}`} style={{ marginLeft: 'auto' }} /> : null}
-        </div>
+        <p className="x-hint">{LIB_HINT[tab]}</p>
         {rows.length ? (
-          <ul className="fb-rows">
+          <ul className="x-grid">
             {rows.map((r) => (
               <li key={r.name}>
-                <a href={entityHref(tab, r.name)} className="x-row">
-                  <TypeTile kind={tab} />
-                  <span className="x-main">
-                    <span className="x-name">{r.name}</span>
-                    <span className="x-blurb">{r.blurb || <span className="x-none">No description yet</span>}</span>
-                  </span>
-                  <span className={`x-n${r.used ? '' : ' is-zero'}`}>
-                    {r.used ? <span aria-hidden>{ICON.uses}</span> : null}
-                    {usedWords(r)}
-                  </span>
-                </a>
+                <LibCard doc={doc} kind={tab} r={r} problems={problemsOf(ds, tab, r.name)} />
               </li>
             ))}
           </ul>
         ) : q ? (
-          <EmptyState glyph={ICON.search}>No {m.word.toLowerCase()} matches "{q}".</EmptyState>
+          <EmptyState glyph={<Icon name="search" size={20} />}>No {m.word.toLowerCase()} matches "{q}".</EmptyState>
         ) : (
-          <EmptyState glyph={m.glyph} glyphColor={m.hue} action={<Button onClick={() => newInLibrary(tab)}>New {m.word.toLowerCase()}</Button>}>
+          <EmptyState glyph={<TypeIcon kind={{ entity: tab }} size={20} />} action={<Button onClick={() => newInLibrary(tab)}>New {m.word.toLowerCase()}</Button>}>
             No {m.plural.toLowerCase()} yet.
           </EmptyState>
         )}

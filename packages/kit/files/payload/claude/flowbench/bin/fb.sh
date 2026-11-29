@@ -523,7 +523,7 @@ cmd_state() {
     case "$c" in ''|0|*[!0-9]*) continue ;; esac
     [ -n "$mx" ] && [ -n "$t" ] || continue
     st="$(first_line "$dir/steps/$t.status")"
-    [ "$st" = done ] || [ "$st" = skip ] || printf 'RETRY %s %s/%s\n' "$k" "$c" "$mx"
+    [ "$st" = "done" ] || [ "$st" = skip ] || printf 'RETRY %s %s/%s\n' "$k" "$c" "$mx"
   done
   if [ -f "$dir/halted" ]; then
     awk -F'\t' 'NR == 1 { r = $0; sub(/^[^\t]*\t?/, "", r); print "HALTED " $1 (r == "" ? "" : " " r) }' "$dir/halted"
@@ -581,7 +581,7 @@ cmd_gate() {
   case "$adv" in
     bad:*) die "\"$decision\" is not a decision of gate $key: use one of ${adv#bad:}." ;;
     no) status=rejected ;;
-    *) status=done ;;
+    *) status="done" ;;
   esac
   write_file "$dir/gates/$key.decision" "$decision"
   if [ -n "$comment" ]; then printf '%s\n' "$comment" >"$dir/gates/$key.comment"; else rm -f "$dir/gates/$key.comment"; fi
@@ -862,7 +862,7 @@ run_cmd() {
     cat "$out"
     [ -z "$(tail -c 1 "$out")" ] || printf '\n'
   fi
-  if [ "$rc" -eq 0 ]; then write_file "$dir/$sd/$key.status" done; else write_file "$dir/$sd/$key.status" failed; fi
+  if [ "$rc" -eq 0 ]; then write_file "$dir/$sd/$key.status" "done"; else write_file "$dir/$sd/$key.status" failed; fi
   if [ "$mode" = check ]; then
     if [ "$rc" -eq 0 ]; then append_log "$dir" "VERDICT PASS $key"; printf 'VERDICT PASS %s\n' "$key"
     else append_log "$dir" "VERDICT FAIL $key exit=$rc"; printf 'VERDICT FAIL %s exit=%s\n' "$key" "$rc"
@@ -953,14 +953,14 @@ EOF
     bad "settings: .claude/settings.json is missing. Dress the repo again."
   else
     for list in allow ask deny; do
-      have="$(values "$s" "^permissions[.]$list[.][0-9]+\$")"
+      have="$(values "$s" "^permissions[.]${list}[.][0-9]+\$")"
       while IFS= read -r rule; do
         [ -n "$rule" ] || continue
         if printf '%s\n' "$have" | grep -qxF -- "$rule"; then ok "permission $list $rule"
         else bad "permission: \"$rule\" is not in permissions.$list of .claude/settings.json. Add it there."
         fi
       done <<EOF
-$(values "$m" "^permissions[.]$list[.][0-9]+\$")
+$(values "$m" "^permissions[.]${list}[.][0-9]+\$")
 EOF
     done
   fi

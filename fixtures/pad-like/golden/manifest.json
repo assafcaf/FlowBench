@@ -904,6 +904,7 @@
     "allow": [
       "Bash(bash .claude/flowbench/bin/fb.sh *)",
       "Bash(git branch --show-current)",
+      "Bash(git merge *)",
       "Bash(git status)",
       "Bash(git diff *)",
       "Bash(git add *)",
@@ -911,6 +912,10 @@
     ],
     "ask": [],
     "deny": [
+      "Edit(.claude/flowbench/**)",
+      "Write(.claude/flowbench/**)",
+      "Edit(.claude/flowbench.lock.json)",
+      "Write(.claude/flowbench.lock.json)",
       "Bash(git push *)"
     ]
   }

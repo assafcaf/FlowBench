@@ -71,6 +71,13 @@ export const shebang = (s: ScriptDef) => SHEBANG[s.runtime];
 /** Agents in a worktree read their branch name with this (fb.sh integrate needs it). */
 export const BRANCH_CMD = 'git branch --show-current';
 export const BRANCH_ALLOW = `Bash(${BRANCH_CMD})`;
+/** A worktree agent sent back after a conflict merges its earlier branch into its new one. */
+export const MERGE_ALLOW = 'Bash(git merge *)';
+/** fb.sh runs only the harness's own files (it checks them against the lock), and no agent may
+ *  edit them: an edited script run through the allowlisted fb.sh would bypass every deny rule. */
+export const HARNESS_DENY = ['Edit(.claude/flowbench/**)', 'Write(.claude/flowbench/**)', 'Edit(.claude/flowbench.lock.json)', 'Write(.claude/flowbench.lock.json)'];
+/** How often an item whose branch conflicts at integrate goes back to its owner. */
+export const MERGE_TRIES = 2;
 
 /* ──────────────── path rendering ──────────────── */
 
@@ -404,11 +411,6 @@ export class Model {
     return this.info(wf).g.loops.find((c) => c.from.step === id && c.from.port === port);
   }
 
-  /** Loops that re-run a step (their reset set holds it). */
-  loopsRerunning(wf: Slug, id: Slug): Connection[] {
-    return this.info(wf).g.loops.filter((c) => this.loopResets(wf, c).includes(keyOf(wf, id)));
-  }
-
   /* ──────────────── messages and peers ──────────────── */
 
   /** How a message connection works at run time, decided by the stages of its ends:
@@ -454,11 +456,6 @@ export class Model {
   itemsOf(wf: Slug, disp: Connection): string | undefined {
     const art = this.info(wf).ports.get(disp.from.step)?.outputs.find((p) => p.name === disp.forEach)?.artifact;
     return art ? this.artifacts.get(art)?.items : undefined;
-  }
-
-  /** The first loop that re-runs a step: its counter numbers `{attempt}` in the step's paths. */
-  attemptLoop(wf: Slug, id: Slug): Connection | undefined {
-    return this.loopsRerunning(wf, id)[0];
   }
 
   messagesFrom(wf: Slug, id: Slug): Connection[] {

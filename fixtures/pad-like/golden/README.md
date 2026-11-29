@@ -47,8 +47,13 @@ Merged into `.claude/settings.json` (your own rules are kept):
 
 - allow `Bash(bash .claude/flowbench/bin/fb.sh *)`
 - allow `Bash(git branch --show-current)`
+- allow `Bash(git merge *)`
 - allow `Bash(git status)`
 - allow `Bash(git diff *)`
 - allow `Bash(git add *)`
 - allow `Bash(git commit *)`
+- deny `Edit(.claude/flowbench/**)`
+- deny `Write(.claude/flowbench/**)`
+- deny `Edit(.claude/flowbench.lock.json)`
+- deny `Write(.claude/flowbench.lock.json)`
 - deny `Bash(git push *)`

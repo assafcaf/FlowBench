@@ -8,7 +8,7 @@ import { decisionsOf } from '../graph/index.js';
 import { LineWriter, yamlField } from '../text/index.js';
 import { entryOf } from './files.js';
 import { itemsText, jobPath } from './jobs.js';
-import { CHECK_FAIL, CHECK_PASS, FB, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, relRun, type Model, type WfInfo } from './model.js';
+import { CHECK_FAIL, CHECK_PASS, FB, MERGE_TRIES, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, relRun, type Model, type WfInfo } from './model.js';
 
 const KIND_WORD: Record<Step['kind'], string> = {
   trigger: 'Trigger',
@@ -81,6 +81,7 @@ export function emitEntry(m: Model, t: TriggerStep): FileEntry {
   w.add(`2. Start the run: ${fbc(`run-start ${name}`)}. Its last line is one of these (a line \`BRANCH <name>\` before it names the run's own branch, which it has checked out):`, c);
   w.add(`   - \`RUN <id>\`: a new run. Go to step 3.`, c);
   w.add(`   - \`RESUME <id>\`: an unfinished run of /${name} exists. Ask the user whether to resume it or start a new one. To resume, skip step 3. For a new one, run ${fbc(`run-start ${name} --new`)} and use the id on its \`RUN <id>\` line.`, c);
+  w.add(`   - neither (it printed a \`fb.sh: …\` message instead): show the user the message and stop. A new run starts on a new branch from the default branch and needs a clean working tree, so the message says what to commit or stash first.`, c);
   const outs = root.ports.get(t.id)?.outputs ?? [];
   if (outs.length) {
     w.add(`3. Write the input of the run, from what the user typed after /${name} ($ARGUMENTS). If that is the path of an existing file, use the file's content; if it is empty, ask the user for it first.`, so('outputs'));
@@ -211,10 +212,16 @@ class Orch {
     );
   }
 
-  /** Merge the worktree branches of a step's instances into the run branch. */
+  /** Merge loops (`<step key>.merge`): a conflicting branch goes back to its owner. */
+  readonly merges: Array<{ key: string; step: Slug; itemized: boolean }> = [];
+
+  /** Merge the worktree branches of a step's instances into the run branch; a branch that
+   *  conflicts goes back to its owner through the step's merge loop (when this orchestrator
+   *  dispatched it), else the run halts. */
   integrateLines(n: number, s: Step, itemized: boolean, fromLog: boolean, when = '') {
     const k = this.key(s.id);
     const o = O.ent('agent', (s as AgentStep).agent, 'workspace');
+    const lk = `${k}.merge`;
     const which = itemized
       ? fromLog
         ? `with the branch of every item, in item order: for each \`${k}.<n>\`, the last \`branch=\` that \`.work/runs/$RUN/log.md\` records for it`
@@ -227,9 +234,24 @@ class Orch {
       ['Last line', 'Do'],
       [
         { cells: [code('INTEGRATE OK <count>'), `${fbc(`step $RUN ${k} done`)}, then go on`], o },
-        { cells: [code('INTEGRATE FAILED <branch>'), `${this.halt(k, '<branch> conflicts with the run branch')}. On retry (the user may resolve the conflict first), run the integrate line again`], o },
+        { cells: [code('INTEGRATE FAILED <branch>'), fromLog ? `${this.halt(k, '<branch> conflicts with the run branch')}. On retry (the user may resolve the conflict first), run the integrate line again` : this.mergeText(s, itemized, lk)], o },
       ],
       O.compiler('table'),
+    );
+    if (!fromLog) this.merges.push({ key: lk, step: s.id, itemized });
+  }
+
+  /** The `INTEGRATE FAILED` row of a step this orchestrator dispatched: its merge loop. */
+  mergeText(s: Step, itemized: boolean, lk: string): string {
+    const k = this.key(s.id);
+    const agent = this.m.agentName((s as AgentStep).agent);
+    const fbText = 'Your branch <branch> conflicts with the run branch. Your new worktree starts from the run branch: merge <branch> into it (git merge <branch>), resolve every conflict so that both changes work, commit, and report with your new branch.';
+    const who = itemized ? `item \`<n>\` (the item whose branch is \`<branch>\`)` : 'the step';
+    return (
+      `\`<branch>\` conflicts with work already on the run branch, so it goes back to its owner: ${fbc(`attempt $RUN ${lk} ${MERGE_TRIES} --feedback "${fbText}" ${k}${itemized ? '.<n>' : ''}`)}. ` +
+      `On \`ATTEMPT <k>/${MERGE_TRIES}\`: dispatch the \`${agent}\` agent for ${who} again, with a new name and its prompt plus the line \`Retry <k>/${MERGE_TRIES} · loop ${lk}\`, and act on its last line as above; ` +
+      `then run the integrate line again with every ${itemized ? "item's branch, the new one for `<n>`" : 'branch, the new one in place of `<branch>`'} (branches already on the run branch merge as no-ops). ` +
+      `On \`EXHAUSTED ${MERGE_TRIES}/${MERGE_TRIES}\`: ${this.halt(k, '<branch> conflicts with the run branch')}. On retry: if the user merged it by hand, run the integrate line again; otherwise retry as "Halt" says`
     );
   }
 
@@ -324,18 +346,30 @@ class Orch {
     }
   }
 
-  /** `<attempt>` in this step's paths: 1 + the count of the loop that re-runs it. */
-  attemptLine(n: number, s: Step, paths: string[]): boolean {
-    if (!paths.some((p) => p.includes('<attempt>'))) return false;
-    const loop = this.m.attemptLoop(this.wf, s.id);
-    const lk = loop ? this.key(loop.id) : undefined;
-    this.add(
-      lk
-        ? `${n}. Work out \`<attempt>\`: 1 + the count on the line \`LOOP ${lk} <count>\` that ${fbc('state $RUN')} prints (1 when there is no such line).`
-        : `${n}. \`<attempt>\` is 1 here (no loop re-runs this step).`,
-      O.compiler('attempt'),
-    );
-    return true;
+  /** The `<attempt>` paths in `texts`, each as its run-relative template and the placeholder
+   *  that stands for the path `fb.sh next-path` prints for it. */
+  tries(texts: string[]): Array<{ tpl: string; ph: string }> {
+    const rels = new Set<string>();
+    for (const t of texts) for (const x of t.matchAll(/[^\s`"]*<attempt>[^\s`"]*/g)) rels.add(x[0].replace(/^\.work\/runs\/\$RUN\//, ''));
+    const list = [...rels];
+    return list.map((tpl, i) => ({ tpl, ph: list.length > 1 ? `<path-${i + 1}>` : '<path>' }));
+  }
+
+  /** `text` with each `<attempt>` path (full or run-relative) replaced by its placeholder. */
+  static subTries(text: string, tries: Array<{ tpl: string; ph: string }>): string {
+    for (const t of tries) text = text.split('.work/runs/$RUN/' + t.tpl).join(t.ph).split(t.tpl).join(t.ph);
+    return text;
+  }
+
+  /** One `fb.sh next-path` line per `<attempt>` path: numbers that never restart, so no try
+   *  overwrites an earlier try's file. Returns the next item number. */
+  nextPathLines(n: number, tries: Array<{ tpl: string; ph: string }>): number {
+    for (const t of tries)
+      this.add(
+        `${n++}. ${fbc(`next-path $RUN ${t.tpl}`)}: its line \`NEXT <path>\` gives \`${t.ph}\` below. Every call gives a new number (loop resets never restart it), so earlier tries' files stay; on a resume of this step's \`failed\` status, add \`--last\` to get the same path again.`,
+        O.compiler('attempt'),
+      );
+    return n;
   }
 
   scriptStep(s: ScriptStep) {
@@ -352,9 +386,10 @@ class Orch {
       opts.push(`--stdout ${forOrchestrator(relRun(p) ?? p)}`);
     }
     const args = m.args(this.wf, s).map(forOrchestrator);
-    const cmd = `script $RUN ${this.key(s.id)} ${opts.map((x) => x + ' ').join('')}${sc.name}${args.length ? ' ' + args.join(' ') : ''}`;
-    let n = 1;
-    if (this.attemptLine(n, s, [cmd])) n++;
+    const raw = `script $RUN ${this.key(s.id)} ${opts.map((x) => x + ' ').join('')}${sc.name}${args.length ? ' ' + args.join(' ') : ''}`;
+    const tries = this.tries([raw]);
+    const cmd = Orch.subTries(raw, tries);
+    let n = this.nextPathLines(1, tries);
     this.add(`${n++}. Run ${fbc(cmd)} (it records the step's start and end). ${endDot(oneLine(m.sub(sc.description)))}`, so('script'));
     this.add(`${n++}. Act on its last line:`, so());
     this.blank(so());
@@ -377,9 +412,10 @@ class Orch {
     this.ioLine(s);
     const args = m.args(wf, s).map(forOrchestrator);
     const opt = s.timeoutSeconds ? `--timeout ${s.timeoutSeconds} ` : '';
-    const cmd = `check $RUN ${this.key(s.id)} ${opt}${sc.name}${args.length ? ' ' + args.join(' ') : ''}`;
-    let n = 1;
-    if (this.attemptLine(n, s, [cmd])) n++;
+    const raw = `check $RUN ${this.key(s.id)} ${opt}${sc.name}${args.length ? ' ' + args.join(' ') : ''}`;
+    const tries = this.tries([raw]);
+    const cmd = Orch.subTries(raw, tries);
+    let n = this.nextPathLines(1, tries);
     this.add(`${n++}. Run ${fbc(cmd)} (it records the step). ${endDot(oneLine(m.sub(sc.description)))}`, so('script'));
     this.add(`${n++}. Its last line is the verdict; never judge the output yourself:`, so());
     this.blank(so());
@@ -388,7 +424,7 @@ class Orch {
     const failPath = m.outPaths(wf, s.id, CHECK_FAIL)[0]!.path;
     const rel = relRun(failPath);
     const writesReport = (s.args ?? []).some((x) => /\{\{\s*out\.fail\s*\}\}/.test(x));
-    const feedback = writesReport && rel ? `--feedback-from ${forOrchestrator(rel)}` : '--feedback "<the last lines of its output>"';
+    const feedback = writesReport && rel ? Orch.subTries(`--feedback-from ${forOrchestrator(rel)}`, tries) : '--feedback "<the last lines of its output>"';
     const rows = ports.map((p) => {
       const verdict = p === CHECK_PASS ? code(`VERDICT PASS ${this.key(s.id)}`) : code(`VERDICT FAIL ${this.key(s.id)} exit=<code>`);
       const loop = m.loopAt(wf, s.id, p);
@@ -556,18 +592,24 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
     [
       { cells: ['`done`, `skip`', 'skip the step'], o: c },
       { cells: ['`start`', 'run the step again from its first line'], o: c },
-      { cells: ['`failed`', 'its check or script failed before you finished its row: do the `VERDICT FAIL` or `SCRIPT FAILED` row of the step again (for a check, work out `<attempt>` first)'], o: c },
-      { cells: ['`rejected`', 'a gate answer sent the run back before you finished its row: do the row of the answer that `GATE <key> <answer>` shows again; if you no longer have their comment, ask the user for it'], o: c },
+      { cells: ['`failed`', 'its check or script failed before you finished its row: do the `VERDICT FAIL` or `SCRIPT FAILED` row of the step again (when the step starts with `fb.sh next-path`, run that line with `--last` first, to get the same path)'], o: c },
+      { cells: ['`rejected`', 'a gate answer sent the run back before you finished its row: do the row of the answer that its `GATE` line shows again, with the comment in quotes on that line (ask the user for it only when the line has none)'], o: c },
       { cells: ['`blocked`', 'the run halted here (`HALTED <key> <reason>` says why): tell the user the reason and ask as "Halt" says'], o: c },
     ],
     c,
   );
+  o.blank(c);
+  o.add(`${fbc('state $RUN')} also prints:`, c);
+  o.add('- `GATE <key> <answer> "<comment>"`: the answer a gate got, with the user\'s comment in quotes when there is one.', c);
+  o.add('- `RETRY <loop> <k>/<max>`: the run is on try `<k>` of that loop, and the step the loop goes back to (or its item) is not done yet. When you run that step, add the line `Retry <k>/<max> · loop <loop>` to its prompt (for a Workflow step, to its arguments), as if you had just run the loop\'s `fb.sh attempt`; its feedback is stored.', c);
+  o.add('- `CHECK <key> <status>`: a check an agent ran inside its own step. It is not a step: leave it out of the table above.', c);
+  o.add('- `LOOP <key> <count>`, `HALTED <key> <reason>`, `BRANCH <name>`: loop counts, the halt, the run branch.', c);
 
   o.blank(c);
   o.add('## Halt', c);
   o.blank(c);
   o.add(`To halt at a step: ${fbc('halt $RUN <key> "<reason>"')}, tell the user the reason, and ask: retry or abandon? Wait for the answer.`, c);
-  o.add(`- Retry: if the step ran out of tries (\`EXHAUSTED\`), first run ${fbc('reset-loop $RUN <loop>')} for its loop (see Loops). Then do the step again; for a loop's row, do the row again from its \`fb.sh attempt\`, with the same feedback.`, c);
+  o.add(`- Retry: if the step ran out of tries (\`EXHAUSTED\`), run ${fbc('reset-loop $RUN <loop>')} for its loop (see Loops), then do the loop's row again from its \`fb.sh attempt\`, but leave out its \`--feedback\` or \`--feedback-from\` option: fb.sh still holds the latest feedback. Otherwise do the step again from its first line.`, c);
   o.add(
     info.isRoot
       ? `- Abandon: ${fbc('abandon $RUN "<their reason>"')}, tell the user the run is abandoned, and stop.`
@@ -598,7 +640,7 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
     const all = rows.map((r) => r.cells[1]!).join(' ');
     const notes: string[] = [];
     if (all.includes('<n>')) notes.push('`<n>` is the item number of a step that runs once per item (1, 2, …).');
-    if (all.includes('<attempt>')) notes.push('`<attempt>` is worked out by the step that writes the file.');
+    if (all.includes('<attempt>')) notes.push('`<attempt>` is a number that `fb.sh next-path` gives the step that writes the file: it grows with every try of the run and never restarts.');
     if (notes.length) {
       o.blank(c);
       o.add(notes.join(' '), c);
@@ -631,22 +673,28 @@ export function emitOrchestrator(m: Model, info: WfInfo): FileEntry {
     for (const s of steps) emitStep(o, s);
   });
 
-  if (info.g.loops.length) {
+  if (info.g.loops.length || o.merges.length) {
     o.blank(c);
     o.add('## Loops', c);
     o.blank(c);
     o.table(
       ['Loop', 'From', 'Back to', 'At most', 'When exhausted'],
-      info.g.loops.map((l) => ({
-        cells: [
-          code(keyOf(wf, l.id)),
-          `"${o.name(l.from.step)}" (${l.from.port ?? ''})`,
-          `"${o.name(l.to.step)}"`,
-          `${l.maxAttempts ?? 1} times`,
-          l.onExhausted ? `go to "${o.name(l.onExhausted)}"` : 'halt and ask the user',
-        ],
-        o: O.conn(wf, l.id, 'maxAttempts'),
-      })),
+      [
+        ...info.g.loops.map((l) => ({
+          cells: [
+            code(keyOf(wf, l.id)),
+            `"${o.name(l.from.step)}" (${l.from.port ?? ''})`,
+            `"${o.name(l.to.step)}"`,
+            `${l.maxAttempts ?? 1} times`,
+            l.onExhausted ? `go to "${o.name(l.onExhausted)}"` : 'halt and ask the user',
+          ],
+          o: O.conn(wf, l.id, 'maxAttempts'),
+        })),
+        ...o.merges.map((x) => ({
+          cells: [code(x.key), `"${o.name(x.step)}" (a branch that conflicts at integrate)`, `"${o.name(x.step)}"${x.itemized ? ' (that item)' : ''}`, `${MERGE_TRIES} times`, 'halt and ask the user'],
+          o: O.ent('agent', (info.g.byId.get(x.step) as AgentStep).agent, 'workspace'),
+        })),
+      ],
       c,
     );
   }

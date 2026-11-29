@@ -180,9 +180,9 @@ describe('compile', () => {
     expect(build).toContain('name `implement-<n>`');
     expect(build).toContain('At most 3 at once');
     // checks and scripts run by manifest name, never as a free command
-    expect(build).toContain('`fb.sh check $RUN build.run-tests --timeout 900 run-tests .work/runs/$RUN/reports/run-tests-<attempt>.md`');
-    expect(build).toContain('--feedback-from reports/run-tests-<attempt>.md');
-    expect(build).toContain('1 + the count on the line `LOOP build.n7 <count>`');
+    expect(build).toContain('`fb.sh next-path $RUN reports/run-tests-<attempt>.md`');
+    expect(build).toContain('`fb.sh check $RUN build.run-tests --timeout 900 run-tests <path>`');
+    expect(build).toContain('--feedback-from <path>');
     expect(ship).toContain('`fb.sh script $RUN ship.summarize diff-stat .work/runs/$RUN/summary.md`');
     expect([ship, build].join('\n')).not.toMatch(/fb\.sh (check|script) [^`]* -- /);
     expect(build).toContain('`VERDICT FAIL build.run-tests exit=<code>`');
@@ -224,7 +224,8 @@ describe('compile', () => {
     for (const sc of manifest.scripts) expect(s.permissions.allow!.join(' ')).not.toContain(sc.file);
     expect(s.permissions.allow).toContain('Bash(git branch --show-current)');
     expect(s.permissions.allow).toContain('Bash(git commit *)');
-    expect(s.permissions.deny).toEqual(['Bash(git push *)']);
+    expect(s.permissions.deny).toEqual(['Edit(.claude/flowbench/**)', 'Write(.claude/flowbench/**)', 'Edit(.claude/flowbench.lock.json)', 'Write(.claude/flowbench.lock.json)', 'Bash(git push *)']);
+    expect(manifest.permissions.deny).toEqual(s.permissions.deny);
     expect(s.worktree).toEqual({ baseRef: 'head' });
     expect(manifest.permissions.allow).toEqual(s.permissions.allow);
   });
@@ -301,7 +302,7 @@ describe('compile · review round 1', () => {
     expect(commit).toBeLessThan(dispatch);
     expect(impl).toContain('`REPORT implement-<n> DONE branch=<branch>` | `fb.sh step $RUN build.implement.<n> done "branch=<branch>"`');
     expect(impl).toContain('`fb.sh integrate $RUN <branch> …`');
-    expect(impl).toContain('`INTEGRATE FAILED <branch>` | halt:');
+    expect(impl).toContain('`INTEGRATE FAILED <branch>` | `<branch>` conflicts with work already on the run branch');
     // the step is done only after its branches are on the run branch; tests run after that
     expect(impl.indexOf('`INTEGRATE OK <count>` | `fb.sh step $RUN build.implement done`')).toBeGreaterThan(impl.indexOf('integrate $RUN'));
     expect(build.indexOf('### Tests pass?')).toBeGreaterThan(build.indexOf('INTEGRATE OK'));
@@ -434,5 +435,78 @@ describe('compile · review round 1', () => {
     expect(lintOf(tpl).status).toBe(1);
     expect(lintOf(good).status).toBe(0);
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+/** Review round 2 (docs/review/round-2.md): the compiled harness follows the fb.sh v3 contract. */
+describe('compile · review round 2', () => {
+  const orch = (files: FileEntry[], wf: string) => file(files, `payload/claude/skills/${wf}-run/SKILL.md`).content;
+
+  it('the entry skill stops on a refused run-start (dirty tree, harness not on the default branch) (1, 4)', () => {
+    const entry = file(run().tree.files, 'payload/claude/skills/ship/SKILL.md').content;
+    expect(entry).toContain('neither (it printed a `fb.sh: …` message instead): show the user the message and stop');
+    expect(entry).toContain('needs a clean working tree');
+  });
+
+  it('denies edits to the harness files fb.sh runs, and lets worktree owners merge (2, 6)', () => {
+    const s = JSON.parse(file(run().tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]> };
+    for (const r of ['Edit(.claude/flowbench/**)', 'Edit(.claude/flowbench.lock.json)']) expect(s.permissions.deny).toContain(r);
+    expect(s.permissions.allow).toContain('Bash(git merge *)');
+    // no worktree agent: no merge rule, the deny rules stay
+    const f = load('pad-like/workflow.json');
+    for (const a of f.library.agents) delete a.workspace;
+    const t = JSON.parse(file(run(f).tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]> };
+    expect(t.permissions.allow).not.toContain('Bash(git merge *)');
+    expect(t.permissions.deny).toContain('Edit(.claude/flowbench/**)');
+  });
+
+  it('numbers <attempt> paths with fb.sh next-path and keeps the feedback after a reset (3)', () => {
+    const { tree } = run();
+    const build = orch(tree.files, 'build');
+    const sec = build.slice(build.indexOf('### Tests pass?'), build.indexOf('## Stage 4'));
+    expect(sec.indexOf('`fb.sh next-path $RUN reports/run-tests-<attempt>.md`')).toBeLessThan(sec.indexOf('fb.sh check'));
+    expect(sec).toContain('add `--last` to get the same path again');
+    expect(sec).not.toContain('<attempt>.md`.'); // the check and the feedback use the printed path
+    expect(sec).not.toContain('LOOP build.n7');
+    for (const wf of ['ship', 'build']) {
+      const o = orch(tree.files, wf);
+      expect(o).toContain('leave out its `--feedback` or `--feedback-from` option: fb.sh still holds the latest feedback');
+      expect(o).toContain('run that line with `--last` first');
+      expect(o).not.toContain('with the same feedback');
+    }
+  });
+
+  it('re-adds the Retry line on resume from the RETRY state line (5)', () => {
+    for (const wf of ['ship', 'build']) {
+      const o = orch(run().tree.files, wf);
+      const resume = o.slice(o.indexOf('## Resume'), o.indexOf('## Halt'));
+      expect(resume).toContain('- `RETRY <loop> <k>/<max>`');
+      expect(resume).toContain('add the line `Retry <k>/<max> · loop <loop>` to its prompt (for a Workflow step, to its arguments)');
+    }
+  });
+
+  it('sends a conflicting item back to its owner through a merge loop, halting when it is exhausted (6)', () => {
+    const build = orch(run().tree.files, 'build');
+    const impl = build.slice(build.indexOf('### Implement'), build.indexOf('## Stage 3'));
+    const row = impl.split('\n').find((l) => l.startsWith('| `INTEGRATE FAILED <branch>`'))!;
+    expect(row).toContain('`fb.sh attempt $RUN build.implement.merge 2 --feedback "Your branch <branch> conflicts with the run branch.');
+    expect(row).toContain('(git merge <branch>)');
+    expect(row).toMatch(/" build\.implement\.<n>`\. On `ATTEMPT <k>\/2`: dispatch the `owner` agent for item `<n>`/);
+    expect(row).toContain('the line `Retry <k>/2 · loop build.implement.merge`');
+    expect(row).toContain('then run the integrate line again with every item\'s branch, the new one for `<n>`');
+    expect(row).toContain('On `EXHAUSTED 2/2`: halt: `fb.sh halt $RUN build.implement "<branch> conflicts with the run branch"`');
+    const loops = build.slice(build.indexOf('## Loops'));
+    expect(loops).toContain('| `build.implement.merge` | "Implement" (a branch that conflicts at integrate) | "Implement" (that item) | 2 times | halt and ask the user |');
+    // a worktree step another agent dispatches is not re-dispatched by the orchestrator: it halts
+    expect(orch(run().tree.files, 'ship')).not.toContain('.merge');
+  });
+
+  it('tells the orchestrator CHECK lines are not steps, and GATE lines carry the comment (7, 8)', () => {
+    for (const wf of ['ship', 'build']) {
+      const o = orch(run().tree.files, wf);
+      expect(o).toContain('- `CHECK <key> <status>`: a check an agent ran inside its own step. It is not a step');
+      expect(o).toContain('- `GATE <key> <answer> "<comment>"`');
+      expect(o).toContain('with the comment in quotes on that line (ask the user for it only when the line has none)');
+    }
   });
 });

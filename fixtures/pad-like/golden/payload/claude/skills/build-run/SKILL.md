@@ -31,14 +31,20 @@ You are the orchestrator of "Build". You never do a step's work yourself: you di
 |---|---|
 | `done`, `skip` | skip the step |
 | `start` | run the step again from its first line |
-| `failed` | its check or script failed before you finished its row: do the `VERDICT FAIL` or `SCRIPT FAILED` row of the step again (for a check, work out `<attempt>` first) |
-| `rejected` | a gate answer sent the run back before you finished its row: do the row of the answer that `GATE <key> <answer>` shows again; if you no longer have their comment, ask the user for it |
+| `failed` | its check or script failed before you finished its row: do the `VERDICT FAIL` or `SCRIPT FAILED` row of the step again (when the step starts with `fb.sh next-path`, run that line with `--last` first, to get the same path) |
+| `rejected` | a gate answer sent the run back before you finished its row: do the row of the answer that its `GATE` line shows again, with the comment in quotes on that line (ask the user for it only when the line has none) |
 | `blocked` | the run halted here (`HALTED <key> <reason>` says why): tell the user the reason and ask as "Halt" says |
+
+`fb.sh state $RUN` also prints:
+- `GATE <key> <answer> "<comment>"`: the answer a gate got, with the user's comment in quotes when there is one.
+- `RETRY <loop> <k>/<max>`: the run is on try `<k>` of that loop, and the step the loop goes back to (or its item) is not done yet. When you run that step, add the line `Retry <k>/<max> · loop <loop>` to its prompt (for a Workflow step, to its arguments), as if you had just run the loop's `fb.sh attempt`; its feedback is stored.
+- `CHECK <key> <status>`: a check an agent ran inside its own step. It is not a step: leave it out of the table above.
+- `LOOP <key> <count>`, `HALTED <key> <reason>`, `BRANCH <name>`: loop counts, the halt, the run branch.
 
 ## Halt
 
 To halt at a step: `fb.sh halt $RUN <key> "<reason>"`, tell the user the reason, and ask: retry or abandon? Wait for the answer.
-- Retry: if the step ran out of tries (`EXHAUSTED`), first run `fb.sh reset-loop $RUN <loop>` for its loop (see Loops). Then do the step again; for a loop's row, do the row again from its `fb.sh attempt`, with the same feedback.
+- Retry: if the step ran out of tries (`EXHAUSTED`), run `fb.sh reset-loop $RUN <loop>` for its loop (see Loops), then do the loop's row again from its `fb.sh attempt`, but leave out its `--feedback` or `--feedback-from` option: fb.sh still holds the latest feedback. Otherwise do the step again from its first line.
 - Abandon: `fb.sh abandon $RUN "<their reason>"`, then say `WORKFLOW build HALTED abandoned` and go back to the skill that called you.
 - No answer now: stop (say `WORKFLOW build HALTED <reason>` first). Running /ship again resumes the run.
 
@@ -51,7 +57,7 @@ To halt at a step: `fb.sh halt $RUN <key> "<reason>"`, tell the user the reason,
 | diff | `.work/runs/$RUN/changes/<n>.diff` | "Implement" (change) |
 | report | `.work/runs/$RUN/reports/run-tests-<attempt>.md` | "Tests pass?" (fail) |
 
-`<n>` is the item number of a step that runs once per item (1, 2, …). `<attempt>` is worked out by the step that writes the file.
+`<n>` is the item number of a step that runs once per item (1, 2, …). `<attempt>` is a number that `fb.sh next-path` gives the step that writes the file: it grows with every try of the run and never restarts.
 
 ## Start
 
@@ -101,7 +107,7 @@ Key `build.implement` · reads `.work/runs/$RUN/tasks.md`, `.work/runs/$RUN/note
 | Last line | Do |
 |---|---|
 | `INTEGRATE OK <count>` | `fb.sh step $RUN build.implement done`, then go on |
-| `INTEGRATE FAILED <branch>` | halt: `fb.sh halt $RUN build.implement "<branch> conflicts with the run branch"`, then ask the user as "Halt" says. On retry (the user may resolve the conflict first), run the integrate line again |
+| `INTEGRATE FAILED <branch>` | `<branch>` conflicts with work already on the run branch, so it goes back to its owner: `fb.sh attempt $RUN build.implement.merge 2 --feedback "Your branch <branch> conflicts with the run branch. Your new worktree starts from the run branch: merge <branch> into it (git merge <branch>), resolve every conflict so that both changes work, commit, and report with your new branch." build.implement.<n>`. On `ATTEMPT <k>/2`: dispatch the `owner` agent for item `<n>` (the item whose branch is `<branch>`) again, with a new name and its prompt plus the line `Retry <k>/2 · loop build.implement.merge`, and act on its last line as above; then run the integrate line again with every item's branch, the new one for `<n>` (branches already on the run branch merge as no-ops). On `EXHAUSTED 2/2`: halt: `fb.sh halt $RUN build.implement "<branch> conflicts with the run branch"`, then ask the user as "Halt" says. On retry: if the user merged it by hand, run the integrate line again; otherwise retry as "Halt" says |
 
 ## Stage 3 · Tests pass?
 
@@ -109,14 +115,14 @@ Key `build.implement` · reads `.work/runs/$RUN/tasks.md`, `.work/runs/$RUN/note
 
 Key `build.run-tests` · reads `.work/runs/$RUN/changes/<n>.diff` (one per item).
 
-1. Work out `<attempt>`: 1 + the count on the line `LOOP build.n7 <count>` that `fb.sh state $RUN` prints (1 when there is no such line).
-2. Run `fb.sh check $RUN build.run-tests --timeout 900 run-tests .work/runs/$RUN/reports/run-tests-<attempt>.md` (it records the step). Runs the repository's test command; exit 0 when the tests pass.
+1. `fb.sh next-path $RUN reports/run-tests-<attempt>.md`: its line `NEXT <path>` gives `<path>` below. Every call gives a new number (loop resets never restart it), so earlier tries' files stay; on a resume of this step's `failed` status, add `--last` to get the same path again.
+2. Run `fb.sh check $RUN build.run-tests --timeout 900 run-tests <path>` (it records the step). Runs the repository's test command; exit 0 when the tests pass.
 3. Its last line is the verdict; never judge the output yourself:
 
 | Verdict | Do |
 |---|---|
 | `VERDICT PASS build.run-tests` | go on with "Build done" |
-| `VERDICT FAIL build.run-tests exit=<code>` | `fb.sh attempt $RUN build.n7 3 --feedback-from reports/run-tests-<attempt>.md build.implement build.run-tests`. On `ATTEMPT <k>/3`: go back to Stage 2 ("Implement") and add the line `Retry <k>/3 · loop build.n7` to its prompt. On `EXHAUSTED 3/3`: halt: `fb.sh halt $RUN build.run-tests "sent back 3 times"`, then ask the user as "Halt" says. |
+| `VERDICT FAIL build.run-tests exit=<code>` | `fb.sh attempt $RUN build.n7 3 --feedback-from <path> build.implement build.run-tests`. On `ATTEMPT <k>/3`: go back to Stage 2 ("Implement") and add the line `Retry <k>/3 · loop build.n7` to its prompt. On `EXHAUSTED 3/3`: halt: `fb.sh halt $RUN build.run-tests "sent back 3 times"`, then ask the user as "Halt" says. |
 
 ## Stage 4 · Build done
 
@@ -132,3 +138,4 @@ Key `build.finish` · reads `.work/runs/$RUN/changes/<n>.diff` (one per item), `
 | Loop | From | Back to | At most | When exhausted |
 |---|---|---|---|---|
 | `build.n7` | "Tests pass?" (fail) | "Implement" | 3 times | halt and ask the user |
+| `build.implement.merge` | "Implement" (a branch that conflicts at integrate) | "Implement" (that item) | 2 times | halt and ask the user |

@@ -31,14 +31,20 @@ You are the orchestrator of "Spec to tested change". You never do a step's work 
 |---|---|
 | `done`, `skip` | skip the step |
 | `start` | run the step again from its first line |
-| `failed` | its check or script failed before you finished its row: do the `VERDICT FAIL` or `SCRIPT FAILED` row of the step again (for a check, work out `<attempt>` first) |
-| `rejected` | a gate answer sent the run back before you finished its row: do the row of the answer that `GATE <key> <answer>` shows again; if you no longer have their comment, ask the user for it |
+| `failed` | its check or script failed before you finished its row: do the `VERDICT FAIL` or `SCRIPT FAILED` row of the step again (when the step starts with `fb.sh next-path`, run that line with `--last` first, to get the same path) |
+| `rejected` | a gate answer sent the run back before you finished its row: do the row of the answer that its `GATE` line shows again, with the comment in quotes on that line (ask the user for it only when the line has none) |
 | `blocked` | the run halted here (`HALTED <key> <reason>` says why): tell the user the reason and ask as "Halt" says |
+
+`fb.sh state $RUN` also prints:
+- `GATE <key> <answer> "<comment>"`: the answer a gate got, with the user's comment in quotes when there is one.
+- `RETRY <loop> <k>/<max>`: the run is on try `<k>` of that loop, and the step the loop goes back to (or its item) is not done yet. When you run that step, add the line `Retry <k>/<max> · loop <loop>` to its prompt (for a Workflow step, to its arguments), as if you had just run the loop's `fb.sh attempt`; its feedback is stored.
+- `CHECK <key> <status>`: a check an agent ran inside its own step. It is not a step: leave it out of the table above.
+- `LOOP <key> <count>`, `HALTED <key> <reason>`, `BRANCH <name>`: loop counts, the halt, the run branch.
 
 ## Halt
 
 To halt at a step: `fb.sh halt $RUN <key> "<reason>"`, tell the user the reason, and ask: retry or abandon? Wait for the answer.
-- Retry: if the step ran out of tries (`EXHAUSTED`), first run `fb.sh reset-loop $RUN <loop>` for its loop (see Loops). Then do the step again; for a loop's row, do the row again from its `fb.sh attempt`, with the same feedback.
+- Retry: if the step ran out of tries (`EXHAUSTED`), run `fb.sh reset-loop $RUN <loop>` for its loop (see Loops), then do the loop's row again from its `fb.sh attempt`, but leave out its `--feedback` or `--feedback-from` option: fb.sh still holds the latest feedback. Otherwise do the step again from its first line.
 - Abandon: `fb.sh abandon $RUN "<their reason>"`, tell the user the run is abandoned, and stop.
 - No answer now: stop. Running /ship again resumes the run.
 

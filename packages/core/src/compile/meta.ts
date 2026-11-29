@@ -5,7 +5,7 @@ import { MANIFEST_FORMAT } from '@flowbench/schema';
 import { LineWriter, sortKeys, withoutLayout } from '../text/index.js';
 import { Tagged, entryOf, tag, writeJson } from './files.js';
 import { jobPath } from './jobs.js';
-import { BRANCH_ALLOW, FB, FB_ALLOW, O, decap, endDot, oneLine, scriptFile, type Model } from './model.js';
+import { BRANCH_ALLOW, FB, FB_ALLOW, HARNESS_DENY, MERGE_ALLOW, O, decap, endDot, oneLine, scriptFile, type Model } from './model.js';
 import { commandOf, reportLineOf, rootTriggers } from './skills.js';
 
 /* ──────────────── permissions ──────────────── */
@@ -25,7 +25,11 @@ export function permissionsOf(m: Model): Perms {
   // Scripts run only through `fb.sh check|script <name>` (manifest names), so the fb.sh rule
   // covers them; no rule lets an agent run a script file, or anything else, directly.
   push(p.allow, FB_ALLOW, O.compiler('permissions'));
-  if (m.usedAgents.some((a) => a.workspace === 'worktree')) push(p.allow, BRANCH_ALLOW, O.compiler('worktree'));
+  for (const r of HARNESS_DENY) push(p.deny, r, O.compiler('permissions'));
+  if (m.usedAgents.some((a) => a.workspace === 'worktree')) {
+    push(p.allow, BRANCH_ALLOW, O.compiler('worktree'));
+    push(p.allow, MERGE_ALLOW, O.compiler('worktree'));
+  }
   for (const a of m.usedAgents) {
     const ps: PermissionSet = a.permissions ?? {};
     for (const r of ps.allow ?? []) push(p.allow, m.sub(r), O.ent('agent', a.name, 'permissions'));

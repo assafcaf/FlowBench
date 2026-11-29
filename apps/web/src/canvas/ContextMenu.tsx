@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
 import { editThen } from '../ui/editGate';
+import { Icon } from '../ui/Icon';
 import { WIRE } from '../ui/types';
 import { copyStep, deleteConnection, deleteStep, duplicate, enterWorkflow, MOD, paste, quickAfter, quickOnWire, setWireKind } from './actions';
 import { refHref } from './RefChip';
@@ -44,10 +45,10 @@ function Menu() {
       items.push([
         { label: 'Show in the inspector', keys: 'Enter', run: () => editor().getState().select({ kind: 'step', id: s.id }) },
         ...(s.kind === 'workflow' && wfOf(doc, s.workflow) ? [{ label: 'Open the sub-workflow', keys: 'Enter ×2', run: () => enterWorkflow(s.workflow, trail) }] : []),
-        ...(main ? [{ label: `Open ${s.kind === 'agent' ? 'agent' : 'script'} "${s.kind === 'agent' ? s.agent : (s as { script: string }).script}"`, keys: `${MOD}click`, run: () => (location.hash = main) }] : []),
+        ...(main ? [{ label: `Open ${s.kind === 'agent' ? 'agent' : 'script'} "${s.kind === 'agent' ? s.agent : (s as { script: string }).script}"`, run: () => (location.hash = main) }] : []),
       ]);
       items.push([
-        ...(s.kind !== 'end' ? [{ label: 'Add a block after it…', keys: 'N', write: true, run: () => quickAfter(s.id) }] : []),
+        ...(s.kind !== 'end' ? [{ label: 'Add a block after it…', keys: 'N', write: true, run: () => quickAfter(s.id, { x: menu.x, y: menu.y }) }] : []),
         ...(s.kind !== 'trigger' ? [{ label: 'Duplicate', keys: `${MOD}D`, write: true, run: () => duplicate(s.id) }] : []),
         { label: 'Copy', keys: `${MOD}C`, run: () => copyStep(s.id) },
       ]);
@@ -117,7 +118,7 @@ function Menu() {
                 }}
               >
                 <span className="x-l">
-                  {it.on !== undefined ? <span className="x-check" aria-hidden>{it.on ? '✓' : ''}</span> : null}
+                  {it.on !== undefined ? <span className="x-check" aria-hidden>{it.on ? <Icon name="check" size={14} /> : null}</span> : null}
                   {it.label}
                 </span>
                 {it.keys ? <kbd>{it.keys}</kbd> : null}

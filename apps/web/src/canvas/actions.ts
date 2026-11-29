@@ -38,25 +38,38 @@ export function canEdit(): boolean {
 }
 
 const shown = () => view.positions;
-const sizeOf = (id: Slug) => view.sizes.get(id) ?? { width: CARD_W, height: 120 };
+const sizeOf = (id: Slug) => view.sizes.get(id) ?? { width: CARD_W, height: 60 };
 
 /** A free place for a card near `p`: moves down until nothing it would cover is there. */
-function freeSpot(p: { x: number; y: number }, h = 120): { x: number; y: number } {
+function freeSpot(p: { x: number; y: number }, h = 60): { x: number; y: number } {
   const all = Object.entries(shown());
   let q = { x: Math.round(p.x), y: Math.round(p.y) };
-  for (let i = 0; i < 40 && all.some(([id, o]) => Math.abs(o.x - q.x) < CARD_W + 24 && o.y < q.y + h + 16 && o.y + sizeOf(id).height + 16 > q.y); i++) q = { x: q.x, y: q.y + 40 };
+  for (let i = 0; i < 40 && all.some(([id, o]) => Math.abs(o.x - q.x) < CARD_W + 24 && o.y < q.y + h + 16 && o.y + sizeOf(id).height + 16 > q.y); i++) q = { x: q.x, y: q.y + 24 };
   return q;
 }
 
-/** Where a new block goes: right of the selected block, else at the centre of what you see. */
+/** The block a new one goes after when nothing is selected: the one that feeds End (else the
+ *  right-most block that is not an End), so it lands next to the flow, never mid-view. */
+export function lastBlock(wfId: Slug): Slug | undefined {
+  const wf = wfOf(editor().getState().doc, wfId);
+  if (!wf) return undefined;
+  const end = wf.steps.find((s) => s.kind === 'end');
+  const feed = end && wf.connections.find((c) => c.to.step === end.id && c.kind !== 'loop' && shown()[c.from.step]);
+  if (feed) return feed.from.step;
+  const rest = wf.steps.filter((s) => s.kind !== 'end' && shown()[s.id]);
+  return rest.sort((a, b) => shown()[b.id]!.x - shown()[a.id]!.x)[0]?.id;
+}
+
+/** Where a new block goes: right of the selected block, else right of the last block. */
 export function placeFor(wfId: Slug): { x: number; y: number } {
   const st = editor().getState();
   const wf = wfOf(st.doc, wfId);
   if (!wf || !wf.steps.length) return { x: 0, y: 0 };
-  const sel = st.ui.selection?.kind === 'step' ? shown()[st.ui.selection.id] : undefined;
-  if (sel) return freeSpot({ x: sel.x + CARD_W + COL_GAP, y: sel.y });
+  const id = st.ui.selection?.kind === 'step' ? st.ui.selection.id : lastBlock(wfId);
+  const at = id ? shown()[id] : undefined;
+  if (at) return freeSpot({ x: at.x + CARD_W + COL_GAP, y: at.y });
   const c = view.centre();
-  return freeSpot({ x: c.x - CARD_W / 2, y: c.y - 60 });
+  return freeSpot({ x: c.x - CARD_W / 2, y: c.y - 30 });
 }
 
 /** The first output of a block that nothing reads yet (where "add after" connects). */
@@ -111,46 +124,19 @@ export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq
   land(wfId, id);
   const s = stepOf(editor().getState().doc, wfId, id);
   const back = loopTo && stepOf(editor().getState().doc, wfId, loopTo);
-  if (back && s) st.toast(`Added ${STEP[kind].word} "${s.name}". ${kind === 'gate' ? 'Reject' : 'Fail'} goes back to "${back.name}", at most 3 tries.`, true);
+  if (back && s) st.toast(`Added "${s.name}". ${kind === 'gate' ? 'Reject' : 'Fail'} goes back to "${back.name}", at most 3 tries.`, true);
 }
 
-/** Picks what a block runs (never an empty id), then calls `go` with it. */
-export function pickFor(kind: StepKind, go: (opts: NewStepOpts) => void): void {
-  const st = editor().getState();
-  switch (kind) {
-    case 'agent':
-      return st.pick({ kind: 'agent', title: 'Which agent runs this step?', allowNew: true, onPick: (agent) => go({ agent }) });
-    case 'script':
-    case 'check':
-      return st.pick({ kind: 'script', title: kind === 'check' ? 'Which script decides pass or fail?' : 'Which script runs?', allowNew: true, onPick: (script) => go({ script }) });
-    case 'workflow':
-      return st.pick({ kind: 'workflow', title: 'Which sub-workflow does this block run?', allowNew: true, onPick: (workflow) => go({ workflow }) });
-    default:
-      return go({});
-  }
-}
-
-/** Palette: adds a block next to the selected one (wired to its free output when it can take
- *  it), else at the centre of the view. Opens the draft when the project is locked. */
-export function addBlock(kind: StepKind): void {
-  editThen(() =>
-    pickFor(kind, (opts) => {
-      const st = editor().getState();
-      const wfId = currentWorkflow(st);
-      const sel = st.ui.selection?.kind === 'step' ? st.ui.selection.id : undefined;
-      const from = sel && canTake(kind) ? freeOutput(wfId, sel) : undefined;
-      placeBlock(kind, opts, { at: placeFor(wfId), ...(from ? { from } : {}) });
-    }),
-  );
-}
-
-/** Opens the quick-add after a block's free output (keys `/` and N, menu "Add after"). */
-export function quickAfter(stepId: Slug | undefined): void {
+/** Opens the quick-add after a block's free output (the rail "+", keys `/` and N, menu "Add
+ *  after"); with nothing selected, after the last block. `screen` anchors the popover. */
+export function quickAfter(stepId: Slug | undefined, screen?: { x: number; y: number }): void {
   const st = editor().getState();
   const wfId = currentWorkflow(st);
-  const from = stepId ? freeOutput(wfId, stepId) : undefined;
-  const at = stepId && shown()[stepId] ? freeSpot({ x: shown()[stepId]!.x + CARD_W + COL_GAP, y: shown()[stepId]!.y }) : placeFor(wfId);
-  const sp = view.toScreen({ x: at.x, y: at.y + 20 });
+  const anchor = stepId ?? lastBlock(wfId);
+  const from = anchor ? freeOutput(wfId, anchor) : undefined;
+  const p = anchor ? shown()[anchor] : undefined;
+  const at = p ? freeSpot({ x: p.x + CARD_W + COL_GAP, y: p.y }) : placeFor(wfId);
+  const sp = screen ?? view.toScreen({ x: at.x, y: at.y + 20 });
   useCanvasUi.getState().openQuick({ screen: sp, at, ...(from ? { from } : {}) });
 }
 

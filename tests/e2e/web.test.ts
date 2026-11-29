@@ -291,10 +291,24 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.waitForTimeout(200);
         await shot('compile-targets');
 
+        // the targets can also be changed here: locked until Edit, then each toggle recompiles at once
+        await p.click('.fb-cp .x-tswitch button:has-text("All")');
+        const pick = p.locator('.fb-cp .x-tpick');
+        expect(await pick.locator('input:checked').count()).toBe(3);
+        expect(await pick.locator('input').first().isDisabled()).toBe(true);
+        await pick.locator('button:has-text("Edit to change")').click();
+        await pick.locator('label:has-text("Pi") input').uncheck();
+        await p.waitForTimeout(200);
+        expect(await pick.locator('input:checked').count()).toBe(2);
+        // Pi is out: the Degrades row no longer names it, and its files show as removed (−) next to the last compile
+        expect(await p.locator('.fb-cp .x-degrades .x-dn').allTextContents()).toEqual([expect.stringMatching(/^Claude Code /), expect.stringMatching(/^Codex /)]);
+        await shot('compile-target-toggles');
+        await p.click('.fb-head button:has-text("Update")');
+
         // Download / Dress names the targets
         await p.click('.fb-head button:has-text("Download or dress")');
         await p.waitForSelector('.fb-dx');
-        expect(await p.locator('.fb-dx > .x-targets').textContent()).toContain('Claude Code, Codex, Pi');
+        expect(await p.locator('.fb-dx > .x-targets').textContent()).toContain('Claude Code, Codex.');
         await ctx.close();
       } finally {
         await browser.close();

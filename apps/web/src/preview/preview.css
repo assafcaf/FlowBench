@@ -123,3 +123,5 @@
 .fb-cp .x-degrades .x-hint { margin-left: auto; color: var(--fg-3); font-size: 12px; }
 .fb-cp .x-degrades .x-dt { padding: 4px 0 10px; }
 .fb-cp .x-degrades .x-dt h4 { margin: 6px 0 4px; font-size: 12px; color: var(--fg-2); }
+.fb-cp .x-tpick { padding: 6px 12px 6px; display: grid; gap: 4px; }
+.fb-cp .x-tpick > .x-l { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-3); }

@@ -6,6 +6,7 @@
  */
 import type { Diagnostic, FileEntry, Origin, Slug, WorkflowFile } from '@flowbench/schema';
 import { OWNER_TITLE, TARGET_NAME, degrades, targetIds, type TargetId } from '../targets/targets';
+import { TargetToggles } from '../targets/TargetToggles';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { MountProps } from '../shell/mounts';
 import { editor } from '../store/editor';
@@ -88,6 +89,10 @@ function Preview({ doc, workflow, selection }: Pick<MountProps, 'doc' | 'workflo
       {multi ? <Degrades deg={deg} view={seen} /> : null}
       <div className="x-main">
         <aside className="x-tree" aria-label="Files">
+          <div className="x-tpick">
+            <span className="x-l">Targets</span>
+            <TargetToggles doc={doc} compact />
+          </div>
           {multi ? (
             <div className="x-tswitch">
               <Segmented<'all' | TargetId>

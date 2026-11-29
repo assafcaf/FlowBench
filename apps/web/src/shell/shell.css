@@ -16,19 +16,6 @@
 .fb-ph.is-plain .x-crumbs { flex: 1; }
 
 /* the loop: Design · Check · Compile · Dress */
-.fb-loop { flex: none; }
-.fb-loop ol { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; gap: 2px; }
-.fb-loop li { display: flex; align-items: center; }
-.fb-loop li + li::before { content: ''; width: 12px; height: 1px; background: var(--line-strong); margin: 0 2px; }
-.fb-loop a { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 4px; border-radius: 999px; color: var(--fg-2); text-decoration: none; font-size: var(--fs-sm); font-weight: var(--fw-medium); }
-.fb-loop a:hover { background: var(--bg-hover); color: var(--fg); }
-.fb-loop .x-n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--line-strong); font-size: var(--fs-xs); font-weight: var(--fw-strong); color: var(--fg-2); font-variant-numeric: tabular-nums; }
-.fb-loop li.is-here a { color: var(--fg); font-weight: var(--fw-strong); background: var(--bg-selected); }
-.fb-loop li.is-here .x-n { background: var(--bg-inverse); border-color: var(--bg-inverse); color: var(--fg-inverse); }
-.fb-loop .x-st { display: inline-flex; align-items: center; gap: 2px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: var(--fs-xs); font-weight: var(--fw-strong); }
-.fb-loop .x-st.is-ok { color: var(--done-fg); background: var(--done-bg); }
-.fb-loop .x-st.is-err { color: var(--failed-fg); background: var(--failed-bg); }
-.fb-loop .x-st.is-warn { color: var(--needs-fg); background: var(--needs-bg); }
 
 .fb-ph .x-acts { flex: none; display: flex; align-items: center; gap: 8px; margin-left: 0; }
 .fb-ph .x-div { width: 1px; height: 20px; background: var(--line); }

@@ -1,3 +1,4 @@
+import { StatusPill } from '../validate/StatusPill';
 /**
  * The page header contract (expert review 2026-11-29: IA F1/F5/F6, product F1, design-system F4).
  * Every route gets: a breadcrumb that starts at the project (the unit that is drafted, versioned,
@@ -7,8 +8,8 @@
  * and the Assistant. Projects and Assistant settings are not in a project: a plain header.
  */
 import type { Slug } from '@flowbench/schema';
-import type { MouseEvent as RMouseEvent, ReactNode } from 'react';
-import { currentWorkflow, editor, useEditor } from '../store/editor';
+import type { ReactNode } from 'react';
+import { currentWorkflow, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
 import { href, inProject, workflowHref, type Route } from '../store/route';
 import { SaveVersion, VersionControls } from '../claude/draft';
@@ -16,7 +17,7 @@ import { ClaudeToggle } from '../claude/ClaudePanel';
 import { Button } from '../ui/controls';
 import { ICON } from '../ui/icons';
 import { ENTITY } from '../ui/types';
-import { errorsOf, useDiagnostics, warningsOf } from '../validate/diagnostics';
+import { errorsOf, useDiagnostics } from '../validate/diagnostics';
 import { layoutStore, useLayout } from './layout';
 import { useTrail } from './WorkflowNav';
 import { isStarted, monogram } from './wfTree';
@@ -99,62 +100,6 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
   }
 }
 
-/** The core loop as a compact step indicator; each step links to its screen. */
-function Loop() {
-  const route = useEditor((s) => s.route);
-  const drawer = useEditor((s) => s.ui.drawer);
-  const root = useEditor((s) => s.doc.root);
-  const diags = useDiagnostics();
-  const errs = errorsOf(diags).length;
-  const warns = warningsOf(diags).length;
-  const s = route.screen;
-  const here = s === 'workflow' && drawer ? 'check' : s === 'workflow' || s === 'library' || s === 'entity' ? 'design' : s === 'compile' ? 'compile' : s === 'export' ? 'dress' : null;
-  const openChecks = (e: RMouseEvent) => {
-    e.preventDefault();
-    const st = editor().getState();
-    if (st.route.screen !== 'workflow') st.navigate({ screen: 'workflow', workflow: root });
-    st.setUi({ drawer: true });
-  };
-  const step = (key: string, n: number, label: string, link: string, extra?: ReactNode, opts: { onClick?: (e: RMouseEvent) => void; title: string; state?: string } = { title: '' }) => (
-    <li key={key} className={here === key ? 'is-here' : undefined}>
-      <a href={link} aria-current={here === key ? 'step' : undefined} onClick={opts.onClick} title={opts.title} data-step={key} data-status={opts.state}>
-        <span className="x-n" aria-hidden>
-          {n}
-        </span>
-        <span className="x-l">{label}</span>
-        {extra}
-      </a>
-    </li>
-  );
-  const status = errs ? (
-    <span className="x-st is-err" aria-label={`${errs} error${errs > 1 ? 's' : ''}`}>
-      {ICON.error} {errs}
-    </span>
-  ) : warns ? (
-    <span className="x-st is-warn" aria-label={`no errors, ${warns} warning${warns > 1 ? 's' : ''}`}>
-      {ICON.warn} {warns}
-    </span>
-  ) : (
-    <span className="x-st is-ok" aria-label="no problems">
-      {ICON.check}
-    </span>
-  );
-  return (
-    <nav className="fb-loop" aria-label="From design to a dressed repo">
-      <ol>
-        {step('design', 1, 'Design', workflowHref(root), null, { title: 'Draw the workflows and define the Library' })}
-        {step('check', 2, 'Check', workflowHref(root), status, {
-          onClick: openChecks,
-          title: errs ? `${errs} error${errs > 1 ? 's' : ''} to fix before Compile` : warns ? `No errors · ${warns} warning${warns > 1 ? 's' : ''}` : 'No problems',
-          state: errs ? 'errors' : 'ready',
-        })}
-        {step('compile', 3, 'Compile', href({ screen: 'compile' }), null, { title: 'See the files each target gets' })}
-        {step('dress', 4, 'Dress', href({ screen: 'export' }), null, { title: 'Install the harness on a repo, or download it' })}
-      </ol>
-    </nav>
-  );
-}
-
 /** Show or hide the Blocks palette and the Inspector beside the canvas. */
 function PanelToggles() {
   const palette = useLayout((s) => s.palette);
@@ -172,7 +117,7 @@ function PanelToggles() {
 }
 
 /** The one primary: the next step of the loop for this page. While a draft is open that is
- *  Save version, everywhere (the loop above still links Compile and Dress). */
+ *  Save version, everywhere (Compile and Dress stay one click away in the sidebar). */
 function NextStep({ route }: { route: Route }) {
   const drafting = useEditor((s) => !!s.draft);
   const errs = errorsOf(useDiagnostics()).length;
@@ -225,7 +170,7 @@ export function PageHeader() {
         </h1>
         {kind ? <span className="x-kind">{kind}</span> : null}
       </nav>
-      {scoped ? <Loop /> : null}
+      {scoped ? <StatusPill /> : null}
       {scoped ? (
         <div className="x-acts">
           <VersionControls />

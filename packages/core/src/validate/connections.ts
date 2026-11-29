@@ -1,4 +1,4 @@
-/** Connection rules: C2, C1, F7, F8, C22, C21, F9, F10, C18, C19, F17. */
+/** Connection rules: C2, C1, F7, F8, C22, C21, F9, F18, F10, C18, C19, F17. */
 import type { AgentStep } from '@flowbench/schema';
 import { CHECK_FAIL, CHECK_PASS, decisionsOf, stagesOf } from '../graph/index.js';
 import { connAt, q, stepAt, type Ctx } from './context.js';
@@ -65,11 +65,33 @@ export function checkConnections(ctx: Ctx): void {
       }
       // C22
       if (s.kind === 'gate') {
-        for (const d of decisionsOf(s)) {
+        decisionsOf(s).forEach((d, di) => {
           const n = outgoing(s.id, d).length;
-          if (n === 0) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" is not connected. Connect it (usually a loop back).`, { action: 'connect-port' });
+          // The first decision (approve) goes on; the others usually send the work back.
+          const usually = di === 0 ? 'usually a handoff to the next step or an End' : 'usually a loop back';
+          if (n === 0) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" is not connected. Connect it (${usually}).`, { action: 'connect-port' });
           else if (n > 1) ctx.report('C22', { ...stepAt(wf, wi, s), port: d }, `Decision "${d}" of "${s.name}" has ${n} connections. Keep one.`, { action: 'remove' });
-        }
+        });
+      }
+    }
+
+    // F18 (warning): a step run once per item writes every output to one path unless it has {item}.
+    for (const s of g.steps) {
+      if (s.kind !== 'agent' && s.kind !== 'script') continue;
+      const each = g.pred.get(s.id)!.find((c) => c.kind === 'dispatch' && c.forEach !== undefined);
+      if (!each || !(ctx.portsOf(wf, each.from.step)?.outputs ?? []).some((p) => p.name === each.forEach)) continue; // F9
+      for (const p of ctx.portsOf(wf, s.id)!.outputs) {
+        const def = p.artifact !== undefined ? ctx.artifacts.get(p.artifact) : undefined;
+        if (!def) continue; // F1
+        const ext = def.format === 'json' ? 'json' : 'md';
+        const path = def.path ?? `.work/runs/{run}/${def.name}.${ext}`;
+        if (path.includes('{item}')) continue;
+        const fix = def.path ? path.replace(/(\.[a-z0-9]+)?$/i, (x) => `-{item}${x}`) : `.work/runs/{run}/${def.name}-{item}.${ext}`;
+        ctx.report(
+          'F18',
+          { ...stepAt(wf, wi, s), port: p.name },
+          `"${s.name}" runs once per item of "${each.forEach}" (dispatch ${each.id}), but every instance writes its output "${p.name}" to ${path}, so they overwrite each other. Give artifact "${def.name}" a path with {item}, such as ${fix}.`,
+        );
       }
     }
 

@@ -82,7 +82,7 @@ Messages name steps by name in quotes; the table shows the template.
 | Id | Rule | Message template |
 |---|---|---|
 | S0 | File matches `flowbench.workflow/v1` | `The file is not a FlowBench workflow: <path> <zod message>.` |
-| F1 | Every reference resolves (agent, skill, rule, artifact, script, workflow, port, peer, judgedBy, onExhausted, param) | `Step "Plan" uses agent "planer", which is not in the Library. Pick one from the Library or add it.` |
+| F1 | Every reference resolves (agent, skill, rule, artifact, script, workflow, port, peer, judgedBy, onExhausted, param) | `Step "Plan" uses agent "planer", which is not in the Library. Pick one of: "planner", or add the agent to the Library.` |
 | C16/F2 | Ids/names unique: steps and connections per workflow, workflows, Library names per kind | `Two steps in "Ship a ticket" have the id "plan". Give one a new id.` |
 | F3 | No two emitted files share a target path (after namespace) | `Skill "ship" and the command of Trigger "Ship" both become .claude/skills/ship/. Rename one, or set a namespace.` |
 | F4 W | Emitted name shadows a Claude Code built-in (general-purpose, Explore, Plan; init, review…) | `Agent "Plan" has the name of a built-in agent; set a namespace or rename it.` |
@@ -97,7 +97,7 @@ Messages name steps by name in quotes; the table shows the template.
 | C2 | A loop has `maxAttempts` 1–20 | `The loop from "Approve plan" back to "Plan" has no max attempts. Set how many tries are allowed.` |
 | C1/F7 | A loop starts at a check `fail` port or a gate decision (only these decide pass/fail) | `The loop from "Build" starts at a step that cannot decide pass or fail. Start it at a Script · pass/fail "fail" or a Gate decision.` |
 | F8 | A check has both `pass` and `fail` connected | `"Tests pass?" has no connection on "fail". Connect it to a retry loop, a Gate or an End.` |
-| C22 | Every gate decision has exactly one outgoing connection | `Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).` |
+| C22 | Every gate decision has exactly one outgoing connection | `Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).` (the first decision: "usually a handoff to the next step or an End") |
 | C21 | `forEach/fanOut/join` only on dispatch; `maxAttempts/onExhausted` only on loop | `Connection c3 is a handoff but sets fanOut. Only dispatch connections fan out.` |
 | F9 | `forEach` names an output of the dispatch source; `fanOut` 1–16 | `Dispatch to "Implement" loops over "tasks", which "Plan" does not output.` |
 | F10 | Dispatch depth ≤ 3 from the main session (Claude Code nesting limit [R6]); an agent that dispatches must not disallow `Agent` | `"Implement" would run 4 levels below the main session; Claude Code allows 3. Dispatch it from a higher step.` |
@@ -105,13 +105,14 @@ Messages name steps by name in quotes; the table shows the template.
 | C29 | A workflow cannot contain itself, directly or deeper | `Workflow "Build" contains itself through "Fix". Remove that block.` |
 | F11 | A workflow step's ports equal the nested workflow's `called` trigger outputs / End inputs | `"Build" block has input "spec", but workflow "Build" starts with "plan".` |
 | C24 | Script outputs: each `writes` key is an output port | `"Lint" writes "log", which is not one of its outputs.` |
-| F12 | `doneWhen.judgedBy` is a check or gate downstream of the step | `"Plan" is judged by "Lint", which runs before it. Pick a check or gate that comes after.` |
-| C4 | Every `{{name}}` is a declared param; compile params have a value; target params not used in script bodies (they read `fb.sh config`) | `Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params.` |
+| F12 | `doneWhen.judgedBy` is a check or gate downstream of the step | `"Plan" is judged by "Lint", which runs before it. Pick a check or gate that comes after.` (not wired yet: "…which is not connected after it yet. Connect …") |
+| C4 | Every `{{name}}` is a declared param; compile params have a value; target params not used in script bodies (they read `fb.sh config`) | `Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; a script reads it with fb.sh config tracker).` |
 | F13 | Artifact `path` relative, no `..`, not under `.claude/`; `{run}` present if under `.work/runs/` | `Artifact "plan" has path "/tmp/plan.md". Use a repo-relative path such as .work/runs/{run}/plan.md.` |
 | F14 | Agent model is an alias or `claude-…` id | `Agent "planner" uses model "gpt-5". Pick sonnet, opus, haiku, inherit or a claude- model id.` |
 | F15 W | Tool names known or `mcp__…`; hook events known | `Agent "planner" lists tool "Grepp", which Claude Code does not have.` |
 | F16 W | `schedule`/`event` triggers compile as manual commands | `Trigger "Nightly" runs on a schedule; this version makes it a manual command /nightly.` |
 | F17 W | A message's receiver can be running when it is sent (same or later stage, or a peer) | `"Review" may not be running when "Build" messages it; the note waits in the channel.` |
+| F18 W | A step dispatched once per item (`forEach`) writes each output to a path with `{item}` | `"Fix" runs once per item of "bugs" (dispatch c4), but every instance writes its output "diff" to .work/runs/{run}/diff.md, so they overwrite each other. Give artifact "diff" a path with {item}, such as .work/runs/{run}/diff-{item}.md.` |
 
 Compile refuses (`ok:false`) on any error. Warnings compile. The CLI prints
 `error C22 ship/approve: Decision "reject"…`, one per line, and `--json` prints `Diagnostic[]`.

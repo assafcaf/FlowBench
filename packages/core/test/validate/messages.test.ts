@@ -11,7 +11,7 @@ const only = (rel: string) => {
 // Templates from docs/04-architecture.md §3, filled with the fixture's names.
 describe('message templates', () => {
   it.each([
-    ['f1-unknown-agent', 'Step "Plan" uses agent "planer", which is not in the Library. Pick one from the Library or add it.'],
+    ['f1-unknown-agent', 'Step "Plan" uses agent "planer", which is not in the Library. Pick one of: "planner", or add the agent to the Library.'],
     ['c16-duplicate-connection-id', 'Two connections in "Ship a ticket" have the id "c3". Give one a new id.'],
     ['f3-skill-clashes-with-command', 'Skill "ship" and the command of Trigger "Ship" both become .claude/skills/ship/. Rename one, or set a namespace.'],
     ['c25-trigger-with-input', 'Trigger "Ship" has an input. Triggers only start a flow; remove the input.'],
@@ -30,7 +30,7 @@ describe('message templates', () => {
     ['c29-workflow-contains-itself', 'Workflow "Draft" contains itself through "Again". Remove that block.'],
     ['f11-workflow-block-ports', '"Draft plan" block has input "spec", but workflow "Draft" starts with "ticket".'],
     ['c24-script-writes-unknown-port', '"Stamp" writes "log", which is not one of its outputs.'],
-    ['c4-unknown-param', 'Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params.'],
+    ['c4-unknown-param', 'Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; a script reads it with fb.sh config tracker).'],
     ['f13-absolute-artifact-path', 'Artifact "plan" has path "/tmp/plan.md". Use a repo-relative path such as .work/runs/{run}/plan.md.'],
     ['f14-unknown-model', 'Agent "planner" uses model "gpt-5". Pick sonnet, opus, haiku, inherit or a claude- model id.'],
     ['warnings/f4-agent-named-like-builtin', 'Agent "explore" has the name of a built-in agent; set a namespace or rename it.'],
@@ -38,6 +38,7 @@ describe('message templates', () => {
     ['warnings/f5-step-reaches-no-end', 'Nothing after "Notify" leads to an End; the run would stop there.'],
     ['warnings/f15-unknown-tool', 'Agent "planner" lists tool "Grepp", which Claude Code does not have.'],
     ['warnings/f16-schedule-trigger', 'Trigger "Nightly" runs on a schedule; this version makes it a manual command /start.'],
+    ['warnings/f18-dispatched-output-without-item', '"Plan" runs once per item of "ticket" (dispatch c1), but every instance writes its output "plan" to .work/runs/{run}/plan.md, so they overwrite each other. Give artifact "plan" a path with {item}, such as .work/runs/{run}/plan-{item}.md.'],
     ['warnings/f17-message-to-finished-step', '"Plan" may not be running when "Notes" messages it; the note waits in the channel.'],
   ])('%s', (name, message) => {
     expect(only(`invalid/${name}.json`).message).toBe(message);

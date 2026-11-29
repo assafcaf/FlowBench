@@ -87,6 +87,40 @@ describe('rule edges beyond the fixtures', () => {
     expect(validate(p).map((d) => d.message)).toEqual(['"Plan" is judged by "Approve spec", which runs before it. Pick a check or gate that comes after.']);
   });
 
+  it('F12: a judge not wired yet is "not connected after it yet", not "before"', () => {
+    const f = base();
+    const wf = f.workflows[0]!;
+    wf.connections = wf.connections.filter((c) => c.id !== 'c2'); // plan → approve
+    const f12 = validate(f).filter((d) => d.rule === 'F12');
+    expect(f12.map((d) => d.message)).toEqual(['"Plan" is judged by "Approve plan", which is not connected after it yet. Connect "Plan" (or a step after it) to "Approve plan".']);
+  });
+
+  it('F1: a judge named before it is added says so', () => {
+    const f = base();
+    (f.workflows[0]!.steps.find((s) => s.id === 'plan') as AgentStep).doneWhen![0]!.judgedBy = 'review';
+    expect(validate(f).map((d) => d.message)).toEqual(['"Plan" is judged by "review", which is not a step of this workflow yet. Add that check or gate (a judge may be named before it is added), or pick one that comes after: "approve".']);
+  });
+
+  it('C22: the first decision goes on, the others loop back', () => {
+    const f = base();
+    f.workflows[0]!.connections = f.workflows[0]!.connections.filter((c) => c.from.step !== 'approve');
+    const c22 = validate(f).filter((d) => d.rule === 'C22').map((d) => d.message);
+    expect(c22).toEqual([
+      'Decision "approve" of "Approve plan" is not connected. Connect it (usually a handoff to the next step or an End).',
+      'Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).',
+    ]);
+  });
+
+  it('F18: {item} in the path silences it', () => {
+    const f = base();
+    const c = conn(f, 'c1');
+    c.kind = 'dispatch';
+    c.forEach = 'ticket';
+    expect(rules(f)).toEqual(['F18']);
+    f.library.artifacts.find((a) => a.name === 'plan')!.path = '.work/runs/{run}/plan-{item}.md';
+    expect(rules(f)).toEqual([]);
+  });
+
   it('C4: compile param without value, target param in a script body', () => {
     const p = padLike();
     delete p.params![1]!.value;

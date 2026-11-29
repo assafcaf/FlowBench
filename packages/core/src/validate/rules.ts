@@ -46,6 +46,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F15', 'Tool names and hook events are known to Claude Code', 'warning'),
     r('F16', 'schedule/event triggers compile as manual commands', 'warning'),
     r('F17', "A message's receiver can be running when it is sent", 'warning'),
+    r('F18', 'A step dispatched once per item writes its outputs to paths with {item}', 'warning'),
   ].map((x) => [x.id, x]),
 );
 

@@ -2,7 +2,7 @@
 import type { AgentStep, Step } from '@flowbench/schema';
 import { portRefs } from '../text/params.js';
 import { BUILTIN_AGENTS, BUILTIN_COMMANDS } from './rules.js';
-import { cap, connAt, list, stepAt, type Ctx } from './context.js';
+import { cap, connAt, list, pickOr, stepAt, type Ctx } from './context.js';
 
 export function checkReferences(ctx: Ctx): void {
   const { file } = ctx;
@@ -14,27 +14,27 @@ export function checkReferences(ctx: Ctx): void {
   file.library.agents.forEach((ag, i) => {
     const at = (tail: string) => ({ entity: { kind: 'agent' as const, name: ag.name }, pointer: `/library/agents/${i}${tail}` });
     (ag.skills ?? []).forEach((s, j) => {
-      if (!ctx.skills.has(s)) ctx.report('F1', at(`/skills/${j}`), `Agent "${ag.name}" uses skill "${s}", which is not in the Library. Pick one from the Library or add it.`);
+      if (!ctx.skills.has(s)) ctx.report('F1', at(`/skills/${j}`), `Agent "${ag.name}" uses skill "${s}", which is not in the Library. ${pickOr(ctx.skills.keys(), 'add the skill to the Library')}`);
     });
     (ag.rules ?? []).forEach((r, j) => {
-      if (!ctx.rules.has(r)) ctx.report('F1', at(`/rules/${j}`), `Agent "${ag.name}" follows rule "${r}", which is not in the Library. Pick one from the Library or add it.`);
+      if (!ctx.rules.has(r)) ctx.report('F1', at(`/rules/${j}`), `Agent "${ag.name}" follows rule "${r}", which is not in the Library. ${pickOr(ctx.rules.keys(), 'add the rule to the Library')}`);
     });
     (ag.hooks ?? []).forEach((h, j) => {
-      if (!ctx.scripts.has(h.script)) ctx.report('F1', at(`/hooks/${j}/script`), `A hook of agent "${ag.name}" runs script "${h.script}", which is not in the Library. Add the script or pick another.`);
+      if (!ctx.scripts.has(h.script)) ctx.report('F1', at(`/hooks/${j}/script`), `A hook of agent "${ag.name}" runs script "${h.script}", which is not in the Library. ${pickOr(ctx.scripts.keys(), 'add the script to the Library')}`);
     });
   });
   file.library.rules.forEach((r, i) => {
     const at = (tail: string) => ({ entity: { kind: 'rule' as const, name: r.name }, pointer: `/library/rules/${i}${tail}` });
-    if (r.check && !ctx.scripts.has(r.check)) ctx.report('F1', at('/check'), `Rule "${r.name}" is checked by script "${r.check}", which is not in the Library. Add the script or pick another.`);
+    if (r.check && !ctx.scripts.has(r.check)) ctx.report('F1', at('/check'), `Rule "${r.name}" is checked by script "${r.check}", which is not in the Library. ${pickOr(ctx.scripts.keys(), 'add the script to the Library')}`);
     if (Array.isArray(r.appliesTo)) {
       r.appliesTo.forEach((n, j) => {
-        if (!ctx.agents.has(n)) ctx.report('F1', at(`/appliesTo/${j}`), `Rule "${r.name}" applies to agent "${n}", which is not in the Library. Pick one from the Library or remove it.`);
+        if (!ctx.agents.has(n)) ctx.report('F1', at(`/appliesTo/${j}`), `Rule "${r.name}" applies to agent "${n}", which is not in the Library. ${pickOr(ctx.agents.keys(), 'remove it')}`);
       });
     }
   });
   file.library.artifacts.forEach((art, i) => {
     if (art.validator && !ctx.scripts.has(art.validator)) {
-      ctx.report('F1', { entity: { kind: 'artifact', name: art.name }, pointer: `/library/artifacts/${i}/validator` }, `Artifact "${art.name}" is validated by script "${art.validator}", which is not in the Library. Add the script or pick another.`);
+      ctx.report('F1', { entity: { kind: 'artifact', name: art.name }, pointer: `/library/artifacts/${i}/validator` }, `Artifact "${art.name}" is validated by script "${art.validator}", which is not in the Library. ${pickOr(ctx.scripts.keys(), 'add the script to the Library')}`);
     }
   });
 
@@ -47,12 +47,12 @@ export function checkReferences(ctx: Ctx): void {
       for (const kind of ['inputs', 'outputs'] as const) {
         portList(kind).forEach((p, j) => {
           if (p.artifact !== undefined && !ctx.artifacts.has(p.artifact)) {
-            ctx.report('F1', { ...at(`/${kind}/${j}/artifact`), port: p.name }, `Port "${p.name}" of ${name} carries artifact "${p.artifact}", which is not in the Library. Pick an artifact type or add it.`, { action: 'pick-artifact' });
+            ctx.report('F1', { ...at(`/${kind}/${j}/artifact`), port: p.name }, `Port "${p.name}" of ${name} carries artifact "${p.artifact}", which is not in the Library. ${pickOr(ctx.artifacts.keys(), 'add the artifact type to the Library')}`, { action: 'pick-artifact' });
           }
         });
       }
       (step.reads ?? []).forEach((r, j) => {
-        if (!ctx.artifacts.has(r)) ctx.report('F1', at(`/reads/${j}`), `${name} reads artifact "${r}", which is not in the Library. Pick an artifact type or add it.`, { action: 'pick-artifact' });
+        if (!ctx.artifacts.has(r)) ctx.report('F1', at(`/reads/${j}`), `${name} reads artifact "${r}", which is not in the Library. ${pickOr(ctx.artifacts.keys(), 'add the artifact type to the Library')}`, { action: 'pick-artifact' });
       });
       checkStepRefs(ctx, step, name, at, g.byId);
     }
@@ -63,7 +63,7 @@ export function checkReferences(ctx: Ctx): void {
         const step = g.byId.get(ref.step);
         const verb = end === 'from' ? 'starts at' : 'ends at';
         if (!step) {
-          ctx.report('F1', connAt(wf, wi, ci, `/${end}/step`), `Connection ${c.id} ${verb} step "${ref.step}", which is not in "${wf.name}". Reconnect it.`);
+          ctx.report('F1', connAt(wf, wi, ci, `/${end}/step`), `Connection ${c.id} ${verb} step "${ref.step}", which is not in "${wf.name}". Reconnect it to one of: ${list(g.steps.map((s) => s.id))}.`);
           continue;
         }
         if (ref.port === undefined || c.kind === 'after') continue;
@@ -86,15 +86,16 @@ function checkStepRefs(ctx: Ctx, step: Step, name: string, at: (tail?: string) =
   switch (step.kind) {
     case 'agent': {
       const s = step as AgentStep;
-      if (!ctx.agents.has(s.agent)) ctx.report('F1', at('/agent'), `Step ${name} uses agent "${s.agent}", which is not in the Library. Pick one from the Library or add it.`, { action: 'pick-agent' });
+      if (!ctx.agents.has(s.agent)) ctx.report('F1', at('/agent'), `Step ${name} uses agent "${s.agent}", which is not in the Library. ${pickOr(ctx.agents.keys(), 'add the agent to the Library')}`, { action: 'pick-agent' });
       (s.skills ?? []).forEach((k, j) => {
-        if (!ctx.skills.has(k)) ctx.report('F1', at(`/skills/${j}`), `Step ${name} uses skill "${k}", which is not in the Library. Pick one from the Library or add it.`);
+        if (!ctx.skills.has(k)) ctx.report('F1', at(`/skills/${j}`), `Step ${name} uses skill "${k}", which is not in the Library. ${pickOr(ctx.skills.keys(), 'add the skill to the Library')}`);
       });
       (s.rules ?? []).forEach((r, j) => {
-        if (!ctx.rules.has(r)) ctx.report('F1', at(`/rules/${j}`), `Step ${name} follows rule "${r}", which is not in the Library. Pick one from the Library or add it.`);
+        if (!ctx.rules.has(r)) ctx.report('F1', at(`/rules/${j}`), `Step ${name} follows rule "${r}", which is not in the Library. ${pickOr(ctx.rules.keys(), 'add the rule to the Library')}`);
       });
+      const judges = [...byId.values()].filter((x) => x.kind === 'check' || x.kind === 'gate').map((x) => x.id);
       (s.doneWhen ?? []).forEach((d, j) => {
-        if (d.judgedBy !== undefined && !byId.has(d.judgedBy)) ctx.report('F1', at(`/doneWhen/${j}/judgedBy`), `${name} is judged by "${d.judgedBy}", which is not a step of this workflow. Pick a check or gate that comes after.`);
+        if (d.judgedBy !== undefined && !byId.has(d.judgedBy)) ctx.report('F1', at(`/doneWhen/${j}/judgedBy`), `${name} is judged by "${d.judgedBy}", which is not a step of this workflow yet. Add that check or gate (a judge may be named before it is added)${judges.length ? `, or pick one that comes after: ${list(judges)}` : ''}.`);
       });
       (s.peers ?? []).forEach((p, j) => {
         if (!byId.has(p)) ctx.report('F1', at(`/peers/${j}`), `${name} lists peer "${p}", which is not a step of this workflow. Pick another agent step or remove it.`);
@@ -103,19 +104,19 @@ function checkStepRefs(ctx: Ctx, step: Step, name: string, at: (tail?: string) =
     }
     case 'script':
     case 'check': {
-      if (!ctx.scripts.has(step.script)) ctx.report('F1', at('/script'), `Step ${name} runs script "${step.script}", which is not in the Library. Add it or pick another.`);
+      if (!ctx.scripts.has(step.script)) ctx.report('F1', at('/script'), `Step ${name} runs script "${step.script}", which is not in the Library. ${pickOr(ctx.scripts.keys(), 'add the script to the Library')}`);
       const ports = { in: step.kind === 'check' ? ['in'] : (step.inputs ?? []).map((p) => p.name), out: step.kind === 'check' ? ['pass', 'fail'] : (step.outputs ?? []).map((p) => p.name) };
       (step.args ?? []).forEach((arg, j) => {
         for (const ref of portRefs(arg)) {
           if (!ports[ref.dir].includes(ref.port)) {
-            ctx.report('F1', at(`/args/${j}`), `Argument "{{${ref.dir}.${ref.port}}}" of ${name} names port "${ref.port}", which ${name} does not have as an ${ref.dir === 'in' ? 'input' : 'output'}.`);
+            ctx.report('F1', at(`/args/${j}`), `Argument "{{${ref.dir}.${ref.port}}}" of ${name} names port "${ref.port}", which ${name} does not have as an ${ref.dir === 'in' ? 'input' : 'output'}. Use one of: ${list(ports[ref.dir].map((x) => `{{${ref.dir}.${x}}}`))}.`);
           }
         }
       });
       break;
     }
     case 'workflow':
-      if (!ctx.fg.workflows.has(step.workflow)) ctx.report('F1', at('/workflow'), `Block ${name} uses workflow "${step.workflow}", which is not in the file. Pick an existing workflow.`);
+      if (!ctx.fg.workflows.has(step.workflow)) ctx.report('F1', at('/workflow'), `Block ${name} uses workflow "${step.workflow}", which is not in the file. ${pickOr(ctx.fg.workflows.keys(), 'add the workflow')}`);
       break;
     default:
       break;

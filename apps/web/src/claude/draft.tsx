@@ -11,7 +11,8 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { changeCount } from '../store/persist';
-import { useVersions, versions } from '../store/versions';
+import { href } from '../store/route';
+import { openAsDraft, useVersions, versions } from '../store/versions';
 import { ICON } from '../ui/icons';
 import { useChat } from './chat';
 
@@ -146,14 +147,7 @@ export function VersionControls() {
                     title={i === 0 ? 'The latest version: what is saved now' : draft ? 'Save or discard the draft first' : `Open v${x.n} as a draft; Save version makes it v${(top?.n ?? 0) + 1}`}
                     onClick={() => {
                       setOpen(false);
-                      const st = editor().getState();
-                      if (st.draft || i === 0) return;
-                      st.startDraft();
-                      const doc = structuredClone(x.doc);
-                      // The harness version only goes forward: the restored draft keeps the latest one.
-                      doc.harness = { ...doc.harness, version: st.doc.harness.version };
-                      st.applyAgent(doc, `restore-v${x.n}`);
-                      st.toast(`v${x.n} is open as a draft. Save version makes it v${(top?.n ?? 0) + 1}.`);
+                      if (!draft && i > 0) openAsDraft(x.n);
                     }}
                   >
                     <span className="x-vn">v{x.n}</span>
@@ -164,6 +158,9 @@ export function VersionControls() {
                 </li>
               ))}
             </ul>
+            <a role="menuitem" className="x-all" href={href({ screen: 'versions' })}>
+              <span aria-hidden>{ICON.versions}</span> All versions · compare
+            </a>
           </div>
         ) : null}
       </div>

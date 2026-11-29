@@ -145,13 +145,15 @@ describe('canvas: derived nodes and edges', () => {
     expect(plan.outputs.map((p) => p.name)).toEqual(['plan', 'tasks']);
   });
 
-  it('typed wires carry the artifact; after wires use node-level handles; loops run over the row', () => {
+  it('typed wires carry the artifact; an After within one column is a vertical link; loops run over the row', () => {
     const { edges, nodes } = buildFlow(doc, 'ship', []);
     const tasks = edges.find((e) => e.data!.conn.from.port === 'tasks')!;
     expect(tasks.data!.artifact).toBe('task-list');
     expect(tasks.sourceHandle).toBe('out:tasks');
     const after = edges.find((e) => e.data!.kind === 'after')!;
-    expect([after.sourceHandle, after.targetHandle]).toEqual(['ctl-out', 'ctl-in']);
+    // Summarize waits under Approve change in one column: the After runs straight up between them
+    expect([after.sourceHandle, after.targetHandle]).toEqual(['ctl-out-t', 'ctl-in-b']);
+    expect(after.data!.vertical).toBe(true);
     const loop = edges.find((e) => e.data!.kind === 'loop')!;
     const top = Math.min(...nodes.map((n) => n.position.y));
     expect(loop.data!.around).toBeLessThan(top);
@@ -160,8 +162,10 @@ describe('canvas: derived nodes and edges', () => {
   it('a dispatch receiver is a stack; a backward message runs under the row', () => {
     const { nodes, edges } = buildFlow(doc, 'build', []);
     expect(nodes.find((n) => n.id === 'implement')!.data.stack).toEqual({ parallel: 3, forEach: 'tasks' });
-    // pad-like's note goes forward (Write tests → Implement): it needs no detour
-    expect(edges.find((e) => e.data!.kind === 'message')!.data!.around).toBeUndefined();
+    // pad-like's note joins two blocks of one column (Write tests under Implement): it runs round
+    // under them, never through a card
+    const note = edges.find((e) => e.data!.kind === 'message')!.data!.around!;
+    expect(note).toBeGreaterThan(Math.max(...nodes.map((n) => n.position.y)));
     // a backward message (Implement → Write tests) runs under the row
     const d = structuredClone(doc);
     const b = wfOf(d, 'build')!;

@@ -84,3 +84,34 @@ describe('Tidy up never wraps', () => {
     for (const c of ship.connections.filter((x) => x.kind === 'loop')) expect(Math.abs(pos[c.from.step]!.y - pos[c.to.step]!.y)).toBeLessThan(150);
   });
 });
+
+describe('one insert: a block on a wire keeps its own ports (round 4)', () => {
+  it('an agent put on Start → Done gives its own output to Done; a Gate after it approves that output', async () => {
+    const { spliceOwn } = await import('../../src/canvas/actions');
+    const { connectionArtifact } = await import('../../src/store/ops');
+    const d = structuredClone(doc);
+    d.workflows.push({
+      id: 'triage',
+      name: 'Triage',
+      description: '',
+      steps: [
+        { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'triage', outputs: [{ name: 'request', artifact: 'request' }] },
+        { id: 'done', kind: 'end', name: 'Done', inputs: [{ name: 'request', artifact: 'request' }] },
+      ],
+      connections: [{ id: 'c1', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'done', port: 'request' } }],
+    });
+    const wf = wfOf(d, 'triage')!;
+    const r = spliceOwn(d, 'triage', wf.connections[0]!, 'agent', { agent: 'spec-writer' })!;
+    const into = wf.connections.find((c) => c.to.step === 'done')!;
+    expect(into.from).toEqual({ step: r.id, port: 'spec' });
+    expect(connectionArtifact(d, wf, into)).toBe('spec');
+    expect(wf.steps.find((s) => s.id === 'done')!.inputs!.map((p) => p.name)).toEqual(['spec']);
+    // no pass-through: the agent gives only what it makes
+    expect(wf.steps.find((s) => s.id === r.id)!.outputs!.map((p) => p.artifact)).toEqual(['spec']);
+    const g = spliceStep(d, 'triage', into.id, 'gate')!;
+    const toGate = wf.connections.find((c) => c.to.step === g.id && c.kind !== 'loop')!;
+    expect(connectionArtifact(d, wf, toGate)).toBe('spec');
+    expect(g.loopTo).toBe(r.id);
+    expect(validate(d).filter((x) => x.level === 'error' && x.at.workflow === 'triage')).toEqual([]);
+  });
+});

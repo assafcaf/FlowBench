@@ -14,6 +14,11 @@ export const IN = 'in:';
 /** Node-level handles for `after` wires (no ports). */
 export const CTL_OUT = 'ctl-out';
 export const CTL_IN = 'ctl-in';
+/** Hidden top / bottom handles for an After between two cards of one column (drawn, never dragged). */
+export const CTL_OUT_T = 'ctl-out-t';
+export const CTL_OUT_B = 'ctl-out-b';
+export const CTL_IN_T = 'ctl-in-t';
+export const CTL_IN_B = 'ctl-in-b';
 
 export interface WireRequest {
   source: string;

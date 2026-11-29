@@ -1,10 +1,10 @@
 {
   "src/canvas/canvas.css": {
     "padding": 4,
-    "height": 12
+    "height": 6
   },
   "src/canvas/workflow-screen.css": {
-    "height": 5,
+    "height": 2,
     "padding": 1
   },
   "src/export/export.css": {

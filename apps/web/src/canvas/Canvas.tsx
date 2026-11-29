@@ -51,6 +51,7 @@ import { IN, OUT, kindFor, probeConnection } from './connect';
 import { buildFlow, layoutOverlaps, type BlockNode as BlockNodeT, type WireEdge } from './derive';
 import { CANVAS_KEYS, useCanvasKeys } from './keys';
 import { CARD_W, tidy, type Size } from './layout';
+import { RailTip } from '../shell/WorkflowNav';
 import { QuickAdd, quickFromDrop } from './QuickAdd';
 import { openChipAt } from './RefChip';
 import { hoverWire, useCanvasUi, view } from './ui';
@@ -67,14 +68,16 @@ const edgeTypes = { wire: Wire };
 const MIN_FIT = 0.4;
 /** Below this zoom the cards drop what they use, which would be under 9 px. */
 const FAR = 0.62;
-/** At or above this zoom, port names show on every card. */
-const NEAR = 1.1;
-/** Room the floating chrome takes: the tool rail (left), the zoom bar and status (bottom). */
+/** The first view never opens below this (names ≥ 12.7 px, agents ≥ 11 px); from here up the
+ *  wires name what they carry at rest. */
+const READ = 0.85;
+/** Room the floating chrome takes: the zoom bar and status (bottom); the tool rail (top left) is
+ *  cleared by keeping the flow below it. */
 const TOP = 24;
 const BOTTOM = 64;
-const LEFT = 64;
-/** The first view of a workflow keeps card text at 12 px or more; Fit shows it all. */
-const READABLE = 0.92;
+const SIDE = 24;
+/** The tool rail's bottom edge (canvas px): a flow that starts left of it stays under it. */
+const RAIL_BOTTOM = 96;
 
 /** True for the Trigger → End a new workflow starts as (ops.addWorkflow): two blocks, one After. */
 function isBareSeed(doc: WorkflowFile, wfId: string): boolean {
@@ -121,6 +124,11 @@ function watchEdits(): void {
       const bare = s.doc.workflows.filter((w) => isBareSeed(s.doc, w.id) && !isBareSeed(prev.doc, w.id) && !wfOf(prev.doc, w.id));
       if (bare.length) return editor().setState({ doc: bare.reduce((d, w) => seed(d, w.id), s.doc) });
       freezeShown(s, prev);
+    }
+    // An Undo toast is done once its edit is undone (Ctrl+Z, the header's Undo or the toast's own).
+    if (s.ui.toast?.undo && s.ui.toast === prev.ui.toast && s.future.length > prev.future.length) {
+      raisedIn = undefined;
+      return s.setUi({ toast: null });
     }
     if (s.ui.toast !== prev.ui.toast) raisedIn = s.ui.toast?.undo ? currentWorkflow(s) : undefined;
     else if (raisedIn && s.ui.toast?.undo && currentWorkflow(s) !== raisedIn) {
@@ -226,7 +234,7 @@ function CanvasInner() {
     for (const e of derived.edges) {
       const a = end(e.source, e.sourceHandle, 'source');
       const b = end(e.target, e.targetHandle, 'target');
-      if (!a || !b || !e.data || e.data.kind === 'loop') continue; // a loop is an arc of its own
+      if (!a || !b || !e.data || e.data.kind === 'loop' || e.data.vertical) continue; // a loop is an arc of its own; a vertical After is a straight link
       const label = labelSize(e.data);
       wires.push({ id: e.id, sx: a.x, sy: a.y, tx: b.x, ty: b.y, lane: e.data.lane, ...(e.data.around !== undefined ? { around: e.data.around } : {}), ...(label ? { label } : {}) });
     }
@@ -243,12 +251,43 @@ function CanvasInner() {
     return r ? rf.screenToFlowPosition({ x: r.left + r.width / 2, y: r.top + r.height / 2 }) : { x: 0, y: 0 };
   };
   view.inView = (p, w, h) => {
-    const r = wrap.current?.getBoundingClientRect();
-    if (!r) return true;
+    const c = clearArea();
+    if (!c) return true;
     const a = rf.flowToScreenPosition(p);
     const b = rf.flowToScreenPosition({ x: p.x + w, y: p.y + h });
-    return a.x >= r.left && a.y >= r.top + TOP && b.x <= r.right && b.y <= r.bottom - BOTTOM;
+    return a.x >= c.left && a.y >= c.top && b.x <= c.right && b.y <= c.bottom;
   };
+
+  /** The part of the canvas nothing floats over (client px): inside the side margins, under the
+   *  top, over the zoom bar (or the drawer), left of the inspector when it is open. */
+  const clearArea = useCallback(() => {
+    const el = wrap.current;
+    if (!el) return undefined;
+    const r = el.getBoundingClientRect();
+    const dock = el.parentElement?.querySelector<HTMLElement>('.fb-idock');
+    const dh = el.querySelector<HTMLElement>('.fb-drawer')?.offsetHeight ?? 0;
+    // Layout box, not the sliding one: the panel may still be moving in.
+    const right = dock && dock.offsetTop < r.height / 2 ? r.left + dock.offsetLeft - SIDE / 2 : r.right - SIDE / 2;
+    return { left: r.left + SIDE / 2, top: r.top + TOP, right, bottom: r.bottom - (dh ? dh + 76 : BOTTOM), frame: r };
+  }, []);
+
+  /** Pans the least that brings a flow box fully into the clear area (no zoom change). Returns the
+   *  viewport it left, or null when it did not move. */
+  const reveal = useCallback(
+    (p: { x: number; y: number }, w: number, h: number, duration = 200): Viewport | null => {
+      const c = clearArea();
+      if (!c) return null;
+      const a = rf.flowToScreenPosition(p);
+      const b = rf.flowToScreenPosition({ x: p.x + w, y: p.y + h });
+      const dx = a.x < c.left ? c.left - a.x : b.x > c.right ? Math.max(c.right - b.x, c.left - a.x) : 0;
+      const dy = a.y < c.top ? c.top - a.y : b.y > c.bottom ? Math.max(c.bottom - b.y, c.top - a.y) : 0;
+      if (!dx && !dy) return null;
+      const vp = rf.getViewport();
+      void rf.setViewport({ ...vp, x: vp.x + dx, y: vp.y + dy }, { duration });
+      return vp;
+    },
+    [rf, clearArea],
+  );
 
   // Arrow keys move a selected block one step per press; fold a run of presses into one undo.
   const lastArrow = useRef(0);
@@ -374,31 +413,40 @@ function CanvasInner() {
     [wfId, rf],
   );
 
-  // Fit: the whole flow, centred, at most 1:1 and never under MIN_FIT.
-  const fit = useCallback((first = false) => {
-    const el = wrap.current;
-    if (!el || !nodes.length) return;
-    const xs = nodes.map((n) => n.position.x);
-    const ys = nodes.map((n) => n.position.y);
-    const ws = nodes.map((n) => n.position.x + (n.measured?.width ?? CARD_W));
-    const hs = nodes.map((n) => n.position.y + (n.measured?.height ?? 60));
-    const arounds = derived.edges.map((e) => e.data?.around).filter((v): v is number => v !== undefined);
-    // Wires leave a block's right edge and come back round: their stubs count as part of the flow.
-    const stub = derived.edges.some((e) => e.data?.around !== undefined) ? 40 : 12;
-    const b = { x: Math.min(...xs) - stub, y: Math.min(...ys, ...arounds.map((v) => v - 14)), x2: Math.max(...ws) + stub, y2: Math.max(...hs, ...arounds.map((v) => v + 14)) };
-    const pad = 24;
-    const W = el.clientWidth - LEFT;
-    const dh = el.querySelector<HTMLElement>('.fb-drawer')?.offsetHeight ?? 0;
-    const H = el.clientHeight - TOP - (dh ? dh + 76 : BOTTOM);
-    const whole = Math.max(MIN_FIT, Math.min(1, (W - pad * 2) / (b.x2 - b.x), (H - pad * 2) / (b.y2 - b.y)));
-    // The first view stays readable: when the whole flow only fits small, start at the Trigger.
-    const z = first ? Math.max(whole, READABLE) : whole;
-    const fx = (W - (b.x2 - b.x) * z) / 2;
-    const fy = (H - (b.y2 - b.y) * z) / 2;
-    // Centred vertically even when it is a pan across: one row reads in the middle.
-    const vp: Viewport = { zoom: z, x: LEFT + Math.max(pad, fx) - b.x * z, y: TOP + Math.max(pad, fy) - b.y * z };
-    void rf.setViewport(vp, { duration: 0 });
-  }, [nodes, derived.edges, rf]);
+  /**
+   * Fit (round 4, canvas F1): the whole flow at most 1:1, in the clear area (the inspector's strip
+   * is left out when it is open). The first view never goes under READ: a flow that does not fit
+   * there opens at READ anchored on the Trigger, and "n more" at the right edge says what is past
+   * it. The row sits in the upper part of the canvas, never mid-height under a field of empty.
+   */
+  const fit = useCallback(
+    (first = false) => {
+      const el = wrap.current;
+      const c = clearArea();
+      if (!el || !c || !nodes.length) return;
+      const r = el.getBoundingClientRect();
+      const xs = nodes.map((n) => n.position.x);
+      const ys = nodes.map((n) => n.position.y);
+      const ws = nodes.map((n) => n.position.x + (n.measured?.width ?? CARD_W));
+      const hs = nodes.map((n) => n.position.y + (n.measured?.height ?? 60));
+      const arounds = derived.edges.map((e) => e.data?.around).filter((v): v is number => v !== undefined);
+      // Wires leave a block's right edge and come back round: their stubs count as part of the flow.
+      const stub = derived.edges.some((e) => e.data?.around !== undefined) ? 24 : 12;
+      const b = { x: Math.min(...xs) - stub, y: Math.min(...ys, ...arounds.map((v) => v - 14)), x2: Math.max(...ws) + stub, y2: Math.max(...hs, ...arounds.map((v) => v + 14)) };
+      const W = c.right - c.left - SIDE;
+      const H = c.bottom - c.top - SIDE;
+      const whole = Math.max(MIN_FIT, Math.min(1, W / (b.x2 - b.x), H / (b.y2 - b.y)));
+      const z = first ? Math.max(whole, READ) : whole;
+      const fits = (b.x2 - b.x) * z <= W + 1;
+      // Fits: centred across. Does not: the Trigger at the left edge, the rest a pan away.
+      const left = c.left - r.left + SIDE / 2 + (fits ? (W - (b.x2 - b.x) * z) / 2 : 0);
+      // Upper part of the canvas: a third of the spare height above, and clear of the tool rail.
+      const spare = Math.max(0, H - (b.y2 - b.y) * z);
+      const top = Math.max(c.top - r.top + SIDE / 2 + spare / 3, left < 64 ? RAIL_BOTTOM : 0);
+      void rf.setViewport({ zoom: z, x: left - b.x * z, y: top - b.y * z }, { duration: 0 });
+    },
+    [nodes, derived.edges, rf, clearArea],
+  );
 
   // Fit once per workflow, after the first measurement.
   const fitted = useRef<string>('');
@@ -434,62 +482,56 @@ function CanvasInner() {
     setTimeout(() => editor().getState().setUi({ fitTick: Date.now() }), 30);
   }, [tidyTick]);
 
-  // Bring a block into view when asked (new block, Validate drawer, Outline): pan only when it
-  // is not already visible, and keep the zoom readable.
+  // Bring a block into view when asked (new block, Validate drawer, Outline): the least pan that
+  // shows it whole, clear of the panels; the zoom stays.
   useEffect(() => {
     if (!focus) return;
-    const run = () => {
-      const n = rf.getNode(focus.step);
-      if (!n) return;
-      const w = n.measured?.width ?? CARD_W;
-      const h = n.measured?.height ?? 60;
-      if (view.inView(n.position, w, h)) return;
-      void rf.setCenter(n.position.x + w / 2, n.position.y + h / 2 + (drawer ? 120 : 0), { zoom: Math.max(rf.getZoom(), 0.85), duration: 250 });
-    };
-    requestAnimationFrame(run);
+    // Two frames: a new block is measured and the inspector it opens is laid out by then.
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const n = rf.getNode(focus.step);
+        if (n) reveal(n.position, n.measured?.width ?? CARD_W, n.measured?.height ?? 60, 250);
+      }),
+    );
   }, [focus?.n]);
 
-  // The inspector slides in over the right of the canvas: a selected block it would cover pans
-  // into the part that shows (the panel never reflows the canvas).
+  // Nothing moves because you selected (canvas F2): the inspector opens over the canvas. Only a
+  // selection it hides completely is brought out, by the least pan, and put back on close (unless
+  // you moved the view meanwhile).
   const beforePan = useRef<Viewport | null>(null);
   useEffect(() => {
     if (!selection) {
-      // Closing the inspector puts the view back where it was before it panned.
       if (beforePan.current) void rf.setViewport(beforePan.current, { duration: 200 });
       beforePan.current = null;
       return;
     }
     const run = () => {
-      const el = wrap.current;
-      const dock = el?.parentElement?.querySelector<HTMLElement>('.fb-idock');
-      // A wire pans by the middle of its two ends.
-      const c = selection.kind === 'connection' ? rf.getEdge(selection.id) : undefined;
-      const ends = c ? [rf.getNode(c.source), rf.getNode(c.target)] : [];
-      const n =
-        selection.kind === 'step'
-          ? rf.getNode(selection.id)
-          : ends[0] && ends[1]
-            ? { position: { x: (ends[0].position.x + ends[1].position.x + CARD_W) / 2 - 20, y: ends[0].position.y }, measured: { width: 40 } }
-            : undefined;
-      if (!el || !dock || !n) return;
-      const r = el.getBoundingClientRect();
-      // Layout box, not the sliding one: the panel may still be moving in.
-      const edge = r.left + dock.offsetLeft - 24;
-      const a = rf.flowToScreenPosition(n.position);
-      const w = (n.measured?.width ?? CARD_W) * rf.getZoom();
-      if (a.x + w <= edge || dock.offsetTop > r.height / 2) return;
-      const dx = Math.min(a.x + w - edge, a.x - r.left - LEFT);
-      if (dx <= 0) return;
-      const vp = rf.getViewport();
-      beforePan.current ??= vp;
-      void rf.setViewport({ ...vp, x: vp.x - dx }, { duration: 200 });
+      const c = clearArea();
+      const box = boxOf(selection);
+      if (!c || !box) return;
+      const a = rf.flowToScreenPosition(box.p);
+      if (a.x < c.right) return; // some of it shows: leave the view alone
+      const was = reveal(box.p, box.w, box.h);
+      if (was) beforePan.current ??= was;
     };
     requestAnimationFrame(() => requestAnimationFrame(run));
   }, [selection]);
 
+  /** A selection's box in flow px: a block, or the middle of a wire. */
+  const boxOf = (sel: NonNullable<typeof selection>) => {
+    if (sel.kind === 'step') {
+      const n = rf.getNode(sel.id);
+      return n ? { p: n.position, w: n.measured?.width ?? CARD_W, h: n.measured?.height ?? 60 } : undefined;
+    }
+    const e = rf.getEdge(sel.id);
+    const [a, b] = e ? [rf.getNode(e.source), rf.getNode(e.target)] : [];
+    if (!a || !b) return undefined;
+    return { p: { x: (a.position.x + (a.measured?.width ?? CARD_W) + b.position.x) / 2 - 20, y: (a.position.y + b.position.y) / 2 }, w: 40, h: 40 };
+  };
+
   // Far view: below FAR zoom, cards show kind and name only; at NEAR and up, every port's name.
   const [far, setFar] = useState(false);
-  const [near, setNear] = useState(false);
+  const [read, setRead] = useState(false);
 
   // The same count, in the same words, as the header uses everywhere else (the whole project).
   const errs = errorsOf(diags).length;
@@ -499,12 +541,19 @@ function CanvasInner() {
 
   return (
     <div
-      className={`fb-canvas${far ? ' is-far' : ''}${near ? ' is-near' : ''}${connecting ? ' is-connecting' : ''}${editing ? ' is-editing' : ' is-locked'}`}
+      className={`fb-canvas${far ? ' is-far' : ''}${read ? ' is-read' : ''}${connecting ? ' is-connecting' : ''}${editing ? ' is-editing' : ' is-locked'}`}
       data-mode={editing ? 'draft' : 'view'}
       ref={wrap}
       onMouseMove={(e) => (view.pointer = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }))}
+      onFocusCapture={(e) => {
+        // Keyboard focus on a block shows it whole, clear of the panels (WCAG 2.4.11).
+        const id = (e.target as HTMLElement).classList?.contains('react-flow__node') ? (e.target as HTMLElement).dataset.id : undefined;
+        const n = id ? rf.getNode(id) : undefined;
+        if (n) reveal(n.position, n.measured?.width ?? CARD_W, n.measured?.height ?? 60, 150);
+      }}
     >
       <WireMarkers />
+      <ToolRail />
       <RoutesContext.Provider value={routes}>
       <ReactFlow<BlockNodeT, WireEdge>
         nodes={nodes}
@@ -545,7 +594,7 @@ function CanvasInner() {
         onMove={(event, vp) => {
           const f = vp.zoom < FAR;
           if (f !== far) setFar(f);
-          if (vp.zoom >= NEAR !== near) setNear(vp.zoom >= NEAR);
+          if (vp.zoom >= READ - 0.005 !== read) setRead(vp.zoom >= READ - 0.005);
           // A pan you make closes the menu; the canvas panning to a selection does not (a
           // right-click selects, and the selection may pan clear of the inspector).
           if (event && useCanvasUi.getState().menu) useCanvasUi.getState().openMenu(null);
@@ -563,7 +612,10 @@ function CanvasInner() {
         nodesDraggable={editing}
         nodesConnectable={editing}
         nodesFocusable
-        edgesFocusable
+        edgesFocusable={false}
+        autoPanOnNodeFocus={false}
+        selectNodesOnDrag={false}
+        nodeDragThreshold={4}
         ariaLabelConfig={ARIA}
         minZoom={0.2}
         maxZoom={1.6}
@@ -578,7 +630,7 @@ function CanvasInner() {
       </ReactFlow>
       </RoutesContext.Provider>
 
-      <ToolRail />
+      <MoreRight clear={clearArea} />
       <div className="fb-cbar is-bottom">
         <CanvasToolbar fit={() => fit()} keysOpen={keysOpen} setKeysOpen={setKeysOpen} />
         <button type="button" className={`fb-probs${drawer ? ' is-on' : ''}`} onClick={() => editor().getState().setUi({ drawer: !drawer })} aria-expanded={drawer} data-status={errs ? 'errors' : warns ? 'warnings' : 'ok'}>
@@ -609,23 +661,52 @@ function CanvasInner() {
 }
 
 /** One icon button of the floating chrome. */
-function Tool({ icon, label, onClick, on, text, ...rest }: { icon: IconName; label: string; onClick: () => void; on?: boolean; text?: string } & Record<`data-${string}`, string>) {
+function Tool({ icon, label, onClick, on, text, tip, ...rest }: { icon: IconName; label: string; onClick: () => void; on?: boolean; text?: string; tip?: boolean } & Record<`data-${string}`, string>) {
   return (
-    <button type="button" className={`x-tool${on ? ' is-on' : ''}`} aria-label={label} title={label} onClick={onClick} {...(on !== undefined ? { 'aria-pressed': on } : {})} {...rest}>
+    <button type="button" className={`x-tool${on ? ' is-on' : ''}`} aria-label={label} {...(tip ? { 'data-tip': label } : { title: label })} onClick={onClick} {...(on !== undefined ? { 'aria-pressed': on } : {})} {...rest}>
       <Icon name={icon} size={16} />
       {text ? <span className="sr">{text}</span> : null}
     </button>
   );
 }
 
-/** The one tool rail (top left): add a block, and the keyboard Outline. */
+/** The one tool rail (top left): add a block, and the keyboard Outline. Each names itself in a
+ *  tooltip on hover and focus (the sidebar rail's). */
 function ToolRail() {
   const left = useLayout((s) => s.left);
   const sel = useEditor((s) => s.ui.selection);
+  const box = useRef<HTMLDivElement>(null);
   return (
-    <div className="fb-lrail" role="toolbar" aria-label="Blocks and outline" aria-orientation="vertical">
-      <Tool icon="add" label="Add a block" data-tab="blocks" onClick={() => editThen(() => quickAfter(sel?.kind === 'step' ? sel.id : undefined, railAnchor()))} />
-      <Tool icon="outline" label="Outline" data-tab="outline" on={left === 'outline'} onClick={() => layoutStore.getState().openLeft(left === 'outline' ? null : 'outline')} />
+    <div className="fb-lrail" role="toolbar" aria-label="Blocks and outline" aria-orientation="vertical" ref={box}>
+      <Tool icon="add" label="Add a block" tip data-tab="blocks" onClick={() => editThen(() => quickAfter(sel?.kind === 'step' ? sel.id : undefined, railAnchor()))} />
+      <Tool icon="outline" label="Outline" tip data-tab="outline" on={left === 'outline'} onClick={() => layoutStore.getState().openLeft(left === 'outline' ? null : 'outline')} />
+      <RailTip nav={box} />
+    </div>
+  );
+}
+
+/** "n more" at the right edge when blocks run past it (the first view at READ on a narrow
+ *  window): one quiet button that pans to the end of the flow. */
+function MoreRight({ clear }: { clear: () => { left: number; right: number; top: number; bottom: number; frame: DOMRect } | undefined }) {
+  const rf = useReactFlow();
+  const { x, y, zoom } = useViewport();
+  const c = clear();
+  if (!c) return null;
+  const past = Object.entries(view.positions).filter(([id, p]) => rf.flowToScreenPosition({ x: p.x + (view.sizes.get(id)?.width ?? CARD_W), y: p.y }).x > c.right + 1);
+  if (!past.length) return null;
+  const go = () => {
+    const end = Math.max(...Object.entries(view.positions).map(([id, p]) => p.x + (view.sizes.get(id)?.width ?? CARD_W))) + 24;
+    const dx = rf.flowToScreenPosition({ x: end, y: 0 }).x - c.right;
+    void rf.setViewport({ x: x - dx, y, zoom }, { duration: 250 });
+  };
+  // Under the flow, at the edge: clear of the cards the fade runs over.
+  const under = Math.max(...Object.entries(view.positions).map(([id, p]) => rf.flowToScreenPosition({ x: p.x, y: p.y + (view.sizes.get(id)?.height ?? 60) }).y)) - c.frame.top + 8;
+  return (
+    <div className="fb-more-right" style={{ right: c.frame.right - c.right - SIDE / 2 }}>
+      <button type="button" style={{ top: under }} onClick={go}>
+        {past.length} more
+        <Icon name="caret" size={14} />
+      </button>
     </div>
   );
 }

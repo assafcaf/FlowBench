@@ -16,10 +16,10 @@ import { trailFor } from '../shell/wfTree';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
 import { enterWorkflow } from './actions';
-import { CTL_IN, CTL_OUT, IN, OUT } from './connect';
+import { CTL_IN, CTL_IN_B, CTL_IN_T, CTL_OUT, CTL_OUT_B, CTL_OUT_T, IN, OUT } from './connect';
 import type { BlockNode as BlockNodeT } from './derive';
 import { positionsOf } from './derive';
-import { CARD, estimateSize, hasRefLine } from './layout';
+import { CARD, estimateSize, hasRefLine, isPill } from './layout';
 import { refHref } from './RefChip';
 import { useCanvasUi } from './ui';
 
@@ -76,7 +76,8 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const inside = step.kind === 'workflow' ? doc.workflows.find((w) => w.id === step.workflow)?.steps.length : undefined;
   // A sub-workflow named like its workflow: the peek says what it runs; no echo of the name.
   const main = step.kind === 'workflow' && data.main?.name === step.name && !data.main.missing ? undefined : data.main;
-  const h = estimateSize(step).height;
+  const { width: w, height: h } = estimateSize(step);
+  const pill = isPill(step);
   const refLine = hasRefLine(step);
   const outcomeTop = CARD.pad + CARD.line + (refLine ? CARD.ref : 0) + 2;
   // React Flow measures handles on mount and on resize only: re-measure when the set changes.
@@ -87,10 +88,15 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const missing = main?.missing || refs.some((r) => r.missing);
   return (
     <div
-      className={['fb-block', `k-${step.kind}`, decision ? 'is-decision' : '', selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : '', peek ? 'is-peek' : ''].filter(Boolean).join(' ')}
+      className={['fb-block', `k-${step.kind}`, pill ? 'is-pill' : '', decision ? 'is-decision' : '', selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : '', peek ? 'is-peek' : ''].filter(Boolean).join(' ')}
       data-step={step.id}
-      style={{ height: h }}
+      style={{ height: h, width: w }}
     >
+      {/* An After between two cards of one column runs straight down between these (never dragged). */}
+      <Handle type="source" position={Position.Top} id={CTL_OUT_T} className="fb-h is-v" isConnectable={false} />
+      <Handle type="source" position={Position.Bottom} id={CTL_OUT_B} className="fb-h is-v" isConnectable={false} />
+      <Handle type="target" position={Position.Top} id={CTL_IN_T} className="fb-h is-v" isConnectable={false} />
+      <Handle type="target" position={Position.Bottom} id={CTL_IN_B} className="fb-h is-v" isConnectable={false} />
       {hasIn ? <Handle type="target" position={Position.Left} id={CTL_IN} className="fb-h is-ctl" style={{ top: inputs.length ? 6 : h / 2 }} /> : null}
       {hasOut ? <Handle type="source" position={Position.Right} id={CTL_OUT} className="fb-h is-ctl" style={{ top: outputs.length ? 6 : h / 2 }} /> : null}
       <div className="x-line">

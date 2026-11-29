@@ -1,8 +1,8 @@
 /**
- * The project's versions (round 2; Retool Releases, Figma version history, Vercel deployments):
- * `…/versions` lists every saved version as a timeline with its note, harness version and size of
- * change, and compares any two; `…/versions/<n>` shows one version as a visual diff (blocks added,
- * removed and changed drawn on each workflow's picture, then the fields), with "Open as draft".
+ * The project's versions (round 3; Figma version history, Vercel deployments): `…/versions` lists
+ * every saved version as a plain row (v2 · note · when, "latest" muted) with its change chips and
+ * a per-row Compare; `…/versions/<n>` shows one version as a visual diff (blocks added, removed
+ * and changed drawn on each workflow's picture, then the fields), with "Open as draft".
  */
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useState } from 'react';
@@ -12,6 +12,7 @@ import { href, versionHref, workflowHref } from '../store/route';
 import { cannotOpenAsDraft, openAsDraft, useVersions, versionBefore, versionOf } from '../store/versions';
 import { Chip } from '../ui/Chip';
 import { Icon, TypeIcon } from '../ui/Icon';
+import { PageHeader } from '../ui/PageHeader';
 import { ENTITY, STEP } from '../ui/types';
 import { ago, when } from '../home/bits';
 import { MiniGraph } from '../home/MiniGraph';
@@ -27,7 +28,7 @@ function OpenAsDraft({ n, small }: { n: number; small?: boolean }) {
   const why = cannotOpenAsDraft(n);
   return (
     <button type="button" className={`fb-btn${small ? ' is-small is-quiet' : ' is-small'}`} disabled={!!why} title={why ?? `Open v${n} as a draft on top of the latest version; Save version makes it the next one`} onClick={() => openAsDraft(n)}>
-      <Icon name="edit" size={13} /> Open as draft
+      <Icon name="edit" size={14} /> Open as draft
     </button>
   );
 }
@@ -77,28 +78,18 @@ export function VersionsPage() {
   );
   return (
     <div className="fb-page fb-vers">
-      <header className="x-head">
-        <p className="x-lead">Every Save version keeps the whole project: workflows, Library and settings.</p>
-        {list.length > 1 ? <ComparePicker list={list} /> : null}
-      </header>
+      <PageHeader title="Versions" />
       <ol className="fb-vlist">
         {rows.map(({ v, prev, diff }, i) => (
-          <li key={v.id} className={i === 0 ? 'is-latest' : undefined}>
-            <span className="x-rail" aria-hidden>
-              <span className="x-dot" />
-            </span>
+          <li key={v.id}>
             <a className="x-main" href={versionHref(v.n)}>
               <span className="x-top">
                 <span className="x-vn">v{v.n}</span>
-                {i === 0 ? <span className="x-tag">Latest</span> : null}
                 <span className="x-note">{v.note}</span>
-              </span>
-              <span className="x-meta">
-                <span title={when(v.at)}>{ago(v.at)}</span>
-                <span>
-                  harness <span className="x-mono">{v.doc.harness.version}</span>
+                <span className="x-when" title={when(v.at)}>
+                  {ago(v.at)}
                 </span>
-                {diff ? <span>{plural(diff.count, 'change')}</span> : null}
+                {i === 0 ? <span className="x-when">latest</span> : null}
               </span>
               {diff ? <ChangeStrip diff={diff} /> : null}
             </a>
@@ -126,7 +117,7 @@ function ChangeStrip({ diff }: { diff: DocDiff }) {
     <span className="x-strip">
       {ws.map((w) => (
         <span key={w.id} className="x-sc">
-          <TypeIcon kind={{ entity: 'workflow' }} size={12} />
+          <TypeIcon kind={{ entity: 'workflow' }} size={14} />
           {w.name}
           {w.mark === 'added' || w.mark === 'removed' ? (
             <span className={`fb-mark is-${w.mark}`}>{MARK_WORD[w.mark].toLowerCase()}</span>
@@ -141,12 +132,12 @@ function ChangeStrip({ diff }: { diff: DocDiff }) {
       ))}
       {diff.library.length ? (
         <span className="x-sc">
-          <Icon name="library" size={12} /> Library <span className="fb-mark is-changed">~{diff.library.length}</span>
+          <Icon name="library" size={14} /> Library <span className="fb-mark is-changed">~{diff.library.length}</span>
         </span>
       ) : null}
       {diff.settings.some((s) => s.field !== 'Harness version') ? (
         <span className="x-sc">
-          <Icon name="settings" size={12} /> Settings
+          <Icon name="settings" size={14} /> Settings
         </span>
       ) : null}
     </span>
@@ -171,33 +162,27 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
   const latest = list[0]?.n === v.n;
   return (
     <div className="fb-page fb-vers fb-ver">
-      <header className="x-head">
-        <div className="x-vid">
-          <span className="x-vbig">v{v.n}</span>
-          <div>
-            <h2>
-              {v.note}
-              {latest ? <span className="x-tag">Latest</span> : null}
-            </h2>
-            <p className="x-lead">
-              Saved {when(v.at)} · harness <span className="x-mono">{v.doc.harness.version}</span>
-              {base ? (
-                <>
-                  {' '}
-                  · compared with <a href={versionHref(base.n)}>v{base.n}</a>
-                  {diff ? ` · ${plural(diff.count, 'change')}` : ''}
-                </>
-              ) : (
-                ' · the starting point'
-              )}
-            </p>
-          </div>
-        </div>
-        <div className="x-hacts">
-          {!latest ? <OpenAsDraft n={v.n} /> : null}
-          {list.length > 1 ? <ComparePicker list={list} b={v.n} {...(base ? { a: base.n } : {})} /> : null}
-        </div>
-      </header>
+      <PageHeader
+        title={`v${v.n} · ${v.note}`}
+        meta={
+          <>
+            {when(v.at)}
+            {latest ? ' · latest' : ''}
+            {base ? (
+              <>
+                {' '}
+                · compared with <a href={versionHref(base.n)}>v{base.n}</a>
+              </>
+            ) : null}
+          </>
+        }
+        actions={
+          <>
+            {list.length > 1 ? <ComparePicker list={list} b={v.n} {...(base ? { a: base.n } : {})} /> : null}
+            {!latest ? <OpenAsDraft n={v.n} /> : null}
+          </>
+        }
+      />
       {diff ? <DiffView diff={diff} doc={v.doc} /> : <Snapshot doc={v.doc} />}
     </div>
   );
@@ -245,7 +230,7 @@ function DiffView({ diff, doc }: { diff: DocDiff; doc: WorkflowFile }) {
                 <span className={`fb-mark is-${e.mark}`}>{MARK_WORD[e.mark]}</span>
                 {e.mark === 'removed' ? (
                   <span className="x-gone">
-                    <TypeIcon kind={{ entity: e.kind }} size={12} /> {e.name}
+                    <TypeIcon kind={{ entity: e.kind }} size={14} /> {e.name}
                   </span>
                 ) : (
                   <Chip kind={e.kind} name={e.name} />
@@ -278,7 +263,7 @@ function Fields({ fields }: { fields: Array<{ field: string; from: string; to: s
           <dt>{f.field}</dt>
           <dd>
             <del>{f.from}</del>
-            <Icon name="arrow" size={11} />
+            <Icon name="arrow" size={14} />
             <ins>{f.to}</ins>
           </dd>
         </div>
@@ -316,7 +301,7 @@ function WorkflowChange({ w, exists }: { w: WorkflowDiff; exists: boolean }) {
             <li key={b.id}>
               <span className={`fb-mark is-${b.mark}`}>{MARK_WORD[b.mark]}</span>
               <span className={`x-block${b.mark === 'removed' ? ' x-gone' : ''}`}>
-                <TypeIcon kind={{ step: b.kind }} size={12} /> {b.name}
+                <TypeIcon kind={{ step: b.kind }} size={14} /> {b.name}
               </span>
               <span className="x-kind">{STEP[b.kind].word}</span>
               <Fields fields={b.fields} />

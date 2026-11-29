@@ -91,7 +91,7 @@ export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, 
     const gap = xs.slice(1).reduce((m, x, i) => Math.min(m, x - xs[i]! || Infinity), Infinity);
     // A name gets the room to the next column (about 6.5 px a character at 11 px).
     const chars = Math.floor((Math.min(gap, 140) - 8) / 6.5);
-    return { map, names: !!labels && chars >= 4, chars };
+    return { map, names: !!labels && chars >= 10, chars };
   }, [workflow, width, height, labels]);
 
   if (!workflow.steps.length) return null;

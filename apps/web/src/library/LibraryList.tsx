@@ -1,13 +1,13 @@
-/** Library list (round 2): a visual index. One page head with the one primary (New …), type
- *  tabs with counts and a search on one line, then a grid of cards per type: icon, name, one line,
- *  what it is at a glance (model, format, runtime) and its state (used in n blocks, unused, has
- *  problems). Patterns: Vercel/Linear card grids, Backstage catalog. */
+/** Library list (round 3): the page head (title, the one primary New …), type tabs with counts and
+ *  a search on one line, then a grid of quiet cards: the type glyph inline with the name, one line,
+ *  what it is at a glance as plain secondary text, and where it is used. No helper copy: the tab
+ *  says what the type is. Patterns: Linear / Vercel lists, Backstage catalog. */
 import type { AgentDef, ArtifactType, Diagnostic, RuleDef, ScriptDef, SkillDef, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { entitiesOf, entityBlurb, entityOf, newEntity, renameEntity, slugify, uniqueName, usagesOf } from '../store/ops';
 import { entityHref, href } from '../store/route';
-import { Badge, Tag, TypeTile } from '../ui/Chip';
+import { Badge } from '../ui/Chip';
 import { Button, EmptyState, TabPanel, Tabs } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
@@ -39,6 +39,7 @@ export function libraryRows(doc: WorkflowFile, kind: EntityKind, q = ''): LibRow
     });
 }
 
+/** What each type is for: the tab's tooltip only. */
 export const LIB_HINT: Record<EntityKind, string> = {
   agent: 'Who does the work',
   skill: 'Know-how agents load',
@@ -47,7 +48,7 @@ export const LIB_HINT: Record<EntityKind, string> = {
   script: 'Code that runs or checks',
 };
 
-/** The Library's sections as real tabs (type glyph in its hue, count). */
+/** The Library's sections as real tabs (words and counts; Linear, Vercel, Primer). */
 export function LibraryNav({ tab }: { tab: EntityKind }) {
   const doc = useEditor((s) => s.doc);
   // While searching, each tab counts its matches, so the type that has them shows.
@@ -58,7 +59,7 @@ export function LibraryNav({ tab }: { tab: EntityKind }) {
       label="Library sections"
       value={tab}
       onChange={(k) => (location.hash = href({ screen: 'library', tab: k }))}
-      items={LIB_TABS.map((k) => ({ value: k, label: ENTITY[k].plural, glyph: <TypeIcon kind={{ entity: k }} size={14} />, count: q.trim() ? libraryRows(doc, k, q).length : doc.library[COLLECTION[k]].length, title: LIB_HINT[k] }))}
+      items={LIB_TABS.map((k) => ({ value: k, label: ENTITY[k].plural, count: q.trim() ? libraryRows(doc, k, q).length : doc.library[COLLECTION[k]].length, title: LIB_HINT[k] }))}
     />
   );
 }
@@ -122,70 +123,40 @@ function NewEntity({ kind }: { kind: EntityKind }) {
   );
 }
 
-const usedWords = (r: LibRow) => (r.used ? `${r.used} block${r.used > 1 ? 's' : ''}${r.workflows > 1 ? ` · ${r.workflows} workflows` : ''}` : r.refs ? `${r.refs} in the Library` : 'Unused');
+const usedWords = (r: LibRow) => (r.used ? `used in ${r.used} block${r.used > 1 ? 's' : ''}` : r.refs ? `used by ${r.refs} in the Library` : 'unused');
 
-/** What a card says about its entity at a glance (model, format, runtime…): plain tags. */
-function Facts({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKind; name: string }) {
+/** What a card says about its entity at a glance (model, format, runtime…), as plain words. */
+function facts(doc: WorkflowFile, kind: EntityKind, name: string): string[] {
   const e = entityOf(doc, kind, name);
-  if (!e) return null;
+  if (!e) return [];
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? '' : 's'}`;
   switch (kind) {
     case 'agent': {
       const a = e as AgentDef;
-      return (
-        <>
-          <Tag mono>{a.model ?? 'inherit'}</Tag>
-          {a.skills?.length ? (
-            <span className="x-fact" title={`Skills: ${a.skills.join(', ')}`}>
-              <TypeIcon kind={{ entity: 'skill' }} size={12} />
-              {a.skills.length}
-            </span>
-          ) : null}
-          {a.rules?.length ? (
-            <span className="x-fact" title={`Rules: ${a.rules.join(', ')}`}>
-              <TypeIcon kind={{ entity: 'rule' }} size={12} />
-              {a.rules.length}
-            </span>
-          ) : null}
-        </>
-      );
+      return [a.model ?? 'inherit', a.skills?.length ? n(a.skills.length, 'skill') : '', a.rules?.length ? n(a.rules.length, 'rule') : ''].filter(Boolean);
     }
     case 'skill':
-      return <Tag>{{ auto: 'Agent only', manual: 'You only', both: 'Agent or you' }[(e as SkillDef).invocation ?? 'both']}</Tag>;
+      return [{ auto: 'Agent only', manual: 'You only', both: 'Agent or you' }[(e as SkillDef).invocation ?? 'both']];
     case 'rule': {
       const r = e as RuleDef;
-      return (
-        <>
-          <Tag>{r.appliesTo === '*' ? 'Every agent' : `${r.appliesTo.length} agent${r.appliesTo.length === 1 ? '' : 's'}`}</Tag>
-          {r.check ? (
-            <span className="x-fact" title={`Checked by ${r.check}`}>
-              <TypeIcon kind={{ entity: 'script' }} size={12} />
-              {r.check}
-            </span>
-          ) : null}
-        </>
-      );
+      return [r.appliesTo === '*' ? 'Every agent' : n(r.appliesTo.length, 'agent'), r.check ? `checked by ${r.check}` : ''].filter(Boolean);
     }
     case 'artifact': {
       const a = e as ArtifactType;
-      return (
-        <>
-          <Tag>{a.format}</Tag>
-          {a.template ? <Tag>template</Tag> : null}
-        </>
-      );
+      return [a.format, a.template ? 'template' : ''].filter(Boolean);
     }
     case 'script':
-      return <Tag mono>{(e as ScriptDef).runtime}</Tag>;
+      return [(e as ScriptDef).runtime];
   }
 }
 
-/** One Library entity as a card: icon, name, one line, what it is at a glance, and its state. */
+/** One Library entity as a quiet card: glyph and name, one line, facts and where it is used. */
 function LibCard({ doc, kind, r, problems }: { doc: WorkflowFile; kind: EntityKind; r: LibRow; problems: Diagnostic[] }) {
   const errors = problems.filter((d) => d.level === 'error').length;
   return (
     <a href={entityHref(kind, r.name)} className="fb-lcard">
       <span className="x-top">
-        <TypeTile kind={kind} size={32} />
+        <TypeIcon kind={{ entity: kind }} size={16} />
         <span className="x-name">{r.name}</span>
         {problems.length ? (
           <Badge tone={errors ? 'failed' : 'needs'} title={problems.map((d) => d.message).join('\n')}>
@@ -193,15 +164,9 @@ function LibCard({ doc, kind, r, problems }: { doc: WorkflowFile; kind: EntityKi
           </Badge>
         ) : null}
       </span>
-      <span className="x-blurb">{r.blurb || <span className="x-none">No description yet</span>}</span>
+      {r.blurb ? <span className="x-blurb">{r.blurb}</span> : null}
       <span className="x-foot">
-        <span className="x-facts">
-          <Facts doc={doc} kind={kind} name={r.name} />
-        </span>
-        <span className={`x-used${r.used || r.refs ? '' : ' is-zero'}`} title={r.used ? undefined : r.refs ? 'No block uses it directly; other Library entities do' : 'No block or Library entity uses it'}>
-          {r.used || r.refs ? <Icon name="uses" size={12} /> : null}
-          {usedWords(r)}
-        </span>
+        {[...facts(doc, kind, r.name), usedWords(r)].join(' · ')}
       </span>
     </a>
   );
@@ -215,7 +180,7 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
   const m = ENTITY[tab];
   return (
     <div className="fb-page fb-libidx">
-      <PageHeader compact meta="The project's reusable definitions. Workflows use them; editing one changes every block that does." actions={<NewEntity key={tab} kind={tab} />} />
+      <PageHeader title="Library" actions={<NewEntity key={tab} kind={tab} />} />
       <div className="x-filter">
         <LibraryNav tab={tab} />
         <label className="x-search">
@@ -224,7 +189,6 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
         </label>
       </div>
       <TabPanel id="lib" value={tab}>
-        <p className="x-hint">{LIB_HINT[tab]}</p>
         {rows.length ? (
           <ul className="x-grid">
             {rows.map((r) => (

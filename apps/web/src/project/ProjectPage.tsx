@@ -1,7 +1,7 @@
 /**
  * Projects. A project is one workflow file: its Library and all its workflows (it compiles to
- * one harness). `…/settings` holds the open project's settings (HarnessBlock); its workflows,
- * Library and versions are on its home (home/HomePage.tsx). #/projects lists every project.
+ * one harness). `…/settings` holds the open project's settings (HarnessBlock). #/projects lists
+ * every project.
  */
 import { useState } from 'react';
 import { useEditor } from '../store/editor';
@@ -9,6 +9,7 @@ import { createProject, deleteProject, openProject, projectDoc, projectStats, us
 import { href } from '../store/route';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
+import { PageHeader } from '../ui/PageHeader';
 import { HarnessIdentityBlock } from './HarnessBlock';
 import './project.css';
 
@@ -20,12 +21,7 @@ export function ProjectPage() {
   const doc = useEditor((s) => s.doc);
   return (
     <div className="fb-page fb-proj">
-      <header className="x-head">
-        <div className="x-t">
-          <p>The harness this project compiles to, the coding agents it compiles for, and its params.</p>
-        </div>
-      </header>
-
+      <PageHeader title="Project settings" />
       <HarnessIdentityBlock doc={doc} />
     </div>
   );
@@ -40,10 +36,7 @@ export function ProjectsPage() {
   const [confirm, setConfirm] = useState<string | null>(null);
   return (
     <div className="fb-page fb-projects">
-      <header className="fb-pagehead">
-        <h2>Projects</h2>
-        <p className="fb-note">Each project has its own Library and workflows, and compiles to its own harness.</p>
-      </header>
+      <PageHeader title="Projects" />
       <form
         className="fb-addrow"
         onSubmit={(e) => {

@@ -1,18 +1,16 @@
 /**
- * How a Library entity relates to the rest of the project, drawn rather than listed:
- * - Used in: each use is a mini-graph of its workflow (the blocks before, the block that uses it
- *   highlighted, the blocks after) plus what that block adds on top of the definition
- *   (definition vs use; Figma main component vs instance).
- * - The relations rail: a small vertical graph, who uses it → it → what it uses → the files it
- *   becomes (Backstage relations card, IA F8).
+ * How a Library entity relates to the rest of the project. On its page that is said once (round 3):
+ * a "Used in" side list (Backstage relations, GitHub's "Used by"), one row per block with its
+ * relation word ("runs it", "reads change"), the Library entries that point at it, and the file it
+ * becomes. What it points at (skills, rules, a validator) is in its definition list.
  */
-import type { AgentStep, Diagnostic, Slug, Step, WorkflowFile } from '@flowbench/schema';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Diagnostic, Slug, Step, WorkflowFile } from '@flowbench/schema';
+import { useState } from 'react';
 import { compileDoc } from '../preview/compile';
 import { editor, useEditor } from '../store/editor';
 import { addStep, entityOf, usagesOf, wfOf, type Usage } from '../store/ops';
 import { href } from '../store/route';
-import { Chip, StepChip, Tag } from '../ui/Chip';
+import { Chip, StepChip } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
@@ -125,138 +123,6 @@ export function layersOf(doc: WorkflowFile, wf: Slug): Step[][] {
   return cols.filter(Boolean);
 }
 
-/** A workflow drawn small: its blocks in columns, wires measured from the laid-out nodes, the
- *  blocks that use the entity highlighted. */
-function MiniGraph({ doc, wf, here }: { doc: WorkflowFile; wf: Slug; here: Set<Slug> }) {
-  const cols = layersOf(doc, wf);
-  const w = wfOf(doc, wf);
-  const box = useRef<HTMLDivElement>(null);
-  const [paths, setPaths] = useState<Array<{ d: string; on: boolean }>>([]);
-  const key = JSON.stringify(w?.connections) + [...here].join();
-  // Focus + context: the using blocks and their neighbours carry names; the rest of the workflow
-  // shrinks to its kind icon (name in the tooltip), so a long workflow still fits.
-  const near = new Set(here);
-  for (const c of w?.connections ?? []) if (c.kind !== 'loop' && (here.has(c.from.step) || here.has(c.to.step))) near.add(c.from.step).add(c.to.step);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!el || !w) return;
-    const draw = () => {
-      const o = el.getBoundingClientRect();
-      const at = (id: Slug) => el.querySelector<HTMLElement>(`[data-node="${CSS.escape(id)}"]`)?.getBoundingClientRect();
-      const seen = new Set<string>();
-      const out: Array<{ d: string; on: boolean }> = [];
-      for (const c of w.connections) {
-        const k = `${c.from.step}>${c.to.step}`;
-        if (c.kind === 'loop' || c.from.step === c.to.step || seen.has(k)) continue;
-        seen.add(k);
-        const a = at(c.from.step);
-        const b = at(c.to.step);
-        if (!a || !b) continue;
-        const x1 = a.right - o.left + el.scrollLeft;
-        const y1 = a.top + a.height / 2 - o.top;
-        const x2 = b.left - o.left + el.scrollLeft;
-        const y2 = b.top + b.height / 2 - o.top;
-        const m = (x1 + x2) / 2;
-        out.push({ d: x2 > x1 ? `M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}` : `M${x1},${y1} L${x2},${y2}`, on: here.has(c.from.step) || here.has(c.to.step) });
-      }
-      setPaths(out);
-    };
-    draw();
-    const ro = new ResizeObserver(draw);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [key]);
-  return (
-    <div className="fb-snip" ref={box} role="group" aria-label={`${w?.name ?? wf}, with the blocks that use it highlighted`}>
-      <svg className="x-wires" aria-hidden>
-        <defs>
-          <marker id={`fb-ah-${wf}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M0,0 L8,4 L0,8 z" className="x-ah" />
-          </marker>
-        </defs>
-        {paths.map((p, i) => (
-          <path key={i} d={p.d} className={p.on ? 'is-on' : undefined} markerEnd={`url(#fb-ah-${wf})`} />
-        ))}
-      </svg>
-      {cols.map((col, i) => (
-        <span key={i} className="x-col">
-          {col.map((st) => (
-            <SnipNode key={st.id} s={st} wf={wf} here={here.has(st.id)} compact={!near.has(st.id)} />
-          ))}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-/** One block on the snippet: kind icon + name; clicking selects it on the canvas. */
-function SnipNode({ s, wf, here, compact }: { s: Step; wf: Slug; here?: boolean; compact?: boolean }) {
-  return (
-    <button
-      type="button"
-      data-node={s.id}
-      className={`fb-snode${here ? ' is-here' : ''}${compact ? ' is-compact' : ''}`}
-      title={`${STEP[s.kind].word} "${s.name}" · show on the canvas`}
-      aria-current={here ? 'true' : undefined}
-      onClick={() => editor().getState().goToStep(wf, s.id)}
-    >
-      <TypeIcon kind={{ step: s.kind }} size={here ? 14 : 12} />
-      {compact ? <span className="sr">{s.name}</span> : s.name}
-    </button>
-  );
-}
-
-/** What one block adds on top of the agent definition it runs. */
-function agentAdds(a: AgentStep): ReactNode[] {
-  return [
-    ...(a.skills ?? []).map((n) => <Chip key={`s:${n}`} kind="skill" name={n} added />),
-    ...(a.rules ?? []).map((n) => <Chip key={`r:${n}`} kind="rule" name={n} added />),
-    a.limits?.maxTurns ? <Tag key="mt">max {a.limits.maxTurns} turns</Tag> : null,
-    a.doneWhen?.length ? <Tag key="dw">{a.doneWhen.length} done-when</Tag> : null,
-    a.canAskHuman ? <Tag key="ask">can ask you</Tag> : null,
-    a.peers?.length ? <Tag key="peers">talks to {a.peers.length}</Tag> : null,
-  ].filter(Boolean);
-}
-
-/** Per using block: how it uses the entity (definition vs use). */
-function UseRows({ doc, uses, kind }: { doc: WorkflowFile; uses: Usage[]; kind: EntityKind }) {
-  const vias = [...new Set(uses.map((u) => u.via))];
-  if (kind !== 'agent' && vias.length === 1)
-    return (
-      <div className="x-adds">
-        <span className="x-k">{uses.length > 1 ? (uses.length === 2 ? 'Both blocks' : `All ${uses.length} blocks`) : uses[0]!.stepName}</span>
-        <span>{vias[0]}</span>
-      </div>
-    );
-  return (
-    <ul className="x-addlist">
-      {uses.map((u) => {
-        const step = wfOf(doc, u.workflow)?.steps.find((s) => s.id === u.step);
-        const extras = kind === 'agent' && step?.kind === 'agent' ? agentAdds(step) : null;
-        const task = kind === 'agent' && step?.kind === 'agent' ? step.task.trim().split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '') : undefined;
-        return (
-          <li key={`${u.step}/${u.via}`} className="x-adds">
-            <span className="x-k">{u.stepName}</span>
-            {kind === 'agent' ? (
-              <>
-                <span className="x-via">adds</span>
-                {extras?.length ? extras : <span className="x-same">nothing: it runs the agent as written</span>}
-                {task ? (
-                  <span className="x-task" title={task}>
-                    {task}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              <span>{u.via}</span>
-            )}
-          </li>
-        );
-      })}
-    </ul>
-  );
-}
-
 /** Add an unused agent or script to a workflow as a block, then show it on the canvas. */
 function AddToWorkflow({ kind, name }: { kind: 'agent' | 'script'; name: Slug }) {
   const [open, setOpen] = useState(false);
@@ -278,7 +144,7 @@ function AddToWorkflow({ kind, name }: { kind: 'agent' | 'script'; name: Slug })
   return (
     <div className="x-addto">
       <Button small onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-        <Icon name="add" size={12} /> Add to a workflow <Icon name="menu" size={12} />
+        <Icon name="add" size={14} /> Add to a workflow <Icon name="menu" size={14} />
       </Button>
       {open ? (
         <ul className="x-menu" role="menu">
@@ -297,163 +163,62 @@ function AddToWorkflow({ kind, name }: { kind: 'agent' | 'script'; name: Slug })
   );
 }
 
-/** One card per workflow that uses it: the workflow drawn small with the using blocks highlighted,
- *  then what each of those blocks does with it. */
-export function UsedIn({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKind; name: Slug }) {
-  const uses = usagesOf(doc, kind, name);
-  const byWf = [...new Map(uses.map((u) => [u.workflow, u.workflowName])).entries()];
-  const blocks = new Set(uses.map((u) => `${u.workflow}/${u.step}`)).size;
-  return (
-    <section className="fb-esec" id="used-in" aria-label="Used in">
-      <div className="x-sh">
-        <h2>Used in</h2>
-        {uses.length ? (
-          <span className="x-n">
-            {blocks} block{blocks > 1 ? 's' : ''} in {byWf.length} workflow{byWf.length > 1 ? 's' : ''}
-          </span>
-        ) : null}
-      </div>
-      {uses.length ? (
-        <div className="fb-uselist">
-          {byWf.map(([wf, wfName]) => {
-            const here = uses.filter((u) => u.workflow === wf);
-            return (
-              <article key={wf} className="fb-use">
-                <header className="x-uh">
-                  <a href={href({ screen: 'workflow', workflow: wf })}>
-                    <TypeIcon kind={{ entity: 'workflow' }} size={14} />
-                    {wfName}
-                  </a>
-                  <span className="x-via">
-                    {new Set(here.map((u) => u.step)).size} of {wfOf(doc, wf)?.steps.length ?? 0} blocks
-                  </span>
-                </header>
-                <MiniGraph doc={doc} wf={wf} here={new Set(here.map((u) => u.step))} />
-                <UseRows doc={doc} uses={here} kind={kind} />
-              </article>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="fb-usenone">
-          <Icon name="uses" />
-          <span>No block uses it yet{kind === 'agent' || kind === 'script' ? '' : '; the compiled harness leaves it out'}.</span>
-          {kind === 'agent' || kind === 'script' ? <AddToWorkflow kind={kind} name={name} /> : null}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/* ───────── the relations rail ───────── */
-
-function Tier({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="x-tier">
-      <span className="x-tl">{label}</span>
-      {children}
-    </div>
-  );
-}
-
 const stepsOnce = (us: Usage[]) => us.filter((u, i, xs) => xs.findIndex((x) => x.workflow === u.workflow && x.step === u.step) === i);
 
-/** Step chips, one line per workflow. */
-function StepList({ uses }: { uses: Usage[] }) {
-  return (
-    <>
-      {stepsOnce(uses).map((u) => (
-        <div key={`${u.workflow}/${u.step}`} className="x-item">
-          <StepChip step={{ id: u.step, name: u.stepName, kind: u.kind }} workflow={u.workflow} />
-          <span className="x-via">in {u.workflowName}</span>
-        </div>
-      ))}
-    </>
-  );
-}
-
-/** Who uses it → it → what it uses → the files it becomes. An artifact type reads as a flow:
- *  the blocks that write it → it → the blocks that read it. `skipUses` when the page already
- *  draws what it is made of (the agent's composition card). */
-export function RelationRail({ doc, kind, name, skipUses }: { doc: WorkflowFile; kind: EntityKind; name: Slug; skipUses?: boolean }) {
+/** "Used in": the blocks that use it, grouped by workflow, each with its relation word; the
+ *  Library entries that point at it; the file it becomes. The page's one home for these. */
+export function UsedIn({ doc, kind, name }: { doc: WorkflowFile; kind: EntityKind; name: Slug }) {
   const uses = usagesOf(doc, kind, name);
   const by = referencedBy(doc, kind, name);
-  const out = skipUses ? [] : referencesOf(doc, kind, name);
   const files = becomesOf(doc, kind, name);
   const wfs = [...new Map(uses.map((u) => [u.workflow, u.workflowName])).entries()];
-  const writers = kind === 'artifact' ? uses.filter((u) => u.via.startsWith('writes')) : [];
-  const readers = kind === 'artifact' ? uses.filter((u) => !u.via.startsWith('writes')) : [];
-  const above =
-    kind === 'artifact' ? (
-      writers.length ? (
-        <Tier label="Written by">
-          <StepList uses={writers} />
-        </Tier>
-      ) : null
-    ) : wfs.length || by.length ? (
-      <Tier label="Used by">
-        {wfs.map(([wf, wfName]) => {
-          const n = stepsOnce(uses.filter((u) => u.workflow === wf)).length;
-          return (
-            <div key={wf} className="x-item">
-              <Chip kind="workflow" id={wf} name={wfName} />
-              <span className="x-via">
-                {n} block{n > 1 ? 's' : ''}
-              </span>
-            </div>
-          );
-        })}
-        {by.map((r) => (
-          <div key={`${r.kind}:${r.name}`} className="x-item">
-            <Chip kind={r.kind} name={r.name} />
-            <span className="x-via">{r.via}</span>
-          </div>
-        ))}
-      </Tier>
-    ) : null;
-  const below: ReactNode[] = [];
-  if (readers.length)
-    below.push(
-      <Tier key="read" label="Read by">
-        <StepList uses={readers} />
-      </Tier>,
-    );
-  if (out.length)
-    below.push(
-      <Tier key="uses" label="Uses">
-        {out.map((r) => (
-          <div key={`${r.kind}:${r.name}:${r.via}`} className="x-item">
-            <Chip kind={r.kind} name={r.name} />
-            <span className="x-via">{r.via}</span>
-          </div>
-        ))}
-      </Tier>,
-    );
-  if (files.length)
-    below.push(
-      <Tier key="files" label="Becomes">
-        {files.map((f) => (
-          <a key={f} className="x-file" href={href({ screen: 'compile' })} title="Open it in the compiled harness">
-            {f}
-          </a>
-        ))}
-      </Tier>,
-    );
   return (
-    <aside className="fb-rel" aria-label="Relations">
-      <h2>Relations</h2>
-      {above ?? <span className="x-empty">{kind === 'artifact' ? 'No block writes it.' : 'Nothing uses it yet.'}</span>}
-      <span className="x-link" aria-hidden />
-      <span className="x-me">
-        <TypeIcon kind={{ entity: kind }} />
-        <span>{name}</span>
-      </span>
-      {below.map((t) => (
-        <div key={(t as { key: string }).key} className="x-below">
-          <span className="x-link" aria-hidden />
-          {t}
+    <aside className="fb-used" aria-labelledby="h-used">
+      <h2 id="h-used">Used in</h2>
+      {wfs.map(([wf, wfName]) => (
+        <div key={wf} className="x-grp">
+          <a className="x-gl" href={href({ screen: 'workflow', workflow: wf })}>
+            {wfName}
+          </a>
+          <ul>
+            {stepsOnce(uses.filter((u) => u.workflow === wf)).map((u) => (
+              <li key={u.step}>
+                <StepChip step={{ id: u.step, name: u.stepName, kind: u.kind }} workflow={u.workflow} />
+                <span className="x-via">{u.via}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       ))}
+      {by.length ? (
+        <div className="x-grp">
+          <span className="x-gl">Library</span>
+          <ul>
+            {by.map((r) => (
+              <li key={`${r.kind}:${r.name}:${r.via}`}>
+                <Chip kind={r.kind} name={r.name} />
+                <span className="x-via">{r.via}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {!uses.length && !by.length ? (
+        <div className="x-none">
+          <span>Nothing uses it yet.</span>
+          {kind === 'agent' || kind === 'script' ? <AddToWorkflow kind={kind} name={name} /> : null}
+        </div>
+      ) : null}
+      {files.length ? (
+        <div className="x-grp">
+          <span className="x-gl">Becomes</span>
+          {files.map((f) => (
+            <a key={f} className="x-file" href={`${href({ screen: 'compile' })}/${f.split('/').map(encodeURIComponent).join('/')}`}>
+              {f}
+            </a>
+          ))}
+        </div>
+      ) : null}
     </aside>
   );
 }

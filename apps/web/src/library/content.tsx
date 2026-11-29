@@ -11,7 +11,7 @@ import { compileDoc } from '../preview/compile';
 import { useEditor } from '../store/editor';
 import { href } from '../store/route';
 import { Chip } from '../ui/Chip';
-import { Button, CommitInput, Fold, Segmented, TextArea } from '../ui/controls';
+import { Button, CommitInput, Fold, TextArea } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
 
@@ -165,7 +165,7 @@ export function FilesEditor({ files, onChange, target }: { files: BundledFile[];
       {files.map((f, i) => (
         <details key={i} className="fb-fold" open={open === f.path} onToggle={(e) => (e.currentTarget.open ? setOpen(f.path) : open === f.path && setOpen(null))}>
           <summary>
-            <Icon name="caret" size={12} className="x-caret" />
+            <Icon name="caret" size={14} className="x-caret" />
             <code className="x-t">{f.path}</code>
             <span className="x-m">{f.content.split('\n').length} lines</span>
           </summary>
@@ -290,22 +290,24 @@ export function CodeView({ text }: { text: string }) {
  * raised surface. Reading and editing share it; only the body swaps.
  */
 export function DocPanel({ title, path, views, actions, children, foot, code, id }: { title: string; path?: ReactNode; views?: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }> }; actions?: ReactNode; children: ReactNode; foot?: ReactNode; code?: boolean; id?: string }) {
-  const [open, setOpen] = useState(true);
+  // Two views at most: one text toggle that names the other one.
+  const other = views?.options.find((o) => o.value !== views.value);
   return (
-    <section className={`fb-doc${open ? ' is-open' : ''}`} id={id} aria-label={title}>
+    <section className="fb-doc" id={id} aria-label={title}>
       <header className="x-dh">
-        <button type="button" className="x-fold" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-          <Icon name="caret" size={12} />
-          {title}
-        </button>
+        <h2>{title}</h2>
         {path ? <span className="x-path">{path}</span> : null}
         <span className="x-acts">
           {actions}
-          {views && open ? <Segmented small label={`${title}: view`} value={views.value} onChange={views.onChange} options={views.options} /> : null}
+          {views && other ? (
+            <button type="button" className="fb-link x-view" onClick={() => views.onChange(other.value)}>
+              {other.label}
+            </button>
+          ) : null}
         </span>
       </header>
-      {open ? (code ? children : <div className="x-db">{children}</div>) : null}
-      {open && foot ? <div className="x-foot">{foot}</div> : null}
+      {code ? children : <div className="x-db">{children}</div>}
+      {foot ? <div className="x-foot">{foot}</div> : null}
     </section>
   );
 }

@@ -209,11 +209,11 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       await pop.waitFor();
       // a tree: the workflow people start, its sub-workflows under it, and a sub-workflow used in
       // two places (Owner queue: in Wave and in Build) under each of them
-      const rows = await pop.locator('.x-row').evaluateAll((els) => els.map((e) => `${(e as HTMLElement).style.paddingLeft || '0px'} ${e.querySelector('.x-t')!.textContent}`));
+      const rows = await pop.locator('.x-row').evaluateAll((els: Element[]) => els.map((e) => `${(e as HTMLElement).style.paddingLeft || '0px'} ${e.querySelector('.x-t')!.textContent}`));
       expect(rows).toEqual(['0px Spec to tested change', '14px Build', '28px Wave', '42px Owner queue', '28px Owner queue']);
       // the open one is marked where this route reaches it: Spec › Build › Wave › Owner queue
       expect(await pop.locator('a[aria-current="page"]').count()).toBe(1);
-      expect(await pop.locator('.x-row:has(a[aria-current="page"])').evaluate((e) => (e as HTMLElement).style.paddingLeft)).toBe('42px');
+      expect(await pop.locator('.x-row:has(a[aria-current="page"])').evaluate((e: Element) => (e as HTMLElement).style.paddingLeft)).toBe('42px');
       expect(await p.evaluate(() => document.activeElement?.closest('.fb-wfpop') !== null)).toBe(true);
       await p.keyboard.press('Escape');
       await pop.waitFor({ state: 'detached' });

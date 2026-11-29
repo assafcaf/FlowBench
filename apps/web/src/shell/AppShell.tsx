@@ -1,0 +1,267 @@
+/** Shell (docs/03 §3): left sidebar (Library, Workflows, Compile, Dress), page header with the
+ *  workflow name, status pill and one primary button, the content, picker and toast. */
+import type { ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { currentWorkflow, editor, useEditor } from '../store/editor';
+import { trailTo, wfOf } from '../store/ops';
+import { exampleDoc, readFile, saveFile } from '../store/persist';
+import { href, workflowHref } from '../store/route';
+import { Button } from '../ui/controls';
+import { Picker } from '../ui/Picker';
+import { ENTITY } from '../ui/types';
+import { LibraryHead } from '../library/LibraryList';
+import { errorsOf, useDiagnostics } from '../validate/diagnostics';
+import { StatusPill } from '../validate/StatusPill';
+
+type Theme = 'system' | 'light' | 'dark';
+const THEME_KEY = 'flowbench.theme';
+const RAIL_KEY = 'flowbench.rail';
+
+function readPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+function writePref(key: string, v: string | null) {
+  try {
+    if (v === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, v);
+  } catch {
+    /* preferences are a convenience */
+  }
+}
+
+export function applyTheme(t: Theme) {
+  if (t === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
+}
+
+function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => void }) {
+  const doc = useEditor((s) => s.doc);
+  const route = useEditor((s) => s.route);
+  const wfId = useEditor(currentWorkflow);
+  const [theme, setTheme] = useState<Theme>(() => (readPref(THEME_KEY) as Theme) || 'system');
+  const file = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    applyTheme(theme);
+    writePref(THEME_KEY, theme === 'system' ? null : theme);
+  }, [theme]);
+  const on = (s: string) => route.screen === s || (s === 'library' && route.screen === 'entity');
+  const trail = new Set(trailTo(doc, wfId));
+  const ordered = [doc.workflows.find((w) => w.id === doc.root), ...doc.workflows.filter((w) => w.id !== doc.root)].filter((w) => !!w);
+
+  const item = (key: string, label: string, glyph: string, link: string, hue?: string, extra?: ReactNode) => (
+    <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}`} title={label} aria-current={on(key) ? 'page' : undefined}>
+      <span className="x-g" style={hue ? { color: hue } : undefined} aria-hidden>
+        {glyph}
+      </span>
+      <span className="x-t">{label}</span>
+      {extra}
+    </a>
+  );
+
+  return (
+    <nav className={`fb-side${rail ? ' is-rail' : ''}`} aria-label="Main">
+      <a className="x-logo" href={workflowHref(doc.root)} title="FlowBench">
+        <span className="x-mark" aria-hidden>
+          ⧉
+        </span>
+        <span className="x-t">FlowBench</span>
+      </a>
+      <div className="x-group">
+        {item('library', 'Library', ENTITY.agent.glyph, href({ screen: 'library', tab: 'agent' }), ENTITY.agent.hue)}
+      </div>
+      <div className="x-group">
+        <div className="x-gh">Workflows</div>
+        {ordered.map((w) => (
+          <a
+            key={w.id}
+            href={workflowHref(w.id)}
+            className={`x-item${w.id !== doc.root ? ' is-nested' : ''}${route.screen === 'workflow' && w.id === wfId ? ' is-on' : route.screen === 'workflow' && trail.has(w.id) ? ' is-path' : ''}`}
+            title={w.name}
+          >
+            <span className="x-g" aria-hidden>
+              {w.id === doc.root ? '▶' : '⧉'}
+            </span>
+            <span className="x-t">{w.name}</span>
+          </a>
+        ))}
+      </div>
+      <div className="x-group">
+        {item('compile', 'Compile', '⚙', href({ screen: 'compile' }))}
+        {item('export', 'Dress', '⇪', href({ screen: 'export' }))}
+      </div>
+      <div className="x-foot">
+        <input
+          ref={file}
+          type="file"
+          accept=".json,application/json"
+          hidden
+          onChange={async (e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (!f) return;
+            const r = await readFile(f);
+            const st = editor().getState();
+            if (!r.ok) return st.toast(r.message);
+            st.replace(r.doc);
+            st.navigate({ screen: 'workflow', workflow: r.doc.root });
+            st.toast(`Opened ${f.name}${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`, true);
+          }}
+        />
+        <button type="button" className="x-item" onClick={() => file.current?.click()} title="Open a workflow .json">
+          <span className="x-g" aria-hidden>↥</span>
+          <span className="x-t">Open…</span>
+        </button>
+        <button type="button" className="x-item" onClick={() => saveFile(editor().getState().doc)} title="Save the workflow as .json (Ctrl+S)">
+          <span className="x-g" aria-hidden>↧</span>
+          <span className="x-t">Save .json</span>
+        </button>
+        <button
+          type="button"
+          className="x-item"
+          title="Replace the workflow with the PAD-like example"
+          onClick={() => {
+            const st = editor().getState();
+            const d = exampleDoc();
+            st.replace(d);
+            st.navigate({ screen: 'workflow', workflow: d.root });
+            st.toast('Loaded the example', true);
+          }}
+        >
+          <span className="x-g" aria-hidden>↺</span>
+          <span className="x-t">Load example</span>
+        </button>
+        <button type="button" className="x-item" onClick={() => setTheme(theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system')} title={`Theme: ${theme}`}>
+          <span className="x-g" aria-hidden>
+            {theme === 'dark' ? '☾' : theme === 'light' ? '☀' : '◐'}
+          </span>
+          <span className="x-t">Theme: {theme}</span>
+        </button>
+        <button type="button" className="x-item" onClick={() => setRail(!rail)} title={rail ? 'Expand the sidebar' : 'Collapse the sidebar'}>
+          <span className="x-g" aria-hidden>
+            {rail ? '»' : '«'}
+          </span>
+          <span className="x-t">Collapse</span>
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+function Header() {
+  const route = useEditor((s) => s.route);
+  const doc = useEditor((s) => s.doc);
+  const wfId = useEditor(currentWorkflow);
+  const canUndo = useEditor((s) => s.past.length > 0);
+  const canRedo = useEditor((s) => s.future.length > 0);
+  const errs = errorsOf(useDiagnostics()).length;
+  let title: ReactNode;
+  let sub: ReactNode = null;
+  if (route.screen === 'workflow') {
+    const wf = wfOf(doc, wfId);
+    title = wf?.name ?? wfId;
+    sub = (
+      <span className="x-sub">
+        <code>{doc.harness.name}</code> v{doc.harness.version}
+      </span>
+    );
+  } else if (route.screen === 'library') title = 'Library';
+  else if (route.screen === 'entity')
+    title = (
+      <span className="fb-hcrumbs">
+        <a href={href({ screen: 'library', tab: route.kind })}>Library</a>
+        <span aria-hidden>›</span>
+        <a href={href({ screen: 'library', tab: route.kind })}>{ENTITY[route.kind].plural}</a>
+        <span aria-hidden>›</span>
+        <span>{route.name}</span>
+      </span>
+    );
+  else if (route.screen === 'compile') title = 'Compile preview';
+  else title = 'Download or dress a repo';
+  return (
+    <header className="fb-head">
+      <div className="x-title">
+        <h1>{title}</h1>
+        {sub}
+      </div>
+      {route.screen === 'library' ? <LibraryHead tab={route.tab} /> : null}
+      <div className="x-acts">
+        <StatusPill />
+        <div className="fb-undo">
+          <button type="button" className="fb-btn is-quiet is-small" disabled={!canUndo} onClick={() => editor().getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
+            ↶
+          </button>
+          <button type="button" className="fb-btn is-quiet is-small" disabled={!canRedo} onClick={() => editor().getState().redo()} title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+            ↷
+          </button>
+        </div>
+        {route.screen !== 'compile' && route.screen !== 'export' ? (
+          <Button kind="primary" disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'compile' }))} title={errs ? 'Fix the errors first: compile stays off while there are errors' : 'Preview the files this compiles to'}>
+            Compile
+          </Button>
+        ) : route.screen === 'compile' ? (
+          <Button kind="primary" disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'export' }))}>
+            Download or dress
+          </Button>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
+function ToastView() {
+  const t = useEditor((s) => s.ui.toast);
+  useEffect(() => {
+    if (!t) return;
+    const h = setTimeout(() => editor().getState().setUi({ toast: null }), 5000);
+    return () => clearTimeout(h);
+  }, [t]);
+  if (!t) return null;
+  return (
+    <div className="fb-toast" role="status">
+      <span>{t.text}</span>
+      {t.undo ? (
+        <button
+          type="button"
+          onClick={() => {
+            editor().getState().undo();
+            editor().getState().setUi({ toast: null });
+          }}
+        >
+          Undo
+        </button>
+      ) : null}
+      <button type="button" aria-label="Dismiss" onClick={() => editor().getState().setUi({ toast: null })}>
+        ✕
+      </button>
+    </div>
+  );
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  const screen = useEditor((s) => s.route.screen);
+  const [pref, setPref] = useState<string | null>(() => readPref(RAIL_KEY));
+  // The canvas wants the room: the sidebar folds to icons there unless the user expanded it.
+  const rail = pref === null ? screen === 'workflow' : pref === 'rail';
+  return (
+    <div className={`fb-app${rail ? ' has-rail' : ''}`}>
+      <Sidebar
+        rail={rail}
+        setRail={(v) => {
+          const p = v ? 'rail' : 'open';
+          setPref(p);
+          writePref(RAIL_KEY, p);
+        }}
+      />
+      <div className="fb-col">
+        <Header />
+        <main className="fb-content">{children}</main>
+      </div>
+      <Picker />
+      <ToastView />
+    </div>
+  );
+}

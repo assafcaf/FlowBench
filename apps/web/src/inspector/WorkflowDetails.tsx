@@ -1,0 +1,96 @@
+/** Nothing selected: the inspector shows the open workflow (and, for the root, the harness). */
+import type { Slug, WorkflowFile } from '@flowbench/schema';
+import { editor } from '../store/editor';
+import { slugify, wfOf } from '../store/ops';
+import { Field, ReadOnly, Section, Segmented, TextArea, TextInput } from '../ui/controls';
+import { STEP, PALETTE } from '../ui/types';
+import { AddButton } from './common';
+
+const edit = (fn: (d: WorkflowFile) => void, key?: string) => editor().getState().edit(fn, key);
+
+export function WorkflowDetails({ doc, wf }: { doc: WorkflowFile; wf: Slug }) {
+  const w = wfOf(doc, wf);
+  if (!w) return null;
+  const isRoot = wf === doc.root;
+  const counts = PALETTE.map((k) => [k, w.steps.filter((s) => s.kind === k).length] as const).filter(([, n]) => n);
+  return (
+    <>
+      <Field label="Workflow name">
+        <TextInput value={w.name} onChange={(v) => edit((d) => (wfOf(d, wf)!.name = v), `wf/${wf}/name`)} />
+      </Field>
+      <Field label="Description">
+        <TextArea rows={2} value={w.description} onChange={(v) => edit((d) => (wfOf(d, wf)!.description = v), `wf/${wf}/desc`)} />
+      </Field>
+      <ReadOnly label="Id" hint={isRoot ? 'The root workflow: its Triggers become slash commands.' : 'Nested: runs as one block in its parent.'}>
+        <code>{w.id}</code>
+      </ReadOnly>
+      <div className="fb-counts">
+        {counts.map(([k, n]) => (
+          <span key={k} className="x-c" title={STEP[k].plural}>
+            <span className="x-g" style={{ color: STEP[k].hue }} aria-hidden>
+              {STEP[k].glyph}
+            </span>
+            {n} {n === 1 ? STEP[k].word : STEP[k].plural}
+          </span>
+        ))}
+      </div>
+      {isRoot ? (
+        <Section title="Harness">
+          <Field label="Name" hint="Also the lock key in a dressed repo.">
+            <TextInput mono value={doc.harness.name} onChange={(v) => edit((d) => (d.harness.name = slugify(v, 'harness')), 'h/name')} />
+          </Field>
+          <Field label="Version">
+            <TextInput mono value={doc.harness.version} onChange={(v) => edit((d) => (d.harness.version = v), 'h/version')} />
+          </Field>
+          <Field label="Description">
+            <TextArea rows={2} value={doc.harness.description} onChange={(v) => edit((d) => (d.harness.description = v), 'h/desc')} />
+          </Field>
+          <Field label="Name prefix" hint='Put in front of every agent and skill, e.g. "fb-". Empty keeps names as written.'>
+            <TextInput mono value={doc.harness.namespace ?? ''} onChange={(v) => edit((d) => (v ? (d.harness.namespace = v) : delete d.harness.namespace), 'h/ns')} />
+          </Field>
+        </Section>
+      ) : null}
+      {isRoot ? (
+        <Section title="Params">
+          <ul className="fb-params">
+            {(doc.params ?? []).map((p, i) => (
+              <li key={i}>
+                <div className="x-top">
+                  <code>{`{{${p.name}}}`}</code>
+                  <Segmented
+                    small
+                    label={`Scope of ${p.name}`}
+                    value={p.scope}
+                    onChange={(v) => edit((d) => (d.params![i]!.scope = v))}
+                    options={[
+                      { value: 'compile', label: 'Baked in', title: 'Substituted when compiling' },
+                      { value: 'target', label: 'Per repo', title: 'Set in each dressed repo' },
+                    ]}
+                  />
+                  <button type="button" className="fb-x" aria-label={`Remove ${p.name}`} onClick={() => edit((d) => (d.params = d.params!.filter((_, j) => j !== i)))}>
+                    ×
+                  </button>
+                </div>
+                <TextInput mono value={p.value ?? ''} placeholder={p.scope === 'target' ? 'default (optional)' : 'value'} onChange={(v) => edit((d) => (v ? (d.params![i]!.value = v) : delete d.params![i]!.value), `p/${i}`)} />
+                <span className="x-h">{p.description}</span>
+              </li>
+            ))}
+          </ul>
+          <AddButton
+            onClick={() =>
+              edit((d) => {
+                d.params ??= [];
+                let n = 'param';
+                for (let k = 2; d.params.some((p) => p.name === n); k++) n = `param-${k}`;
+                d.params.push({ name: n, description: '', scope: 'target' });
+              })
+            }
+          >
+            Param
+          </AddButton>
+        </Section>
+      ) : null}
+      <p className="fb-note">Select a block or a wire to edit it. Double-click a Workflow block to open it.</p>
+    </>
+  );
+}

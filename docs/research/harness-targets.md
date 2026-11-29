@@ -1,6 +1,7 @@
 # Harness targets: one workflow, several coding agents
 
-Research and design, 2026-11-29. Status: proposal, no code changed. Today FlowBench compiles a
+Research and design, 2026-11-29. Status: phases 0–2 built except the web UI (2.3); see §5 for
+what was decided and §6 for what was verified against the real CLIs. Today FlowBench compiles a
 workflow only into a Claude Code harness (`04-architecture.md` §4–6). This doc covers how to also
 compile it for OpenAI Codex CLI, Pi and others, and how to dress one repo with several of them at
 once. Sources are listed at the end ([n]). An item marked *verify* was not confirmed in the docs
@@ -390,7 +391,70 @@ byte-identical to the one-target goldens, which proves "emitted once".
 **Live smoke (manual, `docs/smoke/`).** One real run each of `codex` → `$ship …` and
 `pi -a` → `/ship …` on the demo repo.
 
-## 5 · Open decisions (for assaf)
+## 5 · Decisions
+
+**Decided 2026-11-29** (assaf):
+1. The runtime and lock move from `.claude/flowbench/` to `.flowbench/` (kit 0.4), with a
+   migration: a repo dressed by kit 0.3 upgrades on its next dress and undresses clean.
+2. Non-Claude targets use exec mode: `fb.sh dispatch` launches each agent step headless through
+   the target's launcher. Claude keeps native subagents. Asking for another orchestration is T6.
+3. Models: a per-target alias map (`harness.targets[].models`, `effort`) plus an optional per-agent
+   override (`AgentDef.models[<target>]`). On Pi a Claude alias with no mapping is passed as a model
+   pattern; on Codex it falls back to the CLI default with T2.
+4. Cross-target steps (`AgentDef.runtime`) are out of scope.
+5. A permission a target cannot enforce is a warning (T4), not an error.
+6. The orchestrator stays an interactive session; there is no headless `flowbench run`.
+
+**Decided while building** (2026-11-29, the implementation):
+- Target rules are T1–T7 as in §3.4 (T8 is a test, not a rule: the golden "emitted once" check).
+  F4 (Claude built-in names) runs only when Claude is a target.
+- Codex agents all run in the `workspace-write` sandbox with `.work/runs` and the git dir added as
+  writable roots, because every agent writes run files (`fb.sh log`, `put`) and worktree agents
+  commit. `workspace: readonly` is therefore advisory on Codex (T4), not `-s read-only`.
+- Codex has no system-prompt flag in `codex exec`; the role goes first in the prompt on stdin.
+- The Pi guard blocks deny rules and asks for ask rules (blocking them when there is no UI, as in
+  `pi -p`); a command no rule names runs, as Pi always does. Edit/Write/Read path rules are
+  matched by glob, so the harness's own `Edit(.flowbench/**)` deny holds on Pi.
+- Job files stay Claude-worded and shared; the exec role's "How you are run" maps "Agent tool",
+  "Skill tool" and "SendMessage" onto `fb.sh dispatch`, a SKILL.md read and `fb.sh post`.
+- In exec mode the steps of one stage run one after another; `--each` fans out with `--max`.
+- The AGENTS.md block is the same bytes for every set of exec targets (it names both `$cmd` and
+  `/cmd`), so it is emitted once.
+- Lock v2 keeps `gitignore`; `settings` and `claudeMd` become entries of `merges[]` (a v1 lock is
+  read as v2). The Codex `toml-block` policy (§3.3) is not needed yet: nothing is merged into
+  `.codex/config.toml`, so a user's own file is never touched.
+
+## 6 · Verified against the CLIs (2026-11-29, codex-cli 0.172.0, pi 1.7.0)
+
+Both CLIs were installed in the build container; neither could reach a model (no credentials),
+so a full agent turn was not run. Checked live:
+- `codex exec --json -o <file> -c approval_policy="never" -c sandbox_mode=… -c
+  sandbox_workspace_write.writable_roots=[…] -m … -` parses; the first JSONL event is
+  `{"type":"thread.started","thread_id":…}` (the session id `--answer` uses);
+  `codex exec resume <id> -` takes the answer on stdin. `-a` is not an `exec` flag (the doc's
+  `-a never` is `-c approval_policy="never"`). `--trust` exists but writes user config, so it is
+  not used.
+- `.codex/rules/flowbench.rules` passes `codex execpolicy check` (a test runs it when codex is
+  installed); `forbidden` / `allow` decisions come back as expected.
+- `agents/openai.yaml` with `policy: allow_implicit_invocation: false` is the format Codex's own
+  bundled skills use.
+- Pi: `-a -p --session-dir --session-id --append-system-prompt <file> --model --thinking --tools`
+  parse; with `-a` the project's `.pi/extensions/flowbench-guard.ts` loads, without it (`-na`) it
+  does not. The guard type-checks against `@earendil-works/pi-coding-agent` 1.7.0.
+
+Not verified, kept behind the launchers (`.flowbench/targets/<t>/launch.sh`, the only place that
+knows a CLI's flags):
+- That a Codex model follows the role-first stdin prompt and the `$ship` skill, and that
+  `codex exec '$ship …'` starts a skill headless (not used: the orchestrator is interactive).
+- That `.codex/hooks.json` hooks see `FLOWBENCH_AGENT` from the `codex exec` environment.
+- That the interactive Codex orchestrator lets `fb.sh dispatch` start `codex exec` with network
+  access (a sandboxed command has none); preflight warns about it.
+- That Pi resumes a step's session by `--session-id` with an answer prompt in print mode.
+
+The rest of this doc is the proposal as written before the build. Superseded items: the open
+questions below, `-a never` for Codex, `-s read-only` for read-only agents, `--no-session` for Pi.
+
+## Open decisions as proposed (answered above)
 
 1. **Move the runtime from `.claude/flowbench/` to `.flowbench/`.** Recommended: one layout, with
    a migration. The alternative keeps `.claude/` for Claude-only harnesses, at the cost of two

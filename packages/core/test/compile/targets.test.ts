@@ -82,16 +82,18 @@ describe('pi guard extension', () => {
   const src = fileOf(['pi'], 'payload/pi/extensions/flowbench-guard.ts');
   const PI = '/opt/node22/lib/node_modules/@earendil-works/pi-coding-agent';
   const piDir = (() => {
-    const r = spawnSync('npm', ['root', '-g'], { encoding: 'utf8' });
-    const d = join(r.stdout.trim(), '@earendil-works/pi-coding-agent');
-    return existsSync(d) ? d : existsSync(PI) ? PI : undefined;
+    // npm is npm.cmd on Windows: run it through the shell there
+    const r = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32' });
+    const root = r.stdout?.trim();
+    const d = root ? join(root, '@earendil-works/pi-coding-agent') : '';
+    return d && existsSync(d) ? d : existsSync(PI) ? PI : undefined;
   })();
 
   it.skipIf(!piDir)('type-checks against the installed pi package', () => {
     const d = mkdtempSync(join(tmpdir(), 'fb-guard-'));
     mkdirSync(join(d, 'node_modules/@earendil-works'), { recursive: true });
-    symlinkSync(piDir!, join(d, 'node_modules/@earendil-works/pi-coding-agent'), 'dir');
-    symlinkSync(fileURLToPath(new URL('../../../../node_modules/@types', import.meta.url)), join(d, 'node_modules/@types'), 'dir');
+    symlinkSync(piDir!, join(d, 'node_modules/@earendil-works/pi-coding-agent'), process.platform === 'win32' ? 'junction' : 'dir');
+    symlinkSync(fileURLToPath(new URL('../../../../node_modules/@types', import.meta.url)), join(d, 'node_modules/@types'), process.platform === 'win32' ? 'junction' : 'dir');
     writeFileSync(join(d, 'guard.ts'), src);
     writeFileSync(join(d, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: 'nodenext', moduleResolution: 'nodenext', target: 'es2022', skipLibCheck: true, types: ['node'] }, files: ['guard.ts'] }));
     const tsc = fileURLToPath(new URL('../../../../node_modules/typescript/bin/tsc', import.meta.url));

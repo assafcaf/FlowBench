@@ -129,10 +129,21 @@ npm run flowbench -- dress    .work/ship ../my-repo            # dry run: prints
 npm run flowbench -- dress    .work/ship ../my-repo --apply    # writes it, lock last
 npm run flowbench -- undress  ../my-repo --apply
 npm run flowbench -- diff     fixtures/pad-like/workflow.json fixtures/pad-like/workflow.v2.json
+npm run flowbench -- doctor   ../my-repo                       # each target's CLI, then fb.sh preflight
+```
+
+`--target claude,codex,pi` picks the coding agents to compile and dress for (`validate`,
+`compile`, `dress`, `diff`); the default is the workflow's `harness.targets`, else Claude Code:
+
+```sh
+npm run flowbench -- compile  fixtures/pad-like/workflow.targets.json --out .work/ship --target claude,codex
+npm run flowbench -- dress    fixtures/pad-like/workflow.targets.json ../my-repo --target claude,codex --apply
+npm run flowbench -- dress    fixtures/pad-like/workflow.targets.json ../my-repo --target claude --apply   # drops Codex again
 ```
 
 Then, in the dressed repo: `bash .flowbench/bin/fb.sh preflight` (prints `PREFLIGHT OK`),
-commit, start `claude` and type the entry command, e.g. `/ship <request>`.
+commit, and start the agent there: `claude` and `/ship <request>`, `codex` and
+`$ship <request>`, or `pi` and `/ship <request>`.
 
 `npm run gate` runs typecheck, lint, unit tests, the golden tree and the e2e tests.
 
@@ -175,27 +186,42 @@ retry up to 3 times, then a human approves." Open the result in the web app with
 ## What a compiled harness looks like
 
 `flowbench compile` writes this folder; the web app's **Download .zip** holds the same files and
-the same tree hash. `payload/` is what lands in a repo (`payload/claude/` becomes `.claude/`).
+the same tree hash. `payload/` is what lands in a repo: `payload/flowbench/` becomes
+`.flowbench/`, `payload/claude/` `.claude/`, `payload/agents/` `.agents/`, `payload/codex/`
+`.codex/` and `payload/pi/` `.pi/`. Compiled for `claude,codex,pi`:
 
 ```text
 ship-0.1.0/
-├── README.md                 what it does, its commands, agents and per-repo values
+├── README.md                 what it does, its targets, commands, agents and per-repo values
 ├── harness.json              the workflow it was compiled from
-├── harness.lock.json         name, version, compiler and kit versions
+├── harness.lock.json         name, version, compiler and kit versions, targets
 ├── manifest.json             steps, connections, artifacts and entries, for fb.sh
 ├── origins.json              which step or Library entity wrote each line
 ├── install.sh, uninstall.sh  dress / undress without the CLI (node bin/dress.mjs)
 ├── bin/dress.mjs
 └── payload/
-    ├── claude/
-    │   ├── agents/           spec-writer.md, planner.md, test-designer.md, owner.md
-    │   ├── skills/           ship/ (the /ship entry), ship-run/, build-run/, write-plan/
-    │   └── flowbench/        bin/fb.sh, manifest.json, jobs/, rules/, scripts/, artifacts/
-    ├── settings.json         permissions, merged into .claude/settings.json
+    ├── flowbench/            shared: bin/fb.sh, manifest.json, jobs/, rules/, scripts/, artifacts/
+    │   ├── agents/           shared by Codex and Pi: each agent's role (its system prompt)
+    │   └── targets/          codex/launch.sh, pi/launch.sh: how fb.sh dispatch starts an agent step
+    ├── claude/               Claude Code only
+    │   ├── agents/           spec-writer.md, planner.md, test-designer.md, owner.md (native subagents)
+    │   └── skills/           ship/ (the /ship entry), ship-run/, build-run/, write-plan/
+    ├── agents/skills/        Codex and Pi: ship/, ship-run/, build-run/ (exec prose), write-plan/;
+    │                         Codex adds agents/openai.yaml (only when named: $ship)
+    ├── codex/rules/          flowbench.rules: the Bash permissions as Codex command rules
+    ├── pi/                   prompts/ship.md (the /ship entry), extensions/flowbench-guard.ts
+    ├── settings.json         Claude permissions, merged into .claude/settings.json
+    ├── codex-hooks.json      agent hooks, merged into .codex/hooks.json
     ├── claude-md-block.md    one marked block for CLAUDE.md
+    ├── agents-md-block.md    one marked block for AGENTS.md (Codex, Pi)
     ├── gitignore.lines       lines for .gitignore
     └── config.env            per-repo values, written once
 ```
+
+Claude Code runs each agent step as a native subagent. Codex and Pi run in **exec mode**: the
+orchestrator (your interactive session) runs `fb.sh dispatch`, which starts the step headless
+through the target's launcher (`codex exec`, `pi -p`) with that agent's role, model, tools and
+sandbox, and prints its `REPORT` line. Gates always ask in your session.
 
 ## How dressing works
 
@@ -207,13 +233,19 @@ last; base copies of what was written live in `.flowbench/base/<path>.base` (the
 | File | First dress | Re-dress / upgrade | Undress |
 |---|---|---|---|
 | Harness files (agents, skills, `.flowbench/`) | created; an existing file of yours is a conflict | unchanged → skip; untouched → update; you edited it → 3-way merge, or a conflict with `<file>.flowbench-new` beside it | removed if unedited; edited files are kept and reported |
-| `.claude/settings.json` | our entries added after yours; your values never changed | entries the new version dropped are removed | our entries removed; your original bytes come back |
-| `CLAUDE.md` | one marked block appended; your text kept | the block is replaced | the block is removed |
+| `.claude/settings.json`, `.codex/hooks.json` | our entries added after yours; your values never changed | entries the new version dropped are removed | our entries removed; your original bytes come back |
+| `CLAUDE.md`, `AGENTS.md` | one marked block appended; your text kept | the block is replaced | the block is removed |
 | `.gitignore` | missing lines appended | missing lines appended | our lines removed |
 | `.flowbench/config.env` | written once, with `--set name=value` | never changed: it is yours | removed if unedited |
 
 A second dress with the same harness changes nothing (not even the lock). `--force` turns conflicts
 into a `.bak` copy plus overwrite.
+
+One repo can be dressed for several targets at once, with one lock: it lists the targets, the
+target each file belongs to (`shared` = all of them), and every merge it made. Dressing again with
+fewer targets is an upgrade: the dropped target's files are removed (edited ones are kept and
+reported) and its merges taken out, so its files come back to your bytes. A repo dressed by kit
+0.3 (runtime in `.claude/flowbench/`) moves to `.flowbench/` on its next dress.
 
 ### Or ask an AI agent inside the editor
 

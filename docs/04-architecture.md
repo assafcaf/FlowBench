@@ -262,8 +262,8 @@ Blockers (nothing written): target not a git repo (`--no-git` overrides); a touc
 | managed | exists, not in lock (foreign) | conflict; `--force` → backup (`<path>.bak`) then overwrite |
 | managed | in lock, gone from new harness | unedited → delete; edited → orphan (kept, reported) |
 | once | absent / present | create / keep (`--set k=v` only on create; later edits are the user's) |
-| json-merge | any | parse (absent = `{}`); arrays under `permissions.{allow,ask,deny}` unioned keeping the user's order then ours; missing keys added; existing scalars never changed; record each addition in `lock.settings.added` |
-| md-block | any | replace text between `<!-- flowbench:begin <name> -->` and `<!-- flowbench:end <name> -->`, else append the block; create the file if absent |
+| json-merge | any | parse (absent = `{}`); arrays under `permissions.{allow,ask,deny}` unioned keeping the user's order then ours; missing keys added; existing scalars never changed; record each addition in that file's `lock.merges[]` entry (one per path: `.claude/settings.json`, `.codex/hooks.json`) |
+| md-block | any | (CLAUDE.md, AGENTS.md) replace text between `<!-- flowbench:begin <name> -->` and `<!-- flowbench:end <name> -->`, else append the block; create the file if absent |
 | lines | any | append lines not already present (exact match) |
 
 `--force` turns conflicts into backup+overwrite; `--dry-run` prints the plan only. **Idempotent:** a
@@ -278,11 +278,12 @@ remove the CLAUDE.md block (and the file if we created it and it is now empty); 
 
 | Command | Does | Exit |
 |---|---|---|
-| `flowbench validate <workflow.json> [--json]` | parse + validate; one line per diagnostic | 0 clean/warnings, 1 errors |
-| `flowbench compile <workflow.json> --out <dir> [--force] [--json]` | compile, write the tree (refuses a non-empty dir without `harness.lock.json` unless `--force`; removes files of the previous compile) | 0, 1 errors |
+| `flowbench validate <workflow.json> [--target t,…] [--json]` | parse + validate; one line per diagnostic | 0 clean/warnings, 1 errors |
+| `flowbench compile <workflow.json> --out <dir> [--target t,…] [--force] [--json]` | compile, write the tree (refuses a non-empty dir without `harness.lock.json` unless `--force`; removes files of the previous compile) | 0, 1 errors |
 | `flowbench dress <target> --harness <dir\|workflow.json> [--dry-run] [--force] [--allow-dirty] [--no-git] [--set k=v]… [--json]` | plan; print `CREATE path`, `UPDATE`, `MERGE`, `CONFLICT path: reason`… then the summary; apply unless dry run | 0, 1 conflicts/blockers |
 | `flowbench undress <target> [--dry-run] [--force] [--json]` | reverse from the lock | 0, 1 |
-| `flowbench diff <a> <b> [--json]` | a, b = workflow.json or harness dir; `+ ~ -` per file and a summary; `diff <a> --target <repo>` = `dress --dry-run` | 0 same, 1 differs |
+| `flowbench diff <a> <b> [--target t,…] [--json]` | a, b = workflow.json or harness dir; `+ ~ -` per file and a summary; `diff <a> --repo <repo>` = `dress --dry-run` | 0 same, 1 differs |
+| `flowbench doctor <repo> [--json]` | the dressed targets, each CLI's `--version`, then the repo's `fb.sh preflight` | 0, 1 a CLI missing or preflight failed |
 
 Usage errors exit 2. Args parsed with Node's `util.parseArgs` (no dependency). `--json` output is
 the schema types (`Diagnostic[]`, `DressPlan`), so the web app can read a pasted plan.
@@ -389,6 +390,40 @@ copies (`test/skill.test.ts`), and the web app opening the built file
    `packages/studio/test/acp.test.ts` (a fake in-process ACP agent: mapping, MCP over HTTP and the
    bridge, permissions, resume guard, routes), `paths.test.ts`, `chats.test.ts`, `live.test.ts`
    (`FLOWBENCH_LIVE=claude`, real agents), and `apps/web/test/claude/*`.
+
+## 12a · Targets (Decided 2026-11-29)
+
+A workflow compiles for one or more coding agents: `harness.targets` (default `[{id: "claude"}]`)
+or the CLI's `--target claude,codex,pi`. Design and verification notes:
+`research/harness-targets.md` §5–6. Decided 2026-11-29: the runtime and lock live in
+`.flowbench/` (kit 0.4; a kit 0.3 repo upgrades on its next dress); Codex and Pi run agent steps
+in exec mode (`fb.sh dispatch` + `.flowbench/targets/<t>/launch.sh`), Claude keeps native
+subagents; models come from a per-target alias map plus `AgentDef.models`; no cross-target steps;
+a permission a target cannot enforce is a warning (T4); the orchestrator is always an interactive
+session.
+
+- **compile** (`core/src/compile/targets/`): shared parts once (jobs, rules, artifacts, scripts,
+  agent files, manifest, config, kit), then, when an exec target is on, the exec layer once
+  (`shared.ts`: roles in `.flowbench/agents/`, entries, orchestrators and library skills in
+  `.agents/skills/` with the exec `Dispatcher`, the `AGENTS.md` block), then each adapter's
+  `emit`: `claude.ts` (today's files), `codex.ts` (launcher, `agents/openai.yaml`,
+  `.codex/rules/flowbench.rules`, `.codex/hooks.json`), `pi.ts` (launcher, `.pi/prompts/`,
+  `.pi/extensions/flowbench-guard.ts`). `harness.lock.json` lists `targets` unless it is Claude
+  alone. Goldens: `fixtures/pad-like/golden{,-codex,-pi,-multi}/`, with a test that every file of
+  the three-target tree equals the one-target file.
+- **validate**: T1 (unknown or repeated target, unknown `models` key), T2 (no model on a target),
+  T3 (tool list not enforced or dropped), T4 (permission not enforceable), T5 (memory, hook event,
+  live message or peers, JSON item list), T6 (orchestration, dispatched workflow block on exec),
+  T7 (Codex bundled skill or Pi command name). F4 and F14 only when Claude is a target.
+- **dress**: lock v2 (`flowbench.lock/v2`) has `targets`, an `owner` per file (`ownerOf`, from the
+  target path: `.claude/`, `CLAUDE.md` → claude; `.codex/`, `openai.yaml` → codex; `.pi/` → pi;
+  `.flowbench/targets/<t>/` → t; else shared) and `merges[]`, one per JSON merge or Markdown block
+  (`.claude/settings.json`, `.codex/hooks.json`, `CLAUDE.md`, `AGENTS.md`), each undone on its
+  own. A change of target set is an upgrade; a dropped target's merge is taken back to the user's
+  bytes. `normalizeLock` reads a v1 lock (`settings`, `claudeMd`).
+- **fb.sh** (docs/fb-sh-contract.md v4): `dispatch`; `preflight` checks the settings only when
+  Claude is a target and, per exec target, its launcher and permission file, warns when its CLI
+  is missing and reminds about project trust. `flowbench doctor <repo>` adds each CLI's version.
 
 ## 12 · Stack and sources
 

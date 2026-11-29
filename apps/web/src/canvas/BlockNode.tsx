@@ -1,18 +1,24 @@
 /** A block on the canvas: compact card with kind, name, the main reference chip, ≤ 3 more chips
  *  + "+n", ports with handles, a problem badge and, for dispatch receivers, a stack. */
-import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { memo } from 'react';
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { memo, useEffect } from 'react';
 import { Chip } from '../ui/Chip';
 import { ENTITY, STEP } from '../ui/types';
 import { CTL_IN, CTL_OUT, IN, OUT } from './connect';
 import type { BlockNode as BlockNodeT } from './derive';
 
-function BlockNodeView({ data, selected }: NodeProps<BlockNodeT>) {
+function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const { step, main, refs, more, inputs, outputs, errors, warnings, stack, detail } = data;
   const k = STEP[step.kind];
   const rows = Math.max(inputs.length, outputs.length);
   const hasIn = step.kind !== 'trigger';
   const hasOut = step.kind !== 'end';
+  // React Flow measures handles on mount and on resize only. A port renamed or swapped in place
+  // (the block keeps its size, e.g. an edit from the Claude panel) would leave its wires undrawn,
+  // so re-measure whenever the set of handles changes.
+  const updateNodeInternals = useUpdateNodeInternals();
+  const handles = `${hasIn}|${hasOut}|${inputs.map((p) => p.name).join(',')}|${outputs.map((p) => p.name).join(',')}`;
+  useEffect(() => updateNodeInternals(id), [id, handles, updateNodeInternals]);
   return (
     <div
       className={['fb-block', `k-${step.kind}`, selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : ''].filter(Boolean).join(' ')}

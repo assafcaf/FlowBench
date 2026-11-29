@@ -12,6 +12,8 @@ import './ui/app.css';
 
 const store = createEditor(loadDoc(), { route: routeFromLocation() });
 installEditor(store);
+// Dev only: the store on window, so a browser check can drive the editor like an edit would.
+if (import.meta.env.DEV) (window as unknown as { __flowbench?: unknown }).__flowbench = { editor };
 installDiagFeed(createDiagFeed(store));
 autosave(store);
 

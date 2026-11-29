@@ -7,7 +7,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { compileDoc } from '../../src/preview/compile';
-import { ACTION, orderSteps, parsePlan, pathsToRead, planFor, prText, sampleSnapshot, snapshotFromDir, type DirLike } from '../../src/export/target';
+import { ACTION, consequences, mergeLines, orderSteps, parsePlan, pathsToRead, planFor, planLine, prText, sampleSnapshot, snapshotFromDir, type DirLike } from '../../src/export/target';
+import { runEntries, startCommand } from '../../src/export/run';
 import { zipTree } from '../../src/export/zip';
 
 const root = join(__dirname, '..', '..', '..', '..');
@@ -103,7 +104,9 @@ describe('dress plan', () => {
     const rows = orderSteps(plan.steps);
     expect(rows[0]!.action).toBe('conflict');
     expect(rows.map((r) => ACTION[r.action].order)).toEqual([...rows.map((r) => ACTION[r.action].order)].sort((a, b) => a - b));
-    expect(prText(plan)).toContain('Conflicts to resolve');
+    expect(prText(plan, 'UNDO')).toContain('Conflicts to resolve');
+    expect(prText(plan, 'UNDO')).toContain('Undo with `UNDO`');
+    expect(planLine(plan)).toBe(`${plan.summary.create} to create, ${(plan.summary.update ?? 0) + (plan.summary.merge ?? 0) + (plan.summary.backup ?? 0)} to update, 1 conflict`);
   });
 
   it('reads a pasted --json plan and refuses junk', () => {
@@ -113,5 +116,46 @@ describe('dress plan', () => {
     expect(parsePlan('{"plan":' + JSON.stringify(plan) + '}').ok).toBe(true);
     expect(parsePlan('nope').ok).toBe(false);
     expect(parsePlan('{"a":1}').ok).toBe(false);
+  });
+});
+
+describe('plan as consequences', () => {
+  it('a merged settings.json keeps every entry of yours (nothing marked removed) and marks ours', () => {
+    const snap = sampleSnapshot(tree);
+    const plan = planFor(tree, snap);
+    const s = plan.steps.find((x) => x.path === '.claude/settings.json')!;
+    const lines = mergeLines(snap.files['.claude/settings.json']!, s.content!)!;
+    expect(lines.map((l) => l.text).join('\n') + '\n').toBe(s.content);
+    expect(lines.find((l) => l.text.includes('Bash(npm test)'))!.ours).toBe(false);
+    expect(lines.find((l) => l.text.includes('"model": "sonnet"'))!.ours).toBe(false);
+    expect(lines.find((l) => l.text.includes('git commit'))!.ours).toBe(true);
+  });
+
+  it('lists new grants, blocks and agent hooks as their own rows; rules you have are not new', () => {
+    const snap = sampleSnapshot(tree);
+    const c = consequences(planFor(tree, snap), snap.files);
+    const of = (k: string) => c.find((x) => x.key === k)?.items.map((i) => i.text) ?? [];
+    expect(of('grants')).toEqual(expect.arrayContaining(['git commit *', 'git merge *']));
+    expect(of('grants')).not.toContain('npm test');
+    expect(of('blocks')).toContain('git push *');
+    expect(of('exec')).toContain('.flowbench/bin/fb.sh');
+    // owner.md is a conflict in the sample (not written), so its hook shows on a fresh repo only
+    expect(of('hooks').some((h) => h.startsWith('owner:'))).toBe(false);
+    const fresh = consequences(planFor(tree, { files: {}, base: {}, git: { isRepo: true, dirtyPaths: [] } }));
+    expect(fresh.find((x) => x.key === 'hooks')!.items.some((h) => h.text === 'owner: PreToolUse on Edit|Write')).toBe(true);
+  });
+});
+
+describe('run it', () => {
+  it('reads the entries and stops from manifest.json, in order, with gates, loops and nested stops', () => {
+    const [e] = runEntries(tree);
+    expect(e!.command).toBe('/ship');
+    expect(e!.stops.map((s) => s.kind)[0]).toBe('trigger');
+    expect(e!.stops.at(-1)!.kind).toBe('end');
+    const gate = e!.stops.find((s) => s.kind === 'gate')!;
+    expect(gate.loop?.max).toBeGreaterThan(0);
+    expect(e!.stops.find((s) => s.kind === 'workflow')!.inner!.some((s) => s.fanOut)).toBe(true);
+    expect(startCommand('claude', e!)).toEqual({ cli: 'claude', type: '/ship <request>' });
+    expect(startCommand('codex', e!).type).toBe('$ship <request>');
   });
 });

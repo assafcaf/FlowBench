@@ -125,3 +125,14 @@
 .fb-cp .x-degrades .x-dt h4 { margin: 6px 0 4px; font-size: 12px; color: var(--fg-2); }
 .fb-cp .x-tpick { padding: 6px 12px 6px; display: grid; gap: 4px; }
 .fb-cp .x-tpick > .x-l { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--fg-3); }
+
+/* harness identity: name · version · vN · #hash (Compile, Dress, Project) */
+.fb-hid { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.fb-hid .x-name { font-weight: 650; font-size: 14px; }
+.fb-hid .x-ver { font-family: var(--mono); font-size: 12px; color: var(--fg-2); }
+.fb-hid .x-pv { font-size: 12px; color: var(--fg-2); padding: 0 6px; border-radius: 999px; background: var(--bg-sunken); }
+.fb-hid .x-pv.is-draft { color: var(--needs-fg); background: var(--needs-bg); }
+.fb-hid .x-hash { font-family: var(--mono); font-size: 12px; color: var(--fg-2); background: none; border: 0; padding: 0; cursor: pointer; }
+.fb-hid .x-hash:hover { color: var(--fg); text-decoration: underline; }
+.fb-hid .x-ok { color: var(--done-fg); font-family: var(--font); }
+.fb-fallback { margin: 0; }

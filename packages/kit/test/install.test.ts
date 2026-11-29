@@ -54,8 +54,10 @@ describe('install.sh', () => {
     const r = install(h, t, '--apply', '--set', 'test_command=make test');
     expect(r.code, r.out + r.err).toBe(0);
     expect(r.last).toMatch(/^Dressed .* with ship 0\.1\.0\./);
-    expect(statSync(join(t, '.claude/flowbench/bin/fb.sh')).mode & 0o111).not.toBe(0);
-    expect(statSync(join(t, '.claude/flowbench/scripts/run-tests.sh')).mode & 0o111).not.toBe(0);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(t, '.claude/flowbench/bin/fb.sh')).mode & 0o111).not.toBe(0);
+      expect(statSync(join(t, '.claude/flowbench/scripts/run-tests.sh')).mode & 0o111).not.toBe(0);
+    }
     const settings = JSON.parse(readFileSync(join(t, '.claude/settings.json'), 'utf8')) as { model: string; permissions: { allow: string[]; deny: string[] } };
     expect(settings.model).toBe('sonnet');
     expect(settings.permissions.allow[0]).toBe('Bash(ls *)');
@@ -110,7 +112,7 @@ describe('install.sh', () => {
     expect(fails.filter((l) => l.startsWith('FAIL  config:')).length).toBe(1);
     expect(fails.filter((l) => l.startsWith('FAIL  harness:')).length).toBe(1);
     expect(pf.code).toBe(1);
-    expect(pf.lines).toContain('FAIL  script .claude/flowbench/scripts/run-tests.sh is not executable. Run: chmod +x .claude/flowbench/scripts/run-tests.sh');
+    if (process.platform !== 'win32') expect(pf.lines).toContain('FAIL  script .claude/flowbench/scripts/run-tests.sh is not executable. Run: chmod +x .claude/flowbench/scripts/run-tests.sh');
     expect(pf.lines).toContain('WARN  file .claude/agents/planner.md differs from the harness version (edited here)');
   });
 

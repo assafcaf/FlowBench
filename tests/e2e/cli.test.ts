@@ -88,7 +88,7 @@ describe('SC5 dress', () => {
     for (const p of created) expect(existsSync(join(dir, p)), p).toBe(true);
     expect(created).toContain('.claude/agents/planner.md');
     expect(created).toContain('.claude/skills/ship/SKILL.md');
-    expect(statSync(join(dir, FB_SH)).mode & 0o111).not.toBe(0);
+    if (process.platform !== 'win32') expect(statSync(join(dir, FB_SH)).mode & 0o111).not.toBe(0);
 
     // settings.json: the user's rules first and unchanged, ours added, their scalars kept
     const user = JSON.parse(USER_SETTINGS);
@@ -216,7 +216,7 @@ describe('install.sh from an unzipped harness', () => {
     const out = join(zipDir, 'ship');
     expect(sh(zipDir, 'unzip', ['-q', zip, '-d', out]).code).toBe(0);
     expect(dirHash(out)).toBe(v1Hash);
-    expect(statSync(join(out, 'install.sh')).mode & 0o111).not.toBe(0);
+    if (process.platform !== 'win32') expect(statSync(join(out, 'install.sh')).mode & 0o111).not.toBe(0);
 
     const { dir, pre } = userRepo();
     const dry = sh(dir, 'bash', [join(out, 'install.sh'), dir]);

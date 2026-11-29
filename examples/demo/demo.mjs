@@ -35,6 +35,12 @@ const git = (...args) =>
     encoding: 'utf8',
   });
 
+/** Print a file of the sample like `cat` would, with Node (PowerShell has no `cat` to exec). */
+function show(p) {
+  console.log(`$ cat ${p}`);
+  console.log(readFileSync(join(SAMPLE, p), 'utf8').replace(/\n$/, ''));
+}
+
 function put(p, content) {
   mkdirSync(dirname(join(SAMPLE, p)), { recursive: true });
   writeFileSync(join(SAMPLE, p), content);
@@ -60,7 +66,7 @@ git('symbolic-ref', 'HEAD', 'refs/heads/main'); // not `init -b main`: that need
 git('add', '-A');
 git('commit', '-q', '-m', 'sample app');
 run('git', ['log', '--oneline'], { cwd: SAMPLE });
-run('cat', ['.claude/settings.json'], { cwd: SAMPLE });
+show('.claude/settings.json');
 
 /* ── 2. compile ── */
 title('2. Compile the PAD-like workflow into a harness');

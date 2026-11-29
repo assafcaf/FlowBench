@@ -12,7 +12,7 @@ import { checkNesting } from './nesting.js';
 import { checkEmitted, checkReferences, checkUnique } from './references.js';
 import { checkStructure } from './structure.js';
 
-export { RULES, type RuleInfo } from './rules.js';
+export { RULES, KNOWN_TOOLS, type RuleInfo } from './rules.js';
 export { MAX_ATTEMPTS, MAX_DEPTH, MAX_FANOUT } from './connections.js';
 export { emittedNames } from './references.js';
 

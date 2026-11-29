@@ -121,6 +121,17 @@ describe('rule edges beyond the fixtures', () => {
     expect(rules(f)).toEqual([]);
   });
 
+  it('F19: a script that only runs a file the harness does not carry', () => {
+    const f = base();
+    f.library.scripts.push({ name: 'profile-proof', description: '', runtime: 'bash', body: 'set -euo pipefail\nexec .pad/scripts/profile-proof.sh "$@"\n' });
+    const d = validate(f).filter((x) => x.rule === 'F19');
+    expect(d.map((x) => [x.level, x.message])).toEqual([
+      ['warning', 'Script "profile-proof" only runs .pad/scripts/profile-proof.sh, a file the harness does not carry, so it fails in every repository that lacks it. Put that file\'s content in the script body (in the Library: Edit, then Import a file).'],
+    ]);
+    f.library.scripts.at(-1)!.body = 'set -euo pipefail\nfor f in .pad/*; do test -s "$f"; done\n';
+    expect(rules(f)).not.toContain('F19');
+  });
+
   it('C4: compile param without value, target param in a script body', () => {
     const p = padLike();
     delete p.params![1]!.value;

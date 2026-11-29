@@ -55,7 +55,7 @@ export const FIELD_DOCS: Record<string, string> = {
   'script.name': 'Slug.',
   'script.description': 'What it does; exit code is its verdict.',
   'script.runtime': 'bash, python3 or node.',
-  'script.body': 'Full file content (shebang optional). Only compile params as {{name}}; read target params with `bash .claude/flowbench/bin/fb.sh config <name>`.',
+  'script.body': 'Full file content (shebang optional): the real logic, never a wrapper that runs a file from another repository (F19). Only compile params as {{name}}; read target params with `bash .claude/flowbench/bin/fb.sh config <name>`.',
 
   // workflows, ports, blocks
   'workflow.id': 'Slug, unique; names the orchestrator skill <id>-run.',

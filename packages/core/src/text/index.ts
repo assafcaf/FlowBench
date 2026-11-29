@@ -3,3 +3,4 @@ export { canonicalJson, sortKeys, sourceHash, withoutLayout } from './canonical.
 export { LineWriter, countLines, coversAllLines, originKey, sameOrigin, type WrittenText } from './lines.js';
 export { frontmatter, yamlField, type FrontmatterEntry } from './yaml.js';
 export { paramRefs, portRefs, substituteParams } from './params.js';
+export { delegatedPath } from './delegate.js';

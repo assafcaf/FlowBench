@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Origin, WorkflowFile } from '@flowbench/schema';
 import {
   LineWriter,
+  delegatedPath,
   canonicalJson,
   countLines,
   coversAllLines,
@@ -96,5 +97,20 @@ describe('params', () => {
     expect(paramRefs('Run {{test_command}} then {{ base_branch }} and {{test_command}}; not {{in.plan}}')).toEqual(['test_command', 'base_branch']);
     expect(portRefs('{{in.plan}} > {{out.summary}}')).toEqual([{ dir: 'in', port: 'plan' }, { dir: 'out', port: 'summary' }]);
     expect(substituteParams('on {{base_branch}}, {{x}}', { base_branch: 'main' })).toBe('on main, {{x}}');
+  });
+});
+
+describe('delegatedPath', () => {
+  it('finds a body that only runs another file', () => {
+    expect(delegatedPath('set -euo pipefail\nexec .pad/scripts/profile-proof.sh "$@"')).toBe('.pad/scripts/profile-proof.sh');
+    expect(delegatedPath('#!/usr/bin/env bash\npython3 ./tools/check.py --strict')).toBe('tools/check.py');
+    expect(delegatedPath('bash "scripts/run tests.sh"')).toBeUndefined();
+    expect(delegatedPath('node scripts/lint.mjs')).toBe('scripts/lint.mjs');
+  });
+  it('leaves real scripts and the harness\'s own files alone', () => {
+    expect(delegatedPath('set -e\nnpm test')).toBeUndefined();
+    expect(delegatedPath('exec .claude/flowbench/bin/fb.sh config x')).toBeUndefined();
+    expect(delegatedPath('set -e\n./a.sh\n./b.sh')).toBeUndefined();
+    expect(delegatedPath('')).toBeUndefined();
   });
 });

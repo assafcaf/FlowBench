@@ -100,7 +100,7 @@ describe('attachments', () => {
     expect(content.map((b) => b.type)).toEqual(['text', 'text', 'image', 'text']);
     expect(content[0]!.text).toBe('<attachment name="flow &quot;v2&quot;.html">\nStations: plan, build\n</attachment>');
     expect(content[2]).toEqual({ type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' });
-    expect(content[3]!.text).toBe('[Editor: the workflow is locked: answer questions as they are; when the request needs a change, call the edit tools anyway: the person is asked to open edit mode, and your call goes on if they do.]\n\nBuild this');
+    expect(content[3]!.text).toBe('[Editor: the workflow is locked: answer questions as they are; when the request needs a change, call the edit tools anyway (never tell them to press Edit): the person is asked to open edit mode, and your call goes on if they do.]\n\nBuild this');
   });
   it('are checked by the server', () => {
     const ok = { message: 'x', doc };

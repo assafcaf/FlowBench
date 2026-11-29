@@ -4,7 +4,9 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
-import { exampleDoc, readFile, saveFile } from '../store/persist';
+import { exampleDoc, keepVersion, readFile, saveFile } from '../store/persist';
+import { versions } from '../store/versions';
+import { DraftBar } from '../claude/draft';
 import { href, workflowHref } from '../store/route';
 import { Button } from '../ui/controls';
 import { Picker } from '../ui/Picker';
@@ -95,6 +97,7 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
             const r = await readFile(f);
             const st = editor().getState();
             if (!r.ok) return st.toast(r.message);
+            if (!st.draft) versions.getState().set(keepVersion(st.doc, 'Before you opened another workflow'));
             st.replace(r.doc);
             st.navigate({ screen: 'workflow', workflow: r.doc.root });
             st.toast(`Opened ${f.name}${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`, true);
@@ -115,6 +118,7 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
           onClick={() => {
             const st = editor().getState();
             const d = exampleDoc();
+            if (!st.draft) versions.getState().set(keepVersion(st.doc, 'Before you loaded the example'));
             st.replace(d);
             st.navigate({ screen: 'workflow', workflow: d.root });
             st.toast('Loaded the example', true);
@@ -269,6 +273,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       />
       <div className="fb-col">
         <Header />
+        <DraftBar />
         <main className="fb-content">{children}</main>
       </div>
       {claude ? <ClaudePanel /> : null}

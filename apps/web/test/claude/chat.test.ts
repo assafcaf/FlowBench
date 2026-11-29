@@ -43,8 +43,9 @@ describe('chat', () => {
       },
     });
     ed.getState().select({ kind: 'step', id: 'spec' });
+    ed.getState().startDraft();
     await chat.getState().send('rename it');
-    expect(sent).toMatchObject({ message: 'rename it', context: { workflow: before.root, selection: { kind: 'step', id: 'spec' } } });
+    expect(sent).toMatchObject({ message: 'rename it', mode: 'edit', context: { workflow: before.root, selection: { kind: 'step', id: 'spec' } } });
     expect(sent!.resume?.sessionId).toBeUndefined();
     expect(ed.getState().doc.harness.description).toBe('two');
     expect(ed.getState().past).toHaveLength(1);
@@ -59,6 +60,25 @@ describe('chat', () => {
 
     await chat.getState().send('again');
     expect(sent!.resume?.sessionId).toBe('s1'); // the conversation carries on
+  });
+
+  it('read-only until Edit: the turn is sent as ask and doc events change nothing', async () => {
+    const ed = createEditor(exampleDoc());
+    const before = ed.getState().doc;
+    let sent: TurnRequest | undefined;
+    const chat = createChat({
+      editorApi: () => ed,
+      backend: memoryBackend(),
+      runTurn: async (req, on) => {
+        sent = req;
+        on({ type: 'doc', doc: renamed(req.doc, 'sneaky') });
+        on({ type: 'done', ok: true });
+      },
+    });
+    await chat.getState().send('rename it');
+    expect(sent!.mode).toBe('ask');
+    expect(ed.getState().doc).toBe(before);
+    expect(ed.getState().past).toHaveLength(0);
   });
 
   it('a failed turn shows the error and changes nothing', async () => {

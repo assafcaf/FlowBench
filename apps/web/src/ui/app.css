@@ -574,3 +574,18 @@ select.fb-input { padding-right: 4px; }
 .fb-tpl { border: 1px dashed var(--line-strong); border-radius: 6px; padding: 4px 12px; background: var(--bg-sunken); }
 .fb-delegated code { font-family: var(--mono); }
 .fb-card > .fb-fold:first-child { border-top: 0; margin-top: 0; }
+
+/* Assistant draft (claude/draft.tsx): the agent edits only after Edit, and only a draft */
+.fb-draftbar { flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 16px; background: var(--needs-bg); color: var(--needs-fg); border-bottom: 1px solid var(--line); font-size: 13px; }
+.fb-draftbar .x-pill { font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.fb-draftbar .x-t { flex: 1 1 280px; min-width: 0; color: var(--fg); }
+.fb-draftbar .x-acts, .fb-claude .x-mode .x-acts { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.fb-claude .x-mode { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 8px 10px; border-top: 1px solid var(--line); font-size: 12px; color: var(--fg-2); }
+.fb-claude .x-mode.is-edit { background: var(--needs-bg); color: var(--fg); }
+.fb-claude .x-mode.is-edit strong { color: var(--needs-fg); }
+.fb-versions { position: relative; }
+.fb-versions .x-menu { position: absolute; right: 0; top: 34px; z-index: 30; list-style: none; margin: 0; padding: 4px; width: 320px; max-height: 360px; overflow: auto; background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: 8px; box-shadow: var(--shadow-float); }
+.fb-versions .x-menu button { width: 100%; display: grid; gap: 2px; text-align: left; padding: 6px 8px; border: 0; border-radius: 6px; background: none; color: var(--fg); cursor: pointer; font: inherit; font-size: 13px; }
+.fb-versions .x-menu button:hover:not(:disabled) { background: var(--bg-hover); }
+.fb-versions .x-menu button:disabled { opacity: .55; cursor: not-allowed; }
+.fb-versions .x-menu .x-when { color: var(--fg-3); font-size: 12px; }

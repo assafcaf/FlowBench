@@ -15,8 +15,8 @@ describe('diagnostics', () => {
   });
 
   it('summary line first, errors before warnings', () => {
-    const lines = validateLines('w.json', [d('warning', 'C14', 'Output goes nowhere.'), d('error', 'C2', 'Set max attempts.', { workflow: 'ship' })]);
-    expect(lines).toEqual(['w.json: 1 error, 1 warning.', 'ERROR   C2 ship: Set max attempts.', 'WARNING C14: Output goes nowhere.']);
+    const lines = validateLines('w.json', [d('warning', 'C14', 'Output goes nowhere.'), d('error', 'C2', 'Set how many tries are allowed.', { workflow: 'ship' })]);
+    expect(lines).toEqual(['w.json: 1 error, 1 warning.', 'ERROR   C2 ship: Set how many tries are allowed.', 'WARNING C14: Output goes nowhere.']);
     expect(validateLines('w.json', [])).toEqual(['w.json: valid, no problems.']);
     expect(validateLines('w.json', [d('warning', 'C14', 'x')])[0]).toBe('w.json: valid, 1 warning.');
     expect(diagnosticLine(d('error', 'S0', 'Not JSON.'))).toBe('ERROR   S0: Not JSON.');

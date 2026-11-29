@@ -17,7 +17,7 @@ describe('rule edges beyond the fixtures', () => {
   it('C2: out of range', () => {
     const f = base();
     conn(f, 'c4').maxAttempts = 25;
-    expect(validate(f)[0]!.message).toBe('The loop from "Approve plan" back to "Plan" allows 25 attempts. Set a whole number from 1 to 20.');
+    expect(validate(f)[0]!.message).toBe('The loop from "Approve plan" back to "Plan" allows 25 tries. Set a whole number from 1 to 20.');
   });
 
   it('F9: fanOut out of range; C21: attempts on a handoff', () => {
@@ -192,7 +192,7 @@ describe('started workflows and sub-workflows', () => {
     expect(rules(p)).toEqual([]);
   });
   it('the main workflow can be started', () => {
-    expect(validate(load('invalid/c26-root-trigger-called.json')).map((d) => d.message)).toEqual(['Trigger "Ship" is "called", but "Ship a ticket" is the main workflow, which people start. Make it manual (a slash command).']);
+    expect(validate(load('invalid/c26-root-trigger-called.json')).map((d) => d.message)).toEqual(['Trigger "Ship" is "called", but "Ship a ticket" is the main workflow, which people start. Make it started by people (a slash command).']);
   });
   it('a sub-workflow nothing uses is a warning', () => {
     const p = padLike();

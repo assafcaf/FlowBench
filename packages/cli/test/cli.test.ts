@@ -27,7 +27,7 @@ describe('validate', () => {
     expect(fb('validate', WF)).toMatchObject({ code: 0, first: `${WF}: valid, no problems.` });
     const bad = fb('validate', join(ROOT, 'fixtures/invalid/c2-loop-without-max-attempts.json'));
     expect(bad.code).toBe(1);
-    expect(bad.out[1]).toMatch(/^ERROR {3}C2 .*max attempts/);
+    expect(bad.out[1]).toMatch(/^ERROR {3}C2 .*no limit on tries/);
     expect(fb('validate').code).toBe(2);
     expect(fb('validate', join(TMP, 'nope.json'))).toMatchObject({ code: 2, err: [expect.stringMatching(/does not exist/)] });
   });

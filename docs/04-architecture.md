@@ -85,8 +85,8 @@ Messages name steps by name in quotes; the table shows the template.
 | S0 | File matches `flowbench.workflow/v1` | `The file is not a FlowBench workflow: <path> <zod message>.` |
 | F1 | Every reference resolves (agent, skill, rule, artifact, script, workflow, port, peer, judgedBy, onExhausted, param) | `Step "Plan" uses agent "planer", which is not in the Library. Pick one of: "planner", or add the agent to the Library.` |
 | C16/F2 | Ids/names unique: steps and connections per workflow, workflows, Library names per kind | `Two steps in "Ship a ticket" have the id "plan". Give one a new id.` |
-| F3 | No two emitted files share a target path (after namespace) | `Skill "ship" and the command of Trigger "Ship" both become .claude/skills/ship/. Rename one, or set a namespace.` |
-| F4 W | Emitted name shadows a Claude Code built-in (general-purpose, Explore, Plan; init, review…) | `Agent "Plan" has the name of a built-in agent; set a namespace or rename it.` |
+| F3 | No two emitted files share a target path (after the name prefix, `harness.namespace`) | `Skill "ship" and the command of Trigger "Ship" both become .claude/skills/ship/. Rename one, or set a name prefix.` |
+| F4 W | Emitted name shadows a Claude Code built-in (general-purpose, Explore, Plan; init, review…) | `Agent "Plan" has the name of a built-in agent; set a name prefix or rename it.` |
 | C26 | exactly 1 Trigger and ≥ 1 End per workflow, whether it is the main one, started or used as a block (several ways in = several workflows; fix `split-workflow`, core `splitWorkflow`); the main workflow can be started (manual/schedule/event); a block enters at its workflow's Trigger (`called` = only as a block, manual = people can also start it alone) | `Workflow "Build" has no End. Add an End block and connect it.` · `"PAD line" has 2 Triggers; a workflow starts at one. Move each extra Trigger, with the steps only it reaches, into its own workflow.` |
 | C25 | Trigger has no inputs; End has no outputs; check/gate ports are not authored | `Trigger "Ship" has an input. Triggers only start a flow; remove the input.` |
 | C12 | Every required input has an incoming handoff, dispatch or loop | `Input "plan" of "Review" is not connected. Connect it, or mark it optional.` |
@@ -94,8 +94,8 @@ Messages name steps by name in quotes; the table shows the template.
 | C14 W | An output nobody reads (no outgoing connection, not an End input) | `Output "notes" of "Plan" goes nowhere. Connect it or remove it.` |
 | C27 | Every step reachable from a Trigger over starting connections (handoff, dispatch, after, loop) | `"Review" can never start: nothing hands off to it. Connect it from an earlier step.` |
 | F5 W | Every step reaches an End | `Nothing after "Notify" leads to an End; the run would stop there.` |
-| F6 | No cycle of non-loop connections | `Plan → Review → Plan form a cycle that is not a loop. Make the connection back a loop with max attempts.` |
-| C2 | A loop has `maxAttempts` 1–20 | `The loop from "Approve plan" back to "Plan" has no max attempts. Set how many tries are allowed.` |
+| F6 | No cycle of non-loop connections | `Plan → Review → Plan form a cycle that is not a loop. Make the connection back a loop with a number of tries.` |
+| C2 | A loop has `maxAttempts` 1–20 | `The loop from "Approve plan" back to "Plan" has no limit on tries. Set how many tries are allowed.` |
 | C1/F7 | A loop starts at a check `fail` port or a gate decision (only these decide pass/fail) | `The loop from "Build" starts at a step that cannot decide pass or fail. Start it at a Script · pass/fail "fail" or a Gate decision.` |
 | F8 | A check has both `pass` and `fail` connected | `"Tests pass?" has no connection on "fail". Connect it to a retry loop, a Gate or an End.` |
 | C22 | Every gate decision has exactly one outgoing connection | `Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).` (the first decision: "usually a handoff to the next step or an End") |
@@ -112,11 +112,11 @@ Messages name steps by name in quotes; the table shows the template.
 | F13 | Artifact `path` relative, no `..`, not under `.claude/`; `{run}` present if under `.work/runs/` | `Artifact "plan" has path "/tmp/plan.md". Use a repo-relative path such as .work/runs/{run}/plan.md.` |
 | F14 | Agent model is an alias or `claude-…` id | `Agent "planner" uses model "gpt-5". Pick sonnet, opus, haiku, inherit or a claude- model id.` |
 | F15 W | Tool names known or `mcp__…`; hook events known | `Agent "planner" lists tool "Grepp", which Claude Code does not have.` |
-| F16 W | `schedule`/`event` triggers compile as manual commands | `Trigger "Nightly" runs on a schedule; this version makes it a manual command /nightly.` |
+| F16 W | `schedule`/`event` triggers compile as slash commands people start | `Trigger "Nightly" runs on a schedule; this version makes it started by people instead, as the slash command /nightly.` |
 | F17 W | A message's receiver can be running when it is sent (same or later stage, or a peer) | `"Review" may not be running when "Build" messages it; the note waits in the channel.` |
 | F18 W | A step dispatched once per item (`forEach`) writes each output to a path with `{item}` | `"Fix" runs once per item of "bugs" (dispatch c4), but every instance writes its output "diff" to .work/runs/{run}/diff.md, so they overwrite each other. Give artifact "diff" a path with {item}, such as .work/runs/{run}/diff-{item}.md.` |
 | F19 W | A library script carries its own logic, not only a call to a file the harness does not ship | `Script "profile-proof" only runs .pad/scripts/profile-proof.sh, a file the harness does not carry, so it fails in every repository that lacks it. Put that file's content in the script body (in the Library: Edit, then Import a file).` |
-| F20 W | A sub-workflow (its Trigger is `called`) is used as a block somewhere | `Sub-workflow "Hotfix" is not used by any workflow, so it never runs. Use it as a block in a workflow, or let people start it on its own (make its Trigger manual).` |
+| F20 W | A sub-workflow (its Trigger is `called`) is used as a block somewhere | `Sub-workflow "Hotfix" is not used by any workflow, so it never runs. Use it as a block in a workflow, or make its Trigger started by people (a slash command) so it can run on its own.` |
 
 Compile refuses (`ok:false`) on any error. Warnings compile. The CLI prints
 `error C22 ship/approve: Decision "reject"…`, one per line, and `--json` prints `Diagnostic[]`.

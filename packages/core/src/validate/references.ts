@@ -76,7 +76,7 @@ export function checkReferences(ctx: Ctx): void {
         }
       }
       if (c.kind === 'loop' && c.onExhausted !== undefined && !g.byId.has(c.onExhausted)) {
-        ctx.report('F1', connAt(wf, wi, ci, '/onExhausted'), `The loop ${c.id} goes to "${c.onExhausted}" when attempts run out, but "${wf.name}" has no such step. Pick a step of this workflow, or leave it empty to halt.`);
+        ctx.report('F1', connAt(wf, wi, ci, '/onExhausted'), `The loop ${c.id} goes to "${c.onExhausted}" when its tries run out, but "${wf.name}" has no such step. Pick a step of this workflow, or leave it empty to halt.`);
       }
     });
   }
@@ -218,16 +218,16 @@ export function checkEmitted(ctx: Ctx): void {
   for (const e of emitted) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e]);
   for (const [path, es] of byPath) {
     if (es.length < 2) continue;
-    ctx.report('F3', es[0]!.at, `${cap(es[0]!.label)} and ${es[1]!.label} both become ${path}. Rename one, or set a namespace.`);
+    ctx.report('F3', es[0]!.at, `${cap(es[0]!.label)} and ${es[1]!.label} both become ${path}. Rename one, or set a name prefix.`);
   }
   // F4 is Claude Code's own names; the exec targets have T7
   for (const e of ctx.targetIds.includes('claude') ? emitted : []) {
     const n = e.name.toLowerCase();
     if (e.type === 'agent' && BUILTIN_AGENTS.includes(n)) {
-      ctx.report('F4', e.at, `${cap(e.label)} has the name of a built-in agent; set a namespace or rename it.`);
+      ctx.report('F4', e.at, `${cap(e.label)} has the name of a built-in agent; set a name prefix or rename it.`);
     }
     if (e.type === 'skill' && BUILTIN_COMMANDS.includes(n)) {
-      ctx.report('F4', e.at, `${cap(e.label)} has the name of a built-in command (/${n}); set a namespace or rename it.`);
+      ctx.report('F4', e.at, `${cap(e.label)} has the name of a built-in command (/${n}); set a name prefix or rename it.`);
     }
   }
 }

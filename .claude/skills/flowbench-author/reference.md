@@ -131,4 +131,4 @@ reads it with `bash .flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
 | F8 | a check with `pass` or `fail` unconnected | connect both |
 | F18 (warning) | a step run per item writes to a path without `{item}` | add `{item}` to the artifact path |
 | F19 (warning) | a script body only runs a file the harness does not carry | paste that file's content into the body |
-| F20 (warning) | a sub-workflow (called Trigger) that no workflow uses | use it as a block, make its Trigger manual, or delete it |
+| F20 (warning) | a sub-workflow (called Trigger) that no workflow uses | use it as a block, make its Trigger started by people (manual), or delete it |

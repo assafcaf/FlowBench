@@ -21,7 +21,7 @@ export function checkConnections(ctx: Ctx): void {
       }
       if (c.kind !== 'loop') {
         const f = (['maxAttempts', 'onExhausted'] as const).find((k) => c[k] !== undefined);
-        if (f) ctx.report('C21', at, `Connection ${c.id} is ${c.kind === 'after' ? 'an' : 'a'} ${c.kind} but sets ${f}. Only loop connections count attempts.`, { action: 'remove' });
+        if (f) ctx.report('C21', at, `Connection ${c.id} is ${c.kind === 'after' ? 'an' : 'a'} ${c.kind} but sets ${f}. Only loop connections count tries.`, { action: 'remove' });
       }
 
       const from = g.byId.get(c.from.step);
@@ -30,9 +30,9 @@ export function checkConnections(ctx: Ctx): void {
         const desc = `The loop from ${q(g, c.from.step)} back to ${q(g, c.to.step)}`;
         // C2
         if (c.maxAttempts === undefined) {
-          ctx.report('C2', at, `${desc} has no max attempts. Set how many tries are allowed.`, { action: 'set-max-attempts' });
+          ctx.report('C2', at, `${desc} has no limit on tries. Set how many tries are allowed.`, { action: 'set-max-attempts' });
         } else if (!Number.isInteger(c.maxAttempts) || c.maxAttempts < 1 || c.maxAttempts > MAX_ATTEMPTS) {
-          ctx.report('C2', { ...at, pointer: `${at.pointer}/maxAttempts` }, `${desc} allows ${c.maxAttempts} attempts. Set a whole number from 1 to ${MAX_ATTEMPTS}.`, { action: 'set-max-attempts' });
+          ctx.report('C2', { ...at, pointer: `${at.pointer}/maxAttempts` }, `${desc} allows ${c.maxAttempts} tries. Set a whole number from 1 to ${MAX_ATTEMPTS}.`, { action: 'set-max-attempts' });
         }
         // C1 / F7
         if (from && from.kind !== 'check' && from.kind !== 'gate') {

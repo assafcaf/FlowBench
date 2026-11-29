@@ -158,7 +158,7 @@ export function VersionControls() {
               ))}
             </ul>
             <a role="menuitem" className="x-all" href={href({ screen: 'versions' })}>
-              <span aria-hidden>{ICON.versions}</span> All versions · compare
+              <Icon name="versions" size={14} /> All versions · compare
             </a>
           </div>
         ) : null}

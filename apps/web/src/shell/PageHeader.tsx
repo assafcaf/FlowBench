@@ -1,12 +1,11 @@
-import { StatusPill } from '../validate/StatusPill';
 /**
- * The page header contract (expert review 2026-11-29: IA F1/F5/F6, product F1, design-system F4).
- * Every route gets: a breadcrumb that starts at the project (the unit that is drafted, versioned,
- * compiled and dressed), the page title as the last crumb, and at most ONE primary button, which
- * is the next step of the core loop. Inside a project the header also carries the loop
- * (Design · Check · Compile · Dress, each a link to its screen), the version identity and lock,
- * and the Assistant. Projects and Assistant settings are not in a project: a plain header.
+ * The page header: the one owner of project state (round 3). Breadcrumb (from the project; the
+ * last crumb is the page) · status, only when there are problems and not on the canvas, which
+ * shows its own · the version chip (`v1 ▾` / `Draft · n changes ▾`) · Edit, or Undo / Redo while
+ * drafting · the Assistant · at most one primary. Each fact is said once. Projects and Assistant
+ * settings are not in a project: a plain header.
  */
+import { StatusPill } from '../validate/StatusPill';
 import type { Slug } from '@flowbench/schema';
 import type { ReactNode } from 'react';
 import { currentWorkflow, useEditor } from '../store/editor';
@@ -36,15 +35,15 @@ const libCrumb = (): Crumb => ({ label: titled('library', 'Library'), href: href
 function ProjectCrumb() {
   const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
   return (
-    <a className="x-proj" href={href({ screen: 'home' })} title={`Project ${name}: its home`}>
+    <a className="x-proj" href={href({ screen: 'home' })}>
       <Icon name="project" className="x-g" />
       <span className="x-n">{name}</span>
     </a>
   );
 }
 
-/** Crumbs between the project and the page title, the title itself, and a kind word after it. */
-function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: string } {
+/** Crumbs between the project and the page title, and the title itself. */
+function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
   const doc = useEditor((s) => s.doc);
   const wfId = useEditor(currentWorkflow);
   const trail = useTrail();
@@ -68,7 +67,6 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
             {nameOf(wfId)}
           </>
         ),
-        kind: started ? 'Workflow' : 'Sub-workflow',
       };
     }
     case 'library':
@@ -89,7 +87,7 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
     case 'compile':
       return { crumbs: [], title: titled('compile', 'Compile') };
     case 'export':
-      return { crumbs: [], title: titled('dress', 'Dress'), kind: 'install on a repo' };
+      return { crumbs: [], title: titled('dress', 'Dress') };
     case 'home':
       return { crumbs: [], title: 'Home' };
     case 'project':
@@ -110,33 +108,24 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
   }
 }
 
-/** The one primary: the next step of the loop for this page. While a draft is open that is
- *  Save version, everywhere (Compile and Dress stay one click away in the sidebar). */
+/** The one primary. While a draft is open: Save version, everywhere. Otherwise Compile, on the
+ *  pages where it is the next step (a workflow, the project home); elsewhere nothing. */
 function NextStep({ route }: { route: Route }) {
   const drafting = useEditor((s) => !!s.draft);
   const errs = errorsOf(useDiagnostics()).length;
-  const go = (r: Route) => () => (location.hash = href(r));
-  const s = route.screen;
   if (drafting) return <SaveVersion />;
-  if (s === 'workflow' || s === 'project' || s === 'home')
-    return (
-      <Button kind="primary" disabled={errs > 0} onClick={go({ screen: 'compile' })} title={errs ? 'Fix the errors first: Compile stays off while there are errors' : 'See the files this project compiles to'}>
-        Compile
-      </Button>
-    );
-  if (s === 'compile')
-    return (
-      <Button kind="primary" disabled={errs > 0} onClick={go({ screen: 'export' })} title="Next: download the harness, or dress a repo with it (install it on a repo)">
-        Download or dress
-      </Button>
-    );
-  return null;
+  if (route.screen !== 'workflow' && route.screen !== 'home') return null;
+  return (
+    <Button kind="primary" disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'compile' }))} title={errs ? 'Fix the errors first' : undefined}>
+      Compile
+    </Button>
+  );
 }
 
 export function PageHeader() {
   const route = useEditor((s) => s.route);
   const scoped = inProject(route);
-  const { crumbs, title, kind } = useTitle(route);
+  const { crumbs, title } = useTitle(route);
   const drafting = useEditor((s) => !!s.draft);
   return (
     <header className={`fb-head fb-ph${scoped ? ' is-project' : ' is-plain'}${drafting ? ' is-draft' : ''}`}>
@@ -159,16 +148,13 @@ export function PageHeader() {
             </span>
           </span>
         ))}
-        <h1 aria-current="page">
-          {title}
-        </h1>
-        {kind ? <span className="x-kind">{kind}</span> : null}
+        <h1 aria-current="page">{title}</h1>
       </nav>
-      {scoped ? <StatusPill /> : null}
       {scoped ? (
         <div className="x-acts">
+          {/* the canvas shows status on its own route */}
+          {route.screen === 'workflow' ? null : <StatusPill />}
           <VersionControls />
-          <span className="x-div" aria-hidden />
           <ClaudeToggle />
           <NextStep route={route} />
         </div>

@@ -123,9 +123,21 @@ Claude works on the open workflow with the same flowbench tools, each change sho
 it happens, and one **Undo** takes back a whole answer. The conversation carries on until **New
 chat**; Claude is told what is selected on the canvas.
 
+Files: attach them with 📎 or drop them on the panel (text, code, Markdown, JSON, YAML, HTML as its
+text, images; 256 KB of text per file). To let Claude open files by path, name their folders:
+`FLOWBENCH_READ_DIRS=D:\programing\pad npm run dev` (path-separated). Claude may then Read, Glob and Grep
+inside those folders only (`..` and links out are refused); it never writes files.
+
+Chats are saved per workflow in `.flowbench/chat/<harness>.json` (gitignored) and in localStorage. A
+reload restores the conversation and the next message resumes the same Claude session. **New chat**
+starts a fresh one; **History** reopens an earlier one. Each answer shows one summary row of its tool
+calls ("✎ 14 edits · 0 errors left"), which opens to the list, and its cost. ◧ and ◨ in the header hide
+the Blocks panel and the Inspector, and ⤢ in the panel switches to Claude only.
+
 The server (`packages/studio`) runs a Claude Agent SDK session on this machine with your Claude Code
-sign-in, so each answer uses your Claude usage. That session has only the flowbench tools: no shell, no
-file access, none of your Claude Code settings or hooks. It answers only requests from this machine.
+sign-in, so each answer uses your Claude usage. That session has only the flowbench tools (plus the
+read-only ones above): no shell, no writes, none of your Claude Code settings or hooks. It answers only
+requests from this machine.
 `FLOWBENCH_CLAUDE_MODEL=sonnet npm run dev` picks the model (default: your Claude Code default);
 `FLOWBENCH_CLAUDE=off` leaves the server out. A static build (`vite build`) has no server, and the
 panel says so.

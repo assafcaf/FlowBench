@@ -11,13 +11,16 @@ import type { MountProps } from './shell/mounts';
 import { currentWorkflow, editor, useEditor } from './store/editor';
 import { hasErrors } from '@flowbench/core';
 import { useDiagnostics } from './validate/diagnostics';
+import { useLayout } from './shell/layout';
 
 function WorkflowScreen() {
+  const palette = useLayout((s) => s.palette);
+  const inspector = useLayout((s) => s.inspector);
   return (
-    <div className="fb-editor">
-      <LeftPanel />
+    <div className={`fb-editor${palette ? '' : ' no-left'}${inspector ? '' : ' no-right'}`}>
+      {palette ? <LeftPanel /> : null}
       <CanvasScreen />
-      <Inspector />
+      {inspector ? <Inspector /> : null}
     </div>
   );
 }

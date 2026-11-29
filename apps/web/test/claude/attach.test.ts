@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createEditor } from '../../src/store/editor';
 import { createChat } from '../../src/claude/chat';
+import { memoryBackend } from '../../src/claude/saved';
 import { attachmentLabel, htmlToText, MAX_TEXT, readAttachment } from '../../src/claude/attach';
 import type { TurnRequest } from '../../src/claude/client';
 import { exampleDoc } from '../../src/store/persist';
@@ -48,6 +49,7 @@ describe('chat with attachments', () => {
     let sent: TurnRequest | undefined;
     const chat = createChat({
       editorApi: () => ed,
+      backend: memoryBackend(),
       runTurn: async (req, on) => {
         sent = req;
         on({ type: 'done', ok: true });

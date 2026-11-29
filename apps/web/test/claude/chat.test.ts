@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import { createEditor } from '../../src/store/editor';
 import { createChat, toolText } from '../../src/claude/chat';
+import { memoryBackend } from '../../src/claude/saved';
 import { ndjsonSplitter, type StudioEvent, type TurnRequest } from '../../src/claude/client';
 import { exampleDoc } from '../../src/store/persist';
 
@@ -30,6 +31,7 @@ describe('chat', () => {
     let sent: TurnRequest | undefined;
     const chat = createChat({
       editorApi: () => ed,
+      backend: memoryBackend(),
       runTurn: async (req, on) => {
         sent = req;
         on({ type: 'session', id: 's1' });
@@ -63,6 +65,7 @@ describe('chat', () => {
     const ed = createEditor(exampleDoc());
     const chat = createChat({
       editorApi: () => ed,
+      backend: memoryBackend(),
       runTurn: async () => {
         throw new Error('The Claude server answered 500.');
       },

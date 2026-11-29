@@ -8,7 +8,7 @@ import { editor } from '../store/editor';
 import { Markdown } from '../ui/Markdown';
 import { claudeStatus } from './client';
 import { attachmentLabel, MAX_FILES, readAttachment, type Attachment } from './attach';
-import { chatStore, useChat, type ChatMessage } from './chat';
+import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
 
 const SUGGESTIONS = [
   'Explain this workflow in three sentences.',
@@ -26,16 +26,22 @@ function Message({ m }: { m: ChatMessage }) {
     );
   return (
     <div className="x-msg is-claude" aria-busy={m.running || undefined}>
+      {m.text ? <Markdown text={m.text} /> : m.running ? <p className="x-wait">{m.tools.length ? 'Working…' : 'Thinking…'}</p> : null}
       {m.tools.length ? (
-        <ul className="x-tools">
-          {m.tools.map((t) => (
-            <li key={t.id} className={t.ok ? '' : 'is-bad'}>
-              <span aria-hidden>{t.ok ? '✓' : '✕'}</span> {t.text}
-            </li>
-          ))}
-        </ul>
+        <details className="x-tools">
+          <summary>
+            {toolSummary(m.tools)}
+            {m.running ? ' …' : ''}
+          </summary>
+          <ul>
+            {m.tools.map((t) => (
+              <li key={t.id} className={t.ok ? '' : 'is-bad'}>
+                <span aria-hidden>{t.ok ? '✓' : '✕'}</span> {t.text}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
-      {m.text ? <Markdown text={m.text} /> : m.running ? <p className="x-wait">Thinking…</p> : null}
       {m.error ? <p className="x-err">{m.error}</p> : null}
       {!m.running && (m.changed || m.costUsd !== undefined) ? (
         <p className="x-foot">
@@ -88,8 +94,17 @@ export function ClaudePanel() {
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
 
+  const full = useChat((s) => s.full);
+  const history = useChat((s) => s.history);
+  const chatId = useChat((s) => s.chatId);
+  const [showHistory, setShowHistory] = useState(false);
+
   useEffect(() => {
-    if (available === null) void claudeStatus().then((v) => chatStore().getState().setAvailable(v.available, v.readDirs));
+    if (available !== null) return;
+    void claudeStatus().then((v) => {
+      chatStore().getState().setAvailable(v.available, v.readDirs);
+      if (v.available) void chatStore().getState().restore().catch(() => undefined);
+    });
   }, [available]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
@@ -128,8 +143,51 @@ export function ClaudePanel() {
         <h2>
           <span aria-hidden>✦</span> Claude
         </h2>
-        <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length} onClick={() => chatStore().getState().reset()} title="Start a new conversation">
+        <div className="x-hist">
+          <button
+            type="button"
+            className="fb-btn is-quiet is-small"
+            disabled={!history.some((h) => h.id !== chatId) || running}
+            aria-expanded={showHistory}
+            onClick={() => setShowHistory(!showHistory)}
+            title="Reopen an earlier chat about this workflow"
+          >
+            History ▾
+          </button>
+          {showHistory ? (
+            <ul className="x-menu" role="menu">
+              {history
+                .filter((h) => h.id !== chatId)
+                .map((h) => (
+                  <li key={h.id}>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setShowHistory(false);
+                        void chatStore().getState().openChat(h.id);
+                      }}
+                    >
+                      <span className="x-t">{h.title}</span>
+                      <span className="x-when">{new Date(h.updatedAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          ) : null}
+        </div>
+        <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => void chatStore().getState().reset()} title="Start a new conversation (this one stays in History)">
           New chat
+        </button>
+        <button
+          type="button"
+          className="fb-btn is-quiet is-small"
+          aria-pressed={full}
+          onClick={() => chatStore().getState().setFull(!full)}
+          title={full ? 'Show the canvas again' : 'Claude only: hide the canvas'}
+          aria-label={full ? 'Show the canvas again' : 'Claude only: hide the canvas'}
+        >
+          {full ? '⤡' : '⤢'}
         </button>
         <button type="button" className="fb-btn is-quiet is-small" onClick={() => chatStore().getState().setOpen(false)} aria-label="Close the Claude panel" title="Close">
           ✕

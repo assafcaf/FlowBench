@@ -14,6 +14,7 @@ import { errorsOf, useDiagnostics } from '../validate/diagnostics';
 import { StatusPill } from '../validate/StatusPill';
 import { ClaudePanel, ClaudeToggle } from '../claude/ClaudePanel';
 import { useChat } from '../claude/chat';
+import { layoutStore, useLayout } from './layout';
 
 type Theme = 'system' | 'light' | 'dark';
 const THEME_KEY = 'flowbench.theme';
@@ -192,6 +193,7 @@ function Header() {
       {route.screen === 'library' ? <LibraryHead tab={route.tab} /> : null}
       <div className="x-acts">
         <StatusPill />
+        {route.screen === 'workflow' ? <PanelToggles /> : null}
         <ClaudeToggle />
         <div className="fb-undo">
           <button type="button" className="fb-btn is-quiet is-small" disabled={!canUndo} onClick={() => editor().getState().undo()} title="Undo (Ctrl+Z)" aria-label="Undo">
@@ -212,6 +214,22 @@ function Header() {
         ) : null}
       </div>
     </header>
+  );
+}
+
+/** Show or hide the Blocks palette and the Inspector beside the canvas. */
+function PanelToggles() {
+  const palette = useLayout((s) => s.palette);
+  const inspector = useLayout((s) => s.inspector);
+  return (
+    <div className="fb-undo">
+      <button type="button" className={`fb-btn is-quiet is-small${palette ? ' is-on' : ''}`} aria-pressed={palette} onClick={() => layoutStore.getState().toggle('palette')} title={palette ? 'Hide the Blocks panel' : 'Show the Blocks panel'} aria-label="Blocks panel">
+        ◧
+      </button>
+      <button type="button" className={`fb-btn is-quiet is-small${inspector ? ' is-on' : ''}`} aria-pressed={inspector} onClick={() => layoutStore.getState().toggle('inspector')} title={inspector ? 'Hide the Inspector' : 'Show the Inspector'} aria-label="Inspector">
+        ◨
+      </button>
+    </div>
   );
 }
 
@@ -250,8 +268,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   // The canvas wants the room: the sidebar folds to icons there unless the user expanded it.
   const rail = pref === null ? screen === 'workflow' : pref === 'rail';
   const claude = useChat((s) => s.open);
+  const full = useChat((s) => s.full) && claude;
   return (
-    <div className={`fb-app${rail ? ' has-rail' : ''}${claude ? ' has-claude' : ''}`}>
+    <div className={`fb-app${rail ? ' has-rail' : ''}${claude ? ' has-claude' : ''}${full ? ' claude-full' : ''}`}>
       <Sidebar
         rail={rail}
         setRail={(v) => {

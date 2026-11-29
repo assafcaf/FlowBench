@@ -30,6 +30,8 @@ export default defineConfig({
   plugins: [react(), claudePanel()],
   base: './',
   build: { outDir: 'dist', chunkSizeWarningLimit: 1500 },
+  // Saved Claude panel chats are data, not source: writing them must never reload the page.
+  server: { watch: { ignored: ['**/.flowbench/**', '**/.work/**'] } },
   test: {
     name: 'web',
     environment: 'node',

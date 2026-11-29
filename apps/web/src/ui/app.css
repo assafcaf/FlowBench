@@ -669,3 +669,6 @@ select.fb-input { padding-right: 4px; }
 .fb-wflist .x-warn { color: var(--needs-fg); }
 .fb-wflist .x-sub code { font-family: var(--mono); font-size: 11px; color: var(--fg-2); }
 .fb-card .x-cardhead h3 { display: inline-flex; align-items: center; gap: 6px; }
+.fb-seg button[aria-disabled="true"] { color: var(--fg-3); opacity: .55; cursor: not-allowed; text-decoration: line-through; text-decoration-color: var(--line-strong); }
+.fb-versions .x-menu .x-t strong { font-weight: 650; }
+.fb-versions .x-menu button.is-latest:disabled { opacity: 1; cursor: default; background: var(--bg-sunken); }

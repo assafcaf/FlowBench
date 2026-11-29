@@ -1,12 +1,11 @@
 /**
- * One Edit for the whole workflow (header): until it is pressed, the workflow is locked for
- * everyone (canvas, inspector, Library, the agent). Edit opens a draft; Update makes it the saved
- * workflow (the version before it is kept); Discard goes back to the saved one (the draft is
- * kept too). Restore brings back any kept version.
+ * One Edit for the whole project (header): until it is pressed, everything is locked for
+ * everyone (canvas, inspector, Library, the agent). Edit opens a draft on top of the latest
+ * version vN; every change until Update lands in that one draft, and Update saves it as v(N+1).
+ * Discard goes back to vN and saves nothing. An earlier version opens as a draft too.
  */
 import { useState } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { keepVersion } from '../store/persist';
 import { useVersions, versions } from '../store/versions';
 import { useChat } from './chat';
 
@@ -48,15 +47,18 @@ export function EditControls() {
 export function update(): void {
   const st = editor().getState();
   if (!st.draft) return;
+  const changed = st.doc !== st.draft.base;
   st.commitDraft();
-  st.toast('Updated the workflow. The version before it is kept under Versions.');
+  const top = versions.getState().list[0];
+  st.toast(changed && top ? `Saved as v${top.n}.` : 'No changes: still the same version.');
 }
 
 export function discard(): void {
   const st = editor().getState();
   if (!st.draft) return;
   st.discardDraft();
-  st.toast("Discarded the draft: back to your saved workflow. The draft is kept under Versions.");
+  const top = versions.getState().list[0];
+  st.toast(`Discarded the draft: back to ${top ? `v${top.n}` : 'the saved version'}.`);
 }
 
 /** The two buttons that end a draft. Off while the agent is still working on it. */
@@ -80,49 +82,56 @@ export function DraftActions({ small = true }: { small?: boolean }) {
 export function DraftBar() {
   const draft = useEditor((s) => s.draft);
   const changed = useEditor((s) => (s.draft ? s.doc !== s.draft.base : false));
+  const top = useVersions()[0];
   if (!draft) return null;
+  const v = top ? `v${top.n}` : 'the saved version';
   return (
     <div className="fb-draftbar" role="status">
       <span className="x-pill">✎ Editing</span>
       <span className="x-t">
-        {changed ? 'You are looking at a draft with unsaved changes.' : 'Everything in this workflow can be changed now, by you and the agent.'} Your saved workflow stays as it was until you press Update workflow.
+        Draft on top of {v}. {changed ? 'Everything you and the agent change' : 'Everything you and the agent change from now'} lands in this one draft; Update saves it as {top ? `v${top.n + 1}` : 'the next version'}, Discard goes back to {v}.
       </span>
     </div>
   );
 }
 
-/** Kept versions, newest first, each with Restore. */
+/** The project's versions, newest first: one per Update. The latest is the saved workflow; an
+ *  earlier one opens as a draft (Update saves it as the next version). */
 export function VersionsMenu() {
   const list = useVersions();
   const draft = useEditor((s) => !!s.draft);
   const [open, setOpen] = useState(false);
+  const top = list[0];
   return (
     <div className="x-hist fb-versions">
-      <button type="button" className="fb-btn is-quiet is-small" aria-expanded={open} disabled={!list.length} onClick={() => setOpen(!open)} title="Versions kept when you updated, discarded or opened another workflow">
-        Versions{list.length ? ` (${list.length})` : ''} ▾
+      <button type="button" className="fb-btn is-quiet is-small" aria-expanded={open} disabled={!list.length} onClick={() => setOpen(!open)} title="Every Update saves the next version">
+        {top ? `v${top.n}` : 'Versions'} ▾
       </button>
       {open ? (
         <ul className="x-menu" role="menu">
-          {list.map((v) => (
+          {list.map((v, i) => (
             <li key={v.id}>
               <button
                 type="button"
                 role="menuitem"
-                disabled={draft}
-                title={draft ? 'Update or Discard the draft first' : 'Restore this version (the current one is kept)'}
+                className={i === 0 ? 'is-latest' : undefined}
+                aria-current={i === 0 || undefined}
+                disabled={draft || i === 0}
+                title={i === 0 ? 'The latest version: what is saved now' : draft ? 'Update or Discard the draft first' : `Open v${v.n} as a draft; Update saves it as v${(top?.n ?? 0) + 1}`}
                 onClick={() => {
                   setOpen(false);
                   const st = editor().getState();
-                  if (st.draft) return;
-                  versions.getState().set(keepVersion(st.doc, 'Before you restored an earlier version'));
-                  st.replace(structuredClone(v.doc));
-                  st.toast(`Restored the version from ${when(v.at)}`, true);
+                  if (st.draft || i === 0) return;
+                  st.startDraft();
+                  st.applyAgent(structuredClone(v.doc), `restore-v${v.n}`);
+                  st.toast(`v${v.n} is open as a draft. Update saves it as v${(top?.n ?? 0) + 1}; Discard goes back to v${top?.n}.`);
                 }}
               >
-                <span className="x-t">{v.note}</span>
-                <span className="x-when">
-                  {v.doc.harness?.name ?? 'workflow'} · {when(v.at)}
+                <span className="x-t">
+                  <strong>v{v.n}</strong>
+                  {i === 0 ? ' · latest' : ''} · {v.note}
                 </span>
+                <span className="x-when">{when(v.at)}</span>
               </button>
             </li>
           ))}

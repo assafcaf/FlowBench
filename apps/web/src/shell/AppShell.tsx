@@ -170,6 +170,7 @@ function Header() {
       </span>
     );
   else if (route.screen === 'compile') title = 'Compile preview';
+  else if (route.screen === 'settings') title = 'Settings · Agent';
   else title = 'Download or dress a repo';
   return (
     <header className="fb-head">

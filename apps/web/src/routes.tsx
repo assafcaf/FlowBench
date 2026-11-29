@@ -12,6 +12,7 @@ import { currentWorkflow, editor, useEditor } from './store/editor';
 import { hasErrors } from '@flowbench/core';
 import { useDiagnostics } from './validate/diagnostics';
 import { useLayout } from './shell/layout';
+import { AgentSettings } from './settings/AgentSettings';
 
 function WorkflowScreen() {
   const palette = useLayout((s) => s.palette);
@@ -58,6 +59,9 @@ export function Routes() {
       break;
     case 'export':
       screen = <ExportRoute />;
+      break;
+    case 'settings':
+      screen = <AgentSettings />;
       break;
   }
   return <AppShell>{screen}</AppShell>;

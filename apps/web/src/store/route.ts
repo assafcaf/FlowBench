@@ -11,7 +11,9 @@ export type Route =
   /** Mount point for T09 (apps/web/src/preview). */
   | { screen: 'compile' }
   /** Mount point for T09 (apps/web/src/export). */
-  | { screen: 'export' };
+  | { screen: 'export' }
+  /** Settings · Agent: which AI agent and model the agent panel runs. */
+  | { screen: 'settings' };
 
 const TAB_OF: Record<string, EntityKind> = Object.fromEntries(Object.entries(COLLECTION).map(([k, v]) => [v, k as EntityKind]));
 
@@ -27,6 +29,8 @@ export function parseRoute(hash: string): Route {
       return { screen: 'compile' };
     case 'export':
       return { screen: 'export' };
+    case 'settings':
+      return { screen: 'settings' };
     case 'workflow': {
       const ids = parts.slice(1);
       if (!ids.length) return { screen: 'workflow' };
@@ -50,6 +54,8 @@ export function href(r: Route): string {
       return '#/compile';
     case 'export':
       return '#/export';
+    case 'settings':
+      return '#/settings';
   }
 }
 

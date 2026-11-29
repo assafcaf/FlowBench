@@ -115,32 +115,41 @@ last; base copies of what was written live in `.claude/flowbench/base/<path>.bas
 A second dress with the same harness changes nothing (not even the lock). `--force` turns conflicts
 into a `.bak` copy plus overwrite.
 
-### Or ask Claude inside the editor
+### Or ask an AI agent inside the editor
 
-`npm run dev` also starts the local server behind the editor's **Claude** panel (the ✦ Claude button
-in the header). Type what you want ("add a human approval gate before the end, with a retry loop"):
-Claude works on the open workflow with the same flowbench tools, each change shows on the canvas as
-it happens, and one **Undo** takes back a whole answer. The conversation carries on until **New
-chat**; Claude is told what is selected on the canvas.
+`npm run dev` also starts the local server behind the editor's **agent panel** (the ✦ Agent button in
+the header). Type what you want ("add a human approval gate before the end, with a retry loop"): the
+agent works on the open workflow with the same flowbench tools, each change shows on the canvas as it
+happens, and one **Undo** takes back a whole answer. The conversation carries on until **New chat**;
+the agent is told what is selected on the canvas.
+
+**Pick the agent and model** on **Settings · Agent** (⚙ in the panel, or `#/settings`). The panel is an
+[Agent Client Protocol](https://agentclientprotocol.com) client, so it runs any ACP agent with its own
+sign-in, and the work counts against that subscription:
+
+| Agent | Sign in (subscription) | Install |
+|---|---|---|
+| Claude Code | `claude`, then `/login` (Claude Pro/Max), or `ANTHROPIC_API_KEY` | included (`@agentclientprotocol/claude-agent-acp` 0.113.0) |
+| Codex | `codex login` (ChatGPT plans), or `OPENAI_API_KEY` | `npm i -g @zed-industries/codex-acp@0.16.0 @openai/codex` |
+| Gemini CLI | `gemini`, then Login with Google, or `GEMINI_API_KEY` | `npm i -g @google/gemini-cli@0.71.1` |
+
+**Test** starts the agent and opens a session (no tokens spent): it reports sign-in problems in plain
+words and loads the models the agent offers you. The choice is saved in `.flowbench/config.json`
+(gitignored); FlowBench never asks for or stores keys.
 
 Files: attach them with 📎 or drop them on the panel (text, code, Markdown, JSON, YAML, HTML as its
-text, images; 256 KB of text per file). To let Claude open files by path, name their folders:
-`FLOWBENCH_READ_DIRS=D:\programing\pad npm run dev` (path-separated). Claude may then Read, Glob and Grep
-inside those folders only (`..` and links out are refused); it never writes files.
+text, images if the agent takes them; 256 KB of text per file). To let the agent open files by path,
+name their folders: `FLOWBENCH_READ_DIRS=D:\programing\pad npm run dev` (path-separated). Reads
+outside those folders are refused; the agent runs in an empty folder otherwise.
 
-Chats are saved per workflow in `.flowbench/chat/<harness>.json` (gitignored) and in localStorage. A
-reload restores the conversation and the next message resumes the same Claude session. **New chat**
-starts a fresh one; **History** reopens an earlier one. Each answer shows one summary row of its tool
-calls ("✎ 14 edits · 0 errors left"), which opens to the list, and its cost. ◧ and ◨ in the header hide
-the Blocks panel and the Inspector, and ⤢ in the panel switches to Claude only.
-
-The server (`packages/studio`) runs a Claude Agent SDK session on this machine with your Claude Code
-sign-in, so each answer uses your Claude usage. That session has only the flowbench tools (plus the
-read-only ones above): no shell, no writes, none of your Claude Code settings or hooks. It answers only
-requests from this machine.
-`FLOWBENCH_CLAUDE_MODEL=sonnet npm run dev` picks the model (default: your Claude Code default);
-`FLOWBENCH_CLAUDE=off` leaves the server out. A static build (`vite build`) has no server, and the
-panel says so.
+When the agent asks before running a tool, the question shows in the panel with its options. Chats
+are saved per workflow in `.flowbench/chat/<harness>.json` (gitignored) and in localStorage; a reload
+restores the conversation, and the next message resumes the same agent session when the agent, model,
+folder and instructions are unchanged (otherwise it starts a fresh one). **History** reopens an
+earlier chat. Each answer shows one summary row of its tool calls ("✎ 14 edits · 0 errors left"),
+which opens to the list, and its cost when the agent reports one. ◧ and ◨ in the header hide the
+Blocks panel and the Inspector, and ⤢ in the panel shows the agent only. `FLOWBENCH_CLAUDE=off`
+leaves the server out; a static build (`vite build`) has none, and the panel says so.
 
 ## Repo layout
 
@@ -151,7 +160,7 @@ panel says so.
 | `packages/kit` | the runtime shipped in every harness: `fb.sh`, `install.sh`, `uninstall.sh`, `bin/dress.mjs` |
 | `packages/cli` | the `flowbench` command, the only package that touches disk |
 | `packages/mcp` | the `flowbench-mcp` server: tools an AI agent uses to build and check a workflow file |
-| `packages/studio` | the local server behind the editor's Claude panel: an Agent SDK session with the flowbench tools on the open workflow |
+| `packages/studio` | the local server behind the editor's agent panel: an ACP client that runs Claude Code, Codex or Gemini CLI with the flowbench tools on the open workflow |
 | `skills/flowbench-author` | the authoring skill (installed for this repo in `.claude/skills/`) |
 | `apps/web` | the web app (Vite + React + React Flow); core runs in the browser |
 | `fixtures/` | `pad-like/` (the example, v2 and the golden harness), `invalid/` (one file per rule) |

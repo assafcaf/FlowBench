@@ -34,7 +34,7 @@ describe('chat', () => {
       backend: memoryBackend(),
       runTurn: async (req, on) => {
         sent = req;
-        on({ type: 'session', id: 's1' });
+        on({ type: 'session', id: 's1', agent: 'claude', cwd: '/tmp', instructions: 'h', resumed: false });
         on({ type: 'tool', id: 't1', name: 'set_harness', ok: true, did: 'Updated the harness.', valid: false, errors: 2 });
         on({ type: 'doc', doc: renamed(req.doc, 'one') });
         on({ type: 'doc', doc: renamed(req.doc, 'two') });
@@ -45,7 +45,7 @@ describe('chat', () => {
     ed.getState().select({ kind: 'step', id: 'spec' });
     await chat.getState().send('rename it');
     expect(sent).toMatchObject({ message: 'rename it', context: { workflow: before.root, selection: { kind: 'step', id: 'spec' } } });
-    expect(sent!.sessionId).toBeUndefined();
+    expect(sent!.resume?.sessionId).toBeUndefined();
     expect(ed.getState().doc.harness.description).toBe('two');
     expect(ed.getState().past).toHaveLength(1);
     const s = chat.getState();
@@ -58,7 +58,7 @@ describe('chat', () => {
     expect(ed.getState().doc).toBe(before);
 
     await chat.getState().send('again');
-    expect(sent!.sessionId).toBe('s1'); // the conversation carries on
+    expect(sent!.resume?.sessionId).toBe('s1'); // the conversation carries on
   });
 
   it('a failed turn shows the error and changes nothing', async () => {

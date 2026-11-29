@@ -4,7 +4,7 @@ import { delimiter, join, parse } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import example from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
-import { inside, readDirsFrom, readGuard, realPath, sessionOptions, userContent, validRequest } from '../src/index.js';
+import { agentOf, inside, readDirsFrom, readGuard, realPath, systemPrompt, userContent, validRequest } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-paths-')));
 const ALLOWED = join(TMP, 'pad');
@@ -75,34 +75,20 @@ describe('readDirsFrom', () => {
   });
 });
 
-describe('session options with read folders', () => {
-  const store = { exists: () => true, read: () => ({ doc: example as unknown as WorkflowFile, created: false }), write: () => {} };
-  it('no folders: no built-in tools at all', () => {
-    const o = sessionOptions(store, () => {}, { abortController: new AbortController() });
-    expect(o.tools).toEqual([]);
-    expect(o.systemPrompt).toMatch(/cannot read files on disk/);
+describe('what each agent is told and allowed', () => {
+  it('no folders: the instructions say so, and Claude Code gets no tools of its own', () => {
+    expect(systemPrompt([])).toMatch(/cannot read files on disk/);
+    expect(agentOf('claude')!.sessionMeta!({ readDirs: [] })).toEqual({ claudeCode: { options: { tools: [], settingSources: [] } } });
   });
-  it('folders: only Read, Glob, Grep, guarded by a hook and the permission callback', async () => {
-    const o = sessionOptions(store, () => {}, { abortController: new AbortController(), readDirs: [ALLOWED] });
-    expect(o.tools).toEqual(['Read', 'Glob', 'Grep']);
-    expect(o.cwd).toBe(ALLOWED);
-    expect(o.disallowedTools).toEqual(expect.arrayContaining(['Bash', 'Write', 'Edit']));
-    expect(o.systemPrompt).toContain(ALLOWED);
-    const hook = o.hooks!.PreToolUse![0]!.hooks[0]!;
-    const base = { session_id: 's', transcript_path: '', cwd: ALLOWED, hook_event_name: 'PreToolUse' as const, tool_use_id: 'u' };
-    const out = await hook({ ...base, tool_name: 'Read', tool_input: { file_path: join(SECRET, 'key.txt') } }, 'u', { signal: new AbortController().signal });
-    expect(out).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
-    const ok = await hook({ ...base, tool_name: 'Read', tool_input: { file_path: join(ALLOWED, '.work', 'flow.html') } }, 'u', { signal: new AbortController().signal });
-    expect(ok).toMatchObject({ hookSpecificOutput: { permissionDecision: 'allow' } });
-    expect(await hook({ ...base, tool_name: 'mcp__flowbench__describe', tool_input: {} }, 'u', { signal: new AbortController().signal })).toEqual({});
-    const cb = await o.canUseTool!('Bash', { command: 'ls' }, { signal: new AbortController().signal, toolUseID: 'u' } as never);
-    expect(cb?.behavior).toBe('deny');
+  it('folders: named in the instructions; Claude Code gets only read tools', () => {
+    expect(systemPrompt([ALLOWED])).toContain(ALLOWED);
+    expect(agentOf('claude')!.sessionMeta!({ readDirs: [ALLOWED] })).toEqual({ claudeCode: { options: { tools: ['Read', 'Glob', 'Grep'], settingSources: [] } } });
   });
 });
 
 describe('attachments', () => {
   const doc = example as unknown as WorkflowFile;
-  it('go to Claude as text blocks and images before the message', () => {
+  it('go to the agent as ACP text blocks and images before the message', () => {
     const content = userContent({
       message: 'Build this',
       doc,
@@ -113,7 +99,7 @@ describe('attachments', () => {
     }) as unknown as Array<Record<string, unknown>>;
     expect(content.map((b) => b.type)).toEqual(['text', 'text', 'image', 'text']);
     expect(content[0]!.text).toBe('<attachment name="flow &quot;v2&quot;.html">\nStations: plan, build\n</attachment>');
-    expect(content[2]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'iVBORw0KGgo=' } });
+    expect(content[2]).toEqual({ type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' });
     expect(content[3]!.text).toBe('Build this');
   });
   it('are checked by the server', () => {

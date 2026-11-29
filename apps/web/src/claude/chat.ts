@@ -6,12 +6,12 @@
  * Chats are saved per workflow (keyed by harness name) on the local server, mirrored to
  * localStorage, and restored on load, so a reload of the editor (a Vite full reload when files
  * in the workspace change, a git pull, closing the tab) keeps the conversation, and the next
- * message resumes the same Agent SDK session. The store itself also survives hot updates.
+ * message resumes the same agent session (when the agent, model and instructions are unchanged). The store itself also survives hot updates.
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { currentWorkflow, editor, type EditorState } from '../store/editor';
-import { runTurn as defaultRunTurn, type StudioEvent, type TurnRequest } from './client';
+import { answerPermission as defaultAnswer, runTurn as defaultRunTurn, type PermissionOptionView, type SessionKey, type StudioEvent, type TurnRequest } from './client';
 import { chatBackend, type ChatBackend, type ChatMeta, type SavedChat } from './saved';
 import type { Attachment } from './attach';
 
@@ -37,8 +37,12 @@ export interface ChatMessage {
   error?: string;
   /** The turn changed the workflow (offer Undo). */
   changed?: boolean;
-  /** What the turn cost, as the Agent SDK reports it. */
+  /** What the turn cost, when the agent reports it. */
   costUsd?: number;
+  /** A question from the agent before it runs a tool. */
+  permission?: { id: string; title: string; options: PermissionOptionView[]; answer?: string };
+  /** Short notes from the agent or the server (a refused read, a compaction). */
+  notices?: string[];
   running?: boolean;
 }
 
@@ -50,6 +54,10 @@ export interface ChatState {
   readDirs: string[];
   messages: ChatMessage[];
   sessionId?: string;
+  /** What the agent session was opened with (the server resumes it only if this still matches). */
+  session?: SessionKey;
+  /** The agent the panel runs, from the settings page. */
+  agentName?: string;
   /** The saved chat this is (created on the first message). */
   chatId?: string;
   /** The workflow key it is saved under (harness name). */
@@ -60,7 +68,9 @@ export interface ChatState {
   running: boolean;
   setOpen: (v: boolean) => void;
   setFull: (v: boolean) => void;
-  setAvailable: (v: boolean, readDirs?: string[]) => void;
+  setAvailable: (v: boolean, readDirs?: string[], agentName?: string) => void;
+  /** Answer the agent's question (undefined = cancel). */
+  answer: (id: string, optionId: string | undefined) => Promise<void>;
   /** Load the saved chat of the open workflow (on start, and when another workflow opens). */
   restore: () => Promise<void>;
   openChat: (id: string) => Promise<void>;
@@ -75,7 +85,8 @@ const FULL_KEY = 'flowbench.claude.full';
 
 const READS = new Set(['Read', 'Glob', 'Grep']);
 const LOOKS = new Set(['describe', 'validate', 'list_library', 'list_examples', 'get_example', 'get_schema', 'compile_preview', 'explain_rule', 'diff']);
-export const toolKind = (name: string): ToolKind => (READS.has(name) ? 'read' : LOOKS.has(name) ? 'look' : 'edit');
+export const toolKind = (name: string, acpKind?: string): ToolKind =>
+  READS.has(name) || acpKind === 'read' || acpKind === 'search' ? 'read' : LOOKS.has(name) || (acpKind !== undefined && acpKind !== 'edit') ? 'look' : 'edit';
 
 /** A short line for a tool call: what it did, or why it was refused. */
 export function toolText(e: Extract<StudioEvent, { type: 'tool' }>): string {
@@ -124,7 +135,8 @@ const titleOf = (messages: ChatMessage[]) => (messages.find((m) => m.role === 'y
 /** The key a workflow's chats are saved under: its harness name. */
 export const keyOf = (s: Pick<EditorState, 'doc'>): string => s.doc.harness?.name || 'workflow';
 
-export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runTurn?: typeof defaultRunTurn; backend?: ChatBackend } = {}): StoreApi<ChatState> {
+export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runTurn?: typeof defaultRunTurn; backend?: ChatBackend; answerPermission?: typeof defaultAnswer } = {}): StoreApi<ChatState> {
+  const answerFn = opts.answerPermission ?? defaultAnswer;
   const ed = opts.editorApi ?? editor;
   const run = opts.runTurn ?? defaultRunTurn;
   const backend = opts.backend ?? chatBackend();
@@ -145,9 +157,10 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
         id: s.chatId,
         title: titleOf(s.messages),
         ...(s.sessionId ? { sessionId: s.sessionId } : {}),
+        ...(s.session ? { session: s.session } : {}),
         createdAt: s.createdAt ?? Date.now(),
         updatedAt: Date.now(),
-        messages: s.messages.map((m) => ({ ...m, running: false })),
+        messages: s.messages.map((m) => ({ ...m, running: false, ...(m.permission && !m.permission.answer ? { permission: { ...m.permission, answer: '(not answered)' } } : {}) })),
       };
       const previous = s.chatKey && s.chatKey !== key ? s.chatKey : undefined;
       set({ chatKey: key });
@@ -162,6 +175,7 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
       set({
         messages,
         sessionId: c?.sessionId,
+        session: c?.session,
         chatId: c?.id,
         chatKey: key,
         createdAt: c?.createdAt,
@@ -185,7 +199,11 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
         setPref(FULL_KEY, full ? 'full' : 'side');
         set({ full });
       },
-      setAvailable: (available, readDirs = []) => set({ available, readDirs }),
+      setAvailable: (available, readDirs = [], agentName) => set({ available, readDirs, ...(agentName ? { agentName } : {}) }),
+      answer: async (id, optionId) => {
+        set((s) => ({ messages: s.messages.map((m) => (m.permission?.id === id ? { ...m, permission: { ...m.permission, answer: optionId ?? '(cancelled)' } } : m)) }));
+        await answerFn(id, optionId).catch(() => undefined);
+      },
       restore: async () => {
         if (get().running) return;
         const key = keyOf(ed().getState());
@@ -205,7 +223,7 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
       reset: async () => {
         abort?.abort();
         const key = keyOf(ed().getState());
-        set({ messages: [], sessionId: undefined, chatId: undefined, createdAt: undefined, running: false });
+        set({ messages: [], sessionId: undefined, session: undefined, chatId: undefined, createdAt: undefined, running: false });
         await backend.setCurrent(key, null).catch(() => undefined);
       },
       send: async (text, attachments = []) => {
@@ -218,7 +236,7 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
         const req: TurnRequest = {
           message: msg,
           doc: st.doc,
-          ...(get().sessionId ? { sessionId: get().sessionId } : {}),
+          ...(get().sessionId && get().session ? { resume: { sessionId: get().sessionId!, key: get().session! } } : {}),
           context: { workflow: currentWorkflow(st), selection: sel },
           ...(attachments.length ? { attachments } : {}),
         };
@@ -234,18 +252,23 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
         abort = new AbortController();
         const onEvent = (e: StudioEvent) => {
           if (e.type === 'session') {
-            set({ sessionId: e.id });
+            set({ sessionId: e.id, session: { agent: e.agent, ...(e.model ? { model: e.model } : {}), cwd: e.cwd, instructions: e.instructions } });
             void save().catch(() => undefined);
           } else if (e.type === 'text') patchLast((m) => ({ ...m, text: m.text + e.text }));
           else if (e.type === 'tool')
             patchLast((m) => ({
               ...m,
-              tools: [...m.tools, { id: e.id, name: e.name, ok: e.ok, text: toolText(e), kind: toolKind(e.name), ...(e.errors !== undefined ? { errors: e.errors } : e.valid ? { errors: 0 } : {}) }],
+              tools: [...m.tools, { id: e.id, name: e.name, ok: e.ok, text: toolText(e), kind: toolKind(e.name, e.kind), ...(e.errors !== undefined ? { errors: e.errors } : e.valid ? { errors: 0 } : {}) }],
             }));
           else if (e.type === 'doc') {
             ed().getState().applyAgent(e.doc, turn);
             patchLast((m) => ({ ...m, changed: true }));
-          } else if (e.type === 'done') patchLast((m) => ({ ...m, running: false, ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.ok ? {} : { error: e.error ?? 'Claude stopped.' }) }));
+          } else if (e.type === 'permission') patchLast((m) => ({ ...m, permission: { id: e.id, title: e.title, options: e.options } }));
+          else if (e.type === 'permission-done') patchLast((m) => (m.permission?.id === e.id && !m.permission.answer ? { ...m, permission: { ...m.permission, answer: e.optionId ?? '(cancelled)' } } : m));
+          else if (e.type === 'usage') {
+            if (e.costUsd !== undefined) patchLast((m) => ({ ...m, costUsd: e.costUsd }));
+          } else if (e.type === 'notice') patchLast((m) => ({ ...m, notices: [...(m.notices ?? []), e.text] }));
+          else if (e.type === 'done') patchLast((m) => ({ ...m, running: false, ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.ok ? {} : { error: e.error ?? 'The agent stopped.' }) }));
         };
         try {
           await run(req, onEvent, abort.signal);

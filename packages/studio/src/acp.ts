@@ -1,0 +1,321 @@
+/**
+ * One turn of the panel as an Agent Client Protocol client. The local server starts the chosen
+ * agent (agents.ts) over stdio, initializes it, opens or resumes a session with the flowbench
+ * tools as an MCP server, sends the person's message, and maps the agent's updates to panel
+ * events. Nothing here is specific to one agent.
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { Readable, Writable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
+import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type ContentBlock, type InitializeResponse, type McpServer, type NewSessionRequest, type NewSessionResponse, type SessionConfigOption, type SessionNotification, type Stream, type ToolCallUpdate } from '@agentclientprotocol/sdk';
+import type { AgentLaunch, AgentSpec } from './agents.js';
+import type { StudioEvent } from './events.js';
+import { readGuard } from './paths.js';
+
+export const BRIDGE = fileURLToPath(new URL('../bin/mcp-bridge.mjs', import.meta.url));
+
+/** What a session was opened with; a stored session resumes only when all of it matches. */
+export interface SessionKey {
+  agent: string;
+  model?: string;
+  cwd: string;
+  /** Hash of the instructions and the readable folders. */
+  instructions: string;
+}
+
+export const sameKey = (a: SessionKey | undefined, b: SessionKey): boolean =>
+  !!a && a.agent === b.agent && (a.model ?? '') === (b.model ?? '') && a.cwd === b.cwd && a.instructions === b.instructions;
+
+export const hashOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+export interface AcpTurn {
+  agent: AgentSpec;
+  /** Model value from the agent's own model option; default the agent's default. */
+  model?: string;
+  cwd: string;
+  readDirs: string[];
+  instructions: string;
+  /** The message as ACP content (attachments first). */
+  prompt: ContentBlock[];
+  /** A session to continue (with what it was opened with). */
+  resume?: { sessionId: string; key: SessionKey };
+  /** Where the flowbench tools are served for this turn. */
+  mcpUrl: string;
+  emit: (e: StudioEvent) => void;
+  /** Unique per turn; prefixes permission ids. */
+  turnId?: string;
+  /** Ask the person; resolves with the chosen optionId, or undefined (cancelled). */
+  askPermission: (id: string) => Promise<string | undefined>;
+  signal?: AbortSignal;
+  /** For tests: an in-process agent instead of a process. */
+  connect?: (app: ClientApp) => { agent: ClientContext; close: () => void };
+}
+
+/** Start the agent process and wrap its stdio as an ACP stream. */
+export function startAgent(l: AgentLaunch, cwd: string): { proc: ChildProcess; stream: Stream } {
+  const proc = spawn(l.command, l.args, { cwd, shell: l.shell ?? false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: process.env });
+  const stream = ndJsonStream(Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(proc.stdout!) as unknown as ReadableStream<Uint8Array>);
+  return { proc, stream };
+}
+
+/** The model option an agent offers (category "model"), as {current, options}. */
+export function modelOption(opts: SessionConfigOption[] | null | undefined): { id: string; current: string; options: Array<{ value: string; name: string; description?: string }> } | null {
+  const o = (opts ?? []).find((x) => x.category === 'model' && x.type === 'select');
+  if (!o || o.type !== 'select') return null;
+  const flat: Array<{ value: string; name: string; description?: string }> = [];
+  for (const item of o.options as Array<Record<string, unknown>>) {
+    if (Array.isArray(item.options)) for (const g of item.options as Array<{ value: string; name: string; description?: string | null }>) flat.push({ value: g.value, name: g.name, ...(g.description ? { description: g.description } : {}) });
+    else flat.push({ value: String(item.value), name: String(item.name), ...(item.description ? { description: String(item.description) } : {}) });
+  }
+  return { id: o.id, current: o.currentValue, options: flat };
+}
+
+const textOf = (c: unknown): string => {
+  const b = c as { type?: string; text?: string };
+  return b?.type === 'text' && typeof b.text === 'string' ? b.text : '';
+};
+
+/** Paths a tool call says it touches (ACP locations, or common raw input fields). */
+function pathsOf(t: ToolCallUpdate): string[] {
+  const out = (t.locations ?? []).map((l) => l.path);
+  const raw = (t.rawInput ?? {}) as Record<string, unknown>;
+  for (const k of ['file_path', 'path', 'absolute_path', 'dir_path']) if (typeof raw[k] === 'string') out.push(raw[k] as string);
+  return out;
+}
+
+const isFlowbench = (t: ToolCallUpdate): boolean => /flowbench/.test(`${t.title ?? ''} ${(t as { name?: string }).name ?? ''} ${JSON.stringify(t._meta ?? {})}`);
+
+export function friendlyError(e: unknown, agent: AgentSpec): string {
+  const err = e as { code?: number; message?: string; data?: unknown };
+  const msg = String(err?.message ?? e);
+  if (err?.code === -32000 || /auth|login|sign in|credential|api key|unauthor/i.test(msg)) {
+    return `${agent.name} is not signed in. Run \`${agent.login}\` in a terminal (or set ${agent.apiKeyEnv.join(' or ')}), then try again. (${msg})`;
+  }
+  if (/ENOENT|not recognized|cannot find/i.test(msg)) return `${agent.name} could not be started. Install it with: ${agent.install}`;
+  return msg;
+}
+
+/** Initialize; returns the agent's capabilities. */
+async function initialize(agent: ClientContext): Promise<InitializeResponse> {
+  return agent.request(methods.agent.initialize, {
+    protocolVersion: PROTOCOL_VERSION,
+    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+    clientInfo: { name: 'flowbench-editor', version: '0.2.0' },
+  });
+}
+
+/** The flowbench tools as the agent can take them: HTTP if it can, else the stdio bridge. */
+export function mcpServerFor(init: InitializeResponse, url: string): McpServer {
+  if (init.agentCapabilities?.mcpCapabilities?.http) return { type: 'http', name: 'flowbench', url, headers: [] };
+  return { name: 'flowbench', command: process.execPath, args: [BRIDGE, url], env: [] };
+}
+
+/** Run one turn. Resolves after the `done` event. */
+export async function runAcpTurn(t: AcpTurn): Promise<void> {
+  const { emit } = t;
+  const launch = t.connect ? null : t.agent.launch();
+  if (!t.connect && !launch) {
+    emit({ type: 'done', ok: false, error: `${t.agent.name} is not installed on this machine. Install it with: ${t.agent.install}` });
+    return;
+  }
+  const guard = readGuard(t.readDirs, t.cwd);
+  let sessionId: string | undefined;
+  let replaying = false;
+  let permN = 0;
+  let lastCost: number | undefined;
+  let costAtStart: number | undefined;
+  const toolLines = new Map<string, { name: string; kind?: string }>();
+
+  const app = client({ name: 'flowbench-editor' })
+    .onNotification(methods.client.session.update, ({ params }: { params: SessionNotification }) => {
+      if (replaying || params.sessionId !== sessionId) return;
+      const u = params.update as Record<string, unknown> & { sessionUpdate: string };
+      switch (u.sessionUpdate) {
+        case 'agent_message_chunk':
+          if (textOf(u.content)) emit({ type: 'text', text: textOf(u.content) });
+          break;
+        case 'tool_call':
+        case 'tool_call_update': {
+          const c = u as unknown as ToolCallUpdate;
+          if (isFlowbench(c)) break; // the flowbench tools report themselves, with their checks
+          const seen = toolLines.get(c.toolCallId) ?? { name: c.title ?? 'tool', ...(c.kind ? { kind: c.kind } : {}) };
+          if (c.title) seen.name = c.title;
+          if (c.kind) seen.kind = c.kind;
+          toolLines.set(c.toolCallId, seen);
+          if (c.status === 'completed' || c.status === 'failed') {
+            emit({ type: 'tool', id: `a-${c.toolCallId}`, name: seen.name, ok: c.status === 'completed', ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: seen.name } : { error: 'failed' }) });
+          }
+          break;
+        }
+        case 'usage_update': {
+          const cost = (u.cost as { amount?: number; currency?: string } | undefined) ?? undefined;
+          if (cost?.amount !== undefined && (cost.currency ?? 'USD') === 'USD') {
+            costAtStart ??= cost.amount;
+            lastCost = cost.amount;
+          }
+          emit({ type: 'usage', ...(lastCost !== undefined ? { costUsd: lastCost } : {}), ...(typeof u.used === 'number' ? { used: u.used } : {}), ...(typeof u.size === 'number' ? { size: u.size } : {}) });
+          break;
+        }
+        case 'notice':
+          if (typeof u.message === 'string') emit({ type: 'notice', text: u.message });
+          break;
+        default:
+          break;
+      }
+    })
+    .onRequest(methods.client.session.requestPermission, async ({ params }) => {
+      const call = params.toolCall;
+      const allow = params.options.find((o) => o.kind === 'allow_once') ?? params.options.find((o) => o.kind.startsWith('allow'));
+      const reject = params.options.find((o) => o.kind === 'reject_once') ?? params.options.find((o) => o.kind.startsWith('reject'));
+      // The flowbench tools only touch the open workflow (and Undo takes them back).
+      if (isFlowbench(call) && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
+      // Reads: inside the open folders only.
+      if ((call.kind === 'read' || call.kind === 'search') && reject) {
+        const paths = pathsOf(call);
+        const ok = paths.length > 0 && paths.every((p) => guard.check('Read', { file_path: p }).behavior === 'allow');
+        if (ok && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
+        if (!ok) {
+          emit({ type: 'notice', text: `Refused a read outside the open folders${paths.length ? `: ${paths.join(', ')}` : ''}.` });
+          return { outcome: { outcome: 'selected' as const, optionId: reject.optionId } };
+        }
+      }
+      // Anything else: the person decides in the panel.
+      const id = `${t.turnId ?? 't'}-${++permN}`;
+      emit({ type: 'permission', id, title: call.title ?? 'A tool', ...(call.kind ? { kind: call.kind } : {}), options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })) });
+      const choice = await t.askPermission(id);
+      emit({ type: 'permission-done', id, ...(choice ? { optionId: choice } : {}) });
+      return choice ? { outcome: { outcome: 'selected' as const, optionId: choice } } : { outcome: { outcome: 'cancelled' as const } };
+    });
+
+  let proc: ChildProcess | undefined;
+  let stderr = '';
+  let close: () => void;
+  let agentCx: ClientContext;
+  if (t.connect) {
+    const c = t.connect(app);
+    agentCx = c.agent;
+    close = c.close;
+  } else {
+    const started = startAgent(launch!, t.cwd);
+    proc = started.proc;
+    proc.stderr!.on('data', (d: Buffer) => {
+      stderr = (stderr + d.toString('utf8')).slice(-4000);
+    });
+    const conn = app.connect(started.stream);
+    agentCx = conn.agent;
+    close = () => {
+      conn.close();
+      proc?.kill();
+    };
+  }
+
+  let cancelled = false;
+  const onAbort = () => {
+    cancelled = true;
+    if (sessionId) void agentCx.request(methods.agent.session.cancel as never, { sessionId } as never).catch(() => undefined);
+    setTimeout(close, 1500);
+  };
+  t.signal?.addEventListener('abort', onAbort);
+  const exited = new Promise<never>((_, reject) => proc?.on('exit', (code) => reject(new Error(`${t.agent.name} stopped (exit ${code}).${stderr.trim() ? ` ${stderr.trim().split('\n').slice(-3).join(' ')}` : ''}`))));
+  const race = <T,>(p: Promise<T>) => (proc ? Promise.race([p, exited]) : p);
+
+  try {
+    const init = await race(initialize(agentCx));
+    const caps = init.agentCapabilities ?? {};
+    const mcpServers = [mcpServerFor(init, t.mcpUrl)];
+    const meta = t.agent.sessionMeta?.({ readDirs: t.readDirs });
+    const extraDirs = t.readDirs.filter((d) => d !== t.cwd);
+    const systemPrompt = caps.sessionCapabilities?.systemPrompt ? { mode: 'append', content: [{ type: 'text' as const, text: t.instructions }] } : undefined;
+    const key: SessionKey = { agent: t.agent.id, ...(t.model ? { model: t.model } : {}), cwd: t.cwd, instructions: hashOf(t.instructions + '\n' + t.readDirs.join('\n')) };
+    const base = { cwd: t.cwd, mcpServers, ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}), ...(systemPrompt ? { systemPrompt } : {}), ...(meta ? { _meta: meta } : {}) };
+
+    let configOptions: SessionConfigOption[] | null | undefined;
+    let resumed = false;
+    if (t.resume && sameKey(t.resume.key, key)) {
+      try {
+        if (caps.sessionCapabilities?.resume) {
+          const r = await race(agentCx.request(methods.agent.session.resume, { sessionId: t.resume.sessionId, ...base }));
+          sessionId = t.resume.sessionId;
+          configOptions = (r as { configOptions?: SessionConfigOption[] | null }).configOptions;
+          resumed = true;
+        } else if (caps.loadSession) {
+          replaying = true; // session/load replays the history as updates: the panel has it already
+          sessionId = t.resume.sessionId;
+          const r = await race(agentCx.request(methods.agent.session.load, { sessionId: t.resume.sessionId, ...base }));
+          configOptions = (r as { configOptions?: SessionConfigOption[] | null } | undefined)?.configOptions;
+          resumed = true;
+        }
+      } catch {
+        sessionId = undefined; // fall back to a fresh session, once
+      } finally {
+        replaying = false;
+      }
+    }
+    if (!resumed) {
+      const r = (await race(agentCx.request(methods.agent.session.new, base as NewSessionRequest))) as NewSessionResponse;
+      sessionId = r.sessionId;
+      configOptions = r.configOptions;
+    }
+    const model = modelOption(configOptions);
+    if (t.model && model && model.current !== t.model && model.options.some((o) => o.value === t.model)) {
+      await race(agentCx.request(methods.agent.session.setConfigOption, { sessionId: sessionId!, configId: model.id, value: t.model }));
+    }
+    emit({ type: 'session', id: sessionId!, agent: t.agent.id, ...(t.model ? { model: t.model } : {}), cwd: t.cwd, instructions: key.instructions, resumed });
+
+    // Agents without a system prompt option get the instructions with the first message.
+    const given = caps.promptCapabilities?.image ? t.prompt : t.prompt.map((b): ContentBlock => (b.type === 'image' ? { type: 'text', text: '(An image was attached, but this agent does not take images.)' } : b));
+    const prompt: ContentBlock[] = !systemPrompt && !resumed ? [{ type: 'text', text: `<instructions>\n${t.instructions}\n</instructions>` }, ...given] : given;
+    const done = await race(agentCx.request(methods.agent.session.prompt, { sessionId: sessionId!, prompt }));
+    const turnCost = lastCost !== undefined && costAtStart !== undefined && lastCost >= costAtStart ? lastCost - (resumed ? costAtStart : 0) : lastCost;
+    const ok = done.stopReason === 'end_turn' || done.stopReason === 'max_tokens' || done.stopReason === 'max_turn_requests';
+    emit({
+      type: 'done',
+      ok: ok && !cancelled,
+      stopReason: done.stopReason,
+      ...(turnCost !== undefined ? { costUsd: turnCost } : {}),
+      ...(cancelled || done.stopReason === 'cancelled' ? { error: 'Stopped.' } : done.stopReason === 'refusal' ? { error: 'The agent declined this request.' } : {}),
+    });
+  } catch (e) {
+    emit({ type: 'done', ok: false, error: cancelled ? 'Stopped.' : friendlyError(e, t.agent) });
+  } finally {
+    t.signal?.removeEventListener('abort', onAbort);
+    close();
+  }
+}
+
+/** Start the agent, open a session, read its sign-in and models, close it. Spends no tokens. */
+export async function probeAgent(agent: AgentSpec, cwd: string, connect?: AcpTurn['connect']): Promise<{ ok: true; version?: string; models: ReturnType<typeof modelOption>; authMethods: string[] } | { ok: false; error: string }> {
+  const launch = connect ? null : agent.launch();
+  if (!connect && !launch) return { ok: false, error: `${agent.name} is not installed. Install it with: ${agent.install}` };
+  const app = client({ name: 'flowbench-editor' }).onNotification(methods.client.session.update, () => undefined);
+  let proc: ChildProcess | undefined;
+  let close: () => void;
+  let cx: ClientContext;
+  if (connect) {
+    const c = connect(app);
+    cx = c.agent;
+    close = c.close;
+  } else {
+    const s = startAgent(launch!, cwd);
+    proc = s.proc;
+    const conn = app.connect(s.stream);
+    cx = conn.agent;
+    close = () => {
+      conn.close();
+      proc?.kill();
+    };
+  }
+  const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`${agent.name} did not answer within 60 seconds.`)), 60_000));
+  try {
+    const init = await Promise.race([initialize(cx), timeout]);
+    const r = await Promise.race([cx.request(methods.agent.session.new, { cwd, mcpServers: [], ...(agent.sessionMeta ? { _meta: agent.sessionMeta({ readDirs: [] }) } : {}) }), timeout]);
+    const models = modelOption(r.configOptions);
+    const v = init.agentInfo?.version;
+    return { ok: true, ...(v ? { version: v } : {}), models, authMethods: (init.authMethods ?? []).map((m) => m.name) };
+  } catch (e) {
+    return { ok: false, error: friendlyError(e, agent) };
+  } finally {
+    close();
+  }
+}

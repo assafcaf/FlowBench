@@ -17,7 +17,7 @@ function setup(backend = memoryBackend(), ed = createEditor(exampleDoc())) {
     backend,
     runTurn: async (req, on) => {
       sent.push(req);
-      on({ type: 'session', id: req.sessionId ?? `s${sent.length}` });
+      on({ type: 'session', id: req.resume?.sessionId ?? `s${sent.length}`, agent: 'claude', cwd: '/tmp', instructions: 'h', resumed: !!req.resume });
       on({ type: 'tool', id: 't1', name: 'describe', ok: true, valid: true });
       on({ type: 'tool', id: 't2', name: 'add_step', ok: true, did: 'Added step "x".', valid: false, errors: 2 });
       on({ type: 'tool', id: 't3', name: 'connect', ok: true, did: 'Connected.', valid: true });
@@ -45,7 +45,7 @@ describe('saved chats', () => {
     expect(s.messages.every((m) => !m.running)).toBe(true);
     expect(s.sessionId).toBe('s1');
     await b.chat.getState().send('And another');
-    expect(b.sent[0]!.sessionId).toBe('s1');
+    expect(b.sent[0]!.resume?.sessionId).toBe('s1');
     expect(b.chat.getState().messages).toHaveLength(4);
     expect(b.chat.getState().messages.map((m) => m.id)).toEqual([1, 2, 3, 4]); // ids continue
   });
@@ -62,7 +62,7 @@ describe('saved chats', () => {
     expect(reloaded.chat.getState().messages).toEqual([]); // New chat survives a reload too
 
     await a.chat.getState().send('Second chat');
-    expect(a.sent.at(-1)!.sessionId).toBeUndefined();
+    expect(a.sent.at(-1)!.resume?.sessionId).toBeUndefined();
     expect(a.chat.getState().history.map((h) => h.title)).toEqual(['Second chat', 'First chat']);
     await a.chat.getState().openChat(first);
     expect(a.chat.getState()).toMatchObject({ chatId: first, sessionId: 's1' });
@@ -76,7 +76,7 @@ describe('saved chats', () => {
       editorApi: () => ed,
       backend,
       runTurn: async (req, on) => {
-        on({ type: 'session', id: 's1' });
+        on({ type: 'session', id: 's1', agent: 'claude', cwd: '/tmp', instructions: 'h', resumed: false });
         on({ type: 'doc', doc: { ...req.doc, harness: { ...req.doc.harness, name: 'pad' } } });
         on({ type: 'done', ok: true });
       },

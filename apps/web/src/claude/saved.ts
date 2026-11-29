@@ -8,6 +8,8 @@ export interface SavedChat {
   id: string;
   title: string;
   sessionId?: string;
+  /** What the agent session was opened with (agent, model, folder, instructions hash). */
+  session?: { agent: string; model?: string; cwd: string; instructions: string };
   createdAt: number;
   updatedAt: number;
   messages: unknown[];

@@ -1,0 +1,21 @@
+/** What the local server streams to the panel for one turn (NDJSON, one event per line). */
+import type { WorkflowFile } from '@flowbench/schema';
+
+export interface PermissionOptionView {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+export type StudioEvent =
+  /** The agent session this turn runs in, and what it was started with (the resume guard). */
+  | { type: 'session'; id: string; agent: string; model?: string; cwd: string; instructions: string; resumed: boolean }
+  | { type: 'text'; text: string }
+  | { type: 'tool'; id: string; name: string; ok: boolean; did?: string; error?: string; errors?: number; warnings?: number; valid?: boolean; kind?: string; running?: boolean }
+  | { type: 'doc'; doc: WorkflowFile }
+  /** The agent asks before a tool runs; answer with POST /permission. */
+  | { type: 'permission'; id: string; title: string; kind?: string; options: PermissionOptionView[] }
+  | { type: 'permission-done'; id: string; optionId?: string }
+  | { type: 'usage'; costUsd?: number; used?: number; size?: number }
+  | { type: 'notice'; text: string }
+  | { type: 'done'; ok: boolean; error?: string; costUsd?: number; stopReason?: string };

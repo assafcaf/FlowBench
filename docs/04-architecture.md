@@ -15,7 +15,7 @@ npm workspaces, TypeScript strict, ESM, Node >= 20.
 | `packages/kit` · @flowbench/kit | core (bundled into dress.mjs only) | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`) |
 | `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; the only package that touches disk |
 | `packages/mcp` · @flowbench/mcp | schema, core, kit, cli, @modelcontextprotocol/sdk, zod | stdio MCP server (bin `flowbench-mcp`, esbuild → `dist/server.js`): tools that read, edit, validate, compile-preview and diff a workflow file (§11) |
-| `packages/studio` · @flowbench/studio | mcp, schema, @anthropic-ai/claude-agent-sdk, zod | the Claude panel's server (§11.3), a connect middleware the web app's Vite dev server loads |
+| `packages/studio` · @flowbench/studio | mcp, schema, @agentclientprotocol/sdk, @agentclientprotocol/claude-agent-acp, @modelcontextprotocol/sdk, zod | the agent panel's server (§11.3): an ACP client, a connect middleware the web app's Vite dev server loads |
 | `apps/web` · @flowbench/web | schema, core, kit, @xyflow/react, zustand, fflate | the app; core runs in the browser |
 | `fixtures/` | — | `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
 | `tests/e2e/` | cli, kit | dress e2e on throwaway git repos; Playwright for the web app |
@@ -366,21 +366,28 @@ scripted build over an in-memory transport with the CLI hash check (`test/e2e.te
 copies (`test/skill.test.ts`), and the web app opening the built file
 (`apps/web/test/editor/mcp-open.test.ts`). Registration: `docs/mcp.example.json`.
 
-3. **Claude panel in the editor** `packages/studio` + `apps/web/src/claude/`. The Vite dev server
-   (`apps/web/vite.config.ts`, plugin `flowbench-claude-panel`, `apply: serve`) loads
-   `@flowbench/studio` through `ssrLoadModule` on the first request under `/__flowbench/claude`:
-   `GET /status` → `{ok, version}`; `POST /turn` with `{message, doc, sessionId?, context?}` → NDJSON
-   `StudioEvent`s: `session`, `text` (streamed deltas), `tool` (one line per call: `did` or `error`,
-   checks), `doc` (the whole workflow after each successful edit), `done`. Only loopback clients are
-   served; closing the request aborts the turn. Each turn is one Agent SDK `query` with `tools: []`
-   (no built-ins), the flowbench tools as an in-process SDK MCP server (`allowedTools:
-   mcp__flowbench__*`, `permissionMode: dontAsk`), `settingSources: []`, a system prompt that holds
-   the skill and `reference.md`, and `resume` for the conversation. The tools run on a `DocStore`
-   (`packages/mcp/src/tools.ts`; files by default) that holds the browser's document in memory; `diff`
-   (disk only) is left out. In the browser, `chat.ts` sends the doc, the open workflow and the
-   selection, and applies each `doc` event with `applyAgent(doc, turn)`, which folds a turn into one
-   undo step. Tests: `packages/studio/test/studio.test.ts` (tools on the memory store, event mapping
-   with a fake `query`, the HTTP middleware) and `apps/web/test/claude/chat.test.ts`.
+3. **Agent panel in the editor** `packages/studio` + `apps/web/src/claude/` + `apps/web/src/settings/`.
+   The Vite dev server (`apps/web/vite.config.ts`, plugin `flowbench-claude-panel`) loads
+   `@flowbench/studio` through `ssrLoadModule` on the first request under `/__flowbench/claude`. The
+   server is an **Agent Client Protocol** client (`@agentclientprotocol/sdk` 2.12.0, ACP v1): per turn it
+   starts the agent chosen on Settings · Agent over stdio (`agents.ts`: Claude Code through
+   `@agentclientprotocol/claude-agent-acp`, Codex through `codex-acp`, Gemini CLI with `--acp`),
+   `initialize`s, then `session/resume` (or `session/load`, replay ignored) when the stored session key —
+   agent, model, folder, hash of instructions + readable folders — still matches, else `session/new`; sets
+   the model through the agent's `category: "model"` config option; sends the message (attachments as
+   text/image blocks; instructions as `systemPrompt` when the agent supports it, else ahead of the first
+   message) with `session/prompt`. The flowbench tools reach the agent as an MCP server bound to the open
+   document: Streamable HTTP at `/__flowbench/claude/mcp/<turn token>` (stateless), or the stdio relay
+   `packages/studio/bin/mcp-bridge.mjs` for agents without HTTP MCP. `session/update` maps to panel
+   events (`agent_message_chunk` → text, `tool_call(_update)` → tool lines, `usage_update` → cost);
+   `session/request_permission` is answered automatically for the flowbench tools and for reads inside
+   FLOWBENCH_READ_DIRS (`paths.ts` guard), and otherwise asked in the panel (`POST /permission`). Agent
+   specifics live only in `agents.ts` (e.g. Claude Code gets `_meta.claudeCode.options` with no tools or
+   read-only tools and no settings). Settings: `GET /agents` (installed? API-key env names), `PUT /config`
+   (`.flowbench/config.json`), `POST /agents/test` (initialize + session/new, models, no tokens). Tests:
+   `packages/studio/test/acp.test.ts` (a fake in-process ACP agent: mapping, MCP over HTTP and the
+   bridge, permissions, resume guard, routes), `paths.test.ts`, `chats.test.ts`, `live.test.ts`
+   (`FLOWBENCH_LIVE=claude`, real agents), and `apps/web/test/claude/*`.
 
 ## 12 · Stack and sources
 

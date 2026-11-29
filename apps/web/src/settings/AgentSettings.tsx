@@ -1,0 +1,189 @@
+/**
+ * Settings · Agent (#/settings): which AI agent the panel runs and with which model. Agents are
+ * the ones FlowBench can drive over ACP; each shows whether it is installed here, how it signs in
+ * (its own subscription login, or an API key already in the environment), and its models, read
+ * from the agent itself by "Test". FlowBench never asks for or stores keys.
+ */
+import { useEffect, useState } from 'react';
+import { Button } from '../ui/controls';
+import { chatStore } from '../claude/chat';
+import { claudeStatus } from '../claude/client';
+import { cacheModels, cachedModels, loadAgents, saveConfig, testAgent, type AgentId, type AgentStatus, type ModelChoice, type PanelConfig, type TestResult } from '../claude/agents';
+
+type Load = { state: 'loading' } | { state: 'off' } | { state: 'ready'; agents: AgentStatus[]; saved: PanelConfig };
+
+function AgentCard({
+  a,
+  chosen,
+  model,
+  models,
+  test,
+  testing,
+  onChoose,
+  onModel,
+  onTest,
+}: {
+  a: AgentStatus;
+  chosen: boolean;
+  model: string | undefined;
+  models: ModelChoice[] | undefined;
+  test: TestResult | undefined;
+  testing: boolean;
+  onChoose: () => void;
+  onModel: (m: string | undefined) => void;
+  onTest: () => void;
+}) {
+  return (
+    <section className={`fb-agent${chosen ? ' is-on' : ''}${a.installed ? '' : ' is-missing'}`} aria-label={a.name}>
+      <label className="x-pick">
+        <input type="radio" name="agent" checked={chosen} disabled={!a.installed} onChange={onChoose} />
+        <span className="x-name">{a.name}</span>
+        <span className="x-vendor">{a.vendor}</span>
+        <span className={`x-state ${a.installed ? 'is-ok' : 'is-off'}`}>{a.installed ? 'Installed' : 'Not installed'}</span>
+      </label>
+      <dl className="fb-dl">
+        <dt>Sign-in</dt>
+        <dd>
+          {a.subscription}. To sign in with a subscription, run <code>{a.login}</code> in a terminal once.
+          {a.apiKeys.length ? (
+            <>
+              {' '}
+              An API key is set for the editor (<code>{a.apiKeys.join(', ')}</code>), so the agent may use it instead.
+            </>
+          ) : null}
+        </dd>
+        {!a.installed ? (
+          <>
+            <dt>Install</dt>
+            <dd>
+              <code>{a.install}</code>, then reload this page.
+            </dd>
+          </>
+        ) : null}
+        <dt>Model</dt>
+        <dd>
+          {models?.length ? (
+            <select className="fb-input" value={model ?? ''} onChange={(e) => onModel(e.target.value || undefined)} aria-label={`${a.name} model`}>
+              <option value="">The agent's default</option>
+              {models.map((m) => (
+                <option key={m.value} value={m.value}>
+                  {m.name}
+                  {m.description ? ` · ${m.description}` : ''}
+                </option>
+              ))}
+            </select>
+          ) : (
+            <span className="x-h">{model ? <code>{model}</code> : "The agent's default"}. Press Test to load the models this agent offers you.</span>
+          )}
+        </dd>
+      </dl>
+      <div className="x-acts">
+        <Button small disabled={!a.installed || testing} onClick={onTest} title="Start the agent, open a session and read its models. Uses no tokens.">
+          {testing ? 'Testing…' : 'Test'}
+        </Button>
+        {test ? (
+          test.ok ? (
+            <span className="x-ok" role="status">
+              ✓ Works{test.version ? ` (version ${test.version})` : ''}{test.models ? `, ${test.models.options.length} models` : ''}.
+            </span>
+          ) : (
+            <span className="x-err" role="alert">
+              ✕ {test.error}
+            </span>
+          )
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+export function AgentSettings() {
+  const [load, setLoad] = useState<Load>({ state: 'loading' });
+  const [draft, setDraft] = useState<PanelConfig | null>(null);
+  const [models, setModels] = useState(cachedModels);
+  const [tests, setTests] = useState<Partial<Record<AgentId, TestResult>>>({});
+  const [testing, setTesting] = useState<AgentId | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    loadAgents()
+      .then((r) => {
+        setLoad({ state: 'ready', agents: r.agents, saved: r.config });
+        setDraft(r.config);
+      })
+      .catch(() => setLoad({ state: 'off' }));
+  }, []);
+
+  if (load.state === 'loading') return <div className="fb-mount fb-settings"><p className="x-h">Looking for agents on this machine…</p></div>;
+  if (load.state === 'off' || !draft)
+    return (
+      <div className="fb-mount fb-settings">
+        <p>The agent settings need the local server. Start the editor with <code>npm run dev</code>.</p>
+      </div>
+    );
+
+  const changed = JSON.stringify(draft) !== JSON.stringify(load.saved);
+  const test = async (id: AgentId) => {
+    setTesting(id);
+    try {
+      const r = await testAgent(id);
+      setTests((t) => ({ ...t, [id]: r }));
+      if (r.ok && r.models) {
+        cacheModels(id, r.models.options);
+        setModels(cachedModels());
+      }
+    } catch (e) {
+      setTests((t) => ({ ...t, [id]: { ok: false, error: (e as Error).message } }));
+    } finally {
+      setTesting(null);
+    }
+  };
+  const save = async () => {
+    try {
+      const saved = await saveConfig(draft);
+      setLoad({ ...load, saved });
+      setDraft(saved);
+      setNote('Saved. The next message in the panel uses this agent; a chat with another agent or model starts a new session.');
+      const s = await claudeStatus();
+      chatStore().getState().setAvailable(s.available, s.readDirs, s.agentName ? `${s.agentName}${s.model ? ` · ${s.model}` : ''}` : undefined);
+    } catch (e) {
+      setNote(`Not saved: ${(e as Error).message}`);
+    }
+  };
+
+  return (
+    <div className="fb-mount fb-settings">
+      <p className="x-lede">
+        The agent panel runs one of these AI coding agents on this machine, through the Agent Client Protocol. Each uses its own sign-in, so the work counts against that subscription (or API key).
+        Pick one, test it, and choose a model.
+      </p>
+      {load.agents.map((a) => (
+        <AgentCard
+          key={a.id}
+          a={a}
+          chosen={draft.agent === a.id}
+          model={draft.models[a.id]}
+          models={models[a.id]}
+          test={tests[a.id]}
+          testing={testing === a.id}
+          onChoose={() => setDraft({ ...draft, agent: a.id })}
+          onModel={(m) => {
+            const next = { ...draft.models };
+            if (m) next[a.id] = m;
+            else delete next[a.id];
+            setDraft({ ...draft, models: next });
+          }}
+          onTest={() => void test(a.id)}
+        />
+      ))}
+      <div className="x-save">
+        <Button kind="primary" disabled={!changed} onClick={() => void save()}>
+          Save
+        </Button>
+        {changed ? <span className="x-h">Unsaved changes</span> : null}
+        {note ? <span className="x-h" role="status">{note}</span> : null}
+      </div>
+      <p className="x-h">Saved on this machine in <code>.flowbench/config.json</code> (not committed). No keys or tokens are stored.</p>
+    </div>
+  );
+}

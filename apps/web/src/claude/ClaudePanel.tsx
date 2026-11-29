@@ -1,5 +1,6 @@
 /**
- * The Claude panel: a chat beside the canvas. Claude works on the open workflow with the
+ * The agent panel: a chat beside the canvas. The agent chosen on the settings page (Claude Code,
+ * Codex, Gemini CLI, over ACP) works on the open workflow with the
  * flowbench tools (through the local server in packages/studio); each change lands on the
  * canvas as it happens, and one Undo takes back a whole turn.
  */
@@ -15,6 +16,32 @@ const SUGGESTIONS = [
   'Add a human approval gate before the end, with a retry loop on reject.',
   'Fix every error the checks report.',
 ];
+
+/** The agent asks before running a tool; the person picks one of its options. */
+function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
+  if (p.answer) {
+    const o = p.options.find((x) => x.optionId === p.answer);
+    return (
+      <p className="x-note">
+        Asked: {p.title} → {o ? o.name : p.answer}
+      </p>
+    );
+  }
+  return (
+    <div className="x-ask" role="group" aria-label="The agent asks">
+      <p>
+        The agent wants to: <strong>{p.title}</strong>
+      </p>
+      <div className="x-ask-acts">
+        {p.options.map((o) => (
+          <button key={o.optionId} type="button" className={`fb-btn is-small${o.kind.startsWith('allow') ? ' is-primary' : ''}`} onClick={() => void chatStore().getState().answer(p.id, o.optionId)}>
+            {o.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function Message({ m }: { m: ChatMessage }) {
   if (m.role === 'you')
@@ -42,6 +69,12 @@ function Message({ m }: { m: ChatMessage }) {
           </ul>
         </details>
       ) : null}
+      {m.notices?.map((n, i) => (
+        <p key={i} className="x-note">
+          {n}
+        </p>
+      ))}
+      {m.permission ? <PermissionAsk p={m.permission} /> : null}
       {m.error ? <p className="x-err">{m.error}</p> : null}
       {!m.running && (m.changed || m.costUsd !== undefined) ? (
         <p className="x-foot">
@@ -53,7 +86,7 @@ function Message({ m }: { m: ChatMessage }) {
               </button>
             </>
           ) : null}
-          {m.costUsd !== undefined ? <span title="What this answer cost, as the Agent SDK reports it">{m.changed ? ' · ' : ''}${m.costUsd.toFixed(2)}</span> : null}
+          {m.costUsd !== undefined ? <span title="What this answer cost, as the agent reports it">{m.changed ? ' · ' : ''}${m.costUsd.toFixed(2)}</span> : null}
         </p>
       ) : null}
     </div>
@@ -63,6 +96,7 @@ function Message({ m }: { m: ChatMessage }) {
 export function ClaudePanel() {
   const available = useChat((s) => s.available);
   const readDirs = useChat((s) => s.readDirs);
+  const agentName = useChat((s) => s.agentName);
   const [files, setFiles] = useState<Attachment[]>([]);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -102,7 +136,7 @@ export function ClaudePanel() {
   useEffect(() => {
     if (available !== null) return;
     void claudeStatus().then((v) => {
-      chatStore().getState().setAvailable(v.available, v.readDirs);
+      chatStore().getState().setAvailable(v.available, v.readDirs, v.agentName ? `${v.agentName}${v.model ? ` · ${v.model}` : ''}` : undefined);
       if (v.available) void chatStore().getState().restore().catch(() => undefined);
     });
   }, [available]);
@@ -123,7 +157,7 @@ export function ClaudePanel() {
   return (
     <aside
       className={`fb-claude${dragging ? ' is-drop' : ''}`}
-      aria-label="Claude"
+      aria-label="Agent"
       onDragOver={(e) => {
         if (!available || !e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
@@ -141,8 +175,11 @@ export function ClaudePanel() {
     >
       <header>
         <h2>
-          <span aria-hidden>✦</span> Claude
+          <span aria-hidden>✦</span> {agentName ?? 'Agent'}
         </h2>
+        <a className="fb-btn is-quiet is-small" href="#/settings" title="Choose the agent and model" aria-label="Agent settings">
+          ⚙
+        </a>
         <div className="x-hist">
           <button
             type="button"
@@ -184,30 +221,30 @@ export function ClaudePanel() {
           className="fb-btn is-quiet is-small"
           aria-pressed={full}
           onClick={() => chatStore().getState().setFull(!full)}
-          title={full ? 'Show the canvas again' : 'Claude only: hide the canvas'}
-          aria-label={full ? 'Show the canvas again' : 'Claude only: hide the canvas'}
+          title={full ? 'Show the canvas again' : 'Agent only: hide the canvas'}
+          aria-label={full ? 'Show the canvas again' : 'Agent only: hide the canvas'}
         >
           {full ? '⤡' : '⤢'}
         </button>
-        <button type="button" className="fb-btn is-quiet is-small" onClick={() => chatStore().getState().setOpen(false)} aria-label="Close the Claude panel" title="Close">
+        <button type="button" className="fb-btn is-quiet is-small" onClick={() => chatStore().getState().setOpen(false)} aria-label="Close the agent panel" title="Close">
           ✕
         </button>
       </header>
       <div className="x-list" ref={list}>
         {available === false ? (
           <div className="x-empty">
-            <p>The Claude panel needs the local server. Start the editor with:</p>
+            <p>The agent panel needs the local server. Start the editor with:</p>
             <pre>npm run dev</pre>
-            <p>It uses your Claude Code sign-in on this machine.</p>
+            <p>It runs the agent you pick in <a href="#/settings">Settings</a> with your own sign-in on this machine.</p>
           </div>
         ) : messages.length ? (
           messages.map((m) => <Message key={m.id} m={m} />)
         ) : (
           <div className="x-empty">
-            <p>Ask Claude to build or change this workflow. Its edits show on the canvas as it works, and one Undo takes back a whole answer.</p>
+            <p>Ask {agentName ?? 'the agent'} to build or change this workflow. Its edits show on the canvas as it works, and one Undo takes back a whole answer.</p>
             <p>
               To build from a document, attach it with 📎 or drop it here.{' '}
-              {readDirs.length ? <>Claude can also read files in {readDirs.map((d) => <code key={d}>{d}</code>)} by path.</> : <>To let Claude open files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.</>}
+              {readDirs.length ? <>The agent can also read files in {readDirs.map((d) => <code key={d}>{d}</code>)} by path.</> : <>To let the agent open files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.</>}
             </p>
             {SUGGESTIONS.map((s) => (
               <button key={s} type="button" className="x-suggest" disabled={!available} onClick={() => send(s)}>
@@ -255,7 +292,7 @@ export function ClaudePanel() {
           ref={input}
           value={text}
           rows={3}
-          placeholder={available === false ? 'Start npm run dev to use Claude' : 'Describe a change… (Enter to send, Shift+Enter for a new line)'}
+          placeholder={available === false ? 'Start npm run dev to use the agent panel' : 'Describe a change… (Enter to send, Shift+Enter for a new line)'}
           disabled={available === false}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
@@ -289,9 +326,9 @@ export function ClaudeToggle() {
       className={`fb-btn is-small${open ? ' is-on' : ''}`}
       aria-pressed={open}
       onClick={() => chatStore().getState().setOpen(!open)}
-      title={open ? 'Close the Claude panel' : 'Ask Claude to build or change this workflow'}
+      title={open ? 'Close the agent panel' : 'Ask an AI agent to build or change this workflow'}
     >
-      <span aria-hidden>✦</span> Claude{running ? '…' : ''}
+      <span aria-hidden>✦</span> Agent{running ? '…' : ''}
     </button>
   );
 }

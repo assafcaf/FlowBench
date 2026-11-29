@@ -20,9 +20,10 @@
     "e2e": "if [ -d tests/e2e ]; then vitest run --root tests/e2e; else echo 'e2e: tests/e2e does not exist yet, skipped'; fi",
     "gate": "npm run typecheck && npm run lint && npm test && npm run golden && npm run e2e",
     "flowbench": "node packages/cli/dist/cli.js",
+    "mcp": "node packages/mcp/dist/server.js",
     "dev": "npm run dev -w @flowbench/web",
     "demo": "node examples/demo/demo.mjs",
-    "build": "npm run build -w @flowbench/kit && npm run build -w @flowbench/cli"
+    "build": "npm run build -w @flowbench/kit && npm run build -w @flowbench/cli && npm run build -w @flowbench/mcp"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",

@@ -14,12 +14,13 @@ npm workspaces, TypeScript strict, ESM, Node >= 20.
 | `packages/core` · @flowbench/core | schema, @noble/hashes, node-diff3, yaml | **pure** (no fs, process, Date, randomness): `src/{graph,validate,compile,dress,text}`; `validate`, `compile`, `planDress`, `planUndress`, `diffTrees` |
 | `packages/kit` · @flowbench/kit | core (bundled into dress.mjs only) | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`) |
 | `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; the only package that touches disk |
+| `packages/mcp` · @flowbench/mcp | schema, core, kit, cli, @modelcontextprotocol/sdk, zod | stdio MCP server (bin `flowbench-mcp`, esbuild → `dist/server.js`): tools that read, edit, validate, compile-preview and diff a workflow file (§11) |
 | `apps/web` · @flowbench/web | schema, core, kit, @xyflow/react, zustand, fflate | the app; core runs in the browser |
 | `fixtures/` | — | `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
 | `tests/e2e/` | cli, kit | dress e2e on throwaway git repos; Playwright for the web app |
 
 Core takes the kit as an argument (`CompileOptions.kit`), so core never imports kit and the
-build order is linear: schema → core → kit → cli, web.
+build order is linear: schema → core → kit → cli → mcp; web.
 
 ## 2 · Input format (`flowbench.workflow/v1`)
 
@@ -330,7 +331,40 @@ the schema types (`Diagnostic[]`, `DressPlan`), so the web app can read a pasted
 | `rules[]`, `plugins[]` | `RuleDef` (scope.roles → appliesTo); plugins dropped with a warning |
 | agent facet `task.done_when "text \| checker"` | `doneWhen[{text, judgedBy}]` |
 
-## 11 · Stack and sources
+## 11 · Agent authoring (skill + MCP server)
+
+Goal (G14): an AI agent defines a workflow without touching the app's code. The workflow file stays
+the one source of truth; the agent edits it in one of two ways.
+
+1. **Skill** `skills/flowbench-author/` (installed for this repo as `.claude/skills/flowbench-author/`,
+   a test keeps the copies identical): `SKILL.md` (the loop), `reference.md` (concepts, fields,
+   common rules), `example.workflow.json` (the minimal example, which is exactly what the scripted
+   MCP build in `packages/mcp/test/e2e.test.ts` writes). Without the server the loop is: edit the
+   JSON → `flowbench validate <file> --json` → fix → `flowbench compile` + `diff`.
+2. **MCP server** `packages/mcp`. Tools take a workflow file path (relative to the server's working
+   folder; a mutating tool on a missing file starts a blank workflow named after it):
+
+| Group | Tools |
+|---|---|
+| Read | `get_schema`, `list_examples`, `get_example`, `describe` (compact summary with effective ports and the checks), `list_library`, `validate`, `compile_preview` (file list, tree hash, optional contents), `diff` (against a workflow.json or harness folder) |
+| Library | `add_library_entry`, `update_library_entry` (null removes a field; a rename follows every reference), `remove_library_entry` (lists what still uses it) |
+| Blocks | `new_workflow`, `set_harness` (meta, params), `add_workflow` (nested), `add_step`, `update_step` (an id rename follows connections, peers, judgedBy, onExhausted, layout), `remove_step` |
+| Wiring | `connect` (creates a missing authored port, typed from the other end; one port on a side may be left out), `disconnect`, `set_loop` |
+
+Every mutation: read the file as JSON → edit a copy (`src/ops.ts`, pure) → `parseWorkflow` (S0; a
+failing edit is refused and nothing is written) → write atomically (temp + rename, `JSON.stringify(doc,
+null, 2)` + LF, the web app's `docText`) → `validate` → return `did`, `notes` and the checks (CLI
+`diagnosticLine` text). Graph-level errors are allowed so a workflow can be built one call at a time.
+References are names; an unknown one is refused with `valid: [...]`. New objects follow the key order of
+`types.ts`; edits keep existing keys in place. Layout: positions of other blocks never move; a new
+block is placed right of the rest only when the layout is complete, otherwise the editor's Tidy up
+lays it out. `compile_preview` and `diff` use the CLI's `COMPILER_VERSION`, kit and `loadTree`, so a
+preview hash equals `flowbench compile`. Tests: one block per tool (`test/tools.test.ts`), the
+scripted build over an in-memory transport with the CLI hash check (`test/e2e.test.ts`), the skill
+copies (`test/skill.test.ts`), and the web app opening the built file
+(`apps/web/test/editor/mcp-open.test.ts`). Registration: `docs/mcp.example.json`.
+
+## 12 · Stack and sources
 
 TypeScript 5.x strict, Node ≥ 20 (ESM, `util.parseArgs`, global `crypto` not needed: sha256 via
 @noble/hashes so core stays sync in Node and browser [R11]); vitest; ESLint flat config; tsup for

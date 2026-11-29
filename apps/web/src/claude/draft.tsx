@@ -13,7 +13,6 @@ import { editor, useEditor } from '../store/editor';
 import { changeCount } from '../store/persist';
 import { href } from '../store/route';
 import { openAsDraft, useVersions, versions } from '../store/versions';
-import { ICON } from '../ui/icons';
 import { Icon } from '../ui/Icon';
 import { useChat } from './chat';
 

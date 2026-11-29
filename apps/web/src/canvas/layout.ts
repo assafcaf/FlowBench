@@ -81,7 +81,7 @@ function cut(cols: number[], per: number, loops: ReadonlyArray<readonly [number,
 }
 
 /** Zoom that is readable: 12–13 px card text stays at 12 px or more on screen. */
-const READABLE = 0.92;
+const READABLE = 0.88;
 
 function wrapRows(boxes: Box[], frame: Frame, loops: ReadonlyArray<readonly [number, number]>): Record<Slug, { x: number; y: number }> {
   const cols = [...new Set(boxes.map((b) => b.x))].sort((a, b) => a - b);

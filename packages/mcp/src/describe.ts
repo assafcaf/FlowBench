@@ -1,6 +1,6 @@
 /** A compact text summary of a workflow file: what an agent reads before it edits. Pure. */
 import { workflowPorts, type EffectivePort } from '@flowbench/core';
-import type { Diagnostic, Step, WorkflowFile } from '@flowbench/schema';
+import type { Diagnostic, Step, TriggerStep, WorkflowFile } from '@flowbench/schema';
 import { diagnosticLine } from '@flowbench/cli';
 import { endText } from './ops.js';
 
@@ -29,6 +29,47 @@ function stepDetail(s: Step): string {
   }
 }
 
+/** The editor sidebar as text: workflows people start (with their command), then sub-workflows,
+ *  each with the workflows it uses as blocks indented under it. */
+export function structureLines(doc: WorkflowFile): string[] {
+  const ns = doc.harness.namespace ?? '';
+  const byId = new Map(doc.workflows.map((w) => [w.id, w] as const));
+  const triggersOf = (id: string) => (byId.get(id)?.steps ?? []).filter((s): s is TriggerStep => s.kind === 'trigger');
+  const started = (id: string) => triggersOf(id).some((t) => t.on !== 'called');
+  const label = (id: string): string => {
+    const w = byId.get(id);
+    if (!w) return `${id} (missing)`;
+    const cmds = triggersOf(id).filter((t) => t.on !== 'called').map((t) => `/${ns}${t.command ?? t.id}`);
+    return `${id} "${w.name}"${id === doc.root ? ' (main)' : ''}${cmds.length ? ` ${cmds.join(' ')}` : ''}${triggersOf(id).length > 1 ? ` (${triggersOf(id).length} Triggers)` : ''}`;
+  };
+  const L: string[] = [];
+  const tree = (id: string, depth: number, path: string[]) => {
+    for (const s of byId.get(id)?.steps ?? []) {
+      if (s.kind !== 'workflow') continue;
+      if (path.includes(s.workflow)) {
+        L.push(`${'  '.repeat(depth + 2)}↳ ${s.workflow} (contains itself)`);
+        continue;
+      }
+      L.push(`${'  '.repeat(depth + 2)}↳ ${label(s.workflow)} as block ${s.id}`);
+      tree(s.workflow, depth + 1, [...path, s.workflow]);
+    }
+  };
+  const order = [...doc.workflows].sort((x, y) => Number(y.id === doc.root) - Number(x.id === doc.root));
+  const groups: Array<[string, typeof order]> = [
+    ['Started workflows (each is a slash command)', order.filter((w) => started(w.id))],
+    ['Sub-workflows (run only as a block)', order.filter((w) => !started(w.id))],
+  ];
+  L.push('Structure:');
+  for (const [title, ws] of groups) {
+    L.push(`  ${title}:${ws.length ? '' : ' (none)'}`);
+    for (const w of ws) {
+      L.push(`    ${label(w.id)}`);
+      tree(w.id, 1, [w.id]);
+    }
+  }
+  return L;
+}
+
 export function describe(doc: WorkflowFile, diags: Diagnostic[]): string {
   const L: string[] = [];
   const h = doc.harness;
@@ -42,6 +83,7 @@ export function describe(doc: WorkflowFile, diags: Diagnostic[]): string {
   row('rules', lib.rules.map((r) => `${r.name} → ${r.appliesTo === '*' ? 'every agent' : r.appliesTo.join('/')}`));
   row('artifacts', lib.artifacts.map((a) => `${a.name} (${a.format})`));
   row('scripts', lib.scripts.map((s) => `${s.name} (${s.runtime})`));
+  L.push(...structureLines(doc));
   for (const wf of doc.workflows) {
     L.push(`Workflow ${wf.id} "${wf.name}"${wf.id === doc.root ? ' (root)' : ''}`);
     const ps = workflowPorts(wf, lib);

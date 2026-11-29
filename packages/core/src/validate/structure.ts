@@ -25,9 +25,11 @@ export function checkStructure(ctx: Ctx): void {
         ctx.report('C26', stepAt(wf, wi, t, '/on'), `Trigger "${t.name}" is "called", but "${wf.name}" is the main workflow, which people start. Make it manual (a slash command).`);
       }
     }
-    if (nested) {
-      if (triggers.length > 1) ctx.report('C26', wfAt, `"${wf.name}" runs as a block and has ${triggers.length} Triggers; a block enters at one. Remove the others.`);
-    } else if (called.length && !started && !root) {
+    // One Trigger per workflow, root, started or block: several ways in are several workflows.
+    if (triggers.length > 1) {
+      ctx.report('C26', wfAt, `"${wf.name}" has ${triggers.length} Triggers; a workflow starts at one. Move each extra Trigger, with the steps only it reaches, into its own workflow.`, { action: 'split-workflow' });
+    }
+    if (!nested && called.length && !started && !root) {
       ctx.report('F20', wfAt, `Sub-workflow "${wf.name}" is not used by any workflow, so it never runs. Use it as a block in a workflow, or let people start it on its own (make its Trigger manual).`);
     }
 

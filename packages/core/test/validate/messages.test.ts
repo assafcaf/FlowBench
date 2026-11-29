@@ -14,6 +14,7 @@ describe('message templates', () => {
     ['f1-unknown-agent', 'Step "Plan" uses agent "planer", which is not in the Library. Pick one of: "planner", or add the agent to the Library.'],
     ['c16-duplicate-connection-id', 'Two connections in "Ship a ticket" have the id "c3". Give one a new id.'],
     ['f3-skill-clashes-with-command', 'Skill "ship" and the command of Trigger "Ship" both become .claude/skills/ship/. Rename one, or set a namespace.'],
+    ['c26-two-triggers', '"Ship a ticket" has 2 Triggers; a workflow starts at one. Move each extra Trigger, with the steps only it reaches, into its own workflow.'],
     ['c25-trigger-with-input', 'Trigger "Ship" has an input. Triggers only start a flow; remove the input.'],
     ['c12-input-not-connected', 'Input "notes" of "Plan" is not connected. Connect it, or mark it optional.'],
     ['c13-artifact-type-mismatch', '"Ship" sends a ticket into "ticket" of "Plan", which takes a plan. Connect matching types.'],

@@ -14,13 +14,16 @@ describe('fixtures', () => {
     expect(hasErrors(diags)).toBe(!warning);
   });
 
-  it('every rule in the catalogue has exactly one fixture, at its level', () => {
+  // C26 has two: a called main Trigger, and two Triggers in one workflow.
+  const EXTRA: Record<string, number> = { C26: 2 };
+
+  it('every rule in the catalogue has its fixtures (one, C26 two), at its level', () => {
     const fixtures = invalidFixtures();
     for (const r of Object.values(RULES)) {
       const mine = fixtures.filter((f) => f.rule === r.id);
-      expect(mine, r.id).toHaveLength(1);
-      expect(mine[0]!.warning, r.id).toBe(r.level === 'warning');
+      expect(mine, r.id).toHaveLength(EXTRA[r.id] ?? 1);
+      for (const m of mine) expect(m.warning, r.id).toBe(r.level === 'warning');
     }
-    expect(fixtures).toHaveLength(Object.keys(RULES).length);
+    expect(fixtures).toHaveLength(Object.keys(RULES).length + Object.values(EXTRA).reduce((n, k) => n + k - 1, 0));
   });
 });

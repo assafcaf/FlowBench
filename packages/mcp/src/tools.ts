@@ -10,7 +10,7 @@
  */
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
-import { compile, diffTrees, hasErrors, validate } from '@flowbench/core';
+import { compile, diffTrees, hasErrors, splitWorkflow, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { COMPILER_VERSION, diagnosticLine, loadTree } from '@flowbench/cli';
 import { parseWorkflow, type Diagnostic, type Step, type WorkflowFile } from '@flowbench/schema';
@@ -345,7 +345,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'add_workflow',
     title: 'Add a nested workflow',
-    description: 'Add a nested workflow (a called Trigger "start" and an End "done"); use it from a block with add_step kind "workflow", fields {workflow: id}. input gives the Trigger an output (the block\'s input).',
+    description: 'Add a workflow (a called Trigger "start" and an End "done"); use it from a block with add_step kind "workflow", fields {workflow: id}. input gives the Trigger an output (the block\'s input). For another slash command, set its Trigger on "manual" (and command) with update_step: a workflow has one Trigger, so each command is its own workflow.',
     input: { file, name: z.string(), id: z.string().optional(), description: z.string().optional(), input },
     readOnly: false,
     run: (ctx, a) =>
@@ -357,6 +357,32 @@ export const TOOLS: ToolDef[] = [
           ...(a.input ? { input: a.input as TriggerInput } : {}),
         });
         return { did: `Added workflow "${id}".`, workflow: id };
+      }),
+  },
+  {
+    name: 'split_workflow',
+    title: 'Split a workflow at a Trigger',
+    description:
+      'The fix for C26 "more than one Trigger": move one Trigger, with the steps only it reaches (over handoff, dispatch, after and loops) and the connections among them, into a new workflow named after it. ' +
+      'The Trigger keeps its id, on and command, so its slash command stays the same. Steps both Triggers reach stay in the original: a shared End is copied into the new workflow; any other shared step stays only in the original, its connections from the moved part are cut, and both are listed (shared, cut) so you can rewire them.',
+    input: { file, workflow, trigger: z.string().describe('Id of the Trigger to move out.') },
+    readOnly: false,
+    run: (ctx, a) =>
+      mutate(ctx, str(a, 'file'), (doc) => {
+        const wfId = opt<string>(a, 'workflow') ?? doc.root;
+        let r: ReturnType<typeof splitWorkflow>;
+        try {
+          r = splitWorkflow(doc, wfId, str(a, 'trigger'));
+        } catch (e) {
+          const wf = doc.workflows.find((w) => w.id === wfId);
+          throw new ToolError((e as Error).message, wf ? wf.steps.filter((s) => s.kind === 'trigger').map((s) => s.id) : doc.workflows.map((w) => w.id));
+        }
+        doc.workflows = r.file.workflows;
+        const notes: string[] = [];
+        if (r.copiedEnds.length) notes.push(`Copied End${r.copiedEnds.length > 1 ? 's' : ''} ${r.copiedEnds.map((x) => `"${x}"`).join(', ')} into "${r.workflow}"; the original keeps ${r.copiedEnds.length > 1 ? 'them' : 'it'}.`);
+        if (r.shared.length) notes.push(`Kept ${r.shared.map((x) => `"${x}"`).join(', ')} in "${wfId}": the other Trigger reaches ${r.shared.length > 1 ? 'them' : 'it'} too. Cut ${r.cut.map((c) => c.id).join(', ')}; rewire the moved part (e.g. use "${wfId}" or a new workflow as a block).`);
+        else if (r.cut.length) notes.push(`Cut ${r.cut.map((c) => c.id).join(', ')}: ${r.cut.length > 1 ? 'they' : 'it'} crossed between the two workflows.`);
+        return { did: `Moved Trigger "${str(a, 'trigger')}" and ${r.moved.length - 1} step${r.moved.length === 2 ? '' : 's'} into new workflow "${r.workflow}".`, workflow: r.workflow, moved: r.moved, shared: r.shared, copiedEnds: r.copiedEnds, cut: r.cut.map((c) => c.id), notes };
       }),
   },
   {

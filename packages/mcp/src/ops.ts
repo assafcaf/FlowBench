@@ -498,6 +498,8 @@ export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpe
   if (!STEP_KINDS.includes(spec.kind)) throw new ToolError(`"${spec.kind}" is not a block kind. Pick one of: ${STEP_KINDS.join(', ')}.`, STEP_KINDS);
   const fields = spec.fields ?? {};
   checkFields(spec.kind, Object.keys(fields), spec.name);
+  const has = spec.kind === 'trigger' ? wf.steps.find((s) => s.kind === 'trigger') : undefined;
+  if (has) throw new ToolError(`"${wf.name}" already has Trigger "${has.name}"; a workflow starts at one. For another way in (another slash command), add a workflow with add_workflow and give its Trigger on "manual".`);
   const id = spec.id ?? uniqueName(slugify(spec.name, spec.kind), wf.steps.map((s) => s.id));
   if (wf.steps.some((s) => s.id === id)) throw new ToolError(`Workflow "${wf.id}" already has a step "${id}". Pick another id.`, wf.steps.map((s) => s.id));
   const merged: Record<string, unknown> = { ...DEFAULTS[spec.kind](doc, wf) };

@@ -18,7 +18,7 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F2', 'Library names are unique per kind; param names are unique'),
     r('F3', 'No two emitted files share a target path (after namespace)'),
     r('F4', 'An emitted name shadows a Claude Code built-in agent or command', 'warning'),
-    r('C26', 'At least one Trigger and one End per workflow; the main workflow can be started (a manual/schedule/event Trigger); a workflow run as a block has exactly one Trigger, where the block enters'),
+    r('C26', 'Exactly one Trigger and at least one End per workflow (several ways in are several workflows); the main workflow can be started (a manual/schedule/event Trigger); a block enters at its workflow\'s Trigger'),
     r('C25', 'Triggers have no inputs, Ends no outputs; check and gate decision ports are not authored'),
     r('C12', 'Every required input has an incoming handoff, dispatch or loop'),
     r('C13', 'Both ends of a connection carry the same artifact type; after has no ports, the others need both'),

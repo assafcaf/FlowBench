@@ -8,7 +8,7 @@
 export const FIELD_DOCS: Record<string, string> = {
   // file + harness
   'file.format': '"flowbench.workflow/v1".',
-  'file.root': 'Id of the workflow whose Triggers become slash commands; the others are nested.',
+  'file.root': 'Id of the main workflow (its Trigger must be started: manual/schedule/event). Every workflow has one Trigger; each manual one is a slash command.',
   'harness.name': 'Slug; the harness name and the lock key in a dressed repo.',
   'harness.version': 'Semver; bump it to upgrade dressed repos.',
   'harness.description': 'One or two sentences on what the harness does (README, entry command).',
@@ -76,7 +76,7 @@ export const FIELD_DOCS: Record<string, string> = {
   'step.inputs': '[{name, artifact, required?}]. Authored on agent, script, gate and end blocks.',
   'step.outputs': '[{name, artifact}]. Authored on trigger, agent and script blocks.',
   'step.reads': 'Artifact types read for context only (never start the step).',
-  'trigger.on': 'manual (people start it: a slash command; any workflow, the main one must be started), called (only runs as a block, never alone), schedule/event (compile as manual, with a warning). A workflow used as a block has one Trigger: the block enters there whatever `on` says, so a manual one can also run as a block.',
+  'trigger.on': 'manual (people start it: a slash command; any workflow, the main one must be started), called (only runs as a block, never alone), schedule/event (compile as manual, with a warning). Every workflow has exactly one Trigger (C26); another slash command is another workflow. Used as a block, the block enters at that Trigger whatever `on` says, so a manual one can also run as a block.',
   'trigger.command': 'Slash command; default = step id (root only).',
   'trigger.argumentHint': 'e.g. "<bug report>".',
   'trigger.schedule': 'Kept for later versions; prose only.',

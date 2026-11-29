@@ -133,6 +133,15 @@ const cases: Case[] = [
       step<AgentStep>(f, 'plan').agent = 'explore';
     } },
   { file: 'c26-root-trigger-called', make: (f) => void ((step(f, 'start') as { on: string }).on = 'called') },
+  {
+    file: 'c26-two-triggers',
+    make: (f) => {
+      wf(f).steps.splice(1, 0, { id: 'setup', kind: 'trigger', name: 'Setup', on: 'manual', command: 'setup', argumentHint: '<ticket>', outputs: [{ name: 'ticket', artifact: 'ticket' }] });
+      wf(f).steps.splice(2, 0, agentStep('prepare', 'Prepare', 'ticket', 'ticket', 'plan', 'plan'));
+      wf(f).steps.splice(3, 0, { id: 'ready', kind: 'end', name: 'Ready', inputs: [{ name: 'plan', artifact: 'plan' }] });
+      wf(f).connections.push(h('c5', ['setup', 'ticket'], ['prepare', 'ticket']), h('c6', ['prepare', 'plan'], ['ready', 'plan']));
+    },
+  },
   { file: 'c25-trigger-with-input', make: (f) => void (step(f, 'start').inputs = [{ name: 'seed', artifact: 'ticket', required: false }]) },
   { file: 'c12-input-not-connected', make: (f) => void step(f, 'plan').inputs!.push({ name: 'notes', artifact: 'plan' }) },
   { file: 'c13-artifact-type-mismatch', make: (f) => void (step(f, 'plan').inputs![0]!.artifact = 'plan') },

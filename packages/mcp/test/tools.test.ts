@@ -33,7 +33,7 @@ describe('catalogue', () => {
     expect(TOOLS.map((t) => t.name).sort()).toEqual(
       [
         'get_schema', 'list_examples', 'get_example', 'new_workflow', 'describe', 'list_library', 'add_library_entry',
-        'update_library_entry', 'remove_library_entry', 'set_harness', 'add_workflow', 'add_step', 'update_step',
+        'update_library_entry', 'remove_library_entry', 'set_harness', 'add_workflow', 'split_workflow', 'add_step', 'update_step',
         'remove_step', 'connect', 'disconnect', 'set_loop', 'validate', 'compile_preview', 'explain_rule', 'diff',
       ].sort(),
     );
@@ -72,6 +72,12 @@ describe('new_workflow', () => {
     expect(call('new_workflow', { name: 'demo' })).toMatchObject({ ok: false });
     expect(ok('new_workflow', { name: 'again', overwrite: true }).ok).toBe(true);
     expect(doc().harness.name).toBe('again');
+  });
+  it('refuses a second Trigger in one workflow (C26)', () => {
+    ok('new_workflow', { name: 'demo' });
+    const r = call('add_step', { kind: 'trigger', name: 'Setup', fields: { on: 'manual', command: 'setup' } });
+    expect(r).toMatchObject({ ok: false });
+    expect(JSON.stringify(r)).toContain('a workflow starts at one');
   });
   it('refuses a name that is not a slug (S0) and writes nothing', () => {
     const r = call('new_workflow', { name: 'Not A Slug' });
@@ -147,6 +153,23 @@ describe('set_harness and add_workflow', () => {
     ok('connect', { workflow: 'build', from: 'start.plan', to: 'done.plan' });
     expect(doc().workflows[0].steps.find((s: { id: string }) => s.id === 'build-it').outputs).toEqual([{ name: 'plan', artifact: 'plan' }]);
     expect(call('add_step', { kind: 'workflow', name: 'X', fields: { workflow: 'ghost' } })).toMatchObject({ ok: false, validNames: ['build'] });
+  });
+});
+
+describe('split_workflow and the structure in describe', () => {
+  const FIX = join(import.meta.dirname, '../../../fixtures/invalid/c26-two-triggers.json');
+  beforeEach(() => writeFileSync(join(cwd, F), readFileSync(FIX, 'utf8')));
+  it('moves a second Trigger into its own workflow, keeping its command', () => {
+    expect(String(ok('describe').summary)).toContain('ship "Ship a ticket" (main) /start /setup (2 Triggers)');
+    const r = ok('split_workflow', { workflow: 'ship', trigger: 'setup' });
+    expect(r).toMatchObject({ workflow: 'setup', moved: ['setup', 'prepare', 'ready'], shared: [], cut: [], errors: 0 });
+    expect(doc().workflows.map((w: { id: string }) => w.id)).toEqual(['ship', 'setup']);
+    const s = String(ok('describe').summary);
+    expect(s).toContain('Started workflows (each is a slash command):\n    ship "Ship a ticket" (main) /start\n    setup "Setup" /setup');
+    expect(s).toContain('Sub-workflows (run only as a block): (none)');
+  });
+  it('refuses a step that is not a Trigger, with the Triggers to pick from', () => {
+    expect(call('split_workflow', { workflow: 'ship', trigger: 'plan' })).toMatchObject({ ok: false, validNames: ['start', 'setup'] });
   });
 });
 
@@ -292,6 +315,13 @@ describe('connections', () => {
 
 describe('read-only tools', () => {
   beforeEach(() => buildTo());
+  it('describe shows sub-workflows under the workflows that use them', () => {
+    ok('add_workflow', { name: 'Build' });
+    ok('add_step', { kind: 'workflow', name: 'Build it', fields: { workflow: 'build' } });
+    const s = String(ok('describe').summary);
+    expect(s).toMatch(/\(main\) \/review-loop\n {6}↳ build "Build" as block build-it\n/);
+    expect(s).toContain('Sub-workflows (run only as a block):\n    build "Build"');
+  });
   it('describe summarises steps, ports, connections and checks', () => {
     const s = String(ok('describe').summary);
     expect(s).toContain('tests · check "Tests pass?" script=run-tests  in: in:change  out: pass:change fail:report');

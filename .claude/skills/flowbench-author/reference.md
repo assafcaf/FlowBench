@@ -15,8 +15,8 @@ The contract is `packages/schema/src/types.ts`; the JSON Schema is `get_schema` 
   "root": "main" }
 ```
 
-- `root` is the workflow whose Triggers become slash commands. Other workflows are nested and run
-  from a `workflow` block.
+- `root` is the main workflow. Each workflow has one Trigger: a manual one is a slash command (any
+  workflow), a `called` one runs only from a `workflow` block.
 - `params` are used as `{{name}}` in text. `compile` = baked in; `target` = per repo, read at run
   time with `fb.sh config <name>`.
 - `layout` is canvas only (not hashed). Never move positions you did not mean to.
@@ -122,7 +122,7 @@ reads it with `bash .flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
 | C13 | the two ends carry different artifact types, or a port is missing | match types |
 | C14 (warning) | an output goes nowhere | connect it or remove it |
 | C22 | a gate decision is not connected | approve: forward or to the End; reject: a loop back |
-| C26 | no Trigger or no End | add one |
+| C26 | no Trigger or no End; or more than one Trigger in a workflow | add one; for each extra Trigger make its own workflow (add_workflow, Trigger on manual: the command stays) and move the steps only it reaches there |
 | C27 | a step can never start | connect it from an earlier step |
 | C1 / F7 | a loop starts at a step that cannot decide | start it at a check `fail` or a gate decision |
 | C2 | a loop without maxAttempts 1–20 | set it |

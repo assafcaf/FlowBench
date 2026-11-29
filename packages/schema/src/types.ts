@@ -43,7 +43,7 @@ export interface WorkflowFile {
   /** The root workflow and any nested ones. Nested workflows are referenced by id from a
    *  `WorkflowStep`; they are separate entries, never inlined. */
   workflows: Workflow[];
-  /** Id of the workflow whose Triggers become the user's slash commands. */
+  /** Id of the main workflow. Each workflow has one Trigger (C26); every started one is a slash command. */
   root: Slug;
 }
 
@@ -276,7 +276,7 @@ export interface TriggerStep extends StepBase {
   /** manual = slash command; called = start of a nested workflow; schedule/event compile as a
    *  manual command with a warning (no scheduler in v1). */
   on: 'manual' | 'called' | 'schedule' | 'event';
-  /** Slash command name; default = step id. Root workflow only. */
+  /** Slash command name; default = step id. Any started workflow (not `called`). */
   command?: Slug;
   /** `argument-hint` of the entry skill, e.g. "<ticket key or file>". */
   argumentHint?: string;
@@ -418,7 +418,7 @@ export interface Diagnostic {
   /** Where it points; the editor badges this target, the CLI prints it. */
   at: DiagnosticTarget;
   /** A one-click fix the editor can offer, when the fix is a pick. */
-  fix?: { action: 'pick-agent' | 'pick-artifact' | 'set-max-attempts' | 'connect-port' | 'remove'; hint?: string };
+  fix?: { action: 'pick-agent' | 'pick-artifact' | 'set-max-attempts' | 'connect-port' | 'remove' | 'split-workflow'; hint?: string };
 }
 
 export interface DiagnosticTarget {

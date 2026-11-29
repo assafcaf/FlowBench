@@ -1,0 +1,40 @@
+{
+  "src/canvas/canvas.css": {
+    "font-size": 26,
+    "font-weight": 5
+  },
+  "src/export/export.css": {
+    "font-size": 36,
+    "font-weight": 14,
+    "old-space": 1
+  },
+  "src/home/home.css": {
+    "old-space": 19,
+    "font-size": 1
+  },
+  "src/inspector/inspector.css": {
+    "font-size": 33,
+    "font-weight": 5
+  },
+  "src/library/library.css": {
+    "old-space": 17
+  },
+  "src/preview/preview.css": {
+    "font-weight": 10,
+    "font-size": 32,
+    "old-space": 4
+  },
+  "src/project/project.css": {
+    "font-size": 11,
+    "font-weight": 5
+  },
+  "src/shell/shell.css": {
+    "old-space": 4
+  },
+  "src/validate/validate.css": {
+    "font-size": 4
+  },
+  "src/versions/versions.css": {
+    "old-space": 13
+  }
+}

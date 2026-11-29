@@ -14,6 +14,14 @@ const ICON_TEXT_RULES = [
   { selector: ':matches(JSXElement, JSXFragment) > JSXExpressionContainer > MemberExpression[property.name="glyph"]', message: 'A .glyph is a text fallback: draw it with <TypeIcon kind> (ui/Icon.tsx).' },
 ];
 
+// Icons come in three sizes (design-system F1, ui/svg.tsx): 14 inline, 16 controls, 20 page heads.
+const SIZE_RULES = [
+  {
+    selector: 'JSXOpeningElement[name.name=/^(Icon|TypeIcon|AnyIcon|GlyphIcon)$/] > JSXAttribute[name.name="size"] > JSXExpressionContainer > Literal[value!=14][value!=16][value!=20]',
+    message: 'Icon sizes are 14 (inline), 16 (controls) or 20 (page heads).',
+  },
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -49,6 +57,13 @@ export default tseslint.config(
     },
   },
   {
+    // Round 3 (design-system F1): every web folder sees the icon rules as warnings, a to-do list for
+    // folders that still print glyph text or odd icon sizes. The blocks below make them errors
+    // where a folder is clean.
+    files: ['apps/web/src/**/*.tsx'],
+    rules: { 'no-restricted-syntax': ['warn', ...GLYPH_RULES, ...ICON_TEXT_RULES, ...SIZE_RULES] },
+  },
+  {
     // Web app design system (expert review 2026-11-29, design-system F1; round 2 icons): icons are
     // drawn with <Icon name> / <TypeIcon kind> (ui/Icon.tsx), never a glyph typed into JSX, and
     // never an ICON value or a type's .glyph (text fallbacks) rendered as a JSX child. Scoped to
@@ -68,5 +83,10 @@ export default tseslint.config(
       'apps/web/src/settings/**/*.tsx',
     ],
     rules: { 'no-restricted-syntax': ['error', ...GLYPH_RULES, ...ICON_TEXT_RULES] },
+  },
+  {
+    // ui/ is the design system itself: no glyph text and only the three icon sizes.
+    files: ['apps/web/src/ui/**/*.tsx'],
+    rules: { 'no-restricted-syntax': ['error', ...GLYPH_RULES, ...ICON_TEXT_RULES, ...SIZE_RULES] },
   },
 );

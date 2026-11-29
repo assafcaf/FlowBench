@@ -1,3 +1,6 @@
+import { glyphMark } from './glyph';
+import { SHELL_DRAW } from './iconset';
+
 /**
  * One icon per meaning, app-wide (expert review 2026-11-29: design-system F1, content F1).
  * The NAMES are the API: draw one with <Icon name="…"/> (ui/Icon.tsx), which renders the SVG from
@@ -6,7 +9,7 @@
  * No drawing and no fallback is shared by two meanings (test/ui/glyphs.test.ts). Nav icons render
  * in --fg-2, never a type hue.
  */
-export const ICON = {
+const ICON_TEXT = {
   /** The FlowBench mark: a letter, not the workflow glyph. */
   logo: 'F',
   project: '▣',
@@ -83,4 +86,10 @@ export const ICON = {
   blocked: '⊘',
   chats: '⌸',
 } as const;
-export type IconName = keyof typeof ICON;
+export type IconName = keyof typeof ICON_TEXT;
+
+/**
+ * @deprecated Draw <Icon name> instead. Each value renders as its SVG icon when used as a JSX
+ * child (ui/glyph.ts) and stringifies to the old text fallback, so legacy call sites keep working.
+ */
+export const ICON = Object.fromEntries(Object.entries(ICON_TEXT).map(([k, t]) => [k, glyphMark(t, SHELL_DRAW[k as IconName])])) as { readonly [K in IconName]: string };

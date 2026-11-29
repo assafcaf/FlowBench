@@ -25,14 +25,17 @@ export interface ChipProps {
   trailing?: ReactNode;
 }
 
-export function Chip({ kind, name, label, missing, added, id, compact, title, onClick, className, trailing }: ChipProps) {
+/** The inside of every chip: type icon (hue on the icon only) + name in --fg. Shared by Chip and,
+ *  next, the canvas's inert RefChip so all chips are one drawing. */
+export function ChipBody({ kind, name, label, missing, added, compact, trailing }: Pick<ChipProps, 'kind' | 'name' | 'label' | 'missing' | 'added' | 'compact' | 'trailing'>) {
   const meta = kind === 'step' ? STEP.agent : ENTITY[kind as EntityKind | 'workflow'];
-  const link = kind === 'workflow' ? workflowHref(id ?? name) : kind === 'step' ? undefined : entityHref(kind as EntityKind, name);
-  const tip = title ?? (missing ? `${meta.word} "${name}" is not in the Library` : `${meta.word} ${label ?? name}${added ? ' · added by this block' : ''}`);
-  const cls = ['fb-chip', `t-${kind}`, missing ? 'is-missing' : '', added ? 'is-added' : '', compact ? 'is-compact' : '', className ?? ''].filter(Boolean).join(' ');
-  const body = (
+  return (
     <>
-      {added ? <span className="x-plus" aria-hidden>+</span> : null}
+      {added ? (
+        <span className="x-plus" aria-hidden>
+          +
+        </span>
+      ) : null}
       <span className="x-g" style={{ color: missing ? 'var(--failed-fg)' : meta.hue }} aria-hidden>
         {missing ? <Icon name="error" size={14} /> : <TypeIcon kind={kind === 'step' ? { step: 'agent' } : { entity: kind as EntityKind | 'workflow' }} size={14} plain />}
       </span>
@@ -40,6 +43,14 @@ export function Chip({ kind, name, label, missing, added, id, compact, title, on
       {trailing}
     </>
   );
+}
+
+export function Chip({ kind, name, label, missing, added, id, compact, title, onClick, className, trailing }: ChipProps) {
+  const meta = kind === 'step' ? STEP.agent : ENTITY[kind as EntityKind | 'workflow'];
+  const link = kind === 'workflow' ? workflowHref(id ?? name) : kind === 'step' ? undefined : entityHref(kind as EntityKind, name);
+  const tip = title ?? (missing ? `${meta.word} "${name}" is not in the Library` : compact || added ? `${meta.word} ${label ?? name}${added ? ' · added by this block' : ''}` : undefined);
+  const cls = ['fb-chip', `t-${kind}`, missing ? 'is-missing' : '', added ? 'is-added' : '', compact ? 'is-compact' : '', className ?? ''].filter(Boolean).join(' ');
+  const body = <ChipBody kind={kind} name={name} label={label} missing={missing} added={added} compact={compact} trailing={trailing} />;
   if (!link || onClick)
     return (
       <button type="button" className={cls} title={tip} onClick={onClick}>
@@ -74,12 +85,12 @@ export function StepChip({ step, workflow, compact }: { step: Pick<Step, 'id' | 
   );
 }
 
-/** A square type tile (Library rows, entity page head): the type icon in its hue on a soft tile. */
+/** @deprecated No tiles (design-system F5: hue on the icon only, never on a surface). Draws the
+ *  bare type icon (20 px at `size` ≥ 36, else 16); use <TypeIcon> directly. */
 export function TypeTile({ kind, size = 28 }: { kind: EntityKind | 'workflow'; size?: number }) {
-  const m = ENTITY[kind];
   return (
-    <span className="fb-tile" style={{ width: size, height: size, color: m.hue }} aria-hidden>
-      <TypeIcon kind={{ entity: kind }} size={size >= 36 ? 20 : 16} plain />
+    <span className="fb-tile" aria-hidden>
+      <TypeIcon kind={{ entity: kind }} size={size >= 36 ? 20 : 16} />
     </span>
   );
 }
@@ -93,19 +104,19 @@ export type BadgeTone = 'done' | 'failed' | 'needs' | 'running' | 'neutral';
 const BADGE_ICON: Record<BadgeTone, IconName> = { done: 'check', failed: 'error', needs: 'warn', running: 'running', neutral: 'idle' };
 
 /** A state: always icon + word, never colour alone. Tones map to the state token families.
- *  `icon` overrides the tone's icon; `glyph` (a legacy ICON string) still works. */
+ *  `icon` overrides the tone's icon; `glyph` is deprecated (a legacy ICON value, drawn as its SVG). */
 export function Badge({ tone = 'neutral', icon, glyph, children, title, className }: { tone?: BadgeTone; icon?: IconName; glyph?: string; children: ReactNode; title?: string; className?: string }) {
   return (
     <span className={['fb-badge', tone === 'neutral' ? '' : `is-${tone}`, className ?? ''].filter(Boolean).join(' ')} title={title}>
       <span className="x-g" aria-hidden>
-        {glyph && !icon ? <GlyphIcon glyph={glyph} size={12} /> : <Icon name={icon ?? BADGE_ICON[tone]} size={12} />}
+        {glyph && !icon ? <GlyphIcon glyph={glyph} size={14} /> : <Icon name={icon ?? BADGE_ICON[tone]} size={14} />}
       </span>
       {children}
     </span>
   );
 }
 
-/** Neutral metadata (a tool, "managed", a target): no hue, not a link. `tone` marks permission rules. */
+/** Neutral metadata (a model, a format, "template"): quiet secondary text, not a box. `tone` marks permission rules. */
 export function Tag({ children, mono, tone, title, className }: { children: ReactNode; mono?: boolean; tone?: 'deny' | 'ask' | 'allow'; title?: string; className?: string }) {
   return (
     <span className={['fb-tag', mono ? 'is-mono' : '', tone ? `is-${tone}` : '', className ?? ''].filter(Boolean).join(' ')} title={title}>
@@ -114,11 +125,7 @@ export function Tag({ children, mono, tone, title, className }: { children: Reac
   );
 }
 
-/** A tool or permission rule: not a Library entity, so a plain mono tag (no hue). Delegates to Tag. */
+/** A tool or permission rule: code, so a quiet mono token (no hue, not a link). */
 export function Token({ children, tone }: { children: ReactNode; tone?: 'deny' | 'ask' | 'allow' }) {
-  return (
-    <Tag mono tone={tone} className="fb-token">
-      {children}
-    </Tag>
-  );
+  return <span className={['fb-token', tone ? `is-${tone}` : ''].filter(Boolean).join(' ')}>{children}</span>;
 }

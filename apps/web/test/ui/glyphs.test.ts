@@ -6,12 +6,13 @@ import { ICON, type IconName } from '../../src/ui/icons';
 import { SHELL_DRAW, STEP_DRAW, TYPE_DRAW, type Drawing } from '../../src/ui/iconset';
 import { iconOfGlyph } from '../../src/ui/Icon';
 import { ENTITY, STEP } from '../../src/ui/types';
+import { glyphText, isGlyphMark } from '../../src/ui/glyph';
 import { fileIcon } from '../../src/preview/compile';
 
 const glyphs: Array<[string, string]> = [
-  ...Object.entries(ENTITY).map(([k, m]) => [`ENTITY.${k}`, m.glyph] as [string, string]),
-  ...Object.entries(STEP).map(([k, m]) => [`STEP.${k}`, m.glyph] as [string, string]),
-  ...Object.entries(ICON).map(([k, g]) => [`ICON.${k}`, g] as [string, string]),
+  ...Object.entries(ENTITY).map(([k, m]) => [`ENTITY.${k}`, glyphText(m.glyph)] as [string, string]),
+  ...Object.entries(STEP).map(([k, m]) => [`STEP.${k}`, glyphText(m.glyph)] as [string, string]),
+  ...Object.entries(ICON).map(([k, g]) => [`ICON.${k}`, glyphText(g)] as [string, string]),
 ];
 const drawings: Array<[string, Drawing]> = [
   ...Object.entries(TYPE_DRAW).map(([k, d]) => [`type.${k}`, d] as [string, Drawing]),
@@ -52,6 +53,13 @@ describe('icons', () => {
     expect(iconOfGlyph(ENTITY.skill.glyph)).toEqual({ type: { entity: 'skill' } });
     expect(iconOfGlyph(STEP.gate.glyph)).toEqual({ type: { step: 'gate' } });
     expect(iconOfGlyph(ICON.assistant)).toEqual({ icon: 'assistant' });
+  });
+
+  it('legacy glyph values draw as SVG and still read as their text', () => {
+    for (const g of [ENTITY.agent.glyph, STEP.gate.glyph, ICON.close]) expect(isGlyphMark(g)).toBe(true);
+    expect(`${ICON.error} 2 errors`).toBe('✗ 2 errors');
+    expect(String(ENTITY.skill.glyph)).toBe('✦');
+    expect((ENTITY.agent.glyph as unknown as { type: unknown }).type).toBeTypeOf('function');
   });
 
   it('every type word is singular, and Rule is one rule', () => {

@@ -10,18 +10,29 @@ const SETUP = /^(set\s+-[a-z]+(\s+\w+)*|cd\s+.*|export\s+\w+=.*|IFS=.*)$/;
 const CALL = /^(?:exec\s+)?(?:(?:bash|sh|zsh|python3?|node|deno|npx\s+tsx|tsx)\s+)?("?)((?:\.{0,2}\/)?[A-Za-z0-9_.@-]+(?:\/[A-Za-z0-9_.@-]+)+)\1(?:\s.*)?$/;
 
 /**
- * The path a script body only runs, if that is all it does; undefined when it has real logic
- * or calls something the harness itself ships (under `.flowbench/`).
+ * The files a script body only runs, one after another (`a.sh && b.sh`, or one call per line),
+ * if that is all it does; undefined when it has real logic or calls something the harness itself
+ * ships (under `.flowbench/`).
  */
-export function delegatedPath(body: string): string | undefined {
+export function delegatedPaths(body: string): string[] | undefined {
   const lines = body
     .split('\n')
+    .flatMap((l) => l.split(/\s*(?:&&|;)\s*/))
     .map((l) => l.trim())
     .filter((l) => l && !l.startsWith('#') && !SETUP.test(l));
-  if (lines.length !== 1) return undefined;
-  const m = CALL.exec(lines[0]!);
-  if (!m) return undefined;
-  const path = m[2]!.replace(/^\.\//, '');
-  if (path.startsWith('.flowbench/') || path.startsWith('/')) return undefined;
-  return path;
+  if (!lines.length) return undefined;
+  const paths: string[] = [];
+  for (const line of lines) {
+    const m = CALL.exec(line);
+    if (!m) return undefined;
+    const path = m[2]!.replace(/^\.\//, '');
+    if (path.startsWith('.flowbench/') || path.startsWith('/')) return undefined;
+    paths.push(path);
+  }
+  return paths;
+}
+
+/** The first file a wrapper-only script body runs (see `delegatedPaths`). */
+export function delegatedPath(body: string): string | undefined {
+  return delegatedPaths(body)?.[0];
 }

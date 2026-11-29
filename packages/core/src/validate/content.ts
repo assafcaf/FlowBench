@@ -2,7 +2,7 @@
 import type { DiagnosticTarget, Slug } from '@flowbench/schema';
 import type { WorkflowGraph } from '../graph/index.js';
 import { downstreamOf } from '../graph/index.js';
-import { delegatedPath } from '../text/delegate.js';
+import { delegatedPaths } from '../text/delegate.js';
 import { paramRefs } from '../text/params.js';
 import { HOOK_EVENTS, KNOWN_TOOLS, MODEL_ALIASES, MODEL_ID_RE } from './rules.js';
 import { stepAt, type Ctx } from './context.js';
@@ -83,9 +83,12 @@ export function checkContent(ctx: Ctx): void {
 
   // F19 (warning): a wrapper around a file the harness does not carry.
   file.library.scripts.forEach((sc, i) => {
-    const path = delegatedPath(sc.body);
-    if (path) {
-      ctx.report('F19', { entity: { kind: 'script', name: sc.name }, pointer: `/library/scripts/${i}/body` }, `Script "${sc.name}" only runs ${path}, a file the harness does not carry, so it fails in every repository that lacks it. Put that file's content in the script body (in the Library: Edit, then Import a file).`);
+    const paths = delegatedPaths(sc.body);
+    if (paths) {
+      const msg = paths.length === 1
+        ? `Script "${sc.name}" only runs ${paths[0]}, a file the harness does not carry, so it fails in every repository that lacks it. Put that file's content in the script body (in the Library: Edit, then Import a file).`
+        : `Script "${sc.name}" only runs ${paths.join(' and ')}, files the harness does not carry, so it fails in every repository that lacks them. Put their content in the script body (in the Library: Edit, then Import a file).`;
+      ctx.report('F19', { entity: { kind: 'script', name: sc.name }, pointer: `/library/scripts/${i}/body` }, msg);
     }
   });
 

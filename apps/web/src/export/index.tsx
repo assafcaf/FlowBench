@@ -107,6 +107,9 @@ function DownloadBand({ tree, id, targets }: { tree: FileTree; id: HarnessIdenti
   const name = zipName(id.name, id.version, id.drafting ? id.hash : undefined);
   return (
     <section className="x-dl" aria-label="The harness">
+      <span className="x-pkg" aria-hidden>
+        <Icon name="package" size={20} />
+      </span>
       <div className="x-what">
         <div className="x-title">
           <span className="x-k">Harness</span>

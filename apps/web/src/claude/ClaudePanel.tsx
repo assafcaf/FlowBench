@@ -197,9 +197,10 @@ export function ClaudePanel() {
             disabled={!history.some((h) => h.id !== chatId) || running}
             aria-expanded={showHistory}
             onClick={() => setShowHistory(!showHistory)}
-            title="Reopen an earlier chat about this project"
+            title="History: reopen an earlier chat about this project"
+            aria-label="History"
           >
-            History <Icon name="menu" size={12} />
+            <Icon name="chats" />
           </button>
           {showHistory ? (
             <ul className="x-menu" role="menu">
@@ -223,8 +224,8 @@ export function ClaudePanel() {
             </ul>
           ) : null}
         </div>
-        <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => void chatStore().getState().reset()} title="Start a new conversation (this one stays in History)">
-          New chat
+        <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => void chatStore().getState().reset()} title="New chat: start a new conversation (this one stays in History)" aria-label="New chat">
+          <Icon name="add" />
         </button>
         <button
           type="button"

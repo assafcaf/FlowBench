@@ -68,5 +68,6 @@ export const ICON = {
   branch: '⑂',
   external: '↗',
   blocked: '⊘',
+  chats: '⌸',
 } as const;
 export type IconName = keyof typeof ICON;

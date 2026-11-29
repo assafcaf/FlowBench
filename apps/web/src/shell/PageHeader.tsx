@@ -92,7 +92,7 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode; kind?: str
     case 'export':
       return { crumbs: [], title: titled('dress', 'Dress'), kind: 'install on a repo' };
     case 'project':
-      return { crumbs: [], title: titled('settings', 'Project settings') };
+      return { crumbs: [], title: titled('project', 'Project settings') };
     case 'projects':
       return { crumbs: [], title: titled('project', 'Projects') };
     case 'settings':

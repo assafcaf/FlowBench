@@ -4,7 +4,7 @@
 
 /* download band */
 .fb-dx .x-dl { flex: none; display: flex; align-items: center; gap: 16px; padding: 0 2px 4px; }
-.fb-dx .x-pkg { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 8px; background: var(--bg-sunken); border: 1px solid var(--line-strong); font-size: 20px; color: var(--fg-2); }
+.fb-dx .x-pkg { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: var(--r-lg); background: var(--bg-raised); box-shadow: inset 0 0 0 1px var(--line); color: var(--fg-2); }
 .fb-dx .x-what { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .fb-dx .x-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .fb-dx .x-title .x-k { font-size: 12px; color: var(--fg-3); }
@@ -17,7 +17,7 @@
 .fb-dx .x-hashbox .x-l { white-space: nowrap; font: var(--text-label); color: var(--fg-3); }
 .fb-dx .x-hashbox code { font-size: 13px; }
 .fb-dx .x-dl .x-acts { margin-left: auto; white-space: nowrap; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
-.fb-dx .x-dl .x-acts .fb-btn { font-family: var(--mono); }
+
 
 /* dress */
 .fb-dx .x-dress { flex: 1; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-raised); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }

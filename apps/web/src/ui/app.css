@@ -37,6 +37,11 @@ h1, h2, h3, h4 { margin: 0; font-weight: var(--fw-strong); }
 .fb-side.is-rail .x-item { justify-content: center; padding: 0; height: 32px; }
 .fb-side.is-rail .x-item.is-nested { padding-left: 0; }
 
+/* Legacy workflow monogram (project/ProjectPage.tsx still draws it; the shell uses the workflow icon) */
+.x-mono { display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 var(--sp-1); border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--bg-raised); color: var(--fg-2); font-size: var(--fs-xs); font-weight: var(--fw-strong); letter-spacing: .02em; flex: none; line-height: 1; }
+.x-mono.is-root { background: var(--bg-inverse); border-color: var(--bg-inverse); color: var(--fg-inverse); }
+.x-mono.is-shared { box-shadow: 2px 2px 0 -1px var(--bg-raised), 2px 2px 0 0 var(--fg-3); }
+
 /* workflow tree (sidebar + folded flyout): the workflow icon, sub-workflows indented on a guide */
 .fb-wftree, .fb-wftree ul { list-style: none; margin: 0; padding: 0; }
 .fb-wftree .x-kids { position: relative; }
@@ -342,6 +347,13 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-drawer .x-sum > [class^="st-"] { display: inline-flex; align-items: center; gap: var(--sp-1); }
 .fb-drawer .x-note { color: var(--fg-3); font-weight: var(--fw-regular); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-drawer .x-body { overflow: auto; flex: 1; }
+.fb-drawer { container-type: inline-size; }
+@container (max-width: 720px) {
+  .fb-drawer > header { flex-wrap: wrap; gap: var(--sp-2) var(--sp-3); }
+  .fb-drawer .x-sum { order: 3; flex-basis: 100%; flex-wrap: wrap; }
+  .fb-drawer .x-note, .fb-drawer .fb-checked { display: none; }
+  .fb-drawer > header > .fb-btn { margin-left: auto; }
+}
 .fb-problems { list-style: none; margin: 0; padding: 0; }
 .fb-problems li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--sp-1) var(--sp-3); align-items: center; padding: var(--sp-2) var(--sp-3) var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); transition: background-color .12s; }
 .fb-problems li:hover { background: var(--bg-hover); }
@@ -474,6 +486,9 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-claude { display: flex; flex-direction: column; min-height: 0; height: 100vh; border-left: 1px solid var(--line); background: var(--bg); }
 .fb-claude > header { height: 52px; flex: none; display: flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2) 0 var(--sp-4); border-bottom: 1px solid var(--line); }
 .fb-claude > header h2 { font-size: var(--fs-lg); margin: 0 auto 0 0; display: flex; gap: var(--sp-1h); align-items: center; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-claude > header h2 { flex: 0 1 auto; min-width: 88px; font: var(--text-heading); }
+.fb-claude > header h2 .x-who { color: var(--fg-3); font-weight: var(--fw-regular); overflow: hidden; text-overflow: ellipsis; }
+.fb-claude > header > .fb-btn, .fb-claude > header .x-hist { flex: none; }
 .fb-claude .x-list { flex: 1; min-height: 0; overflow: auto; padding: var(--sp-3) var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); }
 .fb-claude .x-msg { font-size: var(--fs-md); line-height: 1.5; overflow-wrap: anywhere; }
 .fb-claude .x-msg.is-you { align-self: flex-end; max-width: 88%; background: var(--bg-sunken); border: 1px solid var(--line); border-radius: var(--r-lg); padding: var(--sp-2) var(--sp-3); white-space: pre-wrap; }

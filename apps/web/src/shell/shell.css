@@ -15,6 +15,16 @@
 .fb-ph h1 .x-eg { color: var(--fg-2); }
 .fb-ph .x-kind { flex: none; font: var(--text-caption); color: var(--fg-3); padding: 1px var(--sp-1h); border-radius: var(--r-sm); background: var(--bg-selected); }
 .fb-ph.is-plain .x-crumbs { flex: 1; }
+/* the title keeps its room; crumbs shrink first, then lose their words (icons stay, names in the tooltip) */
+.fb-ph h1 { flex: 0 1 auto; }
+.fb-ph .x-c, .fb-ph .x-proj { flex: 0 100 auto; }
+.fb-ph .x-c > a { flex: 0 1 auto; }
+.fb-col { container-type: inline-size; container-name: fbcol; }
+@container fbcol (max-width: 900px) {
+  .fb-ph .x-kind { display: none; }
+  .fb-ph .x-proj .x-n, .fb-ph .x-c > a > :not(.fb-icon) { display: none; }
+  .fb-ph .x-c > a { font-size: 0; gap: 0; }
+}
 
 /* the loop: Design · Check · Compile · Dress */
 

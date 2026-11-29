@@ -153,6 +153,8 @@ export const SHELL_DRAW: Record<IconName, Drawing> = {
   branch: ['M6 3v12', { c: [18, 6, 3] }, { c: [6, 18, 3] }, 'M18 9a9 9 0 0 1-9 9'],
   // Lucide external-link
   external: ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
+  // Lucide messages-square: earlier chats with the Assistant.
+  chats: ['M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z', 'M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1'],
   // Lucide circle-slash: blocks nothing writes.
   blocked: [{ c: [12, 12, 10] }, 'M9 15 15 9'],
 };

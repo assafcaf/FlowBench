@@ -1,0 +1,102 @@
+# FlowBench compiler
+
+FlowBench turns a workflow you draw (steps, agents, gates, loops, typed artifacts) into a
+**Claude Code harness**: subagents in `.claude/agents/`, entry and runner skills in
+`.claude/skills/`, job prompts, permissions for `settings.json`, a `CLAUDE.md` block and a small
+runtime (`fb.sh`) that counts loops and records gate decisions. The compiler is deterministic
+(same workflow, same bytes, same hash). It **dresses** a repository with the harness safely: your
+own files are merged, never silently overwritten, and `undress` puts the repo back as it was.
+
+![The workflow editor: the PAD-like example with a block selected](apps/web/screenshots/canvas-selected-light.png)
+
+## Quick start
+
+Needs Node 20+, git and bash.
+
+```sh
+npm install
+npm run build                 # the kit and the flowbench CLI (packages/cli/dist/cli.js)
+npm run dev                   # the web app: Library, canvas, Compile preview, Download / dress plan
+npm run demo                  # dress a throwaway sample project end to end (examples/demo/)
+```
+
+The CLI (`npm run flowbench -- <command>`):
+
+```sh
+npm run flowbench -- validate fixtures/pad-like/workflow.json
+npm run flowbench -- compile  fixtures/pad-like/workflow.json --out .work/ship
+npm run flowbench -- dress    .work/ship ../my-repo            # dry run: prints the plan
+npm run flowbench -- dress    .work/ship ../my-repo --apply    # writes it, lock last
+npm run flowbench -- undress  ../my-repo --apply
+npm run flowbench -- diff     fixtures/pad-like/workflow.json fixtures/pad-like/workflow.v2.json
+```
+
+Then, in the dressed repo: `bash .claude/flowbench/bin/fb.sh preflight` (prints `PREFLIGHT OK`),
+commit, start `claude` and type the entry command, e.g. `/ship <request>`.
+
+`npm run gate` runs typecheck, lint, unit tests, the golden tree and the e2e tests.
+
+## What a compiled harness looks like
+
+`flowbench compile` writes this folder; the web app's **Download .zip** holds the same files and
+the same tree hash. `payload/` is what lands in a repo (`payload/claude/` becomes `.claude/`).
+
+```text
+ship-0.1.0/
+├── README.md                 what it does, its commands, agents and per-repo values
+├── harness.json              the workflow it was compiled from
+├── harness.lock.json         name, version, compiler and kit versions
+├── manifest.json             steps, connections, artifacts and entries, for fb.sh
+├── origins.json              which step or Library entity wrote each line
+├── install.sh, uninstall.sh  dress / undress without the CLI (node bin/dress.mjs)
+├── bin/dress.mjs
+└── payload/
+    ├── claude/
+    │   ├── agents/           spec-writer.md, planner.md, test-designer.md, owner.md
+    │   ├── skills/           ship/ (the /ship entry), ship-run/, build-run/, write-plan/
+    │   └── flowbench/        bin/fb.sh, manifest.json, jobs/, rules/, scripts/, artifacts/
+    ├── settings.json         permissions, merged into .claude/settings.json
+    ├── claude-md-block.md    one marked block for CLAUDE.md
+    ├── gitignore.lines       lines for .gitignore
+    └── config.env            per-repo values, written once
+```
+
+## How dressing works
+
+Dress is a dry run unless you pass `--apply`. Nothing is written when there is a blocker: the target
+is not a git repo, a file it would touch has uncommitted changes, it is dressed with another
+harness, or `settings.json` is not valid JSON. The lock (`.claude/flowbench.lock.json`) is written
+last; base copies of what was written live in `.claude/flowbench.base/`.
+
+| File | First dress | Re-dress / upgrade | Undress |
+|---|---|---|---|
+| Harness files (agents, skills, `.claude/flowbench/`) | created; an existing file of yours is a conflict | unchanged → skip; untouched → update; you edited it → 3-way merge, or a conflict with `<file>.flowbench-new` beside it | removed if unedited; edited files are kept and reported |
+| `.claude/settings.json` | our entries added after yours; your values never changed | entries the new version dropped are removed | our entries removed; your original bytes come back |
+| `CLAUDE.md` | one marked block appended; your text kept | the block is replaced | the block is removed |
+| `.gitignore` | missing lines appended | missing lines appended | our lines removed |
+| `.claude/flowbench/config.env` | written once, with `--set name=value` | never changed: it is yours | removed if unedited |
+
+A second dress with the same harness changes nothing (not even the lock). `--force` turns conflicts
+into a `.bak` copy plus overwrite.
+
+## Repo layout
+
+| Path | What |
+|---|---|
+| `packages/schema` | the workflow format (`flowbench.workflow/v1`): types, zod schema, JSON Schema |
+| `packages/core` | pure: validate (rules C*/F*), compile to a FileTree with origins, plan dress / undress |
+| `packages/kit` | the runtime shipped in every harness: `fb.sh`, `install.sh`, `uninstall.sh`, `bin/dress.mjs` |
+| `packages/cli` | the `flowbench` command, the only package that touches disk |
+| `apps/web` | the web app (Vite + React + React Flow); core runs in the browser |
+| `fixtures/` | `pad-like/` (the example, v2 and the golden harness), `invalid/` (one file per rule) |
+| `tests/e2e` | dress on throwaway git repos, and the Playwright web flow (screenshots in `tests/e2e/screenshots/`) |
+| `examples/demo` | `npm run demo` and a captured transcript |
+
+## Docs
+
+- [01 · Goal](docs/01-goal.md): scope, decisions and the success criteria SC1–SC10
+- [02 · Dev workflow](docs/02-dev-workflow.md)
+- [03 · Product design](docs/03-product-design.md): the screens
+- [04 · Architecture](docs/04-architecture.md): format, rules, compile, dress, CLI, tests
+- [05 · Tasks](docs/05-tasks.json)
+- [fb.sh contract](docs/fb-sh-contract.md)

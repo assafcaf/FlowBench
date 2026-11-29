@@ -1,0 +1,654 @@
+/**
+ * @flowbench/schema · types.ts — THE FROZEN CONTRACT.
+ *
+ * Every package meets on these types: core validates and compiles a `WorkflowFile` into a
+ * `FileTree`, the CLI writes that tree to disk and dresses a target repo with it, the web app
+ * edits a `WorkflowFile` and previews the `FileTree`. Changing anything here is a P2 task
+ * (docs/02-dev-workflow.md) that pauses every dependent task.
+ *
+ * Vocabulary follows the compiler model (flowbench/model/compiler-model.md): primitives Agent,
+ * Skill, Rule, Artifact, Script (a ScriptResource); blocks Trigger, Agent step, Script,
+ * Script · pass/fail (kind "check"), Gate, Workflow (nested), End; connection kinds handoff,
+ * dispatch, message, after, loop. See docs/04-architecture.md for semantics and rules.
+ *
+ * Conventions
+ * - Names and ids are slugs: /^[a-z][a-z0-9-]{0,47}$/ (they become file and agent names).
+ * - Port names: /^[a-z][a-z0-9_]{0,31}$/.
+ * - All optional fields have a documented default; core applies defaults, never the editor.
+ * - No timestamps anywhere in compile input or output (compile is deterministic).
+ * - The zod schema in ./zod.ts must satisfy `z.ZodType<WorkflowFile>` (type test enforces it);
+ *   ./workflow.schema.json is generated from zod with z.toJSONSchema (draft 2020-12).
+ */
+
+/* ════════════════════════════ 1 · Workflow input ════════════════════════════ */
+
+/** A slug: lower-case letters, digits and dashes, starting with a letter, ≤ 48 chars. */
+export type Slug = string;
+/** A port name: lower-case letters, digits and underscores, ≤ 32 chars. */
+export type PortName = string;
+
+export const WORKFLOW_FORMAT = 'flowbench.workflow/v1' as const;
+
+/**
+ * The whole input: one file, self-contained. It is what the editor saves, what the CLI reads,
+ * and it is copied verbatim (canonically formatted) into the harness as `harness.json`.
+ */
+export interface WorkflowFile {
+  format: typeof WORKFLOW_FORMAT;
+  harness: HarnessMeta;
+  /** Values substituted into text as `{{name}}`. Default []. */
+  params?: Param[];
+  /** Every primitive the workflows use. Blocks reference these by name; nothing is inline. */
+  library: Library;
+  /** The root workflow and any nested ones. Nested workflows are referenced by id from a
+   *  `WorkflowStep`; they are separate entries, never inlined. */
+  workflows: Workflow[];
+  /** Id of the workflow whose Triggers become the user's slash commands. */
+  root: Slug;
+}
+
+export interface HarnessMeta {
+  /** Harness name; also the lock key in a dressed repo (one harness per repo in v1). */
+  name: Slug;
+  /** Semver of this harness; bump it to upgrade dressed repos. */
+  version: string;
+  description: string;
+  /**
+   * Optional prefix put in front of every emitted agent and skill name (e.g. "fb-") so the
+   * harness cannot collide with a target repo's own `.claude/agents` or `.claude/skills`.
+   * Default "" (names as authored, PAD style).
+   */
+  namespace?: string;
+}
+
+export interface Param {
+  name: Slug;
+  description: string;
+  /**
+   * compile: substituted into prose and scripts at compile time (baked in; the v1 relaxation).
+   * target:  per repo; written to `.claude/flowbench/config.env` on dress (user-owned once
+   *          written, overridable with `flowbench dress --set name=value`), read at run time
+   *          by `fb.sh config <name>`. Prose that uses `{{name}}` says where to read it.
+   */
+  scope: 'compile' | 'target';
+  /** Required for scope "compile"; the default for scope "target". */
+  value?: string;
+}
+
+/* ──────────────── Library (primitives) ──────────────── */
+
+export interface Library {
+  agents: AgentDef[];
+  skills: SkillDef[];
+  rules: RuleDef[];
+  artifacts: ArtifactType[];
+  scripts: ScriptDef[];
+}
+
+/** A file carried with an agent or skill. `path` is relative to the entity's folder. */
+export interface BundledFile {
+  path: string;
+  content: string;
+  executable?: boolean; // default false
+}
+
+/** A model alias Claude Code understands, or a full id ("claude-opus-5-5"). */
+export type ModelRef = 'inherit' | 'sonnet' | 'opus' | 'haiku' | (string & {});
+export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** Claude Code settings.json `permissions` shape (rule strings such as "Bash(git status)"). */
+export interface PermissionSet {
+  allow?: string[];
+  ask?: string[];
+  deny?: string[];
+}
+
+export interface HookDef {
+  /** Claude Code hook event: "PreToolUse", "PostToolUse", "Stop", "SubagentStop", ... */
+  event: string;
+  /** Tool matcher, e.g. "Bash" or "Edit|Write". Default "". */
+  matcher?: string;
+  /** Name of a library script to run. */
+  script: Slug;
+}
+
+/** Library Agent: the abstract definition, unaware of any workflow (no task, no ports). */
+export interface AgentDef {
+  name: Slug;
+  /** What Claude reads to pick it; becomes the agent file's `description`. */
+  description: string;
+  /** Becomes the agent file body (role prompt), Markdown. May use `{{param}}`. */
+  system: string;
+  model?: ModelRef; // default "inherit"
+  effort?: Effort; // default: omitted from frontmatter
+  /** Claude Code tool names ("Read", "Bash", "mcp__server__tool"). Omitted = inherit all.
+   *  The compiler adds Agent (dispatch), SendMessage (message) and Bash (fb.sh) when the
+   *  agent's steps need them, and says so in the origin map. */
+  tools?: string[];
+  disallowedTools?: string[];
+  /** Unioned into the target's `.claude/settings.json` (session-wide; deny wins). */
+  permissions?: PermissionSet;
+  /** Library skill names preloaded into the agent (`skills:` frontmatter). */
+  skills?: Slug[];
+  /** Library rule names; their text is baked into the agent body. */
+  rules?: Slug[];
+  hooks?: HookDef[];
+  /** `maxTurns` frontmatter. */
+  limits?: { maxTurns?: number };
+  /** shared = default; worktree = `isolation: worktree`; readonly = Edit/Write/NotebookEdit
+   *  added to disallowedTools. */
+  workspace?: 'shared' | 'worktree' | 'readonly';
+  memory?: 'none' | 'project' | 'user' | 'local'; // default "none"
+  /** Files copied to `.claude/flowbench/files/<agent>/`; the body is told where they are. */
+  files?: BundledFile[];
+}
+
+/** Library Skill: a SKILL.md folder. */
+export interface SkillDef {
+  name: Slug;
+  description: string;
+  /** SKILL.md body. */
+  instructions: string;
+  /** auto = model only (`user-invocable: false`), manual = user only
+   *  (`disable-model-invocation: true`), both = default. */
+  invocation?: 'auto' | 'manual' | 'both';
+  allowedTools?: string[];
+  context?: 'inline' | 'fork'; // default "inline"
+  files?: BundledFile[];
+}
+
+/** Library Rule: a constraint in words, optionally enforced by a script. */
+export interface RuleDef {
+  name: Slug;
+  /** The rule as one or a few sentences. */
+  text: string;
+  /** Agent names it applies to, or "*" for every agent in the harness. */
+  appliesTo: Slug[] | '*';
+  /** Library script the agent must run (exit 0 = rule kept) before it reports. */
+  check?: Slug;
+}
+
+export type ArtifactFormat = 'markdown' | 'json' | 'code' | 'diff' | 'file' | 'link';
+
+/** Library Artifact type: what a port carries and where it lives during a run. */
+export interface ArtifactType {
+  name: Slug;
+  description: string;
+  format: ArtifactFormat;
+  /**
+   * Where an instance lives, repo-relative. Variables: {run} (run id), {step} (producing
+   * step id), {item} (dispatch item index), {attempt}. Default ".work/runs/{run}/{name}.md"
+   * (".json" for json). Never absolute, never "..".
+   */
+  path?: string;
+  /** Optional template written to `.claude/flowbench/artifacts/<name>.md`; producers follow it. */
+  template?: string;
+  /** Library script that validates an instance (exit 0 = valid); run by the producer. */
+  validator?: Slug;
+}
+
+/** Library Script (a ScriptResource): something that runs. Exit code is its verdict. */
+export interface ScriptDef {
+  name: Slug;
+  description: string;
+  runtime: 'bash' | 'python3' | 'node';
+  /** Full file content (shebang optional; the compiler adds one per runtime). May use
+   *  `{{param}}` for compile-scope params only. */
+  body: string;
+}
+
+/* ──────────────── Workflow, steps, connections ──────────────── */
+
+export interface Workflow {
+  /** Unique across `workflows`; names the orchestrator skill `<namespace><id>-run`. */
+  id: Slug;
+  name: string;
+  description: string;
+  steps: Step[];
+  connections: Connection[];
+  /** Canvas only; excluded from hashes. */
+  layout?: Layout;
+}
+
+export interface Layout {
+  positions: Record<Slug, { x: number; y: number }>;
+  collapsed?: Slug[];
+}
+
+export interface Port {
+  name: PortName;
+  /** Library artifact type name. Omitted only on ports of kind-fixed blocks that the compiler
+   *  types itself (check pass/fail, gate decisions inherit the input's type). */
+  artifact?: Slug;
+  required?: boolean; // inputs only; default true
+}
+
+export type StepKind = 'trigger' | 'agent' | 'script' | 'check' | 'gate' | 'workflow' | 'end';
+
+interface StepBase {
+  /** Unique inside its workflow, stable across versions; used in file names and counters. */
+  id: Slug;
+  kind: StepKind;
+  /** Human name shown on the canvas and in prose. */
+  name: string;
+  description?: string;
+  inputs?: Port[];
+  outputs?: Port[];
+  /** Artifact types read for context only (never wake the step; the mock's `read` edge). */
+  reads?: Slug[];
+}
+
+/** Where a flow starts. Outputs only. In the root workflow each Trigger is a slash command. */
+export interface TriggerStep extends StepBase {
+  kind: 'trigger';
+  /** manual = slash command; called = start of a nested workflow; schedule/event compile as a
+   *  manual command with a warning (no scheduler in v1). */
+  on: 'manual' | 'called' | 'schedule' | 'event';
+  /** Slash command name; default = step id. Root workflow only. */
+  command?: Slug;
+  /** `argument-hint` of the entry skill, e.g. "<ticket key or file>". */
+  argumentHint?: string;
+  /** Kept for later versions; shown in prose only. */
+  schedule?: string;
+  event?: string;
+}
+
+export interface DoneWhen {
+  /** The criterion in words. */
+  text: string;
+  /** Id of a check or gate step in the same workflow that judges it. */
+  judgedBy?: Slug;
+}
+
+/** A station run by a Library Agent: always a fresh subagent session. */
+export interface AgentStep extends StepBase {
+  kind: 'agent';
+  /** Library agent name. */
+  agent: Slug;
+  /** What this station does (Markdown). Goes into the step's job file, not the agent file. */
+  task: string;
+  doneWhen?: DoneWhen[];
+  /** Max turns for this station; overrides the agent's. */
+  limits?: { maxTurns?: number };
+  /** If false (default) the agent's questions go to whoever dispatched it. */
+  canAskHuman?: boolean;
+  /** Other agent step ids it may SendMessage with no connection between them (mirrored). */
+  peers?: Slug[];
+  /** Extra library rules for this station only (EXTENDS the agent's). */
+  rules?: Slug[];
+  /** Extra library skills for this station only, named in the job file. */
+  skills?: Slug[];
+}
+
+/** Runs a library script; no session. Its outputs are files the script writes. */
+export interface ScriptStep extends StepBase {
+  kind: 'script';
+  script: Slug;
+  /** Arguments; may reference ports as {{in.<port>}} / {{out.<port>}} (resolved to paths). */
+  args?: string[];
+  /** Output port → path the script writes, or "stdout" (captured to the port's path).
+   *  Default: the port's artifact path, passed as {{out.<port>}}. */
+  writes?: Record<PortName, string>;
+  timeoutSeconds?: number;
+}
+
+/**
+ * Script · pass/fail. Runs a library script; exit 0 follows the `pass` port, anything else
+ * the `fail` port. Ports are fixed: input `in`, outputs `pass` (same artifact as `in`) and
+ * `fail` (artifact "report" if the library has one, else untyped). Authors don't declare them.
+ */
+export interface CheckStep extends StepBase {
+  kind: 'check';
+  script: Slug;
+  args?: string[];
+  timeoutSeconds?: number;
+}
+
+/** A human decision taken in the Claude Code session. Each decision is an output port. */
+export interface GateStep extends StepBase {
+  kind: 'gate';
+  /** What the human is asked, shown with the input artifacts. */
+  question: string;
+  /** Default ["approve", "reject"]. Each becomes an output port of the same name. */
+  decisions?: Slug[];
+  /** Names only, baked into prose ("Ask Dana or the tech lead"). Default: whoever runs it. */
+  approvers?: string[];
+}
+
+/** A nested workflow used as one block. Its ports are the inner `called` Trigger's outputs
+ *  and the inner Ends' inputs (same names). */
+export interface WorkflowStep extends StepBase {
+  kind: 'workflow';
+  /** Id of another entry in `WorkflowFile.workflows`. */
+  workflow: Slug;
+}
+
+/** Where a flow finishes. Inputs only. */
+export interface EndStep extends StepBase {
+  kind: 'end';
+  result?: 'success' | 'failure' | 'cancelled'; // default "success"
+  /** What to do with the inputs, in words ("open a PR with the change"). */
+  deliver?: string;
+}
+
+export type Step = TriggerStep | AgentStep | ScriptStep | CheckStep | GateStep | WorkflowStep | EndStep;
+
+export interface PortRef {
+  step: Slug;
+  /** Omitted for `after` (node-level). */
+  port?: PortName;
+}
+
+export type ConnectionKind = 'handoff' | 'dispatch' | 'message' | 'after' | 'loop';
+
+export interface Connection {
+  /** Unique inside its workflow; used for loop counters (`fb.sh attempt <run> <id>`). */
+  id: Slug;
+  /**
+   * handoff  the artifact passes on; the target starts when all its incoming handoff/after
+   *          sources are done (join all).
+   * dispatch the source starts one or more new instances of the target and waits (join).
+   * message  a note to a running step (SendMessage + run channel); never starts a step.
+   * after    order only, no artifact, no ports.
+   * loop     go back; must start at a check `fail` port or a gate decision; needs maxAttempts.
+   */
+  kind: ConnectionKind;
+  from: PortRef;
+  to: PortRef;
+  /** Free-text condition for prose. Derived for check/gate ports; never needed there. */
+  when?: string;
+  /* loop only */
+  maxAttempts?: number; // 1..20
+  /** Step to go to when attempts run out. Default: halt the run and ask the human. */
+  onExhausted?: Slug;
+  /* dispatch only */
+  /** "one per item in <port>": the source's output that lists the items (a markdown list or
+   *  JSON array). Omitted = exactly one instance. */
+  forEach?: PortName;
+  /** Max instances at once. Default 1 (serial). */
+  fanOut?: number;
+  /** When the source continues: all instances done (default) or the first. */
+  join?: 'all' | 'first';
+}
+
+/* ════════════════════════════ 2 · Diagnostics ════════════════════════════ */
+
+/** Rule ids: "S0" (schema), "C<n>" (compiler-model rules), "F<n>" (this compiler's rules).
+ *  The catalogue with texts is docs/04-architecture.md §3 and core/src/validate/rules.ts. */
+export type RuleId = string;
+
+export interface Diagnostic {
+  rule: RuleId;
+  level: 'error' | 'warning';
+  /** Plain words: what is wrong and how to fix it. Names steps and entities by name, never by
+   *  internal path. */
+  message: string;
+  /** Where it points; the editor badges this target, the CLI prints it. */
+  at: DiagnosticTarget;
+  /** A one-click fix the editor can offer, when the fix is a pick. */
+  fix?: { action: 'pick-agent' | 'pick-artifact' | 'set-max-attempts' | 'connect-port' | 'remove'; hint?: string };
+}
+
+export interface DiagnosticTarget {
+  workflow?: Slug;
+  step?: Slug;
+  connection?: Slug;
+  port?: PortName;
+  entity?: { kind: 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'param'; name: Slug };
+  /** JSON pointer into the WorkflowFile, e.g. "/workflows/0/steps/3/agent". */
+  pointer?: string;
+}
+
+/* ════════════════════════════ 3 · FileTree + origins ════════════════════════════ */
+
+/** What produced a file or a line. `kit` = fixed runtime-kit content; `harness` = generated
+ *  from HarnessMeta; `compiler` = structural boilerplate the compiler writes for everyone. */
+export type OriginKind =
+  | 'step' | 'connection' | 'workflow'
+  | 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'param'
+  | 'harness' | 'kit' | 'compiler';
+
+export interface Origin {
+  kind: OriginKind;
+  /** Step/connection id, entity name, kit file path, or "" for harness/compiler. */
+  id: string;
+  /** Set for step, connection and workflow origins. */
+  workflow?: Slug;
+  /** Which field the text came from, e.g. "task", "system", "maxAttempts". */
+  field?: string;
+}
+
+/** Lines `from..to` (1-based, inclusive) of a file came from `origin`. Ranges in one file are
+ *  sorted, non-overlapping and cover every line (tests enforce full coverage). */
+export interface LineOrigin {
+  from: number;
+  to: number;
+  origin: Origin;
+}
+
+/**
+ * How dressing treats a file (docs/04-architecture.md §6). Only files under `payload/` are
+ * dressed; `harness-only` files stay in the harness repo.
+ *   managed      we own it; updated on re-dress, 3-way merged if the user edited it
+ *   once         user-owned once written (config.env); never touched after create
+ *   json-merge   merged into an existing JSON file (settings.json): lists unioned, scalars kept
+ *   md-block     a marked block inside a user file (CLAUDE.md)
+ *   lines        lines appended if absent (.gitignore)
+ *   harness-only not dressed (install.sh, README.md, harness.json, ...)
+ */
+export type FilePolicy = 'managed' | 'once' | 'json-merge' | 'md-block' | 'lines' | 'harness-only';
+
+export interface FileEntry {
+  /** Path inside the harness repo, POSIX, e.g. "payload/claude/agents/planner.md". */
+  path: string;
+  /** For payload files: where it lands in the target, e.g. ".claude/agents/planner.md".
+   *  Undefined for harness-only files. */
+  target?: string;
+  /** UTF-8 text, LF line endings, ends with a newline. */
+  content: string;
+  executable: boolean;
+  policy: FilePolicy;
+  /** Per-line origins (full coverage). */
+  lines: LineOrigin[];
+  /** Distinct origins of the file (for "Came from" and block → file marks). */
+  sources: Origin[];
+  /** Lower-case hex sha256 of `content`. */
+  sha256: string;
+}
+
+export interface FileTree {
+  /** Sorted by `path` (byte order). */
+  files: FileEntry[];
+  /** sha256 over "path\0(755|644)\0sha256\n" for every file, in order. */
+  hash: string;
+  /** sha256 of the canonical WorkflowFile (layout removed, keys sorted). */
+  sourceHash: string;
+}
+
+/** The fixed runtime kit, passed in by the caller (core never reads disk). Built by
+ *  @flowbench/kit from packages/kit/files/** plus the bundled dresser. */
+export interface KitFiles {
+  version: string;
+  /** Path relative to the harness root, e.g. "payload/claude/flowbench/bin/fb.sh",
+   *  "bin/dress.mjs". */
+  files: Record<string, { content: string; executable: boolean }>;
+}
+
+export interface CompileOptions {
+  kit: KitFiles;
+  /** @flowbench/core version, written into VERSION, the manifest and the harness lock. */
+  compilerVersion: string;
+}
+
+export interface CompileResult {
+  /** False when any diagnostic is an error; then `tree` and `manifest` are undefined. */
+  ok: boolean;
+  diagnostics: Diagnostic[];
+  tree?: FileTree;
+  manifest?: Manifest;
+}
+
+/* ════════════════════════════ 4 · Manifest (machine twin of the prose) ════════════════════════════ */
+
+export const MANIFEST_FORMAT = 'flowbench.manifest/v1' as const;
+
+/** Written to `.claude/flowbench/manifest.json`. Everything the orchestrator prose says about
+ *  control flow is here too; the kit's preflight and a future runtime read it. */
+export interface Manifest {
+  format: typeof MANIFEST_FORMAT;
+  harness: { name: Slug; version: string; sourceHash: string; compilerVersion: string; kitVersion: string };
+  /** Run state root; `{run}` is the id `fb.sh run-start` prints. */
+  runDir: '.work/runs/{run}';
+  /** One per root Trigger: the slash command and the orchestrator it starts. */
+  entries: Array<{ trigger: Slug; command: string; skill: string; workflow: Slug }>;
+  workflows: ManifestWorkflow[];
+  agents: Array<{ name: string; file: string; model: ModelRef; tools?: string[] }>;
+  artifacts: Array<{ name: Slug; format: ArtifactFormat; path: string; template?: string }>;
+  scripts: Array<{ name: Slug; file: string; allow: string }>;
+  /** Target-scope params, with defaults; preflight checks each is set in config.env. */
+  params: Array<{ name: Slug; default?: string }>;
+  /** The settings.json permission rules this harness needs (preflight checks each). */
+  permissions: Required<PermissionSet>;
+}
+
+export interface ManifestWorkflow {
+  id: Slug;
+  name: string;
+  /** Orchestrator skill name. */
+  skill: string;
+  /** Topological stages over starting connections (handoff, dispatch, after), loops removed.
+   *  Steps in one stage with no edge between them may run in parallel. */
+  stages: Slug[][];
+  steps: ManifestStep[];
+  connections: ManifestConnection[];
+  loops: ManifestLoop[];
+  gates: ManifestGate[];
+}
+
+export interface ManifestStep {
+  id: Slug;
+  kind: StepKind;
+  name: string;
+  /** Index into `stages`. */
+  stage: number;
+  agent?: string; // emitted agent name (namespace applied)
+  job?: string; // ".claude/flowbench/jobs/<wf>/<step>.md"
+  script?: string; // ".claude/flowbench/scripts/<name>.<ext>"
+  workflow?: Slug; // nested workflow id
+  inputs: Array<{ port: PortName; artifact?: Slug; path?: string }>;
+  outputs: Array<{ port: PortName; artifact?: Slug; path?: string }>;
+  /** The last line this step's performer prints, as a regex the orchestrator table keys on,
+   *  e.g. "^REPORT plan (DONE|BLOCKED)( .*)?$" or "^VERDICT (PASS|FAIL) tests-red$". */
+  reportLine: string;
+  /** Number of dispatch hops from the main session (0 = run by the orchestrator). ≤ 3. */
+  depth: number;
+}
+
+export interface ManifestConnection {
+  id: Slug;
+  kind: ConnectionKind;
+  from: PortRef;
+  to: PortRef;
+  /** The report/verdict/decision value that selects it ("DONE", "PASS", "FAIL", "approve"). */
+  on?: string;
+  artifact?: Slug;
+  forEach?: PortName;
+  fanOut?: number;
+  join?: 'all' | 'first';
+}
+
+export interface ManifestLoop {
+  connection: Slug;
+  from: Slug;
+  to: Slug;
+  maxAttempts: number;
+  /** Counter file under the run dir, incremented by `fb.sh attempt`. */
+  counter: string; // "loops/<connection>.count"
+  /** Step id, or "halt" (stop and ask the human). */
+  onExhausted: Slug | 'halt';
+}
+
+export interface ManifestGate {
+  step: Slug;
+  question: string;
+  approvers: string[];
+  decisions: Array<{ decision: Slug; connection: Slug; to: Slug }>;
+}
+
+/* ════════════════════════════ 5 · Dressing (plan + lock) ════════════════════════════ */
+
+/** What `planDress` (pure, in core) decides per target path. */
+export type DressAction =
+  | 'create'    // absent in target → write
+  | 'update'    // ours, unedited since last dress, new content differs → overwrite
+  | 'skip'      // already identical
+  | 'merge'     // ours, user edited, upstream changed, 3-way merge clean → write merged
+  | 'conflict'  // cannot write safely; nothing written for this path (see reason)
+  | 'keep'      // user-owned (once) or user edited and upstream unchanged → leave
+  | 'delete'    // ours, gone from the new harness, unedited → remove
+  | 'orphan'    // ours, gone from the new harness, user edited → leave, report
+  | 'backup';   // --force on a conflict: copy to <path>.bak, then overwrite
+
+export interface DressStep {
+  /** Target-relative POSIX path. */
+  path: string;
+  action: DressAction;
+  policy: FilePolicy;
+  /** Plain words: why, e.g. "you edited this file; upstream also changed it". */
+  reason: string;
+  /** New content to write (create/update/merge/backup, json-merge and md-block results). */
+  content?: string;
+  executable?: boolean;
+}
+
+export interface DressPlan {
+  harness: { name: Slug; version: string; hash: string };
+  /** The lock found in the target, if any (upgrade / re-dress). */
+  previous?: { name: Slug; version: string; hash: string };
+  steps: DressStep[];
+  /** Counts per action, for the one summary line ("+12 new · ~2 changed · 0 removed"). */
+  summary: Record<DressAction, number>;
+  /** Refusals that stop the whole dress (dirty tree, other harness dressed, bad JSON). */
+  blockers: string[];
+  /** The lock that will be written last if applied. */
+  lock: DressLock;
+}
+
+export const LOCK_FORMAT = 'flowbench.lock/v1' as const;
+
+/** `.claude/flowbench.lock.json` in a dressed repo. Written last, so a half dress is never
+ *  recorded. Base copies of managed files live in `.claude/flowbench.base/` for 3-way merge. */
+export interface DressLock {
+  format: typeof LOCK_FORMAT;
+  harness: { name: Slug; version: string; hash: string; sourceHash: string; compilerVersion: string; kitVersion: string };
+  /** One per managed/once file we wrote (target paths), with the sha256 we wrote. */
+  files: Array<{ path: string; sha256: string; policy: 'managed' | 'once' }>;
+  /** Entries we added to settings.json (removed again on undress if still present). */
+  settings: { path: '.claude/settings.json'; added: Array<{ pointer: string; value: unknown }>; created: boolean };
+  /** CLAUDE.md block marker id and whether we created the file. */
+  claudeMd: { path: 'CLAUDE.md'; block: string; sha256: string; created: boolean };
+  /** Lines we appended to .gitignore. */
+  gitignore: { added: string[]; created: boolean };
+}
+
+/** What the planner needs to know about a target repo. Read by the CLI / bin/dress.mjs (from
+ *  disk) or the web app (folder picked read-only); `planDress` itself never reads disk. */
+export interface TargetSnapshot {
+  /** The parsed `.claude/flowbench.lock.json`, if present and valid. */
+  lock?: DressLock;
+  /** Target-relative path → current content, for every path the harness or the lock names
+   *  (absent paths are simply missing), plus settings.json, CLAUDE.md and .gitignore. */
+  files: Record<string, string>;
+  /** Target-relative path → base copy from `.claude/flowbench.base/` (what we last wrote). */
+  base: Record<string, string>;
+  git: { isRepo: boolean; dirtyPaths: string[] };
+}
+
+export interface DressOptions {
+  dryRun?: boolean;
+  force?: boolean;
+  allowDirty?: boolean;
+  noGit?: boolean;
+  /** Target-scope param values (`--set k=v`), used only when config.env is created. */
+  set?: Record<string, string>;
+}

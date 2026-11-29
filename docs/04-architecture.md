@@ -1,0 +1,349 @@
+# 04 · Architecture
+
+How flowbench-compiler is built. Goal and decisions: `01-goal.md`. Screens: `03-product-design.md`.
+Target shell: `research/pad-target-shape.md`. The frozen contract is
+`packages/schema/src/types.ts`; this doc explains it and never contradicts it.
+
+## 1 · Packages
+
+npm workspaces, TypeScript strict, ESM, Node >= 20.
+
+| Path · package | Depends on | Holds / exposes |
+|---|---|---|
+| `packages/schema` · @flowbench/schema | zod | `types.ts` (frozen), `zod.ts`, generated `workflow.schema.json`; `parseWorkflow(json) → {ok, value} \| {ok:false, diagnostics}` (S0) |
+| `packages/core` · @flowbench/core | schema, @noble/hashes, node-diff3, yaml | **pure** (no fs, process, Date, randomness): `src/{graph,validate,compile,dress,text}`; `validate`, `compile`, `planDress`, `planUndress`, `diffTrees` |
+| `packages/kit` · @flowbench/kit | core (bundled into dress.mjs only) | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`) |
+| `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; the only package that touches disk |
+| `apps/web` · @flowbench/web | schema, core, kit, @xyflow/react, zustand, fflate | the app; core runs in the browser |
+| `fixtures/` | — | `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
+| `tests/e2e/` | cli, kit | dress e2e on throwaway git repos; Playwright for the web app |
+
+Core takes the kit as an argument (`CompileOptions.kit`), so core never imports kit and the
+build order is linear: schema → core → kit → cli, web.
+
+## 2 · Input format (`flowbench.workflow/v1`)
+
+Field by field in `types.ts` (§1). Summary:
+
+| Key | Holds |
+|---|---|
+| `harness` | `name` (slug, lock key), `version` (semver), `description`, `namespace` (prefix for emitted agents/skills, default "") |
+| `params[]` | `{name, description, scope: compile\|target, value}`; used as `{{name}}` in text |
+| `library.agents[]` | `name, description, system` (role md), `model, effort, tools, disallowedTools, permissions{allow,ask,deny}, skills, rules, hooks, limits.maxTurns, workspace, memory, files` |
+| `library.skills[]` | `name, description, instructions, invocation, allowedTools, context, files` |
+| `library.rules[]` | `name, text, appliesTo (agents \| "*"), check (script)` |
+| `library.artifacts[]` | `name, description, format, path` (template with `{run} {step} {item} {attempt}`), `template, validator` |
+| `library.scripts[]` | `name, description, runtime (bash\|python3\|node), body` |
+| `workflows[]` | `id, name, description, steps[], connections[], layout` |
+| step (all) | `id, kind, name, description, inputs[{name, artifact, required}], outputs[], reads[]` |
+| `trigger` | `on (manual\|called\|schedule\|event), command, argumentHint` |
+| `agent` | `agent, task, doneWhen[{text, judgedBy}], limits, canAskHuman, peers, rules, skills` |
+| `script` / `check` | `script, args ({{in.p}} {{out.p}}), writes, timeoutSeconds`; check ports fixed `in → pass, fail` |
+| `gate` | `question, decisions (default approve, reject), approvers` |
+| `workflow` / `end` | `workflow` (id) / `result, deliver` |
+| connection | `id, kind, from{step,port}, to{step,port}, when`; loop: `maxAttempts, onExhausted`; dispatch: `forEach, fanOut, join` |
+
+```json
+{ "format": "flowbench.workflow/v1", "root": "ship",
+  "harness": {"name": "ship", "version": "0.1.0", "description": "Ticket to reviewed PR"},
+  "params": [{"name": "test_command", "scope": "target", "value": "npm test", "description": "Runs the tests"}],
+  "library": {"skills": [], "rules": [], "scripts": [],
+    "agents": [{"name": "planner", "description": "Turns a ticket into a plan", "model": "sonnet",
+                "system": "You plan changes. ...", "tools": ["Read", "Grep", "Glob", "Write"]}],
+    "artifacts": [{"name": "ticket", "format": "markdown", "description": "The request"},
+                  {"name": "plan", "format": "markdown", "description": "Steps to build"}]},
+  "workflows": [{"id": "ship", "name": "Ship a ticket", "description": "", "steps": [
+    {"id": "start", "kind": "trigger", "name": "Ship", "on": "manual", "argumentHint": "<ticket>",
+     "outputs": [{"name": "ticket", "artifact": "ticket"}]},
+    {"id": "plan", "kind": "agent", "name": "Plan", "agent": "planner", "task": "Write the plan.",
+     "inputs": [{"name": "ticket", "artifact": "ticket"}], "outputs": [{"name": "plan", "artifact": "plan"}],
+     "doneWhen": [{"text": "Every criterion has a step", "judgedBy": "approve"}]},
+    {"id": "approve", "kind": "gate", "name": "Approve plan", "question": "Build this plan?",
+     "inputs": [{"name": "plan", "artifact": "plan"}]},
+    {"id": "done", "kind": "end", "name": "Done", "inputs": [{"name": "plan", "artifact": "plan"}]}],
+   "connections": [
+    {"id": "c1", "kind": "handoff", "from": {"step": "start", "port": "ticket"}, "to": {"step": "plan", "port": "ticket"}},
+    {"id": "c2", "kind": "handoff", "from": {"step": "plan", "port": "plan"}, "to": {"step": "approve", "port": "plan"}},
+    {"id": "c3", "kind": "handoff", "from": {"step": "approve", "port": "approve"}, "to": {"step": "done", "port": "plan"}},
+    {"id": "c4", "kind": "loop", "from": {"step": "approve", "port": "reject"}, "to": {"step": "plan", "port": "ticket"},
+     "maxAttempts": 3}]}]}
+```
+
+`zod.ts` mirrors `types.ts` (`satisfies z.ZodType<WorkflowFile>` + an `expectTypeOf` equality test);
+`npm run schema` writes `workflow.schema.json` with `z.toJSONSchema` (draft 2020-12) [R3].
+
+## 3 · Validation rules
+
+`validate(file) → Diagnostic[]` (sorted: errors first, then workflow, step order). `C` = compiler
+model rule, `F` = new here. `S0` = schema (zod path + message). All are errors unless marked W.
+Messages name steps by name in quotes; the table shows the template.
+
+| Id | Rule | Message template |
+|---|---|---|
+| S0 | File matches `flowbench.workflow/v1` | `The file is not a FlowBench workflow: <path> <zod message>.` |
+| F1 | Every reference resolves (agent, skill, rule, artifact, script, workflow, port, peer, judgedBy, onExhausted, param) | `Step "Plan" uses agent "planer", which is not in the Library. Pick one from the Library or add it.` |
+| C16/F2 | Ids/names unique: steps and connections per workflow, workflows, Library names per kind | `Two steps in "Ship a ticket" have the id "plan". Give one a new id.` |
+| F3 | No two emitted files share a target path (after namespace) | `Skill "ship" and the command of Trigger "Ship" both become .claude/skills/ship/. Rename one, or set a namespace.` |
+| F4 W | Emitted name shadows a Claude Code built-in (general-purpose, Explore, Plan; init, review…) | `Agent "Plan" has the name of a built-in agent; set a namespace or rename it.` |
+| C26 | ≥ 1 Trigger and ≥ 1 End per workflow; root triggers are manual/schedule/event, nested triggers `called` (exactly one) | `Workflow "Build" has no End. Add an End block and connect it.` |
+| C25 | Trigger has no inputs; End has no outputs; check/gate ports are not authored | `Trigger "Ship" has an input. Triggers only start a flow; remove the input.` |
+| C12 | Every required input has an incoming handoff, dispatch or loop | `Input "plan" of "Review" is not connected. Connect it, or mark it optional.` |
+| C13 | Both ends carry the same artifact type; `after` has no ports, others need both | `"Plan" sends a plan into "tests" of "Write tests", which takes a test-list. Connect matching types.` |
+| C14 W | An output nobody reads (no outgoing connection, not an End input) | `Output "notes" of "Plan" goes nowhere. Connect it or remove it.` |
+| C27 | Every step reachable from a Trigger over starting connections (handoff, dispatch, after, loop) | `"Review" can never start: nothing hands off to it. Connect it from an earlier step.` |
+| F5 W | Every step reaches an End | `Nothing after "Notify" leads to an End; the run would stop there.` |
+| F6 | No cycle of non-loop connections | `Plan → Review → Plan form a cycle that is not a loop. Make the connection back a loop with max attempts.` |
+| C2 | A loop has `maxAttempts` 1–20 | `The loop from "Approve plan" back to "Plan" has no max attempts. Set how many tries are allowed.` |
+| C1/F7 | A loop starts at a check `fail` port or a gate decision (only these decide pass/fail) | `The loop from "Build" starts at a step that cannot decide pass or fail. Start it at a Script · pass/fail "fail" or a Gate decision.` |
+| F8 | A check has both `pass` and `fail` connected | `"Tests pass?" has no connection on "fail". Connect it to a retry loop, a Gate or an End.` |
+| C22 | Every gate decision has exactly one outgoing connection | `Decision "reject" of "Approve plan" is not connected. Connect it (usually a loop back).` |
+| C21 | `forEach/fanOut/join` only on dispatch; `maxAttempts/onExhausted` only on loop | `Connection c3 is a handoff but sets fanOut. Only dispatch connections fan out.` |
+| F9 | `forEach` names an output of the dispatch source; `fanOut` 1–16 | `Dispatch to "Implement" loops over "tasks", which "Plan" does not output.` |
+| F10 | Dispatch depth ≤ 3 from the main session (Claude Code nesting limit [R6]); an agent that dispatches must not disallow `Agent` | `"Implement" would run 4 levels below the main session; Claude Code allows 3. Dispatch it from a higher step.` |
+| C18/C19 | Peers exist, are agent steps in the same workflow, and have no connection with that step | `"Backend" and "Frontend" are peers and also connected. Keep one.` |
+| C29 | A workflow cannot contain itself, directly or deeper | `Workflow "Build" contains itself through "Fix". Remove that block.` |
+| F11 | A workflow step's ports equal the nested workflow's `called` trigger outputs / End inputs | `"Build" block has input "spec", but workflow "Build" starts with "plan".` |
+| C24 | Script outputs: each `writes` key is an output port | `"Lint" writes "log", which is not one of its outputs.` |
+| F12 | `doneWhen.judgedBy` is a check or gate downstream of the step | `"Plan" is judged by "Lint", which runs before it. Pick a check or gate that comes after.` |
+| C4 | Every `{{name}}` is a declared param; compile params have a value; target params not used in script bodies (they read `fb.sh config`) | `Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params.` |
+| F13 | Artifact `path` relative, no `..`, not under `.claude/`; `{run}` present if under `.work/runs/` | `Artifact "plan" has path "/tmp/plan.md". Use a repo-relative path such as .work/runs/{run}/plan.md.` |
+| F14 | Agent model is an alias or `claude-…` id | `Agent "planner" uses model "gpt-5". Pick sonnet, opus, haiku, inherit or a claude- model id.` |
+| F15 W | Tool names known or `mcp__…`; hook events known | `Agent "planner" lists tool "Grepp", which Claude Code does not have.` |
+| F16 W | `schedule`/`event` triggers compile as manual commands | `Trigger "Nightly" runs on a schedule; this version makes it a manual command /nightly.` |
+| F17 W | A message's receiver can be running when it is sent (same or later stage, or a peer) | `"Review" may not be running when "Build" messages it; the note waits in the channel.` |
+
+Compile refuses (`ok:false`) on any error. Warnings compile. The CLI prints
+`error C22 ship/approve: Decision "reject"…`, one per line, and `--json` prints `Diagnostic[]`.
+
+## 4 · Compile algorithm
+
+`compile(file, {kit, compilerVersion}) → CompileResult`. Pure and deterministic.
+
+1. **Parse + validate.** zod (S0), then §3. Stop on errors.
+2. **Normalise.** Apply defaults (types.ts), add fixed ports (check `in/pass/fail`, gate decisions),
+   type them from the input, apply `namespace` to agent and skill names, substitute compile params.
+3. **Graph per workflow** (`core/src/graph`, shared with validate). Starting edges = handoff,
+   dispatch, after. Loop edges are kept aside. Kahn's topological sort with ties broken by step order
+   in the file; `stage(s) = 1 + max(stage(pred))`, triggers at 0. Steps in one stage with no edge
+   between them are parallel: the prose says "start them in one message".
+4. **Depth.** `depth(s)` = dispatch hops from a step run by the orchestrator (orchestrator-run =
+   triggers, scripts, checks, gates, nested-workflow blocks, and agent steps reached by handoff/after).
+5. **Loops.** Each loop edge → a `ManifestLoop` with counter `loops/<id>.count`; prose before the
+   back edge: run `fb.sh attempt $RUN <id> <max>`; `ATTEMPT n/max` → go back with the failing
+   report as feedback; `EXHAUSTED` → `onExhausted` step, else `fb.sh halt` and ask the human.
+6. **Dispatch.** `forEach` → "read the items in `<path>`; dispatch one `<agent>` per item, at most
+   `fanOut` at once, names `<step>-<n>`; continue when all (or the first) report". Done by the
+   source: the orchestrator if the source is orchestrator-run, else the source agent's job file
+   carries the instruction and the agent gets `Agent` in `tools`.
+7. **Nested workflows.** Each workflow compiles to its own orchestrator skill `<ns><id>-run`. A
+   workflow block reached by handoff → parent prose "use the Skill tool: `<ns><id>-run` with run
+   `$RUN`" (inline, same session). Reached by dispatch → one generated `<ns>workflow-runner` agent per
+   item, told to follow that skill (counts one depth level).
+8. **Emit** files per block kind (table below), each through a `LineWriter` that tags every line with
+   an `Origin`. Kit files are copied with `origin {kind:'kit', id:path}`.
+9. **Assemble.** manifest.json, settings fragment, CLAUDE.md block, README, VERSION,
+   `harness.lock.json`, `harness.json` (canonical), `origins.json`. Sort files, sha256 each, tree hash.
+
+| Source | Files (harness paths; `payload/claude/` lands in `<target>/.claude/`) |
+|---|---|
+| root Trigger | `payload/claude/skills/<ns><command>/SKILL.md` — entry skill, `disable-model-invocation: true`, `argument-hint` |
+| Workflow | `payload/claude/skills/<ns><id>-run/SKILL.md` — orchestrator, `user-invocable: false` |
+| Agent step | `payload/claude/flowbench/jobs/<wf>/<step>.md` — job file |
+| Library agent (used) | `payload/claude/agents/<ns><name>.md` (+ `flowbench/files/<name>/…`) |
+| Library skill (used) | `payload/claude/skills/<ns><name>/SKILL.md` + files |
+| Rule | baked into each agent it applies to; also `payload/claude/flowbench/rules/<name>.md` |
+| Artifact type | `payload/claude/flowbench/artifacts/<name>.md` when it has a template |
+| Script (used) | `payload/claude/flowbench/scripts/<name>.{sh,py,mjs}`, executable, one allow rule |
+| Gate, End, Check, Script step | prose sections in the orchestrator; no file of their own |
+| target params | `payload/config.env` (policy `once` → `.claude/flowbench/config.env`) |
+
+Snippets (golden files are the full truth). **Agent file:**
+```md
+---
+name: planner
+description: Turns a ticket into a plan
+tools: Read, Grep, Glob, Write, Bash
+model: sonnet
+---
+You plan changes. ...
+
+## Rules
+- Never push to main. (rule no-main-push)
+
+## How you are run
+You are dispatched with a run id and a job file. Read the job file first and do only that job.
+Run `bash .claude/flowbench/bin/fb.sh log <run> "<note>"` for anything the human should see.
+End with exactly the one REPORT line your job file gives.
+```
+**Job file** `jobs/ship/plan.md`: `# Job: Plan` · Inputs (paths) · Task (the step's `task`) ·
+Write these (port, artifact, path, template) · Done when (criterion — judged by "Approve plan") ·
+Report: `REPORT plan DONE` or `REPORT plan BLOCKED <one sentence>`.
+**Entry skill** `skills/ship/SKILL.md`: frontmatter `name: ship`, `description`, `argument-hint: "<ticket>"`,
+`disable-model-invocation: true`; body: run `fb.sh run-start ship "$ARGUMENTS"` (prints `RUN <id>` or
+`RESUME <id>`), write the input to the trigger's artifact path, then use the Skill tool on `ship-run` with that id.
+**Orchestrator excerpt** `skills/ship-run/SKILL.md`:
+```md
+You are the orchestrator of "Ship a ticket". You never do a step's work yourself. Run
+`fb.sh state $RUN` first and skip every step it lists as done.
+## Stage 1
+### Plan · Agent step (planner)
+`fb.sh step $RUN plan start`; dispatch agent `planner` named `plan` with the prompt
+"Run $RUN. Job: .claude/flowbench/jobs/ship/plan.md". On `REPORT plan DONE`: `fb.sh step $RUN plan done`.
+On `REPORT plan BLOCKED …`: `fb.sh halt $RUN plan "<reason>"` and ask the human.
+## Stage 2
+### Approve plan · Gate
+Show `.work/runs/$RUN/plan.md` and ask: "Build this plan?". Wait for the answer; never decide yourself.
+| Answer | Record | Then |
+|---|---|---|
+| approve | `fb.sh gate $RUN approve approve` | Stage 3: Done |
+| reject | `fb.sh gate $RUN approve reject "<comment>"`, then `fb.sh attempt $RUN c4 3` | `ATTEMPT n/3` → back to Plan with the comment; `EXHAUSTED` → `fb.sh halt`, ask the human |
+```
+A **check** section: `bash .claude/flowbench/bin/fb.sh check $RUN tests-red -- bash .claude/flowbench/scripts/verify-red.sh <args>`
+→ last line `VERDICT PASS tests-red` / `VERDICT FAIL tests-red exit=<n>` (the kit prints it from the
+exit code; authors only exit 0/non-0), then the pass/fail table. **Settings fragment**
+`payload/settings.json`: `permissions.allow` = `Bash(bash .claude/flowbench/bin/fb.sh *)` + one
+`Bash(bash .claude/flowbench/scripts/<file> *)` per script + union of agents' allow; `ask`, `deny`
+unions; `worktree.baseRef: "head"` when any agent uses `workspace: worktree`.
+
+## 5 · FileTree, origins, output layout
+
+Types: `FileTree`, `FileEntry`, `LineOrigin`, `Origin`, `FilePolicy` in types.ts §3. Every emitter
+writes through `LineWriter.add(text, origin)`; `finish()` merges adjacent equal origins into
+ranges. A test asserts full coverage for every file. `origins.json` (harness-only) stores
+`{path: LineOrigin[]}` so the web preview and a future `flowbench explain` read it.
+
+```
+<harness>/                               policy
+├── README.md  VERSION  .gitattributes   harness-only (VERSION = harness version; eol=lf for *.sh *.md *.json)
+├── harness.json                         harness-only  the source WorkflowFile, canonical
+├── harness.lock.json                    harness-only  name, version, sourceHash, tree hash, compiler + kit version
+├── origins.json  manifest.json (copy)   harness-only
+├── install.sh  uninstall.sh             harness-only  kit: `node "$(dirname "$0")/bin/dress.mjs" dress "${1:-.}" "$@"`
+├── bin/dress.mjs                        harness-only  kit: bundled planDress/planUndress + fs adapter
+└── payload/
+    ├── claude/                          managed → <target>/.claude/
+    │   ├── agents/<agent>.md
+    │   ├── skills/<command>/SKILL.md  skills/<wf>-run/SKILL.md  skills/<lib skill>/…
+    │   └── flowbench/  VERSION manifest.json  bin/fb.sh  jobs/<wf>/<step>.md  artifacts/  rules/
+    │                   scripts/  files/<agent>/  claude-md-snippet.md
+    ├── settings.json                    json-merge → .claude/settings.json
+    ├── claude-md-block.md               md-block   → CLAUDE.md
+    ├── gitignore.lines                  lines      → .gitignore (.work/ .claude/worktrees/ *.flowbench-new)
+    └── config.env                       once       → .claude/flowbench/config.env
+```
+Run state at run time: `.work/runs/<id>/{log.md, input.md, steps/<step>.status, loops/<id>.count,
+gates/<step>.decision, channel.md, <artifacts>}` — plain files so bash needs no jq and a new session
+resumes. `fb.sh` subcommands: `run-start, state, step, log, attempt, gate, check, script, post,
+inbox, halt, config, preflight`. `preflight` checks: every manifest script exists and is executable,
+every manifest permission is in `.claude/settings.json` (literal match), every target param set in
+config.env, lock hashes of managed files, `.work/` ignored; ends `PREFLIGHT OK` or `PREFLIGHT FAILED <n>`.
+
+## 6 · Dress, undress, upgrade
+
+`planDress(harness: FileTree, target: TargetSnapshot, opts: DressOptions) → DressPlan` and `planUndress(target, opts)`
+are pure (core/src/dress; types in types.ts §5). The CLI and `bin/dress.mjs` read the snapshot from disk, call the
+planner, print the plan, and on apply write each file via temp + rename, base copies to
+`.claude/flowbench.base/<path>`, and the lock **last**.
+
+Blockers (nothing written): target not a git repo (`--no-git` overrides); a touched path is dirty
+(`--allow-dirty`); the lock names a different harness ("undress first"); `settings.json` is not JSON.
+
+| Policy | Target state | Action |
+|---|---|---|
+| managed | absent | create |
+| managed | equals new | skip |
+| managed | in lock, unedited (sha = lock), new differs | update |
+| managed | in lock, user edited, new = base | keep |
+| managed | in lock, user edited, new ≠ base | 3-way (base, yours, new) with node-diff3 [R9]: clean → merge; else conflict, new beside it as `<path>.flowbench-new` |
+| managed | exists, not in lock (foreign) | conflict; `--force` → backup (`<path>.bak`) then overwrite |
+| managed | in lock, gone from new harness | unedited → delete; edited → orphan (kept, reported) |
+| once | absent / present | create / keep (`--set k=v` only on create; later edits are the user's) |
+| json-merge | any | parse (absent = `{}`); arrays under `permissions.{allow,ask,deny}` unioned keeping the user's order then ours; missing keys added; existing scalars never changed; record each addition in `lock.settings.added` |
+| md-block | any | replace text between `<!-- flowbench:begin <name> -->` and `<!-- flowbench:end <name> -->`, else append the block; create the file if absent |
+| lines | any | append lines not already present (exact match) |
+
+`--force` turns conflicts into backup+overwrite; `--dry-run` prints the plan only. **Idempotent:** a
+re-dress with the same harness is all `skip`/`keep` and rewrites nothing, not even the lock.
+**Upgrade** = dress a newer version of the same harness name (same table; deletes come from the
+lock). **Undress** (reverse, from the lock): unedited managed → delete; edited → keep and report
+(`--force` → `.bak` + delete); remove our settings additions still present (never a user entry);
+remove the CLAUDE.md block (and the file if we created it and it is now empty); remove our
+.gitignore lines; delete `config.env` only if unedited; delete base copies, the lock, empty dirs.
+
+## 7 · CLI
+
+| Command | Does | Exit |
+|---|---|---|
+| `flowbench validate <workflow.json> [--json]` | parse + validate; one line per diagnostic | 0 clean/warnings, 1 errors |
+| `flowbench compile <workflow.json> --out <dir> [--force] [--json]` | compile, write the tree (refuses a non-empty dir without `harness.lock.json` unless `--force`; removes files of the previous compile) | 0, 1 errors |
+| `flowbench dress <target> --harness <dir\|workflow.json> [--dry-run] [--force] [--allow-dirty] [--no-git] [--set k=v]… [--json]` | plan; print `CREATE path`, `UPDATE`, `MERGE`, `CONFLICT path: reason`… then the summary; apply unless dry run | 0, 1 conflicts/blockers |
+| `flowbench undress <target> [--dry-run] [--force] [--json]` | reverse from the lock | 0, 1 |
+| `flowbench diff <a> <b> [--json]` | a, b = workflow.json or harness dir; `+ ~ -` per file and a summary; `diff <a> --target <repo>` = `dress --dry-run` | 0 same, 1 differs |
+
+Usage errors exit 2. Args parsed with Node's `util.parseArgs` (no dependency). `--json` output is
+the schema types (`Diagnostic[]`, `DressPlan`), so the web app can read a pasted plan.
+
+## 8 · Web app
+
+- **Stack:** Vite + React 19 + TS; canvas **@xyflow/react 12** [R1, R2]; Tidy up with **@dagrejs/dagre** [R4];
+  state **zustand** (React Flow's own choice [R5]); zip **fflate** `zipSync` (compresses, Unix mode for executables) [R8].
+- **State:** one store: `doc: WorkflowFile` (sole truth; nodes/edges derived per render, positions written to `layout`),
+  `ui` (selection, open workflow, drawer, route), `history` (past docs, undo/redo, max 100). `doc` autosaves to
+  localStorage; open/save `.json`; the local Library lives in IndexedDB.
+- **Core in the browser:** `validate(doc)` on every change (debounced 150 ms, memoised by canonical hash) feeds badges,
+  the Validate drawer and the status pill; `compile(doc, {kit: KIT})` runs when the preview opens, cached by hash.
+  A Web Worker only if the fixture takes > 50 ms. `isValidConnection` calls the same graph checks (C13, F6, F7) [R7].
+- **Screens** (`03-product-design.md` §3): Library, Canvas + inspector, Validate drawer, Compile preview (tree, file
+  view with an `origins` gutter, `diffTrees` vs the last compile), Dress / export (zip = the tree at harness paths;
+  the plan step reads a pasted `dress --dry-run --json`, or a folder picked read-only in Chromium, and runs
+  `planDress` locally). The browser never writes into a repo.
+- **Positioning:** CC Workflow Studio [R10] also uses React Flow and exports `.claude/agents`; our edge is typed
+  artifacts, a reusable Library, the manifest + counter kit, and safe, reversible dressing.
+
+## 9 · Testing
+
+| Layer | What | Tool |
+|---|---|---|
+| schema | zod ⇔ types equality; JSON Schema generated is committed and up to date; fixtures parse | vitest, `expectTypeOf` |
+| core unit | each rule has one failing fixture (`fixtures/invalid/<rule>-*.json`) and the valid fixture passes; graph (stages, depth, cycles); each emitter; LineWriter coverage; planDress table: one test per row; json-merge and md-block round-trip; undress ∘ dress = identity | vitest |
+| golden | `compile(pad-like)` equals `fixtures/pad-like/golden/` byte for byte for generated files (kit files compared to the kit, so kit edits don't churn the golden); `npm run golden:update` rewrites it and the diff is reviewed by a human | vitest |
+| kit | `bash -n` and shellcheck (if installed) on every script; `fb.sh` behaviour (attempt counts, EXHAUSTED at max, gate records, check verdict lines, state/resume) in a temp dir | vitest + child_process |
+| e2e CLI | temp git repo with its own settings.json + CLAUDE.md: dress → assert files, merged settings, block, lock, `fb.sh preflight` = `PREFLIGHT OK`; commit; re-dress = 0 changes; edit a managed file, dress v2 → merge/conflict; undress → content equals the pre-dress commit; `install.sh` path works with the zip | vitest + git |
+| e2e web | SC9 flow; zip hash = CLI hash; screenshots 1440/768 for the evaluator | Playwright |
+| live | SC10 manual run with `claude`, transcript in `docs/smoke/` | human |
+
+`npm run gate` = typecheck + lint + unit + golden + e2e (02-dev-workflow).
+
+## 10 · Importing the POC mock's export (later)
+
+| Mock (`flowbench.workflow/v0`, `cmodel.js`) | v1 |
+|---|---|
+| `nodes[].kind` trigger/agent/script/check/gate/subflow/end | step `kind` (subflow → `workflow`, `subflows[]` → `workflows[]`) |
+| `node.label`, random `n123` ids | `name`; id = slug of label (deduped) |
+| `edges[].from/to` `"node.port"`, `@ctl` | `PortRef`; `@ctl` → no port (`after`) |
+| edge `facets.retry.max_attempts`, gate `reject` handoff | `kind: loop`, `maxAttempts` |
+| `dispatch` facets `max_live`, `join` | `fanOut`, `join` (`fire and forget` → `first`) |
+| `read` edge / `ask` edge | target's `reads[]` / `peers` |
+| `agents[].facets` identity, system/package, provider_and_model, tools_and_permissions, hooks, limits, workspace | `AgentDef` name, description, system, model, tools + permissions, hooks, limits, workspace |
+| agent `files` `skills/<n>/SKILL.md` | `library.skills[]` + agent `skills` |
+| `artifacts[]` 5 facets | `ArtifactType` format (structure), path (storage); the rest dropped |
+| `rules[]`, `plugins[]` | `RuleDef` (scope.roles → appliesTo); plugins dropped with a warning |
+| agent facet `task.done_when "text \| checker"` | `doneWhen[{text, judgedBy}]` |
+
+## 11 · Stack and sources
+
+TypeScript 5.x strict, Node ≥ 20 (ESM, `util.parseArgs`, global `crypto` not needed: sha256 via
+@noble/hashes so core stays sync in Node and browser [R11]); vitest; ESLint flat config; tsup for
+package builds and esbuild for `bin/dress.mjs`; `yaml` for frontmatter (stringify with fixed key order).
+
+- [R1] React Flow, <https://reactflow.dev/> and `@xyflow/react` on npm (MIT, v12), <https://www.npmjs.com/package/@xyflow/react>
+- [R2] Node-editor comparison (React Flow vs Rete.js vs LiteGraph, Sep 2026): React Flow for React workflow UIs, largest community, active; LiteGraph unmaintained since 2024. <https://www.pistack.xyz/posts/2026-09-09-node-based-ui-editors-react-flow-rete-litegraph-comparison/>
+- [R3] Zod JSON Schema (`z.toJSONSchema`, draft 2020-12 default), <https://zod.dev/json-schema>
+- [R4] React Flow layouting guide: dagre recommended for tree-like flows, ~40 KB vs elkjs ~1.4 MB, <https://reactflow.dev/learn/layouting/layouting>
+- [R5] React Flow state management with zustand, <https://reactflow.dev/learn/advanced-use/state-management>
+- [R6] Claude Code subagents: frontmatter fields; subagents may spawn subagents up to three levels; SendMessage between named agents, <https://code.claude.com/docs/en/sub-agents>; skills frontmatter (`disable-model-invocation`, `user-invocable`, `argument-hint`, `context: fork`), <https://code.claude.com/docs/en/skills>
+- [R7] React Flow connection validation (`isValidConnection`), <https://reactflow.dev/examples/interaction/validation>
+- [R8] client-zip README size/speed table (fflate 11 kB gz, faster than JSZip; client-zip does not compress), <https://github.com/Touffy/client-zip>
+- [R9] node-diff3 (diff3 merge), <https://github.com/hfour/node-diff3>
+- [R10] CC Workflow Studio README, <https://cdn.jsdelivr.net/gh/breaking-brake/cc-wf-studio@main/README.md>
+- [R11] @noble/hashes, <https://npmjs.com/package/@noble/hashes>

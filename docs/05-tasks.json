@@ -1,0 +1,199 @@
+{
+  "format": "flowbench-compiler.tasks/v1",
+  "note": "Owns are disjoint. Touches = append-only edits (one export or one dependency line). packages/schema/src/types.ts is FROZEN: no task owns it; a change is a new P2 task. Only the lead flips passes. Read docs/01-goal.md, docs/04-architecture.md and the frozen types before starting.",
+  "tasks": [
+    {
+      "id": "T01-scaffold",
+      "title": "Root workspace: npm workspaces (packages/*, apps/*), tsconfig.base.json (strict, ESM, NodeNext), ESLint flat config, vitest workspace, scripts typecheck/lint/test/golden/golden:update/e2e/gate, .gitignore, .gitattributes (eol=lf)",
+      "owns": [
+        "package.json",
+        "package-lock.json",
+        "tsconfig.base.json",
+        "eslint.config.js",
+        "vitest.workspace.ts",
+        ".gitignore",
+        ".gitattributes",
+        ".npmrc"
+      ],
+      "touches": [],
+      "depends": [],
+      "check": "npm install && npm run typecheck && npm run lint && npm test -- --passWithNoTests",
+      "passes": false
+    },
+    {
+      "id": "T02-schema-fixtures",
+      "title": "@flowbench/schema: zod.ts mirroring types.ts (satisfies z.ZodType<WorkflowFile>, expectTypeOf equality test), parseWorkflow() returning S0 diagnostics, generated workflow.schema.json (z.toJSONSchema, draft 2020-12, committed, freshness test). Fixtures: pad-like workflow.json using every block kind and connection kind (incl. nested workflow with forEach dispatch, a check loop, two gates, a message, an after, one target param), workflow.v2.json (same harness, version bump, one agent prompt and one step changed, one script removed), one invalid fixture per rule id in 04-architecture §3 named <rule>-<what>.json, mock/pad-export.json copied from the POC mock",
+      "owns": [
+        "packages/schema/package.json",
+        "packages/schema/tsconfig.json",
+        "packages/schema/src/zod.ts",
+        "packages/schema/src/parse.ts",
+        "packages/schema/src/index.ts",
+        "packages/schema/workflow.schema.json",
+        "packages/schema/scripts/**",
+        "packages/schema/test/**",
+        "fixtures/pad-like/workflow.json",
+        "fixtures/pad-like/workflow.v2.json",
+        "fixtures/invalid/**",
+        "fixtures/mock/**"
+      ],
+      "touches": [],
+      "depends": [
+        "T01-scaffold"
+      ],
+      "check": "npm test -w @flowbench/schema && npm run typecheck -w @flowbench/schema",
+      "passes": false
+    },
+    {
+      "id": "T03-core-graph-validate",
+      "title": "@flowbench/core package + text utils (canonical JSON, sha256 via @noble/hashes, LineWriter with origins, YAML frontmatter with fixed key order) + graph (starting edges, Kahn stages, depth, cycles, reachability) + validate() implementing every rule in 04-architecture §3 with its message template; each invalid fixture yields exactly its rule id, the pad-like fixture yields no errors",
+      "owns": [
+        "packages/core/package.json",
+        "packages/core/tsconfig.json",
+        "packages/core/src/index.ts",
+        "packages/core/src/text/**",
+        "packages/core/src/graph/**",
+        "packages/core/src/validate/**",
+        "packages/core/test/text/**",
+        "packages/core/test/graph/**",
+        "packages/core/test/validate/**"
+      ],
+      "touches": [],
+      "depends": [
+        "T02-schema-fixtures"
+      ],
+      "check": "npm test -w @flowbench/core -- text graph validate && npm run typecheck -w @flowbench/core",
+      "passes": false
+    },
+    {
+      "id": "T04-core-compile",
+      "title": "compile(file, {kit, compilerVersion}) per 04-architecture §4-5: normalise, stages, loops, dispatch, nested workflows, emitters (agent files, job files, entry + orchestrator skills, library skills, rules, artifacts, scripts, settings fragment, CLAUDE.md block, gitignore lines, config.env, manifest.json, README, VERSION, harness.json, harness.lock.json, origins.json); full line-origin coverage test; determinism test; golden test over every non-kit file against fixtures/pad-like/golden/ (kit-origin files compared to the kit passed in, using a stub kit in tests)",
+      "owns": [
+        "packages/core/src/compile/**",
+        "packages/core/test/compile/**",
+        "packages/core/test/golden.test.ts",
+        "packages/core/test/kit-stub.ts",
+        "fixtures/pad-like/golden/**"
+      ],
+      "touches": [
+        "packages/core/src/index.ts",
+        "packages/core/package.json"
+      ],
+      "depends": [
+        "T03-core-graph-validate"
+      ],
+      "check": "npm test -w @flowbench/core -- compile golden && npm run typecheck -w @flowbench/core",
+      "passes": false
+    },
+    {
+      "id": "T05-core-dress-plan",
+      "title": "planDress / planUndress / diffTrees (pure) per 04-architecture §6: one test per row of the merge-policy table, blockers, json-merge union + lock.settings.added, md-block replace/append/remove, lines, 3-way merge via node-diff3 with .flowbench-new on conflict, --force backups, idempotence (second plan all skip/keep), undress(dress(x)) == x",
+      "owns": [
+        "packages/core/src/dress/**",
+        "packages/core/test/dress/**"
+      ],
+      "touches": [
+        "packages/core/src/index.ts",
+        "packages/core/package.json"
+      ],
+      "depends": [
+        "T03-core-graph-validate"
+      ],
+      "check": "npm test -w @flowbench/core -- dress && npm run typecheck -w @flowbench/core",
+      "passes": false
+    },
+    {
+      "id": "T06-kit",
+      "title": "@flowbench/kit: files/** (payload/claude/flowbench/bin/fb.sh with run-start, state, step, log, attempt, gate, check, script, post, inbox, halt, config, preflight; install.sh, uninstall.sh, .gitattributes), bin/dress.mjs = esbuild bundle of core dress + a node fs adapter (reads TargetSnapshot, applies a DressPlan, writes lock last), build script generating src/kit.generated.ts exporting KIT: KitFiles; tests: bash -n (+ shellcheck when present), fb.sh behaviour in a temp dir (ATTEMPT n/max then EXHAUSTED, VERDICT lines from exit codes, gate records, state/resume, PREFLIGHT OK / FAILED n)",
+      "owns": [
+        "packages/kit/**"
+      ],
+      "touches": [],
+      "depends": [
+        "T05-core-dress-plan"
+      ],
+      "check": "npm run build -w @flowbench/kit && npm test -w @flowbench/kit",
+      "passes": false
+    },
+    {
+      "id": "T07-cli",
+      "title": "@flowbench/cli: bin flowbench with validate, compile, dress, undress, diff per 04-architecture §7 (util.parseArgs, exit codes 0/1/2, --json emits schema types), disk snapshot reader + plan applier shared with the kit adapter via core types, compile --out refusing foreign non-empty dirs; unit tests on argument handling and output lines",
+      "owns": [
+        "packages/cli/**"
+      ],
+      "touches": [],
+      "depends": [
+        "T04-core-compile",
+        "T06-kit"
+      ],
+      "check": "npm run build -w @flowbench/cli && npm test -w @flowbench/cli && node packages/cli/dist/cli.js validate fixtures/pad-like/workflow.json",
+      "passes": false
+    },
+    {
+      "id": "T08-web-editor",
+      "title": "apps/web shell + editor: Vite + React 19, zustand store (doc, ui, history), routes, sidebar, Library screens + shared picker, canvas with @xyflow/react 12 (block cards, wires per connection kind, isValidConnection using core graph checks, dagre Tidy up, nested workflow enter/breadcrumb), inspector, Validate drawer + status pill fed by core validate(), open/save json, localStorage autosave; per 03-product-design §3.1-3.3",
+      "owns": [
+        "apps/web/package.json",
+        "apps/web/index.html",
+        "apps/web/vite.config.ts",
+        "apps/web/tsconfig.json",
+        "apps/web/src/main.tsx",
+        "apps/web/src/routes.tsx",
+        "apps/web/src/store/**",
+        "apps/web/src/shell/**",
+        "apps/web/src/library/**",
+        "apps/web/src/canvas/**",
+        "apps/web/src/inspector/**",
+        "apps/web/src/validate/**",
+        "apps/web/src/ui/**",
+        "apps/web/test/editor/**"
+      ],
+      "touches": [],
+      "depends": [
+        "T03-core-graph-validate"
+      ],
+      "check": "npm run build -w @flowbench/web && npm test -w @flowbench/web -- editor",
+      "passes": false
+    },
+    {
+      "id": "T09-web-preview-export",
+      "title": "Compile preview (file tree with +/~/- markers via diffTrees, read-only file view with per-line origin gutter, block <-> file marks) and Dress / export (fflate zip of the FileTree with exec bits, hash shown; dry-run plan from pasted --json or a read-only folder pick in Chromium, run through planDress); per 03-product-design §3.4-3.5. Works inside apps/web/src/preview/** and apps/web/src/export/** only",
+      "owns": [
+        "apps/web/src/preview/**",
+        "apps/web/src/export/**",
+        "apps/web/test/preview/**",
+        "apps/web/test/export/**"
+      ],
+      "touches": [
+        "apps/web/src/routes.tsx",
+        "apps/web/package.json"
+      ],
+      "depends": [
+        "T08-web-editor",
+        "T04-core-compile",
+        "T05-core-dress-plan",
+        "T06-kit"
+      ],
+      "check": "npm run build -w @flowbench/web && npm test -w @flowbench/web -- preview export",
+      "passes": false,
+      "note": "T08 must not create files under apps/web/src/preview or apps/web/src/export; its router imports them lazily from a stub index the T09 agent replaces."
+    },
+    {
+      "id": "T10-e2e",
+      "title": "tests/e2e: CLI dress on throwaway git repos (SC5-SC8: pre-existing settings.json + CLAUDE.md kept, PREFLIGHT OK, re-dress 0 changes with clean git status, v1->v2 upgrade with an edited managed file gives merge or conflict, undress back to the pre-dress commit, install.sh from an unzipped harness); Playwright web flow (SC9, zip hash equals CLI compile hash) with screenshots at 1440 and 768 into tests/e2e/screenshots/",
+      "owns": [
+        "tests/e2e/**",
+        "playwright.config.ts"
+      ],
+      "touches": [
+        "package.json"
+      ],
+      "depends": [
+        "T07-cli",
+        "T09-web-preview-export"
+      ],
+      "check": "npm run e2e",
+      "passes": false
+    }
+  ]
+}

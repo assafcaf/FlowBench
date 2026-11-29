@@ -15,8 +15,27 @@ function claudePanel(): Plugin {
       if (process.env.FLOWBENCH_CLAUDE === 'off') return;
       const model = process.env.FLOWBENCH_CLAUDE_MODEL;
       let handler: Promise<(req: unknown, res: unknown, next: (e?: unknown) => void) => Promise<void>> | undefined;
+      // The server code (studio, the flowbench tools, core) is loaded once. When any workspace
+      // package source changes (an edit, a git pull), load it again before the next request, so
+      // the agent never works with rules older than the editor's. Never while a turn is running:
+      // its permission questions live in the loaded handler.
+      let stale = false;
+      let running = 0;
+      server.watcher.on('change', (file) => {
+        if (/[\\/]packages[\\/][^\\/]+[\\/]src[\\/]/.test(file) || /[\\/]skills[\\/]/.test(file)) stale = true;
+      });
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith('/__flowbench/claude')) return next();
+        if (stale && running === 0) {
+          stale = false;
+          handler = undefined;
+          server.environments?.ssr?.moduleGraph.invalidateAll();
+          server.config.logger.info('flowbench: server code changed; reloaded the agent panel\'s server.', { timestamp: true });
+        }
+        if (req.url.startsWith('/__flowbench/claude/turn')) {
+          running++;
+          res.on('close', () => running--);
+        }
         handler ??= server.ssrLoadModule('@flowbench/studio').then((m) => m.claudeMiddleware(model ? { model } : {}));
         handler.then((h) => h(req, res, next)).catch(next);
       });

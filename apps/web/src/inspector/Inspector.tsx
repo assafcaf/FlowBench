@@ -1,7 +1,8 @@
 /**
  * Right panel: the selected block or connection, else the workflow. Tabs Details | Problems.
- * The lock is designed, not explained (lock.tsx); focus never drops to the page after a pick, an
- * add, Edit or a delete (accessibility F3); F6 reaches this panel from anywhere in the editor.
+ * View only renders values as text with no write offered (LockedCtx); Edit lives in the header.
+ * Focus never drops to the page after a pick, an add or a delete (accessibility F3); F6 reaches
+ * this panel from anywhere in the editor.
  */
 import type { Slug } from '@flowbench/schema';
 import { useEffect, useRef } from 'react';
@@ -9,16 +10,15 @@ import { deleteSelection } from '../canvas/actions';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
 import { Tabs } from '../ui/controls';
-import { editThen } from '../ui/editGate';
-import { ICON } from '../ui/icons';
-import { Icon } from '../ui/Icon';
+import { Icon, TypeIcon } from '../ui/Icon';
 import { layoutStore } from '../shell/layout';
 import { STEP } from '../ui/types';
 import { forConnection, forStep, useDiagnostics } from '../validate/diagnostics';
 import { ProblemList } from '../validate/ProblemList';
 import { ConnectionDetails } from './ConnectionDetails';
+import { LockedCtx } from './common';
 import { KIND_WORD } from './connect';
-import { LockedBar, lockGuard, useLockedFields, useRegionKeys } from './lock';
+import { useRegionKeys } from './lock';
 import { StepDetails } from './StepDetails';
 import { WireGlyph } from './WireGlyph';
 import { WorkflowDetails } from './WorkflowDetails';
@@ -82,7 +82,6 @@ export function Inspector() {
   const editing = useEditor((s) => !!s.draft);
   const diags = useDiagnostics();
   const body = useRef<HTMLDivElement>(null);
-  useLockedFields(body, !editing);
   useRegionKeys();
   useFocusFlow();
   const wf = wfOf(doc, wfId);
@@ -93,7 +92,16 @@ export function Inspector() {
   const nErr = probs.filter((d) => d.level === 'error').length;
   const k = step ? STEP[step.kind] : undefined;
   const nameOf = (id: Slug) => wf?.steps.find((s) => s.id === id)?.name ?? 'missing block';
-  const title = step?.name ?? (conn ? `${nameOf(conn.from.step)} → ${nameOf(conn.to.step)}` : (wf?.name ?? ''));
+  const title = step?.name ?? (conn ? (
+    <>
+      {nameOf(conn.from.step)} <Icon name="arrow" size={14} className="x-arr" />
+      <span className="sr">to</span> {nameOf(conn.to.step)}
+    </>
+  ) : (wf?.name ?? ''));
+  const del = () => {
+    deleteSelection();
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-inspector h2')?.focus());
+  };
 
   return (
     <aside className="fb-inspector fb-insp" aria-label="Inspector" aria-keyshortcuts="F6">
@@ -101,9 +109,7 @@ export function Inspector() {
         <div className="x-kind">
           {k && step ? (
             <>
-              <span className="x-g" style={{ color: k.hue }} aria-hidden>
-                {k.glyph}
-              </span>
+              <TypeIcon kind={{ step: step.kind }} size={14} />
               {KIND_WORD_STEP(step.kind)}
             </>
           ) : conn ? (
@@ -115,32 +121,20 @@ export function Inspector() {
           )}
         </div>
         <h2 tabIndex={-1}>{title}</h2>
-        {
-          <div className="x-acts">
-            {step ? (
-              <button
-                type="button"
-                className="fb-btn is-quiet is-small"
-                aria-keyshortcuts="Delete"
-                onClick={() =>
-                  editThen(() => {
-                    deleteSelection();
-                    requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-inspector h2')?.focus());
-                  })
-                }
-              >
-                Delete
-              </button>
-            ) : null}
-            <button type="button" className="fb-btn is-quiet is-small x-close" aria-label="Close the inspector" title="Close (Esc)" aria-keyshortcuts="Escape" onClick={() => {
-              editor().getState().select(null);
-              layoutStore.getState().setDetails(false);
-              requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-canvas .react-flow__pane, .fb-canvas')?.focus());
-            }}>
-              <Icon name="close" size={16} />
+        <div className="x-acts">
+          {editing && (step || conn) ? (
+            <button type="button" className="fb-btn is-quiet is-small" aria-keyshortcuts="Delete" onClick={del}>
+              Delete
             </button>
-          </div>
-        }
+          ) : null}
+          <button type="button" className="fb-btn is-quiet is-small x-close" aria-label="Close the inspector" aria-keyshortcuts="Escape" onClick={() => {
+            editor().getState().select(null);
+            layoutStore.getState().setDetails(false);
+            requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-canvas .react-flow__pane, .fb-canvas')?.focus());
+          }}>
+            <Icon name="close" size={16} />
+          </button>
+        </div>
       </header>
       <div className="x-tabs">
         <Tabs
@@ -151,25 +145,23 @@ export function Inspector() {
           onChange={(v) => editor().getState().setUi({ inspectorTab: v })}
           items={[
             { value: 'details', label: 'Details' },
-            { value: 'problems', label: <span className={nErr ? 'x-tab-err' : ''}>Problems ({probs.length})</span> },
+            { value: 'problems', label: <span className={nErr ? 'x-tab-err' : ''}>{probs.length ? `Problems (${probs.length})` : 'Problems'}</span> },
           ]}
         />
       </div>
-      <div className="x-body" role="tabpanel" id="insp-panel" aria-labelledby={`insp-tab-${tab}`} ref={body} {...lockGuard(!editing && tab === 'details')}>
-        {!editing && tab === 'details' ? <LockedBar panel={body} /> : null}
-        {tab === 'details' && probs.length > 0 && (step || conn) ? (
-          <button type="button" className={`fb-callout is-btn ${nErr ? 'is-err' : 'is-warn'}`} onClick={() => editor().getState().setUi({ inspectorTab: 'problems' })}>
-            {nErr ? `${ICON.error} ${nErr} error${nErr > 1 ? 's' : ''}` : `${ICON.warn} ${probs.length} warning${probs.length > 1 ? 's' : ''}`} on this {step ? 'block' : 'connection'} · Show
-          </button>
-        ) : null}
+      <div className="x-body" role="tabpanel" id="insp-panel" aria-labelledby={`insp-tab-${tab}`} ref={body}>
         {tab === 'problems' ? (
           <ProblemList items={probs} showWorkflow={false} empty={step ? 'No problems on this block.' : conn ? 'No problems on this connection.' : 'No problems in this workflow.'} />
-        ) : step ? (
+        ) : (
+          <LockedCtx.Provider value={!editing}>
+            {step ? (
           <StepDetails key={step.id} doc={doc} wf={wfId} step={step} />
         ) : conn ? (
           <ConnectionDetails key={conn.id} doc={doc} wf={wfId} conn={conn} />
         ) : (
           <WorkflowDetails doc={doc} wf={wfId} />
+            )}
+          </LockedCtx.Provider>
         )}
       </div>
     </aside>

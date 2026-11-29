@@ -5,7 +5,7 @@
  */
 import type { AgentStep, WorkflowFile } from '@flowbench/schema';
 import { Chip } from '../ui/Chip';
-import { STEP } from '../ui/types';
+import { TypeIcon } from '../ui/Icon';
 
 interface Part {
   from: { kind: 'agent' | 'rule' | 'step'; name: string };
@@ -35,10 +35,10 @@ export function PromptPreview({ doc, step }: { doc: WorkflowFile; step: AgentSte
       {parts.map((p, i) => (
         <li key={i}>
           <div className="x-src">
-            {p.from.kind === 'step' ? <span className="fb-chip is-static"><span className="x-g" style={{ color: STEP.agent.hue }} aria-hidden>{STEP.agent.glyph}</span><span className="x-t">This step</span></span> : <Chip kind={p.from.kind} name={p.from.name} />}
+            {p.from.kind === 'step' ? <span className="fb-chip is-static"><span className="x-g" aria-hidden><TypeIcon kind={{ step: 'agent' }} size={14} /></span><span className="x-t">This step</span></span> : <Chip kind={p.from.kind} name={p.from.name} />}
             <span className="x-title">{p.title}</span>
           </div>
-          <pre>{p.text.trim() || '(empty)'}</pre>
+          <pre>{p.text.trim() || 'Empty'}</pre>
         </li>
       ))}
     </ol>

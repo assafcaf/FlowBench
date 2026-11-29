@@ -68,7 +68,7 @@ export function deleteSelection(): void {
   }
 }
 
-/** Opens a nested workflow on the canvas. */
-export function enterWorkflow(id: Slug): void {
-  location.hash = workflowHref(id);
+/** Opens a nested workflow on the canvas; `via` is the path to its parent (breadcrumb). */
+export function enterWorkflow(id: Slug, via?: Slug[]): void {
+  location.hash = workflowHref(id, via);
 }

@@ -78,7 +78,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
 
         // load the example (sidebar), then open its root workflow
         await p.goto(base);
-        await p.click('button[title="Replace the workflow with the PAD-like example"]');
+        await p.click('button[title="Replace the workflow with the PAD-like example"], button[aria-label="Replace the workflow with the PAD-like example"]');
         await p.goto(base + '#/workflow/ship');
         await p.waitForSelector('.fb-block[data-step="approve-spec"]');
         await p.click('button:has-text("Fit")'); // the whole workflow in view, at any width
@@ -152,6 +152,71 @@ describe.skipIf(!pw)('SC9 web flow', () => {
       expect(errors).toEqual([]);
     });
   }
+});
+
+/** The example plus Build › Wave › Owner queue, Owner queue also used by Build (a shared child). */
+function deepDoc(): string {
+  const d = JSON.parse(readFileSync(FIXTURE, 'utf8'));
+  const flow = (id: string, name: string) => ({
+    id,
+    name,
+    description: '',
+    steps: [
+      { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
+      { id: 'done', kind: 'end', name: 'Done', inputs: [] },
+    ],
+    connections: [],
+    layout: { positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } },
+  });
+  const wave = flow('wave', 'Wave');
+  const queue = flow('owner-queue', 'Owner queue');
+  wave.steps.push({ id: 'owner-queue', kind: 'workflow', name: 'Owner queue', workflow: 'owner-queue' } as never);
+  const build = d.workflows.find((w: { id: string }) => w.id === 'build');
+  build.steps.push({ id: 'wave', kind: 'workflow', name: 'Wave', workflow: 'wave' }, { id: 'owner-queue', kind: 'workflow', name: 'Owner queue', workflow: 'owner-queue' });
+  d.workflows.push(wave, queue);
+  return JSON.stringify(d);
+}
+
+describe.skipIf(!pw)('sidebar workflow tree', () => {
+  it('folded on the canvas: one Workflows button whose flyout names every workflow; the breadcrumb is the full path', async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await ctx.addInitScript((doc: string) => {
+        localStorage.clear();
+        localStorage.setItem('flowbench.doc.v1', doc);
+      }, deepDoc());
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      await p.goto(base + '#/workflow/ship/build/wave/owner-queue');
+      await p.waitForSelector('.fb-side.is-rail .fb-wfbtn');
+      // one button, not one identical glyph per workflow; it wears the open workflow's monogram
+      expect(await p.locator('.fb-side .fb-wfbtn').count()).toBe(1);
+      expect((await p.locator('.fb-side .fb-wfbtn .x-mono').textContent())?.trim()).toBe('OQ');
+      const crumbs = await p.locator('.fb-crumbs a .x-n').allTextContents();
+      expect(crumbs).toEqual(['Spec to tested change', 'Build', 'Wave', 'Owner queue']);
+
+      await p.locator('.fb-wfbtn').focus();
+      await p.keyboard.press('Enter');
+      const pop = p.locator('.fb-wfpop');
+      await pop.waitFor();
+      const names = await pop.locator('.x-wf .x-t').allTextContents();
+      expect(names).toEqual(['Spec to tested change', 'Build', 'Wave', 'Owner queue', 'Owner queue']);
+      expect(await pop.locator('a[aria-current="page"] .x-t').textContent()).toBe('Owner queue');
+      expect(await p.evaluate(() => document.activeElement?.closest('.fb-wfpop') !== null)).toBe(true);
+      await p.keyboard.press('Escape');
+      await pop.waitFor({ state: 'detached' });
+
+      // a breadcrumb segment opens its workflow
+      await p.click('.fb-crumbs a:has-text("Build")');
+      await p.waitForFunction(() => location.hash === '#/workflow/ship/build');
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
 });
 
 /** Unix modes from a zip's central directory (external attributes >> 16), by entry name. */

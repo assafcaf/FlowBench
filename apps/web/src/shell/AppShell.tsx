@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
-import { trailTo, wfOf } from '../store/ops';
+import { wfOf } from '../store/ops';
 import { exampleDoc, readFile, saveFile } from '../store/persist';
 import { href, workflowHref } from '../store/route';
 import { Button } from '../ui/controls';
@@ -15,6 +15,7 @@ import { StatusPill } from '../validate/StatusPill';
 import { ClaudePanel, ClaudeToggle } from '../claude/ClaudePanel';
 import { useChat } from '../claude/chat';
 import { layoutStore, useLayout } from './layout';
+import { RailTip, WorkflowFlyout, WorkflowTreeGroup } from './WorkflowNav';
 
 type Theme = 'system' | 'light' | 'dark';
 const THEME_KEY = 'flowbench.theme';
@@ -44,7 +45,7 @@ export function applyTheme(t: Theme) {
 function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => void }) {
   const doc = useEditor((s) => s.doc);
   const route = useEditor((s) => s.route);
-  const wfId = useEditor(currentWorkflow);
+  const nav = useRef<HTMLElement>(null);
   const [theme, setTheme] = useState<Theme>(() => (readPref(THEME_KEY) as Theme) || 'system');
   const file = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -52,11 +53,11 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
     writePref(THEME_KEY, theme === 'system' ? null : theme);
   }, [theme]);
   const on = (s: string) => route.screen === s || (s === 'library' && route.screen === 'entity');
-  const trail = new Set(trailTo(doc, wfId));
-  const ordered = [doc.workflows.find((w) => w.id === doc.root), ...doc.workflows.filter((w) => w.id !== doc.root)].filter((w) => !!w);
+  // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
+  const tip = (label: string) => (rail ? { 'data-tip': label, 'aria-label': label } : { title: label });
 
   const item = (key: string, label: string, glyph: string, link: string, hue?: string, extra?: ReactNode) => (
-    <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}`} title={label} aria-current={on(key) ? 'page' : undefined}>
+    <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}`} {...tip(label)} aria-current={on(key) ? 'page' : undefined}>
       <span className="x-g" style={hue ? { color: hue } : undefined} aria-hidden>
         {glyph}
       </span>
@@ -66,8 +67,8 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
   );
 
   return (
-    <nav className={`fb-side${rail ? ' is-rail' : ''}`} aria-label="Main">
-      <a className="x-logo" href={workflowHref(doc.root)} title="FlowBench">
+    <nav ref={nav} className={`fb-side${rail ? ' is-rail' : ''}`} aria-label="Main">
+      <a className="x-logo" href={workflowHref(doc.root)} {...tip('FlowBench · open the root workflow')}>
         <span className="x-mark" aria-hidden>
           ⧉
         </span>
@@ -76,22 +77,7 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
       <div className="x-group">
         {item('library', 'Library', ENTITY.agent.glyph, href({ screen: 'library', tab: 'agent' }), ENTITY.agent.hue)}
       </div>
-      <div className="x-group">
-        <div className="x-gh">Workflows</div>
-        {ordered.map((w) => (
-          <a
-            key={w.id}
-            href={workflowHref(w.id)}
-            className={`x-item${w.id !== doc.root ? ' is-nested' : ''}${route.screen === 'workflow' && w.id === wfId ? ' is-on' : route.screen === 'workflow' && trail.has(w.id) ? ' is-path' : ''}`}
-            title={w.name}
-          >
-            <span className="x-g" aria-hidden>
-              {w.id === doc.root ? '▶' : '⧉'}
-            </span>
-            <span className="x-t">{w.name}</span>
-          </a>
-        ))}
-      </div>
+      {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
       <div className="x-group">
         {item('compile', 'Compile', '⚙', href({ screen: 'compile' }))}
         {item('export', 'Dress', '⇪', href({ screen: 'export' }))}
@@ -114,18 +100,18 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
             st.toast(`Opened ${f.name}${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`, true);
           }}
         />
-        <button type="button" className="x-item" onClick={() => file.current?.click()} title="Open a workflow .json">
+        <button type="button" className="x-item" onClick={() => file.current?.click()} {...tip('Open a workflow .json')}>
           <span className="x-g" aria-hidden>↥</span>
           <span className="x-t">Open…</span>
         </button>
-        <button type="button" className="x-item" onClick={() => saveFile(editor().getState().doc)} title="Save the workflow as .json (Ctrl+S)">
+        <button type="button" className="x-item" onClick={() => saveFile(editor().getState().doc)} {...tip('Save the workflow as .json (Ctrl+S)')}>
           <span className="x-g" aria-hidden>↧</span>
           <span className="x-t">Save .json</span>
         </button>
         <button
           type="button"
           className="x-item"
-          title="Replace the workflow with the PAD-like example"
+          {...tip('Replace the workflow with the PAD-like example')}
           onClick={() => {
             const st = editor().getState();
             const d = exampleDoc();
@@ -137,19 +123,20 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
           <span className="x-g" aria-hidden>↺</span>
           <span className="x-t">Load example</span>
         </button>
-        <button type="button" className="x-item" onClick={() => setTheme(theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system')} title={`Theme: ${theme}`}>
+        <button type="button" className="x-item" onClick={() => setTheme(theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system')} {...tip(`Theme: ${theme}`)}>
           <span className="x-g" aria-hidden>
             {theme === 'dark' ? '☾' : theme === 'light' ? '☀' : '◐'}
           </span>
           <span className="x-t">Theme: {theme}</span>
         </button>
-        <button type="button" className="x-item" onClick={() => setRail(!rail)} title={rail ? 'Expand the sidebar' : 'Collapse the sidebar'}>
+        <button type="button" className="x-item" onClick={() => setRail(!rail)} {...tip(rail ? 'Expand the sidebar' : 'Collapse the sidebar')}>
           <span className="x-g" aria-hidden>
             {rail ? '»' : '«'}
           </span>
           <span className="x-t">Collapse</span>
         </button>
       </div>
+      {rail ? <RailTip nav={nav} /> : null}
     </nav>
   );
 }

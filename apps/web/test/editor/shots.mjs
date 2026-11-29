@@ -89,6 +89,41 @@ for (const scheme of ['light', 'dark']) {
   await p.context().close();
 }
 
+// Sidebar workflow tree: a 3-level nest with a shared child (Owner queue in Build and in Wave).
+const deep = structuredClone(example);
+const flow = (id, name) => ({
+  id,
+  name,
+  description: '',
+  steps: [
+    { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
+    { id: 'done', kind: 'end', name: 'Done', inputs: [] },
+  ],
+  connections: [],
+  layout: { positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } },
+});
+const wave = flow('wave', 'Wave');
+wave.steps.push({ id: 'owner-queue', kind: 'workflow', name: 'Owner queue', workflow: 'owner-queue' });
+deep.workflows.find((w) => w.id === 'build').steps.push({ id: 'wave', kind: 'workflow', name: 'Wave', workflow: 'wave' }, { id: 'owner-queue', kind: 'workflow', name: 'Owner queue', workflow: 'owner-queue' });
+deep.workflows.push(wave, flow('owner-queue', 'Owner queue'));
+for (const scheme of ['light', 'dark']) {
+  const p = await page(scheme, deep);
+  await p.goto(base + '#/workflow/ship/build/wave/owner-queue');
+  await p.waitForSelector('.fb-side.is-rail .fb-wfbtn');
+  await p.waitForTimeout(400);
+  await p.locator('.fb-wfbtn').focus();
+  await p.keyboard.press('Enter');
+  await p.waitForSelector('.fb-wfpop');
+  await p.screenshot({ path: join(out, `sidebar-collapsed-flyout-${scheme}.png`) });
+  await p.keyboard.press('Escape');
+  await p.click('.fb-side button[aria-label="Expand the sidebar"]');
+  await p.waitForSelector('.fb-side:not(.is-rail) .fb-wftree');
+  await p.mouse.move(700, 600);
+  await p.waitForTimeout(300);
+  await p.screenshot({ path: join(out, `sidebar-expanded-tree-${scheme}.png`) });
+  await p.context().close();
+}
+
 await browser.close();
 server?.kill();
 if (errors.length) {

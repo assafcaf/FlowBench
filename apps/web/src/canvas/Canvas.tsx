@@ -28,6 +28,8 @@ import { WIRE } from '../ui/types';
 import { useDiagnostics, errorsOf, warningsOf } from '../validate/diagnostics';
 import { ValidateDrawer } from '../validate/ValidateDrawer';
 import { deleteSelection, enterWorkflow } from './actions';
+import { useTrail } from '../shell/WorkflowNav';
+import { monogram, trailFor } from '../shell/wfTree';
 import { BlockNode } from './BlockNode';
 import { ConnectionLine } from './ConnectionLine';
 import { probeConnection } from './connect';
@@ -202,7 +204,7 @@ function CanvasInner() {
   }, [focus?.n]);
 
   const wf = wfOf(doc, wfId);
-  const trail = trailTo(doc, wfId);
+  const trail = useTrail();
   const errs = errorsOf(diags).filter((d) => d.at.workflow === wfId).length;
   const warns = warningsOf(diags).filter((d) => d.at.workflow === wfId).length;
 
@@ -219,7 +221,7 @@ function CanvasInner() {
         onEdgeClick={(_, e) => editor().getState().select({ kind: 'connection', id: e.id })}
         onPaneClick={() => editor().getState().select(null)}
         onNodeDoubleClick={(_, n) => {
-          if (n.data.step.kind === 'workflow' && wfOf(editor().getState().doc, n.data.step.workflow)) enterWorkflow(n.data.step.workflow);
+          if (n.data.step.kind === 'workflow' && wfOf(editor().getState().doc, n.data.step.workflow)) enterWorkflow(n.data.step.workflow, trail);
         }}
         onConnect={onConnect}
         onConnectEnd={() => useWireReason.getState().set(null)}
@@ -247,7 +249,17 @@ function CanvasInner() {
             return (
               <span key={id} className="x-c">
                 {i ? <span className="x-sep" aria-hidden>›</span> : null}
-                {last ? <span className="x-here">{w?.name ?? id}</span> : <a href={workflowHref(id)}>{w?.name ?? id}</a>}
+                <a
+                  href={workflowHref(id, trail.slice(0, i))}
+                  className={last ? 'x-here' : undefined}
+                  aria-current={last ? 'page' : undefined}
+                  title={i ? `Open ${w?.name ?? id}` : `Open the root workflow, ${w?.name ?? id}`}
+                >
+                  <span className={`x-mono${i ? '' : ' is-root'}`} aria-hidden>
+                    {monogram(w?.name ?? id)}
+                  </span>
+                  <span className="x-n">{w?.name ?? id}</span>
+                </a>
               </span>
             );
           })}
@@ -318,8 +330,9 @@ function KeyHandler() {
         const st = editor().getState();
         if (st.ui.picker) return;
         if (st.ui.selection) return st.select(null);
-        const trail = trailTo(st.doc, currentWorkflow(st));
-        if (trail.length > 1) enterWorkflow(trail[trail.length - 2]!);
+        const r = st.route;
+        const trail = trailFor(st.doc, currentWorkflow(st), r.screen === 'workflow' ? r.via : undefined, trailTo);
+        if (trail.length > 1) enterWorkflow(trail[trail.length - 2]!, trail.slice(0, -2));
       }
     };
     window.addEventListener('keydown', onKey);

@@ -337,14 +337,15 @@ export function ClaudeToggle() {
   return (
     <button
       type="button"
-      className={`fb-btn is-quiet is-small${open ? ' is-on' : ''}`}
+      className={`fb-btn is-quiet is-small fb-ctog${open ? ' is-on' : ''}`}
       aria-pressed={open}
       aria-busy={running || undefined}
-      aria-label="Assistant"
       title="Assistant"
       onClick={() => chatStore().getState().setOpen(!open)}
     >
       <Icon name="assistant" />
+      {/* the word shows when the header has room (shell.css); the tooltip names it otherwise */}
+      <span className="x-l">Assistant</span>
     </button>
   );
 }

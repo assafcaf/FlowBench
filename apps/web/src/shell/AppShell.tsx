@@ -1,11 +1,14 @@
 /** Shell (docs/03 §3): the sidebar (one row per place: the project switcher, Home, Library, the
  *  workflow tree, Compile, Dress, Settings; Preferences and Collapse at the foot), the page header
- *  (PageHeader: the one owner of project state), the content, picker and toast. */
+ *  (PageHeader: the one owner of project state), the content, picker and toast.
+ *  The sidebar is the icon rail on a workflow (the canvas gets the room) and in a narrow window
+ *  (below 900 CSS px, so 400% zoom keeps the page); Expand opens it there until you leave. Pages
+ *  outside a project (Projects, Assistant settings) show no project places, only the way back. */
 import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { ProjectSwitcher } from './ProjectSwitcher';
-import { href } from '../store/route';
+import { href, inProject } from '../store/route';
 import { Picker } from '../ui/Picker';
 import { Icon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
@@ -18,6 +21,8 @@ import './shell.css';
 type Theme = 'system' | 'light' | 'dark';
 const THEME_KEY = 'flowbench.theme';
 const RAIL_KEY = 'flowbench.rail';
+/** Below this window width (CSS px) the sidebar is the rail on every page (WCAG reflow at 400%). */
+const NARROW = 900;
 
 function readPref(key: string): string | null {
   try {
@@ -105,9 +110,12 @@ function PreferencesMenu({ rail, tip }: { rail: boolean; tip: (label: string) =>
 
 function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => void }) {
   const route = useEditor((s) => s.route);
+  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
   const nav = useRef<HTMLElement>(null);
-  // One row per place; Versions has no row (the header's version chip), so it highlights none.
-  const on = (s: string) => route.screen === s || (s === 'library' && route.screen === 'entity');
+  // One row per place; Versions sit under Project settings (as the header's crumb says).
+  const on = (s: string) =>
+    route.screen === s || (s === 'library' && route.screen === 'entity') || (s === 'project' && (route.screen === 'versions' || route.screen === 'version'));
+  const scoped = inProject(route);
   // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
   const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : {});
 
@@ -121,16 +129,22 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
   return (
     <nav ref={nav} className={`fb-side fb-sb${rail ? ' is-rail' : ''}`} aria-label="Main">
       <ProjectSwitcher rail={rail} />
-      <div className="x-group">
-        {item('home', 'Home', 'project', href({ screen: 'home' }))}
-        {item('library', 'Library', 'library', href({ screen: 'library', tab: 'agent' }))}
-      </div>
-      {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
-      <div className="x-group">
-        {item('compile', 'Compile', 'compile', href({ screen: 'compile' }))}
-        {item('export', 'Dress', 'dress', href({ screen: 'export' }))}
-        {item('project', 'Project settings', 'settings', href({ screen: 'project' }))}
-      </div>
+      {scoped ? (
+        <>
+          <div className="x-group">
+            {item('home', 'Home', 'project', href({ screen: 'home' }))}
+            {item('library', 'Library', 'library', href({ screen: 'library', tab: 'agent' }))}
+          </div>
+          {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
+          <div className="x-group">
+            {item('compile', 'Compile', 'compile', href({ screen: 'compile' }))}
+            {item('export', 'Dress', 'dress', href({ screen: 'export' }))}
+            {item('project', 'Project settings', 'settings', href({ screen: 'project' }))}
+          </div>
+        </>
+      ) : (
+        <div className="x-group">{item('back', name, 'project', href({ screen: 'home' }))}</div>
+      )}
       <div className="x-foot">
         <PreferencesMenu rail={rail} tip={tip} />
         <button type="button" className="x-item" onClick={() => setRail(!rail)} {...tip(rail ? 'Expand the sidebar' : 'Collapse the sidebar')}>
@@ -183,11 +197,29 @@ function ToastView() {
   );
 }
 
+/** True while the window is narrower than NARROW CSS px (400% zoom of a 1280 window is 320). */
+const narrowQuery = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(`(max-width: ${NARROW - 0.02}px)`) : null);
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => !!narrowQuery()?.matches);
+  useEffect(() => {
+    const q = narrowQuery();
+    if (!q) return;
+    const on = () => setNarrow(q.matches);
+    q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  }, []);
+  return narrow;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const screen = useEditor((s) => s.route.screen);
   const [pref, setPref] = useState<string | null>(() => readPref(RAIL_KEY));
-  // The names stay visible on a first visit; only a narrow window folds the sidebar on the canvas.
-  const rail = pref === null ? screen === 'workflow' && typeof window !== 'undefined' && window.innerWidth < 1280 : pref === 'rail';
+  const narrow = useNarrow();
+  // A workflow and a narrow window fold the sidebar; Expand opens it there until the page changes.
+  const [opened, setOpened] = useState(false);
+  useEffect(() => setOpened(false), [screen, narrow]);
+  const forced = screen === 'workflow' || narrow;
+  const rail = forced ? !opened : pref === 'rail';
   const claude = useChat((s) => s.open);
   const full = useChat((s) => s.full) && claude;
   return (
@@ -195,6 +227,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Sidebar
         rail={rail}
         setRail={(v) => {
+          if (forced) return setOpened(!v);
           const p = v ? 'rail' : 'open';
           setPref(p);
           writePref(RAIL_KEY, p);

@@ -1,37 +1,24 @@
 /**
- * The page head (design-system F4, IA F5): a type tile, a kicker line (breadcrumb slot), the
- * title, a meta line, and the page's own actions (at most one primary). The shell (W1) can wire
- * it into the header; Library pages use it in the page today.
+ * @deprecated Use `PageHead` (ui/PageHead.tsx). Not to be confused with the shell's header bar
+ * (shell/PageHeader.tsx). This adapter keeps older call sites compiling: `kind` becomes the 20px
+ * type icon (no tile), `meta` the one line; `crumbs` and `compact` are ignored (no eyebrow).
  */
 import type { ReactNode } from 'react';
-import { TypeTile } from './Chip';
+import { PageHead } from './PageHead';
 import type { EntityKind } from './types';
 
 export interface PageHeaderProps {
-  /** Leave it out when the shell header already names the page: the head then carries only meta and actions. */
   title?: ReactNode;
-  /** Type tile before the title (Library entity or workflow). */
   kind?: EntityKind | 'workflow';
-  /** Breadcrumb or kind line above the title. */
+  /** @deprecated Ignored: the breadcrumb already says where the page sits. */
   crumbs?: ReactNode;
-  /** One line under the title: description or counts. */
   meta?: ReactNode;
-  /** The page's own actions; one primary at most. */
   actions?: ReactNode;
+  /** @deprecated Ignored: one page head size. */
   compact?: boolean;
   className?: string;
 }
 
-export function PageHeader({ title, kind, crumbs, meta, actions, compact, className }: PageHeaderProps) {
-  return (
-    <header className={['fb-phead', compact ? 'is-compact' : '', title ? '' : 'is-untitled', className ?? ''].filter(Boolean).join(' ')}>
-      {kind ? <TypeTile kind={kind} size={compact ? 32 : 40} /> : null}
-      <div className="x-t">
-        {crumbs ? <div className="x-crumbs">{crumbs}</div> : null}
-        {title ? <h1>{title}</h1> : null}
-        {meta ? <div className="x-meta">{meta}</div> : null}
-      </div>
-      {actions ? <div className="x-acts">{actions}</div> : null}
-    </header>
-  );
+export function PageHeader({ title, kind, meta, actions, className }: PageHeaderProps) {
+  return <PageHead title={title} icon={kind ? { entity: kind } : undefined} line={meta} actions={actions} className={className} />;
 }

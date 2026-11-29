@@ -11,6 +11,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint src && node scripts/check-css.mjs",
+    "lint:css": "node scripts/check-css.mjs",
     "shots": "node test/editor/shots.mjs"
   },
   "dependencies": {

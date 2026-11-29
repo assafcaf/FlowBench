@@ -30,7 +30,23 @@ export function Button({ children, onClick, kind, disabled, title, small, type =
   );
 }
 
-/** A value picker (radio group): which value. For "where am I" use Tabs. */
+/** Arrow-key movement shared by Segmented and Tabs (APG radio group / tabs): ←/→ (and ↑/↓ for a
+ *  radio group), Home, End; disabled items are skipped. Returns the index to move to, or undefined. */
+function rovingTarget(key: string, i: number, n: number, enabled: (j: number) => boolean, vertical: boolean): number | undefined {
+  const step = key === 'ArrowRight' || (vertical && key === 'ArrowDown') ? 1 : key === 'ArrowLeft' || (vertical && key === 'ArrowUp') ? -1 : 0;
+  const from = key === 'Home' ? -1 : key === 'End' ? n : i;
+  const dir = key === 'Home' ? 1 : key === 'End' ? -1 : step;
+  if (!dir || !n) return undefined;
+  for (let k = 1; k <= n; k++) {
+    const j = key === 'Home' || key === 'End' ? from + dir * k : (((from + dir * k) % n) + n) % n;
+    if (j < 0 || j >= n) break;
+    if (enabled(j)) return j;
+  }
+  return undefined;
+}
+
+/** A value picker (APG radio group): which value. One tab stop (the chosen option); arrow keys
+ *  move and choose. For "where am I" use Tabs. */
 export function Segmented<T extends string>({
   value,
   options,
@@ -44,10 +60,30 @@ export function Segmented<T extends string>({
   label: string;
   small?: boolean;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const cur = options.findIndex((o) => o.value === value);
+  const stop = cur >= 0 ? cur : options.findIndex((o) => !o.disabled);
+  const onKey = (e: KeyboardEvent) => {
+    const to = rovingTarget(e.key, stop, options.length, (j) => !options[j]!.disabled, true);
+    if (to === undefined) return;
+    e.preventDefault();
+    onChange(options[to]!.value);
+    ref.current?.querySelectorAll<HTMLElement>('[role="radio"]')[to]?.focus();
+  };
   return (
-    <div className={`fb-seg${small ? ' is-small' : ''}`} role="radiogroup" aria-label={label}>
-      {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={o.value === value} title={o.title} aria-disabled={o.disabled || undefined} className={o.value === value ? 'is-on' : ''} onClick={() => !o.disabled && onChange(o.value)}>
+    <div ref={ref} className={`fb-seg${small ? ' is-small' : ''}`} role="radiogroup" aria-label={label} onKeyDown={onKey}>
+      {options.map((o, i) => (
+        <button
+          key={o.value}
+          type="button"
+          role="radio"
+          aria-checked={o.value === value}
+          tabIndex={i === stop ? 0 : -1}
+          title={o.title}
+          aria-disabled={o.disabled || undefined}
+          className={o.value === value ? 'is-on' : ''}
+          onClick={() => !o.disabled && onChange(o.value)}
+        >
           {o.label}
         </button>
       ))}
@@ -160,7 +196,7 @@ export function TagInput({
         <span key={v} className={`fb-token${mono ? '' : ' is-sans'}`}>
           {v}
           <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>
-            <Icon name="close" size={12} />
+            <Icon name="close" size={14} />
           </button>
         </span>
       ))}
@@ -220,10 +256,10 @@ export function Section({ title, children, actions }: { title: ReactNode; childr
 export interface TabItem<T extends string> {
   value: T;
   label: ReactNode;
-  /** A nav icon, or a type icon (in its hue), before the label. */
+  /** @deprecated Tabs are words (Linear, Primer): leave icons out. */
   icon?: IconName;
   type?: TypeIconKind;
-  /** Legacy: a glyph string (ENTITY/STEP/ICON) is drawn as its icon; glyphColor is its hue. */
+  /** @deprecated Tabs are words (Linear, Primer): leave icons out. A legacy glyph value is drawn as its SVG. */
   glyph?: ReactNode;
   glyphColor?: string;
   count?: number;
@@ -231,16 +267,16 @@ export interface TabItem<T extends string> {
 }
 
 /**
- * Tabs: where am I (design-system F5). Real ARIA tabs: one tab stop, ←/→ (and Home/End) move and
- * select. Pair with <TabPanel> using the same `id`. Segmented stays a value picker.
+ * Tabs: where am I. Words and an optional count, no icons (Linear, Primer). Real ARIA tabs: one
+ * tab stop, ←/→ (and Home/End) move and select. Pair with <TabPanel> using the same `id`.
+ * Segmented stays a value picker. `icon`, `type` and `glyph` on an item are ignored.
  */
 export function Tabs<T extends string>({ value, items, onChange, label, id, small, className }: { value: T; items: Array<TabItem<T>>; onChange: (v: T) => void; label: string; id: string; small?: boolean; className?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const onKey = (e: KeyboardEvent) => {
     const i = items.findIndex((t) => t.value === value);
-    const n = items.length;
-    const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
-    if (to === undefined || !n) return;
+    const to = rovingTarget(e.key, i, items.length, () => true, false);
+    if (to === undefined) return;
     e.preventDefault();
     onChange(items[to]!.value);
     requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>(`[data-tab="${items[to]!.value}"]`)?.focus());
@@ -251,15 +287,6 @@ export function Tabs<T extends string>({ value, items, onChange, label, id, smal
         const on = t.value === value;
         return (
           <button key={t.value} type="button" role="tab" id={`${id}-tab-${t.value}`} data-tab={t.value} aria-selected={on} aria-controls={`${id}-panel`} tabIndex={on ? 0 : -1} title={t.title} onClick={() => onChange(t.value)}>
-            {t.type ? (
-              <TypeIcon kind={t.type} size={16} className="x-g" />
-            ) : t.icon ? (
-              <Icon name={t.icon} size={16} className="x-g" />
-            ) : t.glyph !== undefined ? (
-              <span className="x-g" style={t.glyphColor ? { color: t.glyphColor } : undefined} aria-hidden>
-                <GlyphIcon glyph={t.glyph} size={16} plain />
-              </span>
-            ) : null}
             {t.label}
             {t.count !== undefined ? <span className="x-n">{t.count}</span> : null}
           </button>

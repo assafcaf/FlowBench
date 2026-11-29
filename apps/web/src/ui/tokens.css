@@ -16,7 +16,6 @@
   --surface-page: var(--bg); --surface-panel: var(--bg-sunken); --surface-card: var(--bg-raised);
   /* lines: --line separates rows inside an object; --line-strong outlines a control */
   --line: #DEDEE2; --line-strong: #CBCBD1;
-  --border-subtle: var(--line); --border-control: var(--line-strong);
   /* a block's outline on the canvas: ≥3:1 against --bg-sunken (SC 1.4.11) */
   --block-edge: #82828B;
   /* text */
@@ -38,16 +37,19 @@
   /* wires */
   --wire: #8B8B94; --wire-strong: #52525B; --canvas-dot: #D2D2D8;
 
-  /* ───── type scale: five sizes, three weights, named by role ───── */
+  /* ───── type scale: six roles with clear steps (HIG text styles, Geist heading/label/copy).
+     Weights: 400 / 500 / 600 only (--fw-*); never 550, 650 or 700. ───── */
   --font: Inter, "Inter var", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
-  --fs-xs: 11px;  /* captions, counts, meta only */
-  --fs-sm: 12px;  /* labels, chips, help */
+  --fs-xs: 11px;  /* caption: counts and meta only */
+  --fs-sm: 12px;  /* label: chips, field labels, code */
   --fs-md: 13px;  /* body (the base) */
-  --fs-lg: 14px;  /* section headings, dialog titles */
-  --fs-xl: 20px;  /* page titles */
+  --fs-lg: 15px;  /* heading: section titles, dialog titles, the canvas block name */
+  --fs-xl: 22px;  /* title: one per page */
+  --fs-2xl: 28px; /* display: empty-state and first-run headlines only */
   --fw-regular: 400; --fw-medium: 500; --fw-strong: 600;
-  --lh-tight: 1.25; --lh-body: 1.45;
+  --lh-body: 1.45;
+  --text-display: var(--fw-strong) var(--fs-2xl)/34px var(--font);
   --text-title: var(--fw-strong) var(--fs-xl)/28px var(--font);
   --text-heading: var(--fw-strong) var(--fs-lg)/20px var(--font);
   --text-body: var(--fw-regular) var(--fs-md)/20px var(--font);
@@ -55,13 +57,15 @@
   --text-caption: var(--fw-regular) var(--fs-xs)/16px var(--font);
   --text-code: var(--fw-regular) var(--fs-sm)/20px var(--mono);
 
-  /* ───── spacing: one 4px-based scale ───── */
-  --sp-0: 2px; --sp-1: 4px; --sp-1h: 6px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
-  --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px;
-  /* radii: controls and chips, cards and popovers, badges */
-  --r-sm: 4px; --r-md: 6px; --r-lg: 8px; --r-full: 999px;
-  /* control heights */
-  --h-sm: 24px; --h-md: 28px; --h-lg: 32px;
+  /* ───── spacing: 4px steps. The scale is 4 8 12 16 24 32; --sp-0 is a 2px hairline gap.
+     Deprecated (kept so older files resolve; scripts/check-css.mjs blocks new uses):
+     --sp-1h (6px), --sp-5 (20px), --sp-10 (40px). ───── */
+  --sp-0: 2px; --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-6: 24px; --sp-8: 32px;
+  --sp-1h: 6px; --sp-5: 20px; --sp-10: 40px;
+  /* radii: 4 controls inside controls, 6 controls and chips, 10 cards and popovers, full pills */
+  --r-sm: 4px; --r-md: 6px; --r-lg: 10px; --r-full: 999px;
+  /* control heights: buttons and inputs are 28 (small) or 32 */
+  --h-md: 28px; --h-lg: 32px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {

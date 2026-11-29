@@ -1,0 +1,86 @@
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { compile } from '@flowbench/core';
+import type { FileTree } from '@flowbench/schema';
+import { KIT } from '../src/index.js';
+
+export const KIT_ROOT = fileURLToPath(new URL('..', import.meta.url));
+export const REPO_ROOT = join(KIT_ROOT, '../..');
+export const FB = '.claude/flowbench/bin/fb.sh';
+
+const GIT_ENV = {
+  GIT_AUTHOR_NAME: 'kit test',
+  GIT_AUTHOR_EMAIL: 'kit@test.invalid',
+  GIT_COMMITTER_NAME: 'kit test',
+  GIT_COMMITTER_EMAIL: 'kit@test.invalid',
+  GIT_CONFIG_NOSYSTEM: '1',
+};
+
+export interface Run {
+  code: number;
+  out: string;
+  err: string;
+  lines: string[];
+  last: string;
+}
+
+export function run(cmd: string, args: string[], cwd: string, env: Record<string, string> = {}): Run {
+  const r = spawnSync(cmd, args, { cwd, encoding: 'utf8', env: { ...process.env, ...GIT_ENV, ...env }, timeout: 60_000 });
+  const out = r.stdout ?? '';
+  const lines = out.split('\n').filter((l) => l !== '');
+  return { code: r.status ?? -1, out, err: r.stderr ?? '', lines, last: lines.at(-1) ?? '' };
+}
+
+/** `bash .claude/flowbench/bin/fb.sh <args>` in `cwd`. */
+export const fb = (cwd: string, ...args: string[]): Run => run('bash', [FB, ...args], cwd);
+
+export const git = (cwd: string, ...args: string[]): Run => {
+  const r = run('git', ['-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args], cwd);
+  if (r.code !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.err}`);
+  return r;
+};
+
+const temps: string[] = [];
+export function tempDir(prefix: string): string {
+  const d = mkdtempSync(join(tmpdir(), `fb-kit-${prefix}-`));
+  temps.push(d);
+  return d;
+}
+export function cleanTemps(): void {
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+}
+
+export function writeFile(root: string, rel: string, content: string, executable = false): void {
+  const abs = join(root, rel);
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, content);
+  chmodSync(abs, executable ? 0o755 : 0o644);
+}
+
+/** A fresh git repo with one commit. */
+export function gitRepo(files: Record<string, string> = { 'README.md': '# target\n' }): string {
+  const d = tempDir('repo');
+  git(d, 'init', '-q');
+  for (const [p, c] of Object.entries(files)) writeFile(d, p, c);
+  git(d, 'add', '-A');
+  git(d, 'commit', '-q', '-m', 'init');
+  return d;
+}
+
+/** compile(fixtures/pad-like/workflow.json) with the real KIT. */
+export function padTree(): FileTree {
+  const src = JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/pad-like/workflow.json'), 'utf8')) as unknown;
+  const r = compile(src, { kit: KIT, compilerVersion: '0.1.0' });
+  if (!r.ok || !r.tree) throw new Error('pad-like does not compile: ' + JSON.stringify(r.diagnostics));
+  return r.tree;
+}
+
+/** The compiled harness written to a folder, as an unzipped harness would be. */
+export function harnessDir(tree: FileTree = padTree()): string {
+  const d = tempDir('harness');
+  for (const f of tree.files) writeFile(d, f.path, f.content, f.executable);
+  return d;
+}

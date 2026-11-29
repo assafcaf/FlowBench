@@ -1,5 +1,6 @@
 /** Small controls shared by every screen. */
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { ICON } from './icons';
 
 type BtnProps = {
   children: ReactNode;
@@ -28,6 +29,7 @@ export function Button({ children, onClick, kind, disabled, title, small, type =
   );
 }
 
+/** A value picker (radio group): which value. For "where am I" use Tabs. */
 export function Segmented<T extends string>({
   value,
   options,
@@ -108,7 +110,7 @@ export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: {
   return (
     <div className="fb-stepper" aria-label={ariaLabel}>
       <button type="button" aria-label="Fewer" onClick={() => onChange(clamp((value ?? min + 1) - 1))} disabled={value !== undefined && value <= min}>
-        −
+        {ICON.minus}
       </button>
       <input
         inputMode="numeric"
@@ -157,7 +159,7 @@ export function TagInput({
         <span key={v} className={`fb-token${mono ? '' : ' is-sans'}`}>
           {v}
           <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(values.filter((x) => x !== v))}>
-            ×
+            {ICON.close}
           </button>
         </span>
       ))}
@@ -192,7 +194,7 @@ export function Fold({ title, children, open, meta }: { title: ReactNode; childr
     <details className="fb-fold" open={open}>
       <summary>
         <span className="x-caret" aria-hidden>
-          ▸
+          {ICON.caret}
         </span>
         <span className="x-t">{title}</span>
         {meta ? <span className="x-m">{meta}</span> : null}
@@ -214,7 +216,77 @@ export function Section({ title, children, actions }: { title: ReactNode; childr
   );
 }
 
-/** Plain-language empty state: what is missing and the one thing to do. */
+export interface TabItem<T extends string> {
+  value: T;
+  label: ReactNode;
+  /** Type or nav glyph before the label (hue on the glyph only). */
+  glyph?: ReactNode;
+  glyphColor?: string;
+  count?: number;
+  title?: string;
+}
+
+/**
+ * Tabs: where am I (design-system F5). Real ARIA tabs: one tab stop, ←/→ (and Home/End) move and
+ * select. Pair with <TabPanel> using the same `id`. Segmented stays a value picker.
+ */
+export function Tabs<T extends string>({ value, items, onChange, label, id, small, className }: { value: T; items: Array<TabItem<T>>; onChange: (v: T) => void; label: string; id: string; small?: boolean; className?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const onKey = (e: KeyboardEvent) => {
+    const i = items.findIndex((t) => t.value === value);
+    const n = items.length;
+    const to = { ArrowRight: (i + 1) % n, ArrowLeft: (i - 1 + n) % n, Home: 0, End: n - 1 }[e.key];
+    if (to === undefined || !n) return;
+    e.preventDefault();
+    onChange(items[to]!.value);
+    requestAnimationFrame(() => ref.current?.querySelector<HTMLElement>(`[data-tab="${items[to]!.value}"]`)?.focus());
+  };
+  return (
+    <div ref={ref} className={['fb-tabs', small ? 'is-small' : '', className ?? ''].filter(Boolean).join(' ')} role="tablist" aria-label={label} onKeyDown={onKey}>
+      {items.map((t) => {
+        const on = t.value === value;
+        return (
+          <button key={t.value} type="button" role="tab" id={`${id}-tab-${t.value}`} data-tab={t.value} aria-selected={on} aria-controls={`${id}-panel`} tabIndex={on ? 0 : -1} title={t.title} onClick={() => onChange(t.value)}>
+            {t.glyph !== undefined ? (
+              <span className="x-g" style={t.glyphColor ? { color: t.glyphColor } : undefined} aria-hidden>
+                {t.glyph}
+              </span>
+            ) : null}
+            {t.label}
+            {t.count !== undefined ? <span className="x-n">{t.count}</span> : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The panel a Tabs row controls. */
+export function TabPanel<T extends string>({ id, value, children, className }: { id: string; value: T; children: ReactNode; className?: string }) {
+  return (
+    <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${value}`} className={className}>
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The one empty state (design-system F6): a glyph, one sentence that says what is missing, and at
+ * most one action. `inline` sits inside a section; the default is a block in the page.
+ */
+export function EmptyState({ glyph = ICON.empty, glyphColor, children, action, inline, ok, className }: { glyph?: ReactNode; glyphColor?: string; children: ReactNode; action?: ReactNode; inline?: boolean; ok?: boolean; className?: string }) {
+  return (
+    <div className={['fb-estate', inline ? 'is-inline' : '', ok ? 'is-ok' : '', className ?? ''].filter(Boolean).join(' ')}>
+      <span className="x-g" style={glyphColor ? { color: glyphColor } : undefined} aria-hidden>
+        {ok ? ICON.check : glyph}
+      </span>
+      <p className="x-t">{children}</p>
+      {action ?? null}
+    </div>
+  );
+}
+
+/** A short plain-language note where something is missing (the small form of EmptyState). */
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="fb-empty">{children}</div>;
 }

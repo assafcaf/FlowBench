@@ -145,6 +145,7 @@ function PickerDialog({ req }: { req: PickerRequest }) {
           ) : (
             <span />
           )}
+          {/* eslint-disable-next-line no-restricted-syntax -- key names, read as text */}
           <span className="x-keys">↑↓ to move · Enter to pick · Esc to close</span>
         </footer>
       </div>

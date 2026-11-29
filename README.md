@@ -36,6 +36,32 @@ commit, start `claude` and type the entry command, e.g. `/ship <request>`.
 
 `npm run gate` runs typecheck, lint, unit tests, the golden tree and the e2e tests.
 
+## Let an agent build a workflow
+
+An AI agent can define a workflow without touching the app's code: it edits the same workflow JSON
+file the web app opens and the CLI compiles. Two layers:
+
+- **The skill** [`skills/flowbench-author/`](skills/flowbench-author/SKILL.md) teaches the format
+  (blocks, agents vs agent steps, connections, loops, gates, artifacts, the Library) and the loop:
+  edit the file → `flowbench validate <file> --json` → fix → `flowbench compile` and `diff` to
+  preview. It is already installed for this repo in `.claude/skills/flowbench-author/`; copy the
+  folder into another repo's `.claude/skills/` to use it there.
+- **The MCP server** `@flowbench/mcp` (`npm run build`, then `npm run mcp`, or the `flowbench-mcp`
+  bin) gives the agent tools over the same core as the CLI: `describe`, `new_workflow`,
+  `add_library_entry`, `add_step`, `connect`, `set_loop`, `validate`, `compile_preview`, `diff` and
+  more. Each edit checks names (an unknown agent comes back with the valid ones), refuses anything
+  that would not parse, keeps the layout and key order, writes atomically and returns the checks.
+
+Register it in Claude Code from the repo root (paths resolve against the folder Claude runs in):
+
+```sh
+claude mcp add --scope project flowbench -- node packages/mcp/dist/server.js
+```
+
+or put [`docs/mcp.example.json`](docs/mcp.example.json) in a `.mcp.json`. Then ask, for example,
+"Use the flowbench tools to build `flows/review.workflow.json`: a request goes to a coder, the tests
+retry up to 3 times, then a human approves." Open the result in the web app with **Open…**.
+
 ## What a compiled harness looks like
 
 `flowbench compile` writes this folder; the web app's **Download .zip** holds the same files and
@@ -87,6 +113,8 @@ into a `.bak` copy plus overwrite.
 | `packages/core` | pure: validate (rules C*/F*), compile to a FileTree with origins, plan dress / undress |
 | `packages/kit` | the runtime shipped in every harness: `fb.sh`, `install.sh`, `uninstall.sh`, `bin/dress.mjs` |
 | `packages/cli` | the `flowbench` command, the only package that touches disk |
+| `packages/mcp` | the `flowbench-mcp` server: tools an AI agent uses to build and check a workflow file |
+| `skills/flowbench-author` | the authoring skill (installed for this repo in `.claude/skills/`) |
 | `apps/web` | the web app (Vite + React + React Flow); core runs in the browser |
 | `fixtures/` | `pad-like/` (the example, v2 and the golden harness), `invalid/` (one file per rule) |
 | `tests/e2e` | dress on throwaway git repos, and the Playwright web flow (screenshots in `tests/e2e/screenshots/`) |

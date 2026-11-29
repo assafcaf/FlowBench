@@ -35,7 +35,7 @@ export function policyOf(path: string): FilePolicy {
 /** Which target a dressed file belongs to ("shared" = every target uses it), from its target
  *  path: the dress lock records it, and dropping a target removes that target's files. */
 export function ownerOf(target: string): string {
-  if (target.startsWith('.claude/') || target === 'CLAUDE.md') return 'claude';
+  if (target.startsWith('.claude/') || target === 'CLAUDE.md' || target === '.flowbench/claude-md-snippet.md') return 'claude';
   if (target.startsWith('.codex/') || /^\.agents\/skills\/[^/]+\/agents\/openai\.yaml$/.test(target)) return 'codex';
   if (target.startsWith('.pi/')) return 'pi';
   const m = /^\.flowbench\/targets\/([a-z]+)\//.exec(target);

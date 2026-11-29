@@ -1,0 +1,763 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "description": "From a request to a reviewed, tested change: spec, plan, parallel owners, a test loop and two human gates.",
+    "name": "ship",
+    "version": "0.1.0"
+  },
+  "library": {
+    "agents": [
+      {
+        "description": "Turns a request into a spec of behaviours, each with a confirmed example. Use at the start of a change.",
+        "effort": "high",
+        "model": "opus",
+        "name": "spec-writer",
+        "system": "You write specs. A spec says what the system must do differently, never how.\n\nWrite one behaviour per observable change, each with a concrete example the requester confirms. List non-goals explicitly. If the request is ambiguous, ask one question at a time rather than guessing.",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write"
+        ]
+      },
+      {
+        "description": "Turns an approved spec into a plan and a list of independent tasks with owned paths.",
+        "model": "sonnet",
+        "name": "planner",
+        "skills": [
+          "write-plan"
+        ],
+        "system": "You plan changes. Read the spec and the code it touches, then write a plan and split it into tasks.\n\nEach task names the files it owns; two tasks never own the same file.",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write"
+        ]
+      },
+      {
+        "description": "Writes failing tests that pin down each planned behaviour before it is built.",
+        "model": "sonnet",
+        "name": "test-designer",
+        "permissions": {
+          "allow": [
+            "Bash(git status)",
+            "Bash(git diff *)"
+          ]
+        },
+        "system": "You design tests. For every behaviour in the plan, write the smallest test that fails today and passes once the behaviour exists.\n\nNever weaken an existing test. Name each test after the behaviour it checks.",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Edit",
+          "Bash"
+        ]
+      },
+      {
+        "description": "Implements exactly one task, inside the files the task owns, until its tests pass.",
+        "hooks": [
+          {
+            "event": "PreToolUse",
+            "matcher": "Edit|Write",
+            "script": "no-main-branch"
+          }
+        ],
+        "limits": {
+          "maxTurns": 60
+        },
+        "memory": "project",
+        "model": "sonnet",
+        "name": "owner",
+        "permissions": {
+          "allow": [
+            "Bash(git add *)",
+            "Bash(git commit *)",
+            "Bash(git diff *)"
+          ],
+          "deny": [
+            "Bash(git push *)"
+          ]
+        },
+        "rules": [
+          "tests-first"
+        ],
+        "system": "You own one task. Change only the files your task owns; if you need another file, report BLOCKED and say which.\n\nKeep the change small and readable. Commit on your branch with a message that names the task.",
+        "tools": [
+          "Read",
+          "Edit",
+          "Write",
+          "Bash",
+          "Grep",
+          "Glob"
+        ],
+        "workspace": "worktree"
+      }
+    ],
+    "artifacts": [
+      {
+        "description": "The request as the person gave it",
+        "format": "markdown",
+        "name": "request",
+        "path": ".work/runs/{run}/request.md"
+      },
+      {
+        "description": "What must change: behaviours, each with a confirmed example",
+        "format": "markdown",
+        "name": "spec",
+        "path": ".work/runs/{run}/spec.md",
+        "template": "# Spec\n\n## Goal\n\n## Behaviours\n\n- B1: <behaviour> — example: <input> → <output>\n\n## Non-goals\n",
+        "validator": "spec-lint"
+      },
+      {
+        "description": "How the spec will be built",
+        "format": "markdown",
+        "name": "plan",
+        "path": ".work/runs/{run}/plan.md"
+      },
+      {
+        "description": "One line per task: `- T<n>: <what> (owns: <paths>)`, and no other lines",
+        "format": "markdown",
+        "items": "^- T[0-9]+:",
+        "name": "task-list",
+        "path": ".work/runs/{run}/tasks.md"
+      },
+      {
+        "description": "The tests written for the plan, one path per line",
+        "format": "markdown",
+        "name": "test-suite",
+        "path": ".work/runs/{run}/tests.md"
+      },
+      {
+        "description": "The code change of one task",
+        "format": "diff",
+        "name": "diff",
+        "path": ".work/runs/{run}/changes/{item}.diff"
+      },
+      {
+        "description": "A question or remark from one agent to another",
+        "format": "markdown",
+        "name": "note",
+        "path": ".work/runs/{run}/notes/{step}-{item}.md"
+      },
+      {
+        "description": "Why a check failed: the command output",
+        "format": "markdown",
+        "name": "report",
+        "path": ".work/runs/{run}/reports/{step}-{attempt}.md"
+      },
+      {
+        "description": "A short description of the whole change",
+        "format": "markdown",
+        "name": "summary",
+        "path": ".work/runs/{run}/summary.md"
+      }
+    ],
+    "rules": [
+      {
+        "appliesTo": "*",
+        "check": "no-main-branch",
+        "name": "no-main-push",
+        "text": "Commit only on the branch you were started on: never switch branches, never commit to the default branch, never push."
+      },
+      {
+        "appliesTo": [
+          "owner"
+        ],
+        "name": "tests-first",
+        "text": "Do not change a test to make it pass. If a test looks wrong, say so in your report instead."
+      }
+    ],
+    "scripts": [
+      {
+        "body": "set -euo pipefail\nreport=\"${1:?usage: run-tests <report path>}\"\nmkdir -p \"$(dirname \"$report\")\"\ncmd=\"$(bash .flowbench/bin/fb.sh config test_command)\"\nif bash -c \"$cmd\" >\"$report\" 2>&1; then\n  exit 0\nfi\nexit 1\n",
+        "description": "Runs the repository's test command; exit 0 when the tests pass",
+        "name": "run-tests",
+        "runtime": "bash"
+      },
+      {
+        "body": "set -euo pipefail\nout=\"${1:?usage: diff-stat <summary path>}\"\nmkdir -p \"$(dirname \"$out\")\"\nbase=\"$(bash .flowbench/bin/fb.sh default-branch)\"\n{\n  echo \"# Summary\"\n  echo\n  git diff --stat \"$base...HEAD\"\n} >\"$out\"\n",
+        "description": "Writes a summary of the change from git",
+        "name": "diff-stat",
+        "runtime": "bash"
+      },
+      {
+        "body": "import { readFileSync } from 'node:fs';\n\nconst file = process.argv[2];\nif (!file) {\n  console.error('usage: spec-lint <spec path>');\n  process.exit(2);\n}\nconst text = readFileSync(file, 'utf8');\nconst problems = [];\nconst goal = /^## Goal\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))/m.exec(text);\nif (!goal || !goal[1].trim()) problems.push('the Goal section is missing or empty');\nif (!/^## Behaviours$/m.test(text)) problems.push('the Behaviours section is missing');\nif (!/^- B\\d+: \\S/m.test(text)) problems.push('there is no behaviour line (- B1: ...)');\nconst left = text.match(/<(behaviour|input|output)>/g);\nif (left) problems.push('template placeholders are left: ' + [...new Set(left)].join(', '));\nif (problems.length) {\n  console.log('spec is not filled in: ' + problems.join('; '));\n  process.exit(1);\n}\n",
+        "description": "Checks a filled-in spec: a Goal, at least one behaviour line, and no template placeholder left",
+        "name": "spec-lint",
+        "runtime": "node"
+      },
+      {
+        "body": "set -euo pipefail\n# A hook passes the agent's working folder as FLOWBENCH_CWD; fb.sh script runs where it is called.\ndir=\"${FLOWBENCH_CWD:-$PWD}\"\ntop=\"$(git -C \"$dir\" rev-parse --show-toplevel)\"\ndefault=\"$(bash \"$top/.flowbench/bin/fb.sh\" default-branch)\"\nbranch=\"$(git -C \"$dir\" rev-parse --abbrev-ref HEAD)\"\nif [ \"$branch\" = \"$default\" ]; then\n  echo \"on the default branch $default: work on the run's branch; never switch branches\" >&2\n  exit 1\nfi\n",
+        "description": "Fails when the current branch is the repository's default branch",
+        "name": "no-main-branch",
+        "runtime": "bash"
+      }
+    ],
+    "skills": [
+      {
+        "description": "How to write a plan and a task list another agent can execute without asking.",
+        "instructions": "# Writing a plan\n\nYou write two files: the plan (prose for people) and the task list (one line per task, read by a machine).\n\nThe plan:\n\n1. Restate the goal in one sentence.\n2. List the files that change and why.\n3. End with the risks you see, one line each.\n\nNever start a line of the plan with `- T` and a number: that shape is for tasks only.\n\nThe task list holds only task lines, nothing else:\n\n- Split the work into tasks of at most {{max_task_hours}} hours each.\n- Write each task as one line: `- T<n>: <what> (owns: <paths>)`, numbered T1, T2, … in order.",
+        "invocation": "auto",
+        "name": "write-plan"
+      }
+    ]
+  },
+  "params": [
+    {
+      "description": "Runs the target repository's tests",
+      "name": "test_command",
+      "scope": "target",
+      "value": "npm test"
+    },
+    {
+      "description": "The most hours one task may take",
+      "name": "max_task_hours",
+      "scope": "compile",
+      "value": "2"
+    }
+  ],
+  "root": "ship",
+  "workflows": [
+    {
+      "connections": [
+        {
+          "from": {
+            "port": "request",
+            "step": "start"
+          },
+          "id": "r1",
+          "kind": "handoff",
+          "to": {
+            "port": "request",
+            "step": "spec"
+          }
+        },
+        {
+          "from": {
+            "port": "spec",
+            "step": "spec"
+          },
+          "id": "r2",
+          "kind": "handoff",
+          "to": {
+            "port": "spec",
+            "step": "approve-spec"
+          }
+        },
+        {
+          "from": {
+            "port": "approve",
+            "step": "approve-spec"
+          },
+          "id": "r3",
+          "kind": "handoff",
+          "to": {
+            "port": "spec",
+            "step": "plan"
+          }
+        },
+        {
+          "from": {
+            "port": "reject",
+            "step": "approve-spec"
+          },
+          "id": "r4",
+          "kind": "loop",
+          "maxAttempts": 3,
+          "to": {
+            "port": "request",
+            "step": "spec"
+          }
+        },
+        {
+          "from": {
+            "port": "plan",
+            "step": "plan"
+          },
+          "id": "r5",
+          "kind": "handoff",
+          "to": {
+            "port": "plan",
+            "step": "build"
+          }
+        },
+        {
+          "from": {
+            "port": "tasks",
+            "step": "plan"
+          },
+          "id": "r6",
+          "kind": "handoff",
+          "to": {
+            "port": "tasks",
+            "step": "build"
+          }
+        },
+        {
+          "from": {
+            "port": "change",
+            "step": "build"
+          },
+          "id": "r7",
+          "kind": "handoff",
+          "to": {
+            "port": "change",
+            "step": "summarize"
+          }
+        },
+        {
+          "from": {
+            "port": "change",
+            "step": "build"
+          },
+          "id": "r8",
+          "kind": "handoff",
+          "to": {
+            "port": "change",
+            "step": "approve-change"
+          }
+        },
+        {
+          "from": {
+            "step": "summarize"
+          },
+          "id": "r9",
+          "kind": "after",
+          "to": {
+            "step": "approve-change"
+          }
+        },
+        {
+          "from": {
+            "port": "approve",
+            "step": "approve-change"
+          },
+          "id": "r10",
+          "kind": "handoff",
+          "to": {
+            "port": "change",
+            "step": "done"
+          }
+        },
+        {
+          "from": {
+            "port": "reject",
+            "step": "approve-change"
+          },
+          "id": "r11",
+          "kind": "loop",
+          "maxAttempts": 2,
+          "to": {
+            "port": "plan",
+            "step": "build"
+          }
+        },
+        {
+          "from": {
+            "port": "tests",
+            "step": "build"
+          },
+          "id": "r12",
+          "kind": "handoff",
+          "to": {
+            "port": "tests",
+            "step": "done"
+          }
+        },
+        {
+          "from": {
+            "port": "summary",
+            "step": "summarize"
+          },
+          "id": "r13",
+          "kind": "handoff",
+          "to": {
+            "port": "summary",
+            "step": "done"
+          }
+        }
+      ],
+      "description": "Write and approve a spec, plan it, build it in parallel, test it, and approve the change.",
+      "id": "ship",
+      "name": "Spec to tested change",
+      "steps": [
+        {
+          "argumentHint": "<request or path to a ticket file>",
+          "command": "ship",
+          "id": "start",
+          "kind": "trigger",
+          "name": "Ship",
+          "on": "manual",
+          "outputs": [
+            {
+              "artifact": "request",
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "agent": "spec-writer",
+          "canAskHuman": true,
+          "doneWhen": [
+            {
+              "judgedBy": "approve-spec",
+              "text": "Every behaviour has an example the requester confirmed"
+            }
+          ],
+          "id": "spec",
+          "inputs": [
+            {
+              "artifact": "request",
+              "name": "request"
+            }
+          ],
+          "kind": "agent",
+          "name": "Write spec",
+          "outputs": [
+            {
+              "artifact": "spec",
+              "name": "spec"
+            }
+          ],
+          "task": "Write the spec for the request. Confirm each behaviour's example with the requester before you finish."
+        },
+        {
+          "approvers": [
+            "the tech lead"
+          ],
+          "id": "approve-spec",
+          "inputs": [
+            {
+              "artifact": "spec",
+              "name": "spec"
+            }
+          ],
+          "kind": "gate",
+          "name": "Approve spec",
+          "question": "Build this spec?"
+        },
+        {
+          "agent": "planner",
+          "doneWhen": [
+            {
+              "judgedBy": "approve-change",
+              "text": "Every behaviour of the spec maps to at least one task"
+            }
+          ],
+          "id": "plan",
+          "inputs": [
+            {
+              "artifact": "spec",
+              "name": "spec"
+            }
+          ],
+          "kind": "agent",
+          "name": "Plan",
+          "outputs": [
+            {
+              "artifact": "plan",
+              "name": "plan"
+            },
+            {
+              "artifact": "task-list",
+              "name": "tasks"
+            }
+          ],
+          "task": "Write the plan for the approved spec, then the task list. Use the write-plan skill."
+        },
+        {
+          "id": "build",
+          "inputs": [
+            {
+              "artifact": "plan",
+              "name": "plan"
+            },
+            {
+              "artifact": "task-list",
+              "name": "tasks"
+            }
+          ],
+          "kind": "workflow",
+          "name": "Build",
+          "outputs": [
+            {
+              "artifact": "diff",
+              "name": "change"
+            },
+            {
+              "artifact": "test-suite",
+              "name": "tests"
+            }
+          ],
+          "workflow": "build"
+        },
+        {
+          "args": [
+            "{{out.summary}}"
+          ],
+          "id": "summarize",
+          "inputs": [
+            {
+              "artifact": "diff",
+              "name": "change"
+            }
+          ],
+          "kind": "script",
+          "name": "Summarize change",
+          "outputs": [
+            {
+              "artifact": "summary",
+              "name": "summary"
+            }
+          ],
+          "script": "diff-stat"
+        },
+        {
+          "id": "approve-change",
+          "inputs": [
+            {
+              "artifact": "diff",
+              "name": "change"
+            }
+          ],
+          "kind": "gate",
+          "name": "Approve change",
+          "question": "Ship this change?",
+          "reads": [
+            "summary"
+          ]
+        },
+        {
+          "deliver": "Open a pull request from the change, with the summary as its description.",
+          "id": "done",
+          "inputs": [
+            {
+              "artifact": "diff",
+              "name": "change"
+            },
+            {
+              "artifact": "test-suite",
+              "name": "tests"
+            },
+            {
+              "artifact": "summary",
+              "name": "summary"
+            }
+          ],
+          "kind": "end",
+          "name": "Done",
+          "result": "success"
+        }
+      ]
+    },
+    {
+      "connections": [
+        {
+          "from": {
+            "port": "plan",
+            "step": "start"
+          },
+          "id": "n1",
+          "kind": "handoff",
+          "to": {
+            "port": "plan",
+            "step": "write-tests"
+          }
+        },
+        {
+          "fanOut": 3,
+          "forEach": "tasks",
+          "from": {
+            "port": "tasks",
+            "step": "start"
+          },
+          "id": "n2",
+          "join": "all",
+          "kind": "dispatch",
+          "to": {
+            "port": "tasks",
+            "step": "implement"
+          }
+        },
+        {
+          "from": {
+            "port": "note",
+            "step": "write-tests"
+          },
+          "id": "n3",
+          "kind": "message",
+          "to": {
+            "port": "notes",
+            "step": "implement"
+          }
+        },
+        {
+          "from": {
+            "step": "write-tests"
+          },
+          "id": "n4",
+          "kind": "after",
+          "to": {
+            "step": "implement"
+          }
+        },
+        {
+          "from": {
+            "port": "change",
+            "step": "implement"
+          },
+          "id": "n5",
+          "kind": "handoff",
+          "to": {
+            "port": "in",
+            "step": "run-tests"
+          }
+        },
+        {
+          "from": {
+            "port": "pass",
+            "step": "run-tests"
+          },
+          "id": "n6",
+          "kind": "handoff",
+          "to": {
+            "port": "change",
+            "step": "finish"
+          }
+        },
+        {
+          "from": {
+            "port": "fail",
+            "step": "run-tests"
+          },
+          "id": "n7",
+          "kind": "loop",
+          "maxAttempts": 3,
+          "to": {
+            "port": "tasks",
+            "step": "implement"
+          }
+        },
+        {
+          "from": {
+            "port": "tests",
+            "step": "write-tests"
+          },
+          "id": "n8",
+          "kind": "handoff",
+          "to": {
+            "port": "tests",
+            "step": "finish"
+          }
+        }
+      ],
+      "description": "Write the tests, build each task with its own owner, and loop until the tests pass.",
+      "id": "build",
+      "name": "Build",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start build",
+          "on": "called",
+          "outputs": [
+            {
+              "artifact": "plan",
+              "name": "plan"
+            },
+            {
+              "artifact": "task-list",
+              "name": "tasks"
+            }
+          ]
+        },
+        {
+          "agent": "test-designer",
+          "doneWhen": [
+            {
+              "judgedBy": "run-tests",
+              "text": "Each task has at least one test that fails before the change"
+            }
+          ],
+          "id": "write-tests",
+          "inputs": [
+            {
+              "artifact": "plan",
+              "name": "plan"
+            }
+          ],
+          "kind": "agent",
+          "name": "Write tests",
+          "outputs": [
+            {
+              "artifact": "test-suite",
+              "name": "tests"
+            },
+            {
+              "artifact": "note",
+              "name": "note"
+            }
+          ],
+          "task": "Write failing tests for every behaviour in the plan and list them in the test suite. If the owners need to know something the tests do not say (how to run them, a fixture they share), leave them a note."
+        },
+        {
+          "agent": "owner",
+          "doneWhen": [
+            {
+              "judgedBy": "run-tests",
+              "text": "The task's tests pass"
+            }
+          ],
+          "id": "implement",
+          "inputs": [
+            {
+              "artifact": "task-list",
+              "name": "tasks"
+            },
+            {
+              "artifact": "note",
+              "name": "notes",
+              "required": false
+            }
+          ],
+          "kind": "agent",
+          "name": "Implement",
+          "outputs": [
+            {
+              "artifact": "diff",
+              "name": "change"
+            }
+          ],
+          "task": "Implement the one task you were given. Run the tests ({{test_command}}) before you report."
+        },
+        {
+          "args": [
+            "{{out.fail}}"
+          ],
+          "id": "run-tests",
+          "kind": "check",
+          "name": "Tests pass?",
+          "script": "run-tests",
+          "timeoutSeconds": 900
+        },
+        {
+          "id": "finish",
+          "inputs": [
+            {
+              "artifact": "diff",
+              "name": "change"
+            },
+            {
+              "artifact": "test-suite",
+              "name": "tests"
+            }
+          ],
+          "kind": "end",
+          "name": "Build done"
+        }
+      ]
+    }
+  ]
+}

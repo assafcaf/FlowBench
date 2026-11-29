@@ -68,7 +68,7 @@ export function emitEntry(m: Model, t: TriggerStep, d: Dispatcher = nativeDispat
   if (t.argumentHint) w.add(yamlField('argument-hint', t.argumentHint), so('argumentHint'));
   w.add(yamlField('disable-model-invocation', true), c);
   w.add('---', c);
-  w.add(`# /${name}`, so('name'));
+  w.add(d.mode === 'native' ? `# /${name}` : `# ${name}`, so('name'));
   w.blank(c);
   w.add(`Starts a run of "${root.wf.name}": ${decap(endDot(oneLine(m.sub(root.wf.description))))}`, O.wf(wf, 'description'));
   if (t.on === 'schedule' || t.on === 'event') {
@@ -560,7 +560,7 @@ export function emitOrchestrator(m: Model, info: WfInfo, d: Dispatcher = nativeD
   const o = new Orch(m, info, d);
   const c = O.compiler('orchestrator');
   const wo = (f?: string) => O.wf(wf, f);
-  const callers = rootTriggers(m).map((t) => '/' + commandOf(m, t));
+  const callers = rootTriggers(m).map((t) => (d.mode === 'native' ? '/' + commandOf(m, t) : `the \`${commandOf(m, t)}\` command`));
   const entry = callers.join(' or ') || 'its entry command';
   o.add('---', c);
   o.add(yamlField('name', info.skill), wo('id'));

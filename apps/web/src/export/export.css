@@ -127,3 +127,8 @@
   .fb-dx .x-param .x-cnote { grid-column: 2; }
   .fb-dx .x-crow { grid-template-columns: 1fr; gap: var(--sp-1); }
 }
+
+/* round 4: the promise sits at the decision, one quiet line under the folder button */
+.fb-dx .x-pick { flex-wrap: wrap; row-gap: var(--sp-2); }
+.fb-dx .x-promise { flex-basis: 100%; margin: 0; font-size: var(--fs-sm); color: var(--fg-3); }
+.fb-dx .x-param .x-pl { color: var(--fg-2); }

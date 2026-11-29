@@ -9,7 +9,6 @@ import { createProject, deleteProject, openProject, projectDoc, projectStats, us
 import { href } from '../store/route';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
-import { PageHeader } from '../ui/PageHeader';
 import { HarnessIdentityBlock } from './HarnessBlock';
 import './project.css';
 
@@ -21,7 +20,6 @@ export function ProjectPage() {
   const doc = useEditor((s) => s.doc);
   return (
     <div className="fb-page fb-proj">
-      <PageHeader title="Project settings" />
       <HarnessIdentityBlock doc={doc} />
     </div>
   );
@@ -36,7 +34,6 @@ export function ProjectsPage() {
   const [confirm, setConfirm] = useState<string | null>(null);
   return (
     <div className="fb-page fb-projects">
-      <PageHeader title="Projects" />
       <form
         className="fb-addrow"
         onSubmit={(e) => {

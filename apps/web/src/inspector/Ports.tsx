@@ -5,10 +5,12 @@
  */
 import { workflowPorts, type EffectivePort } from '@flowbench/core';
 import type { Connection, Port, Slug, Step, WorkflowFile } from '@flowbench/schema';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { editor } from '../store/editor';
 import { portify, uniqueName, wfOf } from '../store/ops';
-import { CommitInput } from '../ui/controls';
+import { StepChip } from '../ui/Chip';
+import { Button, CommitInput } from '../ui/controls';
+import { Menu, type MenuItem } from '../ui/Menu';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { useDiagnostics } from '../validate/diagnostics';
 import { AddButton, editStep, pickThen, useLocked } from './common';
@@ -32,84 +34,15 @@ function ConnRow({ doc, wf, c, dir, lead }: { doc: WorkflowFile; wf: Slug; c: Co
   const otherId = dir === 'in' ? c.from.step : c.to.step;
   const other = w?.steps.find((s) => s.id === otherId);
   const otherPort = dir === 'in' ? c.from.port : c.to.port;
+  const open = () => editor().getState().select({ kind: 'connection', id: c.id });
+  const name = other?.name ?? otherId;
   return (
     <li>
-      <button type="button" className="x-peer" onClick={() => editor().getState().select({ kind: 'connection', id: c.id })}>
-        {lead ? <span className="x-lead">{dir === 'in' ? 'After' : 'Before'}</span> : <span className="sr">{dir === 'in' ? 'from' : 'to'}</span>}
-        {other ? <TypeIcon kind={{ step: other.kind }} size={14} /> : null}
-        <span className="x-n">{other?.name ?? otherId}</span>
-        {otherPort ? <code>{otherPort}</code> : null}
-        {c.kind !== 'handoff' && !lead ? <WireGlyph kind={c.kind} word={false} /> : null}
-        {c.kind === 'loop' ? <span className="x-tries">{c.maxAttempts ?? 3} tries</span> : null}
-      </button>
+      {lead ? <span className="x-lead">{dir === 'in' ? 'After' : 'Before'}</span> : null}
+      {c.kind !== 'handoff' && !lead ? <WireGlyph kind={c.kind} word={false} /> : null}
+      <StepChip step={other ?? { id: otherId, name, kind: 'agent' }} workflow={wf} port={otherPort} onClick={open} aria-label={`${dir === 'in' ? 'From' : 'To'} ${name}${otherPort ? ` ${otherPort}` : ''}: open the connection`} />
+      {c.kind === 'loop' ? <span className="x-tries">{c.maxAttempts ?? 3} tries</span> : null}
     </li>
-  );
-}
-
-interface MenuItem {
-  label: string;
-  run: () => void;
-  danger?: boolean;
-}
-
-/** A small ⋯ menu (APG menu button): arrows move, Escape closes and returns focus. */
-function PortMenu({ label, items, connectKey: ck }: { label: string; items: MenuItem[]; connectKey: string }) {
-  const [open, setOpen] = useState(false);
-  const btn = useRef<HTMLButtonElement>(null);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    const away = (e: MouseEvent) => !box.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node) && setOpen(false);
-    window.addEventListener('mousedown', away);
-    return () => window.removeEventListener('mousedown', away);
-  }, [open]);
-  const close = () => {
-    setOpen(false);
-    btn.current?.focus();
-  };
-  return (
-    <span className="fb-pmenu">
-      <button ref={btn} type="button" className="x-more" data-connect={ck} aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="more" size={16} />
-      </button>
-      {open ? (
-        <div
-          ref={box}
-          role="menu"
-          aria-label={label}
-          className="x-menu"
-          onKeyDown={(e) => {
-            const all = [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-            const i = all.indexOf(document.activeElement as HTMLElement);
-            if (e.key === 'Escape' || e.key === 'Tab') {
-              e.preventDefault();
-              e.stopPropagation();
-              close();
-            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-              e.preventDefault();
-              all[(i + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus();
-            }
-          }}
-        >
-          {items.map((it) => (
-            <button
-              key={it.label}
-              type="button"
-              role="menuitem"
-              tabIndex={-1}
-              className={it.danger ? 'is-danger' : ''}
-              onClick={() => {
-                setOpen(false);
-                it.run();
-              }}
-            >
-              {it.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
-    </span>
   );
 }
 
@@ -200,7 +133,7 @@ function PortRow({ doc, wf, step, p, dir, editable, flow }: { doc: WorkflowFile;
             <ConnRow key={c.id} doc={doc} wf={wf} c={c} dir={dir} />
           ))}
         </ul>
-        {!locked ? <PortMenu label={`${p.name}: actions`} items={items} connectKey={connectKey(origin)} /> : null}
+        {!locked ? <Menu label={`${p.name}: actions`} items={items} className="x-pmenu" triggerProps={{ 'data-connect': connectKey(origin) }} /> : null}
       </div>
       {err ? (
         <p className="x-state">
@@ -210,9 +143,9 @@ function PortRow({ doc, wf, step, p, dir, editable, flow }: { doc: WorkflowFile;
         <p className="x-state is-quiet">Not connected</p>
       ) : null}
       {!conns.length && !locked && !open ? (
-        <button type="button" className="fb-btn is-quiet is-small x-connect" onClick={() => flow.start(origin)}>
+        <Button kind="quiet" size="md" className="x-connect" onClick={() => flow.start(origin)}>
           {connectWord}
-        </button>
+        </Button>
       ) : null}
       {open && flow.state ? (
         <ConnectForm

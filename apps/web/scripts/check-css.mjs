@@ -5,7 +5,11 @@
  *   - a literal font size (`font-size: 13px`, `font: 600 14px/…`): use --fs-* or a --text-* role;
  *   - a literal font weight (`font-weight: 550`, `font: 650 …`): use --fw-* (400/500/600 only);
  *   - a hex colour outside tokens.css: add or reuse a colour token;
- *   - a deprecated spacing token (--sp-1h, --sp-5, --sp-10): use the 4/8/12/16/24/32 scale.
+ *   - a deprecated spacing token (--sp-1h, --sp-5, --sp-10): use the 4/8/12/16/24/32 scale;
+ *   - a literal height (`height`/`min-height` over 2px): use var(--h-sm | --h-md | --h-lg);
+ *   - a literal radius (`border-radius` and its corners): use var(--r-*);
+ *   - a literal padding (`padding` and its sides): use var(--sp-*).
+ * (round 4, system F1: the control scale leaked through heights, radii and paddings.)
  * Existing violations are counted per file and rule in scripts/css-baseline.json: a file may go
  * down, never up, and a file not in the baseline must be clean. After cleaning a file, run
  *   node scripts/check-css.mjs --update
@@ -37,7 +41,25 @@ const RULES = {
     why: 'deprecated spacing token: use --sp-1/2/3/4/6/8 (4/8/12/16/24/32)',
     test: (_prop, value) => /var\(--sp-(1h|5|10)\)/.test(value),
   },
+  height: {
+    why: 'literal height: use var(--h-sm | --h-md | --h-lg) (22 / 28 / 32)',
+    test: (prop, value) => (prop === 'height' || prop === 'min-height') && pxOver(value, 2),
+  },
+  radius: {
+    why: 'literal radius: use var(--r-sm | --r-md | --r-lg | --r-full)',
+    test: (prop, value) => /^border(-(top|bottom)-(left|right))?-radius$/.test(prop) && pxOver(value, 0),
+  },
+  padding: {
+    why: 'literal padding: use var(--sp-*)',
+    test: (prop, value) => /^padding(-(top|right|bottom|left|inline|block)(-(start|end))?)?$/.test(prop) && pxOver(value, 0),
+  },
 };
+
+/** True when the value has a literal px length above `max` outside var(…). */
+function pxOver(value, max) {
+  const bare = value.replace(/var\([^()]*\)/g, '');
+  return [...bare.matchAll(/(^|[^\w.-])(\d*\.?\d+)px\b/g)].some((m) => Number(m[2]) > max);
+}
 
 function cssFiles(dir) {
   const out = [];

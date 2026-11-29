@@ -12,7 +12,7 @@ import { href, versionHref, workflowHref } from '../store/route';
 import { cannotOpenAsDraft, openAsDraft, useVersions, versionBefore, versionOf } from '../store/versions';
 import { Chip } from '../ui/Chip';
 import { Icon, TypeIcon } from '../ui/Icon';
-import { PageHeader } from '../ui/PageHeader';
+import { PageHead } from '../ui/PageHead';
 import { ENTITY, STEP } from '../ui/types';
 import { ago, when } from '../home/bits';
 import { MiniGraph } from '../home/MiniGraph';
@@ -78,7 +78,6 @@ export function VersionsPage() {
   );
   return (
     <div className="fb-page fb-vers">
-      <PageHeader title="Versions" />
       <ol className="fb-vlist">
         {rows.map(({ v, prev, diff }, i) => (
           <li key={v.id}>
@@ -89,7 +88,7 @@ export function VersionsPage() {
                 <span className="x-when" title={when(v.at)}>
                   {ago(v.at)}
                 </span>
-                {i === 0 ? <span className="x-when">latest</span> : null}
+                {i === 0 && rows.length > 1 ? <span className="x-when">latest</span> : null}
               </span>
               {diff ? <ChangeStrip diff={diff} /> : null}
             </a>
@@ -162,12 +161,11 @@ export function VersionPage({ n, vs }: { n: number; vs?: number | undefined }) {
   const latest = list[0]?.n === v.n;
   return (
     <div className="fb-page fb-vers fb-ver">
-      <PageHeader
-        title={`v${v.n} · ${v.note}`}
-        meta={
+      <PageHead
+        line={
           <>
-            {when(v.at)}
-            {latest ? ' · latest' : ''}
+            {v.note} · {when(v.at)}
+            {latest && list.length > 1 ? ' · latest' : ''}
             {base ? (
               <>
                 {' '}

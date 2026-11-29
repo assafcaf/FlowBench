@@ -2,12 +2,15 @@
  * Dress: install the harness on a repo (docs/03 §3.5; round-3 review: plain sections, one primary).
  * The zip (name and size; a click downloads it), then plain sections, safe by default and never
  * writing from the browser:
- *   Your repo: per-repo values, then pick the repo folder (read-only; the shortest path) or a
- *     sample; the terminal route (unzip, dry run, paste the plan) is folded under it;
+ *   Your repo: per-repo values (named in words), then pick the repo folder (read-only; the
+ *     shortest path) or a sample, with the one promise beside that decision (round 4: the dry run
+ *     writes nothing; your files are never overwritten); the terminal route (unzip, dry run,
+ *     paste the plan) is folded under it until a plan exists from the folder;
  *   Preview: one Terraform-style line, what the harness may do in the repo (grants, hooks), then
  *     every file, conflicts first, yours beside the result (merges shown as merges);
  *   Apply: the commands in the order they must run, ending in doctor's PREFLIGHT OK (commands.ts);
- *     the PR text and Undo folded;
+ *     the unzip is printed once (here, or in the terminal route that made the plan); the PR text
+ *     and "Remove the harness" (its dry run first) folded;
  *   Start it: one line per target, and the run's stops (from manifest.json) folded under a summary.
  * The harness identity (name, version, hash, targets) is Compile's; here only the zip names it.
  */
@@ -114,6 +117,12 @@ function ZipLink({ tree, name }: { tree: FileTree; name: string }) {
 
 type Source = { kind: 'pasted' } | { kind: 'folder'; name: string; snap: TargetSnapshot } | { kind: 'sample'; snap: TargetSnapshot };
 
+/** A parameter's name in words: `test_command` → "Test command" (the key stays in the commands). */
+const paramWords = (key: string) => {
+  const w = key.replace(/[_-]+/g, ' ').trim();
+  return w.charAt(0).toUpperCase() + w.slice(1);
+};
+
 /** Per-repo params (scope "target") and their defaults: they become `--set name=value`. */
 function repoParams(doc: WorkflowFile) {
   return (doc.params ?? []).filter((p) => p.scope === 'target');
@@ -142,7 +151,7 @@ function Dress({ tree, doc, id, targets }: { tree: FileTree; doc: WorkflowFile; 
       <ZipLink tree={tree} name={zf} />
       <section className="x-sec" aria-labelledby="dx-repo">
         <h2 id="dx-repo">Your repo</h2>
-        <RepoStep tree={tree} zipFile={zf} zipBase={zb} params={params} values={values} setValues={setValues} set={set} onPlan={take} planned={where} />
+        <RepoStep tree={tree} zipFile={zf} zipBase={zb} params={params} values={values} setValues={setValues} set={set} onPlan={take} planned={where} terminal={!source || source.kind === 'pasted'} />
       </section>
       {live ? (
         <>
@@ -178,8 +187,10 @@ function RepoStep(props: {
   set: Record<string, string>;
   onPlan: (p: DressPlan, s: Source) => void;
   planned?: string | undefined;
+  /** Show the terminal route: before any plan, or when the plan came from it. */
+  terminal: boolean;
 }) {
-  const { tree, params, values, setValues, set, onPlan, planned } = props;
+  const { tree, params, values, setValues, set, onPlan, planned, terminal } = props;
   const [text, setText] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const dry = `${commandFor('dress', { harness: harnessDir(props.zipBase), set, json: true }).text} > ../plan.json`;
@@ -200,8 +211,8 @@ function RepoStep(props: {
         <div className="x-params">
           {params.map((p) => (
             <label key={p.name} className="x-param">
-              <code>{p.name}</code>
-              <input className="fb-input is-mono" value={values[p.name] ?? p.value ?? ''} placeholder={p.value ? `default: ${p.value}` : 'no default'} onChange={(e) => setValues({ ...values, [p.name]: e.target.value })} aria-label={`Value of ${p.name} in this repo`} />
+              <span className="x-pl">{paramWords(p.name)}</span>
+              <input className="fb-input is-mono" value={values[p.name] ?? p.value ?? ''} placeholder={p.value ? `default: ${p.value}` : 'no default'} onChange={(e) => setValues({ ...values, [p.name]: e.target.value })} />
               {p.description ? <span className="x-cnote">{p.description}</span> : null}
             </label>
           ))}
@@ -225,7 +236,9 @@ function RepoStep(props: {
             </button>
           </>
         )}
+        <p className="x-promise">Dry run first. Nothing is written until you apply, and your files are never overwritten.</p>
       </div>
+      {terminal ? (
       <details className="x-term">
         <summary>Prefer the terminal?</summary>
         <ol className="x-cmds">
@@ -259,6 +272,7 @@ function RepoStep(props: {
           </li>
         </ol>
       </details>
+      ) : null}
       {err ? <div className="fb-callout is-err">{err}</div> : null}
     </div>
   );
@@ -416,7 +430,6 @@ function ApplyStep({ plan, zipFile, zipBase: zb, set, unzipped }: { plan: DressP
   const pr = prText(plan, 'flowbench undress . --apply');
   return (
     <div className="x-apply">
-      <p className="fb-note">Dry run first · your files stay yours</p>
       <ol className="x-cmds">
         {seq.map((l) => (
           <li key={l.key}>
@@ -430,8 +443,15 @@ function ApplyStep({ plan, zipFile, zipBase: zb, set, unzipped }: { plan: DressP
         <Copy text={pr} label="Copy description" />
       </details>
       <details className="x-fold">
-        <summary>Undo</summary>
-        <Cmd text={commandFor('undress', { apply: true }).text} />
+        <summary>Remove the harness</summary>
+        <ol className="x-cmds">
+          <li>
+            <Cmd label="Dry run: lists what it would remove" text={commandFor('undress').text} />
+          </li>
+          <li>
+            <Cmd label="Then remove it" text={commandFor('undress', { apply: true }).text} />
+          </li>
+        </ol>
       </details>
     </div>
   );

@@ -253,7 +253,7 @@ async function repoOf(c: Client, repo: string, project?: string): Promise<Folder
   if (one) return one;
   const names = all.map((f) => f.path);
   if (Array.isArray(hit) && hit.length > 1) throw new RunToolError(`More than one repo is named "${repo}". Pass its full path.`, { repos: names });
-  throw new RunToolError(`FlowBench cannot run in "${repo}". It may use only these folders (FLOWBENCH_READ_DIRS when the app started):`, { repos: names });
+  throw new RunToolError(`FlowBench cannot run in "${repo}". It may use only these folders (FLOWBENCH_READ_DIRS, and repos added in the Run dialog):`, { repos: names });
 }
 
 /** A run by its rid, its fb.sh run id, or "#n" when one run has that number. */

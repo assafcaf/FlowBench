@@ -63,3 +63,25 @@
   .fb-launch .x-stage { grid-template-columns: 16px 68px 1fr; }
   .fb-launch .x-stage .x-w { display: none; }
 }
+
+/* add a repo: two quiet actions under the list; a new one is a small form in place */
+.fb-launch .x-add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin: calc(-1 * var(--sp-2)) 0 0 calc(-1 * var(--sp-2)); }
+.fb-launch .x-add .fb-btn { gap: var(--sp-1); }
+.fb-launch .x-add .x-err, .fb-launch .x-add .x-quiet { margin: 0 0 0 var(--sp-1); font: var(--text-caption); }
+.fb-launch .x-new { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); background: var(--bg-sunken); border-radius: var(--r-md); }
+.fb-launch .x-newname { display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-launch .x-where { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--fg-2); font: var(--text-caption); }
+.fb-launch .x-where .x-path { flex: 1; min-width: 0; font-family: var(--mono); overflow-wrap: anywhere; }
+.fb-launch .x-where .x-path strong { color: var(--fg); font-weight: var(--fw-medium); }
+.fb-launch .x-new .x-err { margin: 0; font: var(--text-caption); }
+.fb-launch .x-newacts { display: flex; justify-content: flex-end; gap: var(--sp-2); }
+.fb-launch .x-cap { font: var(--text-caption); }
+.fb-launch .x-ffix .x-rm { margin-left: auto; }
+
+/* repo settings the harness needs and the repo leaves empty */
+.fb-launch .x-settings { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0; padding: 0; border: 0; min-width: 0; }
+.fb-launch .x-settings legend { padding: 0; margin-bottom: var(--sp-1); }
+.fb-launch .x-settings code { font: var(--text-code); font-size: inherit; }
+.fb-launch .x-set { display: flex; flex-direction: column; gap: 2px; }
+.fb-launch .x-set .x-k { font: var(--text-code); color: var(--fg); }
+.fb-launch .x-set .fb-input { margin-top: 2px; }

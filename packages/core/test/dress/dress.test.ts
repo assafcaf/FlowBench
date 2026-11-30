@@ -120,6 +120,15 @@ describe('once policy', () => {
     expect(actions(p)).toEqual({ [C]: 'keep' });
     expect(p.lock.files).toEqual(t.lock!.files);
   });
+  it('present, and the harness has keys it lacks → merge: those keys appended with their notes, every line of yours kept', () => {
+    const h = tree({ configEnv: '# Values for ship.\n\n# The tests\ntest_command=npm test\n\n# Starts the game\ngame_command=\n\n# Lints\nlint=npm run lint\n' });
+    const t = dressed(h);
+    t.files[C] = '# Values for ship.\n\n# The tests\ntest_command=pnpm test\n';
+    const p = planDress(h, t, { set: { lint: 'eslint .' } });
+    expect(p.steps[0]).toMatchObject({ path: C, action: 'merge', policy: 'once', reason: expect.stringContaining('game_command, lint') });
+    expect(p.steps[0]!.content).toBe('# Values for ship.\n\n# The tests\ntest_command=pnpm test\n\n# Starts the game\ngame_command=\n\n# Lints\nlint=eslint .\n');
+    expect(p.lock.files[0]).toMatchObject({ path: C, sha256: sha256Hex(p.steps[0]!.content!) });
+  });
 });
 
 describe('json-merge policy (settings.json)', () => {

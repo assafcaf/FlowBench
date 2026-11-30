@@ -117,7 +117,10 @@ start `claude` and type the workflow's entry command, e.g. `/ship <request>`.
 
 ### 5a. Run a workflow from the app
 
-Start the editor with the repos it may run in as readable folders:
+Start the editor with `npm run dev`, open a workflow and press **Run**. Under the repository list,
+**Add a folder…** opens your computer's folder picker, and **New repository…** makes an empty one
+(git on main, a README, a first commit) beside your other repos or where you choose. Added repos are
+kept in `.flowbench/config.json` (`runs.repos`). You can also list repos when the app starts:
 
 ```sh
 FLOWBENCH_READ_DIRS=../my-repo npm run dev        # PowerShell: $env:FLOWBENCH_READ_DIRS="..\my-repo"; npm run dev
@@ -128,6 +131,9 @@ workflow its input; the dialog shows what will happen before anything is written
 version, check the repo, dress it (the files listed), commit them on the current branch as
 "Dress with <name> <version> (#<hash>)", preflight, start. Confirm, and the app does all six and
 opens the run. A repo already dressed with the same harness skips the dress and the commit.
+When the harness needs a repo setting (`.flowbench/config.env`) the repo leaves empty, the dialog
+asks for it and commits it before preflight; a new version's settings that have defaults are added
+to the file by the dress, and the lines you have are never changed.
 
 Each run works in its own git worktree, `.work/run-wt/<run id>` inside the repo, on its own branch
 `flowbench/<run id>` made from the commit you are on, so you can start the same workflow (or another

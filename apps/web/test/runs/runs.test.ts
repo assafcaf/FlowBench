@@ -14,7 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { stepTime } from '../../src/runs/RunPage';
 import { messageHint, parseTarget, targetValue } from '../../src/runs/TalkPanel';
-import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
+import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
 import { abandonRun, answerItem, launch, listFolders, messageRun, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
 import type { Talk } from '../../src/runs/api';
@@ -423,12 +423,22 @@ describe('Run dialog', () => {
     // a checkout left on a run's branch cannot take a dress commit
     expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0, base: 'main' } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · a new run starts from your own branch', fix: { label: 'Switch to main', action: 'switch' } });
     expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 2 } }), h).fix).toBeUndefined();
-    expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository · fix: run git init there' });
+    expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository yet', fix: { label: 'Make it a git repository', action: 'init' } });
     expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x”', fix: { label: 'Remove “x”', action: 'undress' } });
     // dirty files are not a row state (Check names them)
     expect(folderState(f({ git: { repo: true, branch: 'main', dirty: 3 } }), h).ok).toBe(true);
     const order = folderOrder([f({ name: 'c' }), f({ name: 'b', git: { repo: false, dirty: 0 } }), f({ name: 'a' }), f({ name: 'z', recent: true })], (x) => folderState(x, h).ok);
     expect(order.map((x) => x.name)).toEqual(['z', 'a', 'c', 'b']);
+  });
+
+  it('checks a new repository name as the server does, and names the settings still empty', () => {
+    expect(repoNameProblem('')).toBe('Give it a name.');
+    expect(repoNameProblem('todo-app')).toBeUndefined();
+    expect(repoNameProblem('../x')).toMatch(/letters, digits/);
+    expect(repoNameProblem('x.')).toMatch(/letters, digits/);
+    expect(repoNameProblem('Mini-Repo', ['mini-repo'])).toBe('Mini-Repo is already in the list.');
+    expect(settingsMissing({ settings: [{ name: 'a' }, { name: 'b' }] }, { a: ' x ', b: '  ' })).toEqual(['b']);
+    expect(settingsMissing({}, {})).toEqual([]);
   });
   it('while it runs: the stream replaces the plan’s rows; one row runs at a time', () => {
     const p = plan().steps;

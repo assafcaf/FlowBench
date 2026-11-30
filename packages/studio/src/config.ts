@@ -42,6 +42,13 @@ const recentOf = (raw: Record<string, unknown>): Record<string, string[]> => {
   return out;
 };
 
+const runsOf = (raw: Record<string, unknown>): Record<string, unknown> =>
+  raw.runs && typeof raw.runs === 'object' && !Array.isArray(raw.runs) ? (raw.runs as Record<string, unknown>) : {};
+const reposOf = (raw: Record<string, unknown>): string[] => {
+  const r = runsOf(raw).repos;
+  return Array.isArray(r) ? r.filter((x): x is string => typeof x === 'string' && !!x) : [];
+};
+
 export function configStore(root: string, env: NodeJS.ProcessEnv = process.env) {
   const file = join(root, '.flowbench', 'config.json');
   const fallback = (): PanelConfig => ({
@@ -87,8 +94,22 @@ export function configStore(root: string, env: NodeJS.ProcessEnv = process.env) 
       const raw = readRaw(file);
       const recent = recentOf(raw);
       recent[project] = [path, ...(recent[project] ?? []).filter((p) => p !== path)].slice(0, MAX_RECENT);
-      const runs = raw.runs && typeof raw.runs === 'object' && !Array.isArray(raw.runs) ? (raw.runs as Record<string, unknown>) : {};
-      writeRaw(file, { ...raw, runs: { ...runs, recent } });
+      writeRaw(file, { ...raw, runs: { ...runsOf(raw), recent } });
+    },
+    /** Repos added in the Run dialog (`runs.repos`): runs may start there, like FLOWBENCH_READ_DIRS. */
+    repos(): string[] {
+      return reposOf(readRaw(file));
+    },
+    /** Adds a repo to `runs.repos` (once), keeping every other key. */
+    addRepo(path: string): void {
+      const raw = readRaw(file);
+      const repos = reposOf(raw);
+      if (!repos.includes(path)) writeRaw(file, { ...raw, runs: { ...runsOf(raw), repos: [...repos, path] } });
+    },
+    /** Takes a repo off `runs.repos`; its folder is left as it is. */
+    removeRepo(path: string): void {
+      const raw = readRaw(file);
+      writeRaw(file, { ...raw, runs: { ...runsOf(raw), repos: reposOf(raw).filter((p) => p !== path) } });
     },
   };
 }

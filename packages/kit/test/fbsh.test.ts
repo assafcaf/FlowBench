@@ -1113,3 +1113,30 @@ describe('runs with their own worktree (run-start --worktree)', () => {
     expect(again.lines[1]).toMatch(/^DIR /);
   });
 });
+
+describe("the app's engine (docs/engine.md)", () => {
+  it("a dressed copy hands every call to .work/engine/fb.sh, with the repo's harness", () => {
+    const d = kitRepo();
+    // stands for a newer engine the app wrote: it prints what it was given
+    writeFile(d, '.work/engine/fb.sh', 'printf "ENGINE %s|%s\\n" "$*" "$FLOWBENCH_HARNESS"\n', true);
+    const r = fb(d, 'state', 'nothing');
+    expect(r.code).toBe(0);
+    expect(r.last).toMatch(/^ENGINE state nothing\|.*\.flowbench$/);
+  });
+
+  it('runs itself when the engine there is the same file, and when there is none', () => {
+    const d = kitRepo();
+    expect(fb(d, 'default-branch').last).toBe('main');
+    writeFile(d, '.work/engine/fb.sh', KIT.files['payload/flowbench/bin/fb.sh']!.content, true);
+    expect(fb(d, 'default-branch').last).toBe('main');
+  });
+
+  it('the engine run from outside the harness finds it through FLOWBENCH_HARNESS, and does not pass it on', () => {
+    const d = kitRepo();
+    writeFile(d, '.work/engine/fb.sh', KIT.files['payload/flowbench/bin/fb.sh']!.content, true);
+    const r = run('bash', ['.work/engine/fb.sh', 'run-start', 'ship'], d, { FLOWBENCH_HARNESS: join(d, '.flowbench') });
+    expect(r.code).toBe(0);
+    expect(r.last).toMatch(/^RUN \S+$/);
+    expect(fb(d, 'preflight', '--workflow', 'ship').out).not.toMatch(/FLOWBENCH_HARNESS/);
+  });
+});

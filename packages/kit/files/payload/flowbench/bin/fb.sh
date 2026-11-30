@@ -52,7 +52,7 @@ FB_LC_ALL="${LC_ALL-}"
 LC_ALL=C
 export LC_ALL
 
-FB_KIT_VERSION="0.5.0"   # = @flowbench/kit version (the build checks it)
+FB_KIT_VERSION="0.6.0"   # = @flowbench/kit version (the build checks it)
 
 die() { printf 'fb.sh: %s\n' "$*" >&2; exit 2; }
 
@@ -61,7 +61,15 @@ die() { printf 'fb.sh: %s\n' "$*" >&2; exit 2; }
 FB_SELF="${BASH_SOURCE[0]:-$0}"
 # Git Bash run as `bash C:\path\fb.sh` keeps the backslashes, which dirname does not split on
 case "$FB_SELF" in *\\*) FB_SELF="$(printf '%s' "$FB_SELF" | tr '\\' '/')" ;; esac
-FB_DIR="$(cd "$(dirname "$FB_SELF")/.." && pwd)"   # <checkout>/.flowbench
+# The harness folder: FLOWBENCH_HARNESS when the engine runs from outside it (the app keeps its own
+# engine in .work/engine/), else the folder this file sits in.
+if [ -n "${FLOWBENCH_HARNESS:-}" ]; then
+  case "$FLOWBENCH_HARNESS" in *\\*) FLOWBENCH_HARNESS="$(printf '%s' "$FLOWBENCH_HARNESS" | tr '\\' '/')" ;; esac
+  FB_DIR="$(cd "$FLOWBENCH_HARNESS" && pwd)" || die "FLOWBENCH_HARNESS=$FLOWBENCH_HARNESS is not a folder."
+  unset FLOWBENCH_HARNESS   # for this call only: what fb.sh starts finds its own harness
+else
+  FB_DIR="$(cd "$(dirname "$FB_SELF")/.." && pwd)"   # <checkout>/.flowbench
+fi
 FB_TOP="$(cd "$FB_DIR/.." && pwd)"                 # <checkout>
 
 # The main checkout: the parent of the common .git dir, so every worktree shares one run.
@@ -82,6 +90,16 @@ main_root() {
 }
 
 FB_MAIN="$(main_root)"
+
+# The engine belongs to the platform, not to the repo (engine contract, docs/fb-sh-contract.md).
+# The FlowBench app writes its own engine to <main checkout>/.work/engine/fb.sh before every turn;
+# a copy dressed into a repo hands every call to it, so a run always works the way the app that
+# runs it does, whatever kit the repo was dressed with. Without the app's engine this copy runs.
+FB_ENGINE="$FB_MAIN/.work/engine/fb.sh"
+# (The engine compares equal to itself, so it never hands a call on again.)
+if [ -f "$FB_ENGINE" ] && ! cmp -s "$FB_SELF" "$FB_ENGINE"; then
+  FLOWBENCH_HARNESS="$FB_DIR" exec "${BASH:-bash}" "$FB_ENGINE" "$@"
+fi
 FB_RUNS="$FB_MAIN/.work/runs"
 # The run checkout of the run a subcommand works on (use_run); the main checkout until then.
 FB_CO="$FB_MAIN"

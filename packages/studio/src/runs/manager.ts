@@ -17,6 +17,7 @@ import { allLanes, diskLanes, endLanes, foldCall, readOutputs } from './activity
 import { copiesOf, listItems, listOf } from './copies.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
 import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
+import { adoptLegacyCopy } from './engine.js';
 import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
 import { defaultBranch, git, gitInfo, isRunBranch } from './git.js';
@@ -626,6 +627,15 @@ export function createRunManager(o: RunManagerOptions) {
         save(x);
         line(rid, { kind: 'notice', text: x.note });
         return;
+      }
+      // The run works with this app's engine, whatever kit its branch was dressed with (engine.ts).
+      const co = rec(rid).dir;
+      if (co && co !== r.folder && existsSync(co)) {
+        try {
+          adoptLegacyCopy(co);
+        } catch {
+          /* the dressed copy runs as it is */
+        }
       }
       // A copy's runner names the skill it follows: its workflow, read once per turn.
       let skills: Map<string, string> | undefined;

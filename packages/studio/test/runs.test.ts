@@ -460,10 +460,11 @@ describe('runs over ACP', () => {
       await c.update({ sessionUpdate: 'tool_call', toolCallId: 'ag1', title: 'Add the toggle', kind: 'think', status: 'in_progress', rawInput: { subagent_type: 'developer', description: 'Add the toggle', prompt } });
       await c.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I will add the toggle.' }, _meta: meta });
       await c.update({ sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Edit src/theme.ts', kind: 'edit', status: 'in_progress', _meta: meta });
-      await c.say('Waiting for it. ');
+      await c.say('Waiting for it.');
       await held;
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta });
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta }); // a late repeat counts once
+      await c.say('Still waiting.'); // a new message after the agent worked: its own paragraph
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'ag1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Done.\n`REPORT implement-1 DONE branch=fb/t`' } }] });
       await c.say('Next.');
     });
@@ -479,7 +480,7 @@ describe('runs over ACP', () => {
     expect(lines.map((l) => [l.kind, l.text, l.lane ?? '', l.by ?? '', l.opens ?? ''])).toEqual([
       ['text', 'I will add the toggle.', 'a-ag1', 'developer · 1', ''],
       ['tool', 'Edit src/theme.ts', 'a-ag1', 'developer · 1', ''],
-      ['text', 'Waiting for it.', '', '', ''],
+      ['text', 'Waiting for it.\n\nStill waiting.', '', '', ''],
       ['tool', 'Add the toggle', '', '', 'a-ag1'],
       ['text', 'Next.', '', '', ''],
     ]);

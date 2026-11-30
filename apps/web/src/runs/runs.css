@@ -82,6 +82,19 @@
 .fb-rlog .x-ok { display: inline-flex; vertical-align: -2px; }
 .fb-rlog .x-ok.is-done { color: var(--done-fg); }
 .fb-rlog .x-ok.is-failed { color: var(--failed-fg); }
+.fb-rlog .is-event .x-body { font: var(--text-label); color: var(--fg); }
+.fb-rlog .x-mk { display: inline-flex; vertical-align: -2px; }
+.fb-rlog .x-mk.is-done { color: var(--done-fg); }
+.fb-rlog .x-mk.is-failed, .fb-rlog .x-fail { color: var(--failed-fg); }
+.fb-rlog .x-mk.is-needs-you { color: var(--needs-fg); }
+.fb-rlog .x-mk.is-neutral { color: var(--fg-3); }
+.fb-rlog .x-acts { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.fb-rlog .x-acts:hover { color: var(--fg); }
+.fb-rlog .x-acts .x-fail { display: inline-flex; align-items: center; gap: 2px; }
+.fb-rlog .x-alist { list-style: none; margin: var(--sp-1) 0 0; padding: 0 0 0 var(--sp-5); display: flex; flex-direction: column; gap: 2px; font-family: var(--mono); }
+.fb-rlog .x-car { transition: transform .15s; }
+.fb-rlog .x-acts[aria-expanded="true"] .x-car { transform: rotate(90deg); }
+.fb-rlog .x-alist li { overflow-wrap: anywhere; }
 .fb-rlog .x-notice { color: var(--fg-3); font: var(--text-caption); }
 .fb-rlog .is-you .x-body { color: var(--fg); }
 

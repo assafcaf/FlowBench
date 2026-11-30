@@ -66,6 +66,16 @@ The Transcript tab shows one voice at a time. Beside it, a list of who spoke (a 
 - **The default voice** is the one running agent. When several agents run at once, it is their parent, the orchestrator.
 - **Switching:** the orchestrator's "implementer · 1: …" line opens that agent's transcript. An agent's row in Activity does the same.
 
+## Reading a transcript
+
+A transcript shows what a person needs: what the agents say, what you said, the questions and the run's milestones. Everything else folds away (`apps/web/src/runs/readable.ts`; patterns from Claude Code's "Read 3 files", Cursor's "Explored", Linear's typed agent activity and GitHub Actions log groups).
+
+- **A stretch of tool calls is one line:** "6 actions · Changed 2 files, ran 3 commands, read 1 file". It opens to each call, so the targets stay one click away. A failure shows in the summary ("· 1 failed").
+- **The run script's calls are milestones,** not shell commands. `fb.sh step <run> <key> start|done|failed|…`, `wait … gate "<question>" --ask "<who>"`, `gate`, `dispatch`, `halt`, `attempt`, `abandon`, `commit` and `integrate` each read as one line ("Write spec done", "Asked the tech lead: Build this spec?"). A command that chains several gives one line each. Housekeeping calls (`state`, `log`, `put`, `config`, …) fold with the other actions, in words ("Read the run's state").
+- **Paths inside an agent's own worktree** (`.claude/worktrees/agent-*`) read from the repo root, and a leading `cd <worktree> &&` is dropped.
+- **Agents' messages render as Markdown,** tables and rules included. Two messages with work between them never run together: the next one starts a new paragraph.
+- Tool lines carry `tool`, the tool's own name (Bash, Read, Edit…), to word them.
+
 ## Liveness and ends
 
 - A running lane is called quiet only when something gives a heartbeat. For a script that is its output file. For an agent run headless, it is the files in its session folder. For a live agent, it is its tool calls. A lane with no heartbeat is never called quiet.

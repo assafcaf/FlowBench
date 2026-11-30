@@ -114,6 +114,8 @@ interface Live {
   abort: AbortController;
   finished: Promise<void>;
   text: string;
+  /** Something else happened since the last words (an agent worked): the next words start a new paragraph. */
+  brk?: boolean;
   lastMessage: string;
   /** What each agent the orchestrator started is saying, by its Agent call id. */
   sub: Map<string, string>;
@@ -459,11 +461,17 @@ export function createRunManager(o: RunManagerOptions) {
         if (e.type === 'text') {
           // A subagent's words are its own lines, never merged into the orchestrator's message.
           if (e.parent) live.sub.set(e.parent, (live.sub.get(e.parent) ?? '') + e.text);
-          else live.text += e.text;
+          else {
+            // Two messages with other work between them never run together ("…question.The spec…").
+            if (live.brk && live.text && !/\s$/.test(live.text)) live.text += '\n\n';
+            live.brk = false;
+            live.text += e.text;
+          }
           return;
         }
         if (e.type === 'call') {
           // Not a line of the transcript (the `tool` event is): who works inside a step.
+          live.brk = true;
           const x = rec(rid);
           x.lanes ??= [];
           if (e.status !== 'running') flushSub(e.id); // an agent that ends: its last words before its end
@@ -476,7 +484,10 @@ export function createRunManager(o: RunManagerOptions) {
           }
           return;
         }
-        if (e.type === 'tool' && e.parent) flushSub(e.parent);
+        if (e.type === 'tool' && e.parent) {
+          flushSub(e.parent);
+          live.brk = true;
+        }
         else if (e.type !== 'usage') flush();
         const x = rec(rid);
         switch (e.type) {
@@ -488,7 +499,7 @@ export function createRunManager(o: RunManagerOptions) {
           case 'tool': {
             // A subagent's tool: say whose (its lane), so parallel agents read apart in the transcript.
             // The orchestrator's Agent call is the line that opens that agent's own transcript.
-            line(rid, { kind: 'tool', text: e.name, ok: e.ok, ...whose(e.parent), ...(x.lanes?.some((l) => l.id === e.id) ? { opens: e.id } : {}) });
+            line(rid, { kind: 'tool', text: e.name, ok: e.ok, ...(e.tool ? { tool: e.tool } : {}), ...whose(e.parent), ...(x.lanes?.some((l) => l.id === e.id) ? { opens: e.id } : {}) });
             clearTimeout(live.debounce);
             live.debounce = setTimeout(() => void refresh(rid).catch(() => undefined), 300);
             break;

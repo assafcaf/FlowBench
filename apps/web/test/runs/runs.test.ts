@@ -8,7 +8,10 @@ import { RUN_STATE, STEP_STATUS, duration, stepWord, triesWord } from '../../src
 import { createNotifier, endPlan, notifyPlan, openHref, type Where } from '../../src/runs/notify';
 import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, projectOpen, projectRuns, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
 import { FOLD_LINES, SAY_WHAT, cardView, checkAnswer, inlinePath, isLong, pastOf } from '../../src/runs/NeedsCard';
-import { rowLine, workflowsOf } from '../../src/runs/RunsPage';
+import { readyRows, rowLine, workflowsOf } from '../../src/runs/RunsPage';
+import type { WorkflowFile } from '@flowbench/schema';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { stepTime } from '../../src/runs/RunPage';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
 import { abandonRun, answerItem, launch, listFolders, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
@@ -485,5 +488,18 @@ describe('vite reload guard', () => {
     g.__flowbenchBusy = 0;
     expect(runsBusy()).toBe(false);
     delete g.__flowbenchBusy;
+  });
+});
+
+describe('Ready to run', () => {
+  const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
+  const wf = doc.workflows[0]!.id;
+  const folder = (o: Partial<RunFolder>): RunFolder => ({ path: '/r', name: 'r', dressed: true, harness: { name: doc.harness.name, version: '0.1.0' }, commands: [{ command: '/go', skill: 'go-run', workflow: wf, workflowName: 'Go', inputs: [] }], git: { repo: true, branch: 'main', dirty: 0 }, ...o });
+  it('lists each command of a repo dressed with this harness, and nothing else', () => {
+    expect(readyRows([folder({})], doc).map((r) => [r.folder.name, r.command, r.workflow])).toEqual([['r', '/go', wf]]);
+    expect(readyRows([folder({ dressed: false, harness: undefined })], doc)).toEqual([]);
+    expect(readyRows([folder({ harness: { name: 'other', version: '1' } })], doc)).toEqual([]);
+    expect(readyRows([folder({ commands: [{ command: '/x', skill: 'x', workflow: 'gone', workflowName: 'Gone', inputs: [] }] })], doc)).toEqual([]);
+    expect(readyRows([folder({})], undefined)).toEqual([]);
   });
 });

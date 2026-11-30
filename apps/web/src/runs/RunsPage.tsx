@@ -2,7 +2,9 @@
  * Runs (`#/p/<project>/runs`, design §4 and design-2 §2): this project's runs, the ones that need
  * you first. A row is the state (glyph + word), the workflow · folder, one line (the question, else
  * the current step or the outcome) and when it started and for how long. A row opens the run.
- * Runs start from their workflow (Run in its header), so the list has no start button. Runs from
+ * Runs start from their workflow (Run in its header). Repos already dressed with this project's
+ * harness are listed above the runs as "Ready to run", each command with its own Run (the same
+ * dialog, the repo picked). Runs from
  * before runs belonged to a project show in every project, folded apart.
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -11,7 +13,11 @@ import { runHref, workflowHref } from '../store/route';
 import { useEditor } from '../store/editor';
 import { useProjects } from '../store/projects';
 import { workflowLists } from '../shell/wfTree';
-import type { NeedsItem, RunSummary } from './api';
+import type { Slug, WorkflowFile } from '@flowbench/schema';
+import { listFolders, type NeedsItem, type RunFolder, type RunSummary } from './api';
+import { RunDialog } from './RunDialog';
+import { useVersions } from '../store/versions';
+import { wfOf } from '../store/ops';
 import { askPermission, notificationPermission } from './notify';
 import { listOrder, loadRuns, projectRuns, useRuns } from './store';
 import { RUN_STATE, between, clock } from './words';
@@ -83,6 +89,49 @@ function RunList({ rows, items, now, label }: { rows: RunSummary[]; items: Recor
   );
 }
 
+/** Commands of repos dressed with this project's harness whose workflow the saved version still has. */
+export function readyRows(folders: RunFolder[], doc: WorkflowFile | undefined): Array<{ folder: RunFolder; workflow: string; name: string; command: string }> {
+  if (!doc) return [];
+  return folders
+    .filter((f) => f.dressed && f.git.repo && f.harness?.name === doc.harness.name)
+    .flatMap((f) => f.commands.filter((c) => wfOf(doc, c.workflow as Slug)).map((c) => ({ folder: f, workflow: c.workflow, name: c.workflowName, command: c.command })));
+}
+
+/** Ready to run: the dressed repos, one row per command, each with its own Run. */
+function ReadyToRun({ project }: { project: string | undefined }) {
+  const v = useVersions()[0];
+  const offline = useRuns((s) => s.offline);
+  const [folders, setFolders] = useState<RunFolder[]>([]);
+  const [open, setOpen] = useState<{ workflow: string; folder: string } | undefined>();
+  useEffect(() => {
+    if (offline) return;
+    listFolders(project).then(setFolders, () => setFolders([]));
+  }, [project, offline]);
+  const rows = readyRows(folders, v?.doc);
+  if (!v || !rows.length) return null;
+  return (
+    <section className="fb-ready" aria-labelledby="fb-ready-h">
+      <h2 id="fb-ready-h" className="x-h">Ready to run</h2>
+      <ul>
+        {rows.map((r) => (
+          <li key={`${r.folder.path}|${r.command}`} className="x-row">
+            <span className="x-n">
+              {r.name} <span className="x-sep">·</span> {r.folder.name}
+            </span>
+            <span className="x-d" title={r.folder.path}>
+              {r.command}
+              {r.folder.git.branch ? ` · on ${r.folder.git.branch}` : ''}
+              {r.folder.git.dirty ? ` · ${r.folder.git.dirty} uncommitted` : ''}
+            </span>
+            <Button onClick={() => setOpen({ workflow: r.workflow, folder: r.folder.path })}>Run</Button>
+          </li>
+        ))}
+      </ul>
+      {open ? <RunDialog version={v} workflow={open.workflow as Slug} folder={open.folder} onClose={() => setOpen(undefined)} /> : null}
+    </section>
+  );
+}
+
 export function RunsPage() {
   const runs = useRuns((s) => s.runs);
   const loaded = useRuns((s) => s.loaded);
@@ -115,6 +164,7 @@ export function RunsPage() {
           </>
         }
       />
+      <ReadyToRun project={project} />
       {error && !runs.length ? (
         <EmptyState icon="error">{error}</EmptyState>
       ) : !loaded ? null : !mine.length ? (

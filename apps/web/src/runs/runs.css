@@ -239,3 +239,14 @@
   .fb-rblock .x-sub .fb-rblock.is-nested { padding-top: 0; border-top: 0; }
   .fb-rblock .x-facts { margin-left: 0; flex-basis: 100%; }
 }
+
+/* Ready to run: repos already dressed with this project's harness */
+.fb-ready { margin-bottom: var(--sp-6); }
+.fb-ready .x-h { margin: 0 0 var(--sp-2); font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-2); }
+.fb-ready ul { list-style: none; margin: 0; padding: 0; background: var(--bg-raised); border-radius: var(--r-lg); }
+.fb-ready .x-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 var(--sp-3); padding: var(--sp-2) var(--sp-3); }
+.fb-ready .x-row + .x-row { border-top: 1px solid var(--line); }
+.fb-ready .x-n { font: var(--text-body); font-weight: var(--fw-medium); min-width: 0; overflow-wrap: anywhere; }
+.fb-ready .x-sep { color: var(--fg-3); }
+.fb-ready .x-d { grid-column: 1; font: var(--text-caption); color: var(--fg-2); }
+.fb-ready .x-row > .fb-btn, .fb-ready .x-row > button { grid-column: 2; grid-row: 1 / span 2; }

@@ -218,7 +218,7 @@ function Confirm({ plan }: { plan: LaunchPlan }) {
   );
 }
 
-export function RunDialog({ version, workflow, draftChanges, onClose }: { version: { n: number; doc: WorkflowFile }; workflow: Slug; draftChanges?: number; onClose: () => void }) {
+export function RunDialog({ version, workflow, draftChanges, folder, onClose }: { version: { n: number; doc: WorkflowFile }; workflow: Slug; draftChanges?: number; folder?: string; onClose: () => void }) {
   const project = useProjects((r) => r.current);
   const doc = version.doc;
   const name = wfOf(doc, workflow)?.name ?? workflow;
@@ -251,7 +251,7 @@ export function RunDialog({ version, workflow, draftChanges, onClose }: { versio
         const ok = (f: RunFolder) => folderState(f, { name: doc.harness.name, ...(hash ? { hash } : {}) }).ok;
         const sorted = folderOrder(fs, ok);
         setFolders(sorted);
-        setPath(sorted.find((f) => f.recent && ok(f))?.path);
+        setPath((sorted.find((f) => f.path === folder && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path);
       },
       (e: Error) => setLoadErr(e.message),
     );

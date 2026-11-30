@@ -276,12 +276,25 @@ export function readOutputs(runDir: string, log: LogInfo): Outputs {
 
 /* ─────────── lanes from the orchestrator's Agent tool calls ─────────── */
 
-/** "Run <id>. Job: .flowbench/jobs/<wf>/<step>.md[. Item <n>: <line>]" → the step key and the item's line. */
-export function jobOf(prompt: string): { key: string; item?: string } | undefined {
+/** "Run <id>. [Copy <c>.] Job: .flowbench/jobs/<wf>/<step>.md[. Item <n>: <line>]" → the step key (the copy's when it names one) and the item's line. */
+export function jobOf(prompt: string): { key: string; item?: string; copy?: string } | undefined {
   const m = prompt.match(/Job: \.flowbench\/jobs\/([\w-]+)\/([\w-]+)\.md(?:\.\s*Item (\d+):\s*([^\n]*))?/);
   if (!m) return undefined;
   const item = m[4]?.split(/\.\s+Talk to:/)[0]!.trim();
-  return { key: `${m[1]}.${m[2]}${m[3] ? `.${m[3]}` : ''}`, ...(item ? { item } : {}) };
+  const copy = copyOf(prompt);
+  return { key: `${m[1]}${copy ? `.${copy}` : ''}.${m[2]}${m[3] ? `.${m[3]}` : ''}`, ...(item ? { item } : {}), ...(copy ? { copy } : {}) };
+}
+
+/** The copy a prompt names ("Copy 3." or "Copy 3-2."). */
+const copyOf = (prompt: string): string | undefined => prompt.match(/\bCopy (\d+(?:-\d+)*)\b/)?.[1];
+
+/** A runner's prompt: "Run <id>. Skill: <skill>. Copy <c>. Item <n>: <line>" → its skill, copy and item. */
+export function runnerOf(prompt: string): { skill: string; copy: string; item?: string } | undefined {
+  const skill = prompt.match(/\bSkill: ([\w.-]+?)\.?(?:\s|$)/)?.[1];
+  const copy = copyOf(prompt);
+  if (!skill || !copy) return undefined;
+  const item = prompt.match(/\bItem \d+(?:-\d+)*:\s*([^\n]*)/)?.[1]?.trim();
+  return { skill, copy, ...(item ? { item } : {}) };
 }
 
 /** The last `REPORT <name> <WORD> …` line of an agent's final message, after the name. */
@@ -309,27 +322,47 @@ export interface CallEvent {
  * Only Agent calls whose prompt names a job of this harness become lanes; their subagent's
  * calls update `now`, `tools` and `seenAt`.
  */
-export function foldCall(lanes: Lane[], c: CallEvent, at: string): boolean {
+export function foldCall(lanes: Lane[], c: CallEvent, at: string, o: { wfOfSkill?: (skill: string) => string | undefined } = {}): boolean {
   const id = `a-${c.id}`;
   let lane = lanes.find((l) => l.id === id);
   if (!lane && c.agent?.prompt) {
+    // Who started it: an agent the run already follows (a copy's runner, a lead), else the orchestrator.
+    const parent = c.parent ? lanes.find((l) => l.id === `a-${c.parent}`) : undefined;
     const job = jobOf(c.agent.prompt);
-    if (!job) return false;
+    const runner = job ? undefined : runnerOf(c.agent.prompt);
+    let key: string;
+    let copy: string | undefined;
+    let title = job?.item ?? runner?.item ?? c.agent.description;
+    if (job) {
+      copy = job.copy ?? parent?.copy;
+      // A copy's agent whose prompt left the copy out still works in its runner's copy.
+      key = !job.copy && copy ? job.key.replace(/^([\w-]+)\./, `$1.${copy}.`) : job.key;
+    } else if (runner) {
+      copy = runner.copy;
+      key = `${o.wfOfSkill?.(runner.skill) ?? runner.skill.replace(/-run$/, '')}.${copy}`;
+    } else if (parent) {
+      // An agent a followed agent started with a prompt of its own: it sits under that agent.
+      copy = parent.copy;
+      key = parent.key;
+      title = c.agent.description ?? title;
+    } else return false;
     // A key started again (a retry, a new try after a stop) replaces its finished lanes: the latest try wins.
-    for (let i = lanes.length - 1; i >= 0; i--) if (lanes[i]!.key === job.key && lanes[i]!.state !== 'running') lanes.splice(i, 1);
+    for (let i = lanes.length - 1; i >= 0; i--) if (lanes[i]!.key === key && lanes[i]!.state !== 'running' && lanes[i]!.parent === parent?.id && !runner) lanes.splice(i, 1);
     lane = {
       id,
-      key: job.key,
+      key,
       kind: 'agent',
-      who: c.agent.type || c.agent.name || 'agent',
-      ...(job.item || c.agent.description ? { title: oneLine(job.item ?? c.agent.description!) } : {}),
+      who: c.agent.type || c.agent.name || (runner ? 'workflow-runner' : 'agent'),
+      ...(title ? { title: oneLine(title) } : {}),
       state: 'running',
       startedAt: at,
       seenAt: at,
       tools: 0,
+      ...(parent ? { parent: parent.id } : {}),
+      ...(copy ? { copy } : {}),
     };
     lanes.push(lane);
-    if (lanes.length > 200) lanes.splice(0, lanes.length - 200);
+    if (lanes.length > 400) lanes.splice(0, lanes.length - 400);
     if (c.status === 'running') return true;
   }
   if (lane) {

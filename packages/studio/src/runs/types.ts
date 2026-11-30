@@ -20,6 +20,33 @@ export interface StepRow {
   made?: string[];             // the outputs this run has written so far (a run-folder file that exists; elsewhere, one changed since the run began)
 }
 
+/** One copy of a nested workflow that a block runs once per item (docs/runs-copies.md). */
+export interface CopyRow {
+  id: string;                  // "3"; a copy that a copy started: "3-2"
+  label: string;               // the item's own id ("T3", "#12"), else the copy number
+  title?: string;              // the rest of the item's line
+  item?: string;               // the item's line as the list has it
+  status?: StepStatus;         // the parent's mark for the item, else worked out from its steps
+  startedAt?: string;
+  endedAt?: string;
+  steps: StepRow[];            // the nested workflow's rows for this copy, keyed as if it ran alone ("<wf>.<step>")
+  copies?: CopySet[];          // copies this copy started in turn
+}
+
+/** One pass of a block that runs copies: a loop that runs the block again starts a new pass. */
+export interface CopyPass {
+  n: number;                   // 1, 2, … in the order they ran
+  startedAt?: string;
+  copies: CopyRow[];
+}
+
+/** The copies of one block, every pass kept. */
+export interface CopySet {
+  key: string;                 // the block's key ("main.build")
+  workflow: string;            // the nested workflow's id
+  passes: CopyPass[];
+}
+
 export interface AnswerOption {
   id: string;                  // gate decision | "retry" | "abandon" | ACP optionId | "reply"
   label: string;               // "Approve", "Reject", "Retry", "Abandon…", ACP option name verbatim
@@ -95,6 +122,8 @@ export interface Lane {
   tools?: number;              // tool calls it made (agents seen live)
   result?: string;             // its REPORT line after "REPORT <name>" ("DONE wrote x"), the check's verdict
   tally?: Tally;
+  parent?: string;             // the lane (id) of the agent that started this one: a copy's agents sit under its runner
+  copy?: string;               // the copy it works in ("3"), when it works inside a copy of a nested workflow
 }
 
 /** A count a step reports as it goes (tests run so far). `total` only when the tool said it: no guessed percentages. */
@@ -113,6 +142,7 @@ export interface RunView extends RunSummary {
   items: NeedsItem[];          // newest first, open ones first
   files: Array<{ path: string; size: number; mtime: string }>;  // under .work/runs/<runId>/, repo-relative, internals (steps/ loops/ gates/ waits/ seq/ checks/ run.env) left out
   lastEventAt?: string;
+  copies?: CopySet[];          // blocks that ran a nested workflow once per item
 }
 
 export interface TranscriptLine {
@@ -170,7 +200,7 @@ export type RunEvent =
   | { type: 'talk'; rid: string; talk: Talk }
   | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
   /** The steps or the lanes of a run changed. */
-  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
+  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[]; copies?: CopySet[] }
   | { type: 'launch'; token: string; step: LaunchStep }
   /** The run was deleted. */
   | { type: 'removed'; rid: string };

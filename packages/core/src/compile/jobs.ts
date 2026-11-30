@@ -46,10 +46,10 @@ function dispatchLines(m: Model, w: LineWriter, info: WfInfo, s: AgentStep): voi
     if (c.forEach) {
       const list = m.outPaths(wf, s.id, c.forEach).map((r) => '`' + forAgent(r.path) + '`').join(', ');
       w.add(`1. When your outputs are written, read the items in ${list}: ${itemsText(m, wf, c)}. Number them 1, 2, … in file order.`, o);
-      w.add(`2. For each item \`<n>\`, dispatch \`${agent}\` named \`${t.id}-<n>\` with the prompt \`Run <run>. ${job}. Item <n>: <the item>\`.`, o);
+      w.add(`2. For each item \`<n>\`, dispatch \`${agent}\` named \`${t.id}-<n>\` with the prompt \`Run <run>. ${t.kind === 'agent' ? '' : 'Copy <n>. '}${job}. Item <n>: <the item>\`.`, o);
       w.add(`3. At most ${c.fanOut ?? 1} at once: dispatch a batch in one message, wait for every report, then the next batch.`, o);
     } else {
-      w.add(`1. When your outputs are written, dispatch \`${agent}\` named \`${t.id}\` with the prompt \`Run <run>. ${job}\`.`, o);
+      w.add(`1. When your outputs are written, dispatch \`${agent}\` named \`${t.id}\` with the prompt \`Run <run>. ${t.kind === 'agent' ? '' : 'Copy 1. '}${job}\`.`, o);
     }
     const n = c.forEach ? 4 : 2;
     w.add(

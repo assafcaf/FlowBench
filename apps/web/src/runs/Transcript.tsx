@@ -10,8 +10,8 @@ import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
 import { Markdown } from '../ui/Markdown';
-import type { Lane, StepRow, TranscriptLine } from './api';
-import { defaultVoice, foldDone, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
+import type { CopySet, Lane, StepRow, TranscriptLine } from './api';
+import { copyName, defaultVoice, foldDone, holds, kidName, kidsOf, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
 import { actionsWords, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
 import { BLOCK_STATE, between, clock, stepWord } from './words';
 
@@ -357,30 +357,56 @@ function TaskHead({ who, step, line }: { who: string; step?: string | undefined;
   );
 }
 
-/** One agent in the list: its state glyph, its name (the item's number in a fan-out), what it was asked. */
-function VoiceRow({ v, on, onPick, inGroup }: { v: Voice; on: boolean; onPick: () => void; inGroup?: VoiceGroup }) {
+/** One agent in the list: its state glyph, its name (the item's number in a fan-out, a copy's item), what it was asked. */
+function VoiceRow({ v, on, onPick, inGroup, name: given, kids = 0 }: { v: Voice; on: boolean; onPick: () => void; inGroup?: VoiceGroup; name?: string; kids?: number }) {
   const w = v.lane ? laneWord(v.lane) : undefined;
   const n = v.lane?.key.match(/\.(\d+)$/)?.[1];
   // In a group of one agent, the row says only what differs: the item and its task.
-  const name = v.lane ? (inGroup?.who && n ? n : inGroup?.who ? v.lane.who : voiceName(v.lane)) : 'An earlier agent';
+  const name = given ?? (v.lane ? (inGroup?.who && n ? n : inGroup?.who ? v.lane.who : voiceName(v.lane)) : 'An agent from an earlier try');
+  return (
+    <button type="button" aria-current={on ? 'true' : undefined} className={`x-voice${on ? ' is-on' : ''}`} onClick={onPick} title={v.lane?.title}>
+      <span className={`x-g is-${w?.tone ?? 'neutral'}`} aria-hidden>
+        <Icon name={w?.icon ?? 'idle'} size={14} />
+      </span>
+      <span className="x-vn">{name}</span>
+      {!given && inGroup?.who && n && v.lane?.title ? <span className="x-vt">{v.lane.title}</span> : null}
+      {kids ? <span className="x-vk" title={`${kids} agents it started`}>+{kids}</span> : null}
+      {w ? <span className="sr"> · {w.word}</span> : null}
+    </button>
+  );
+}
+
+interface TreeCtx {
+  voices: Voice[];
+  cur: string;
+  onPick: (id: string) => void;
+  steps: StepRow[];
+  copies?: CopySet[];
+}
+
+/** An agent and, under it, the agents it started (a copy's runner and its agents), at any depth. Open on the path to the picked one, or while one works. */
+function VoiceTree({ v, t, inGroup, parent }: { v: Voice; t: TreeCtx; inGroup?: VoiceGroup; parent?: Voice }) {
+  const kids = v.id ? kidsOf(t.voices, v.id) : [];
+  const open = kids.length > 0 && (holds(t.voices, v.id, t.cur) || kids.some((k) => k.lane?.state === 'running' || k.lane?.state === 'waiting'));
+  const name = v.lane ? (parent?.lane ? kidName(v.lane, t.steps, parent.lane) : copyName(v.lane, t.copies)) : undefined;
   return (
     <li>
-      <button type="button" aria-current={on ? 'true' : undefined} className={`x-voice${on ? ' is-on' : ''}`} onClick={onPick} title={v.lane?.title}>
-        <span className={`x-g is-${w?.tone ?? 'neutral'}`} aria-hidden>
-          <Icon name={w?.icon ?? 'idle'} size={14} />
-        </span>
-        <span className="x-vn">{name}</span>
-        {inGroup?.who && n && v.lane?.title ? <span className="x-vt">{v.lane.title}</span> : null}
-        {w ? <span className="sr"> · {w.word}</span> : null}
-      </button>
+      <VoiceRow v={v} on={v.id === t.cur} onPick={() => t.onPick(v.id)} inGroup={inGroup} {...(name ? { name } : {})} kids={open ? 0 : kids.length} />
+      {open ? (
+        <ol className="x-kids">
+          {kids.map((k) => (
+            <VoiceTree key={k.id} v={k} t={t} parent={v} />
+          ))}
+        </ol>
+      ) : null}
     </li>
   );
 }
 
 /** A step's agents: its name, then its agents; a busy fan-out folds its finished items away. */
-function Group({ g, cur, onPick }: { g: VoiceGroup; cur: string; onPick: (id: string) => void }) {
+function Group({ g, t }: { g: VoiceGroup; t: TreeCtx }) {
   const [open, setOpen] = useState(false);
-  const { shown, folded } = foldDone(g, cur);
+  const { shown, folded } = foldDone(g, t.cur);
   const lanes = g.voices.flatMap((v) => (v.lane ? [v.lane] : []));
   return (
     <li className="x-group">
@@ -397,11 +423,11 @@ function Group({ g, cur, onPick }: { g: VoiceGroup; cur: string; onPick: (id: st
       </p>
       <ol>
         {shown.map((v) => (
-          <VoiceRow key={v.id} v={v} on={v.id === cur} onPick={() => onPick(v.id)} inGroup={g} />
+          <VoiceTree key={v.id} v={v} t={t} inGroup={g} />
         ))}
         {folded.length ? (
           open ? (
-            folded.map((v) => <VoiceRow key={v.id} v={v} on={v.id === cur} onPick={() => onPick(v.id)} inGroup={g} />)
+            folded.map((v) => <VoiceTree key={v.id} v={v} t={t} inGroup={g} />)
           ) : (
             <li>
               <button type="button" className="x-more" onClick={() => setOpen(true)} aria-expanded={false}>
@@ -415,7 +441,23 @@ function Group({ g, cur, onPick }: { g: VoiceGroup; cur: string; onPick: (id: st
   );
 }
 
-export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine[]; lanes?: Lane[]; steps?: StepRow[] }) {
+/** Where an agent sits: its step, then the copy and the agents above it ("Build each › T3 Lists can be renamed"). */
+function pathOf(voices: Voice[], v: Voice, groups: VoiceGroup[], copies: CopySet[] | undefined): string | undefined {
+  const up: string[] = [];
+  let at: Voice | undefined = v;
+  let top = v;
+  while (at?.lane?.parent) {
+    const p = voices.find((x) => x.id === at!.lane!.parent);
+    if (!p?.lane) break;
+    up.unshift(copyName(p.lane, copies) ?? voiceName(p.lane));
+    top = p;
+    at = p;
+  }
+  const g = groups.find((x) => x.voices.some((y) => y.id === top.id));
+  return [g?.name, ...up].filter(Boolean).join(' › ') || undefined;
+}
+
+export function Transcript({ lines, lanes, steps = [], copies }: { lines: TranscriptLine[]; lanes?: Lane[]; steps?: StepRow[]; copies?: CopySet[] }) {
   const voices = voicesOf(lines, lanes);
   const [picked, setPicked] = useState<string | undefined>(() => {
     const p = pending;
@@ -438,10 +480,19 @@ export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine
   const shown = lines.filter((l) => (l.lane ?? '') === cur);
   const names = new Map(voices.flatMap((v) => (v.lane ? [[v.id, voiceName(v.lane)] as const] : [])));
   const lane = voices.find((v) => v.id === cur)?.lane;
-  const groups = voiceGroups(voices, steps);
+  const groups = voiceGroups(voices, steps, copies);
   const log = !shown.length ? <EmptyState inline icon="chats">Nothing said yet.</EmptyState> : cur === '' ? <Story lines={shown} steps={steps} names={names} onOpen={setPicked} /> : <Lines lines={shown} onOpen={setPicked} names={names} steps={steps} />;
   if (voices.length < 2) return <div className="fb-rtrans" ref={ref}>{log}</div>;
-  const stepOf = lane ? groups.find((g) => g.voices.some((v) => v.id === cur)) : undefined;
+  const curV = voices.find((v) => v.id === cur);
+  const where = lane && curV ? pathOf(voices, curV, groups, copies) : undefined;
+  const parentLane = lane?.parent ? voices.find((v) => v.id === lane.parent)?.lane : undefined;
+  const curName = lane ? (parentLane ? kidName(lane, steps, parentLane) : (copyName(lane, copies) ?? voiceName(lane))) : '';
+  const t: TreeCtx = { voices, cur, onPick: setPicked, steps, ...(copies ? { copies } : {}) };
+  // The narrow picker lists the tree flat, each agent under its parent.
+  const flat = (v: Voice, d: number, parent?: Voice): Array<{ v: Voice; d: number; name: string }> => [
+    { v, d, name: v.lane ? (parent?.lane ? kidName(v.lane, steps, parent.lane) : (copyName(v.lane, copies) ?? voiceName(v.lane))) : 'An agent from an earlier try' },
+    ...kidsOf(voices, v.id).flatMap((k) => flat(k, d + 1, v)),
+  ];
   return (
     <div className="fb-rtrans is-split" ref={ref}>
       {/* Wide: the list of who spoke, by step (Messages, Mail). Narrow: one picker. */}
@@ -454,7 +505,7 @@ export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine
             </button>
           </li>
           {groups.map((g) => (
-            <Group key={g.key || 'earlier'} g={g} cur={cur} onPick={setPicked} />
+            <Group key={g.key || 'earlier'} g={g} t={t} />
           ))}
         </ol>
       </nav>
@@ -464,9 +515,9 @@ export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine
           <option value="">Orchestrator</option>
           {groups.map((g) => (
             <optgroup key={g.key || 'earlier'} label={g.name}>
-              {g.voices.map((v) => (
+              {g.voices.flatMap((v) => flat(v, 0)).map(({ v, d, name }) => (
                 <option key={v.id} value={v.id}>
-                  {v.lane ? `${voiceName(v.lane)} · ${laneWord(v.lane).word}` : 'An earlier agent'}
+                  {`${'\u2003'.repeat(d)}${name}${v.lane ? ` · ${laneWord(v.lane).word}` : ''}`}
                 </option>
               ))}
             </optgroup>
@@ -475,7 +526,7 @@ export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine
       </label>
       <div className="x-log">
         {lane ? (
-          <TaskHead who={voiceName(lane)} step={stepOf?.name} line={lane.title} />
+          <TaskHead who={parentLane ? `${curName} · ${lane.who}` : curName} step={where} line={lane.copy && !parentLane ? undefined : parentLane && lane.key === parentLane.key ? undefined : lane.title} />
         ) : null}
         {log}
       </div>

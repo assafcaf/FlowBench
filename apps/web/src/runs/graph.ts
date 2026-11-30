@@ -18,7 +18,7 @@ export type BlockState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 
 export interface BlockRun {
   state: BlockState;
   rows: StepRow[];
-  progress?: { done: number; total: number; of: 'items' | 'steps' };
+  progress?: { done: number; total: number; of: 'items' | 'steps' | 'copies' };
 }
 
 /** What a run carries since runs belong to a project (design-2 §4.1); absent on older records. */
@@ -68,7 +68,7 @@ function current(rows: StepRow[]): StepRow[] {
   return rows.filter((r) => !(r.status === 'failed' || r.status === 'rejected' || r.status === 'blocked') || !r.endedAt || Date.parse(r.endedAt) >= latest);
 }
 
-export function blockStates(doc: WorkflowFile, workflowId: Slug, run: Pick<RunView, 'steps' | 'items'>): Map<Slug, BlockRun> {
+export function blockStates(doc: WorkflowFile, workflowId: Slug, run: Pick<RunView, 'steps' | 'items' | 'copies'>): Map<Slug, BlockRun> {
   const out = new Map<Slug, BlockRun>();
   const wf = workflowOf(doc, workflowId);
   if (!wf) return out;
@@ -87,7 +87,11 @@ export function blockStates(doc: WorkflowFile, workflowId: Slug, run: Pick<RunVi
     const has = (st: StepRow['status']) => judged.some((r) => r.status === st);
 
     let progress: BlockRun['progress'];
-    if (s.kind === 'workflow') {
+    const copies = s.kind === 'workflow' ? run.copies?.find((c) => c.key === own)?.passes.at(-1)?.copies : undefined;
+    if (copies?.length) {
+      // A block that runs a copy per item counts its copies, not one copy's steps.
+      progress = { done: copies.filter((c) => c.status === 'done').length, total: copies.length, of: 'copies' };
+    } else if (s.kind === 'workflow') {
       const sub = workflowOf(doc, s.workflow);
       const counted = (sub?.steps ?? []).filter((x) => x.kind !== 'trigger');
       if (counted.length) progress = { done: counted.filter((x) => run.steps.find((r) => r.key === `${s.workflow}.${x.id}`)?.status === 'done').length, total: counted.length, of: 'steps' };
@@ -123,8 +127,8 @@ export function blockStates(doc: WorkflowFile, workflowId: Slug, run: Pick<RunVi
   return out;
 }
 
-/** "2 of 4" items, "3 of 5 steps". */
-export const progressWord = (p: NonNullable<BlockRun['progress']>): string => `${p.done} of ${p.total}${p.of === 'steps' ? ' steps' : ''}`;
+/** "2 of 4" items, "3 of 5 steps", "1 of 3 done" copies. */
+export const progressWord = (p: NonNullable<BlockRun['progress']>): string => `${p.done} of ${p.total}${p.of === 'steps' ? ' steps' : p.of === 'copies' ? ' done' : ''}`;
 
 export const blockWord = (b: BlockRun | undefined): StateWord => BLOCK_STATE[b?.state ?? 'idle'];
 

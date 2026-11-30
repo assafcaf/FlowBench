@@ -22,6 +22,7 @@ export interface StepRow {
   gate?: { decision: string; comment?: string }; // from GATE
   waiting?: true; // a gate or halt wait is open on this step (fb.sh state's waits): reads "Needs you"
   outputs?: string[]; // repo-relative paths of the step's manifest outputs, {run} replaced
+  made?: string[]; // the outputs written so far; the rest are still to come (or missing once the step ended)
 }
 
 export interface AnswerOption {

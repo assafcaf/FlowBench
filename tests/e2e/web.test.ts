@@ -445,13 +445,13 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       S('build.start', 'Start build', 'trigger', 1, 'done', 24, 24),
       S('build.write-tests', 'Write tests', 'agent', 1, 'done', 24, 15),
       S('build.implement', 'Implement', 'agent', 1, tests ? 'done' : 'start', 15, ...(tests ? [3] : [])),
-      S('build.implement.1', 'Implement · 1', 'item', 2, 'done', 15, 7),
-      S('build.implement.2', 'Implement · 2', 'item', 2, tests ? 'done' : 'start', 15, ...(tests ? [4] : [])),
+      { ...S('build.implement.1', 'Implement · 1', 'item', 2, 'done', 15, 7), outputs: ['.work/runs/R-1/changes/1.diff'], made: ['.work/runs/R-1/changes/1.diff'] },
+      { ...S('build.implement.2', 'Implement · 2', 'item', 2, tests ? 'done' : 'start', 15, ...(tests ? [4] : [])), outputs: ['.work/runs/R-1/changes/2.diff'], made: tests ? ['.work/runs/R-1/changes/2.diff'] : [] },
       S('build.implement.3', 'Implement · 3', 'item', 2, tests ? 'done' : 'start', 9, ...(tests ? [3] : [])),
-      S('build.implement.4', 'Implement · 4', 'item', 2, 'done', 15, 10),
+      { ...S('build.implement.4', 'Implement · 4', 'item', 2, 'done', 15, 10), outputs: ['.work/runs/R-1/changes/4.diff'], made: [] },
       S('build.implement.5', 'Implement · 5', 'item', 2, 'done', 14, 9),
       ...(tests ? [S('build.run-tests', 'Tests pass?', 'check', 1, 'start', 2)] : []),
-      S('ship.summarize', 'Summarize change', 'script', 0),
+      { ...S('ship.summarize', 'Summarize change', 'script', 0), outputs: ['.work/runs/R-1/summary.md'] },
       S('ship.approve-change', 'Approve change', 'gate', 0),
       S('ship.done', 'Done', 'end', 0),
     ];
@@ -674,6 +674,10 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       expect(await act.locator('.x-lane').nth(2).locator('.x-time .is-quiet').textContent()).toBe('quiet 4 min');
       // the items the lanes cover are not listed twice
       expect(await p.locator('.fb-rblock .x-items').count()).toBe(0);
+      // files the workflow promises: written ones link, the rest are ghosts that say why
+      const outs = act.locator('xpath=..').locator('.x-outs');
+      expect(await outs.locator('.x-file').allTextContents()).toEqual([' 1.diff']);
+      expect(await outs.locator('.x-ghost').allTextContents()).toEqual([' 2.diff being written', ' 4.diff missing']);
       await bothThemes(p, 'runs-activity-agents');
       await shot(p, 'runs-activity-agents');
 
@@ -722,6 +726,14 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       await story.locator('.is-gate .x-more2').click();
       await tr.scrollIntoViewIfNeeded();
       await bothThemes(p, 'runs-transcript-orch');
+      // the Files tab lists what is still to come, with its step and why
+      await p.getByRole('tab', { name: /Files/ }).click();
+      const pend = p.locator('.fb-rfiles.is-pending');
+      expect(await pend.locator('.x-n').allTextContents()).toEqual(['changes/2.diff', 'changes/4.diff', 'summary.md']);
+      expect(await pend.locator('.x-t').allTextContents()).toEqual(['being written', 'missing', 'to come']);
+      await pend.scrollIntoViewIfNeeded();
+      await bothThemes(p, 'runs-files-pending');
+      await p.getByRole('tab', { name: /Transcript/ }).click();
       await p.setViewportSize({ width: 390, height: 844 });
       expect(await tr.locator('.x-pick select').isVisible()).toBe(true);
       expect(await who.isVisible()).toBe(false);

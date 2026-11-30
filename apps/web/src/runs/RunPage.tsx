@@ -17,6 +17,7 @@ import { DeleteDialog, RestartDialog } from './RunActions';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { Transcript, VOICE_EVENT } from './Transcript';
+import { OUT_WORD, pendingOf } from './outputs';
 import type { RunWithVersion } from './graph';
 import { useNow } from './RunsPage';
 import { closeView, loadView, useRuns } from './store';
@@ -30,21 +31,42 @@ type Tab = 'transcript' | 'files';
 const toast = (t: string) => editor().getState().toast(t);
 const fail = (e: unknown, what: string) => toast(e instanceof RunsError ? e.message : what);
 
-function Files({ files, onOpen }: { files: RunView['files']; onOpen: (p: string) => void }) {
-  if (!files.length) return <EmptyState inline icon="folder">The run has written no files yet.</EmptyState>;
+function Files({ files, steps, onOpen }: { files: RunView['files']; steps: RunView['steps']; onOpen: (p: string) => void }) {
+  // Files the workflow promises that nobody wrote yet: ghosts under the written ones, with their step.
+  const pending = pendingOf(steps).filter((o) => !files.some((f) => f.path === o.path));
+  if (!files.length && !pending.length) return <EmptyState inline icon="folder">The run has written no files yet.</EmptyState>;
   return (
-    <ul className="fb-rfiles">
-      {files.map((f) => (
-        <li key={f.path}>
-          <button type="button" className="x-file" onClick={() => onOpen(f.path)} title={f.path}>
-            <Icon name="file" size={14} className="x-g" />
-            <span className="x-n">{f.path.replace(/^\.work\/runs\/[^/]+\//, '')}</span>
-            <span className="x-s">{size(f.size)}</span>
-            <span className="x-t">{clock(f.mtime)}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      {files.length ? (
+        <ul className="fb-rfiles">
+          {files.map((f) => (
+            <li key={f.path}>
+              <button type="button" className="x-file" onClick={() => onOpen(f.path)} title={f.path}>
+                <Icon name="file" size={14} className="x-g" />
+                <span className="x-n">{f.path.replace(/^\.work\/runs\/[^/]+\//, '')}</span>
+                <span className="x-s">{size(f.size)}</span>
+                <span className="x-t">{clock(f.mtime)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {pending.length ? (
+        <>
+          <h3 className="fb-rfiles-h">Still to come</h3>
+          <ul className="fb-rfiles is-pending" aria-label="Files still to come">
+            {pending.map((o) => (
+              <li key={o.path} className={`x-file is-${o.state}`} title={o.path}>
+                <Icon name={o.state === 'missing' ? 'warn' : 'file'} size={14} className="x-g" />
+                <span className="x-n">{o.path.replace(/^\.work\/runs\/[^/]+\//, '')}</span>
+                <span className="x-s">{o.step}</span>
+                <span className="x-t">{OUT_WORD[o.state as Exclude<typeof o.state, 'made'>]}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+    </>
   );
 }
 
@@ -275,7 +297,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
         {tab === 'transcript' ? (
           <Transcript lines={view.lines} lanes={run.lanes} steps={run.steps} />
         ) : (
-          <Files files={run.files} onOpen={setFile} />
+          <Files files={run.files} steps={run.steps} onOpen={setFile} />
         )}
       </TabPanel>
       {file ? <FileViewer rid={rid} path={file} onOpen={setFile} onClose={() => setFile(undefined)} /> : null}

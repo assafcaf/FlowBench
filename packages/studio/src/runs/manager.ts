@@ -20,7 +20,7 @@ import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
 import { defaultBranch, gitInfo, isRunBranch } from './git.js';
 import { deleteOnDisk, deletePlan, isEmptyQuery, keepInputs, matchRun, number, parseQuery, readInputs, runTitle, type DeleteResult } from './history.js';
-import type { DeletePlan, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
+import type { DeletePlan, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, StepRow, TranscriptLine } from './types.js';
 
 export type { FolderInfo };
 
@@ -158,6 +158,26 @@ export const dirOf = (r: Pick<RunRecord, 'folder' | 'dir'>): string => r.dir ?? 
 const fbAt = (r: RunRecord): string => (r.dir && existsSync(r.dir) ? r.dir : r.folder);
 
 /** A run that works in the repo's own checkout (started before run worktrees): one turn per repo at a time. */
+/**
+ * Which of a step's outputs the run has written: a file in the run folder that exists, or a file
+ * elsewhere changed since the run began (one that was there before is not this run's yet).
+ */
+export function withMade(r: Pick<RunRecord, 'folder' | 'dir' | 'startedAt'>, steps: StepRow[]): StepRow[] {
+  const since = Date.parse(r.startedAt) - 1000;
+  const written = (p: string): boolean => {
+    for (const base of new Set([dirOf(r), r.folder])) {
+      try {
+        const st = statSync(join(base, p));
+        if (st.isFile() && (/^\.work[\\/]/.test(p) || st.mtimeMs >= since)) return true;
+      } catch {
+        /* not there */
+      }
+    }
+    return false;
+  };
+  return steps.map((s) => (s.outputs?.length ? { ...s, made: s.outputs.filter(written) } : s));
+}
+
 const inRepo = (r: RunRecord): boolean => !r.dir || r.dir === r.folder;
 
 /** The orchestrator skill of the run's workflow (manifest.workflows[].skill, which takes the run id), not the entry skill. */
@@ -394,13 +414,14 @@ export function createRunManager(o: RunManagerOptions) {
     const working = lives.has(rid) && !['done', 'failed', 'abandoned'].includes(d.state);
     const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
     const le = lastEvent.get(rid);
-    const view: RunView = { ...summary, steps: d.steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
+    const steps = withMade(r, d.steps);
+    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
     views.set(rid, view);
     // What runs inside the steps changes without the summary changing: its own event.
-    const act = JSON.stringify([d.steps, lanes]);
+    const act = JSON.stringify([steps, lanes]);
     if (lastActivity.get(rid) !== act) {
       lastActivity.set(rid, act);
-      send({ type: 'activity', rid, steps: d.steps, lanes });
+      send({ type: 'activity', rid, steps, lanes });
     }
     const key = JSON.stringify(summary);
     if (lastSent.get(rid) !== key) {

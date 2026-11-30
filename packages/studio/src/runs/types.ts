@@ -17,6 +17,7 @@ export interface StepRow {
   tries?: { k: number; max: number; loop: string };     // from a RETRY line whose loop target is this key
   gate?: { decision: string; comment?: string };        // from GATE
   outputs?: string[];          // repo-relative paths of the step's manifest outputs, {run} replaced
+  made?: string[];             // the outputs this run has written so far (a run-folder file that exists; elsewhere, one changed since the run began)
 }
 
 export interface AnswerOption {

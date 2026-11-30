@@ -8,11 +8,13 @@ import { useEffect, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
 import { Icon } from '../ui/Icon';
 import { editor } from '../store/editor';
-import { href, projectScope, runsHref } from '../store/route';
+import { href, projectScope, runHref, runsHref } from '../store/route';
 import { abandonRun, answerItem, messageRun, resumeRun, RunsError, stopRun, type NeedsItem, type RunView } from './api';
 import { Dialog, FileViewer } from './FileViewer';
 import { NeedsCard, needDomId } from './NeedsCard';
 import { RunGraph } from './RunGraph';
+import { DeleteDialog, RestartDialog } from './RunActions';
+import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { Transcript, VOICE_EVENT } from './Transcript';
 import type { RunWithVersion } from './graph';
@@ -191,6 +193,12 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   }, []);
   const [file, setFile] = useState<string | undefined>();
   const [abandon, setAbandon] = useState<{ item?: NeedsItem } | null>(null);
+  const [hist, setHist] = useState<'restart' | 'delete' | undefined>();
+  const all = useRuns((s) => s.runs);
+  const numOf = (r: string): string | undefined => {
+    const n = all.find((x) => x.rid === r)?.n;
+    return n ? `#${n}` : undefined;
+  };
   const [busy, setBusy] = useState(false);
   /** The talk panel: closed, or open on a talk / about an item / new (`n` re-focuses on each open). */
   const [talk, setTalk] = useState<{ tid?: string; about?: string; n: number } | null>(null);
@@ -239,7 +247,9 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       label="More for this run"
       items={[
         { label: 'Copy run id', run: () => void navigator.clipboard?.writeText(run.runId).then(() => toast(`Copied ${run.runId}`)) },
+        { label: 'Restart from scratch…', run: () => setHist('restart') },
         ...(isFinished(run.state) ? [] : [{ label: 'Abandon…', danger: true, run: () => setAbandon({}) }]),
+        { label: 'Delete…', danger: true, run: () => setHist('delete') },
       ]}
     />
   );
@@ -255,6 +265,21 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
             <Badge tone={w.tone} icon={w.icon}>
               {w.word}
             </Badge>
+            {run.title ? (
+              <span>
+                {runName(run)} · {run.folderName}
+              </span>
+            ) : null}
+            {run.restartOf ? (
+              <a className="fb-link" href={runHref(run.restartOf, run.project)}>
+                Restart of {numOf(run.restartOf) ?? 'an earlier run'}
+              </a>
+            ) : null}
+            {run.restartedAs ? (
+              <a className="fb-link" href={runHref(run.restartedAs, run.project)}>
+                Restarted as {numOf(run.restartedAs) ?? 'a new run'}
+              </a>
+            ) : null}
             {run.branch ? (
               <span className="x-br" title="Branch">
                 <Icon name="branch" size={14} /> {run.branch}
@@ -316,6 +341,8 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
         )}
       </TabPanel>
       {file ? <FileViewer rid={rid} path={file} onOpen={setFile} onClose={() => setFile(undefined)} /> : null}
+      {hist === 'restart' ? <RestartDialog run={run} onClose={() => setHist(undefined)} /> : null}
+      {hist === 'delete' ? <DeleteDialog run={run} onClose={() => setHist(undefined)} onDeleted={() => (location.hash = runsHref(run.project))} /> : null}
       {abandon ? <AbandonDialog rid={rid} {...(abandon.item ? { item: abandon.item } : {})} onClose={() => setAbandon(null)} /> : null}
       {talk ? <TalkPanel run={run} open={talk} onClose={() => setTalk(null)} /> : null}
     </div>

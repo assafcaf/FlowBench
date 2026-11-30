@@ -2,7 +2,7 @@
  * The server's run records: `<root>/.flowbench/runs/<rid>.json` (written atomically) and the
  * transcript `<rid>.ndjson` (one TranscriptLine per line, appended). Gitignored, this machine only.
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunRecord, TalkLine, TranscriptLine } from './types.js';
 
@@ -77,6 +77,11 @@ export function runStore(root: string) {
       if (!validTid(tid)) throw new Error(`"${tid}" is not a talk id.`);
       mkdirSync(dir, { recursive: true });
       appendFileSync(file(rid, `talk-${tid}.ndjson`), JSON.stringify(line) + '\n');
+    },
+    /** Deletes a run's record, transcript and talks. */
+    remove(rid: string): void {
+      if (!validRid(rid) || !existsSync(dir)) return;
+      for (const f of readdirSync(dir)) if (f === `${rid}.json` || f === `${rid}.ndjson` || (f.startsWith(`${rid}.talk-`) && f.endsWith('.ndjson'))) rmSync(join(dir, f), { force: true });
     },
     talkLines(rid: string, tid: string, limit = MAX_LINES): TalkLine[] {
       if (!validTid(tid)) return [];

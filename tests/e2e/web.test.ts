@@ -795,6 +795,8 @@ describe.skipIf(!pw)('Runs screens', () => {
       await row.first().click();
       const card = p.locator('section.fb-needs.is-gate');
       await card.waitFor();
+      // the folder's listing is its own fetch after the card: wait for it, don't race it
+      await card.locator('.x-dir .fb-rfolder li').first().waitFor();
       expect(await card.locator('.x-dir .fb-rfolder li').allTextContents()).toEqual([expect.stringContaining('change-1.md')]);
       await card.locator('.x-ev h3:has-text("Change 1")').waitFor();
       expect(await card.locator('.x-ev').getAttribute('class')).toContain('is-folded');

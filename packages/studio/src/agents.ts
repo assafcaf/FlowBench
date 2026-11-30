@@ -36,7 +36,7 @@ export interface AgentSpec {
   /** How to start it, or null when it is not installed on this machine. */
   launch: () => AgentLaunch | null;
   /** Agent-specific `_meta` for session/new and session/resume (limits the agent's own tools). */
-  sessionMeta?: (o: { readDirs: string[] }) => Record<string, unknown>;
+  sessionMeta?: (o: { readDirs: string[]; read?: boolean }) => Record<string, unknown>;
   /** `_meta` for a workflow run's orchestrator session (the harness's own settings, agents and
    *  skills apply). Only agents that can run a FlowBench orchestrator have it. */
   runMeta?: () => Record<string, unknown>;
@@ -80,10 +80,11 @@ export const AGENTS: AgentSpec[] = [
     apiKeyEnv: ['ANTHROPIC_API_KEY'],
     install: 'Included with FlowBench (npm install). Sign in once with the claude command.',
     launch: claudeLaunch,
-    // Claude Code's own tools: none, or read-only ones when folders are open for reading.
-    // It loads none of the person's Claude Code settings, hooks or plugins.
-    sessionMeta: ({ readDirs }) => ({
-      claudeCode: { options: { tools: readDirs.length ? ['Read', 'Glob', 'Grep'] : [], settingSources: [] } },
+    // Claude Code's own tools: none, or read-only ones when it may read (folders open, or the panel,
+    // which asks before reading outside them). It loads none of the person's Claude Code settings,
+    // hooks or plugins.
+    sessionMeta: ({ readDirs, read }) => ({
+      claudeCode: { options: { tools: read || readDirs.length ? ['Read', 'Glob', 'Grep'] : [], settingSources: [] } },
     }),
     // A run: the dressed folder's .claude/settings.json, agents and skills, with Claude Code's own
     // tools (claude-agent-acp forwards _meta.claudeCode.options to the SDK; `tools` absent = preset).

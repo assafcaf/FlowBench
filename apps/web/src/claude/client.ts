@@ -25,7 +25,7 @@ export type StudioEvent =
   | { type: 'text'; text: string }
   | { type: 'tool'; id: string; name: string; ok: boolean; did?: string; error?: string; errors?: number; warnings?: number; valid?: boolean; kind?: string }
   | { type: 'doc'; doc: WorkflowFile }
-  | { type: 'permission'; id: string; title: string; kind?: string; options: PermissionOptionView[] }
+  | { type: 'permission'; id: string; title: string; kind?: string; options: PermissionOptionView[]; detail?: string; folder?: string }
   | { type: 'permission-done'; id: string; optionId?: string }
   | { type: 'usage'; costUsd?: number; used?: number; size?: number }
   | { type: 'notice'; text: string }
@@ -44,8 +44,10 @@ export interface TurnRequest {
 
 export interface ClaudeStatus {
   available: boolean;
-  /** Folders the agent may read on this machine (FLOWBENCH_READ_DIRS). */
+  /** Folders the agent reads without asking (FLOWBENCH_READ_DIRS, where runs start). */
   readDirs: string[];
+  /** Folders the person said the Assistant may always read (it asks before reading anywhere else). */
+  allowedDirs?: string[];
   /** The agent the panel runs (settings page), e.g. "Claude Code". */
   agentName?: string;
   model?: string | null;
@@ -56,11 +58,19 @@ export async function claudeStatus(fetchFn: typeof fetch = fetch): Promise<Claud
   try {
     const r = await fetchFn(`${BASE}/status`);
     if (!r.ok) return { available: false, readDirs: [] };
-    const j = (await r.json()) as { ok?: boolean; readDirs?: string[]; agentName?: string; model?: string | null };
-    return { available: j.ok === true, readDirs: Array.isArray(j.readDirs) ? j.readDirs : [], ...(j.agentName ? { agentName: j.agentName } : {}), model: j.model ?? null };
+    const j = (await r.json()) as { ok?: boolean; readDirs?: string[]; allowedDirs?: string[]; agentName?: string; model?: string | null };
+    return { available: j.ok === true, readDirs: Array.isArray(j.readDirs) ? j.readDirs : [], allowedDirs: Array.isArray(j.allowedDirs) ? j.allowedDirs : [], ...(j.agentName ? { agentName: j.agentName } : {}), model: j.model ?? null };
   } catch {
     return { available: false, readDirs: [] };
   }
+}
+
+/** Stop letting the Assistant read a folder without asking; resolves with the folders left. */
+export async function forgetReadDir(dir: string, fetchFn: typeof fetch = fetch): Promise<string[]> {
+  const r = await fetchFn(`${BASE}/read-dirs/forget`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dir }) });
+  const j = (await r.json()) as { ok?: boolean; allowedDirs?: string[]; error?: string };
+  if (!j.ok) throw new Error(j.error ?? 'Not changed.');
+  return j.allowedDirs ?? [];
 }
 
 /** Answer a permission question from the agent (undefined = cancel). */

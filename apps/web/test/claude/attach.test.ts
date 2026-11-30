@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createEditor } from '../../src/store/editor';
 import { createChat } from '../../src/claude/chat';
 import { memoryBackend } from '../../src/claude/saved';
-import { attachmentLabel, htmlToText, MAX_TEXT, readAttachment } from '../../src/claude/attach';
+import { attachmentLabel, htmlToText, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_TEXT, pastedName, readAttachment } from '../../src/claude/attach';
 import type { TurnRequest } from '../../src/claude/client';
 import { exampleDoc } from '../../src/store/persist';
 
@@ -30,16 +30,31 @@ describe('htmlToText', () => {
 });
 
 describe('readAttachment', () => {
-  it('reads text and HTML files, refuses binaries and oversize text, takes images', async () => {
+  it('reads text and HTML files, takes images, sends anything else (a zip, a PDF, long text) as a file', async () => {
     const md = await readAttachment(file('steps.md', '# Steps\n1. plan'));
     expect(md).toEqual({ ok: true, attachment: { kind: 'text', name: 'steps.md', text: '# Steps\n1. plan' } });
     const html = await readAttachment(file('flow.html', `<style>${'x'.repeat(5000)}</style><p>Plan</p>`));
     expect(html).toMatchObject({ ok: true, attachment: { kind: 'text', text: 'Plan' }, note: expect.stringMatching(/sent as 0 KB of text/) });
-    expect(await readAttachment(file('x.zip', new Uint8Array([80, 75, 3, 4]), 'application/zip'))).toMatchObject({ ok: false, error: expect.stringMatching(/not a text file or an image/) });
-    expect(await readAttachment(file('big.txt', 'a'.repeat(MAX_TEXT + 1)))).toMatchObject({ ok: false, error: expect.stringMatching(/FLOWBENCH_READ_DIRS/) });
+    const zip = await readAttachment(file('x.zip', new Uint8Array([80, 75, 3, 4]), 'application/zip'));
+    expect(zip).toEqual({ ok: true, attachment: { kind: 'file', name: 'x.zip', size: 4, data: 'UEsDBA==' } });
+    if (zip.ok) expect(attachmentLabel(zip.attachment)).toBe('x.zip · 0 KB');
+    expect(await readAttachment(file('spec.pdf', new Uint8Array([37, 80, 68, 70]), 'application/pdf'))).toMatchObject({ ok: true, attachment: { kind: 'file', name: 'spec.pdf' } });
+    expect(await readAttachment(file('big.txt', 'a'.repeat(MAX_TEXT + 1)))).toMatchObject({ ok: true, attachment: { kind: 'file', name: 'big.txt', size: MAX_TEXT + 1 } });
+    expect(await readAttachment(file('huge.png', new Uint8Array(MAX_IMAGE_BYTES + 1)))).toMatchObject({ ok: true, attachment: { kind: 'file', name: 'huge.png' } });
+    const tooBig = { name: 'video.mov', type: 'video/quicktime', size: MAX_FILE_BYTES + 1, text: async () => '', arrayBuffer: async () => new ArrayBuffer(0) };
+    expect(await readAttachment(tooBig)).toMatchObject({ ok: false, error: expect.stringMatching(/up to 20 MB\. Give the assistant its path/) });
     const png = await readAttachment(file('s.png', new Uint8Array([137, 80, 78, 71])));
     expect(png).toEqual({ ok: true, attachment: { kind: 'image', name: 's.png', mediaType: 'image/png', data: 'iVBORw==' } });
     if (png.ok) expect(attachmentLabel(png.attachment)).toBe('s.png · image');
+  });
+});
+
+describe('pastedName', () => {
+  it('names each pasted screenshot on its own (the clipboard calls them all image.png)', () => {
+    expect(pastedName({ name: 'image.png', type: 'image/png' }, 1)).toBe('Pasted image 1.png');
+    expect(pastedName({ name: 'image.png', type: 'image/png' }, 2)).toBe('Pasted image 2.png');
+    expect(pastedName({ name: '', type: 'image/jpeg' }, 3)).toBe('Pasted image 3.jpg');
+    expect(pastedName({ name: 'notes.pdf', type: 'application/pdf' }, 4)).toBe('Pasted file 4.pdf');
   });
 });
 

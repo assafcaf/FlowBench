@@ -4,18 +4,19 @@
  * by HTTP, and through the stdio bridge for agents that cannot do HTTP.
  */
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { agent as agentApp, methods, type ClientApp, type ContentBlock } from '@agentclientprotocol/sdk';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import example from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
-import { agentOf, BRIDGE, READ_ONLY, claudeMiddleware, configStore, hashOf, mcpServerFor, modelOption, runTurn, sameKey, savedChats, type StudioEvent } from '../src/index.js';
+import { agentOf, BRIDGE, READ_ONLY, claudeMiddleware, configStore, hashOf, mcpServerFor, modelOption, realPath, runTurn, sameKey, savedChats, type StudioEvent } from '../src/index.js';
 
 const DOC = example as unknown as WorkflowFile;
 const TMP = mkdtempSync(join(tmpdir(), 'fb-acp-'));
@@ -40,10 +41,11 @@ interface FakeLog {
   prompts: ContentBlock[][];
   mcp: unknown[];
   permission?: unknown;
+  reads?: unknown[];
 }
 
 /** A fake ACP agent: it reports a model option, calls the flowbench tools over MCP and asks one permission. */
-function fakeAgent(log: FakeLog, opts: { http: boolean; resume: boolean; ask?: boolean }) {
+function fakeAgent(log: FakeLog, opts: { http: boolean; resume: boolean; ask?: boolean; reads?: string[] }) {
   return agentApp({ name: 'fake' })
     .onRequest(methods.agent.initialize, () => ({
       protocolVersion: 1,
@@ -77,6 +79,20 @@ function fakeAgent(log: FakeLog, opts: { http: boolean; resume: boolean; ask?: b
       await mcp.callTool({ name: 'set_harness', arguments: { file: 'workflow.json', description: 'Set by the fake agent' } });
       await mcp.close();
       await client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'tool_call', toolCallId: 'r1', title: 'Read notes.md', kind: 'read', status: 'completed' } });
+      if (opts.reads) {
+        // Reads at once, the way Claude Code fires them in parallel.
+        log.reads = await Promise.all(
+          opts.reads.map(async (p, i) =>
+            (
+              await client.request(methods.client.session.requestPermission, {
+                sessionId,
+                toolCall: { toolCallId: `rd${i}`, title: `Read ${p}`, kind: 'read', locations: [{ path: p }], rawInput: { file_path: p } },
+                options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Deny', kind: 'reject_once' }],
+              })
+            ).outcome,
+          ),
+        );
+      }
       if (opts.ask) {
         const r = await client.request(methods.client.session.requestPermission, {
           sessionId,
@@ -247,5 +263,62 @@ describe('settings and agent routes', () => {
 
   it('keeps FLOWBENCH_CLAUDE_MODEL as the default Claude model', () => {
     expect(configStore(join(TMP, 'env'), { FLOWBENCH_CLAUDE_MODEL: 'sonnet' }).load()).toEqual({ agent: 'claude', models: { claude: 'sonnet' } });
+  });
+});
+
+describe('reads outside the open folders (the panel asks)', () => {
+  const base = mkdtempSync(join(tmpdir(), 'fb-reads-'));
+  const pad = join(base, 'pad', '.work');
+  const other = join(base, 'other');
+  mkdirSync(pad, { recursive: true });
+  mkdirSync(other, { recursive: true });
+  writeFileSync(join(pad, 'flow.html'), '<p>x</p>');
+  writeFileSync(join(pad, 'notes.md'), 'x');
+  writeFileSync(join(other, 'a.md'), 'x');
+  afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+  async function readTurn(reads: string[], answers: string[], message = 'Build it') {
+    const log: FakeLog = { newSessions: 0, resumed: [], setModel: [], prompts: [], mcp: [] };
+    const allowed: string[] = [];
+    const events: StudioEvent[] = [];
+    const asked: string[] = [];
+    await runTurn(
+      { message, doc: DOC, mode: 'edit' },
+      {
+        emit: (e) => events.push(e),
+        agent: agentOf('claude')!,
+        mcpBase: `http://127.0.0.1:${port}/__flowbench/claude/mcp`,
+        readAccess: { allowed: () => allowed, remember: (d) => allowed.push(d) },
+        askPermission: async (id) => {
+          asked.push(id);
+          return answers.shift();
+        },
+        connect: connectTo(fakeAgent(log, { http: true, resume: false, reads })),
+        turnId: 'r',
+      },
+    );
+    return { log, allowed, events, asked };
+  }
+
+  it('asks with the path; "always" remembers the folder, and a second read there waits and goes through', async () => {
+    const { log, allowed, events } = await readTurn([join(pad, 'flow.html'), join(pad, 'notes.md')], ['always']);
+    const asks = events.filter((e) => e.type === 'permission') as Array<Extract<StudioEvent, { type: 'permission' }>>;
+    expect(asks).toHaveLength(1);
+    expect(asks[0]).toMatchObject({ kind: 'read', detail: join(pad, 'flow.html'), folder: realPath(pad), options: [{ optionId: 'once' }, { optionId: 'always' }, { optionId: 'deny' }] });
+    expect(allowed).toEqual([realPath(pad)]);
+    expect(log.reads).toEqual([{ outcome: 'selected', optionId: 'yes' }, { outcome: 'selected', optionId: 'yes' }]);
+  });
+  it('"this time" opens the folder for the turn only; deny refuses', async () => {
+    const once = await readTurn([join(pad, 'flow.html'), join(other, 'a.md')], ['once', 'deny']);
+    expect(once.allowed).toEqual([]);
+    expect(once.log.reads).toEqual([{ outcome: 'selected', optionId: 'yes' }, { outcome: 'selected', optionId: 'no' }]);
+  });
+  it('a file the person names in the message, or an attached file, opens without asking', async () => {
+    const named = await readTurn([join(pad, 'flow.html')], [], `please build ${pathToFileURL(join(pad, 'flow.html')).href}`);
+    expect(named.asked).toEqual([]);
+    expect(named.log.reads).toEqual([{ outcome: 'selected', optionId: 'yes' }]);
+    const saved = join(tmpdir(), 'flowbench-attachments', 'x', 'spec.pdf');
+    const att = await readTurn([saved], []);
+    expect(att.asked).toEqual([]);
   });
 });

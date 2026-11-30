@@ -569,7 +569,7 @@ export function createRunManager(o: RunManagerOptions) {
           case 'tool': {
             // A subagent's tool: say whose (its lane), so parallel agents read apart in the transcript.
             // The orchestrator's Agent call is the line that opens that agent's own transcript.
-            line(rid, { kind: 'tool', text: e.name, ok: e.ok, ...(e.tool ? { tool: e.tool } : {}), ...whose(e.parent), ...(x.lanes?.some((l) => l.id === e.id) ? { opens: e.id } : {}) });
+            line(rid, { kind: 'tool', text: e.name, ok: e.ok, ...(e.tool ? { tool: e.tool } : {}), ...(e.ok === false && e.error && e.error !== 'failed' ? { error: e.error } : {}), ...whose(e.parent), ...(x.lanes?.some((l) => l.id === e.id) ? { opens: e.id } : {}) });
             clearTimeout(live.debounce);
             live.debounce = setTimeout(() => void refresh(rid).catch(() => undefined), 300);
             break;

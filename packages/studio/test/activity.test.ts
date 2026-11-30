@@ -144,3 +144,17 @@ describe('which expected files the run wrote', () => {
     expect(steps[1]!.made).toBeUndefined();
   });
 });
+
+describe('tool calls that mention flowbench are ordinary work', () => {
+  it('only the flowbench MCP tools are the studio own; reading a job file or running fb.sh is not', async () => {
+    const { errorOf, isFlowbench } = await import('../src/acp.js');
+    const call = (o: Record<string, unknown>) => ({ toolCallId: 'x', ...o }) as never;
+    expect(isFlowbench(call({ title: 'mcp__flowbench__validate', _meta: { claudeCode: { toolName: 'mcp__flowbench__validate' } } }))).toBe(true);
+    expect(isFlowbench(call({ title: 'validate (flowbench MCP Server)' }))).toBe(true);
+    expect(isFlowbench(call({ title: 'Read .flowbench/jobs/build/implement.md', rawInput: { file_path: '.flowbench/jobs/build/implement.md' }, _meta: { claudeCode: { toolName: 'Read' } } }))).toBe(false);
+    expect(isFlowbench(call({ title: 'bash .flowbench/bin/fb.sh state R', _meta: { claudeCode: { toolName: 'Bash' } } }))).toBe(false);
+    // a failed call says why: its last output lines
+    expect(errorOf(call({ content: [{ type: 'content', content: { type: 'text', text: '<tool_use_error>\nnpm test\n\nFAIL test/mailbox.test.js\nexit 1</tool_use_error>' } }] }))).toBe('npm test\nFAIL test/mailbox.test.js\nexit 1');
+    expect(errorOf(call({}))).toBeUndefined();
+  });
+});

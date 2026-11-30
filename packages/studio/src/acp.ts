@@ -122,7 +122,16 @@ export function toolTitle(kind?: string, detail?: string): string {
   return detail ? `${k} ${detail}` : k;
 }
 
-const isFlowbench = (t: ToolCallUpdate): boolean => /flowbench/.test(`${t.title ?? ''} ${(t as { name?: string }).name ?? ''} ${JSON.stringify(t._meta ?? {})}`);
+/**
+ * A call of the flowbench MCP tools (by tool name: `mcp__flowbench__…`, or a title naming the
+ * flowbench MCP server), never a call that merely mentions "flowbench": reading
+ * `.flowbench/jobs/…` or running `.flowbench/bin/fb.sh` is ordinary work, shown and asked like any.
+ */
+export const isFlowbench = (t: ToolCallUpdate): boolean => {
+  const tool = (t._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode?.toolName;
+  const name = (t as { name?: string }).name;
+  return [tool, name, t.title].some((x) => typeof x === 'string' && (/^mcp__flowbench__/.test(x) || /\(flowbench MCP Server\)$/i.test(x)));
+};
 
 export function friendlyError(e: unknown, agent: AgentSpec): string {
   const err = e as { code?: number; message?: string; data?: unknown };
@@ -168,6 +177,15 @@ function outputText(c: ToolCallUpdate): string | undefined {
     return x.type === 'content' && x.content?.type === 'text' && x.content.text ? [x.content.text] : [];
   });
   return parts.length ? parts.join('\n') : undefined;
+}
+
+/** Why a call failed, in its own words: the last non-empty lines of its output (an exit code, an error), at most 300 characters. */
+export function errorOf(c: ToolCallUpdate): string | undefined {
+  const t = outputText(c)?.replace(/<\/?tool_use_error>/g, '').trim();
+  if (!t) return undefined;
+  const lines = t.split(/\r?\n/).map((l) => l.trimEnd()).filter(Boolean);
+  const tail = lines.slice(-3).join('\n');
+  return tail.length > 300 ? `…${tail.slice(-299)}` : tail;
 }
 
 /** Run one turn. Resolves after the `done` event. */
@@ -229,7 +247,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
           if (!ended && (c.status === 'completed' || c.status === 'failed')) {
             // No title from the agent: its kind and what it ran or touched, never a bare "tool".
             const name = callName(seen);
-            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(seen.tool ? { tool: seen.tool } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
+            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(seen.tool ? { tool: seen.tool } : {}), ...(c.status === 'completed' ? { did: name } : { error: errorOf(c) ?? 'failed' }) });
           }
           break;
         }

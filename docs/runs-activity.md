@@ -76,6 +76,9 @@ A transcript shows what a person needs: what the agents say, what you said, the 
 - **Paths inside an agent's own worktree** (`.claude/worktrees/agent-*`) read from the repo root, and a leading `cd <worktree> &&` is dropped.
 - **Agents' messages render as Markdown,** tables and rules included. Two messages with work between them never run together: the next one starts a new paragraph.
 - Tool lines carry `tool`, the tool's own name (Bash, Read, Edit…), to word them.
+- **A failed call says why.** It carries `error`, the last lines of its output, shown in red under it.
+- **An agent's transcript opens with its task.** It shows the agent and its step, then a short title cut from its item line (`taskOf`). "The task" opens the full brief and the files it owns.
+- **Only the flowbench MCP tools are the studio's own** (`isFlowbench` matches the tool name `mcp__flowbench__…`). A call that merely mentions flowbench, such as reading `.flowbench/jobs/…` or running `fb.sh`, is ordinary work. It is shown with its command or file, and never auto-approved.
 
 ### The orchestrator's story
 

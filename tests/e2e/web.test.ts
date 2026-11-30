@@ -502,7 +502,7 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       t(13, 'tool', 'Edit src/theme/tokens.css', { ok: true, ...by(1) }),
       t(12, 'text', 'The toggle lives in Settings. I read how the page keeps its other switches first.', by(2)),
       t(11, 'tool', 'Read src/settings/SettingsPage.tsx', { ok: true, ...by(2) }),
-      t(9, 'tool', 'Bash npm test -- persist', { ok: false, ...by(3) }),
+      t(9, 'tool', 'Ran npm test -- persist', { ok: false, tool: 'Bash', error: 'FAIL test/persist.test.ts > keeps the choice\nexit 1', ...by(3) }),
       t(7, 'text', 'Done: the tokens have a dark set.\n\n`REPORT implement-1 DONE branch=run/dark-tokens`', by(1)),
       t(7, 'tool', 'Add the theme tokens for dark mode', { ok: true, opens: 'a-1' }),
       t(2, 'tool', 'Edit src/settings/ThemeToggle.tsx', { ok: true, ...by(2) }),
@@ -712,13 +712,16 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       // its Agent call line opens that agent (a folded one shows while picked)
       await tr.locator('.x-open').click();
       expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('1');
-      expect(await tr.locator('.x-asked').textContent()).toBe('implementer · 1 · Implement · Add the theme tokens for dark mode');
+      expect(await tr.locator('.x-asked .x-aw').textContent()).toBe('implementer · 1 · Implement');
+      expect(await tr.locator('.x-asked .x-tt').textContent()).toBe('Add the theme tokens for dark mode');
       expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3);
       await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
       expect(await tr.locator('.fb-rlog .x-line').count()).toBe(2);
       // an agent's row in Activity opens its transcript too
       await act.locator('.x-lane').nth(2).locator('button.x-what').click();
       expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('3');
+      // a failed call says what it ran and why it failed
+      expect(await tr.locator('.fb-rlog .is-tool .x-body').first().textContent()).toBe('Failed Ran npm test -- persistFAIL test/persist.test.ts > keeps the choice\nexit 1');
       // the folded items open
       await who.locator('.x-more').click();
       expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3', '1', '4', '5']);

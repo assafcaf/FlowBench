@@ -1,7 +1,7 @@
 /** The transcript in a person's words: milestones from the run script, folded tool calls. */
 import { describe, expect, it } from 'vitest';
 import type { TranscriptLine } from '../../src/runs/api';
-import { actionOf, actionsWords, lede, milestonesOf, readable, shellParts, story } from '../../src/runs/readable';
+import { actionOf, actionsWords, lede, milestonesOf, readable, shellParts, story, taskOf } from '../../src/runs/readable';
 
 const steps = [
   { key: 'ship.spec', name: 'Write spec' },
@@ -98,5 +98,15 @@ describe("the orchestrator's story, by step", () => {
   it('a message reads by its first paragraph', () => {
     expect(lede('One.\n\nTwo.')).toEqual({ first: 'One.', more: true });
     expect(lede('Only.')).toEqual({ first: 'Only.', more: false });
+  });
+});
+
+describe("an agent's task, in brief", () => {
+  it('a short title from the first clause, the rest as the brief, the files it owns apart', () => {
+    const t = taskOf('- T3: Mailbox with prompt priority, one-per-turn ordered delivery, stop hold and discard, with tests for B12 to B14, B18 to B20 (owns: src/hub/mailbox.js, test/mailbox.test.js)');
+    expect(t.title).toBe('T3: Mailbox with prompt priority');
+    expect(t.brief).toContain('one-per-turn ordered delivery');
+    expect(t.owns).toEqual(['src/hub/mailbox.js', 'test/mailbox.test.js']);
+    expect(taskOf('Add the theme tokens for dark mode')).toEqual({ title: 'Add the theme tokens for dark mode', owns: [] });
   });
 });

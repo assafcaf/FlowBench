@@ -1,7 +1,8 @@
 # Find a workflow by describing a use case
 
 Describe what you want to do ("fix a flaky test", "ship a small feature with approvals") and get
-the workflows that fit, across every project, each with the reason it matched.
+the workflows that fit, each with the reason it matched. The app searches the open project only;
+the MCP tool searches every project unless you pass `project`.
 
 Research behind the design: `/mnt/project-files/flowbench/search/research.md` (Zapier, n8n, Make,
 GitHub Actions starter workflows, Raycast/Spotlight/Linear ⌘K, Glean, Algolia/Elastic hybrid).
@@ -9,7 +10,7 @@ GitHub Actions starter workflows, Raycast/Spotlight/Linear ⌘K, Glean, Algolia/
 ## Where
 
 - **App:** the sidebar's **Find** row, or ⌘K / Ctrl+K on any page. One field; results as you type.
-  ↑↓ choose, ↵ opens the workflow (in its project), ⌘↵ asks the agent, Esc closes. When no
+  ↑↓ choose, ↵ opens the workflow, ⌘↵ asks the agent, Esc closes. When no
   workflow mentions the words: ask the agent, or **New workflow for this** (a new workflow in the
   open project, with your words as its description).
 - **MCP:** `find_workflow` in the `flowbench` server (next to the run tools, [runs-mcp.md](runs-mcp.md)).
@@ -42,4 +43,5 @@ with summaries and, when few words match, `others` (the remaining startable work
 The app keeps projects in the browser. It sends every project, at its newest saved version, to
 the local server (`PUT /__flowbench/claude/catalog`, kept in `.flowbench/catalog.json`) on load
 and after each save, switch or version; the MCP tool reads it back. The app's own search reads
-the open project as it is on screen (a draft included).
+only the open project, as it is on screen (a draft included): another project's workflows never
+show there.

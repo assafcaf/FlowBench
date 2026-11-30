@@ -56,10 +56,25 @@ Every transcript line says whose it is (`lane`, plus `by`, such as "implementer 
 - A subagent's words and tool calls come with `_meta.claudeCode.parentToolUseId` over ACP. They become that agent's own lines and are never merged into the orchestrator's message.
 - The orchestrator's line for an Agent call carries `opens`, the lane whose transcript that call started.
 
-The Transcript tab shows one voice at a time. A row of voices sits on top: the Orchestrator, then each agent with its state glyph.
+The Transcript tab shows one voice at a time. Beside it, a list of who spoke (a mail or chat sidebar, not a row of chips, so many agents stay orderly):
+
+- **Orchestrator** is pinned on top.
+- **Then one group per step**, in the order the steps started, named by the step. A fan-out of one agent is one group, named once ("implementer on 5 tasks"); its rows show only the item number and task.
+- **Finished items fold away** in a group of 4 or more, behind "3 done", so the agents at work stay in view. The one being read never folds.
+- Below 760 px the list becomes one picker, grouped the same way.
 
 - **The default voice** is the one running agent. When several agents run at once, it is their parent, the orchestrator.
 - **Switching:** the orchestrator's "implementer · 1: …" line opens that agent's transcript. An agent's row in Activity does the same.
+
+## Reading a transcript
+
+A transcript shows what a person needs: what the agents say, what you said, the questions and the run's milestones. Everything else folds away (`apps/web/src/runs/readable.ts`; patterns from Claude Code's "Read 3 files", Cursor's "Explored", Linear's typed agent activity and GitHub Actions log groups).
+
+- **A stretch of tool calls is one line:** "6 actions · Changed 2 files, ran 3 commands, read 1 file". It opens to each call, so the targets stay one click away. A failure shows in the summary ("· 1 failed").
+- **The run script's calls are milestones,** not shell commands. `fb.sh step <run> <key> start|done|failed|…`, `wait … gate "<question>" --ask "<who>"`, `gate`, `dispatch`, `halt`, `attempt`, `abandon`, `commit` and `integrate` each read as one line ("Write spec done", "Asked the tech lead: Build this spec?"). A command that chains several gives one line each. Housekeeping calls (`state`, `log`, `put`, `config`, …) fold with the other actions, in words ("Read the run's state").
+- **Paths inside an agent's own worktree** (`.claude/worktrees/agent-*`) read from the repo root, and a leading `cd <worktree> &&` is dropped.
+- **Agents' messages render as Markdown,** tables and rules included. Two messages with work between them never run together: the next one starts a new paragraph.
+- Tool lines carry `tool`, the tool's own name (Bash, Read, Edit…), to word them.
 
 ## Liveness and ends
 

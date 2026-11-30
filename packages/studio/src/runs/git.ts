@@ -54,3 +54,14 @@ export function commitPaths(dir: string, paths: string[], message: string): GitR
   if (add.code !== 0) return add;
   return git(dir, ['commit', '-q', '-m', message, '--', ...paths]);
 }
+
+/** The repo's default branch as fb.sh's `default-branch` finds it: origin/HEAD, else main or master; absent when none. */
+export function defaultBranch(dir: string): string | undefined {
+  const o = git(dir, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']);
+  if (o.code === 0 && o.stdout.trim()) return o.stdout.trim().replace(/^refs\/remotes\/origin\//, '');
+  for (const b of ['main', 'master']) if (git(dir, ['show-ref', '--verify', '--quiet', `refs/heads/${b}`]).code === 0) return b;
+  return undefined;
+}
+
+/** A branch fb.sh made for a run (`flowbench/<run id>`): a run's work, never a base for another run. */
+export const isRunBranch = (branch: string | undefined): boolean => !!branch && branch.startsWith('flowbench/');

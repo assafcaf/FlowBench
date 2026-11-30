@@ -23,7 +23,7 @@ import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { listFolders, searchRuns, type NeedsItem, type RunFolder, type RunState, type RunSummary } from './api';
 import { composeQuery, dayGroups, rowTitle, runName, STATE_FILTERS } from './history';
 import { DeleteDialog, RestartDialog } from './RunActions';
-import { RunDialog } from './RunDialog';
+import { openNote, RunDialog } from './RunDialog';
 import { useVersions } from '../store/versions';
 import { wfOf } from '../store/ops';
 import { askPermission, notificationPermission } from './notify';
@@ -189,14 +189,16 @@ function ReadyToRun({ project }: { project: string | undefined }) {
               {r.command}
               {r.folder.git.branch ? ` · on ${r.folder.git.branch}` : ''}
               {r.folder.git.dirty ? ` · ${r.folder.git.dirty} uncommitted` : ''}
+              {r.folder.open ? (
+                <>
+                  {' · '}
+                  <a className="fb-link" href={runHref(r.folder.open.rid, project)} title={`The newest unfinished run here is ${r.folder.open.runId}. A new run gets its own worktree, so it starts beside them.`}>
+                    {openNote(r.folder)}
+                  </a>
+                </>
+              ) : null}
             </span>
-            {r.folder.open ? (
-              <a className="fb-btn" href={runHref(r.folder.open.rid, project)} title={`Run ${r.folder.open.runId} isn't finished in ${r.folder.name}: a new run would start on its branch`}>
-                Open run
-              </a>
-            ) : (
-              <Button onClick={() => setOpen({ workflow: r.workflow, folder: r.folder.path })}>Run</Button>
-            )}
+            <Button onClick={() => setOpen({ workflow: r.workflow, folder: r.folder.path })}>Run</Button>
           </li>
         ))}
       </ul>

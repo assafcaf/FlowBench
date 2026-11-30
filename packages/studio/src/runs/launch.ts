@@ -12,7 +12,7 @@ import { LOCK_PATH, baseCopies, basePath, compile, lockChanged, planDress, planI
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
-import { commitPaths, gitInfo, type GitInfo } from './git.js';
+import { commitPaths, defaultBranch, gitInfo, isRunBranch, type GitInfo } from './git.js';
 import { NEEDS_CLAUDE, RunError, type RunManager } from './manager.js';
 import type { LaunchPlan, LaunchStage, LaunchStep } from './types.js';
 
@@ -161,14 +161,18 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     plan.dress = same ? 'same' : lock && lock.harness.name === name ? 'update' : 'new';
     const owned = ownedBy(lock);
     const recover = same && g.dirty.length > 0 && g.dirty.every(owned);
+    // Each run gets its own worktree from this checkout's HEAD, so other runs, finished or not, do
+    // not stand in the way. The dress commits here, so this checkout must be the repo's own branch.
     const open = runs.openIn(dir);
+    const base = isRunBranch(g.branch) ? defaultBranch(dir) : undefined;
     if (!g.repo) fail('check', 'Not a git repository', 'Run `git init` there, then Run again.');
     else if (!g.branch) fail('check', 'No branch checked out', 'Check out a branch first, then Run again.');
-    else if (runs.isBusy(dir)) fail('check', `Another run is working in ${plan.folderName}`, 'Wait for it or stop it, then Run again.');
-    else if (open) fail('check', `Run ${open.runId} is not finished in ${plan.folderName}`, 'Finish or abandon it first: a new run would start on its branch.');
+    else if (isRunBranch(g.branch))
+      fail('check', `${plan.folderName} is on the run branch ${g.branch}`, `A new run starts from your own branch, and the dress commits there. Check out ${base ?? 'your base branch'} in ${dir} (\`git checkout ${base ?? '<branch>'}\`), then Run again.`);
+    else if (runs.isBusy(dir)) fail('check', `Another run is working in ${plan.folderName}'s checkout`, 'Wait for it or stop it, then Run again.');
     else if (lock && lock.harness.name !== name) fail('check', `Dressed with another harness "${lock.harness.name}"`, 'Remove it on Dress, then Run again.', { link: 'dress' });
     else if (g.dirty.length && !recover) fail('check', `${plural(g.dirty.length, 'uncommitted change')} (${listed(g.dirty)})`, 'Commit or stash them (`git stash -u`), then Run again.');
-    else Object.assign(at('check'), { state: 'done', text: `${plan.folderName} · on ${g.branch} · ${recover ? 'harness files to commit' : 'clean'}` });
+    else Object.assign(at('check'), { state: 'done', text: `${plan.folderName} · on ${g.branch} · ${recover ? 'harness files to commit' : 'clean'}${open ? ` · ${plural(open.count, 'run')} open, this one gets its own worktree` : ''}` });
     if (at('check').state === 'failed') return finish(g);
 
     /* 3 · Dress */

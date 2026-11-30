@@ -1,6 +1,6 @@
 /** The words of what runs inside a block: which lanes are the block's, tallies, times, the badge. */
 import { describe, expect, it } from 'vitest';
-import { activityBadge, defaultVoice, laneCounts, lanesOf, laneSays, laneTime, tallyBadge, tallyWords, uncovered, voiceName, voicesOf } from '../../src/runs/activity';
+import { activityBadge, defaultVoice, foldDone, laneCounts, lanesOf, laneSays, laneTime, tallyBadge, tallyWords, stepKeyOf, uncovered, voiceGroups, voiceName, voicesOf } from '../../src/runs/activity';
 import type { Lane, StepRow } from '../../src/runs/api';
 
 const T = Date.parse('2026-11-30T10:00:00Z');
@@ -58,5 +58,23 @@ describe('the transcript, one voice at a time', () => {
     expect(defaultVoice(voicesOf([], [a1, a2]))).toBe('a-2');
     expect(defaultVoice(voicesOf([], [a1, a2, lane({ id: 'a-3', key: 'b.implement.3' })]))).toBe('');
     expect(defaultVoice(voicesOf([], [a1]))).toBe('');
+  });
+});
+
+describe('the transcript list, by step', () => {
+  const mk = (id: string, key: string, who: string, state: Lane['state']) => lane({ id, key, who, state });
+  const lanes = [mk('a-s', 'm.spec', 'writer', 'done'), ...[1, 2, 3, 4, 5].map((n) => mk(`a-${n}`, `m.impl.${n}`, 'dev', n < 4 ? 'done' : 'running')), mk('a-r', 'm.impl.review', 'reviewer', 'running')];
+  const voices = voicesOf(lanes.map((l) => ({ lane: l.id })).concat({ lane: 'a-0' }), lanes);
+  it('groups agents by the step they work for, named from the run; a replaced try goes last; one agent is named once', () => {
+    const gs = voiceGroups(voices, [{ key: 'm.impl', name: 'Implement' }]);
+    expect(gs.map((g) => [g.name, g.who, g.voices.length])).toEqual([['spec', 'writer', 1], ['Implement', undefined, 6], ['Earlier tries', undefined, 1]]);
+    expect(stepKeyOf('m.impl.3')).toBe('m.impl');
+  });
+  it('a busy group folds its finished agents, but never the one shown', () => {
+    const g = voiceGroups(voices, [])[1]!;
+    const f = foldDone(g, 'a-2');
+    expect(f.shown.map((v) => v.id)).toEqual(['a-2', 'a-4', 'a-5', 'a-r']);
+    expect(f.folded.map((v) => v.id)).toEqual(['a-1', 'a-3']);
+    expect(foldDone({ ...g, voices: g.voices.slice(0, 3) }, '').folded).toEqual([]);
   });
 });

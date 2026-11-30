@@ -72,14 +72,22 @@ export interface FolderState {
   ok: boolean;
 }
 
+/** "2 runs open here" when unfinished runs are in the folder; each run has its own worktree, so a new one still starts. */
+export const openNote = (f: Pick<RunFolder, 'open'>): string | undefined => (f.open ? `${f.open.count} run${f.open.count === 1 ? '' : 's'} open here` : undefined);
+
+/** The checkout is on a branch fb.sh made for a run: the dress would commit onto that run. */
+export const onRunBranch = (f: Pick<RunFolder, 'git'>): boolean => !!f.git?.branch?.startsWith('flowbench/');
+
 export function folderState(f: RunFolder, harness: { name: string; hash?: string }): FolderState {
   if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository · fix: run git init there', ok: false };
+  if (onRunBranch(f)) return { icon: 'error', text: `On the run branch ${f.git.branch} · fix: check out your own branch there`, ok: false };
   const h = f.harness;
-  if (!h) return { icon: 'add', text: 'Not dressed · will dress', ok: true };
-  if (f.open) return { icon: 'error', text: `Run ${f.open.runId} isn't finished here · open it to answer, resume or abandon`, ok: false };
+  const open = openNote(f);
+  const ok = (icon: IconName, text: string): FolderState => ({ icon, text: open ? `${text} · ${open}` : text, ok: true });
+  if (!h) return ok('add', 'Not dressed · will dress');
   if (h.name !== harness.name) return { icon: 'error', text: `Dressed with another harness “${h.name}” · fix: remove it on Dress`, ok: false };
-  if (harness.hash && h.hash === harness.hash) return { icon: 'check', text: 'Dressed with this harness', ok: true };
-  return { icon: 'retry', text: `Dressed with ${h.version} · will update`, ok: true };
+  if (harness.hash && h.hash === harness.hash) return ok('check', 'Dressed with this harness');
+  return ok('retry', `Dressed with ${h.version} · will update`);
 }
 
 /** This project's recent repos first, then the ones that can be picked, each by name. */

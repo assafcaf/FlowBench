@@ -53,6 +53,7 @@ export interface RunSummary {
   runId: string; // fb.sh's id
   folder: string; // absolute
   folderName: string; // basename
+  dir?: string; // absolute: the run's own worktree (<folder>/.work/run-wt/<runId>); absent = it works in the repo's checkout
   command: string; // "/feature"
   workflow: string; // manifest workflow name: "Feature"
   branch?: string;
@@ -130,6 +131,7 @@ export interface TranscriptLine {
   kind: 'text' | 'tool' | 'notice' | 'you';
   text: string; // text: one merged agent message; tool: its title; you: what was sent
   ok?: boolean; // tool lines
+  tool?: string; // tool lines: the tool's own name (Bash, Read, Edit, Agent…)
   lane?: string; // Lane.id of the agent that said or did it; absent = the orchestrator
   opens?: string; // the orchestrator's Agent call: the lane whose transcript it started
   by?: string; // lines of an agent the orchestrator started: "implementer · 2"
@@ -188,9 +190,9 @@ export interface Talk {
 export type RunEvent =
   | { type: 'summary'; run: RunSummary }
   | { type: 'line'; rid: string; line: TranscriptLine }
-  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
   | { type: 'talk'; rid: string; talk: Talk }
   | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
+  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
   | { type: 'launch'; token: string; step: LaunchStep }
   | { type: 'removed'; rid: string };
 
@@ -214,7 +216,7 @@ export interface RunFolder {
   name: string;
   dressed: boolean;
   harness?: { name: string; version: string; hash?: string }; // hash from .flowbench/lock.json
-  open?: { rid: string; runId: string; state: RunState }; // an unfinished run here: a new one would start on its branch
+  open?: { rid: string; runId: string; state: RunState; count: number }; // the newest unfinished run here and how many: a new run still starts (each has its own worktree)
   commands: FolderCommand[];
   recent?: true; // in runs.recent[project]
   git: { repo: boolean; branch?: string; dirty: number };

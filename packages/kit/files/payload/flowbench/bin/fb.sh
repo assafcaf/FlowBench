@@ -8,6 +8,10 @@
 #              output/<key>.log, waits/<key>.wait, halted, abandoned, integrated}
 #   The main checkout comes from `git rev-parse --git-common-dir`, so agents working in a
 #   git worktree share one run with the orchestrator.
+#   The run checkout: where the run's branch is checked out and where commit, integrate and
+#   dispatch work. A run started with `run-start --worktree` has its own git worktree
+#   <main checkout>/.work/run-wt/<id> (run.env worktree=), so several runs can go at once in one
+#   repo; any other run's checkout is the main checkout.
 #
 # Portable bash (Linux, macOS bash 3.2, Git Bash on Windows). No jq: JSON is read by a small
 # awk flattener. Do not edit files under .work/runs/ by hand; use these subcommands.
@@ -16,7 +20,7 @@
 # ".work/runs/<run>/" is accepted too. It may not be absolute or contain "..".
 #
 #   fb.sh preflight
-#   fb.sh run-start <command> [--new | --resume <id>]
+#   fb.sh run-start <command> [--new | --resume <id>] [--worktree]
 #   fb.sh state <run>
 #   fb.sh step <run> <key> start|done|failed|rejected|blocked|skip ["note"]
 #   fb.sh log <run> "<note>"
@@ -78,6 +82,8 @@ main_root() {
 
 FB_MAIN="$(main_root)"
 FB_RUNS="$FB_MAIN/.work/runs"
+# The run checkout of the run a subcommand works on (use_run); the main checkout until then.
+FB_CO="$FB_MAIN"
 FB_MANIFEST="$FB_DIR/manifest.json"
 
 # ───────────────────────── helpers ─────────────────────────
@@ -101,6 +107,25 @@ run_dir() {
   valid_key "$1" || die "\"$1\" is not a valid run id."
   [ -d "$FB_RUNS/$1" ] || die "No run \"$1\" under $FB_RUNS. Start one with: fb.sh run-start <command>"
   printf '%s\n' "$FB_RUNS/$1"
+}
+
+# phys <dir>: the physical path of a folder (empty when it does not exist).
+phys() { (cd "$1" 2>/dev/null && pwd -P); }
+
+# run_checkout <dir>: the run's checkout: its own worktree (run.env worktree=, relative to the
+# main checkout), else the main checkout.
+run_checkout() {
+  local w
+  w="$(env_value "$1/run.env" worktree 2>/dev/null)"
+  if [ -n "$w" ]; then printf '%s
+' "$FB_MAIN/$w"; else printf '%s
+' "$FB_MAIN"; fi
+}
+
+# use_run <dir>: commit, integrate, dispatch and the lock check work in this run's checkout.
+use_run() {
+  FB_CO="$(run_checkout "$1")"
+  [ -d "$FB_CO" ] || die "The run's worktree ${FB_CO#"$FB_MAIN/"} is missing. Run: fb.sh run-start <command> --resume $(basename "$1") (it makes it again)."
 }
 
 append_log() { # dir, text
@@ -254,9 +279,9 @@ need_rel() { # run, relpath → run-relative path (dies on a bad one)
   rel_of "$1" "$2" || die "\"$2\" is not a path inside the run folder: give a relative path like spec.md or notes/x.md (no \"..\", not absolute)."
 }
 
-in_git() { git -C "$FB_MAIN" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
+in_git() { git -C "$FB_CO" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
 
-current_branch() { git -C "$FB_MAIN" symbolic-ref --quiet --short HEAD 2>/dev/null; }
+current_branch() { git -C "$FB_CO" symbolic-ref --quiet --short HEAD 2>/dev/null; }
 
 # Child commands get the caller's locale back (fb.sh itself runs in C).
 caller_locale() {
@@ -327,10 +352,11 @@ is_check_key() {
 
 FB_LOCK_REL=".flowbench/lock.json"
 
-# lock_sha <repo-relative path>: the sha256 the lock in the MAIN checkout records for it.
+# lock_sha <repo-relative path>: the sha256 the lock in the run checkout (the MAIN checkout for a
+# run without its own worktree) records for it.
 lock_sha() {
   local f
-  f="$(tmpfile)"; flat "$FB_MAIN/$FB_LOCK_REL" >"$f" 2>/dev/null
+  f="$(tmpfile)"; flat "$FB_CO/$FB_LOCK_REL" >"$f" 2>/dev/null
   awk -F'\t' -v p="$1" '
     $1 ~ /^files\.[0-9]+\.path$/ { split($1, a, "."); path[a[2]] = $2 }
     $1 ~ /^files\.[0-9]+\.sha256$/ { split($1, a, "."); sha[a[2]] = $2 }
@@ -339,15 +365,15 @@ lock_sha() {
 }
 
 # verify_harness_file <repo-relative path> <file> <what>: dies unless <file> has the sha256 that
-# the main checkout's lock records for <path>. Agents can edit files in their own checkout, so
+# the run checkout's lock records for <path>. Agents can edit files in their own checkout, so
 # fb.sh runs only the harness's own manifest and scripts.
 verify_harness_file() {
   local want got
-  [ -f "$FB_MAIN/$FB_LOCK_REL" ] || die "There is no $FB_LOCK_REL in $FB_MAIN, so this repo is not dressed and fb.sh cannot tell the harness's own scripts. Run the harness's install.sh."
+  [ -f "$FB_CO/$FB_LOCK_REL" ] || die "There is no $FB_LOCK_REL in $FB_CO, so this repo is not dressed and fb.sh cannot tell the harness's own scripts. Run the harness's install.sh."
   want="$(lock_sha "$1")"
   [ -n "$want" ] || die "$3 ($1) is not in $FB_LOCK_REL, so it is not part of the dressed harness. Dress the repo again."
   got="$(sha256_of "$2")"
-  [ "$got" = "$want" ] || die "$3 ($1) differs from the dressed harness ($FB_LOCK_REL in $FB_MAIN), so fb.sh will not run it. Undo the edit (git checkout -- $1) or dress the repo again."
+  [ "$got" = "$want" ] || die "$3 ($1) differs from the dressed harness ($FB_LOCK_REL in $FB_CO), so fb.sh will not run it. Undo the edit (git checkout -- $1) or dress the repo again."
 }
 
 # gate_advances <key> <decision>: prints yes, no, unknown (gate not in the manifest) or
@@ -388,6 +414,15 @@ gate_advances() {
 
 # ───────────────────────── subcommands ─────────────────────────
 
+# base_ref <name>: <name> as a ref a run branch can start from: the local branch when it exists,
+# else origin/<name>, else any commit it names.
+base_ref() {
+  if git -C "$FB_MAIN" show-ref --verify --quiet "refs/heads/$1"; then printf '%s\n' "$1"; return 0; fi
+  if git -C "$FB_MAIN" show-ref --verify --quiet "refs/remotes/origin/$1"; then printf 'origin/%s\n' "$1"; return 0; fi
+  git -C "$FB_MAIN" rev-parse --verify --quiet "$1^{commit}" >/dev/null && { printf '%s\n' "$1"; return 0; }
+  return 1
+}
+
 # run_base: where a new run branch starts: FLOWBENCH_BASE (HEAD = the current commit), else
 # the default branch, local when it exists, else origin/<default>.
 run_base() {
@@ -395,10 +430,22 @@ run_base() {
   b="$(config_or FLOWBENCH_BASE "")"
   [ "$b" = HEAD ] && { printf 'HEAD\n'; return 0; }
   [ -n "$b" ] || b="$(default_branch)" || return 1
-  if git -C "$FB_MAIN" show-ref --verify --quiet "refs/heads/$b"; then printf '%s\n' "$b"; return 0; fi
-  if git -C "$FB_MAIN" show-ref --verify --quiet "refs/remotes/origin/$b"; then printf 'origin/%s\n' "$b"; return 0; fi
-  git -C "$FB_MAIN" rev-parse --verify --quiet "$b^{commit}" >/dev/null && { printf '%s\n' "$b"; return 0; }
-  return 1
+  base_ref "$b"
+}
+
+# wt_base: where a new run's own worktree starts: FLOWBENCH_BASE when it names a branch, else
+# the main checkout's HEAD (the commit the app dressed). When the main checkout is on a run
+# branch (flowbench/*, left there by a run started without --worktree), the default branch
+# instead, so a run never starts from another run's work.
+wt_base() {
+  local b
+  b="$(config_or FLOWBENCH_BASE "")"
+  [ "$b" = HEAD ] && b=""
+  case "$(current_branch)" in
+    flowbench/*) [ -n "$b" ] || b="$(default_branch)" || return 1 ;;
+    *) [ -n "$b" ] || { printf 'HEAD\n'; return 0; } ;;
+  esac
+  base_ref "$b"
 }
 
 # same_harness <rev>: <rev> has the same .flowbench/ tree and lock as HEAD.
@@ -414,12 +461,31 @@ same_harness() {
     "$(git -C "$FB_MAIN" ls-tree --full-tree "$b" -- .flowbench "$FB_LOCK_REL" 2>/dev/null)" ]
 }
 
+# native_path <path>: as the caller's tools want it (C:/... on Git Bash, which they cannot map).
+native_path() {
+  if [ "$FB_WINDOWS" -eq 1 ] && command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi
+}
+
+# ensure_run_worktree <rel> <branch>: the run's worktree exists (made again from its branch
+# when someone removed it).
+ensure_run_worktree() {
+  local wt="$FB_MAIN/$1"
+  [ -e "$wt/.git" ] && return 0
+  git -C "$FB_MAIN" worktree prune >/dev/null 2>&1
+  mkdir -p "$(dirname "$wt")"
+  git -C "$FB_MAIN" worktree add -q "$wt" "$2" >&2 || {
+    printf 'fb.sh: cannot make the run worktree %s again from branch %s. Fix the git error above, then run this again.\n' "$1" "$2" >&2
+    exit 1
+  }
+}
+
 cmd_run_start() {
-  local use="usage: fb.sh run-start <command> [--new | --resume <id>]"
-  local command="" new=0 resume=""
+  local use="usage: fb.sh run-start <command> [--new | --resume <id>] [--worktree]"
+  local command="" new=0 resume="" wtmode=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --new) new=1; shift ;;
+      --worktree) wtmode=1; shift ;;
       --resume) [ $# -ge 2 ] && [ -n "$2" ] || die "--resume needs a run id. $use"
                 resume="$2"; shift 2 ;;
       -*) die "Unknown option \"$1\". $use" ;;
@@ -431,10 +497,10 @@ cmd_run_start() {
   need_key "$command"
   [ "$new" -eq 1 ] && [ -n "$resume" ] && die "Give --new or --resume, not both. $use"
   mkdir -p "$FB_RUNS" || die "Cannot create $FB_RUNS."
-  local use_branch=0 br
+  local use_branch=0 br w
   if [ "$(config_or FLOWBENCH_BRANCH on)" != off ] && in_git; then use_branch=1; fi
   if [ "$new" -eq 0 ]; then
-    local d last="" best="" o
+    local d last="" best="" o top inrun=0
     if [ -n "$resume" ]; then
       # --resume <id>: that run, or nothing (no dirty-tree check, as for any resume)
       if ! valid_key "$resume" || [ ! -f "$FB_RUNS/$resume/run.env" ]; then
@@ -449,9 +515,17 @@ cmd_run_start() {
       fi
       last="$resume"
     else
+      # a run with its own worktree is resumed only from that worktree (or with --resume);
+      # inside a run's worktree, or with --worktree, no run without one is
+      top="$(phys "$FB_TOP")"
+      case "$top/" in "$(phys "$FB_MAIN")/.work/run-wt/"*) inrun=1 ;; esac
       for d in "$FB_RUNS"/*; do
         [ -f "$d/run.env" ] || continue
         [ "$(env_value "$d/run.env" command)" = "$command" ] || continue
+        w="$(env_value "$d/run.env" worktree 2>/dev/null)"
+        if [ -n "$w" ]; then [ "$(phys "$FB_MAIN/$w")" = "$top" ] || continue
+        elif [ "$inrun" -eq 1 ] || [ "$wtmode" -eq 1 ]; then continue
+        fi
         run_finished "$d" "$command" && continue
         o="$(run_order "$(basename "$d")" "$command")"
         if [ -z "$last" ] || [[ "$o" > "$best" ]] || [ "$o" = "$best" ]; then last="$(basename "$d")"; best="$o"; fi
@@ -459,7 +533,13 @@ cmd_run_start() {
     fi
     if [ -n "$last" ]; then
       br="$(env_value "$FB_RUNS/$last/run.env" branch 2>/dev/null)"
-      if [ "$use_branch" -eq 1 ] && [ -n "$br" ]; then
+      w="$(env_value "$FB_RUNS/$last/run.env" worktree 2>/dev/null)"
+      if [ -n "$w" ]; then
+        # its own worktree: nothing changes in the main checkout
+        ensure_run_worktree "$w" "$br"
+        printf 'BRANCH %s\n' "$br"
+        printf 'DIR %s\n' "$(native_path "$FB_MAIN/$w")"
+      elif [ "$use_branch" -eq 1 ] && [ -n "$br" ]; then
         if [ "$(current_branch)" != "$br" ]; then
           git -C "$FB_MAIN" checkout -q "$br" >&2 || {
             printf 'fb.sh: cannot check out the run branch %s in %s. Commit or stash your changes, then run this again.\n' "$br" "$FB_MAIN" >&2
@@ -471,27 +551,36 @@ cmd_run_start() {
       printf 'RESUME %s\n' "$last"; return 0
     fi
   fi
-  # a new run commits whatever the checkout holds, so it starts only from a clean tree
-  if in_git; then
-    local dirty nd
-    dirty="$(git -C "$FB_MAIN" status --porcelain --untracked-files=all 2>/dev/null | cut -c4-)"
-    if [ -n "$dirty" ]; then
-      nd="$(printf '%s\n' "$dirty" | wc -l | tr -d ' ')"
-      printf 'fb.sh: %s has %s uncommitted change%s (%s%s). A run commits everything in the checkout, so it would carry them onto its branch. Commit them, or stash them (git stash -u), then run this again.\n' \
-        "$FB_MAIN" "$nd" "$([ "$nd" -gt 1 ] && printf s)" "$(printf '%s\n' "$dirty" | head -n 5 | tr '\n' ' ' | sed 's/ $//')" "$([ "$nd" -gt 5 ] && printf ', ...')" >&2
-      exit 1
-    fi
-  fi
   local from=""
-  if [ "$use_branch" -eq 1 ]; then
-    from="$(run_base)" || {
-      printf 'fb.sh: cannot tell which branch a run starts from: no origin/HEAD, no main or master. Add a line FLOWBENCH_DEFAULT_BRANCH=<name> to .flowbench/config.env (or FLOWBENCH_BASE=HEAD to start from the current commit).\n' >&2
+  if [ "$wtmode" -eq 1 ]; then
+    # its own worktree: the main checkout is left as it is, so its uncommitted changes do not matter
+    in_git || { printf 'fb.sh: %s is not a git repository, so a run cannot have its own worktree. Run it without --worktree.\n' "$FB_MAIN" >&2; exit 1; }
+    from="$(wt_base)" || {
+      printf 'fb.sh: %s is on a run branch (%s) and fb.sh cannot tell the default branch to start from: no origin/HEAD, no main or master. Check out your own branch there, or add a line FLOWBENCH_DEFAULT_BRANCH=<name> to .flowbench/config.env.\n' "$FB_MAIN" "$(current_branch)" >&2
       exit 1
     }
-    if [ "$from" != HEAD ] && ! same_harness "$from"; then
-      printf 'fb.sh: %s does not hold the harness this checkout has (.flowbench/ or %s differ), and a new run starts from %s. Commit the harness on %s first (merge it there), or set FLOWBENCH_BASE=HEAD in .flowbench/config.env to start from the current commit.\n' "$from" "$FB_LOCK_REL" "$from" "$from" >&2
-      exit 1
+  else
+    # a new run commits whatever the checkout holds, so it starts only from a clean tree
+    if in_git; then
+      local dirty nd
+      dirty="$(git -C "$FB_MAIN" status --porcelain --untracked-files=all 2>/dev/null | cut -c4-)"
+      if [ -n "$dirty" ]; then
+        nd="$(printf '%s\n' "$dirty" | wc -l | tr -d ' ')"
+        printf 'fb.sh: %s has %s uncommitted change%s (%s%s). A run commits everything in the checkout, so it would carry them onto its branch. Commit them, or stash them (git stash -u), then run this again.\n' \
+          "$FB_MAIN" "$nd" "$([ "$nd" -gt 1 ] && printf s)" "$(printf '%s\n' "$dirty" | head -n 5 | tr '\n' ' ' | sed 's/ $//')" "$([ "$nd" -gt 5 ] && printf ', ...')" >&2
+        exit 1
+      fi
     fi
+    if [ "$use_branch" -eq 1 ]; then
+      from="$(run_base)" || {
+        printf 'fb.sh: cannot tell which branch a run starts from: no origin/HEAD, no main or master. Add a line FLOWBENCH_DEFAULT_BRANCH=<name> to .flowbench/config.env (or FLOWBENCH_BASE=HEAD to start from the current commit).\n' >&2
+        exit 1
+      }
+    fi
+  fi
+  if [ -n "$from" ] && [ "$from" != HEAD ] && ! same_harness "$from"; then
+    printf 'fb.sh: %s does not hold the harness this checkout has (.flowbench/ or %s differ), and a new run starts from %s. Commit the harness on %s first (merge it there), or set FLOWBENCH_BASE=HEAD in .flowbench/config.env to start from the current commit.\n' "$from" "$FB_LOCK_REL" "$from" "$from" >&2
+    exit 1
   fi
   local base id n=1
   base="$command-$(date -u +%Y%m%d-%H%M%S)"
@@ -500,9 +589,20 @@ cmd_run_start() {
     n=$((n + 1)); id="$base-$n"
     [ "$n" -lt 1000 ] || die "Cannot create a run folder under $FB_RUNS."
   done
-  local dir="$FB_RUNS/$id"
+  local dir="$FB_RUNS/$id" wtrel="" sha cur
   br=""
-  if [ "$use_branch" -eq 1 ]; then
+  if [ "$wtmode" -eq 1 ]; then
+    br="flowbench/$id"; wtrel=".work/run-wt/$id"
+    # the commit, not the ref: a branch made from origin/<x> would track it
+    sha="$(git -C "$FB_MAIN" rev-parse --verify --quiet "$from^{commit}" 2>/dev/null)"
+    if [ "$from" = HEAD ]; then cur="$(current_branch)"; [ -n "$cur" ] && from="$cur"; fi
+    mkdir -p "$FB_MAIN/.work/run-wt"
+    if [ -z "$sha" ] || ! git -C "$FB_MAIN" worktree add -q -b "$br" "$FB_MAIN/$wtrel" "$sha" >&2; then
+      rm -rf "$dir"
+      printf 'fb.sh: cannot create the run worktree %s on branch %s in %s. Fix the git error above, then run this again.\n' "$wtrel" "$br" "$FB_MAIN" >&2
+      exit 1
+    fi
+  elif [ "$use_branch" -eq 1 ]; then
     br="flowbench/$id"
     git -C "$FB_MAIN" checkout -q --no-track -b "$br" "$from" >&2 || {
       rm -rf "$dir"
@@ -513,9 +613,11 @@ cmd_run_start() {
   mkdir -p "$dir/steps" "$dir/loops" "$dir/gates"
   printf 'command=%s\nstarted=%s\nkit=%s\n' "$command" "$(now)" "$FB_KIT_VERSION" >"$dir/run.env"
   [ -n "$br" ] && printf 'branch=%s\nbase=%s\n' "$br" "$from" >>"$dir/run.env"
+  [ -n "$wtrel" ] && printf 'worktree=%s\n' "$wtrel" >>"$dir/run.env"
   printf '# Run %s\n\n' "$id" >"$dir/log.md"
-  append_log "$dir" "run started (/$command)${br:+ on branch $br from $from}"
+  append_log "$dir" "run started (/$command)${br:+ on branch $br from $from}${wtrel:+ in $wtrel}"
   [ -n "$br" ] && printf 'BRANCH %s\n' "$br"
+  [ -n "$wtrel" ] && printf 'DIR %s\n' "$(native_path "$FB_MAIN/$wtrel")"
   printf 'RUN %s\n' "$id"
 }
 
@@ -859,16 +961,17 @@ cmd_commit() {
   [ $# -ge 2 ] || die "usage: fb.sh commit <run> \"<message>\""
   local dir msg="$2" sha
   dir="$(run_dir "$1")" || exit 2
+  use_run "$dir"
   [ -n "$msg" ] || die "Give a commit message."
-  in_git || die "$FB_MAIN is not a git repository, so there is nothing to commit to."
-  (cd "$FB_MAIN" && git add -A) >&2 || { printf 'fb.sh: git add failed in %s.\n' "$FB_MAIN" >&2; exit 1; }
-  if git -C "$FB_MAIN" diff --cached --quiet; then
+  in_git || die "$FB_CO is not a git repository, so there is nothing to commit to."
+  (cd "$FB_CO" && git add -A) >&2 || { printf 'fb.sh: git add failed in %s.\n' "$FB_CO" >&2; exit 1; }
+  if git -C "$FB_CO" diff --cached --quiet; then
     printf 'NOTHING TO COMMIT\n'; return 0
   fi
   # run files under .work/ stay out of the repo (gitignored); worktree agents read them with `fb.sh path`
   append_log "$dir" "COMMIT: $msg"
-  git -C "$FB_MAIN" commit -q -m "$msg" >&2 || { printf 'fb.sh: git commit failed in %s (see above).\n' "$FB_MAIN" >&2; exit 1; }
-  sha="$(git -C "$FB_MAIN" rev-parse HEAD)"
+  git -C "$FB_CO" commit -q -m "$msg" >&2 || { printf 'fb.sh: git commit failed in %s (see above).\n' "$FB_CO" >&2; exit 1; }
+  sha="$(git -C "$FB_CO" rev-parse HEAD)"
   printf 'COMMITTED %s\n' "$sha"
 }
 
@@ -876,26 +979,27 @@ cmd_integrate() {
   [ $# -ge 2 ] || die "usage: fb.sh integrate <run> <branch...>"
   local run="$1" dir b n=0 gd out
   dir="$(run_dir "$run")" || exit 2
+  use_run "$dir"
   shift
-  in_git || die "$FB_MAIN is not a git repository, so there is nothing to integrate."
-  [ -n "$(current_branch)" ] || die "The main checkout is not on a branch. Check out the run branch first."
-  gd="$(git -C "$FB_MAIN" rev-parse --absolute-git-dir 2>/dev/null || printf '%s/.git' "$FB_MAIN")"
+  in_git || die "$FB_CO is not a git repository, so there is nothing to integrate."
+  [ -n "$(current_branch)" ] || die "The run checkout $FB_CO is not on a branch. Check out the run branch first."
+  gd="$(git -C "$FB_CO" rev-parse --absolute-git-dir 2>/dev/null || printf '%s/.git' "$FB_CO")"
   out="$(tmpfile)"
   for b in "$@"; do
-    if ! git -C "$FB_MAIN" rev-parse --verify --quiet "$b^{commit}" >/dev/null; then
+    if ! git -C "$FB_CO" rev-parse --verify --quiet "$b^{commit}" >/dev/null; then
       printf 'fb.sh: there is no branch "%s" to integrate.\n' "$b" >&2
       append_log "$dir" "INTEGRATE FAILED $b (no such branch)"
       rm -f "$out"; printf 'INTEGRATE FAILED %s\n' "$b"; return 1
     fi
-    if git -C "$FB_MAIN" merge --no-ff --no-edit -q -m "flowbench $run: integrate $b" "$b" >"$out" 2>&1; then
+    if git -C "$FB_CO" merge --no-ff --no-edit -q -m "flowbench $run: integrate $b" "$b" >"$out" 2>&1; then
       n=$((n + 1))
       printf '%s\n' "$b" >>"$dir/integrated"
       append_log "$dir" "INTEGRATED $b"
       printf 'INTEGRATED %s\n' "$b"
     else
       cat "$out" >&2
-      git -C "$FB_MAIN" diff --name-only --diff-filter=U 2>/dev/null | sed 's/^/conflict in /'
-      [ -f "$gd/MERGE_HEAD" ] && git -C "$FB_MAIN" merge --abort >/dev/null 2>&1
+      git -C "$FB_CO" diff --name-only --diff-filter=U 2>/dev/null | sed 's/^/conflict in /'
+      [ -f "$gd/MERGE_HEAD" ] && git -C "$FB_CO" merge --abort >/dev/null 2>&1
       append_log "$dir" "CONFLICT $b (merge aborted)"
       rm -f "$out"
       printf 'CONFLICT %s\n' "$b"
@@ -917,6 +1021,7 @@ run_cmd() {
   [ $# -ge 3 ] || die "$use"
   local run="$1" dir key="$2" timeout="" stdout="" rel
   dir="$(run_dir "$run")" || exit 2
+  use_run "$dir"
   need_key "$key"
   shift 2
   while [ $# -gt 0 ]; do
@@ -1045,14 +1150,15 @@ report_of() {
 # Runs one instance through the launcher; writes "<sdir>/report" with its REPORT line.
 dispatch_one() {
   local dir="$1" run="$2" key="$3" inst="$4" agent="$5" pf="$6" sdir="$7" resume="$8" timeout="$9" target="${10}"
-  local launcher="$FB_DIR/targets/$target/launch.sh" ws cwd="$FB_MAIN" wt br seq rc pid wd="" mark
+  local launcher="$FB_DIR/targets/$target/launch.sh" ws cwd="$FB_CO" wt br seq rc pid wd="" mark
   ws="$(bash "$launcher" --info "$agent" 2>/dev/null | awk -F= '$1 == "workspace" { print $2 }')"
   if [ "$ws" = worktree ] && [ "$resume" -eq 0 ]; then
     seq=1
     while [ -e "$FB_MAIN/.work/wt/$run/$key-$seq" ] || git -C "$FB_MAIN" show-ref --verify --quiet "refs/heads/flowbench/$run-$key-$seq"; do seq=$((seq + 1)); done
     wt="$FB_MAIN/.work/wt/$run/$key-$seq"; br="flowbench/$run-$key-$seq"
     mkdir -p "$(dirname "$wt")"
-    if ! git -C "$FB_MAIN" worktree add -q -b "$br" "$wt" HEAD >"$sdir/worktree.log" 2>&1; then
+    # from the run branch's HEAD: the run checkout's
+    if ! git -C "$FB_CO" worktree add -q -b "$br" "$wt" HEAD >"$sdir/worktree.log" 2>&1; then
       printf 'REPORT %s BLOCKED cannot create a git worktree for it (see %s)\n' "$inst" "${sdir#"$FB_MAIN/"}/worktree.log" >"$sdir/report"; return 0
     fi
     printf '%s\n' "$wt" >"$sdir/cwd"
@@ -1101,6 +1207,7 @@ cmd_dispatch() {
   [ $# -ge 4 ] || die "$use"
   local run="$1" key="$2" agent="$3" job="$4" dir each="" match="" max=1 first=0 item="" lines="" answer="" has_answer=0 timeout="" rel
   dir="$(run_dir "$run")" || exit 2
+  use_run "$dir"
   need_key "$key"; need_key "$agent"
   shift 4
   while [ $# -gt 0 ]; do

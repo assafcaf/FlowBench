@@ -13,7 +13,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { messageHint, stepTime } from '../../src/runs/RunPage';
-import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
+import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
 import { abandonRun, answerItem, launch, listFolders, messageRun, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
 import type { Talk } from '../../src/runs/api';
@@ -423,7 +423,11 @@ describe('Run dialog', () => {
     expect(folderState(f({}), h)).toEqual({ icon: 'add', text: 'Not dressed · will dress', ok: true });
     expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' } }), h)).toMatchObject({ icon: 'check', text: 'Dressed with this harness', ok: true });
     expect(folderState(f({ harness: { name: 'feature', version: '0.0.9', hash: 'old' } }), h)).toMatchObject({ text: 'Dressed with 0.0.9 · will update', ok: true });
-    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you' } }), h)).toMatchObject({ ok: false, text: expect.stringContaining('Run r1 isn\'t finished') });
+    // unfinished runs here do not stop a new one (each run has its own worktree): the row says how many
+    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 2 } }), h)).toEqual({ icon: 'check', text: 'Dressed with this harness · 2 runs open here', ok: true });
+    expect(folderState(f({ open: { rid: 'x-r1', runId: 'r1', state: 'running', count: 1 } }), h)).toMatchObject({ text: 'Not dressed · will dress · 1 run open here', ok: true });
+    // a checkout left on a run's branch cannot take a dress commit
+    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · fix: check out your own branch there' });
     expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository · fix: run git init there' });
     expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x” · fix: remove it on Dress' });
     // dirty files are not a row state (Check names them)
@@ -504,6 +508,12 @@ describe('Ready to run', () => {
     expect(readyRows([folder({ harness: { name: 'other', version: '1' } })], doc)).toEqual([]);
     expect(readyRows([folder({ commands: [{ command: '/x', skill: 'x', workflow: 'gone', workflowName: 'Gone', inputs: [] }] })], doc)).toEqual([]);
     expect(readyRows([folder({})], undefined)).toEqual([]);
+  });
+  it('a repo with unfinished runs is still ready: Run starts another beside them, and the row counts them', () => {
+    const busy = folder({ open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 3 } });
+    expect(readyRows([busy], doc).map((r) => r.command)).toEqual(['/go']);
+    expect(openNote(busy)).toBe('3 runs open here');
+    expect(openNote(folder({}))).toBeUndefined();
   });
 });
 

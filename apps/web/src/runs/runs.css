@@ -82,6 +82,19 @@
 .fb-rlog .x-ok { display: inline-flex; vertical-align: -2px; }
 .fb-rlog .x-ok.is-done { color: var(--done-fg); }
 .fb-rlog .x-ok.is-failed { color: var(--failed-fg); }
+.fb-rlog .is-event .x-body { font: var(--text-label); color: var(--fg); }
+.fb-rlog .x-mk { display: inline-flex; vertical-align: -2px; }
+.fb-rlog .x-mk.is-done { color: var(--done-fg); }
+.fb-rlog .x-mk.is-failed, .fb-rlog .x-fail { color: var(--failed-fg); }
+.fb-rlog .x-mk.is-needs-you { color: var(--needs-fg); }
+.fb-rlog .x-mk.is-neutral { color: var(--fg-3); }
+.fb-rlog .x-acts { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.fb-rlog .x-acts:hover { color: var(--fg); }
+.fb-rlog .x-acts .x-fail { display: inline-flex; align-items: center; gap: 2px; }
+.fb-rlog .x-alist { list-style: none; margin: var(--sp-1) 0 0; padding: 0 0 0 var(--sp-5); display: flex; flex-direction: column; gap: 2px; font-family: var(--mono); }
+.fb-rlog .x-car { transition: transform .15s; }
+.fb-rlog .x-acts[aria-expanded="true"] .x-car { transform: rotate(90deg); }
+.fb-rlog .x-alist li { overflow-wrap: anywhere; }
 .fb-rlog .x-notice { color: var(--fg-3); font: var(--text-caption); }
 .fb-rlog .is-you .x-body { color: var(--fg); }
 
@@ -282,18 +295,6 @@
 .fb-ready .x-d { grid-column: 1; font: var(--text-caption); color: var(--fg-2); }
 .fb-ready .x-row > .fb-btn, .fb-ready .x-row > button { grid-column: 2; grid-row: 1 / span 2; }
 
-/* the transcript, one voice at a time: the orchestrator or one agent it started */
-.fb-rtrans { display: flex; flex-direction: column; gap: var(--sp-3); }
-.fb-rtrans .x-voices { display: flex; gap: var(--sp-1); overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
-.fb-rtrans .x-voice { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; height: var(--h-md); padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--fg-2); font: var(--text-caption); cursor: pointer; }
-.fb-rtrans .x-voice.is-on { background: var(--bg-selected); border-color: var(--line-strong); color: var(--fg); }
-.fb-rtrans .x-voice .x-g { display: inline-flex; }
-.fb-rtrans .x-voice .x-g.is-running { color: var(--running-fg); }
-.fb-rtrans .x-voice .x-g.is-done { color: var(--done-fg); }
-.fb-rtrans .x-voice .x-g.is-failed { color: var(--failed-fg); }
-.fb-rtrans .x-voice .x-g.is-needs { color: var(--needs-fg); }
-.fb-rtrans .x-asked { margin: 0; font: var(--text-caption); color: var(--fg-2); }
-.fb-rlog .x-open { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; font: inherit; color: var(--fg); cursor: pointer; text-align: left; }
 /* Message the run: talk to it at any time */
 .fb-rmsg { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-4); }
 .fb-rmsg .x-l { font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-2); }
@@ -340,6 +341,37 @@
   .fb-run.has-talk { padding-right: var(--sp-8); }
   .fb-talk { width: 100%; }
 }
+/* the transcript, one voice at a time: who spoke (by step) beside what they said */
+.fb-rtrans { display: flex; flex-direction: column; gap: var(--sp-3); }
+.fb-rtrans.is-split { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: var(--sp-5); align-items: start; }
+.fb-rtrans .x-who { position: sticky; top: var(--sp-3); max-height: calc(100vh - 120px); overflow-y: auto; }
+.fb-rtrans .x-who ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.fb-rtrans .x-group { margin-top: var(--sp-3); }
+.fb-rtrans .x-gh { margin: 0 0 2px; padding: 0 var(--sp-2); display: flex; flex-direction: column; }
+.fb-rtrans .x-gn { font: var(--text-label); color: var(--fg-2); }
+.fb-rtrans .x-gw { display: inline-flex; align-items: center; gap: 4px; font: var(--text-caption); color: var(--fg-3); }
+.fb-rtrans .x-voice { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--h-md); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md, 6px); background: none; color: var(--fg); font: var(--text-body); text-align: left; cursor: pointer; }
+.fb-rtrans .x-voice:hover { background: var(--bg-hover, var(--bg-selected)); }
+.fb-rtrans .x-voice.is-on { background: var(--bg-selected); }
+.fb-rtrans .x-voice .x-g { display: inline-flex; flex: none; color: var(--fg-3); }
+.fb-rtrans .x-voice .x-g.is-running { color: var(--running-fg); }
+.fb-rtrans .x-voice .x-g.is-done { color: var(--done-fg); }
+.fb-rtrans .x-voice .x-g.is-failed { color: var(--failed-fg); }
+.fb-rtrans .x-voice .x-g.is-needs { color: var(--needs-fg); }
+.fb-rtrans .x-vn { flex: none; font-variant-numeric: tabular-nums; }
+.fb-rtrans .x-vt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-caption); color: var(--fg-2); }
+.fb-rtrans .x-more { display: inline-flex; align-items: center; gap: var(--sp-1); min-height: var(--h-md); padding: 0 var(--sp-2); border: 0; background: none; font: var(--text-caption); color: var(--fg-2); cursor: pointer; }
+.fb-rtrans .x-pick { display: none; }
+.fb-rtrans .x-pick select { width: 100%; height: var(--h-lg); font: var(--text-body); }
+.fb-rtrans .x-log { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.fb-rtrans .x-asked { margin: 0; font: var(--text-caption); color: var(--fg-2); }
+.fb-rtrans .x-an { display: inline-flex; align-items: center; gap: 4px; font: var(--text-label); color: var(--fg); }
+@media (max-width: 760px) {
+  .fb-rtrans.is-split { display: flex; flex-direction: column; }
+  .fb-rtrans .x-who { display: none; }
+  .fb-rtrans .x-pick { display: block; }
+}
+.fb-rlog .x-open { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; font: inherit; color: var(--fg); cursor: pointer; text-align: left; }
 
 /* ───── Run history: search, day groups, a row's ⋯, Delete (docs/runs-history.md) ───── */
 .fb-rfind { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 var(--sp-4); flex-wrap: wrap; }

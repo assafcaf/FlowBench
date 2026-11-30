@@ -8,15 +8,15 @@
 
 /* repositories: one row each, name left, its one state (glyph + words) right */
 .fb-launch .x-folders { display: flex; flex-direction: column; max-height: 232px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
-.fb-launch .x-folder { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--h-lg); padding: var(--sp-2) var(--sp-3); border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.fb-launch .x-folder { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-height: var(--h-lg); padding: var(--sp-2) var(--sp-3); border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .fb-launch .x-folder + .x-folder { border-top: 1px solid var(--line); }
 .fb-launch .x-folder:hover:not(:disabled) { background: var(--bg-hover); }
 .fb-launch .x-folder.is-on { background: var(--bg-selected); box-shadow: inset 2px 0 0 var(--fg); }
 .fb-launch .x-folder:disabled { cursor: not-allowed; }
 .fb-launch .x-folder.is-no .x-n { color: var(--fg-2); }
-.fb-launch .x-folder .x-n { display: inline-flex; align-items: baseline; gap: var(--sp-2); font-weight: var(--fw-medium); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-launch .x-folder .x-n { display: inline-flex; flex: none; max-width: 100%; align-items: baseline; gap: var(--sp-2); font-weight: var(--fw-medium); min-width: 0; overflow-wrap: anywhere; }
 .fb-launch .x-folder .x-rec { font: var(--text-caption); color: var(--fg-3); font-weight: var(--fw-regular); }
-.fb-launch .x-folder .x-d { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-caption); color: var(--fg-2); text-align: right; }
+.fb-launch .x-folder .x-d { margin-left: auto; flex: 0 1 auto; min-width: 0; display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-caption); color: var(--fg-2); text-align: left; overflow-wrap: anywhere; }
 .fb-launch .x-folder .x-dg { flex: none; color: var(--fg-3); }
 .fb-launch .x-folder.is-no .x-dg { color: var(--failed-fg); }
 .fb-launch .x-foot { margin: calc(-1 * var(--sp-2)) 0 0; font: var(--text-caption); color: var(--fg-3); }

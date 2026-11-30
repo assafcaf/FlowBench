@@ -96,3 +96,46 @@ export const voiceName = (l: Lane): string => {
   const n = l.key.match(/\.(\d+)$/)?.[1];
   return n ? `${l.who} · ${n}` : l.who;
 };
+
+/** The agents of one step in the transcript's list: its name, the agent when they all share one, its voices. */
+export interface VoiceGroup {
+  key: string; // the step key: "<wf>.<step>"
+  name: string; // the step's name ("Implement")
+  who?: string; // the one agent all its voices share
+  voices: Voice[];
+}
+
+/** The step a lane works for: `<wf>.<step>` of an item or a check key. */
+export const stepKeyOf = (key: string): string => key.split('.').slice(0, 2).join('.');
+
+/**
+ * The agents grouped by the step they work for, in the order the steps started: a fan-out is one
+ * group of many items, not many chips side by side. Voices with no lane (a replaced try) go last.
+ */
+export function voiceGroups(voices: Voice[], steps: Array<{ key: string; name: string }>): VoiceGroup[] {
+  const groups: VoiceGroup[] = [];
+  for (const v of voices) {
+    if (!v.id) continue;
+    const key = v.lane ? stepKeyOf(v.lane.key) : '';
+    let g = groups.find((x) => x.key === key);
+    if (!g) {
+      g = { key, name: key ? (steps.find((s) => s.key === key)?.name ?? key.split('.')[1]!) : 'Earlier tries', voices: [] };
+      groups.push(g);
+    }
+    g.voices.push(v);
+  }
+  for (const g of groups) {
+    const who = g.voices[0]?.lane?.who;
+    if (who && g.voices.every((v) => v.lane?.who === who)) g.who = who;
+  }
+  return groups.sort((a, b) => Number(!a.key) - Number(!b.key));
+}
+
+/** In a busy group (4 or more), finished voices fold away behind "n done": the ones at work stay in view. */
+export const FOLD_AT = 4;
+export function foldDone(g: VoiceGroup, keep: string): { shown: Voice[]; folded: Voice[] } {
+  if (g.voices.length < FOLD_AT) return { shown: g.voices, folded: [] };
+  const done = (v: Voice) => v.lane?.state === 'done' && v.id !== keep;
+  const folded = g.voices.filter(done);
+  return folded.length > 1 ? { shown: g.voices.filter((v) => !done(v)), folded } : { shown: g.voices, folded: [] };
+}

@@ -46,8 +46,9 @@ export interface NeedsItem {
 export interface RunSummary {
   rid: string;                 // `${hash6(folder)}-${runId}`, the app's id for the run
   runId: string;               // fb.sh's id
-  folder: string;              // absolute
+  folder: string;              // absolute: the repo
   folderName: string;          // basename
+  dir?: string;                // absolute: the run's own worktree (<folder>/.work/run-wt/<runId>); absent = it works in the repo's checkout
   command: string;             // "/feature"
   workflow: string;            // manifest workflow name: "Feature"
   branch?: string;
@@ -115,6 +116,7 @@ export interface TranscriptLine {
   kind: 'text' | 'tool' | 'notice' | 'you';
   text: string;                // text: one merged agent message; tool: its title; you: what was sent
   ok?: boolean;                // tool lines
+  tool?: string;               // tool lines: the tool's own name (Bash, Read, Edit, Agent…), to fold and word them
   lane?: string;               // the lane (Lane.id) of the agent that said or did it; absent = the orchestrator
   opens?: string;              // the orchestrator's Agent call: the lane whose transcript it started
   by?: string;                 // lines of an agent the orchestrator started: "implementer · 2" (its lane's agent and item)
@@ -160,10 +162,10 @@ export interface Talk {
 export type RunEvent =
   | { type: 'summary'; run: RunSummary }
   | { type: 'line'; rid: string; line: TranscriptLine }
-  /** The steps or the lanes of a run changed. */
-  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
   | { type: 'talk'; rid: string; talk: Talk }
   | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
+  /** The steps or the lanes of a run changed. */
+  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
   | { type: 'launch'; token: string; step: LaunchStep }
   /** The run was deleted. */
   | { type: 'removed'; rid: string };
@@ -194,7 +196,7 @@ export interface FolderInfo {
   recent?: true;               // in runs.recent[project]
   git: { repo: boolean; branch?: string; dirty: number };
   harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
-  open?: { rid: string; runId: string; state: RunState };       // an unfinished run here (a new one would branch off it)
+  open?: { rid: string; runId: string; state: RunState; count: number };  // the newest unfinished run here, and how many there are (a new run still starts: each has its own worktree)
   commands: Array<{ command: string; skill: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;
 }
 
@@ -203,7 +205,11 @@ export interface RunRecord {
   v: 1;
   rid: string;
   runId: string;
+  /** The repo: grouping, Ready to run, the folder list. */
   folder: string;
+  /** The run's own worktree, where its turns work (cwd) and its files are read. Absent on records
+   *  from before run worktrees: they work in `folder`. */
+  dir?: string;
   command: string;
   skill: string;
   workflowId: string;
@@ -223,8 +229,6 @@ export interface RunRecord {
   project?: string;
   version?: number;
   harnessHash?: string;
-  /** Agents the orchestrator started with its Agent tool, as seen live over ACP (newest last, at most 200). */
-  lanes?: Lane[];
   /** The trigger's inputs as given (each cut at 8 KB): the title, search, and Restart reuse them. */
   inputs?: Record<string, string>;
   title?: string;
@@ -233,6 +237,8 @@ export interface RunRecord {
   restartedAs?: string;
   /** Side talks about this run (their lines are in `<rid>.talk-<id>.ndjson`). */
   talks?: Array<Omit<Talk, 'working' | 'permission'> & { sessionId?: string; sessionKey?: { agent: string; model?: string; cwd: string; instructions: string } }>;
+  /** Agents the orchestrator started with its Agent tool, as seen live over ACP (newest last, at most 200). */
+  lanes?: Lane[];
 }
 
 /** `GET /runs/<rid>/file?path=<folder>` for a folder inside the run's folder (application/json). A file answers text/plain. */

@@ -15,8 +15,8 @@ import { NeedsCard, needDomId } from './NeedsCard';
 import { RunGraph } from './RunGraph';
 import { DeleteDialog, RestartDialog } from './RunActions';
 import { runName } from './history';
-import { Transcript, VOICE_EVENT } from './Transcript';
 import { TalkPanel } from './TalkPanel';
+import { Transcript, VOICE_EVENT } from './Transcript';
 import type { RunWithVersion } from './graph';
 import { useNow } from './RunsPage';
 import { closeView, loadView, useRuns } from './store';
@@ -334,7 +334,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
         {tab === 'transcript' ? (
           <>
             {isFinished(run.state) ? null : <RunMessage rid={rid} state={run.state} />}
-            <Transcript lines={view.lines} lanes={run.lanes} />
+            <Transcript lines={view.lines} lanes={run.lanes} steps={run.steps} />
           </>
         ) : (
           <Files files={run.files} onOpen={setFile} />

@@ -12,7 +12,7 @@ export type StudioEvent =
   | { type: 'session'; id: string; agent: string; model?: string; cwd: string; instructions: string; resumed: boolean }
   /** `parent`: the Agent call whose subagent said it (claude-agent-acp's parentToolUseId); absent = the session's own agent. */
   | { type: 'text'; text: string; parent?: string }
-  | { type: 'tool'; id: string; name: string; ok: boolean; parent?: string; did?: string; error?: string; errors?: number; warnings?: number; valid?: boolean; kind?: string; running?: boolean }
+  | { type: 'tool'; id: string; name: string; ok: boolean; parent?: string; did?: string; error?: string; errors?: number; warnings?: number; valid?: boolean; kind?: string; tool?: string; running?: boolean }
   | { type: 'doc'; doc: WorkflowFile }
   /** The agent asks before a tool runs; answer with POST /permission. */
   | { type: 'permission'; id: string; title: string; kind?: string; options: PermissionOptionView[] }

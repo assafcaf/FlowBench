@@ -18,6 +18,9 @@ h1, h2, h3, h4 { margin: 0; font-weight: var(--fw-strong); }
 .fb-side { position: relative; z-index: 50; }
 .fb-side.is-rail { overflow: visible; }
 .fb-side.is-rail .fb-pswitch .x-menu { right: auto; width: 240px; }
+/* the project menu fits the sidebar when it is open, and scrolls in a short window */
+.fb-side:not(.is-rail) .fb-pswitch .x-menu { min-width: 0; }
+.fb-pswitch .x-menu { max-height: calc(100vh - 64px); overflow-y: auto; }
 .fb-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .fb-content { flex: 1; min-height: 0; overflow: auto; position: relative; }
 

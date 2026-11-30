@@ -219,7 +219,7 @@ export interface RunFolder {
   open?: { rid: string; runId: string; state: RunState; count: number }; // the newest unfinished run here and how many: a new run still starts (each has its own worktree)
   commands: FolderCommand[];
   recent?: true; // in runs.recent[project]
-  git: { repo: boolean; branch?: string; dirty: number };
+  git: { repo: boolean; branch?: string; dirty: number; base?: string }; // base: the default branch, when the checkout is on a run branch
 }
 /** `GET /runs/folders` rows (design-2 §4.1 calls them FolderInfo). */
 export type FolderInfo = RunFolder;
@@ -286,6 +286,9 @@ export const applyTalkAction = async (rid: string, tid: string, action: string, 
 export const stopTalk = async (rid: string, tid: string, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/talks/${enc(tid)}/stop`, post(), f);
 };
+/** A repo row's fix in the Run dialog: `switch` checks out the default branch, `undress` removes the other harness and commits that. */
+export const fixFolder = async (folder: string, action: 'switch' | 'undress', f: Fetch = fetch): Promise<string> =>
+  (await call<{ text: string }>('/folders/fix', post({ folder, action }), f)).text;
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
 export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string }, f: Fetch = fetch): Promise<LaunchPlan> =>
   (await call<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;

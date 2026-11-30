@@ -7,7 +7,7 @@ import { href, inProject, isEditable, parseLocation, parseRoute, runHref, runsHr
 import { RUN_STATE, STEP_STATUS, duration, stepWord, triesWord } from '../../src/runs/words';
 import { createNotifier, endPlan, notifyPlan, openHref, type Where } from '../../src/runs/notify';
 import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, projectOpen, projectRuns, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
-import { FOLD_LINES, SAY_WHAT, cardView, checkAnswer, inlinePath, isLong, pastOf } from '../../src/runs/NeedsCard';
+import { SAY_WHAT, cardView, checkAnswer, pastOf } from '../../src/runs/NeedsCard';
 import { readyRows, rowLine, workflowsOf } from '../../src/runs/RunsPage';
 import type { WorkflowFile } from '@flowbench/schema';
 import { readFileSync } from 'node:fs';
@@ -281,13 +281,6 @@ describe('NeedsCard view', () => {
   it('one primary per view: a card that is not the first has no primary', () => {
     expect(cardView(gate(), now, false).buttons.some((b) => b.primary)).toBe(false);
   });
-  it('evidence: the first file inline, a folder by its first file, folded past 20 lines', () => {
-    expect(inlinePath('a/design.md', { dir: false, text: '# x' })).toBe('a/design.md');
-    expect(inlinePath('a/changes', { dir: true, files: [{ path: 'a/changes/1.md', size: 3, mtime: '' }] })).toBe('a/changes/1.md');
-    expect(inlinePath('a/changes', { dir: true, files: [] })).toBeUndefined();
-    expect(isLong(Array(FOLD_LINES).fill('l').join('\n') + '\n')).toBe(false);
-    expect(isLong(Array(FOLD_LINES + 1).fill('l').join('\n'))).toBe(true);
-  });
   it('a required comment: pressing without one asks for it', () => {
     expect(checkAnswer({ needsComment: true }, '  ')).toBe(SAY_WHAT);
     expect(checkAnswer({ needsComment: true }, 'tighten §3')).toBeUndefined();
@@ -428,9 +421,10 @@ describe('Run dialog', () => {
     expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 2 } }), h)).toEqual({ icon: 'check', text: 'Dressed with this harness · 2 runs open here', ok: true });
     expect(folderState(f({ open: { rid: 'x-r1', runId: 'r1', state: 'running', count: 1 } }), h)).toMatchObject({ text: 'Not dressed · will dress · 1 run open here', ok: true });
     // a checkout left on a run's branch cannot take a dress commit
-    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · fix: check out your own branch there' });
+    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0, base: 'main' } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · a new run starts from your own branch', fix: { label: 'Switch to main', action: 'switch' } });
+    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 2 } }), h).fix).toBeUndefined();
     expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository · fix: run git init there' });
-    expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x” · fix: remove it on Dress' });
+    expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x”', fix: { label: 'Remove “x”', action: 'undress' } });
     // dirty files are not a row state (Check names them)
     expect(folderState(f({ git: { repo: true, branch: 'main', dirty: 3 } }), h).ok).toBe(true);
     const order = folderOrder([f({ name: 'c' }), f({ name: 'b', git: { repo: false, dirty: 0 } }), f({ name: 'a' }), f({ name: 'z', recent: true })], (x) => folderState(x, h).ok);

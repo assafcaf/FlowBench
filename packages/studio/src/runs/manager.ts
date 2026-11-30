@@ -18,7 +18,7 @@ import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } fr
 import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
-import { gitInfo } from './git.js';
+import { defaultBranch, gitInfo, isRunBranch } from './git.js';
 import { deleteOnDisk, deletePlan, isEmptyQuery, keepInputs, matchRun, number, parseQuery, readInputs, runTitle, type DeleteResult } from './history.js';
 import type { DeletePlan, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
 
@@ -310,7 +310,7 @@ export function createRunManager(o: RunManagerOptions) {
         name: basename(path),
         dressed: !!m,
         ...(recent.includes(path) ? { recent: true as const } : {}),
-        git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length },
+        git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length, ...(isRunBranch(g.branch) ? { base: defaultBranch(path) ?? 'main' } : {}) },
         commands: [],
       };
       const open = openIn(path);

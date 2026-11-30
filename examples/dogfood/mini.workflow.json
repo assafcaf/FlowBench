@@ -1,0 +1,28 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": { "name": "mini", "version": "0.1.0", "description": "Write a note and ask a person to approve it." },
+  "params": [],
+  "library": {
+    "agents": [ { "name": "writer", "description": "Writes a short note", "system": "You write one short note of two sentences. Nothing else.", "model": "haiku", "tools": ["Read", "Write"] } ],
+    "skills": [], "rules": [],
+    "artifacts": [
+      { "name": "request", "description": "What the note is about", "format": "markdown" },
+      { "name": "note", "description": "The note", "format": "markdown", "path": ".work/runs/{run}/note.md" }
+    ],
+    "scripts": []
+  },
+  "workflows": [ { "id": "main", "name": "Mini", "description": "Write a note and approve it.",
+    "steps": [
+      { "id": "start", "kind": "trigger", "name": "Start", "on": "manual", "command": "mini", "outputs": [ { "name": "request", "artifact": "request" } ] },
+      { "id": "write", "kind": "agent", "name": "Write note", "agent": "writer", "task": "Write a two-sentence note about the request.", "inputs": [ { "name": "request", "artifact": "request" } ], "outputs": [ { "name": "note", "artifact": "note" } ] },
+      { "id": "ok", "kind": "gate", "name": "Approve note", "question": "Keep this note?", "inputs": [ { "name": "note", "artifact": "note" } ] },
+      { "id": "done", "kind": "end", "name": "Done", "result": "success", "inputs": [ { "name": "note", "artifact": "note" } ] }
+    ],
+    "connections": [
+      { "id": "c1", "kind": "handoff", "from": { "step": "start", "port": "request" }, "to": { "step": "write", "port": "request" } },
+      { "id": "c2", "kind": "handoff", "from": { "step": "write", "port": "note" }, "to": { "step": "ok", "port": "note" } },
+      { "id": "c3", "kind": "handoff", "from": { "step": "ok", "port": "approve" }, "to": { "step": "done", "port": "note" } },
+      { "id": "c4", "kind": "loop", "from": { "step": "ok", "port": "reject" }, "to": { "step": "write", "port": "request" }, "maxAttempts": 2 }
+    ] } ],
+  "root": "main"
+}

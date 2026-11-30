@@ -46,3 +46,16 @@ compile` and dressed onto a copy of this repository.
 | 13 | Quality gate scope | The check ran typecheck, lint and unit tests but not goldens or e2e; the reviewer then asked for e2e coverage. | Author-side: include `npm run golden` and `npm run e2e`; compiler-side: nothing. |
 | 14 | Entry vs orchestrator skill | The manifest's entry skill is `disable-model-invocation` (the slash command); a program that drives a run must use `workflows[].skill`. Easy to confuse; it was the review's blocker. | Name them `entrySkill` and `orchestratorSkill` in the manifest. |
 | 15 | Self-hosting | The repository's own dressed harness predates `fb.sh wait`, so its gates could not write a wait until it is re-dressed. Expected, but a dressed repo has no "your harness is older than the kit" hint. | `flowbench doctor` could compare the lock's kit version with the installed kit. |
+
+## Try it
+
+[mini.workflow.json](mini.workflow.json) is a tiny workflow to try runs with (an agent writes a
+two-sentence note, a gate asks you to keep it, reject loops back with your comment):
+
+```sh
+npm run flowbench -- compile examples/dogfood/mini.workflow.json --out .work/mini
+git init ../mini-repo && (cd ../mini-repo && git commit --allow-empty -m init)
+npm run flowbench -- dress .work/mini ../mini-repo --apply
+(cd ../mini-repo && git add -A && git commit -m harness)
+FLOWBENCH_READ_DIRS=../mini-repo npm run dev     # then Runs › Start a run › /mini
+```

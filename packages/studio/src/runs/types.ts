@@ -71,6 +71,8 @@ export interface RunSummary {
   n?: number;                  // #12: per project and workflow, in start order, never reused
   restartOf?: string;          // the rid this run restarts from scratch
   restartedAs?: string;        // the rid that restarted this one
+  continues?: string;          // the rid this run continues on a newer version (docs/runs-update.md)
+  continuedAs?: string;        // the rid that continues this one on a newer version
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
 }
 
@@ -192,6 +194,32 @@ export interface LaunchPlan {
   settings?: Array<{ name: string; description?: string }>;
   steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
+  /** Continue a run on this version (docs/runs-update.md): what carries over. */
+  update?: UpdatePlan;
+}
+
+/** A step of the old run, under the new version (carry.ts). */
+export interface CarryRow {
+  key: string;
+  name: string;
+  depth: number;
+  /** keep: carried over · again: done before, runs again · new: not in the old version · gone: had progress, not in the new version · todo: not done yet, as before */
+  fate: 'keep' | 'again' | 'new' | 'gone' | 'todo';
+  was?: StepStatus;
+  why?: string;
+  own?: true;
+  forced?: true;
+}
+
+/** What continuing a run on a new version does to its work (docs/runs-update.md). */
+export interface UpdatePlan {
+  from: { rid: string; runId: string; n?: number; version?: number };
+  rows: CarryRow[];
+  carried: number;             // state keys copied (steps, items)
+  startsAt?: string;           // the root step the new run does first
+  dirty: number;               // uncommitted files in the old run's checkout: they stay there
+  branch?: string;             // the old run's branch, merged into the new one
+  blocked?: string;            // why it cannot continue now
 }
 
 /** `GET /runs/folders` rows. */
@@ -242,6 +270,9 @@ export interface RunRecord {
   n?: number;
   restartOf?: string;
   restartedAs?: string;
+  /** Continue on a new version (docs/runs-update.md): the run this one continues, the run that continues this one. */
+  continues?: string;
+  continuedAs?: string;
   /** Side talks about this run (their lines are in `<rid>.talk-<id>.ndjson`). */
   talks?: Array<Omit<Talk, 'working' | 'permission'> & { sessionId?: string; sessionKey?: { agent: string; model?: string; cwd: string; instructions: string } }>;
   /** Agents the orchestrator started with its Agent tool, as seen live over ACP (newest last, at most 200). */

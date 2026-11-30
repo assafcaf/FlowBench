@@ -76,6 +76,8 @@ export interface RunSummary {
   n?: number; // #12: per project and workflow, never reused
   restartOf?: string; // the rid this run restarts from scratch
   restartedAs?: string; // the rid that restarted this one
+  continues?: string; // the rid this run continues on a newer version (docs/runs-update.md)
+  continuedAs?: string; // the rid that continues this one on a newer version
   match?: { where: string; text: string }; // a search: where a word matched, when not on the row
 }
 
@@ -140,6 +142,29 @@ export interface TranscriptLine {
   by?: string; // lines of an agent the orchestrator started: "implementer · 2"
 }
 
+/* ───────── docs/runs-update.md: continue a run on a new version ───────── */
+
+/** A step of the old run under the new version. keep: carried over · again: done before, runs again · new: not in the old version · gone: had progress, not in the new one · todo: not done yet. */
+export interface CarryRow {
+  key: string;
+  name: string;
+  depth: number;
+  fate: 'keep' | 'again' | 'new' | 'gone' | 'todo';
+  was?: StepStatus;
+  why?: string; // again: what changed in it, or "<step> changed"
+  own?: true; // the step itself changed: it may be kept anyway
+  forced?: true; // kept although it changed
+}
+export interface UpdatePlan {
+  from: { rid: string; runId: string; n?: number; version?: number };
+  rows: CarryRow[];
+  carried: number;
+  startsAt?: string;
+  dirty: number;
+  branch?: string;
+  blocked?: string;
+}
+
 /* ───────── design-2 §4.1: launch ───────── */
 
 export type LaunchStage = 'compile' | 'check' | 'dress' | 'commit' | 'preflight' | 'start';
@@ -158,6 +183,7 @@ export interface LaunchPlan {
   settings?: Array<{ name: string; description?: string }>;
   steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
+  update?: UpdatePlan;     // continue a run on this version: what carries over
 }
 
 /* ───────── Talks: a side conversation beside a run (its own session) ───────── */
@@ -305,7 +331,7 @@ export const stopTalk = async (rid: string, tid: string, f: Fetch = fetch): Prom
 export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init', f: Fetch = fetch): Promise<string> =>
   (await call<{ text: string }>('/folders/fix', post({ folder, action }), f)).text;
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
-export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string }, f: Fetch = fetch): Promise<LaunchPlan> =>
+export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string; continues?: string; force?: string[] }, f: Fetch = fetch): Promise<LaunchPlan> =>
   (await call<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
 
 /** What `POST /runs/launch` answered: started, stopped at a stage, or the repo changed (409, a new plan). */

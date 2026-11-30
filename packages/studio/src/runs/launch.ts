@@ -15,7 +15,12 @@ import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
 import { commitPaths, defaultBranch, git, gitInfo, isRunBranch, type GitInfo } from './git.js';
 import { NEEDS_CLAUDE, paramsFor, preflightArgs, RunError, type RunManager } from './manager.js';
-import type { LaunchPlan, LaunchStage, LaunchStep } from './types.js';
+import type { LaunchPlan, LaunchStage, LaunchStep, RunRecord, UpdatePlan } from './types.js';
+import { runDirOf } from './fb.js';
+import { readInputs } from './history.js';
+import { carryState, checkoutSide, mergeOldWork, readStateFiles, treeSide } from './update.js';
+import { planCarry, type CarryPlan } from './carry.js';
+import { LINE2, dirOf } from './manager.js';
 
 export const COMPILER_VERSION = '0.1.0';
 export const PLAN_TTL_MS = 10 * 60_000;
@@ -34,6 +39,10 @@ export interface LaunchBody {
   version?: number;
   doc: WorkflowFile;
   folder: string;
+  /** Continue this run (its rid) on the version sent (docs/runs-update.md); folder and workflow are the run's. */
+  continues?: string;
+  /** Step keys kept although they changed (the person's choice on the plan). */
+  force?: string[];
 }
 
 /** The commit message, as `commitCommand` in apps/web/src/export/commands.ts words it. */
@@ -50,7 +59,18 @@ export function launchBody(b: Record<string, unknown>): LaunchBody {
   if (version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 1)) throw new RunError(400, 'Send the saved version number.');
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new RunError(400, 'Send the saved version (doc).');
   if (typeof folder !== 'string' || !folder) throw new RunError(400, 'Pick a repository.');
-  return { ...(project !== undefined ? { project } : {}), workflow, ...(version !== undefined ? { version } : {}), doc: doc as WorkflowFile, folder };
+  const { continues, force } = b;
+  if (continues !== undefined && (typeof continues !== 'string' || !continues)) throw new RunError(400, 'Send the run to continue.');
+  if (force !== undefined && (!Array.isArray(force) || force.some((k) => typeof k !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(k)))) throw new RunError(400, 'Send the steps to keep as step keys.');
+  return {
+    ...(project !== undefined ? { project } : {}),
+    workflow,
+    ...(version !== undefined ? { version } : {}),
+    doc: doc as WorkflowFile,
+    folder,
+    ...(continues ? { continues } : {}),
+    ...(force?.length ? { force: [...new Set(force as string[])].sort() } : {}),
+  };
 }
 
 /** Every path a dress with `lock` writes: the files it owns, its merges, .gitignore, .gitattributes, base copies and the lock. */
@@ -77,6 +97,9 @@ interface Analysis {
   candidates: string[];
   /** Repo settings the person must give before preflight (config.env leaves them empty). */
   settings: string[];
+  /** Continue a run: the old run and what carries over. */
+  old?: RunRecord;
+  carry?: CarryPlan;
 }
 
 /** A repo setting's value as typed: one line, at most 1000 characters. */
@@ -239,13 +262,66 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     return finish(g, dp);
   }
 
+  /**
+   * A launch that continues a run on this version (docs/runs-update.md): the run's repo and
+   * workflow, the launch stages as for Run, and what carries over from the old run. The token also
+   * covers the carry, so what was confirmed is what is carried.
+   */
+  function analyseAll(body: LaunchBody): Analysis {
+    const a = analyseContinue(body);
+    // the token names the plan as asked too (project, version), so two asks of one repo never share it
+    a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, body.project ?? '', body.version ?? 0])).digest('hex');
+    return a;
+  }
+
+  function analyseContinue(body: LaunchBody): Analysis {
+    if (!body.continues) return analyse(body);
+    const old = runs.record(body.continues);
+    const b = { ...body, folder: old.folder, workflow: old.workflowId };
+    const a = analyse(b);
+    a.body = b;
+    a.old = old;
+    const oldRunDir = runDirOf(old.folder, old.runId);
+    const u: UpdatePlan = { from: { rid: old.rid, runId: old.runId, ...(old.n ? { n: old.n } : {}), ...(old.version !== undefined ? { version: old.version } : {}) }, rows: [], carried: 0, dirty: 0 };
+    const block = (t: string) => {
+      u.blocked ??= t;
+    };
+    const ended = existsSync(join(oldRunDir, 'abandoned')) || /Run finished:/.test(existsSync(join(oldRunDir, 'log.md')) ? readFileSync(join(oldRunDir, 'log.md'), 'utf8') : '');
+    if (runs.working(old.rid)) block('The run is working. Stop it first: the new run picks up from where it stopped.');
+    else if (ended) block('The run is finished. Start a new run instead.');
+    else if (old.continuedAs) block('This run was already continued on a newer version.');
+    const oldDir = dirOf(old);
+    const oldSide = existsSync(oldDir) ? checkoutSide(oldDir) : undefined;
+    if (!oldSide) block("The run's checkout is gone, so its harness cannot be compared. Restart it from scratch instead.");
+    if (a.tree && a.manifest && oldSide) {
+      if (oldSide.manifest.harness?.sourceHash === a.manifest.harness.sourceHash) block('The run already works with this version.');
+      const { state, targets } = readStateFiles(oldRunDir);
+      if (!state.branch) block('The run has no branch, so its work cannot come along. Restart it from scratch instead.');
+      const carry = planCarry({ old: oldSide, next: treeSide(a.tree, a.manifest), root: old.workflowId, state, targets, ...(body.force ? { force: body.force } : {}) });
+      a.carry = carry;
+      u.rows = carry.rows;
+      u.carried = carry.keys.length;
+      if (carry.startsAt) u.startsAt = carry.startsAt;
+      u.dirty = gitInfo(oldDir).dirty.length;
+      if (state.branch) u.branch = state.branch;
+    }
+    a.plan.update = u;
+    const start = a.plan.steps[STAGES.indexOf('start')]!;
+    if (u.blocked) {
+      a.plan.ok = false;
+      if (start.state !== 'failed') Object.assign(start, { state: 'failed', text: u.blocked });
+    } else if (start.state !== 'failed') start.text = `Continues ${old.n ? `#${old.n}` : old.runId} on a new branch, with its work`;
+    a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.force ?? []])).digest('hex');
+    return a;
+  }
+
   /** Dry run: writes nothing; the plan is kept for PLAN_TTL_MS under its token. */
   function plan(b: Record<string, unknown>): LaunchPlan {
     runs.init();
     prune();
     const body = launchBody(b);
-    const a = analyse(body);
-    plans.set(a.plan.token, { body, at: now() });
+    const a = analyseAll(body);
+    plans.set(a.plan.token, { body: a.body, at: now() });
     return a.plan;
   }
 
@@ -255,7 +331,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     const token = typeof b.token === 'string' ? b.token : '';
     const kept = plans.get(token);
     if (!kept) throw new RunError(409, 'The plan is too old. Look again.');
-    const a = analyse(kept.body);
+    const a = analyseAll(kept.body);
     if (a.plan.token !== token) {
       plans.set(a.plan.token, { body: kept.body, at: now() });
       throw Object.assign(new RunError(409, 'The repo changed since you looked. Look again.'), { plan: a.plan });
@@ -263,10 +339,16 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     const steps = a.plan.steps.map((s) => ({ ...s }));
     const failed = (text: string) => ({ ok: false as const, error: text, steps });
     if (!a.plan.ok) return failed(steps.find((s) => s.state === 'failed')!.text);
-    const command = typeof b.command === 'string' && b.command ? b.command : a.plan.command;
+    const old = a.old;
+    const command = old ? old.command : typeof b.command === 'string' && b.command ? b.command : a.plan.command;
     const entry = a.manifest!.entries.find((e) => e.workflow === kept.body.workflow && (e.command === command || e.command === `/${command.replace(/^\//, '')}`));
     if (!entry) throw new RunError(400, `This workflow has no command ${command}.`);
-    const inputs = b.inputs && typeof b.inputs === 'object' && !Array.isArray(b.inputs) ? (b.inputs as Record<string, unknown>) : {};
+    // a continued run keeps the old run's input
+    const inputs: Record<string, unknown> = old
+      ? { ...(old.inputs && Object.keys(old.inputs).length ? old.inputs : readInputs(a.manifest, old)) }
+      : b.inputs && typeof b.inputs === 'object' && !Array.isArray(b.inputs)
+        ? (b.inputs as Record<string, unknown>)
+        : {};
     const trig = a.manifest!.workflows.find((w) => w.id === entry.workflow)?.steps.find((s) => s.id === entry.trigger);
     for (const p of trig?.outputs ?? []) {
       const v = inputs[p.port];
@@ -339,11 +421,35 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       set('start', { state: 'running' });
       let rid: string;
       try {
-        rid = await runs.start(dir, entry.command, inputs, { ...(kept.body.project ? { project: kept.body.project } : {}), ...(kept.body.version !== undefined ? { version: kept.body.version } : {}), harnessHash: a.tree!.hash, preflighted: true, held: true });
+        const carry = a.carry;
+        const continues =
+          old && carry
+            ? {
+                rid: old.rid,
+                line2: LINE2.continued(old.runId, carry.keys.length),
+                prepare: async (id: string, runDir: string) => {
+                  const branch = a.plan.update?.branch;
+                  if (branch) {
+                    const m = mergeOldWork(runDir, branch, `Continue ${old.runId} on ${kept.body.version !== undefined ? `v${kept.body.version}` : 'a new version'}`);
+                    if (!m.ok) throw new RunError(409, `${branch} does not merge cleanly onto the new harness. Nothing was started.`, m.output);
+                  }
+                  carryState(runDirOf(old.folder, old.runId), runDirOf(dir, id), carry);
+                  await runs.fb(runDir, ['log', id, `continues ${old.runId}: ${carry.keys.length} finished step${carry.keys.length === 1 ? '' : 's'} carried over`]);
+                },
+              }
+            : undefined;
+        rid = await runs.start(dir, entry.command, inputs, {
+          ...(kept.body.project ? { project: kept.body.project } : {}),
+          ...(kept.body.version !== undefined ? { version: kept.body.version } : {}),
+          harnessHash: a.tree!.hash,
+          preflighted: true,
+          held: true,
+          ...(continues ? { continues } : {}),
+        });
       } catch (e) {
         return stop('start', (e as Error).message, undefined, (e as RunError).output);
       }
-      set('start', { state: 'done', text: `Run ${rid.slice(7)} started` });
+      set('start', { state: 'done', text: old ? `Run ${rid.slice(7)} continues ${old.runId}` : `Run ${rid.slice(7)} started` });
       plans.delete(token);
       if (kept.body.project) runs.recents?.addRecent(kept.body.project, dir);
       return { ok: true, rid };

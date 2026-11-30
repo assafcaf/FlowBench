@@ -1,7 +1,7 @@
 # fb.sh contract (what compiled prose relies on; from T04)
 
 - State keys: `<wf>.<id>`, dispatched instances `<wf>.<id>.<n>`. Run state lives under the MAIN checkout (`git rev-parse --git-common-dir`), so worktree agents share one run. A run is finished when a root End step is `done`.
-- `preflight` → last line `PREFLIGHT OK` or `PREFLIGHT FAILED <n>`.
+- `preflight [--workflow <id>]` → last line `PREFLIGHT OK` or `PREFLIGHT FAILED <n>`. With `--workflow`, the config.env check covers only the settings whose manifest `params[].workflows` name that workflow (a setting without the list counts for every workflow).
 - `run-start <command> [--new]` → `RUN <id>`, or `RESUME <id>` if an unfinished run of that command exists; `--new` forces a new one.
 - `state <run>` → lines `STEP <key> <status>`, `GATE <key> <decision>`, `LOOP <key> <count>`.
 - `step <run> <key> start|done|skip|blocked ["note"]` → `STEP <key> <status>`.

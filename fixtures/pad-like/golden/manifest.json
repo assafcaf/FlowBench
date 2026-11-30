@@ -897,7 +897,11 @@
   "params": [
     {
       "name": "test_command",
-      "default": "npm test"
+      "default": "npm test",
+      "workflows": [
+        "ship",
+        "build"
+      ]
     }
   ],
   "permissions": {

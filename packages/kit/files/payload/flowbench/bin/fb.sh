@@ -19,7 +19,7 @@
 # <relpath> is relative to the run folder (<main checkout>/.work/runs/<run>/); a leading
 # ".work/runs/<run>/" is accepted too. It may not be absolute or contain "..".
 #
-#   fb.sh preflight
+#   fb.sh preflight [--workflow <id>]
 #   fb.sh run-start <command> [--new | --resume <id>] [--worktree]
 #   fb.sh state <run>
 #   fb.sh step <run> <key> start|done|failed|rejected|blocked|skip ["note"]
@@ -1370,7 +1370,13 @@ cmd_default_branch() {
 }
 
 cmd_preflight() {
-  local fails=0 f m s lock p sha want got cfg
+  local fails=0 f m s lock p sha want got cfg only=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --workflow) [ $# -ge 2 ] || die "preflight: --workflow needs a workflow id"; only="$2"; shift 2 ;;
+      *) die "preflight: unknown argument $1 (usage: fb.sh preflight [--workflow <id>])" ;;
+    esac
+  done
   ok() { printf 'ok    %s\n' "$*"; }
   bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
   warn() { printf 'WARN  %s\n' "$*"; }
@@ -1444,7 +1450,8 @@ EOF
     esac
   done
 
-  # every target param is set in config.env
+  # every target param is set in config.env; with --workflow, only the ones that workflow uses
+  # (a param's "workflows" list; a param without one, from an older manifest, counts for all)
   cfg="$(config_file)"
   while IFS= read -r p; do
     [ -n "$p" ] || continue
@@ -1452,7 +1459,10 @@ EOF
     else bad "config: \"$p\" is not set in .flowbench/config.env. Add a line: $p=<value>"
     fi
   done <<EOF
-$(values "$m" '^params[.][0-9]+[.]name$')
+$(awk -F'\t' -v w="$only" '
+  $1 ~ /^params\.[0-9]+\.name$/ { split($1, a, "."); name[a[2]] = $2; if (a[2] + 0 > top) top = a[2] + 0; seen = 1 }
+  $1 ~ /^params\.[0-9]+\.workflows\.[0-9]+$/ { split($1, a, "."); scoped[a[2]] = 1; if ($2 == w) uses[a[2]] = 1 }
+  END { if (seen) for (i = 0; i <= top; i++) if ((i in name) && (w == "" || !(i in scoped) || (i in uses))) print name[i] }' "$m")
 EOF
 
   # managed files match the lock

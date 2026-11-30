@@ -156,7 +156,7 @@ export async function runsRoute(
       } else json(res, 404, { ok: false, error: 'Not found.' });
       return true;
     }
-    const m = rest.match(/^\/([^/]+)(?:\/(file|answer|stop|resume|abandon|message|restart|delete))?$/);
+    const m = rest.match(/^\/([^/]+)(?:\/(file|lines|answer|stop|resume|abandon|message|restart|delete))?$/);
     if (!m) {
       json(res, 404, { ok: false, error: 'Not found.' });
       return true;
@@ -178,6 +178,11 @@ export async function runsRoute(
       res.setHeader('content-type', 'text/plain; charset=utf-8');
       res.setHeader('cache-control', 'no-store');
       res.end(text);
+      return true;
+    }
+    if (action === 'lines' && method === 'GET') {
+      const q = new URL(req.url ?? '', 'http://x').searchParams;
+      json(res, 200, { ok: true, ...runs.earlier(rid, q.get('lane') ?? '', Number(q.get('have')) || 0) });
       return true;
     }
     if (action === 'delete' && method === 'GET') {

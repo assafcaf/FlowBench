@@ -142,6 +142,7 @@ export interface RunView extends RunSummary {
   items: NeedsItem[];          // newest first, open ones first
   files: Array<{ path: string; size: number; mtime: string }>;  // under .work/runs/<runId>/, repo-relative, internals (steps/ loops/ gates/ waits/ seq/ checks/ run.env) left out
   lastEventAt?: string;
+  answersNow?: boolean;        // the run is working and takes a message now (it answers, then carries on)
   copies?: CopySet[];          // blocks that ran a nested workflow once per item
 }
 

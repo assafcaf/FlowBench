@@ -1,6 +1,6 @@
 /** What runs inside a step: tallies from test output, lanes from log.md, lanes from Agent calls. */
 import { describe, expect, it } from 'vitest';
-import { diskLanes, endLanes, foldCall, jobOf, lastLine, oneLine, reportOf, tallyOf } from '../src/runs/activity.js';
+import { diskLanes, endLanes, foldCall, movedToBackground, jobOf, lastLine, oneLine, reportOf, tallyOf } from '../src/runs/activity.js';
 import { parseLog } from '../src/runs/fb.js';
 import type { Lane } from '../src/runs/types.js';
 
@@ -116,6 +116,11 @@ describe('lanes from the Agent tool calls', () => {
     expect(lanes.map((l) => l.id)).toEqual(['a-p2']);
     foldCall(lanes, { ...ag('p3', true), status: 'completed', output: 'Async agent launched' }, 't6');
     expect(lanes.find((l) => l.id === 'a-p3')).toMatchObject({ state: 'running' });
+    // a foreground agent moved to the background (a message reached the turn): it goes on too
+    foldCall(lanes, ag('p4'), 't7');
+    foldCall(lanes, { id: 'p4', title: 'Plan', status: 'completed', output: 'Async agent launched successfully.\nagentId: x1\nThe agent is working in the background.' }, 't8');
+    expect(lanes.find((l) => l.id === 'a-p4')).toMatchObject({ state: 'running' });
+    expect(movedToBackground('REPORT plan DONE wrote the plan in the background')).toBe(false);
   });
   it('a report handed back through a tool (SubagentHandback) is the agent\'s report: ask, resume, ask again, done', () => {
     // as in run ship-20261130-230803: the Agent result only says the report was delivered
@@ -138,6 +143,19 @@ describe('lanes from the Agent tool calls', () => {
     foldCall(lanes, { id: 'k2', parent: 's1', title: 'Write spec.md', status: 'completed' }, 't6');
     hand('h3', 'REPORT spec DONE', 't7');
     expect(lanes[0]).toMatchObject({ state: 'done', result: 'DONE', endedAt: 't7' });
+  });
+  it('a handback corrects an agent already taken as done; the same report again changes nothing', () => {
+    // as in a run whose agent was saved as done before handbacks were read
+    const lanes: Lane[] = [{ id: 'a-s1', key: 'ship.spec', kind: 'agent', who: 'spec-writer', state: 'done', startedAt: 't0', endedAt: 't1', result: 'DONE' }];
+    expect(foldCall(lanes, { id: 'h1', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec ASK Which source?' }, 't2')).toBe(true);
+    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Which source?' });
+    expect(lanes[0]!.endedAt).toBeUndefined();
+    expect(foldCall(lanes, { id: 'h1', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec ASK Which source?' }, 't3')).toBe(false);
+    // a call without a report does not reopen a finished agent
+    foldCall(lanes, { id: 'h2', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec DONE spec written' }, 't4');
+    expect(lanes[0]).toMatchObject({ state: 'done', result: 'DONE spec written', endedAt: 't4' });
+    expect(foldCall(lanes, { id: 'k9', parent: 's1', title: 'Read spec.md', status: 'completed' }, 't5')).toBe(false);
+    expect(lanes[0]!.state).toBe('done');
   });
   it('a turn that ends leaves no agent running', () => {
     const lanes: Lane[] = [{ id: 'a-1', key: 'main.design', kind: 'agent', who: 'designer', state: 'running', now: 'Read x' }];

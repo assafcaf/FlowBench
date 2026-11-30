@@ -60,7 +60,21 @@ export interface AcpTurn {
   signal?: AbortSignal;
   /** For tests: an in-process agent instead of a process. */
   connect?: (app: ClientApp) => { agent: ClientContext; close: () => void };
+  /**
+   * Called with a way to reach the running turn once the session is open (when the agent can take
+   * a message mid-turn: ACP `_session/steering`), and with undefined when the turn ends.
+   */
+  onSteer?: (steer: Steer | undefined) => void;
 }
+
+/** Put a message into the running turn: `injected`, or `idle` when no turn runs (the caller sends it as a turn). */
+export type Steer = (text: string) => Promise<'injected' | 'idle'>;
+
+/** The ACP extension request that adds a message to a running turn. */
+export const STEER_METHOD = '_session/steering';
+
+/** Whether the agent says it takes a message mid-turn. */
+export const canSteer = (init: InitializeResponse): boolean => (init._meta as { steering?: { supported?: unknown } } | null | undefined)?.steering?.supported === true;
 
 /** Start the agent process and wrap its stdio as an ACP stream. */
 export function startAgent(l: AgentLaunch, cwd: string): { proc: ChildProcess; stream: Stream } {
@@ -179,14 +193,15 @@ function agentInput(raw: unknown): { type?: string; name?: string; description?:
  * text of any string field, e.g. SubagentHandback's `message`): the full line, `REPORT <name> <WORD> …`.
  */
 export function reportInInput(raw: unknown): string | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  for (const v of Object.values(raw as Record<string, unknown>)) {
-    if (typeof v !== 'string' || !v.includes('REPORT ')) continue;
-    const lines = v.split(/\r?\n/).map((l) => l.replace(/^[\s>*-]*`*/, '').replace(/`*\s*$/, ''));
-    for (let i = lines.length - 1; i >= 0; i--) if (/^REPORT \S+ \S+/.test(lines[i]!)) return lines[i];
-  }
+  const v = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).message : undefined;
+  if (typeof v !== 'string' || !v.includes('REPORT ')) return undefined;
+  const lines = v.split(/\r?\n/).map((l) => l.replace(/^[\s>*-]*`*/, '').replace(/`*\s*$/, ''));
+  for (let i = lines.length - 1; i >= 0; i--) if (/^REPORT \S+ \S+/.test(lines[i]!)) return lines[i];
   return undefined;
 }
+
+/** The tool an agent hands its report back with (Claude Code's SubagentHandback), by its own name, else its title. */
+export const isHandback = (seen: { tool?: string; title?: string }): boolean => (seen.tool ?? seen.title) === 'SubagentHandback';
 
 /** The text of a finished call's content blocks. */
 function outputText(c: ToolCallUpdate): string | undefined {
@@ -237,8 +252,9 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     if (typeof meta?.parentToolUseId === 'string') seen.parent = meta.parentToolUseId;
     const had = !!seen.agent;
     seen.agent ??= agentInput(c.rawInput);
-    // A REPORT line an agent hands back through a tool of its own (e.g. SubagentHandback's message), not in the Agent result
-    seen.report ??= reportInInput(c.rawInput);
+    // A REPORT line an agent hands back through SubagentHandback (its message), not in the Agent result. Only
+    // that tool: a REPORT line in a file it writes or a command it runs is text, not its report.
+    if (isHandback(seen)) seen.report ??= reportInInput(c.rawInput);
     // An update with no status keeps the last one; late updates after the end (hook results, progress beats) say nothing new.
     const status: 'running' | 'completed' | 'failed' = c.status === 'completed' ? 'completed' : c.status === 'failed' ? 'failed' : c.status ? 'running' : ((seen.status as 'running' | 'completed' | 'failed' | undefined) ?? 'running');
     if (seen.status === status && (had || !seen.agent)) return;
@@ -425,6 +441,13 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     // Agents without a system prompt option get the instructions with the first message.
     const given = caps.promptCapabilities?.image ? t.prompt : t.prompt.map((b): ContentBlock => (b.type === 'image' ? { type: 'text', text: '(An image was attached, but this agent does not take images.)' } : b));
     const prompt: ContentBlock[] = !systemPrompt && !resumed ? [{ type: 'text', text: `<instructions>\n${t.instructions}\n</instructions>` }, ...given] : given;
+    if (t.onSteer && canSteer(init)) {
+      const sid = sessionId!;
+      t.onSteer(async (text) => {
+        const r = await agentCx.request<{ outcome?: string }>(STEER_METHOD, { sessionId: sid, prompt: [{ type: 'text', text }], _meta: { steering: { idleBehavior: 'promptRequired' } } });
+        return r?.outcome === 'injected' ? 'injected' : 'idle';
+      });
+    }
     const done = await race(agentCx.request(methods.agent.session.prompt, { sessionId: sessionId!, prompt }));
     const turnCost = lastCost !== undefined && costAtStart !== undefined && lastCost >= costAtStart ? lastCost - (resumed ? costAtStart : 0) : lastCost;
     const ok = done.stopReason === 'end_turn' || done.stopReason === 'max_tokens' || done.stopReason === 'max_turn_requests';
@@ -438,6 +461,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   } catch (e) {
     emit({ type: 'done', ok: false, error: cancelled ? 'Stopped.' : friendlyError(e, t.agent) });
   } finally {
+    t.onSteer?.(undefined);
     t.signal?.removeEventListener('abort', onAbort);
     close();
   }

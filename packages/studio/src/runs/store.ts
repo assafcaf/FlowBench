@@ -72,6 +72,33 @@ export function runStore(root: string) {
     lines(rid: string, limit = MAX_LINES): TranscriptLine[] {
       return readLines<TranscriptLine>(file(rid, 'ndjson'), limit);
     },
+    /**
+     * The last `limit` lines of each voice (the orchestrator, each agent), in transcript order, and
+     * how many earlier lines each voice has on disk: a busy agent never pushes another out of view.
+     */
+    voices(rid: string, limit = MAX_LINES): { lines: TranscriptLine[]; earlier: Record<string, number> } {
+      const all = readLines<TranscriptLine>(file(rid, 'ndjson'), Number.MAX_SAFE_INTEGER);
+      const count = new Map<string, number>();
+      for (const l of all) count.set(l.lane ?? '', (count.get(l.lane ?? '') ?? 0) + 1);
+      const seen = new Map<string, number>();
+      const lines: TranscriptLine[] = [];
+      for (const l of all) {
+        const v = l.lane ?? '';
+        const i = (seen.get(v) ?? 0) + 1;
+        seen.set(v, i);
+        if (i > count.get(v)! - limit) lines.push(l);
+      }
+      const earlier: Record<string, number> = {};
+      for (const [v, n] of count) if (n > limit) earlier[v] = n - limit;
+      return { lines, earlier };
+    },
+    /** One voice's lines before the `have` latest ones the reader holds: at most `n`, and how many are earlier still. */
+    earlier(rid: string, lane: string, have: number, n = 200): { lines: TranscriptLine[]; earlier: number } {
+      const mine = readLines<TranscriptLine>(file(rid, 'ndjson'), Number.MAX_SAFE_INTEGER).filter((l) => (l.lane ?? '') === lane);
+      const end = Math.max(0, mine.length - Math.max(0, have));
+      const start = Math.max(0, end - n);
+      return { lines: mine.slice(start, end), earlier: start };
+    },
     /** A talk's lines: `<rid>.talk-<tid>.ndjson`. */
     talkAppend(rid: string, tid: string, line: TalkLine): void {
       if (!validTid(tid)) throw new Error(`"${tid}" is not a talk id.`);

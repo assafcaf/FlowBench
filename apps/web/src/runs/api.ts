@@ -157,6 +157,7 @@ export interface RunView extends RunSummary {
   items: NeedsItem[]; // newest first, open ones first
   files: Array<{ path: string; size: number; mtime: string }>; // under .work/runs/<runId>/, repo-relative
   lastEventAt?: string;
+  answersNow?: boolean;
   copies?: CopySet[]; // blocks that ran a nested workflow once per item
 }
 
@@ -339,7 +340,10 @@ export const addFolder = (f: Fetch = fetch): Promise<Picked> => call('/folders/a
 export const pickPlace = (f: Fetch = fetch): Promise<Picked> => call('/folders/place', post({}), f);
 export const newRepo = (name: string, place: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => call('/folders/new', post({ name, place }), f);
 export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await call<{ text: string }>('/folders/remove', post({ folder }), f)).text;
-export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
+export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
+/** One voice's lines before the `have` latest the page holds ('' = the orchestrator), and how many are earlier still. */
+export const getEarlier = (rid: string, lane: string, have: number, f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> =>
+  call(`/${enc(rid)}/lines?lane=${enc(lane)}&have=${have}`, undefined, f);
 
 /** Starts a talk beside the run, or (with `about`) continues the one about that item. */
 export const openTalk = async (rid: string, text: string, about?: string, f: Fetch = fetch): Promise<string> =>
@@ -389,8 +393,8 @@ export const answerItem = async (rid: string, body: { item: string; answer: stri
   await call(`/${enc(rid)}/answer`, post(body), f);
 };
 /** A message to the run at any time: idle → a turn starts now; working → next turn, or `now` cuts the turn short. */
-export const messageRun = async (rid: string, text: string, now = false, lane?: string, f: Fetch = fetch): Promise<'sent' | 'queued' | 'interrupted'> =>
-  (await call<{ sent: 'sent' | 'queued' | 'interrupted' }>(`/${enc(rid)}/message`, post({ text, ...(now ? { now: true } : {}), ...(lane ? { lane } : {}) }), f)).sent;
+export const messageRun = async (rid: string, text: string, now = false, lane?: string, f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> =>
+  (await call<{ sent: 'sent' | 'delivered' | 'queued' | 'interrupted' }>(`/${enc(rid)}/message`, post({ text, ...(now ? { now: true } : {}), ...(lane ? { lane } : {}) }), f)).sent;
 export const stopRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/stop`, post(), f);
 };

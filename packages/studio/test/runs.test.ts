@@ -188,13 +188,22 @@ interface FakeAgent {
   /** One behaviour per prompt, in order; the default just says "Ok." */
   turns: Array<(c: TurnCtx) => Promise<void>>;
   connect: (app: ClientApp) => { agent: never; close: () => void };
+  /** Say it takes a message mid-turn (ACP `_session/steering`); what it was given while a turn ran. */
+  steering?: boolean;
+  steered: string[];
 }
 
 function fakeAgent(): FakeAgent {
-  const self: FakeAgent = { newSessions: [], cwds: [], resumed: [], prompts: [], turns: [], connect: undefined as never };
+  const self: FakeAgent = { newSessions: [], cwds: [], resumed: [], prompts: [], turns: [], connect: undefined as never, steered: [] };
   let cancel = { cancelled: false };
+  let running = false;
   const app = agentApp({ name: 'fake-claude' })
-    .onRequest(methods.agent.initialize, () => ({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, systemPrompt: {} } }, authMethods: [] }))
+    .onRequest(methods.agent.initialize, () => ({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, systemPrompt: {} } }, authMethods: [], ...(self.steering ? { _meta: { steering: { supported: true } } } : {}) }))
+    .onRequest('_session/steering' as never, ((p: unknown) => p) as never, (({ params }: { params: { prompt: Array<{ text: string }> } }) => {
+      if (!running) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
+      self.steered.push(params.prompt[0]!.text);
+      return { outcome: 'injected' };
+    }) as never)
     .onRequest(methods.agent.session.new, ({ params }) => {
       self.newSessions.push({ mcpServers: params.mcpServers, _meta: params._meta });
       self.cwds.push({ cwd: params.cwd, ...(params.additionalDirectories ? { extra: params.additionalDirectories } : {}) });
@@ -231,8 +240,13 @@ function fakeAgent(): FakeAgent {
           ).outcome,
       };
       const b = self.turns.shift();
-      if (b) await b(ctx);
-      else await ctx.say('Ok.');
+      running = true;
+      try {
+        if (b) await b(ctx);
+        else await ctx.say('Ok.');
+      } finally {
+        running = false;
+      }
       return { stopReason: cancel.cancelled ? ('cancelled' as const) : ('end_turn' as const) };
     });
   self.connect = ((cApp: ClientApp) => {
@@ -414,6 +428,29 @@ describe('deriveRun', () => {
 
 /* ─────────────────────────────── the run manager ─────────────────────────────── */
 
+describe('the transcript on disk, per voice', () => {
+  it('keeps the last lines of each voice, so a busy agent never pushes another out; earlier lines read in pages', () => {
+    const st = runStore(join(TMP, 'voices'));
+    const rid = 'abcdef-voices';
+    for (let i = 0; i < 700; i++) st.append(rid, { at: `t${i}`, kind: 'tool', text: `busy ${i}`, lane: 'a-busy' });
+    for (let i = 0; i < 3; i++) st.append(rid, { at: `o${i}`, kind: 'text', text: `orch ${i}` });
+    st.append(rid, { at: 'q', kind: 'text', text: 'quiet', lane: 'a-quiet' });
+    const v = st.voices(rid, 500);
+    expect(v.lines.filter((l) => !l.lane).map((l) => l.text)).toEqual(['orch 0', 'orch 1', 'orch 2']);
+    expect(v.lines.filter((l) => l.lane === 'a-quiet').length).toBe(1);
+    expect(v.lines.filter((l) => l.lane === 'a-busy').length).toBe(500);
+    expect(v.lines.find((l) => l.lane === 'a-busy')!.text).toBe('busy 200');
+    expect(v.earlier).toEqual({ 'a-busy': 200 });
+    const e1 = st.earlier(rid, 'a-busy', 500, 150);
+    expect(e1.lines.map((l) => l.text)[0]).toBe('busy 50');
+    expect(e1.lines.at(-1)!.text).toBe('busy 199');
+    expect(e1.earlier).toBe(50);
+    const e2 = st.earlier(rid, 'a-busy', 650, 150);
+    expect(e2.lines.length).toBe(50);
+    expect(e2.earlier).toBe(0);
+  });
+});
+
 describe('runs over ACP', () => {
   let s: ReturnType<typeof setup>;
   beforeEach(() => {
@@ -580,6 +617,40 @@ describe('runs over ACP', () => {
     release();
     await s.runs.idle();
     expect(promptText(s.ag.prompts[1])).toContain('message: "first"');
+  });
+
+  it('a message to a working run reaches the turn when the agent takes one mid-turn: it answers and carries on', async () => {
+    s.ag.steering = true;
+    let release!: () => void;
+    s.ag.turns.push(() => new Promise<void>((r) => (release = r)));
+    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await until(async () => (await s.runs.view(rid)).run.answersNow === true);
+    expect(await s.runs.message(rid, 'why can the spec agent search?')).toBe('delivered');
+    expect(s.ag.steered).toEqual([LINE2.steer('why can the spec agent search?')]);
+    expect(s.ag.steered[0]).toContain('Answer them now in a few sentences, then carry on with what you were doing.');
+    expect(s.ag.steered[0]).toContain('It does not answer an open gate or question');
+    release();
+    await s.runs.idle();
+    // no extra turn: the message was delivered in the one that ran
+    expect(s.ag.prompts.length).toBe(1);
+    expect((await s.runs.view(rid)).run.answersNow).toBeUndefined();
+    expect((await s.runs.view(rid)).lines.some((l) => l.kind === 'you' && l.text === 'why can the spec agent search?')).toBe(true);
+  });
+
+  it('a queued message is kept through Stop: Resume sends it', async () => {
+    s.ag.turns.push(async (c) => {
+      await c.say('Working…');
+      await until(() => c.signal.cancelled, 5000);
+    });
+    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await until(() => s.ag.prompts.length === 1);
+    expect(await s.runs.message(rid, 'use the open data')).toBe('queued');
+    await s.runs.stop(rid);
+    expect((await s.runs.view(rid)).run.state).toBe('stopped');
+    expect(s.ag.prompts.length).toBe(1);
+    await s.runs.resume(rid);
+    await s.runs.idle();
+    expect(promptText(s.ag.prompts[1])).toContain('message: "use the open data"');
   });
 
   it('a permission becomes an item, and answering it resolves the ACP request', async () => {

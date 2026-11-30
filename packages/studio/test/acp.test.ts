@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import example from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
 import { agentOf, BRIDGE, READ_ONLY, claudeMiddleware, configStore, hashOf, mcpServerFor, modelOption, realPath, runTurn, sameKey, savedChats, type StudioEvent } from '../src/index.js';
-import { reportInInput } from '../src/acp.js';
+import { isHandback, reportInInput } from '../src/acp.js';
 
 const DOC = example as unknown as WorkflowFile;
 const TMP = mkdtempSync(join(tmpdir(), 'fb-acp-'));
@@ -330,5 +330,14 @@ describe('reportInInput', () => {
     expect(reportInInput({ message: '`REPORT spec DONE`', other: 1 })).toBe('REPORT spec DONE');
     expect(reportInInput({ command: 'ls' })).toBeUndefined();
     expect(reportInInput(undefined)).toBeUndefined();
+    // only the handback's message: a REPORT line in a file it writes or a command it runs is text
+    expect(reportInInput({ content: 'Example: REPORT spec DONE', file_path: 'notes.md' })).toBeUndefined();
+    expect(reportInInput({ command: 'echo "REPORT spec ASK x?"' })).toBeUndefined();
+  });
+  it('only SubagentHandback hands back a report: by its tool name, else its title', () => {
+    expect(isHandback({ tool: 'SubagentHandback', title: 'Hand back' })).toBe(true);
+    expect(isHandback({ title: 'SubagentHandback' })).toBe(true);
+    expect(isHandback({ tool: 'Write', title: 'SubagentHandback' })).toBe(false);
+    expect(isHandback({ tool: 'Bash' })).toBe(false);
   });
 });

@@ -48,5 +48,16 @@ The dress commit had already landed.
   **Repo settings** in the dialog; Run writes them into config.env and commits them with the dress
   (or alone, as "Set FlowBench settings: …"), before preflight.
 
-Not done yet: preflight checks every setting the harness has, not only the ones the chosen workflow
-uses.
+### Only the chosen workflow's settings (2026-11-30, assaf)
+
+A harness holds every workflow of the project, so its settings list is the union of theirs: running
+/deliver asked for `game_command`, which only the "execute the game" workflow reads. Now:
+
+- The compiler records, per setting, the workflows that use it (`manifest.params[].workflows`): a
+  workflow uses a setting when its steps, the agents they run (system, skills, rules), the scripts
+  it names or a workflow it calls mention it as `{{name}}` or read it with `fb.sh config <name>`.
+- `fb.sh preflight --workflow <id>` checks only those; the start skill and the app pass it. Plain
+  `fb.sh preflight` still checks them all.
+- The Run dialog asks only for the chosen workflow's empty settings.
+- A setting without the list (a harness compiled before this) or that no workflow was seen to use
+  counts for every workflow, so nothing gets less checked than before.

@@ -114,6 +114,18 @@ export interface RecentStore {
   addRecent(project: string, path: string): void;
 }
 
+/** `fb.sh preflight` for one workflow: `--workflow <id>` when the manifest says which workflows use
+ *  each setting (a harness dressed before that has an fb.sh that does not take the flag). */
+export function preflightArgs(m: { params?: Array<{ workflows?: string[] }> } | undefined, workflow: string): string[] {
+  return m?.params?.some((p) => Array.isArray(p.workflows)) ? ['preflight', '--workflow', workflow] : ['preflight'];
+}
+
+/** The settings (target params) a workflow uses: those whose `workflows` name it, and any
+ *  without that list (an older manifest, or a setting no workflow was seen to use). */
+export function paramsFor<T extends { workflows?: string[] }>(params: T[], workflow: string): T[] {
+  return params.filter((p) => !p.workflows?.length || p.workflows.includes(workflow));
+}
+
 /** The lock's harness, read from `.flowbench/lock.json`. */
 export function lockHarness(folder: string): { name: string; version: string; hash?: string } | undefined {
   try {
@@ -787,7 +799,7 @@ export function createRunManager(o: RunManagerOptions) {
     let runId: string;
     let runDir = dir;
     try {
-      const pre = launch.preflighted ? undefined : await fb(dir, ['preflight']);
+      const pre = launch.preflighted ? undefined : await fb(dir, preflightArgs(m, entry.workflow));
       if (pre && /^PREFLIGHT FAILED/.test(lastLine(pre.stdout))) throw new RunError(409, 'The harness check failed. Fix what it names, then start again.', pre.stdout + pre.stderr);
       // each run gets its own worktree (.work/run-wt/<id>) on its own branch, so runs go side by side
       const rs = await fb(dir, ['run-start', entry.command, '--new', '--worktree']);

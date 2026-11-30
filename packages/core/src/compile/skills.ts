@@ -91,7 +91,7 @@ export function emitEntry(m: Model, t: TriggerStep, d: Dispatcher = nativeDispat
   w.blank(c);
   w.add(`\`fb.sh\` below is short for \`${FB}\`; run it exactly as written.`, c);
   w.blank(c);
-  w.add(`1. Check the harness: ${fbc('preflight')}. If its last line is \`PREFLIGHT FAILED <n>\`, show the user its output and stop (harness files must be committed before a run). Show the user any \`WARN\` line and go on.`, c);
+  w.add(`1. Check the harness: ${fbc(`preflight --workflow ${wf}`)}. If its last line is \`PREFLIGHT FAILED <n>\`, show the user its output and stop (harness files must be committed before a run). Show the user any \`WARN\` line and go on.`, c);
   w.add(`2. Start the run: ${fbc(`run-start ${name}`)}. Its last line is one of these (a line \`BRANCH <name>\` before it names the run's own branch, which it has checked out):`, c);
   w.add(`   - \`RUN <id>\`: a new run. Go to step 3.`, c);
   w.add(`   - \`RESUME <id>\`: an unfinished run of ${d.mode === 'native' ? '/' : ''}${name} exists. Ask the user whether to resume it or start a new one. To resume, skip step 3. For a new one, run ${fbc(`run-start ${name} --new`)} and use the id on its \`RUN <id>\` line.`, c);

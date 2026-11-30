@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fbBash } from '@flowbench/kit/node';
+import { installEngine } from './engine.js';
 import type { StepStatus, WaitFile } from './types.js';
 
 export interface FbResult {
@@ -15,22 +16,28 @@ export interface FbResult {
   stderr: string;
 }
 
-/** Runs `bash .flowbench/bin/fb.sh <args>` in `folder`; stdin is written when given. */
+/** Runs fb.sh `<args>` for the dressed checkout `folder` (cwd); stdin is written when given. */
 export type Fb = (folder: string, args: string[], stdin?: string) => Promise<FbResult>;
 
 export const FB_TIMEOUT_MS = 60_000;
 
-/** The real runner: bash (Git Bash on Windows, never WSL's), cwd = the dressed folder, 60 s timeout. */
+/**
+ * The real runner: the app's own engine (engine.ts), never the copy dressed into the repo, run on
+ * the checkout's harness (FLOWBENCH_HARNESS); bash is Git Bash on Windows, never WSL's; 60 s timeout.
+ */
 export const shellFb: Fb = (folder, args, stdin) =>
   new Promise((resolve) => {
     let bash: string;
+    let engine: string;
     try {
       bash = fbBash();
+      engine = installEngine(folder);
     } catch (e) {
       resolve({ code: 127, stdout: '', stderr: `fb.sh: ${(e as Error).message}\n` });
       return;
     }
-    const p = spawn(bash, ['.flowbench/bin/fb.sh', ...args], { cwd: folder, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const env = { ...process.env, FLOWBENCH_HARNESS: join(folder, '.flowbench') };
+    const p = spawn(bash, [engine, ...args], { cwd: folder, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
     const timer = setTimeout(() => p.kill(), FB_TIMEOUT_MS);

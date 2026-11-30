@@ -133,11 +133,44 @@ export interface LaunchPlan {
   ok: boolean;             // no failed step
 }
 
+/* ───────── Talks: a side conversation beside a run (its own session) ───────── */
+
+export interface TalkAction {
+  id: string;
+  do: 'retry' | 'message' | 'resume';
+  text?: string; // retry: the note; message: what the run is told
+  label: string;
+}
+export interface TalkLine extends TranscriptLine {
+  actions?: TalkAction[];
+}
+export interface TalkPermission {
+  id: string;
+  title: string;
+  kind?: string;
+  detail?: string; // the command or path, verbatim
+  options: Array<{ optionId: string; name: string; kind?: string }>;
+}
+export interface Talk {
+  id: string;
+  rid: string;
+  title: string;
+  about?: string; // the item it was opened from
+  startedAt: string;
+  lastAt?: string;
+  working?: true;
+  permission?: TalkPermission;
+  applied?: Record<string, { at: string; error?: string }>;
+  note?: string;
+}
+
 /** On the SSE stream. */
 export type RunEvent =
   | { type: 'summary'; run: RunSummary }
   | { type: 'line'; rid: string; line: TranscriptLine }
   | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
+  | { type: 'talk'; rid: string; talk: Talk }
+  | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
   | { type: 'launch'; token: string; step: LaunchStep };
 
 /* ───────── §3.4 endpoints ───────── */
@@ -209,7 +242,24 @@ const inProject = (project?: string) => (project ? `?project=${enc(project)}` : 
 export const listRuns = async (project?: string, f: Fetch = fetch): Promise<RunSummary[]> => (await call<{ runs: RunSummary[] }>(inProject(project), undefined, f)).runs;
 /** The folders the server may use, this project's recent ones first. */
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await call<{ folders: RunFolder[] }>(`/folders${inProject(project)}`, undefined, f)).folders;
-export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[] }> => call(`/${enc(rid)}`, undefined, f);
+export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
+
+/** Starts a talk beside the run, or (with `about`) continues the one about that item. */
+export const openTalk = async (rid: string, text: string, about?: string, f: Fetch = fetch): Promise<string> =>
+  (await call<{ tid: string }>(`/${enc(rid)}/talks`, post({ text, ...(about ? { about } : {}) }), f)).tid;
+export const getTalk = (rid: string, tid: string, f: Fetch = fetch): Promise<{ talk: Talk; lines: TalkLine[] }> => call(`/${enc(rid)}/talks/${enc(tid)}`, undefined, f);
+export const sayInTalk = async (rid: string, tid: string, text: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/talks/${enc(tid)}`, post({ text }), f);
+};
+export const answerTalkPermission = async (rid: string, tid: string, option: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/talks/${enc(tid)}/permission`, post({ option }), f);
+};
+export const applyTalkAction = async (rid: string, tid: string, action: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/talks/${enc(tid)}/apply`, post({ action }), f);
+};
+export const stopTalk = async (rid: string, tid: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/talks/${enc(tid)}/stop`, post(), f);
+};
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
 export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string }, f: Fetch = fetch): Promise<LaunchPlan> =>
   (await call<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
@@ -238,6 +288,9 @@ export async function launch(body: { token: string; inputs: Record<string, strin
 export const answerItem = async (rid: string, body: { item: string; answer: string; comment?: string }, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/answer`, post(body), f);
 };
+/** A message to the run at any time: idle → a turn starts now; working → next turn, or `now` cuts the turn short. */
+export const messageRun = async (rid: string, text: string, now = false, f: Fetch = fetch): Promise<'sent' | 'queued' | 'interrupted'> =>
+  (await call<{ sent: 'sent' | 'queued' | 'interrupted' }>(`/${enc(rid)}/message`, post({ text, ...(now ? { now: true } : {}) }), f)).sent;
 export const stopRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/stop`, post(), f);
 };
@@ -284,6 +337,8 @@ export function parseEvent(data: string): RunEvent | undefined {
     if (e && e.type === 'line' && e.rid && e.line) return e;
     if (e && e.type === 'activity' && e.rid && Array.isArray(e.steps) && Array.isArray(e.lanes)) return e;
     if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
+    if (e && e.type === 'talk' && e.rid && e.talk?.id) return e;
+    if (e && e.type === 'talkline' && e.rid && e.tid && e.line) return e;
   } catch {
     /* a comment or a partial line */
   }

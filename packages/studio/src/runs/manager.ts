@@ -17,8 +17,9 @@ import { allLanes, diskLanes, endLanes, foldCall, readOutputs } from './activity
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
 import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
+import { createTalks } from './talks.js';
 import { gitInfo } from './git.js';
-import type { FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
+import type { Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
 
 export type { FolderInfo };
 
@@ -43,7 +44,9 @@ export const promptLine1 = (runId: string, skill: string): string =>
 export const LINE2 = {
   first: 'Its input is written.',
   gate: (key: string, decision: string, comment?: string) => `The person answered the gate ${key}: ${decision}.${comment ? ` Their comment: "${comment}".` : ''}`,
-  retry: (key: string) => `The person chose Retry for the halt at ${key}.`,
+  retry: (key: string, comment?: string) => `The person chose Retry for the halt at ${key}.${comment ? ` Their note: "${comment}".` : ''}`,
+  /** A message the person sends the run at any time (not an answer to a gate unless it says so). */
+  message: (text: string) => `The person sends the run a message: "${text}". Act on it if it asks for something (it may tell you how to get past a halt), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
   reply: (text: string) => `The person replies: ${text}`,
   resume: 'Resume it.',
 };
@@ -666,9 +669,9 @@ export function createRunManager(o: RunManagerOptions) {
     return rid;
   }
 
-  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[] }> {
+  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[]; talks: Talk[] }> {
     rec(rid);
-    return { run: await refresh(rid), lines: store.lines(rid) };
+    return { run: await refresh(rid), lines: store.lines(rid), talks: talks.list(rid) };
   }
 
   async function answer(rid: string, itemIdArg: string, ans: string, comment?: string): Promise<void> {
@@ -706,7 +709,7 @@ export function createRunManager(o: RunManagerOptions) {
       line(rid, { kind: 'you', text: you });
       return;
     }
-    const line2 = it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '') : LINE2.reply(text);
+    const line2 = it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '', text || undefined) : LINE2.reply(text);
     const live = lives.get(rid);
     if (live) {
       // The turn that asked is still ending: the answer goes with the next turn, and stays in the
@@ -717,6 +720,33 @@ export function createRunManager(o: RunManagerOptions) {
     } else startTurn(rid, line2, mark);
     line(rid, { kind: 'you', text: you });
     await refresh(rid);
+  }
+
+  /**
+   * A message from the person to the run's orchestrator session, at any time. Idle (needs you,
+   * stopped): it starts a turn now. Working: it goes with the next turn, or with `now` the turn is
+   * cut short and the next one carries it (the session keeps its context either way).
+   */
+  async function message(rid: string, textArg: unknown, nowArg?: unknown): Promise<'sent' | 'queued' | 'interrupted'> {
+    const text = typeof textArg === 'string' ? textArg.trim() : '';
+    if (!text) throw new RunError(400, 'Write a message.');
+    const v = await refresh(rid);
+    if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
+    const line2 = LINE2.message(text);
+    const live = lives.get(rid);
+    if (live) {
+      live.pending = live.pending ? `${live.pending}\n${line2}` : line2;
+      line(rid, { kind: 'you', text });
+      if (nowArg === true) {
+        live.abort.abort();
+        return 'interrupted';
+      }
+      return 'queued';
+    }
+    const r = rec(rid);
+    startTurn(rid, r.pending ? `${r.pending}\n${line2}` : line2);
+    line(rid, { kind: 'you', text });
+    return 'sent';
   }
 
   async function stop(rid: string): Promise<void> {
@@ -788,9 +818,23 @@ export function createRunManager(o: RunManagerOptions) {
     return buf.toString('utf8');
   }
 
+  const talks = createTalks({
+    store,
+    rec,
+    save,
+    refresh,
+    send,
+    lines: (rid) => store.lines(rid),
+    answer,
+    message: (rid, text) => message(rid, text),
+    resume,
+    ...(o.connect ? { connect: o.connect } : {}),
+  });
+
   return {
     init,
     known,
+    talks,
     hold,
     isBusy: (folder: string) => busy.has(folder),
     openIn,
@@ -806,6 +850,7 @@ export function createRunManager(o: RunManagerOptions) {
     answer,
     stop,
     resume,
+    message,
     abandon,
     file,
     refresh,
@@ -815,7 +860,7 @@ export function createRunManager(o: RunManagerOptions) {
     },
     /** Resolves when no turn is in flight (tests). */
     async idle(): Promise<void> {
-      while (lives.size) await Promise.all([...lives.values()].map((l) => l.finished));
+      while (lives.size || talks.busy()) await Promise.all([...[...lives.values()].map((l) => l.finished), talks.idle()]);
       await Promise.all([...chains.values()]);
     },
     busyCount: () => lives.size,

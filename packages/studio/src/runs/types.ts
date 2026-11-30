@@ -114,12 +114,50 @@ export interface TranscriptLine {
   by?: string;                 // lines of an agent the orchestrator started: "implementer · 2" (its lane's agent and item)
 }
 
+/* ─────────── Talks: a side conversation beside a run (its own session, its own context) ─────────── */
+
+/** Something a talk proposes to do to the run; the person applies it with one press. */
+export interface TalkAction {
+  id: string;                  // "a1", "a2"… unique in the talk
+  do: 'retry' | 'message' | 'resume';
+  text?: string;               // retry: the note for the orchestrator; message: what it is told
+  label: string;               // "Retry with this note", "Send to the run", "Resume the run"
+}
+
+/** A line of a talk: a transcript line; the talk's own message may carry proposed actions. */
+export interface TalkLine extends TranscriptLine {
+  actions?: TalkAction[];
+}
+
+export interface TalkPermission {
+  id: string;
+  title: string;
+  kind?: string;
+  detail?: string;             // the command or path, verbatim
+  options: Array<{ optionId: string; name: string; kind?: string }>;
+}
+
+export interface Talk {
+  id: string;                  // 8 hex
+  rid: string;
+  title: string;               // "Build halted" (about an item) or the first message, cut
+  about?: string;              // the NeedsItem id it was opened from; a second "Talk about this" continues it
+  startedAt: string;
+  lastAt?: string;
+  working?: true;              // a turn is in flight
+  permission?: TalkPermission; // the turn waits on the person
+  applied?: Record<string, { at: string; error?: string }>;   // action id → when it was applied
+  note?: string;               // the last turn's error
+}
+
 /** On the SSE stream. */
 export type RunEvent =
   | { type: 'summary'; run: RunSummary }
   | { type: 'line'; rid: string; line: TranscriptLine }
   /** The steps or the lanes of a run changed. */
   | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
+  | { type: 'talk'; rid: string; talk: Talk }
+  | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
   | { type: 'launch'; token: string; step: LaunchStep };
 
 /* ─────────── Run this workflow (design-2 §1.3, §4.1) ─────────── */
@@ -179,6 +217,8 @@ export interface RunRecord {
   harnessHash?: string;
   /** Agents the orchestrator started with its Agent tool, as seen live over ACP (newest last, at most 200). */
   lanes?: Lane[];
+  /** Side talks about this run (their lines are in `<rid>.talk-<id>.ndjson`). */
+  talks?: Array<Omit<Talk, 'working' | 'permission'> & { sessionId?: string; sessionKey?: { agent: string; model?: string; cwd: string; instructions: string } }>;
 }
 
 /** `GET /runs/<rid>/file?path=<folder>` for a folder inside the run's folder (application/json). A file answers text/plain. */

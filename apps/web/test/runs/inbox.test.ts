@@ -3,7 +3,7 @@
  * to one request round-trips through the route; a notification's Open lands on that request.
  */
 import { describe, expect, it } from 'vitest';
-import { NO_PROJECT, firstLine, inboxCount, inboxGroups } from '../../src/runs/inbox';
+import { NO_PROJECT, firstLine, inboxCount, inboxGroups } from '../../src/runs/inboxModel';
 import { createNotifier, openHref } from '../../src/runs/notify';
 import { href, parseLocation, runHref } from '../../src/store/route';
 import type { NeedsItem, RunSummary } from '../../src/runs/api';

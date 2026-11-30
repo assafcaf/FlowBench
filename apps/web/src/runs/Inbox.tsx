@@ -13,7 +13,7 @@ import { projects, useProjects } from '../store/projects';
 import { runsHref } from '../store/route';
 import { Icon } from '../ui/Icon';
 import { askPermission, notificationPermission, openHref } from './notify';
-import { inboxGroups, type InboxGroup } from './inbox';
+import { inboxGroups, type InboxGroup } from './inboxModel';
 import { useNow } from './RunsPage';
 import { needWord, openCount, useRuns } from './store';
 import { duration } from './words';

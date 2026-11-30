@@ -11,7 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { run } from '@flowbench/cli';
-import { TOOLS, createServer } from '../src/index.js';
+import { RUN_TOOLS, TOOLS, createServer } from '../src/index.js';
 import { MINIMAL_CALLS } from './build-minimal.js';
 
 const SKILL_EXAMPLE = new URL('../../../skills/flowbench-author/example.workflow.json', import.meta.url);
@@ -40,7 +40,7 @@ afterAll(async () => {
 describe('flowbench MCP server', () => {
   it('lists every tool with an input schema and annotations', async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
+    expect(tools.map((t) => t.name)).toEqual([...TOOLS, ...RUN_TOOLS].map((t) => t.name));
     const connect = tools.find((t) => t.name === 'connect')!;
     expect(connect.inputSchema.required).toEqual(['file', 'from', 'to']);
     expect(tools.find((t) => t.name === 'validate')!.annotations?.readOnlyHint).toBe(true);

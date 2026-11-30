@@ -236,6 +236,11 @@ or put [`docs/mcp.example.json`](docs/mcp.example.json) in a `.mcp.json`. Then a
 "Use the flowbench tools to build `flows/review.workflow.json`: a request goes to a coder, the tests
 retry up to 3 times, then a human approves." Open the result in the web app with **Open…**.
 
+The same server also **drives runs** in the FlowBench app running on your machine: list repos, start a
+run (from a dressed repo or straight from a workflow file), wait until it needs you, answer gates and
+questions, message, stop, resume, restart. The app and Claude see the same runs. Setup for Claude Code
+and Claude Desktop: [`docs/runs-mcp.md`](docs/runs-mcp.md).
+
 ### Ask an AI agent inside the editor
 
 `npm run dev` also starts the local server behind the editor's **agent panel** (the ✦ Agent button in

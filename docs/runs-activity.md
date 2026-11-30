@@ -47,6 +47,7 @@ These choices follow `/mnt/project-files/flowbench/runs/activity-research.md`, w
 - **One agent fanned out** is named once in the caption ("implementer on 3 tasks · 2 running · 1 done"), not on every row.
 - **Tallies are words, failures first** ("2 failed · 234 passed · 176 to go"). A thin bar appears only when the total is known. There are no guessed percentages.
 - **The tile badge** on the graph shows the tally (`236/412`), else the items done, else "3 running".
+- **Rule proofs are marks, not rows.** Before it reports, an agent proves each rule with a script (`fb.sh script <run> <its key>.<rule> …`). Each proof is a lane keyed under the agent's own lane, and it shows as a mark on that agent's row ("✓ no main branch"). A proof that fails keeps its own row as well (`foldProofs`).
 - **Liveness is a heartbeat, not a spinner.** A running lane that goes silent says "quiet 4 min".
 
 ## The transcript, one agent at a time

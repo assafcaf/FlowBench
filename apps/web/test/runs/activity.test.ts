@@ -2,6 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   activityBadge,
+  foldProofs,
+  proofName,
   defaultVoice,
   foldDone,
   laneCounts,
@@ -110,5 +112,22 @@ describe('the transcript list, by step', () => {
     expect(f.shown.map((v) => v.id)).toEqual(['a-2', 'a-4', 'a-5', 'a-r']);
     expect(f.folded.map((v) => v.id)).toEqual(['a-1', 'a-3']);
     expect(foldDone({ ...g, voices: g.voices.slice(0, 3) }, '').folded).toEqual([]);
+  });
+});
+
+describe('rule proofs', () => {
+  it('a proof folds into the agent that ran it; a failing one keeps its own row; a real script stays', () => {
+    const ls = [
+      lane({ id: 'a-1', key: 'b.impl.1' }),
+      lane({ id: 's-p1', key: 'b.impl.1.no-main-branch', kind: 'script', who: 'no-main-branch', state: 'done' }),
+      lane({ id: 'a-2', key: 'b.impl.2' }),
+      lane({ id: 's-p2', key: 'b.impl.2.no-main-branch', kind: 'script', who: 'no-main-branch', state: 'failed' }),
+      lane({ id: 's-t', key: 'b.tests', kind: 'script', who: 'run-tests' }),
+    ];
+    const f = foldProofs(ls);
+    expect(f.map((l) => l.id)).toEqual(['a-1', 'a-2', 's-p2', 's-t']);
+    expect(f[0]!.proofs!.map(proofName)).toEqual(['no main branch']);
+    expect(f[1]!.proofs!.map((p) => p.state)).toEqual(['failed']);
+    expect(f[3]!.proofs).toBeUndefined();
   });
 });

@@ -466,6 +466,8 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       L('a-3', 'build.implement.3', 'Remember the choice across reloads', tests ? 'done' : 'running', 9, tests ? { endedAt: ago(3), tools: 18, result: 'DONE branch=run/persist' } : { seenAt: ago(4), tools: 12, now: 'Bash npm test -- persist' }),
       L('a-4', 'build.implement.4', 'Add the colour contrast checks', 'done', 15, { endedAt: ago(10), tools: 9, result: 'DONE branch=run/contrast' }),
       L('a-5', 'build.implement.5', 'Document the theme switch', 'done', 14, { endedAt: ago(9), tools: 6, result: 'DONE branch=run/docs' }),
+      // each agent proves its rules with a script before it reports: marks on its row, not rows
+      ...[1, 4, 5].map((n) => ({ id: `s-build.implement.${n}.no-main-branch`, key: `build.implement.${n}.no-main-branch`, kind: 'script', who: 'no-main-branch', state: 'done', startedAt: ago(8), endedAt: ago(8), result: 'Finished' })),
       ...(tests ? [{ id: 's-build.run-tests', key: 'build.run-tests', kind: 'script', who: 'run-tests', title: '--ci', state: 'running', startedAt: ago(2), seenAt: ago(0.1), now: '✓ src/settings/theme.test.ts (14 tests) 212ms', tally: { unit: 'tests', done: 236, total: 412, passed: 234, failed: 2 } }] : []),
     ];
     return { steps, lanes, current: tests ? 'Tests pass?' : 'Implement' };
@@ -674,6 +676,8 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       expect(await act.locator('.x-lane').nth(2).locator('.x-time .is-quiet').textContent()).toBe('quiet 4 min');
       // the items the lanes cover are not listed twice
       expect(await p.locator('.fb-rblock .x-items').count()).toBe(0);
+      expect(await act.locator('.x-lane').count()).toBe(5);
+      expect(await act.locator('.x-lane').first().locator('.x-proof').textContent()).toBe('Done: no main branch');
       // files the workflow promises: written ones link, the rest are ghosts that say why
       const outs = act.locator('xpath=..').locator('.x-outs');
       expect(await outs.locator('.x-file').allTextContents()).toEqual([' 1.diff']);

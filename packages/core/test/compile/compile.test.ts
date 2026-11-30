@@ -637,5 +637,23 @@ describe('copies of a nested workflow', () => {
     expect(runner).toContain('`<workflow>.<step>` becomes `<workflow>.<copy>.<step>`');
     expect(runner).toContain('`Run <run>. Copy <copy>.`');
     expect(runner).toContain('`<copy>-<n>`');
+    expect(runner).toContain('`copies/<copy>/…`');
+  });
+  it('gives each copy its own folder and merges them into the block\'s output', () => {
+    const skill = file(files, 'payload/claude/skills/ship-run/SKILL.md').content;
+    const inner = file(files, 'payload/claude/skills/build-run/SKILL.md').content;
+    // a file per copy is merged into the block's output, at the path it always had
+    expect(skill).toContain('`fb.sh gather $RUN tests.md ship.build copies/{n}/tests.md`');
+    expect(skill).toContain('writes `.work/runs/$RUN/copies/*/changes/<n>.diff` (one per item), `.work/runs/$RUN/tests.md`');
+    // a file per item stays in each copy's folder; a gate shows the folder of every copy
+    expect(skill).not.toContain('gather $RUN changes');
+    expect(skill).toContain('--show .work/runs/$RUN/copies,');
+    expect(inner).toContain('`.work/runs/$RUN/copies/<copy>/tests.md`');
+    expect(inner).toContain('`<copy>` is the copy id');
+    const job = file(files, 'payload/flowbench/jobs/build/write-tests.md').content;
+    expect(job).toContain('`.work/runs/<run>/copies/<copy>/tests.md`');
+    expect(job).toContain('`<copy>` the copy id');
+    // an undispatched nested workflow keeps its paths
+    expect(file(compile(load('pad-like/workflow.json'), opts).tree!.files, 'payload/claude/skills/build-run/SKILL.md').content).not.toContain('copies/');
   });
 });

@@ -734,6 +734,25 @@ describe('review round 2', () => {
     expect(fb(d, 'next-path', id, tpl, '--bogus').code).toBe(2);
   });
 
+  it('gather merges what each copy wrote in its own folder, in item order (copies)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    fb(d, 'step', id, 'ship.build.2', 'start', '- T2: Lists can be renamed');
+    fb(d, 'step', id, 'ship.build.1', 'start', '- T1: Board');
+    fb(d, 'step', id, 'ship.build.3', 'start', '3. Third');
+    fbIn(d, 'two\n', 'put', id, 'copies/2/brief.md');
+    fbIn(d, 'one\n', 'put', id, 'copies/1/brief.md');
+    // copy 3 wrote nothing: it is left out
+    expect(fb(d, 'gather', id, 'brief.md', 'ship.build', 'copies/{n}/brief.md').last).toBe('GATHER ship.build brief.md (2)');
+    expect(runFile(d, id, 'brief.md')).toBe('## T1: Board\n\none\n\n## T2: Lists can be renamed\n\ntwo\n');
+    fbIn(d, '{"a":1}', 'put', id, 'copies/1/r.json');
+    fbIn(d, '{"a":2}', 'put', id, 'copies/3/r.json');
+    fb(d, 'gather', id, `.work/runs/${id}/r.json`, 'ship.build', 'copies/{n}/r.json');
+    expect(JSON.parse(runFile(d, id, 'r.json'))).toEqual([{ a: 1 }, { a: 2 }]);
+    expect(fb(d, 'gather', id, 'x.md', 'ship.build', 'copies/brief.md').code).toBe(2);
+    expect(fb(d, 'gather', id, '../x.md', 'ship.build', 'copies/{n}/brief.md').code).toBe(2);
+  });
+
   it('feedback after reset-loop is the latest failure, and no report is overwritten (3)', () => {
     const d = kitRepo();
     const id = start(d);

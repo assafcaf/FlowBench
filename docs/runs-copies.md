@@ -60,10 +60,17 @@ orchestrator's story as one flat list named by whatever the model typed.
   says where the agent is ("Build › T3 Lists can be renamed"). A copy's row on the run page links
   to its runner's transcript.
 
-## Next
+## Each copy keeps its own files (kit 2026-11-30, fb.sh v8)
 
-Each copy gets its own files: today parallel copies write the nested workflow's files at the same
-paths. The compiler will give a dispatched workflow's outputs a per-copy folder.
+Parallel copies used to write the nested workflow's files at the same paths, so the last one to
+finish won. Now:
+
+- Every run-folder path of a dispatched workflow is in the copy's own folder: `copies/<copy>/tests.md`.
+- When every copy is done, the parent merges them with `fb.sh gather` into one file at the path
+  the block always had (`tests.md`): a `## <item>` section per copy, or a JSON array. Later steps
+  and scripts keep reading one path.
+- A file per item or per try stays in each copy's folder; readers are given `copies/*/…`.
+- On the run page each copy's steps link to its own files.
 
 ![A block with three copies, one open](img/runs-copies.png)
 

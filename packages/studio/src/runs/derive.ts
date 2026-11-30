@@ -21,8 +21,10 @@ export function stepOf(m: Manifest, key: string): { wf?: ManifestWorkflow; id: s
   return { ...(wf ? { wf } : {}), id, name, ...(item !== undefined ? { item } : {}) };
 }
 
-/** One row per step in stage order, nested workflows and dispatched items indented under theirs. */
-export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogInfo, targets: Record<string, string> = {}, runId?: string): StepRow[] {
+/** One row per step in stage order, nested workflows and dispatched items indented under theirs.
+ *  `copy`: the rows of one copy of a dispatched workflow, whose files are in its own folder
+ *  (`{copy}` in a path); without it, a path of no single copy (`{copy}`, `copies/*`) is left out. */
+export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogInfo, targets: Record<string, string> = {}, runId?: string, copy?: string): StepRow[] {
   const out: StepRow[] = [];
   const loopTarget = (loop: string): string | undefined => {
     if (targets[loop]) return targets[loop];
@@ -59,7 +61,11 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
     };
   };
   const outputsOf = (s: Manifest['workflows'][number]['steps'][number]): string[] =>
-    s.outputs.map((p) => p.path).filter((p): p is string => !!p).map((p) => (runId ? p.replaceAll('{run}', runId) : p));
+    s.outputs
+      .map((p) => p.path)
+      .filter((p): p is string => !!p && !p.includes('*') && (copy !== undefined || !p.includes('{copy}')))
+      .map((p) => (runId ? p.replaceAll('{run}', runId) : p))
+      .map((p) => (copy !== undefined ? p.replaceAll('{copy}', copy) : p));
   const walk = (wfId: string, depth: number, seen: Set<string>) => {
     const wf = wfOf(m, wfId);
     if (!wf || seen.has(wfId)) return;

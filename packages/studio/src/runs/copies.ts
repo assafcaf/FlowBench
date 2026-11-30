@@ -137,6 +137,8 @@ export interface CopiesOptions {
   runId?: string;
   /** The items of a block's list as it is on disk now, for copies whose start line named none (runs from before the kit wrote it). */
   items?: (blockKey: string) => string[] | undefined;
+  /** The full id of the copy these copies run in (theirs is `<within>-<n>`). */
+  within?: string;
 }
 
 /** Every block of the workflow that ran copies, with each pass of it and the copies of that pass. */
@@ -188,10 +190,12 @@ function passesOf(m: Manifest, b: { key: string; workflow: string }, log: LogInf
     const copies: CopyRow[] = [...found.keys()].sort((a, c) => a - c).map((n) => {
       const f = found.get(n)!;
       const id = String(n);
+      // its files are in its own folder, named by its full id (a copy in copy 2 is `2-1`)
+      const full = o.within ? `${o.within}-${id}` : id;
       const scoped = scopeLog({ events }, id, wfs);
       const st = stateFromLog(scoped);
-      const steps = stepRows(m, b.workflow, st, scoped, st.targets, o.runId);
-      const inner = copiesOf(m, b.workflow, scoped, { ...(o.runId ? { runId: o.runId } : {}) });
+      const steps = stepRows(m, b.workflow, st, scoped, st.targets, o.runId, full);
+      const inner = copiesOf(m, b.workflow, scoped, { ...(o.runId ? { runId: o.runId } : {}), within: full });
       const item = f.item ?? listed?.[n - 1];
       const { label, title } = labelOf(item, id);
       const status = f.status ?? copyStatus(steps);

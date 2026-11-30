@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Manifest } from '@flowbench/schema';
 import { copiesOf, copyKey, labelOf, listItems, listOf, scopeLog, stateFromLog, wfTree } from '../src/runs/copies.js';
 import { foldCall, jobOf, runnerOf } from '../src/runs/activity.js';
+import { stepRows } from '../src/runs/derive.js';
 import type { Lane } from '../src/runs/types.js';
 
 const step = (id: string, kind: string, name: string, stage: number, extra: object = {}) => ({ id, kind, name, stage, inputs: [], outputs: [], reportLine: '', depth: 0, ...extra });
@@ -32,7 +33,7 @@ const M = {
       stages: [['start'], ['write'], ['test'], ['inner'], ['done']],
       steps: [
         step('start', 'trigger', 'Start', 0),
-        step('write', 'agent', 'Write it', 1),
+        step('write', 'agent', 'Write it', 1, { outputs: [{ port: 'brief', path: '.work/runs/{run}/copies/{copy}/brief.md' }] }),
         step('test', 'check', 'Tests pass?', 2),
         step('inner', 'workflow', 'Polish', 3, { workflow: 'polish' }),
         step('done', 'end', 'Done', 4),
@@ -134,6 +135,14 @@ describe('copies of a dispatched block', () => {
     expect(two.steps.find((r) => r.key === 'one.test')?.status).toBeUndefined();
     // the last pass: the item comes from the list on disk when its start line named none
     expect(p2!.copies.map((c) => [c.id, c.label, c.title, c.status])).toEqual([['1', 'C3', 'Third thing', 'start']]);
+  });
+  it('shows the files each copy wrote in its own folder', () => {
+    const [p1] = sets[0]!.passes;
+    expect(p1!.copies.map((c) => c.steps.find((r) => r.key === 'one.write')?.outputs)).toEqual([['.work/runs/r1/copies/1/brief.md'], ['.work/runs/r1/copies/2/brief.md']]);
+    // the run's own rows name no copy's file
+    const rows = stepRows(M, 'main', stateFromLog(log), log, {}, 'r1');
+    expect(rows.find((r) => r.key === 'one.write')).toBeDefined();
+    expect(rows.flatMap((r) => r.outputs ?? []).some((p) => p.includes('copies/'))).toBe(false);
   });
 });
 

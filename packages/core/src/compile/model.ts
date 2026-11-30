@@ -84,8 +84,33 @@ export const MERGE_TRIES = 2;
 /* ──────────────── path rendering ──────────────── */
 
 /** Internal path templates keep `{run}`, `{item}`, `{attempt}`; render for each reader. */
-export const forOrchestrator = (p: string) => p.replace(/\{run\}/g, '$RUN').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>');
-export const forAgent = (p: string) => p.replace(/\{run\}/g, '<run>').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>');
+export const forOrchestrator = (p: string) => p.replace(/\{run\}/g, '$RUN').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>').replace(/\{copy\}/g, '<copy>');
+export const forAgent = (p: string) => p.replace(/\{run\}/g, '<run>').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>').replace(/\{copy\}/g, '<copy>');
+
+/** The folder of one copy's run files, under the run folder (docs/runs-copies.md). */
+export const COPY_DIR = 'copies/{copy}/';
+
+/** A run-folder path in a copy's own folder (`.work/runs/{run}/x.md` → `.work/runs/{run}/copies/{copy}/x.md`); other paths as they are. */
+export const inCopyDir = (p: string): string => {
+  const rel = relRun(p);
+  return rel === undefined || rel.startsWith(COPY_DIR) ? p : p.slice(0, p.length - rel.length) + COPY_DIR + rel;
+};
+
+/** The merged file of a path in a copy's folder: the same path without the copy's folder. */
+export const outOfCopyDir = (p: string): string => p.replace(`/${COPY_DIR}`, '/');
+
+/** A copy's path that `fb.sh gather` merges: one file per copy (not one per item or per try, which stay in each copy's folder). */
+export const gathered = (rel: string): boolean => rel.startsWith(COPY_DIR) && !/\{item\}|\{attempt\}/.test(rel);
+
+/** What a dispatched workflow block outputs for a path its copies wrote: the merged file, or
+ *  (per item or per try) the files in every copy's folder (`copies/<every copy>/…`). `inCopy`: the block
+ *  itself runs in a copy, whose copies are `<copy>-<n>`. */
+export function copiesOut(p: string, inCopy: boolean): string {
+  const rel = relRun(p);
+  if (rel === undefined || !rel.startsWith(COPY_DIR)) return p;
+  if (gathered(rel)) return inCopy ? inCopyDir(outOfCopyDir(p)) : outOfCopyDir(p);
+  return p.replace(`/${COPY_DIR}`, inCopy ? '/copies/{copy}-*/' : '/copies/*/');
+}
 
 /** A path under the run folder, relative to it (`fb.sh put|path|--stdout|--feedback-from`). */
 export const relRun = (p: string): string | undefined => {
@@ -145,6 +170,8 @@ export class Model {
   readonly usedPlugins: PluginDef[];
   /** A workflow block is dispatched somewhere: emit the runner agent. */
   readonly runner: boolean;
+  /** Workflows that run as copies of a dispatched workflow block (and the ones they run in place). */
+  readonly copyWfs = new Set<Slug>();
 
   constructor(readonly file: WorkflowFile) {
     const lib = file.library;
@@ -201,6 +228,13 @@ export class Model {
       }
     }
     this.runner = runner;
+    // Workflows that run as copies, and those they run in place: each copy writes in its own folder.
+    const mark = (id: Slug) => {
+      if (this.copyWfs.has(id)) return;
+      this.copyWfs.add(id);
+      for (const x of this.wfs.find((w) => w.wf.id === id)?.g.steps ?? []) if (x.kind === 'workflow') mark(x.workflow);
+    };
+    for (const { g } of this.wfs) for (const s of g.steps) if (s.kind === 'workflow' && g.pred.get(s.id)!.some((c) => c.kind === 'dispatch')) mark(s.workflow);
     this.usedAgents = lib.agents.filter((a, i) => agentNames.has(a.name) && lib.agents.indexOf(this.agents.get(a.name)!) === i);
     for (const a of this.usedAgents) {
       for (const k of a.skills ?? []) skillNames.add(k);
@@ -353,7 +387,8 @@ export class Model {
     const itemized = this.itemized(wf, step);
     const def = art ? this.artifacts.get(art) : undefined;
     const tpl = def?.path ?? (def ? `.work/runs/{run}/${def.name}.${def.format === 'json' ? 'json' : 'md'}` : `.work/runs/{run}/${step}-out.md`);
-    return tpl.replace(/\{step\}/g, step).replace(/\{item\}/g, itemized ? '{item}' : '1');
+    const p = tpl.replace(/\{step\}/g, step).replace(/\{item\}/g, itemized ? '{item}' : '1');
+    return this.copyWfs.has(wf) ? inCopyDir(p) : p;
   }
 
   /** Where an output port's instance lives (pass-through ports follow their source). */
@@ -389,14 +424,16 @@ export class Model {
         for (const e of inner.g.steps) {
           if (e.kind === 'end' && (e.inputs ?? []).some((p) => p.name === port)) {
             const got = this.inPaths(inner.wf.id, e.id, port, seen);
-            if (got.length) return got;
+            // Copies each write their own; the block's output is the merged file (fb.sh gather).
+            if (got.length) return this.dispatchIn(wf, id) ? got.map((r) => ({ ...r, path: copiesOut(r.path, this.copyWfs.has(wf)) })) : got;
           }
         }
       }
       return own();
     }
     if (s.kind === 'script' && s.writes?.[port] && s.writes[port] !== 'stdout') {
-      return [{ path: this.sub(s.writes[port]!), wf, step: id }];
+      const w = this.sub(s.writes[port]!);
+      return [{ path: this.copyWfs.has(wf) ? inCopyDir(w) : w, wf, step: id }];
     }
     return own();
   }

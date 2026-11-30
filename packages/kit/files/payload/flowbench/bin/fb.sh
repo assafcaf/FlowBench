@@ -36,6 +36,7 @@
 #   fb.sh script <run> <key> [--timeout s] [--stdout <relpath>] <script-name> [args...]
 #   fb.sh put <run> <relpath>  (reads stdin)
 #   fb.sh path <run> <relpath>
+#   fb.sh gather <run> <out-relpath> <key> <relpath with {n}>
 #   fb.sh commit <run> "<message>"
 #   fb.sh integrate <run> <branch...>
 #   fb.sh dispatch <run> <key> <agent> <job> [--each <relpath> [--match <regex>] [--max <n>] [--first] [--item <n>]] [--line "<text>"]... [--answer "<text>"] [--timeout <s>]
@@ -957,6 +958,45 @@ cmd_path() {
   printf '%s\n' "$dir/$rel"
 }
 
+# gather: the copies of a dispatched workflow each wrote a file in their own folder
+# (copies/<n>/...); write them as one file at <out-relpath>, in item order. Markdown and text
+# get a "## <item>" section per copy (the item's line from `step <key>.<n> start "<item>"`),
+# JSON an array. A copy that wrote nothing is left out.
+cmd_gather() {
+  local use="usage: fb.sh gather <run> <out-relpath> <key> <relpath with {n}>"
+  [ $# -ge 4 ] || die "$use"
+  local run="$1" dir out tpl="$4" key="$3" ns n rel item got=0 json=0 sep=""
+  dir="$(run_dir "$run")" || exit 2
+  need_key "$key"
+  out="$(need_rel "$run" "${2#".work/runs/$run/"}")" || exit 2
+  case "$tpl" in *'{n}'*) ;; *) die "\"$tpl\" has no {n} for the copy number. $use" ;; esac
+  tpl="${tpl#./}"; tpl="${tpl#".work/runs/$run/"}"
+  need_rel "$run" "$(printf '%s\n' "$tpl" | sed 's/{n}/1/g')" >/dev/null || exit 2
+  ns="$( { for f in "$dir/steps/$key".*.status; do [ -f "$f" ] || continue; n="${f#"$dir/steps/$key."}"; n="${n%.status}"; case "$n" in ''|*[!0-9]*) ;; *) printf '%s\n' "$n" ;; esac; done; printf '1\n'; } | sort -n -u)"
+  case "$out" in *.json) json=1 ;; esac
+  mkdir -p "$(dirname "$dir/$out")" || die "Cannot create the folder for $out."
+  {
+    if [ "$json" -eq 1 ]; then printf '[\n'; fi
+    for n in $ns; do
+      rel="$(printf '%s\n' "$tpl" | sed "s/{n}/$n/g")"
+      [ -f "$dir/$rel" ] || continue
+      if [ "$json" -eq 1 ]; then
+        printf '%s' "$sep"; cat "$dir/$rel"; sep=",
+"
+      else
+        item="$(grep -F " STEP $key.$n start: " "$dir/log.md" 2>/dev/null | tail -n 1 | sed "s/^.* STEP $key\.$n start: //; s/^[-*+] \{1,\}//; s/^[0-9]\{1,\}[.)] \{1,\}//")"
+        [ "$got" -gt 0 ] && printf '\n'
+        printf '## %s\n\n' "${item:-Item $n}"
+        cat "$dir/$rel"
+      fi
+      got=$((got + 1))
+    done
+    if [ "$json" -eq 1 ]; then printf '\n]\n'; fi
+  } >"$dir/$out.tmp.$$" && mv -f "$dir/$out.tmp.$$" "$dir/$out" || { rm -f "$dir/$out.tmp.$$"; die "Cannot write $dir/$out."; }
+  append_log "$dir" "GATHER $key $out ($got)"
+  printf 'GATHER %s %s (%s)\n' "$key" "$out" "$got"
+}
+
 cmd_commit() {
   [ $# -ge 2 ] || die "usage: fb.sh commit <run> \"<message>\""
   local dir msg="$2" sha
@@ -1599,6 +1639,7 @@ case "$sub" in
   attempt) cmd_attempt "$@" ;;
   feedback) cmd_feedback "$@" ;;
   next-path) cmd_next_path "$@" ;;
+  gather) cmd_gather "$@" ;;
   reset-loop) cmd_reset_loop "$@" ;;
   abandon) cmd_abandon "$@" ;;
   check) run_cmd check "$@" ;;

@@ -18,3 +18,4 @@ export { runStore, type RunStore } from './runs/store.js';
 export { runTitle, readInputs, number, parseQuery, matchRun, ownedBranches, deletePlan, deleteOnDisk, type RunQuery, type DeleteResult } from './runs/history.js';
 export { createTalks, parseActions, runBrief, talkTitle, TALK_INSTRUCTIONS, TalkError, type Talks } from './runs/talks.js';
 export { runsRoute, crossSite } from './runs/routes.js';
+export { catalogStore, findRoute, agentAsk, validProjects, FIND_INSTRUCTIONS, type Catalog, type CatalogProject, type CatalogStore, type Ask } from './find.js';

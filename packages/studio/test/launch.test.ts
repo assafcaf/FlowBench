@@ -12,6 +12,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   agentOf,
+  catalogStore,
   claudeMiddleware,
   configStore,
   createLauncher,
@@ -544,6 +545,43 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     r = await tool('wait_for_run', { run: rid, timeoutSec: 5 });
     expect(r).toMatchObject({ returned: 'already', state: 'abandoned' });
     await client.close();
+  });
+
+  it('find_workflow searches the projects the app sent; start_run runs one by project and workflow', async () => {
+    const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
+    const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
+    const { createServer: mcpServer, createClient } = await import('@flowbench/mcp');
+    const d = repo();
+    const s = setup([d]);
+    const mw = claudeMiddleware({ readDirs: [d], config: s.cfg, runs: s.runs, launcher: s.launcher, catalog: catalogStore(mkdtempSync(join(TMP, 'cat-'))) });
+    const srv = createServer((req, res) => void mw(req, res, () => res.end('next')));
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
+    try {
+      const put = await fetch(`${url}/__flowbench/claude/catalog`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projects: [{ id: 'notes', name: 'mini', version: 2, doc: MINI }, { id: 'draft', name: 'Draft', doc: MINI }] }) });
+      expect(put.status).toBe(200);
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      await mcpServer({ cwd: TMP }, { runs: createClient({ cwd: TMP, url }) }).connect(a);
+      const client = new Client({ name: 't', version: '0' });
+      await client.connect(b);
+      const tool = async (name: string, args: Record<string, unknown> = {}) => JSON.parse((((await client.callTool({ name, arguments: args })).content as Array<{ text: string }>)[0]!.text)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+      let r = await tool('find_workflow', { query: 'get a person to sign off a short note' });
+      expect(r.ok).toBe(true);
+      expect(r.matches[0]).toMatchObject({ key: 'notes/main', project: 'notes', version: 2, workflow: 'main', command: '/mini' });
+      expect(r.matches[0].why.length).toBeGreaterThan(0);
+      expect(r.matches[0].summary).toContain('Steps:');
+      r = await tool('find_workflow', { query: 'note', project: 'nope' });
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no project nope') });
+
+      r = await tool('start_run', { repo: d, project: 'notes', workflow: 'main', dryRun: true });
+      expect(r).toMatchObject({ ok: true, command: '/mini', dress: 'new' });
+      r = await tool('start_run', { repo: d, project: 'draft', workflow: 'main', dryRun: true });
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no saved version') });
+      await client.close();
+    } finally {
+      srv.close();
+    }
   });
 
   it('says plainly when the app is not running', async () => {

@@ -12,6 +12,7 @@ import { ProjectSwitcher } from './ProjectSwitcher';
 import { href, inProject } from '../store/route';
 import { startRuns } from '../runs/store';
 import { InboxRow } from '../runs/Inbox';
+import { Finder, FindRow } from '../find/Finder';
 import { openHref } from '../runs/notify';
 import { projects } from '../store/projects';
 import { Picker } from '../ui/Picker';
@@ -137,6 +138,10 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
       <ProjectSwitcher rail={rail} />
       {/* Every project's runs that need you, on every page (the Runs row no longer counts them). */}
       <InboxRow rail={rail} tip={tip} />
+      {/* Find a workflow by describing what you want to do, across every project (⌘K). */}
+      <div className="fb-findgrp">
+        <FindRow tip={tip} />
+      </div>
       {scoped ? (
         <>
           <div className="x-group">
@@ -266,6 +271,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {claude ? <ClaudePanel /> : null}
       <Picker />
       <ToastView />
+      <Finder />
     </div>
   );
 }

@@ -20,12 +20,13 @@ Claude Code / Claude Desktop ──stdio──▶ flowbench-mcp ──HTTP (loca
 
 | Tool | What it does | Annotations |
 |---|---|---|
+| `find_workflow` | Finds the workflows that fit a use case described in words, across every project in the app (newest saved version each), plus a `file`. Ranked by shared words and synonyms; each match has why, a summary, and the keys `start_run` needs. See [search.md](search.md). | read-only |
 | `list_repos` | Lists the repos the app may run in. For each repo: dressed or not, harness, workflows ready to run (command and inputs), git branch and dirty files, and its newest unfinished run. | read-only |
 | `list_runs` | Lists runs newest first, filtered by `state` (or `unfinished`) and search `q`. Uses the app's search. | read-only |
 | `get_run` | Shows one run: the steps, who works inside them now, what waits on a person, its files and the last transcript lines. `detail: summary \| full`. | read-only |
 | `list_needs` | Lists everything open that waits on a person: gates, halts, questions and permissions. Each item comes with its answer options. | read-only |
 | `answer_need` | Answers one item with an option id. A question takes the reply as text. A wrong option is refused, and the refusal lists the valid ones. | write |
-| `start_run` | Starts a run. In a dressed repo pass `repo` (+ `command`). From a workflow file pass `repo` + `file`, and the app compiles, checks, dresses, commits, preflights and starts it. `dryRun` writes nothing. | write |
+| `start_run` | Starts a run. In a dressed repo pass `repo` (+ `command`). From an app project pass `repo` + `project` + `workflow` (as `find_workflow` gives them). From a workflow file pass `repo` + `file`, and the app compiles, checks, dresses, commits, preflights and starts it. `dryRun` writes nothing. | write |
 | `wait_for_run` | Blocks until the run needs someone, stops or ends. With `until: change` it returns on any step change instead. Without `run`, it waits on every unfinished run. Default 90 s, up to 600 s. | read-only |
 | `message_run` | Steers the orchestrator, or one agent inside a step (`agent` = a lane id from `get_run`). `now` interrupts the current turn. | write |
 | `read_run_file` | Reads a file the run wrote (or lists a folder), in 30,000-character pages using `offset`. | read-only |
@@ -87,7 +88,7 @@ claude mcp add flowbench --scope user -e FLOWBENCH_URL=http://localhost:5175 -- 
 `/mcp` in Claude Code shows the server and its tools. To skip the prompts for the read-only tools, allow them in `.claude/settings.json`:
 
 ```json
-{ "permissions": { "allow": ["mcp__flowbench__list_repos", "mcp__flowbench__list_runs", "mcp__flowbench__get_run", "mcp__flowbench__list_needs", "mcp__flowbench__wait_for_run", "mcp__flowbench__read_run_file"] } }
+{ "permissions": { "allow": ["mcp__flowbench__find_workflow", "mcp__flowbench__list_repos", "mcp__flowbench__list_runs", "mcp__flowbench__get_run", "mcp__flowbench__list_needs", "mcp__flowbench__wait_for_run", "mcp__flowbench__read_run_file"] } }
 ```
 
 ### Claude Desktop

@@ -10,6 +10,8 @@ import { versions } from './store/versions';
 import { openVersions, projects, syncCurrentName } from './store/projects';
 import { href, parseRoute } from './store/route';
 import { createDiagFeed, installDiagFeed } from './validate/diagnostics';
+import { finderKeys } from './find/Finder';
+import { startCatalogSync } from './find/catalog';
 import './ui/tokens.css';
 import './ui/app.css';
 
@@ -41,7 +43,11 @@ store.subscribe((s, p) => {
   if (location.hash !== h) location.hash = h;
 });
 
+// Every project's workflows, to the local server for MCP find_workflow (quiet without one).
+startCatalogSync();
+
 window.addEventListener('keydown', (e) => {
+  if (finderKeys(e)) return;
   const mod = e.metaKey || e.ctrlKey;
   if (!mod) return;
   const typing = (e.target as HTMLElement).closest('input, textarea, select');

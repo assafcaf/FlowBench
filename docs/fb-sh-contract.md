@@ -100,3 +100,9 @@
 ## v7 changes (optional settings, 2026-11-30)
 
 - A manifest param may carry `"optional": true` (a target param the workflow marks "May be empty"). `preflight` prints `ok    config <name> (empty, optional)` when it is empty instead of failing; a set value prints `ok    config <name>` as before. Prose that uses it says it may be empty.
+
+## v8 changes (copies keep their own files, 2026-11-30; docs/runs-copies.md)
+
+- Copies of a dispatched nested workflow write their run files in their own folder: the compiler puts every run-folder path of that workflow (and the workflows it runs in place) under `copies/<copy>/` (`{copy}` in the manifest, `<copy>` in skills and jobs). The runner and its agents fill in the copy id from `Copy <copy>.` in their prompt.
+- `gather <run> <out-relpath> <key> <relpath with {n}>` → writes one file at `<out-relpath>` from the copies' files (`{n}` = the copy number of `<key>.<n>`, from the `steps/<key>.<n>.status` files, in number order; copy 1 is always tried). Markdown and text: a `## <item>` section per copy, the item taken from the log's `STEP <key>.<n> start: <item>` line (its list marker dropped; `Item <n>` without one). `.json`: a JSON array of the copies' files. A copy without a file is left out. Logs `GATHER <key> <out-relpath> (<count>)` and prints the same. Exit 2 on a path outside the run or a template without `{n}`.
+- The parent's dispatch step runs `gather` for each output when every copy is done (or after the first, `join: first`), so later steps read the merged file at the path they always had. A per-item or per-try output (`{item}`, `{attempt}`) is not merged: it stays in each copy's folder and readers get `copies/*/…` (a gate shows the `copies` folder).

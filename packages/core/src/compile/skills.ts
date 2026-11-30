@@ -9,7 +9,7 @@ import { LineWriter, yamlField } from '../text/index.js';
 import { nativeDispatcher, type Dispatcher } from './dispatch.js';
 import { entryOf } from './files.js';
 import { itemsText, jobPath } from './jobs.js';
-import { CHECK_FAIL, CHECK_PASS, FB, MERGE_TRIES, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, paramLine, relRun, type Model, type WfInfo } from './model.js';
+import { CHECK_FAIL, CHECK_PASS, FB, MERGE_TRIES, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, paramLine, relRun, COPY_DIR, gathered, type Model, type WfInfo } from './model.js';
 
 const KIND_WORD: Record<Step['kind'], string> = {
   trigger: 'Trigger',
@@ -59,9 +59,9 @@ const pathsOf = (refs: Array<{ path: string }>) => refs.map((r) => onePath(r.pat
 /** A text inside double quotes on a shell line: `"` and backticks become `'` (a backtick would
  *  also end the Markdown code span), `\` and `$` are escaped, so bash passes it as written. */
 export const shellQuote = (s: string) => '"' + s.replace(/["`]/g, "'").replace(/[\\$]/g, (c) => '\\' + c) + '"';
-/** A path for `fb.sh wait --show`: a path per item or per try names its folder, since `<n>` is no shell word. */
+/** A path for `fb.sh wait --show`: a path per item, per try or per copy (`copies/*`) names its folder, since `<n>` is no shell word. */
 const showPath = (p: string) => {
-  const i = p.search(/\{(item|attempt)\}/);
+  const i = p.search(/\{(item|attempt)\}|\*/);
   return forOrchestrator(i < 0 ? p : p.slice(0, i).replace(/\/[^/]*$/, '') || '.');
 };
 
@@ -523,7 +523,24 @@ class Orch {
         this.add(`2. Dispatch the \`${runner}\` agent named \`${me}\` with the prompt \`Run $RUN. Skill: ${inner.skill}. Copy 1.\``, o);
       }
       this.add(`3. Each \`REPORT ${me} DONE\`: ${fbc(`step $RUN ${this.key(s.id)}.<n> done`)}. \`REPORT ${me} BLOCKED <reason>\`: ${this.halt(this.key(s.id), '<reason>')}.`, o);
-      this.add(`4. ${disp.join === 'first' ? 'After the first DONE' : 'When every copy is DONE'}: ${fbc(`step $RUN ${this.key(s.id)} done`)} and go on.`, O.conn(wf, disp.id, 'join'));
+      // Each copy wrote its files in its own folder: the block's outputs are those files merged.
+      const gathers = (m.info(wf).ports.get(s.id)?.outputs ?? []).flatMap((p) => {
+        const out = m.outPaths(wf, s.id, p.name)[0]?.path;
+        const end = inner.g.steps.find((e) => e.kind === 'end' && (e.inputs ?? []).some((x) => x.name === p.name));
+        const per = end ? m.inPaths(inner.wf.id, end.id, p.name)[0]?.path : undefined;
+        const outRel = out ? relRun(out) : undefined;
+        const perRel = per ? relRun(per) : undefined;
+        if (!outRel || !perRel || !gathered(perRel)) return [];
+        const tpl = perRel.replace(COPY_DIR, m.copyWfs.has(wf) ? 'copies/{copy}-{n}/' : 'copies/{n}/');
+        return [fbc(`gather $RUN ${forOrchestrator(outRel)} ${this.key(s.id)} ${forOrchestrator(tpl)}`)];
+      });
+      const join = disp.join === 'first' ? 'After the first DONE' : 'When every copy is DONE';
+      this.add(
+        gathers.length
+          ? `4. ${join}: merge what the copies wrote (each copy writes in its own folder; ${gathers.length > 1 ? 'these lines write' : 'this line writes'} the block's output, one section per item): ${gathers.join(', ')}. Then ${fbc(`step $RUN ${this.key(s.id)} done`)} and go on.`
+          : `4. ${join}: ${fbc(`step $RUN ${this.key(s.id)} done`)} and go on.`,
+        O.conn(wf, disp.id, 'join'),
+      );
       return;
     }
     this.add(`1. ${fbc(`step $RUN ${this.key(s.id)} start`)}`, so());
@@ -690,6 +707,7 @@ export function emitOrchestrator(m: Model, info: WfInfo, d: Dispatcher = nativeD
     const all = rows.map((r) => r.cells[1]!).join(' ');
     const notes: string[] = [];
     if (all.includes('<n>')) notes.push('`<n>` is the item number of a step that runs once per item (1, 2, …).');
+    if (all.includes('<copy>')) notes.push('`<copy>` is the copy id from `Copy <copy>` in your prompt (1 when you were not given one): each copy of this workflow keeps its files in its own folder.');
     if (all.includes('<attempt>')) notes.push('`<attempt>` is a number that `fb.sh next-path` gives the step that writes the file: it grows with every try of the run and never restarts.');
     if (notes.length) {
       o.blank(c);

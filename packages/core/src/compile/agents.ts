@@ -178,7 +178,8 @@ export function emitRunner(m: Model): FileEntry {
   w.add('2. Every `fb.sh` state key you use while you run this copy gets your copy id right after its workflow id, so copies never share state and the run shows each one: `<workflow>.<step>` becomes `<workflow>.<copy>.<step>` (and `<workflow>.<step>.<n>` becomes `<workflow>.<copy>.<step>.<n>`). This holds for every key: steps, checks, scripts, gates, loops, halts, and the keys of any workflow your skill runs in this session.', c);
   w.add('3. Start every prompt you give an agent with `Run <run>. Copy <copy>.`, then the prompt your skill gives (without its own `Run <run>.`).', c);
   w.add('4. Where your skill dispatches copies of another workflow, each of those gets the copy id `<copy>-<n>` instead of `<n>`.', c);
-  w.add('5. The item is the input the skill reads from its Trigger; where the skill names the list file, work on your item only.', c);
-  w.add('6. When the skill says `WORKFLOW <workflow> DONE`, end with `REPORT <name> DONE`, where `<name>` is the instance name in your prompt. If it halts or fails, end with `REPORT <name> BLOCKED <reason>`.', c);
+  w.add('5. Where your skill names a path with `<copy>`, put your copy id there: each copy writes its files in its own folder (`copies/<copy>/…`), so parallel copies never overwrite each other. The orchestrator merges them when every copy is done.', c);
+  w.add('6. The item is the input the skill reads from its Trigger; where the skill names the list file, work on your item only.', c);
+  w.add('7. When the skill says `WORKFLOW <workflow> DONE`, end with `REPORT <name> DONE`, where `<name>` is the instance name in your prompt. If it halts or fails, end with `REPORT <name> BLOCKED <reason>`.', c);
   return entryOf(`payload/claude/agents/${m.ns}workflow-runner.md`, w);
 }

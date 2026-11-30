@@ -94,7 +94,7 @@ export function emitJob(m: Model, info: WfInfo, s: AgentStep): FileEntry {
   w.add(`# Job: ${s.name}`, so('name'));
   w.blank(c);
   w.add(`Workflow "${info.wf.name}", step \`${s.id}\` (state key \`${key}\`). You run as the \`${agent}\` agent${itemized ? `, one instance per item: you are \`${me}\`, where \`<n>\` is the item number in your prompt` : ''}.`, so('agent'));
-  w.add('In paths below, `<run>` is the run id from your prompt.', c);
+  w.add(m.copyWfs.has(wf) ? 'In paths below, `<run>` is the run id and `<copy>` the copy id (`Copy <copy>.`) from your prompt: each copy of this workflow keeps its files in its own folder.' : 'In paths below, `<run>` is the run id from your prompt.', c);
   if (wt)
     w.add('You work in your own git worktree: run files live in the main checkout, so read and write them only as this file says. Never switch branches.', O.ent('agent', s.agent, 'workspace'));
   if (s.description) w.add(oneLine(m.sub(s.description)), so('description'));

@@ -4,6 +4,7 @@
  * how long it has waited, and a comment field when an answer needs one. Answered: one line with
  * the outcome and no buttons (n8n "show outcome and remove buttons"). `cardView` is the pure part.
  */
+import { sendsOnEnter } from './keys';
 import { useEffect, useRef, useState } from 'react';
 import { Button, type ButtonKind } from '../ui/controls';
 import { Icon } from '../ui/Icon';
@@ -213,6 +214,13 @@ export function NeedsCard({
             onChange={(e) => {
               setComment(e.target.value);
               if (err) setErr(undefined);
+            }}
+            onKeyDown={(e) => {
+              // A reply is a message: Enter sends it (Shift+Enter, a new line).
+              if (item.kind !== 'question' || !sendsOnEnter(e) || busy) return;
+              e.preventDefault();
+              const send = v.buttons.find((b) => b.id === 'reply') ?? v.buttons[0];
+              if (send) void press(send);
             }}
           />
         </label>

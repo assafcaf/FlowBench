@@ -20,7 +20,7 @@ import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
 import { defaultBranch, gitInfo, isRunBranch } from './git.js';
 import { deleteOnDisk, deletePlan, isEmptyQuery, keepInputs, matchRun, number, parseQuery, readInputs, runTitle, type DeleteResult } from './history.js';
-import type { DeletePlan, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
+import type { DeletePlan, Lane, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
 
 export type { FolderInfo };
 
@@ -47,13 +47,33 @@ export const LINE2 = {
   gate: (key: string, decision: string, comment?: string) => `The person answered the gate ${key}: ${decision}.${comment ? ` Their comment: "${comment}".` : ''}`,
   retry: (key: string, comment?: string) => `The person chose Retry for the halt at ${key}.${comment ? ` Their note: "${comment}".` : ''}`,
   /** A message the person sends the run at any time (not an answer to a gate unless it says so). */
-  message: (text: string) => `The person sends the run a message: "${text}". Act on it if it asks for something (it may tell you how to get past a halt), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
+  message: (text: string) => `The person sends the run a message: "${text}". If it is about the work of an agent you started, find that agent and pass it on (SendMessage while it runs, or redo its task); otherwise act on it yourself (it may tell you how to get past a halt). Then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
+  /** The person's answer to an agent's own question (REPORT … ASK), answered on the agent's card. */
+  agentReply: (who: string, question: string, text: string) =>
+    `The person answers the question ${who} asked ("${question}"): "${text}". Pass this answer to ${who} word for word, as your REPORT … ASK row says (SendMessage it, or run its fb.sh dispatch line again with --answer), add nothing, and act on its next REPORT line.`,
   /** A message about one agent the orchestrator started (its subagents are reached through it). */
   messageAbout: (text: string, who: string, task?: string) =>
     `The person sends a message about the agent ${who}${task ? ` (its task: "${task}")` : ''}: "${text}". Pass it on to that agent if it is still working, or act on it yourself (redo or fix that task), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
   reply: (text: string) => `The person replies: ${text}`,
   resume: 'Resume it.',
 };
+
+/**
+ * The agents that asked the person something and wait (a lane in state waiting with "ASK <q>"),
+ * minus questions already carded for that lane: the card shows the agent's own words (pure, tested).
+ */
+export function agentAsks(lanes: Lane[], items: NeedsItem[]): Array<{ lane: string; who: string; question: string; step?: string }> {
+  const out: Array<{ lane: string; who: string; question: string; step?: string }> = [];
+  for (const l of lanes) {
+    if (l.state !== 'waiting' || l.kind !== 'agent') continue;
+    const question = l.result?.match(/^ASK\s+([\s\S]+)$/)?.[1]?.trim();
+    if (!question) continue;
+    if (items.some((i) => i.lane === l.id && i.question === question)) continue;
+    const n = l.key.match(/\.(\d+)$/)?.[1];
+    out.push({ lane: l.id, who: n ? `${l.who} · ${n}` : l.who, question, ...(l.title ? { step: l.title } : {}) });
+  }
+  return out;
+}
 
 export class RunError extends Error {
   constructor(
@@ -637,6 +657,14 @@ export function createRunManager(o: RunManagerOptions) {
     }
     const since = now();
     const n = x.items.filter((i) => i.kind === 'question').length + 1;
+    // An agent it started asked (REPORT … ASK): the card is that agent's own question, and the answer goes back to it.
+    const asked = agentAsks(view.lanes ?? [], x.items);
+    if (asked.length) {
+      x.items = sortItems([...x.items, ...asked.map((a, i) => ({ id: itemId(rid, 'question', n + i, since), rid, kind: 'question' as const, asks: a.who, lane: a.lane, ...(a.step ? { step: a.step } : {}), question: a.question, answers: [{ id: 'reply', label: 'Send', needsComment: true }], show: [], since }))]);
+      save(x);
+      await refresh(rid).catch(() => undefined);
+      return;
+    }
     x.items = sortItems([
       ...x.items,
       { id: itemId(rid, 'question', n, since), rid, kind: 'question', asks: ORCHESTRATOR, question: live.lastMessage || 'The orchestrator stopped without saying why.', answers: [{ id: 'reply', label: 'Send', needsComment: true }], show: [], since },
@@ -808,7 +836,8 @@ export function createRunManager(o: RunManagerOptions) {
       line(rid, { kind: 'you', text: you });
       return;
     }
-    const line2 = it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '', text || undefined) : LINE2.reply(text);
+    const line2 =
+      it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '', text || undefined) : it.lane && it.asks ? LINE2.agentReply(it.asks, it.question, text) : LINE2.reply(text);
     const live = lives.get(rid);
     if (live) {
       // The turn that asked is still ending: the answer goes with the next turn, and stays in the

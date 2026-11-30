@@ -296,14 +296,34 @@
 .fb-needs .x-answers .x-talk { margin-left: auto; color: var(--fg-2); }
 .fb-talk { position: fixed; top: 0; right: 0; bottom: 0; z-index: 30; width: 400px; display: flex; flex-direction: column; background: var(--surface-panel); border-left: 1px solid var(--line); box-shadow: var(--shadow-float); }
 .fb-talk .x-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line); }
-.fb-talk .x-to { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); }
-.fb-talk .x-tl { font: var(--text-label); color: var(--fg-2); white-space: nowrap; }
-.fb-talk .x-to select { flex: 1; min-width: 0; height: var(--h-md); padding: 0 var(--sp-2); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--bg-raised); color: var(--fg); font: var(--text-body); }
-.fb-talk .x-to select:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.fb-talk .x-title { display: flex; flex-direction: column; padding: var(--sp-3) var(--sp-4) 0; }
 .fb-talk .x-body .fb-rlog { margin: 0; }
-.fb-talk .x-h { margin: 0; font: var(--text-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fb-talk .x-sub { font: var(--text-caption); color: var(--fg-2); }
+.fb-talkto { position: relative; flex: 1; min-width: 0; }
+.fb-talkto .x-trig { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: var(--sp-1) var(--sp-2); margin-left: calc(-1 * var(--sp-2)); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); text-align: left; cursor: pointer; }
+.fb-talkto .x-trig:hover, .fb-talkto .x-trig[aria-expanded='true'] { background: var(--bg-hover); }
+.fb-talkto .x-trig:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fb-talkto .x-ti { display: inline-flex; flex: none; }
+.fb-talkto .x-tt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.fb-talkto .x-h { font: var(--text-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-talkto .x-sub { font: var(--text-caption); color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-talkto .x-car { flex: none; color: var(--fg-2); transform: rotate(90deg); transition: transform .12s; }
+.fb-talkto .x-trig[aria-expanded='true'] .x-car { transform: rotate(-90deg); }
+.fb-talkto .x-pop { position: absolute; top: calc(100% + var(--sp-1)); left: calc(-1 * var(--sp-2)); right: calc(-1 * var(--sp-8)); z-index: 5; max-height: min(480px, 70vh); overflow: auto; padding: var(--sp-1); background: var(--bg-raised); border: 1px solid var(--line-strong); border-radius: var(--r-lg); box-shadow: var(--shadow-float); }
+.fb-talkto .x-cap { padding: var(--sp-2) var(--sp-2) var(--sp-1); font: var(--text-caption); color: var(--fg-3); }
+.fb-talkto .x-cap.is-step { padding-top: var(--sp-2); color: var(--fg-2); }
+.fb-talkto .x-opt { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--h-md); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: var(--text-body); text-align: left; cursor: pointer; }
+.fb-talkto .x-opt:hover, .fb-talkto .x-opt:focus-visible { background: var(--bg-hover); outline: none; }
+.fb-talkto .x-opt.is-on { background: var(--bg-selected); }
+.fb-talkto .x-oi { display: inline-flex; flex: none; color: var(--fg-2); }
+.fb-talkto .x-on { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.fb-talkto .x-nm, .fb-talkto .x-dt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-talkto .x-dt { font: var(--text-caption); color: var(--fg-2); }
+.fb-talkto .x-oa { flex: none; font: var(--text-caption); color: var(--fg-2); }
+.fb-talkto .x-st { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fb-talkto .x-st.is-running .fb-icon { color: var(--running-fg); }
+.fb-talkto .x-st.is-needs .fb-icon { color: var(--needs-fg); }
+.fb-talkto .x-st.is-done .fb-icon { color: var(--done-fg); }
+.fb-talkto .x-st.is-failed .fb-icon { color: var(--failed-fg); }
+.fb-talkto .x-ck { display: inline-flex; flex: none; width: 14px; color: var(--fg); }
 .fb-talk .x-body { flex: 1; overflow: auto; padding: var(--sp-4); }
 .fb-talk .x-working { margin: var(--sp-2) 0 0; color: var(--fg-2); font: var(--text-caption); }
 .fb-tlines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
@@ -397,6 +417,7 @@
 .fb-runlist > .fb-runli:last-child > .fb-runrow { border-radius: 0 0 var(--r-lg) var(--r-lg); }
 .fb-runlist > .fb-runli:only-child > .fb-runrow { border-radius: var(--r-lg); }
 .fb-runli:focus-within, .fb-runli:has([aria-expanded="true"]) { z-index: 3; }
+@media (max-width: 767px) { .fb-talk { width: 100%; z-index: 55; } .fb-talkto .x-pop { right: 0; } }
 
 /* The orchestrator's story, by step (docs/runs-activity.md "Reading a transcript") */
 .fb-rstory { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }

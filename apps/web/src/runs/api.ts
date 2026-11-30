@@ -40,6 +40,7 @@ export interface NeedsItem {
   step?: string; // step name
   asks?: string; // gate: wait.ask; others: "the orchestrator" / the tool's agent
   question: string; // one line (question: the agent's last message, which may be long; shown in full)
+  lane?: string; // question: the agent (Lane.id) that asked it in its own words; the answer goes back to it
   answers: AnswerOption[]; // question: [{id:'reply', label:'Send', needsComment:true}]
   show: Array<{ path: string; name: string }>; // repo-relative evidence files
   tool?: { title: string; kind?: string; detail?: string }; // permission: detail = rawInput command or path, verbatim

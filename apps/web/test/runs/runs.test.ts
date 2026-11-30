@@ -577,3 +577,14 @@ describe('Talk beside a run', () => {
     expect(parseEvent(JSON.stringify({ type: 'talk', rid: 'r1', talk: talk() }))?.type).toBe('talk');
   });
 });
+
+describe('Enter sends a message', () => {
+  it('Enter sends; Shift+Enter, Alt+Enter and an input method composing do not', async () => {
+    const { sendsOnEnter } = await import('../../src/runs/keys');
+    expect(sendsOnEnter({ key: 'Enter', shiftKey: false })).toBe(true);
+    expect(sendsOnEnter({ key: 'Enter', shiftKey: true })).toBe(false);
+    expect(sendsOnEnter({ key: 'Enter', shiftKey: false, altKey: true })).toBe(false);
+    expect(sendsOnEnter({ key: 'Enter', shiftKey: false, nativeEvent: { isComposing: true } })).toBe(false);
+    expect(sendsOnEnter({ key: 'a', shiftKey: false })).toBe(false);
+  });
+});

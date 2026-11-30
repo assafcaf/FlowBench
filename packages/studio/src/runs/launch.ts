@@ -160,9 +160,11 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     plan.dress = same ? 'same' : lock && lock.harness.name === name ? 'update' : 'new';
     const owned = ownedBy(lock);
     const recover = same && g.dirty.length > 0 && g.dirty.every(owned);
+    const open = runs.openIn(dir);
     if (!g.repo) fail('check', 'Not a git repository', 'Run `git init` there, then Run again.');
     else if (!g.branch) fail('check', 'No branch checked out', 'Check out a branch first, then Run again.');
     else if (runs.isBusy(dir)) fail('check', `Another run is working in ${plan.folderName}`, 'Wait for it or stop it, then Run again.');
+    else if (open) fail('check', `Run ${open.runId} is not finished in ${plan.folderName}`, 'Finish or abandon it first: a new run would start on its branch.');
     else if (lock && lock.harness.name !== name) fail('check', `Dressed with another harness "${lock.harness.name}"`, 'Remove it on Dress, then Run again.', { link: 'dress' });
     else if (g.dirty.length && !recover) fail('check', `${plural(g.dirty.length, 'uncommitted change')} (${listed(g.dirty)})`, 'Commit or stash them (`git stash -u`), then Run again.');
     else Object.assign(at('check'), { state: 'done', text: `${plan.folderName} · on ${g.branch} · ${recover ? 'harness files to commit' : 'clean'}` });

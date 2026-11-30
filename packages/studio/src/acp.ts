@@ -45,8 +45,9 @@ export interface AcpTurn {
   /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
   sessionMeta?: Record<string, unknown>;
   /** panel (default): flowbench tools and reads inside readDirs are answered here, the rest asks.
-   *  ask: every permission request asks, with the tool's command or path as `detail`. */
-  permissions?: 'panel' | 'ask';
+   *  ask: every permission request asks, with the tool's command or path as `detail`.
+   *  reads: reads inside readDirs are answered here; the rest asks, with `detail` (a talk beside a run). */
+  permissions?: 'panel' | 'ask' | 'reads';
   emit: (e: StudioEvent) => void;
   /** Unique per turn; prefixes permission ids. */
   turnId?: string;
@@ -99,6 +100,22 @@ export function detailOf(t: ToolCallUpdate): string | undefined {
   return undefined;
 }
 
+/** Titles the agent sends before it knows the input (Bash streams its command later), or for no tool in particular. */
+const PLACEHOLDER = new Set(['Terminal', 'Tool', 'Unknown Tool', 'Task', '']);
+
+/**
+ * A tool line's words: the agent's title when it says what the call did; else what it ran or
+ * touched ("Ran npm test", "Read a.md"); else the tool's own name ("TodoWrite"); never a bare "Tool"
+ * when anything better is known.
+ */
+export function callName(seen: { title?: string; kind?: string; detail?: string; tool?: string }): string {
+  const t = seen.title?.trim() ?? '';
+  if (!PLACEHOLDER.has(t)) return t;
+  if (seen.detail) return seen.kind === 'execute' || seen.tool === 'Bash' || seen.tool === 'PowerShell' ? `Ran ${seen.detail}` : toolTitle(seen.kind, seen.detail);
+  if (seen.tool && !/^mcp__/.test(seen.tool)) return seen.tool;
+  return t || toolTitle(seen.kind);
+}
+
 /** A tool line's words when the agent gave no title: its ACP kind plus the command or path. */
 export function toolTitle(kind?: string, detail?: string): string {
   const k = kind && kind !== 'other' ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Tool';
@@ -132,6 +149,27 @@ export function mcpServerFor(init: InitializeResponse, url: string): McpServer {
   return { name: 'flowbench', command: process.execPath, args: [BRIDGE, url], env: [] };
 }
 
+/** The input of an Agent (Task) tool call: it has a prompt and a subagent type or a description. */
+function agentInput(raw: unknown): { type?: string; name?: string; description?: string; prompt?: string; background?: boolean } | undefined {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const str = (k: string) => (typeof r[k] === 'string' && r[k] ? (r[k] as string) : undefined);
+  const prompt = str('prompt');
+  if (!prompt || (!str('subagent_type') && !str('description'))) return undefined;
+  const type = str('subagent_type');
+  const name = str('name');
+  const description = str('description');
+  return { prompt, ...(type ? { type } : {}), ...(name ? { name } : {}), ...(description ? { description } : {}), ...(r.run_in_background === true ? { background: true } : {}) };
+}
+
+/** The text of a finished call's content blocks. */
+function outputText(c: ToolCallUpdate): string | undefined {
+  const parts = (c.content ?? []).flatMap((b) => {
+    const x = b as { type?: string; content?: { type?: string; text?: string } };
+    return x.type === 'content' && x.content?.type === 'text' && x.content.text ? [x.content.text] : [];
+  });
+  return parts.length ? parts.join('\n') : undefined;
+}
+
 /** Run one turn. Resolves after the `done` event. */
 export async function runAcpTurn(t: AcpTurn): Promise<void> {
   const { emit } = t;
@@ -146,7 +184,21 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   let permN = 0;
   let lastCost: number | undefined;
   let costAtStart: number | undefined;
-  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string }>();
+  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }>();
+  /** Every call as it goes, with the Agent call that owns it (claude-agent-acp's `_meta.claudeCode.parentToolUseId`). */
+  const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }) => {
+    const meta = (c._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode;
+    if (typeof meta?.parentToolUseId === 'string') seen.parent = meta.parentToolUseId;
+    const had = !!seen.agent;
+    seen.agent ??= agentInput(c.rawInput);
+    // An update with no status keeps the last one; late updates after the end (hook results, progress beats) say nothing new.
+    const status: 'running' | 'completed' | 'failed' = c.status === 'completed' ? 'completed' : c.status === 'failed' ? 'failed' : c.status ? 'running' : ((seen.status as 'running' | 'completed' | 'failed' | undefined) ?? 'running');
+    if (seen.status === status && (had || !seen.agent)) return;
+    if (seen.status === 'completed' || seen.status === 'failed') return;
+    seen.status = status;
+    const output = status === 'running' ? undefined : outputText(c);
+    emit({ type: 'call', id: c.toolCallId, ...(seen.parent ? { parent: seen.parent } : {}), title: callName(seen), status, ...(seen.agent ? { agent: seen.agent } : {}), ...(output ? { output } : {}) });
+  };
 
   const app = client({ name: 'flowbench-editor' })
     .onNotification(methods.client.session.update, ({ params }: { params: SessionNotification }) => {
@@ -154,7 +206,10 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       const u = params.update as Record<string, unknown> & { sessionUpdate: string };
       switch (u.sessionUpdate) {
         case 'agent_message_chunk':
-          if (textOf(u.content)) emit({ type: 'text', text: textOf(u.content) });
+          if (textOf(u.content)) {
+            const p = (u._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode?.parentToolUseId;
+            emit({ type: 'text', text: textOf(u.content), ...(typeof p === 'string' ? { parent: p } : {}) });
+          }
           break;
         case 'tool_call':
         case 'tool_call_update': {
@@ -165,11 +220,16 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
           if (c.kind) seen.kind = c.kind;
           const detail = detailOf(c);
           if (detail) seen.detail = detail;
+          const tool = (c._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode?.toolName;
+          if (typeof tool === 'string' && tool) seen.tool = tool;
           toolLines.set(c.toolCallId, seen);
-          if (c.status === 'completed' || c.status === 'failed') {
+          const ended = seen.status === 'completed' || seen.status === 'failed';
+          emitCall(c, seen);
+          // One line per call: a late repeat of its end (a hook result) is not a second line.
+          if (!ended && (c.status === 'completed' || c.status === 'failed')) {
             // No title from the agent: its kind and what it ran or touched, never a bare "tool".
-            const name = seen.title?.trim() || toolTitle(seen.kind, seen.detail);
-            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
+            const name = callName(seen);
+            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
           }
           break;
         }
@@ -193,11 +253,12 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       const call = params.toolCall;
       const allow = params.options.find((o) => o.kind === 'allow_once') ?? params.options.find((o) => o.kind.startsWith('allow'));
       const reject = params.options.find((o) => o.kind === 'reject_once') ?? params.options.find((o) => o.kind.startsWith('reject'));
-      const panel = t.permissions !== 'ask';
+      const panel = t.permissions === undefined || t.permissions === 'panel';
+      const reads = panel || t.permissions === 'reads';
       // The flowbench tools only touch the open workflow (and Undo takes them back).
       if (panel && isFlowbench(call) && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
       // Reads: inside the open folders only.
-      if (panel && (call.kind === 'read' || call.kind === 'search') && reject) {
+      if (reads && (call.kind === 'read' || call.kind === 'search') && reject) {
         const paths = pathsOf(call);
         const ok = paths.length > 0 && paths.every((p) => guard.check('Read', { file_path: p }).behavior === 'allow');
         if (ok && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };

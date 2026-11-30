@@ -5,6 +5,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Launcher } from './launch.js';
 import { RunError, type RunManager } from './manager.js';
+import { TalkError } from './talks.js';
 import type { RunEvent } from './types.js';
 
 export const PING_MS = 15_000;
@@ -96,7 +97,29 @@ export async function runsRoute(
       json(res, 200, await launcher.launch(await body()));
       return true;
     }
-    const m = rest.match(/^\/([^/]+)(?:\/(file|answer|stop|resume|abandon))?$/);
+    // Talks: /<rid>/talks, /<rid>/talks/<tid>, /<rid>/talks/<tid>/(permission|apply|stop)
+    const tm = rest.match(/^\/([^/]+)\/talks(?:\/([0-9a-f]{8})(?:\/(permission|apply|stop))?)?$/);
+    if (tm) {
+      const rid = decodeURIComponent(tm[1]!);
+      const tid = tm[2];
+      const act = tm[3];
+      const t = runs.talks;
+      if (!tid && method === 'GET') json(res, 200, { ok: true, talks: t.list(rid) });
+      else if (!tid && method === 'POST') {
+        const b = await body();
+        json(res, 200, { ok: true, tid: await t.open(rid, b.text, b.about) });
+      } else if (tid && !act && method === 'GET') json(res, 200, { ok: true, ...t.get(rid, tid) });
+      else if (tid && method === 'POST') {
+        const b = await body();
+        if (!act) await t.say(rid, tid, b.text);
+        else if (act === 'permission') t.permission(rid, tid, b.option);
+        else if (act === 'apply') await t.apply(rid, tid, b.action);
+        else await t.stop(rid, tid);
+        json(res, 200, { ok: true });
+      } else json(res, 404, { ok: false, error: 'Not found.' });
+      return true;
+    }
+    const m = rest.match(/^\/([^/]+)(?:\/(file|answer|stop|resume|abandon|message))?$/);
     if (!m) {
       json(res, 404, { ok: false, error: 'Not found.' });
       return true;
@@ -122,6 +145,10 @@ export async function runsRoute(
     }
     if (method === 'POST' && action) {
       const b = await body();
+      if (action === 'message') {
+        json(res, 200, { ok: true, sent: await runs.message(rid, b.text, b.now) });
+        return true;
+      }
       if (action === 'answer') await runs.answer(rid, String(b.item ?? ''), String(b.answer ?? ''), typeof b.comment === 'string' ? b.comment : undefined);
       else if (action === 'stop') await runs.stop(rid);
       else if (action === 'resume') await runs.resume(rid);
@@ -132,7 +159,8 @@ export async function runsRoute(
     json(res, 404, { ok: false, error: 'Not found.' });
     return true;
   } catch (e) {
-    if (e instanceof RunError) {
+    if (e instanceof TalkError) json(res, e.status, { ok: false, error: e.message });
+    else if (e instanceof RunError) {
       const plan = (e as RunError & { plan?: unknown }).plan;
       json(res, e.status, { ok: false, error: e.message, ...(e.output ? { output: e.output } : {}), ...(plan ? { plan } : {}) });
     }

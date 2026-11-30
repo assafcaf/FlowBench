@@ -71,8 +71,36 @@ export interface RunSummary {
   harnessHash?: string; // tree.hash
 }
 
+/** Who works inside a step and what each one is doing (studio runs/types.ts, docs/runs-activity.md). */
+export interface Lane {
+  id: string;
+  key: string; // the step key it works for: "main.implement" or an item "main.implement.2"
+  kind: 'agent' | 'script';
+  who: string; // the agent or the script
+  title?: string; // what it was asked: the item's line, the call's description, the script's arguments
+  now?: string; // what it does right now
+  state: 'running' | 'waiting' | 'done' | 'failed'; // waiting: it asked a question and waits for the answer
+  startedAt?: string;
+  endedAt?: string;
+  seenAt?: string; // its last sign of life
+  tools?: number;
+  result?: string; // "DONE wrote x", "Passed", "Failed · exit=1"
+  tally?: Tally;
+}
+
+/** A count a step reports as it goes; `total` only when the tool said it. */
+export interface Tally {
+  unit: string;
+  done: number;
+  total?: number;
+  passed?: number;
+  failed?: number;
+  skipped?: number;
+}
+
 export interface RunView extends RunSummary {
   steps: StepRow[];
+  lanes?: Lane[]; // oldest first; absent from an older server
   items: NeedsItem[]; // newest first, open ones first
   files: Array<{ path: string; size: number; mtime: string }>; // under .work/runs/<runId>/, repo-relative
   lastEventAt?: string;
@@ -83,6 +111,9 @@ export interface TranscriptLine {
   kind: 'text' | 'tool' | 'notice' | 'you';
   text: string; // text: one merged agent message; tool: its title; you: what was sent
   ok?: boolean; // tool lines
+  lane?: string; // Lane.id of the agent that said or did it; absent = the orchestrator
+  opens?: string; // the orchestrator's Agent call: the lane whose transcript it started
+  by?: string; // lines of an agent the orchestrator started: "implementer · 2"
 }
 
 /* ───────── design-2 §4.1: launch ───────── */
@@ -103,10 +134,44 @@ export interface LaunchPlan {
   ok: boolean;             // no failed step
 }
 
+/* ───────── Talks: a side conversation beside a run (its own session) ───────── */
+
+export interface TalkAction {
+  id: string;
+  do: 'retry' | 'message' | 'resume';
+  text?: string; // retry: the note; message: what the run is told
+  label: string;
+}
+export interface TalkLine extends TranscriptLine {
+  actions?: TalkAction[];
+}
+export interface TalkPermission {
+  id: string;
+  title: string;
+  kind?: string;
+  detail?: string; // the command or path, verbatim
+  options: Array<{ optionId: string; name: string; kind?: string }>;
+}
+export interface Talk {
+  id: string;
+  rid: string;
+  title: string;
+  about?: string; // the item it was opened from
+  startedAt: string;
+  lastAt?: string;
+  working?: true;
+  permission?: TalkPermission;
+  applied?: Record<string, { at: string; error?: string }>;
+  note?: string;
+}
+
 /** On the SSE stream. */
 export type RunEvent =
   | { type: 'summary'; run: RunSummary }
   | { type: 'line'; rid: string; line: TranscriptLine }
+  | { type: 'talk'; rid: string; talk: Talk }
+  | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
+  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
   | { type: 'launch'; token: string; step: LaunchStep };
 
 /* ───────── §3.4 endpoints ───────── */
@@ -178,7 +243,24 @@ const inProject = (project?: string) => (project ? `?project=${enc(project)}` : 
 export const listRuns = async (project?: string, f: Fetch = fetch): Promise<RunSummary[]> => (await call<{ runs: RunSummary[] }>(inProject(project), undefined, f)).runs;
 /** The folders the server may use, this project's recent ones first. */
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await call<{ folders: RunFolder[] }>(`/folders${inProject(project)}`, undefined, f)).folders;
-export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[] }> => call(`/${enc(rid)}`, undefined, f);
+export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
+
+/** Starts a talk beside the run, or (with `about`) continues the one about that item. */
+export const openTalk = async (rid: string, text: string, about?: string, f: Fetch = fetch): Promise<string> =>
+  (await call<{ tid: string }>(`/${enc(rid)}/talks`, post({ text, ...(about ? { about } : {}) }), f)).tid;
+export const getTalk = (rid: string, tid: string, f: Fetch = fetch): Promise<{ talk: Talk; lines: TalkLine[] }> => call(`/${enc(rid)}/talks/${enc(tid)}`, undefined, f);
+export const sayInTalk = async (rid: string, tid: string, text: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/talks/${enc(tid)}`, post({ text }), f);
+};
+export const answerTalkPermission = async (rid: string, tid: string, option: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/talks/${enc(tid)}/permission`, post({ option }), f);
+};
+export const applyTalkAction = async (rid: string, tid: string, action: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/talks/${enc(tid)}/apply`, post({ action }), f);
+};
+export const stopTalk = async (rid: string, tid: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/talks/${enc(tid)}/stop`, post(), f);
+};
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
 export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string }, f: Fetch = fetch): Promise<LaunchPlan> =>
   (await call<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
@@ -207,6 +289,9 @@ export async function launch(body: { token: string; inputs: Record<string, strin
 export const answerItem = async (rid: string, body: { item: string; answer: string; comment?: string }, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/answer`, post(body), f);
 };
+/** A message to the run at any time: idle → a turn starts now; working → next turn, or `now` cuts the turn short. */
+export const messageRun = async (rid: string, text: string, now = false, f: Fetch = fetch): Promise<'sent' | 'queued' | 'interrupted'> =>
+  (await call<{ sent: 'sent' | 'queued' | 'interrupted' }>(`/${enc(rid)}/message`, post({ text, ...(now ? { now: true } : {}) }), f)).sent;
 export const stopRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/stop`, post(), f);
 };
@@ -251,7 +336,10 @@ export function parseEvent(data: string): RunEvent | undefined {
     const e = JSON.parse(data) as RunEvent;
     if (e && e.type === 'summary' && e.run?.rid) return e;
     if (e && e.type === 'line' && e.rid && e.line) return e;
+    if (e && e.type === 'activity' && e.rid && Array.isArray(e.steps) && Array.isArray(e.lanes)) return e;
     if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
+    if (e && e.type === 'talk' && e.rid && e.talk?.id) return e;
+    if (e && e.type === 'talkline' && e.rid && e.tid && e.line) return e;
   } catch {
     /* a comment or a partial line */
   }

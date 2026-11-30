@@ -398,6 +398,8 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     plans: [] as Array<Record<string, unknown>>,
     launches: [] as Array<Record<string, unknown>>,
     launchFails: 1,
+    /** 'agents': Build's Implement fans out to three agents; 'tests': its check runs the tests. */
+    activity: undefined as 'agents' | 'tests' | undefined,
   };
   const { rid, dir, ago } = o;
   const run = () => ({ rid, runId: 'feature-20261130-072230', folder: '/w/app', folderName: 'app', command: '/ship', workflow: 'Spec to tested change', workflowId: 'ship', project: o.project(), version: 1, branch: 'run/feature-20261130-072230', state: 'needs-you', current: 'Approve spec', startedAt: ago(40), open: 1 });
@@ -426,7 +428,73 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     { key: 'ship.approve-spec', name: 'Approve spec', kind: 'gate', depth: 0, waiting: true },
   ];
   const perm = () => ({ id: `${rid}:permission:1:${ago(2)}`, rid, kind: 'permission', step: 'Spec', asks: 'implementer', question: 'Run a command?', tool: { title: 'Bash', detail: 'npm test' }, answers: [{ id: 'allow', label: 'Allow once', kind: 'allow_once' }, { id: 'reject', label: 'Reject', kind: 'reject_once' }], show: [], since: ago(2) });
-  const view = () => ({
+  const S = (key: string, name: string, kind: string, depth: number, status?: string, from?: number, to?: number) => ({ key, name, kind, depth, ...(status ? { status } : {}), ...(from !== undefined ? { startedAt: ago(from) } : {}), ...(to !== undefined ? { endedAt: ago(to) } : {}) });
+  /** A run inside Build: the steps, and the lanes of who works in them. */
+  const busy = (tests: boolean) => {
+    const steps = [
+      S('ship.start', 'Ship', 'trigger', 0, 'done', 52, 52),
+      S('ship.spec', 'Write spec', 'agent', 0, 'done', 51, 38),
+      S('ship.approve-spec', 'Approve spec', 'gate', 0, 'done', 38, 35),
+      S('ship.plan', 'Plan', 'agent', 0, 'done', 35, 24),
+      S('ship.build', 'Build', 'workflow', 0, 'start', 24),
+      S('build.start', 'Start build', 'trigger', 1, 'done', 24, 24),
+      S('build.write-tests', 'Write tests', 'agent', 1, 'done', 24, 15),
+      S('build.implement', 'Implement', 'agent', 1, tests ? 'done' : 'start', 15, ...(tests ? [3] : [])),
+      S('build.implement.1', 'Implement · 1', 'item', 2, 'done', 15, 7),
+      S('build.implement.2', 'Implement · 2', 'item', 2, tests ? 'done' : 'start', 15, ...(tests ? [4] : [])),
+      S('build.implement.3', 'Implement · 3', 'item', 2, tests ? 'done' : 'start', 9, ...(tests ? [3] : [])),
+      S('build.implement.4', 'Implement · 4', 'item', 2, 'done', 15, 10),
+      S('build.implement.5', 'Implement · 5', 'item', 2, 'done', 14, 9),
+      ...(tests ? [S('build.run-tests', 'Tests pass?', 'check', 1, 'start', 2)] : []),
+      S('ship.summarize', 'Summarize change', 'script', 0),
+      S('ship.approve-change', 'Approve change', 'gate', 0),
+      S('ship.done', 'Done', 'end', 0),
+    ];
+    const L = (id: string, key: string, title: string, state: string, from: number, more: Record<string, unknown> = {}) => ({ id, key, kind: 'agent', who: 'implementer', title, state, startedAt: ago(from), ...more });
+    const A = (id: string, key: string, who: string, title: string, from: number, to: number) => ({ id, key, kind: 'agent', who, title, state: 'done', startedAt: ago(from), endedAt: ago(to), result: 'DONE' });
+    const lanes = [
+      A('a-s', 'ship.spec', 'spec-writer', 'Write the spec for dark mode', 51, 38),
+      A('a-p', 'ship.plan', 'planner', 'Plan the work', 35, 24),
+      A('a-t', 'build.write-tests', 'test-designer', 'Write the failing tests', 24, 15),
+      L('a-1', 'build.implement.1', 'Add the theme tokens for dark mode', 'done', 15, { endedAt: ago(7), tools: 23, result: 'DONE branch=run/dark-tokens' }),
+      L('a-2', 'build.implement.2', 'Wire the theme toggle into Settings', tests ? 'done' : 'running', 15, tests ? { endedAt: ago(4), tools: 41, result: 'DONE branch=run/toggle' } : { seenAt: ago(0.2), tools: 37, now: 'Edit src/settings/ThemeToggle.tsx' }),
+      L('a-3', 'build.implement.3', 'Remember the choice across reloads', tests ? 'done' : 'running', 9, tests ? { endedAt: ago(3), tools: 18, result: 'DONE branch=run/persist' } : { seenAt: ago(4), tools: 12, now: 'Bash npm test -- persist' }),
+      L('a-4', 'build.implement.4', 'Add the colour contrast checks', 'done', 15, { endedAt: ago(10), tools: 9, result: 'DONE branch=run/contrast' }),
+      L('a-5', 'build.implement.5', 'Document the theme switch', 'done', 14, { endedAt: ago(9), tools: 6, result: 'DONE branch=run/docs' }),
+      ...(tests ? [{ id: 's-build.run-tests', key: 'build.run-tests', kind: 'script', who: 'run-tests', title: '--ci', state: 'running', startedAt: ago(2), seenAt: ago(0.1), now: '✓ src/settings/theme.test.ts (14 tests) 212ms', tally: { unit: 'tests', done: 236, total: 412, passed: 234, failed: 2 } }] : []),
+    ];
+    return { steps, lanes, current: tests ? 'Tests pass?' : 'Implement' };
+  };
+  /** The transcript of the busy run: the orchestrator's lines and each agent's own. */
+  const talk = () => {
+    const t = (min: number, kind: string, text: string, more: Record<string, unknown> = {}) => ({ at: ago(min), kind, text, ...more });
+    const by = (n: number) => ({ lane: `a-${n}`, by: `implementer · ${n}` });
+    return [
+      t(50, 'text', 'I read the request and write the spec.', { lane: 'a-s', by: 'spec-writer' }),
+      t(34, 'text', 'Five tasks, each on its own branch.', { lane: 'a-p', by: 'planner' }),
+      t(20, 'tool', 'Write tests/theme.test.ts', { ok: true, lane: 'a-t', by: 'test-designer' }),
+      t(14, 'tool', 'Edit src/a11y/contrast.ts', { ok: true, lane: 'a-4', by: 'implementer · 4' }),
+      t(13, 'tool', 'Write docs/theme.md', { ok: true, lane: 'a-5', by: 'implementer · 5' }),
+      t(16, 'text', 'Build has three tasks. I start one implementer per task, at most 3 at once.'),
+      t(15, 'text', 'I start with the theme tokens: they are what the other two read.', by(1)),
+      t(14, 'tool', 'Read src/theme/tokens.css', { ok: true, ...by(1) }),
+      t(13, 'tool', 'Edit src/theme/tokens.css', { ok: true, ...by(1) }),
+      t(12, 'text', 'The toggle lives in Settings. I read how the page keeps its other switches first.', by(2)),
+      t(11, 'tool', 'Read src/settings/SettingsPage.tsx', { ok: true, ...by(2) }),
+      t(9, 'tool', 'Bash npm test -- persist', { ok: false, ...by(3) }),
+      t(7, 'text', 'Done: the tokens have a dark set.\n\n`REPORT implement-1 DONE branch=run/dark-tokens`', by(1)),
+      t(7, 'tool', 'Add the theme tokens for dark mode', { ok: true, opens: 'a-1' }),
+      t(2, 'tool', 'Edit src/settings/ThemeToggle.tsx', { ok: true, ...by(2) }),
+    ];
+  };
+  const view = () => {
+    if (st.activity) {
+      const b = busy(st.activity === 'tests');
+      return { ...run(), state: 'running', open: 0, current: b.current, steps: b.steps, lanes: b.lanes, items: [], files: [] };
+    }
+    return view0();
+  };
+  const view0 = () => ({
     ...run(),
     ...(st.answered ? { state: 'running', open: 0 } : {}),
     steps: steps(),
@@ -487,7 +555,7 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       st.answered = { answer: JSON.parse(req.postData() ?? '{}').answer, type: (await req.allHeaders())['content-type'] ?? null };
       return json({ ok: true });
     }
-    return json({ ok: true, run: view(), lines: [] });
+    return json({ ok: true, run: view(), lines: st.activity === 'agents' ? talk() : [] });
   };
   return { st, route };
 }
@@ -527,6 +595,75 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   await p.locator('.fb-toast button[aria-label="Dismiss"]').click();
   return { browser, p, stub, project: () => project };
 }
+
+describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
+  it('fan-out agents: who runs, what each was asked, what it does now, a quiet one; a check: its tests so far', async () => {
+    const errors: string[] = [];
+    const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
+    try {
+      stub.st.activity = 'agents';
+      stub.st.runs = [{}];
+      await p.goto(`${base}#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
+      await p.locator('[data-run-graph]').waitFor();
+      // Build is picked (running); its nested Implement opens with its three agents
+      const act = p.locator('.fb-ract');
+      await act.waitFor();
+      expect(await act.locator('.x-cap').textContent()).toBe('Activity · implementer on 5 tasks · 2 running · 3 done');
+      expect(await act.locator('.x-lane .x-who').count()).toBe(0);
+      expect(await act.locator('.x-lane .x-what').allTextContents()).toEqual(['Add the theme tokens for dark mode', 'Wire the theme toggle into Settings', 'Remember the choice across reloads', 'Add the colour contrast checks', 'Document the theme switch']);
+      expect((await act.locator('.x-lane .x-now').allTextContents()).slice(0, 3)).toEqual(['DONE branch=run/dark-tokens', 'Edit src/settings/ThemeToggle.tsx', 'Bash npm test -- persist']);
+      expect(await act.locator('.x-lane').nth(2).locator('.x-time .is-quiet').textContent()).toBe('quiet 4 min');
+      // the items the lanes cover are not listed twice
+      expect(await p.locator('.fb-rblock .x-items').count()).toBe(0);
+      await bothThemes(p, 'runs-activity-agents');
+      await shot(p, 'runs-activity-agents');
+
+      // the transcript, one voice at a time: who spoke is listed by step; a fan-out is one group
+      // whose finished items fold away; two agents run, so their parent (the orchestrator) shows first
+      const tr = p.locator('.fb-rtrans');
+      const who = tr.locator('nav.x-who');
+      expect(await who.locator('.x-gn').allTextContents()).toEqual(['Write spec', 'Plan', 'Write tests', 'Implement']);
+      expect(await who.locator('.x-gw').textContent()).toBe('implementer on 5 tasks');
+      expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3']);
+      expect(await who.locator('.x-more').textContent()).toBe(' 3 done');
+      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('Orchestrator');
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(2);
+      // its Agent call line opens that agent (a folded one shows while picked)
+      await tr.locator('.x-open').click();
+      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('1');
+      expect(await tr.locator('.x-asked').textContent()).toBe('implementer · 1 · Implement · Add the theme tokens for dark mode');
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(4);
+      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3);
+      // an agent's row in Activity opens its transcript too
+      await act.locator('.x-lane').nth(2).locator('button.x-what').click();
+      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('3');
+      // the folded items open
+      await who.locator('.x-more').click();
+      expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3', '1', '4', '5']);
+      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
+      await tr.scrollIntoViewIfNeeded();
+      await bothThemes(p, 'runs-transcript-agent');
+      await p.setViewportSize({ width: 390, height: 844 });
+      expect(await tr.locator('.x-pick select').isVisible()).toBe(true);
+      expect(await who.isVisible()).toBe(false);
+      await p.setViewportSize({ width: 1440, height: 900 });
+
+      stub.st.activity = 'tests';
+      await p.reload();
+      await p.locator('.fb-ract .x-tally').waitFor();
+      expect(await p.locator('.fb-ract .x-tally').textContent()).toBe('2 failed · 234 passed · 176 to go');
+      expect(await p.locator('.fb-ract .x-who').allTextContents()).toEqual(['run-tests']);
+      await bothThemes(p, 'runs-activity-tests');
+      await p.setViewportSize({ width: 390, height: 844 });
+      await p.waitForTimeout(200);
+      await p.screenshot({ path: join(WEB_SHOTS, 'runs-activity-tests-390.png'), fullPage: true });
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
 
 describe.skipIf(!pw)('Runs screens', () => {
   for (const width of [1440, 390]) {
@@ -604,23 +741,36 @@ describe.skipIf(!pw)('Runs screens', () => {
       expect(await p.locator('.fb-estate a').textContent()).toBe('Open Spec to tested change');
       // Runs sits in the first group with Home and Library; no row elsewhere; no badge at 0
       expect(await p.locator('.fb-sb .x-group').first().locator('.x-item .x-t').allTextContents()).toEqual(['Home', 'Library', 'Runs']);
-      expect(await p.locator('.fb-runsrow').count()).toBe(1);
-      expect(await p.locator('.fb-runsrow .x-badge').count()).toBe(0);
+      // the Inbox (every project's requests) sits above the project's places; no badge at 0
+      expect(await p.locator('.fb-sb .fb-inboxrow .x-t').textContent()).toBe('Inbox');
+      expect(await p.locator('.fb-inboxrow .x-badge').count()).toBe(0);
       expect(await p.locator('.fb-runs .fb-btn.is-primary').count()).toBe(0);
       await p.screenshot({ path: join(WEB_SHOTS, 'runs-empty.png') });
 
-      // a run of this project that needs you: the row says it, the project's badge counts it
+      // a run of this project that needs you: the row says it, the Inbox counts it
       stub.st.runs = [{}];
       await p.reload();
       const row = p.locator('.fb-runrow');
       await row.first().waitFor();
       expect(await row.count()).toBe(1);
       expect(await row.textContent()).toContain('Needs you');
-      expect(await p.locator('.fb-runsrow .x-badge').textContent()).toBe('1');
+      expect(await p.locator('.fb-inboxrow .x-badge').textContent()).toBe('1');
       expect(await row.first().getAttribute('href')).toBe(`#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
       await bothThemes(p, 'runs-list');
       await bothThemes(p, 'runs-sidebar', { x: 0, y: 0, width: 280, height: 360 });
       await shot(p, 'runs-list');
+
+      // the Inbox: project › run › request; a request opens its own card on the run page, focused
+      await p.locator('.fb-inboxrow > button').click();
+      const inbox = p.locator('.fb-inbox');
+      await inbox.waitFor();
+      expect(await inbox.locator('.x-req .x-head').allTextContents()).toEqual(['Permission · Spec · asks implementer', 'Approve spec · asks tech-lead']);
+      await shot(p, 'runs-inbox');
+      await inbox.locator('.x-req', { hasText: 'Approve spec' }).click();
+      await p.waitForURL(/\/runs\/a1b2c3-feature-20261130-072230\/item\//);
+      await inbox.waitFor({ state: 'detached' });
+      await p.waitForFunction(() => document.activeElement?.matches('section.fb-needs.is-gate'));
+      await p.goBack();
 
       // the run page: the gate card, the folder listed with its files, the first file inline and folded
       await row.first().click();

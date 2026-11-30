@@ -1,0 +1,54 @@
+/* The Inbox: a sidebar row and its panel beside the sidebar (project › run › request). Tokens only. */
+.fb-inboxrow { position: relative; padding-top: var(--sp-2); }
+.fb-side.is-rail .fb-inboxrow { padding-top: var(--sp-1); }
+.fb-side .fb-inboxrow .x-item { position: relative; }
+.fb-side .fb-inboxrow .x-badge { margin-left: auto; min-width: 18px; padding: 0 var(--sp-1); border-radius: var(--r-full); background: var(--needs-bg); color: var(--needs-fg); font: var(--text-label); font-weight: var(--fw-strong); line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.fb-side.is-rail .fb-inboxrow .x-badge { position: absolute; top: 0; right: 0; margin: 0; min-width: 16px; line-height: 16px; box-shadow: 0 0 0 2px var(--bg-sunken); }
+
+.fb-inbox { position: fixed; top: 0; bottom: 0; z-index: 60; width: min(380px, calc(100vw - 56px)); display: flex; flex-direction: column; background: var(--bg-raised); border-right: 1px solid var(--line-strong); box-shadow: var(--shadow-float); }
+.fb-inbox .x-top { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--h-lg); flex: none; padding: var(--sp-2) var(--sp-2) var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); }
+.fb-inbox h2 { margin: 0; font: var(--text-heading); }
+.fb-inbox .x-sum { color: var(--needs-fg); font: var(--text-label); white-space: nowrap; }
+.fb-inbox .x-close { margin-left: auto; display: inline-grid; place-items: center; width: var(--h-md); height: var(--h-md); border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); cursor: pointer; }
+.fb-inbox .x-close:hover { background: var(--bg-hover); color: var(--fg); }
+.fb-inbox .x-body { flex: 1; overflow: auto; padding: var(--sp-2) var(--sp-2) var(--sp-4); }
+.fb-inbox ul { list-style: none; margin: 0; padding: 0; }
+
+/* a project: its name and count; folds */
+.fb-inbox .x-grp + .x-grp { margin-top: var(--sp-3); }
+.fb-inbox .x-gh { margin: 0; }
+.fb-inbox .x-fold { width: 100%; display: flex; align-items: center; gap: var(--sp-1); height: var(--h-md); padding: 0 var(--sp-2) 0 var(--sp-1); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: var(--text-label); cursor: pointer; text-align: left; }
+.fb-inbox .x-fold:hover { background: var(--bg-hover); }
+.fb-inbox .x-caret { color: var(--fg-3); flex: none; transition: transform .12s; }
+.fb-inbox .x-caret.is-open { transform: rotate(90deg); }
+.fb-inbox .x-pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-inbox .x-fold .x-n { margin-left: auto; color: var(--fg-3); font: var(--text-caption); font-variant-numeric: tabular-nums; }
+
+/* a run: which workflow on which repo; its requests hang under it on one quiet rule */
+.fb-inbox .x-run { margin: var(--sp-1) 0 0 var(--sp-3); }
+.fb-inbox .x-rh { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); border-radius: var(--r-md); color: var(--fg-2); text-decoration: none; font: var(--text-caption); min-width: 0; }
+.fb-inbox .x-rh:hover { background: var(--bg-hover); color: var(--fg); }
+.fb-inbox .x-wf { color: var(--fg); font-weight: var(--fw-medium); white-space: nowrap; }
+.fb-inbox .x-repo, .fb-inbox .x-br { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-inbox .x-br { color: var(--fg-3); }
+.fb-inbox .x-reqs { margin-left: var(--sp-2); padding-left: var(--sp-1); border-left: 1px solid var(--line); }
+
+/* a request: what · who asks, how long it waits, the question's first line */
+.fb-inbox .x-req { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--sp-2); padding: var(--sp-2); border-radius: var(--r-md); color: var(--fg); text-decoration: none; }
+.fb-inbox .x-req:hover, .fb-inbox .x-req:focus-visible { background: var(--bg-hover); }
+.fb-inbox .x-req .x-head { font-weight: var(--fw-medium); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-inbox .x-req .x-wait { color: var(--needs-fg); font: var(--text-caption); font-variant-numeric: tabular-nums; white-space: nowrap; align-self: center; }
+.fb-inbox .x-req .x-q { grid-column: 1 / -1; color: var(--fg-2); font: var(--text-caption); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-inbox .x-req.is-more .x-head { color: var(--fg-2); font-weight: var(--fw-regular); }
+
+.fb-inbox .x-empty { display: grid; justify-items: center; gap: var(--sp-1); padding: var(--sp-8) var(--sp-4); text-align: center; }
+.fb-inbox .x-empty .x-g { color: var(--done-fg); }
+.fb-inbox .x-empty .x-t { margin: 0; font-weight: var(--fw-medium); }
+.fb-inbox .x-empty .x-s { margin: 0 0 var(--sp-2); color: var(--fg-2); font: var(--text-caption); }
+.fb-inbox .x-foot { flex: none; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); font: var(--text-caption); }
+.fb-inbox .x-foot .fb-link { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; }
+
+/* the request the Inbox opened, on its run page: a brief ring so the eye lands on it */
+.fb-needs.is-linked { animation: fb-linked 1.6s ease-out; }
+@keyframes fb-linked { from { box-shadow: 0 0 0 3px var(--needs-fg); } to { box-shadow: 0 0 0 3px transparent; } }
+@media (prefers-reduced-motion: reduce) { .fb-needs.is-linked { animation: none; outline: 2px solid var(--needs-fg); outline-offset: 2px; } }

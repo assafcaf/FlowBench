@@ -18,6 +18,8 @@ import {
   deriveRun,
   INTERRUPTED,
   parseLog,
+  parseActions,
+  runBrief,
   parseState,
   parseWait,
   promptLine1,
@@ -302,6 +304,20 @@ describe('fb.sh state and log.md', () => {
     expect(log.startedAt).toBe('2026-11-30T07:00:00Z');
   });
 
+  it('an item lists its own file of an {item} path; the step lists only the shared ones', () => {
+    const m = structuredClone(MANIFEST) as typeof MANIFEST;
+    (m.workflows[0]!.steps.find((x) => x.id === 'implement')! as { outputs: unknown[] }).outputs = [
+      { port: 'diff', artifact: 'diff', path: '.work/runs/{run}/{item}.diff' },
+      { port: 'notes', artifact: 'notes', path: '.work/runs/{run}/notes.md' },
+    ];
+    const rows = stepRows(m, 'main', state, log, {}, 'r1');
+    expect(rows.filter((r) => r.key.startsWith('main.implement')).map((r) => [r.key, r.outputs])).toEqual([
+      ['main.implement', ['.work/runs/r1/notes.md']],
+      ['main.implement.1', ['.work/runs/r1/1.diff']],
+      ['main.implement.2', ['.work/runs/r1/2.diff']],
+    ]);
+  });
+
   it('gives StepRows in stage order with items, timings, tries and the gate', () => {
     const rows = stepRows(MANIFEST, 'main', state, log);
     expect(rows.map((r) => [r.key, r.depth])).toEqual([
@@ -433,6 +449,43 @@ describe('runs over ACP', () => {
     expect(globalThis.__flowbenchBusy).toBe(0);
   });
 
+  it('an agent the orchestrator starts is a lane of its step: what it does now while it runs, its REPORT after', async () => {
+    const seen: RunEvent[] = [];
+    s.streams.add((e) => seen.push(e));
+    const prompt = 'Run feature-20261130-070000. Job: .flowbench/jobs/main/implement.md. Item 1: Add the toggle';
+    const meta = { claudeCode: { parentToolUseId: 'ag1' } };
+    let gate = () => {};
+    const held = new Promise<void>((r) => (gate = r));
+    s.ag.turns.push(async (c) => {
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'ag1', title: 'Add the toggle', kind: 'think', status: 'in_progress', rawInput: { subagent_type: 'developer', description: 'Add the toggle', prompt } });
+      await c.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I will add the toggle.' }, _meta: meta });
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Edit src/theme.ts', kind: 'edit', status: 'in_progress', _meta: meta });
+      await c.say('Waiting for it. ');
+      await held;
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta }); // a late repeat counts once
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'ag1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Done.\n`REPORT implement-1 DONE branch=fb/t`' } }] });
+      await c.say('Next.');
+    });
+    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await until(async () => (await s.runs.refresh(rid)).lanes.some((l) => l.now === 'Edit src/theme.ts'));
+    expect((await s.runs.refresh(rid)).lanes).toEqual([expect.objectContaining({ key: 'main.implement.1', kind: 'agent', who: 'developer', title: 'Add the toggle', state: 'running', tools: 0 })]);
+    gate();
+    await s.runs.idle();
+    const { run, lines } = await s.runs.view(rid);
+    expect(run.lanes).toEqual([expect.objectContaining({ state: 'done', result: 'DONE branch=fb/t', tools: 1 })]);
+    expect(run.lanes[0]!.now).toBeUndefined();
+    // Each line says whose it is; the agent's words never merge into the orchestrator's; the Agent call opens the agent.
+    expect(lines.map((l) => [l.kind, l.text, l.lane ?? '', l.by ?? '', l.opens ?? ''])).toEqual([
+      ['text', 'I will add the toggle.', 'a-ag1', 'developer · 1', ''],
+      ['tool', 'Edit src/theme.ts', 'a-ag1', 'developer · 1', ''],
+      ['text', 'Waiting for it.', '', '', ''],
+      ['tool', 'Add the toggle', '', '', 'a-ag1'],
+      ['text', 'Next.', '', '', ''],
+    ]);
+    expect(seen.some((e) => e.type === 'activity' && e.rid === rid && e.lanes.some((l) => l.state === 'running'))).toBe(true);
+  });
+
   it('a gate wait needs you; a gate answer starts a turn with the exact answer line', async () => {
     s.ag.turns.push(async (c) => {
       writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);
@@ -493,6 +546,34 @@ describe('runs over ACP', () => {
     await t.runs.answer(t.rid, h.id, 'retry');
     await t.runs.idle();
     expect(promptText(t.ag.prompts[1]).split('\n')[1]).toBe('The person chose Retry for the halt at main.design.');
+
+    // a Retry with a note carries it
+    const u = setup({ runId: 'feature-3' });
+    u.ag.turns.push(async () => writeWait(u.fake.dir(), 'main.design', { kind: 'halt', question: 'BLOCKED', answers: 'retry,abandon', since: T0 }));
+    await u.runs.start(u.folder, '/feature', { request: 'x' });
+    await u.runs.idle();
+    const h2 = (await u.runs.view(u.rid)).run.items[0]!;
+    await u.runs.answer(u.rid, h2.id, 'retry', 'I set core.autocrlf false');
+    await u.runs.idle();
+    expect(promptText(u.ag.prompts[1]).split('\n')[1]).toBe('The person chose Retry for the halt at main.design. Their note: "I set core.autocrlf false".');
+
+    // a message to an idle run starts a turn on the same session, with the message
+    expect(await u.runs.message(u.rid, 'Use LF line endings')).toBe('sent');
+    await u.runs.idle();
+    expect(promptText(u.ag.prompts[2])).toContain('The person sends the run a message: "Use LF line endings".');
+    expect((await u.runs.view(u.rid)).lines.some((l) => l.kind === 'you' && l.text === 'Use LF line endings')).toBe(true);
+    await expect(u.runs.message(u.rid, '  ')).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('a message to a working run waits for the turn, or cuts it short with now', async () => {
+    let release!: () => void;
+    s.ag.turns.push(() => new Promise<void>((r) => (release = r)));
+    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await s.runs.message(rid, 'first')).toBe('queued');
+    release();
+    await s.runs.idle();
+    expect(promptText(s.ag.prompts[1])).toContain('message: "first"');
   });
 
   it('a permission becomes an item, and answering it resolves the ACP request', async () => {
@@ -663,7 +744,7 @@ describe('runs over ACP', () => {
 });
 
 describe('the ACP turn options a run uses', () => {
-  it('a tool line with no title reads as its kind and command or path, never "tool"', async () => {
+  it('a tool line with no title, or a placeholder one, reads as what it ran or touched, or its tool', async () => {
     const ag = fakeAgent();
     const events: StudioEvent[] = [];
     ag.turns.push(async (c) => {
@@ -672,9 +753,13 @@ describe('the ACP turn options a run uses', () => {
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
       await c.update({ sessionUpdate: 'tool_call', toolCallId: 'b', title: ' ', kind: 'read', status: 'completed', rawInput: { file_path: 'a.md' } });
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'failed' });
+      // Placeholder titles give way to what the call ran; a nameless call says its tool.
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'd', title: 'Terminal', kind: 'execute', status: 'pending' });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'd', status: 'completed', rawInput: { command: 'git status' } });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed', _meta: { claudeCode: { toolName: 'TodoWrite' } } });
     });
     await runAcpTurn({ agent: claude, cwd: TMP, readDirs: [TMP], instructions: 'x', prompt: [{ type: 'text', text: 'hi' }], emit: (e) => events.push(e), askPermission: async () => undefined, connect: ag.connect as never });
-    expect(events.filter((e) => e.type === 'tool').map((e) => (e as { name: string }).name)).toEqual(['Execute npm test', 'Read a.md', 'Tool']);
+    expect(events.filter((e) => e.type === 'tool').map((e) => (e as { name: string }).name)).toEqual(['Ran npm test', 'Read a.md', 'Tool', 'Ran git status', 'TodoWrite']);
   });
 
   it("permissions 'ask' asks even for reads inside the folder and passes the path as detail; the panel default answers them", async () => {
@@ -894,5 +979,90 @@ describe('runs with their own worktree', () => {
     await old.stop(ra);
     await old.idle();
     expect(old.isBusy(t.folder)).toBe(false);
+/* ─────────────────────────────── talks beside a run ─────────────────────────────── */
+
+describe('talks', () => {
+  it('splits proposed actions off a message; a retry or message needs text', () => {
+    let n = 0;
+    const r = parseActions('Set it.\nACTION retry: core.autocrlf is false now, build again\nACTION message:\nACTION resume', () => `a${++n}`);
+    expect(r.text).toBe('Set it.');
+    expect(r.actions).toEqual([
+      { id: 'a1', do: 'retry', text: 'core.autocrlf is false now, build again', label: 'Retry with this note' },
+      { id: 'a2', do: 'resume', label: 'Resume the run' },
+    ]);
+  });
+
+  it('a talk is its own session, told the run state, and its Retry goes through the halt', async () => {
+    const t = setup({ runId: 'feature-9' });
+    t.ag.turns.push(async () => writeWait(t.fake.dir(), 'main.design', { kind: 'halt', question: 'core.autocrlf is true', answers: 'retry,abandon', since: T0 }));
+    await t.runs.start(t.folder, '/feature', { request: 'x' });
+    await t.runs.idle();
+    const halt = (await t.runs.view(t.rid)).run.items[0]!;
+    expect(halt.kind).toBe('halt');
+
+    t.ag.turns.push(async (c) => {
+      await c.say('I can set it to false for this repo only.\nACTION retry: core.autocrlf is false now; build again');
+    });
+    const tid = await t.runs.talks.open(t.rid, 'How do I get past this?', halt.id);
+    await t.runs.idle();
+    // its own session, not the orchestrator's
+    expect(t.ag.newSessions.length).toBe(2);
+    const p = promptText(t.ag.prompts[1]);
+    expect(p).toContain('<run id="feature-9">');
+    expect(p).toContain('halt at');
+    expect(p).toContain('The person opened this talk about: halt');
+    expect(p).toContain('The person: How do I get past this?');
+    const g = t.runs.talks.get(t.rid, tid);
+    expect(g.talk).toMatchObject({ title: expect.stringContaining('halted'), about: halt.id });
+    expect(g.talk.working).toBeUndefined();
+    const said = g.lines.find((l) => l.kind === 'text')!;
+    expect(said.text).toBe('I can set it to false for this repo only.');
+    expect(said.actions?.[0]).toMatchObject({ do: 'retry' });
+
+    // a second "Talk about this" continues the same talk, on its session
+    const again = await t.runs.talks.open(t.rid, 'And then?', halt.id);
+    await t.runs.idle();
+    expect(again).toBe(tid);
+    expect(t.ag.resumed.some((x) => x.sessionId === 's2')).toBe(true);
+
+    // applying the proposal retries the halt with the note, like the card does
+    await t.runs.talks.apply(t.rid, tid, said.actions![0]!.id);
+    await t.runs.idle();
+    expect(promptText(t.ag.prompts.at(-1)).split('\n')[1]).toBe('The person chose Retry for the halt at main.design. Their note: "core.autocrlf is false now; build again".');
+    expect(t.runs.talks.get(t.rid, tid).talk.applied?.[said.actions![0]!.id]).toBeTruthy();
+    await expect(t.runs.talks.apply(t.rid, tid, said.actions![0]!.id)).rejects.toMatchObject({ status: 409 });
+    // a new talk is a new context
+    const other = await t.runs.talks.open(t.rid, 'What did it do so far?');
+    await t.runs.idle();
+    expect(other).not.toBe(tid);
+    expect(t.runs.talks.list(t.rid)).toHaveLength(2);
+  });
+
+  it('a command in a talk asks the person, with the command shown; reads do not', async () => {
+    const t = setup({ runId: 'feature-10' });
+    await t.runs.start(t.folder, '/feature', { request: 'x' });
+    await t.runs.idle();
+    let outcome: unknown;
+    t.ag.turns.push(async (c) => {
+      outcome = await c.ask('git config', { command: 'git config --local core.autocrlf false' });
+      await c.say('Done.');
+    });
+    const tid = await t.runs.talks.open(t.rid, 'Set autocrlf false');
+    await until(() => !!t.runs.talks.get(t.rid, tid).talk.permission);
+    expect(t.runs.talks.get(t.rid, tid).talk.permission).toMatchObject({ title: 'git config', detail: 'git config --local core.autocrlf false' });
+    // the talk's permission is not a run item
+    expect((await t.runs.view(t.rid)).run.items.some((i) => i.kind === 'permission')).toBe(false);
+    t.runs.talks.permission(t.rid, tid, 'once');
+    await t.runs.idle();
+    expect(outcome).toEqual({ outcome: 'selected', optionId: 'once' });
+    expect(t.runs.talks.get(t.rid, tid).talk.permission).toBeUndefined();
+  });
+
+  it('the brief names the open waits and the orchestrator\'s last lines', () => {
+    const v = { workflow: 'Feature', command: '/feature', state: 'needs-you', current: 'Build', steps: [{ key: 'main.build', name: 'Build', kind: 'agent', depth: 0, status: 'start', waiting: true }], items: [{ id: 'i', rid: 'r', kind: 'halt', key: 'main.build', step: 'Build', question: 'autocrlf', answers: [], show: [], since: T0 }], files: [] } as never;
+    const b = runBrief({ runId: 'f-1', folder: '/x' }, v, [{ at: T0, kind: 'text', text: 'Halting: autocrlf' }]);
+    expect(b).toContain('- main.build (Build): waiting on the person');
+    expect(b).toContain('- halt at Build: autocrlf');
+    expect(b).toContain('Orchestrator: Halting: autocrlf');
   });
 });

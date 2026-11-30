@@ -13,11 +13,13 @@ import { runAcpTurn, type AcpTurn, type PermissionEvent } from '../acp.js';
 import { agentOf, type AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { inside, realPath } from '../paths.js';
+import { allLanes, diskLanes, endLanes, foldCall, readOutputs } from './activity.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
-import { parseState, readDisk, shellFb, type Fb } from './fb.js';
+import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
+import { createTalks } from './talks.js';
 import { gitInfo } from './git.js';
-import type { FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
+import type { Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
 
 export type { FolderInfo };
 
@@ -42,7 +44,9 @@ export const promptLine1 = (runId: string, skill: string): string =>
 export const LINE2 = {
   first: 'Its input is written.',
   gate: (key: string, decision: string, comment?: string) => `The person answered the gate ${key}: ${decision}.${comment ? ` Their comment: "${comment}".` : ''}`,
-  retry: (key: string) => `The person chose Retry for the halt at ${key}.`,
+  retry: (key: string, comment?: string) => `The person chose Retry for the halt at ${key}.${comment ? ` Their note: "${comment}".` : ''}`,
+  /** A message the person sends the run at any time (not an answer to a gate unless it says so). */
+  message: (text: string) => `The person sends the run a message: "${text}". Act on it if it asks for something (it may tell you how to get past a halt), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
   reply: (text: string) => `The person replies: ${text}`,
   resume: 'Resume it.',
 };
@@ -111,6 +115,8 @@ interface Live {
   finished: Promise<void>;
   text: string;
   lastMessage: string;
+  /** What each agent the orchestrator started is saying, by its Agent call id. */
+  sub: Map<string, string>;
   /** The `done` event of the turn. */
   done?: Extract<StudioEvent, { type: 'done' }>;
   /** ACP permission id → item id. */
@@ -119,6 +125,8 @@ interface Live {
   /** An answer given while the turn was still running: the next turn's line 2. */
   pending?: string;
   debounce?: ReturnType<typeof setTimeout>;
+  /** A refresh asked for by a subagent's tool call (at most one waiting). */
+  activity?: ReturnType<typeof setTimeout>;
 }
 
 const lastLine = (t: string): string => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
@@ -200,6 +208,7 @@ export function createRunManager(o: RunManagerOptions) {
   const busy = new Map<string, string>();
   const views = new Map<string, RunView>();
   const lastSent = new Map<string, string>();
+  const lastActivity = new Map<string, string>();
   const lastEvent = new Map<string, string>();
   const chains = new Map<string, Promise<unknown>>();
   let ready = false;
@@ -222,6 +231,7 @@ export function createRunManager(o: RunManagerOptions) {
     for (const r of store.list()) {
       if (r.turn) {
         delete r.turn;
+        if (r.lanes) endLanes(r.lanes, now());
         r.note = INTERRUPTED;
         for (const i of r.items) if (i.kind === 'permission' && isOpen(i)) i.expired = true;
         store.save(r);
@@ -350,9 +360,17 @@ export function createRunManager(o: RunManagerOptions) {
       ...(r.version !== undefined ? { version: r.version } : {}),
       ...(r.harnessHash ? { harnessHash: r.harnessHash } : {}),
     };
+    const working = lives.has(rid) && !['done', 'failed', 'abandoned'].includes(d.state);
+    const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
     const le = lastEvent.get(rid);
-    const view: RunView = { ...summary, steps: d.steps, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
+    const view: RunView = { ...summary, steps: d.steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
     views.set(rid, view);
+    // What runs inside the steps changes without the summary changing: its own event.
+    const act = JSON.stringify([d.steps, lanes]);
+    if (lastActivity.get(rid) !== act) {
+      lastActivity.set(rid, act);
+      send({ type: 'activity', rid, steps: d.steps, lanes });
+    }
     const key = JSON.stringify(summary);
     if (lastSent.get(rid) !== key) {
       lastSent.set(rid, key);
@@ -377,7 +395,7 @@ export function createRunManager(o: RunManagerOptions) {
     delete r.note;
     delete r.pending; // line2 carries it now
     save(r);
-    const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', acp: new Map(), resolvers: new Map() };
+    const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', sub: new Map(), acp: new Map(), resolvers: new Map() };
     lives.set(rid, live);
     live.finished = runTurnBody(rid, agent, live, line2).finally(() => {
       if (holds && busy.get(r.folder) === rid) busy.delete(r.folder);
@@ -403,12 +421,28 @@ export function createRunManager(o: RunManagerOptions) {
   async function runTurnBody(rid: string, agent: AgentSpec, live: Live, line2: string): Promise<void> {
     const r = rec(rid);
     const timer = setInterval(() => void refresh(rid).catch(() => undefined), o.refreshMs ?? 3000);
+    /** Whose line it is: the lane of the Agent call `parent`, or the orchestrator's (nothing). */
+    const whose = (parent?: string): Pick<TranscriptLine, 'lane' | 'by'> => {
+      const lane = parent ? rec(rid).lanes?.find((l) => l.id === `a-${parent}`) : undefined;
+      if (!lane) return {};
+      const n = lane.key.match(/\.(\d+)$/)?.[1];
+      return { lane: lane.id, by: n ? `${lane.who} · ${n}` : lane.who };
+    };
+    const flushSub = (parent: string) => {
+      const text = (live.sub.get(parent) ?? '').trim();
+      live.sub.delete(parent);
+      if (text) line(rid, { kind: 'text', text, ...whose(parent) });
+    };
     const flush = () => {
       const text = live.text.trim();
       live.text = '';
       if (!text) return;
       live.lastMessage = text;
       line(rid, { kind: 'text', text });
+    };
+    const flushAll = () => {
+      flush();
+      for (const p of [...live.sub.keys()]) flushSub(p);
     };
     try {
       // from the repo: fb.sh makes a removed run worktree again there
@@ -423,10 +457,27 @@ export function createRunManager(o: RunManagerOptions) {
       const emit = (e: StudioEvent) => {
         lastEvent.set(rid, now());
         if (e.type === 'text') {
-          live.text += e.text;
+          // A subagent's words are its own lines, never merged into the orchestrator's message.
+          if (e.parent) live.sub.set(e.parent, (live.sub.get(e.parent) ?? '') + e.text);
+          else live.text += e.text;
           return;
         }
-        if (e.type !== 'usage') flush();
+        if (e.type === 'call') {
+          // Not a line of the transcript (the `tool` event is): who works inside a step.
+          const x = rec(rid);
+          x.lanes ??= [];
+          if (e.status !== 'running') flushSub(e.id); // an agent that ends: its last words before its end
+          if (foldCall(x.lanes, e, now()) && !live.activity) {
+            live.activity = setTimeout(() => {
+              live.activity = undefined;
+              save(rec(rid));
+              void refresh(rid).catch(() => undefined);
+            }, 800);
+          }
+          return;
+        }
+        if (e.type === 'tool' && e.parent) flushSub(e.parent);
+        else if (e.type !== 'usage') flush();
         const x = rec(rid);
         switch (e.type) {
           case 'session':
@@ -434,11 +485,14 @@ export function createRunManager(o: RunManagerOptions) {
             x.sessionKey = { agent: e.agent, ...(e.model ? { model: e.model } : {}), cwd: e.cwd, instructions: e.instructions };
             save(x);
             break;
-          case 'tool':
-            line(rid, { kind: 'tool', text: e.name, ok: e.ok });
+          case 'tool': {
+            // A subagent's tool: say whose (its lane), so parallel agents read apart in the transcript.
+            // The orchestrator's Agent call is the line that opens that agent's own transcript.
+            line(rid, { kind: 'tool', text: e.name, ok: e.ok, ...whose(e.parent), ...(x.lanes?.some((l) => l.id === e.id) ? { opens: e.id } : {}) });
             clearTimeout(live.debounce);
             live.debounce = setTimeout(() => void refresh(rid).catch(() => undefined), 300);
             break;
+          }
           case 'notice':
             line(rid, { kind: 'notice', text: e.text });
             break;
@@ -516,11 +570,13 @@ export function createRunManager(o: RunManagerOptions) {
     } finally {
       clearInterval(timer);
       clearTimeout(live.debounce);
-      flush();
+      clearTimeout(live.activity);
+      flushAll();
       for (const res of live.resolvers.values()) res(undefined);
       const x = rec(rid);
       for (const i of x.items) if (i.kind === 'permission' && isOpen(i) && [...live.acp.values()].includes(i.id)) i.expired = true;
       delete x.turn;
+      if (x.lanes) endLanes(x.lanes, now());
       save(x);
     }
     // After the turn: re-read, and when it simply stopped talking, its last message is a question.
@@ -644,9 +700,9 @@ export function createRunManager(o: RunManagerOptions) {
     return rid;
   }
 
-  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[] }> {
+  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[]; talks: Talk[] }> {
     rec(rid);
-    return { run: await refresh(rid), lines: store.lines(rid) };
+    return { run: await refresh(rid), lines: store.lines(rid), talks: talks.list(rid) };
   }
 
   async function answer(rid: string, itemIdArg: string, ans: string, comment?: string): Promise<void> {
@@ -684,7 +740,7 @@ export function createRunManager(o: RunManagerOptions) {
       line(rid, { kind: 'you', text: you });
       return;
     }
-    const line2 = it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '') : LINE2.reply(text);
+    const line2 = it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '', text || undefined) : LINE2.reply(text);
     const live = lives.get(rid);
     if (live) {
       // The turn that asked is still ending: the answer goes with the next turn, and stays in the
@@ -695,6 +751,33 @@ export function createRunManager(o: RunManagerOptions) {
     } else startTurn(rid, line2, mark);
     line(rid, { kind: 'you', text: you });
     await refresh(rid);
+  }
+
+  /**
+   * A message from the person to the run's orchestrator session, at any time. Idle (needs you,
+   * stopped): it starts a turn now. Working: it goes with the next turn, or with `now` the turn is
+   * cut short and the next one carries it (the session keeps its context either way).
+   */
+  async function message(rid: string, textArg: unknown, nowArg?: unknown): Promise<'sent' | 'queued' | 'interrupted'> {
+    const text = typeof textArg === 'string' ? textArg.trim() : '';
+    if (!text) throw new RunError(400, 'Write a message.');
+    const v = await refresh(rid);
+    if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
+    const line2 = LINE2.message(text);
+    const live = lives.get(rid);
+    if (live) {
+      live.pending = live.pending ? `${live.pending}\n${line2}` : line2;
+      line(rid, { kind: 'you', text });
+      if (nowArg === true) {
+        live.abort.abort();
+        return 'interrupted';
+      }
+      return 'queued';
+    }
+    const r = rec(rid);
+    startTurn(rid, r.pending ? `${r.pending}\n${line2}` : line2);
+    line(rid, { kind: 'you', text });
+    return 'sent';
   }
 
   async function stop(rid: string): Promise<void> {
@@ -770,9 +853,23 @@ export function createRunManager(o: RunManagerOptions) {
     return buf.toString('utf8');
   }
 
+  const talks = createTalks({
+    store,
+    rec,
+    save,
+    refresh,
+    send,
+    lines: (rid) => store.lines(rid),
+    answer,
+    message: (rid, text) => message(rid, text),
+    resume,
+    ...(o.connect ? { connect: o.connect } : {}),
+  });
+
   return {
     init,
     known,
+    talks,
     hold,
     /** A launch or a run without its own worktree is working in the folder's checkout. */
     isBusy: (folder: string) => busy.has(folder),
@@ -789,6 +886,7 @@ export function createRunManager(o: RunManagerOptions) {
     answer,
     stop,
     resume,
+    message,
     abandon,
     file,
     refresh,
@@ -798,7 +896,7 @@ export function createRunManager(o: RunManagerOptions) {
     },
     /** Resolves when no turn is in flight (tests). */
     async idle(): Promise<void> {
-      while (lives.size) await Promise.all([...lives.values()].map((l) => l.finished));
+      while (lives.size || talks.busy()) await Promise.all([...[...lives.values()].map((l) => l.finished), talks.idle()]);
       await Promise.all([...chains.values()]);
     },
     busyCount: () => lives.size,

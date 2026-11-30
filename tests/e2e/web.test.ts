@@ -400,6 +400,11 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     launchFails: 1,
     /** 'agents': Build's Implement fans out to three agents; 'tests': its check runs the tests. */
     activity: undefined as 'agents' | 'tests' | undefined,
+    /** Run history: these summaries instead of the one run; the server's search is faked on them. */
+    history: undefined as Array<Record<string, unknown>> | undefined,
+    queries: [] as string[],
+    deleted: [] as Array<{ rid: string; branches: boolean }>,
+    restarted: [] as string[],
   };
   const { rid, dir, ago } = o;
   const run = () => ({ rid, runId: 'feature-20261130-072230', folder: '/w/app', folderName: 'app', command: '/ship', workflow: 'Spec to tested change', workflowId: 'ship', project: o.project(), version: 1, branch: 'run/feature-20261130-072230', state: 'needs-you', current: 'Approve spec', startedAt: ago(40), open: 1 });
@@ -510,6 +515,45 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     const url = new URL(req.url());
     const path = url.pathname.replace(/^.*\/__flowbench\/claude\/runs/, '');
     const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
+    if ((path === '' || path === '/') && st.history) {
+      const q = url.searchParams.get('q');
+      if (!q) return json({ ok: true, runs: st.history });
+      st.queries.push(q);
+      const is = q.match(/is:(\S+)/)?.[1];
+      const words = q.replace(/is:\S+/, '').trim().toLowerCase();
+      const runs = st.history
+        .filter((r) => !is || r.state === is)
+        .filter((r) => !words || String(r.title).toLowerCase().includes(words) || words === 'typeerror')
+        .map((r) => (words === 'typeerror' ? { ...r, match: { where: 'Transcript', text: 'TypeError: cannot read properties of undefined (reading \'rows\')' } } : r))
+        .filter((r) => words !== 'typeerror' || r.state === 'failed');
+      return json({ ok: true, runs });
+    }
+    if (st.history && path.endsWith('/delete') && req.method() === 'GET')
+      return json({
+        ok: true,
+        plan: {
+          rid: 'h-3',
+          runId: 'ship-20261129-101500',
+          folderName: 'app',
+          n: 3,
+          runFiles: '.work/runs/ship-20261129-101500',
+          worktrees: [{ path: '.work/wt/ship-20261129-101500/build.implement-1', branch: 'flowbench/ship-20261129-101500-build.implement-1', dirty: 2 }],
+          branches: [
+            { name: 'flowbench/ship-20261129-101500', into: 'main', merged: false, pushed: false },
+            { name: 'flowbench/ship-20261129-101500-build.implement-1', into: 'flowbench/ship-20261129-101500', merged: true, pushed: false },
+          ],
+        },
+      });
+    if (st.history && path.endsWith('/delete')) {
+      const rid = decodeURIComponent(path.split('/')[1]!);
+      st.deleted.push({ rid, branches: JSON.parse(req.postData() ?? '{}').branches });
+      st.history = st.history.filter((r) => r.rid !== rid);
+      return json({ ok: true, removed: [], kept: [], errors: [] });
+    }
+    if (st.history && path.endsWith('/restart')) {
+      st.restarted.push(decodeURIComponent(path.split('/')[1]!));
+      return json({ ok: true, rid });
+    }
     if (path === '' || path === '/') return json({ ok: true, runs: st.runs.length ? [st.answered ? { ...run(), state: 'running', open: 0 } : run()] : [] });
     if (path === '/folders')
       return json({
@@ -778,6 +822,109 @@ describe.skipIf(!pw)('Runs screens', () => {
     }
     expect(errors).toEqual([]);
   });
+});
+
+describe.skipIf(!pw)('Run history', () => {
+  const hist = (project: string, ago: (min: number) => string) => {
+    const R = (n: number, state: string, title: string, min: number, more: Record<string, unknown> = {}) => ({
+      rid: `h-${n}`,
+      runId: `ship-${n}`,
+      folder: '/w/app',
+      folderName: n === 2 ? 'site' : 'app',
+      command: '/ship',
+      workflow: 'Spec to tested change',
+      workflowId: 'ship',
+      project,
+      version: 1,
+      branch: `flowbench/ship-${n}`,
+      state,
+      startedAt: ago(min),
+      endedAt: state === 'running' || state === 'needs-you' ? undefined : ago(min - 25),
+      open: state === 'needs-you' ? 1 : 0,
+      n,
+      title,
+      ...more,
+    });
+    return [
+      R(6, 'needs-you', 'Add dark mode to Settings', 30, { current: 'Approve spec' }),
+      R(5, 'running', 'Export reports as CSV', 90, { current: 'Build', restartOf: 'h-3' }),
+      R(4, 'done', 'Fix the login redirect loop', 60 * 5),
+      R(3, 'abandoned', 'Export reports as CSV', 60 * 26, { restartedAs: 'h-5', note: 'Restarted from scratch as ship-5' }),
+      R(2, 'failed', 'Paginate the audit log', 60 * 30, { note: 'Tests pass? failed: 2 of 412 tests' }),
+      R(1, 'done', 'Rename the billing module', 60 * 24 * 40),
+    ];
+  };
+
+  for (const width of [1440, 390]) {
+    it(`at ${width} px: grouped by day, named by title and #n, searched by state and words, restarted, deleted with what it removes`, async () => {
+      const errors: string[] = [];
+      const { browser, p, stub, project } = await runsPage(width, 'light', errors);
+      const now = Date.now();
+      try {
+        stub.st.history = hist(project(), (min) => new Date(now - min * 60000).toISOString());
+        await p.goto(`${base}#/p/${project()}/runs`);
+        const rows = p.locator('.fb-runrow');
+        await rows.first().waitFor();
+        // needs you first, then the day groups
+        const days = await p.locator('.fb-rhist .x-day').allTextContents();
+        expect(days.slice(0, 2)).toEqual(['Needs you', 'Today']);
+        expect(days).toContain('Yesterday');
+        expect(await rows.first().locator('.x-t').textContent()).toBe('Add dark mode to Settings');
+        expect(await rows.nth(1).locator('.x-sub').textContent()).toBe('Spec to tested change #5appRestart of #3');
+        expect(await p.locator('.fb-runrow', { hasText: 'Fix the login' }).first().locator('.x-sub').textContent()).toBe('Spec to tested change #4app');
+        if (width === 1440) {
+          await bothThemes(p, 'runs-history');
+          await shot(p, 'runs-history');
+        } else await p.screenshot({ path: join(WEB_SHOTS, 'runs-history-390.png') });
+
+        // the state filter and the words go to the server as one query; it says where a word matched
+        await p.locator('.fb-rfind').getByRole('radio', { name: 'Failed' }).click();
+        await p.locator('.fb-rfind input').fill('TypeError');
+        await p.locator('.fb-runrow .x-match').first().waitFor();
+        expect(stub.st.queries.at(-1)).toBe('is:failed TypeError');
+        expect(await rows.count()).toBe(1);
+        expect(await p.locator('.fb-rcount').textContent()).toBe('1 run');
+        expect(await rows.first().locator('.x-match').textContent()).toContain('Transcript');
+        if (width === 1440) await bothThemes(p, 'runs-search');
+        await p.locator('.fb-rfind input').fill('nothing like it');
+        await p.getByText('No run matches.').waitFor();
+        await p.getByRole('button', { name: 'Clear the search' }).click();
+        await p.locator('.fb-runrow', { hasText: 'Rename the billing' }).waitFor();
+
+        // ⋯ on a row: Delete shows what goes, the branches stay unless ticked
+        const li = p.locator('.fb-runli', { hasText: 'Spec to tested change #3' });
+        await li.hover();
+        await li.getByRole('button', { name: 'More for Spec to tested change #3' }).click();
+        await p.getByRole('menuitem', { name: 'Delete…' }).click();
+        const dlg = p.locator('.fb-rdlg');
+        await dlg.locator('.fb-rdel').waitFor();
+        expect(await dlg.locator('h2').textContent()).toBe('Delete Spec to tested change #3?');
+        expect(await dlg.locator('.x-list').textContent()).toContain('2 uncommitted files go with them');
+        expect(await dlg.locator('input[type=checkbox]').isChecked()).toBe(false);
+        await dlg.locator('input[type=checkbox]').check();
+        expect(await dlg.locator('p.x-warn').textContent()).toContain('1 branch holds work that is neither merged nor pushed');
+        if (width === 1440) await bothThemes(p, 'runs-delete');
+        await dlg.locator('input[type=checkbox]').uncheck();
+        await dlg.getByRole('button', { name: 'Delete run' }).click();
+        await dlg.waitFor({ state: 'detached' });
+        expect(stub.st.deleted).toEqual([{ rid: 'h-3', branches: false }]);
+
+        // Restart from scratch: one confirm, then the new run opens
+        const li2 = p.locator('.fb-runli', { hasText: 'Paginate the audit log' });
+        await li2.hover();
+        await li2.getByRole('button', { name: /More for/ }).click();
+        await p.getByRole('menuitem', { name: 'Restart from scratch…' }).click();
+        await p.locator('.fb-rdlg h2', { hasText: 'Restart from scratch?' }).waitFor();
+        if (width === 1440) await shot(p, 'runs-restart');
+        await p.locator('.fb-rdlg').getByRole('button', { name: 'Restart' }).click();
+        await p.waitForURL(`**#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
+        expect(stub.st.restarted).toEqual(['h-2']);
+      } finally {
+        await browser.close();
+      }
+      expect(errors).toEqual([]);
+    });
+  }
 });
 
 const shot = (p: PW, name: string) => p.screenshot({ path: join(SHOTS, `1440-${name}.png`) });

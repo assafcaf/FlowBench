@@ -597,6 +597,73 @@ describe('runs over ACP', () => {
     expect(promptText(s.ag.prompts[1]).split('\n')[1]).toBe('Resume it.');
   });
 
+  it('history: a run has a title from its input and a number; search finds it by input, answer or transcript', async () => {
+    s.ag.turns.push(async (c) => {
+      await c.tool('npm test');
+      await c.say('TypeError in the exporter. Retry?');
+    });
+    await s.runs.start(s.folder, '/feature', { request: '# Add CSV export\n\nWith pagination on big reports.' });
+    await s.runs.idle();
+    const [row] = await s.runs.list();
+    expect(row).toMatchObject({ title: 'Add CSV export', n: 1 });
+    expect(row!.match).toBeUndefined();
+    expect((await s.runs.list(undefined, 'csv')).map((r) => r.match)).toEqual([undefined]);
+    expect((await s.runs.list(undefined, 'pagination'))[0]!.match).toEqual({ where: 'Input', text: '# Add CSV export With pagination on big reports.' });
+    expect((await s.runs.list(undefined, 'typeerror'))[0]!.match?.where).toBe('Asked you'); // the open question carries it first
+    expect(await s.runs.list(undefined, 'is:done')).toEqual([]);
+    expect(await s.runs.list(undefined, 'nowhere')).toEqual([]);
+  });
+
+  it('restart: a new run of the same workflow with the same input, linked both ways; the old one is abandoned', async () => {
+    const folder = makeFolder(`f${++n}`);
+    const a = fakeFb(folder, 'feature-1');
+    const b = fakeFb(folder, 'feature-2');
+    let started = 0;
+    const fb: Fb = (f, args, stdin) => {
+      if (args[0] === 'run-start' && args.includes('--new')) return (started++ ? b : a).fb(f, args, stdin);
+      return (args[1] === 'feature-2' || (args[0] === 'run-start' && started > 1) ? b : a).fb(f, args, stdin);
+    };
+    const ag = fakeAgent();
+    const runs = createRunManager({ root: join(TMP, `root${n}`), readDirs: [folder], agent: () => ({ agent: claude }), fb, connect: ag.connect as never, refreshMs: 50, streams: new Set() });
+    const old = await runs.start(folder, '/feature', { request: 'Fix the login loop' }, { project: 'p1', version: 3 });
+    await runs.idle();
+    const nrid = await runs.restart(old);
+    await runs.idle();
+    expect(nrid).toBe(ridOf(folder, 'feature-2'));
+    expect(readFileSync(join(b.dir(), 'request.md'), 'utf8')).toBe('Fix the login loop');
+    const list = await runs.list('p1');
+    expect(list.map((r) => [r.runId, r.n, r.state, r.restartOf, r.restartedAs])).toEqual([
+      ['feature-2', 2, 'needs-you', old, undefined],
+      ['feature-1', 1, 'abandoned', undefined, nrid],
+    ]);
+    expect(list[0]).toMatchObject({ title: 'Fix the login loop', version: 3, project: 'p1' });
+    expect(readFileSync(join(a.dir(), 'abandoned'), 'utf8')).toContain('Restarted from scratch as feature-2');
+
+    // delete: the record, transcript and run files go; the link on the restart goes with it
+    const seen: RunEvent[] = [];
+    runs.subscribe((e) => void seen.push(e));
+    expect(runs.planDelete(old)).toMatchObject({ runFiles: '.work/runs/feature-1', worktrees: [], branches: [] });
+    const res = await runs.remove(old);
+    expect(res.removed).toEqual(['.work/runs/feature-1']);
+    expect(existsSync(a.dir())).toBe(false);
+    expect(seen).toContainEqual({ type: 'removed', rid: old });
+    expect((await runs.list()).map((r) => [r.runId, r.restartOf])).toEqual([['feature-2', undefined]]);
+    await expect(runs.view(old)).rejects.toThrow('There is no such run.');
+  });
+
+  it('delete refuses a working run', async () => {
+    s.ag.turns.push(async (c) => {
+      await until(() => c.signal.cancelled, 5000);
+    });
+    await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await until(() => s.ag.prompts.length === 1);
+    expect(s.runs.planDelete(s.rid).blocked).toMatch(/Stop it first/);
+    await expect(s.runs.remove(s.rid)).rejects.toThrow(/Stop it first/);
+    await s.runs.stop(s.rid);
+    await s.runs.remove(s.rid);
+    expect(await s.runs.list()).toEqual([]);
+  });
+
   it('a second turn in the same folder gets 409', async () => {
     s.ag.turns.push(async (c) => {
       writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);

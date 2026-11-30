@@ -68,6 +68,26 @@ export interface RunSummary {
   workflowId: string; // manifest = doc workflow id
   version?: number; // the saved version n that was compiled
   harnessHash?: string; // tree.hash
+  // run history (docs/runs-history.md):
+  title?: string; // the first line of its input
+  n?: number; // #12: per project and workflow, never reused
+  restartOf?: string; // the rid this run restarts from scratch
+  restartedAs?: string; // the rid that restarted this one
+  match?: { where: string; text: string }; // a search: where a word matched, when not on the row
+}
+
+/** What Delete removes, read from the repo (studio runs/types.ts DeletePlan). */
+export interface DeletePlan {
+  rid: string;
+  runId: string;
+  folderName: string;
+  n?: number;
+  blocked?: string;
+  runFiles?: string;
+  worktrees: Array<{ path: string; branch?: string; dirty: number }>;
+  branches: Array<{ name: string; into?: string; merged: boolean; pushed: boolean; current?: true }>;
+  switchTo?: string;
+  keepBranches?: string;
 }
 
 /** Who works inside a step and what each one is doing (studio runs/types.ts, docs/runs-activity.md). */
@@ -171,7 +191,8 @@ export type RunEvent =
   | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
   | { type: 'talk'; rid: string; talk: Talk }
   | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
-  | { type: 'launch'; token: string; step: LaunchStep };
+  | { type: 'launch'; token: string; step: LaunchStep }
+  | { type: 'removed'; rid: string };
 
 /* ───────── §3.4 endpoints ───────── */
 
@@ -240,6 +261,9 @@ const enc = encodeURIComponent;
 const inProject = (project?: string) => (project ? `?project=${enc(project)}` : '');
 /** Every run (`project`: that project's runs plus the runs from before projects). */
 export const listRuns = async (project?: string, f: Fetch = fetch): Promise<RunSummary[]> => (await call<{ runs: RunSummary[] }>(inProject(project), undefined, f)).runs;
+/** The runs a search finds (`is:failed workflow:… repo:… branch:…` and words), each with where it matched. */
+export const searchRuns = async (project: string | undefined, q: string, f: Fetch = fetch): Promise<RunSummary[]> =>
+  (await call<{ runs: RunSummary[] }>(`${inProject(project)}${project ? '&' : '?'}q=${enc(q)}`, undefined, f)).runs;
 /** The folders the server may use, this project's recent ones first. */
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await call<{ folders: RunFolder[] }>(`/folders${inProject(project)}`, undefined, f)).folders;
 export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
@@ -297,6 +321,11 @@ export const stopRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
 export const resumeRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/resume`, post(), f);
 };
+/** A new run of the same workflow with the same inputs; the old one stays in history, linked. */
+export const restartRun = async (rid: string, f: Fetch = fetch): Promise<string> => (await call<{ rid: string }>(`/${enc(rid)}/restart`, post(), f)).rid;
+export const planDelete = async (rid: string, f: Fetch = fetch): Promise<DeletePlan> => (await call<{ plan: DeletePlan }>(`/${enc(rid)}/delete`, undefined, f)).plan;
+export const deleteRun = async (rid: string, branches: boolean, f: Fetch = fetch): Promise<{ removed: string[]; kept: string[]; errors: string[] }> =>
+  call(`/${enc(rid)}/delete`, post({ branches }), f);
 export const abandonRun = async (rid: string, reason: string, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/abandon`, post({ reason }), f);
 };
@@ -337,6 +366,7 @@ export function parseEvent(data: string): RunEvent | undefined {
     if (e && e.type === 'line' && e.rid && e.line) return e;
     if (e && e.type === 'activity' && e.rid && Array.isArray(e.steps) && Array.isArray(e.lanes)) return e;
     if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
+    if (e && e.type === 'removed' && e.rid) return e;
     if (e && e.type === 'talk' && e.rid && e.talk?.id) return e;
     if (e && e.type === 'talkline' && e.rid && e.tid && e.line) return e;
   } catch {

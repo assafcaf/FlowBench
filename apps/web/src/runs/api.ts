@@ -157,6 +157,7 @@ export interface RunView extends RunSummary {
   items: NeedsItem[]; // newest first, open ones first
   files: Array<{ path: string; size: number; mtime: string }>; // under .work/runs/<runId>/, repo-relative
   lastEventAt?: string;
+  answersNow?: boolean;
   copies?: CopySet[]; // blocks that ran a nested workflow once per item
 }
 
@@ -389,8 +390,8 @@ export const answerItem = async (rid: string, body: { item: string; answer: stri
   await call(`/${enc(rid)}/answer`, post(body), f);
 };
 /** A message to the run at any time: idle → a turn starts now; working → next turn, or `now` cuts the turn short. */
-export const messageRun = async (rid: string, text: string, now = false, lane?: string, f: Fetch = fetch): Promise<'sent' | 'queued' | 'interrupted'> =>
-  (await call<{ sent: 'sent' | 'queued' | 'interrupted' }>(`/${enc(rid)}/message`, post({ text, ...(now ? { now: true } : {}), ...(lane ? { lane } : {}) }), f)).sent;
+export const messageRun = async (rid: string, text: string, now = false, lane?: string, f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> =>
+  (await call<{ sent: 'sent' | 'delivered' | 'queued' | 'interrupted' }>(`/${enc(rid)}/message`, post({ text, ...(now ? { now: true } : {}), ...(lane ? { lane } : {}) }), f)).sent;
 export const stopRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/stop`, post(), f);
 };

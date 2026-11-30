@@ -9,7 +9,7 @@ import { existsSync, openSync, readSync, closeSync, readdirSync, readFileSync, r
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type { Manifest } from '@flowbench/schema';
-import { runAcpTurn, type AcpTurn, type PermissionEvent } from '../acp.js';
+import { runAcpTurn, type AcpTurn, type PermissionEvent, type Steer } from '../acp.js';
 import { agentOf, type AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { inside, realPath } from '../paths.js';
@@ -58,6 +58,9 @@ export const LINE2 = {
   messageAbout: (text: string, who: string, task?: string) =>
     `The person sends a message about the agent ${who}${task ? ` (its task: "${task}")` : ''}: "${text}". Pass it on to that agent if it is still working, or act on it yourself (redo or fix that task), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
   reply: (text: string) => `The person replies: ${text}`,
+  /** A message that reaches the orchestrator while it works (ACP steering): answer, then carry on. */
+  steer: (text: string, who?: string, task?: string) =>
+    `The person writes to you while you work${who ? `, about the agent ${who}${task ? ` (its task: "${task}")` : ''}` : ''}: "${text}". Answer them now in a few sentences, then carry on with what you were doing. ${who ? `If it is meant for ${who} and that agent is still working, pass it on word for word (SendMessage) and say you did. ` : 'If it is about the work of an agent you started, pass it on word for word (SendMessage) and say you did. '}It does not answer an open gate or question, and it does not change the plan unless it clearly asks for that.`,
   /** The first turn of a run that continues another on a newer version (docs/runs-update.md). */
   continued: (oldRunId: string, carried: number) =>
     `Its input is written. This run continues run ${oldRunId} on a newer version of the workflow: its branch holds that run's committed work, and fb.sh state already holds the ${carried} finished step${carried === 1 ? '' : 's'} that still hold under this version. Do not redo those; go on from fb.sh state.`,
@@ -185,6 +188,8 @@ interface Live {
   resolvers: Map<string, (optionId: string | undefined) => void>;
   /** An answer given while the turn was still running: the next turn's line 2. */
   pending?: string;
+  /** Puts a message into the running turn, when the agent can take one mid-turn. */
+  steer?: Steer;
   debounce?: ReturnType<typeof setTimeout>;
   /** A refresh asked for by a subagent's tool call (at most one waiting). */
   activity?: ReturnType<typeof setTimeout>;
@@ -540,7 +545,7 @@ export function createRunManager(o: RunManagerOptions) {
     const le = lastEvent.get(rid);
     const steps = withMade(r, d.steps);
     const copies = copiesOf(m, r.workflowId, disk.log, { runId: r.runId, items: (k) => listNow(r, m, k) });
-    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}) };
+    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}), ...(lives.get(rid)?.steer ? { answersNow: true } : {}) };
     views.set(rid, view);
     // What runs inside the steps changes without the summary changing: its own event.
     const act = JSON.stringify([steps, lanes, copies]);
@@ -766,6 +771,10 @@ export function createRunManager(o: RunManagerOptions) {
             });
           }),
         signal: live.abort.signal,
+        onSteer: (st) => {
+          if (st) live.steer = st;
+          else delete live.steer;
+        },
         ...(o.connect ? { connect: o.connect } : {}),
       });
     } catch (e) {
@@ -1013,10 +1022,12 @@ export function createRunManager(o: RunManagerOptions) {
 
   /**
    * A message from the person to the run's orchestrator session, at any time. Idle (needs you,
-   * stopped): it starts a turn now. Working: it goes with the next turn, or with `now` the turn is
-   * cut short and the next one carries it (the session keeps its context either way).
+   * stopped): it starts a turn now. Working: it goes into the running turn when the agent takes a
+   * message mid-turn (the orchestrator answers, then carries on: `delivered`); otherwise it goes
+   * with the next turn (kept in the record, so Stop or a restart does not lose it), or with `now`
+   * the turn is cut short and the next one carries it (the session keeps its context either way).
    */
-  async function message(rid: string, textArg: unknown, nowArg?: unknown, laneArg?: unknown): Promise<'sent' | 'queued' | 'interrupted'> {
+  async function message(rid: string, textArg: unknown, nowArg?: unknown, laneArg?: unknown): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> {
     const text = typeof textArg === 'string' ? textArg.trim() : '';
     if (!text) throw new RunError(400, 'Write a message.');
     const v = await refresh(rid);
@@ -1024,14 +1035,29 @@ export function createRunManager(o: RunManagerOptions) {
     const lane = typeof laneArg === 'string' && laneArg ? v.lanes?.find((l) => l.id === laneArg) : undefined;
     if (typeof laneArg === 'string' && laneArg && !lane) throw new RunError(404, 'That agent is not in this run.');
     const n = lane?.key.match(/\.(\d+)$/)?.[1];
-    const line2 = lane ? LINE2.messageAbout(text, n ? `${lane.who} · ${n}` : lane.who, lane.title) : LINE2.message(text);
-    const you = lane ? `To ${n ? `${lane.who} · ${n}` : lane.who}: ${text}` : text;
+    const who = lane ? (n ? `${lane.who} · ${n}` : lane.who) : undefined;
+    const line2 = lane ? LINE2.messageAbout(text, who!, lane.title) : LINE2.message(text);
+    const you = who ? `To ${who}: ${text}` : text;
     const live = lives.get(rid);
-    if (live) {
-      live.pending = live.pending ? `${live.pending}\n${line2}` : line2;
+    if (live && nowArg !== true && live.steer) {
+      try {
+        if ((await live.steer(LINE2.steer(text, who, lane?.title))) === 'injected') {
+          line(rid, { kind: 'you', text: you });
+          return 'delivered';
+        }
+      } catch {
+        /* not taken: it goes with the next turn */
+      }
+    }
+    const now2 = lives.get(rid);
+    if (now2) {
+      now2.pending = now2.pending ? `${now2.pending}\n${line2}` : line2;
+      const r = rec(rid);
+      r.pending = now2.pending; // kept: if the turn is stopped, Resume sends it
+      save(r);
       line(rid, { kind: 'you', text: you });
       if (nowArg === true) {
-        live.abort.abort();
+        now2.abort.abort();
         return 'interrupted';
       }
       return 'queued';
@@ -1049,6 +1075,12 @@ export function createRunManager(o: RunManagerOptions) {
     delete live.pending;
     live.abort.abort();
     await live.finished;
+    const r = rec(rid);
+    if (r.pending) {
+      r.note = 'Your message is kept: Resume sends it.';
+      save(r);
+      await refresh(rid).catch(() => undefined);
+    }
   }
 
   async function resume(rid: string): Promise<void> {

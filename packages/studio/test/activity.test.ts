@@ -1,6 +1,6 @@
 /** What runs inside a step: tallies from test output, lanes from log.md, lanes from Agent calls. */
 import { describe, expect, it } from 'vitest';
-import { diskLanes, endLanes, foldCall, jobOf, lastLine, oneLine, reportOf, tallyOf } from '../src/runs/activity.js';
+import { diskLanes, endLanes, foldCall, movedToBackground, jobOf, lastLine, oneLine, reportOf, tallyOf } from '../src/runs/activity.js';
 import { parseLog } from '../src/runs/fb.js';
 import type { Lane } from '../src/runs/types.js';
 
@@ -116,6 +116,11 @@ describe('lanes from the Agent tool calls', () => {
     expect(lanes.map((l) => l.id)).toEqual(['a-p2']);
     foldCall(lanes, { ...ag('p3', true), status: 'completed', output: 'Async agent launched' }, 't6');
     expect(lanes.find((l) => l.id === 'a-p3')).toMatchObject({ state: 'running' });
+    // a foreground agent moved to the background (a message reached the turn): it goes on too
+    foldCall(lanes, ag('p4'), 't7');
+    foldCall(lanes, { id: 'p4', title: 'Plan', status: 'completed', output: 'Async agent launched successfully.\nagentId: x1\nThe agent is working in the background.' }, 't8');
+    expect(lanes.find((l) => l.id === 'a-p4')).toMatchObject({ state: 'running' });
+    expect(movedToBackground('REPORT plan DONE wrote the plan in the background')).toBe(false);
   });
   it('a report handed back through a tool (SubagentHandback) is the agent\'s report: ask, resume, ask again, done', () => {
     // as in run ship-20261130-230803: the Agent result only says the report was delivered

@@ -168,8 +168,9 @@ export function parseTarget(v: string): Target {
 }
 
 /** What Send does when it goes to the run (pure, tested). */
-export function messageHint(state: RunView['state'], agent?: string): string {
+export function messageHint(state: RunView['state'], agent?: string, answersNow = false): string {
   if (isFinished(state)) return 'The run has finished.';
+  if (answersNow && state === 'running') return agent ? `The run answers now and passes it on to ${agent}, without stopping its work.` : 'The run answers now, without stopping its work.';
   if (agent) return `It goes through the orchestrator, which passes it on to ${agent} or redoes its task${state === 'running' ? ' when its current turn ends' : ''}.`;
   return state === 'running'
     ? 'It reaches the run when its current turn ends. Send now cuts the turn short and keeps the work.'
@@ -238,7 +239,7 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
     try {
       if (target.k === 'run') {
         const r = await messageRun(rid, t, now, target.lane || undefined);
-        toast(r === 'queued' ? 'Sent. The run reads it when its current turn ends.' : r === 'interrupted' ? 'Sent. The run stops its turn and reads it.' : 'Sent. The run is reading it.');
+        toast(r === 'delivered' ? 'Sent. The run answers while it works.' : r === 'queued' ? 'Sent. The run reads it when its current turn ends.' : r === 'interrupted' ? 'Sent. The run stops its turn and reads it.' : 'Sent. The run is reading it.');
         void loadView(rid);
       } else if (talk) await sayInTalk(rid, talk.id, t);
       else {
@@ -348,13 +349,13 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
           }}
         />
         <div className="x-acts">
-          <span className="x-hint">{target.k === 'run' ? messageHint(run.state, agent) : talkHint(about)}</span>
+          <span className="x-hint">{target.k === 'run' ? messageHint(run.state, agent, run.answersNow) : talkHint(about)}</span>
           {talk?.working ? (
             <Button size="md" onClick={() => void stopTalk(rid, talk.id).catch((e) => fail(e, 'It did not stop.'))}>
               <Icon name="stop" size={14} /> Stop
             </Button>
           ) : null}
-          {target.k === 'run' && !lane && run.state === 'running' ? (
+          {target.k === 'run' && !lane && run.state === 'running' && !run.answersNow ? (
             <Button size="md" disabled={sending || !text.trim()} onClick={() => void send(true)} title="Cuts the current turn short; the work is kept">
               Send now
             </Button>

@@ -535,6 +535,8 @@ describe('Message the run', () => {
     expect(messageHint('stopped')).toContain('reads it now');
     expect(messageHint('done')).toBe('The run has finished.');
     expect(messageHint('running', 'developer · 2')).toContain('passes it on to developer · 2');
+    expect(messageHint('running', undefined, true)).toContain('answers now');
+    expect(messageHint('running', 'developer · 2', true)).toContain('without stopping');
   });
   it('the Talk to picker round-trips its targets', () => {
     expect(parseTarget('talk:new')).toEqual({ k: 'talk' });

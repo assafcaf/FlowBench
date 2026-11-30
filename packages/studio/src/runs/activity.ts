@@ -369,7 +369,7 @@ export function foldCall(lanes: Lane[], c: CallEvent, at: string, o: { wfOfSkill
   if (lane) {
     if (c.status === 'running' || lane.state !== 'running') return false;
     // A background agent's call ends at once ("launched"): it goes on working, and its calls keep coming.
-    if (c.status === 'completed' && c.agent?.background) return false;
+    if (c.status === 'completed' && (c.agent?.background || movedToBackground(c.output))) return false;
     lane.state = c.status === 'completed' ? 'done' : 'failed';
     lane.endedAt = at;
     lane.seenAt = at;
@@ -401,6 +401,15 @@ export function foldCall(lanes: Lane[], c: CallEvent, at: string, o: { wfOfSkill
     if (parent.state !== 'waiting') parent.endedAt = at;
   }
   return true;
+}
+
+/**
+ * An Agent call that returned while its agent goes on working: started in the background, or moved
+ * there (a message the person sent mid-turn moves a foreground agent to the background). Its result
+ * then says so rather than carrying the agent's report.
+ */
+export function movedToBackground(output: string | undefined): boolean {
+  return !!output && /^REPORT /m.test(output) === false && /Async agent launched|working in the background|moved to the background/i.test(output);
 }
 
 /** A turn ended (stop, crash, restart): its agents are no longer running. */

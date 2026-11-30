@@ -455,3 +455,10 @@
 .fb-rfiles.is-pending { background: none; border: 1px dashed var(--line-strong); }
 .fb-rfiles.is-pending .x-file { cursor: default; color: var(--fg-3); }
 .fb-rfiles.is-pending .x-file:hover { background: none; }
+
+/* Rules an agent proved: quiet marks on its row (a failing proof keeps its own row too) */
+.fb-ract .x-proofs { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font: var(--text-caption); color: var(--fg-3); }
+.fb-ract .x-proof { display: inline-flex; align-items: center; gap: 2px; }
+.fb-ract .x-proof.is-done svg { color: var(--done-fg); }
+.fb-ract .x-proof.is-failed, .fb-ract .x-proof.is-failed svg { color: var(--failed-fg); }
+.fb-ract .x-proof.is-running svg { color: var(--running-fg); }

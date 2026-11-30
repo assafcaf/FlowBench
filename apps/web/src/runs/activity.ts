@@ -149,3 +149,31 @@ export function foldDone(g: VoiceGroup, keep: string): { shown: Voice[]; folded:
   const folded = g.voices.filter(done);
   return folded.length > 1 ? { shown: g.voices.filter((v) => !done(v)), folded } : { shown: g.voices, folded: [] };
 }
+
+/* ─────────── rule proofs ─────────── */
+
+/** An agent lane with the rule proofs it ran (`<its key>.<rule>` scripts), shown as marks on its row. */
+export type ProvedLane = Lane & { proofs?: Lane[] };
+
+/** "no-main-branch" → "no main branch": the rule a proof script checks, from the last part of its key. */
+export const proofName = (l: Lane): string => (l.key.split('.').pop() ?? l.who).replace(/[-_]+/g, ' ');
+
+/**
+ * Each agent proves its rules with a script before it reports (`fb.sh script <run> <key>.<rule>`),
+ * one script lane per agent and rule. Those are not work of their own: they fold into the agent's
+ * row as marks. A proof that failed keeps its own row too, so it is never hidden.
+ */
+export function foldProofs(lanes: Lane[]): ProvedLane[] {
+  const agents = new Map<string, ProvedLane>(lanes.filter((l) => l.kind === 'agent').map((l) => [l.key, { ...l }]));
+  const out: ProvedLane[] = [];
+  for (const l of lanes) {
+    if (l.kind === 'agent') {
+      out.push(agents.get(l.key)!);
+      continue;
+    }
+    const owner = agents.get(l.key.split('.').slice(0, -1).join('.'));
+    if (owner) owner.proofs = [...(owner.proofs ?? []), l];
+    if (!owner || l.state === 'failed') out.push(l);
+  }
+  return out;
+}

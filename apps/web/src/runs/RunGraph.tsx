@@ -14,7 +14,7 @@ import { useVersions, versionOf } from '../store/versions';
 import type { RunView, StepRow } from './api';
 import { badgeOf, blockOfKey, blockStates, blockWord, defaultPick, progressWord, pulseOf, summaryParts, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from './graph';
 import { BLOCK_STATE, between, stepWord, triesWord } from './words';
-import { activityBadge, laneCounts, lanesOf, laneSays, laneTime, tallyWords, uncovered } from './activity';
+import { activityBadge, foldProofs, laneCounts, lanesOf, laneSays, laneTime, proofName, tallyWords, uncovered } from './activity';
 import type { Lane, Tally } from './api';
 import { TypeIcon } from '../ui/Icon';
 import { PICK_EVENT, showVoice } from './Transcript';
@@ -233,7 +233,9 @@ function TallyLine({ t }: { t: Tally }) {
  * agent or script, its state as glyph + word, what it was asked, what it does now (or what it
  * reported), its time. A running row that has been silent for a while says "quiet".
  */
-function Activity({ lanes, now }: { lanes: Lane[]; now: number }) {
+function Activity({ lanes: all, now }: { lanes: Lane[]; now: number }) {
+  // Rule proofs are marks on the agent that ran them, not rows of their own (unless one fails).
+  const lanes = foldProofs(all);
   const counts = lanes.length > 1 ? laneCounts(lanes) : '';
   // A fan-out runs one agent many times: name it once, above, not on every row.
   const one = lanes.length > 1 && lanes.every((l) => l.who === lanes[0]!.who && l.kind === lanes[0]!.kind) ? lanes[0]! : undefined;
@@ -284,6 +286,20 @@ function Activity({ lanes, now }: { lanes: Lane[]; now: number }) {
               {says ? (
                 <span className={`x-now${l.state === 'running' && l.now ? ' is-live' : ''}`} title={says}>
                   {says}
+                </span>
+              ) : null}
+              {l.proofs?.length ? (
+                <span className="x-proofs" aria-label="Rules it proved">
+                  {l.proofs.map((p) => {
+                    const pw = BLOCK_STATE[p.state === 'waiting' ? 'needs-you' : p.state];
+                    return (
+                      <span key={p.id} className={`x-proof is-${pw.tone}`} title={`${p.who}: ${pw.word}`}>
+                        <Icon name={pw.icon} size={14} />
+                        <span className="sr">{pw.word}: </span>
+                        {proofName(p)}
+                      </span>
+                    );
+                  })}
                 </span>
               ) : null}
               {l.tally ? <TallyLine t={l.tally} /> : null}

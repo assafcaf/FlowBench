@@ -58,7 +58,7 @@ describe('layout', () => {
     }
   });
 
-  it('round 4 geometry: ship is one row of 7 columns, about 1,300 px, 40 px apart, no name cut', () => {
+  it('round 4 geometry: ship is one row of 7 columns, about 1,450 px, 64 px apart, no name cut', () => {
     const ship = wfOf(exampleDoc(), 'ship')!;
     const sizes = estimatedSizes(ship);
     const pos = tidy(ship, sizes);
@@ -75,7 +75,7 @@ describe('layout', () => {
     // no name is cut: every card is at least as wide as its name needs, within the max
     for (const s of ship.steps) expect(sizes.get(s.id)!.width).toBeLessThanOrEqual(CARD_MAX);
     const right = Math.max(...ship.steps.map((s) => pos[s.id]!.x + sizes.get(s.id)!.width));
-    expect(right).toBeLessThan(1400);
+    expect(right).toBeLessThan(1550);
     expect(pos.spec!.x - (pos.start!.x + sizes.get('start')!.width)).toBe(COL_GAP);
   });
 

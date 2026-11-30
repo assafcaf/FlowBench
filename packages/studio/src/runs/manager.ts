@@ -296,6 +296,14 @@ export function createRunManager(o: RunManagerOptions) {
     return first ? { ...first, count } : undefined;
   }
 
+  /** Derive every run that has no view yet (after a restart), so openIn says what fb.sh says, not
+   *  "running" for a finished run whose record has no endedAt. */
+  async function settle(): Promise<void> {
+    init();
+    for (const r of store.list()) if (!records.has(r.rid)) records.set(r.rid, r);
+    await Promise.all([...records.keys()].filter((rid) => !views.has(rid)).map((rid) => refresh(rid).catch(() => undefined)));
+  }
+
   /** The folders a run may use; with `project`, its recent repos first (marked `recent`). */
 
   function folders(project?: string): FolderInfo[] {
@@ -1020,6 +1028,7 @@ export function createRunManager(o: RunManagerOptions) {
     /** A launch or a run without its own worktree is working in the folder's checkout. */
     isBusy: (folder: string) => busy.has(folder),
     openIn,
+    settle,
     /** Send an event to every stream (launch progress). */
     broadcast: send,
     recents: o.recents,

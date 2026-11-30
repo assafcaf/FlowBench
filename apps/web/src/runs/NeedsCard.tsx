@@ -51,7 +51,7 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
         : item.kind === 'halt'
           ? `${item.step ?? item.key ?? 'A step'} halted`
           : `${item.step ?? item.key ?? 'Gate'}${who}`;
-  const commentLabel = item.kind === 'question' ? 'Your reply' : 'Comment';
+  const commentLabel = item.kind === 'question' ? 'Your reply' : item.kind === 'halt' ? 'Note for the retry (optional): what to do differently' : 'Comment';
   if (item.answered || item.expired) {
     const a = item.answered;
     let outcome: string;
@@ -66,7 +66,7 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
   const firstPositive = item.answers.findIndex((a) => !negative(a));
   const buttons = item.answers.map((a, i) => ({ ...a, primary: primary && i === firstPositive, danger: a.id === 'abandon' }));
   // Abandon asks for its reason in its own confirm (it ends the run), not in the card.
-  return { open: true, head, buttons, comment: item.answers.some((a) => a.needsComment && a.id !== 'abandon'), commentLabel };
+  return { open: true, head, buttons, comment: item.kind === 'halt' || item.answers.some((a) => a.needsComment && a.id !== 'abandon'), commentLabel };
 }
 
 /** What pressing an answer does before it is sent: needs a comment that is missing → ask for it. */
@@ -152,12 +152,14 @@ export function NeedsCard({
   onAbandon,
   now,
   primary = true,
+  onTalk,
 }: {
   item: NeedsItem;
   onFile: (path: string) => void;
   /** Abandon… opens the confirm that asks why. */ onAbandon: (item: NeedsItem) => void;
   now: number;
   /** False on every open card but the first: one primary per view. */ primary?: boolean;
+  /** Talk about this: a side conversation that knows this item (absent: no link, e.g. the inbox). */ onTalk?: (item: NeedsItem) => void;
 }) {
   const v = cardView(item, now, primary);
   const [comment, setComment] = useState('');
@@ -258,6 +260,11 @@ export function NeedsCard({
             ) : null}
           </div>
         ))}
+        {onTalk && item.kind !== 'permission' ? (
+          <Button kind="quiet" className="x-talk" title="Ask about it, or have it fixed, in a side conversation that knows the run" onClick={() => onTalk(item)}>
+            <Icon name="chats" size={14} /> Talk about this
+          </Button>
+        ) : null}
       </div>
     </section>
   );

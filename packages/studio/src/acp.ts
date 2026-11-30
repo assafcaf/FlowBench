@@ -45,8 +45,9 @@ export interface AcpTurn {
   /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
   sessionMeta?: Record<string, unknown>;
   /** panel (default): flowbench tools and reads inside readDirs are answered here, the rest asks.
-   *  ask: every permission request asks, with the tool's command or path as `detail`. */
-  permissions?: 'panel' | 'ask';
+   *  ask: every permission request asks, with the tool's command or path as `detail`.
+   *  reads: reads inside readDirs are answered here; the rest asks, with `detail` (a talk beside a run). */
+  permissions?: 'panel' | 'ask' | 'reads';
   emit: (e: StudioEvent) => void;
   /** Unique per turn; prefixes permission ids. */
   turnId?: string;
@@ -193,11 +194,12 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       const call = params.toolCall;
       const allow = params.options.find((o) => o.kind === 'allow_once') ?? params.options.find((o) => o.kind.startsWith('allow'));
       const reject = params.options.find((o) => o.kind === 'reject_once') ?? params.options.find((o) => o.kind.startsWith('reject'));
-      const panel = t.permissions !== 'ask';
+      const panel = t.permissions === undefined || t.permissions === 'panel';
+      const reads = panel || t.permissions === 'reads';
       // The flowbench tools only touch the open workflow (and Undo takes them back).
       if (panel && isFlowbench(call) && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
       // Reads: inside the open folders only.
-      if (panel && (call.kind === 'read' || call.kind === 'search') && reject) {
+      if (reads && (call.kind === 'read' || call.kind === 'search') && reject) {
         const paths = pathsOf(call);
         const ok = paths.length > 0 && paths.every((p) => guard.check('Read', { file_path: p }).behavior === 'allow');
         if (ok && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };

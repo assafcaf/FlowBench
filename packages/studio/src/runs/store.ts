@@ -4,11 +4,31 @@
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RunRecord, TranscriptLine } from './types.js';
+import type { RunRecord, TalkLine, TranscriptLine } from './types.js';
 
 export const MAX_LINES = 500;
 const RID = /^[0-9a-f]{6}-[A-Za-z0-9_.-]+$/;
 export const validRid = (rid: string): boolean => RID.test(rid) && !rid.includes('..');
+export const validTid = (tid: string): boolean => /^[0-9a-f]{8}$/.test(tid);
+
+function readLines<T>(f: string, limit: number): T[] {
+  let text = '';
+  try {
+    text = readFileSync(f, 'utf8');
+  } catch {
+    return [];
+  }
+  const out: T[] = [];
+  for (const l of text.split('\n').slice(-limit - 1)) {
+    if (!l.trim()) continue;
+    try {
+      out.push(JSON.parse(l) as T);
+    } catch {
+      /* a torn last line */
+    }
+  }
+  return out.slice(-limit);
+}
 
 export function runStore(root: string) {
   const dir = join(root, '.flowbench', 'runs');
@@ -50,22 +70,17 @@ export function runStore(root: string) {
     },
     /** The last `limit` lines of the transcript. */
     lines(rid: string, limit = MAX_LINES): TranscriptLine[] {
-      let text = '';
-      try {
-        text = readFileSync(file(rid, 'ndjson'), 'utf8');
-      } catch {
-        return [];
-      }
-      const out: TranscriptLine[] = [];
-      for (const l of text.split('\n').slice(-limit - 1)) {
-        if (!l.trim()) continue;
-        try {
-          out.push(JSON.parse(l) as TranscriptLine);
-        } catch {
-          /* a torn last line */
-        }
-      }
-      return out.slice(-limit);
+      return readLines<TranscriptLine>(file(rid, 'ndjson'), limit);
+    },
+    /** A talk's lines: `<rid>.talk-<tid>.ndjson`. */
+    talkAppend(rid: string, tid: string, line: TalkLine): void {
+      if (!validTid(tid)) throw new Error(`"${tid}" is not a talk id.`);
+      mkdirSync(dir, { recursive: true });
+      appendFileSync(file(rid, `talk-${tid}.ndjson`), JSON.stringify(line) + '\n');
+    },
+    talkLines(rid: string, tid: string, limit = MAX_LINES): TalkLine[] {
+      if (!validTid(tid)) return [];
+      return readLines<TalkLine>(file(rid, `talk-${tid}.ndjson`), limit);
     },
   };
 }

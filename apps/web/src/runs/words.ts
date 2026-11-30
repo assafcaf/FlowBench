@@ -89,3 +89,13 @@ export function size(n: number): string {
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** What Send does when it goes to the run (pure, tested). */
+export function messageHint(state: RunState, agent?: string, answersNow = false, sendNow = true): string {
+  if (isFinished(state)) return 'The run has finished.';
+  if (answersNow && state === 'running') return agent ? `The run answers now and passes it on to ${agent}, without stopping its work.` : 'The run answers now, without stopping its work.';
+  if (agent) return `It goes through the orchestrator, which passes it on to ${agent} or redoes its task${state === 'running' ? ' when its current turn ends' : ''}.`;
+  return state === 'running'
+    ? `It reaches the run when its current turn ends.${sendNow ? ' Send now cuts the turn short and keeps the work.' : ''}`
+    : 'The run reads it now, with everything it knows so far, and acts on it.';
+}

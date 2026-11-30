@@ -753,8 +753,21 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       await pend.scrollIntoViewIfNeeded();
       await bothThemes(p, 'runs-files-pending');
       await p.getByRole('tab', { name: /Transcript/ }).click();
+      // a chat: the transcript scrolls in its own frame, the message box under it stays in view
+      const frame = tr.locator('.x-scroll');
+      const fh = await frame.evaluate((el: HTMLElement) => parseFloat(getComputedStyle(el).maxHeight));
+      expect(fh).toBeGreaterThanOrEqual(320);
+      expect(await frame.evaluate((el: HTMLElement) => getComputedStyle(el).overflowY)).toBe('auto');
+      await tr.locator('.x-tcompose').scrollIntoViewIfNeeded();
+      expect(await tr.locator('.x-tcompose textarea').isVisible()).toBe(true);
+      expect(await tr.locator('.x-tcompose textarea').getAttribute('placeholder')).toBe('Message the run');
+      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
+      expect(await tr.locator('.x-tcompose textarea').getAttribute('aria-label')).toBe('Message to implementer · 2, through the orchestrator');
+      expect(await frame.evaluate((el: HTMLElement) => el.getBoundingClientRect().height)).toBeLessThanOrEqual(fh);
+      await who.locator('.x-orch').click();
       await p.setViewportSize({ width: 390, height: 844 });
       expect(await tr.locator('.x-pick select').isVisible()).toBe(true);
+      expect(await tr.locator('.x-tcompose textarea').isVisible()).toBe(true);
       expect(await who.isVisible()).toBe(false);
       await p.setViewportSize({ width: 1440, height: 900 });
 

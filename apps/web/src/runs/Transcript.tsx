@@ -5,15 +5,19 @@
  * running agent shows first, and with several at once their parent, the orchestrator. The
  * orchestrator's line that started an agent opens that agent's transcript.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button } from '../ui/controls';
+import { useFollow } from '../ui/useFollow';
 import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
 import { Markdown } from '../ui/Markdown';
-import type { CopySet, Lane, StepRow, TranscriptLine } from './api';
+import { messageRun, type CopySet, type Lane, type RunView, type StepRow, type TranscriptLine } from './api';
+import { loadEarlier } from './store';
+import { sendsOnEnter } from './keys';
 import { copyName, defaultVoice, foldDone, holds, kidName, kidsOf, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
 import { actionsWords, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
-import { BLOCK_STATE, between, clock, stepWord } from './words';
+import { BLOCK_STATE, between, clock, isFinished, messageHint, stepWord } from './words';
 
 type Steps = Array<{ key: string; name: string; kind?: string }>;
 
@@ -133,9 +137,7 @@ export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]
                 )}
               </span>
             ) : l.kind === 'you' ? (
-              <span className="x-body">
-                <strong>You:</strong> {l.text}
-              </span>
+              <You text={l.text} />
             ) : (
               <span className="x-body x-notice">{l.text}</span>
             )}
@@ -146,10 +148,29 @@ export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]
   );
 }
 
-/** An agent message: its first paragraph, the rest one click away (the details live in its files and cards). */
+/** What you sent, as a chat bubble on the right. */
+function You({ text }: { text: string }) {
+  return (
+    <span className="x-body x-you">
+      <span className="sr">You: </span>
+      {text}
+    </span>
+  );
+}
+
+/** A message that leads into a question ("… has a question:") or ends with one: it is read whole. */
+export const asks = (text: string, first: string): boolean => /:\s*$/.test(first.trim()) || /\?\s*$/.test(text.trim());
+
+/** An agent message: its first paragraph, the rest one click away (the details live in its files and cards). A question shows whole. */
 function Lede({ text }: { text: string }) {
   const [all, setAll] = useState(false);
   const { first, more } = lede(text);
+  if (more && asks(text, first))
+    return (
+      <div className="x-body">
+        <Markdown text={text} />
+      </div>
+    );
   return (
     <div className="x-body">
       <Markdown text={all ? text : first} />
@@ -271,9 +292,7 @@ function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]; steps
                   {l.kind === 'text' ? (
                     <Lede text={l.text} />
                   ) : l.kind === 'you' ? (
-                    <span className="x-body">
-                      <strong>You:</strong> {l.text}
-                    </span>
+                    <You text={l.text} />
                   ) : (
                     <span className="x-body x-notice">{l.text}</span>
                   )}
@@ -457,7 +476,123 @@ function pathOf(voices: Voice[], v: Voice, groups: VoiceGroup[], copies: CopySet
   return [g?.name, ...up].filter(Boolean).join(' › ') || undefined;
 }
 
-export function Transcript({ lines, lanes, steps = [], copies }: { lines: TranscriptLine[]; lanes?: Lane[]; steps?: StepRow[]; copies?: CopySet[] }) {
+export interface TranscriptProps {
+  lines: TranscriptLine[];
+  lanes?: Lane[];
+  steps?: StepRow[];
+  copies?: CopySet[];
+  /** The run: with it, a message box sits under the transcript. */
+  run?: RunView;
+  /** Earlier lines read on demand, per voice, and how many each still has on the server. */
+  older?: Record<string, TranscriptLine[]>;
+  earlier?: Record<string, number>;
+}
+
+/** The transcript frame: it scrolls by itself, follows the newest line at the bottom, reads earlier lines in at the top. */
+function Frame({ voice, lines, left, rid, children }: { voice: string; lines: TranscriptLine[]; left: number; rid?: string | undefined; children: ReactNode }) {
+  const last = lines[lines.length - 1];
+  const f = useFollow<HTMLDivElement>(`${lines.length}:${last?.text.length ?? 0}`, voice);
+  const [reading, setReading] = useState(false);
+  const more = async () => {
+    if (!rid || reading) return;
+    setReading(true);
+    f.keep();
+    try {
+      await loadEarlier(rid, voice);
+    } catch {
+      /* the button stays: try again */
+    } finally {
+      setReading(false);
+    }
+  };
+  return (
+    <div className="x-frame">
+      <div
+        className="x-scroll"
+        ref={f.ref}
+        tabIndex={0}
+        role="log"
+        aria-live="off"
+        aria-label="Transcript"
+        onScroll={() => {
+          f.onScroll();
+          if (left && f.ref.current && f.ref.current.scrollTop < 8) void more();
+        }}
+      >
+        {left && rid ? (
+          <button type="button" className="fb-link x-earlier" onClick={() => void more()} disabled={reading}>
+            {reading ? 'Reading earlier lines…' : `Show earlier (${left})`}
+          </button>
+        ) : null}
+        {children}
+      </div>
+      {f.behind ? (
+        <button type="button" className="x-newer" onClick={f.toEnd}>
+          New messages <Icon name="caret" size={14} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** Under the transcript: a message to the voice shown (the orchestrator, or about an agent), and what became of it. */
+function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; who?: string | undefined }) {
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [said, setSaid] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string } | undefined>();
+  const finished = isFinished(run.state);
+  const send = async () => {
+    const t = text.trim();
+    if (!t || sending || finished) return;
+    setSending(true);
+    try {
+      const r = await messageRun(run.rid, t, false, lane?.id);
+      setText('');
+      setSaid(
+        r === 'delivered'
+          ? { tone: 'ok', text: who ? 'Delivered. The orchestrator answers and passes it on, without stopping its work.' : 'Delivered. It answers while it works.' }
+          : r === 'queued'
+            ? { tone: 'wait', text: 'Waiting: it reaches the run when its current turn ends. It is kept if the run stops.' }
+            : { tone: 'ok', text: 'Sent. The run is reading it.' },
+      );
+    } catch (e) {
+      setSaid({ tone: 'failed', text: `Not sent: ${(e as Error).message}` });
+    } finally {
+      setSending(false);
+    }
+  };
+  if (finished) return null;
+  return (
+    <form className="x-tcompose" onSubmit={(e) => (e.preventDefault(), void send())}>
+      <textarea
+        className="fb-input fb-area"
+        rows={2}
+        aria-label={`Message to ${who ? `${who}, through the orchestrator` : 'the orchestrator'}`}
+        placeholder={who ? `Message about ${who} (through the orchestrator)` : 'Message the run'}
+        value={text}
+        disabled={sending}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (sendsOnEnter(e)) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      <div className="x-crow">
+        <span className={`x-hint${said ? ` is-${said.tone}` : ''}`} role="status">
+          {said?.text ?? messageHint(run.state, who, run.answersNow, false)}
+        </span>
+        <Button type="submit" size="md" disabled={sending || !text.trim()} title="Enter sends · Shift+Enter for a new line">
+          Send
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function Transcript({ lines: recent, lanes, steps = [], copies, run, older, earlier }: TranscriptProps) {
+  const lines = older && Object.keys(older).length ? [...Object.values(older).flat(), ...recent] : recent;
   const voices = voicesOf(lines, lanes);
   const [picked, setPicked] = useState<string | undefined>(() => {
     const p = pending;
@@ -475,14 +610,32 @@ export function Transcript({ lines, lanes, steps = [], copies }: { lines: Transc
     window.addEventListener(VOICE_EVENT, on);
     return () => window.removeEventListener(VOICE_EVENT, on);
   }, []);
-  if (!lines.length) return <EmptyState inline icon="chats">Nothing said yet.</EmptyState>;
+  if (!lines.length)
+    return (
+      <div className="fb-rtrans" ref={ref}>
+        <EmptyState inline icon="chats">Nothing said yet.</EmptyState>
+        {run ? <Compose run={run} /> : null}
+      </div>
+    );
   const cur = picked !== undefined && voices.some((v) => v.id === picked) ? picked : defaultVoice(voices);
-  const shown = lines.filter((l) => (l.lane ?? '') === cur);
+  // A voice's earlier lines first, then its recent ones (both in their own order).
+  const shown = [...(older?.[cur] ?? []), ...recent.filter((l) => (l.lane ?? '') === cur)];
   const names = new Map(voices.flatMap((v) => (v.lane ? [[v.id, voiceName(v.lane)] as const] : [])));
   const lane = voices.find((v) => v.id === cur)?.lane;
   const groups = voiceGroups(voices, steps, copies);
   const log = !shown.length ? <EmptyState inline icon="chats">Nothing said yet.</EmptyState> : cur === '' ? <Story lines={shown} steps={steps} names={names} onOpen={setPicked} /> : <Lines lines={shown} onOpen={setPicked} names={names} steps={steps} />;
-  if (voices.length < 2) return <div className="fb-rtrans" ref={ref}>{log}</div>;
+  const left = earlier?.[cur] ?? 0;
+  if (voices.length < 2)
+    return (
+      <div className="fb-rtrans" ref={ref}>
+        <div className="x-log">
+          <Frame voice={cur} lines={shown} left={left} rid={run?.rid}>
+            {log}
+          </Frame>
+          {run ? <Compose run={run} /> : null}
+        </div>
+      </div>
+    );
   const curV = voices.find((v) => v.id === cur);
   const where = lane && curV ? pathOf(voices, curV, groups, copies) : undefined;
   const parentLane = lane?.parent ? voices.find((v) => v.id === lane.parent)?.lane : undefined;
@@ -528,7 +681,10 @@ export function Transcript({ lines, lanes, steps = [], copies }: { lines: Transc
         {lane ? (
           <TaskHead who={parentLane ? `${curName} · ${lane.who}` : curName} step={where} line={lane.copy && !parentLane ? undefined : parentLane && lane.key === parentLane.key ? undefined : lane.title} />
         ) : null}
-        {log}
+        <Frame voice={cur} lines={shown} left={left} rid={run?.rid}>
+          {log}
+        </Frame>
+        {run ? <Compose run={run} lane={lane} who={lane ? curName : undefined} /> : null}
       </div>
     </div>
   );

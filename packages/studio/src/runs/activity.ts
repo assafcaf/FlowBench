@@ -385,21 +385,26 @@ export function foldCall(lanes: Lane[], c: CallEvent, at: string, o: { wfOfSkill
   }
   if (!c.parent) return false;
   const parent = lanes.find((l) => l.id === `a-${c.parent}`);
-  if (!parent || (parent.state !== 'running' && parent.state !== 'waiting')) return false;
+  if (!parent) return false;
+  // A report handed back through SubagentHandback (the Agent result then only says it was delivered)
+  // is the agent's report, at once: ASK waits for the person, DONE or BLOCKED ends it. It also
+  // corrects an agent already taken as ended (its Agent call returned long ago, or it was resumed).
+  const handed = c.report && c.status === 'completed' ? reportOf(c.report) : undefined;
+  if (handed) {
+    if (parent.result === handed && parent.state !== 'running') return false; // the same report again
+    parent.result = handed;
+    delete parent.now;
+    parent.seenAt = at;
+    parent.state = /^ASK\b/.test(handed) ? 'waiting' : /^DONE\b/.test(handed) ? 'done' : 'failed';
+    if (parent.state === 'waiting') delete parent.endedAt;
+    else parent.endedAt = at;
+    return true;
+  }
+  if (parent.state !== 'running' && parent.state !== 'waiting') return false;
   parent.state = 'running'; // an agent that asked works again once it has the answer
   parent.now = oneLine(c.title);
   parent.seenAt = at;
   if (c.status !== 'running') parent.tools = (parent.tools ?? 0) + 1;
-  // A report handed back through a tool (the Agent result then only says it was delivered) is the
-  // agent's report, at once: ASK waits for the person, DONE or BLOCKED ends it (also after a resume,
-  // when its Agent call ended long ago).
-  const handed = c.report ? reportOf(c.report) : undefined;
-  if (handed && c.status !== 'running') {
-    parent.result = handed;
-    delete parent.now;
-    parent.state = /^ASK\b/.test(handed) ? 'waiting' : /^DONE\b/.test(handed) ? 'done' : 'failed';
-    if (parent.state !== 'waiting') parent.endedAt = at;
-  }
   return true;
 }
 

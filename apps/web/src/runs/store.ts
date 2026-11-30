@@ -6,7 +6,7 @@
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { STREAM, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { STREAM, getEarlier, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
 import { createNotifier, notificationPermission, systemNotify, type Notifier } from './notify';
 
 export interface RunPageView {
@@ -20,6 +20,10 @@ export interface RunPageView {
   talks?: Talk[];
   /** The lines of the talks read so far (the open one), per talk id. */
   talkLines?: Record<string, TalkLine[]>;
+  /** Earlier lines read on demand, per voice ('' = the orchestrator); they go before `lines`. */
+  older?: Record<string, TranscriptLine[]>;
+  /** How many earlier lines each voice still has on the server. */
+  earlier?: Record<string, number>;
 }
 
 export interface RunsState {
@@ -178,7 +182,7 @@ export async function loadView(rid: string): Promise<void> {
   if (st.getState().view?.rid !== rid) st.setState({ view: { rid, lines: [] } });
   const n = ++viewing;
   try {
-    const { run, lines, talks } = await getRun(rid);
+    const { run, lines, talks, earlier } = await getRun(rid);
     if (n !== viewing || st.getState().view?.rid !== rid) return;
     const last = [run.lastEventAt, lines[lines.length - 1]?.at].filter((x): x is string => !!x).reduce<string | undefined>((a, b) => later(a, b), undefined);
     const open = openOf(run.items);
@@ -186,12 +190,30 @@ export async function loadView(rid: string): Promise<void> {
     if (open.length) items[rid] = open;
     else delete items[rid];
     const prev = st.getState().view;
-    st.setState({ view: { rid, run, lines, ...(last ? { lastEventAt: last } : {}), talks: talks ?? prev?.talks ?? [], ...(prev?.talkLines ? { talkLines: prev.talkLines } : {}) }, items });
+    const older = prev?.rid === rid ? prev.older : undefined;
+    const left: Record<string, number> = {};
+    for (const [k, n] of Object.entries(earlier ?? {})) if (n - (older?.[k]?.length ?? 0) > 0) left[k] = n - (older?.[k]?.length ?? 0);
+    st.setState({
+      view: { rid, run, lines, ...(last ? { lastEventAt: last } : {}), talks: talks ?? prev?.talks ?? [], ...(prev?.talkLines ? { talkLines: prev.talkLines } : {}), ...(older ? { older } : {}), earlier: left },
+      items,
+    });
     notifier?.seen(run.items);
   } catch (e) {
     if (n !== viewing || st.getState().view?.rid !== rid) return;
     st.setState({ view: { ...st.getState().view!, error: (e as Error).message } });
   }
+}
+
+/** Reads a voice's earlier lines into the view, before the ones it holds. */
+export async function loadEarlier(rid: string, lane: string): Promise<void> {
+  const st = runsStore();
+  const v = st.getState().view;
+  if (v?.rid !== rid) return;
+  const have = (v.older?.[lane]?.length ?? 0) + v.lines.filter((l) => (l.lane ?? '') === lane).length;
+  const r = await getEarlier(rid, lane, have);
+  const now = st.getState().view;
+  if (now?.rid !== rid) return;
+  st.setState({ view: { ...now, older: { ...now.older, [lane]: [...r.lines, ...(now.older?.[lane] ?? [])] }, earlier: { ...now.earlier, [lane]: r.earlier } } });
 }
 
 export function closeView(): void {

@@ -966,9 +966,10 @@ export function createRunManager(o: RunManagerOptions) {
     return rid;
   }
 
-  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[]; talks: Talk[] }> {
+  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks: Talk[] }> {
     rec(rid);
-    return { run: await refresh(rid), lines: store.lines(rid), talks: talks.list(rid) };
+    const { lines, earlier } = store.voices(rid);
+    return { run: await refresh(rid), lines, ...(Object.keys(earlier).length ? { earlier } : {}), talks: talks.list(rid) };
   }
 
   async function answer(rid: string, itemIdArg: string, ans: string, comment?: string): Promise<void> {
@@ -1265,6 +1266,11 @@ export function createRunManager(o: RunManagerOptions) {
     list,
     start,
     view,
+    /** One voice's earlier lines, before the `have` latest the reader holds. */
+    earlier: (rid: string, lane: string, have: number) => {
+      rec(rid);
+      return store.earlier(rid, lane, have);
+    },
     answer,
     stop,
     resume,

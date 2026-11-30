@@ -144,6 +144,19 @@ describe('lanes from the Agent tool calls', () => {
     hand('h3', 'REPORT spec DONE', 't7');
     expect(lanes[0]).toMatchObject({ state: 'done', result: 'DONE', endedAt: 't7' });
   });
+  it('a handback corrects an agent already taken as done; the same report again changes nothing', () => {
+    // as in a run whose agent was saved as done before handbacks were read
+    const lanes: Lane[] = [{ id: 'a-s1', key: 'ship.spec', kind: 'agent', who: 'spec-writer', state: 'done', startedAt: 't0', endedAt: 't1', result: 'DONE' }];
+    expect(foldCall(lanes, { id: 'h1', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec ASK Which source?' }, 't2')).toBe(true);
+    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Which source?' });
+    expect(lanes[0]!.endedAt).toBeUndefined();
+    expect(foldCall(lanes, { id: 'h1', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec ASK Which source?' }, 't3')).toBe(false);
+    // a call without a report does not reopen a finished agent
+    foldCall(lanes, { id: 'h2', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec DONE spec written' }, 't4');
+    expect(lanes[0]).toMatchObject({ state: 'done', result: 'DONE spec written', endedAt: 't4' });
+    expect(foldCall(lanes, { id: 'k9', parent: 's1', title: 'Read spec.md', status: 'completed' }, 't5')).toBe(false);
+    expect(lanes[0]!.state).toBe('done');
+  });
   it('a turn that ends leaves no agent running', () => {
     const lanes: Lane[] = [{ id: 'a-1', key: 'main.design', kind: 'agent', who: 'designer', state: 'running', now: 'Read x' }];
     expect(endLanes(lanes, 't9')).toBe(true);

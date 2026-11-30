@@ -193,14 +193,15 @@ function agentInput(raw: unknown): { type?: string; name?: string; description?:
  * text of any string field, e.g. SubagentHandback's `message`): the full line, `REPORT <name> <WORD> …`.
  */
 export function reportInInput(raw: unknown): string | undefined {
-  if (!raw || typeof raw !== 'object') return undefined;
-  for (const v of Object.values(raw as Record<string, unknown>)) {
-    if (typeof v !== 'string' || !v.includes('REPORT ')) continue;
-    const lines = v.split(/\r?\n/).map((l) => l.replace(/^[\s>*-]*`*/, '').replace(/`*\s*$/, ''));
-    for (let i = lines.length - 1; i >= 0; i--) if (/^REPORT \S+ \S+/.test(lines[i]!)) return lines[i];
-  }
+  const v = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).message : undefined;
+  if (typeof v !== 'string' || !v.includes('REPORT ')) return undefined;
+  const lines = v.split(/\r?\n/).map((l) => l.replace(/^[\s>*-]*`*/, '').replace(/`*\s*$/, ''));
+  for (let i = lines.length - 1; i >= 0; i--) if (/^REPORT \S+ \S+/.test(lines[i]!)) return lines[i];
   return undefined;
 }
+
+/** The tool an agent hands its report back with (Claude Code's SubagentHandback), by its own name, else its title. */
+export const isHandback = (seen: { tool?: string; title?: string }): boolean => (seen.tool ?? seen.title) === 'SubagentHandback';
 
 /** The text of a finished call's content blocks. */
 function outputText(c: ToolCallUpdate): string | undefined {
@@ -251,8 +252,9 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     if (typeof meta?.parentToolUseId === 'string') seen.parent = meta.parentToolUseId;
     const had = !!seen.agent;
     seen.agent ??= agentInput(c.rawInput);
-    // A REPORT line an agent hands back through a tool of its own (e.g. SubagentHandback's message), not in the Agent result
-    seen.report ??= reportInInput(c.rawInput);
+    // A REPORT line an agent hands back through SubagentHandback (its message), not in the Agent result. Only
+    // that tool: a REPORT line in a file it writes or a command it runs is text, not its report.
+    if (isHandback(seen)) seen.report ??= reportInInput(c.rawInput);
     // An update with no status keeps the last one; late updates after the end (hook results, progress beats) say nothing new.
     const status: 'running' | 'completed' | 'failed' = c.status === 'completed' ? 'completed' : c.status === 'failed' ? 'failed' : c.status ? 'running' : ((seen.status as 'running' | 'completed' | 'failed' | undefined) ?? 'running');
     if (seen.status === status && (had || !seen.agent)) return;

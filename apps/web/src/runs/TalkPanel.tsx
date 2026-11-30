@@ -34,10 +34,11 @@ import {
 import { laneLabel, voiceGroups, voicesOf } from './activity';
 import { TalkTo } from './TalkTo';
 import { Lines as RunLines } from './Transcript';
+import { useFollow } from '../ui/useFollow';
 import { sendsOnEnter } from './keys';
 import { TALK_MIN, useTalkWidth } from './talkWidth';
 import { loadTalk, loadView, useRuns } from './store';
-import { BLOCK_STATE, clock, isFinished } from './words';
+import { BLOCK_STATE, clock, isFinished, messageHint } from './words';
 
 const NO_TALKS: Talk[] = [];
 const toast = (t: string) => editor().getState().toast(t);
@@ -167,15 +168,7 @@ export function parseTarget(v: string): Target {
   return id && id !== 'new' ? { k: 'talk', tid: id } : { k: 'talk' };
 }
 
-/** What Send does when it goes to the run (pure, tested). */
-export function messageHint(state: RunView['state'], agent?: string, answersNow = false): string {
-  if (isFinished(state)) return 'The run has finished.';
-  if (answersNow && state === 'running') return agent ? `The run answers now and passes it on to ${agent}, without stopping its work.` : 'The run answers now, without stopping its work.';
-  if (agent) return `It goes through the orchestrator, which passes it on to ${agent} or redoes its task${state === 'running' ? ' when its current turn ends' : ''}.`;
-  return state === 'running'
-    ? 'It reaches the run when its current turn ends. Send now cuts the turn short and keeps the work.'
-    : 'The run reads it now, with everything it knows so far, and acts on it.';
-}
+export { messageHint } from './words';
 
 /** The run's transcript for one voice, read-only, the way the Transcript tab draws it. */
 function RunVoice({ run, lines, lane, onOpen }: { run: RunView; lines: TranscriptLine[]; lane: string; onOpen: (lane: string) => void }) {
@@ -213,7 +206,6 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (talk && !lines) void loadTalk(rid, talk.id).catch(() => undefined);
@@ -222,9 +214,8 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
     box.current?.focus();
   }, [open.n]);
   const shownCount = target.k === 'run' ? runLines.filter((l) => (l.lane ?? '') === target.lane).length : (lines?.length ?? 0);
-  useEffect(() => {
-    end.current?.scrollIntoView?.({ block: 'end' });
-  }, [shownCount, talk?.permission?.id, talk?.working, targetValue(target, talk)]);
+  // A chat's scroll: follow the newest line only at the bottom; scrolled up, it stays put.
+  const follow = useFollow<HTMLDivElement>(`${shownCount}:${talk?.permission?.id ?? ''}:${talk?.working ? 1 : 0}`, targetValue(target, talk));
   useEffect(() => {
     const esc = (e: KeyboardEvent) => e.key === 'Escape' && !(e.target as HTMLElement)?.closest?.('.fb-rdlg') && onClose();
     document.addEventListener('keydown', esc);
@@ -305,7 +296,7 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
           <Icon name="close" size={16} />
         </Button>
       </header>
-      <div className="x-body">
+      <div className="x-body" ref={follow.ref} onScroll={follow.onScroll}>
         {target.k === 'run' ? (
           <RunVoice run={run} lines={runLines} lane={target.lane} onOpen={(l) => setTarget({ k: 'run', lane: l })} />
         ) : talk && lines ? (
@@ -321,8 +312,12 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
             {about ? 'Ask how to get past it, or tell it what to fix.' : 'Ask what the run is doing, why something failed, or tell it what to fix.'}
           </EmptyState>
         )}
-        <div ref={end} />
       </div>
+      {follow.behind ? (
+        <button type="button" className="x-newer" onClick={follow.toEnd}>
+          New messages <Icon name="caret" size={14} />
+        </button>
+      ) : null}
       <form className="x-compose" onSubmit={(e) => (e.preventDefault(), void send())}>
         <textarea
           ref={box}

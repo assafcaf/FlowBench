@@ -428,6 +428,29 @@ describe('deriveRun', () => {
 
 /* ─────────────────────────────── the run manager ─────────────────────────────── */
 
+describe('the transcript on disk, per voice', () => {
+  it('keeps the last lines of each voice, so a busy agent never pushes another out; earlier lines read in pages', () => {
+    const st = runStore(join(TMP, 'voices'));
+    const rid = 'abcdef-voices';
+    for (let i = 0; i < 700; i++) st.append(rid, { at: `t${i}`, kind: 'tool', text: `busy ${i}`, lane: 'a-busy' });
+    for (let i = 0; i < 3; i++) st.append(rid, { at: `o${i}`, kind: 'text', text: `orch ${i}` });
+    st.append(rid, { at: 'q', kind: 'text', text: 'quiet', lane: 'a-quiet' });
+    const v = st.voices(rid, 500);
+    expect(v.lines.filter((l) => !l.lane).map((l) => l.text)).toEqual(['orch 0', 'orch 1', 'orch 2']);
+    expect(v.lines.filter((l) => l.lane === 'a-quiet').length).toBe(1);
+    expect(v.lines.filter((l) => l.lane === 'a-busy').length).toBe(500);
+    expect(v.lines.find((l) => l.lane === 'a-busy')!.text).toBe('busy 200');
+    expect(v.earlier).toEqual({ 'a-busy': 200 });
+    const e1 = st.earlier(rid, 'a-busy', 500, 150);
+    expect(e1.lines.map((l) => l.text)[0]).toBe('busy 50');
+    expect(e1.lines.at(-1)!.text).toBe('busy 199');
+    expect(e1.earlier).toBe(50);
+    const e2 = st.earlier(rid, 'a-busy', 650, 150);
+    expect(e2.lines.length).toBe(50);
+    expect(e2.earlier).toBe(0);
+  });
+});
+
 describe('runs over ACP', () => {
   let s: ReturnType<typeof setup>;
   beforeEach(() => {

@@ -340,7 +340,10 @@ export const addFolder = (f: Fetch = fetch): Promise<Picked> => call('/folders/a
 export const pickPlace = (f: Fetch = fetch): Promise<Picked> => call('/folders/place', post({}), f);
 export const newRepo = (name: string, place: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => call('/folders/new', post({ name, place }), f);
 export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await call<{ text: string }>('/folders/remove', post({ folder }), f)).text;
-export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
+export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
+/** One voice's lines before the `have` latest the page holds ('' = the orchestrator), and how many are earlier still. */
+export const getEarlier = (rid: string, lane: string, have: number, f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> =>
+  call(`/${enc(rid)}/lines?lane=${enc(lane)}&have=${have}`, undefined, f);
 
 /** Starts a talk beside the run, or (with `about`) continues the one about that item. */
 export const openTalk = async (rid: string, text: string, about?: string, f: Fetch = fetch): Promise<string> =>

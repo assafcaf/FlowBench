@@ -244,7 +244,9 @@ export function AppShell({ children }: { children: ReactNode }) {
         },
       });
   }, []);
-  const claude = useChat((s) => s.open);
+  // The Assistant edits the workflow, so it lives on the canvas only: elsewhere (a run, the
+  // Library) it would be mistaken for the run's Talk or a general helper. It stays open for when you come back.
+  const claude = useChat((s) => s.open) && screen === 'workflow';
   const full = useChat((s) => s.full) && claude;
   return (
     <div className={`fb-app${rail ? ' has-rail' : ''}${claude ? ' has-claude' : ''}${full ? ' claude-full' : ''}`}>

@@ -182,7 +182,8 @@ export function PageHeader() {
           {route.screen === 'workflow' || runsPage ? null : <StatusPill />}
           {/* a run carries its own version; the project's editing state is not its fact */}
           {runsPage ? null : <VersionControls />}
-          <ClaudeToggle />
+          {/* the Assistant edits the workflow: it lives on the canvas only */}
+          {route.screen === 'workflow' ? <ClaudeToggle /> : null}
           <NextStep route={route} />
         </div>
       ) : null}

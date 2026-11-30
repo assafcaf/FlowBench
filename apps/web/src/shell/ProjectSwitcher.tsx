@@ -118,6 +118,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
                 type="button"
                 role="menuitem"
                 aria-current={p.id === current || undefined}
+                title={p.id === current ? name : p.name}
                 onClick={() => {
                   setOpen(false);
                   openProject(p.id);

@@ -1,6 +1,6 @@
 {
   "name": "@flowbench/kit",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "SEE LICENSE IN LICENSE.md",
   "private": true,
   "type": "module",
@@ -12,7 +12,8 @@
   "files": [
     "src",
     "files",
-    "dist"
+    "dist",
+    "engine"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",

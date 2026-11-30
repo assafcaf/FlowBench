@@ -8,24 +8,27 @@ never changes it (design and plan: the "Platform owns the run engine" doc, 2026-
 | | Lives in | Versioned with |
 | --- | --- | --- |
 | The compiled workflow: manifest, agents, step tasks, scripts, rules, `config.env` | The dressed repo | The harness (its hash in the lock) |
-| The engine: `fb.sh` | The app (`@flowbench/kit`), written to `<main checkout>/.work/engine/fb.sh` | The app (`KIT.version`) |
+| The entry point `.flowbench/bin/fb.sh`: finds the engine and hands each call on | The dressed repo | Never changes |
+| The engine (`packages/kit/engine/fb.sh`, exported as `ENGINE`) | The app and the CLI; written to `<main checkout>/.work/engine/fb.sh` | The app (`ENGINE.version`) |
 
-## How a call reaches the app's engine
+The harness never carries the engine (kit 0.7.0 on). `KIT` holds only the entry point.
 
-1. **The app** (`packages/studio/src/runs/engine.ts`) writes its engine to
-   `<main checkout>/.work/engine/fb.sh` before every call (`installEngine`, only when the bytes
-   differ) and runs that file with `FLOWBENCH_HARNESS=<checkout>/.flowbench`. It never runs the
-   copy dressed into the repo. `.work/` is git-ignored, so the engine is never committed.
-2. **A dressed copy from kit 0.6 on** hands every call to that file when it is there and differs
-   from itself, so the orchestrator and every agent (which call `bash .flowbench/bin/fb.sh`) get
-   the app's engine too. With no app engine in place (a terminal run), the copy runs itself.
-3. **A dressed copy from kit 0.5 or before** cannot hand calls on. When the app resumes a run whose
-   own worktree carries such a copy, it writes its engine over that copy and marks the file
-   `skip-worktree`, so git never commits it (`adoptLegacyCopy`). The person's own checkout is never
-   touched; its copy is replaced by the next dress.
+## How a call reaches the engine
 
-`FLOWBENCH_HARNESS` is for one call: fb.sh unsets it after reading it, so the agents and scripts it
-starts find their own harness.
+1. **The app** (`studio/runs/engine.ts`, `installEngine` from `@flowbench/kit/node`) writes its
+   engine to `<main checkout>/.work/engine/fb.sh` before every call (only when the bytes differ)
+   and runs it with `FLOWBENCH_HARNESS=<checkout>/.flowbench`. `.work/` is git-ignored.
+2. **The entry point** in a repo hands every call to that file, so the orchestrator and every
+   agent (which call `bash .flowbench/bin/fb.sh`) get the app's engine. With no engine in place it
+   stops and says how to start a run: from the app, or `flowbench run <repo> <command>`.
+3. **A terminal run**: `flowbench run <repo> [<command> [<input>…]]` puts the CLI's engine in
+   place, then starts the command in Claude Code there. `flowbench doctor` puts it in place too.
+4. **Repos dressed before** carry an older copy of fb.sh. When the app resumes a run whose own
+   worktree has one, it writes the entry point over it, marked `skip-worktree` so git never commits
+   it (`adoptLegacyCopy`). The person's own checkout is never touched; the next dress replaces it.
+
+`FLOWBENCH_HARNESS` is for one call: the engine unsets it after reading it, so the agents and
+scripts it starts find their own harness.
 
 ## The orchestration text is the app's too
 
@@ -48,6 +51,4 @@ and the description file, and leaves publishing to the person.
 
 ## Next
 
-- The dress stops writing engine files into repos, and terminal runs go through `flowbench run`
-  (PR 3, decided by assaf 2026-11-30).
 - A deterministic engine in TypeScript replaces fb.sh and the LLM orchestrator (PR 4).

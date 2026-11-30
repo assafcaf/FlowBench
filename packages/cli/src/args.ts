@@ -12,6 +12,8 @@ export const USAGE = `Usage:
   flowbench diff     <a> <b> [--target t,...] [--json]   a, b = workflow.json or harness dir
   flowbench diff     <a> --repo <repo>                   same as dress <a> <repo> (a dry run)
   flowbench doctor   <repo> [--json]                     each dressed target's CLI, then fb.sh preflight
+  flowbench run      <repo> [<command> [<input>...]]     put this FlowBench's run engine in the repo,
+                                                         then start <command> (e.g. /ship) in Claude Code
 
 --target picks the coding agents to compile for: claude, codex, pi (default: the workflow's
 harness.targets, else claude). dress and undress are dry runs unless you pass --apply.
@@ -35,11 +37,12 @@ export type Command =
   | ({ cmd: 'dress'; harness: string; target: string } & DressFlags)
   | ({ cmd: 'undress'; target: string } & Omit<DressFlags, 'set' | 'targets'>)
   | { cmd: 'diff'; a: string; b: string; json: boolean; targets?: string[] }
-  | { cmd: 'doctor'; target: string; json: boolean };
+  | { cmd: 'doctor'; target: string; json: boolean }
+  | { cmd: 'run'; target: string; command?: string; input: string[] };
 
 export class UsageError extends Error {}
 
-const COMMANDS = ['validate', 'compile', 'dress', 'undress', 'diff', 'doctor'] as const;
+const COMMANDS = ['validate', 'compile', 'dress', 'undress', 'diff', 'doctor', 'run'] as const;
 
 const OPTIONS = {
   json: { type: 'boolean' },
@@ -61,6 +64,7 @@ const ALLOWED: Record<(typeof COMMANDS)[number], ReadonlyArray<keyof typeof OPTI
   validate: ['json', 'target'],
   compile: ['out', 'force', 'json', 'target'],
   doctor: ['json'],
+  run: [],
   dress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'set', 'harness', 'json', 'target'],
   undress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'json'],
   diff: ['target', 'repo', 'json'],
@@ -144,6 +148,9 @@ export function parseCommand(argv: string[]): Command {
     case 'doctor':
       if (p.length !== 1) count('doctor', p.length, 'one dressed repo');
       return { cmd, target: p[0]!, json };
+    case 'run':
+      if (p.length < 1) count('run', p.length, 'a dressed repo');
+      return { cmd, target: p[0]!, ...(p[1] ? { command: p[1] } : {}), input: p.slice(2) };
     case 'diff': {
       // `diff <a> --target <repo>` (one harness) is the older spelling of --repo
       const repo = o.repo ?? (p.length === 1 ? o.target : undefined);

@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compile } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
-import { KIT } from '../src/index.js';
+import { ENGINE, KIT } from '../src/index.js';
 import { BASH, FB, IS_WINDOWS, REPO_ROOT, cleanTemps, fb, fbIn, fromBash, git, gitRepo, run, writeFile } from './helpers.js';
 
 afterAll(cleanTemps);
@@ -1115,25 +1115,26 @@ describe('runs with their own worktree (run-start --worktree)', () => {
 });
 
 describe("the app's engine (docs/engine.md)", () => {
-  it("a dressed copy hands every call to .work/engine/fb.sh, with the repo's harness", () => {
+  it("the dressed entry point hands every call to .work/engine/fb.sh, with the repo's harness", () => {
     const d = kitRepo();
-    // stands for a newer engine the app wrote: it prints what it was given
+    // stands for the engine the app wrote: it prints what it was given
     writeFile(d, '.work/engine/fb.sh', 'printf "ENGINE %s|%s\\n" "$*" "$FLOWBENCH_HARNESS"\n', true);
-    const r = fb(d, 'state', 'nothing');
+    const r = run('bash', [FB, 'state', 'nothing'], d);
     expect(r.code).toBe(0);
     expect(r.last).toMatch(/^ENGINE state nothing\|.*\.flowbench$/);
   });
 
-  it('runs itself when the engine there is the same file, and when there is none', () => {
+  it('without the engine in place it says how to start a run, and does nothing', () => {
     const d = kitRepo();
-    expect(fb(d, 'default-branch').last).toBe('main');
-    writeFile(d, '.work/engine/fb.sh', KIT.files['payload/flowbench/bin/fb.sh']!.content, true);
-    expect(fb(d, 'default-branch').last).toBe('main');
+    const r = run('bash', [FB, 'run-start', 'ship'], d);
+    expect(r.code).toBe(2);
+    expect(r.err).toMatch(/run engine is not in place.*flowbench run/);
+    expect(existsSync(join(d, '.work/runs'))).toBe(false);
   });
 
-  it('the engine run from outside the harness finds it through FLOWBENCH_HARNESS, and does not pass it on', () => {
+  it('the engine finds the harness through FLOWBENCH_HARNESS, and does not pass it on', () => {
     const d = kitRepo();
-    writeFile(d, '.work/engine/fb.sh', KIT.files['payload/flowbench/bin/fb.sh']!.content, true);
+    writeFile(d, '.work/engine/fb.sh', ENGINE.content, true);
     const r = run('bash', ['.work/engine/fb.sh', 'run-start', 'ship'], d, { FLOWBENCH_HARNESS: join(d, '.flowbench') });
     expect(r.code).toBe(0);
     expect(r.last).toMatch(/^RUN \S+$/);

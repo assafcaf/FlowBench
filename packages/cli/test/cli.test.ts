@@ -1,10 +1,11 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { run } from '../src/main.js';
+import { ENGINE } from '@flowbench/kit';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WF = join(ROOT, 'fixtures/pad-like/workflow.json');
@@ -169,4 +170,24 @@ describe('doctor', () => {
       process.env.PATH = path;
     }
   }, 60_000); // git + dress + bash preflight: slow on Windows CI
+});
+
+describe('run (docs/engine.md)', () => {
+  it("puts this FlowBench's engine in a dressed repo, which its entry point then uses", () => {
+    const repo = join(TMP, 'run');
+    mkdirSync(repo);
+    git(repo, 'init', '-q');
+    writeFileSync(join(repo, 'README.md'), '# r\n');
+    git(repo, 'add', '-A');
+    git(repo, 'commit', '-qm', 'init');
+    expect(fb('run', repo)).toMatchObject({ code: 1, err: [expect.stringMatching(/is not dressed/)] });
+    expect(fb('dress', join(ROOT, 'fixtures/pad-like/workflow.json'), repo, '--apply', '--set', 'test_command=npm test').code).toBe(0);
+    expect(existsSync(join(repo, '.work/engine/fb.sh'))).toBe(false);
+    const r = fb('run', repo);
+    expect(r.code).toBe(0);
+    expect(r.out[0]).toMatch(/^Run engine \d+\.\d+\.\d+ is in place: .*fb\.sh$/);
+    expect(readFileSync(join(repo, '.work/engine/fb.sh'), 'utf8')).toBe(ENGINE.content);
+    // the repo carries only the entry point, never the engine
+    expect(readFileSync(join(repo, '.flowbench/bin/fb.sh'), 'utf8')).not.toContain('FB_KIT_VERSION');
+  });
 });

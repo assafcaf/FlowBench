@@ -6,7 +6,8 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { compile, diffTrees, hasErrors, normalizeLock, planDress, planIsNoop, planUndress, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
-import { applyPlan, fbBash, hasLegacyBase, readTarget } from '@flowbench/kit/node';
+import { applyPlan, fbBash, hasLegacyBase, installEngine, readTarget } from '@flowbench/kit/node';
+import { ENGINE } from '@flowbench/kit';
 import type { Diagnostic, DressOptions, FileTree } from '@flowbench/schema';
 import { USAGE, UsageError, parseCommand, type Command } from './args.js';
 import { COMPILER_VERSION, InputError, isDir, loadTree, readWorkflow, writeTree } from './disk.js';
@@ -64,7 +65,9 @@ function doctor(repo: string, asJson: boolean, io: IO): number {
   } catch (e) {
     noBash = (e as Error).message;
   }
-  const pf = bash ? spawnSync(bash, [".flowbench/bin/fb.sh", "preflight"], { cwd: repo, encoding: "utf8" }) : { status: 127, stdout: `FAIL  ${noBash}\n` };
+  // the engine is this FlowBench's (docs/engine.md): put it in place, then the repo's entry point hands the call on
+  if (bash) installEngine(repo);
+  const pf = bash ? spawnSync(bash, ['.flowbench/bin/fb.sh', 'preflight'], { cwd: repo, encoding: 'utf8' }) : { status: 127, stdout: `FAIL  ${noBash}\n` };
   const lines = (pf.stdout ?? '').split(/\r?\n/).filter(Boolean);
   const preflightOk = lines.at(-1) === 'PREFLIGHT OK';
   const ok = preflightOk && clis.every((x) => x.ok);
@@ -76,6 +79,29 @@ function doctor(repo: string, asJson: boolean, io: IO): number {
     if (pf.status === null) io.out('FAIL  bash is not on PATH, so fb.sh preflight could not run.');
   }
   return ok ? 0 : 1;
+}
+
+/**
+ * `flowbench run <repo> [<command> [<input>...]]`: a run started in a terminal gets the same engine
+ * the app runs with (docs/engine.md): put this FlowBench's engine in the repo's main checkout, then
+ * start the workflow's command in Claude Code there. Without a command it only puts the engine in place.
+ */
+function runIn(repo: string, command: string | undefined, input: string[], io: IO): number {
+  const snap = readTarget(repo);
+  if (!snap.lock) throw new InputError(`${repo} is not dressed: there is no .flowbench/lock.json. Dress it first (flowbench dress <harness> ${repo} --apply).`, 1);
+  const file = installEngine(repo);
+  io.out(`Run engine ${ENGINE.version} is in place: ${file}`);
+  if (!command) {
+    io.out(`Start a run there in Claude Code with the workflow's command, or with: flowbench run ${repo} <command> [input]`);
+    return 0;
+  }
+  const slash = command.startsWith('/') ? command : `/${command}`;
+  const r = spawnSync('claude', [[slash, ...input].join(' ')], { cwd: repo, stdio: 'inherit', shell: process.platform === 'win32' });
+  if (r.error || r.status === null) {
+    io.out(`FAIL  Claude Code (claude) could not start: ${r.error?.message ?? 'no exit code'}. Install it, or start ${slash} yourself in that folder.`);
+    return 1;
+  }
+  return r.status;
 }
 
 /** Print the diagnostics that stopped a compile (summary line first) and return 1. */
@@ -174,6 +200,9 @@ function exec(c: Command, io: IO): number {
 
     case 'doctor':
       return doctor(resolve(c.target), c.json, io);
+
+    case 'run':
+      return runIn(resolve(c.target), c.command, c.input, io);
 
     case 'diff': {
       const a = loadTree(c.a, c.targets);

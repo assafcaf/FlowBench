@@ -6,7 +6,8 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { readHarness } from '@flowbench/kit/node';
+import { installEngine, readHarness } from '@flowbench/kit/node';
+import { ENGINE } from '@flowbench/kit';
 import { zipTree } from '../../apps/web/src/export/zip.js';
 import {
   FIXTURE,
@@ -52,7 +53,20 @@ beforeAll(() => {
   v1Hash = a.json.hash;
 });
 
-const preflight = (repo: string) => sh(repo, 'bash', [FB_SH, 'preflight']);
+/** The engine, kept outside the test repos (the app puts it in .work/engine/, docs/engine.md; these
+ *  tests compare whole trees after an undress, so it stays out of them). */
+let ENGINE_FILE = '';
+const engineFile = (): string => {
+  if (!ENGINE_FILE) {
+    const d = tmp('engine');
+    mkdirSync(d, { recursive: true });
+    ENGINE_FILE = join(d, 'fb.sh');
+    writeFileSync(ENGINE_FILE, ENGINE.content, { mode: 0o755 });
+  }
+  return ENGINE_FILE;
+};
+/** fb.sh preflight on `repo`'s harness, run by the engine as the app runs it. */
+const preflight = (repo: string) => sh(repo, 'bash', [engineFile(), 'preflight'], { FLOWBENCH_HARNESS: join(repo, '.flowbench') });
 const dress = (h: string, repo: string, ...flags: string[]) => fbJson<Plan>('dress', h, repo, '--apply', ...flags);
 const undress = (repo: string, ...flags: string[]) => fbJson<Plan>('undress', repo, '--apply', ...flags);
 const status = (repo: string) => git(repo, 'status', '--porcelain', '--untracked-files=all');
@@ -402,6 +416,7 @@ describe('dress with several targets', () => {
         : '#!/usr/bin/env bash\ninst="${FLOWBENCH_STEP#*.}"\nprintf \'Done.\\nREPORT %s DONE\\n\' "$inst"\n';
     writeFileSync(join(bin, target), stub, { mode: 0o755 });
     const env = { ...process.env, PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}` };
+    installEngine(dir);
     const fbsh = (...a: string[]) => spawnSync('bash', [FB_SH, ...a], { cwd: dir, encoding: 'utf8', env });
     const start = fbsh('run-start', 'start');
     const id = start.stdout.trim().split('\n').at(-1)!.split(' ')[1]!;

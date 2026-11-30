@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { ENGINE, ENGINE_PATH, adoptLegacyCopy, delegates, installEngine, mainCheckout, realPath } from '../src/index.js';
+import { ENGINE, ENGINE_PATH, ENTRY, adoptLegacyCopy, delegates, installEngine, mainCheckout, realPath } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-engine-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
@@ -25,9 +25,10 @@ function repo(name: string): string {
 }
 
 describe('engine', () => {
-  it('is the kit fb.sh, and a 0.6 copy delegates while a 0.5 copy does not', () => {
-    expect(ENGINE.content).toMatch(/^FB_KIT_VERSION="0\.6\.0"/m);
-    expect(delegates(ENGINE.content)).toBe(true);
+  it('is the kit engine; the dressed entry point delegates while a 0.5 copy does not', () => {
+    expect(ENGINE.content).toMatch(/^FB_KIT_VERSION="\d+\.\d+\.\d+"/m);
+    expect(ENTRY).not.toMatch(/^FB_KIT_VERSION=/m);
+    expect(delegates(ENTRY)).toBe(true);
     expect(delegates(OLD)).toBe(false);
   });
 
@@ -42,12 +43,12 @@ describe('engine', () => {
     expect(git(d, 'status', '--porcelain')).toBe('');
   });
 
-  it("gives a run worktree dressed by an older kit the app's engine, without a change git would commit", () => {
+  it("gives a run worktree dressed by an older kit the entry point to the app's engine, without a change git would commit", () => {
     const d = repo('legacy');
     const wt = join(d, '.work/run-wt/r2');
     git(d, 'worktree', 'add', '-q', '-b', 'run-2', wt);
     expect(adoptLegacyCopy(wt)).toBe(true);
-    expect(readFileSync(join(wt, '.flowbench/bin/fb.sh'), 'utf8')).toBe(ENGINE.content);
+    expect(readFileSync(join(wt, '.flowbench/bin/fb.sh'), 'utf8')).toBe(ENTRY);
     expect(git(wt, 'status', '--porcelain')).toBe('');
     git(wt, 'add', '-A');
     expect(git(wt, 'diff', '--cached', '--name-only')).toBe('');

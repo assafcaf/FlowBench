@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { compile } from '@flowbench/core';
 import type { FileTree } from '@flowbench/schema';
 import { KIT } from '../src/index.js';
+import { installEngine } from '../src/engine.js';
 import { BASH, IS_WINDOWS, bashArgs } from './bash.js';
 
 export { BASH, IS_WINDOWS, fromBash, toBash } from './bash.js';
@@ -59,11 +60,20 @@ export function run(cmd: string, args: string[], cwd: string, env: Record<string
   return { code: r.status ?? -1, out, err: r.stderr ?? '', lines, last: lines.at(-1) ?? '' };
 }
 
-/** `bash .flowbench/bin/fb.sh <args>` in `cwd`. */
-export const fb = (cwd: string, ...args: string[]): Run => run('bash', [FB, ...args], cwd);
+/** The engine in place for `cwd`'s main checkout, as the app (or `flowbench run`) puts it before a call. */
+export const withEngine = (cwd: string): string => {
+  try {
+    return installEngine(cwd);
+  } catch {
+    return ''; // no such folder yet: the call fails on its own
+  }
+};
+
+/** `bash .flowbench/bin/fb.sh <args>` in `cwd`, with the engine in place. */
+export const fb = (cwd: string, ...args: string[]): Run => (withEngine(cwd), run('bash', [FB, ...args], cwd));
 
 /** `fb.sh <args>` with `input` on stdin (put). */
-export const fbIn = (cwd: string, input: string, ...args: string[]): Run => run('bash', [FB, ...args], cwd, {}, input);
+export const fbIn = (cwd: string, input: string, ...args: string[]): Run => (withEngine(cwd), run('bash', [FB, ...args], cwd, {}, input));
 
 export const git = (cwd: string, ...args: string[]): Run => {
   const r = run('git', ['-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args], cwd);

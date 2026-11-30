@@ -26,7 +26,7 @@ export type Entry =
   | { t: 'event'; line: TranscriptLine; marks: Milestone[] }
   | { t: 'actions'; at: string; actions: Action[] };
 
-type Steps = Array<{ key: string; name: string }>;
+type Steps = Array<{ key: string; name: string; kind?: string }>;
 
 /** A shell command cut into its simple commands (split on && || ; | & and newlines), each as words; quotes kept together. */
 export function shellParts(cmd: string): string[][] {
@@ -105,51 +105,46 @@ const flag = (args: string[], name: string) => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 
-/** The milestones a command stands for (fb.sh step, wait, gate, dispatch…); none for anything else. */
-export function milestonesOf(cmd: string, steps: Steps): Milestone[] {
-  const out: Milestone[] = [];
-  for (const words of shellParts(cmd)) {
-    const c = fbCall(words);
-    if (!c) continue;
-    const [key = '', a, b] = c.args;
-    const name = stepName(key, steps);
-    switch (c.verb) {
-      case 'step':
-        if (a && STEP_END[a]) out.push({ text: `${name} ${STEP_WORD[a]}`, tone: STEP_END[a]! });
-        break;
-      case 'wait':
-        if (b) out.push({ text: `Asked ${flag(c.args, '--ask') ?? 'you'}: ${b}`, tone: 'ask' });
-        break;
-      case 'gate':
-        if (a) out.push({ text: `${name}: ${a}`, tone: /^(no|reject)/i.test(a) ? 'failed' : 'done' });
-        break;
-      case 'dispatch':
-        if (a) out.push({ text: `Started ${a} on ${name}`, tone: 'start' });
-        break;
-      case 'halt':
-        out.push({ text: `Stopped at ${name}${a ? `: ${a}` : ''}`, tone: 'failed' });
-        break;
-      case 'abandon':
-        out.push({ text: `Run abandoned${key ? `: ${key}` : ''}`, tone: 'failed' });
-        break;
-      case 'attempt':
-        out.push({ text: `Another try at ${name}${b ? `, up to ${a}` : a ? `, up to ${a}` : ''}`, tone: 'start' });
-        break;
-      case 'commit':
-        if (key) out.push({ text: `Committed: ${key}`, tone: 'done' });
-        break;
-      case 'integrate':
-        out.push({ text: `Merged ${c.args.join(', ')}`, tone: 'done' });
-        break;
-      default:
-        break;
-    }
+/** The milestone one simple command stands for (fb.sh step, wait, gate, dispatch…), if any. */
+export function milestoneOf(words: string[], steps: Steps): Milestone | undefined {
+  const c = fbCall(words);
+  if (!c) return undefined;
+  const [key = '', a, b] = c.args;
+  const name = stepName(key, steps);
+  switch (c.verb) {
+    case 'step':
+      return a && STEP_END[a] ? { text: `${name} ${STEP_WORD[a]}`, tone: STEP_END[a]! } : undefined;
+    case 'wait':
+      return b ? { text: `Asked ${flag(c.args, '--ask') ?? 'you'}: ${b}`, tone: 'ask' } : undefined;
+    case 'gate':
+      return a ? { text: `${name}: ${a}`, tone: /^(no|reject)/i.test(a) ? 'failed' : 'done' } : undefined;
+    case 'dispatch':
+      return a ? { text: `Started ${a} on ${name}`, tone: 'start' } : undefined;
+    case 'halt':
+      return { text: `Stopped at ${name}${a ? `: ${a}` : ''}`, tone: 'failed' };
+    case 'abandon':
+      return { text: `Run abandoned${key ? `: ${key}` : ''}`, tone: 'failed' };
+    case 'attempt':
+      return { text: `Another try at ${name}${a ? `, up to ${a}` : ''}`, tone: 'start' };
+    case 'commit':
+      return key ? { text: `Committed: ${key}`, tone: 'done' } : undefined;
+    case 'integrate':
+      return { text: `Merged ${c.args.join(', ')}`, tone: 'done' };
+    default:
+      return undefined;
   }
-  return out;
+}
+
+/** The milestones a command stands for; none for anything else. */
+export function milestonesOf(cmd: string, steps: Steps): Milestone[] {
+  return shellParts(cmd).flatMap((w) => milestoneOf(w, steps) ?? []);
 }
 
 /** A path inside an agent's own worktree, from the repo's root: ".claude/worktrees/agent-x/src/a.ts" → "src/a.ts". */
 const unworktree = (s: string) => s.replace(/\\/g, '/').replace(/(?:[A-Za-z]:)?[^\s"']*?\.claude\/worktrees\/[^/\s"']+\/?/g, '').replace(/(^|\s)\.\/(?=\S)/g, '$1');
+
+/** Words that are not flags or a flag's value: `--timeout 600 lint` → ["lint"]. */
+const plainArgs = (args: string[]) => args.filter((w, i) => !w.startsWith('--') && !(args[i - 1]?.startsWith('--') && /^\d+$/.test(w)));
 
 /** One tool call in short words: no "cd <worktree> &&", no worktree paths, the run script by what it does. */
 export function actionOf(line: TranscriptLine): Action {
@@ -161,7 +156,7 @@ export function actionOf(line: TranscriptLine): Action {
     const parts = shellParts(cmd).filter((w) => w[0] !== 'cd');
     const fb = parts.map(fbCall).find(Boolean);
     if (fb) {
-      const name = fb.verb === 'check' || fb.verb === 'script' ? `Ran ${fb.verb} ${fb.args[1] ?? ''}`.trim() : (QUIET[fb.verb] ?? `Ran fb.sh ${fb.verb}`);
+      const name = fb.verb === 'check' || fb.verb === 'script' ? `Ran ${fb.verb} ${plainArgs(fb.args)[0] ?? ''}`.trim() : (QUIET[fb.verb] ?? `Ran fb.sh ${fb.verb}`);
       return { line, kind: 'run', text: name };
     }
     const rest = cmd ? unworktree(cmd.replace(/^\s*cd\s+("[^"]*"|'[^']*'|\S+)\s*&&\s*/, '')) : '';
@@ -211,4 +206,135 @@ export function actionsWords(as: Action[]): string {
   if (of('other').length) parts.push(plural(of('other').length, 'other step', 'other steps'));
   const s = parts.join(', ');
   return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+/* ─────────── the orchestrator's story, by step ─────────── */
+
+/** A gate in the story: what was asked, the message that came with it (folded), your answer. */
+export interface GateRow {
+  ask: Milestone;
+  at: string;
+  message?: TranscriptLine;
+  answer?: TranscriptLine;
+  decision?: string;
+}
+export type StoryEntry =
+  | { t: 'line'; line: TranscriptLine }
+  | { t: 'event'; at: string; mark: Milestone }
+  | { t: 'agents'; lines: TranscriptLine[] }
+  | { t: 'gate'; gate: GateRow }
+  | { t: 'actions'; at: string; actions: Action[] };
+/** One step of the story: its key (none before the first step), the entries said while it ran. */
+export interface Section {
+  key: string;
+  at?: string;
+  entries: StoryEntry[];
+}
+
+/** The run script's own end markers and housekeeping: what the graph and Activity already say. */
+const ENDMARK = /^\s*WORKFLOW \S+ (DONE|FAILED|BLOCKED|HALTED|ABANDONED)\b.*$/gm;
+const isHousekeeping = (a: Action) => a.kind === 'run' && (Object.values(QUIET).includes(a.text) || /^Committed: /.test(a.text)) || /^Load skill\b/i.test(a.line.text);
+
+/** "Merged a, b, c, d" → "Merged 4 branches" (the names are in the tooltip). */
+const merged = (m: Milestone): Milestone => {
+  const names = m.text.replace(/^Merged /, '').split(', ');
+  return names.length > 1 && m.text.startsWith('Merged ') ? { ...m, text: `Merged ${names.length} branches` } : m;
+};
+
+/**
+ * The orchestrator's lines as a story a person reads: one section per step it started (a header
+ * ties it to the graph, so no "started"/"done" lines); a gate is one row (question, answer, its
+ * message folded); housekeeping and end markers are left out; tool calls fold.
+ */
+export function story(lines: TranscriptLine[], steps: Steps): Section[] {
+  const sections: Section[] = [{ key: '', entries: [] }];
+  let sec = sections[0]!;
+  let gate: GateRow | undefined;
+  const push = (e: StoryEntry) => sec.entries.push(e);
+  const sectionKey = (key: string) => {
+    const s = steps.find((x) => x.key === key);
+    return s && s.kind !== 'item' && s.kind !== 'end' ? key : undefined;
+  };
+  for (const line of lines) {
+    if (line.kind === 'tool' && line.opens) {
+      gate = undefined;
+      const last = sec.entries[sec.entries.length - 1];
+      if (last?.t === 'agents') last.lines.push(line);
+      else push({ t: 'agents', lines: [line] });
+      continue;
+    }
+    if (line.kind === 'tool') {
+      const cmd = /^Ran\s+/.test(line.text) ? line.text.replace(/^Ran\s+/, '') : '';
+      const marks = cmd ? milestonesOf(cmd, steps) : [];
+      if (!marks.length) {
+        const a = actionOf(line);
+        if (isHousekeeping(a) && line.ok !== false) continue;
+        const last = sec.entries[sec.entries.length - 1];
+        if (last?.t === 'actions') last.actions.push(a);
+        else push({ t: 'actions', at: line.at, actions: [a] });
+        continue;
+      }
+      for (const c of shellParts(cmd)) {
+        const f = fbCall(c);
+        if (!f) continue;
+        const [key = '', a] = f.args;
+        const m = milestoneOf(c, steps);
+        if (!m) continue;
+        if (f.verb === 'step') {
+          const k = a === 'start' ? sectionKey(key) : undefined;
+          if (k) {
+            sec = { key: k, at: line.at, entries: [] };
+            sections.push(sec);
+            gate = undefined;
+          } else if (m.tone === 'failed') push({ t: 'event', at: line.at, mark: m });
+          continue; // starts and ends: the header and the graph say them
+        }
+        if (f.verb === 'wait') {
+          // A gate is its own step: its section holds the question, the answer and the message.
+          const k = sectionKey(key);
+          if (k && k !== sec.key) {
+            sec = { key: k, at: line.at, entries: [] };
+            sections.push(sec);
+          }
+          gate = { ask: m, at: line.at };
+          push({ t: 'gate', gate });
+          continue;
+        }
+        if (f.verb === 'gate') {
+          const open = [...sec.entries].reverse().find((e): e is Extract<StoryEntry, { t: 'gate' }> => e.t === 'gate');
+          if (open && !open.gate.decision) open.gate.decision = a;
+          else push({ t: 'event', at: line.at, mark: m });
+          gate = undefined;
+          continue;
+        }
+        if (f.verb === 'commit' || f.verb === 'dispatch') continue; // the run's own bookkeeping; Activity shows the agents
+        push({ t: 'event', at: line.at, mark: f.verb === 'integrate' ? merged(m) : m });
+      }
+      continue;
+    }
+    if (line.kind === 'text') {
+      const text = line.text.replace(ENDMARK, '').trim();
+      if (!text) continue;
+      const l = text === line.text ? line : { ...line, text };
+      // The message that comes with a gate is the gate card's: folded into the gate row.
+      if (gate && !gate.answer) {
+        gate.message = gate.message ? { ...gate.message, text: `${gate.message.text}\n\n${l.text}` } : l;
+        continue;
+      }
+      push({ t: 'line', line: l });
+      continue;
+    }
+    if (line.kind === 'you' && gate && !gate.answer) {
+      gate.answer = line;
+      continue;
+    }
+    push({ t: 'line', line });
+  }
+  return sections.filter((s, i) => i > 0 || s.entries.length);
+}
+
+/** A message's lede: its first paragraph (or list), and whether more follows. */
+export function lede(text: string): { first: string; more: boolean } {
+  const parts = text.trim().split(/\n\s*\n/);
+  return { first: parts[0]!, more: parts.length > 1 };
 }

@@ -17,7 +17,7 @@ import { BLOCK_STATE, between, stepWord, triesWord } from './words';
 import { activityBadge, laneCounts, lanesOf, laneSays, laneTime, tallyWords, uncovered } from './activity';
 import type { Lane, Tally } from './api';
 import { TypeIcon } from '../ui/Icon';
-import { showVoice } from './Transcript';
+import { PICK_EVENT, showVoice } from './Transcript';
 
 /** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
 export function stepTime(s: StepRow, now: number): string {
@@ -289,6 +289,20 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   const [picked, setPicked] = useState<Slug | undefined>();
   const [row, setRow] = useState<string | undefined>();
   const [ref, width] = useWidth(816);
+  const box = useRef<HTMLDivElement | null>(null);
+  // A step's header in the transcript asks for its block here.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const key = (e as CustomEvent<string>).detail;
+      const id = states ? blockOfKey(states).get(key) : undefined;
+      if (!id) return;
+      setPicked(id);
+      setRow(key);
+      box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    };
+    window.addEventListener(PICK_EVENT, on);
+    return () => window.removeEventListener(PICK_EVENT, on);
+  }, [states]);
 
   if (!doc || !wf || !states) {
     return (
@@ -302,7 +316,7 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   const parts = summaryParts(wf, states, run);
   const keys = blockOfKey(states);
   return (
-    <div className="fb-rgraph" data-run-graph="">
+    <div className="fb-rgraph" data-run-graph="" ref={box}>
       <div className="x-hero" ref={ref}>
         <MiniGraph workflow={wf} width={width} height={200} node={30} labels states={tileStates(wf, states, run)} selected={sel} onPick={(id) => {
             setPicked(id);

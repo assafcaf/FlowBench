@@ -1,7 +1,7 @@
 /** The transcript in a person's words: milestones from the run script, folded tool calls. */
 import { describe, expect, it } from 'vitest';
 import type { TranscriptLine } from '../../src/runs/api';
-import { actionOf, actionsWords, milestonesOf, readable, shellParts } from '../../src/runs/readable';
+import { actionOf, actionsWords, lede, milestonesOf, readable, shellParts, story } from '../../src/runs/readable';
 
 const steps = [
   { key: 'ship.spec', name: 'Write spec' },
@@ -48,5 +48,55 @@ describe('tool calls fold into actions', () => {
     expect(es.map((e) => e.t)).toEqual(['actions', 'event', 'line', 'actions']);
     const last = es[3]!;
     expect(last.t === 'actions' && actionsWords(last.actions)).toBe('Changed 1 file, ran 1 command, read 1 file, 1 other step');
+  });
+});
+
+describe("the orchestrator's story, by step", () => {
+  const S = [
+    { key: 'ship.spec', name: 'Write spec', kind: 'agent' },
+    { key: 'ship.approve-spec', name: 'Approve spec', kind: 'gate' },
+    { key: 'build.implement', name: 'Implement', kind: 'agent' },
+    { key: 'build.implement.1', name: 'Implement · 1', kind: 'item' },
+    { key: 'build.done', name: 'Build done', kind: 'end' },
+  ];
+  const fb = (args: string, o: Partial<TranscriptLine> = {}) => tool(`Ran bash .flowbench/bin/fb.sh ${args}`, o);
+  const say = (text: string): TranscriptLine => ({ at: '2026-11-30T09:00:00Z', kind: 'text', text });
+  it('a section per step it started; starts, ends, housekeeping and end markers left out; a gate is one row', () => {
+    const lines: TranscriptLine[] = [
+      fb('state R'),
+      tool('Load skill: ship-run'),
+      say('The request file is elsewhere; I look for it first.'),
+      fb('step R ship.spec start'),
+      tool('Write spec', { opens: 'a-1' }),
+      fb('step R ship.spec done && bash .flowbench/bin/fb.sh wait R ship.approve-spec gate "Build this spec?" --ask "the tech lead"'),
+      say('The spec is ready.\n\nIt has 16 behaviours.'),
+      { at: '2026-11-30T09:01:00Z', kind: 'you', text: 'approve' },
+      fb('gate R ship.approve-spec approve'),
+      fb('step R build.implement start'),
+      fb('commit R "build: before Implement"'),
+      tool('T1', { opens: 'a-2' }),
+      tool('T2', { opens: 'a-3' }),
+      fb('step R build.implement.1 done'),
+      fb('integrate R wt-a wt-b'),
+      fb('check R --timeout 600 tests'),
+      fb('step R build.done done'),
+      say('WORKFLOW build DONE\n\nBack in ship-run.'),
+    ];
+    const ss = story(lines, S);
+    expect(ss.map((s) => s.key)).toEqual(['', 'ship.spec', 'ship.approve-spec', 'build.implement']);
+    expect(ss[0]!.entries.map((e) => e.t)).toEqual(['line']);
+    const gate = ss[2]!.entries[0]!;
+    expect(ss[1]!.entries.map((e) => e.t)).toEqual(['agents']);
+    expect(gate.t === 'gate' && [gate.gate.ask.text, gate.gate.message?.text, gate.gate.answer?.text, gate.gate.decision]).toEqual(['Asked the tech lead: Build this spec?', 'The spec is ready.\n\nIt has 16 behaviours.', 'approve', 'approve']);
+    const impl = ss[3]!.entries;
+    expect(impl.map((e) => e.t)).toEqual(['agents', 'event', 'actions', 'line']);
+    expect(impl[0]!.t === 'agents' && impl[0]!.lines.length).toBe(2);
+    expect(impl[1]!.t === 'event' && impl[1]!.mark.text).toBe('Merged 2 branches');
+    expect(impl[2]!.t === 'actions' && impl[2]!.actions[0]!.text).toBe('Ran check tests');
+    expect(impl[3]!.t === 'line' && impl[3]!.line.text).toBe('Back in ship-run.');
+  });
+  it('a message reads by its first paragraph', () => {
+    expect(lede('One.\n\nTwo.')).toEqual({ first: 'One.', more: true });
+    expect(lede('Only.')).toEqual({ first: 'Only.', more: false });
   });
 });

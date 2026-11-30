@@ -418,3 +418,29 @@
 .fb-runlist > .fb-runli:only-child > .fb-runrow { border-radius: var(--r-lg); }
 .fb-runli:focus-within, .fb-runli:has([aria-expanded="true"]) { z-index: 3; }
 @media (max-width: 767px) { .fb-talk { width: 100%; z-index: 55; } .fb-talkto .x-pop { right: 0; } }
+
+/* The orchestrator's story, by step (docs/runs-activity.md "Reading a transcript") */
+.fb-rstory { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.fb-rstory .x-sec { border-top: 1px solid var(--line); padding: var(--sp-1) 0; }
+.fb-rstory .x-sec.is-pre { border-top: 0; padding-bottom: var(--sp-2); }
+.fb-rstory .x-sec:first-child { border-top: 0; }
+.fb-rstory .x-sh { display: flex; align-items: center; gap: var(--sp-2); }
+.fb-rstory .x-st { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-2) 0; border: 0; background: none; font: inherit; color: var(--fg); cursor: pointer; text-align: left; }
+.fb-rstory .x-st:disabled { cursor: default; }
+.fb-rstory .x-st:disabled .x-car { visibility: hidden; }
+.fb-rstory .x-car { color: var(--fg-3); transition: transform .15s; }
+.fb-rstory .x-st[aria-expanded="true"] .x-car { transform: rotate(90deg); }
+.fb-rstory .x-g { display: inline-flex; }
+.fb-rstory .x-g.is-done { color: var(--done-fg); }
+.fb-rstory .x-g.is-failed { color: var(--failed-fg); }
+.fb-rstory .x-g.is-needs { color: var(--needs-fg); }
+.fb-rstory .x-g.is-running { color: var(--running-fg); }
+.fb-rstory .x-g.is-neutral { color: var(--fg-3); }
+.fb-rstory .x-sn { font: var(--text-label); }
+.fb-rstory .x-sm { font: var(--text-caption); color: var(--fg-3); white-space: nowrap; }
+.fb-rstory .x-ingraph { display: inline-flex; padding: var(--sp-1); border: 0; border-radius: var(--r-sm); background: none; color: var(--fg-3); cursor: pointer; transform: rotate(-90deg); }
+.fb-rstory .x-ingraph:hover { color: var(--fg); background: var(--bg-hover, var(--bg-sunken)); }
+.fb-rstory .x-sec > .fb-rlog { padding: var(--sp-1) 0 var(--sp-3) var(--sp-6); }
+.fb-rlog .x-more2 { padding: 0; border: 0; background: none; font: var(--text-caption); cursor: pointer; }
+.fb-rlog .is-gate .x-ans { color: var(--fg-2); font-weight: normal; }
+.fb-rlog .x-gmsg { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-left: 2px solid var(--line-strong); font: var(--text-body); }

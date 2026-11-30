@@ -480,6 +480,17 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       t(20, 'tool', 'Write tests/theme.test.ts', { ok: true, lane: 'a-t', by: 'test-designer' }),
       t(14, 'tool', 'Edit src/a11y/contrast.ts', { ok: true, lane: 'a-4', by: 'implementer · 4' }),
       t(13, 'tool', 'Write docs/theme.md', { ok: true, lane: 'a-5', by: 'implementer · 5' }),
+      t(52, 'tool', 'Ran bash .flowbench/bin/fb.sh state R-1', { ok: true }),
+      t(52, 'text', 'I read the request, then start the spec.'),
+      t(51, 'tool', 'Ran bash .flowbench/bin/fb.sh step R-1 ship.spec start', { ok: true }),
+      t(51, 'tool', 'Write the spec for dark mode', { ok: true, opens: 'a-s' }),
+      t(38, 'tool', 'Ran bash .flowbench/bin/fb.sh step R-1 ship.spec done && bash .flowbench/bin/fb.sh wait R-1 ship.approve-spec gate "Build this spec?" --answers approve,reject --ask "the tech lead"', { ok: true }),
+      t(38, 'text', 'The spec is ready. It needs a decision from the tech lead.\n\nIt has 9 behaviours; the full text is in spec.md.'),
+      t(36, 'you', 'approve'),
+      t(35, 'tool', 'Ran bash .flowbench/bin/fb.sh gate R-1 ship.approve-spec approve', { ok: true }),
+      t(35, 'tool', 'Ran bash .flowbench/bin/fb.sh step R-1 ship.plan start', { ok: true }),
+      t(35, 'tool', 'Plan the work', { ok: true, opens: 'a-p' }),
+      t(24, 'tool', 'Ran bash .flowbench/bin/fb.sh step R-1 ship.plan done', { ok: true }),
       t(17, 'tool', 'Ran bash .flowbench/bin/fb.sh state R-1', { ok: true }),
       t(17, 'tool', 'Load skill: ship-run', { ok: true }),
       t(17, 'tool', 'Ran bash .flowbench/bin/fb.sh step R-1 build.implement start', { ok: true }),
@@ -675,11 +686,21 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3']);
       expect(await who.locator('.x-more').textContent()).toBe(' 3 done');
       expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('Orchestrator');
-      // in a person's words: housekeeping folds into one line, the run script's calls are milestones, tables are tables
-      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(4);
-      expect(await tr.locator('.fb-rlog .x-acts').textContent()).toBe('2 actions · Ran 1 command, 1 other step');
-      expect(await tr.locator('.fb-rlog .is-event').textContent()).toContain('Implement started');
+      // the orchestrator's story: a section per step (the current one open), a gate is one row, a message shows its first paragraph
+      const story = tr.locator('.fb-rstory');
+      expect(await story.locator('.x-sn').allTextContents()).toEqual(['Write spec', 'Approve spec', 'Plan', 'Implement']);
+      expect(await story.locator('.x-sec.is-open .x-sn').textContent()).toBe('Implement');
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3); // what came before the first step, then Implement's
+      await story.locator('.x-st', { hasText: 'Approve spec' }).click();
+      expect(await story.locator('.is-gate .x-body').textContent()).toBe('Asked Asked the tech lead: Build this spec? · You: approve The message');
+      await story.locator('.x-st', { hasText: 'Approve spec' }).click();
+      expect(await tr.locator('.fb-rlog table').count()).toBe(0);
+      await story.locator('.x-more2', { hasText: 'More' }).click();
       expect(await tr.locator('.fb-rlog table tbody tr').count()).toBe(3);
+      // a header shows its block in the graph
+      await story.locator('.x-sec', { hasText: 'Plan' }).locator('.x-ingraph').click();
+      expect(await p.locator('.fb-rgraph .x-step.is-sel').textContent()).toContain('Plan');
+      await story.locator('.x-sec', { hasText: 'Implement' }).locator('.x-ingraph').click();
       // its Agent call line opens that agent (a folded one shows while picked)
       await tr.locator('.x-open').click();
       expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('1');
@@ -697,8 +718,9 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       await tr.scrollIntoViewIfNeeded();
       await bothThemes(p, 'runs-transcript-agent');
       await who.locator('.x-orch').click();
-      await tr.locator('.fb-rlog .x-acts').click();
-      expect(await tr.locator('.fb-rlog .x-alist li').allTextContents()).toEqual(["Done Read the run's state", 'Done Load skill: ship-run']);
+      await story.locator('.x-st', { hasText: 'Approve spec' }).click();
+      await story.locator('.is-gate .x-more2').click();
+      await tr.scrollIntoViewIfNeeded();
       await bothThemes(p, 'runs-transcript-orch');
       await p.setViewportSize({ width: 390, height: 844 });
       expect(await tr.locator('.x-pick select').isVisible()).toBe(true);

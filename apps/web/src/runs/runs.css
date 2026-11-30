@@ -161,19 +161,106 @@
 .fb-rfolder .x-s { font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .fb-needs .x-open { font-weight: var(--fw-medium); }
 
-/* ───── the run's graph (design-2 §3): the hero, its summary line, the selected block ───── */
+/* ───── the run as a short plan (docs/runs-progress.md): phase strip, phases, step rows ───── */
 .fb-rgraph { display: flex; flex-direction: column; gap: var(--sp-3); margin: 0 0 var(--sp-6); }
 .fb-rgraph .x-hero { background: var(--bg-raised); border-radius: var(--r-lg); padding: var(--sp-2) var(--sp-3); }
 .fb-rgraph .x-note { font: var(--text-caption); }
-.fb-rgraph .x-list { display: none; }
-.fb-rgraph .x-sum { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin: 0; font: var(--text-caption); color: var(--fg-2); }
-.fb-rgraph .x-part { display: inline-flex; align-items: center; gap: var(--sp-1); }
-.fb-rgraph .x-dot { color: var(--fg-3); margin-right: var(--sp-1); }
-.fb-rgraph .x-part .x-g { color: var(--fg-3); }
-.fb-rgraph .x-part.is-done .x-g { color: var(--done-fg); }
-.fb-rgraph .x-part.is-running .x-g { color: var(--running-fg); }
-.fb-rgraph .x-part.is-needs .x-g { color: var(--needs-fg); }
-.fb-rgraph .x-part.is-failed .x-g { color: var(--failed-fg); }
+.fb-rprog { background: var(--bg-raised); border-radius: var(--r-lg); padding: var(--sp-4) var(--sp-5) var(--sp-3); gap: var(--sp-2); }
+.fb-rprog .x-g { display: inline-flex; flex: none; color: var(--fg-3); }
+.fb-rprog .is-running > .x-g, .fb-rprog .x-g.is-running { color: var(--running-fg); }
+.fb-rprog .x-g.is-done { color: var(--done-fg); }
+.fb-rprog .x-g.is-failed { color: var(--failed-fg); }
+.fb-rprog .x-g.is-needs { color: var(--needs-fg); }
+.fb-rprog .x-g.is-pulse { animation: fb-rpulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .fb-rprog .x-g.is-pulse { animation: none; } }
+.fb-rprog .x-time { font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fb-rprog .x-chev { color: var(--fg-3); transition: transform .12s; }
+.fb-rprog [aria-expanded="true"] > .x-chev { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .fb-rprog .x-chev { transition: none; } }
+
+/* the strip: one segment per phase, as wide as its steps */
+.fb-rprog .x-strip { display: flex; gap: var(--sp-1); margin-bottom: var(--sp-2); }
+.fb-rprog .x-seg { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--sp-1h); }
+.fb-rprog .x-seg i { display: flex; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.fb-rprog .x-seg b { display: block; height: 100%; background: var(--fg-3); }
+.fb-rprog .x-seg.is-done b { background: var(--done-solid); }
+.fb-rprog .x-seg.is-running b { background: var(--running-solid); }
+.fb-rprog .x-seg.is-needs b { background: var(--needs-solid); }
+.fb-rprog .x-seg.is-failed b { background: var(--failed-solid); }
+.fb-rprog .x-seg .x-pn { font: var(--text-caption); color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fb-rprog .x-seg.is-on .x-pn { color: var(--fg-2); }
+
+/* phases */
+.fb-rprog ol { list-style: none; margin: 0; padding: 0; }
+.fb-rprog .x-phase { border-top: 1px solid var(--line); }
+.fb-rprog .x-phase:first-child { border-top: 0; }
+.fb-rprog .x-ph { display: grid; grid-template-columns: 16px auto minmax(0, 1fr) auto 14px; align-items: center; gap: var(--sp-2) var(--sp-3); width: 100%; min-height: 44px; padding: 0; border: 0; background: none; font: inherit; color: var(--fg); text-align: left; cursor: pointer; }
+.fb-rprog .x-ph:focus-visible, .fb-rprog .x-row:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-md); }
+.fb-rprog .x-ph .x-pn { font: var(--text-body); font-weight: var(--fw-strong); }
+.fb-rprog .x-ph .x-sum { font: var(--text-caption); color: var(--fg-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-rprog .x-phase.is-idle .x-ph .x-pn { font-weight: var(--fw-medium); }
+.fb-rprog .x-phase > .fb-rlist { padding: 0 0 var(--sp-3) var(--sp-6); }
+
+/* a step: state, name, who, time; a second line with only what happened; then, open, what runs inside */
+.fb-rlist { display: flex; flex-direction: column; gap: 2px; }
+.fb-rlist .x-st { border-radius: var(--r-md); }
+.fb-rlist .x-st.is-running, .fb-rlist .x-st.is-needs-you { background: var(--bg-hover); }
+.fb-rlist .x-st.is-needs-you { background: var(--needs-bg); }
+.fb-rlist .x-row { display: grid; grid-template-columns: 16px minmax(0, max-content) minmax(0, 1fr) auto 14px; align-items: center; gap: var(--sp-2) var(--sp-3); width: 100%; min-height: 36px; padding: 0 var(--sp-2); border: 0; background: none; border-radius: var(--r-md); font: inherit; color: var(--fg); text-align: left; cursor: pointer; }
+.fb-rlist .x-row:disabled { cursor: default; color: var(--fg); }
+.fb-rlist .x-row:not(:disabled):hover { background: var(--bg-hover); }
+.fb-rlist .x-n { font: var(--text-body); font-weight: var(--fw-medium); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-rlist .x-who { display: inline-flex; align-items: center; gap: var(--sp-1); min-width: 0; font: var(--text-caption); color: var(--fg-3); white-space: nowrap; overflow: hidden; }
+.fb-rlist .x-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); padding: 0 var(--sp-2) var(--sp-2) calc(var(--sp-2) + 16px + var(--sp-3)); font: var(--text-caption); color: var(--fg-2); }
+.fb-rlist .x-mark, .fb-rlist .x-retry, .fb-rlist .x-file, .fb-rlist .x-ghost { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fb-rlist .x-mark { color: var(--fg-2); }
+.fb-rlist .x-mark .fb-icon { color: var(--fg-3); }
+.fb-rlist .x-mark.is-done .fb-icon { color: var(--done-fg); }
+.fb-rlist .x-mark.is-running .fb-icon { color: var(--running-fg); }
+.fb-rlist .x-mark.is-failed { color: var(--failed-fg); }
+.fb-rlist .x-mark.is-failed .fb-icon { color: var(--failed-fg); }
+.fb-rlist .x-mark.is-needs .fb-icon { color: var(--needs-fg); }
+.fb-rlist .x-dec, .fb-rlist .x-stop { color: var(--fg); }
+.fb-rlist .x-dec::first-letter { text-transform: uppercase; }
+.fb-rlist .x-file { border: 0; background: none; padding: 0; font: var(--text-caption); color: var(--fg); cursor: pointer; }
+.fb-rlist .x-ghost.is-missing { color: var(--needs-fg); }
+.fb-rlist .x-ibar { display: inline-flex; gap: 2px; width: 120px; }
+.fb-rlist .x-ibar i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.fb-rlist .x-ibar i.is-done { background: var(--done-solid); }
+.fb-rlist .x-ibar i.is-running { background: var(--running-solid); }
+.fb-rlist .x-ibar i.is-needs { background: var(--needs-solid); }
+.fb-rlist .x-ibar i.is-failed { background: var(--failed-solid); }
+.fb-rlist .x-detail { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-1) var(--sp-2) var(--sp-3) calc(var(--sp-2) + 16px + var(--sp-3)); }
+.fb-rlist .x-said { margin: 0; color: var(--fg-2); }
+.fb-rlist .x-outs { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
+.fb-rlist .x-outs .x-file { font: var(--text-body); }
+.fb-rlist .x-outs .x-ghost { color: var(--fg-3); font: var(--text-body); }
+.fb-rlist .x-outs .x-ghost .x-fw { font: var(--text-caption); }
+.fb-rlist .x-outs .x-ghost.is-writing .x-fw { color: var(--running-fg); }
+.fb-rlist .x-items li { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--h-md); border-top: 1px solid var(--line); }
+.fb-rlist .x-items li:first-child { border-top: 0; }
+.fb-rlist .x-items .x-w { width: 84px; flex: none; font: var(--text-caption); color: var(--fg-2); }
+.fb-rlist .x-items .x-n { font-weight: var(--fw-regular); }
+.fb-rlist .x-items .x-time { margin-left: auto; }
+/* a sub-workflow's own steps, inside its row: indented under a quiet rule, never a second graph */
+.fb-rlist.is-nested { border-left: 2px solid var(--line); padding-left: var(--sp-2); }
+.fb-rlist.is-nested .x-st.is-running, .fb-rlist.is-nested .x-st.is-needs-you { background: none; }
+.fb-rprog .x-wfbody { padding: 0 0 var(--sp-3) var(--sp-6); }
+.fb-rprog .x-wfbody > .fb-rlist > .x-detail { padding-left: 0; padding-right: 0; }
+.fb-rprog .x-wfbody > .fb-rlist > .x-line { padding-left: var(--sp-2); }
+.fb-rprog .x-foot { display: flex; padding-top: var(--sp-2); border-top: 1px solid var(--line); }
+.fb-rprog .x-showwf { display: inline-flex; align-items: center; gap: var(--sp-1h); font: var(--text-label); color: var(--fg-2); }
+.fb-rprog .x-hero { padding: var(--sp-2) 0 0; }
+@media (max-width: 600px) {
+  .fb-rprog { padding: var(--sp-3); }
+  .fb-rprog .x-phase > .fb-rlist, .fb-rprog .x-wfbody { padding-left: 0; }
+  .fb-rprog .x-ph { grid-template-columns: 16px minmax(0, 1fr) auto 14px; }
+  .fb-rprog .x-ph .x-sum { display: none; }
+  .fb-rlist .x-row { grid-template-columns: 16px minmax(0, 1fr) auto 14px; }
+  .fb-rlist .x-who { display: none; }
+  .fb-rlist .x-line, .fb-rlist .x-detail { padding-left: calc(var(--sp-2) + 16px + var(--sp-2)); }
+  .fb-rlist .x-detail { padding-left: var(--sp-2); }
+}
 
 /* tiles wearing their run state: glyph badge + tile style + the word in title/aria */
 .fb-mini.is-run .x-n { outline: none; }

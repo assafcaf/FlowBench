@@ -1,8 +1,8 @@
 /**
- * The run page's hero (design-2 §3): the workflow the run started from, drawn as the project home
- * draws it, each block wearing its run state; one summary line under it; then the selected
- * block's facts. Below 600 px, and when the run's version is no longer kept in this browser, the
- * step list takes the graph's place (one form per width).
+ * The run page's hero (docs/runs-progress.md): the run as a short plan, top to bottom, cut into
+ * phases; each step a row with what happened, opening to what runs inside it. The workflow's graph
+ * is one press away. When the run's version is no longer kept in this browser, the step list
+ * takes its place.
  */
 import type { Slug, Workflow, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -12,12 +12,14 @@ import { Icon } from '../ui/Icon';
 import { STEP } from '../ui/types';
 import { useVersions, versionOf } from '../store/versions';
 import type { RunView, StepRow } from './api';
-import { badgeOf, blockOfKey, blockStates, blockWord, defaultPick, progressWord, pulseOf, summaryParts, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from './graph';
+import { badgeOf, blockOfKey, blockStates, blockWord, defaultPick, progressWord, pulseOf, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from './graph';
 import { BLOCK_STATE, between, stepWord, triesWord } from './words';
+import { judgedBy, openPhases, phaseOfBlock, phasesOf, phaseShare, phaseState, retryWord, type Phase, type ProgressStep } from './progress';
 import { activityBadge, foldProofs, laneCounts, lanesOf, laneSays, laneTime, proofName, tallyWords, uncovered } from './activity';
 import type { Lane, Tally } from './api';
 import { TypeIcon } from '../ui/Icon';
 import { PICK_EVENT, showVoice } from './Transcript';
+import { pastOf } from './NeedsCard';
 import { missingWord, OUT_WORD, outputsOf } from './outputs';
 
 /** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
@@ -125,66 +127,44 @@ const tileStates = (wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<RunView
     }),
   );
 
-/** One block's facts: glyph + word, time and tries, the gate's decision, its files, its items, its nested graph. */
-function BlockDetail({ doc, wf, id, states, run, now, onFile, depth = 0 }: { doc: WorkflowFile; wf: Workflow; id: Slug; states: Map<Slug, BlockRun>; run: RunView; now: number; onFile: (p: string) => void; depth?: number }) {
-  const step = wf.steps.find((s) => s.id === id);
-  const b = states.get(id);
-  const own = b?.rows.find((r) => r.key === `${wf.id}.${id}`);
-  const items = b?.rows.filter((r) => r.kind === 'item' && r.key.startsWith(`${wf.id}.${id}.`)) ?? [];
-  const lanes = step?.kind === 'workflow' ? [] : lanesOf(run.lanes, `${wf.id}.${id}`);
-  const rest = uncovered(items, lanes);
-  const outputs = outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r));
-  const sub = step?.kind === 'workflow' ? workflowOf(doc, step.workflow) : undefined;
-  const subStates = useMemo(() => (sub ? blockStates(doc, sub.id, run) : undefined), [doc, sub, run]);
-  const [inner, setInner] = useState<Slug | undefined>();
-  const [ref, width] = useWidth(600);
-  if (!step || !b) return null;
-  const w = blockWord(b);
-  const tries = b.rows.find((r) => r.tries)?.tries;
-  const gate = own?.gate;
-  const time = blockTime(b, now);
-  const innerPick = sub && subStates ? (inner ?? defaultPick(sub, subStates, run)) : undefined;
+/** A file of the step: a written one links; one still to come is a quiet ghost that says why, never a link to nothing. */
+function Outputs({ rows, onFile, made }: { rows: RowWithOutputs[]; onFile: (p: string) => void; made?: boolean }) {
+  const outputs = outputsOf(rows).filter((o) => !made || o.state === 'made' || o.state === 'missing');
+  if (!outputs.length) return null;
   return (
-    <section className={`fb-rblock${depth ? ' is-nested' : ''}`} aria-label={`${step.name} · ${w.word}`}>
-      <header className="x-head">
-        <span className={`x-g is-${w.tone}`} aria-hidden>
-          <Icon name={w.icon} size={14} />
-        </span>
-        <span className="x-w">{w.word}</span>
-        <h3 className="x-n">{step.name}</h3>
-        <span className="x-k">{STEP[step.kind].word}</span>
-        <span className="x-facts">
-          {b.progress ? <span>{progressWord(b.progress)}</span> : null}
-          {tries ? <span>{triesWord(tries)}</span> : null}
-          {time ? <span>{time}</span> : null}
-        </span>
-      </header>
-      {gate ? (
-        <p className="x-gate">
-          <span className="x-l">Decision</span> {gate.decision}
-          {gate.comment ? <span className="x-c"> · ‘{gate.comment}’</span> : null}
-        </p>
-      ) : null}
-      {outputs.length ? (
-        <ul className="x-outs" aria-label="Output files">
-          {outputs.map((o) =>
-            o.state === 'made' ? (
-              <li key={o.path}>
-                <button type="button" className="fb-link x-file" onClick={() => onFile(o.path)} title={o.path}>
-                  <Icon name="file" size={14} /> {o.path.split('/').pop()}
-                </button>
-              </li>
-            ) : (
-              // Promised by the workflow, not written yet: a ghost, never a link to nothing.
-              <li key={o.path} className={`x-ghost is-${o.state}`} title={`${o.path}: ${OUT_WORD[o.state]}`}>
-                <Icon name={o.state === 'missing' ? 'warn' : 'file'} size={14} /> <span className="x-fn">{o.path.split('/').pop()}</span>
-                {' '}
-                <span className="x-fw">{OUT_WORD[o.state]}</span>
-              </li>
-            ),
-          )}
-        </ul>
-      ) : null}
+    <ul className="x-outs" aria-label="Output files">
+      {outputs.map((o) =>
+        o.state === 'made' ? (
+          <li key={o.path}>
+            <button type="button" className="fb-link x-file" onClick={() => onFile(o.path)} title={o.path}>
+              <Icon name="file" size={14} /> {o.path.split('/').pop()}
+            </button>
+          </li>
+        ) : (
+          <li key={o.path} className={`x-ghost is-${o.state}`} title={`${o.path}: ${OUT_WORD[o.state]}`}>
+            <Icon name={o.state === 'missing' ? 'warn' : 'file'} size={14} /> <span className="x-fn">{o.path.split('/').pop()}</span> <span className="x-fw">{OUT_WORD[o.state]}</span>
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
+/** The parts of a step only shown once it is open: what each worker does, items no worker covers, and a sub-workflow's own steps. */
+function StepDetail({ doc, wf, ps, b, run, now, onFile, depth, plain }: { doc: WorkflowFile; wf: Workflow; ps: ProgressStep; b: BlockRun; run: RunView; now: number; onFile: (p: string) => void; depth: number; plain?: boolean }) {
+  const { step } = ps;
+  const key = `${wf.id}.${step.id}`;
+  const own = b.rows.find((r) => r.key === key);
+  const items = b.rows.filter((r) => r.kind === 'item' && r.key.startsWith(`${key}.`));
+  const lanes = step.kind === 'workflow' ? [] : [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))];
+  const rest = uncovered(items, lanes);
+  const sub = step.kind === 'workflow' ? workflowOf(doc, step.workflow) : undefined;
+  const gate = own?.gate;
+  return (
+    <div className="x-detail">
+      {gate?.comment ? <p className="x-said">‘{gate.comment}’</p> : null}
+      {/* A sub-workflow's own files come from its steps, which list them; here only what it wrote or missed. */}
+      <Outputs rows={[own, ...items].filter((r): r is RowWithOutputs => !!r)} onFile={onFile} made={!!sub} />
       {lanes.length ? <Activity lanes={lanes} now={now} /> : null}
       {rest.length ? (
         <ol className="x-items" aria-label="Items">
@@ -203,14 +183,119 @@ function BlockDetail({ doc, wf, id, states, run, now, onFile, depth = 0 }: { doc
           })}
         </ol>
       ) : null}
-      {sub && subStates && depth < 2 ? (
-        <div className="x-sub" ref={ref}>
-          <MiniGraph workflow={sub} width={width} height={116} labels states={tileStates(sub, subStates, run)} selected={innerPick} onPick={setInner} pulse={null} label={`${sub.name}: its blocks and their state`} />
-          {innerPick ? <BlockDetail key={innerPick} doc={doc} wf={sub} id={innerPick} states={subStates} run={run} now={now} onFile={onFile} depth={depth + 1} /> : null}
+      {sub && depth < 3 ? <StepList doc={doc} wf={sub} run={run} now={now} onFile={onFile} depth={depth + 1} plain={plain} /> : null}
+    </div>
+  );
+}
+
+/** The row that shows a block: a check's is the step it judges. */
+const rowOf = (wf: Workflow, id: Slug | undefined): Slug | undefined => (id ? (judgedBy(wf).get(id) ?? id) : id);
+
+/** Items as a thin bar, one segment each, in their state: "2 of 5" reads at a glance. */
+function ItemBar({ rows }: { rows: StepRow[] }) {
+  if (rows.length < 2) return null;
+  return (
+    <span className="x-ibar" aria-hidden>
+      {rows.map((r) => (
+        <i key={r.key} className={`is-${stepWord(r).tone}`} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * One step as a row: its state, name and who does it; its time; then on a second line only what
+ * happened: the checks that judge it as marks, a loop that fired, the gate's decision, its files.
+ * Pressing it opens what runs inside.
+ */
+function StepLine({ doc, wf, ps, states, run, now, onFile, depth, open, onToggle, pulse }: { doc: WorkflowFile; wf: Workflow; ps: ProgressStep; states: Map<Slug, BlockRun>; run: RunView; now: number; onFile: (p: string) => void; depth: number; open: boolean; onToggle: () => void; pulse: boolean }) {
+  const { step } = ps;
+  const b = states.get(step.id);
+  if (!b) return null;
+  const key = `${wf.id}.${step.id}`;
+  const w = blockWord(b);
+  const own = b.rows.find((r) => r.key === key);
+  const items = b.rows.filter((r) => r.kind === 'item' && r.key.startsWith(`${key}.`));
+  const retry = retryWord(wf, [own, ...items].filter((r): r is StepRow => !!r), b.state);
+  const time = blockTime(b, now);
+  const who = step.kind === 'agent' ? step.agent : STEP[step.kind].word;
+  const made = outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).filter((o) => o.state === 'made' || o.state === 'missing');
+  const marks = ps.checks.map((c) => ({ c, b: states.get(c.id) }));
+  const tally = [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))].reverse().find((l) => l.tally && l.state === 'running')?.tally;
+  const facts = [b.progress && b.state !== 'idle' ? progressWord(b.progress) : '', time].filter(Boolean).join(' · ');
+  // It opens only when there is more to see: who works in it, its files, its items, its own steps, what was said.
+  const lanes = step.kind === 'workflow' ? [] : [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))];
+  const hasMore = b.state !== 'idle' && b.rows.length > 0 && (step.kind === 'workflow' || lanes.length > 0 || items.length > 0 || !!own?.gate?.comment || outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).some((o) => o.state !== 'made'));
+  const second = marks.length || retry || own?.gate || made.length || items.length > 1 || tally || b.state === 'stopped';
+  return (
+    <li className={`x-st is-${b.state}${open ? ' is-open' : ''}`} data-key={key}>
+      <button type="button" className="x-row" aria-expanded={hasMore ? open : undefined} disabled={!hasMore} onClick={onToggle}>
+        <span className={`x-g is-${w.tone}${pulse ? ' is-pulse' : ''}`} title={w.word}>
+          <Icon name={w.icon} size={16} />
+          <span className="sr">{w.word}: </span>
+        </span>
+        <span className="x-n">{step.name}</span>
+        <span className={`x-who is-${step.kind}`}>
+          <TypeIcon kind={{ step: step.kind }} size={14} />
+          {who}
+        </span>
+        <span className="x-time">{facts}</span>
+        {hasMore ? <Icon name="caret" size={14} className="x-chev" /> : <span />}
+      </button>
+      {second ? (
+        <div className="x-line">
+          {items.length > 1 ? <ItemBar rows={items} /> : null}
+          {marks.map(({ c, b: cb }) => {
+            const cw = BLOCK_STATE[cb?.state ?? 'idle'];
+            return (
+              <span key={c.id} className={`x-mark is-${cw.tone}`} title={`${c.name}: ${cw.word}`}>
+                <Icon name={cw.icon} size={14} />
+                <span className="sr">{cw.word}: </span>
+                {c.name}
+              </span>
+            );
+          })}
+          {tally ? <span className="x-tw">{tallyWords(tally)}</span> : null}
+          {retry ? (
+            <span className="x-retry">
+              <Icon name="retry" size={14} /> {retry}
+            </span>
+          ) : null}
+          {own?.gate ? <span className="x-dec">{pastOf(own.gate.decision)}</span> : null}
+          {b.state === 'stopped' ? <span className="x-stop">{w.word}</span> : null}
+          {made.map((o) =>
+            o.state === 'made' ? (
+              <button key={o.path} type="button" className="fb-link x-file" onClick={() => onFile(o.path)} title={o.path}>
+                <Icon name="file" size={14} /> {o.path.split('/').pop()}
+              </button>
+            ) : (
+              <span key={o.path} className="x-ghost is-missing" title={`${o.path}: ${OUT_WORD.missing}`}>
+                <Icon name="warn" size={14} /> {o.path.split('/').pop()} {OUT_WORD.missing}
+              </span>
+            ),
+          )}
         </div>
       ) : null}
-      {!depth && !b.rows.length && step.kind !== 'trigger' ? <p className="x-quiet">Not started yet.</p> : null}
-    </section>
+      {open && hasMore ? <StepDetail doc={doc} wf={wf} ps={ps} b={b} run={run} now={now} onFile={onFile} depth={depth} /> : null}
+    </li>
+  );
+}
+
+/** The steps of one workflow as rows (a sub-workflow's, inside its row): one open at a time, the one at work first. */
+function StepList({ doc, wf, run, now, onFile, depth, picked, plain }: { doc: WorkflowFile; wf: Workflow; run: RunView; now: number; onFile: (p: string) => void; depth: number; picked?: { id: Slug; n: number }; plain?: boolean }) {
+  const states = useMemo(() => blockStates(doc, wf.id, run), [doc, wf, run]);
+  const rows = useMemo(() => phasesOf(wf, states, run).flatMap((p) => p.steps), [wf, states, run]);
+  const [open, setOpen] = useState<Slug | null | undefined>();
+  const pulse = depth ? pulseOf(wf, states, run) : undefined;
+  // A check is a mark on the step it judges: picking it opens that step.
+  const auto = rowOf(wf, defaultPick(wf, states, run));
+  const cur = open === undefined ? auto : open;
+  return (
+    <ol className={`fb-rlist${depth && !plain ? ' is-nested' : ''}`} aria-label={depth ? `${wf.name}: its steps` : undefined}>
+      {rows.map((ps) => (
+        <StepLine key={ps.step.id} doc={doc} wf={wf} ps={ps} states={states} run={run} now={now} onFile={onFile} depth={depth} open={(picked?.id ?? cur) === ps.step.id} pulse={pulse === ps.step.id} onToggle={() => setOpen((o) => ((o === undefined ? auto : o) === ps.step.id ? null : ps.step.id))} />
+      ))}
+    </ol>
   );
 }
 
@@ -316,29 +401,70 @@ function Activity({ lanes: all, now }: { lanes: Lane[]; now: number }) {
   );
 }
 
+/** The phases as one strip: a segment each, as wide as its steps, filled as far as it got. */
+function Strip({ phases, states }: { phases: Phase[]; states: Map<Slug, BlockRun> }) {
+  return (
+    <div className="x-strip" aria-hidden>
+      {phases.map((p) => {
+        const st = phaseState(p, states);
+        return (
+          <span key={p.id} className={`x-seg is-${BLOCK_STATE[st].tone}${st === 'idle' ? '' : ' is-on'}`} style={{ flexGrow: Math.max(1, p.steps.length) }}>
+            <i>
+              <b style={{ width: `${Math.round(phaseShare(p, states) * 100)}%` }} />
+            </i>
+            <span className="x-pn">{p.name}</span>
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A folded phase's one line: the files it wrote and how its gate was decided. */
+function phaseSum(p: Phase, wf: Workflow, states: Map<Slug, BlockRun>): string {
+  const rows = p.steps.flatMap((s) => states.get(s.step.id)?.rows ?? []);
+  const files = outputsOf(rows.filter((r) => r.key.split('.').length === 2) as RowWithOutputs[]).filter((o) => o.state === 'made').map((o) => o.path.split('/').pop()!);
+  const gates = p.steps.map((s) => rows.find((r) => r.key === `${wf.id}.${s.step.id}`)?.gate?.decision).filter((d): d is string => !!d).map(pastOf);
+  const shown = files.length > 2 ? [...files.slice(0, 2), `+${files.length - 2}`] : files;
+  return [...shown, ...gates].join(' · ');
+}
+
+/**
+ * The run page's hero (docs/runs-progress.md): the run as a short plan, top to bottom. A strip of
+ * phases, then each phase with its steps; the phases at work open, the finished ones fold to one
+ * line. The workflow's graph is one press away, under "Show workflow". Below 600 px it is the same.
+ * When the run's version is no longer kept here, the step list takes its place.
+ */
 export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: number; onFile: (path: string) => void }) {
   const versions = useVersions();
   const kept = run.version !== undefined ? versionOf(versions, run.version) : undefined;
   const doc = kept?.doc;
   const wf = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const states = useMemo(() => (doc && wf ? blockStates(doc, wf.id, run) : undefined), [doc, wf, run]);
-  const [picked, setPicked] = useState<Slug | undefined>();
-  const [row, setRow] = useState<string | undefined>();
+  const phases = useMemo(() => (wf && states ? phasesOf(wf, states, run) : []), [wf, states, run]);
+  const auto = useMemo(() => (states ? openPhases(phases, states) : new Set<string>()), [phases, states]);
+  const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
+  const [picked, setPicked] = useState<{ id: Slug; n: number } | undefined>();
+  const [graph, setGraph] = useState(false);
   const [ref, width] = useWidth(816);
   const box = useRef<HTMLDivElement | null>(null);
+  const pick = (id: Slug) => {
+    const p = phaseOfBlock(phases, id);
+    if (p) setToggled((m) => new Map(m).set(p.id, true));
+    const row = p?.steps.find((s) => s.step.id === id || s.checks.some((c) => c.id === id))?.step.id;
+    if (row) setPicked((x) => ({ id: row, n: (x?.n ?? 0) + 1 }));
+    requestAnimationFrame(() => box.current?.querySelector(`[data-key="${wf?.id}.${row}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+  };
   // A step's header in the transcript asks for its block here.
   useEffect(() => {
     const on = (e: Event) => {
       const key = (e as CustomEvent<string>).detail;
       const id = states ? blockOfKey(states).get(key) : undefined;
-      if (!id) return;
-      setPicked(id);
-      setRow(key);
-      box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      if (id) pick(id);
     };
     window.addEventListener(PICK_EVENT, on);
     return () => window.removeEventListener(PICK_EVENT, on);
-  }, [states]);
+  });
 
   if (!doc || !wf || !states) {
     return (
@@ -348,43 +474,103 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
       </div>
     );
   }
-  const sel = picked && states.has(picked) ? picked : defaultPick(wf, states, run);
-  const parts = summaryParts(wf, states, run);
-  const keys = blockOfKey(states);
+  const many = phases.length > 1;
+  const isOpen = (p: Phase) => !many || (toggled.get(p.id) ?? auto.has(p.id));
+  const pulse = pulseOf(wf, states, run);
   return (
-    <div className="fb-rgraph" data-run-graph="" ref={box}>
-      <div className="x-hero" ref={ref}>
-        <MiniGraph workflow={wf} width={width} height={200} node={30} labels states={tileStates(wf, states, run)} selected={sel} onPick={(id) => {
-            setPicked(id);
-            setRow(undefined);
-          }} pulse={pulseOf(wf, states, run) ?? null} label={`${wf.name}: its blocks and where the run is`} />
-      </div>
-      <p className="x-sum">
-        {parts.map((p, i) => {
-          const w = BLOCK_STATE[p.state];
+    <div className="fb-rgraph fb-rprog" data-run-graph="" ref={box}>
+      {many ? <Strip phases={phases} states={states} /> : null}
+      <ol className="x-phases">
+        {phases.map((p) => {
+          const st = phaseState(p, states);
+          const w = BLOCK_STATE[st];
+          const open = isOpen(p);
+          const all: BlockRun = { state: st, rows: p.steps.flatMap((s) => [s.step, ...s.checks]).flatMap((s) => states.get(s.id)?.rows ?? []) };
+          const wb = p.workflow ? states.get(p.steps[0]!.step.id) : undefined;
+          const time = [wb?.progress && st !== 'idle' ? progressWord(wb.progress) : '', blockTime(all, now)].filter(Boolean).join(' · ');
+          const sum = !open && st === 'done' ? phaseSum(p, wf, states) : '';
           return (
-            <span key={p.state} className={`x-part is-${w.tone}`}>
-              {i ? <span className="x-dot" aria-hidden>·</span> : null}
-              <Icon name={w.icon} size={14} className="x-g" />
-              {p.text}
-            </span>
+            <li key={p.id} className={`x-phase is-${st}${open ? ' is-open' : ''}`}>
+              {many ? (
+                <button type="button" className="x-ph" aria-expanded={open} onClick={() => setToggled((m) => new Map(m).set(p.id, !open))}>
+                  <span className={`x-g is-${w.tone}`} title={w.word}>
+                    <Icon name={w.icon} size={16} />
+                    <span className="sr">{w.word}: </span>
+                  </span>
+                  <span className="x-pn">{p.name}</span>
+                  <span className="x-sum">{sum}</span>
+                  <span className="x-time">{time}</span>
+                  <Icon name="caret" size={14} className="x-chev" />
+                </button>
+              ) : null}
+              {open && p.workflow ? (
+                <div className="x-wfbody">
+                  <WorkflowPhase doc={doc} wf={wf} ps={p.steps[0]!} states={states} run={run} now={now} onFile={onFile} />
+                </div>
+              ) : open ? (
+                <ol className="fb-rlist">
+                  {p.steps.map((ps) => (
+                    <PhaseStep key={ps.step.id} doc={doc} wf={wf} ps={ps} states={states} run={run} now={now} onFile={onFile} pulse={pulse === ps.step.id} picked={picked} />
+                  ))}
+                </ol>
+              ) : null}
+            </li>
           );
         })}
-      </p>
-      <div className="x-list">
-        <Steps
-          steps={run.steps}
-          now={now}
-          onPick={(k) => {
-            const id = keys.get(k);
-            if (!id) return;
-            setPicked(id);
-            setRow(k);
-          }}
-          picked={(k) => k === row && keys.get(k) === sel}
-        />
+      </ol>
+      <div className="x-foot">
+        <button type="button" className="fb-link x-showwf" aria-expanded={graph} onClick={() => setGraph((g) => !g)}>
+          <TypeIcon kind={{ step: 'workflow' }} size={14} /> {graph ? 'Hide workflow' : 'Show workflow'}
+        </button>
       </div>
-      {sel ? <BlockDetail key={sel} doc={doc} wf={wf} id={sel} states={states} run={run} now={now} onFile={onFile} /> : null}
+      {graph ? (
+        <div className="x-hero" ref={ref}>
+          <MiniGraph workflow={wf} width={width} height={Math.max(200, Math.min(320, width / 4))} node={30} labels states={tileStates(wf, states, run)} onPick={pick} pulse={pulse ?? null} label={`${wf.name}: its blocks and where the run is`} />
+        </div>
+      ) : null}
     </div>
   );
+}
+
+/** A sub-workflow phase: its loop and items, then its own steps as rows, with no second header. */
+function WorkflowPhase({ doc, wf, ps, states, run, now, onFile }: { doc: WorkflowFile; wf: Workflow; ps: ProgressStep; states: Map<Slug, BlockRun>; run: RunWithVersion; now: number; onFile: (p: string) => void }) {
+  const b = states.get(ps.step.id);
+  if (!b) return null;
+  const key = `${wf.id}.${ps.step.id}`;
+  const own = b.rows.find((r) => r.key === key);
+  const items = b.rows.filter((r) => r.kind === 'item' && r.key.startsWith(`${key}.`));
+  const retry = retryWord(wf, [own, ...items].filter((r): r is StepRow => !!r), b.state);
+  return (
+    <>
+      {retry || items.length > 1 ? (
+        <div className="fb-rlist">
+          <div className="x-line">
+            {items.length > 1 ? <ItemBar rows={items} /> : null}
+            {retry ? (
+              <span className="x-retry">
+                <Icon name="retry" size={14} /> {retry}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      <div className="fb-rlist">
+        <StepDetail doc={doc} wf={wf} ps={ps} b={b} run={run} now={now} onFile={onFile} depth={0} plain />
+      </div>
+    </>
+  );
+}
+
+/** A top-level step: it opens by itself when it is the one at work, or when it was picked (graph, transcript). */
+function PhaseStep(p: { doc: WorkflowFile; wf: Workflow; ps: ProgressStep; states: Map<Slug, BlockRun>; run: RunWithVersion; now: number; onFile: (p: string) => void; pulse: boolean; picked?: { id: Slug; n: number } }) {
+  const auto = rowOf(p.wf, defaultPick(p.wf, p.states, p.run)) === p.ps.step.id;
+  // Mounted by a pick (its phase was folded): open at once.
+  const [open, setOpen] = useState<boolean | undefined>(p.picked?.id === p.ps.step.id ? true : undefined);
+  const [seen, setSeen] = useState(p.picked?.n);
+  if (p.picked && p.picked.n !== seen) {
+    setSeen(p.picked.n);
+    setOpen(p.picked.id === p.ps.step.id ? true : open);
+  }
+  const isOpen = open ?? auto;
+  return <StepLine {...p} depth={0} open={isOpen} onToggle={() => setOpen(!isOpen)} />;
 }

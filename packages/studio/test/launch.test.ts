@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { agent as agentApp, methods, type ClientApp } from '@agentclientprotocol/sdk';
 import type { WorkflowFile } from '@flowbench/schema';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -105,20 +105,31 @@ function quietAgent() {
   }) as never;
 }
 
-/** Real preflight; run-start / put / state kept the way fb.sh keeps them. */
-function fakeFb(calls: string[][]): Fb {
-  const runId = 'mini-20261130-080000';
-  return async (folder, args, stdin) => {
+/** Real preflight; run-start / put / state kept the way fb.sh keeps them. A new run gets the next id
+ *  (mini-20261130-080000, then …-2) and, with --worktree, its own folder .work/run-wt/<id> (a plain
+ *  folder: the fake makes no git worktree). `cwds` gets the folder of each call. */
+function fakeFb(calls: string[][], cwds: string[] = []): Fb {
+  const first = 'mini-20261130-080000';
+  let made = 0;
+  return async (at, args, stdin) => {
     calls.push(args);
+    cwds.push(at);
+    const folder = at.replace(/[\\/]\.work[\\/]run-wt[\\/].*$/, '');
+    const runId = args[0] === 'run-start' ? (args.includes('--new') ? (made++ ? `${first}-${made}` : first) : args[args.indexOf('--resume') + 1] ?? first) : (args[1] ?? first);
     const dir = join(folder, '.work', 'runs', runId);
     const ok = (stdout: string) => ({ code: 0, stdout, stderr: '' });
     switch (args[0]) {
       case 'preflight':
         return shellFb(folder, args, stdin);
-      case 'run-start':
+      case 'run-start': {
+        if (!args.includes('--new')) return ok(`RESUME ${runId}\n`);
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, 'log.md'), `# Run ${runId}\n\n- 2026-11-30T08:00:00Z run started (/mini)\n`);
-        return ok(args.includes('--new') ? `RUN ${runId}\n` : `RESUME ${runId}\n`);
+        if (!args.includes('--worktree')) return ok(`RUN ${runId}\n`);
+        const wt = join(folder, '.work', 'run-wt', runId);
+        mkdirSync(wt, { recursive: true });
+        return ok(`BRANCH flowbench/${runId}\nDIR ${wt}\nRUN ${runId}\n`);
+      }
       case 'put':
         writeFileSync(join(folder, args[2]!), stdin ?? '');
         return ok('PUT\n');
@@ -140,8 +151,9 @@ function setup(folders: string[]) {
   const events: RunEvent[] = [];
   streams.add((e) => events.push(e));
   const calls: string[][] = [];
-  const runs = createRunManager({ root, readDirs: folders, agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(calls), connect: quietAgent(), refreshMs: 50, streams, recents: cfg });
-  return { runs, launcher: createLauncher(runs), cfg, events, calls };
+  const cwds: string[] = [];
+  const runs = createRunManager({ root, readDirs: folders, agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(calls, cwds), connect: quietAgent(), refreshMs: 50, streams, recents: cfg });
+  return { runs, launcher: createLauncher(runs), cfg, events, calls, cwds };
 }
 
 const body = (folder: string, doc: WorkflowFile = MINI, version = 4) => ({ project: 'p1', workflow: 'main', version, doc, folder });
@@ -252,14 +264,17 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(cfg.recent('p1')).toEqual([d]);
     expect(JSON.parse(readFileSync(cfg.file, 'utf8')).runs.recent.p1).toEqual([d]);
     const folders = runs.folders('p1');
-    expect(folders[0]).toMatchObject({ path: d, recent: true, dressed: true, git: { repo: true, branch: 'main' }, harness: { name: 'mini', hash: p.harness.hash }, open: { rid } });
+    expect(folders[0]).toMatchObject({ path: d, recent: true, dressed: true, git: { repo: true, branch: 'main' }, harness: { name: 'mini', hash: p.harness.hash }, open: { rid, count: 1 } });
+    // the run works in its own worktree; the record keeps the repo as its folder
+    expect(view.run).toMatchObject({ folder: d, dir: join(d, '.work', 'run-wt', 'mini-20261130-080000') });
+    expect(calls.find((c) => c[0] === 'run-start' && c.includes('--new'))).toEqual(['run-start', '/mini', '--new', '--worktree']);
 
-    // while that run is unfinished, a new one is refused: it would start on its branch
-    const blocked = launcher.plan(body(d));
-    expect(stage(blocked, 'check')).toMatchObject({ state: 'failed', text: expect.stringContaining('is not finished') });
+    // while that run is unfinished, a new one still plans: it gets its own worktree
+    const beside = launcher.plan(body(d));
+    expect(beside.ok).toBe(true);
+    expect(stage(beside, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('1 run open, this one gets its own worktree') });
     await runs.abandon(rid, 'done looking');
     expect(runs.folders('p1')[0]!.open).toBeUndefined();
-    sh(d, 'checkout', '-q', 'main');
 
     // the same version again: nothing to dress or commit
     const again = launcher.plan(body(d));
@@ -273,6 +288,33 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     const next = launcher.plan(body(d, withSystem('You write one short note of three sentences.'), 5));
     expect(next.dress).toBe('update');
     expect(next.files.some((f) => f.action === 'update')).toBe(true);
+  });
+
+  it('two launches in one repo both start, each run in its own worktree', async () => {
+    const d = repo();
+    const { runs, launcher, cwds, calls } = setup([d]);
+    const r1 = await launcher.launch({ token: launcher.plan(body(d)).token, inputs: { request: 'one' } });
+    const r2 = await launcher.launch({ token: launcher.plan(body(d)).token, inputs: { request: 'two' } });
+    expect([r1.ok, r2.ok]).toEqual([true, true]);
+    await runs.idle();
+    const ids = ['mini-20261130-080000', 'mini-20261130-080000-2'];
+    const views = await Promise.all([r1, r2].map((r) => runs.view((r as { rid: string }).rid)));
+    expect(views.map((v) => [v.run.runId, v.run.folder, v.run.dir])).toEqual(ids.map((id) => [id, d, join(d, '.work', 'run-wt', id)]));
+    // each run's input went in through its worktree, and its turn resumed it from the repo
+    const puts = calls.map((c, i) => [c, cwds[i]] as const).filter(([c]) => c[0] === 'put');
+    expect(puts.map(([c, at]) => [c[1], at])).toEqual(ids.map((id) => [id, join(d, '.work', 'run-wt', id)]));
+    expect(runs.folders('p1')[0]!.open).toMatchObject({ count: 2 });
+    expect(sh(d, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
+  });
+
+  it('refuses a repo whose checkout is on a run branch: the dress would commit onto that run', () => {
+    const d = repo();
+    sh(d, 'checkout', '-q', '-b', 'flowbench/feature-20261101-090000');
+    const { launcher } = setup([d]);
+    const p = launcher.plan(body(d));
+    expect(p.ok).toBe(false);
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: `${basename(d)} is on the run branch flowbench/feature-20261101-090000`, fix: expect.stringContaining('git checkout main') });
+    expect(stage(p, 'commit').state).toBe('todo');
   });
 
   it('answers 409 with a new plan when the repo changed since the plan', async () => {

@@ -6,6 +6,7 @@ import type {
   AgentDef,
   ArtifactType,
   Connection,
+  PluginDef,
   Port,
   PortName,
   RuleDef,
@@ -64,10 +65,11 @@ export function stepOf(doc: WorkflowFile, wf: Slug, id: Slug): Step | undefined 
   return wfOf(doc, wf)?.steps.find((s) => s.id === id);
 }
 
-export type AnyEntity = AgentDef | SkillDef | RuleDef | ArtifactType | ScriptDef;
+export type AnyEntity = AgentDef | SkillDef | RuleDef | ArtifactType | ScriptDef | PluginDef;
 
 export function entitiesOf(doc: WorkflowFile, kind: EntityKind): AnyEntity[] {
-  return doc.library[COLLECTION[kind]] as AnyEntity[];
+  // `plugins` is optional in the file (absent = none), the other collections are always there.
+  return (doc.library[COLLECTION[kind]] ?? []) as AnyEntity[];
 }
 
 export function entityOf(doc: WorkflowFile, kind: EntityKind, name: Slug): AnyEntity | undefined {
@@ -544,13 +546,19 @@ export function newEntity(doc: WorkflowFile, kind: EntityKind): Slug {
     case 'script':
       doc.library.scripts.push({ name, description: '', runtime: 'bash', body: '' });
       break;
+    case 'plugin':
+      (doc.library.plugins ??= []).push({ name, description: '', servers: [{ name, transport: 'http', url: '' }] });
+      break;
   }
   return name;
 }
 
 export function removeEntity(doc: WorkflowFile, kind: EntityKind, name: Slug): void {
   const key = COLLECTION[kind];
-  (doc.library as unknown as Record<string, AnyEntity[]>)[key] = entitiesOf(doc, kind).filter((e) => e.name !== name);
+  const rest = entitiesOf(doc, kind).filter((e) => e.name !== name);
+  // No plugins left: drop the key, so the file is what it was before plugins.
+  if (kind === 'plugin' && !rest.length) delete doc.library.plugins;
+  else (doc.library as unknown as Record<string, AnyEntity[]>)[key] = rest;
 }
 
 const swap = (list: Slug[] | undefined, from: Slug, to: Slug): Slug[] | undefined => list?.map((x) => (x === from ? to : x));
@@ -587,6 +595,9 @@ export function renameEntity(doc: WorkflowFile, kind: EntityKind, from: Slug, to
       for (const a of L.agents) for (const h of a.hooks ?? []) if (h.script === from) h.script = to;
       for (const r of L.rules) if (r.check === from) r.check = to;
       for (const a of L.artifacts) if (a.validator === from) a.validator = to;
+      break;
+    case 'plugin':
+      for (const a of L.agents) if (a.plugins) a.plugins = swap(a.plugins, from, to);
       break;
   }
 }
@@ -636,6 +647,9 @@ export function usagesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): Usage
         }
         case 'script':
           if ((s.kind === 'script' || s.kind === 'check') && s.script === name) push('runs it');
+          break;
+        case 'plugin':
+          if (s.kind === 'agent' && agent(s.agent)?.plugins?.includes(name)) push(`through ${s.agent}`);
           break;
       }
     }

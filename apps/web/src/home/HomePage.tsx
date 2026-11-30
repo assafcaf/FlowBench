@@ -25,12 +25,12 @@ import { readDress } from './dressRecord';
 import { ago } from './bits';
 import './home.css';
 
-const KINDS: EntityKind[] = ['agent', 'skill', 'rule', 'artifact', 'script'];
+const KINDS: EntityKind[] = ['agent', 'skill', 'rule', 'artifact', 'script', 'plugin'];
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const edit = (fn: (d: WorkflowFile) => void) => editThen(() => editor().getState().edit(fn));
 
 /** A project nobody has started on: no Library, and only Trigger → End in its workflows. */
-const isBlank = (doc: WorkflowFile) => KINDS.every((k) => !doc.library[COLLECTION[k]].length) && doc.workflows.every((w) => w.steps.every((s) => s.kind === 'trigger' || s.kind === 'end'));
+const isBlank = (doc: WorkflowFile) => KINDS.every((k) => !doc.library[COLLECTION[k]]?.length) && doc.workflows.every((w) => w.steps.every((s) => s.kind === 'trigger' || s.kind === 'end'));
 
 export function HomePage() {
   const doc = useEditor((s) => s.doc);
@@ -87,7 +87,7 @@ function StatusLine({ doc }: { doc: WorkflowFile }) {
 /** The Library in one quiet line: what the project has besides its workflows. */
 function LibraryLine({ doc }: { doc: WorkflowFile }) {
   const parts = KINDS.flatMap((k) => {
-    const n = doc.library[COLLECTION[k]].length;
+    const n = doc.library[COLLECTION[k]]?.length ?? 0;
     return n ? [`${n} ${(n === 1 ? ENTITY[k].word : ENTITY[k].plural).toLowerCase()}`] : [];
   });
   if (!parts.length) return null;

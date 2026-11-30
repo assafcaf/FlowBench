@@ -55,6 +55,9 @@ export const RULE_HELP: Record<string, RuleHelp> = {
   T5: { why: 'A feature (memory, a hook event, live messages, JSON item lists) has no counterpart on a target.', fix: 'Accept the degraded behaviour, or remove the feature. Warning only.' },
   T6: { why: 'Claude runs agent steps as native subagents; Codex and Pi run them through fb.sh dispatch, which cannot run a dispatched nested workflow.', fix: 'Remove orchestration from the target, or hand off to the Workflow block instead of dispatching it.' },
   T7: { why: 'A name a target already uses (a Codex built-in agent, a Pi command) would be shadowed.', fix: 'set_harness namespace, or rename the entity. Warning only.' },
+  F22: { why: 'A remote MCP server is reached at its URL; a local one is a command the coding agent starts. A field of the other kind is never used.', fix: 'Set url for http/sse servers, command (and args) for stdio servers, and remove the fields of the other kind.' },
+  F23: { why: 'A workflow is shared, versioned and copied into every repo it dresses, so a token in it leaks. Claude Code expands ${NAME} in .mcp.json from the environment it starts in.', fix: 'Replace the value with a ${NAME} reference (e.g. "Bearer ${GITHUB_TOKEN}") and tell the person to set NAME where Claude Code runs; for a server with OAuth, drop the header and sign in with /mcp.' },
+  T8: { why: 'Plugins compile to .mcp.json and the agent\'s mcpServers, which only Claude Code reads in this version.', fix: 'Accept it (the agent runs without those tools there), or remove that target. Warning only.' },
   F17: { why: 'A message to a step that may already have finished only waits in the channel.', fix: 'Send it to a step that runs at the same time or later, or make them peers. Warning only.' },
 };
 

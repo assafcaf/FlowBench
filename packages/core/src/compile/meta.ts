@@ -6,6 +6,7 @@ import { LineWriter, sortKeys, withoutLayout } from '../text/index.js';
 import { Tagged, entryOf, tag, writeJson } from './files.js';
 import { jobPath } from './jobs.js';
 import { BRANCH_ALLOW, FB, FB_ALLOW, HARNESS_DENY, MERGE_ALLOW, O, decap, endDot, oneLine, scriptFile, type Model } from './model.js';
+import { pluginEnv } from '../validate/plugins.js';
 import { commandOf, reportLineOf, rootTriggers, triggerWf } from './skills.js';
 
 /* ──────────────── permissions ──────────────── */
@@ -45,8 +46,44 @@ export function emitSettings(m: Model, p: Perms): FileEntry {
   const value = {
     permissions: { allow: list(p.allow), ask: list(p.ask), deny: list(p.deny) },
     worktree: p.worktree ? tag({ baseRef: 'head' }, O.compiler('worktree')) : undefined,
+    // The harness's own servers are approved with it: no "use this .mcp.json server?" prompt.
+    enabledMcpjsonServers: m.usedPlugins.length ? m.usedPlugins.flatMap((x) => x.servers.map((s) => tag(s.name, O.ent('plugin', x.name, 'servers')))) : undefined,
   };
   return entryOf('payload/settings.json', writeJson(new LineWriter(), value, O.compiler('settings')));
+}
+
+/* ──────────────── plugins ──────────────── */
+
+/** `.mcp.json` (json-merge): the used plugins' MCP servers in Claude Code's shape. Credentials
+ *  stay `${NAME}` references, expanded by Claude Code from the environment it runs in. */
+export function emitMcp(m: Model): FileEntry | undefined {
+  if (!m.usedPlugins.length) return undefined;
+  const servers: Record<string, unknown> = {};
+  for (const p of m.usedPlugins)
+    for (const s of p.servers) {
+      if (servers[s.name]) continue;
+      const v =
+        s.transport === 'stdio'
+          ? { type: 'stdio', command: s.command, args: s.args?.length ? s.args : undefined, env: s.env && Object.keys(s.env).length ? s.env : undefined }
+          : { type: s.transport, url: s.url, headers: s.headers && Object.keys(s.headers).length ? s.headers : undefined };
+      servers[s.name] = tag(v, O.ent('plugin', p.name, 'servers'));
+    }
+  return entryOf('payload/mcp.json', writeJson(new LineWriter(), { mcpServers: servers }, O.compiler('mcp')));
+}
+
+/** One line per used plugin for CLAUDE.md and the README: how it signs in, never a secret. */
+export function pluginLines(m: Model): Array<{ text: string; o: ReturnType<typeof O.compiler> }> {
+  return m.usedPlugins.map((p) => {
+    const env = pluginEnv(p);
+    const names = p.servers.map((s) => `\`${s.name}\``).join(', ');
+    const how = env.length
+      ? `set ${env.map((e) => `\`${e}\``).join(', ')} in the environment Claude Code starts in (never in a file you commit)`
+      : p.servers.some((s) => s.transport !== 'stdio')
+        ? 'sign in once with `/mcp` in Claude Code'
+        : 'nothing to set';
+    const docs = p.docs ? ` Setup: ${p.docs}` : '';
+    return { text: `- Plugin \`${p.name}\` (MCP ${p.servers.length > 1 ? 'servers' : 'server'} ${names}): ${how}.${docs}`, o: O.ent('plugin', p.name, 'servers') };
+  });
 }
 
 /* ──────────────── CLAUDE.md block, snippet, gitignore, config ──────────────── */
@@ -69,6 +106,12 @@ function snippetLines(m: Model, w: LineWriter): void {
   w.add(`Check the harness with \`${FB} preflight\` (it must print \`PREFLIGHT OK\`).`, c);
   w.add('`.claude/agents/`, `.claude/skills/` and `.flowbench/` entries of this harness are generated: change the FlowBench workflow and dress again rather than editing them.', c);
   if (m.targetParams.size) w.add('Per-repository values live in `.flowbench/config.env`; that file is yours.', c);
+  const plugins = pluginLines(m);
+  if (plugins.length) {
+    w.blank(c);
+    w.add('Plugins (MCP servers in `.mcp.json`; their agents call them as `mcp__<server>__<tool>`):', c);
+    for (const x of plugins) w.add(x.text, x.o);
+  }
 }
 
 export function emitClaudeMd(m: Model): FileEntry[] {
@@ -265,6 +308,10 @@ export function buildManifest(m: Model, opts: { sourceHash: string; compilerVers
     scripts,
     params,
     permissions: tag(perms, O.compiler('permissions')),
+    // Only when there are some, so harnesses without plugins keep their bytes.
+    plugins: m.usedPlugins.length
+      ? m.usedPlugins.map((x) => tag({ name: x.name, servers: x.servers.map((s) => s.name), env: pluginEnv(x) }, O.ent('plugin', x.name)))
+      : undefined,
   };
   const manifest = JSON.parse(JSON.stringify(untag(tagged))) as Manifest;
   return { manifest, tagged };
@@ -299,6 +346,7 @@ export function emitHarnessJson(file: WorkflowFile): FileEntry {
       rules: lib.rules.map((a) => tag(a, O.ent('rule', a.name))),
       artifacts: lib.artifacts.map((a) => tag(a, O.ent('artifact', a.name))),
       scripts: lib.scripts.map((a) => tag(a, O.ent('script', a.name))),
+      plugins: lib.plugins?.map((a) => tag(a, O.ent('plugin', a.name))),
     },
     workflows: src.workflows.map((w) =>
       tag(
@@ -382,6 +430,15 @@ export function emitReadme(m: Model, p: Perms, targets: string[] = ['claude']): 
     w.blank(c);
     for (const x of m.targetParams.values())
       w.add(`- \`${x.name}\`${x.value !== undefined ? ` (default \`${x.value}\`)` : ''}: ${decap(endDot(oneLine(x.description)))}`, O.ent('param', x.name));
+  }
+  const plugins = pluginLines(m);
+  if (plugins.length) {
+    w.blank(c);
+    w.add('## Plugins', c);
+    w.blank(c);
+    w.add('Their MCP servers are merged into `.mcp.json` (your own servers are kept). The harness holds no credentials:', c);
+    w.blank(c);
+    for (const x of plugins) w.add(x.text, x.o);
   }
   w.blank(c);
   w.add('## Permissions it adds', c);

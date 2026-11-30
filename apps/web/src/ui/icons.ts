@@ -83,6 +83,8 @@ const ICON_TEXT = {
   diff: '±',
   branch: '⑂',
   external: '↗',
+  /** A credential named, never stored: an environment variable a plugin reads. */
+  key: '⚿',
   blocked: '⊘',
   chats: '⌸',
   /** The Runs screen (a nav icon, not the Running state). */

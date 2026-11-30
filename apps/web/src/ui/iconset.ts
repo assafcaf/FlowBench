@@ -39,6 +39,8 @@ export const TYPE_DRAW: Record<EntityKind | 'workflow', Drawing> = {
   artifact: ['M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z', 'M14 2v4a2 2 0 0 0 2 2h4', 'M10 9H8', 'M16 13H8', 'M16 17H8'],
   // Lucide square-terminal: a Library script.
   script: ['m7 11 2-2-2-2', 'M11 13h4', { r: [3, 3, 18, 18, 2] }],
+  // Lucide plug: a plugin connects agents to an outside system (Jira, GitHub…).
+  plugin: ['M12 22v-5', 'M9 8V2', 'M15 8V2', 'M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z'],
   // Lucide workflow: two boxes joined by a hand-off.
   workflow: [{ r: [3, 3, 8, 8, 2] }, 'M7 11v4a2 2 0 0 0 2 2h4', { r: [13, 13, 8, 8, 2] }],
 };
@@ -163,6 +165,8 @@ export const SHELL_DRAW: Record<IconName, Drawing> = {
   // Lucide git-branch: dressed on its own branch.
   branch: ['M6 3v12', { c: [18, 6, 3] }, { c: [6, 18, 3] }, 'M18 9a9 9 0 0 1-9 9'],
   // Lucide external-link
+  // Lucide key-round: a credential the environment holds.
+  key: ['M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z', { c: [16.5, 7.5, 0.5], fill: true }],
   external: ['M15 3h6v6', 'M10 14 21 3', 'M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6'],
   // Lucide messages-square: earlier chats with the Assistant.
   chats: ['M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z', 'M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1'],

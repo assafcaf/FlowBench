@@ -24,9 +24,11 @@ import type {
   HookDef,
   Layout,
   Library,
+  McpServerDef,
   ModelRef,
   Param,
   PermissionSet,
+  PluginDef,
   Port,
   PortRef,
   RuleDef,
@@ -93,6 +95,7 @@ export const AgentDefSchema = z.strictObject({
   permissions: PermissionSetSchema.optional(),
   skills: z.array(slug()).optional(),
   rules: z.array(slug()).optional(),
+  plugins: z.array(slug()).optional(),
   hooks: z.array(HookDefSchema).optional(),
   limits: z.strictObject({ maxTurns: z.number().int().positive().optional() }).optional(),
   workspace: z.enum(['shared', 'worktree', 'readonly']).optional(),
@@ -135,12 +138,30 @@ export const ScriptDefSchema = z.strictObject({
   body: z.string(),
 }) satisfies z.ZodType<ScriptDef>;
 
+export const McpServerDefSchema = z.strictObject({
+  name: slug(),
+  transport: z.enum(['http', 'sse', 'stdio']),
+  url: z.string().min(1).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
+  command: z.string().min(1).optional(),
+  args: z.array(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
+}) satisfies z.ZodType<McpServerDef>;
+
+export const PluginDefSchema = z.strictObject({
+  name: slug(),
+  description: z.string(),
+  servers: z.array(McpServerDefSchema),
+  docs: z.string().optional(),
+}) satisfies z.ZodType<PluginDef>;
+
 export const LibrarySchema = z.strictObject({
   agents: z.array(AgentDefSchema),
   skills: z.array(SkillDefSchema),
   rules: z.array(RuleDefSchema),
   artifacts: z.array(ArtifactTypeSchema),
   scripts: z.array(ScriptDefSchema),
+  plugins: z.array(PluginDefSchema).optional(),
 }) satisfies z.ZodType<Library>;
 
 export const LayoutSchema = z.strictObject({

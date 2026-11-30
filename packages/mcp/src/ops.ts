@@ -20,6 +20,7 @@ import {
   type Port,
   type PortRef,
   type RuleDef,
+  type PluginDef,
   type ScriptDef,
   type SkillDef,
   type Slug,
@@ -176,14 +177,22 @@ export function stepOf(wf: Workflow, id: Slug): Step {
 
 /* ───────── Library ───────── */
 
-export const ENTITY_KINDS = ['agent', 'skill', 'rule', 'artifact', 'script'] as const;
+export const ENTITY_KINDS = ['agent', 'skill', 'rule', 'artifact', 'script', 'plugin'] as const;
 export type EntityKind = (typeof ENTITY_KINDS)[number];
-export const COLLECTION = { agent: 'agents', skill: 'skills', rule: 'rules', artifact: 'artifacts', script: 'scripts' } as const;
-const WORD: Record<EntityKind, string> = { agent: 'agent', skill: 'skill', rule: 'rule', artifact: 'artifact type', script: 'script' };
+export const COLLECTION = { agent: 'agents', skill: 'skills', rule: 'rules', artifact: 'artifacts', script: 'scripts', plugin: 'plugins' } as const;
+const WORD: Record<EntityKind, string> = { agent: 'agent', skill: 'skill', rule: 'rule', artifact: 'artifact type', script: 'script', plugin: 'plugin' };
 
-type Entity = AgentDef | SkillDef | RuleDef | ArtifactType | ScriptDef;
+type Entity = AgentDef | SkillDef | RuleDef | ArtifactType | ScriptDef | PluginDef;
 
-export const namesOf = (doc: WorkflowFile, kind: EntityKind): Slug[] => (doc.library[COLLECTION[kind]] as Entity[]).map((e) => e.name);
+/** A Library collection; `plugins` is optional in the file, so `create` adds it when missing. */
+function coll(doc: WorkflowFile, kind: EntityKind, create = false): Entity[] {
+  const L = doc.library as unknown as Record<string, Entity[] | undefined>;
+  const key = COLLECTION[kind];
+  if (!L[key] && create) L[key] = [];
+  return L[key] ?? [];
+}
+
+export const namesOf = (doc: WorkflowFile, kind: EntityKind): Slug[] => coll(doc, kind).map((e) => e.name);
 
 /** Refuses a name the Library does not have, listing the ones it has. */
 export function pick(doc: WorkflowFile, kind: EntityKind, name: unknown, where: string): void {
@@ -206,6 +215,7 @@ function entityRefs(doc: WorkflowFile, kind: EntityKind, e: Record<string, unkno
   if (kind === 'agent') {
     pickAll(doc, 'skill', e.skills, `${who} (skills)`);
     pickAll(doc, 'rule', e.rules, `${who} (rules)`);
+    pickAll(doc, 'plugin', e.plugins, `${who} (plugins)`);
     if (Array.isArray(e.hooks)) for (const h of e.hooks as Array<{ script?: unknown }>) pick(doc, 'script', h?.script, `${who} (hook)`);
   } else if (kind === 'rule') {
     if (e.appliesTo !== '*') pickAll(doc, 'agent', e.appliesTo, `${who} (appliesTo)`);
@@ -219,6 +229,7 @@ const REQUIRED: Record<EntityKind, Record<string, unknown>> = {
   rule: { text: '', appliesTo: '*' },
   artifact: { description: '', format: 'markdown' },
   script: { description: '', runtime: 'bash', body: '' },
+  plugin: { description: '', servers: [] },
 };
 
 export function addEntry(doc: WorkflowFile, kind: EntityKind, entry: Record<string, unknown>): Slug {
@@ -230,12 +241,12 @@ export function addEntry(doc: WorkflowFile, kind: EntityKind, entry: Record<stri
   const e: Record<string, unknown> = { name, ...REQUIRED[kind] };
   for (const [k, v] of Object.entries(entry)) if (v !== null && v !== undefined) e[k] = v;
   entityRefs(doc, kind, e);
-  (doc.library[COLLECTION[kind]] as unknown as Record<string, unknown>[]).push(e);
+  (coll(doc, kind, true) as unknown as Record<string, unknown>[]).push(e);
   return name;
 }
 
 export function entityOf(doc: WorkflowFile, kind: EntityKind, name: Slug): Entity {
-  const e = (doc.library[COLLECTION[kind]] as Entity[]).find((x) => x.name === name);
+  const e = coll(doc, kind).find((x) => x.name === name);
   if (!e) throw new ToolError(`The Library has no ${WORD[kind]} "${name}". It has: ${list(namesOf(doc, kind))}.`, namesOf(doc, kind));
   return e;
 }
@@ -288,6 +299,9 @@ function renameEntity(doc: WorkflowFile, kind: EntityKind, from: Slug, to: Slug)
       for (const r of L.rules) if (r.check === from) r.check = to;
       for (const a of L.artifacts) if (a.validator === from) a.validator = to;
       break;
+    case 'plugin':
+      for (const a of L.agents) if (a.plugins) a.plugins = swap(a.plugins, from, to);
+      break;
   }
 }
 
@@ -305,7 +319,7 @@ export function usagesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): strin
       if (hit) out.push(`step ${w.id} › ${s.id}`);
     }
   for (const a of doc.library.agents) {
-    if ((kind === 'skill' && a.skills?.includes(name)) || (kind === 'rule' && a.rules?.includes(name)) || (kind === 'script' && a.hooks?.some((h) => h.script === name)))
+    if ((kind === 'skill' && a.skills?.includes(name)) || (kind === 'rule' && a.rules?.includes(name)) || (kind === 'plugin' && a.plugins?.includes(name)) || (kind === 'script' && a.hooks?.some((h) => h.script === name)))
       out.push(`agent ${a.name}`);
   }
   for (const r of doc.library.rules)
@@ -318,7 +332,9 @@ export function removeEntry(doc: WorkflowFile, kind: EntityKind, name: Slug): st
   entityOf(doc, kind, name);
   const used = usagesOf(doc, kind, name);
   const key = COLLECTION[kind];
-  (doc.library as unknown as Record<string, Entity[]>)[key] = (doc.library[key] as Entity[]).filter((e) => e.name !== name);
+  const rest = coll(doc, kind).filter((e) => e.name !== name);
+  if (kind === 'plugin' && !rest.length) delete doc.library.plugins;
+  else (doc.library as unknown as Record<string, Entity[]>)[key] = rest;
   return used;
 }
 

@@ -1450,6 +1450,32 @@ EOF
     esac
   done
 
+  # plugins (Claude Code): each server is in .mcp.json; each variable it reads is set here.
+  # A variable may also come from where the agent is started, so a missing one only warns.
+  local mcp srv pl ev
+  mcp="$(tmpfile)"
+  flat "$FB_TOP/.mcp.json" >"$mcp" 2>/dev/null
+  if [ "$claude" -eq 1 ]; then
+    while IFS= read -r srv; do
+      [ -n "$srv" ] || continue
+      if [ -n "$(values "$mcp" "^mcpServers[.]${srv}[.](type|url|command)\$")" ]; then ok "plugin server $srv in .mcp.json"
+      else bad "plugin: the MCP server \"$srv\" is not in .mcp.json. Dress the repo again."
+      fi
+    done <<EOF
+$(values "$m" '^plugins[.][0-9]+[.]servers[.][0-9]+$')
+EOF
+  fi
+  while IFS="$(printf '\t')" read -r pl ev; do
+    [ -n "$ev" ] || continue
+    if [ -n "$(printenv "$ev" 2>/dev/null)" ]; then ok "plugin $pl: $ev is set"
+    else warn "plugin $pl: $ev is not set in this environment. Set it where Claude Code starts (never in a committed file), or its tools will fail to connect."
+    fi
+  done <<EOF
+$(awk -F'\t' '
+  $1 ~ /^plugins\.[0-9]+\.name$/ { split($1, a, "."); name[a[2]] = $2 }
+  $1 ~ /^plugins\.[0-9]+\.env\.[0-9]+$/ { split($1, a, "."); print name[a[2]] "\t" $2 }' "$m")
+EOF
+
   # every target param is set in config.env; with --workflow, only the ones that workflow uses
   # (a param's "workflows" list; a param without one, from an older manifest, counts for all).
   # An optional param ("optional": true) may be empty.

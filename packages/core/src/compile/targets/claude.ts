@@ -1,7 +1,7 @@
 /** Claude Code (native subagents): `.claude/agents`, `.claude/skills`, settings.json, CLAUDE.md. */
 import { emitAgent, emitRunner } from '../agents.js';
 import { nativeDispatcher } from '../dispatch.js';
-import { emitClaudeMd, emitSettings } from '../meta.js';
+import { emitClaudeMd, emitMcp, emitSettings } from '../meta.js';
 import { emitEntry, emitOrchestrator, emitSkill, rootTriggers } from '../skills.js';
 import type { TargetAdapter } from './types.js';
 
@@ -16,6 +16,8 @@ export const claude: TargetAdapter = {
     for (const info of m.wfs) files.push(emitOrchestrator(m, info, nativeDispatcher));
     for (const k of m.usedSkills) files.push(...emitSkill(m, k));
     files.push(emitSettings(m, ctx.perms), ...emitClaudeMd(m));
+    const mcp = emitMcp(m);
+    if (mcp) files.push(mcp);
     return files;
   },
   check: () => [],

@@ -8,8 +8,10 @@ import type {
   AgentStep,
   ArtifactType,
   Connection,
+  McpServerDef,
   Origin,
   Param,
+  PluginDef,
   RuleDef,
   ScriptDef,
   SkillDef,
@@ -54,7 +56,7 @@ export const O = {
   wf: (wf: Slug, field?: string): Origin => ({ kind: 'workflow', id: wf, workflow: wf, ...(field ? { field } : {}) }),
   step: (wf: Slug, id: Slug, field?: string): Origin => ({ kind: 'step', id, workflow: wf, ...(field ? { field } : {}) }),
   conn: (wf: Slug, id: Slug, field?: string): Origin => ({ kind: 'connection', id, workflow: wf, ...(field ? { field } : {}) }),
-  ent: (kind: 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'param', name: string, field?: string): Origin => ({
+  ent: (kind: 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'plugin' | 'param', name: string, field?: string): Origin => ({
     kind,
     id: name,
     ...(field ? { field } : {}),
@@ -125,6 +127,7 @@ export class Model {
   readonly rules: Map<string, RuleDef>;
   readonly artifacts: Map<string, ArtifactType>;
   readonly scripts: Map<string, ScriptDef>;
+  readonly plugins: Map<string, PluginDef>;
   readonly params: Param[];
   readonly compileValues: Record<string, string> = {};
   readonly targetParams: Map<string, Param> = new Map();
@@ -138,6 +141,8 @@ export class Model {
   readonly usedRules: RuleDef[];
   readonly usedScripts: ScriptDef[];
   readonly usedArtifacts: ArtifactType[];
+  /** Plugins the used agents list: their servers go to `.mcp.json`. */
+  readonly usedPlugins: PluginDef[];
   /** A workflow block is dispatched somewhere: emit the runner agent. */
   readonly runner: boolean;
 
@@ -149,6 +154,7 @@ export class Model {
     this.rules = firstBy(lib.rules);
     this.artifacts = firstBy(lib.artifacts);
     this.scripts = firstBy(lib.scripts);
+    this.plugins = firstBy(lib.plugins ?? []);
     this.params = file.params ?? [];
     for (const p of this.params) {
       if (p.scope === 'compile' && p.value !== undefined) this.compileValues[p.name] = p.value;
@@ -207,6 +213,19 @@ export class Model {
     for (const a of this.usedArtifacts) if (a.validator) scriptNames.add(a.validator);
     this.usedSkills = [...this.skills.values()].filter((s) => skillNames.has(s.name));
     this.usedScripts = [...this.scripts.values()].filter((s) => scriptNames.has(s.name));
+    const pluginNames = new Set(this.usedAgents.flatMap((a) => a.plugins ?? []));
+    this.usedPlugins = [...this.plugins.values()].filter((p) => pluginNames.has(p.name));
+  }
+
+  /** The MCP servers an agent gets from its plugins, in the order it lists them. */
+  serversOf(a: AgentDef): Array<{ plugin: PluginDef; server: McpServerDef }> {
+    const out: Array<{ plugin: PluginDef; server: McpServerDef }> = [];
+    for (const n of a.plugins ?? []) {
+      const plugin = this.plugins.get(n);
+      if (!plugin) continue;
+      for (const server of plugin.servers) if (!out.some((x) => x.server.name === server.name)) out.push({ plugin, server });
+    }
+    return out;
   }
 
   private appliesToUsed(r: RuleDef): boolean {
@@ -556,6 +575,7 @@ export class Model {
         add('SendMessage', `"${s.name}" has peers`, O.step(wf, s.id, 'peers'));
       if ((s.skills ?? []).length) add('Skill', `"${s.name}" uses extra skills`, O.step(wf, s.id, 'skills'));
     }
+    for (const { plugin, server } of this.serversOf(a)) add(`mcp__${server.name}__*`, `plugin "${plugin.name}" gives you its tools`, O.ent('plugin', plugin.name, 'servers'));
     return { tools: [...tools, ...added.map((x) => x.tool)], added };
   }
 

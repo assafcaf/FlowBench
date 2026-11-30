@@ -5,7 +5,7 @@ import type { ConnectionKind, StepKind } from '@flowbench/schema';
 import { glyphMark } from './glyph';
 import { STEP_DRAW, TYPE_DRAW } from './iconset';
 
-export type EntityKind = 'agent' | 'skill' | 'rule' | 'artifact' | 'script';
+export type EntityKind = 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'plugin';
 export type RefKind = EntityKind | 'workflow' | 'step';
 
 export interface TypeMeta {
@@ -23,6 +23,7 @@ export const ENTITY: Record<EntityKind | 'workflow', TypeMeta> = {
   rule: { glyph: glyphMark('§', TYPE_DRAW.rule, 'fb-icon fb-ticon'), hue: 'var(--t-rules)', word: 'Rule', plural: 'Rules' },
   artifact: { glyph: glyphMark('▤', TYPE_DRAW.artifact, 'fb-icon fb-ticon'), hue: 'var(--t-artifact)', word: 'Artifact type', plural: 'Artifact types' },
   script: { glyph: glyphMark('›_', TYPE_DRAW.script, 'fb-icon fb-ticon'), hue: 'var(--t-script)', word: 'Script', plural: 'Scripts' },
+  plugin: { glyph: glyphMark('⏚', TYPE_DRAW.plugin, 'fb-icon fb-ticon'), hue: 'var(--t-plugin)', word: 'Plugin', plural: 'Plugins' },
   workflow: { glyph: glyphMark('⧉', TYPE_DRAW.workflow, 'fb-icon fb-ticon'), hue: 'var(--t-workflow)', word: 'Workflow', plural: 'Workflows' },
 };
 
@@ -33,6 +34,7 @@ export const COLLECTION = {
   rule: 'rules',
   artifact: 'artifacts',
   script: 'scripts',
+  plugin: 'plugins',
 } as const satisfies Record<EntityKind, string>;
 
 export const STEP: Record<StepKind, TypeMeta> = {

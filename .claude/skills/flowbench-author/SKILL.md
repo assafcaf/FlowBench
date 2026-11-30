@@ -22,8 +22,9 @@ return the checks after every edit. Errors are expected while you build; the goa
 1. `describe` the file, or `new_workflow` to start one: give it `description` and `input` (what the
    slash command takes, e.g. `{"name": "bug_report", "description": "The bug, in words"}`), so the
    Trigger already hands an artifact to the first step. `list_examples` / `get_example` for patterns.
-2. Add the **Library first**: `add_library_entry` for artifact types, scripts, skills, rules, then
-   agents (an agent's skills and rules must exist before it).
+2. Add the **Library first**: `add_library_entry` for artifact types, scripts, skills, rules,
+   plugins (outside tools such as Jira; credentials only as `${NAME}`), then agents (an agent's
+   skills, rules and plugins must exist before it).
 3. Add blocks with `add_step` (`connectFrom: "code.change"` wires it in the same call), wire the
    rest with `connect` (it creates a missing port, named after the artifact it carries, and says
    so in `did`), close retries with `set_loop`. A `doneWhen` judge may be named before you add it.

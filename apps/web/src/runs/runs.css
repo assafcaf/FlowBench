@@ -295,6 +295,52 @@
 .fb-ready .x-d { grid-column: 1; font: var(--text-caption); color: var(--fg-2); }
 .fb-ready .x-row > .fb-btn, .fb-ready .x-row > button { grid-column: 2; grid-row: 1 / span 2; }
 
+/* Message the run: talk to it at any time */
+.fb-rmsg { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-3) 0 var(--sp-4); }
+.fb-rmsg .x-l { font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-2); }
+.fb-rmsg .x-acts { display: flex; align-items: center; gap: var(--sp-2); justify-content: flex-end; flex-wrap: wrap; }
+.fb-rmsg .x-hint { flex: 1; min-width: 12em; font: var(--text-caption); color: var(--fg-2); }
+
+/* ───── Talk: a side conversation docked on the right of the run page ───── */
+.fb-run.has-talk { padding-right: calc(400px + var(--sp-8)); max-width: calc(880px + 400px); }
+.fb-run .fb-phead .x-count { color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.fb-needs .x-answers .x-talk { margin-left: auto; color: var(--fg-2); }
+.fb-talk { position: fixed; top: 0; right: 0; bottom: 0; z-index: 30; width: 400px; display: flex; flex-direction: column; background: var(--surface-panel); border-left: 1px solid var(--line); box-shadow: var(--shadow-float); }
+.fb-talk .x-head { display: flex; align-items: center; gap: var(--sp-2); padding: var(--sp-3) var(--sp-3) var(--sp-3) var(--sp-4); border-bottom: 1px solid var(--line); }
+.fb-talk .x-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.fb-talk .x-h { margin: 0; font: var(--text-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-talk .x-sub { font: var(--text-caption); color: var(--fg-2); }
+.fb-talk .x-others { display: flex; flex-direction: column; padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line); max-height: 132px; overflow: auto; }
+.fb-talk .x-other { display: flex; align-items: baseline; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: var(--text-caption); text-align: left; cursor: pointer; }
+.fb-talk .x-other:hover { background: var(--bg-hover); }
+.fb-talk .x-other:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.fb-talk .x-other .x-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-talk .x-other .x-a { color: var(--fg-3); white-space: nowrap; }
+.fb-talk .x-body { flex: 1; overflow: auto; padding: var(--sp-4); }
+.fb-talk .x-working { margin: var(--sp-2) 0 0; color: var(--fg-2); font: var(--text-caption); }
+.fb-tlines { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
+.fb-tlines .x-you { align-self: flex-end; margin-left: var(--sp-8); padding: var(--sp-2) var(--sp-3); background: var(--bg-selected); border-radius: var(--r-lg); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-tlines .is-you { display: flex; justify-content: flex-end; }
+.fb-tlines .x-said { display: flex; flex-direction: column; gap: var(--sp-2); }
+.fb-tlines .x-said .fb-md p:last-child { margin-bottom: 0; }
+.fb-tlines .x-tool, .fb-tlines .x-notice { display: flex; align-items: center; gap: var(--sp-1); font: var(--text-caption); color: var(--fg-2); }
+.fb-tprop, .fb-tperm { display: flex; flex-direction: column; gap: var(--sp-1h); padding: var(--sp-3); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: inset 3px 0 0 var(--needs-solid); }
+.fb-tprop.is-done { box-shadow: none; }
+.fb-tprop .x-k, .fb-tperm .x-k { font: var(--text-label); color: var(--fg-2); }
+.fb-tprop .x-t { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-tprop .x-row, .fb-tperm .x-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-1); }
+.fb-tprop .x-why { font: var(--text-caption); color: var(--fg-3); }
+.fb-tprop .x-done { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-caption); color: var(--fg-2); }
+.fb-tperm { margin-top: var(--sp-3); }
+.fb-tperm .x-tt { font-weight: var(--fw-medium); }
+.fb-tperm .x-detail { margin: 0; padding: var(--sp-2) var(--sp-3); background: var(--bg-sunken); border-radius: var(--r-md); font: var(--text-code); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+.fb-talk .x-compose { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3) var(--sp-4) var(--sp-4); border-top: 1px solid var(--line); }
+.fb-talk .x-acts { display: flex; align-items: center; gap: var(--sp-2); }
+.fb-talk .x-hint { flex: 1; font: var(--text-caption); color: var(--fg-3); }
+@media (max-width: 900px) {
+  .fb-run.has-talk { padding-right: var(--sp-8); }
+  .fb-talk { width: 100%; }
+}
 /* the transcript, one voice at a time: who spoke (by step) beside what they said */
 .fb-rtrans { display: flex; flex-direction: column; gap: var(--sp-3); }
 .fb-rtrans.is-split { display: grid; grid-template-columns: 208px minmax(0, 1fr); gap: var(--sp-5); align-items: start; }

@@ -12,10 +12,11 @@ import { readyRows, rowLine, workflowsOf } from '../../src/runs/RunsPage';
 import type { WorkflowFile } from '@flowbench/schema';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { stepTime } from '../../src/runs/RunPage';
-import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
-import { abandonRun, answerItem, launch, listFolders, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
+import { messageHint, stepTime } from '../../src/runs/RunPage';
+import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
+import { abandonRun, answerItem, launch, listFolders, messageRun, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
+import type { Talk } from '../../src/runs/api';
 import { runsBusy } from '../../vite.config';
 
 const summary = (o: Partial<RunSummary> = {}): RunSummary => ({
@@ -317,7 +318,8 @@ describe('NeedsCard view', () => {
       ['retry', true, false],
       ['abandon', false, true],
     ]);
-    expect(v.comment).toBe(false);
+    expect(v.comment).toBe(true); // an optional note goes with Retry
+    expect(v.commentLabel).toContain("Note for the retry");
   });
   it('a permission keeps the agent’s option names; reject is never the primary', () => {
     const p = gate({
@@ -421,7 +423,11 @@ describe('Run dialog', () => {
     expect(folderState(f({}), h)).toEqual({ icon: 'add', text: 'Not dressed · will dress', ok: true });
     expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' } }), h)).toMatchObject({ icon: 'check', text: 'Dressed with this harness', ok: true });
     expect(folderState(f({ harness: { name: 'feature', version: '0.0.9', hash: 'old' } }), h)).toMatchObject({ text: 'Dressed with 0.0.9 · will update', ok: true });
-    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you' } }), h)).toMatchObject({ ok: false, text: expect.stringContaining('Run r1 isn\'t finished') });
+    // unfinished runs here do not stop a new one (each run has its own worktree): the row says how many
+    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 2 } }), h)).toEqual({ icon: 'check', text: 'Dressed with this harness · 2 runs open here', ok: true });
+    expect(folderState(f({ open: { rid: 'x-r1', runId: 'r1', state: 'running', count: 1 } }), h)).toMatchObject({ text: 'Not dressed · will dress · 1 run open here', ok: true });
+    // a checkout left on a run's branch cannot take a dress commit
+    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · fix: check out your own branch there' });
     expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository · fix: run git init there' });
     expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x” · fix: remove it on Dress' });
     // dirty files are not a row state (Check names them)
@@ -502,5 +508,65 @@ describe('Ready to run', () => {
     expect(readyRows([folder({ harness: { name: 'other', version: '1' } })], doc)).toEqual([]);
     expect(readyRows([folder({ commands: [{ command: '/x', skill: 'x', workflow: 'gone', workflowName: 'Gone', inputs: [] }] })], doc)).toEqual([]);
     expect(readyRows([folder({})], undefined)).toEqual([]);
+  });
+  it('a repo with unfinished runs is still ready: Run starts another beside them, and the row counts them', () => {
+    const busy = folder({ open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 3 } });
+    expect(readyRows([busy], doc).map((r) => r.command)).toEqual(['/go']);
+    expect(openNote(busy)).toBe('3 runs open here');
+    expect(openNote(folder({}))).toBeUndefined();
+  });
+});
+
+describe('Message the run', () => {
+  it('says when the run reads it', () => {
+    expect(messageHint('running')).toContain('current turn ends');
+    expect(messageHint('needs-you')).toContain('reads it now');
+    expect(messageHint('stopped')).toContain('reads it now');
+  });
+  it('posts the text, and now only when asked', async () => {
+    const seen: Array<{ url: string; body: unknown }> = [];
+    const f = (async (url: string, init?: RequestInit) => {
+      seen.push({ url, body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify({ ok: true, sent: 'queued' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    expect(await messageRun('r 1', 'hi', false, f)).toBe('queued');
+    await messageRun('r1', 'stop that', true, f);
+    expect(seen[0]).toMatchObject({ url: expect.stringContaining('/r%201/message'), body: { text: 'hi' } });
+    expect(seen[1]!.body).toEqual({ text: 'stop that', now: true });
+  });
+});
+
+describe('Talk beside a run', () => {
+  const talk = (o: Partial<Talk> = {}) => ({ id: 'aaaaaaaa', rid: 'r1', title: 'Build halted', startedAt: '2026-11-30T09:00:00Z', ...o });
+  const halt = { id: 'h1', rid: 'r1', kind: 'halt' as const, key: 'main.build', step: 'Build', question: 'autocrlf', answers: [], show: [], since: '2026-11-30T09:00:00Z' };
+  it('opens the talk about the card, else the asked one, else a new one', async () => {
+    const { talkFor } = await import('../../src/runs/TalkPanel');
+    const ts = [talk({ id: 'a', about: 'h1' }), talk({ id: 'b' })];
+    expect(talkFor(ts, { about: 'h1' })?.id).toBe('a');
+    expect(talkFor(ts, { tid: 'b' })?.id).toBe('b');
+    expect(talkFor(ts, { about: 'h2' })).toBeUndefined();
+    expect(talkFor(ts, {})).toBeUndefined();
+  });
+  it('a proposal can be applied only when the run can take it', async () => {
+    const { proposalState } = await import('../../src/runs/TalkPanel');
+    const retry = { id: 'a1', do: 'retry' as const, text: 'go', label: 'Retry with this note' };
+    expect(proposalState(retry, talk(), { state: 'needs-you', items: [halt] })).toEqual({ can: true });
+    expect(proposalState(retry, talk(), { state: 'needs-you', items: [{ ...halt, answered: { answer: 'retry', label: 'Retry', at: 'x', by: 'you' } }] }).why).toBe('No step is halted now.');
+    expect(proposalState(retry, talk({ applied: { a1: { at: 'x' } } }), { state: 'needs-you', items: [halt] })).toEqual({ can: false, done: true });
+    expect(proposalState({ id: 'a2', do: 'resume', label: 'Resume' }, talk(), { state: 'running', items: [] }).can).toBe(false);
+    expect(proposalState({ id: 'a3', do: 'message', text: 'x', label: 'Send' }, talk(), { state: 'done', items: [] }).why).toBe('The run has finished.');
+  });
+  it('talk events update the open run view, newest talk first; lines append only once read', async () => {
+    const { reduceRuns, initialRuns } = await import('../../src/runs/store');
+    let s: RunsState = { ...initialRuns(), view: { rid: 'r1', lines: [], talks: [talk({ id: 'a', startedAt: '2026-11-30T08:00:00Z' })] } };
+    s = reduceRuns(s, { type: 'talk', rid: 'r1', talk: talk({ id: 'b', startedAt: '2026-11-30T09:00:00Z' }) });
+    expect(s.view!.talks!.map((t) => t.id)).toEqual(['b', 'a']);
+    const line = { at: '2026-11-30T09:01:00Z', kind: 'text' as const, text: 'hi' };
+    expect(reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line })).toBe(s);
+    s = { ...s, view: { ...s.view!, talkLines: { b: [] } } };
+    s = reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line });
+    s = reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line });
+    expect(s.view!.talkLines!.b).toHaveLength(1);
+    expect(parseEvent(JSON.stringify({ type: 'talk', rid: 'r1', talk: talk() }))?.type).toBe('talk');
   });
 });

@@ -2,7 +2,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compile } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
@@ -974,5 +974,111 @@ describe('waits (contract v5)', () => {
     commitFile(d, '.flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
     const id = start(d);
     expect(fb(d, 'run-start', 'ship', '--resume', id).lines).toEqual([`RESUME ${id}`]);
+  });
+});
+
+describe('runs with their own worktree (run-start --worktree)', () => {
+  const head = (d: string, rev = 'HEAD') => git(d, 'rev-parse', rev).out.trim();
+  /** run-start --new --worktree → [id, its worktree]. */
+  function startWt(d: string): [string, string] {
+    const r = fb(d, 'run-start', 'ship', '--new', '--worktree');
+    expect(r.code, r.err).toBe(0);
+    const id = r.last.match(/^RUN (\S+)$/)![1]!;
+    expect(r.lines).toEqual([`BRANCH flowbench/${id}`, expect.stringMatching(/^DIR /), `RUN ${id}`]);
+    const dir = resolve(r.lines[1]!.slice(4));
+    expect(dir).toBe(join(d, '.work/run-wt', id));
+    return [id, dir];
+  }
+
+  it('two runs at once: separate worktrees and branches, the main checkout untouched', () => {
+    const d = kitRepo();
+    const main = head(d);
+    // the main checkout's own uncommitted work does not stop a run that has its own worktree
+    writeFile(d, 'notes.txt', 'mine\n');
+    const [a, wa] = startWt(d);
+    const [b, wb] = startWt(d);
+    expect(a).not.toBe(b);
+    expect(branchOf(d)).toBe('main');
+    expect(branchOf(wa)).toBe(`flowbench/${a}`);
+    expect(branchOf(wb)).toBe(`flowbench/${b}`);
+    expect(head(wa)).toBe(main);
+    expect(runFile(d, a, 'run.env')).toContain(`worktree=.work/run-wt/${a}\n`);
+    expect(runFile(d, a, 'run.env')).toContain('base=main\n');
+    expect(existsSync(join(wa, 'notes.txt'))).toBe(false);
+    // state lives in the main checkout, read from anywhere
+    fb(wa, 'step', a, 'ship.spec', 'done');
+    fb(wb, 'step', b, 'ship.spec', 'start');
+    expect(fb(d, 'state', a).lines).toEqual(['STEP ship.spec done', `BRANCH flowbench/${a}`]);
+    expect(fb(d, 'state', b).lines).toEqual(['STEP ship.spec start', `BRANCH flowbench/${b}`]);
+    // commit goes to the run's own branch, from its worktree or from the main checkout
+    writeFile(wa, 'src/a.txt', 'a\n');
+    expect(fb(d, 'commit', a, 'work of a').last).toMatch(/^COMMITTED /);
+    writeFile(wb, 'src/b.txt', 'b\n');
+    expect(fb(wb, 'commit', b, 'work of b').last).toMatch(/^COMMITTED /);
+    expect(git(d, 'show', '--name-only', '--format=', `flowbench/${a}`).out.trim()).toBe('src/a.txt');
+    expect(git(d, 'show', '--name-only', '--format=', `flowbench/${b}`).out.trim()).toBe('src/b.txt');
+    expect(head(d)).toBe(main);
+    expect(git(d, 'status', '--porcelain').out.trim()).toBe('?? notes.txt');
+    // a check runs in the run's worktree against its lock
+    expect(fb(wa, 'check', a, 'ship.lint', 'say', '0', 'ok').last).toBe('VERDICT PASS ship.lint');
+  });
+
+  it('integrate inside a run worktree lands on that run\'s branch; item worktrees branch from it', () => {
+    const d = kitRepo();
+    const [id, wt] = startWt(d);
+    commitFile(wt, 'src/base.txt', 'run work\n');
+    git(wt, 'worktree', 'add', '-q', join(d, '.work/wt/x'), '-b', 'item-x');
+    const item = join(d, '.work/wt/x');
+    expect(readFileSync(join(item, 'src/base.txt'), 'utf8')).toBe('run work\n');
+    commitFile(item, 'src/x.txt', 'x\n');
+    const r = fb(wt, 'integrate', id, 'item-x');
+    expect(r.lines).toEqual(['INTEGRATED item-x', 'INTEGRATE OK 1']);
+    expect(readFileSync(join(wt, 'src/x.txt'), 'utf8')).toBe('x\n');
+    expect(branchOf(d)).toBe('main');
+    expect(existsSync(join(d, 'src/x.txt'))).toBe(false);
+    // from the main checkout it merges into the run's worktree too
+    commitFile(item, 'src/y.txt', 'y\n');
+    expect(fb(d, 'integrate', id, 'item-x').last).toBe('INTEGRATE OK 1');
+    expect(existsSync(join(wt, 'src/y.txt'))).toBe(true);
+    expect(existsSync(join(d, 'src/y.txt'))).toBe(false);
+  });
+
+  it('resume: --resume works from the main checkout and makes a removed worktree again; a plain run-start resumes only the run of the worktree it is in', () => {
+    const d = kitRepo();
+    const [a, wa] = startWt(d);
+    const [b] = startWt(d);
+    const r = fb(d, 'run-start', 'ship', '--resume', a);
+    expect(r.code, r.err).toBe(0);
+    expect(r.lines).toEqual([`BRANCH flowbench/${a}`, expect.stringMatching(/^DIR /), `RESUME ${a}`]);
+    expect(resolve(r.lines[1]!.slice(4))).toBe(wa);
+    expect(branchOf(d)).toBe('main');
+    expect(fb(wa, 'run-start', 'ship').last).toBe(`RESUME ${a}`);
+    expect(fb(wa, 'run-start', 'ship', '--resume', b).last).toBe(`RESUME ${b}`);
+    git(d, 'worktree', 'remove', '--force', wa);
+    expect(fb(d, 'commit', a, 'x').code).toBe(2); // the worktree is gone
+    expect(fb(d, 'run-start', 'ship', '--resume', a).last).toBe(`RESUME ${a}`);
+    expect(branchOf(wa)).toBe(`flowbench/${a}`);
+    // the main checkout's plain run-start does not pick up a run that has its own worktree
+    const plain = fb(d, 'run-start', 'ship');
+    expect(plain.last).toMatch(/^RUN /);
+    expect(plain.last).not.toBe(`RUN ${a}`);
+  });
+
+  it('a main checkout left on an old run\'s branch: a new run starts from the default branch, not from that run\'s work', () => {
+    const d = kitRepo();
+    const main = head(d, 'main');
+    const old = start(d);
+    expect(branchOf(d)).toBe(`flowbench/${old}`);
+    commitFile(d, 'src/old.txt', 'unmerged work of the old run\n');
+    const [id, wt] = startWt(d);
+    expect(head(wt)).toBe(main);
+    expect(existsSync(join(wt, 'src/old.txt'))).toBe(false);
+    expect(runFile(d, id, 'run.env')).toContain('base=main\n');
+    expect(branchOf(d)).toBe(`flowbench/${old}`);
+    // --worktree without --new never resumes the old run in the main checkout
+    const again = fb(d, 'run-start', 'ship', '--worktree');
+    expect(again.last).toMatch(/^RUN /);
+    expect(again.last).not.toBe(`RUN ${old}`);
+    expect(again.lines[1]).toMatch(/^DIR /);
   });
 });

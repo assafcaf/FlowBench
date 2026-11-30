@@ -1,11 +1,11 @@
 /** fb.sh dispatch (exec targets): a hand-made launcher calls a stub agent CLI on PATH. */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compile, targetOf } from '@flowbench/core';
 import { KIT } from '../src/index.js';
-import { FB, REPO_ROOT, cleanTemps, git, gitRepo, run, tempDir, writeFile } from './helpers.js';
+import { FB, REPO_ROOT, fromBash, cleanTemps, git, gitRepo, run, tempDir, writeFile } from './helpers.js';
 
 afterAll(cleanTemps);
 
@@ -151,6 +151,27 @@ describe('fb.sh dispatch', () => {
     expect(fbe(d, env, 'dispatch', id, 'ship.review', 'wt', JOB).last).toBe('REPORT review DONE');
     expect(sess(d, id, 'ship.review', 'branch').trim()).toBe(`flowbench/${id}-ship.review-1`);
     expect(existsSync(join(d, '.work/wt', id, 'ship.review-1'))).toBe(true);
+  });
+
+  it('in a run with its own worktree: agents work there, and a worktree agent branches from the run branch', () => {
+    const { d, env } = repo();
+    const r = fbe(d, env, 'run-start', 'ship', '--new', '--worktree');
+    expect(r.code, r.err).toBe(0);
+    const id = r.last.split(' ')[1]!;
+    const wt = join(d, '.work/run-wt', id);
+    writeFile(wt, 'src/run.txt', 'run work\n');
+    git(wt, 'add', '-A');
+    git(wt, 'commit', '-q', '-m', 'run work');
+    expect(fbe(wt, env, 'dispatch', id, 'ship.review', 'dev', JOB).last).toBe('REPORT review DONE wrote x');
+    expect(realpathSync(fromBash(sess(d, id, 'ship.review', 'seen.txt').split('\n')[0]!.split('|')[4]!))).toBe(realpathSync(wt));
+    expect(fbe(d, env, 'dispatch', id, 'ship.fix', 'wt', JOB).last).toBe('REPORT fix DONE');
+    const item = join(d, '.work/wt', id, 'ship.fix-1');
+    expect(sess(d, id, 'ship.fix', 'branch').trim()).toBe(`flowbench/${id}-ship.fix-1`);
+    expect(readFileSync(join(item, 'src/run.txt'), 'utf8')).toBe('run work\n');
+    git(item, 'commit', '-q', '--allow-empty', '-m', 'item');
+    expect(fbe(d, env, 'integrate', id, `flowbench/${id}-ship.fix-1`).last).toBe('INTEGRATE OK 1');
+    expect(git(wt, 'log', '-1', '--format=%s').out.trim()).toBe(`flowbench ${id}: integrate flowbench/${id}-ship.fix-1`);
+    expect(git(d, 'symbolic-ref', '--short', 'HEAD').out.trim()).toBe('main');
   });
 
   it('refuses an unknown agent, a job that is not the harness\'s, an edited launcher and a repo with no exec target', () => {

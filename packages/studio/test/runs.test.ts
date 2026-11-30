@@ -18,6 +18,8 @@ import {
   deriveRun,
   INTERRUPTED,
   parseLog,
+  parseActions,
+  runBrief,
   parseState,
   parseWait,
   promptLine1,
@@ -90,6 +92,8 @@ interface FakeFb {
   dir: () => string;
   preflight: string;
   runStart?: { code: number; stdout: string; stderr: string };
+  /** The folder each call ran in, beside `calls`. */
+  at: string[];
 }
 
 function makeFolder(name: string): string {
@@ -99,16 +103,19 @@ function makeFolder(name: string): string {
   return f;
 }
 
-function fakeFb(folder: string, runId = 'feature-20261130-070000'): FakeFb {
+/** With `worktree`, `run-start --worktree` makes `.work/run-wt/<id>` and prints its DIR line, as fb.sh does. */
+function fakeFb(folder: string, runId = 'feature-20261130-070000', o: { worktree?: boolean } = {}): FakeFb {
   const dir = join(folder, '.work', 'runs', runId);
   const log = (text: string) => writeFileSync(join(dir, 'log.md'), `${readFileSync(join(dir, 'log.md'), 'utf8')}- ${T0} ${text}\n`);
   const self: FakeFb = {
     calls: [],
+    at: [],
     state: [],
     dir: () => dir,
     preflight: 'ok    harness\nPREFLIGHT OK\n',
-    fb: async (_f, args, stdin) => {
+    fb: async (f, args, stdin) => {
       self.calls.push(args);
+      self.at.push(f);
       const ok = (stdout: string) => ({ code: 0, stdout, stderr: '' });
       switch (args[0]) {
         case 'preflight':
@@ -118,6 +125,12 @@ function fakeFb(folder: string, runId = 'feature-20261130-070000'): FakeFb {
           if (args.includes('--new')) {
             mkdirSync(dir, { recursive: true });
             writeFileSync(join(dir, 'log.md'), `# Run ${runId}\n\n- ${T0} run started (/feature) on branch flowbench/${runId} from HEAD\n`);
+            if (o.worktree && args.includes('--worktree')) {
+              const wt = join(folder, '.work', 'run-wt', runId);
+              mkdirSync(join(wt, '.flowbench'), { recursive: true });
+              writeFileSync(join(wt, '.flowbench', 'manifest.json'), JSON.stringify(MANIFEST));
+              return ok(`BRANCH flowbench/${runId}\nDIR ${wt}\nRUN ${runId}\n`);
+            }
             return ok(`BRANCH flowbench/${runId}\nRUN ${runId}\n`);
           }
           return ok(`BRANCH flowbench/${runId}\nRESUME ${runId}\n`);
@@ -166,6 +179,8 @@ interface TurnCtx {
 
 interface FakeAgent {
   newSessions: Array<{ mcpServers: unknown; _meta: unknown }>;
+  /** cwd and additionalDirectories of each new or resumed session. */
+  cwds: Array<{ cwd: string; extra?: string[] }>;
   resumed: Array<{ sessionId: string; _meta: unknown }>;
   prompts: ContentBlock[][];
   /** One behaviour per prompt, in order; the default just says "Ok." */
@@ -174,16 +189,18 @@ interface FakeAgent {
 }
 
 function fakeAgent(): FakeAgent {
-  const self: FakeAgent = { newSessions: [], resumed: [], prompts: [], turns: [], connect: undefined as never };
+  const self: FakeAgent = { newSessions: [], cwds: [], resumed: [], prompts: [], turns: [], connect: undefined as never };
   let cancel = { cancelled: false };
   const app = agentApp({ name: 'fake-claude' })
     .onRequest(methods.agent.initialize, () => ({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, systemPrompt: {} } }, authMethods: [] }))
     .onRequest(methods.agent.session.new, ({ params }) => {
       self.newSessions.push({ mcpServers: params.mcpServers, _meta: params._meta });
+      self.cwds.push({ cwd: params.cwd, ...(params.additionalDirectories ? { extra: params.additionalDirectories } : {}) });
       return { sessionId: `s${self.newSessions.length}` };
     })
     .onRequest(methods.agent.session.resume, ({ params }) => {
       self.resumed.push({ sessionId: params.sessionId, _meta: params._meta });
+      self.cwds.push({ cwd: params.cwd, ...(params.additionalDirectories ? { extra: params.additionalDirectories } : {}) });
       return {};
     })
     .onNotification(methods.agent.session.cancel, () => {
@@ -530,6 +547,34 @@ describe('runs over ACP', () => {
     await t.runs.answer(t.rid, h.id, 'retry');
     await t.runs.idle();
     expect(promptText(t.ag.prompts[1]).split('\n')[1]).toBe('The person chose Retry for the halt at main.design.');
+
+    // a Retry with a note carries it
+    const u = setup({ runId: 'feature-3' });
+    u.ag.turns.push(async () => writeWait(u.fake.dir(), 'main.design', { kind: 'halt', question: 'BLOCKED', answers: 'retry,abandon', since: T0 }));
+    await u.runs.start(u.folder, '/feature', { request: 'x' });
+    await u.runs.idle();
+    const h2 = (await u.runs.view(u.rid)).run.items[0]!;
+    await u.runs.answer(u.rid, h2.id, 'retry', 'I set core.autocrlf false');
+    await u.runs.idle();
+    expect(promptText(u.ag.prompts[1]).split('\n')[1]).toBe('The person chose Retry for the halt at main.design. Their note: "I set core.autocrlf false".');
+
+    // a message to an idle run starts a turn on the same session, with the message
+    expect(await u.runs.message(u.rid, 'Use LF line endings')).toBe('sent');
+    await u.runs.idle();
+    expect(promptText(u.ag.prompts[2])).toContain('The person sends the run a message: "Use LF line endings".');
+    expect((await u.runs.view(u.rid)).lines.some((l) => l.kind === 'you' && l.text === 'Use LF line endings')).toBe(true);
+    await expect(u.runs.message(u.rid, '  ')).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('a message to a working run waits for the turn, or cuts it short with now', async () => {
+    let release!: () => void;
+    s.ag.turns.push(() => new Promise<void>((r) => (release = r)));
+    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await s.runs.message(rid, 'first')).toBe('queued');
+    release();
+    await s.runs.idle();
+    expect(promptText(s.ag.prompts[1])).toContain('message: "first"');
   });
 
   it('a permission becomes an item, and answering it resolves the ACP request', async () => {
@@ -844,5 +889,181 @@ describe('the /runs routes', () => {
     const res = { statusCode: 0, setHeader: () => undefined, end: () => (code = res.statusCode) } as unknown as ServerResponse & { statusCode: number };
     await m({ url: '/__flowbench/claude/runs', method: 'GET', socket: { remoteAddress: '10.0.0.7' } } as unknown as IncomingMessage, res, () => undefined);
     expect(code).toBe(403);
+  });
+});
+
+/* ─────────────────────── runs side by side: one worktree each ─────────────────────── */
+
+describe('runs with their own worktree', () => {
+  const A = 'feature-20261130-070000';
+  const B = 'feature-20261130-070000-2';
+  /** Two runs of one folder: run-start --new gives A, then B; every other call goes to its run's fake. */
+  function twoRuns() {
+    const folder = makeFolder(`w${++n}`);
+    const fa = fakeFb(folder, A, { worktree: true });
+    const fbB = fakeFb(folder, B, { worktree: true });
+    let started = 0;
+    const calls: Array<{ at: string; args: string[] }> = [];
+    const fb: Fb = (f, args, stdin) => {
+      calls.push({ at: f, args });
+      if (args[0] === 'preflight') return fa.fb(f, args, stdin);
+      if (args[0] === 'run-start' && args.includes('--new')) return (started++ === 0 ? fa : fbB).fb(f, args, stdin);
+      return (args.includes(B) ? fbB : fa).fb(f, args, stdin);
+    };
+    const ag = fakeAgent();
+    const root = join(TMP, `root-w${n}`);
+    const runs = createRunManager({ root, readDirs: [folder], agent: () => ({ agent: claude }), fb, connect: ag.connect as never, refreshMs: 50, streams: new Set() });
+    return { folder, fa, fbB, fb, calls, ag, root, runs, wtA: join(folder, '.work', 'run-wt', A), wtB: join(folder, '.work', 'run-wt', B) };
+  }
+
+  it('two runs start in one repo and work at once, each turn in its own worktree', async () => {
+    const t = twoRuns();
+    let releaseA!: () => void;
+    const holdA = new Promise<void>((r) => (releaseA = r));
+    t.ag.turns.push(async (c) => {
+      await holdA;
+      await c.say('A asks.');
+    });
+    t.ag.turns.push(async (c) => {
+      await holdA;
+      await c.say('B asks.');
+    });
+    const ra = await t.runs.start(t.folder, '/feature', { request: 'a' });
+    await until(() => t.ag.prompts.length === 1);
+    // A's turn is still working: B starts all the same
+    const rb = await t.runs.start(t.folder, '/feature', { request: 'b' });
+    await until(() => t.ag.prompts.length === 2);
+    expect(t.runs.busyCount()).toBe(2);
+    expect(t.runs.isBusy(t.folder)).toBe(false);
+    releaseA();
+    await t.runs.idle();
+    expect(t.calls.filter((c) => c.args[0] === 'run-start' && c.args.includes('--new')).map((c) => c.args)).toEqual([
+      ['run-start', '/feature', '--new', '--worktree'],
+      ['run-start', '/feature', '--new', '--worktree'],
+    ]);
+    expect(t.ag.cwds.map((c) => c.cwd)).toEqual([t.wtA, t.wtB]);
+    // the repo stays readable: the run folder lives in its main checkout
+    expect(t.ag.cwds[0]!.extra).toEqual([t.folder]);
+    // put and state for each run go to its worktree; resume goes through the repo
+    expect(t.calls.find((c) => c.args[0] === 'put' && c.args[1] === B)!.at).toBe(t.wtB);
+    expect(t.calls.find((c) => c.args[0] === 'state' && c.args[1] === A)!.at).toBe(t.wtA);
+    expect(t.calls.find((c) => c.args[0] === 'run-start' && c.args.includes('--resume'))!.at).toBe(t.folder);
+    const va = (await t.runs.view(ra)).run;
+    const vb = (await t.runs.view(rb)).run;
+    expect([va.folder, va.dir, vb.folder, vb.dir]).toEqual([t.folder, t.wtA, t.folder, t.wtB]);
+    expect([va.state, vb.state]).toEqual(['needs-you', 'needs-you']);
+    expect(t.runs.openIn(t.folder)).toMatchObject({ count: 2 });
+    // a run's files are read from its worktree; its run folder from the repo
+    writeFileSync(join(t.wtA, 'notes.md'), 'from A');
+    expect(t.runs.file(ra, 'notes.md')).toBe('from A');
+    expect(() => t.runs.file(rb, 'notes.md')).toThrow(/no such file/);
+    expect(t.runs.file(ra, `.work/runs/${A}/request.md`)).toBe('a');
+  });
+
+  it('a record without dir (started before run worktrees) still runs in the repo, one turn there at a time', async () => {
+    const t = twoRuns();
+    t.ag.turns.push(async (c) => c.say('A asks.'));
+    const ra = await t.runs.start(t.folder, '/feature', { request: 'a' });
+    await t.runs.idle();
+    const file = join(t.root, '.flowbench', 'runs', `${ra}.json`);
+    const rec = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    delete rec.dir;
+    writeFileSync(file, JSON.stringify(rec));
+    const old = createRunManager({ root: t.root, readDirs: [t.folder], agent: () => ({ agent: claude }), fb: t.fb, connect: t.ag.connect as never, refreshMs: 50, streams: new Set() });
+    const v = (await old.view(ra)).run;
+    expect(v.dir).toBeUndefined();
+    t.ag.turns.push(async (c) => until(() => c.signal.cancelled, 5000));
+    await old.answer(ra, v.items[0]!.id, 'reply', 'go on');
+    await until(() => t.ag.prompts.length === 2);
+    expect(t.ag.cwds.at(-1)!.cwd).toBe(t.folder);
+    expect(old.isBusy(t.folder)).toBe(true);
+    await old.stop(ra);
+    await old.idle();
+    expect(old.isBusy(t.folder)).toBe(false);
+/* ─────────────────────────────── talks beside a run ─────────────────────────────── */
+
+describe('talks', () => {
+  it('splits proposed actions off a message; a retry or message needs text', () => {
+    let n = 0;
+    const r = parseActions('Set it.\nACTION retry: core.autocrlf is false now, build again\nACTION message:\nACTION resume', () => `a${++n}`);
+    expect(r.text).toBe('Set it.');
+    expect(r.actions).toEqual([
+      { id: 'a1', do: 'retry', text: 'core.autocrlf is false now, build again', label: 'Retry with this note' },
+      { id: 'a2', do: 'resume', label: 'Resume the run' },
+    ]);
+  });
+
+  it('a talk is its own session, told the run state, and its Retry goes through the halt', async () => {
+    const t = setup({ runId: 'feature-9' });
+    t.ag.turns.push(async () => writeWait(t.fake.dir(), 'main.design', { kind: 'halt', question: 'core.autocrlf is true', answers: 'retry,abandon', since: T0 }));
+    await t.runs.start(t.folder, '/feature', { request: 'x' });
+    await t.runs.idle();
+    const halt = (await t.runs.view(t.rid)).run.items[0]!;
+    expect(halt.kind).toBe('halt');
+
+    t.ag.turns.push(async (c) => {
+      await c.say('I can set it to false for this repo only.\nACTION retry: core.autocrlf is false now; build again');
+    });
+    const tid = await t.runs.talks.open(t.rid, 'How do I get past this?', halt.id);
+    await t.runs.idle();
+    // its own session, not the orchestrator's
+    expect(t.ag.newSessions.length).toBe(2);
+    const p = promptText(t.ag.prompts[1]);
+    expect(p).toContain('<run id="feature-9">');
+    expect(p).toContain('halt at');
+    expect(p).toContain('The person opened this talk about: halt');
+    expect(p).toContain('The person: How do I get past this?');
+    const g = t.runs.talks.get(t.rid, tid);
+    expect(g.talk).toMatchObject({ title: expect.stringContaining('halted'), about: halt.id });
+    expect(g.talk.working).toBeUndefined();
+    const said = g.lines.find((l) => l.kind === 'text')!;
+    expect(said.text).toBe('I can set it to false for this repo only.');
+    expect(said.actions?.[0]).toMatchObject({ do: 'retry' });
+
+    // a second "Talk about this" continues the same talk, on its session
+    const again = await t.runs.talks.open(t.rid, 'And then?', halt.id);
+    await t.runs.idle();
+    expect(again).toBe(tid);
+    expect(t.ag.resumed.some((x) => x.sessionId === 's2')).toBe(true);
+
+    // applying the proposal retries the halt with the note, like the card does
+    await t.runs.talks.apply(t.rid, tid, said.actions![0]!.id);
+    await t.runs.idle();
+    expect(promptText(t.ag.prompts.at(-1)).split('\n')[1]).toBe('The person chose Retry for the halt at main.design. Their note: "core.autocrlf is false now; build again".');
+    expect(t.runs.talks.get(t.rid, tid).talk.applied?.[said.actions![0]!.id]).toBeTruthy();
+    await expect(t.runs.talks.apply(t.rid, tid, said.actions![0]!.id)).rejects.toMatchObject({ status: 409 });
+    // a new talk is a new context
+    const other = await t.runs.talks.open(t.rid, 'What did it do so far?');
+    await t.runs.idle();
+    expect(other).not.toBe(tid);
+    expect(t.runs.talks.list(t.rid)).toHaveLength(2);
+  });
+
+  it('a command in a talk asks the person, with the command shown; reads do not', async () => {
+    const t = setup({ runId: 'feature-10' });
+    await t.runs.start(t.folder, '/feature', { request: 'x' });
+    await t.runs.idle();
+    let outcome: unknown;
+    t.ag.turns.push(async (c) => {
+      outcome = await c.ask('git config', { command: 'git config --local core.autocrlf false' });
+      await c.say('Done.');
+    });
+    const tid = await t.runs.talks.open(t.rid, 'Set autocrlf false');
+    await until(() => !!t.runs.talks.get(t.rid, tid).talk.permission);
+    expect(t.runs.talks.get(t.rid, tid).talk.permission).toMatchObject({ title: 'git config', detail: 'git config --local core.autocrlf false' });
+    // the talk's permission is not a run item
+    expect((await t.runs.view(t.rid)).run.items.some((i) => i.kind === 'permission')).toBe(false);
+    t.runs.talks.permission(t.rid, tid, 'once');
+    await t.runs.idle();
+    expect(outcome).toEqual({ outcome: 'selected', optionId: 'once' });
+    expect(t.runs.talks.get(t.rid, tid).talk.permission).toBeUndefined();
+  });
+
+  it('the brief names the open waits and the orchestrator\'s last lines', () => {
+    const v = { workflow: 'Feature', command: '/feature', state: 'needs-you', current: 'Build', steps: [{ key: 'main.build', name: 'Build', kind: 'agent', depth: 0, status: 'start', waiting: true }], items: [{ id: 'i', rid: 'r', kind: 'halt', key: 'main.build', step: 'Build', question: 'autocrlf', answers: [], show: [], since: T0 }], files: [] } as never;
+    const b = runBrief({ runId: 'f-1', folder: '/x' }, v, [{ at: T0, kind: 'text', text: 'Halting: autocrlf' }]);
+    expect(b).toContain('- main.build (Build): waiting on the person');
+    expect(b).toContain('- halt at Build: autocrlf');
+    expect(b).toContain('Orchestrator: Halting: autocrlf');
   });
 });

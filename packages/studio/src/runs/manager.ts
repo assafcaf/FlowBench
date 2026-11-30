@@ -17,8 +17,9 @@ import { allLanes, diskLanes, endLanes, foldCall, readOutputs } from './activity
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
 import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
+import { createTalks } from './talks.js';
 import { gitInfo } from './git.js';
-import type { FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
+import type { Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
 
 export type { FolderInfo };
 
@@ -43,7 +44,9 @@ export const promptLine1 = (runId: string, skill: string): string =>
 export const LINE2 = {
   first: 'Its input is written.',
   gate: (key: string, decision: string, comment?: string) => `The person answered the gate ${key}: ${decision}.${comment ? ` Their comment: "${comment}".` : ''}`,
-  retry: (key: string) => `The person chose Retry for the halt at ${key}.`,
+  retry: (key: string, comment?: string) => `The person chose Retry for the halt at ${key}.${comment ? ` Their note: "${comment}".` : ''}`,
+  /** A message the person sends the run at any time (not an answer to a gate unless it says so). */
+  message: (text: string) => `The person sends the run a message: "${text}". Act on it if it asks for something (it may tell you how to get past a halt), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
   reply: (text: string) => `The person replies: ${text}`,
   resume: 'Resume it.',
 };
@@ -142,12 +145,29 @@ function readManifest(folder: string): Manifest | undefined {
 
 const FINISHED = new Set(['done', 'failed', 'abandoned']);
 
+/** The run's checkout: its own worktree (`dir`, set by launches since run worktrees), else the repo (older records). */
+export const dirOf = (r: Pick<RunRecord, 'folder' | 'dir'>): string => r.dir ?? r.folder;
+
+/** Where fb.sh runs for a run: its worktree while it exists, else the repo (fb.sh finds the run there too). */
+const fbAt = (r: RunRecord): string => (r.dir && existsSync(r.dir) ? r.dir : r.folder);
+
+/** A run that works in the repo's own checkout (started before run worktrees): one turn per repo at a time. */
+const inRepo = (r: RunRecord): boolean => !r.dir || r.dir === r.folder;
+
 /** The orchestrator skill of the run's workflow (manifest.workflows[].skill, which takes the run id), not the entry skill. */
 const skillOf = (r: RunRecord): string => readManifest(r.folder)?.workflows.find((w) => w.id === r.workflowId)?.skill || r.skill;
 
 const EMPTY: Manifest = { workflows: [], entries: [] } as unknown as Manifest;
 
 export const MAX_LIST = 500;
+
+/** The run worktree fb.sh named on its `DIR` line, when it is inside the repo; else where fb.sh makes it. */
+export function runWorktree(folder: string, runId: string, said?: string): string {
+  const want = join(folder, '.work', 'run-wt', runId);
+  if (!said) return existsSync(want) ? want : folder;
+  const real = realPath(said);
+  return existsSync(real) && inside(realPath(folder), real) ? real : existsSync(want) ? want : folder;
+}
 
 /** The files under `abs` (recursive, sorted), repo-relative to `root`; .git and links that leave the folder left out. */
 export function listFolder(root: string, abs: string): FileListing['files'] {
@@ -184,7 +204,9 @@ export function createRunManager(o: RunManagerOptions) {
   const streams = o.streams ?? (globalThis.__flowbenchRunStreams ??= new Set());
   const records = new Map<string, RunRecord>();
   const lives = new Map<string, Live>();
-  /** folder → rid of the run whose turn holds its checkout. */
+  /** folder → rid of the run whose turn holds the repo's own checkout (a run without its own
+   *  worktree), or '' while a launch dresses and commits there or a run starts. Runs with their own
+   *  worktree never take it: their turns are one per run (`lives`). */
   const busy = new Map<string, string>();
   const views = new Map<string, RunView>();
   const lastSent = new Map<string, string>();
@@ -242,18 +264,23 @@ export function createRunManager(o: RunManagerOptions) {
     return readDirs().find((d) => inside(d, real) && inside(real, d));
   };
 
-  /** The folders a run may use; with `project`, its recent repos first (marked `recent`). */
-  /** The unfinished run in a folder (running, needing you or stopped), newest first; finished runs and launches in flight don't count. */
-  function openIn(folder: string): { rid: string; runId: string; state: RunState } | undefined {
+  /** The unfinished runs in a folder (running, needing you or stopped): the newest and how many; finished runs and launches in flight don't count. */
+  function openIn(folder: string): { rid: string; runId: string; state: RunState; count: number } | undefined {
     init();
     for (const r of store.list()) if (!records.has(r.rid)) records.set(r.rid, r);
     const mine = [...records.values()].filter((r) => r.folder === folder).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    let first: { rid: string; runId: string; state: RunState } | undefined;
+    let count = 0;
     for (const r of mine) {
       const state: RunState = views.get(r.rid)?.state ?? (r.endedAt ? 'done' : 'running');
-      if (!FINISHED.has(state)) return { rid: r.rid, runId: r.runId, state };
+      if (FINISHED.has(state)) continue;
+      first ??= { rid: r.rid, runId: r.runId, state };
+      count++;
     }
-    return undefined;
+    return first ? { ...first, count } : undefined;
   }
+
+  /** The folders a run may use; with `project`, its recent repos first (marked `recent`). */
 
   function folders(project?: string): FolderInfo[] {
     const dirs = readDirs();
@@ -303,7 +330,7 @@ export function createRunManager(o: RunManagerOptions) {
 
   async function doRefresh(rid: string): Promise<RunView> {
     const first = rec(rid);
-    const st = await fb(first.folder, ['state', first.runId]);
+    const st = await fb(fbAt(first), ['state', first.runId]);
     const r = rec(rid); // after the await: answers given meanwhile are in it
     const m = readManifest(r.folder) ?? EMPTY;
     const fbState = parseState(st.code === 0 ? st.stdout : '');
@@ -319,6 +346,7 @@ export function createRunManager(o: RunManagerOptions) {
       runId: r.runId,
       folder: r.folder,
       folderName: basename(r.folder),
+      ...(r.dir && r.dir !== r.folder ? { dir: r.dir } : {}),
       command: r.command,
       workflow: wf?.name ?? r.workflowId,
       ...(d.branch ? { branch: d.branch } : {}),
@@ -353,16 +381,16 @@ export function createRunManager(o: RunManagerOptions) {
     return view;
   }
 
-  /** Start a turn of `rid` (at most one per folder). `before` runs once the folder is free. */
+  /** Start a turn of `rid` (one per run; one per repo for a run without its own worktree). `before` runs once it may start. */
   function startTurn(rid: string, line2: string, before?: (r: RunRecord) => void): Live {
     const r = rec(rid);
-    const holder = busy.get(r.folder);
-    if (holder === rid || lives.has(rid)) throw new RunError(409, 'This run is working already.');
-    // has(), not the holder's truth: a run that is starting holds the folder with ''.
-    if (busy.has(r.folder)) throw new RunError(409, `Another run is working in ${basename(r.folder)}. Wait for it or stop it.`);
+    const holds = inRepo(r);
+    if (lives.has(rid) || (holds && busy.get(r.folder) === rid)) throw new RunError(409, 'This run is working already.');
+    // has(), not the holder's truth: a launch or a run that is starting holds the folder with ''.
+    if (holds && busy.has(r.folder)) throw new RunError(409, `Another run is working in ${basename(r.folder)}. Wait for it or stop it.`);
     const agent = agentOf(r.agent);
     if (!agent?.runMeta) throw new RunError(400, NEEDS_CLAUDE);
-    busy.set(r.folder, rid);
+    if (holds) busy.set(r.folder, rid);
     globalThis.__flowbenchBusy = (globalThis.__flowbenchBusy ?? 0) + 1;
     before?.(r);
     r.turn = { startedAt: now() };
@@ -372,7 +400,7 @@ export function createRunManager(o: RunManagerOptions) {
     const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', sub: new Map(), acp: new Map(), resolvers: new Map() };
     lives.set(rid, live);
     live.finished = runTurnBody(rid, agent, live, line2).finally(() => {
-      busy.delete(r.folder);
+      if (holds && busy.get(r.folder) === rid) busy.delete(r.folder);
       lives.delete(rid);
       globalThis.__flowbenchBusy = Math.max(0, (globalThis.__flowbenchBusy ?? 1) - 1);
       if (live.pending) {
@@ -419,6 +447,7 @@ export function createRunManager(o: RunManagerOptions) {
       for (const p of [...live.sub.keys()]) flushSub(p);
     };
     try {
+      // from the repo: fb.sh makes a removed run worktree again there
       const rs = await fb(r.folder, ['run-start', r.command, '--resume', r.runId]);
       if (rs.code !== 0 || !/^RESUME \S+/m.test(rs.stdout)) {
         const x = rec(rid);
@@ -523,8 +552,9 @@ export function createRunManager(o: RunManagerOptions) {
       await runAcpTurn({
         agent,
         ...(r.model ? { model: r.model } : {}),
-        cwd: r.folder,
-        readDirs: [r.folder],
+        cwd: dirOf(r),
+        // the repo too: the run folder (.work/runs/<id>/, fb.sh path) lives in its main checkout
+        readDirs: [...new Set([dirOf(r), r.folder])],
         instructions: INSTRUCTIONS,
         prompt,
         ...(r.sessionId && r.sessionKey ? { resume: { sessionId: r.sessionId, key: r.sessionKey } } : {}),
@@ -605,7 +635,7 @@ export function createRunManager(o: RunManagerOptions) {
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.rid.localeCompare(a.rid));
   }
 
-  /** Hold a folder while a launch dresses it, so no run starts there meanwhile. */
+  /** Hold a folder while a launch dresses and commits it, so no run starts or works in its checkout meanwhile. */
   function hold(folder: string): () => void {
     if (busy.has(folder)) throw new RunError(409, `Another run is working in ${basename(folder)}. Wait for it or stop it.`);
     busy.set(folder, '');
@@ -635,19 +665,22 @@ export function createRunManager(o: RunManagerOptions) {
       busy.set(dir, '');
     }
     let runId: string;
+    let runDir = dir;
     try {
       const pre = launch.preflighted ? undefined : await fb(dir, ['preflight']);
       if (pre && /^PREFLIGHT FAILED/.test(lastLine(pre.stdout))) throw new RunError(409, 'The harness check failed. Fix what it names, then start again.', pre.stdout + pre.stderr);
-      const rs = await fb(dir, ['run-start', entry.command, '--new']);
+      // each run gets its own worktree (.work/run-wt/<id>) on its own branch, so runs go side by side
+      const rs = await fb(dir, ['run-start', entry.command, '--new', '--worktree']);
       const id = rs.stdout.match(/^RUN (\S+)$/m)?.[1];
       if (!id) {
         const msg = fbMessage(rs.stderr) || fbMessage(rs.stdout);
         throw new RunError(409, /uncommitted change/.test(rs.stderr) ? 'Commit or stash your changes first: a run starts on its own branch.' : msg || 'The run could not start.', rs.stderr || rs.stdout);
       }
       runId = id;
+      runDir = runWorktree(dir, id, rs.stdout.match(/^DIR (.+)$/m)?.[1]?.trim());
       for (const p of ports) {
         const rel = (p.path ?? `${p.port}.md`).replaceAll('{run}', id);
-        const put = await fb(dir, ['put', id, rel], String(inputs[p.port]));
+        const put = await fb(runDir, ['put', id, rel], String(inputs[p.port]));
         if (put.code !== 0) throw new RunError(409, fbMessage(put.stderr) || `Could not write ${rel}.`, put.stderr);
       }
     } finally {
@@ -660,6 +693,7 @@ export function createRunManager(o: RunManagerOptions) {
       rid,
       runId,
       folder: dir,
+      dir: runDir,
       command: entry.command,
       skill,
       workflowId: entry.workflow,
@@ -677,9 +711,9 @@ export function createRunManager(o: RunManagerOptions) {
     return rid;
   }
 
-  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[] }> {
+  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[]; talks: Talk[] }> {
     rec(rid);
-    return { run: await refresh(rid), lines: store.lines(rid) };
+    return { run: await refresh(rid), lines: store.lines(rid), talks: talks.list(rid) };
   }
 
   async function answer(rid: string, itemIdArg: string, ans: string, comment?: string): Promise<void> {
@@ -717,7 +751,7 @@ export function createRunManager(o: RunManagerOptions) {
       line(rid, { kind: 'you', text: you });
       return;
     }
-    const line2 = it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '') : LINE2.reply(text);
+    const line2 = it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '', text || undefined) : LINE2.reply(text);
     const live = lives.get(rid);
     if (live) {
       // The turn that asked is still ending: the answer goes with the next turn, and stays in the
@@ -728,6 +762,33 @@ export function createRunManager(o: RunManagerOptions) {
     } else startTurn(rid, line2, mark);
     line(rid, { kind: 'you', text: you });
     await refresh(rid);
+  }
+
+  /**
+   * A message from the person to the run's orchestrator session, at any time. Idle (needs you,
+   * stopped): it starts a turn now. Working: it goes with the next turn, or with `now` the turn is
+   * cut short and the next one carries it (the session keeps its context either way).
+   */
+  async function message(rid: string, textArg: unknown, nowArg?: unknown): Promise<'sent' | 'queued' | 'interrupted'> {
+    const text = typeof textArg === 'string' ? textArg.trim() : '';
+    if (!text) throw new RunError(400, 'Write a message.');
+    const v = await refresh(rid);
+    if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
+    const line2 = LINE2.message(text);
+    const live = lives.get(rid);
+    if (live) {
+      live.pending = live.pending ? `${live.pending}\n${line2}` : line2;
+      line(rid, { kind: 'you', text });
+      if (nowArg === true) {
+        live.abort.abort();
+        return 'interrupted';
+      }
+      return 'queued';
+    }
+    const r = rec(rid);
+    startTurn(rid, r.pending ? `${r.pending}\n${line2}` : line2);
+    line(rid, { kind: 'you', text });
+    return 'sent';
   }
 
   async function stop(rid: string): Promise<void> {
@@ -766,7 +827,7 @@ export function createRunManager(o: RunManagerOptions) {
       live.abort.abort();
       await live.finished;
     }
-    const res = await fb(r.folder, ['abandon', r.runId, why]);
+    const res = await fb(fbAt(r), ['abandon', r.runId, why]);
     if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The run could not be abandoned.', res.stderr);
     const x = rec(rid);
     before?.(x);
@@ -776,14 +837,18 @@ export function createRunManager(o: RunManagerOptions) {
     await refresh(rid);
   }
 
-  /** A file inside the run's folder as text, or a folder inside it as a listing (design §3.4). */
+  /** A file inside the run's checkout as text, or a folder inside it as a listing (design §3.4). The
+   *  run folder (`.work/…`) lives in the repo's main checkout, so a `.work/` path the run's worktree
+   *  does not have is read from there. */
   function file(rid: string, path: unknown): string | FileListing {
     const r = rec(rid);
     if (typeof path !== 'string' || !path || isAbsolute(path) || /^[A-Za-z]:/.test(path) || path.split(/[\\/]/).some((p) => p === '..' || p.toLowerCase() === '.git')) {
       throw new RunError(400, 'Give a path inside the folder (no "..", not absolute, not under .git).');
     }
-    const root = realPath(r.folder);
-    const abs = realPath(join(r.folder, path));
+    let base = dirOf(r);
+    if (base !== r.folder && (!existsSync(base) || (/^\.work[\\/]/.test(path) && !existsSync(join(base, path))))) base = r.folder;
+    const root = realPath(base);
+    const abs = realPath(join(base, path));
     if (!inside(root, abs)) throw new RunError(400, 'That file is outside the folder.');
     if (!existsSync(abs)) throw new RunError(404, 'There is no such file.');
     const st = statSync(abs);
@@ -799,10 +864,25 @@ export function createRunManager(o: RunManagerOptions) {
     return buf.toString('utf8');
   }
 
+  const talks = createTalks({
+    store,
+    rec,
+    save,
+    refresh,
+    send,
+    lines: (rid) => store.lines(rid),
+    answer,
+    message: (rid, text) => message(rid, text),
+    resume,
+    ...(o.connect ? { connect: o.connect } : {}),
+  });
+
   return {
     init,
     known,
+    talks,
     hold,
+    /** A launch or a run without its own worktree is working in the folder's checkout. */
     isBusy: (folder: string) => busy.has(folder),
     openIn,
     /** Send an event to every stream (launch progress). */
@@ -817,6 +897,7 @@ export function createRunManager(o: RunManagerOptions) {
     answer,
     stop,
     resume,
+    message,
     abandon,
     file,
     refresh,
@@ -826,7 +907,7 @@ export function createRunManager(o: RunManagerOptions) {
     },
     /** Resolves when no turn is in flight (tests). */
     async idle(): Promise<void> {
-      while (lives.size) await Promise.all([...lives.values()].map((l) => l.finished));
+      while (lives.size || talks.busy()) await Promise.all([...[...lives.values()].map((l) => l.finished), talks.idle()]);
       await Promise.all([...chains.values()]);
     },
     busyCount: () => lives.size,

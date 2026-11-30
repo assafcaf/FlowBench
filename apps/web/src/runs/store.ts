@@ -6,7 +6,7 @@
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { STREAM, getRun, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type TranscriptLine } from './api';
+import { STREAM, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
 import { createNotifier, notificationPermission, systemNotify, type Notifier } from './notify';
 
 export interface RunPageView {
@@ -16,6 +16,10 @@ export interface RunPageView {
   error?: string;
   /** The newest thing heard about this run (a line, a summary, the fetch). */
   lastEventAt?: string;
+  /** Side talks about this run, most recent first. */
+  talks?: Talk[];
+  /** The lines of the talks read so far (the open one), per talk id. */
+  talkLines?: Record<string, TalkLine[]>;
 }
 
 export interface RunsState {
@@ -61,7 +65,27 @@ export function reduceRuns(s: RunsState, e: RunEvent): RunsState {
   if (e.type === 'launch') return { ...s, launches: { ...s.launches, [e.token]: mergeStep(s.launches[e.token], e.step) } };
   if (s.view?.rid !== e.rid) return s;
   if (e.type === 'activity') return s.view.run ? { ...s, view: { ...s.view, run: { ...s.view.run, steps: e.steps, lanes: e.lanes } } } : s;
+  if (e.type === 'talk') return { ...s, view: { ...s.view, talks: upsertTalk(s.view.talks ?? [], e.talk) } };
+  if (e.type === 'talkline') {
+    const have = s.view.talkLines?.[e.tid];
+    if (!have) return s; // not read yet: the fetch brings it
+    if (have.some((l) => l.at === e.line.at && l.kind === e.line.kind && l.text === e.line.text)) return s;
+    return { ...s, view: { ...s.view, talkLines: { ...s.view.talkLines, [e.tid]: [...have, e.line] } } };
+  }
   return { ...s, view: { ...s.view, lines: [...s.view.lines, e.line], lastEventAt: later(s.view.lastEventAt, e.line.at) } };
+}
+
+/** A talk's newest view replaces the old one; most recent first. */
+export const upsertTalk = (talks: Talk[], t: Talk): Talk[] =>
+  [t, ...talks.filter((x) => x.id !== t.id)].sort((a, b) => (b.lastAt ?? b.startedAt).localeCompare(a.lastAt ?? a.startedAt));
+
+/** Reads one talk's lines into the view (the stream appends to them after). */
+export async function loadTalk(rid: string, tid: string): Promise<void> {
+  const st = runsStore();
+  const { talk, lines } = await getTalk(rid, tid);
+  const v = st.getState().view;
+  if (v?.rid !== rid) return;
+  st.setState({ view: { ...v, talks: upsertTalk(v.talks ?? [], talk), talkLines: { ...v.talkLines, [tid]: lines } } });
 }
 
 /** What the sidebar badge counts: open items only (no badge at 0). */
@@ -141,14 +165,15 @@ export async function loadView(rid: string): Promise<void> {
   if (st.getState().view?.rid !== rid) st.setState({ view: { rid, lines: [] } });
   const n = ++viewing;
   try {
-    const { run, lines } = await getRun(rid);
+    const { run, lines, talks } = await getRun(rid);
     if (n !== viewing || st.getState().view?.rid !== rid) return;
     const last = [run.lastEventAt, lines[lines.length - 1]?.at].filter((x): x is string => !!x).reduce<string | undefined>((a, b) => later(a, b), undefined);
     const open = openOf(run.items);
     const items = { ...st.getState().items };
     if (open.length) items[rid] = open;
     else delete items[rid];
-    st.setState({ view: { rid, run, lines, ...(last ? { lastEventAt: last } : {}) }, items });
+    const prev = st.getState().view;
+    st.setState({ view: { rid, run, lines, ...(last ? { lastEventAt: last } : {}), talks: talks ?? prev?.talks ?? [], ...(prev?.talkLines ? { talkLines: prev.talkLines } : {}) }, items });
     notifier?.seen(run.items);
   } catch (e) {
     if (n !== viewing || st.getState().view?.rid !== rid) return;

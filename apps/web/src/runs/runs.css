@@ -157,12 +157,7 @@
 .fb-rfolder li { display: flex; align-items: baseline; gap: var(--sp-2); }
 .fb-rfolder .fb-link { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-body); color: var(--fg); }
 .fb-rfolder .x-s { font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.fb-needs .x-inline { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); margin: 0; }
-.fb-needs .x-ev { align-self: stretch; padding: var(--sp-3) var(--sp-4); background: var(--bg-sunken); border-radius: var(--r-md); overflow-wrap: anywhere; }
-.fb-needs .x-ev .fb-md > :first-child { margin-top: 0; }
-.fb-needs .x-ev .fb-md > :last-child { margin-bottom: 0; }
-.fb-needs .x-ev .x-pre { margin: 0; font: var(--text-code); white-space: pre-wrap; }
-.fb-needs .x-ev.is-folded { max-height: 30em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, black 75%, transparent); mask-image: linear-gradient(to bottom, black 75%, transparent); }
+.fb-needs .x-open { font-weight: var(--fw-medium); }
 
 /* ───── the run's graph (design-2 §3): the hero, its summary line, the selected block ───── */
 .fb-rgraph { display: flex; flex-direction: column; gap: var(--sp-3); margin: 0 0 var(--sp-6); }

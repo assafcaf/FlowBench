@@ -89,6 +89,10 @@ export async function runsRoute(
       json(res, 200, { ok: true, rid: await runs.start(String(b.folder ?? ''), String(b.command ?? ''), inputs) });
       return true;
     }
+    if (launcher && rest === '/folders/fix' && method === 'POST') {
+      json(res, 200, launcher.fixFolder(await body()));
+      return true;
+    }
     if (launcher && rest === '/launch/plan' && method === 'POST') {
       json(res, 200, { ok: true, plan: launcher.plan(await body()) });
       return true;

@@ -4,7 +4,7 @@
  * small fake, and the ACP agent is an in-process one that just ends its turn.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { agent as agentApp, methods, type ClientApp } from '@agentclientprotocol/sdk';
@@ -315,6 +315,41 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(p.ok).toBe(false);
     expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: `${basename(d)} is on the run branch flowbench/feature-20261101-090000`, fix: expect.stringContaining('git checkout main') });
     expect(stage(p, 'commit').state).toBe('todo');
+  });
+
+  it('the dialog\'s fix switches a clean checkout off a run branch; the run branch stays', () => {
+    const d = repo();
+    sh(d, 'checkout', '-q', '-b', 'flowbench/feature-20261101-090000');
+    const { launcher, runs } = setup([d]);
+    expect(runs.folders('p1')[0]!.git).toMatchObject({ branch: 'flowbench/feature-20261101-090000', base: 'main' });
+    writeFileSync(join(d, 'b.ts'), 'y\n');
+    expect(() => launcher.fixFolder({ folder: d, action: 'switch' })).toThrow(/uncommitted change/);
+    rmSync(join(d, 'b.ts'));
+    expect(launcher.fixFolder({ folder: d, action: 'switch' })).toMatchObject({ ok: true, text: expect.stringContaining('is on main') });
+    expect(sh(d, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
+    expect(sh(d, 'branch', '--list', 'flowbench/*').trim()).toBe('flowbench/feature-20261101-090000');
+    expect(launcher.plan(body(d)).ok).toBe(true);
+    expect(() => launcher.fixFolder({ folder: d, action: 'switch' })).toThrow(/not on a run branch/);
+    expect(() => launcher.fixFolder({ folder: '/nowhere', action: 'switch' })).toThrow(/not open/);
+  });
+
+  it('the dialog\'s fix removes another harness and commits that, so this one can dress', async () => {
+    const d = repo();
+    const { runs, launcher } = setup([d]);
+    const other = { ...MINI, harness: { ...MINI.harness, name: 'other' } } as WorkflowFile;
+    const first = launcher.plan(body(d, other));
+    expect((await launcher.launch({ token: first.token, inputs: { request: 'x' } })).ok).toBe(true);
+    await runs.idle();
+    const blocked = launcher.plan(body(d));
+    expect(stage(blocked, 'check')).toMatchObject({ state: 'failed', text: 'Dressed with another harness "other"' });
+    const before = Number(sh(d, 'rev-list', '--count', 'HEAD').trim());
+    expect(launcher.fixFolder({ folder: d, action: 'undress' })).toMatchObject({ ok: true, text: expect.stringContaining('Removed other') });
+    expect(Number(sh(d, 'rev-list', '--count', 'HEAD').trim())).toBe(before + 1);
+    expect(sh(d, 'log', '-1', '--format=%s').trim()).toMatch(/^Remove harness other /);
+    expect(sh(d, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(d, '.flowbench', 'lock.json'))).toBe(false);
+    expect(launcher.plan(body(d)).ok).toBe(true);
+    expect(() => launcher.fixFolder({ folder: d, action: 'undress' })).toThrow(/not dressed/);
   });
 
   it('answers 409 with a new plan when the repo changed since the plan', async () => {

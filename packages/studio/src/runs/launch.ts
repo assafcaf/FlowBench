@@ -8,11 +8,11 @@
  */
 import { createHash } from 'node:crypto';
 import { basename } from 'node:path';
-import { LOCK_PATH, baseCopies, basePath, compile, lockChanged, planDress, planIsNoop, resolveTargets, validate } from '@flowbench/core';
+import { LOCK_PATH, baseCopies, basePath, compile, lockChanged, planDress, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
-import { commitPaths, defaultBranch, gitInfo, isRunBranch, type GitInfo } from './git.js';
+import { commitPaths, defaultBranch, git, gitInfo, isRunBranch, type GitInfo } from './git.js';
 import { NEEDS_CLAUDE, RunError, type RunManager } from './manager.js';
 import type { LaunchPlan, LaunchStage, LaunchStep } from './types.js';
 
@@ -307,7 +307,56 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     }
   }
 
-  return { plan, launch };
+  /**
+   * The two fixes the Run dialog offers on a repo row, so a blocked repo is one press from usable:
+   * `switch` checks out the repo's default branch when the checkout sits on an old run's branch
+   * (the run branch stays as it is); `undress` removes the other harness and commits that, so the
+   * next Run dresses with this one. Both need a clean checkout no run is working in.
+   */
+  function fixFolder(b: Record<string, unknown>): { ok: true; text: string } {
+    runs.init();
+    const dir = runs.known(typeof b.folder === 'string' ? b.folder : '');
+    if (!dir) throw new RunError(400, 'That folder is not open to FlowBench.');
+    const action = b.action;
+    if (action !== 'switch' && action !== 'undress') throw new RunError(400, 'Send action switch or undress.');
+    const g = gitInfo(dir);
+    if (!g.repo) throw new RunError(409, 'Not a git repository.');
+    if (runs.isBusy(dir)) throw new RunError(409, `A run is working in ${basename(dir)}'s checkout. Wait for it or stop it first.`);
+    if (g.dirty.length) throw new RunError(409, `${basename(dir)} has ${plural(g.dirty.length, 'uncommitted change')} (${listed(g.dirty)}). Commit or stash them first.`);
+    const release = runs.hold(dir);
+    try {
+      if (action === 'switch') {
+        if (!isRunBranch(g.branch)) throw new RunError(409, `${basename(dir)} is on ${g.branch ?? 'no branch'}, not on a run branch.`);
+        const base = defaultBranch(dir);
+        if (!base) throw new RunError(409, 'This repo has no main or master branch. Check out your branch by hand.');
+        const r = git(dir, ['checkout', '-q', base]);
+        if (r.code !== 0) throw Object.assign(new RunError(409, `git checkout ${base} failed.`), { output: (r.stderr || r.stdout).trim() });
+        return { ok: true, text: `${basename(dir)} is on ${base}. ${g.branch} is kept.` };
+      }
+      if (isRunBranch(g.branch)) throw new RunError(409, `${basename(dir)} is on the run branch ${g.branch}. Switch to your branch first.`);
+      const snap = readTarget(dir);
+      const lock = snap.lock;
+      if (!lock) throw new RunError(409, `${basename(dir)} is not dressed.`);
+      const full = planUndress(snap);
+      if (full.blockers.length) throw new RunError(409, full.blockers[0]!);
+      // .gitignore keeps its lines: they hide the old runs' .work/, which would otherwise show up
+      // as uncommitted and block the next Run; the next dress wants the same lines anyway.
+      const p = { ...full, steps: full.steps.filter((s) => s.path !== '.gitignore') };
+      applyPlan(dir, p, snap, undefined);
+      const mine = ownedBy(lock);
+      const paths = gitInfo(dir).dirty.filter(mine);
+      if (paths.length) {
+        const r = commitPaths(dir, paths, `Remove harness ${lock.harness.name} ${lock.harness.version}`);
+        if (r.code !== 0) throw Object.assign(new RunError(409, 'The harness is removed, but git commit failed. Commit it by hand.'), { output: (r.stderr || r.stdout).trim() });
+      }
+      const kept = p.steps.filter((s) => s.action === 'keep').length;
+      return { ok: true, text: `Removed ${lock.harness.name} from ${basename(dir)}${kept ? `; ${plural(kept, 'file')} you edited stayed` : ''}.` };
+    } finally {
+      release();
+    }
+  }
+
+  return { plan, launch, fixFolder };
 }
 
 export type Launcher = ReturnType<typeof createLauncher>;

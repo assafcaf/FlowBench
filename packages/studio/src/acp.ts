@@ -228,7 +228,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
           if (!ended && (c.status === 'completed' || c.status === 'failed')) {
             // No title from the agent: its kind and what it ran or touched, never a bare "tool".
             const name = callName(seen);
-            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
+            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(seen.tool ? { tool: seen.tool } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
           }
           break;
         }

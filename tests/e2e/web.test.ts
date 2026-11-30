@@ -475,7 +475,10 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       t(20, 'tool', 'Write tests/theme.test.ts', { ok: true, lane: 'a-t', by: 'test-designer' }),
       t(14, 'tool', 'Edit src/a11y/contrast.ts', { ok: true, lane: 'a-4', by: 'implementer · 4' }),
       t(13, 'tool', 'Write docs/theme.md', { ok: true, lane: 'a-5', by: 'implementer · 5' }),
-      t(16, 'text', 'Build has three tasks. I start one implementer per task, at most 3 at once.'),
+      t(17, 'tool', 'Ran bash .flowbench/bin/fb.sh state R-1', { ok: true }),
+      t(17, 'tool', 'Load skill: ship-run', { ok: true }),
+      t(17, 'tool', 'Ran bash .flowbench/bin/fb.sh step R-1 build.implement start', { ok: true }),
+      t(16, 'text', 'Build has three tasks. I start one implementer per task, at most 3 at once.\n\n| # | Task | Waits for |\n|---|---|---|\n| 1 | Theme tokens | nothing |\n| 2 | Theme toggle | 1 |\n| 3 | Remember the choice | 1 |'),
       t(15, 'text', 'I start with the theme tokens: they are what the other two read.', by(1)),
       t(14, 'tool', 'Read src/theme/tokens.css', { ok: true, ...by(1) }),
       t(13, 'tool', 'Edit src/theme/tokens.css', { ok: true, ...by(1) }),
@@ -627,14 +630,18 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3']);
       expect(await who.locator('.x-more').textContent()).toBe(' 3 done');
       expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('Orchestrator');
-      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(2);
+      // in a person's words: housekeeping folds into one line, the run script's calls are milestones, tables are tables
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(4);
+      expect(await tr.locator('.fb-rlog .x-acts').textContent()).toBe('2 actions · Ran 1 command, 1 other step');
+      expect(await tr.locator('.fb-rlog .is-event').textContent()).toContain('Implement started');
+      expect(await tr.locator('.fb-rlog table tbody tr').count()).toBe(3);
       // its Agent call line opens that agent (a folded one shows while picked)
       await tr.locator('.x-open').click();
       expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('1');
       expect(await tr.locator('.x-asked').textContent()).toBe('implementer · 1 · Implement · Add the theme tokens for dark mode');
-      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(4);
-      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
       expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3);
+      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(2);
       // an agent's row in Activity opens its transcript too
       await act.locator('.x-lane').nth(2).locator('button.x-what').click();
       expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('3');
@@ -644,6 +651,10 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
       await tr.scrollIntoViewIfNeeded();
       await bothThemes(p, 'runs-transcript-agent');
+      await who.locator('.x-orch').click();
+      await tr.locator('.fb-rlog .x-acts').click();
+      expect(await tr.locator('.fb-rlog .x-alist li').allTextContents()).toEqual(["Done Read the run's state", 'Done Load skill: ship-run']);
+      await bothThemes(p, 'runs-transcript-orch');
       await p.setViewportSize({ width: 390, height: 844 });
       expect(await tr.locator('.x-pick select').isVisible()).toBe(true);
       expect(await who.isVisible()).toBe(false);

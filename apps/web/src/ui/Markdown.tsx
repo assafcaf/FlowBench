@@ -1,5 +1,5 @@
-/** A small, safe Markdown renderer for role prompts and skill bodies: headings, paragraphs,
- *  lists, fenced code, inline code, bold. React elements only (no innerHTML). */
+/** A small, safe Markdown renderer for role prompts, skill bodies and agents' messages: headings,
+ *  paragraphs, lists, tables, rules, fenced code, inline code, bold. React elements only (no innerHTML). */
 import type { ReactNode } from 'react';
 
 function inline(text: string, key: string): ReactNode[] {
@@ -20,6 +20,16 @@ function inline(text: string, key: string): ReactNode[] {
   return out;
 }
 
+const SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const isRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
+/** "| a | b |" → ["a", "b"] (an escaped \| stays in its cell). */
+const cells = (l: string) =>
+  l
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split(/(?<!\\)\|/)
+    .map((c) => c.trim().replace(/\\\|/g, '|'));
+
 export function Markdown({ text }: { text: string }) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
@@ -37,6 +47,41 @@ export function Markdown({ text }: { text: string }) {
       while (i < lines.length && !lines[i]!.startsWith('```')) body.push(lines[i++]!);
       i++;
       blocks.push(<pre key={k++}>{body.join('\n')}</pre>);
+      continue;
+    }
+    // A table: a row of cells, then its |---| line.
+    if (isRow(line) && i + 1 < lines.length && SEP.test(lines[i + 1]!)) {
+      const head = cells(line);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && isRow(lines[i]!)) rows.push(cells(lines[i++]!));
+      blocks.push(
+        <div key={k++} className="x-table">
+          <table>
+            <thead>
+              <tr>
+                {head.map((c, j) => (
+                  <th key={j}>{inline(c, `th${k}-${j}`)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, ri) => (
+                <tr key={ri}>
+                  {head.map((_, j) => (
+                    <td key={j}>{inline(r[j] ?? '', `td${k}-${ri}-${j}`)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+    if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+      blocks.push(<hr key={k++} />);
+      i++;
       continue;
     }
     const h = /^(#{1,4})\s+(.*)$/.exec(line);
@@ -62,7 +107,8 @@ export function Markdown({ text }: { text: string }) {
       continue;
     }
     const para: string[] = [];
-    while (i < lines.length && lines[i]!.trim() && !/^(#{1,4}\s|```|\s*([-*]|\d+\.)\s)/.test(lines[i]!)) para.push(lines[i++]!);
+    while (i < lines.length && lines[i]!.trim() && !/^(#{1,4}\s|```|\s*([-*]|\d+\.)\s|\s*(-{3,}|\*{3,}|_{3,})\s*$)/.test(lines[i]!) && !(isRow(lines[i]!) && SEP.test(lines[i + 1] ?? ''))) para.push(lines[i++]!);
+    if (!para.length) para.push(lines[i++]!);
     blocks.push(<p key={k++}>{inline(para.join(' '), `p${k}`)}</p>);
   }
   return <div className="fb-md">{blocks}</div>;

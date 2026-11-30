@@ -7,7 +7,7 @@ import { href, inProject, isEditable, parseLocation, parseRoute, runHref, runsHr
 import { RUN_STATE, STEP_STATUS, duration, stepWord, triesWord } from '../../src/runs/words';
 import { createNotifier, endPlan, notifyPlan, openHref, type Where } from '../../src/runs/notify';
 import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, projectOpen, projectRuns, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
-import { FOLD_LINES, SAY_WHAT, cardView, checkAnswer, inlinePath, isLong, pastOf } from '../../src/runs/NeedsCard';
+import { SAY_WHAT, cardView, checkAnswer, pastOf } from '../../src/runs/NeedsCard';
 import { readyRows, rowLine, workflowsOf } from '../../src/runs/RunsPage';
 import type { WorkflowFile } from '@flowbench/schema';
 import { readFileSync } from 'node:fs';
@@ -279,13 +279,6 @@ describe('NeedsCard view', () => {
   });
   it('one primary per view: a card that is not the first has no primary', () => {
     expect(cardView(gate(), now, false).buttons.some((b) => b.primary)).toBe(false);
-  });
-  it('evidence: the first file inline, a folder by its first file, folded past 20 lines', () => {
-    expect(inlinePath('a/design.md', { dir: false, text: '# x' })).toBe('a/design.md');
-    expect(inlinePath('a/changes', { dir: true, files: [{ path: 'a/changes/1.md', size: 3, mtime: '' }] })).toBe('a/changes/1.md');
-    expect(inlinePath('a/changes', { dir: true, files: [] })).toBeUndefined();
-    expect(isLong(Array(FOLD_LINES).fill('l').join('\n') + '\n')).toBe(false);
-    expect(isLong(Array(FOLD_LINES + 1).fill('l').join('\n'))).toBe(true);
   });
   it('a required comment: pressing without one asks for it', () => {
     expect(checkAnswer({ needsComment: true }, '  ')).toBe(SAY_WHAT);

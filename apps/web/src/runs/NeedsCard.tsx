@@ -9,7 +9,7 @@ import { Button, type ButtonKind } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
 import { answerItem, readRunFile, RunsError, type AnswerOption, type NeedsItem, type RunFile } from './api';
-import { FileText, FolderList } from './FileViewer';
+import { FolderList } from './FileViewer';
 import { loadView, markAnswered } from './store';
 import { clock, duration } from './words';
 
@@ -77,46 +77,25 @@ export function checkAnswer(a: Pick<AnswerOption, 'needsComment'>, comment: stri
   return a.needsComment && !comment.trim() ? SAY_WHAT : undefined;
 }
 
-/** Evidence longer than this many lines is folded, with Show all. */
-export const FOLD_LINES = 20;
-export const isLong = (text: string): boolean => text.replace(/\n+$/, '').split('\n').length > FOLD_LINES;
+type Ev = { folder?: RunFile & { dir: true }; err?: string };
 
-/** Which file the card shows inline: the first evidence path when it is a file, else the first
- *  file of the folder it names (none for an empty folder). */
-export const inlinePath = (first: string, read: RunFile): string | undefined => (read.dir ? read.files[0]?.path : first);
-
-type Ev = { folder?: RunFile & { dir: true }; inline?: { path: string; text: string }; err?: string };
-
-/** The evidence: each file a link to the viewer; a folder listed with its files; the first file
- *  shown inline (Markdown rendered), folded when long, so the answer is given with it in view. */
+/** The evidence, kept compact so the answer stays in view: each file is a button that opens it in
+ *  the file viewer (Markdown rendered there); a folder is listed with its files, each opening the same
+ *  way. The card never inlines a file's content. */
 function Evidence({ rid, show, onFile }: { rid: string; show: NeedsItem['show']; onFile: (path: string) => void }) {
   const first = show[0]?.path;
   const [ev, setEv] = useState<Ev>({});
-  const [all, setAll] = useState(false);
   useEffect(() => {
     if (!first) return;
     let live = true;
-    (async () => {
-      try {
-        const read = await readRunFile(rid, first);
-        const at = inlinePath(first, read);
-        const folder = read.dir ? read : undefined;
-        const text = !at ? undefined : read.dir ? await readRunFile(rid, at) : read;
-        if (live) setEv({ ...(folder ? { folder } : {}), ...(at && text && !text.dir ? { inline: { path: at, text: text.text } } : {}) });
-      } catch (e) {
-        if (live) setEv({ err: (e as Error).message });
-      }
-    })();
+    readRunFile(rid, first).then(
+      (read) => live && setEv(read.dir ? { folder: read } : {}),
+      (e: Error) => live && setEv({ err: e.message }),
+    );
     return () => {
       live = false;
     };
   }, [rid, first]);
-  const long = !!ev.inline && isLong(ev.inline.text);
-  const link = (path: string, name: string) => (
-    <button type="button" className="fb-link" onClick={() => onFile(path)} title={path}>
-      <Icon name="file" size={14} /> {name}
-    </button>
-  );
   return (
     <div className="x-evidence">
       <ul className="x-files" aria-label="Look at">
@@ -129,22 +108,15 @@ function Evidence({ rid, show, onFile }: { rid: string; show: NeedsItem['show'];
               <FolderList files={ev.folder.files} onOpen={onFile} label={`Files in ${f.name}`} />
             </li>
           ) : (
-            <li key={f.path}>{link(f.path, f.name)}</li>
+            <li key={f.path}>
+              <Button className="x-open" title={`Open ${f.path}`} onClick={() => onFile(f.path)}>
+                <Icon name="file" size={14} /> {f.name}
+              </Button>
+            </li>
           ),
         )}
       </ul>
-      {ev.inline ? (
-        <figure className="x-inline" aria-label={ev.inline.path.split('/').pop()}>
-          <div className={`x-ev${long && !all ? ' is-folded' : ''}`}>
-            <FileText path={ev.inline.path} text={ev.inline.text} />
-          </div>
-          {long ? (
-            <Button kind="quiet" aria-expanded={all} onClick={() => setAll(!all)}>
-              {all ? 'Show less' : 'Show all'}
-            </Button>
-          ) : null}
-        </figure>
-      ) : ev.err ? <p className="x-quiet">{ev.err}</p> : null}
+      {ev.err ? <p className="x-quiet">{ev.err}</p> : null}
     </div>
   );
 }

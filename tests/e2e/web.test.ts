@@ -786,15 +786,14 @@ describe.skipIf(!pw)('Runs screens', () => {
       await p.waitForFunction(() => document.activeElement?.matches('section.fb-needs.is-gate'));
       await p.goBack();
 
-      // the run page: the gate card, the folder listed with its files, the first file inline and folded
+      // the run page: the gate card lists the folder with its files and never inlines a file
       await row.first().click();
       const card = p.locator('section.fb-needs.is-gate');
       await card.waitFor();
+      await card.locator('.x-dir .fb-rfolder li').first().waitFor();
       expect(await card.locator('.x-dir .fb-rfolder li').allTextContents()).toEqual([expect.stringContaining('change-1.md')]);
-      await card.locator('.x-ev h3:has-text("Change 1")').waitFor();
-      expect(await card.locator('.x-ev').getAttribute('class')).toContain('is-folded');
-      await card.getByRole('button', { name: 'Show all' }).click();
-      expect(await card.locator('.x-ev').getAttribute('class')).not.toContain('is-folded');
+      expect(await card.locator('h3:has-text("Change 1")').count()).toBe(0);
+      expect(await card.locator('.x-open').allTextContents()).toEqual([' note.md']);
       // one primary on the view
       expect(await p.locator('section.fb-needs').count()).toBe(2);
       expect(await p.locator('.fb-btn.is-primary').allTextContents()).toEqual(['Approve']);

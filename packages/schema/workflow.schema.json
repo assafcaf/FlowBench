@@ -102,6 +102,9 @@
           },
           "value": {
             "type": "string"
+          },
+          "optional": {
+            "type": "boolean"
           }
         },
         "required": [

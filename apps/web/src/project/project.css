@@ -20,9 +20,10 @@
 .fb-proj .x-models .fb-input { height: var(--h-md); width: 220px; }
 
 .fb-proj .x-params { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
-.fb-proj .x-params li { display: grid; grid-template-columns: 140px auto 160px minmax(0, 1fr) auto; gap: var(--sp-2); align-items: center; }
+.fb-proj .x-params li { display: grid; grid-template-columns: 140px auto 160px auto minmax(0, 1fr) auto; gap: var(--sp-2); align-items: center; }
 .fb-proj .x-params .x-pn { font: var(--text-code); }
 .fb-proj .x-params .fb-input { height: var(--h-md); }
+.fb-proj .x-params .x-opt { display: inline-flex; align-items: center; gap: var(--sp-1); font-size: var(--fs-sm); color: var(--fg-2); white-space: nowrap; cursor: pointer; }
 .fb-proj .x-addp { align-self: flex-start; }
 
 @media (max-width: 1100px) {

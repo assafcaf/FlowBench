@@ -9,7 +9,7 @@ import { LineWriter, yamlField } from '../text/index.js';
 import { nativeDispatcher, type Dispatcher } from './dispatch.js';
 import { entryOf } from './files.js';
 import { itemsText, jobPath } from './jobs.js';
-import { CHECK_FAIL, CHECK_PASS, FB, MERGE_TRIES, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, relRun, type Model, type WfInfo } from './model.js';
+import { CHECK_FAIL, CHECK_PASS, FB, MERGE_TRIES, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, paramLine, relRun, type Model, type WfInfo } from './model.js';
 
 const KIND_WORD: Record<Step['kind'], string> = {
   trigger: 'Trigger',
@@ -128,7 +128,7 @@ export function emitSkill(m: Model, k: SkillDef, root = 'payload/claude/skills')
   w.add(m.prose(k.instructions).text.trim(), o('instructions'));
   for (const p of m.prose(k.instructions).params) {
     w.blank(O.ent('param', p.name));
-    w.add(`\`${p.name}\` differs per repository (${decap(oneLine(p.description))}): print it with \`${FB} config ${p.name}\`.`, O.ent('param', p.name));
+    w.add(paramLine(p), O.ent('param', p.name));
   }
   const dir = `${root}/${m.ns}${k.name}`;
   const out = [entryOf(`${dir}/SKILL.md`, w)];

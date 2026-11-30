@@ -238,7 +238,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     const cfgStep = dp.steps.find((s) => s.path === CONFIG_PATH && typeof s.content === 'string' && WRITES.has(s.action));
     const cfgFile = join(dir, CONFIG_PATH);
     const cfgText = cfgStep ? cfgStep.content : existsSync(cfgFile) ? readFileSync(cfgFile, 'utf8') : undefined;
-    out.settings = emptySettings(cfgText, paramsFor(m.params, body.workflow).map((p) => p.name));
+    out.settings = emptySettings(cfgText, paramsFor(m.params, body.workflow).filter((p) => !p.optional).map((p) => p.name));
     if (out.settings.length) {
       plan.settings = out.settings.map((k) => {
         const d = doc.params?.find((p) => p.name === k)?.description;

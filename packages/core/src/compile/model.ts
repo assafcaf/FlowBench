@@ -570,4 +570,8 @@ export const decap = (s: string) => (s ? s.charAt(0).toLowerCase() + s.slice(1) 
 export const endDot = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : s.trim() + '.');
 export const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n+/g, ' ');
 export const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ').trim();
+
+/** The line prose gets for a target param it uses: where to read it, and whether it may be empty. */
+export const paramLine = (p: { name: string; description: string; optional?: boolean }): string =>
+  `\`${p.name}\` differs per repository (${decap(oneLine(p.description))}): print it with \`${FB} config ${p.name}\`.${p.optional ? ' It may be empty in a repository: then there is nothing to do for it.' : ''}`;
 export { CHECK_FAIL, CHECK_IN, CHECK_PASS };

@@ -70,8 +70,36 @@ export interface RunSummary {
   harnessHash?: string; // tree.hash
 }
 
+/** Who works inside a step and what each one is doing (studio runs/types.ts, docs/runs-activity.md). */
+export interface Lane {
+  id: string;
+  key: string; // the step key it works for: "main.implement" or an item "main.implement.2"
+  kind: 'agent' | 'script';
+  who: string; // the agent or the script
+  title?: string; // what it was asked: the item's line, the call's description, the script's arguments
+  now?: string; // what it does right now
+  state: 'running' | 'waiting' | 'done' | 'failed'; // waiting: it asked a question and waits for the answer
+  startedAt?: string;
+  endedAt?: string;
+  seenAt?: string; // its last sign of life
+  tools?: number;
+  result?: string; // "DONE wrote x", "Passed", "Failed · exit=1"
+  tally?: Tally;
+}
+
+/** A count a step reports as it goes; `total` only when the tool said it. */
+export interface Tally {
+  unit: string;
+  done: number;
+  total?: number;
+  passed?: number;
+  failed?: number;
+  skipped?: number;
+}
+
 export interface RunView extends RunSummary {
   steps: StepRow[];
+  lanes?: Lane[]; // oldest first; absent from an older server
   items: NeedsItem[]; // newest first, open ones first
   files: Array<{ path: string; size: number; mtime: string }>; // under .work/runs/<runId>/, repo-relative
   lastEventAt?: string;
@@ -82,6 +110,9 @@ export interface TranscriptLine {
   kind: 'text' | 'tool' | 'notice' | 'you';
   text: string; // text: one merged agent message; tool: its title; you: what was sent
   ok?: boolean; // tool lines
+  lane?: string; // Lane.id of the agent that said or did it; absent = the orchestrator
+  opens?: string; // the orchestrator's Agent call: the lane whose transcript it started
+  by?: string; // lines of an agent the orchestrator started: "implementer · 2"
 }
 
 /* ───────── design-2 §4.1: launch ───────── */
@@ -106,6 +137,7 @@ export interface LaunchPlan {
 export type RunEvent =
   | { type: 'summary'; run: RunSummary }
   | { type: 'line'; rid: string; line: TranscriptLine }
+  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
   | { type: 'launch'; token: string; step: LaunchStep };
 
 /* ───────── §3.4 endpoints ───────── */
@@ -250,6 +282,7 @@ export function parseEvent(data: string): RunEvent | undefined {
     const e = JSON.parse(data) as RunEvent;
     if (e && e.type === 'summary' && e.run?.rid) return e;
     if (e && e.type === 'line' && e.rid && e.line) return e;
+    if (e && e.type === 'activity' && e.rid && Array.isArray(e.steps) && Array.isArray(e.lanes)) return e;
     if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
   } catch {
     /* a comment or a partial line */

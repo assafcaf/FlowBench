@@ -398,6 +398,8 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     plans: [] as Array<Record<string, unknown>>,
     launches: [] as Array<Record<string, unknown>>,
     launchFails: 1,
+    /** 'agents': Build's Implement fans out to three agents; 'tests': its check runs the tests. */
+    activity: undefined as 'agents' | 'tests' | undefined,
   };
   const { rid, dir, ago } = o;
   const run = () => ({ rid, runId: 'feature-20261130-072230', folder: '/w/app', folderName: 'app', command: '/ship', workflow: 'Spec to tested change', workflowId: 'ship', project: o.project(), version: 1, branch: 'run/feature-20261130-072230', state: 'needs-you', current: 'Approve spec', startedAt: ago(40), open: 1 });
@@ -426,7 +428,60 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     { key: 'ship.approve-spec', name: 'Approve spec', kind: 'gate', depth: 0, waiting: true },
   ];
   const perm = () => ({ id: `${rid}:permission:1:${ago(2)}`, rid, kind: 'permission', step: 'Spec', asks: 'implementer', question: 'Run a command?', tool: { title: 'Bash', detail: 'npm test' }, answers: [{ id: 'allow', label: 'Allow once', kind: 'allow_once' }, { id: 'reject', label: 'Reject', kind: 'reject_once' }], show: [], since: ago(2) });
-  const view = () => ({
+  const S = (key: string, name: string, kind: string, depth: number, status?: string, from?: number, to?: number) => ({ key, name, kind, depth, ...(status ? { status } : {}), ...(from !== undefined ? { startedAt: ago(from) } : {}), ...(to !== undefined ? { endedAt: ago(to) } : {}) });
+  /** A run inside Build: the steps, and the lanes of who works in them. */
+  const busy = (tests: boolean) => {
+    const steps = [
+      S('ship.start', 'Ship', 'trigger', 0, 'done', 52, 52),
+      S('ship.spec', 'Write spec', 'agent', 0, 'done', 51, 38),
+      S('ship.approve-spec', 'Approve spec', 'gate', 0, 'done', 38, 35),
+      S('ship.plan', 'Plan', 'agent', 0, 'done', 35, 24),
+      S('ship.build', 'Build', 'workflow', 0, 'start', 24),
+      S('build.start', 'Start build', 'trigger', 1, 'done', 24, 24),
+      S('build.write-tests', 'Write tests', 'agent', 1, 'done', 24, 15),
+      S('build.implement', 'Implement', 'agent', 1, tests ? 'done' : 'start', 15, ...(tests ? [3] : [])),
+      S('build.implement.1', 'Implement · 1', 'item', 2, 'done', 15, 7),
+      S('build.implement.2', 'Implement · 2', 'item', 2, tests ? 'done' : 'start', 15, ...(tests ? [4] : [])),
+      S('build.implement.3', 'Implement · 3', 'item', 2, tests ? 'done' : 'start', 9, ...(tests ? [3] : [])),
+      ...(tests ? [S('build.run-tests', 'Tests pass?', 'check', 1, 'start', 2)] : []),
+      S('ship.summarize', 'Summarize change', 'script', 0),
+      S('ship.approve-change', 'Approve change', 'gate', 0),
+      S('ship.done', 'Done', 'end', 0),
+    ];
+    const L = (id: string, key: string, title: string, state: string, from: number, more: Record<string, unknown> = {}) => ({ id, key, kind: 'agent', who: 'implementer', title, state, startedAt: ago(from), ...more });
+    const lanes = [
+      L('a-1', 'build.implement.1', 'Add the theme tokens for dark mode', 'done', 15, { endedAt: ago(7), tools: 23, result: 'DONE branch=run/dark-tokens' }),
+      L('a-2', 'build.implement.2', 'Wire the theme toggle into Settings', tests ? 'done' : 'running', 15, tests ? { endedAt: ago(4), tools: 41, result: 'DONE branch=run/toggle' } : { seenAt: ago(0.2), tools: 37, now: 'Edit src/settings/ThemeToggle.tsx' }),
+      L('a-3', 'build.implement.3', 'Remember the choice across reloads', tests ? 'done' : 'running', 9, tests ? { endedAt: ago(3), tools: 18, result: 'DONE branch=run/persist' } : { seenAt: ago(4), tools: 12, now: 'Bash npm test -- persist' }),
+      ...(tests ? [{ id: 's-build.run-tests', key: 'build.run-tests', kind: 'script', who: 'run-tests', title: '--ci', state: 'running', startedAt: ago(2), seenAt: ago(0.1), now: '✓ src/settings/theme.test.ts (14 tests) 212ms', tally: { unit: 'tests', done: 236, total: 412, passed: 234, failed: 2 } }] : []),
+    ];
+    return { steps, lanes, current: tests ? 'Tests pass?' : 'Implement' };
+  };
+  /** The transcript of the busy run: the orchestrator's lines and each agent's own. */
+  const talk = () => {
+    const t = (min: number, kind: string, text: string, more: Record<string, unknown> = {}) => ({ at: ago(min), kind, text, ...more });
+    const by = (n: number) => ({ lane: `a-${n}`, by: `implementer · ${n}` });
+    return [
+      t(16, 'text', 'Build has three tasks. I start one implementer per task, at most 3 at once.'),
+      t(15, 'text', 'I start with the theme tokens: they are what the other two read.', by(1)),
+      t(14, 'tool', 'Read src/theme/tokens.css', { ok: true, ...by(1) }),
+      t(13, 'tool', 'Edit src/theme/tokens.css', { ok: true, ...by(1) }),
+      t(12, 'text', 'The toggle lives in Settings. I read how the page keeps its other switches first.', by(2)),
+      t(11, 'tool', 'Read src/settings/SettingsPage.tsx', { ok: true, ...by(2) }),
+      t(9, 'tool', 'Bash npm test -- persist', { ok: false, ...by(3) }),
+      t(7, 'text', 'Done: the tokens have a dark set.\n\n`REPORT implement-1 DONE branch=run/dark-tokens`', by(1)),
+      t(7, 'tool', 'Add the theme tokens for dark mode', { ok: true, opens: 'a-1' }),
+      t(2, 'tool', 'Edit src/settings/ThemeToggle.tsx', { ok: true, ...by(2) }),
+    ];
+  };
+  const view = () => {
+    if (st.activity) {
+      const b = busy(st.activity === 'tests');
+      return { ...run(), state: 'running', open: 0, current: b.current, steps: b.steps, lanes: b.lanes, items: [], files: [] };
+    }
+    return view0();
+  };
+  const view0 = () => ({
     ...run(),
     ...(st.answered ? { state: 'running', open: 0 } : {}),
     steps: steps(),
@@ -487,7 +542,7 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       st.answered = { answer: JSON.parse(req.postData() ?? '{}').answer, type: (await req.allHeaders())['content-type'] ?? null };
       return json({ ok: true });
     }
-    return json({ ok: true, run: view(), lines: [] });
+    return json({ ok: true, run: view(), lines: st.activity === 'agents' ? talk() : [] });
   };
   return { st, route };
 }
@@ -527,6 +582,63 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   await p.locator('.fb-toast button[aria-label="Dismiss"]').click();
   return { browser, p, stub, project: () => project };
 }
+
+describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
+  it('fan-out agents: who runs, what each was asked, what it does now, a quiet one; a check: its tests so far', async () => {
+    const errors: string[] = [];
+    const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
+    try {
+      stub.st.activity = 'agents';
+      stub.st.runs = [{}];
+      await p.goto(`${base}#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
+      await p.locator('[data-run-graph]').waitFor();
+      // Build is picked (running); its nested Implement opens with its three agents
+      const act = p.locator('.fb-ract');
+      await act.waitFor();
+      expect(await act.locator('.x-cap').textContent()).toBe('Activity · implementer on 3 tasks · 2 running · 1 done');
+      expect(await act.locator('.x-lane .x-who').count()).toBe(0);
+      expect(await act.locator('.x-lane .x-what').allTextContents()).toEqual(['Add the theme tokens for dark mode', 'Wire the theme toggle into Settings', 'Remember the choice across reloads']);
+      expect(await act.locator('.x-lane .x-now').allTextContents()).toEqual(['DONE branch=run/dark-tokens', 'Edit src/settings/ThemeToggle.tsx', 'Bash npm test -- persist']);
+      expect(await act.locator('.x-lane').nth(2).locator('.x-time .is-quiet').textContent()).toBe('quiet 4 min');
+      // the items the lanes cover are not listed twice
+      expect(await p.locator('.fb-rblock .x-items').count()).toBe(0);
+      await bothThemes(p, 'runs-activity-agents');
+      await shot(p, 'runs-activity-agents');
+
+      // the transcript, one voice at a time: two agents run, so their parent (the orchestrator) shows first
+      const tr = p.locator('.fb-rtrans');
+      expect(await tr.locator('.x-voice .x-vn').allTextContents()).toEqual(['Orchestrator', 'implementer · 1', 'implementer · 2', 'implementer · 3']);
+      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('Orchestrator');
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(2);
+      // its Agent call line opens that agent
+      await tr.locator('.x-open').click();
+      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('implementer · 1');
+      expect(await tr.locator('.x-asked').textContent()).toBe('Add the theme tokens for dark mode');
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(4);
+      await tr.getByRole('tab', { name: /implementer · 2/ }).click();
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3);
+      // an agent's row in Activity opens its transcript too
+      await act.locator('.x-lane').nth(2).locator('button.x-what').click();
+      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('implementer · 3');
+      await tr.getByRole('tab', { name: /implementer · 2/ }).click();
+      await tr.scrollIntoViewIfNeeded();
+      await bothThemes(p, 'runs-transcript-agent');
+
+      stub.st.activity = 'tests';
+      await p.reload();
+      await p.locator('.fb-ract .x-tally').waitFor();
+      expect(await p.locator('.fb-ract .x-tally').textContent()).toBe('2 failed · 234 passed · 176 to go');
+      expect(await p.locator('.fb-ract .x-who').allTextContents()).toEqual(['run-tests']);
+      await bothThemes(p, 'runs-activity-tests');
+      await p.setViewportSize({ width: 390, height: 844 });
+      await p.waitForTimeout(200);
+      await p.screenshot({ path: join(WEB_SHOTS, 'runs-activity-tests-390.png'), fullPage: true });
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
 
 describe.skipIf(!pw)('Runs screens', () => {
   for (const width of [1440, 390]) {

@@ -223,6 +223,37 @@
 .fb-rblock .x-items .x-time { white-space: nowrap; flex: none; margin-left: auto; font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .fb-rblock .x-sub { display: flex; flex-direction: column; gap: var(--sp-2); }
 
+/* Activity: who works inside the block and what each one is doing (docs/runs-activity.md) */
+.fb-ract { display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-ract .x-cap { margin: 0; font: var(--text-label); color: var(--fg-2); }
+.fb-ract .x-counts { font: var(--text-caption); font-variant-numeric: tabular-nums; }
+.fb-ract ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.fb-ract .x-lane { display: grid; grid-template-columns: 16px minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; column-gap: var(--sp-2); row-gap: 2px; padding: var(--sp-2) 0; border-top: 1px solid var(--line); }
+.fb-ract .x-lane:first-child { border-top: 0; }
+.fb-ract .x-g { display: inline-flex; color: var(--fg-3); }
+.fb-ract .x-g.is-running { color: var(--running-fg); }
+.fb-ract .x-g.is-done { color: var(--done-fg); }
+.fb-ract .x-g.is-failed { color: var(--failed-fg); }
+.fb-ract .x-g.is-needs { color: var(--needs-fg); }
+.fb-ract .x-lane.is-waiting .x-now { color: var(--fg); font-family: var(--font); }
+.fb-ract .x-who { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-label); white-space: nowrap; }
+.fb-ract button.x-what { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.fb-ract .x-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
+.fb-ract .x-time { white-space: nowrap; font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.fb-ract .x-time .is-quiet { color: var(--needs-fg); }
+.fb-ract .x-cap .x-who { color: var(--fg); }
+.fb-ract.is-one .x-lane { grid-template-columns: 16px minmax(0, 1fr) auto; }
+.fb-ract .x-now, .fb-ract .x-tally { grid-column: 2 / -1; min-width: 0; }
+.fb-ract .x-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--text-caption); font-family: var(--mono); color: var(--fg-2); }
+.fb-ract .x-lane.is-failed .x-now { color: var(--failed-fg); }
+.fb-ract .x-tally { display: flex; align-items: center; gap: var(--sp-2); font: var(--text-caption); color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.fb-ract .x-bar { display: flex; flex: 0 1 160px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--line); gap: 1px; }
+.fb-ract .x-bar > span { min-width: 2px; }
+.fb-ract .x-bar .is-done { background: var(--done-solid); }
+.fb-ract .x-bar .is-failed { background: var(--failed-solid); }
+.fb-ract .x-bar .is-skip { background: var(--line-strong); }
+.fb-ract .x-bar .is-left { background: transparent; }
+
 /* the step list as the narrow form: rows open their block */
 .fb-rsteps .x-step.is-pick { padding: 0; }
 .fb-rsteps .x-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); width: 100%; min-height: var(--h-lg); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
@@ -235,6 +266,9 @@
   .fb-rblock .x-sub > .fb-mini { display: none; }
   .fb-rblock .x-sub .fb-rblock.is-nested { padding-top: 0; border-top: 0; }
   .fb-rblock .x-facts { margin-left: 0; flex-basis: 100%; }
+  .fb-ract .x-lane { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .fb-ract .x-what { grid-column: 2 / -1; }
+  .fb-ract.is-one .x-what { grid-column: 2; }
 }
 
 /* Ready to run: repos already dressed with this project's harness */
@@ -247,3 +281,16 @@
 .fb-ready .x-sep { color: var(--fg-3); }
 .fb-ready .x-d { grid-column: 1; font: var(--text-caption); color: var(--fg-2); }
 .fb-ready .x-row > .fb-btn, .fb-ready .x-row > button { grid-column: 2; grid-row: 1 / span 2; }
+
+/* the transcript, one voice at a time: the orchestrator or one agent it started */
+.fb-rtrans { display: flex; flex-direction: column; gap: var(--sp-3); }
+.fb-rtrans .x-voices { display: flex; gap: var(--sp-1); overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.fb-rtrans .x-voice { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; height: var(--h-md); padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--fg-2); font: var(--text-caption); cursor: pointer; }
+.fb-rtrans .x-voice.is-on { background: var(--bg-selected); border-color: var(--line-strong); color: var(--fg); }
+.fb-rtrans .x-voice .x-g { display: inline-flex; }
+.fb-rtrans .x-voice .x-g.is-running { color: var(--running-fg); }
+.fb-rtrans .x-voice .x-g.is-done { color: var(--done-fg); }
+.fb-rtrans .x-voice .x-g.is-failed { color: var(--failed-fg); }
+.fb-rtrans .x-voice .x-g.is-needs { color: var(--needs-fg); }
+.fb-rtrans .x-asked { margin: 0; font: var(--text-caption); color: var(--fg-2); }
+.fb-rlog .x-open { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; font: inherit; color: var(--fg); cursor: pointer; text-align: left; }

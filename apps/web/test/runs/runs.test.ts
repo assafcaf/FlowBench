@@ -12,7 +12,8 @@ import { readyRows, rowLine, workflowsOf } from '../../src/runs/RunsPage';
 import type { WorkflowFile } from '@flowbench/schema';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { messageHint, stepTime } from '../../src/runs/RunPage';
+import { stepTime } from '../../src/runs/RunPage';
+import { messageHint, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
 import { abandonRun, answerItem, launch, listFolders, messageRun, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
@@ -522,6 +523,16 @@ describe('Message the run', () => {
     expect(messageHint('running')).toContain('current turn ends');
     expect(messageHint('needs-you')).toContain('reads it now');
     expect(messageHint('stopped')).toContain('reads it now');
+    expect(messageHint('done')).toBe('The run has finished.');
+    expect(messageHint('running', 'developer · 2')).toContain('passes it on to developer · 2');
+  });
+  it('the Talk to picker round-trips its targets', () => {
+    expect(parseTarget('talk:new')).toEqual({ k: 'talk' });
+    expect(parseTarget('talk:aaaabbbb')).toEqual({ k: 'talk', tid: 'aaaabbbb' });
+    expect(parseTarget('lane:')).toEqual({ k: 'run', lane: '' });
+    expect(parseTarget('lane:a-t1')).toEqual({ k: 'run', lane: 'a-t1' });
+    expect(targetValue({ k: 'run', lane: 'a-t1' })).toBe('lane:a-t1');
+    expect(targetValue({ k: 'talk', about: 'h1' })).toBe('talk:new');
   });
   it('posts the text, and now only when asked', async () => {
     const seen: Array<{ url: string; body: unknown }> = [];
@@ -529,10 +540,12 @@ describe('Message the run', () => {
       seen.push({ url, body: JSON.parse(String(init?.body)) });
       return new Response(JSON.stringify({ ok: true, sent: 'queued' }), { status: 200, headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
-    expect(await messageRun('r 1', 'hi', false, f)).toBe('queued');
-    await messageRun('r1', 'stop that', true, f);
+    expect(await messageRun('r 1', 'hi', false, undefined, f)).toBe('queued');
+    await messageRun('r1', 'stop that', true, undefined, f);
+    await messageRun('r1', 'keep the API', false, 'a-t1', f);
     expect(seen[0]).toMatchObject({ url: expect.stringContaining('/r%201/message'), body: { text: 'hi' } });
     expect(seen[1]!.body).toEqual({ text: 'stop that', now: true });
+    expect(seen[2]!.body).toEqual({ text: 'keep the API', lane: 'a-t1' });
   });
 });
 

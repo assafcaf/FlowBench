@@ -87,7 +87,7 @@ function Actions({ e }: { e: Extract<Entry, { t: 'actions' }> }) {
   );
 }
 
-function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]; onOpen: (lane: string) => void; names: Map<string, string>; steps: Steps }) {
+export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]; onOpen: (lane: string) => void; names: Map<string, string>; steps: Steps }) {
   return (
     <ol className="fb-rlog">
       {readable(lines, steps).map((e, i) => {

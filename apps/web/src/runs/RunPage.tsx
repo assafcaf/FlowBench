@@ -9,7 +9,7 @@ import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui
 import { Icon } from '../ui/Icon';
 import { editor } from '../store/editor';
 import { href, projectScope, runHref, runsHref } from '../store/route';
-import { abandonRun, answerItem, messageRun, resumeRun, RunsError, stopRun, type NeedsItem, type RunView } from './api';
+import { abandonRun, answerItem, resumeRun, RunsError, stopRun, type NeedsItem, type RunView } from './api';
 import { Dialog, FileViewer } from './FileViewer';
 import { NeedsCard, needDomId } from './NeedsCard';
 import { RunGraph } from './RunGraph';
@@ -29,65 +29,6 @@ type Tab = 'transcript' | 'files';
 
 const toast = (t: string) => editor().getState().toast(t);
 const fail = (e: unknown, what: string) => toast(e instanceof RunsError ? e.message : what);
-
-/** What Send says it will do, by the run's state (pure, tested). */
-export function messageHint(state: RunView['state']): string {
-  return state === 'running'
-    ? 'It reaches the run when its current turn ends. Send now cuts the turn short and keeps the work.'
-    : 'The run reads it now, with everything it knows so far, and acts on it.';
-}
-
-/** Talk to the run at any time: tell it how to get past a halt, change course, or ask what it is doing. */
-function RunMessage({ rid, state }: { rid: string; state: RunView['state'] }) {
-  const [text, setText] = useState('');
-  const [sending, setSending] = useState(false);
-  const send = async (now: boolean) => {
-    const t = text.trim();
-    if (!t) return;
-    setSending(true);
-    try {
-      const r = await messageRun(rid, t, now);
-      setText('');
-      toast(r === 'queued' ? 'Sent. The run reads it when its current turn ends.' : r === 'interrupted' ? 'Sent. The run stops its turn and reads it.' : 'Sent. The run is reading it.');
-    } catch (e) {
-      fail(e, 'The message was not sent.');
-    } finally {
-      setSending(false);
-      void loadView(rid);
-    }
-  };
-  return (
-    <form className="fb-rmsg" onSubmit={(e) => (e.preventDefault(), void send(false))}>
-      <label className="x-l" htmlFor="fb-rmsg-t">Message the run</label>
-      <textarea
-        id="fb-rmsg-t"
-        className="fb-input fb-area"
-        rows={2}
-        value={text}
-        placeholder="e.g. I set core.autocrlf to false, retry the build"
-        disabled={sending}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            void send(false);
-          }
-        }}
-      />
-      <div className="x-acts">
-        <span className="x-hint">{messageHint(state)}</span>
-        {state === 'running' ? (
-          <Button disabled={sending || !text.trim()} onClick={() => void send(true)}>
-            Send now
-          </Button>
-        ) : null}
-        <Button type="submit" disabled={sending || !text.trim()}>
-          Send
-        </Button>
-      </div>
-    </form>
-  );
-}
 
 function Files({ files, onOpen }: { files: RunView['files']; onOpen: (p: string) => void }) {
   if (!files.length) return <EmptyState inline icon="folder">The run has written no files yet.</EmptyState>;
@@ -332,10 +273,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       />
       <TabPanel id="fb-run" value={tab} className="fb-rpanel">
         {tab === 'transcript' ? (
-          <>
-            {isFinished(run.state) ? null : <RunMessage rid={rid} state={run.state} />}
-            <Transcript lines={view.lines} lanes={run.lanes} steps={run.steps} />
-          </>
+          <Transcript lines={view.lines} lanes={run.lanes} steps={run.steps} />
         ) : (
           <Files files={run.files} onOpen={setFile} />
         )}

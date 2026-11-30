@@ -1,7 +1,7 @@
 /**
  * Find a workflow by describing what you want to do (docs/search.md). One field, Spotlight-style,
  * on every page (the sidebar's Find row, ⌘K / Ctrl+K). Results come as you type, from the words
- * of every project's workflows (@flowbench/core search), each with the places its words were found.
+ * of the open project's workflows (@flowbench/core search), each with the places its words were found.
  * "Ask <agent>" (⌘↵) hands the same workflows to the configured coding agent, which picks up to
  * three by meaning and says why in a sentence; it can only pick workflows that exist.
  * Patterns: macOS Spotlight / Raycast / Linear ⌘K (instant, keyboard first), Glean (answers say
@@ -77,9 +77,8 @@ interface Row {
 function FinderDialog() {
   const query = useStore(finder, (s) => s.query);
   const doc = useEditor((s) => s.doc);
-  const items = useProjects((r) => r.items);
   const current = useProjects((r) => r.current);
-  const index = useMemo(() => buildIndex(catalogEntries()), [doc, items]);
+  const index = useMemo(() => buildIndex(catalogEntries()), [doc, current]);
   const [sel, setSel] = useState(0);
   const [ask, setAsk] = useState<Ask>({ state: 'idle' });
   const [agent, setAgent] = useState<string | null>(null);
@@ -165,7 +164,6 @@ function FinderDialog() {
     }
   };
 
-  const several = items.length > 1;
   const nothing = !!q && !rows.length && ask.state !== 'asking';
   return (
     <div className="fb-overlay fb-find-wrap" onMouseDown={(e) => e.target === e.currentTarget && closeFinder()}>
@@ -231,7 +229,6 @@ function FinderDialog() {
                       <span className="x-top">
                         <b>{hl(r.digest.name, r.reasons.find((x) => x.field === 'name')?.marks ?? [])}</b>
                         {r.digest.command ? <code>{r.digest.command}</code> : <span className="x-q">runs inside another workflow</span>}
-                        {several && r.digest.project ? <span className="x-proj">{r.digest.project.name}</span> : null}
                       </span>
                       {r.why ? <span className="x-why">{r.why}</span> : <Why reasons={r.reasons} digest={r.digest} />}
                     </span>

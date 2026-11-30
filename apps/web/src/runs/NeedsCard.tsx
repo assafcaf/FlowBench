@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, type ButtonKind } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
-import { answerItem, readRunFile, RunsError, type AnswerOption, type NeedsItem, type RunFile } from './api';
+import { answerItem, readRunFile, RunsError, type AnswerOption, type NeedsItem, type RunFile, type StepRow } from './api';
 import { FolderList } from './FileViewer';
 import { loadView, markAnswered } from './store';
 import { clock, duration } from './words';
@@ -40,20 +40,28 @@ export interface CardView {
   commentLabel: string;
   /** The one line an answered item collapses to. */
   outcome?: string;
+  /** Its whole comment when the line shows only the start of it. */
+  full?: string;
 }
 
 const negative = (a: AnswerOption) => /^(reject|abandon|deny|cancel)/i.test(a.id) || /^reject/.test(a.kind ?? '');
 
 /** `primary: false` when another card on the view already holds the one primary. */
-export function cardView(item: NeedsItem, now: number = Date.now(), primary = true): CardView {
+/** A comment longer than this folds to its start on the answered line; the whole of it is its tooltip. */
+const SHORT = 80;
+const short = (c: string): string => (c.length > SHORT ? `${c.slice(0, SHORT).replace(/\s+\S*$/, '')}…` : c);
+
+/** `after`: the status its step has now. A halt you retried whose step then passed says so. */
+export function cardView(item: NeedsItem, now: number = Date.now(), primary = true, after?: StepRow['status']): CardView {
   const who = item.asks ? ` · asks ${item.asks}` : '';
+  const passed = item.kind === 'halt' && item.answered?.answer === 'retry' && after === 'done';
   const head =
     item.kind === 'permission'
       ? `Permission${item.step ? ` · ${item.step}` : ''}${who}`
       : item.kind === 'question'
         ? `Question${who}`
         : item.kind === 'halt'
-          ? `${item.step ?? item.key ?? 'A step'} halted`
+          ? `${item.step ?? item.key ?? 'A step'} ${passed ? 'passed after a retry' : 'halted'}`
           : `${item.step ?? item.key ?? 'Gate'}${who}`;
   const commentLabel = item.kind === 'question' ? 'Your reply' : item.kind === 'halt' ? 'Note for the retry (optional): what to do differently' : 'Comment';
   if (item.answered || item.expired) {
@@ -63,9 +71,10 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
     else if (a.by === 'elsewhere') outcome = `Answered elsewhere · ${a.label || a.answer}`;
     else {
       const verb = item.kind === 'question' ? 'Replied' : item.kind === 'permission' ? `“${a.label}”` : pastOf(a.label || a.answer);
-      outcome = [`${verb} by you`, clock(a.at, now), a.comment ? `‘${a.comment}’` : ''].filter(Boolean).join(' · ');
+      outcome = [`${verb} by you`, clock(a.at, now), a.comment ? `‘${short(a.comment)}’` : ''].filter(Boolean).join(' · ');
     }
-    return { open: false, head, buttons: [], comment: false, commentLabel, outcome };
+    const full = a?.comment && a.comment.length > SHORT ? a.comment : undefined;
+    return { open: false, head, buttons: [], comment: false, commentLabel, outcome, ...(full ? { full } : {}) };
   }
   const firstPositive = item.answers.findIndex((a) => !negative(a));
   const buttons = item.answers.map((a, i) => ({ ...a, primary: primary && i === firstPositive, danger: a.id === 'abandon' }));
@@ -129,15 +138,17 @@ export function NeedsCard({
   now,
   primary = true,
   onTalk,
+  after,
 }: {
   item: NeedsItem;
+  /** The status its step has now (a retried halt that then passed reads so). */ after?: StepRow['status'];
   onFile: (path: string) => void;
   /** Abandon… opens the confirm that asks why. */ onAbandon: (item: NeedsItem) => void;
   now: number;
   /** False on every open card but the first: one primary per view. */ primary?: boolean;
   /** Talk about this: a side conversation that knows this item (absent: no link, e.g. the inbox). */ onTalk?: (item: NeedsItem) => void;
 }) {
-  const v = cardView(item, now, primary);
+  const v = cardView(item, now, primary, after);
   const [comment, setComment] = useState('');
   const [err, setErr] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -148,7 +159,9 @@ export function NeedsCard({
       <p className="fb-needs is-done" role="status" id={needDomId(item.id)} tabIndex={-1}>
         <Icon name={item.expired ? 'idle' : 'check'} size={14} className="x-g" />
         <span className="x-h">{v.head}</span>
-        <span className="x-o">{v.outcome}</span>
+        <span className="x-o" title={v.full}>
+          {v.outcome}
+        </span>
       </p>
     );
 

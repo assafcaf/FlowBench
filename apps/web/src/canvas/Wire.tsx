@@ -45,6 +45,7 @@ export const RoutesContext = createContext<Map<string, WireRoute>>(new Map());
 
 /** Label sizes the router plans with (flow px): only the marks that are always shown. */
 export function labelSize(d: WireData): WireIn['label'] {
+  if (d.kind === 'loop') return { full: 76, compact: 76, h: 20 };
   if (d.kind === 'message') return { full: 28, compact: 28, h: 20 };
   if (d.kind === 'dispatch') return { full: (d.conn.fanOut ?? 1) > 1 ? 44 : 80, compact: 44, h: 20 };
   return undefined;
@@ -67,7 +68,7 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
   const hovered = useCanvasUi((s) => s.hover === id);
   const planned = useContext(RoutesContext).get(id);
   if (!data) return null;
-  const { kind, artifact, conn, errors, around, lane, no, vertical, named, intoEnd } = data;
+  const { kind, artifact, conn, errors, around, lane, no, vertical, named, intoEnd, loopOut } = data;
   let path: string;
   let lx: number;
   let ly: number;
@@ -79,6 +80,12 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
     path = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`;
     mid = [(sourceX + targetX) / 2, (sourceY + targetY) / 2];
     [lx, ly] = mid;
+  } else if (kind === 'loop' && planned) {
+    // One dashed line over the row; "≤n tries" on its top run.
+    path = rounded(planned.pts, 10);
+    const top = planned.pts.length >= 4 ? ([(planned.pts[2]![0] + planned.pts[3]![0]) / 2, planned.pts[2]![1]] as Pt) : planned.pts[0]!;
+    [lx, ly] = planned.label ? [planned.label.x, planned.label.y] : top;
+    mid = [lx, ly];
   } else if (kind === 'loop') {
     const p = loopArc(sourceX, sourceY, targetX, targetY, around ?? Math.min(sourceY, targetY) - 60);
     path = p.d;
@@ -103,6 +110,11 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
     ly = y;
     mid = [x, y];
     room = Math.abs(targetY - sourceY) < 1 ? Math.abs(targetX - sourceX) - 36 : 0;
+  }
+  // A loop climbs right after its decision: the name and "+" keep right of it.
+  if (loopOut && kind !== 'loop' && !vertical) {
+    mid = [mid[0] + 14, mid[1]];
+    room = Math.max(0, room - 40);
   }
   // "+" never sits on the always-shown mark: it moves along the wire past it.
   const plus: Pt = showMark && (kind === 'dispatch' || kind === 'message') && Math.abs(mid[0] - lx) < 40 && Math.abs(mid[1] - ly) < 14 ? [lx + 40, ly] : mid;

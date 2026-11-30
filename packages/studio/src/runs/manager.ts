@@ -101,6 +101,13 @@ export interface LaunchMeta {
   restartOf?: string;
 }
 
+/** Repos added in the Run dialog (config.json `runs.repos`), on top of FLOWBENCH_READ_DIRS. */
+export interface RepoStore {
+  repos(): string[];
+  addRepo(path: string): void;
+  removeRepo(path: string): void;
+}
+
 /** Recent repos per project (config.json `runs.recent`). */
 export interface RecentStore {
   recent(project: string): string[];
@@ -134,6 +141,8 @@ export interface RunManagerOptions {
   streams?: Set<(e: RunEvent) => void>;
   /** Recent repos per project; absent = none kept. */
   recents?: RecentStore;
+  /** Repos added in the app; absent = only readDirs. */
+  repos?: RepoStore;
 }
 
 interface Live {
@@ -313,7 +322,14 @@ export function createRunManager(o: RunManagerOptions) {
     send({ type: 'line', rid, line: full });
   };
 
-  const readDirs = () => o.readDirs.map((d) => realPath(d));
+  /** The repos added in the app that still exist, real paths. */
+  const added = (): string[] => (o.repos?.repos() ?? []).filter((p) => isAbsolute(p) && existsSync(p)).map((p) => realPath(p));
+  /** FLOWBENCH_READ_DIRS, then the repos added in the app, each once. */
+  const readDirs = (): string[] => {
+    const out: string[] = [];
+    for (const d of [...o.readDirs.map((x) => realPath(x)), ...added()]) if (!out.some((x) => inside(x, d) && inside(d, x))) out.push(d);
+    return out;
+  };
   const known = (folder: string): string | undefined => {
     if (typeof folder !== 'string' || !folder || !isAbsolute(folder)) return undefined;
     const real = realPath(folder);
@@ -350,6 +366,8 @@ export function createRunManager(o: RunManagerOptions) {
     const dirs = readDirs();
     const recent = project && o.recents ? o.recents.recent(project).map((p) => known(p)).filter((p): p is string => !!p) : [];
     const ordered = [...recent.filter((p, i) => recent.indexOf(p) === i), ...dirs.filter((d) => !recent.includes(d))];
+    const fromApp = new Set(added());
+    const fromEnv = o.readDirs.map((x) => realPath(x));
     return ordered.map((path) => {
       const m = readManifest(path);
       const g = gitInfo(path);
@@ -358,6 +376,7 @@ export function createRunManager(o: RunManagerOptions) {
         name: basename(path),
         dressed: !!m,
         ...(recent.includes(path) ? { recent: true as const } : {}),
+        ...(fromApp.has(path) && !fromEnv.some((d) => inside(d, path) && inside(path, d)) ? { added: true as const } : {}),
         git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length, ...(isRunBranch(g.branch) ? { base: defaultBranch(path) ?? 'main' } : {}) },
         commands: [],
       };
@@ -748,7 +767,7 @@ export function createRunManager(o: RunManagerOptions) {
   async function start(folder: string, command: string, inputs: Record<string, unknown>, launch: LaunchMeta = {}): Promise<string> {
     init();
     const dir = known(folder);
-    if (!dir) throw new RunError(400, 'That folder is not open to FlowBench. Add it to FLOWBENCH_READ_DIRS and restart the app.');
+    if (!dir) throw new RunError(400, 'That folder is not open to FlowBench. Add it in the Run dialog (Add a repo).');
     const m = readManifest(dir);
     if (!m) throw new RunError(400, `${basename(dir)} is not dressed with a FlowBench harness yet.`);
     const entry = m.entries.find((e) => e.command === command || e.command === `/${String(command).replace(/^\//, '')}`);
@@ -1082,6 +1101,7 @@ export function createRunManager(o: RunManagerOptions) {
     /** Send an event to every stream (launch progress). */
     broadcast: send,
     recents: o.recents,
+    repos: o.repos,
     agent: o.agent,
     fb,
     folders,

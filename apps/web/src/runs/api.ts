@@ -154,6 +154,8 @@ export interface LaunchPlan {
   dress: 'same' | 'update' | 'new';
   files: Array<{ path: string; action: 'create' | 'update' | 'merge' | 'delete' }>;  // what will be written; nothing else
   commit?: { message: string; branch: string; paths: string[] };                    // absent: nothing to commit
+  /** Repo settings (.flowbench/config.env) left empty that the harness checks: asked for, then written and committed before preflight. */
+  settings?: Array<{ name: string; description?: string }>;
   steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
 }
@@ -222,6 +224,7 @@ export interface RunFolder {
   open?: { rid: string; runId: string; state: RunState; count: number }; // the newest unfinished run here and how many: a new run still starts (each has its own worktree)
   commands: FolderCommand[];
   recent?: true; // in runs.recent[project]
+  added?: true; // added in the app, so it can be taken off the list there
   git: { repo: boolean; branch?: string; dirty: number; base?: string }; // base: the default branch, when the checkout is on a run branch
 }
 /** `GET /runs/folders` rows (design-2 §4.1 calls them FolderInfo). */
@@ -270,7 +273,16 @@ export const listRuns = async (project?: string, f: Fetch = fetch): Promise<RunS
 export const searchRuns = async (project: string | undefined, q: string, f: Fetch = fetch): Promise<RunSummary[]> =>
   (await call<{ runs: RunSummary[] }>(`${inProject(project)}${project ? '&' : '?'}q=${enc(q)}`, undefined, f)).runs;
 /** The folders the server may use, this project's recent ones first. */
-export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await call<{ folders: RunFolder[] }>(`/folders${inProject(project)}`, undefined, f)).folders;
+export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;
+/** The rows, whether repos can be added here, and where a new one goes by default. */
+export const readFolders = (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string }> => call(`/folders${inProject(project)}`, undefined, f);
+
+/* Add a repo: the server opens the computer's folder picker, so these wait until the person answers it. */
+export type Picked = { cancelled: true; path?: undefined; text?: undefined } | { cancelled?: undefined; path: string; text?: string };
+export const addFolder = (f: Fetch = fetch): Promise<Picked> => call('/folders/add', post({}), f);
+export const pickPlace = (f: Fetch = fetch): Promise<Picked> => call('/folders/place', post({}), f);
+export const newRepo = (name: string, place: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => call('/folders/new', post({ name, place }), f);
+export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await call<{ text: string }>('/folders/remove', post({ folder }), f)).text;
 export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
 
 /** Starts a talk beside the run, or (with `about`) continues the one about that item. */
@@ -290,7 +302,7 @@ export const stopTalk = async (rid: string, tid: string, f: Fetch = fetch): Prom
   await call(`/${enc(rid)}/talks/${enc(tid)}/stop`, post(), f);
 };
 /** A repo row's fix in the Run dialog: `switch` checks out the default branch, `undress` removes the other harness and commits that. */
-export const fixFolder = async (folder: string, action: 'switch' | 'undress', f: Fetch = fetch): Promise<string> =>
+export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init', f: Fetch = fetch): Promise<string> =>
   (await call<{ text: string }>('/folders/fix', post({ folder, action }), f)).text;
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
 export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string }, f: Fetch = fetch): Promise<LaunchPlan> =>
@@ -299,7 +311,7 @@ export const planLaunch = async (body: { project: string; workflow: string; vers
 /** What `POST /runs/launch` answered: started, stopped at a stage, or the repo changed (409, a new plan). */
 export type LaunchAnswer = { ok: true; rid: string } | { ok: false; error: string; steps?: LaunchStep[]; plan?: LaunchPlan };
 
-export async function launch(body: { token: string; inputs: Record<string, string>; command?: string }, f: Fetch = fetch): Promise<LaunchAnswer> {
+export async function launch(body: { token: string; inputs: Record<string, string>; command?: string; settings?: Record<string, string> }, f: Fetch = fetch): Promise<LaunchAnswer> {
   let r: Response;
   try {
     r = await f(`${RUNS}/launch`, post(body));

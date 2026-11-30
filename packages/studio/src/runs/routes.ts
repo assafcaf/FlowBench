@@ -4,6 +4,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Launcher } from './launch.js';
+import type { Repos } from './repos.js';
 import { RunError, type RunManager } from './manager.js';
 import { TalkError } from './talks.js';
 import type { RunEvent } from './types.js';
@@ -38,6 +39,7 @@ export async function runsRoute(
   res: ServerResponse,
   readBody: () => Promise<string>,
   launcher?: Launcher,
+  repos?: Repos,
 ): Promise<boolean> {
   if (url !== `${base}/runs` && !url.startsWith(`${base}/runs/`)) return false;
   const rest = url.slice(`${base}/runs`.length); // "", "/folders", "/stream", "/<rid>", "/<rid>/answer"…
@@ -76,8 +78,39 @@ export async function runsRoute(
     }
     if (rest === '/folders' && method === 'GET') {
       await runs.settle();
-      json(res, 200, { ok: true, folders: runs.folders(project) });
+      const place = repos?.suggestedPlace();
+      json(res, 200, { ok: true, folders: runs.folders(project), ...(repos ? { canAdd: true } : {}), ...(place ? { place } : {}) });
       return true;
+    }
+    // Add a repo (repos.ts): the computer's own folder picker says where; the browser never does.
+    if (repos && rest === '/folders/add' && method === 'POST') {
+      await body();
+      json(res, 200, await repos.addExisting());
+      return true;
+    }
+    if (repos && rest === '/folders/place' && method === 'POST') {
+      await body();
+      json(res, 200, await repos.pickPlace());
+      return true;
+    }
+    if (repos && rest === '/folders/new' && method === 'POST') {
+      json(res, 200, repos.create(await body()));
+      return true;
+    }
+    if (repos && rest === '/folders/remove' && method === 'POST') {
+      json(res, 200, repos.remove(String((await body()).folder ?? '')));
+      return true;
+    }
+    if (repos && rest === '/folders/fix' && method === 'POST') {
+      const b = await body();
+      if (b.action === 'init') {
+        json(res, 200, repos.init(String(b.folder ?? '')));
+        return true;
+      }
+      if (launcher) {
+        json(res, 200, launcher.fixFolder(b));
+        return true;
+      }
     }
     if (rest === '' && method === 'GET') {
       json(res, 200, { ok: true, runs: await runs.list(project, new URL(req.url ?? '', 'http://x').searchParams.get('q') ?? undefined) });

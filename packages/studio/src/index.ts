@@ -8,8 +8,8 @@ export { AGENTS, agentOf, agentStatus, onPath, type AgentId, type AgentSpec, typ
 export { configStore, DEFAULT_CONFIG, MAX_RECENT, type PanelConfig, type ConfigStore } from './config.js';
 export { bindTools, buildServer, serveMcp, MCP_NAME, READ_ONLY } from './tools-mcp.js';
 export { chatStore as savedChats, validChat, validKey, MAX_CHATS, ChatError, type SavedChat, type ChatMeta, type ChatStore } from './chats.js';
-export type { RunState, StepStatus, StepRow, AnswerOption, NeedsItem, RunSummary, RunView, TranscriptLine, RunEvent, RunRecord, WaitFile, FileListing, Talk, TalkLine, TalkAction, TalkPermission, LaunchStage, StageState, LaunchStep, LaunchPlan, DeletePlan } from './runs/types.js';
-export { createRunManager, agentAsks, RunError, hash6, ridOf, promptLine1, LINE2, INSTRUCTIONS, INTERRUPTED, NEEDS_CLAUDE, listFolder, lockHarness, type RunManager, type RunManagerOptions, type FolderInfo, type LaunchMeta, type RecentStore, type RepoStore } from './runs/manager.js';
+export type { RunState, StepStatus, StepRow, AnswerOption, NeedsItem, RunSummary, RunView, TranscriptLine, RunEvent, RunRecord, WaitFile, FileListing, Talk, TalkLine, TalkAction, TalkPermission, LaunchStage, StageState, LaunchStep, LaunchPlan, DeletePlan, UpdatePlan, CarryRow } from './runs/types.js';
+export { createRunManager, agentAsks, RunError, hash6, ridOf, promptLine1, LINE2, INSTRUCTIONS, INTERRUPTED, NEEDS_CLAUDE, listFolder, lockHarness, runManifest, type RunManager, type RunManagerOptions, type FolderInfo, type LaunchMeta, type RecentStore, type RepoStore } from './runs/manager.js';
 export { createRepos, osPickFolder, REPO_NAME, type PickFolder, type Repos } from './runs/repos.js';
 export { createLauncher, emptySettings, launchBody, commitMessage, ownedBy, STAGES, PLAN_TTL_MS, type Launcher, type LaunchBody } from './runs/launch.js';
 export { git, gitInfo, commitPaths, type GitInfo } from './runs/git.js';
@@ -19,4 +19,6 @@ export { runStore, type RunStore } from './runs/store.js';
 export { runTitle, readInputs, number, parseQuery, matchRun, ownedBranches, deletePlan, deleteOnDisk, type RunQuery, type DeleteResult } from './runs/history.js';
 export { createTalks, parseActions, runBrief, talkTitle, TALK_INSTRUCTIONS, TalkError, type Talks } from './runs/talks.js';
 export { runsRoute, crossSite } from './runs/routes.js';
+export { planCarry, stepChanges, stepKeyOf, type CarryPlan, type Side } from './runs/carry.js';
+export { carryState, checkoutSide, treeSide, readStateFiles, mergeOldWork } from './runs/update.js';
 export { catalogStore, findRoute, agentAsk, validProjects, FIND_INSTRUCTIONS, type Catalog, type CatalogProject, type CatalogStore, type Ask } from './find.js';

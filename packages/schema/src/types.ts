@@ -540,8 +540,10 @@ export interface Manifest {
   artifacts: Array<{ name: Slug; format: ArtifactFormat; path: string; template?: string; items?: string }>;
   /** The only scripts `fb.sh check|script` runs, by name. */
   scripts: Array<{ name: Slug; file: string; runtime: ScriptDef['runtime'] }>;
-  /** Target-scope params, with defaults; preflight checks each is set in config.env. */
-  params: Array<{ name: Slug; default?: string }>;
+  /** Target-scope params, with defaults; preflight checks each is set in config.env. `workflows`:
+   *  the workflows that use it (also through a workflow they call); `preflight --workflow <id>`
+   *  checks only those. Absent in manifests from before 2026-11-30: every workflow uses it. */
+  params: Array<{ name: Slug; default?: string; workflows?: Slug[] }>;
   /** The settings.json permission rules this harness needs (preflight checks each). */
   permissions: Required<PermissionSet>;
 }

@@ -5,7 +5,7 @@
  * folder on each refresh; the record keeps only the session, the items and their answers.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, openSync, readSync, closeSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, openSync, readSync, closeSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type { Manifest } from '@flowbench/schema';
@@ -18,7 +18,7 @@ import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } fr
 import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
-import { defaultBranch, gitInfo, isRunBranch } from './git.js';
+import { defaultBranch, git, gitInfo, isRunBranch } from './git.js';
 import { deleteOnDisk, deletePlan, isEmptyQuery, keepInputs, matchRun, number, parseQuery, readInputs, runTitle, type DeleteResult } from './history.js';
 import type { DeletePlan, Lane, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, StepRow, TranscriptLine } from './types.js';
 
@@ -55,6 +55,9 @@ export const LINE2 = {
   messageAbout: (text: string, who: string, task?: string) =>
     `The person sends a message about the agent ${who}${task ? ` (its task: "${task}")` : ''}: "${text}". Pass it on to that agent if it is still working, or act on it yourself (redo or fix that task), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
   reply: (text: string) => `The person replies: ${text}`,
+  /** The first turn of a run that continues another on a newer version (docs/runs-update.md). */
+  continued: (oldRunId: string, carried: number) =>
+    `Its input is written. This run continues run ${oldRunId} on a newer version of the workflow: its branch holds that run's committed work, and fb.sh state already holds the ${carried} finished step${carried === 1 ? '' : 's'} that still hold under this version. Do not redo those; go on from fb.sh state.`,
   resume: 'Resume it.',
 };
 
@@ -99,6 +102,10 @@ export interface LaunchMeta {
   held?: true;
   /** Restart: the run this one starts over from scratch. */
   restartOf?: string;
+  /** Continue on a new version (docs/runs-update.md): the run this one continues, and what it
+   *  does after `run-start` and before the inputs are written and the first turn starts (merge the
+   *  old run's branch, carry its state). A throw there removes the new run again. */
+  continues?: { rid: string; prepare: (runId: string, runDir: string) => Promise<void>; line2: string };
 }
 
 /** Repos added in the Run dialog (config.json `runs.repos`), on top of FLOWBENCH_READ_DIRS. */
@@ -112,6 +119,18 @@ export interface RepoStore {
 export interface RecentStore {
   recent(project: string): string[];
   addRecent(project: string, path: string): void;
+}
+
+/** `fb.sh preflight` for one workflow: `--workflow <id>` when the manifest says which workflows use
+ *  each setting (a harness dressed before that has an fb.sh that does not take the flag). */
+export function preflightArgs(m: { params?: Array<{ workflows?: string[] }> } | undefined, workflow: string): string[] {
+  return m?.params?.some((p) => Array.isArray(p.workflows)) ? ['preflight', '--workflow', workflow] : ['preflight'];
+}
+
+/** The settings (target params) a workflow uses: those whose `workflows` name it, and any
+ *  without that list (an older manifest, or a setting no workflow was seen to use). */
+export function paramsFor<T extends { workflows?: string[] }>(params: T[], workflow: string): T[] {
+  return params.filter((p) => !p.workflows?.length || p.workflows.includes(workflow));
 }
 
 /** The lock's harness, read from `.flowbench/lock.json`. */
@@ -242,7 +261,11 @@ export function attemptOf(bases: string[], p: string): string {
 const inRepo = (r: RunRecord): boolean => !r.dir || r.dir === r.folder;
 
 /** The orchestrator skill of the run's workflow (manifest.workflows[].skill, which takes the run id), not the entry skill. */
-const skillOf = (r: RunRecord): string => readManifest(r.folder)?.workflows.find((w) => w.id === r.workflowId)?.skill || r.skill;
+/** The manifest the run works with: its own checkout's (a run keeps the harness it started with, or
+ *  the one it continued on), else the repo's (older runs without a worktree). */
+export const runManifest = (r: Pick<RunRecord, 'folder' | 'dir'>): Manifest | undefined => (r.dir && r.dir !== r.folder && existsSync(r.dir) ? readManifest(r.dir) : undefined) ?? readManifest(r.folder);
+
+const skillOf = (r: RunRecord): string => runManifest(r)?.workflows.find((w) => w.id === r.workflowId)?.skill || r.skill;
 
 const EMPTY: Manifest = { workflows: [], entries: [] } as unknown as Manifest;
 
@@ -283,6 +306,13 @@ export function listFolder(root: string, abs: string): FileListing['files'] {
   };
   walk(abs);
   return out;
+}
+
+/** Undo a `run-start` whose run never began: its worktree, its branch, its run folder. */
+function discardNew(folder: string, runId: string, runDir: string): void {
+  if (runDir !== folder) git(folder, ['worktree', 'remove', '--force', runDir]);
+  git(folder, ['branch', '-D', `flowbench/${runId}`]);
+  rmSync(runDirOf(folder, runId), { recursive: true, force: true });
 }
 
 export function createRunManager(o: RunManagerOptions) {
@@ -447,7 +477,7 @@ export function createRunManager(o: RunManagerOptions) {
     const first = rec(rid);
     const st = await fb(fbAt(first), ['state', first.runId]);
     const r = rec(rid); // after the await: answers given meanwhile are in it
-    const m = readManifest(r.folder) ?? EMPTY;
+    const m = runManifest(r) ?? EMPTY;
     const fbState = parseState(st.code === 0 ? st.stdout : '');
     const disk = readDisk(r.folder, r.runId);
     const d = deriveRun(r, fbState, disk.log, disk.waits, { manifest: m, ...(disk.abandoned ? { abandoned: disk.abandoned } : {}), targets: disk.targets, now: now() });
@@ -455,7 +485,7 @@ export function createRunManager(o: RunManagerOptions) {
       r.items = d.items;
       save(r);
     }
-    backfill(r, readManifest(r.folder));
+    backfill(r, runManifest(r));
     const wf = m.workflows.find((w) => w.id === r.workflowId);
     const summary: RunSummary = {
       rid,
@@ -481,6 +511,8 @@ export function createRunManager(o: RunManagerOptions) {
       ...(r.n ? { n: r.n } : {}),
       ...(r.restartOf ? { restartOf: r.restartOf } : {}),
       ...(r.restartedAs ? { restartedAs: r.restartedAs } : {}),
+      ...(r.continues ? { continues: r.continues } : {}),
+      ...(r.continuedAs ? { continuedAs: r.continuedAs } : {}),
     };
     const working = lives.has(rid) && !['done', 'failed', 'abandoned'].includes(d.state);
     const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
@@ -819,7 +851,7 @@ export function createRunManager(o: RunManagerOptions) {
     let runId: string;
     let runDir = dir;
     try {
-      const pre = launch.preflighted ? undefined : await fb(dir, ['preflight']);
+      const pre = launch.preflighted ? undefined : await fb(dir, preflightArgs(m, entry.workflow));
       if (pre && /^PREFLIGHT FAILED/.test(lastLine(pre.stdout))) throw new RunError(409, 'The harness check failed. Fix what it names, then start again.', pre.stdout + pre.stderr);
       // each run gets its own worktree (.work/run-wt/<id>) on its own branch, so runs go side by side
       const rs = await fb(dir, ['run-start', entry.command, '--new', '--worktree']);
@@ -830,6 +862,14 @@ export function createRunManager(o: RunManagerOptions) {
       }
       runId = id;
       runDir = runWorktree(dir, id, rs.stdout.match(/^DIR (.+)$/m)?.[1]?.trim());
+      if (launch.continues) {
+        try {
+          await launch.continues.prepare(id, runDir);
+        } catch (e) {
+          discardNew(dir, id, runDir);
+          throw e;
+        }
+      }
       for (const p of ports) {
         const rel = (p.path ?? `${p.port}.md`).replaceAll('{run}', id);
         const put = await fb(runDir, ['put', id, rel], String(inputs[p.port]));
@@ -858,13 +898,20 @@ export function createRunManager(o: RunManagerOptions) {
       ...(launch.harnessHash ? { harnessHash: launch.harnessHash } : {}),
       inputs: keepInputs(inputs),
       ...(launch.restartOf ? { restartOf: launch.restartOf } : {}),
+      ...(launch.continues ? { continues: launch.continues.rid } : {}),
     };
     const title = runTitle(r.inputs);
     if (title) r.title = title;
     records.set(rid, r);
     number([...records.values()]);
     save(r);
-    startTurn(rid, LINE2.first);
+    if (launch.continues) {
+      const x = rec(launch.continues.rid);
+      x.continuedAs = rid;
+      save(x);
+      void refresh(x.rid).catch(() => undefined);
+    }
+    startTurn(rid, launch.continues?.line2 ?? LINE2.first);
     return rid;
   }
 
@@ -1017,10 +1064,13 @@ export function createRunManager(o: RunManagerOptions) {
     const m = readManifest(old.folder);
     backfill(old, m);
     const inputs = old.inputs && Object.keys(old.inputs).length ? old.inputs : readInputs(m, old);
+    // the new run takes the repo's harness: the old run's version is its version only when that is the same harness
+    // (a record without a hash cannot tell: it keeps its label, as before)
+    const same = !old.harnessHash || lockHarness(old.folder)?.hash === old.harnessHash;
     const nrid = await start(old.folder, old.command, inputs, {
       ...(old.project ? { project: old.project } : {}),
-      ...(old.version !== undefined ? { version: old.version } : {}),
-      ...(old.harnessHash ? { harnessHash: old.harnessHash } : {}),
+      ...(same && old.version !== undefined ? { version: old.version } : {}),
+      ...(same && old.harnessHash ? { harnessHash: old.harnessHash } : {}),
       restartOf: rid,
     });
     const x = rec(rid);
@@ -1146,6 +1196,10 @@ export function createRunManager(o: RunManagerOptions) {
     message,
     abandon,
     restart,
+    /** A run's record (throws 404). */
+    record: rec,
+    /** A turn of the run is in flight. */
+    working: (rid: string) => lives.has(rid),
     planDelete,
     remove,
     file,

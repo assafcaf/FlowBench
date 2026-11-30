@@ -14,6 +14,8 @@ import { Dialog, FileViewer } from './FileViewer';
 import { NeedsCard, needDomId } from './NeedsCard';
 import { RunGraph } from './RunGraph';
 import { DeleteDialog, RestartDialog } from './RunActions';
+import { UpdateDialog, updateOffer } from './RunUpdate';
+import { useVersions } from '../store/versions';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { Transcript, VOICE_EVENT } from './Transcript';
@@ -156,7 +158,8 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   }, []);
   const [file, setFile] = useState<string | undefined>();
   const [abandon, setAbandon] = useState<{ item?: NeedsItem } | null>(null);
-  const [hist, setHist] = useState<'restart' | 'delete' | undefined>();
+  const [hist, setHist] = useState<'restart' | 'delete' | 'update' | undefined>();
+  const latest = useVersions()[0];
   const all = useRuns((s) => s.runs);
   const numOf = (r: string): string | undefined => {
     const n = all.find((x) => x.rid === r)?.n;
@@ -185,6 +188,8 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
     );
 
   const pinned: RunWithVersion = run;
+  // a newer saved version of the workflow: the run can continue on it (docs/runs-update.md)
+  const newer = updateOffer(run, latest, projectScope());
   const w = RUN_STATE[run.state];
   const act = async (f: () => Promise<void>, what: string) => {
     setBusy(true);
@@ -212,6 +217,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       label="More for this run"
       items={[
         { label: 'Copy run id', run: () => void navigator.clipboard?.writeText(run.runId).then(() => toast(`Copied ${run.runId}`)) },
+        ...(newer ? [{ label: `Continue on v${newer.n}…`, run: () => setHist('update') }] : []),
         { label: 'Restart from scratch…', run: () => setHist('restart') },
         ...(isFinished(run.state) ? [] : [{ label: 'Abandon…', danger: true, run: () => setAbandon({}) }]),
         { label: 'Delete…', danger: true, run: () => setHist('delete') },
@@ -245,6 +251,16 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
                 Restarted as {numOf(run.restartedAs) ?? 'a new run'}
               </a>
             ) : null}
+            {run.continues ? (
+              <a className="fb-link" href={runHref(run.continues, run.project)}>
+                Continues {numOf(run.continues) ?? 'an earlier run'}
+              </a>
+            ) : null}
+            {run.continuedAs ? (
+              <a className="fb-link" href={runHref(run.continuedAs, run.project)}>
+                Continued as {numOf(run.continuedAs) ?? 'a newer run'}
+              </a>
+            ) : null}
             {run.branch ? (
               <span className="x-br" title="Branch">
                 <Icon name="branch" size={14} /> {run.branch}
@@ -254,6 +270,11 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
               <a className="fb-link x-ver" href={href({ screen: 'version', n: pinned.version }, pinned.project ?? projectScope())} title={`The saved version this run started from`}>
                 v{pinned.version}
               </a>
+            ) : null}
+            {newer ? (
+              <button type="button" className="fb-link x-newer" title={`v${newer.n} was saved after this run started. See what carries over before anything changes.`} onClick={() => setHist('update')}>
+                v{newer.n} available · Continue on it
+              </button>
             ) : null}
             <span>Started {clock(run.startedAt, now)}</span>
             <span>{between(run.startedAt, run.endedAt, now)}</span>
@@ -303,6 +324,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
         )}
       </TabPanel>
       {file ? <FileViewer rid={rid} path={file} onOpen={setFile} onClose={() => setFile(undefined)} /> : null}
+      {hist === 'update' && newer ? <UpdateDialog run={run} to={newer} onClose={() => setHist(undefined)} /> : null}
       {hist === 'restart' ? <RestartDialog run={run} onClose={() => setHist(undefined)} /> : null}
       {hist === 'delete' ? <DeleteDialog run={run} onClose={() => setHist(undefined)} onDeleted={() => (location.hash = runsHref(run.project))} /> : null}
       {abandon ? <AbandonDialog rid={rid} {...(abandon.item ? { item: abandon.item } : {})} onClose={() => setAbandon(null)} /> : null}

@@ -356,6 +356,7 @@
 .fb-rsteps .x-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); width: 100%; min-height: var(--h-lg); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .fb-rsteps .x-step.is-sel { margin: 0; padding: 0 var(--sp-4); background: var(--bg-selected); }
 .fb-rmeta .x-ver { font-family: var(--mono); color: var(--fg-2); }
+.fb-rmeta .x-newer { color: var(--fg); font-weight: var(--fw-medium); }
 
 @media (max-width: 599px) {
   .fb-rgraph .x-hero { display: none; }

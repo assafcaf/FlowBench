@@ -464,6 +464,8 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-claude .x-ask { margin: 8px 0 0; padding: var(--sp-2) var(--sp-3); border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--bg-sunken); font-size: var(--fs-md); }
 .fb-claude .x-ask p { margin: 0 0 6px; }
 .fb-claude .x-ask-acts { display: flex; flex-wrap: wrap; gap: var(--sp-2); }
+.fb-claude .x-ask .x-path { display: block; margin: 0 0 var(--sp-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-size: var(--fs-sm); color: var(--fg-2); }
+.fb-claude .x-readdone { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-claude .x-msg .x-note { margin: 4px 0 0; color: var(--fg-3); font-size: var(--fs-sm); }
 .fb-claude > header a.fb-btn { text-decoration: none; }
 
@@ -487,6 +489,12 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-agent .x-acts { display: flex; align-items: center; gap: var(--sp-3); margin-top: 10px; font-size: var(--fs-md); }
 .fb-agent .x-ok { color: var(--done-fg); display: inline-flex; align-items: center; gap: var(--sp-1); }
 .fb-agent .x-err { color: var(--failed-fg); display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fb-settings .x-files { margin-top: var(--sp-6); padding-top: var(--sp-4); border-top: 1px solid var(--line); }
+.fb-settings .x-files h3 { margin: 0 0 4px; font-size: var(--fs-md); }
+.fb-settings .x-files .x-h { margin: 0 0 var(--sp-3); max-width: 70ch; }
+.fb-settings .x-dirs { list-style: none; margin: 0; padding: 0; }
+.fb-settings .x-dirs li { display: flex; align-items: center; gap: var(--sp-2); min-height: 32px; color: var(--fg-2); }
+.fb-settings .x-dirs code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fb-settings .x-save { display: flex; align-items: center; gap: var(--sp-3); margin: 16px 0 8px; }
 
 /* Library: what an entity carries (library/content.tsx) */

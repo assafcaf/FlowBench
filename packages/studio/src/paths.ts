@@ -5,8 +5,9 @@
  * longest part that exists, and compared case-insensitively on Windows. Any other tool, and any
  * path outside the folders, is refused with a message the model can act on.
  */
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const READ_TOOLS = ['Read', 'Glob', 'Grep'] as const;
 
@@ -87,22 +88,67 @@ export interface ReadGuard {
   check: (tool: string, input: Record<string, unknown>) => Decision;
 }
 
-/** A permission callback for the session: read tools inside `dirs`, nothing else. */
-export function readGuard(dirs: string[], cwd: string): ReadGuard {
+/** A permission callback for the session: read tools inside `dirs` (or on one of `files`), nothing else. */
+export function readGuard(dirs: string[], cwd: string, files: string[] = []): ReadGuard {
   const list = dirs.length ? dirs.join(', ') : 'none';
   return {
     dirs,
     check: (tool, input) => {
       if (!(READ_TOOLS as readonly string[]).includes(tool)) return { behavior: 'deny', message: `${tool} is not available here. You can only read files (Read, Glob, Grep) and edit the workflow with the flowbench tools.` };
-      if (!dirs.length) return { behavior: 'deny', message: 'No folders are open for reading. Ask the person to attach the file to their message (📎), or to start the editor with FLOWBENCH_READ_DIRS set to its folder.' };
+      if (!dirs.length && !files.length) return { behavior: 'deny', message: 'No folders are open for reading. Ask the person to attach the file to their message (📎), or to start the editor with FLOWBENCH_READ_DIRS set to its folder.' };
       const paths = pathsOf(tool, input, cwd);
       if (typeof paths === 'string') return { behavior: 'deny', message: paths };
       for (const p of paths) {
-        if (!dirs.some((d) => inside(d, realPath(p)))) {
+        const real = realPath(p);
+        if (!dirs.some((d) => inside(d, real)) && !files.some((f) => same(f, real))) {
           return { behavior: 'deny', message: `${p} is outside the folders you may read (${list}). Ask the person to attach the file (📎), or to add its folder to FLOWBENCH_READ_DIRS.` };
         }
       }
       return { behavior: 'allow', updatedInput: input };
     },
   };
+}
+
+/** The folder a read of `p` is about: `p` itself when it is a folder, else the folder holding it. */
+export function folderOf(p: string): string {
+  const real = realPath(p);
+  try {
+    if (statSync(real).isDirectory()) return real;
+  } catch {
+    /* a path that does not exist yet: its parent */
+  }
+  return dirname(real);
+}
+
+/** A file:// link as a local path (file:///D:/a%20b/c.html → D:\\a b\\c.html), or undefined. */
+export function fileUrlPath(u: string): string | undefined {
+  try {
+    // file:///D:/x on a POSIX machine: keep the drive path as written.
+    const m = /^file:\/\/\/([A-Za-z]:[\\/].*)$/.exec(u);
+    if (m && !win) return decodeURIComponent(m[1]!);
+    return fileURLToPath(u);
+  } catch {
+    return undefined;
+  }
+}
+
+const TRAIL = /[.,;:!?)\]}'"`>]+$/;
+
+/**
+ * The local paths the person names in a message: file:// links, drive paths (D:\\a\\b, D:/a/b) and
+ * absolute POSIX paths, as written (no check that they exist). Naming a file is consent to read it.
+ */
+export function pathsInMessage(text: string): string[] {
+  const out: string[] = [];
+  const add = (p: string | undefined) => {
+    if (p && !out.includes(p)) out.push(p);
+  };
+  for (const m of text.matchAll(/file:\/\/[^\s"'<>`]+/gi)) add(fileUrlPath(m[0].replace(TRAIL, '')));
+  const rest = text.replace(/\S*file:\/\/[^\s"'<>`]+/gi, ' ');
+  for (const m of rest.matchAll(/(?:^|[\s"'`(])([A-Za-z]:[\\/][^\s"'<>|`*?]*)/g)) add(m[1]!.replace(TRAIL, ''));
+  for (const m of rest.matchAll(/(?:^|[\s"'`(])(\/(?:[^\s"'<>|`*?/]+\/)*[^\s"'<>|`*?/]+)/g)) {
+    const p = m[1]!.replace(TRAIL, '');
+    if (p.split('/').length > 2) add(p); // "/a/b" at least: not a lone "/x" or a fraction like 1/2
+  }
+  return out;
 }

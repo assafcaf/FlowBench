@@ -172,7 +172,7 @@ export function commandsOf(doc: WorkflowFile, workflow: Slug): Array<{ command: 
 
 type Phase = 'plan' | 'launching' | 'failed';
 
-function StageRow({ s }: { s: LaunchStep }) {
+export function StageRow({ s }: { s: LaunchStep }) {
   const show = STATE_SHOW[s.state];
   return (
     <li className={`x-stage is-${s.state}`} aria-label={`${STAGE_WORD[s.stage]}: ${show.word}. ${s.text}`}>
@@ -205,7 +205,7 @@ function StageRow({ s }: { s: LaunchStep }) {
   );
 }
 
-function Confirm({ plan }: { plan: LaunchPlan }) {
+export function Confirm({ plan }: { plan: LaunchPlan }) {
   const writes = plan.files.length > 0;
   const rows = writes ? plan.files.map((f) => ({ path: f.path, word: ACTION_WORD[f.action] })) : (plan.commit?.paths ?? []).map((path) => ({ path, word: '' }));
   const { shown, more } = fileFold(rows);

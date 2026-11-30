@@ -659,3 +659,60 @@ describe('repo settings (config.env) before preflight', { timeout: 60_000 }, () 
     expect(status(d)).toBe('');
   });
 });
+
+describe('settings per workflow', { timeout: 60_000 }, () => {
+  /** MINI plus a second started workflow, "game", whose one script reads game_command. */
+  const twoFlows = (): WorkflowFile => {
+    const d = structuredClone(MINI) as unknown as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+    d.params = [
+      { name: 'game_command', description: 'Starts the game', scope: 'target' },
+      { name: 'note_style', description: 'How notes read', scope: 'target' },
+    ];
+    d.library.agents[0].system = 'You write one short note in the {{note_style}} style.';
+    d.library.scripts = [{ name: 'launch-game', description: 'Starts the game', runtime: 'bash', body: 'cmd="$(bash .flowbench/bin/fb.sh config game_command)"\nbash -c "$cmd"\n' }];
+    d.workflows.push({
+      id: 'game',
+      name: 'Play',
+      description: 'Start the game.',
+      steps: [
+        { id: 'go', kind: 'trigger', name: 'Go', on: 'manual', command: 'play', outputs: [] },
+        { id: 'launch', kind: 'script', name: 'Launch', script: 'launch-game' },
+        { id: 'end', kind: 'end', name: 'End', result: 'success' },
+      ],
+      connections: [
+        { id: 'g1', kind: 'after', from: { step: 'go' }, to: { step: 'launch' } },
+        { id: 'g2', kind: 'after', from: { step: 'launch' }, to: { step: 'end' } },
+      ],
+    });
+    return d as unknown as WorkflowFile;
+  };
+
+  it('asks only for the settings the chosen workflow uses, and preflight checks only those', async () => {
+    const d = repo();
+    const { launcher, runs, calls } = setup([d]);
+    const doc = twoFlows();
+    let p = launcher.plan(body(d, doc));
+    expect(p.ok).toBe(true);
+    expect(p.settings).toEqual([{ name: 'note_style', description: 'How notes read' }]);
+    const a = await launcher.launch({ token: p.token, inputs: { request: 'one' }, settings: { note_style: 'plain' } });
+    expect(a).toMatchObject({ ok: true });
+    await runs.idle();
+    expect(calls.find((c) => c[0] === 'preflight')).toEqual(['preflight', '--workflow', 'main']);
+    const m = JSON.parse(readFileSync(join(d, '.flowbench/manifest.json'), 'utf8')) as { params: unknown[] };
+    expect(m.params).toEqual([
+      { name: 'game_command', workflows: ['game'] },
+      { name: 'note_style', workflows: ['main'] },
+    ]);
+    // the real fb.sh: main passes without game_command; game, and the whole harness, do not
+    const pre = (args: string[]) => shellFb(d, ['preflight', ...args]).then((r) => r.stdout.trim().split('\n'));
+    expect((await pre(['--workflow', 'main'])).at(-1)).toBe('PREFLIGHT OK');
+    const game = await pre(['--workflow', 'game']);
+    expect(game.at(-1)).toMatch(/^PREFLIGHT FAILED/);
+    expect(game.join('\n')).toContain('"game_command" is not set');
+    expect(game.join('\n')).not.toContain('config note_style');
+    expect((await pre([])).at(-1)).toMatch(/^PREFLIGHT FAILED/);
+    // planning the game workflow asks for game_command only
+    p = launcher.plan({ ...body(d, doc), workflow: 'game' });
+    expect(p.settings).toEqual([{ name: 'game_command', description: 'Starts the game' }]);
+  });
+});

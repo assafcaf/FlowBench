@@ -230,6 +230,50 @@ export class Model {
     return out;
   }
 
+  /**
+   * The workflows that use each target param, by id: a workflow uses one when its steps, the
+   * agents they run (system, skills, rules), the scripts it names (steps, checks, rule checks) or
+   * a workflow it calls name it as `{{name}}` or read it with `fb.sh config <name>`. A param no
+   * workflow uses gets `[]`. Preflight and the Run dialog check only the running workflow's.
+   */
+  paramWorkflows(): Map<string, Slug[]> {
+    const names = [...this.targetParams.keys()];
+    const direct = new Map<Slug, Set<string>>();
+    const calls = new Map<Slug, Slug[]>();
+    const uses = (text: string, name: string) => new RegExp(`\\{\\{\\s*${escapeRe(name)}\\s*\\}\\}|\\bconfig(?:_or)?\\s+["']?${escapeRe(name)}\\b`).test(text);
+    for (const info of this.wfs) {
+      const wf = info.wf;
+      const parts: string[] = [JSON.stringify({ name: wf.name, description: wf.description, steps: wf.steps })];
+      for (const st of wf.steps) {
+        if (st.kind !== 'agent') continue;
+        const a = this.agents.get(st.agent);
+        if (a) parts.push(JSON.stringify(a));
+        for (const k of new Set([...(a?.skills ?? []), ...(st.skills ?? [])])) {
+          const sk = this.skills.get(k);
+          if (sk) parts.push(JSON.stringify(sk));
+        }
+        for (const r of this.rulesForStep(st)) parts.push(JSON.stringify(r));
+      }
+      // the scripts this workflow names anywhere (steps, checks, rule checks)
+      const named = parts.join('\n');
+      for (const sc of this.scripts.values()) if (named.includes(`"${sc.name}"`)) parts.push(sc.body);
+      const text = parts.join('\n');
+      direct.set(wf.id, new Set(names.filter((n) => uses(text, n))));
+      calls.set(wf.id, wf.steps.flatMap((x) => (x.kind === 'workflow' ? [x.workflow] : [])));
+    }
+    // a workflow uses what the workflows it calls use
+    const all = (id: Slug, seen = new Set<Slug>()): Set<string> => {
+      if (seen.has(id)) return new Set();
+      seen.add(id);
+      const out = new Set(direct.get(id) ?? []);
+      for (const c of calls.get(id) ?? []) for (const n of all(c, seen)) out.add(n);
+      return out;
+    };
+    const by = new Map<string, Slug[]>(names.map((n) => [n, []]));
+    for (const info of this.wfs) for (const n of all(info.wf.id)) by.get(n)!.push(info.wf.id);
+    return by;
+  }
+
   /** Compile params substituted (target params stay `{{name}}` for `prose`). */
   sub(text: string): string {
     return substituteParams(text, this.compileValues);

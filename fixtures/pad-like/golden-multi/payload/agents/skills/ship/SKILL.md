@@ -10,7 +10,7 @@ Starts a run of "Spec to tested change": write and approve a spec, plan it, buil
 
 `fb.sh` below is short for `bash .flowbench/bin/fb.sh`; run it exactly as written.
 
-1. Check the harness: `fb.sh preflight`. If its last line is `PREFLIGHT FAILED <n>`, show the user its output and stop (harness files must be committed before a run). Show the user any `WARN` line and go on.
+1. Check the harness: `fb.sh preflight --workflow ship`. If its last line is `PREFLIGHT FAILED <n>`, show the user its output and stop (harness files must be committed before a run). Show the user any `WARN` line and go on.
 2. Start the run: `fb.sh run-start ship`. Its last line is one of these (a line `BRANCH <name>` before it names the run's own branch, which it has checked out):
    - `RUN <id>`: a new run. Go to step 3.
    - `RESUME <id>`: an unfinished run of ship exists. Ask the user whether to resume it or start a new one. To resume, skip step 3. For a new one, run `fb.sh run-start ship --new` and use the id on its `RUN <id>` line.

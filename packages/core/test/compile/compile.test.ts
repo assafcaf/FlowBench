@@ -215,7 +215,7 @@ describe('compile', () => {
       if (s.job) expect(tree.files.some((f) => f.target === s.job), s.job).toBe(true);
       if (s.script) expect(tree.files.some((f) => f.target === s.script), s.script).toBe(true);
     }
-    expect(manifest.params).toEqual([{ name: 'test_command', default: 'npm test' }]);
+    expect(manifest.params).toEqual([{ name: 'test_command', default: 'npm test', workflows: ['ship', 'build'] }]);
   });
 
   it('a multi-word gate decision ("not-merged") validates, compiles and lands in the manifest and the GATE line', () => {

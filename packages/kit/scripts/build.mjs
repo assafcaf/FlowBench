@@ -1,7 +1,9 @@
 // Build @flowbench/kit:
 //   1. bundle src/dress/main.ts (core's planner + the node fs adapter) into dist/bin/dress.mjs;
 //   2. write src/kit.generated.ts: KIT = files/** (paths as they sit in a harness) + bin/dress.mjs.
-// Deterministic: the same sources give the same bytes.
+// Deterministic: the same sources give the same bytes on every machine. esbuild marks each module
+// with a `// <path>` comment relative to the build directory (and to wherever npm put node_modules);
+// those lines are dropped, so the bundle, and the harness hash, never depend on the checkout.
 import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -35,7 +37,7 @@ const pureWorkspace = {
 };
 
 mkdirSync(dirname(OUT), { recursive: true });
-await build({
+const result = await build({
   plugins: [pureWorkspace],
   absWorkingDir: root,
   entryPoints: [join(root, 'src/dress/main.ts')],
@@ -48,7 +50,13 @@ await build({
   charset: 'utf8',
   banner: { js: `#!/usr/bin/env node\n// FlowBench dresser ${pkg.version} (@flowbench/kit). Generated: do not edit.` },
   logLevel: 'warning',
+  metafile: true,
+  write: false,
 });
+const inputs = new Set(Object.keys(result.metafile.inputs));
+const [bundle] = result.outputFiles;
+const js = bundle.text.replace(/^\/\/ (\S+)\n/gm, (line, path) => (inputs.has(path) ? '' : line));
+writeFileSync(OUT, js);
 
 function walk(dir, rel = '') {
   const out = [];

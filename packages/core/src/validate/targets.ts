@@ -86,7 +86,7 @@ function checkExec(ctx: Ctx, t: ResolvedTarget): void {
   for (const e of emittedNames(ctx)) {
     if (e.type !== 'skill' || (t.id === 'pi' && !e.label.startsWith('the command'))) continue;
     if (builtins.includes(e.name.toLowerCase()))
-      ctx.report('T7', e.at, `${e.label[0]!.toUpperCase()}${e.label.slice(1)} has the name of a ${t.id === 'codex' ? 'skill Codex bundles' : 'built-in Pi command'} (${t.id === 'codex' ? '$' : '/'}${e.name}); set a namespace or rename it.`);
+      ctx.report('T7', e.at, `${e.label[0]!.toUpperCase()}${e.label.slice(1)} has the name of a ${t.id === 'codex' ? 'skill Codex bundles' : 'built-in Pi command'} (${t.id === 'codex' ? '$' : '/'}${e.name}); set a name prefix or rename it.`);
   }
 }
 

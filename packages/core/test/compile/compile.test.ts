@@ -557,3 +557,48 @@ describe('started workflows and sub-workflows', () => {
     expect(orch(`${f.root}-run/SKILL.md`)).not.toMatch(/Before you start it, copy /);
   });
 });
+
+describe('gates write their wait (contract v5)', () => {
+  const orch = (files: FileEntry[], wf: string) => file(files, `payload/claude/skills/${wf}-run/SKILL.md`).content;
+  const gateSection = (o: string, key: string) => o.slice(o.indexOf(`Key \`${key}\``), o.indexOf('| Answer |', o.indexOf(`Key \`${key}\``)));
+
+  it('starts every gate with the fb.sh wait line, then shows, asks, stops and records', () => {
+    const ship = orch(run().tree.files, 'ship');
+    const spec = gateSection(ship, 'ship.approve-spec');
+    expect(spec).toContain(
+      '1. `fb.sh wait $RUN ship.approve-spec gate "Build this spec?" --answers approve,reject --comment-on reject --show .work/runs/$RUN/spec.md --ask "the tech lead"`\n2. Show the user `.work/runs/$RUN/spec.md` and ask: "Build this spec?"',
+    );
+    expect(spec).toContain('\n3. Stop here and wait for the answer.');
+    expect(spec).toContain('\n4. Record the answer and act:');
+    // an item path is shown by its folder (no `<n>` on a shell line); no approvers, no --ask
+    const change = gateSection(ship, 'ship.approve-change');
+    expect(change).toContain('1. `fb.sh wait $RUN ship.approve-change gate "Ship this change?" --answers approve,reject --comment-on reject --show .work/runs/$RUN/changes,.work/runs/$RUN/summary.md`\n');
+    expect(change).not.toContain('--ask');
+  });
+
+  it('leaves --comment-on out when no answer loops, and quotes the question for bash', () => {
+    const f = load('pad-like/workflow.json');
+    const ship = f.workflows.find((w) => w.id === 'ship')!;
+    const gate = ship.steps.find((s) => s.id === 'approve-spec')!;
+    if (gate.kind !== 'gate') throw new Error('approve-spec is not a gate');
+    gate.question = 'Build "this" spec for `$HOME` \\ now?';
+    // a gate whose answers all go on: nothing loops, so nothing needs a comment
+    gate.decisions = ['approve', 'later'];
+    const r4 = ship.connections.find((c) => c.id === 'r4')!;
+    Object.assign(r4, { kind: 'handoff', from: { step: 'approve-spec', port: 'later' }, to: { step: 'plan', port: 'spec' } });
+    delete (r4 as { maxAttempts?: number }).maxAttempts;
+    const files = run(f).tree.files;
+    const spec = gateSection(orch(files, 'ship'), 'ship.approve-spec');
+    const line = /^1\. `(fb\.sh wait [^`\n]*)`$/m.exec(spec)?.[1];
+    expect(line).toBe(`fb.sh wait $RUN ship.approve-spec gate "Build 'this' spec for '\\$HOME' \\\\ now?" --answers approve,later --show .work/runs/$RUN/spec.md --ask "the tech lead"`);
+    // bash reads the quoted question back as one word, with no expansion
+    const echoed = spawnSync('bash', ['-c', `printf %s ${line!.slice(line!.indexOf('"'), line!.indexOf(' --answers'))}`], { encoding: 'utf8' }).stdout;
+    expect(echoed).toBe("Build 'this' spec for '$HOME' \\ now?");
+  });
+
+  it('tells Resume what a WAIT line means, in every orchestrator', () => {
+    for (const wf of ['ship', 'build']) {
+      expect(orch(run().tree.files, wf)).toContain('- `WAIT <key> <kind> "<question>"`: the run was waiting for an answer at that step: ask again as its step (or "Halt") says; the answer may already be in the user\'s next message.');
+    }
+  });
+});

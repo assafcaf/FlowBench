@@ -40,6 +40,7 @@ You are the orchestrator of "Build". You never do a step's work yourself: you di
 - `RETRY <loop> <k>/<max>`: the run is on try `<k>` of that loop, and the step the loop goes back to (or its item) is not done yet. When you run that step, add the line `Retry <k>/<max> · loop <loop>` to its prompt (for a Workflow step, to its arguments), as if you had just run the loop's `fb.sh attempt`; its feedback is stored.
 - `CHECK <key> <status>`: a check an agent ran inside its own step. It is not a step: leave it out of the table above.
 - `LOOP <key> <count>`, `HALTED <key> <reason>`, `BRANCH <name>`: loop counts, the halt, the run branch.
+- `WAIT <key> <kind> "<question>"`: the run was waiting for an answer at that step: ask again as its step (or "Halt") says; the answer may already be in the user's next message.
 
 ## Halt
 

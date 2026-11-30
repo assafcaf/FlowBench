@@ -1,4 +1,4 @@
-/** fb.sh behaviour (docs/fb-sh-contract.md, v2), run in temp git repos with a hand-made manifest. */
+/** fb.sh behaviour (docs/fb-sh-contract.md, v2 to v5), run in temp git repos with a hand-made manifest. */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -206,7 +206,7 @@ describe('halt, gate, reset-loop, abandon', () => {
     const d = kitRepo();
     const id = start(d);
     expect(fb(d, 'halt', id, 'ship.plan', 'no spec yet').lines).toEqual(['HALTED ship.plan']);
-    expect(fb(d, 'state', id).lines).toEqual(['STEP ship.plan blocked', 'HALTED ship.plan no spec yet', `BRANCH flowbench/${id}`]);
+    expect(fb(d, 'state', id).lines).toEqual(['STEP ship.plan blocked', 'HALTED ship.plan no spec yet', 'WAIT ship.plan halt "no spec yet"', `BRANCH flowbench/${id}`]);
     expect(runFile(d, id, 'halted')).toBe('ship.plan\tno spec yet\n');
     expect(fb(d, 'run-start', 'ship').last).toBe(`RESUME ${id}`);
   });
@@ -783,5 +783,167 @@ describe('review round 2', () => {
     fb(d, 'gate', id, 'ship.approve-spec', 'reject', 'needs tests\nand "docs"');
     fb(d, 'gate', id, 'ship.approve-change', 'ship');
     expect(fb(d, 'state', id).lines.filter((l) => l.startsWith('GATE'))).toEqual(['GATE ship.approve-change ship', 'GATE ship.approve-spec reject "needs tests and "docs""']);
+  });
+});
+
+describe('waits (contract v5)', () => {
+  const waitOf = (d: string, id: string, key: string) => {
+    const kv: Record<string, string> = {};
+    for (const l of runFile(d, id, `waits/${key}.wait`).split('\n').filter(Boolean)) kv[l.slice(0, l.indexOf('='))] = l.slice(l.indexOf('=') + 1);
+    return kv;
+  };
+  const hasWait = (d: string, id: string, key: string) => existsSync(join(d, '.work/runs', id, 'waits', `${key}.wait`));
+
+  it('wait writes the wait file with every field; state prints WAIT in its place; gate clears it', () => {
+    const d = kitRepo();
+    const id = start(d);
+    fbIn(d, '- a\n', 'put', id, 'tasks.md');
+    writeFile(join(d, '.work/runs', id), 'design.md', '# d\n');
+    fb(d, 'halt', id, 'build.run-tests', 'tests fail');
+    const r = fb(d, 'wait', id, 'ship.approve-spec', 'gate', 'Build this\ndesign?', '--answers', 'approve,reject', '--comment-on', 'reject',
+      '--show', `.work/runs/${id}/tasks.md,design.md,docs/brief.md`, '--ask', 'tech-lead');
+    expect(r.code, r.err).toBe(0);
+    expect(r.lines).toEqual(['WAITING ship.approve-spec']);
+    const w = waitOf(d, id, 'ship.approve-spec');
+    expect(w).toEqual({
+      kind: 'gate', question: 'Build this design?', answers: 'approve,reject', comment: 'reject',
+      show: `.work/runs/${id}/tasks.md,.work/runs/${id}/design.md,docs/brief.md`, ask: 'tech-lead', since: w.since,
+    });
+    expect(w.since).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    expect(readdirSync(join(d, '.work/runs', id, 'waits'))).toEqual(['build.run-tests.wait', 'ship.approve-spec.wait']);
+    expect(runFile(d, id, 'log.md')).toContain('WAIT ship.approve-spec gate');
+    expect(fb(d, 'state', id).lines).toEqual([
+      'STEP build.run-tests blocked',
+      'HALTED build.run-tests tests fail',
+      'WAIT build.run-tests halt "tests fail"',
+      'WAIT ship.approve-spec gate "Build this design?"',
+      `BRANCH flowbench/${id}`,
+    ]);
+    const re = /^WAIT (\S+) (gate|halt) "(.*)"$/;
+    expect(fb(d, 'state', id).lines.filter((l) => l.startsWith('WAIT ')).every((l) => re.test(l))).toBe(true);
+    fb(d, 'gate', id, 'ship.approve-spec', 'approve');
+    expect(hasWait(d, id, 'ship.approve-spec')).toBe(false);
+    expect(hasWait(d, id, 'build.run-tests')).toBe(true);
+  });
+
+  it('a " in the question becomes \'; optional fields stay empty', () => {
+    const d = kitRepo();
+    const id = start(d);
+    expect(fb(d, 'wait', id, 'ship.approve-spec', 'gate', 'Ship "it"?', '--answers', 'approve,reject').code).toBe(0);
+    expect(waitOf(d, id, 'ship.approve-spec')).toMatchObject({ question: "Ship 'it'?", comment: '', show: '', ask: '' });
+    expect(fb(d, 'state', id).lines).toContain(`WAIT ship.approve-spec gate "Ship 'it'?"`);
+  });
+
+  it('asking the same open wait again keeps its since; a changed ask or a new wait after the gate gets a new one', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const f = join(d, '.work/runs', id, 'waits', 'ship.approve-spec.wait');
+    const ask = (q: string) => fb(d, 'wait', id, 'ship.approve-spec', 'gate', q, '--answers', 'approve,reject', '--show', 'docs');
+    const old = '2020-01-01T00:00:00Z';
+    const backdate = () => writeFileSync(f, readFileSync(f, 'utf8').replace(/^since=.*$/m, `since=${old}`));
+    expect(ask('Ship?').code).toBe(0);
+    backdate();
+    expect(ask('Ship?').lines).toEqual(['WAITING ship.approve-spec']);
+    expect(waitOf(d, id, 'ship.approve-spec').since).toBe(old);
+    expect(readFileSync(f, 'utf8').match(/^since=/gm)).toHaveLength(1);
+    expect(ask('Ship it now?').code).toBe(0);
+    expect(waitOf(d, id, 'ship.approve-spec')).toMatchObject({ question: 'Ship it now?' });
+    expect(waitOf(d, id, 'ship.approve-spec').since).not.toBe(old);
+    backdate();
+    fb(d, 'gate', id, 'ship.approve-spec', 'reject', 'no');
+    expect(ask('Ship it now?').code).toBe(0);
+    expect(waitOf(d, id, 'ship.approve-spec').since).not.toBe(old);
+    // a halt asked again with the same reason keeps its since too
+    fb(d, 'halt', id, 'ship.plan', 'no spec');
+    const h = join(d, '.work/runs', id, 'waits', 'ship.plan.wait');
+    writeFileSync(h, readFileSync(h, 'utf8').replace(/^since=.*$/m, `since=${old}`));
+    fb(d, 'halt', id, 'ship.plan', 'no spec');
+    expect(waitOf(d, id, 'ship.plan').since).toBe(old);
+  });
+
+  it('--show takes a folder too (it need not exist yet), stored as given', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const r = fb(d, 'wait', id, 'ship.approve-spec', 'gate', 'Build this spec?', '--answers', 'approve,reject', '--comment-on', 'reject',
+      '--show', `.work/runs/${id}/spec.md`, '--ask', 'the tech lead');
+    expect(r.code, r.err).toBe(0);
+    expect(waitOf(d, id, 'ship.approve-spec')).toMatchObject({ show: `.work/runs/${id}/spec.md`, ask: 'the tech lead', comment: 'reject' });
+    expect(fb(d, 'wait', id, 'ship.approve-change', 'gate', 'Merge?', '--answers', 'ship,hold,reject',
+      '--show', `.work/runs/${id}/changes,.work/runs/${id}/reviews/,docs`).code).toBe(0);
+    expect(waitOf(d, id, 'ship.approve-change').show).toBe(`.work/runs/${id}/changes,.work/runs/${id}/reviews/,docs`);
+    expect(fb(d, 'wait', id, 'ship.approve-change', 'gate', 'Merge?', '--answers', 'ship', '--show', `.work/runs/${id}/../x/`).code).toBe(2);
+    expect(fb(d, 'wait', id, 'ship.approve-change', 'gate', 'Merge?', '--answers', 'ship', '--show', '/abs/dir/').code).toBe(2);
+  });
+
+  it('refuses unsafe --show paths, a missing --answers, a bad kind or comment-on (exit 2, nothing written)', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const w = (...a: string[]) => fb(d, 'wait', id, 'ship.approve-spec', 'gate', 'Q?', ...a);
+    for (const p of ['../x.md', '/etc/passwd', 'a/../../b', 'C:/x']) {
+      const r = w('--answers', 'approve,reject', '--show', p);
+      expect(r.code, p).toBe(2);
+      expect(r.err).toMatch(/not a safe path/);
+    }
+    expect(w().code).toBe(2);
+    expect(w('--answers', 'approve,,reject').code).toBe(2);
+    expect(w('--answers', 'approve,reject', '--comment-on', 'maybe').code).toBe(2);
+    expect(fb(d, 'wait', id, 'ship.approve-spec', 'halt', 'Q?', '--answers', 'retry').code).toBe(2);
+    expect(hasWait(d, id, 'ship.approve-spec')).toBe(false);
+  });
+
+  it('halt writes a halt wait; step start and reset-loop clear it; abandon clears every wait', () => {
+    const d = kitRepo();
+    const id = start(d);
+    fb(d, 'halt', id, 'ship.plan', 'no spec\tyet');
+    expect(waitOf(d, id, 'ship.plan')).toMatchObject({ kind: 'halt', question: 'no spec yet', answers: 'retry,abandon', comment: '', show: '', ask: '' });
+    expect(fb(d, 'state', id).lines).toContain('WAIT ship.plan halt "no spec yet"');
+    // a step start removes the halt (as before) and its wait; another key's gate wait stays
+    fb(d, 'wait', id, 'ship.approve-spec', 'gate', 'OK?', '--answers', 'approve,reject');
+    fb(d, 'step', id, 'ship.plan', 'done');
+    expect(hasWait(d, id, 'ship.plan')).toBe(true);
+    fb(d, 'step', id, 'ship.plan', 'start');
+    expect(hasWait(d, id, 'ship.plan')).toBe(false);
+    expect(hasWait(d, id, 'ship.approve-spec')).toBe(true);
+    fb(d, 'halt', id, 'build.run-tests', 'still failing');
+    fb(d, 'reset-loop', id, 'build.n7');
+    expect(hasWait(d, id, 'build.run-tests')).toBe(false);
+    expect(fb(d, 'state', id).lines.filter((l) => l.startsWith('WAIT '))).toEqual(['WAIT ship.approve-spec gate "OK?"']);
+    fb(d, 'halt', id, 'ship.plan', 'again');
+    fb(d, 'abandon', id, 'stop');
+    expect(readdirSync(join(d, '.work/runs', id, 'waits'))).toEqual([]);
+  });
+
+  it('run-start <cmd> --resume <id> checks out that run\'s branch; fails on an unknown, foreign or finished run', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const id2 = start(d, '--new');
+    expect(branchOf(d)).toBe(`flowbench/${id2}`);
+    // a resume does not check the tree
+    writeFile(d, 'wip.txt', 'x\n');
+    const r = fb(d, 'run-start', 'ship', '--resume', id);
+    expect(r.code, r.err).toBe(0);
+    expect(r.lines).toEqual([`BRANCH flowbench/${id}`, `RESUME ${id}`]);
+    expect(branchOf(d)).toBe(`flowbench/${id}`);
+    expect(fb(d, 'run-start', '/ship', '--resume', id).last).toBe(`RESUME ${id}`);
+    const unknown = fb(d, 'run-start', 'ship', '--resume', 'ship-19990101-000000');
+    expect(unknown.code).toBe(1);
+    expect(unknown.err).toMatch(/^fb\.sh: there is no run/);
+    expect(fb(d, 'run-start', 'ship', '--resume', '../x').code).toBe(1);
+    const foreign = fb(d, 'run-start', 'other', '--resume', id);
+    expect(foreign.code).toBe(1);
+    expect(foreign.err).toMatch(/belongs to \/ship/);
+    fb(d, 'step', id, 'ship.done', 'done');
+    const done = fb(d, 'run-start', 'ship', '--resume', id);
+    expect(done.code).toBe(1);
+    expect(done.err).toMatch(/is finished/);
+    expect(fb(d, 'run-start', 'ship', '--resume').code).toBe(2);
+    expect(fb(d, 'run-start', 'ship', '--new', '--resume', id2).code).toBe(2);
+  });
+
+  it('with FLOWBENCH_BRANCH=off, --resume prints only RESUME', () => {
+    const d = kitRepo();
+    commitFile(d, '.flowbench/config.env', 'FLOWBENCH_BRANCH=off\n');
+    const id = start(d);
+    expect(fb(d, 'run-start', 'ship', '--resume', id).lines).toEqual([`RESUME ${id}`]);
   });
 });

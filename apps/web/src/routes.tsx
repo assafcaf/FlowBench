@@ -21,6 +21,8 @@ import { locationOf, selectFromHash, syncSelectionUrl } from './canvas/route';
 import { openProject, projects } from './store/projects';
 import { HomePage } from './home/HomePage';
 import { VersionPage, VersionsPage } from './versions/VersionsPage';
+import { RunsPage } from './runs/RunsPage';
+import { RunPage } from './runs/RunPage';
 
 // Links are written for the open project.
 setProjectScope(() => projects.getState().current);
@@ -136,6 +138,12 @@ export function Routes() {
       break;
     case 'projects':
       screen = <ProjectsPage />;
+      break;
+    case 'runs':
+      screen = <RunsPage />;
+      break;
+    case 'run':
+      screen = <RunPage rid={route.rid} />;
       break;
     case 'notfound':
       screen = <NotFound />;

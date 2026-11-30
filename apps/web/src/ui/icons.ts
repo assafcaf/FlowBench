@@ -85,6 +85,8 @@ const ICON_TEXT = {
   external: '↗',
   blocked: '⊘',
   chats: '⌸',
+  /** The Runs screen (a nav icon, not the Running state). */
+  runs: '≣',
 } as const;
 export type IconName = keyof typeof ICON_TEXT;
 

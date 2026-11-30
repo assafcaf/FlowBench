@@ -21,6 +21,7 @@ import { ENTITY } from '../ui/types';
 import { errorsOf, useDiagnostics } from '../validate/diagnostics';
 import { useTrail } from './WorkflowNav';
 import { isStarted, unknownWorkflow } from './wfTree';
+import { useRunTitle } from '../runs/store';
 
 type Crumb = { label: ReactNode; href: string; title?: string };
 
@@ -43,6 +44,10 @@ function ProjectCrumb() {
       <span className="x-n">{name}</span>
     </a>
   );
+}
+
+function RunTitle({ rid }: { rid: string }) {
+  return <>{useRunTitle(rid)}</>;
 }
 
 /** Crumbs between the project and the page title, and the title itself. */
@@ -108,6 +113,10 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
       return { crumbs: [], title: titled('project', 'Projects') };
     case 'settings':
       return { crumbs: [], title: titled('assistant', 'Assistant settings') };
+    case 'runs':
+      return { crumbs: [], title: titled('runs', 'Runs') };
+    case 'run':
+      return { crumbs: [{ label: titled('runs', 'Runs'), href: href({ screen: 'runs' }) }], title: <RunTitle rid={route.rid} /> };
     case 'notfound':
       return { crumbs: [], title: 'Nothing here' };
   }

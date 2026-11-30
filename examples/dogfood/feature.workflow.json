@@ -1,0 +1,548 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "feature",
+    "version": "0.1.0",
+    "description": "Research, design, build and review one feature of FlowBench, with a person approving the design and the change."
+  },
+  "params": [],
+  "library": {
+    "agents": [
+      {
+        "name": "researcher",
+        "description": "Finds how leading products solve the problem, with sources",
+        "system": "You research before anyone designs. Look at how the leading products solve the request (screens, states, words, flows) and at the known anti-patterns. Cite every claim with a URL. Be concise: a report a designer reads in five minutes.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "WebSearch",
+          "WebFetch"
+        ],
+        "workspace": "readonly"
+      },
+      {
+        "name": "architect",
+        "description": "Turns the request and research into a design and independent tasks",
+        "system": "You design changes to this repository. Read the code first (CLAUDE.md, docs/04-architecture.md, the packages you touch). Write a design that a person approves in ten minutes: the problem, the decision and the research behind it, the data model and protocol, the files that change, the UI in words, the tests. Then split the work into at most four tasks that do not touch the same files, one per line starting with '- ', each naming the files it owns.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write"
+        ]
+      },
+      {
+        "name": "implementer",
+        "description": "Builds one task with its tests, in its own worktree",
+        "system": "You build exactly one task of the design, inside the files the task owns. If you need another file, report BLOCKED and say which. Keep the change small and readable, write its tests, run them, and commit on your branch with a message that names the task.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Edit",
+          "Write",
+          "Bash",
+          "Grep",
+          "Glob"
+        ],
+        "permissions": {
+          "allow": [
+            "Bash(git add *)",
+            "Bash(git commit *)",
+            "Bash(git diff *)",
+            "Bash(npm *)",
+            "Bash(npx *)"
+          ],
+          "deny": [
+            "Bash(git push *)"
+          ]
+        },
+        "workspace": "worktree",
+        "limits": {
+          "maxTurns": 120
+        }
+      },
+      {
+        "name": "reviewer",
+        "description": "Reviews the integrated change against the design and the rules",
+        "system": "You review the change on the run branch against the design. Look for correctness bugs, missing tests, and UI that breaks the rules. Write findings as lines starting with '- ' (most severe first), then a last line: VERDICT: PASS when nothing blocks shipping, else VERDICT: FAIL.",
+        "model": "opus",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Bash"
+        ],
+        "permissions": {
+          "allow": [
+            "Bash(git diff *)",
+            "Bash(git log *)",
+            "Bash(npm test*)"
+          ]
+        },
+        "workspace": "readonly"
+      }
+    ],
+    "skills": [],
+    "rules": [
+      {
+        "name": "minimal-ui",
+        "text": "UI is minimalist and Apple-like: every element earns its place, plain words, state is glyph + word (never colour alone), one primary action per view. Reuse the app's tokens and components (apps/web/src/ui) before adding new ones.",
+        "appliesTo": [
+          "architect",
+          "implementer",
+          "reviewer"
+        ]
+      },
+      {
+        "name": "tests-with-change",
+        "text": "Every behaviour change ships with a test next to it (vitest for packages, tests/e2e for the web app). Never skip, disable or weaken a test to get green.",
+        "appliesTo": [
+          "implementer",
+          "reviewer"
+        ]
+      },
+      {
+        "name": "justify-with-research",
+        "text": "Every product decision names the leading product pattern (or anti-pattern) it follows, from the research artifact.",
+        "appliesTo": [
+          "architect",
+          "reviewer"
+        ]
+      }
+    ],
+    "artifacts": [
+      {
+        "name": "request",
+        "description": "What to build, in words",
+        "format": "markdown"
+      },
+      {
+        "name": "research",
+        "description": "How leading products solve this: patterns, anti-patterns, sources",
+        "format": "markdown",
+        "path": ".work/runs/{run}/research.md"
+      },
+      {
+        "name": "design",
+        "description": "The design: what changes, where, how it is tested, and its UI in words",
+        "format": "markdown",
+        "path": ".work/runs/{run}/design.md"
+      },
+      {
+        "name": "task-list",
+        "description": "Independent build tasks, one per line, each owning its own files",
+        "format": "markdown",
+        "path": ".work/runs/{run}/tasks.md",
+        "items": "^- "
+      },
+      {
+        "name": "change",
+        "description": "What one task changed and how it was tested",
+        "format": "markdown",
+        "path": ".work/runs/{run}/change-{item}.md"
+      },
+      {
+        "name": "report",
+        "description": "Why a check failed: the failing lines",
+        "format": "markdown",
+        "path": ".work/runs/{run}/quality-report.md"
+      },
+      {
+        "name": "review",
+        "description": "The reviewer's findings, ending with VERDICT: PASS or VERDICT: FAIL",
+        "format": "markdown",
+        "path": ".work/runs/{run}/review.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "quality-gate",
+        "description": "Typecheck, lint and unit tests; exit 0 = all pass. Writes the failing tail to the report path it is given.",
+        "runtime": "bash",
+        "body": "set -uo pipefail\nreport=\"${1:-}\"\nlog=$(mktemp)\nif npm run typecheck >\"$log\" 2>&1 && npm run lint >>\"$log\" 2>&1 && npm test >>\"$log\" 2>&1; then\n  echo 'quality gate: typecheck, lint and tests pass'\n  exit 0\nfi\ntail -n 80 \"$log\"\nif [ -n \"$report\" ]; then mkdir -p \"$(dirname \"$report\")\"; tail -n 80 \"$log\" >\"$report\"; fi\nexit 1\n"
+      },
+      {
+        "name": "review-verdict",
+        "description": "Passes when the review it is given ends with VERDICT: PASS",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nreview=\"${1:?the review file}\"\n[ -f \"$review\" ] || { echo \"no review at $review yet\"; exit 1; }\nif grep -q '^VERDICT: PASS' \"$review\"; then echo 'review passed'; exit 0; fi\necho 'review asks for changes:'; grep -E '^- ' \"$review\" | head -n 20; exit 1\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Feature",
+      "description": "Research, design, build and review one feature of FlowBench, with a person approving the design and the change.",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "feature",
+          "argumentHint": "<what to build, or a path to a brief>",
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ]
+        },
+        {
+          "id": "research",
+          "kind": "agent",
+          "name": "Research",
+          "agent": "researcher",
+          "task": "Research how leading products solve the request. Report: patterns that work (with sources), human-facing details (states, words, where actions live), anti-patterns, and a recommended minimal approach for FlowBench.",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "research",
+              "artifact": "research"
+            }
+          ]
+        },
+        {
+          "id": "design",
+          "kind": "agent",
+          "name": "Design",
+          "agent": "architect",
+          "task": "Design the change from the request and the research. Then split it into independent tasks (tasks.md), each owning its own files.",
+          "doneWhen": [
+            {
+              "text": "A person approved the design",
+              "judgedBy": "approve-design"
+            }
+          ],
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            },
+            {
+              "name": "research",
+              "artifact": "research"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "design",
+              "artifact": "design"
+            },
+            {
+              "name": "tasks",
+              "artifact": "task-list"
+            }
+          ]
+        },
+        {
+          "id": "approve-design",
+          "kind": "gate",
+          "name": "Approve design",
+          "question": "Build this design?",
+          "approvers": [
+            "tech-lead"
+          ],
+          "inputs": [
+            {
+              "name": "tasks",
+              "artifact": "task-list"
+            },
+            {
+              "name": "design",
+              "artifact": "design"
+            }
+          ]
+        },
+        {
+          "id": "implement",
+          "kind": "agent",
+          "name": "Implement",
+          "agent": "implementer",
+          "task": "Build your one task from the design, with its tests, in your worktree. Write what you changed and how you tested it.",
+          "inputs": [
+            {
+              "name": "tasks",
+              "artifact": "task-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "reads": [
+            "design"
+          ]
+        },
+        {
+          "id": "quality",
+          "kind": "check",
+          "name": "Quality gate",
+          "script": "quality-gate",
+          "args": [
+            "{{out.fail}}"
+          ],
+          "timeoutSeconds": 1800
+        },
+        {
+          "id": "review",
+          "kind": "agent",
+          "name": "Review",
+          "agent": "reviewer",
+          "task": "Review the integrated change on the run branch against the design, the rules and the tests. End with VERDICT: PASS or VERDICT: FAIL.",
+          "inputs": [
+            {
+              "name": "change",
+              "artifact": "change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "review",
+              "artifact": "review"
+            }
+          ],
+          "reads": [
+            "design"
+          ]
+        },
+        {
+          "id": "verdict",
+          "kind": "check",
+          "name": "Review passed?",
+          "script": "review-verdict",
+          "args": [
+            "{{in.in}}"
+          ]
+        },
+        {
+          "id": "approve-change",
+          "kind": "gate",
+          "name": "Approve change",
+          "question": "Ship this change?",
+          "approvers": [
+            "tech-lead"
+          ],
+          "inputs": [
+            {
+              "name": "review",
+              "artifact": "review"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "review",
+              "artifact": "review"
+            }
+          ],
+          "deliver": "Open a pull request from the run branch, with the design and the review as its description."
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "research",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "design",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "research",
+            "port": "research"
+          },
+          "to": {
+            "step": "design",
+            "port": "research"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "design",
+            "port": "design"
+          },
+          "to": {
+            "step": "approve-design",
+            "port": "design"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "design",
+            "port": "tasks"
+          },
+          "to": {
+            "step": "approve-design",
+            "port": "tasks"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "loop",
+          "from": {
+            "step": "approve-design",
+            "port": "reject"
+          },
+          "to": {
+            "step": "design",
+            "port": "request"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "implement",
+            "port": "change"
+          },
+          "to": {
+            "step": "quality",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "loop",
+          "from": {
+            "step": "quality",
+            "port": "fail"
+          },
+          "to": {
+            "step": "implement",
+            "port": "tasks"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c9",
+          "kind": "handoff",
+          "from": {
+            "step": "quality",
+            "port": "pass"
+          },
+          "to": {
+            "step": "review",
+            "port": "change"
+          }
+        },
+        {
+          "id": "c10",
+          "kind": "handoff",
+          "from": {
+            "step": "review",
+            "port": "review"
+          },
+          "to": {
+            "step": "verdict",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c11",
+          "kind": "loop",
+          "from": {
+            "step": "verdict",
+            "port": "fail"
+          },
+          "to": {
+            "step": "implement",
+            "port": "tasks"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c12",
+          "kind": "handoff",
+          "from": {
+            "step": "verdict",
+            "port": "pass"
+          },
+          "to": {
+            "step": "approve-change",
+            "port": "review"
+          }
+        },
+        {
+          "id": "c13",
+          "kind": "loop",
+          "from": {
+            "step": "approve-change",
+            "port": "reject"
+          },
+          "to": {
+            "step": "implement",
+            "port": "tasks"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c14",
+          "kind": "handoff",
+          "from": {
+            "step": "approve-change",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "review"
+          }
+        },
+        {
+          "id": "c15",
+          "kind": "dispatch",
+          "from": {
+            "step": "approve-design",
+            "port": "approve"
+          },
+          "to": {
+            "step": "implement",
+            "port": "tasks"
+          },
+          "forEach": "approve",
+          "fanOut": 4
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

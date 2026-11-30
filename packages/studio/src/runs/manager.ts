@@ -1,0 +1,676 @@
+/**
+ * Runs from the app (design §3.5): the studio server runs a dressed folder's orchestrator as a
+ * series of ACP turns on one session. No process lives between turns: a run that waits is a wait
+ * file on disk, and answering starts the next turn. Everything fb.sh knows is read from the run
+ * folder on each refresh; the record keeps only the session, the items and their answers.
+ */
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, openSync, readSync, closeSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import type { ContentBlock } from '@agentclientprotocol/sdk';
+import type { Manifest } from '@flowbench/schema';
+import { runAcpTurn, type AcpTurn, type PermissionEvent } from '../acp.js';
+import { agentOf, type AgentSpec } from '../agents.js';
+import type { StudioEvent } from '../events.js';
+import { inside, realPath } from '../paths.js';
+import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
+import { parseState, readDisk, shellFb, type Fb } from './fb.js';
+import { runStore, type RunStore } from './store.js';
+import type { FileListing, NeedsItem, RunEvent, RunRecord, RunSummary, RunView, TranscriptLine } from './types.js';
+
+declare global {
+  /** Turns in flight; above 0 the dev server does not reload the studio module (vite.config.ts). */
+  var __flowbenchBusy: number | undefined;
+  /** SSE listeners, kept across a reload of this module so open streams keep getting events. */
+  var __flowbenchRunStreams: Set<(e: RunEvent) => void> | undefined;
+}
+globalThis.__flowbenchBusy ??= 0;
+
+export const INSTRUCTIONS = 'You are the orchestrator of a FlowBench run started from the FlowBench app. The person answers in their next message; when the workflow says to ask the user, ask in one short message and end your turn.';
+export const MAX_FILE = 256 * 1024;
+export const INTERRUPTED = 'Interrupted when the server stopped';
+export const NEEDS_CLAUDE = 'Running workflows needs Claude Code. Choose it on Settings · Agent.';
+
+/** Line 1 of every turn's prompt. */
+export const promptLine1 = (runId: string, skill: string): string =>
+  `Run ${runId}. If you are not already following the skill ${skill} for this run, use the Skill tool on ${skill} with the arguments ${runId} (it resumes from fb.sh state) and follow it until the run ends, halts or needs an answer.`;
+
+/** Line 2 per turn (design §3.5). */
+export const LINE2 = {
+  first: 'Its input is written.',
+  gate: (key: string, decision: string, comment?: string) => `The person answered the gate ${key}: ${decision}.${comment ? ` Their comment: "${comment}".` : ''}`,
+  retry: (key: string) => `The person chose Retry for the halt at ${key}.`,
+  reply: (text: string) => `The person replies: ${text}`,
+  resume: 'Resume it.',
+};
+
+export class RunError extends Error {
+  constructor(
+    public status: number,
+    message: string,
+    public output?: string,
+  ) {
+    super(message);
+  }
+}
+
+export const hash6 = (folder: string): string => createHash('sha256').update(folder).digest('hex').slice(0, 6);
+export const ridOf = (folder: string, runId: string): string => `${hash6(folder)}-${runId}`;
+
+export interface FolderInfo {
+  path: string;
+  name: string;
+  dressed: boolean;
+  harness?: { name: string; version: string };
+  commands: Array<{ command: string; skill: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;
+}
+
+export interface RunManagerOptions {
+  /** Where records live: `<root>/.flowbench/runs/`. */
+  root: string;
+  /** The folders a run may start in (FLOWBENCH_READ_DIRS). */
+  readDirs: string[];
+  /** The chosen agent and model (Settings · Agent). */
+  agent: () => { agent: AgentSpec; model?: string };
+  fb?: Fb;
+  /** For tests: an in-process ACP agent. */
+  connect?: AcpTurn['connect'];
+  /** Refresh while a turn runs, in ms (default 3000). */
+  refreshMs?: number;
+  /** SSE listeners; default one set shared across module reloads. */
+  streams?: Set<(e: RunEvent) => void>;
+}
+
+interface Live {
+  abort: AbortController;
+  finished: Promise<void>;
+  text: string;
+  lastMessage: string;
+  /** The `done` event of the turn. */
+  done?: Extract<StudioEvent, { type: 'done' }>;
+  /** ACP permission id → item id. */
+  acp: Map<string, string>;
+  resolvers: Map<string, (optionId: string | undefined) => void>;
+  /** An answer given while the turn was still running: the next turn's line 2. */
+  pending?: string;
+  debounce?: ReturnType<typeof setTimeout>;
+}
+
+const lastLine = (t: string): string => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
+const fbMessage = (t: string): string => lastLine(t).replace(/^fb\.sh:\s*/, '');
+
+function readManifest(folder: string): Manifest | undefined {
+  try {
+    const m = JSON.parse(readFileSync(join(folder, '.flowbench', 'manifest.json'), 'utf8')) as Manifest;
+    return Array.isArray(m?.workflows) && Array.isArray(m.entries) ? m : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const FINISHED = new Set(['done', 'failed', 'abandoned']);
+
+/** The orchestrator skill of the run's workflow (manifest.workflows[].skill, which takes the run id), not the entry skill. */
+const skillOf = (r: RunRecord): string => readManifest(r.folder)?.workflows.find((w) => w.id === r.workflowId)?.skill || r.skill;
+
+const EMPTY: Manifest = { workflows: [], entries: [] } as unknown as Manifest;
+
+export const MAX_LIST = 500;
+
+/** The files under `abs` (recursive, sorted), repo-relative to `root`; .git and links that leave the folder left out. */
+export function listFolder(root: string, abs: string): FileListing['files'] {
+  const out: FileListing['files'] = [];
+  const walk = (dir: string) => {
+    let names: string[];
+    try {
+      names = readdirSync(dir).sort();
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      if (out.length >= MAX_LIST) return;
+      if (n.toLowerCase() === '.git') continue;
+      const p = join(dir, n);
+      let st;
+      try {
+        st = statSync(p);
+      } catch {
+        continue;
+      }
+      if (!inside(root, realPath(p))) continue;
+      if (st.isDirectory()) walk(p);
+      else if (st.isFile()) out.push({ path: relative(root, p).split(sep).join('/'), size: st.size, mtime: st.mtime.toISOString() });
+    }
+  };
+  walk(abs);
+  return out;
+}
+
+export function createRunManager(o: RunManagerOptions) {
+  const fb = o.fb ?? shellFb;
+  const store: RunStore = runStore(o.root);
+  const streams = o.streams ?? (globalThis.__flowbenchRunStreams ??= new Set());
+  const records = new Map<string, RunRecord>();
+  const lives = new Map<string, Live>();
+  /** folder → rid of the run whose turn holds its checkout. */
+  const busy = new Map<string, string>();
+  const views = new Map<string, RunView>();
+  const lastSent = new Map<string, string>();
+  const lastEvent = new Map<string, string>();
+  const chains = new Map<string, Promise<unknown>>();
+  let ready = false;
+
+  const now = () => new Date().toISOString();
+  const send = (e: RunEvent) => {
+    for (const s of streams) {
+      try {
+        s(e);
+      } catch {
+        /* a closed stream */
+      }
+    }
+  };
+
+  /** On the first request after loading: a turn that was in flight is gone (design §3.5 Restart). */
+  function init(): void {
+    if (ready) return;
+    ready = true;
+    for (const r of store.list()) {
+      if (r.turn) {
+        delete r.turn;
+        r.note = INTERRUPTED;
+        for (const i of r.items) if (i.kind === 'permission' && isOpen(i)) i.expired = true;
+        store.save(r);
+      }
+      records.set(r.rid, r);
+    }
+  }
+
+  const rec = (rid: string): RunRecord => {
+    init();
+    const r = records.get(rid) ?? store.get(rid);
+    if (!r) throw new RunError(404, 'There is no such run.');
+    records.set(rid, r);
+    return r;
+  };
+  const save = (r: RunRecord) => store.save(r);
+  const line = (rid: string, l: Omit<TranscriptLine, 'at'>) => {
+    const full: TranscriptLine = { at: now(), ...l };
+    store.append(rid, full);
+    lastEvent.set(rid, full.at);
+    send({ type: 'line', rid, line: full });
+  };
+
+  const readDirs = () => o.readDirs.map((d) => realPath(d));
+  const known = (folder: string): string | undefined => {
+    if (typeof folder !== 'string' || !folder || !isAbsolute(folder)) return undefined;
+    const real = realPath(folder);
+    return readDirs().find((d) => inside(d, real) && inside(real, d));
+  };
+
+  function folders(): FolderInfo[] {
+    return readDirs().map((path) => {
+      const m = readManifest(path);
+      const info: FolderInfo = { path, name: basename(path), dressed: !!m, commands: [] };
+      if (!m) return info;
+      info.harness = { name: m.harness?.name, version: m.harness?.version };
+      for (const e of m.entries) {
+        const wf = m.workflows.find((w) => w.id === e.workflow);
+        const trig = wf?.steps.find((s) => s.id === e.trigger);
+        info.commands.push({
+          command: e.command,
+          skill: e.skill,
+          workflow: e.workflow,
+          workflowName: wf?.name ?? e.workflow,
+          inputs: (trig?.outputs ?? []).map((p) => ({ port: p.port, ...(p.artifact ? { artifact: p.artifact } : {}), path: p.path ?? '', label: p.artifact ?? p.port })),
+        });
+      }
+      return info;
+    });
+  }
+
+  /** Re-read fb.sh state, log.md, the waits and the files; send `summary` when it changed. */
+  function refresh(rid: string): Promise<RunView> {
+    const prev = chains.get(rid) ?? Promise.resolve();
+    const next = prev.then(() => doRefresh(rid));
+    chains.set(rid, next.catch(() => undefined));
+    return next;
+  }
+
+  async function doRefresh(rid: string): Promise<RunView> {
+    const first = rec(rid);
+    const st = await fb(first.folder, ['state', first.runId]);
+    const r = rec(rid); // after the await: answers given meanwhile are in it
+    const m = readManifest(r.folder) ?? EMPTY;
+    const fbState = parseState(st.code === 0 ? st.stdout : '');
+    const disk = readDisk(r.folder, r.runId);
+    const d = deriveRun(r, fbState, disk.log, disk.waits, { manifest: m, ...(disk.abandoned ? { abandoned: disk.abandoned } : {}), targets: disk.targets, now: now() });
+    if (JSON.stringify(d.items) !== JSON.stringify(r.items)) {
+      r.items = d.items;
+      save(r);
+    }
+    const wf = m.workflows.find((w) => w.id === r.workflowId);
+    const summary: RunSummary = {
+      rid,
+      runId: r.runId,
+      folder: r.folder,
+      folderName: basename(r.folder),
+      command: r.command,
+      workflow: wf?.name ?? r.workflowId,
+      ...(d.branch ? { branch: d.branch } : {}),
+      state: d.state,
+      ...(d.current ? { current: d.current } : {}),
+      ...(d.note ? { note: d.note } : {}),
+      startedAt: r.startedAt,
+      ...(d.endedAt ? { endedAt: d.endedAt } : {}),
+      open: d.open,
+      ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}),
+    };
+    const le = lastEvent.get(rid);
+    const view: RunView = { ...summary, steps: d.steps, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
+    views.set(rid, view);
+    const key = JSON.stringify(summary);
+    if (lastSent.get(rid) !== key) {
+      lastSent.set(rid, key);
+      send({ type: 'summary', run: summary });
+    }
+    return view;
+  }
+
+  /** Start a turn of `rid` (at most one per folder). `before` runs once the folder is free. */
+  function startTurn(rid: string, line2: string, before?: (r: RunRecord) => void): Live {
+    const r = rec(rid);
+    const holder = busy.get(r.folder);
+    if (holder === rid || lives.has(rid)) throw new RunError(409, 'This run is working already.');
+    // has(), not the holder's truth: a run that is starting holds the folder with ''.
+    if (busy.has(r.folder)) throw new RunError(409, `Another run is working in ${basename(r.folder)}. Wait for it or stop it.`);
+    const agent = agentOf(r.agent);
+    if (!agent?.runMeta) throw new RunError(400, NEEDS_CLAUDE);
+    busy.set(r.folder, rid);
+    globalThis.__flowbenchBusy = (globalThis.__flowbenchBusy ?? 0) + 1;
+    before?.(r);
+    r.turn = { startedAt: now() };
+    delete r.note;
+    delete r.pending; // line2 carries it now
+    save(r);
+    const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', acp: new Map(), resolvers: new Map() };
+    lives.set(rid, live);
+    live.finished = runTurnBody(rid, agent, live, line2).finally(() => {
+      busy.delete(r.folder);
+      lives.delete(rid);
+      globalThis.__flowbenchBusy = Math.max(0, (globalThis.__flowbenchBusy ?? 1) - 1);
+      if (live.pending) {
+        const p = live.pending;
+        try {
+          startTurn(rid, p);
+        } catch (e) {
+          const x = rec(rid);
+          x.pending = p; // kept: Resume sends it
+          x.note = `${(e as Error).message} Your answer is kept: Resume sends it.`;
+          save(x);
+          void refresh(rid).catch(() => undefined);
+        }
+      }
+    });
+    void refresh(rid).catch(() => undefined);
+    return live;
+  }
+
+  async function runTurnBody(rid: string, agent: AgentSpec, live: Live, line2: string): Promise<void> {
+    const r = rec(rid);
+    const timer = setInterval(() => void refresh(rid).catch(() => undefined), o.refreshMs ?? 3000);
+    const flush = () => {
+      const text = live.text.trim();
+      live.text = '';
+      if (!text) return;
+      live.lastMessage = text;
+      line(rid, { kind: 'text', text });
+    };
+    try {
+      const rs = await fb(r.folder, ['run-start', r.command, '--resume', r.runId]);
+      if (rs.code !== 0 || !/^RESUME \S+/m.test(rs.stdout)) {
+        const x = rec(rid);
+        x.note = fbMessage(rs.stderr) || fbMessage(rs.stdout) || 'The run could not be resumed.';
+        save(x);
+        line(rid, { kind: 'notice', text: x.note });
+        return;
+      }
+      const emit = (e: StudioEvent) => {
+        lastEvent.set(rid, now());
+        if (e.type === 'text') {
+          live.text += e.text;
+          return;
+        }
+        if (e.type !== 'usage') flush();
+        const x = rec(rid);
+        switch (e.type) {
+          case 'session':
+            x.sessionId = e.id;
+            x.sessionKey = { agent: e.agent, ...(e.model ? { model: e.model } : {}), cwd: e.cwd, instructions: e.instructions };
+            save(x);
+            break;
+          case 'tool':
+            line(rid, { kind: 'tool', text: e.name, ok: e.ok });
+            clearTimeout(live.debounce);
+            live.debounce = setTimeout(() => void refresh(rid).catch(() => undefined), 300);
+            break;
+          case 'notice':
+            line(rid, { kind: 'notice', text: e.text });
+            break;
+          case 'permission': {
+            const p = e as PermissionEvent;
+            const since = now();
+            const n = x.items.filter((i) => i.kind === 'permission').length + 1;
+            const item: NeedsItem = {
+              id: itemId(rid, 'permission', n, since),
+              rid,
+              kind: 'permission',
+              asks: ORCHESTRATOR,
+              question: `Allow ${p.title}?`,
+              answers: p.options.map((op) => ({ id: op.optionId, label: op.name, kind: op.kind })),
+              show: [],
+              tool: { title: p.title, ...(p.kind ? { kind: p.kind } : {}), ...(p.detail ? { detail: p.detail } : {}) },
+              since,
+            };
+            live.acp.set(p.id, item.id);
+            x.items = sortItems([...x.items, item]);
+            save(x);
+            void refresh(rid).catch(() => undefined);
+            break;
+          }
+          case 'permission-done': {
+            const id = live.acp.get(e.id);
+            const it = x.items.find((i) => i.id === id);
+            if (it && isOpen(it) && !e.optionId) {
+              it.expired = true;
+              save(x);
+            }
+            break;
+          }
+          case 'done':
+            live.done = e;
+            if (e.costUsd !== undefined) x.costUsd = (x.costUsd ?? 0) + e.costUsd;
+            if (!e.ok && e.error && e.error !== 'Stopped.') x.note = e.error;
+            save(x);
+            if (e.error) line(rid, { kind: 'notice', text: e.error });
+            break;
+          default:
+            break;
+        }
+      };
+      const prompt: ContentBlock[] = [{ type: 'text', text: `${promptLine1(r.runId, skillOf(r))}\n${line2}` }];
+      await runAcpTurn({
+        agent,
+        ...(r.model ? { model: r.model } : {}),
+        cwd: r.folder,
+        readDirs: [r.folder],
+        instructions: INSTRUCTIONS,
+        prompt,
+        ...(r.sessionId && r.sessionKey ? { resume: { sessionId: r.sessionId, key: r.sessionKey } } : {}),
+        sessionMeta: agent.runMeta!(),
+        permissions: 'ask',
+        emit,
+        turnId: randomBytes(4).toString('hex'),
+        askPermission: (acpId) =>
+          new Promise((resolve) => {
+            const id = live.acp.get(acpId);
+            if (!id) return resolve(undefined);
+            live.resolvers.set(id, (v) => {
+              live.resolvers.delete(id);
+              resolve(v);
+            });
+          }),
+        signal: live.abort.signal,
+        ...(o.connect ? { connect: o.connect } : {}),
+      });
+    } catch (e) {
+      const x = rec(rid);
+      x.note = (e as Error).message;
+      save(x);
+    } finally {
+      clearInterval(timer);
+      clearTimeout(live.debounce);
+      flush();
+      for (const res of live.resolvers.values()) res(undefined);
+      const x = rec(rid);
+      for (const i of x.items) if (i.kind === 'permission' && isOpen(i) && [...live.acp.values()].includes(i.id)) i.expired = true;
+      delete x.turn;
+      save(x);
+    }
+    // After the turn: re-read, and when it simply stopped talking, its last message is a question.
+    const view = await refresh(rid).catch(() => undefined);
+    const d = live.done;
+    if (!view || !d || !d.ok || d.stopReason !== 'end_turn' || live.abort.signal.aborted || live.pending) return;
+    if (view.state === 'done' || view.state === 'failed' || view.state === 'abandoned') return;
+    if (view.items.some((i) => isOpen(i))) return;
+    const x = rec(rid);
+    const disk = readDisk(x.folder, x.runId);
+    const untaken = untakenAnswers(x, disk.waits, disk.log);
+    if (untaken.length) {
+      // It asked again what the person already answered here: not a new question.
+      x.note = `The run asked again at ${untaken[0]!.item.step ?? untaken[0]!.wait.key}. Your answer is kept: Resume sends it.`;
+      save(x);
+      await refresh(rid).catch(() => undefined);
+      return;
+    }
+    const since = now();
+    const n = x.items.filter((i) => i.kind === 'question').length + 1;
+    x.items = sortItems([
+      ...x.items,
+      { id: itemId(rid, 'question', n, since), rid, kind: 'question', asks: ORCHESTRATOR, question: live.lastMessage || 'The orchestrator stopped without saying why.', answers: [{ id: 'reply', label: 'Send', needsComment: true }], show: [], since },
+    ]);
+    save(x);
+    await refresh(rid).catch(() => undefined);
+  }
+
+  async function list(): Promise<RunSummary[]> {
+    init();
+    for (const r of store.list()) if (!records.has(r.rid)) records.set(r.rid, r);
+    // A finished run does not change: its cached view stands, with no fb.sh call.
+    const out = await Promise.all(
+      [...records.keys()].map((rid) => {
+        const v = views.get(rid);
+        if (v && FINISHED.has(v.state) && !lives.has(rid)) return v;
+        return refresh(rid).catch(() => views.get(rid));
+      }),
+    );
+    return out
+      .filter((v): v is RunView => !!v)
+      .map(({ steps: _s, items: _i, files: _f, lastEventAt: _l, ...s }) => s)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.rid.localeCompare(a.rid));
+  }
+
+  async function start(folder: string, command: string, inputs: Record<string, unknown>): Promise<string> {
+    init();
+    const dir = known(folder);
+    if (!dir) throw new RunError(400, 'That folder is not open to FlowBench. Add it to FLOWBENCH_READ_DIRS and restart the app.');
+    const m = readManifest(dir);
+    if (!m) throw new RunError(400, `${basename(dir)} is not dressed with a FlowBench harness yet.`);
+    const entry = m.entries.find((e) => e.command === command || e.command === `/${String(command).replace(/^\//, '')}`);
+    if (!entry) throw new RunError(400, `${basename(dir)} has no command ${command}. It has ${m.entries.map((e) => e.command).join(', ') || 'none'}.`);
+    const { agent, model } = o.agent();
+    if (!agent.runMeta) throw new RunError(400, NEEDS_CLAUDE);
+    const trig = m.workflows.find((w) => w.id === entry.workflow)?.steps.find((s) => s.id === entry.trigger);
+    const ports = trig?.outputs ?? [];
+    for (const p of ports) {
+      const v = inputs?.[p.port];
+      if (typeof v !== 'string' || !v.trim()) throw new RunError(400, `Write the ${p.artifact ?? p.port} first.`);
+    }
+    if (busy.has(dir)) throw new RunError(409, `Another run is working in ${basename(dir)}. Wait for it or stop it.`);
+    busy.set(dir, '');
+    let runId: string;
+    try {
+      const pre = await fb(dir, ['preflight']);
+      if (/^PREFLIGHT FAILED/.test(lastLine(pre.stdout))) throw new RunError(409, 'The harness check failed. Fix what it names, then start again.', pre.stdout + pre.stderr);
+      const rs = await fb(dir, ['run-start', entry.command, '--new']);
+      const id = rs.stdout.match(/^RUN (\S+)$/m)?.[1];
+      if (!id) {
+        const msg = fbMessage(rs.stderr) || fbMessage(rs.stdout);
+        throw new RunError(409, /uncommitted change/.test(rs.stderr) ? 'Commit or stash your changes first: a run starts on its own branch.' : msg || 'The run could not start.', rs.stderr || rs.stdout);
+      }
+      runId = id;
+      for (const p of ports) {
+        const rel = (p.path ?? `${p.port}.md`).replaceAll('{run}', id);
+        const put = await fb(dir, ['put', id, rel], String(inputs[p.port]));
+        if (put.code !== 0) throw new RunError(409, fbMessage(put.stderr) || `Could not write ${rel}.`, put.stderr);
+      }
+    } finally {
+      busy.delete(dir);
+    }
+    const rid = ridOf(dir, runId);
+    const skill = m.workflows.find((w) => w.id === entry.workflow)?.skill || entry.skill;
+    const r: RunRecord = { v: 1, rid, runId, folder: dir, command: entry.command, skill, workflowId: entry.workflow, agent: agent.id, ...(model ? { model } : {}), startedAt: now(), items: [] };
+    records.set(rid, r);
+    save(r);
+    startTurn(rid, LINE2.first);
+    return rid;
+  }
+
+  async function view(rid: string): Promise<{ run: RunView; lines: TranscriptLine[] }> {
+    rec(rid);
+    return { run: await refresh(rid), lines: store.lines(rid) };
+  }
+
+  async function answer(rid: string, itemIdArg: string, ans: string, comment?: string): Promise<void> {
+    const r = rec(rid);
+    const it = r.items.find((i) => i.id === itemIdArg);
+    if (!it || !isOpen(it)) throw new RunError(409, 'That question is no longer open.');
+    const opt = it.answers.find((a) => a.id === ans);
+    if (!opt) throw new RunError(400, `Answer with one of: ${it.answers.map((a) => a.label).join(', ')}.`);
+    const text = typeof comment === 'string' ? comment.trim() : '';
+    if (opt.needsComment && !text) throw new RunError(400, 'Say what must change.');
+    const mark = (x: RunRecord) => {
+      const i = x.items.find((y) => y.id === it.id)!;
+      i.answered = { answer: opt.id, label: opt.label, ...(text ? { comment: text } : {}), at: now(), by: 'you' };
+      save(x);
+    };
+    const you = it.kind === 'question' ? text : `${opt.id}${text ? `, '${text}'` : ''}`;
+
+    if (it.kind === 'permission') {
+      const live = lives.get(rid);
+      const resolve = live?.resolvers.get(it.id);
+      if (!resolve) {
+        it.expired = true;
+        save(r);
+        void refresh(rid).catch(() => undefined);
+        throw new RunError(409, 'That question is no longer open.');
+      }
+      mark(r);
+      line(rid, { kind: 'you', text: opt.label });
+      resolve(opt.id);
+      await refresh(rid);
+      return;
+    }
+    if (it.kind === 'halt' && opt.id === 'abandon') {
+      await abandon(rid, text, (x) => mark(x));
+      line(rid, { kind: 'you', text: you });
+      return;
+    }
+    const line2 = it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '') : LINE2.reply(text);
+    const live = lives.get(rid);
+    if (live) {
+      // The turn that asked is still ending: the answer goes with the next turn, and stays in the
+      // record until a turn carries it (so a failed start does not lose it).
+      live.pending = line2;
+      r.pending = line2;
+      mark(r);
+    } else startTurn(rid, line2, mark);
+    line(rid, { kind: 'you', text: you });
+    await refresh(rid);
+  }
+
+  async function stop(rid: string): Promise<void> {
+    rec(rid);
+    const live = lives.get(rid);
+    if (!live) throw new RunError(409, 'The run is not working.');
+    delete live.pending;
+    live.abort.abort();
+    await live.finished;
+  }
+
+  async function resume(rid: string): Promise<void> {
+    const v = await refresh(rid);
+    if (v.state === 'running' || lives.has(rid)) throw new RunError(409, 'The run is working already.');
+    if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
+    startTurn(rid, resumeLine(rec(rid)));
+  }
+
+  /** Resume's line 2: an answer no turn carried yet, else "Resume it." */
+  function resumeLine(r: RunRecord): string {
+    if (r.pending) return r.pending;
+    const disk = readDisk(r.folder, r.runId);
+    const u = untakenAnswers(r, disk.waits, disk.log)[0];
+    if (!u?.item.answered) return LINE2.resume;
+    const a = u.item.answered;
+    return u.item.kind === 'gate' ? LINE2.gate(u.wait.key, a.answer, a.comment) : LINE2.retry(u.wait.key);
+  }
+
+  async function abandon(rid: string, reason: unknown, before?: (r: RunRecord) => void): Promise<void> {
+    const r = rec(rid);
+    const why = typeof reason === 'string' ? reason.trim() : '';
+    if (!why) throw new RunError(400, 'Say why the run is abandoned.');
+    const live = lives.get(rid);
+    if (live) {
+      delete live.pending;
+      live.abort.abort();
+      await live.finished;
+    }
+    const res = await fb(r.folder, ['abandon', r.runId, why]);
+    if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The run could not be abandoned.', res.stderr);
+    const x = rec(rid);
+    before?.(x);
+    for (const i of x.items) if ((i.kind === 'question' || i.kind === 'permission') && isOpen(i)) i.expired = true;
+    x.endedAt = now();
+    save(x);
+    await refresh(rid);
+  }
+
+  /** A file inside the run's folder as text, or a folder inside it as a listing (design §3.4). */
+  function file(rid: string, path: unknown): string | FileListing {
+    const r = rec(rid);
+    if (typeof path !== 'string' || !path || isAbsolute(path) || /^[A-Za-z]:/.test(path) || path.split(/[\\/]/).some((p) => p === '..' || p.toLowerCase() === '.git')) {
+      throw new RunError(400, 'Give a path inside the folder (no "..", not absolute, not under .git).');
+    }
+    const root = realPath(r.folder);
+    const abs = realPath(join(r.folder, path));
+    if (!inside(root, abs)) throw new RunError(400, 'That file is outside the folder.');
+    if (!existsSync(abs)) throw new RunError(404, 'There is no such file.');
+    const st = statSync(abs);
+    if (st.isDirectory()) return { ok: true, dir: true, files: listFolder(root, abs) };
+    if (!st.isFile()) throw new RunError(404, 'There is no such file.');
+    const buf = Buffer.alloc(Math.min(MAX_FILE, st.size));
+    const fd = openSync(abs, 'r');
+    try {
+      readSync(fd, buf, 0, buf.length, 0);
+    } finally {
+      closeSync(fd);
+    }
+    return buf.toString('utf8');
+  }
+
+  return {
+    init,
+    folders,
+    list,
+    start,
+    view,
+    answer,
+    stop,
+    resume,
+    abandon,
+    file,
+    refresh,
+    subscribe(fn: (e: RunEvent) => void): () => void {
+      streams.add(fn);
+      return () => streams.delete(fn);
+    },
+    /** Resolves when no turn is in flight (tests). */
+    async idle(): Promise<void> {
+      while (lives.size) await Promise.all([...lives.values()].map((l) => l.finished));
+      await Promise.all([...chains.values()]);
+    },
+    busyCount: () => lives.size,
+  };
+}
+
+export type RunManager = ReturnType<typeof createRunManager>;

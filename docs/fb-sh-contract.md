@@ -62,3 +62,18 @@
   - `workspace=worktree`: the instance runs in `.work/wt/<run>/<key>-<seq>` on branch `flowbench/<run>-<key>-<seq>`, which it reports as `branch=` for `integrate`.
 - `preflight` reads the lock's `targets` (a v1 lock is Claude's) and prints `ok    targets: <t…>`. The `.claude/settings.json` permission check runs only when Claude is a target. Each exec target needs `.flowbench/targets/<t>/launch.sh` and its permission file (`.codex/rules/flowbench.rules`, `.pi/extensions/flowbench-guard.ts`) or it FAILs; a CLI not on PATH and the project-trust reminder are WARN lines.
 - `fb.sh` reads `flowbench.lock/v1` and `v2` locks alike (it uses `files[]` and `targets[]` only).
+
+## v5 changes (runs from the app, kit 0.5.0; run feature-20261130-072230, design §3.1)
+
+- A run's open waits are files: `waits/<key>.wait`, one per open wait, written atomically (temp file, then rename). `key=value` lines like `run.env`, one value per line, newlines/CRs/tabs flattened to spaces:
+  - `kind=gate|halt`, `question=` (gate: the question; halt: the reason; `"` stored as `'`), `answers=` (comma list; a halt's is always `retry,abandon`), `comment=` (answers that need a comment, may be empty), `show=` (repo-relative paths, comma list, may be empty), `ask=` (who is asked, words, may be empty), `since=` (UTC, the clock of `log.md`).
+- `wait <run> <key> gate "<question>" --answers a,b[,…] [--comment-on a,…] [--show p,…] [--ask "<who>"]` writes `waits/<key>.wait` (`since` = now), logs `WAIT <key> gate` → `WAITING <key>`.
+  - Asked again while the same wait is open (every field but `since` equal: a re-asked gate after a resume), it keeps the open wait's `since`, so `(key, since)` names the same item and an answer already given in an app still applies. A changed field, or a wait after `gate` cleared it, gets a new `since`. The same holds for a halt's wait.
+  - `--answers` is required; answers and `--comment-on` items are decisions (letters, digits, `.`, `-`, `_`), and each `--comment-on` item must be one of `--answers`. `gate` is the only kind (`halt` writes its own wait). Anything else → exit 2, nothing written.
+  - Each `--show` path is a file or a folder (a folder may end in `/`; neither need exist yet), repo-relative or a run relpath; no `..`, not absolute, no backslash (else exit 2). It is stored repo-relative: a path starting `.work/runs/<run>/` is kept; any other path that names a file in the run folder gets that prefix; the rest are kept as given. `--show` may be repeated (the lists are joined).
+- `halt` also writes `waits/<key>.wait` with `kind=halt`, `question=<reason>`, `answers=retry,abandon` and empty `comment`/`show`/`ask`.
+- `gate <run> <key> …` also removes `waits/<key>.wait`.
+- `step <run> <key> start` and `reset-loop`: when they remove `halted`, they also remove the halt's wait file (the one under the halted key, only while its `kind` is `halt`).
+- `abandon` removes every `waits/*.wait`.
+- `state` prints `WAIT <key> <kind> "<question>"` per wait file (`<kind>` is one word, `"` in the question printed as `'`), so a line parses with `/^WAIT (\S+) (gate|halt) "(.*)"$/`. Line order: `STEP`, `CHECK`, `GATE`, `LOOP`, `RETRY`, `HALTED`, `WAIT`, `BRANCH`.
+- `run-start <command> --resume <id>` resumes that run: it checks out the run's branch as a RESUME does (no dirty-tree check) → `BRANCH <b>` (when the run has one), then `RESUME <id>`. Exit 1 with a `fb.sh: …` message when the run does not exist, belongs to another command, or is finished. `--resume` without an id, or with `--new`, is a usage error (exit 2).

@@ -366,3 +366,138 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
     });
   }
 });
+
+/** The Runs screens (design §4) against a stubbed runs server: the studio routes under
+ *  /__flowbench/claude/runs are answered in the page, and the stream is an EventSource that stays open. */
+describe.skipIf(!pw)('Runs screens', () => {
+  it('empty list → a run that needs you → a gate card with its evidence inline → answer it → the card collapses', async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const now = Date.now();
+      const ago = (min: number) => new Date(now - min * 60000).toISOString();
+      const rid = 'a1b2c3-feature-20261130-072230';
+      const dir = '.work/runs/feature-20261130-072230';
+      const run = { rid, runId: 'feature-20261130-072230', folder: '/w/app', folderName: 'app', command: '/feature', workflow: 'Feature', branch: 'run/feature-20261130-072230', state: 'needs-you', current: 'Approve change', startedAt: ago(40), open: 1 };
+      const gate = {
+        id: `${rid}:gate:main.approve-change:${ago(5)}`,
+        rid,
+        kind: 'gate',
+        key: 'main.approve-change',
+        step: 'Approve change',
+        asks: 'tech-lead',
+        question: 'Ship this change?',
+        answers: [
+          { id: 'approve', label: 'Approve', consequence: 'On to Done' },
+          { id: 'reject', label: 'Reject', needsComment: true, consequence: 'Back to Implement · try 2 of 3' },
+        ],
+        show: [
+          { path: `${dir}/changes`, name: 'changes' },
+          { path: `${dir}/note.md`, name: 'note.md' },
+        ],
+        since: ago(5),
+      };
+      const change = `# Change 1\n\nAdds the **Runs** list.\n\n${Array.from({ length: 30 }, (_, i) => `- line ${i + 1}`).join('\n')}\n`;
+      const steps = [
+        { key: 'main.start', name: 'Start', kind: 'trigger', depth: 0, status: 'done', startedAt: ago(40), endedAt: ago(40) },
+        { key: 'main.implement', name: 'Implement', kind: 'agent', depth: 0, status: 'done', startedAt: ago(39), endedAt: ago(6) },
+        { key: 'main.approve-change', name: 'Approve change', kind: 'gate', depth: 0, waiting: true },
+        { key: 'main.end', name: 'Done', kind: 'end', depth: 0 },
+      ];
+      // a second open card: with two, only the first holds the view's one primary
+      const perm = { id: `${rid}:permission:1:${ago(2)}`, rid, kind: 'permission', step: 'Implement', asks: 'implementer', question: 'Run a command?', tool: { title: 'Bash', detail: 'npm test' }, answers: [{ id: 'allow', label: 'Allow once', kind: 'allow_once' }, { id: 'reject', label: 'Reject', kind: 'reject_once' }], show: [], since: ago(2) };
+      let empty = true;
+      let answered: { answer: string; type: string | null } | undefined;
+      const view = () => ({
+        ...run,
+        ...(answered ? { state: 'running', open: 0 } : {}),
+        steps,
+        items: answered ? [{ ...gate, answered: { answer: 'approve', label: 'Approve', at: new Date().toISOString(), by: 'you' } }] : [gate, perm],
+        files: [{ path: `${dir}/changes/change-1.md`, size: change.length, mtime: ago(6) }],
+      });
+
+      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await ctx.addInitScript(() => {
+        // A stream that stays open (a fulfilled route would end it and the app would reconnect).
+        (window as unknown as { EventSource: unknown }).EventSource = class {
+          static CLOSED = 2;
+          readyState = 1;
+          onopen?: () => void;
+          constructor() {
+            setTimeout(() => this.onopen?.(), 20);
+          }
+          close() {}
+        };
+      });
+      await ctx.route('**/__flowbench/claude/runs**', async (route: PW) => {
+        const req = route.request();
+        const path = new URL(req.url()).pathname.replace(/^.*\/__flowbench\/claude\/runs/, '');
+        const json = (b: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(b) });
+        if (path === '' || path === '/') return json({ ok: true, runs: empty ? [] : [answered ? { ...run, state: 'running', open: 0 } : run] });
+        if (path === '/folders') return json({ ok: true, folders: [] });
+        if (path.endsWith('/file')) {
+          const p = new URL(req.url()).searchParams.get('path');
+          if (p === `${dir}/changes`) return json({ ok: true, dir: true, files: [{ path: `${dir}/changes/change-1.md`, size: change.length, mtime: ago(6) }] });
+          return route.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: p?.endsWith('change-1.md') ? change : '# Note\n\nAll green.\n' });
+        }
+        if (path.endsWith('/answer')) {
+          answered = { answer: JSON.parse(req.postData() ?? '{}').answer, type: (await req.allHeaders())['content-type'] ?? null };
+          return json({ ok: true });
+        }
+        return json({ ok: true, run: view(), lines: [] });
+      });
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
+
+      // the empty list says what to do; the sidebar row has no badge at 0
+      await p.goto(base + '#/runs');
+      await p.getByText('No runs yet. Start one in a dressed folder.').waitFor();
+      expect(await p.locator('.fb-runsrow .x-badge').count()).toBe(0);
+
+      // a run that needs you: the row says the question, the sidebar badge counts it
+      empty = false;
+      await p.reload();
+      const row = p.locator('.fb-runrow');
+      await row.first().waitFor();
+      expect(await row.count()).toBe(1);
+      expect(await row.textContent()).toContain('Needs you');
+      expect(await p.locator('.fb-runsrow .x-badge').textContent()).toBe('1');
+      await shot(p, 'runs-list');
+
+      // the run page: the gate card, the folder listed with its files, the first file inline and folded
+      await row.first().click();
+      const card = p.locator('section.fb-needs.is-gate');
+      await card.waitFor();
+      expect(await card.locator('.x-dir .fb-rfolder li').allTextContents()).toEqual([expect.stringContaining('change-1.md')]);
+      await card.locator('.x-ev h3:has-text("Change 1")').waitFor();
+      expect(await card.locator('.x-ev').getAttribute('class')).toContain('is-folded');
+      await card.getByRole('button', { name: 'Show all' }).click();
+      expect(await card.locator('.x-ev').getAttribute('class')).not.toContain('is-folded');
+      // one primary on the view; the waiting gate step reads Needs you
+      expect(await p.locator('section.fb-needs').count()).toBe(2);
+      expect(await p.locator('.fb-btn.is-primary').allTextContents()).toEqual(['Approve']);
+      expect(await p.locator('.fb-rsteps .x-step', { hasText: 'Approve change' }).locator('.x-w').textContent()).toBe('Needs you');
+      await shot(p, 'runs-gate');
+
+      // a file in the folder opens the viewer
+      await card.locator('.fb-rfolder button:has-text("change-1.md")').click();
+      await p.locator('.fb-fview h3:has-text("Change 1")').waitFor();
+      await p.keyboard.press('Escape');
+
+      // answer it: the POST is JSON, and the card collapses to one line with the outcome
+      await card.getByRole('button', { name: 'Approve' }).click();
+      const done = p.locator('.fb-needs.is-done');
+      await done.waitFor();
+      expect(answered).toEqual({ answer: 'approve', type: 'application/json' });
+      expect(await done.textContent()).toContain('Approved by you');
+      expect(await p.locator('section.fb-needs').count()).toBe(0);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
+const shot = (p: PW, name: string) => p.screenshot({ path: join(SHOTS, `1440-${name}.png`) });

@@ -393,6 +393,29 @@ copies (`test/skill.test.ts`), and the web app opening the built file
    bridge, permissions, resume guard, routes), `paths.test.ts`, `chats.test.ts`, `live.test.ts`
    (`FLOWBENCH_LIVE=claude`, real agents), and `apps/web/test/claude/*`.
 
+### 11.4 · Runs from the app (studio server, `packages/studio/src/runs/`)
+
+The studio server runs a dressed folder's orchestrator as a series of ACP **turns** on one session.
+No process lives between turns: a run that waits is a file on disk (`waits/<key>.wait`, written by
+`fb.sh wait` / `halt`, contract v5), and answering starts the next turn.
+
+| File | Holds |
+|---|---|
+| `types.ts` | `RunState`, `StepRow`, `NeedsItem`, `RunSummary`, `RunView`, `TranscriptLine`, `RunEvent` (mirrored verbatim in `apps/web/src/runs/api.ts`), plus `RunRecord`, `WaitFile` |
+| `fb.ts` | The injectable runner `Fb = (folder, args, stdin?) => {code, stdout, stderr}` (`shellFb`: `bash .flowbench/bin/fb.sh …`, cwd = folder, 60 s); pure parsers of `fb.sh state` (the WAIT line is `/^WAIT (\S+) (gate\|halt) "(.*)"$/`), `log.md` and wait files; `readDisk` (log, waits, `abandoned`, loop targets, the run's files without fb.sh internals) |
+| `derive.ts` | Pure. `stepRows` (stage order, nested workflows and `<key>.<n>` items indented, timings from log.md, tries from RETRY, gate from GATE; a step with an open WAIT reads `start` with `waiting: true`, the root trigger reads `done` once the run exists), `waitItem` (gate answers with consequences from manifest decisions + LOOP counts; halt = Retry / Abandon…), `mergeItems` (one item per open wait: a re-asked wait whose `since` changed keeps the open item of its key; a re-asked wait the person already answered in the app stays answered by you until log.md shows GATE / HALTED / STEP start for the key after the answer (`answeredHere`, `untakenAnswers`); an open wait gone from disk = answered elsewhere), `deriveRun` (abandoned › End done = done / failed › turn in flight = running or needs-you with an open permission › any open item = needs-you › stopped) |
+| `store.ts` | `<repo>/.flowbench/runs/<rid>.json` (the record: session, items and answers, turn flag; never step status; atomic) and `<rid>.ndjson` (transcript, agent text merged per message) |
+| `manager.ts` | Start (folder in readDirs, dressed, command in `entries`, Claude only via `AgentSpec.runMeta`; `preflight`, `run-start --new`, `put` the inputs), turns (`run-start --resume`, then `runAcpTurn` with no MCP server, `sessionMeta = runMeta()` = `{claudeCode:{options:{settingSources:['project']}}}`, `permissions:'ask'`, the two-line prompt naming the workflow's orchestrator skill `manifest.workflows[].skill`, never the entry skill), at most one turn per folder (409, `busy.has`: a run that is starting holds its folder too), refresh after tool events (300 ms), every 3 s and at the end; a turn that ends `end_turn` with nothing open becomes a question item; answers (gate / halt retry / reply start the next turn, queued when the asking turn is still ending and kept in the record as `pending` until a turn carries it; Resume sends `pending`, or an app answer the run asked again for, else "Resume it."; permission resolves the ACP request; halt abandon runs `fb.sh abandon`), stop (`session/cancel`), resume, abandon; `GET /runs` reuses the cached view of a finished run (no `fb.sh state`); on the first request after loading, a record left with a turn becomes Stopped "Interrupted when the server stopped" and its permissions expire |
+| `routes.ts` | `GET /runs/folders`, `GET/POST /runs`, `GET /runs/<rid>`, `GET /runs/<rid>/file?path=` (a file: text/plain, ≤ 256 KB; a folder: `{ok, dir: true, files:[{path,size,mtime}]}` as application/json, recursive, ≤ 500; no `..`, absolute or `.git` in any case), `POST /runs/<rid>/answer\|stop\|resume\|abandon`, `GET /runs/stream` (SSE `data: <RunEvent>`, `: ping` every 15 s). Every POST under `/runs` needs `content-type: application/json` (415) and a `Sec-Fetch-Site` of `same-origin` or `none` when sent (403), so a page on another site cannot start or steer a run. Mounted by `http.ts` before its 404, behind the same local-only check |
+
+`globalThis.__flowbenchBusy` counts turns in flight; `vite.config.ts` does not reload the studio module
+while it is above 0. SSE listeners live in `globalThis.__flowbenchRunStreams`, so open streams keep
+getting events after a reload. `acp.ts` `AcpTurn` gained `mcpUrl?` (absent = no MCP servers),
+`sessionMeta?` (replaces the agent's own) and `permissions?: 'panel' | 'ask'` (ask: no automatic
+answers, the tool's `command` / `file_path` / `path` as `detail` on the permission event); the panel's
+defaults are unchanged. Tests: `packages/studio/test/runs.test.ts` (a fake ACP agent and a fake `Fb`
+over a real temp folder).
+
 ## 12a · Targets (Decided 2026-11-29)
 
 A workflow compiles for one or more coding agents: `harness.targets` (default `[{id: "claude"}]`)

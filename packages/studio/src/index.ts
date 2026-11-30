@@ -3,8 +3,14 @@ export { claudeMiddleware, validRequest, BASE, STUDIO_VERSION, MAX_TEXT_ATTACHME
 export { readGuard, readDirsFrom, realPath, inside, READ_TOOLS, type ReadGuard, type Decision } from './paths.js';
 export { runTurn, canEdit, memoryStore, systemPrompt, contextLine, userContent, OPEN_FILE, type Attachment, type TurnRequest, type TurnOptions } from './session.js';
 export type { StudioEvent, PermissionOptionView } from './events.js';
-export { runAcpTurn, probeAgent, modelOption, mcpServerFor, sameKey, hashOf, friendlyError, BRIDGE, type AcpTurn, type SessionKey } from './acp.js';
+export { runAcpTurn, probeAgent, modelOption, mcpServerFor, sameKey, hashOf, friendlyError, detailOf, toolTitle, BRIDGE, type AcpTurn, type SessionKey, type PermissionEvent } from './acp.js';
 export { AGENTS, agentOf, agentStatus, onPath, type AgentId, type AgentSpec, type AgentStatus, type AgentLaunch } from './agents.js';
 export { configStore, DEFAULT_CONFIG, type PanelConfig, type ConfigStore } from './config.js';
 export { bindTools, buildServer, serveMcp, MCP_NAME, READ_ONLY } from './tools-mcp.js';
 export { chatStore as savedChats, validChat, validKey, MAX_CHATS, ChatError, type SavedChat, type ChatMeta, type ChatStore } from './chats.js';
+export type { RunState, StepStatus, StepRow, AnswerOption, NeedsItem, RunSummary, RunView, TranscriptLine, RunEvent, RunRecord, WaitFile, FileListing } from './runs/types.js';
+export { createRunManager, RunError, hash6, ridOf, promptLine1, LINE2, INSTRUCTIONS, INTERRUPTED, NEEDS_CLAUDE, listFolder, type RunManager, type RunManagerOptions, type FolderInfo } from './runs/manager.js';
+export { deriveRun, stepRows, mergeItems, waitItem, gateAnswers, isOpen, answeredHere, untakenAnswers } from './runs/derive.js';
+export { shellFb, parseState, parseLog, parseWait, readDisk, timingOf, WAIT_LINE, type Fb, type FbResult, type FbState, type LogInfo } from './runs/fb.js';
+export { runStore, type RunStore } from './runs/store.js';
+export { runsRoute, crossSite } from './runs/routes.js';

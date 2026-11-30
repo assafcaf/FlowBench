@@ -8,7 +8,8 @@ import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { ProjectSwitcher } from './ProjectSwitcher';
-import { href, inProject } from '../store/route';
+import { href, inProject, runHref } from '../store/route';
+import { openCount, startRuns, useRuns } from '../runs/store';
 import { Picker } from '../ui/Picker';
 import { Icon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
@@ -113,8 +114,10 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
   const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
   const nav = useRef<HTMLElement>(null);
   // One row per place; Versions sit under Project settings (as the header's crumb says).
+  const open = useRuns((s) => openCount(s.runs));
   const on = (s: string) =>
-    route.screen === s || (s === 'library' && route.screen === 'entity') || (s === 'project' && (route.screen === 'versions' || route.screen === 'version'));
+    route.screen === s ||
+    (s === 'runs' && route.screen === 'run') || (s === 'library' && route.screen === 'entity') || (s === 'project' && (route.screen === 'versions' || route.screen === 'version'));
   const scoped = inProject(route);
   // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
   const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : {});
@@ -145,6 +148,19 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
       ) : (
         <div className="x-group">{item('back', name, 'project', href({ screen: 'home' }))}</div>
       )}
+      {/* Runs are the machine's, not the project's: the row is there inside and outside a project.
+          Its badge counts what needs you, and only that (none at 0). */}
+      <div className="x-group">
+        <a href={href({ screen: 'runs' })} className={`x-item fb-runsrow${on('runs') ? ' is-on' : ''}`} {...tip(open ? `Runs · ${open} need${open === 1 ? 's' : ''} you` : 'Runs')} aria-current={on('runs') ? 'page' : undefined}>
+          <Icon name="runs" className="x-g" />
+          <span className="x-t">Runs</span>
+          {open ? (
+            <span className="x-badge" aria-label={`${open} need${open === 1 ? 's' : ''} you`}>
+              {open}
+            </span>
+          ) : null}
+        </a>
+      </div>
       <div className="x-foot">
         <PreferencesMenu rail={rail} tip={tip} />
         <button type="button" className="x-item" onClick={() => setRail(!rail)} {...tip(rail ? 'Expand the sidebar' : 'Collapse the sidebar')}>
@@ -220,6 +236,21 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => setOpened(false), [screen, narrow]);
   const forced = screen === 'workflow' || narrow;
   const rail = forced ? !opened : pref === 'rail';
+  // The one runs stream, opened when the app loads (live summaries, the badge, notifications).
+  // Runs live on the dev server (npm run dev); a static build has no runs server, so it does not
+  // knock on it from every page (the Runs page itself still asks, and says so). `import.meta.hot`
+  // is there only on the dev server (env.DEV is not enough: a build under NODE_ENV=test keeps it).
+  useEffect(() => {
+    if (import.meta.hot)
+      startRuns({
+        toast: (text, open) => editor().getState().toast(text, open ? { label: 'Open', run: open } : undefined),
+        open: (rid) => (location.hash = runHref(rid)),
+        currentRid: () => {
+          const r = editor().getState().route;
+          return r.screen === 'run' ? r.rid : undefined;
+        },
+      });
+  }, []);
   const claude = useChat((s) => s.open);
   const full = useChat((s) => s.full) && claude;
   return (

@@ -115,6 +115,26 @@ dressed repo, run `bash .flowbench/bin/fb.sh preflight` (it prints `PREFLIGHT OK
 start `claude` and type the workflow's entry command, e.g. `/ship <request>`.
 `npm run flowbench -- undress ../my-repo --apply` puts the repo back as it was.
 
+### 5a. Run a workflow from the app
+
+Start the editor with the dressed repo as a readable folder, then open **Runs** in the sidebar:
+
+```sh
+FLOWBENCH_READ_DIRS=../my-repo npm run dev        # PowerShell: $env:FLOWBENCH_READ_DIRS="..\my-repo"; npm run dev
+```
+
+**Start a run** picks the folder, the workflow command and its input. The local server drives Claude
+Code over ACP in that folder (with the repo's own `.claude/settings.json`), and the run page shows
+each step's state, the transcript and the run's files, live. When the run needs you (a Gate, a halt
+asking retry or abandon, a question, or a tool permission the harness does not allow), a **Needs
+you** card shows the question and its evidence, and the sidebar badge counts it; an OS notification
+fires only when the tab is hidden (allow it from the Runs page). **Stop** keeps the work and the run
+can be resumed; **Abandon…** ends it for good. Runs survive a reload and a restart (a turn cut off
+by a restart shows as Stopped). Repos dressed before kit 0.5 need a re-dress so their gates write
+the wait the app reads (`fb.sh wait`).
+
+![A run waiting on a gate, with its evidence inline](apps/web/screenshots/runs-run-needs-light.png)
+
 ### 6. Let Claude Code build workflows from the terminal (optional)
 
 From the FlowBench folder, after `npm run build`:

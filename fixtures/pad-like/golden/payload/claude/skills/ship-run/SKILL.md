@@ -40,6 +40,7 @@ You are the orchestrator of "Spec to tested change". You never do a step's work 
 - `RETRY <loop> <k>/<max>`: the run is on try `<k>` of that loop, and the step the loop goes back to (or its item) is not done yet. When you run that step, add the line `Retry <k>/<max> · loop <loop>` to its prompt (for a Workflow step, to its arguments), as if you had just run the loop's `fb.sh attempt`; its feedback is stored.
 - `CHECK <key> <status>`: a check an agent ran inside its own step. It is not a step: leave it out of the table above.
 - `LOOP <key> <count>`, `HALTED <key> <reason>`, `BRANCH <name>`: loop counts, the halt, the run branch.
+- `WAIT <key> <kind> "<question>"`: the run was waiting for an answer at that step: ask again as its step (or "Halt") says; the answer may already be in the user's next message.
 
 ## Halt
 
@@ -85,9 +86,10 @@ Key `ship.spec` · reads `.work/runs/$RUN/request.md` · writes `.work/runs/$RUN
 
 Key `ship.approve-spec` · reads `.work/runs/$RUN/spec.md`.
 
-1. Show the user `.work/runs/$RUN/spec.md` and ask: "Build this spec?" The answers are `approve`, `reject`. Ask the tech lead.
-2. Stop here and wait for the answer. Never decide yourself, and never take silence or a vague reply as an answer: ask again. On `reject`, also ask what must change: that is their comment.
-3. Record the answer and act:
+1. `fb.sh wait $RUN ship.approve-spec gate "Build this spec?" --answers approve,reject --comment-on reject --show .work/runs/$RUN/spec.md --ask "the tech lead"`
+2. Show the user `.work/runs/$RUN/spec.md` and ask: "Build this spec?" The answers are `approve`, `reject`. Ask the tech lead.
+3. Stop here and wait for the answer. Never decide yourself, and never take silence or a vague reply as an answer: ask again. On `reject`, also ask what must change: that is their comment.
+4. Record the answer and act:
 
 | Answer | Do |
 |---|---|
@@ -146,9 +148,10 @@ Key `ship.summarize` · reads `.work/runs/$RUN/changes/<n>.diff` (one per item) 
 
 Key `ship.approve-change` · reads `.work/runs/$RUN/changes/<n>.diff` (one per item).
 
-1. Show the user `.work/runs/$RUN/changes/<n>.diff` (one per item), `.work/runs/$RUN/summary.md` and ask: "Ship this change?" The answers are `approve`, `reject`.
-2. Stop here and wait for the answer. Never decide yourself, and never take silence or a vague reply as an answer: ask again. On `reject`, also ask what must change: that is their comment.
-3. Record the answer and act:
+1. `fb.sh wait $RUN ship.approve-change gate "Ship this change?" --answers approve,reject --comment-on reject --show .work/runs/$RUN/changes,.work/runs/$RUN/summary.md`
+2. Show the user `.work/runs/$RUN/changes/<n>.diff` (one per item), `.work/runs/$RUN/summary.md` and ask: "Ship this change?" The answers are `approve`, `reject`.
+3. Stop here and wait for the answer. Never decide yourself, and never take silence or a vague reply as an answer: ask again. On `reject`, also ask what must change: that is their comment.
+4. Record the answer and act:
 
 | Answer | Do |
 |---|---|

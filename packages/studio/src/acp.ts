@@ -40,8 +40,13 @@ export interface AcpTurn {
   prompt: ContentBlock[];
   /** A session to continue (with what it was opened with). */
   resume?: { sessionId: string; key: SessionKey };
-  /** Where the flowbench tools are served for this turn. */
-  mcpUrl: string;
+  /** Where the flowbench tools are served for this turn; absent = no MCP servers. */
+  mcpUrl?: string;
+  /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
+  sessionMeta?: Record<string, unknown>;
+  /** panel (default): flowbench tools and reads inside readDirs are answered here, the rest asks.
+   *  ask: every permission request asks, with the tool's command or path as `detail`. */
+  permissions?: 'panel' | 'ask';
   emit: (e: StudioEvent) => void;
   /** Unique per turn; prefixes permission ids. */
   turnId?: string;
@@ -82,6 +87,22 @@ function pathsOf(t: ToolCallUpdate): string[] {
   const raw = (t.rawInput ?? {}) as Record<string, unknown>;
   for (const k of ['file_path', 'path', 'absolute_path', 'dir_path']) if (typeof raw[k] === 'string') out.push(raw[k] as string);
   return out;
+}
+
+/** The `permission` event, with the tool's command or path verbatim when permissions are 'ask'. */
+export type PermissionEvent = Extract<StudioEvent, { type: 'permission' }> & { detail?: string };
+
+/** What a tool call would run or touch, from its raw input (command, file_path or path). */
+export function detailOf(t: ToolCallUpdate): string | undefined {
+  const raw = (t.rawInput ?? {}) as Record<string, unknown>;
+  for (const k of ['command', 'file_path', 'path']) if (typeof raw[k] === 'string' && raw[k]) return raw[k] as string;
+  return undefined;
+}
+
+/** A tool line's words when the agent gave no title: its ACP kind plus the command or path. */
+export function toolTitle(kind?: string, detail?: string): string {
+  const k = kind && kind !== 'other' ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Tool';
+  return detail ? `${k} ${detail}` : k;
 }
 
 const isFlowbench = (t: ToolCallUpdate): boolean => /flowbench/.test(`${t.title ?? ''} ${(t as { name?: string }).name ?? ''} ${JSON.stringify(t._meta ?? {})}`);
@@ -125,7 +146,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   let permN = 0;
   let lastCost: number | undefined;
   let costAtStart: number | undefined;
-  const toolLines = new Map<string, { name: string; kind?: string }>();
+  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string }>();
 
   const app = client({ name: 'flowbench-editor' })
     .onNotification(methods.client.session.update, ({ params }: { params: SessionNotification }) => {
@@ -139,12 +160,16 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
         case 'tool_call_update': {
           const c = u as unknown as ToolCallUpdate;
           if (isFlowbench(c)) break; // the flowbench tools report themselves, with their checks
-          const seen = toolLines.get(c.toolCallId) ?? { name: c.title ?? 'tool', ...(c.kind ? { kind: c.kind } : {}) };
-          if (c.title) seen.name = c.title;
+          const seen = toolLines.get(c.toolCallId) ?? {};
+          if (c.title) seen.title = c.title;
           if (c.kind) seen.kind = c.kind;
+          const detail = detailOf(c);
+          if (detail) seen.detail = detail;
           toolLines.set(c.toolCallId, seen);
           if (c.status === 'completed' || c.status === 'failed') {
-            emit({ type: 'tool', id: `a-${c.toolCallId}`, name: seen.name, ok: c.status === 'completed', ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: seen.name } : { error: 'failed' }) });
+            // No title from the agent: its kind and what it ran or touched, never a bare "tool".
+            const name = seen.title?.trim() || toolTitle(seen.kind, seen.detail);
+            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
           }
           break;
         }
@@ -168,10 +193,11 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       const call = params.toolCall;
       const allow = params.options.find((o) => o.kind === 'allow_once') ?? params.options.find((o) => o.kind.startsWith('allow'));
       const reject = params.options.find((o) => o.kind === 'reject_once') ?? params.options.find((o) => o.kind.startsWith('reject'));
+      const panel = t.permissions !== 'ask';
       // The flowbench tools only touch the open workflow (and Undo takes them back).
-      if (isFlowbench(call) && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
+      if (panel && isFlowbench(call) && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
       // Reads: inside the open folders only.
-      if ((call.kind === 'read' || call.kind === 'search') && reject) {
+      if (panel && (call.kind === 'read' || call.kind === 'search') && reject) {
         const paths = pathsOf(call);
         const ok = paths.length > 0 && paths.every((p) => guard.check('Read', { file_path: p }).behavior === 'allow');
         if (ok && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
@@ -182,7 +208,9 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       }
       // Anything else: the person decides in the panel.
       const id = `${t.turnId ?? 't'}-${++permN}`;
-      emit({ type: 'permission', id, title: call.title ?? 'A tool', ...(call.kind ? { kind: call.kind } : {}), options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })) });
+      const detail = panel ? undefined : detailOf(call);
+      const ev: PermissionEvent = { type: 'permission', id, title: call.title ?? 'A tool', ...(call.kind ? { kind: call.kind } : {}), options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), ...(detail ? { detail } : {}) };
+      emit(ev);
       const choice = await t.askPermission(id);
       emit({ type: 'permission-done', id, ...(choice ? { optionId: choice } : {}) });
       return choice ? { outcome: { outcome: 'selected' as const, optionId: choice } } : { outcome: { outcome: 'cancelled' as const } };
@@ -223,8 +251,8 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   try {
     const init = await race(initialize(agentCx));
     const caps = init.agentCapabilities ?? {};
-    const mcpServers = [mcpServerFor(init, t.mcpUrl)];
-    const meta = t.agent.sessionMeta?.({ readDirs: t.readDirs });
+    const mcpServers = t.mcpUrl ? [mcpServerFor(init, t.mcpUrl)] : [];
+    const meta = t.sessionMeta ?? t.agent.sessionMeta?.({ readDirs: t.readDirs });
     const extraDirs = t.readDirs.filter((d) => d !== t.cwd);
     const systemPrompt = caps.sessionCapabilities?.systemPrompt ? { mode: 'append', content: [{ type: 'text' as const, text: t.instructions }] } : undefined;
     const key: SessionKey = { agent: t.agent.id, ...(t.model ? { model: t.model } : {}), cwd: t.cwd, instructions: hashOf(t.instructions + '\n' + t.readDirs.join('\n')) };

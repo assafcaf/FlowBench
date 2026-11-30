@@ -13,8 +13,9 @@ import { runAcpTurn, type AcpTurn, type PermissionEvent } from '../acp.js';
 import { agentOf, type AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { inside, realPath } from '../paths.js';
+import { allLanes, diskLanes, endLanes, foldCall, readOutputs } from './activity.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
-import { parseState, readDisk, shellFb, type Fb } from './fb.js';
+import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
 import { gitInfo } from './git.js';
 import type { FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
@@ -119,6 +120,8 @@ interface Live {
   /** An answer given while the turn was still running: the next turn's line 2. */
   pending?: string;
   debounce?: ReturnType<typeof setTimeout>;
+  /** A refresh asked for by a subagent's tool call (at most one waiting). */
+  activity?: ReturnType<typeof setTimeout>;
 }
 
 const lastLine = (t: string): string => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
@@ -181,6 +184,7 @@ export function createRunManager(o: RunManagerOptions) {
   const busy = new Map<string, string>();
   const views = new Map<string, RunView>();
   const lastSent = new Map<string, string>();
+  const lastActivity = new Map<string, string>();
   const lastEvent = new Map<string, string>();
   const chains = new Map<string, Promise<unknown>>();
   let ready = false;
@@ -203,6 +207,7 @@ export function createRunManager(o: RunManagerOptions) {
     for (const r of store.list()) {
       if (r.turn) {
         delete r.turn;
+        if (r.lanes) endLanes(r.lanes, now());
         r.note = INTERRUPTED;
         for (const i of r.items) if (i.kind === 'permission' && isOpen(i)) i.expired = true;
         store.save(r);
@@ -325,9 +330,16 @@ export function createRunManager(o: RunManagerOptions) {
       ...(r.version !== undefined ? { version: r.version } : {}),
       ...(r.harnessHash ? { harnessHash: r.harnessHash } : {}),
     };
+    const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log)), r.lanes);
     const le = lastEvent.get(rid);
-    const view: RunView = { ...summary, steps: d.steps, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
+    const view: RunView = { ...summary, steps: d.steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
     views.set(rid, view);
+    // What runs inside the steps changes without the summary changing: its own event.
+    const act = JSON.stringify([d.steps, lanes]);
+    if (lastActivity.get(rid) !== act) {
+      lastActivity.set(rid, act);
+      send({ type: 'activity', rid, steps: d.steps, lanes });
+    }
     const key = JSON.stringify(summary);
     if (lastSent.get(rid) !== key) {
       lastSent.set(rid, key);
@@ -398,6 +410,19 @@ export function createRunManager(o: RunManagerOptions) {
         lastEvent.set(rid, now());
         if (e.type === 'text') {
           live.text += e.text;
+          return;
+        }
+        if (e.type === 'call') {
+          // Not a line of the transcript (the `tool` event is): who works inside a step.
+          const x = rec(rid);
+          x.lanes ??= [];
+          if (foldCall(x.lanes, e, now()) && !live.activity) {
+            live.activity = setTimeout(() => {
+              live.activity = undefined;
+              save(rec(rid));
+              void refresh(rid).catch(() => undefined);
+            }, 800);
+          }
           return;
         }
         if (e.type !== 'usage') flush();
@@ -489,11 +514,13 @@ export function createRunManager(o: RunManagerOptions) {
     } finally {
       clearInterval(timer);
       clearTimeout(live.debounce);
+      clearTimeout(live.activity);
       flush();
       for (const res of live.resolvers.values()) res(undefined);
       const x = rec(rid);
       for (const i of x.items) if (i.kind === 'permission' && isOpen(i) && [...live.acp.values()].includes(i.id)) i.expired = true;
       delete x.turn;
+      if (x.lanes) endLanes(x.lanes, now());
       save(x);
     }
     // After the turn: re-read, and when it simply stopped talking, its last message is a question.

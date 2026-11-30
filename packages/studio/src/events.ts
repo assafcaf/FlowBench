@@ -18,4 +18,6 @@ export type StudioEvent =
   | { type: 'permission-done'; id: string; optionId?: string }
   | { type: 'usage'; costUsd?: number; used?: number; size?: number }
   | { type: 'notice'; text: string }
+  /** Every tool call as it goes (runs read it for who works inside a step; the panel ignores it). `parent`: the Agent call whose subagent made it. */
+  | { type: 'call'; id: string; parent?: string; title: string; status: 'running' | 'completed' | 'failed'; agent?: { type?: string; name?: string; description?: string; prompt?: string }; output?: string }
   | { type: 'done'; ok: boolean; error?: string; costUsd?: number; stopReason?: string };

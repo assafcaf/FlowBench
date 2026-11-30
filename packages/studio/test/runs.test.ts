@@ -418,6 +418,34 @@ describe('runs over ACP', () => {
     expect(globalThis.__flowbenchBusy).toBe(0);
   });
 
+  it('an agent the orchestrator starts is a lane of its step: what it does now while it runs, its REPORT after', async () => {
+    const seen: RunEvent[] = [];
+    s.streams.add((e) => seen.push(e));
+    const prompt = 'Run feature-20261130-070000. Job: .flowbench/jobs/main/implement.md. Item 1: Add the toggle';
+    const meta = { claudeCode: { parentToolUseId: 'ag1' } };
+    let gate = () => {};
+    const held = new Promise<void>((r) => (gate = r));
+    s.ag.turns.push(async (c) => {
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'ag1', title: 'Add the toggle', kind: 'think', status: 'in_progress', rawInput: { subagent_type: 'developer', description: 'Add the toggle', prompt } });
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Edit src/theme.ts', kind: 'edit', status: 'in_progress', _meta: meta });
+      await held;
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'ag1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Done.\n`REPORT implement-1 DONE branch=fb/t`' } }] });
+      await c.say('Next.');
+    });
+    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await until(async () => (await s.runs.refresh(rid)).lanes.some((l) => l.now === 'Edit src/theme.ts'));
+    expect((await s.runs.refresh(rid)).lanes).toEqual([expect.objectContaining({ key: 'main.implement.1', kind: 'agent', who: 'developer', title: 'Add the toggle', state: 'running', tools: 0 })]);
+    gate();
+    await s.runs.idle();
+    const { run, lines } = await s.runs.view(rid);
+    expect(run.lanes).toEqual([expect.objectContaining({ state: 'done', result: 'DONE branch=fb/t', tools: 1 })]);
+    expect(run.lanes[0]!.now).toBeUndefined();
+    // The transcript keeps its own lines; the lanes travel on their own event.
+    expect(lines.map((l) => l.text)).toEqual(['Edit src/theme.ts', 'Add the toggle', 'Next.']);
+    expect(seen.some((e) => e.type === 'activity' && e.rid === rid && e.lanes.some((l) => l.state === 'running'))).toBe(true);
+  });
+
   it('a gate wait needs you; a gate answer starts a turn with the exact answer line', async () => {
     s.ag.turns.push(async (c) => {
       writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);

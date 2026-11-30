@@ -132,6 +132,27 @@ export function mcpServerFor(init: InitializeResponse, url: string): McpServer {
   return { name: 'flowbench', command: process.execPath, args: [BRIDGE, url], env: [] };
 }
 
+/** The input of an Agent (Task) tool call: it has a prompt and a subagent type or a description. */
+function agentInput(raw: unknown): { type?: string; name?: string; description?: string; prompt?: string } | undefined {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const str = (k: string) => (typeof r[k] === 'string' && r[k] ? (r[k] as string) : undefined);
+  const prompt = str('prompt');
+  if (!prompt || (!str('subagent_type') && !str('description'))) return undefined;
+  const type = str('subagent_type');
+  const name = str('name');
+  const description = str('description');
+  return { prompt, ...(type ? { type } : {}), ...(name ? { name } : {}), ...(description ? { description } : {}) };
+}
+
+/** The text of a finished call's content blocks. */
+function outputText(c: ToolCallUpdate): string | undefined {
+  const parts = (c.content ?? []).flatMap((b) => {
+    const x = b as { type?: string; content?: { type?: string; text?: string } };
+    return x.type === 'content' && x.content?.type === 'text' && x.content.text ? [x.content.text] : [];
+  });
+  return parts.length ? parts.join('\n') : undefined;
+}
+
 /** Run one turn. Resolves after the `done` event. */
 export async function runAcpTurn(t: AcpTurn): Promise<void> {
   const { emit } = t;
@@ -146,7 +167,16 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   let permN = 0;
   let lastCost: number | undefined;
   let costAtStart: number | undefined;
-  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string }>();
+  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; agent?: ReturnType<typeof agentInput>; parent?: string }>();
+  /** Every call as it goes, with the Agent call that owns it (claude-agent-acp's `_meta.claudeCode.parentToolUseId`). */
+  const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; agent?: ReturnType<typeof agentInput>; parent?: string }) => {
+    const meta = (c._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode;
+    if (typeof meta?.parentToolUseId === 'string') seen.parent = meta.parentToolUseId;
+    seen.agent ??= agentInput(c.rawInput);
+    const status = c.status === 'completed' ? 'completed' : c.status === 'failed' ? 'failed' : 'running';
+    const output = status === 'running' ? undefined : outputText(c);
+    emit({ type: 'call', id: c.toolCallId, ...(seen.parent ? { parent: seen.parent } : {}), title: seen.title?.trim() || toolTitle(seen.kind, seen.detail), status, ...(seen.agent ? { agent: seen.agent } : {}), ...(output ? { output } : {}) });
+  };
 
   const app = client({ name: 'flowbench-editor' })
     .onNotification(methods.client.session.update, ({ params }: { params: SessionNotification }) => {
@@ -166,6 +196,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
           const detail = detailOf(c);
           if (detail) seen.detail = detail;
           toolLines.set(c.toolCallId, seen);
+          emitCall(c, seen);
           if (c.status === 'completed' || c.status === 'failed') {
             // No title from the agent: its kind and what it ran or touched, never a bare "tool".
             const name = seen.title?.trim() || toolTitle(seen.kind, seen.detail);

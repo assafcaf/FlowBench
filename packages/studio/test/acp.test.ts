@@ -9,6 +9,7 @@ import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { agent as agentApp, methods, type ClientApp, type ContentBlock } from '@agentclientprotocol/sdk';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -313,7 +314,7 @@ describe('reads outside the open folders (the panel asks)', () => {
     expect(once.log.reads).toEqual([{ outcome: 'selected', optionId: 'yes' }, { outcome: 'selected', optionId: 'no' }]);
   });
   it('a file the person names in the message, or an attached file, opens without asking', async () => {
-    const named = await readTurn([join(pad, 'flow.html')], [], `please build file://${join(pad, 'flow.html').replace(/\\/g, '/')}`);
+    const named = await readTurn([join(pad, 'flow.html')], [], `please build ${pathToFileURL(join(pad, 'flow.html')).href}`);
     expect(named.asked).toEqual([]);
     expect(named.log.reads).toEqual([{ outcome: 'selected', optionId: 'yes' }]);
     const saved = join(tmpdir(), 'flowbench-attachments', 'x', 'spec.pdf');

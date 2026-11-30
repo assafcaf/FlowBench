@@ -84,7 +84,7 @@ export interface DeletePlan {
   n?: number;
   blocked?: string;
   runFiles?: string;
-  worktrees: Array<{ path: string; branch?: string; dirty: number }>;
+  worktrees: Array<{ path: string; branch?: string; dirty: number; run?: true }>;
   branches: Array<{ name: string; into?: string; merged: boolean; pushed: boolean; current?: true }>;
   switchTo?: string;
   keepBranches?: string;

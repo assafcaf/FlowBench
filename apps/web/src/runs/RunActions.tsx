@@ -87,7 +87,9 @@ export function DeleteDialog({ run, onClose, onDeleted }: { run: RunSummary; onC
       setBusy(false);
     }
   };
-  const dirty = plan?.worktrees.reduce((n, w) => n + w.dirty, 0) ?? 0;
+  const own = plan?.worktrees.find((w) => w.run);
+  const agents = plan?.worktrees.filter((w) => !w.run) ?? [];
+  const dirty = agents.reduce((n, w) => n + w.dirty, 0);
   const unsafe = plan?.branches.filter((b) => !b.merged && !b.pushed) ?? [];
   return (
     <Dialog
@@ -114,9 +116,15 @@ export function DeleteDialog({ run, onClose, onDeleted }: { run: RunSummary; onC
                 Its files, <code>{plan.runFiles}</code>
               </li>
             ) : null}
-            {plan.worktrees.length ? (
+            {own ? (
               <li>
-                {plural(plan.worktrees.length, 'agent worktree')} under <code>.work/wt/{plan.runId}</code>
+                Its worktree <code>{own.path}</code>
+                {own.dirty ? <strong className="x-warn"> · {plural(own.dirty, 'uncommitted file')} go with it</strong> : null}
+              </li>
+            ) : null}
+            {agents.length ? (
+              <li>
+                {plural(agents.length, 'agent worktree')} under <code>.work/wt/{plan.runId}</code>
                 {dirty ? <strong className="x-warn"> · {plural(dirty, 'uncommitted file')} go with them</strong> : null}
               </li>
             ) : null}

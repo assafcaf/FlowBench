@@ -125,6 +125,36 @@ describe('delete', () => {
     expect(g(d2, 'branch', '--format=%(refname:short)').trim().split('\n').sort()).toEqual(['flowbench/feature-1-2', 'main']);
   });
 
+  it("a run with its own worktree (.work/run-wt/<id>): it goes too, last, and its branch can then be deleted", () => {
+    const dir = join(TMP, `rwt${Math.random().toString(16).slice(2, 8)}`);
+    mkdirSync(dir);
+    g(dir, 'init', '-q', '-b', 'main');
+    g(dir, 'config', 'user.email', 't@t');
+    g(dir, 'config', 'user.name', 't');
+    writeFileSync(join(dir, '.gitignore'), '.work/\n');
+    g(dir, 'add', '-A');
+    g(dir, 'commit', '-qm', 'init');
+    const wt = join(dir, '.work', 'run-wt', 'feature-9');
+    g(dir, 'worktree', 'add', '-q', '-b', 'flowbench/feature-9', wt, 'HEAD');
+    g(wt, 'worktree', 'add', '-q', '-b', 'flowbench/feature-9-main.impl-1', join(dir, '.work', 'wt', 'feature-9', 'main.impl-1'), 'HEAD');
+    writeFileSync(join(wt, 'wip.txt'), 'x\n');
+    const run = join(dir, '.work', 'runs', 'feature-9');
+    mkdirSync(run, { recursive: true });
+    writeFileSync(join(run, 'run.env'), 'command=feature\nbranch=flowbench/feature-9\nbase=main\nworktree=.work/run-wt/feature-9\n');
+    const r = rec({ rid: 'abc123-feature-9', runId: 'feature-9', folder: dir });
+    const p = deletePlan(r, { working: false, folderName: 'repo' });
+    expect(p.worktrees).toEqual([
+      { path: '.work/wt/feature-9/main.impl-1', branch: 'flowbench/feature-9-main.impl-1', dirty: 0 },
+      { path: '.work/run-wt/feature-9', branch: 'flowbench/feature-9', dirty: 1, run: true },
+    ]);
+    expect(p.switchTo).toBeUndefined(); // the main checkout is on main
+    const res = deleteOnDisk(r, p, { branches: true });
+    expect(res.errors).toEqual([]);
+    expect(existsSync(wt)).toBe(false);
+    expect(g(dir, 'branch', '--format=%(refname:short)').trim()).toBe('main');
+    expect(g(dir, 'worktree', 'list').trim().split('\n')).toHaveLength(1);
+  });
+
   it('a dirty checkout on the run branch keeps the branches, and says why', () => {
     const { dir, r } = repo();
     writeFileSync(join(dir, 'a.txt'), 'changed\n');

@@ -55,6 +55,7 @@ Retry and Resume (inside the same run) are unchanged.
 | Server record, transcript, talks (`.flowbench/runs/<rid>.*`) | removed |
 | Run files `.work/runs/<runId>` | removed |
 | Agent worktrees under `.work/wt/<runId>` (uncommitted files in them are counted and shown) | removed |
+| The run's own worktree `.work/run-wt/<runId>` (`run-start --worktree`, run.env `worktree=`), removed last | removed |
 | Run branch `flowbench/<runId>` and agent branches `flowbench/<runId>-<step>-<n>` | **kept**; removed only when "Also delete its branches" is ticked (assaf, 2026-11-30) |
 
 - Each branch shows whether it is merged into its base (the run branch into the run's base, an

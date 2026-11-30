@@ -262,7 +262,7 @@ export interface DeletePlan {
   n?: number;
   blocked?: string;            // the run is working: nothing can be deleted
   runFiles?: string;           // ".work/runs/<runId>", when it exists
-  worktrees: Array<{ path: string; branch?: string; dirty: number }>;   // repo-relative; dirty = uncommitted paths that go with it
+  worktrees: Array<{ path: string; branch?: string; dirty: number; run?: true }>;   // repo-relative; dirty = uncommitted paths that go with it; run = the run's own worktree (.work/run-wt/<id>)
   branches: Array<{ name: string; into?: string; merged: boolean; pushed: boolean; current?: true }>;
   switchTo?: string;           // a branch is checked out: Delete checks this one out first
   keepBranches?: string;       // why the branches cannot go now (they stay)

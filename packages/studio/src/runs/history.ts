@@ -6,7 +6,7 @@
  * parts read the repo with `git` and never touch a branch unless asked to.
  */
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { isAbsolute, join, relative, sep } from 'node:path';
 import type { Manifest } from '@flowbench/schema';
 import { runDirOf } from './fb.js';
 import { git } from './git.js';
@@ -237,16 +237,20 @@ export function deletePlan(r: RunRecord, o: { working: boolean; folderName: stri
   };
   if (!repo) return plan;
   const wtRoot = join(folder, '.work', 'wt', r.runId);
+  // The run's own worktree (`run-start --worktree`: run.env `worktree=.work/run-wt/<id>`), when it has one.
+  const runWt = join(folder, env.worktree ?? join('.work', 'run-wt', r.runId));
   const porcelain = git(folder, ['worktree', 'list', '--porcelain']).stdout.split(/\n\n+/);
   for (const block of porcelain) {
     const path = block.match(/^worktree (.+)$/m)?.[1];
     if (!path) continue;
     const rel = relative(wtRoot, path);
-    if (rel.startsWith('..') || rel === '' || /^[A-Za-z]:/.test(rel)) continue;
+    const own = relative(runWt, path) === '';
+    if (!own && (rel.startsWith('..') || rel === '' || isAbsolute(rel))) continue;
     const branch = block.match(/^branch refs\/heads\/(.+)$/m)?.[1];
     const dirty = existsSync(path) ? lines(git(path, ['status', '--porcelain', '--untracked-files=all']).stdout).length : 0;
-    plan.worktrees.push({ path: posix(relative(folder, path)), ...(branch ? { branch } : {}), dirty });
+    plan.worktrees.push({ path: posix(relative(folder, path)), ...(branch ? { branch } : {}), dirty, ...(own ? { run: true as const } : {}) });
   }
+  plan.worktrees.sort((a, b) => Number(!!a.run) - Number(!!b.run) || a.path.localeCompare(b.path));
   const all = lines(git(folder, ['for-each-ref', '--format=%(refname:short)', 'refs/heads/flowbench/']).stdout);
   const otherIds = listRunIds(folder);
   const current = git(folder, ['symbolic-ref', '-q', '--short', 'HEAD']).stdout.trim();
@@ -294,6 +298,8 @@ export function deleteOnDisk(r: RunRecord, plan: DeletePlan, o: { branches: bool
   if (plan.worktrees.length) git(folder, ['worktree', 'prune']);
   const wtRoot = join(folder, '.work', 'wt', r.runId);
   if (existsSync(wtRoot)) rmSync(wtRoot, { recursive: true, force: true });
+  const runWt = plan.worktrees.find((w) => w.run);
+  if (runWt && existsSync(join(folder, runWt.path)) && !res.errors.some((e) => e.startsWith(runWt.path))) rmSync(join(folder, runWt.path), { recursive: true, force: true });
   if (plan.runFiles) {
     rmSync(runDirOf(folder, r.runId), { recursive: true, force: true });
     res.removed.push(plan.runFiles);

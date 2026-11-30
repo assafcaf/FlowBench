@@ -7,14 +7,14 @@
 import { useEffect, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
 import { Icon } from '../ui/Icon';
-import { Markdown } from '../ui/Markdown';
 import { editor } from '../store/editor';
 import { href, projectScope, runsHref } from '../store/route';
-import { abandonRun, answerItem, messageRun, resumeRun, RunsError, stopRun, type NeedsItem, type RunView, type TranscriptLine } from './api';
+import { abandonRun, answerItem, messageRun, resumeRun, RunsError, stopRun, type NeedsItem, type RunView } from './api';
 import { Dialog, FileViewer } from './FileViewer';
 import { NeedsCard } from './NeedsCard';
 import { RunGraph } from './RunGraph';
 import { TalkPanel } from './TalkPanel';
+import { Transcript, VOICE_EVENT } from './Transcript';
 import type { RunWithVersion } from './graph';
 import { useNow } from './RunsPage';
 import { closeView, loadView, useRuns } from './store';
@@ -84,38 +84,6 @@ function RunMessage({ rid, state }: { rid: string; state: RunView['state'] }) {
         </Button>
       </div>
     </form>
-  );
-}
-
-function Transcript({ lines }: { lines: TranscriptLine[] }) {
-  if (!lines.length) return <EmptyState inline icon="chats">Nothing said yet.</EmptyState>;
-  return (
-    <ol className="fb-rlog">
-      {lines.map((l, i) => (
-        <li key={i} className={`x-line is-${l.kind}`}>
-          <span className="x-at">{clock(l.at)}</span>
-          {l.kind === 'text' ? (
-            <div className="x-body">
-              <Markdown text={l.text} />
-            </div>
-          ) : l.kind === 'tool' ? (
-            <span className="x-body">
-              <span className={`x-ok ${l.ok === false ? 'is-failed' : 'is-done'}`}>
-                <Icon name={l.ok === false ? 'error' : 'check'} size={14} />
-                <span className="sr">{l.ok === false ? 'Failed' : 'Done'}</span>
-              </span>{' '}
-              {l.text}
-            </span>
-          ) : l.kind === 'you' ? (
-            <span className="x-body">
-              <strong>You:</strong> {l.text}
-            </span>
-          ) : (
-            <span className="x-body x-notice">{l.text}</span>
-          )}
-        </li>
-      ))}
-    </ol>
   );
 }
 
@@ -192,6 +160,12 @@ export function RunPage({ rid }: { rid: string }) {
   const live = useRuns((s) => s.live);
   const now = useNow(1000);
   const [tab, setTab] = useState<Tab>('transcript');
+  // An agent's row in Activity shows its transcript.
+  useEffect(() => {
+    const on = () => setTab('transcript');
+    window.addEventListener(VOICE_EVENT, on);
+    return () => window.removeEventListener(VOICE_EVENT, on);
+  }, []);
   const [file, setFile] = useState<string | undefined>();
   const [abandon, setAbandon] = useState<{ item?: NeedsItem } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -312,7 +286,7 @@ export function RunPage({ rid }: { rid: string }) {
         {tab === 'transcript' ? (
           <>
             {isFinished(run.state) ? null : <RunMessage rid={rid} state={run.state} />}
-            <Transcript lines={view.lines} />
+            <Transcript lines={view.lines} lanes={run.lanes} />
           </>
         ) : (
           <Files files={run.files} onOpen={setFile} />

@@ -289,6 +289,20 @@ describe('fb.sh state and log.md', () => {
     expect(log.startedAt).toBe('2026-11-30T07:00:00Z');
   });
 
+  it('an item lists its own file of an {item} path; the step lists only the shared ones', () => {
+    const m = structuredClone(MANIFEST) as typeof MANIFEST;
+    (m.workflows[0]!.steps.find((x) => x.id === 'implement')! as { outputs: unknown[] }).outputs = [
+      { port: 'diff', artifact: 'diff', path: '.work/runs/{run}/{item}.diff' },
+      { port: 'notes', artifact: 'notes', path: '.work/runs/{run}/notes.md' },
+    ];
+    const rows = stepRows(m, 'main', state, log, {}, 'r1');
+    expect(rows.filter((r) => r.key.startsWith('main.implement')).map((r) => [r.key, r.outputs])).toEqual([
+      ['main.implement', ['.work/runs/r1/notes.md']],
+      ['main.implement.1', ['.work/runs/r1/1.diff']],
+      ['main.implement.2', ['.work/runs/r1/2.diff']],
+    ]);
+  });
+
   it('gives StepRows in stage order with items, timings, tries and the gate', () => {
     const rows = stepRows(MANIFEST, 'main', state, log);
     expect(rows.map((r) => [r.key, r.depth])).toEqual([
@@ -418,6 +432,43 @@ describe('runs over ACP', () => {
     expect(promptText(s.ag.prompts[1])).toContain('\nThe person replies: Night mode');
     expect(s.ag.resumed[0]).toMatchObject({ sessionId: 's1', _meta: { claudeCode: { options: { settingSources: ['project'] } } } });
     expect(globalThis.__flowbenchBusy).toBe(0);
+  });
+
+  it('an agent the orchestrator starts is a lane of its step: what it does now while it runs, its REPORT after', async () => {
+    const seen: RunEvent[] = [];
+    s.streams.add((e) => seen.push(e));
+    const prompt = 'Run feature-20261130-070000. Job: .flowbench/jobs/main/implement.md. Item 1: Add the toggle';
+    const meta = { claudeCode: { parentToolUseId: 'ag1' } };
+    let gate = () => {};
+    const held = new Promise<void>((r) => (gate = r));
+    s.ag.turns.push(async (c) => {
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'ag1', title: 'Add the toggle', kind: 'think', status: 'in_progress', rawInput: { subagent_type: 'developer', description: 'Add the toggle', prompt } });
+      await c.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I will add the toggle.' }, _meta: meta });
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Edit src/theme.ts', kind: 'edit', status: 'in_progress', _meta: meta });
+      await c.say('Waiting for it. ');
+      await held;
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta }); // a late repeat counts once
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'ag1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Done.\n`REPORT implement-1 DONE branch=fb/t`' } }] });
+      await c.say('Next.');
+    });
+    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await until(async () => (await s.runs.refresh(rid)).lanes.some((l) => l.now === 'Edit src/theme.ts'));
+    expect((await s.runs.refresh(rid)).lanes).toEqual([expect.objectContaining({ key: 'main.implement.1', kind: 'agent', who: 'developer', title: 'Add the toggle', state: 'running', tools: 0 })]);
+    gate();
+    await s.runs.idle();
+    const { run, lines } = await s.runs.view(rid);
+    expect(run.lanes).toEqual([expect.objectContaining({ state: 'done', result: 'DONE branch=fb/t', tools: 1 })]);
+    expect(run.lanes[0]!.now).toBeUndefined();
+    // Each line says whose it is; the agent's words never merge into the orchestrator's; the Agent call opens the agent.
+    expect(lines.map((l) => [l.kind, l.text, l.lane ?? '', l.by ?? '', l.opens ?? ''])).toEqual([
+      ['text', 'I will add the toggle.', 'a-ag1', 'developer · 1', ''],
+      ['tool', 'Edit src/theme.ts', 'a-ag1', 'developer · 1', ''],
+      ['text', 'Waiting for it.', '', '', ''],
+      ['tool', 'Add the toggle', '', '', 'a-ag1'],
+      ['text', 'Next.', '', '', ''],
+    ]);
+    expect(seen.some((e) => e.type === 'activity' && e.rid === rid && e.lanes.some((l) => l.state === 'running'))).toBe(true);
   });
 
   it('a gate wait needs you; a gate answer starts a turn with the exact answer line', async () => {
@@ -678,7 +729,7 @@ describe('runs over ACP', () => {
 });
 
 describe('the ACP turn options a run uses', () => {
-  it('a tool line with no title reads as its kind and command or path, never "tool"', async () => {
+  it('a tool line with no title, or a placeholder one, reads as what it ran or touched, or its tool', async () => {
     const ag = fakeAgent();
     const events: StudioEvent[] = [];
     ag.turns.push(async (c) => {
@@ -687,9 +738,13 @@ describe('the ACP turn options a run uses', () => {
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
       await c.update({ sessionUpdate: 'tool_call', toolCallId: 'b', title: ' ', kind: 'read', status: 'completed', rawInput: { file_path: 'a.md' } });
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'failed' });
+      // Placeholder titles give way to what the call ran; a nameless call says its tool.
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'd', title: 'Terminal', kind: 'execute', status: 'pending' });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'd', status: 'completed', rawInput: { command: 'git status' } });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed', _meta: { claudeCode: { toolName: 'TodoWrite' } } });
     });
     await runAcpTurn({ agent: claude, cwd: TMP, readDirs: [TMP], instructions: 'x', prompt: [{ type: 'text', text: 'hi' }], emit: (e) => events.push(e), askPermission: async () => undefined, connect: ag.connect as never });
-    expect(events.filter((e) => e.type === 'tool').map((e) => (e as { name: string }).name)).toEqual(['Execute npm test', 'Read a.md', 'Tool']);
+    expect(events.filter((e) => e.type === 'tool').map((e) => (e as { name: string }).name)).toEqual(['Ran npm test', 'Read a.md', 'Tool', 'Ran git status', 'TodoWrite']);
   });
 
   it("permissions 'ask' asks even for reads inside the folder and passes the path as detail; the panel default answers them", async () => {

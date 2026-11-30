@@ -65,8 +65,40 @@ export interface RunSummary {
   harnessHash?: string;        // tree.hash
 }
 
+/**
+ * Who works inside a step and what each one is doing right now (docs/runs-activity.md). One
+ * generic shape for every step kind: an agent the orchestrator started (live, from its tool
+ * calls), an item of a fan-out run headless, a script or check (from its output).
+ */
+export interface Lane {
+  id: string;                  // unique in the run: "a-<toolCallId>" (native agent), "d-<key>" (dispatch), "s-<key>" (script)
+  key: string;                 // the step key it works for: "main.implement" or an item "main.implement.2"
+  kind: 'agent' | 'script';
+  who: string;                 // the agent ("developer") or the script ("run-tests")
+  title?: string;              // what it was asked: the item's line, the Agent call's description, the script's arguments
+  now?: string;                // what it does right now: its latest tool ("Edit src/a.ts"), the script's last output line
+  state: 'running' | 'waiting' | 'done' | 'failed';   // waiting: it asked a question (REPORT … ASK) and waits for the answer
+  startedAt?: string;
+  endedAt?: string;
+  seenAt?: string;             // its last sign of life (a tool call, an output line): the UI says "quiet 4 min" past a while
+  tools?: number;              // tool calls it made (agents seen live)
+  result?: string;             // its REPORT line after "REPORT <name>" ("DONE wrote x"), the check's verdict
+  tally?: Tally;
+}
+
+/** A count a step reports as it goes (tests run so far). `total` only when the tool said it: no guessed percentages. */
+export interface Tally {
+  unit: string;                // "tests"
+  done: number;                // run so far (passed + failed + skipped when those are known)
+  total?: number;
+  passed?: number;
+  failed?: number;
+  skipped?: number;
+}
+
 export interface RunView extends RunSummary {
   steps: StepRow[];
+  lanes: Lane[];               // oldest first
   items: NeedsItem[];          // newest first, open ones first
   files: Array<{ path: string; size: number; mtime: string }>;  // under .work/runs/<runId>/, repo-relative, internals (steps/ loops/ gates/ waits/ seq/ checks/ run.env) left out
   lastEventAt?: string;
@@ -77,6 +109,9 @@ export interface TranscriptLine {
   kind: 'text' | 'tool' | 'notice' | 'you';
   text: string;                // text: one merged agent message; tool: its title; you: what was sent
   ok?: boolean;                // tool lines
+  lane?: string;               // the lane (Lane.id) of the agent that said or did it; absent = the orchestrator
+  opens?: string;              // the orchestrator's Agent call: the lane whose transcript it started
+  by?: string;                 // lines of an agent the orchestrator started: "implementer · 2" (its lane's agent and item)
 }
 
 /* ─────────── Talks: a side conversation beside a run (its own session, its own context) ─────────── */
@@ -121,6 +156,8 @@ export type RunEvent =
   | { type: 'line'; rid: string; line: TranscriptLine }
   | { type: 'talk'; rid: string; talk: Talk }
   | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
+  /** The steps or the lanes of a run changed. */
+  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
   | { type: 'launch'; token: string; step: LaunchStep };
 
 /* ─────────── Run this workflow (design-2 §1.3, §4.1) ─────────── */
@@ -180,6 +217,8 @@ export interface RunRecord {
   harnessHash?: string;
   /** Side talks about this run (their lines are in `<rid>.talk-<id>.ndjson`). */
   talks?: Array<Omit<Talk, 'working' | 'permission'> & { sessionId?: string; sessionKey?: { agent: string; model?: string; cwd: string; instructions: string } }>;
+  /** Agents the orchestrator started with its Agent tool, as seen live over ACP (newest last, at most 200). */
+  lanes?: Lane[];
 }
 
 /** `GET /runs/<rid>/file?path=<folder>` for a folder inside the run's folder (application/json). A file answers text/plain. */

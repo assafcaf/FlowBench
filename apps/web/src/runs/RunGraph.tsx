@@ -14,6 +14,10 @@ import { useVersions, versionOf } from '../store/versions';
 import type { RunView, StepRow } from './api';
 import { badgeOf, blockOfKey, blockStates, blockWord, defaultPick, progressWord, pulseOf, summaryParts, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from './graph';
 import { BLOCK_STATE, between, stepWord, triesWord } from './words';
+import { activityBadge, laneCounts, lanesOf, laneSays, laneTime, tallyWords, uncovered } from './activity';
+import type { Lane, Tally } from './api';
+import { TypeIcon } from '../ui/Icon';
+import { showVoice } from './Transcript';
 
 /** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
 export function stepTime(s: StepRow, now: number): string {
@@ -92,12 +96,20 @@ function useWidth(fallback: number): [RefObject<HTMLDivElement | null>, number] 
   return [ref, w];
 }
 
-const tileStates = (wf: Workflow, states: Map<Slug, BlockRun>) =>
+/** A tile's badge: a tally of tests, else the items done, else "3 running" when several agents work in it. */
+const tileBadge = (wf: Workflow, id: Slug, b: BlockRun, run: Pick<RunView, 'lanes'>): string | undefined => {
+  if (b.state === 'idle') return undefined;
+  const lanes = lanesOf(run.lanes, `${wf.id}.${id}`);
+  const tally = [...lanes].reverse().find((l) => l.tally)?.tally;
+  return (tally ? activityBadge([{ ...lanes[0]!, tally }]) : undefined) ?? badgeOf(b) ?? activityBadge(lanes);
+};
+
+const tileStates = (wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<RunView, 'lanes'>) =>
   new Map(
     wf.steps.flatMap((s) => {
       const b = states.get(s.id);
       if (!b) return [];
-      const badge = badgeOf(b);
+      const badge = tileBadge(wf, s.id, b, run);
       return [[s.id, { state: b.state, word: blockWord(b).word, ...(badge ? { badge } : {}) }] as const];
     }),
   );
@@ -108,6 +120,8 @@ function BlockDetail({ doc, wf, id, states, run, now, onFile, depth = 0 }: { doc
   const b = states.get(id);
   const own = b?.rows.find((r) => r.key === `${wf.id}.${id}`);
   const items = b?.rows.filter((r) => r.kind === 'item' && r.key.startsWith(`${wf.id}.${id}.`)) ?? [];
+  const lanes = step?.kind === 'workflow' ? [] : lanesOf(run.lanes, `${wf.id}.${id}`);
+  const rest = uncovered(items, lanes);
   const outputs = [...new Set([own, ...items].flatMap((r) => (r as RowWithOutputs | undefined)?.outputs ?? []))];
   const sub = step?.kind === 'workflow' ? workflowOf(doc, step.workflow) : undefined;
   const subStates = useMemo(() => (sub ? blockStates(doc, sub.id, run) : undefined), [doc, sub, run]);
@@ -151,9 +165,10 @@ function BlockDetail({ doc, wf, id, states, run, now, onFile, depth = 0 }: { doc
           ))}
         </ul>
       ) : null}
-      {items.length ? (
+      {lanes.length ? <Activity lanes={lanes} now={now} /> : null}
+      {rest.length ? (
         <ol className="x-items" aria-label="Items">
-          {items.map((r) => {
+          {rest.map((r) => {
             const iw = stepWord(r);
             return (
               <li key={r.key}>
@@ -170,11 +185,97 @@ function BlockDetail({ doc, wf, id, states, run, now, onFile, depth = 0 }: { doc
       ) : null}
       {sub && subStates && depth < 2 ? (
         <div className="x-sub" ref={ref}>
-          <MiniGraph workflow={sub} width={width} height={116} labels states={tileStates(sub, subStates)} selected={innerPick} onPick={setInner} pulse={null} label={`${sub.name}: its blocks and their state`} />
+          <MiniGraph workflow={sub} width={width} height={116} labels states={tileStates(sub, subStates, run)} selected={innerPick} onPick={setInner} pulse={null} label={`${sub.name}: its blocks and their state`} />
           {innerPick ? <BlockDetail key={innerPick} doc={doc} wf={sub} id={innerPick} states={subStates} run={run} now={now} onFile={onFile} depth={depth + 1} /> : null}
         </div>
       ) : null}
       {!depth && !b.rows.length && step.kind !== 'trigger' ? <p className="x-quiet">Not started yet.</p> : null}
+    </section>
+  );
+}
+
+/** A tally as words, with a thin bar only when the total is known (no guessed percentages). */
+function TallyLine({ t }: { t: Tally }) {
+  const seg = (n: number | undefined, cls: string) => (t.total && n ? <span className={cls} style={{ flexGrow: n }} /> : null);
+  const left = t.total ? t.total - t.done : 0;
+  return (
+    <div className="x-tally">
+      {t.total ? (
+        <span className="x-bar" aria-hidden>
+          {seg(t.failed, 'is-failed')}
+          {seg(t.passed ?? (t.failed === undefined ? t.done : undefined), 'is-done')}
+          {seg(t.skipped, 'is-skip')}
+          {left > 0 ? <span className="is-left" style={{ flexGrow: left }} /> : null}
+        </span>
+      ) : null}
+      <span className="x-tw">{tallyWords(t)}</span>
+    </div>
+  );
+}
+
+/**
+ * Who works inside the block and what each one is doing (docs/runs-activity.md): one row per
+ * agent or script, its state as glyph + word, what it was asked, what it does now (or what it
+ * reported), its time. A running row that has been silent for a while says "quiet".
+ */
+function Activity({ lanes, now }: { lanes: Lane[]; now: number }) {
+  const counts = lanes.length > 1 ? laneCounts(lanes) : '';
+  // A fan-out runs one agent many times: name it once, above, not on every row.
+  const one = lanes.length > 1 && lanes.every((l) => l.who === lanes[0]!.who && l.kind === lanes[0]!.kind) ? lanes[0]! : undefined;
+  const whoIcon = (l: Lane) => <TypeIcon kind={l.kind === 'agent' ? { entity: 'agent' } : { step: 'script' }} size={14} />;
+  return (
+    <section className={`fb-ract${one ? ' is-one' : ''}`} aria-label="Activity">
+      <h4 className="x-cap">
+        Activity
+        {one ? ' · ' : null}
+        {one ? (
+          <span className="x-who">
+            {whoIcon(one)}
+            {one.who} on {lanes.length} tasks
+          </span>
+        ) : null}
+        {counts ? <span className="x-counts"> · {counts}</span> : null}
+      </h4>
+      <ol>
+        {lanes.map((l) => {
+          const w = BLOCK_STATE[l.state === 'waiting' ? 'needs-you' : l.state];
+          const t = laneTime(l, now);
+          const says = laneSays(l);
+          return (
+            <li key={l.id} className={`x-lane is-${l.state}`}>
+              <span className={`x-g is-${w.tone}`} title={w.word} aria-hidden>
+                <Icon name={w.icon} size={14} />
+              </span>
+              {one ? null : (
+                <span className="x-who">
+                  {whoIcon(l)}
+                  {l.who}
+                </span>
+              )}
+              {l.id.startsWith('a-') ? (
+                <button type="button" className="fb-link x-what" onClick={() => showVoice(l.id)} title="Show its transcript">
+                  {l.title ?? l.who}
+                </button>
+              ) : (
+                <span className="x-what">{l.title ?? ''}</span>
+              )}
+              <span className="x-time">
+                <span className="sr">{w.word} · </span>
+                {l.tools ? `${l.tools} tools · ` : ''}
+                <span className={t.quiet ? 'is-quiet' : undefined} title={t.quiet ? 'No sign of life lately' : undefined}>
+                  {t.text}
+                </span>
+              </span>
+              {says ? (
+                <span className={`x-now${l.state === 'running' && l.now ? ' is-live' : ''}`} title={says}>
+                  {says}
+                </span>
+              ) : null}
+              {l.tally ? <TallyLine t={l.tally} /> : null}
+            </li>
+          );
+        })}
+      </ol>
     </section>
   );
 }
@@ -203,7 +304,7 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   return (
     <div className="fb-rgraph" data-run-graph="">
       <div className="x-hero" ref={ref}>
-        <MiniGraph workflow={wf} width={width} height={200} node={30} labels states={tileStates(wf, states)} selected={sel} onPick={(id) => {
+        <MiniGraph workflow={wf} width={width} height={200} node={30} labels states={tileStates(wf, states, run)} selected={sel} onPick={(id) => {
             setPicked(id);
             setRow(undefined);
           }} pulse={pulseOf(wf, states, run) ?? null} label={`${wf.name}: its blocks and where the run is`} />

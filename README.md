@@ -115,6 +115,31 @@ dressed repo, run `bash .flowbench/bin/fb.sh preflight` (it prints `PREFLIGHT OK
 start `claude` and type the workflow's entry command, e.g. `/ship <request>`.
 `npm run flowbench -- undress ../my-repo --apply` puts the repo back as it was.
 
+### 5a. Run a workflow from the app
+
+Start the editor with the repos it may run in as readable folders:
+
+```sh
+FLOWBENCH_READ_DIRS=../my-repo npm run dev        # PowerShell: $env:FLOWBENCH_READ_DIRS="..\my-repo"; npm run dev
+```
+
+Open a workflow and press **Run** in its header. Pick a repo (a clean git checkout) and give the
+workflow its input; the dialog shows what will happen before anything is written: compile the
+version, check the repo, dress it (the files listed), commit them on the current branch as
+"Dress with <name> <version> (#<hash>)", preflight, start. Confirm, and the app does all six and
+opens the run. A repo already dressed with the same harness skips the dress and the commit.
+
+Runs live in the project, under **Runs** next to Home and Library. The run page leads with the
+workflow's graph from the version the run pinned: done blocks are marked done, the running one
+pulses, and the one waiting on you is marked "Needs you". Below it are the Transcript and the run's
+Files. When the run needs you (a Gate, a halt asking retry or abandon, a question, or a tool
+permission the harness does not allow), a **Needs you** card shows the question and its evidence,
+and the sidebar badge counts it; an OS notification fires only when the tab is hidden. **Stop**
+keeps the work and the run can be resumed; **Abandon…** ends it for good. Runs survive a reload and
+a restart.
+
+![A run waiting on a gate, with its evidence inline](apps/web/screenshots/runs-run-needs-light.png)
+
 ### 6. Let Claude Code build workflows from the terminal (optional)
 
 From the FlowBench folder, after `npm run build`:
@@ -275,6 +300,7 @@ ship-0.1.0/
     ├── claude-md-block.md    one marked block for CLAUDE.md
     ├── agents-md-block.md    one marked block for AGENTS.md (Codex, Pi)
     ├── gitignore.lines       lines for .gitignore
+    ├── gitattributes.lines   lines for .gitattributes: LF for every folder of harness files
     └── config.env            per-repo values, written once
 ```
 
@@ -295,11 +321,15 @@ last; base copies of what was written live in `.flowbench/base/<path>.base` (the
 | Harness files (agents, skills, `.flowbench/`) | created; an existing file of yours is a conflict | unchanged → skip; untouched → update; you edited it → 3-way merge, or a conflict with `<file>.flowbench-new` beside it | removed if unedited; edited files are kept and reported |
 | `.claude/settings.json`, `.codex/hooks.json` | our entries added after yours; your values never changed | entries the new version dropped are removed | our entries removed; your original bytes come back |
 | `CLAUDE.md`, `AGENTS.md` | one marked block appended; your text kept | the block is replaced | the block is removed |
-| `.gitignore` | missing lines appended | missing lines appended | our lines removed |
+| `.gitignore`, `.gitattributes` | missing lines appended | missing lines appended | our lines removed |
 | `.flowbench/config.env` | written once, with `--set name=value` | never changed: it is yours | removed if unedited |
 
 A second dress with the same harness changes nothing (not even the lock). `--force` turns conflicts
 into a `.bak` copy plus overwrite.
+
+The `.gitattributes` lines (`.flowbench/** text eol=lf`, `.claude/agents/** text eol=lf`, … one per
+folder of harness files) keep a clone or worktree LF under `core.autocrlf=true` (Git for Windows):
+`fb.sh` checks those files' sha256 against the lock, and bash cannot run a script with CRLF.
 
 One repo can be dressed for several targets at once, with one lock: it lists the targets, the
 target each file belongs to (`shared` = all of them), and every merge it made. Dressing again with

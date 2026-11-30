@@ -1,0 +1,368 @@
+/**
+ * "Run this workflow" (design-2 §1.3, §5): plan and launch against real temp git repos, with the
+ * real compiler, kit and dresser. fb.sh's preflight is the real one; run-start / put / state are a
+ * small fake, and the ACP agent is an in-process one that just ends its turn.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { agent as agentApp, methods, type ClientApp } from '@agentclientprotocol/sdk';
+import type { WorkflowFile } from '@flowbench/schema';
+import { afterAll, describe, expect, it } from 'vitest';
+import {
+  agentOf,
+  claudeMiddleware,
+  configStore,
+  createLauncher,
+  createRunManager,
+  realPath,
+  shellFb,
+  STAGES,
+  type Fb,
+  type LaunchPlan,
+  type RunEvent,
+} from '../src/index.js';
+import { createServer, request, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-launch-')));
+afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); // Windows may still hold a file briefly
+
+/** examples/dogfood/mini.workflow.json */
+const MINI: WorkflowFile = {
+  format: 'flowbench.workflow/v1',
+  harness: { name: 'mini', version: '0.1.0', description: 'Write a note and ask a person to approve it.' },
+  params: [],
+  library: {
+    agents: [{ name: 'writer', description: 'Writes a short note', system: 'You write one short note of two sentences. Nothing else.', model: 'haiku', tools: ['Read', 'Write'] }],
+    skills: [],
+    rules: [],
+    artifacts: [
+      { name: 'request', description: 'What the note is about', format: 'markdown' },
+      { name: 'note', description: 'The note', format: 'markdown', path: '.work/runs/{run}/note.md' },
+    ],
+    scripts: [],
+  },
+  workflows: [
+    {
+      id: 'main',
+      name: 'Mini',
+      description: 'Write a note and approve it.',
+      steps: [
+        { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'mini', outputs: [{ name: 'request', artifact: 'request' }] },
+        { id: 'write', kind: 'agent', name: 'Write note', agent: 'writer', task: 'Write a two-sentence note about the request.', inputs: [{ name: 'request', artifact: 'request' }], outputs: [{ name: 'note', artifact: 'note' }] },
+        { id: 'ok', kind: 'gate', name: 'Approve note', question: 'Keep this note?', inputs: [{ name: 'note', artifact: 'note' }] },
+        { id: 'done', kind: 'end', name: 'Done', result: 'success', inputs: [{ name: 'note', artifact: 'note' }] },
+      ],
+      connections: [
+        { id: 'c1', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'write', port: 'request' } },
+        { id: 'c2', kind: 'handoff', from: { step: 'write', port: 'note' }, to: { step: 'ok', port: 'note' } },
+        { id: 'c3', kind: 'handoff', from: { step: 'ok', port: 'approve' }, to: { step: 'done', port: 'note' } },
+        { id: 'c4', kind: 'loop', from: { step: 'ok', port: 'reject' }, to: { step: 'write', port: 'request' }, maxAttempts: 2 },
+      ],
+    },
+  ],
+  root: 'main',
+} as unknown as WorkflowFile;
+
+const withSystem = (system: string): WorkflowFile => {
+  const d = structuredClone(MINI) as unknown as { library: { agents: Array<{ system: string }> } };
+  d.library.agents[0]!.system = system;
+  return d as unknown as WorkflowFile;
+};
+
+const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const status = (cwd: string) => sh(cwd, 'status', '--porcelain', '--untracked-files=all');
+
+let n = 0;
+function repo(o: { git?: boolean } = {}): string {
+  const d = join(TMP, `repo${++n}`);
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'README.md'), '# A repo\n');
+  if (o.git === false) return d;
+  sh(d, 'init', '-q', '-b', 'main');
+  sh(d, 'config', 'user.name', 'Test');
+  sh(d, 'config', 'user.email', 'test@local');
+  sh(d, 'add', '-A');
+  sh(d, 'commit', '-q', '-m', 'init');
+  return d;
+}
+
+/** An ACP agent that answers every prompt with "Ok." and ends its turn. */
+function quietAgent() {
+  const app = agentApp({ name: 'fake-claude' })
+    .onRequest(methods.agent.initialize, () => ({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, systemPrompt: {} } }, authMethods: [] }))
+    .onRequest(methods.agent.session.new, () => ({ sessionId: 's1' }))
+    .onRequest(methods.agent.session.resume, () => ({}))
+    .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+      await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Ok.' } } });
+      return { stopReason: 'end_turn' as const };
+    });
+  return ((cApp: ClientApp) => {
+    const c = cApp.connect(app);
+    return { agent: c.agent, close: () => c.close() };
+  }) as never;
+}
+
+/** Real preflight; run-start / put / state kept the way fb.sh keeps them. */
+function fakeFb(calls: string[][]): Fb {
+  const runId = 'mini-20261130-080000';
+  return async (folder, args, stdin) => {
+    calls.push(args);
+    const dir = join(folder, '.work', 'runs', runId);
+    const ok = (stdout: string) => ({ code: 0, stdout, stderr: '' });
+    switch (args[0]) {
+      case 'preflight':
+        return shellFb(folder, args, stdin);
+      case 'run-start':
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'log.md'), `# Run ${runId}\n\n- 2026-11-30T08:00:00Z run started (/mini)\n`);
+        return ok(args.includes('--new') ? `RUN ${runId}\n` : `RESUME ${runId}\n`);
+      case 'put':
+        writeFileSync(join(folder, args[2]!), stdin ?? '');
+        return ok('PUT\n');
+      case 'abandon':
+        writeFileSync(join(dir, 'abandoned'), `2026-11-30T08:01:00Z\t${args[2] ?? ''}\n`);
+        return ok(`ABANDONED ${runId}\n`);
+      case 'state':
+        return ok('BRANCH main\n');
+      default:
+        return { code: 2, stdout: '', stderr: `fb.sh: unknown ${args[0]}` };
+    }
+  };
+}
+
+function setup(folders: string[]) {
+  const root = join(TMP, `root${++n}`);
+  const cfg = configStore(root);
+  const streams = new Set<(e: RunEvent) => void>();
+  const events: RunEvent[] = [];
+  streams.add((e) => events.push(e));
+  const calls: string[][] = [];
+  const runs = createRunManager({ root, readDirs: folders, agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(calls), connect: quietAgent(), refreshMs: 50, streams, recents: cfg });
+  return { runs, launcher: createLauncher(runs), cfg, events, calls };
+}
+
+const body = (folder: string, doc: WorkflowFile = MINI, version = 4) => ({ project: 'p1', workflow: 'main', version, doc, folder });
+const stage = (p: LaunchPlan, s: string) => p.steps.find((x) => x.stage === s)!;
+
+describe('POST /runs/launch/plan', () => {
+  it('plans a clean repo in six stages and writes nothing', () => {
+    const d = repo();
+    const { launcher } = setup([d]);
+    const before = status(d);
+    const p = launcher.plan(body(d));
+    expect(p.steps.map((s) => s.stage)).toEqual([...STAGES]);
+    expect(p.ok).toBe(true);
+    expect(p.dress).toBe('new');
+    expect(p.command).toBe('/mini');
+    expect(p.workflowName).toBe('Mini');
+    expect(p.inputs.map((i) => i.port)).toEqual(['request']);
+    expect(stage(p, 'compile')).toMatchObject({ state: 'done', text: `v4 compiles (#${p.harness.hash.slice(0, 8)})` });
+    expect(stage(p, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('on main · clean') });
+    expect(stage(p, 'dress').text).toBe(`Writes ${p.files.length} files`);
+    expect(p.files.length).toBeGreaterThan(5);
+    expect(p.files.map((f) => f.path)).toContain('.flowbench/bin/fb.sh');
+    expect(p.commit).toMatchObject({ message: `Dress with mini 0.1.0 (#${p.harness.hash.slice(0, 8)})`, branch: 'main' });
+    expect(p.commit!.paths).toContain('.flowbench/lock.json');
+    expect(status(d)).toBe(before);
+  });
+
+  it('fails the stage that cannot pass, with its fix, and writes nothing', () => {
+    // a dirty file
+    const dirty = repo();
+    writeFileSync(join(dirty, 'a.ts'), 'x\n');
+    const { launcher } = setup([dirty]);
+    const before = status(dirty);
+    let p = launcher.plan(body(dirty));
+    expect(p.ok).toBe(false);
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: '1 uncommitted change (a.ts)', fix: expect.stringContaining('git stash -u') });
+    expect(stage(p, 'dress').state).toBe('todo');
+    expect(status(dirty)).toBe(before);
+
+    // not a git repository
+    const plain = repo({ git: false });
+    p = setup([plain]).launcher.plan(body(plain));
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'Not a git repository', fix: expect.stringContaining('git init') });
+
+    // a detached HEAD
+    const det = repo();
+    sh(det, 'checkout', '-q', '--detach');
+    p = setup([det]).launcher.plan(body(det));
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'No branch checked out' });
+    expect(status(det)).toBe('');
+
+    // a folder FlowBench may not use
+    p = setup([det]).launcher.plan(body(join(TMP, 'elsewhere')));
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', fix: expect.stringContaining('FLOWBENCH_READ_DIRS') });
+
+    // a version with errors
+    const bad = structuredClone(MINI) as unknown as { workflows: Array<{ steps: Array<{ agent?: string }> }> };
+    bad.workflows[0]!.steps[1]!.agent = 'nobody';
+    p = setup([det]).launcher.plan(body(det, bad as unknown as WorkflowFile));
+    expect(stage(p, 'compile')).toMatchObject({ state: 'failed', text: 'v4 has errors' });
+    expect(stage(p, 'check').state).toBe('todo');
+  });
+
+  it('refuses a malformed body with 400', () => {
+    const { launcher } = setup([]);
+    expect(() => launcher.plan({ project: 'p1', workflow: 'main', version: 0, doc: MINI, folder: '/x' })).toThrow(/version/);
+    expect(() => launcher.plan({ project: '../x', workflow: 'main', version: 1, doc: MINI, folder: '/x' })).toThrow(/project/);
+  });
+});
+
+describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash preflight: slow on Windows CI
+  it('dresses, commits exactly the plan paths, preflights and starts; then plans skip; a changed doc updates', async () => {
+    const d = repo();
+    const { runs, launcher, cfg, events, calls } = setup([d]);
+    const p = launcher.plan(body(d));
+    const head0 = sh(d, 'rev-parse', 'HEAD').trim();
+    const r = await launcher.launch({ token: p.token, inputs: { request: 'A note about tea.' } });
+    expect(r).toMatchObject({ ok: true });
+    const rid = (r as { rid: string }).rid;
+    await runs.idle();
+
+    // one commit on main, exactly the plan's paths, with the message
+    expect(sh(d, 'rev-list', '--count', `${head0}..HEAD`).trim()).toBe('1');
+    expect(sh(d, 'log', '-1', '--format=%s').trim()).toBe(p.commit!.message);
+    const committed = sh(d, 'show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort();
+    expect(committed).toEqual(p.commit!.paths);
+    expect(sh(d, 'status', '--porcelain', '--untracked-files=all', '--', '.', ':!.work').trim()).toBe('');
+    expect(calls.filter((c) => c[0] === 'preflight')).toHaveLength(1); // not run twice
+
+    // launch events in stage order, each stage ending done
+    const ls = events.filter((e): e is Extract<RunEvent, { type: 'launch' }> => e.type === 'launch' && e.token === p.token);
+    const ends = ls.filter((e) => e.step.state !== 'running').map((e) => e.step.stage);
+    expect(ends).toEqual([...STAGES]);
+    expect(ls.at(-1)!.step).toMatchObject({ stage: 'start', state: 'done', text: 'Run mini-20261130-080000 started' });
+
+    // the record and the summary carry project, workflow, version and hash
+    const list = await runs.list('p1');
+    expect(list.map((x) => x.rid)).toEqual([rid]);
+    expect(list[0]).toMatchObject({ project: 'p1', workflowId: 'main', version: 4, harnessHash: p.harness.hash });
+    expect(await runs.list('p2')).toEqual([]);
+    expect((await runs.list()).length).toBe(1);
+    const view = await runs.view(rid);
+    expect(view.run.steps.find((s) => s.key === 'main.write')?.outputs).toEqual(['.work/runs/mini-20261130-080000/note.md']);
+
+    // recents, kept by a settings save
+    expect(cfg.recent('p1')).toEqual([d]);
+    cfg.save({ agent: 'claude', models: {} });
+    expect(cfg.recent('p1')).toEqual([d]);
+    expect(JSON.parse(readFileSync(cfg.file, 'utf8')).runs.recent.p1).toEqual([d]);
+    const folders = runs.folders('p1');
+    expect(folders[0]).toMatchObject({ path: d, recent: true, dressed: true, git: { repo: true, branch: 'main' }, harness: { name: 'mini', hash: p.harness.hash }, open: { rid } });
+
+    // while that run is unfinished, a new one is refused: it would start on its branch
+    const blocked = launcher.plan(body(d));
+    expect(stage(blocked, 'check')).toMatchObject({ state: 'failed', text: expect.stringContaining('is not finished') });
+    await runs.abandon(rid, 'done looking');
+    expect(runs.folders('p1')[0]!.open).toBeUndefined();
+    sh(d, 'checkout', '-q', 'main');
+
+    // the same version again: nothing to dress or commit
+    const again = launcher.plan(body(d));
+    expect(again.dress).toBe('same');
+    expect(stage(again, 'dress')).toMatchObject({ state: 'skip', text: 'Already dressed with this harness · skipped' });
+    expect(stage(again, 'commit')).toMatchObject({ state: 'skip' });
+    expect(again.files).toEqual([]);
+    expect(again.commit).toBeUndefined();
+
+    // a changed doc: an update
+    const next = launcher.plan(body(d, withSystem('You write one short note of three sentences.'), 5));
+    expect(next.dress).toBe('update');
+    expect(next.files.some((f) => f.action === 'update')).toBe(true);
+  });
+
+  it('answers 409 with a new plan when the repo changed since the plan', async () => {
+    const d = repo();
+    const { launcher } = setup([d]);
+    const p = launcher.plan(body(d));
+    writeFileSync(join(d, 'b.ts'), 'y\n');
+    const before = status(d);
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'x' } })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Look again'), plan: expect.objectContaining({ ok: false }) });
+    expect(status(d)).toBe(before);
+    await expect(launcher.launch({ token: 'nope', inputs: {} })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('a conflict fails Dress and writes nothing', async () => {
+    const d = repo();
+    const { runs, launcher } = setup([d]);
+    const p = launcher.plan(body(d));
+    const first = await launcher.launch({ token: p.token, inputs: { request: 'x' } });
+    await runs.idle();
+    await runs.abandon((first as { rid: string }).rid, 'start over');
+    sh(d, 'checkout', '-q', 'main');
+    // the person edits the agent's prompt line, and the new version changes the same line
+    const agentFile = sh(d, 'ls-files', '.claude/agents').trim().split('\n')[0]!;
+    const text = readFileSync(join(d, agentFile), 'utf8').replace('You write one short note of two sentences. Nothing else.', 'Mine: write a haiku.');
+    writeFileSync(join(d, agentFile), text);
+    sh(d, 'commit', '-q', '-am', 'mine');
+    const before = sh(d, 'rev-parse', 'HEAD');
+    const c = launcher.plan(body(d, withSystem('Theirs: write a limerick.'), 5));
+    expect(stage(c, 'dress')).toMatchObject({ state: 'failed', text: expect.stringMatching(/conflicts? with yours/), link: 'dress' });
+    expect(c.ok).toBe(false);
+    const r = await launcher.launch({ token: c.token, inputs: { request: 'x' } });
+    expect(r).toMatchObject({ ok: false });
+    expect(sh(d, 'rev-parse', 'HEAD')).toBe(before);
+    expect(sh(d, 'status', '--porcelain', '--', '.', ':!.work')).toBe('');
+  });
+
+  it('a failed commit stops at Commit; the next plan offers to commit what was written', async () => {
+    const d = repo();
+    const { launcher } = setup([d]);
+    sh(d, 'config', 'core.hooksPath', join(TMP, `hooks${n}`));
+    mkdirSync(join(TMP, `hooks${n}`), { recursive: true });
+    writeFileSync(join(TMP, `hooks${n}`, 'pre-commit'), '#!/bin/sh\necho "no commits today" >&2\nexit 1\n', { mode: 0o755 });
+    const p = launcher.plan(body(d));
+    const r = await launcher.launch({ token: p.token, inputs: { request: 'x' } });
+    expect(r).toMatchObject({ ok: false, error: 'no commits today' });
+    const after = launcher.plan(body(d));
+    expect(after.dress).toBe('same');
+    expect(stage(after, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('harness files to commit') });
+    expect(stage(after, 'dress').state).toBe('skip');
+    expect(stage(after, 'commit').state).toBe('todo');
+    expect(after.ok).toBe(true);
+  });
+});
+
+describe('the launch routes', { timeout: 60_000 }, () => {
+  let server: Server | undefined;
+  afterAll(() => server?.close());
+  it('serves plan, launch, ?project= and refuses cross-site posts', async () => {
+    const d = repo();
+    const s = setup([d]);
+    const mw = claudeMiddleware({ readDirs: [d], config: s.cfg, runs: s.runs, launcher: s.launcher });
+    server = createServer((req, res) => void mw(req, res, () => res.end('next')));
+    await new Promise<void>((r) => server!.listen(0, '127.0.0.1', r));
+    const port = (server.address() as AddressInfo).port;
+    const call = (method: string, path: string, b?: unknown, headers: Record<string, string> = {}) =>
+      new Promise<{ status: number; json: Record<string, unknown> }>((resolve, reject) => {
+        const req = request({ host: '127.0.0.1', port, method, path, headers: { 'content-type': 'application/json', ...headers } }, (res) => {
+          let t = '';
+          res.on('data', (c: Buffer) => (t += c.toString()));
+          res.on('end', () => resolve({ status: res.statusCode ?? 0, json: JSON.parse(t) as Record<string, unknown> }));
+        });
+        req.on('error', reject);
+        req.end(b === undefined ? undefined : JSON.stringify(b));
+      });
+    const B = '/__flowbench/claude/runs';
+    expect((await call('POST', `${B}/launch/plan`, body(d), { 'sec-fetch-site': 'cross-site' })).status).toBe(403);
+    expect((await call('POST', `${B}/launch/plan`, { folder: d })).status).toBe(400);
+    const pl = await call('POST', `${B}/launch/plan`, body(d));
+    expect(pl.status).toBe(200);
+    const plan = pl.json.plan as LaunchPlan;
+    expect(plan.ok).toBe(true);
+    const la = await call('POST', `${B}/launch`, { token: plan.token, inputs: { request: 'x' } });
+    expect(la.json).toMatchObject({ ok: true, rid: expect.any(String) });
+    await s.runs.idle();
+    const mine = await call('GET', `${B}?project=p1`);
+    expect((mine.json.runs as unknown[]).length).toBe(1);
+    expect(((await call('GET', `${B}?project=p9`)).json.runs as unknown[]).length).toBe(0);
+    const f = await call('GET', `${B}/folders?project=p1`);
+    expect((f.json.folders as Array<{ recent?: true }>)[0]!.recent).toBe(true);
+    const stale = await call('POST', `${B}/launch`, { token: plan.token, inputs: { request: 'x' } });
+    expect(stale.status).toBe(409);
+  });
+});

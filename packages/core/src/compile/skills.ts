@@ -56,6 +56,14 @@ const code = (s: string) => '`' + s + '`';
 const fbc = (args: string) => code(`fb.sh ${args}`);
 const onePath = (p: string) => code(forOrchestrator(p)) + (p.includes('{item}') ? ' (one per item)' : '');
 const pathsOf = (refs: Array<{ path: string }>) => refs.map((r) => onePath(r.path)).join(', ');
+/** A text inside double quotes on a shell line: `"` and backticks become `'` (a backtick would
+ *  also end the Markdown code span), `\` and `$` are escaped, so bash passes it as written. */
+export const shellQuote = (s: string) => '"' + s.replace(/["`]/g, "'").replace(/[\\$]/g, (c) => '\\' + c) + '"';
+/** A path for `fb.sh wait --show`: a path per item or per try names its folder, since `<n>` is no shell word. */
+const showPath = (p: string) => {
+  const i = p.search(/\{(item|attempt)\}/);
+  return forOrchestrator(i < 0 ? p : p.slice(0, i).replace(/\/[^/]*$/, '') || '.');
+};
 
 /* ──────────────── entry skill ──────────────── */
 
@@ -458,15 +466,23 @@ class Orch {
     const ports = this.info.ports.get(s.id)!;
     const show = [...ports.inputs.map((p) => m.inPaths(wf, s.id, p.name)).flat().map((r) => r.path), ...(s.reads ?? []).map((r) => m.readPath(wf, r))];
     const decisions = decisionsOf(s);
+    const question = oneLine(m.prose(s.question).text);
+    const shown = [...new Set(show)];
+    const looped = decisions.filter((d) => m.loopAt(wf, s.id, d));
+    // The wait is a file before the question is a chat turn, so a reload or a restart still knows it.
+    const wait = [`wait $RUN ${this.key(s.id)} gate ${shellQuote(question)} --answers ${decisions.join(',')}`];
+    if (looped.length) wait.push(`--comment-on ${looped.join(',')}`);
+    if (shown.length) wait.push(`--show ${[...new Set(shown.map(showPath))].join(',')}`);
+    if (s.approvers?.length) wait.push(`--ask ${shellQuote(s.approvers.join(' or '))}`);
+    this.add(`1. ${fbc(wait.join(' '))}`, so('question'));
     const who = s.approvers?.length ? ` Ask ${s.approvers.join(' or ')}.` : '';
     this.add(
-      `1. Show the user ${[...new Set(show)].map(onePath).join(', ')} and ask: "${oneLine(m.prose(s.question).text)}" The answers are ${decisions.map(code).join(', ')}.${who}`,
+      `2. Show the user ${shown.map(onePath).join(', ')} and ask: "${question}" The answers are ${decisions.map(code).join(', ')}.${who}`,
       so('question'),
     );
-    const looped = decisions.filter((d) => m.loopAt(wf, s.id, d));
     const ask = looped.length ? ` On ${looped.map(code).join(' or ')}, also ask what must change: that is their comment.` : '';
-    this.add(`2. Stop here and wait for the answer. Never decide yourself, and never take silence or a vague reply as an answer: ask again.${ask}`, so('question'));
-    this.add('3. Record the answer and act:', so());
+    this.add(`3. Stop here and wait for the answer. Never decide yourself, and never take silence or a vague reply as an answer: ask again.${ask}`, so('question'));
+    this.add('4. Record the answer and act:', so());
     this.blank(so());
     const rows = decisions.map((d) => {
       const loop = m.loopAt(wf, s.id, d);
@@ -634,6 +650,7 @@ export function emitOrchestrator(m: Model, info: WfInfo, d: Dispatcher = nativeD
   o.add('- `RETRY <loop> <k>/<max>`: the run is on try `<k>` of that loop, and the step the loop goes back to (or its item) is not done yet. When you run that step, add the line `Retry <k>/<max> · loop <loop>` to its prompt (for a Workflow step, to its arguments), as if you had just run the loop\'s `fb.sh attempt`; its feedback is stored.', c);
   o.add('- `CHECK <key> <status>`: a check an agent ran inside its own step. It is not a step: leave it out of the table above.', c);
   o.add('- `LOOP <key> <count>`, `HALTED <key> <reason>`, `BRANCH <name>`: loop counts, the halt, the run branch.', c);
+  o.add('- `WAIT <key> <kind> "<question>"`: the run was waiting for an answer at that step: ask again as its step (or "Halt") says; the answer may already be in the user\'s next message.', c);
 
   o.blank(c);
   o.add('## Halt', c);

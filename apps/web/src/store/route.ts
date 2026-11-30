@@ -35,6 +35,10 @@ export type Route =
   | { screen: 'version'; n: number; vs?: number }
   /** Every project: open, create, delete. Not in a project. */
   | { screen: 'projects' }
+  /** The project's runs (`…/runs`) and one run (`…/runs/<rid>`), design-2 §2. The old unscoped
+   *  `#/runs` means the open project's; `#/runs/<rid>` opens the run's own project (routes.tsx). */
+  | { screen: 'runs' }
+  | { screen: 'run'; rid: string }
   /** A hash nothing answers: says so instead of showing another page under the wrong URL. */
   | { screen: 'notfound'; path: string; /** Under `#/p/<project>/`: keeps the project's chrome. */ scoped?: boolean };
 
@@ -90,6 +94,9 @@ function parseParts(parts: string[], scoped: boolean): Route {
       return { screen: 'home' };
     case 'projects':
       return { screen: 'projects' };
+    case 'runs':
+      if (b !== undefined) return nf();
+      return a ? { screen: 'run', rid: a } : { screen: 'runs' };
     case 'versions': {
       const n = num(a);
       if (a === undefined) return { screen: 'versions' };
@@ -158,6 +165,10 @@ function inner(r: Route): string {
       return 'versions';
     case 'version':
       return `versions/${r.n}${r.vs !== undefined ? `/vs/${r.vs}` : ''}`;
+    case 'runs':
+      return 'runs';
+    case 'run':
+      return `runs/${encodeURIComponent(r.rid)}`;
     case 'notfound':
       return enc(r.path.split('/'));
     default:
@@ -182,6 +193,10 @@ export function href(r: Route, project: string = scopeOf()): string {
   if (r.screen === 'project') return '#/project';
   return `#/${path}`;
 }
+
+export const runsHref = (project?: string): string => href({ screen: 'runs' }, project);
+/** One run, in `project` (default: the open one). */
+export const runHref = (rid: string, project?: string): string => href({ screen: 'run', rid }, project);
 
 export const entityHref = (kind: EntityKind, name: Slug, edit = false): string => href({ screen: 'entity', kind, name, edit });
 export const workflowHref = (id: Slug, via?: Slug[]): string => href({ screen: 'workflow', workflow: id, ...(via?.length ? { via } : {}) });

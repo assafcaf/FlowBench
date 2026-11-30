@@ -1,0 +1,242 @@
+/**
+ * Pure: a run's view from what fb.sh keeps on disk plus the server's own record. State is read,
+ * never kept twice (design §3.5): nothing here writes, and the record never holds step status.
+ */
+import { posix } from 'node:path';
+import type { Manifest, ManifestWorkflow } from '@flowbench/schema';
+import { timingOf, type FbState, type LogInfo } from './fb.js';
+import type { AnswerOption, NeedsItem, RunRecord, RunState, StepRow, StepStatus, WaitFile } from './types.js';
+
+export const ORCHESTRATOR = 'the orchestrator';
+
+const wfOf = (m: Manifest, id: string): ManifestWorkflow | undefined => m.workflows.find((w) => w.id === id);
+
+/** The step a state key names: `<wf>.<id>` or `<wf>.<id>.<n>`. */
+export function stepOf(m: Manifest, key: string): { wf?: ManifestWorkflow; id: string; name: string; item?: number } {
+  const [wfId = '', id = '', n] = key.split('.');
+  const wf = wfOf(m, wfId);
+  const s = wf?.steps.find((x) => x.id === id);
+  const item = n !== undefined && /^\d+$/.test(n) ? Number(n) : undefined;
+  const name = s ? (item !== undefined ? `${s.name} · ${item}` : s.name) : key;
+  return { ...(wf ? { wf } : {}), id, name, ...(item !== undefined ? { item } : {}) };
+}
+
+/** One row per step in stage order, nested workflows and dispatched items indented under theirs. */
+export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogInfo, targets: Record<string, string> = {}, runId?: string): StepRow[] {
+  const out: StepRow[] = [];
+  const loopTarget = (loop: string): string | undefined => {
+    if (targets[loop]) return targets[loop];
+    const [wfId = '', conn] = loop.split('.');
+    const l = wfOf(m, wfId)?.loops.find((x) => x.connection === conn);
+    return l ? `${wfId}.${l.to}` : undefined;
+  };
+  const waiting = new Set(fb.waits.map((w) => w.key));
+  const row = (key: string, name: string, kind: string, depth: number, outs: string[] = []): StepRow => {
+    const t = timingOf(log, key);
+    // An open wait means the step is under way and waits on a person (fb.sh records no start for a gate).
+    const wait = waiting.has(key);
+    // The root trigger fired when the run began: nothing records it, and the run exists.
+    const fired = depth === 0 && kind === 'trigger' && !fb.steps[key];
+    const status: StepStatus | undefined = wait ? 'start' : fired ? 'done' : fb.steps[key];
+    if (fired && log.startedAt) t.startedAt = t.endedAt = log.startedAt;
+    const retry = fb.retries.find((r) => loopTarget(r.loop) === key);
+    const gate = fb.gates[key];
+    return {
+      key,
+      name,
+      kind,
+      depth,
+      ...(status ? { status } : {}),
+      ...(wait ? { waiting: true as const } : {}),
+      ...(status && t.startedAt ? { startedAt: t.startedAt } : {}),
+      ...(status && status !== 'start' && t.endedAt ? { endedAt: t.endedAt } : {}),
+      ...(retry ? { tries: { k: retry.k, max: retry.max, loop: retry.loop } } : {}),
+      ...(gate ? { gate } : {}),
+      ...(outs.length ? { outputs: outs } : {}),
+    };
+  };
+  const outputsOf = (s: Manifest['workflows'][number]['steps'][number]): string[] =>
+    s.outputs.map((p) => p.path).filter((p): p is string => !!p).map((p) => (runId ? p.replaceAll('{run}', runId) : p));
+  const walk = (wfId: string, depth: number, seen: Set<string>) => {
+    const wf = wfOf(m, wfId);
+    if (!wf || seen.has(wfId)) return;
+    seen.add(wfId);
+    const order = wf.stages.flat();
+    const steps = [...wf.steps].sort((a, b) => a.stage - b.stage || order.indexOf(a.id) - order.indexOf(b.id));
+    for (const s of steps) {
+      const key = `${wfId}.${s.id}`;
+      out.push(row(key, s.name, s.kind, depth, outputsOf(s)));
+      const items = Object.keys(fb.steps)
+        .map((k) => k.match(new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)$`)))
+        .filter((x): x is RegExpMatchArray => !!x)
+        .map((x) => Number(x[1]))
+        .sort((a, b) => a - b);
+      for (const n of items) out.push(row(`${key}.${n}`, `${s.name} · ${n}`, 'item', depth + 1));
+      if (s.kind === 'workflow' && s.workflow) walk(s.workflow, depth + 1, seen);
+    }
+  };
+  walk(workflowId, 0, new Set());
+  return out;
+}
+
+const labelOf = (decision: string): string => {
+  const t = decision.replace(/[-_]+/g, ' ');
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
+
+export const itemId = (rid: string, kind: NeedsItem['kind'], key: string | number, since: string): string => `${rid}:${kind}:${key}:${since}`;
+
+/** The answers of a gate wait with what each one does next (manifest decisions + loop counts). */
+export function gateAnswers(m: Manifest, w: WaitFile, fb: FbState): AnswerOption[] {
+  const { wf, id } = stepOf(m, w.key);
+  const gate = wf?.gates.find((g) => g.step === id);
+  const answers = w.answers.length ? w.answers : (gate?.decisions.map((d) => d.decision) ?? []);
+  return answers.map((a) => {
+    const d = gate?.decisions.find((x) => x.decision === a);
+    const toName = d && wf ? (wf.steps.find((s) => s.id === d.to)?.name ?? d.to) : undefined;
+    let consequence: string | undefined;
+    if (d && toName) {
+      const loop = wf!.loops.find((l) => l.connection === d.connection);
+      if (loop && !d.advances) {
+        const c = fb.loops[`${wf!.id}.${loop.connection}`] ?? 0;
+        consequence = c >= loop.maxAttempts ? `Back to ${toName} · no tries left: the run halts` : `Back to ${toName} · try ${c + 1} of ${loop.maxAttempts}`;
+      } else consequence = `On to ${toName}`;
+    }
+    return { id: a, label: labelOf(a), ...(w.comment.includes(a) ? { needsComment: true } : {}), ...(consequence ? { consequence } : {}) };
+  });
+}
+
+/** A needs-you item for one wait file. */
+export function waitItem(rid: string, m: Manifest, w: WaitFile, fb: FbState): NeedsItem {
+  const step = stepOf(m, w.key).name;
+  const show = w.show.map((p) => ({ path: p, name: posix.basename(p) }));
+  if (w.kind === 'halt') {
+    return {
+      id: itemId(rid, 'halt', w.key, w.since),
+      rid,
+      kind: 'halt',
+      key: w.key,
+      step,
+      asks: ORCHESTRATOR,
+      question: w.question || `The run halted at ${step}.`,
+      answers: [
+        { id: 'retry', label: 'Retry', consequence: `Runs ${step} again` },
+        { id: 'abandon', label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' },
+      ],
+      show,
+      since: w.since,
+    };
+  }
+  return { id: itemId(rid, 'gate', w.key, w.since), rid, kind: 'gate', key: w.key, step, ...(w.ask ? { asks: w.ask } : {}), question: w.question, answers: gateAnswers(m, w, fb), show, since: w.since };
+}
+
+export const isOpen = (i: NeedsItem): boolean => !i.answered && !i.expired;
+
+/** Newest first, open ones first. */
+export const sortItems = (items: NeedsItem[]): NeedsItem[] => [...items].sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.since.localeCompare(a.since));
+
+/** Second precision, like log.md, so a log line in the same second as an answer counts as after it. */
+const sec = (iso: string): string => `${iso.slice(0, 19)}Z`;
+
+/**
+ * The item a person already answered in the app for this wait, when the wait is still the one they
+ * answered: no GATE / HALTED / STEP start line for its key in log.md since the answer. A re-asked
+ * gate (`fb.sh wait` writes a new `since`) is then the same question, not a new one.
+ */
+export function answeredHere(record: RunRecord, w: WaitFile, log: LogInfo): NeedsItem | undefined {
+  const it = [...record.items].filter((i) => i.kind === w.kind && i.key === w.key && i.answered?.by === 'you').sort((a, b) => b.answered!.at.localeCompare(a.answered!.at))[0];
+  if (!it) return undefined;
+  const after = sec(it.answered!.at);
+  const esc = w.key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const closes = new RegExp(`^(?:GATE ${esc} \\S+|HALTED ${esc}|STEP ${esc} start)(?::|$| )`);
+  return log.events.some((e) => e.at >= after && closes.test(e.text)) ? undefined : it;
+}
+
+/** Waits on disk whose answer the person gave in the app but the run has not taken yet. */
+export const untakenAnswers = (record: RunRecord, waits: WaitFile[], log: LogInfo): Array<{ wait: WaitFile; item: NeedsItem }> =>
+  waits.flatMap((w) => {
+    if (record.items.some((i) => i.kind === w.kind && i.key === w.key && isOpen(i))) return [];
+    const item = answeredHere(record, w, log);
+    return item ? [{ wait: w, item }] : [];
+  });
+
+/**
+ * The record's items after reading the disk: one item per open wait. A wait whose key already has
+ * an open item keeps that item (same id) even when `since` changed; a re-asked wait the person
+ * already answered here stays answered; an open gate or halt item whose wait file is gone was
+ * answered elsewhere.
+ */
+export function mergeItems(record: RunRecord, m: Manifest, fb: FbState, waits: WaitFile[], o: { now: string; abandoned?: boolean; log?: LogInfo }): NeedsItem[] {
+  const items = record.items.map((i) => ({ ...i }));
+  const onDisk = new Set<string>();
+  const log = o.log ?? { events: [] };
+  for (const w of waits) {
+    const it = waitItem(record.rid, m, w, fb);
+    const same = items.find((i) => i.id === it.id) ?? items.find((i) => i.kind === it.kind && i.key === it.key && isOpen(i));
+    if (same) {
+      onDisk.add(same.id);
+      continue;
+    }
+    const answered = answeredHere(record, w, log);
+    if (answered) {
+      onDisk.add(answered.id);
+      continue;
+    }
+    onDisk.add(it.id);
+    items.push(it);
+  }
+  for (const i of items) {
+    if ((i.kind !== 'gate' && i.kind !== 'halt') || !isOpen(i) || onDisk.has(i.id)) continue;
+    if (i.kind === 'gate') {
+      const g = i.key ? fb.gates[i.key] : undefined;
+      const answer = g?.decision ?? (o.abandoned ? 'abandon' : 'answered');
+      i.answered = { answer, label: i.answers.find((a) => a.id === answer)?.label ?? labelOf(answer), ...(g?.comment ? { comment: g.comment } : {}), at: o.now, by: 'elsewhere' };
+    } else {
+      const answer = o.abandoned ? 'abandon' : 'retry';
+      i.answered = { answer, label: answer === 'abandon' ? 'Abandon' : 'Retry', at: o.now, by: 'elsewhere' };
+    }
+  }
+  return sortItems(items);
+}
+
+export interface Derived {
+  state: RunState;
+  note?: string;
+  current?: string;
+  endedAt?: string;
+  branch?: string;
+  steps: StepRow[];
+  items: NeedsItem[];
+  open: number;
+}
+
+/** The first rule that matches wins (design §3.5). */
+export function deriveRun(record: RunRecord, fbState: FbState, log: LogInfo, waits: WaitFile[], ctx: { manifest: Manifest; abandoned?: { at: string; reason?: string }; targets?: Record<string, string>; now?: string }): Derived {
+  const m = ctx.manifest;
+  const abandoned = ctx.abandoned ?? log.abandoned;
+  const items = mergeItems(record, m, fbState, waits, { now: ctx.now ?? new Date().toISOString(), abandoned: !!abandoned, log });
+  const steps = stepRows(m, record.workflowId, fbState, log, ctx.targets, record.runId);
+  const root = wfOf(m, record.workflowId);
+  const end = root?.steps.filter((s) => s.kind === 'end').map((s) => steps.find((r) => r.key === `${root.id}.${s.id}`)).find((r) => r?.status === 'done');
+  const open = items.filter(isOpen);
+  let state: RunState;
+  if (abandoned) state = 'abandoned';
+  else if (end) state = log.finished && /failure|cancelled/i.test(log.finished.result) ? 'failed' : 'done';
+  else if (record.turn) state = open.some((i) => i.kind === 'permission') ? 'needs-you' : 'running';
+  else if (open.length) state = 'needs-you';
+  else state = 'stopped';
+  const finished = state === 'done' || state === 'failed' || state === 'abandoned';
+  const note = abandoned ? abandoned.reason : !finished && fbState.halted?.reason ? fbState.halted.reason : record.note;
+  const endedAt = abandoned?.at || (finished ? (log.finished?.at ?? end?.endedAt ?? record.endedAt) : undefined);
+  const current = steps.find((s) => s.status === 'start')?.name;
+  return {
+    state,
+    ...(note ? { note } : {}),
+    ...(current && !finished ? { current } : {}),
+    ...(endedAt ? { endedAt } : {}),
+    ...(fbState.branch ? { branch: fbState.branch } : {}),
+    steps,
+    items,
+    open: finished ? 0 : open.length,
+  };
+}

@@ -1,0 +1,162 @@
+/**
+ * Runs from the app (docs/04-architecture.md §11.4): the shapes the studio server answers with.
+ * apps/web/src/runs/api.ts mirrors the exported view types verbatim (design §3.3).
+ */
+export type RunState = 'running' | 'needs-you' | 'stopped' | 'done' | 'failed' | 'abandoned';
+export type StepStatus = 'start' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skip';
+
+export interface StepRow {
+  key: string;                 // "main.design", "main.implement.2"
+  name: string;                // manifest step name; items: "<name> · <n>"
+  kind: string;                // manifest StepKind; "item" for <key>.<n>
+  depth: number;               // 0 root workflow, 1 nested / item, …
+  status?: StepStatus;         // absent = not started; 'start' while its wait is open; the root trigger is 'done' once the run exists
+  waiting?: true;              // an open wait (gate or halt) on this step: it waits on a person
+  startedAt?: string;          // ISO, from log.md: last "STEP <key> start"
+  endedAt?: string;            // ISO, from log.md: last end line for that key after startedAt
+  tries?: { k: number; max: number; loop: string };     // from a RETRY line whose loop target is this key
+  gate?: { decision: string; comment?: string };        // from GATE
+  outputs?: string[];          // repo-relative paths of the step's manifest outputs, {run} replaced
+}
+
+export interface AnswerOption {
+  id: string;                  // gate decision | "retry" | "abandon" | ACP optionId | "reply"
+  label: string;               // "Approve", "Reject", "Retry", "Abandon…", ACP option name verbatim
+  kind?: string;               // ACP option kind for permissions (allow_once, allow_always, reject_once, reject_always)
+  needsComment?: boolean;      // gate: in wait.comment; halt abandon: true (the reason)
+  consequence?: string;        // "Back to Design · try 2 of 3", "On to Implement", "Ends the run for good"
+}
+
+export interface NeedsItem {
+  id: string;                  // `${rid}:${kind}:${key ?? n}:${since}`, stable, unique
+  rid: string;
+  kind: 'gate' | 'halt' | 'question' | 'permission';
+  key?: string;                // step key (gate, halt)
+  step?: string;               // step name
+  asks?: string;               // gate: wait.ask; others: "the orchestrator" / the tool's agent
+  question: string;            // one line (question: the agent's last message, which may be long; shown in full)
+  answers: AnswerOption[];     // question: [{id:'reply', label:'Send', needsComment:true}]
+  show: Array<{ path: string; name: string }>;   // repo-relative evidence files
+  tool?: { title: string; kind?: string; detail?: string };  // permission: detail = rawInput command or path, verbatim
+  since: string;               // ISO
+  answered?: { answer: string; label: string; comment?: string; at: string; by: 'you' | 'elsewhere' };
+  expired?: true;              // a permission whose turn ended (stop, restart) before an answer
+}
+
+export interface RunSummary {
+  rid: string;                 // `${hash6(folder)}-${runId}`, the app's id for the run
+  runId: string;               // fb.sh's id
+  folder: string;              // absolute
+  folderName: string;          // basename
+  command: string;             // "/feature"
+  workflow: string;            // manifest workflow name: "Feature"
+  branch?: string;
+  state: RunState;
+  current?: string;            // name of the step with status start (first of them)
+  note?: string;               // halt reason · "Interrupted when the server stopped" · abandon reason · last error
+  startedAt: string;
+  endedAt?: string;
+  open: number;                // open NeedsItems (not answered, not expired)
+  costUsd?: number;
+  // set by launch; absent on older records:
+  project?: string;            // the app's project id
+  workflowId: string;          // manifest = doc workflow id
+  version?: number;            // the saved version n that was compiled
+  harnessHash?: string;        // tree.hash
+}
+
+export interface RunView extends RunSummary {
+  steps: StepRow[];
+  items: NeedsItem[];          // newest first, open ones first
+  files: Array<{ path: string; size: number; mtime: string }>;  // under .work/runs/<runId>/, repo-relative, internals (steps/ loops/ gates/ waits/ seq/ checks/ run.env) left out
+  lastEventAt?: string;
+}
+
+export interface TranscriptLine {
+  at: string;
+  kind: 'text' | 'tool' | 'notice' | 'you';
+  text: string;                // text: one merged agent message; tool: its title; you: what was sent
+  ok?: boolean;                // tool lines
+}
+
+/** On the SSE stream. */
+export type RunEvent =
+  | { type: 'summary'; run: RunSummary }
+  | { type: 'line'; rid: string; line: TranscriptLine }
+  | { type: 'launch'; token: string; step: LaunchStep };
+
+/* ─────────── Run this workflow (design-2 §1.3, §4.1) ─────────── */
+
+export type LaunchStage = 'compile' | 'check' | 'dress' | 'commit' | 'preflight' | 'start';
+export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
+export interface LaunchStep { stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress' }
+export interface LaunchPlan {
+  token: string;
+  folder: string; folderName: string; branch?: string;
+  harness: { name: string; version: string; hash: string };
+  command: string; workflowName: string;
+  inputs: Array<{ port: string; artifact?: string; path: string; label: string }>;
+  dress: 'same' | 'update' | 'new';
+  files: Array<{ path: string; action: 'create' | 'update' | 'merge' | 'delete' }>;  // what will be written; nothing else
+  commit?: { message: string; branch: string; paths: string[] };                    // absent: nothing to commit
+  steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
+  ok: boolean;             // no failed step
+}
+
+/** `GET /runs/folders` rows. */
+export interface FolderInfo {
+  path: string;
+  name: string;
+  dressed: boolean;
+  recent?: true;               // in runs.recent[project]
+  git: { repo: boolean; branch?: string; dirty: number };
+  harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
+  open?: { rid: string; runId: string; state: RunState };       // an unfinished run here (a new one would branch off it)
+  commands: Array<{ command: string; skill: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;
+}
+
+/** What the server keeps about a run that fb.sh cannot know (design §3.6). Never step status. */
+export interface RunRecord {
+  v: 1;
+  rid: string;
+  runId: string;
+  folder: string;
+  command: string;
+  skill: string;
+  workflowId: string;
+  agent: string;
+  model?: string;
+  sessionId?: string;
+  sessionKey?: { agent: string; model?: string; cwd: string; instructions: string };
+  startedAt: string;
+  endedAt?: string;
+  note?: string;
+  items: NeedsItem[];
+  turn?: { startedAt: string };
+  /** An answer given in the app that no turn has carried yet: the next turn's line 2 (Resume sends it). */
+  pending?: string;
+  costUsd?: number;
+  /** Set by launch (design-2 §1.3): the app's project, the saved version n, the harness hash. */
+  project?: string;
+  version?: number;
+  harnessHash?: string;
+}
+
+/** `GET /runs/<rid>/file?path=<folder>` for a folder inside the run's folder (application/json). A file answers text/plain. */
+export interface FileListing {
+  ok: true;
+  dir: true;
+  files: Array<{ path: string; size: number; mtime: string }>;  // repo-relative, posix, sorted, .git left out, at most 500
+}
+
+/** An open wait, as `waits/<key>.wait` holds it (design §3.1). */
+export interface WaitFile {
+  key: string;
+  kind: 'gate' | 'halt';
+  question: string;
+  answers: string[];
+  comment: string[];
+  show: string[];
+  ask: string;
+  since: string;
+}

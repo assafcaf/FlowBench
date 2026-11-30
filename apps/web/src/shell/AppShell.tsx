@@ -1,5 +1,5 @@
-/** Shell (docs/03 §3): the sidebar (one row per place: the project switcher, Home, Library, the
- *  workflow tree, Compile, Dress, Settings; Preferences and Collapse at the foot), the page header
+/** Shell (docs/03 §3): the sidebar (one row per place: the project switcher, Home, Library, Runs,
+ *  the workflow tree, Compile, Dress, Settings; Preferences and Collapse at the foot), the page header
  *  (PageHeader: the one owner of project state), the content, picker and toast.
  *  The sidebar is the icon rail on a workflow (the canvas gets the room) and in a narrow window
  *  (below 900 CSS px, so 400% zoom keeps the page); Expand opens it there until you leave. Pages
@@ -9,6 +9,9 @@ import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { ProjectSwitcher } from './ProjectSwitcher';
 import { href, inProject } from '../store/route';
+import { needWord, projectOpen, startRuns, useRuns } from '../runs/store';
+import { openHref } from '../runs/notify';
+import { projects, useProjects } from '../store/projects';
 import { Picker } from '../ui/Picker';
 import { Icon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
@@ -113,16 +116,24 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
   const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
   const nav = useRef<HTMLElement>(null);
   // One row per place; Versions sit under Project settings (as the header's crumb says).
+  const project = useProjects((r) => r.current);
+  const open = useRuns((s) => projectOpen(s.runs, project));
   const on = (s: string) =>
-    route.screen === s || (s === 'library' && route.screen === 'entity') || (s === 'project' && (route.screen === 'versions' || route.screen === 'version'));
+    route.screen === s ||
+    (s === 'runs' && route.screen === 'run') || (s === 'library' && route.screen === 'entity') || (s === 'project' && (route.screen === 'versions' || route.screen === 'version'));
   const scoped = inProject(route);
   // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
   const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : {});
 
-  const item = (key: string, label: string, icon: IconName, link: string) => (
-    <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}`} {...tip(label)} aria-current={on(key) ? 'page' : undefined}>
+  const item = (key: string, label: string, icon: IconName, link: string, badge?: number) => (
+    <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}${key === 'runs' ? ' fb-runsrow' : ''}`} {...tip(badge ? `${label} · ${needWord(badge)}` : label)} aria-current={on(key) ? 'page' : undefined}>
       <Icon name={icon} className="x-g" />
       <span className="x-t">{label}</span>
+      {badge ? (
+        <span className="x-badge" aria-label={needWord(badge)}>
+          {badge}
+        </span>
+      ) : null}
     </a>
   );
 
@@ -134,6 +145,8 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
           <div className="x-group">
             {item('home', 'Home', 'project', href({ screen: 'home' }))}
             {item('library', 'Library', 'library', href({ screen: 'library', tab: 'agent' }))}
+            {/* The project's runs; the badge counts what needs you, and only that (none at 0). */}
+            {item('runs', 'Runs', 'runs', href({ screen: 'runs' }), open)}
           </div>
           {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
           <div className="x-group">
@@ -220,6 +233,21 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => setOpened(false), [screen, narrow]);
   const forced = screen === 'workflow' || narrow;
   const rail = forced ? !opened : pref === 'rail';
+  // The one runs stream, opened when the app loads (live summaries, the badge, notifications).
+  // Runs live on the dev server (npm run dev); a static build has no runs server, so it does not
+  // knock on it from every page (the Runs page itself still asks, and says so). `import.meta.hot`
+  // is there only on the dev server (env.DEV is not enough: a build under NODE_ENV=test keeps it).
+  useEffect(() => {
+    if (import.meta.hot)
+      startRuns({
+        toast: (text, open) => editor().getState().toast(text, open ? { label: 'Open', run: open } : undefined),
+        open: (rid, project) => (location.hash = openHref({ rid, project }, (p) => projects.getState().items.some((x) => x.id === p))),
+        currentRid: () => {
+          const r = editor().getState().route;
+          return r.screen === 'run' ? r.rid : undefined;
+        },
+      });
+  }, []);
   const claude = useChat((s) => s.open);
   const full = useChat((s) => s.full) && claude;
   return (

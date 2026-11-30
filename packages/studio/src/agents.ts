@@ -37,6 +37,9 @@ export interface AgentSpec {
   launch: () => AgentLaunch | null;
   /** Agent-specific `_meta` for session/new and session/resume (limits the agent's own tools). */
   sessionMeta?: (o: { readDirs: string[] }) => Record<string, unknown>;
+  /** `_meta` for a workflow run's orchestrator session (the harness's own settings, agents and
+   *  skills apply). Only agents that can run a FlowBench orchestrator have it. */
+  runMeta?: () => Record<string, unknown>;
 }
 
 const require = createRequire(import.meta.url);
@@ -82,6 +85,9 @@ export const AGENTS: AgentSpec[] = [
     sessionMeta: ({ readDirs }) => ({
       claudeCode: { options: { tools: readDirs.length ? ['Read', 'Glob', 'Grep'] : [], settingSources: [] } },
     }),
+    // A run: the dressed folder's .claude/settings.json, agents and skills, with Claude Code's own
+    // tools (claude-agent-acp forwards _meta.claudeCode.options to the SDK; `tools` absent = preset).
+    runMeta: () => ({ claudeCode: { options: { settingSources: ['project'] } } }),
   },
   {
     id: 'codex',

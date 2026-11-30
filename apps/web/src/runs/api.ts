@@ -1,0 +1,258 @@
+/**
+ * Talks to the studio server's runs routes (packages/studio/src/runs, mounted on the Vite dev
+ * server under /__flowbench/claude). The types are a copy of packages/studio/src/runs/types.ts
+ * (design §3.3), the way claude/client.ts mirrors the panel's events: keep them in step.
+ */
+import { BASE } from '../claude/client';
+
+/* ───────── §3.3 types (verbatim) ───────── */
+
+export type RunState = 'running' | 'needs-you' | 'stopped' | 'done' | 'failed' | 'abandoned';
+export type StepStatus = 'start' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skip';
+
+export interface StepRow {
+  key: string; // "main.design", "main.implement.2"
+  name: string; // manifest step name; items: "<name> · <n>"
+  kind: string; // manifest StepKind; "item" for <key>.<n>
+  depth: number; // 0 root workflow, 1 nested / item, …
+  status?: StepStatus; // absent = not started
+  startedAt?: string; // ISO, from log.md: last "STEP <key> start"
+  endedAt?: string; // ISO, from log.md: last end line for that key after startedAt
+  tries?: { k: number; max: number; loop: string }; // from a RETRY line whose loop target is this key
+  gate?: { decision: string; comment?: string }; // from GATE
+  waiting?: true; // a gate or halt wait is open on this step (fb.sh state's waits): reads "Needs you"
+  outputs?: string[]; // repo-relative paths of the step's manifest outputs, {run} replaced
+}
+
+export interface AnswerOption {
+  id: string; // gate decision | "retry" | "abandon" | ACP optionId | "reply"
+  label: string; // "Approve", "Reject", "Retry", "Abandon…", ACP option name verbatim
+  kind?: string; // ACP option kind for permissions (allow_once, allow_always, reject_once, reject_always)
+  needsComment?: boolean; // gate: in wait.comment; halt abandon: true (the reason)
+  consequence?: string; // "Back to Design · try 2 of 3", "On to Implement", "Ends the run for good"
+}
+
+export interface NeedsItem {
+  id: string; // `${rid}:${kind}:${key ?? n}:${since}`, stable, unique
+  rid: string;
+  kind: 'gate' | 'halt' | 'question' | 'permission';
+  key?: string; // step key (gate, halt)
+  step?: string; // step name
+  asks?: string; // gate: wait.ask; others: "the orchestrator" / the tool's agent
+  question: string; // one line (question: the agent's last message, which may be long; shown in full)
+  answers: AnswerOption[]; // question: [{id:'reply', label:'Send', needsComment:true}]
+  show: Array<{ path: string; name: string }>; // repo-relative evidence files
+  tool?: { title: string; kind?: string; detail?: string }; // permission: detail = rawInput command or path, verbatim
+  since: string; // ISO
+  answered?: { answer: string; label: string; comment?: string; at: string; by: 'you' | 'elsewhere' };
+  expired?: true; // a permission whose turn ended (stop, restart) before an answer
+}
+
+export interface RunSummary {
+  rid: string; // `${hash6(folder)}-${runId}`, the app's id for the run
+  runId: string; // fb.sh's id
+  folder: string; // absolute
+  folderName: string; // basename
+  command: string; // "/feature"
+  workflow: string; // manifest workflow name: "Feature"
+  branch?: string;
+  state: RunState;
+  current?: string; // name of the step with status start (first of them)
+  note?: string; // halt reason · "Interrupted when the server stopped" · abandon reason · last error
+  startedAt: string;
+  endedAt?: string;
+  open: number; // open NeedsItems (not answered, not expired)
+  costUsd?: number;
+  // set by launch; absent on older records (design-2 §4.1):
+  project?: string; // the app's project id
+  workflowId: string; // manifest = doc workflow id
+  version?: number; // the saved version n that was compiled
+  harnessHash?: string; // tree.hash
+}
+
+export interface RunView extends RunSummary {
+  steps: StepRow[];
+  items: NeedsItem[]; // newest first, open ones first
+  files: Array<{ path: string; size: number; mtime: string }>; // under .work/runs/<runId>/, repo-relative
+  lastEventAt?: string;
+}
+
+export interface TranscriptLine {
+  at: string;
+  kind: 'text' | 'tool' | 'notice' | 'you';
+  text: string; // text: one merged agent message; tool: its title; you: what was sent
+  ok?: boolean; // tool lines
+}
+
+/* ───────── design-2 §4.1: launch ───────── */
+
+export type LaunchStage = 'compile' | 'check' | 'dress' | 'commit' | 'preflight' | 'start';
+export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
+export interface LaunchStep { stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress' }
+export interface LaunchPlan {
+  token: string;
+  folder: string; folderName: string; branch?: string;
+  harness: { name: string; version: string; hash: string };
+  command: string; workflowName: string;
+  inputs: Array<{ port: string; artifact?: string; path: string; label: string }>;
+  dress: 'same' | 'update' | 'new';
+  files: Array<{ path: string; action: 'create' | 'update' | 'merge' | 'delete' }>;  // what will be written; nothing else
+  commit?: { message: string; branch: string; paths: string[] };                    // absent: nothing to commit
+  steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
+  ok: boolean;             // no failed step
+}
+
+/** On the SSE stream. */
+export type RunEvent =
+  | { type: 'summary'; run: RunSummary }
+  | { type: 'line'; rid: string; line: TranscriptLine }
+  | { type: 'launch'; token: string; step: LaunchStep };
+
+/* ───────── §3.4 endpoints ───────── */
+
+export interface FolderInput {
+  port: string;
+  artifact?: string;
+  path: string;
+  label: string;
+}
+export interface FolderCommand {
+  command: string;
+  skill: string;
+  workflow: string;
+  workflowName: string;
+  inputs: FolderInput[];
+}
+export interface RunFolder {
+  path: string;
+  name: string;
+  dressed: boolean;
+  harness?: { name: string; version: string; hash?: string }; // hash from .flowbench/lock.json
+  open?: { rid: string; runId: string; state: RunState }; // an unfinished run here: a new one would start on its branch
+  commands: FolderCommand[];
+  recent?: true; // in runs.recent[project]
+  git: { repo: boolean; branch?: string; dirty: number };
+}
+/** `GET /runs/folders` rows (design-2 §4.1 calls them FolderInfo). */
+export type FolderInfo = RunFolder;
+
+export const RUNS = `${BASE}/runs`;
+
+/** A failed call, in plain words (the server's own `error` when it sent one). */
+export class RunsError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly output?: string,
+  ) {
+    super(message);
+  }
+}
+
+type Fetch = typeof fetch;
+
+async function call<T>(path: string, init: RequestInit | undefined, fetchFn: Fetch): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetchFn(`${RUNS}${path}`, init);
+  } catch {
+    throw new RunsError('The FlowBench server does not answer. Runs work with npm run dev.', 0);
+  }
+  let j: ({ ok?: boolean; error?: string; output?: string } & Record<string, unknown>) | undefined;
+  try {
+    j = (await r.json()) as typeof j;
+  } catch {
+    /* not JSON: an older server, or a static build */
+  }
+  if (!j) throw new RunsError(r.status === 404 || r.ok ? 'This server has no runs. Runs work with npm run dev.' : `The server answered ${r.status}.`, r.status);
+  if (!r.ok || j.ok === false) throw new RunsError(j.error ?? `The server answered ${r.status}.`, r.status, j.output);
+  return j as T;
+}
+
+const post = (body?: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+const enc = encodeURIComponent;
+
+const inProject = (project?: string) => (project ? `?project=${enc(project)}` : '');
+/** Every run (`project`: that project's runs plus the runs from before projects). */
+export const listRuns = async (project?: string, f: Fetch = fetch): Promise<RunSummary[]> => (await call<{ runs: RunSummary[] }>(inProject(project), undefined, f)).runs;
+/** The folders the server may use, this project's recent ones first. */
+export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await call<{ folders: RunFolder[] }>(`/folders${inProject(project)}`, undefined, f)).folders;
+export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[] }> => call(`/${enc(rid)}`, undefined, f);
+/** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
+export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string }, f: Fetch = fetch): Promise<LaunchPlan> =>
+  (await call<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
+
+/** What `POST /runs/launch` answered: started, stopped at a stage, or the repo changed (409, a new plan). */
+export type LaunchAnswer = { ok: true; rid: string } | { ok: false; error: string; steps?: LaunchStep[]; plan?: LaunchPlan };
+
+export async function launch(body: { token: string; inputs: Record<string, string>; command?: string }, f: Fetch = fetch): Promise<LaunchAnswer> {
+  let r: Response;
+  try {
+    r = await f(`${RUNS}/launch`, post(body));
+  } catch {
+    throw new RunsError('The FlowBench server does not answer. Runs work with npm run dev.', 0);
+  }
+  let j: { ok?: boolean; rid?: string; error?: string; steps?: LaunchStep[]; plan?: LaunchPlan } | undefined;
+  try {
+    j = (await r.json()) as typeof j;
+  } catch {
+    /* not JSON */
+  }
+  if (!j) throw new RunsError(`The server answered ${r.status}.`, r.status);
+  if (r.ok && j.ok !== false && j.rid) return { ok: true, rid: j.rid };
+  return { ok: false, error: j.error ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
+}
+
+export const answerItem = async (rid: string, body: { item: string; answer: string; comment?: string }, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/answer`, post(body), f);
+};
+export const stopRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/stop`, post(), f);
+};
+export const resumeRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/resume`, post(), f);
+};
+export const abandonRun = async (rid: string, reason: string, f: Fetch = fetch): Promise<void> => {
+  await call(`/${enc(rid)}/abandon`, post({ reason }), f);
+};
+
+/** A run file as text, or a folder (the server lists its files as JSON). */
+export type RunFile = { dir: false; text: string } | { dir: true; files: Array<{ path: string; size: number; mtime: string }> };
+
+/** One file of the run (at most 256 KB, the server says), or a folder's files. A file comes back
+ *  as text/plain; a folder as application/json `{ok, dir: true, files}`. */
+export async function readRunFile(rid: string, path: string, f: Fetch = fetch): Promise<RunFile> {
+  let r: Response;
+  try {
+    r = await f(`${RUNS}/${enc(rid)}/file?path=${enc(path)}`);
+  } catch {
+    throw new RunsError('The FlowBench server does not answer.', 0);
+  }
+  const text = await r.text();
+  const isJson = /application\/json/i.test(r.headers.get('content-type') ?? '');
+  if (r.ok && !isJson) return { dir: false, text };
+  let j: { ok?: boolean; error?: string; dir?: boolean; files?: Array<{ path: string; size: number; mtime: string }> } | undefined;
+  try {
+    j = JSON.parse(text) as typeof j;
+  } catch {
+    /* plain text */
+  }
+  if (r.ok && j?.dir && Array.isArray(j.files)) return { dir: true, files: j.files };
+  if (r.ok) return { dir: false, text };
+  throw new RunsError(j?.error ?? `The server answered ${r.status}.`, r.status);
+}
+
+export const STREAM = `${RUNS}/stream`;
+
+/** One SSE `data:` payload as a RunEvent, or undefined when it is not one. */
+export function parseEvent(data: string): RunEvent | undefined {
+  try {
+    const e = JSON.parse(data) as RunEvent;
+    if (e && e.type === 'summary' && e.run?.rid) return e;
+    if (e && e.type === 'line' && e.rid && e.line) return e;
+    if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
+  } catch {
+    /* a comment or a partial line */
+  }
+  return undefined;
+}

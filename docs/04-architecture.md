@@ -235,6 +235,7 @@ ranges. A test asserts full coverage for every file. `origins.json` (harness-onl
     ├── settings.json                    json-merge → .claude/settings.json
     ├── claude-md-block.md               md-block   → CLAUDE.md
     ├── gitignore.lines                  lines      → .gitignore (.work/ .claude/worktrees/ *.flowbench-new)
+    ├── gitattributes.lines              lines      → .gitattributes (`<folder>/** text eol=lf` per folder of managed files)
     └── config.env                       once       → .flowbench/config.env
 ```
 Run state at run time: `.work/runs/<id>/{log.md, input.md, steps/<step>.status, loops/<id>.count,
@@ -266,7 +267,7 @@ Blockers (nothing written): target not a git repo (`--no-git` overrides); a touc
 | once | absent / present | create / keep (`--set k=v` only on create; later edits are the user's) |
 | json-merge | any | parse (absent = `{}`); arrays under `permissions.{allow,ask,deny}` unioned keeping the user's order then ours; missing keys added; existing scalars never changed; record each addition in that file's `lock.merges[]` entry (one per path: `.claude/settings.json`, `.codex/hooks.json`) |
 | md-block | any | (CLAUDE.md, AGENTS.md) replace text between `<!-- flowbench:begin <name> -->` and `<!-- flowbench:end <name> -->`, else append the block; create the file if absent |
-| lines | any | append lines not already present (exact match) |
+| lines | any | (.gitignore, .gitattributes) append lines not already present (exact match); record them in the lock's `gitignore` / `gitattributes` |
 
 `--force` turns conflicts into backup+overwrite; `--dry-run` prints the plan only. **Idempotent:** a
 re-dress with the same harness is all `skip`/`keep` and rewrites nothing, not even the lock.
@@ -274,7 +275,7 @@ re-dress with the same harness is all `skip`/`keep` and rewrites nothing, not ev
 lock). **Undress** (reverse, from the lock): unedited managed → delete; edited → keep and report
 (`--force` → `.bak` + delete); remove our settings additions still present (never a user entry);
 remove the CLAUDE.md block (and the file if we created it and it is now empty); remove our
-.gitignore lines; delete `config.env` only if unedited; delete base copies, the lock, empty dirs.
+.gitignore and .gitattributes lines (and the file if we created it and it is now empty); delete `config.env` only if unedited; delete base copies, the lock, empty dirs.
 
 ## 7 · CLI
 
@@ -392,6 +393,33 @@ copies (`test/skill.test.ts`), and the web app opening the built file
    `packages/studio/test/acp.test.ts` (a fake in-process ACP agent: mapping, MCP over HTTP and the
    bridge, permissions, resume guard, routes), `paths.test.ts`, `chats.test.ts`, `live.test.ts`
    (`FLOWBENCH_LIVE=claude`, real agents), and `apps/web/test/claude/*`.
+
+### 11.4 · Runs from the app (studio server, `packages/studio/src/runs/`)
+
+The studio server runs a dressed folder's orchestrator as a series of ACP **turns** on one session.
+No process lives between turns: a run that waits is a file on disk (`waits/<key>.wait`, written by
+`fb.sh wait` / `halt`, contract v5), and answering starts the next turn.
+
+| File | Holds |
+|---|---|
+| `types.ts` | `RunState`, `StepRow`, `NeedsItem`, `RunSummary`, `RunView`, `TranscriptLine`, `RunEvent` (mirrored verbatim in `apps/web/src/runs/api.ts`), plus `RunRecord`, `WaitFile` |
+| `fb.ts` | The injectable runner `Fb = (folder, args, stdin?) => {code, stdout, stderr}` (`shellFb`: `bash .flowbench/bin/fb.sh …`, cwd = folder, 60 s); pure parsers of `fb.sh state` (the WAIT line is `/^WAIT (\S+) (gate\|halt) "(.*)"$/`), `log.md` and wait files; `readDisk` (log, waits, `abandoned`, loop targets, the run's files without fb.sh internals) |
+| `derive.ts` | Pure. `stepRows` (stage order, nested workflows and `<key>.<n>` items indented, timings from log.md, tries from RETRY, gate from GATE; a step with an open WAIT reads `start` with `waiting: true`, the root trigger reads `done` once the run exists), `waitItem` (gate answers with consequences from manifest decisions + LOOP counts; halt = Retry / Abandon…), `mergeItems` (one item per open wait: a re-asked wait whose `since` changed keeps the open item of its key; a re-asked wait the person already answered in the app stays answered by you until log.md shows GATE / HALTED / STEP start for the key after the answer (`answeredHere`, `untakenAnswers`); an open wait gone from disk = answered elsewhere), `deriveRun` (abandoned › End done = done / failed › turn in flight = running or needs-you with an open permission › any open item = needs-you › stopped) |
+| `store.ts` | `<repo>/.flowbench/runs/<rid>.json` (the record: session, items and answers, turn flag; never step status; atomic) and `<rid>.ndjson` (transcript, agent text merged per message) |
+| `manager.ts` | Start (folder in readDirs, dressed, command in `entries`, Claude only via `AgentSpec.runMeta`; `preflight`, `run-start --new`, `put` the inputs), turns (`run-start --resume`, then `runAcpTurn` with no MCP server, `sessionMeta = runMeta()` = `{claudeCode:{options:{settingSources:['project']}}}`, `permissions:'ask'`, the two-line prompt naming the workflow's orchestrator skill `manifest.workflows[].skill`, never the entry skill), at most one turn per folder (409, `busy.has`: a run that is starting holds its folder too), refresh after tool events (300 ms), every 3 s and at the end; a turn that ends `end_turn` with nothing open becomes a question item; answers (gate / halt retry / reply start the next turn, queued when the asking turn is still ending and kept in the record as `pending` until a turn carries it; Resume sends `pending`, or an app answer the run asked again for, else "Resume it."; permission resolves the ACP request; halt abandon runs `fb.sh abandon`), stop (`session/cancel`), resume, abandon; `GET /runs` reuses the cached view of a finished run (no `fb.sh state`); on the first request after loading, a record left with a turn becomes Stopped "Interrupted when the server stopped" and its permissions expire |
+| `routes.ts` | `GET /runs/folders`, `GET/POST /runs`, `GET /runs/<rid>`, `GET /runs/<rid>/file?path=` (a file: text/plain, ≤ 256 KB; a folder: `{ok, dir: true, files:[{path,size,mtime}]}` as application/json, recursive, ≤ 500; no `..`, absolute or `.git` in any case), `POST /runs/<rid>/answer\|stop\|resume\|abandon`, `GET /runs/stream` (SSE `data: <RunEvent>`, `: ping` every 15 s). Every POST under `/runs` needs `content-type: application/json` (415) and a `Sec-Fetch-Site` of `same-origin` or `none` when sent (403), so a page on another site cannot start or steer a run. Mounted by `http.ts` before its 404, behind the same local-only check |
+| `launch.ts` | "Run this workflow" (design-2 §1.3). `POST /runs/launch/plan` `{project, workflow, version, doc, folder}` writes nothing and answers a `LaunchPlan`: **Compile** (`validate` has no errors, the targets include `claude`, `compile(doc, {kit: KIT, compilerVersion: '0.1.0', targets})`: the CLI's call, so the same hash), **Check** (folder in readDirs, not busy, a git repo on a branch, no other harness in the lock, no dirty path, except the files the lock owns when the lock already has this hash: those go to Commit), **Dress** (skip when the lock has this hash and `planIsNoop`; else `planDress(tree, snapshot, {set: param defaults})`, never `force` / `allowDirty`; a conflict or blocker fails it), **Commit** (`Dress with <name> <version> (#<hash8>)`, the paths the dress writes, its base copies and the lock), **Preflight**, **Start**. The plan is kept 10 min under `token = sha256(tree hash, folder, HEAD, dirty paths, the dress steps)`. `POST /runs/launch` `{token, inputs, command?}` plans again (409 with the new `plan` when the token differs), holds the folder, then `applyPlan`, `git add -A -- <paths>` + `git commit -- <paths>` (only the paths git shows changed among them), `fb.sh preflight` (must end `PREFLIGHT OK`), and `start(…, {preflighted, held, project, version, harnessHash})`, sending a `launch` RunEvent per stage change; answers `{ok, rid}` or `{ok:false, error, steps}` (200). Success puts the folder first in `runs.recent[project]` |
+| `git.ts` | `gitInfo` (repo, branch, HEAD, dirty paths) and `commitPaths` |
+
+`GET /runs?project=<id>` answers that project's runs plus the runs with no project; `GET /runs/folders?project=<id>` puts the project's recent repos first (`recent: true`) and adds `git` and the lock's `harness.hash`. Records and summaries carry `project`, `workflowId`, `version`, `harnessHash`; `StepRow.outputs` lists a step's manifest output paths with `{run}` replaced. `config.json` keeps `runs.recent` (at most 5 per project); `configStore.save` keeps that key. Tests: `packages/studio/test/launch.test.ts` (real compiler, kit, dresser and preflight on temp git repos).
+
+`globalThis.__flowbenchBusy` counts turns in flight; `vite.config.ts` does not reload the studio module
+while it is above 0. SSE listeners live in `globalThis.__flowbenchRunStreams`, so open streams keep
+getting events after a reload. `acp.ts` `AcpTurn` gained `mcpUrl?` (absent = no MCP servers),
+`sessionMeta?` (replaces the agent's own) and `permissions?: 'panel' | 'ask'` (ask: no automatic
+answers, the tool's `command` / `file_path` / `path` as `detail` on the permission event); the panel's
+defaults are unchanged. Tests: `packages/studio/test/runs.test.ts` (a fake ACP agent and a fake `Fb`
+over a real temp folder).
 
 ## 12a · Targets (Decided 2026-11-29)
 

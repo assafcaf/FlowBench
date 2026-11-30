@@ -1,0 +1,309 @@
+/**
+ * "Run this workflow" (design-2 §1.3): the browser sends the project's saved version; the server
+ * compiles it itself (core + KIT, the call the CLI and the Compile page make), checks the repo,
+ * dresses it, commits exactly what the dress touched, runs preflight and starts the run.
+ *
+ * `plan` writes nothing and answers the six stages. `launch` plans again, compares the token (so
+ * the files you confirmed are the files written), then does each stage, sending `launch` events.
+ */
+import { createHash } from 'node:crypto';
+import { basename } from 'node:path';
+import { LOCK_PATH, baseCopies, basePath, compile, lockChanged, planDress, planIsNoop, resolveTargets, validate } from '@flowbench/core';
+import { KIT } from '@flowbench/kit';
+import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
+import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
+import { commitPaths, gitInfo, type GitInfo } from './git.js';
+import { NEEDS_CLAUDE, RunError, type RunManager } from './manager.js';
+import type { LaunchPlan, LaunchStage, LaunchStep } from './types.js';
+
+export const COMPILER_VERSION = '0.1.0';
+export const PLAN_TTL_MS = 10 * 60_000;
+export const STAGES: readonly LaunchStage[] = ['compile', 'check', 'dress', 'commit', 'preflight', 'start'];
+const SHOWN = 3;
+const WRITES = new Set<DressAction>(['create', 'update', 'merge', 'delete', 'backup']);
+const PROJECT = /^[A-Za-z0-9_.-]{1,64}$/;
+const SLUG = /^[A-Za-z0-9_.-]{1,80}$/;
+
+/** `POST /runs/launch/plan` body. */
+export interface LaunchBody {
+  project: string;
+  workflow: string;
+  version: number;
+  doc: WorkflowFile;
+  folder: string;
+}
+
+/** The commit message, as `commitCommand` in apps/web/src/export/commands.ts words it. */
+export const commitMessage = (name: string, version: string, hash: string): string => `Dress with ${name} ${version} (#${hash.slice(0, 8)})`;
+
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
+const listed = (ps: string[]) => ps.slice(0, SHOWN).join(', ') + (ps.length > SHOWN ? `, and ${ps.length - SHOWN} more` : '');
+
+/** Throws 400 unless `b` is a plan body. */
+export function launchBody(b: Record<string, unknown>): LaunchBody {
+  const { project, workflow, version, doc, folder } = b;
+  if (typeof project !== 'string' || !PROJECT.test(project)) throw new RunError(400, 'Send the project id.');
+  if (typeof workflow !== 'string' || !SLUG.test(workflow)) throw new RunError(400, 'Send the workflow id.');
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) throw new RunError(400, 'Send the saved version number.');
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new RunError(400, 'Send the saved version (doc).');
+  if (typeof folder !== 'string' || !folder) throw new RunError(400, 'Pick a repository.');
+  return { project, workflow, version, doc: doc as WorkflowFile, folder };
+}
+
+/** Every path a dress with `lock` writes: the files it owns, its merges, .gitignore, .gitattributes, base copies and the lock. */
+export function ownedBy(lock: DressLock | undefined): (path: string) => boolean {
+  const own = new Set<string>([LOCK_PATH, ...(lock?.files ?? []).map((f) => f.path), ...(lock?.merges ?? []).map((m) => m.path)]);
+  if (lock?.settings) own.add(lock.settings.path);
+  if (lock?.claudeMd) own.add(lock.claudeMd.path);
+  if (lock?.gitignore?.added.length) own.add('.gitignore');
+  if (lock?.gitattributes?.added.length) own.add('.gitattributes');
+  return (p) => own.has(p) || p.startsWith('.flowbench/base/');
+}
+
+interface Analysis {
+  plan: LaunchPlan;
+  body: LaunchBody;
+  dir?: string;
+  tree?: FileTree;
+  snapshot?: TargetSnapshot;
+  dress?: DressPlan;
+  manifest?: Manifest;
+  /** The dress stage writes nothing. */
+  noop: boolean;
+  /** Paths a commit may take (applied files, base copies, the lock, owned dirty paths). */
+  candidates: string[];
+}
+
+export function createLauncher(runs: RunManager, o: { now?: () => number } = {}) {
+  const now = o.now ?? Date.now;
+  const plans = new Map<string, { body: LaunchBody; at: number }>();
+  const prune = () => {
+    for (const [k, v] of plans) if (now() - v.at > PLAN_TTL_MS) plans.delete(k);
+  };
+
+  function analyse(body: LaunchBody): Analysis {
+    const doc = body.doc;
+    const steps: LaunchStep[] = STAGES.map((stage) => ({ stage, state: 'todo', text: '' }));
+    const at = (s: LaunchStage) => steps[STAGES.indexOf(s)]!;
+    const fail = (s: LaunchStage, text: string, fix?: string, extra: Partial<LaunchStep> = {}) => Object.assign(at(s), { state: 'failed', text, ...(fix ? { fix } : {}), ...extra });
+    const v = `v${body.version}`;
+    const name = typeof doc.harness?.name === 'string' ? doc.harness.name : '';
+    const plan: LaunchPlan = {
+      token: '',
+      folder: body.folder,
+      folderName: basename(body.folder),
+      harness: { name, version: String(doc.harness?.version ?? ''), hash: '' },
+      command: '',
+      workflowName: doc.workflows?.find?.((w) => w.id === body.workflow)?.name ?? body.workflow,
+      inputs: [],
+      dress: 'new',
+      files: [],
+      steps,
+      ok: false,
+    };
+    const out: Analysis = { plan, body, noop: false, candidates: [] };
+    const finish = (g?: GitInfo, dress?: DressPlan): Analysis => {
+      plan.ok = !steps.some((s) => s.state === 'failed');
+      plan.token = createHash('sha256')
+        .update(JSON.stringify([plan.harness.hash, out.dir ?? body.folder, g?.head ?? '', g?.dirty ?? [], (dress?.steps ?? []).map((s) => `${s.action} ${s.path}`), plan.ok]))
+        .digest('hex');
+      return out;
+    };
+
+    /* 1 · Compile */
+    const errors = validate(doc).filter((d) => d.level === 'error');
+    if (errors.length) {
+      fail('compile', `${v} has errors`, 'Fix them, save a version, then Run.', { output: errors.map((e) => e.message).join('\n') });
+      return finish();
+    }
+    const targets = resolveTargets(doc).map((t) => t.id);
+    if (!targets.includes('claude')) {
+      fail('compile', 'Running from the app needs the Claude Code target.', 'Add it in Project settings.');
+      return finish();
+    }
+    const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets });
+    if (!res.ok || !res.tree || !res.manifest) {
+      fail('compile', `${v} has errors`, 'Fix them, save a version, then Run.', { output: res.diagnostics.filter((d) => d.level === 'error').map((e) => e.message).join('\n') });
+      return finish();
+    }
+    const tree = res.tree;
+    const m = res.manifest;
+    out.tree = tree;
+    out.manifest = m;
+    plan.harness.hash = tree.hash;
+    const wf = m.workflows.find((w) => w.id === body.workflow);
+    const entry = m.entries.find((e) => e.workflow === body.workflow);
+    if (!wf || !entry) {
+      fail('compile', wf ? 'The workflow has no Trigger with a command.' : `${v} has no workflow "${body.workflow}".`, 'Add a Trigger with a command, save a version, then Run.');
+      return finish();
+    }
+    plan.workflowName = wf.name;
+    plan.command = entry.command;
+    const trig = wf.steps.find((s) => s.id === entry.trigger);
+    plan.inputs = (trig?.outputs ?? []).map((p) => ({ port: p.port, ...(p.artifact ? { artifact: p.artifact } : {}), path: p.path ?? '', label: p.artifact ?? p.port }));
+    Object.assign(at('compile'), { state: 'done', text: `${v} compiles (#${tree.hash.slice(0, 8)})` });
+
+    /* 2 · Check */
+    const dir = runs.known(body.folder);
+    if (!dir) {
+      fail('check', 'That folder is not open to FlowBench.', 'Add a repo: start the app with FLOWBENCH_READ_DIRS including it.');
+      return finish();
+    }
+    out.dir = dir;
+    plan.folder = dir;
+    plan.folderName = basename(dir);
+    const g = gitInfo(dir);
+    if (g.branch) plan.branch = g.branch;
+    const snap = readTarget(dir, tree);
+    out.snapshot = snap;
+    const lock = snap.lock;
+    const same = lock?.harness.hash === tree.hash;
+    plan.dress = same ? 'same' : lock && lock.harness.name === name ? 'update' : 'new';
+    const owned = ownedBy(lock);
+    const recover = same && g.dirty.length > 0 && g.dirty.every(owned);
+    const open = runs.openIn(dir);
+    if (!g.repo) fail('check', 'Not a git repository', 'Run `git init` there, then Run again.');
+    else if (!g.branch) fail('check', 'No branch checked out', 'Check out a branch first, then Run again.');
+    else if (runs.isBusy(dir)) fail('check', `Another run is working in ${plan.folderName}`, 'Wait for it or stop it, then Run again.');
+    else if (open) fail('check', `Run ${open.runId} is not finished in ${plan.folderName}`, 'Finish or abandon it first: a new run would start on its branch.');
+    else if (lock && lock.harness.name !== name) fail('check', `Dressed with another harness "${lock.harness.name}"`, 'Remove it on Dress, then Run again.', { link: 'dress' });
+    else if (g.dirty.length && !recover) fail('check', `${plural(g.dirty.length, 'uncommitted change')} (${listed(g.dirty)})`, 'Commit or stash them (`git stash -u`), then Run again.');
+    else Object.assign(at('check'), { state: 'done', text: `${plan.folderName} · on ${g.branch} · ${recover ? 'harness files to commit' : 'clean'}` });
+    if (at('check').state === 'failed') return finish(g);
+
+    /* 3 · Dress */
+    const set = Object.fromEntries((doc.params ?? []).filter((p) => p.scope === 'target' && p.value !== undefined && p.value !== '').map((p) => [p.name, String(p.value)]));
+    const dp = planDress(tree, snap, { set });
+    out.dress = dp;
+    out.noop = same && planIsNoop(dp, snap, tree) && !hasLegacyBase(dir);
+    if (dp.summary.conflict > 0) {
+      fail('dress', `${plural(dp.summary.conflict, 'file')} conflict with yours`, 'Resolve them on Dress, then Run again.', { link: 'dress', output: dp.steps.filter((s) => s.action === 'conflict').map((s) => `${s.path}: ${s.reason}`).join('\n') });
+      return finish(g, dp);
+    }
+    if (dp.blockers.length) {
+      fail('dress', dp.blockers[0]!, 'Fix it on Dress, then Run again.', { link: 'dress', output: dp.blockers.join('\n') });
+      return finish(g, dp);
+    }
+    if (!out.noop) {
+      plan.files = dp.steps.filter((s) => WRITES.has(s.action)).map((s) => ({ path: s.path, action: s.action === 'backup' ? 'update' : (s.action as 'create' | 'update' | 'merge' | 'delete') }));
+      const b = baseCopies(tree, snap, dp);
+      out.candidates = [...plan.files.map((f) => f.path), ...Object.keys(b.write).map(basePath), ...b.remove.map(basePath), ...(lockChanged(dp, snap) ? [LOCK_PATH] : [])];
+      Object.assign(at('dress'), { state: 'todo', text: `Writes ${plural(plan.files.length, 'file')}` });
+    } else Object.assign(at('dress'), { state: 'skip', text: 'Already dressed with this harness · skipped' });
+    if (recover) out.candidates.push(...g.dirty);
+    out.candidates = [...new Set(out.candidates)].sort();
+
+    /* 4 · Commit */
+    if (out.candidates.length) {
+      plan.commit = { message: commitMessage(name, plan.harness.version, tree.hash), branch: g.branch!, paths: out.candidates };
+      Object.assign(at('commit'), { state: 'todo', text: `On ${g.branch}: ${plan.commit.message}` });
+    } else Object.assign(at('commit'), { state: 'skip', text: 'Skipped' });
+
+    /* 5 · Preflight, 6 · Start */
+    Object.assign(at('preflight'), { text: 'Checks the harness (PREFLIGHT OK)' });
+    if (!runs.agent().agent.runMeta) fail('start', NEEDS_CLAUDE, 'Choose Claude Code on Settings · Agent.');
+    else Object.assign(at('start'), { text: `Starts ${plan.command}` });
+    return finish(g, dp);
+  }
+
+  /** Dry run: writes nothing; the plan is kept for PLAN_TTL_MS under its token. */
+  function plan(b: Record<string, unknown>): LaunchPlan {
+    runs.init();
+    prune();
+    const body = launchBody(b);
+    const a = analyse(body);
+    plans.set(a.plan.token, { body, at: now() });
+    return a.plan;
+  }
+
+  async function launch(b: Record<string, unknown>): Promise<{ ok: true; rid: string } | { ok: false; error: string; steps: LaunchStep[] }> {
+    runs.init();
+    prune();
+    const token = typeof b.token === 'string' ? b.token : '';
+    const kept = plans.get(token);
+    if (!kept) throw new RunError(409, 'The plan is too old. Look again.');
+    const a = analyse(kept.body);
+    if (a.plan.token !== token) {
+      plans.set(a.plan.token, { body: kept.body, at: now() });
+      throw Object.assign(new RunError(409, 'The repo changed since you looked. Look again.'), { plan: a.plan });
+    }
+    const steps = a.plan.steps.map((s) => ({ ...s }));
+    const failed = (text: string) => ({ ok: false as const, error: text, steps });
+    if (!a.plan.ok) return failed(steps.find((s) => s.state === 'failed')!.text);
+    const command = typeof b.command === 'string' && b.command ? b.command : a.plan.command;
+    const entry = a.manifest!.entries.find((e) => e.workflow === kept.body.workflow && (e.command === command || e.command === `/${command.replace(/^\//, '')}`));
+    if (!entry) throw new RunError(400, `This workflow has no command ${command}.`);
+    const inputs = b.inputs && typeof b.inputs === 'object' && !Array.isArray(b.inputs) ? (b.inputs as Record<string, unknown>) : {};
+    const trig = a.manifest!.workflows.find((w) => w.id === entry.workflow)?.steps.find((s) => s.id === entry.trigger);
+    for (const p of trig?.outputs ?? []) {
+      const v = inputs[p.port];
+      if (typeof v !== 'string' || !v.trim()) throw new RunError(400, `Write the ${p.artifact ?? p.port} first.`);
+    }
+
+    const dir = a.dir!;
+    const set = (stage: LaunchStage, patch: Partial<LaunchStep>) => {
+      const s = steps[STAGES.indexOf(stage)]!;
+      Object.assign(s, patch);
+      runs.broadcast({ type: 'launch', token, step: { ...s } });
+    };
+    const stop = (stage: LaunchStage, text: string, fix?: string, output?: string) => {
+      set(stage, { state: 'failed', text, ...(fix ? { fix } : {}), ...(output ? { output } : {}) });
+      return failed(text);
+    };
+    set('compile', {});
+    set('check', {});
+    const release = runs.hold(dir);
+    try {
+      /* Dress */
+      if (steps[2]!.state === 'skip') set('dress', {});
+      else {
+        set('dress', { state: 'running' });
+        try {
+          applyPlan(dir, a.dress!, a.snapshot!, a.tree);
+        } catch (e) {
+          return stop('dress', 'The files could not be written', 'Look at Dress, then Run again.', (e as Error).message);
+        }
+        set('dress', { state: 'done', text: `Wrote ${plural(a.plan.files.length, 'file')}` });
+      }
+      /* Commit: what the dress wrote and git sees as changed, nothing else */
+      if (a.plan.commit) {
+        set('commit', { state: 'running' });
+        const want = new Set(a.candidates);
+        const paths = gitInfo(dir).dirty.filter((p) => want.has(p) || a.candidates.some((c) => p.startsWith(`${c}/`)));
+        if (paths.length) {
+          const r = commitPaths(dir, paths, a.plan.commit.message);
+          if (r.code !== 0) {
+            const msg = (r.stderr || r.stdout).trim().split('\n').filter(Boolean).at(-1) ?? 'git commit failed';
+            const who = /user\.(name|email)|tell me who you are|identity/i.test(r.stderr + r.stdout);
+            return stop('commit', msg, who ? 'Set `git user.name` and `user.email`, then Run again.' : 'Fix what git says, then Run again.', (r.stderr + r.stdout).trim());
+          }
+        }
+        set('commit', { state: 'done' });
+      } else set('commit', {});
+      /* Preflight */
+      set('preflight', { state: 'running' });
+      const pre = await runs.fb(dir, ['preflight']);
+      const lines = pre.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      if (lines.at(-1) !== 'PREFLIGHT OK') return stop('preflight', 'The harness check failed', 'Fix what it names, then Run again.', (pre.stdout + pre.stderr).trim());
+      set('preflight', { state: 'done', text: 'PREFLIGHT OK' });
+      /* Start */
+      set('start', { state: 'running' });
+      let rid: string;
+      try {
+        rid = await runs.start(dir, entry.command, inputs, { project: kept.body.project, version: kept.body.version, harnessHash: a.tree!.hash, preflighted: true, held: true });
+      } catch (e) {
+        return stop('start', (e as Error).message, undefined, (e as RunError).output);
+      }
+      set('start', { state: 'done', text: `Run ${rid.slice(7)} started` });
+      plans.delete(token);
+      runs.recents?.addRecent(kept.body.project, dir);
+      return { ok: true, rid };
+    } finally {
+      release();
+    }
+  }
+
+  return { plan, launch };
+}
+
+export type Launcher = ReturnType<typeof createLauncher>;

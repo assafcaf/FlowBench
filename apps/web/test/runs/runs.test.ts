@@ -1,0 +1,506 @@
+/**
+ * Runs screens (design §4, §6 Web): routes, the state words, the notification plan, the store
+ * reducer, the needs-you card's view model, and the list's one line. Fixtures follow §3.3.
+ */
+import { describe, expect, it } from 'vitest';
+import { href, inProject, isEditable, parseLocation, parseRoute, runHref, runsHref } from '../../src/store/route';
+import { RUN_STATE, STEP_STATUS, duration, stepWord, triesWord } from '../../src/runs/words';
+import { createNotifier, endPlan, notifyPlan, openHref, type Where } from '../../src/runs/notify';
+import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, projectOpen, projectRuns, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
+import { FOLD_LINES, SAY_WHAT, cardView, checkAnswer, inlinePath, isLong, pastOf } from '../../src/runs/NeedsCard';
+import { readyRows, rowLine, workflowsOf } from '../../src/runs/RunsPage';
+import type { WorkflowFile } from '@flowbench/schema';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { stepTime } from '../../src/runs/RunPage';
+import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
+import { abandonRun, answerItem, launch, listFolders, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
+import { exampleDoc } from '../../src/store/persist';
+import { runsBusy } from '../../vite.config';
+
+const summary = (o: Partial<RunSummary> = {}): RunSummary => ({
+  rid: 'a1b2c3-feature-1',
+  runId: 'feature-1',
+  folder: '/w/flowbench',
+  folderName: 'flowbench',
+  command: '/feature',
+  workflow: 'Feature',
+  workflowId: 'main',
+  state: 'running',
+  startedAt: '2026-11-30T07:00:00Z',
+  open: 0,
+  ...o,
+});
+
+const gate = (o: Partial<NeedsItem> = {}): NeedsItem => ({
+  id: 'a1b2c3-feature-1:gate:main.approve-design:2026-11-30T07:40:00Z',
+  rid: 'a1b2c3-feature-1',
+  kind: 'gate',
+  key: 'main.approve-design',
+  step: 'Approve design',
+  asks: 'tech-lead',
+  question: 'Build this design?',
+  answers: [
+    { id: 'approve', label: 'Approve', consequence: 'On to Implement' },
+    { id: 'reject', label: 'Reject', needsComment: true, consequence: 'Back to Design · try 2 of 3' },
+  ],
+  show: [{ path: '.work/runs/feature-1/design.md', name: 'design.md' }],
+  since: '2026-11-30T07:40:00Z',
+  ...o,
+});
+
+describe('routes', () => {
+  it('runs live in the project: #/p/<project>/runs and #/p/<project>/runs/<rid>', () => {
+    expect(parseLocation('#/p/demo/runs')).toEqual({ project: 'demo', route: { screen: 'runs' } });
+    expect(parseLocation('#/p/demo/runs/a1b2c3-feature-1')).toEqual({ project: 'demo', route: { screen: 'run', rid: 'a1b2c3-feature-1' } });
+    expect(href({ screen: 'runs' }, 'demo')).toBe('#/p/demo/runs');
+    expect(href({ screen: 'run', rid: 'a b' }, 'demo')).toBe('#/p/demo/runs/a%20b');
+    expect(runHref('r1', 'other')).toBe('#/p/other/runs/r1');
+    expect(runsHref('demo')).toBe('#/p/demo/runs');
+    expect(parseLocation(runHref('a b', 'demo')).route).toEqual({ screen: 'run', rid: 'a b' });
+    expect(inProject({ screen: 'runs' })).toBe(true);
+    expect(inProject({ screen: 'run', rid: 'x' })).toBe(true);
+    expect(isEditable({ screen: 'runs' })).toBe(false);
+    expect(isEditable({ screen: 'run', rid: 'x' })).toBe(false);
+  });
+  it('the old unscoped links still parse (the app rewrites them into a project); extra segments are not found', () => {
+    expect(parseLocation('#/runs')).toEqual({ project: null, route: { screen: 'runs' } });
+    expect(parseLocation('#/runs/a1b2c3-feature-1')).toEqual({ project: null, route: { screen: 'run', rid: 'a1b2c3-feature-1' } });
+    // the unscoped form is written only when no project is known
+    expect(href({ screen: 'runs' }, '')).toBe('#/runs');
+    expect(href({ screen: 'run', rid: 'r' }, '')).toBe('#/runs/r');
+    expect(parseRoute('#/runs/x/y').screen).toBe('notfound');
+    expect(parseLocation('#/p/demo/runs/x/y').route).toEqual({ screen: 'notfound', path: 'runs/x/y', scoped: true });
+  });
+});
+
+describe('words', () => {
+  it('every run state and step status is a glyph and a word', () => {
+    const states: RunState[] = ['running', 'needs-you', 'stopped', 'done', 'failed', 'abandoned'];
+    expect(states.map((s) => RUN_STATE[s].word)).toEqual(['Running', 'Needs you', 'Stopped', 'Done', 'Failed', 'Abandoned']);
+    expect(states.map((s) => RUN_STATE[s].icon)).toEqual(['running', 'message', 'stop', 'check', 'error', 'blocked']);
+    const statuses: StepStatus[] = ['start', 'done', 'failed', 'rejected', 'blocked', 'skip'];
+    for (const s of statuses) expect(STEP_STATUS[s].word && STEP_STATUS[s].icon).toBeTruthy();
+    expect(statuses.map((s) => STEP_STATUS[s].word)).toEqual(['Running', 'Done', 'Failed', 'Rejected', 'Blocked', 'Skipped']);
+    expect(stepWord({}).word).toBe('Not started');
+    expect(triesWord({ k: 2, max: 3 })).toBe('try 2 of 3');
+  });
+  it('durations read plainly', () => {
+    expect(duration(4000)).toBe('4 s');
+    expect(duration(12 * 60000)).toBe('12 min');
+    expect(duration(64 * 60000)).toBe('1 h 4 min');
+  });
+  it('a step time says running while it runs', () => {
+    const now = Date.parse('2026-11-30T07:13:00Z');
+    expect(stepTime({ key: 'k', name: 'n', kind: 'agent', depth: 0, status: 'start', startedAt: '2026-11-30T07:10:00Z' }, now)).toBe('running 3 min');
+    expect(stepTime({ key: 'k', name: 'n', kind: 'agent', depth: 0, status: 'done', startedAt: '2026-11-30T07:00:00Z', endedAt: '2026-11-30T07:05:00Z' }, now)).toBe('5 min');
+    expect(stepTime({ key: 'k', name: 'n', kind: 'agent', depth: 0 }, now)).toBe('');
+  });
+  it('a step with an open wait reads Needs you, with the needs glyph, whatever its status', () => {
+    const now = Date.parse('2026-11-30T07:13:00Z');
+    expect(stepWord({ waiting: true })).toEqual(RUN_STATE['needs-you']);
+    expect(stepWord({ status: 'start', waiting: true }).word).toBe('Needs you');
+    expect(stepWord({ status: 'start', waiting: true }).icon).toBe('message');
+    expect(stepTime({ key: 'k', name: 'n', kind: 'gate', depth: 0, status: 'start', waiting: true, startedAt: '2026-11-30T07:10:00Z' }, now)).toBe('waiting 3 min');
+  });
+});
+
+describe('notifyPlan', () => {
+  const w = (o: Partial<Where>): Where => ({ visible: true, onThatRun: false, permission: 'default', ...o });
+  it('on the run: nothing; visible elsewhere: a toast', () => {
+    expect(notifyPlan(gate(), w({ onThatRun: true }))).toBe('none');
+    expect(notifyPlan(gate(), w({}))).toBe('toast');
+  });
+  it('hidden: a system notification only with permission', () => {
+    expect(notifyPlan(gate(), w({ visible: false, permission: 'granted' }))).toBe('system');
+    expect(notifyPlan(gate(), w({ visible: false, permission: 'denied' }))).toBe('toast');
+    expect(notifyPlan(gate(), w({ visible: false, permission: 'default' }))).toBe('toast');
+  });
+  it('an answered or expired item never notifies', () => {
+    expect(notifyPlan(gate({ answered: { answer: 'approve', label: 'Approve', at: 'x', by: 'you' } }), w({ visible: false, permission: 'granted' }))).toBe('none');
+    expect(notifyPlan(gate({ expired: true }), w({}))).toBe('none');
+  });
+  it('done, failed and abandoned: a passive toast only off the run', () => {
+    for (const s of ['done', 'failed', 'abandoned'] as const) {
+      expect(endPlan(s, { onThatRun: false })).toBe('toast');
+      expect(endPlan(s, { onThatRun: true })).toBe('none');
+    }
+    expect(endPlan('running', { onThatRun: false })).toBe('none');
+    expect(endPlan('stopped', { onThatRun: false })).toBe('none');
+  });
+});
+
+describe('notifier', () => {
+  it('notifies a new open item once, never a step change; closes it when answered', async () => {
+    const toasts: string[] = [];
+    const closed: string[] = [];
+    let items = [gate()];
+    let visible = true;
+    const n = createNotifier({
+      where: () => ({ visible, onThatRun: false, permission: 'granted' }),
+      toast: (t) => toasts.push(t),
+      open: () => undefined,
+      items: async () => items,
+      system: (_t, _b, tag) => () => closed.push(tag),
+    });
+    // a step change (same open count) says nothing
+    await n.summary(summary(), summary({ current: 'Implement' }));
+    expect(toasts).toEqual([]);
+    await n.summary(summary(), summary({ state: 'needs-you', open: 1 }));
+    expect(toasts).toEqual(['Feature needs you: Build this design?']);
+    // the same item again: not news
+    await n.summary(summary({ open: 0 }), summary({ state: 'needs-you', open: 1 }));
+    expect(toasts.length).toBe(1);
+    // hidden, a second item: a system notification, closed once it is answered
+    visible = false;
+    const second = gate({ id: 'second', question: 'Ship it?' });
+    items = [second, gate()];
+    await n.summary(summary({ open: 1 }), summary({ state: 'needs-you', open: 2 }));
+    expect(closed).toEqual([]);
+    items = [{ ...second, answered: { answer: 'approve', label: 'Approve', at: 'x', by: 'you' } }, gate()];
+    await n.summary(summary({ open: 2 }), summary({ state: 'running', open: 1 }));
+    expect(closed).toEqual(['second']);
+  });
+  it('a run that ends toasts when you are elsewhere', async () => {
+    const toasts: string[] = [];
+    const n = createNotifier({ where: () => ({ visible: true, onThatRun: false, permission: 'default' }), toast: (t) => toasts.push(t), open: () => undefined, items: async () => [] });
+    await n.summary(summary(), summary({ state: 'done' }));
+    expect(toasts).toEqual(['Feature · flowbench: Done']);
+  });
+});
+
+describe('notification Open', () => {
+  it('goes to the run in its own project; a run from before projects, or of a project not here, opens in the open one', () => {
+    expect(openHref({ rid: 'r1', project: 'other' })).toBe('#/p/other/runs/r1');
+    expect(openHref({ rid: 'r1', project: 'gone' }, (p) => p !== 'gone')).toBe(runHref('r1'));
+    expect(openHref({ rid: 'r1' })).toBe(runHref('r1'));
+  });
+  it('the notifier opens with the run’s project', async () => {
+    const opened: Array<[string, string | undefined]> = [];
+    const toasts: Array<() => void> = [];
+    const n = createNotifier({ where: () => ({ visible: true, onThatRun: false, permission: 'default' }), toast: (_t, open) => open && toasts.push(open), open: (rid, p) => opened.push([rid, p]), items: async () => [gate()] });
+    await n.summary(summary({ project: 'other' }), summary({ project: 'other', state: 'needs-you', open: 1 }));
+    toasts[0]!();
+    expect(opened).toEqual([['a1b2c3-feature-1', 'other']]);
+  });
+});
+
+describe('runs in a project', () => {
+  const runs = [summary({ rid: 'a', project: 'p1', open: 1 }), summary({ rid: 'b', project: 'p2', open: 2 }), summary({ rid: 'c', open: 1 }), summary({ rid: 'd', project: 'p1', open: 0 })];
+  it('a project lists its own runs, and the ones from before projects apart', () => {
+    const { mine, before } = projectRuns(runs, 'p1');
+    expect(mine.map((r) => r.rid)).toEqual(['a', 'd']);
+    expect(before.map((r) => r.rid)).toEqual(['c']);
+  });
+  it('the Runs badge counts that project’s open items (and the ones from before projects)', () => {
+    expect(projectOpen(runs, 'p1')).toBe(2);
+    expect(projectOpen(runs, 'p2')).toBe(3);
+    expect(projectOpen(runs, 'p3')).toBe(1);
+  });
+  it('the project switcher says "n need you" per project', () => {
+    expect([...openByProject(runs)]).toEqual([
+      ['p1', 1],
+      ['p2', 2],
+    ]);
+    expect(needWord(1)).toBe('1 needs you');
+    expect(needWord(3)).toBe('3 need you');
+  });
+  it('the workflow filter lists each workflow once', () => {
+    expect(workflowsOf([summary(), summary({ rid: 'x', workflowId: 'hotfix', workflow: 'Hotfix' }), summary({ rid: 'y' })])).toEqual([
+      { id: 'main', name: 'Feature' },
+      { id: 'hotfix', name: 'Hotfix' },
+    ]);
+  });
+});
+
+describe('store', () => {
+  it('a summary event adds or replaces the run, newest first', () => {
+    let s = initialRuns();
+    s = reduceRuns(s, { type: 'summary', run: summary() });
+    s = reduceRuns(s, { type: 'summary', run: summary({ rid: 'new', startedAt: '2026-11-30T08:00:00Z' }) });
+    expect(s.runs.map((r) => r.rid)).toEqual(['new', 'a1b2c3-feature-1']);
+    s = reduceRuns(s, { type: 'summary', run: summary({ state: 'needs-you', open: 2 }) });
+    expect(s.runs.find((r) => r.rid === 'a1b2c3-feature-1')?.state).toBe('needs-you');
+    expect(s.runs.length).toBe(2);
+    expect(openCount(s.runs)).toBe(2);
+    expect(listOrder(s.runs)[0]!.rid).toBe('a1b2c3-feature-1');
+  });
+  it('a line event appends to the open run page only', () => {
+    const line = { at: '2026-11-30T07:05:00Z', kind: 'text' as const, text: 'Hello' };
+    let s: RunsState = { ...initialRuns(), view: { rid: 'r', lines: [] } };
+    s = reduceRuns(s, { type: 'line', rid: 'other', line });
+    expect(s.view?.lines).toEqual([]);
+    s = reduceRuns(s, { type: 'line', rid: 'r', line });
+    expect(s.view?.lines).toEqual([line]);
+    expect(s.view?.lastEventAt).toBe(line.at);
+  });
+  it('a summary for the open run updates its view; the title follows', () => {
+    const run: RunView = { ...summary(), steps: [], items: [], files: [] };
+    let s: RunsState = { ...initialRuns(), view: { rid: run.rid, run, lines: [] } };
+    s = reduceRuns(s, { type: 'summary', run: summary({ state: 'stopped' }) });
+    expect(s.view?.run?.state).toBe('stopped');
+    expect(runTitle(s, run.rid)).toBe('Feature · flowbench');
+    expect(runTitle(initialRuns(), 'unknown')).toBe('unknown');
+  });
+  it('a summary with no open items drops its kept items', () => {
+    let s: RunsState = { ...initialRuns(), items: { [summary().rid]: [gate()] } };
+    s = reduceRuns(s, { type: 'summary', run: summary({ open: 0 }) });
+    expect(s.items).toEqual({});
+  });
+  it('launch events keep the newest step of each stage, in stage order, per token', () => {
+    let s = initialRuns();
+    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'dress', state: 'running', text: 'Writes 14 files' } });
+    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'compile', state: 'done', text: 'v4 compiles' } });
+    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'dress', state: 'done', text: 'Wrote 14 files' } });
+    expect(s.launches.t!.map((x) => `${x.stage}:${x.state}`)).toEqual(['compile:done', 'dress:done']);
+    expect(mergeStep(undefined, { stage: 'start', state: 'todo', text: '' }).length).toBe(1);
+    expect(parseEvent(JSON.stringify({ type: 'launch', token: 't', step: { stage: 'check', state: 'done', text: 'clean' } }))?.type).toBe('launch');
+  });
+  it('parses stream data and ignores anything else', () => {
+    expect(parseEvent(JSON.stringify({ type: 'summary', run: summary() }))?.type).toBe('summary');
+    expect(parseEvent(JSON.stringify({ type: 'line', rid: 'r', line: { at: 'x', kind: 'text', text: 't' } }))?.type).toBe('line');
+    expect(parseEvent('not json')).toBeUndefined();
+    expect(parseEvent('{"type":"other"}')).toBeUndefined();
+  });
+});
+
+describe('NeedsCard view', () => {
+  const now = Date.parse('2026-11-30T07:52:00Z');
+  it('an open gate: who asks, its answers, a comment field, the advancing one primary', () => {
+    const v = cardView(gate(), now);
+    expect(v.open).toBe(true);
+    expect(v.head).toBe('Approve design · asks tech-lead');
+    expect(v.buttons.map((b) => [b.label, b.primary])).toEqual([
+      ['Approve', true],
+      ['Reject', false],
+    ]);
+    expect(v.comment).toBe(true);
+  });
+  it('one primary per view: a card that is not the first has no primary', () => {
+    expect(cardView(gate(), now, false).buttons.some((b) => b.primary)).toBe(false);
+  });
+  it('evidence: the first file inline, a folder by its first file, folded past 20 lines', () => {
+    expect(inlinePath('a/design.md', { dir: false, text: '# x' })).toBe('a/design.md');
+    expect(inlinePath('a/changes', { dir: true, files: [{ path: 'a/changes/1.md', size: 3, mtime: '' }] })).toBe('a/changes/1.md');
+    expect(inlinePath('a/changes', { dir: true, files: [] })).toBeUndefined();
+    expect(isLong(Array(FOLD_LINES).fill('l').join('\n') + '\n')).toBe(false);
+    expect(isLong(Array(FOLD_LINES + 1).fill('l').join('\n'))).toBe(true);
+  });
+  it('a required comment: pressing without one asks for it', () => {
+    expect(checkAnswer({ needsComment: true }, '  ')).toBe(SAY_WHAT);
+    expect(checkAnswer({ needsComment: true }, 'tighten §3')).toBeUndefined();
+    expect(checkAnswer({}, '')).toBeUndefined();
+  });
+  it('after an answer: one line, no buttons', () => {
+    const at = new Date('2026-11-30T07:45:00Z');
+    const v = cardView(gate({ answered: { answer: 'approve', label: 'Approve', comment: 'looks good', at: at.toISOString(), by: 'you' } }), now);
+    expect(v.open).toBe(false);
+    expect(v.buttons).toEqual([]);
+    expect(v.outcome).toMatch(/^Approved by you · \d\d:\d\d · ‘looks good’$/);
+    expect(cardView(gate({ answered: { answer: 'approve', label: 'approve', at: at.toISOString(), by: 'elsewhere' } }), now).outcome).toBe('Answered elsewhere · approve');
+    expect(cardView(gate({ kind: 'permission', expired: true }), now).outcome).toMatch(/^Expired/);
+  });
+  it('a halt: Retry primary, Abandon… danger and asked for in its own confirm', () => {
+    const halt = gate({
+      kind: 'halt',
+      asks: undefined,
+      question: 'Tests failed three times',
+      answers: [
+        { id: 'retry', label: 'Retry', consequence: 'Retry: runs Implement again' },
+        { id: 'abandon', label: 'Abandon…', needsComment: true, consequence: 'Abandon: ends the run for good' },
+      ],
+      show: [],
+    });
+    const v = cardView(halt, now);
+    expect(v.head).toBe('Approve design halted');
+    expect(v.buttons.map((b) => [b.id, b.primary, b.danger])).toEqual([
+      ['retry', true, false],
+      ['abandon', false, true],
+    ]);
+    expect(v.comment).toBe(false);
+  });
+  it('a permission keeps the agent’s option names; reject is never the primary', () => {
+    const p = gate({
+      kind: 'permission',
+      step: undefined,
+      asks: undefined,
+      answers: [
+        { id: 'r', label: 'Reject', kind: 'reject_once' },
+        { id: 'a', label: 'Always allow Bash(npm test:*)', kind: 'allow_always' },
+      ],
+    });
+    const v = cardView(p, now);
+    expect(v.head).toBe('Permission');
+    expect(v.buttons.find((b) => b.primary)?.label).toBe('Always allow Bash(npm test:*)');
+    expect(v.comment).toBe(false);
+  });
+  it('past tense of answer words', () => {
+    expect(pastOf('Approve')).toBe('Approved');
+    expect(pastOf('Reject')).toBe('Rejected');
+    expect(pastOf('Retry')).toBe('Retried');
+    expect(pastOf('Send')).toBe('Sent');
+    expect(pastOf('Abandon…')).toBe('Abandoned');
+  });
+});
+
+describe('runs list and start dialog', () => {
+  it('a row says the question when it needs you, else where it is or how it ended', () => {
+    expect(rowLine(summary({ state: 'needs-you', open: 1 }), [gate()])).toBe('Approve design: Build this design?');
+    expect(rowLine(summary({ current: 'Implement' }), undefined)).toBe('At Implement');
+    expect(rowLine(summary({ state: 'stopped', note: 'Interrupted when the server stopped' }), undefined)).toBe('Interrupted when the server stopped');
+    expect(rowLine(summary({ state: 'done' }), undefined)).toBe('');
+  });
+});
+
+const step = (stage: LaunchStep['stage'], state: LaunchStep['state'], text = ''): LaunchStep => ({ stage, state, text });
+const plan = (o: Partial<LaunchPlan> = {}): LaunchPlan => ({
+  token: 't1',
+  folder: '/w/app',
+  folderName: 'app',
+  branch: 'main',
+  harness: { name: 'feature', version: '0.1.0', hash: 'ef3671c8aa' },
+  command: '/feature',
+  workflowName: 'Feature',
+  inputs: [],
+  dress: 'new',
+  files: [{ path: '.claude/agents/a.md', action: 'create' }],
+  commit: { message: 'Dress with feature 0.1.0 (#ef3671c8)', branch: 'main', paths: ['.claude/agents/a.md', '.flowbench/lock.json'] },
+  steps: [step('compile', 'done'), step('check', 'done'), step('dress', 'todo'), step('commit', 'todo'), step('preflight', 'todo'), step('start', 'todo')],
+  ok: true,
+  ...o,
+});
+
+describe('Run button', () => {
+  const doc = exampleDoc();
+  const v = { n: 4, doc };
+  it('runs the saved version; says why it cannot, in words', () => {
+    expect(runBlocker({ version: v, workflow: doc.root })).toBeUndefined();
+    expect(runBlocker({ offline: true, version: v, workflow: doc.root })).toBe('Runs need the local app (npm run dev)');
+    expect(runBlocker({ workflow: doc.root })).toBe('Save a version to run it');
+    const sub = doc.workflows.find((w) => w.steps.some((s) => s.kind === 'trigger' && s.on === 'called'));
+    expect(sub).toBeDefined();
+    expect(runBlocker({ version: v, workflow: sub!.id })).toBe('Add a Trigger to run it');
+    const broken = structuredClone(doc);
+    broken.workflows.find((w) => w.id === doc.root)!.connections = [];
+    expect(runBlocker({ version: { n: 4, doc: broken }, workflow: doc.root })).toBe('v4 has errors. Fix them and save a version');
+  });
+  it('with a draft open, the tooltip says the draft is not in it', () => {
+    expect(runButtonTitle(4, undefined)).toBe('Runs v4, the saved version');
+    expect(runButtonTitle(4, 3)).toBe("Runs v4, the saved version. Your draft's 3 changes are not in it.");
+    expect(runButtonTitle(4, 1)).toBe("Runs v4, the saved version. Your draft's 1 change is not in it.");
+  });
+  it('the commands are the workflow’s started Triggers', () => {
+    const c = commandsOf(doc, doc.root);
+    expect(c.length).toBeGreaterThan(0);
+    expect(c[0]!.command.startsWith('/')).toBe(true);
+  });
+});
+
+describe('Run dialog', () => {
+  it('the primary says what will happen: new, update, same, uncommitted, failed', () => {
+    expect(primaryLabel(plan())).toBe('Dress, commit and run');
+    expect(primaryLabel(plan({ dress: 'update' }))).toBe('Dress, commit and run');
+    expect(primaryLabel(plan({ dress: 'same', files: [] }))).toBe('Commit and run');
+    const { commit: _c, ...same } = plan({ dress: 'same', files: [] });
+    expect(primaryLabel(same)).toBe('Run');
+    expect(primaryLabel(plan({ ok: false }))).toBe('Look again');
+    expect(primaryLabel(undefined)).toBe('Look again');
+  });
+  it('lists 8 files, the rest under "and n more"; each with its action word', () => {
+    const files = Array.from({ length: 14 }, (_, i) => i);
+    expect(fileFold(files).shown.length).toBe(8);
+    expect(fileFold(files).more.length).toBe(6);
+    expect(fileFold(files.slice(0, 8)).more).toEqual([]);
+    expect(Object.values(ACTION_WORD)).toEqual(['New', 'Changed', 'Merged', 'Removed']);
+    // the lock and the base copies the commit also holds are folded under the commit
+    expect(commitExtra(plan())).toEqual(['.flowbench/lock.json']);
+  });
+  it('a repo row has one state; the two that cannot run cannot be picked', () => {
+    const f = (o: Partial<RunFolder>): RunFolder => ({ path: '/w/a', name: 'a', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 }, ...o });
+    const h = { name: 'feature', hash: 'abc' };
+    expect(folderState(f({}), h)).toEqual({ icon: 'add', text: 'Not dressed · will dress', ok: true });
+    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' } }), h)).toMatchObject({ icon: 'check', text: 'Dressed with this harness', ok: true });
+    expect(folderState(f({ harness: { name: 'feature', version: '0.0.9', hash: 'old' } }), h)).toMatchObject({ text: 'Dressed with 0.0.9 · will update', ok: true });
+    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you' } }), h)).toMatchObject({ ok: false, text: expect.stringContaining('Run r1 isn\'t finished') });
+    expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository · fix: run git init there' });
+    expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x” · fix: remove it on Dress' });
+    // dirty files are not a row state (Check names them)
+    expect(folderState(f({ git: { repo: true, branch: 'main', dirty: 3 } }), h).ok).toBe(true);
+    const order = folderOrder([f({ name: 'c' }), f({ name: 'b', git: { repo: false, dirty: 0 } }), f({ name: 'a' }), f({ name: 'z', recent: true })], (x) => folderState(x, h).ok);
+    expect(order.map((x) => x.name)).toEqual(['z', 'a', 'c', 'b']);
+  });
+  it('while it runs: the stream replaces the plan’s rows; one row runs at a time', () => {
+    const p = plan().steps;
+    expect(liveSteps(p, undefined).map((s) => s.state)).toEqual(['running', 'todo', 'todo', 'todo', 'todo', 'todo']);
+    const heard = [step('compile', 'done'), step('check', 'done'), step('dress', 'skip')];
+    expect(liveSteps(p, heard).map((s) => s.state)).toEqual(['done', 'done', 'skip', 'running', 'todo', 'todo']);
+    expect(liveSteps(p, [step('compile', 'done'), step('check', 'failed')]).map((s) => s.state)).toEqual(['done', 'failed', 'todo', 'todo', 'todo', 'todo']);
+  });
+});
+
+describe('run files', () => {
+  const res = (body: string, type: string, status = 200) => async () => new Response(body, { status, headers: { 'content-type': type } });
+  it('a file comes back as text, a folder as its files (branching on the content type)', async () => {
+    expect(await readRunFile('r', 'a.json', res('{"ok":true,"dir":true}', 'text/plain; charset=utf-8'))).toEqual({ dir: false, text: '{"ok":true,"dir":true}' });
+    const files = [{ path: '.work/runs/x/changes/change-1.md', size: 12, mtime: '2026-11-30T07:00:00Z' }];
+    expect(await readRunFile('r', '.work/runs/x/changes', res(JSON.stringify({ ok: true, dir: true, files }), 'application/json'))).toEqual({ dir: true, files });
+  });
+  it('an error says the server’s words', async () => {
+    await expect(readRunFile('r', 'nope', res('{"ok":false,"error":"There is no such file."}', 'application/json', 404))).rejects.toThrow('There is no such file.');
+  });
+  it('every POST says it is JSON', async () => {
+    const seen: Array<string | null> = [];
+    const f = (async (_u: string, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get('content-type'));
+      return new Response('{"ok":true,"rid":"r"}', { headers: { 'content-type': 'application/json' } });
+    }) as typeof fetch;
+    await planLaunch({ project: 'p1', workflow: 'main', version: 4, doc: {}, folder: '/w' }, f).catch(() => undefined);
+    await launch({ token: 't', inputs: {} }, f);
+    await answerItem('r', { item: 'i', answer: 'approve' }, f);
+    await stopRun('r', f);
+    await resumeRun('r', f);
+    await abandonRun('r', 'why', f);
+    expect(seen).toEqual(Array(6).fill('application/json'));
+  });
+  it('the list and the folders ask for the project; a launch that the repo outran answers a new plan', async () => {
+    const urls: string[] = [];
+    const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const f = (async (u: string) => {
+      urls.push(u);
+      return ok(u.endsWith('/folders?project=p%201') ? { ok: true, folders: [] } : { ok: true, runs: [] });
+    }) as typeof fetch;
+    await listRuns('p 1', f);
+    await listFolders('p 1', f);
+    expect(urls.map((u) => u.replace(/^.*\/runs/, ''))).toEqual(['?project=p%201', '/folders?project=p%201']);
+    const again = plan({ token: 't2' });
+    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again }, 409)) as typeof fetch)).toEqual({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again });
+    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'x', steps: [step('commit', 'failed', 'no user')] })) as typeof fetch)).toMatchObject({ ok: false, steps: [{ stage: 'commit' }] });
+    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: true, rid: 'r9' })) as typeof fetch)).toEqual({ ok: true, rid: 'r9' });
+  });
+});
+
+describe('vite reload guard', () => {
+  it('a run turn in flight keeps the studio module loaded', () => {
+    const g = globalThis as { __flowbenchBusy?: number };
+    delete g.__flowbenchBusy;
+    expect(runsBusy()).toBe(false);
+    g.__flowbenchBusy = 1;
+    expect(runsBusy()).toBe(true);
+    g.__flowbenchBusy = 0;
+    expect(runsBusy()).toBe(false);
+    delete g.__flowbenchBusy;
+  });
+});
+
+describe('Ready to run', () => {
+  const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
+  const wf = doc.workflows[0]!.id;
+  const folder = (o: Partial<RunFolder>): RunFolder => ({ path: '/r', name: 'r', dressed: true, harness: { name: doc.harness.name, version: '0.1.0' }, commands: [{ command: '/go', skill: 'go-run', workflow: wf, workflowName: 'Go', inputs: [] }], git: { repo: true, branch: 'main', dirty: 0 }, ...o });
+  it('lists each command of a repo dressed with this harness, and nothing else', () => {
+    expect(readyRows([folder({})], doc).map((r) => [r.folder.name, r.command, r.workflow])).toEqual([['r', '/go', wf]]);
+    expect(readyRows([folder({ dressed: false, harness: undefined })], doc)).toEqual([]);
+    expect(readyRows([folder({ harness: { name: 'other', version: '1' } })], doc)).toEqual([]);
+    expect(readyRows([folder({ commands: [{ command: '/x', skill: 'x', workflow: 'gone', workflowName: 'Gone', inputs: [] }] })], doc)).toEqual([]);
+    expect(readyRows([folder({})], undefined)).toEqual([]);
+  });
+});

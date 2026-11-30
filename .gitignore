@@ -8,4 +8,6 @@ test-results/
 .DS_Store
 *.log
 .demo/
-.flowbench/
+.flowbench/chat/
+.flowbench/config.json
+.flowbench/runs/

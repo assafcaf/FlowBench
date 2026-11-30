@@ -1,0 +1,62 @@
+/* Run a workflow (RunDialog.tsx): the repository picker, the six stages, the one confirm. Tokens only. */
+.fb-launch { width: 600px; }
+.fb-launch > header h2 { display: flex; align-items: baseline; gap: var(--sp-2); }
+.fb-launch > header h2 .x-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.fb-launch .x-quiet { color: var(--fg-2); margin: 0; }
+/* the body scrolls as one: its parts keep their height */
+.fb-launch > .x-body > * { flex: none; }
+
+/* repositories: one row each, name left, its one state (glyph + words) right */
+.fb-launch .x-folders { display: flex; flex-direction: column; max-height: 232px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
+.fb-launch .x-folder { display: flex; align-items: center; gap: var(--sp-3); min-height: var(--h-lg); padding: var(--sp-2) var(--sp-3); border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
+.fb-launch .x-folder + .x-folder { border-top: 1px solid var(--line); }
+.fb-launch .x-folder:hover:not(:disabled) { background: var(--bg-hover); }
+.fb-launch .x-folder.is-on { background: var(--bg-selected); box-shadow: inset 2px 0 0 var(--fg); }
+.fb-launch .x-folder:disabled { cursor: not-allowed; }
+.fb-launch .x-folder.is-no .x-n { color: var(--fg-2); }
+.fb-launch .x-folder .x-n { display: inline-flex; align-items: baseline; gap: var(--sp-2); font-weight: var(--fw-medium); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-launch .x-folder .x-rec { font: var(--text-caption); color: var(--fg-3); font-weight: var(--fw-regular); }
+.fb-launch .x-folder .x-d { margin-left: auto; display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-caption); color: var(--fg-2); text-align: right; }
+.fb-launch .x-folder .x-dg { flex: none; color: var(--fg-3); }
+.fb-launch .x-folder.is-no .x-dg { color: var(--failed-fg); }
+.fb-launch .x-foot { margin: calc(-1 * var(--sp-2)) 0 0; font: var(--text-caption); color: var(--fg-3); }
+.fb-launch .x-foot code { font: var(--text-code); font-size: inherit; }
+.fb-launch .x-row { display: flex; flex-direction: column; gap: var(--sp-1); }
+
+/* the six stages: glyph, stage, its one line; the word only when it says something */
+.fb-launch .x-plan { display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-launch .x-stages { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.fb-launch .x-stage { display: grid; grid-template-columns: 16px 76px 1fr auto; align-items: baseline; column-gap: var(--sp-2); padding: var(--sp-1) 0; }
+.fb-launch .x-stage .x-g { align-self: start; margin-top: 2px; color: var(--fg-3); }
+.fb-launch .x-stage .x-n { font-weight: var(--fw-medium); }
+.fb-launch .x-stage .x-txt { display: flex; flex-direction: column; gap: 2px; min-width: 0; color: var(--fg-2); }
+.fb-launch .x-stage .x-line { overflow-wrap: anywhere; }
+.fb-launch .x-stage .x-w { font: var(--text-caption); color: var(--fg-3); white-space: nowrap; }
+.fb-launch .x-stage.is-todo .x-n, .fb-launch .x-stage.is-todo .x-txt { color: var(--fg-3); }
+.fb-launch .x-stage.is-done .x-g { color: var(--done-fg); }
+.fb-launch .x-stage.is-running .x-g { color: var(--running-fg); }
+.fb-launch .x-stage.is-skip .x-line { color: var(--fg-3); }
+.fb-launch .x-stage.is-failed .x-g, .fb-launch .x-stage.is-failed .x-w { color: var(--failed-fg); }
+.fb-launch .x-stage.is-failed .x-line { color: var(--fg); }
+.fb-launch .x-stage .x-fix { color: var(--fg-2); font: var(--text-caption); }
+.fb-launch .x-stage .x-pre { margin: var(--sp-1) 0 0; padding: var(--sp-2); background: var(--bg-sunken); border-radius: var(--r-md); font: var(--text-code); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
+.fb-launch .x-g.is-pulse { animation: fb-lpulse 1.6s ease-in-out infinite; }
+@keyframes fb-lpulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .fb-launch .x-g.is-pulse { animation: none; } }
+
+/* the one confirm: what it writes, where, and the commit message */
+.fb-launch .x-confirm { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); background: var(--bg-sunken); border-radius: var(--r-md); }
+.fb-launch .x-confirm p { margin: 0; }
+.fb-launch .x-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.fb-launch .x-files li { display: grid; grid-template-columns: 64px 1fr; column-gap: var(--sp-2); font: var(--text-caption); }
+.fb-launch .x-files .x-act { color: var(--fg-3); }
+.fb-launch .x-files .x-p { font-family: var(--mono); overflow-wrap: anywhere; color: var(--fg); }
+.fb-launch .x-files li:not(:has(.x-act)) { grid-template-columns: 1fr; }
+.fb-launch .x-msg { font: var(--text-code); color: var(--fg); overflow-wrap: anywhere; }
+
+@media (max-width: 600px) {
+  .fb-launch .x-folder { flex-wrap: wrap; row-gap: 0; padding: var(--sp-2) var(--sp-3); }
+  .fb-launch .x-folder .x-d { margin-left: 0; text-align: left; }
+  .fb-launch .x-stage { grid-template-columns: 16px 68px 1fr; }
+  .fb-launch .x-stage .x-w { display: none; }
+}

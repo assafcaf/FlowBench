@@ -5,7 +5,7 @@
 #   Run state: <main checkout>/.work/runs/<id>/{run.env, log.md, steps/<key>.status,
 #              checks/<key>.status, loops/<key>.{count,max,target,feedback},
 #              gates/<key>.decision, gates/<key>.comment, seq/<name>.count, channel.md,
-#              output/<key>.log, halted, abandoned, integrated}
+#              output/<key>.log, waits/<key>.wait, halted, abandoned, integrated}
 #   The main checkout comes from `git rev-parse --git-common-dir`, so agents working in a
 #   git worktree share one run with the orchestrator.
 #
@@ -16,11 +16,12 @@
 # ".work/runs/<run>/" is accepted too. It may not be absolute or contain "..".
 #
 #   fb.sh preflight
-#   fb.sh run-start <command> [--new]
+#   fb.sh run-start <command> [--new | --resume <id>]
 #   fb.sh state <run>
 #   fb.sh step <run> <key> start|done|failed|rejected|blocked|skip ["note"]
 #   fb.sh log <run> "<note>"
 #   fb.sh halt <run> <key> "<reason>"
+#   fb.sh wait <run> <key> gate "<question>" --answers a,b[,...] [--comment-on a,...] [--show p,...] [--ask "<who>"]
 #   fb.sh gate <run> <key> <decision> ["comment"]
 #   fb.sh attempt <run> <loop> <max> [--feedback "<text>" | --feedback-from <relpath>] [resetkey...]
 #   fb.sh feedback <run> <loop>
@@ -46,7 +47,7 @@ FB_LC_ALL="${LC_ALL-}"
 LC_ALL=C
 export LC_ALL
 
-FB_KIT_VERSION="0.4.0"   # = @flowbench/kit version (the build checks it)
+FB_KIT_VERSION="0.5.0"   # = @flowbench/kit version (the build checks it)
 
 die() { printf 'fb.sh: %s\n' "$*" >&2; exit 2; }
 
@@ -112,10 +113,13 @@ write_file() { # path, content (one line)
 
 first_line() { local l=""; [ -f "$1" ] || return 0; IFS= read -r l <"$1"; printf '%s\n' "$l"; }
 
+# sha256_of <file>: the sha256 of a harness file as the lock records it (LF line endings). CRs
+# are dropped first, so a checkout with CRLF (core.autocrlf=true, no .gitattributes yet) still
+# verifies; harness files never hold a CR of their own.
 sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 <"$1" | awk '{print $1}'
-  else openssl dgst -sha256 <"$1" | awk '{print $NF}'
+  if command -v sha256sum >/dev/null 2>&1; then tr -d '\r' <"$1" | sha256sum | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then tr -d '\r' <"$1" | shasum -a 256 | awk '{print $1}'
+  else tr -d '\r' <"$1" | openssl dgst -sha256 | awk '{print $NF}'
   fi
 }
 
@@ -411,29 +415,48 @@ same_harness() {
 }
 
 cmd_run_start() {
-  local command="" new=0 a
-  for a in "$@"; do
-    case "$a" in
-      --new) new=1 ;;
-      -*) die "Unknown option \"$a\". usage: fb.sh run-start <command> [--new]" ;;
-      *) [ -z "$command" ] && command="$a" ;;
+  local use="usage: fb.sh run-start <command> [--new | --resume <id>]"
+  local command="" new=0 resume=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --new) new=1; shift ;;
+      --resume) [ $# -ge 2 ] && [ -n "$2" ] || die "--resume needs a run id. $use"
+                resume="$2"; shift 2 ;;
+      -*) die "Unknown option \"$1\". $use" ;;
+      *) [ -z "$command" ] && command="$1"; shift ;;
     esac
   done
   command="${command#/}"
-  [ -n "$command" ] || die "usage: fb.sh run-start <command> [--new]"
+  [ -n "$command" ] || die "$use"
   need_key "$command"
+  [ "$new" -eq 1 ] && [ -n "$resume" ] && die "Give --new or --resume, not both. $use"
   mkdir -p "$FB_RUNS" || die "Cannot create $FB_RUNS."
   local use_branch=0 br
   if [ "$(config_or FLOWBENCH_BRANCH on)" != off ] && in_git; then use_branch=1; fi
   if [ "$new" -eq 0 ]; then
     local d last="" best="" o
-    for d in "$FB_RUNS"/*; do
-      [ -f "$d/run.env" ] || continue
-      [ "$(env_value "$d/run.env" command)" = "$command" ] || continue
-      run_finished "$d" "$command" && continue
-      o="$(run_order "$(basename "$d")" "$command")"
-      if [ -z "$last" ] || [[ "$o" > "$best" ]] || [ "$o" = "$best" ]; then last="$(basename "$d")"; best="$o"; fi
-    done
+    if [ -n "$resume" ]; then
+      # --resume <id>: that run, or nothing (no dirty-tree check, as for any resume)
+      if ! valid_key "$resume" || [ ! -f "$FB_RUNS/$resume/run.env" ]; then
+        printf 'fb.sh: there is no run "%s" under %s.\n' "$resume" "$FB_RUNS" >&2; exit 1
+      fi
+      o="$(env_value "$FB_RUNS/$resume/run.env" command)"
+      if [ "$o" != "$command" ]; then
+        printf 'fb.sh: run %s belongs to /%s, not /%s. Resume it with: fb.sh run-start %s --resume %s\n' "$resume" "$o" "$command" "$o" "$resume" >&2; exit 1
+      fi
+      if run_finished "$FB_RUNS/$resume" "$command"; then
+        printf 'fb.sh: run %s is finished, so there is nothing to resume. Start a new one with: fb.sh run-start %s --new\n' "$resume" "$command" >&2; exit 1
+      fi
+      last="$resume"
+    else
+      for d in "$FB_RUNS"/*; do
+        [ -f "$d/run.env" ] || continue
+        [ "$(env_value "$d/run.env" command)" = "$command" ] || continue
+        run_finished "$d" "$command" && continue
+        o="$(run_order "$(basename "$d")" "$command")"
+        if [ -z "$last" ] || [[ "$o" > "$best" ]] || [ "$o" = "$best" ]; then last="$(basename "$d")"; best="$o"; fi
+      done
+    fi
     if [ -n "$last" ]; then
       br="$(env_value "$FB_RUNS/$last/run.env" branch 2>/dev/null)"
       if [ "$use_branch" -eq 1 ] && [ -n "$br" ]; then
@@ -533,6 +556,14 @@ cmd_state() {
   if [ -f "$dir/halted" ]; then
     awk -F'\t' 'NR == 1 { r = $0; sub(/^[^\t]*\t?/, "", r); print "HALTED " $1 (r == "" ? "" : " " r) }' "$dir/halted"
   fi
+  for f in "$dir"/waits/*.wait; do
+    [ -f "$f" ] || continue; k="$(basename "$f" .wait)"
+    awk -v k="$k" '
+      { sub(/\r$/, "") }
+      index($0, "kind=") == 1 { kind = substr($0, 6) }
+      index($0, "question=") == 1 { q = substr($0, 10) }
+      END { gsub(/[^A-Za-z0-9._-]/, "", kind); gsub(/"/, "\047", q); printf "WAIT %s %s \"%s\"\n", k, kind, q }' "$f"
+  done
   br="$(env_value "$dir/run.env" branch 2>/dev/null)"
   [ -n "$br" ] && printf 'BRANCH %s\n' "$br"
   return 0
@@ -552,7 +583,7 @@ cmd_step() {
     *) die "Unknown status \"$status\": use start, done, failed, rejected, blocked or skip." ;;
   esac
   set_status "$dir" "$key" "$status"
-  [ "$status" = "start" ] && rm -f "$dir/halted"
+  [ "$status" = "start" ] && [ -f "$dir/halted" ] && clear_halt_wait "$dir" && rm -f "$dir/halted"
   append_log "$dir" "STEP $key $status${note:+: $note}"
   printf 'STEP %s %s\n' "$key" "$status"
 }
@@ -572,8 +603,101 @@ cmd_halt() {
   need_key "$key"
   set_status "$dir" "$key" blocked
   printf '%s\t%s\n' "$key" "$(printf '%s' "$reason" | tr '\n\t' '  ')" >"$dir/halted"
+  write_wait "$dir" "$key" halt "$reason" retry,abandon "" "" ""
   append_log "$dir" "HALTED $key${reason:+: $reason}"
   printf 'HALTED %s\n' "$key"
+}
+
+# one_line <text>: newlines, CRs and tabs flattened to spaces, trailing spaces dropped.
+one_line() { printf '%s' "$1" | tr '\n\r\t' '   ' | sed 's/ *$//'; }
+
+# write_wait <dir> <key> <kind> <question> <answers> <comment> <show> <ask>: writes
+# waits/<key>.wait atomically (key=value lines, one value per line, '"' in the question as "'").
+# Asking the same open wait again (every field but since equal) keeps its since, so a re-asked
+# gate stays the same item.
+write_wait() {
+  local f="$1/waits/$2.wait" since
+  mkdir -p "$1/waits" || die "Cannot create $1/waits."
+  {
+    printf 'kind=%s\n' "$3"
+    printf 'question=%s\n' "$(one_line "$4" | tr '"' "'")"
+    printf 'answers=%s\n' "$(one_line "$5")"
+    printf 'comment=%s\n' "$(one_line "$6")"
+    printf 'show=%s\n' "$(one_line "$7")"
+    printf 'ask=%s\n' "$(one_line "$8")"
+  } >"$f.tmp.$$" || die "Cannot write $f."
+  since=""
+  if [ -f "$f" ] && [ "$(grep -v '^since=' "$f")" = "$(cat "$f.tmp.$$")" ]; then
+    since="$(env_value "$f" since 2>/dev/null)"
+  fi
+  [ -n "$since" ] || since="$(now)"
+  printf 'since=%s\n' "$since" >>"$f.tmp.$$" && mv -f "$f.tmp.$$" "$f"
+}
+
+# clear_halt_wait <dir>: removes the wait the halt in <dir>/halted wrote (when it is still a halt's).
+clear_halt_wait() {
+  local k
+  [ -f "$1/halted" ] || return 0
+  k="$(awk -F'\t' 'NR == 1 { print $1 }' "$1/halted")"
+  if [ -n "$k" ] && valid_key "$k" && [ "$(env_value "$1/waits/$k.wait" kind 2>/dev/null)" = halt ]; then rm -f "$1/waits/$k.wait"; fi
+  return 0
+}
+
+# need_list <option> <value>: a comma list of decisions (letters, digits, '.', '-', '_').
+need_list() {
+  local IFS=, w
+  [ -n "$2" ] || die "$1 needs a comma list of decisions, e.g. approve,reject."
+  for w in $2; do valid_key "$w" || die "\"$w\" in $1 is not a valid decision: use letters, digits, '.', '-' and '_' only."; done
+  case "$2" in ,*|*,|*,,*) die "$1 has an empty item: \"$2\"." ;; esac
+}
+
+cmd_wait() {
+  local use="usage: fb.sh wait <run> <key> gate \"<question>\" --answers a,b[,...] [--comment-on a,...] [--show p,...] [--ask \"<who>\"]"
+  [ $# -ge 4 ] || die "$use"
+  local run="$1" dir key="$2" kind="$3" question="$4" answers="" comment="" show="" ask="" p rel out="" a
+  dir="$(run_dir "$run")" || exit 2
+  need_key "$key"
+  [ "$kind" = gate ] || die "\"$kind\" is not a kind of wait: use gate (a halt writes its own wait). $use"
+  shift 4
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --answers) [ $# -ge 2 ] || die "--answers needs a comma list. $use"; answers="$2"; shift 2 ;;
+      --comment-on) [ $# -ge 2 ] || die "--comment-on needs a comma list. $use"; comment="$2"; shift 2 ;;
+      --show) [ $# -ge 2 ] || die "--show needs a comma list of paths. $use"; show="${show:+$show,}$2"; shift 2 ;;
+      --ask) [ $# -ge 2 ] || die "--ask needs who is asked. $use"; ask="$2"; shift 2 ;;
+      *) die "Unknown option \"$1\" for wait. $use" ;;
+    esac
+  done
+  [ -n "$answers" ] || die "--answers is required. $use"
+  need_list --answers "$answers"
+  if [ -n "$comment" ]; then
+    need_list --comment-on "$comment"
+    local IFS=,
+    for a in $comment; do
+      case ",$answers," in *",$a,"*) ;; *) die "\"$a\" in --comment-on is not one of --answers ($answers)." ;; esac
+    done
+    unset IFS
+  fi
+  # each --show path (a file or a folder): repo-relative, or a run relpath (".work/runs/<run>/"
+  # optional); stored repo-relative
+  if [ -n "$show" ]; then
+    local IFS=,
+    for p in $show; do
+      [ -n "$p" ] || continue
+      # a folder may end in "/" and need not exist yet
+      rel="$(rel_of "$run" "${p%/}")" || die "\"$p\" in --show is not a safe path: give a repo-relative path or one in the run folder (no \"..\", not absolute)."
+      p="${p#./}"
+      case "$p" in
+        ".work/runs/$run/"*) ;;
+        *) [ -e "$dir/$rel" ] && p=".work/runs/$run/$rel" ;;
+      esac
+      out="${out:+$out,}$p"
+    done
+    unset IFS
+  fi
+  write_wait "$dir" "$key" gate "$question" "$answers" "$comment" "$out" "$ask"
+  append_log "$dir" "WAIT $key gate"
+  printf 'WAITING %s\n' "$key"
 }
 
 cmd_gate() {
@@ -591,6 +715,7 @@ cmd_gate() {
   write_file "$dir/gates/$key.decision" "$decision"
   if [ -n "$comment" ]; then printf '%s\n' "$comment" >"$dir/gates/$key.comment"; else rm -f "$dir/gates/$key.comment"; fi
   set_status "$dir" "$key" "$status"
+  rm -f "$dir/waits/$key.wait"
   append_log "$dir" "GATE $key $decision${comment:+: $comment}"
   printf 'GATE %s %s\n' "$key" "$decision"
 }
@@ -695,6 +820,7 @@ cmd_reset_loop() {
   if [ -f "$dir/halted" ]; then
     k="$(awk -F'\t' 'NR == 1 { print $1 }' "$dir/halted")"
     if [ -n "$k" ] && valid_key "$k" && [ "$(first_line "$dir/steps/$k.status")" = blocked ]; then rm -f "$dir/steps/$k.status"; fi
+    clear_halt_wait "$dir"
     rm -f "$dir/halted"
   fi
   append_log "$dir" "RESET $loop"
@@ -706,6 +832,7 @@ cmd_abandon() {
   local dir reason="${2:-}"
   dir="$(run_dir "$1")" || exit 2
   printf '%s\t%s\n' "$(now)" "$(printf '%s' "$reason" | tr '\n\t' '  ')" >"$dir/abandoned"
+  rm -f "$dir"/waits/*.wait
   append_log "$dir" "ABANDONED${reason:+: $reason}"
   printf 'ABANDONED %s\n' "$1"
 }
@@ -1321,6 +1448,7 @@ case "$sub" in
   step) cmd_step "$@" ;;
   log) cmd_log "$@" ;;
   halt) cmd_halt "$@" ;;
+  wait) cmd_wait "$@" ;;
   gate) cmd_gate "$@" ;;
   attempt) cmd_attempt "$@" ;;
   feedback) cmd_feedback "$@" ;;

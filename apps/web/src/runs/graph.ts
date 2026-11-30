@@ -1,0 +1,176 @@
+/**
+ * From `fb.sh` keys to the blocks of the run's workflow (design-2 §4.3). Pure: the run page draws
+ * the version's graph with these states, the summary line counts them, and the selected-block
+ * detail lists their rows.
+ *
+ * - `<wf>.<step>` is block `<step>` of workflow `<wf>`;
+ * - `<wf>.<step>.<n>` is item n of that block (fan-out, for-each);
+ * - a `workflow` block gathers every row of its sub-workflow (and the ones nested in it);
+ * - a Trigger reads done once its workflow has started.
+ * The first state that holds wins: needs-you, failed, rejected, blocked, running, done, skipped, idle.
+ */
+import type { Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
+import type { NeedsItem, RunView, StepRow } from './api';
+import type { StateWord } from './words';
+import { BLOCK_STATE } from './words';
+
+export type BlockState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skipped';
+export interface BlockRun {
+  state: BlockState;
+  rows: StepRow[];
+  progress?: { done: number; total: number; of: 'items' | 'steps' };
+}
+
+/** What a run carries since runs belong to a project (design-2 §4.1); absent on older records. */
+export type RunWithVersion = RunView & { project?: string; workflowId?: string; version?: number; harnessHash?: string };
+/** A step row with the files its step writes (design-2 §4.1 `StepRow.outputs`). */
+export type RowWithOutputs = StepRow & { outputs?: string[] };
+
+const isOpen = (i: NeedsItem): boolean => !i.answered && !i.expired;
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export const workflowOf = (doc: WorkflowFile, id: Slug): Workflow | undefined => doc.workflows.find((w) => w.id === id);
+
+/** A sub-workflow and every workflow nested in it (cycle-safe). */
+function nestedIds(doc: WorkflowFile, id: Slug, seen = new Set<Slug>()): Set<Slug> {
+  if (seen.has(id)) return seen;
+  seen.add(id);
+  for (const s of workflowOf(doc, id)?.steps ?? []) if (s.kind === 'workflow') nestedIds(doc, s.workflow, seen);
+  return seen;
+}
+
+/** Rows that a later start went past: a loop went back and the work goes on (nested blocks only). */
+function current(rows: StepRow[]): StepRow[] {
+  const latest = rows.reduce((m, r) => Math.max(m, r.startedAt ? Date.parse(r.startedAt) : 0), 0);
+  return rows.filter((r) => !(r.status === 'failed' || r.status === 'rejected' || r.status === 'blocked') || !r.endedAt || Date.parse(r.endedAt) >= latest);
+}
+
+export function blockStates(doc: WorkflowFile, workflowId: Slug, run: Pick<RunView, 'steps' | 'items'>): Map<Slug, BlockRun> {
+  const out = new Map<Slug, BlockRun>();
+  const wf = workflowOf(doc, workflowId);
+  if (!wf) return out;
+  const open = run.items.filter(isOpen);
+  const started = run.steps.some((r) => r.key.startsWith(`${workflowId}.`) && r.status);
+  for (const s of wf.steps) {
+    const own = `${workflowId}.${s.id}`;
+    const ownRow = run.steps.find((r) => r.key === own);
+    const itemRe = new RegExp(`^${esc(own)}\\.\\d+$`);
+    const items = run.steps.filter((r) => itemRe.test(r.key));
+    const subs = s.kind === 'workflow' ? nestedIds(doc, s.workflow) : new Set<Slug>();
+    const inside = (key: string) => key.startsWith(`${own}.`) || [...subs].some((w) => key.startsWith(`${w}.`));
+    const inner = s.kind === 'workflow' ? run.steps.filter((r) => r.key !== own && !itemRe.test(r.key) && inside(r.key)) : [];
+    const rows = [...(ownRow ? [ownRow] : []), ...items, ...inner];
+    const judged = [...(ownRow ? [ownRow] : []), ...items, ...current(inner)];
+    const has = (st: StepRow['status']) => judged.some((r) => r.status === st);
+
+    let progress: BlockRun['progress'];
+    if (s.kind === 'workflow') {
+      const sub = workflowOf(doc, s.workflow);
+      const counted = (sub?.steps ?? []).filter((x) => x.kind !== 'trigger');
+      if (counted.length) progress = { done: counted.filter((x) => run.steps.find((r) => r.key === `${s.workflow}.${x.id}`)?.status === 'done').length, total: counted.length, of: 'steps' };
+    } else {
+      const dispatch = wf.connections.find((c) => c.kind === 'dispatch' && c.to.step === s.id);
+      const fan = dispatch && (dispatch.forEach || (dispatch.fanOut ?? 1) > 1) ? (dispatch.fanOut ?? 0) : 0;
+      const total = Math.max(items.length, fan);
+      if (total && (items.length || fan > 1)) progress = { done: items.filter((r) => r.status === 'done').length, total, of: 'items' };
+    }
+
+    const nestedEnd = s.kind === 'workflow' && (workflowOf(doc, s.workflow)?.steps ?? []).some((x) => x.kind === 'end' && run.steps.find((r) => r.key === `${s.workflow}.${x.id}`)?.status === 'done');
+    const triggerDone = s.kind === 'trigger' && (s.on !== 'called' || started);
+    const state: BlockState =
+      open.some((i) => i.key && (i.key === own || inside(i.key))) || rows.some((r) => r.waiting)
+        ? 'needs-you'
+        : has('failed')
+          ? 'failed'
+          : has('rejected')
+            ? 'rejected'
+            : has('blocked')
+              ? 'blocked'
+              : rows.some((r) => r.status === 'start')
+                ? 'running'
+                : ownRow?.status === 'done' || (items.length > 0 && items.every((r) => r.status === 'done')) || nestedEnd || triggerDone
+                  ? 'done'
+                  : ownRow?.status === 'skip'
+                    ? 'skipped'
+                    : 'idle';
+    out.set(s.id, { state, rows, ...(progress ? { progress } : {}) });
+  }
+  return out;
+}
+
+/** "2 of 4" items, "3 of 5 steps". */
+export const progressWord = (p: NonNullable<BlockRun['progress']>): string => `${p.done} of ${p.total}${p.of === 'steps' ? ' steps' : ''}`;
+
+export const blockWord = (b: BlockRun | undefined): StateWord => BLOCK_STATE[b?.state ?? 'idle'];
+
+/** Where a block first shows in the run's steps (the server lists them in stage order). */
+const firstAt = (b: BlockRun, run: Pick<RunView, 'steps'>): number => {
+  const i = b.rows.length ? run.steps.indexOf(b.rows[0]!) : -1;
+  return i < 0 ? Number.MAX_SAFE_INTEGER : i;
+};
+
+/** The blocks in stage order (the run's step order, then the workflow's for blocks with no rows). */
+export function inStageOrder(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<RunView, 'steps'>): Step[] {
+  const pos = new Map(wf.steps.map((s, i) => [s.id, i]));
+  return [...wf.steps].sort((a, b) => {
+    const x = states.get(a.id);
+    const y = states.get(b.id);
+    return (x ? firstAt(x, run) : Infinity) - (y ? firstAt(y, run) : Infinity) || pos.get(a.id)! - pos.get(b.id)!;
+  });
+}
+
+/** The run's one pulse: the first running block in stage order. */
+export function pulseOf(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<RunView, 'steps'>): Slug | undefined {
+  return inStageOrder(wf, states, run).find((s) => states.get(s.id)?.state === 'running')?.id;
+}
+
+const endOf = (b: BlockRun): number => b.rows.reduce((m, r) => Math.max(m, r.endedAt ? Date.parse(r.endedAt) : 0), 0);
+
+/** What opens selected: the block that needs you, else the running one, else the last finished. */
+export function defaultPick(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<RunView, 'steps'>): Slug | undefined {
+  const order = inStageOrder(wf, states, run);
+  const by = (st: BlockState) => order.find((s) => states.get(s.id)?.state === st)?.id;
+  const finished = order
+    .filter((s) => s.kind !== 'trigger' && ['done', 'failed', 'rejected', 'blocked'].includes(states.get(s.id)?.state ?? ''))
+    .sort((a, b) => endOf(states.get(b.id)!) - endOf(states.get(a.id)!));
+  return by('needs-you') ?? by('running') ?? finished[0]?.id ?? order.find((s) => states.get(s.id)?.state === 'done')?.id;
+}
+
+/** The step list's row keys → the block of the run's workflow that holds them. */
+export function blockOfKey(states: Map<Slug, BlockRun>): Map<string, Slug> {
+  const m = new Map<string, Slug>();
+  for (const [id, b] of states) for (const r of b.rows) if (!m.has(r.key)) m.set(r.key, id);
+  return m;
+}
+
+export interface SummaryPart {
+  state: BlockState;
+  text: string;
+}
+
+/** The line under the graph: "4 done · Implement running · 3 not started" (each with its glyph). */
+export function summaryParts(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<RunView, 'steps'>): SummaryPart[] {
+  const order = inStageOrder(wf, states, run).filter((s) => s.kind !== 'trigger');
+  const of = (st: BlockState) => order.filter((s) => states.get(s.id)?.state === st);
+  const named = (st: BlockState, verb: string): SummaryPart[] => {
+    const list = of(st);
+    return list.length ? [{ state: st, text: `${list.map((s) => s.name).join(', ')} ${verb}` }] : [];
+  };
+  const counted = (st: BlockState, word: string): SummaryPart[] => {
+    const n = of(st).length;
+    return n ? [{ state: st, text: `${n} ${word}` }] : [];
+  };
+  return [
+    ...counted('done', 'done'),
+    ...named('needs-you', of('needs-you').length > 1 ? 'need you' : 'needs you'),
+    ...named('running', 'running'),
+    ...named('failed', 'failed'),
+    ...named('rejected', 'rejected'),
+    ...named('blocked', 'blocked'),
+    ...counted('skipped', 'skipped'),
+    ...counted('idle', 'not started'),
+  ];
+}
+
+/** The badge text of a block for the graph: its progress, once it has started. */
+export const badgeOf = (b: BlockRun): string | undefined => (b.progress && b.state !== 'idle' ? progressWord(b.progress) : undefined);

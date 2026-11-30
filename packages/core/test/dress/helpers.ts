@@ -22,6 +22,7 @@ export function tree(opts: {
   settings?: unknown;
   claudeMd?: string;
   gitignore?: string;
+  gitattributes?: string;
   configEnv?: string;
   exec?: string[];
   /** More payload files: [payload path, target path, policy, content]. */
@@ -39,6 +40,7 @@ export function tree(opts: {
   if (opts.settings !== undefined) files.push(entry('payload/settings.json', JSON.stringify(opts.settings, null, 2) + '\n', 'json-merge', '.claude/settings.json'));
   if (opts.claudeMd !== undefined) files.push(entry('payload/claude-md-block.md', opts.claudeMd, 'md-block', 'CLAUDE.md'));
   if (opts.gitignore !== undefined) files.push(entry('payload/gitignore.lines', opts.gitignore, 'lines', '.gitignore'));
+  if (opts.gitattributes !== undefined) files.push(entry('payload/gitattributes.lines', opts.gitattributes, 'lines', '.gitattributes'));
   if (opts.configEnv !== undefined) files.push(entry('payload/config.env', opts.configEnv, 'once', '.flowbench/config.env'));
   for (const [p, t, pol, c] of opts.extra ?? []) files.push(entry(p, c, pol, t));
   files.sort((a, b) => (a.path < b.path ? -1 : 1));

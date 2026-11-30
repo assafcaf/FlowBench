@@ -1,0 +1,76 @@
+# Run feature-20261130-072230
+
+- 2026-11-30T07:22:30Z run started (/feature) on branch flowbench/feature-20261130-072230 from HEAD
+- 2026-11-30T07:22:38Z STEP main.research start
+- 2026-11-30T07:22:44Z STEP main.research done
+- 2026-11-30T07:22:44Z STEP main.design start
+- 2026-11-30T07:26:47Z design: gates get a persisted wait file (fb.sh wait, WAIT line in state); studio runs the orchestrator over ACP and answers by a new turn; 4 tasks (kit, compiler, studio, web)
+- 2026-11-30T07:29:00Z design.md and tasks.md written (4 tasks: kit, compiler, studio, web)
+- 2026-11-30T07:29:22Z STEP main.design done
+- 2026-11-30T07:29:31Z WAIT main.approve-design: asked assaf in the project thread
+- 2026-11-30T07:30:11Z GATE main.approve-design approve: approved by assaf in the project thread
+- 2026-11-30T07:30:11Z STEP main.implement start
+- 2026-11-30T07:34:43Z Orchestrator deviation: dispatched items 3-4 alongside 1-2 (fanOut 4 instead of the compiled 2), asked by assaf
+- 2026-11-30T07:34:56Z implement-2: gate prose now runs fb.sh wait first and Resume lists WAIT; goldens regenerated for all targets
+- 2026-11-30T07:35:12Z STEP main.implement.2 done: branch=flowbench/feature-20261130-072230-implement-2
+- 2026-11-30T07:35:19Z STEP main.implement.1 done: branch=flowbench/feature-20261130-072230-implement-1
+- 2026-11-30T07:46:35Z implement-3: studio runs server (runs/ manager, store, fb runner, deriveRun, /runs + SSE, AcpTurn options, Claude runMeta) with runs.test.ts; typecheck/lint/tests green
+- 2026-11-30T07:46:51Z STEP main.implement.3 done: branch=flowbench/feature-20261130-072230-implement-3
+- 2026-11-30T07:47:49Z STEP main.implement.4 done: branch=flowbench/feature-20261130-072230-implement-4
+- 2026-11-30T07:47:52Z INTEGRATED flowbench/feature-20261130-072230-implement-1
+- 2026-11-30T07:47:52Z INTEGRATED flowbench/feature-20261130-072230-implement-2
+- 2026-11-30T07:47:52Z INTEGRATED flowbench/feature-20261130-072230-implement-3
+- 2026-11-30T07:47:52Z INTEGRATED flowbench/feature-20261130-072230-implement-4
+- 2026-11-30T07:47:56Z STEP main.implement done
+- 2026-11-30T07:48:08Z CHECK main.quality started: quality-gate .work/runs/feature-20261130-072230/quality-report.md
+- 2026-11-30T07:49:10Z VERDICT PASS main.quality
+- 2026-11-30T07:49:19Z STEP main.review start
+- 2026-11-30T07:54:03Z review: FAIL - turn prompt names the entry skill (disable-model-invocation) instead of the workflow's run skill; plus re-wait duplicates, start-window race, folder evidence 404, Steps misstates waits
+- 2026-11-30T07:54:23Z STEP main.review done
+- 2026-11-30T07:54:23Z CHECK main.verdict started: review-verdict .work/runs/feature-20261130-072230/review.md
+- 2026-11-30T07:54:23Z VERDICT FAIL main.verdict exit=1
+- 2026-11-30T07:54:27Z ATTEMPT main.c11 1/2 (re-runs: main.implement main.quality main.review main.verdict)
+- 2026-11-30T07:54:27Z STEP main.implement start
+- 2026-11-30T07:55:53Z implement-2 retry: no compiler change needed; re-wait idempotence is a kit fix, folder evidence is app-side
+- 2026-11-30T07:56:02Z STEP main.implement.2 done: branch=flowbench/feature-20261130-072230-r1-implement-2
+- 2026-11-30T07:57:40Z implement-1 retry: re-asked wait keeps its since (Major 1), kit test + contract, kit rebuilt
+- 2026-11-30T07:57:50Z STEP main.implement.1 done: branch=flowbench/feature-20261130-072230-r1-implement-1
+- 2026-11-30T08:02:41Z implement-3 retry 1: review findings fixed in the studio runs server; types gain StepRow.waiting and FileListing (web mirrors)
+- 2026-11-30T08:03:00Z STEP main.implement.3 done: branch=flowbench/feature-20261130-072230-r1-implement-3
+- 2026-11-30T08:07:46Z STEP main.implement.4 done: branch=flowbench/feature-20261130-072230-r1-implement-4
+- 2026-11-30T08:07:46Z INTEGRATED flowbench/feature-20261130-072230-r1-implement-1
+- 2026-11-30T08:07:46Z INTEGRATED flowbench/feature-20261130-072230-r1-implement-3
+- 2026-11-30T08:07:46Z INTEGRATED flowbench/feature-20261130-072230-r1-implement-4
+- 2026-11-30T08:07:46Z STEP main.implement done
+- 2026-11-30T08:07:48Z CHECK main.quality started: quality-gate .work/runs/feature-20261130-072230/quality-report.md
+- 2026-11-30T08:08:52Z VERDICT PASS main.quality
+- 2026-11-30T08:09:43Z STEP main.review start
+- 2026-11-30T08:12:31Z review 2: all review-1 blockers/majors fixed; PASS with 5 minors (stream untested in e2e, no Stop during permission, stale re-asked item text, gate wait time, viewer back)
+- 2026-11-30T08:12:50Z STEP main.review done
+- 2026-11-30T08:12:50Z CHECK main.verdict started: review-verdict .work/runs/feature-20261130-072230/review.md
+- 2026-11-30T08:12:50Z VERDICT PASS main.verdict
+- 2026-11-30T08:25:48Z GATE main.approve-change reject: assaf: I image it differently.... I would like to select a workflow, than run it against a repo, the compiler will dress it preflight and start to the run for me, the run should be at the upper side of the panel, close to library and workflow not as a different object at the pannel
+- 2026-11-30T08:25:49Z ATTEMPT main.c13 1/2 (re-runs: main.implement main.quality main.review main.verdict main.approve-change)
+- 2026-11-30T08:25:49Z Orchestrator deviation: the change-gate feedback is a design change; the loop goes back to Implement only, so the architect writes a design addendum first (finding 16)
+- 2026-11-30T08:31:39Z design-2.md written after the Approve change rejection: Run on the workflow page header (compile saved version, dress or skip by hash, commit with one confirm, preflight, start), Runs as a project place next to Library, run page led by the workflow graph with block states. tasks.md replaced with 3 tasks (studio launch, web flow+placement, web run graph).
+- 2026-11-30T08:32:03Z STEP main.implement start
+- 2026-11-30T08:43:03Z implement-1: launch server built (plan/launch, project scope, recents); studio 52 pass, root 831 pass; smoke on /tmp/fbsmoke/repo reached PREFLIGHT OK
+- 2026-11-30T08:43:26Z STEP main.implement.1 done: branch=flowbench/feature-20261130-072230-r2-implement-1
+- 2026-11-30T08:45:29Z implement-3 (retry 1): run graph built (graph.ts, MiniGraph states, RunGraph, tabs Transcript · Files), commit 9cd7200
+- 2026-11-30T08:45:44Z STEP main.implement.3 done: branch=flowbench/feature-20261130-072230-r2-implement-3
+- 2026-11-30T08:51:51Z implement-2: Run on the workflow + Run dialog + Runs in the project committed; e2e green (graph check activates once RunGraph.tsx lands)
+- 2026-11-30T08:52:07Z STEP main.implement.2 done: branch=flowbench/feature-20261130-072230-r2-implement-2
+- 2026-11-30T08:52:08Z INTEGRATED flowbench/feature-20261130-072230-r2-implement-1
+- 2026-11-30T08:52:08Z CONFLICT flowbench/feature-20261130-072230-r2-implement-2 (merge aborted)
+- 2026-11-30T08:52:15Z INTEGRATED flowbench/feature-20261130-072230-r2-implement-1
+- 2026-11-30T08:52:15Z INTEGRATED flowbench/feature-20261130-072230-r2-implement-2
+- 2026-11-30T08:52:15Z INTEGRATED flowbench/feature-20261130-072230-r2-implement-3
+- 2026-11-30T08:52:19Z STEP main.implement done
+- 2026-11-30T08:52:22Z CHECK main.quality started: quality-gate .work/runs/feature-20261130-072230/quality-report.md
+- 2026-11-30T08:53:31Z VERDICT PASS main.quality
+- 2026-11-30T08:54:44Z COMMIT: Refresh e2e screenshots after the Run button
+- 2026-11-30T08:54:44Z STEP main.review start
+- 2026-11-30T08:57:41Z review 3: PASS. Run-from-workflow, Runs in project, run graph all built to design-2; launch seam (token, exact commit paths, dirty refusal, no writes on plan, CSRF, path safety) holds. Minors: e2e graph assertion shallow, graph screenshots pre-integration, expired-plan shows Compile failed, dead .fb-start css.
+- 2026-11-30T08:57:58Z CHECK main.verdict started: review-verdict .work/runs/feature-20261130-072230/review.md
+- 2026-11-30T08:57:58Z VERDICT PASS main.verdict
+- 2026-11-30T08:58:02Z STEP main.review done

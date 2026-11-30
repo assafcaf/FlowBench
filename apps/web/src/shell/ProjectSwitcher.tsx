@@ -3,12 +3,13 @@
  * all, start a new one, import a .json, load the example. It also holds the open project's file
  * action, Download .json (expert review 2026-11-29: IA F7, product F7).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { exampleDoc, readFile, saveFile } from '../store/persist';
 import { createProject, openProject, useProjects } from '../store/projects';
 import { href } from '../store/route';
 import { Icon } from '../ui/Icon';
+import { needWord, openByProject, useRuns } from '../runs/store';
 import type { IconName } from '../ui/icons';
 
 /** A new project is made from outside the open one: refused while its draft is open. */
@@ -32,6 +33,9 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
   const current = useProjects((r) => r.current);
   const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
   const [open, setOpen] = useState(false);
+  // Another project's run that needs you stays said here, not only in a toast that fades (design-2 §2).
+  const runs = useRuns((s) => s.runs);
+  const need = useMemo(() => openByProject(runs), [runs]);
   const route = useEditor((s) => s.route);
   const box = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -120,7 +124,8 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
                 }}
               >
                 {p.id === current ? <Icon name="check" className="x-mg" /> : <Icon name="project" className="x-mg" />}
-                {p.id === current ? name : p.name}
+                <span className="x-pn">{p.id === current ? name : p.name}</span>
+                {p.id !== current && need.get(p.id) ? <span className="x-need">{needWord(need.get(p.id)!)}</span> : null}
               </button>
             </li>
           ))}

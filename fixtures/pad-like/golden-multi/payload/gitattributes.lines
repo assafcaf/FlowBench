@@ -1,0 +1,7 @@
+.agents/skills/** text eol=lf
+.claude/agents/** text eol=lf
+.claude/skills/** text eol=lf
+.codex/rules/** text eol=lf
+.flowbench/** text eol=lf
+.pi/extensions/** text eol=lf
+.pi/prompts/** text eol=lf

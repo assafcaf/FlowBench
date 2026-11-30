@@ -1,0 +1,87 @@
+/**
+ * The one table of run and step state words (design §4): every state is a glyph + a word, the
+ * same on the list, the run page, the steps and the sidebar. Plus the few time words runs use.
+ */
+import type { BadgeTone } from '../ui/Chip';
+import type { IconName } from '../ui/icons';
+import type { RunState, StepRow, StepStatus } from './api';
+import type { BlockState } from './graph';
+
+export interface StateWord {
+  icon: IconName;
+  word: string;
+  tone: BadgeTone;
+}
+
+export const RUN_STATE: Record<RunState, StateWord> = {
+  running: { icon: 'running', word: 'Running', tone: 'running' },
+  'needs-you': { icon: 'message', word: 'Needs you', tone: 'needs' },
+  stopped: { icon: 'stop', word: 'Stopped', tone: 'neutral' },
+  done: { icon: 'check', word: 'Done', tone: 'done' },
+  failed: { icon: 'error', word: 'Failed', tone: 'failed' },
+  abandoned: { icon: 'blocked', word: 'Abandoned', tone: 'neutral' },
+};
+
+/** Step statuses: the run table plus Skipped, Rejected and Blocked; absent = not started. */
+export const STEP_STATUS: Record<StepStatus | 'none', StateWord> = {
+  start: RUN_STATE.running,
+  done: RUN_STATE.done,
+  failed: RUN_STATE.failed,
+  rejected: { icon: 'error', word: 'Rejected', tone: 'failed' },
+  blocked: { icon: 'blocked', word: 'Blocked', tone: 'needs' },
+  skip: { icon: 'idle', word: 'Skipped', tone: 'neutral' },
+  none: { icon: 'idle', word: 'Not started', tone: 'neutral' },
+};
+
+/** A block of the run's graph (design-2 §3): the step words, keyed by the block's state. */
+export const BLOCK_STATE: Record<BlockState, StateWord> = {
+  idle: STEP_STATUS.none,
+  running: RUN_STATE.running,
+  'needs-you': RUN_STATE['needs-you'],
+  done: RUN_STATE.done,
+  failed: RUN_STATE.failed,
+  rejected: STEP_STATUS.rejected,
+  blocked: STEP_STATUS.blocked,
+  skipped: STEP_STATUS.skip,
+};
+
+/** A step with an open wait (a gate asking, a halt) needs you, whatever its status says. */
+export const stepWord = (s: Pick<StepRow, 'status' | 'waiting'>): StateWord => (s.waiting ? RUN_STATE['needs-you'] : STEP_STATUS[s.status ?? 'none']);
+
+/** A run whose work is over: nothing more will happen without a new run. */
+export const isFinished = (s: RunState): boolean => s === 'done' || s === 'failed' || s === 'abandoned';
+
+/** "try 2 of 3" */
+export const triesWord = (t: { k: number; max: number }): string => `try ${t.k} of ${t.max}`;
+
+/** "40 s", "12 min", "1 h 4 min", "2 d 3 h". */
+export function duration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+  const d = Math.floor(h / 24);
+  return h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
+}
+
+export const between = (from: string, to: string | number | undefined, now: number): string => duration((to === undefined ? now : typeof to === 'number' ? to : Date.parse(to)) - Date.parse(from));
+
+/** A clock time, "07:42", with the day in front when it is not today ("Nov 29 07:42"). */
+export function clock(iso: string, now: number = Date.now()): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const hm = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', hour12: false });
+  return new Date(now).toDateString() === d.toDateString() ? hm : `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${hm}`;
+}
+
+/** "Last update 4 s ago" (the run page while it runs: no spinner without a last-event time). */
+export const agoWord = (iso: string, now: number): string => `Last update ${duration(now - Date.parse(iso))} ago`;
+
+/** File sizes: "820 B", "12 KB", "1.4 MB". */
+export function size(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}

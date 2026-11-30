@@ -10,6 +10,7 @@
  *   POST /__flowbench/claude/permission  body {id, optionId | null}  answers a `permission` event
  *   *    /__flowbench/claude/mcp/<token>  the flowbench tools for the running turn (MCP over HTTP)
  *   GET/PUT/POST /__flowbench/claude/chats…  saved chats (chats.ts)
+ *   GET/POST /__flowbench/claude/runs…  workflow runs from the app (runs/routes.ts)
  *
  * Closing the turn request stops the turn. Only requests from this machine are served: the
  * server spends the person's agent usage, so it must never answer the network.
@@ -22,6 +23,9 @@ import { agentOf, agentStatus } from './agents.js';
 import { ChatError, chatStore, validKey, type ChatStore } from './chats.js';
 import { configStore, type ConfigStore } from './config.js';
 import { readDirsFrom } from './paths.js';
+import { createLauncher, type Launcher } from './runs/launch.js';
+import { createRunManager, type RunManager } from './runs/manager.js';
+import { runsRoute } from './runs/routes.js';
 import { runTurn, type StudioEvent, type TurnOptions, type TurnRequest } from './session.js';
 import { serveMcp } from './tools-mcp.js';
 
@@ -46,6 +50,10 @@ export interface HandlerOptions {
   /** For tests: replaces runTurn / probeAgent. */
   run?: (req: TurnRequest, o: TurnOptions) => Promise<void>;
   probe?: typeof probeAgent;
+  /** Workflow runs; default records in the repository's .flowbench/runs, fb.sh through bash. */
+  runs?: RunManager;
+  /** "Run this workflow" (design-2 §1.3); default one over `runs`. */
+  launcher?: Launcher;
 }
 
 const isLocal = (req: IncomingMessage): boolean => {
@@ -133,6 +141,19 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
   const readDirs = opts.readDirs ?? readDirsFrom(process.env.FLOWBENCH_READ_DIRS);
   const chats = opts.chats ?? chatStore(REPO_DIR);
   const config = opts.config ?? configStore(REPO_DIR);
+  const runs =
+    opts.runs ??
+    createRunManager({
+      root: REPO_DIR,
+      readDirs,
+      recents: config,
+      agent: () => {
+        const c = config.load();
+        const model = c.models[c.agent];
+        return { agent: agentOf(c.agent)!, ...(model ? { model } : {}) };
+      },
+    });
+  const launcher = opts.launcher ?? createLauncher(runs);
   /** Permission questions waiting for the person, by id. */
   const waiting = new Map<string, (optionId: string | undefined) => void>();
 
@@ -192,6 +213,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
         return json(res, 400, { ok: false, error: (e as Error).message });
       }
     }
+    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher)) return;
     if (url !== `${BASE}/turn` || req.method !== 'POST') return json(res, 404, { ok: false, error: 'Not found.' });
 
     let body: unknown;

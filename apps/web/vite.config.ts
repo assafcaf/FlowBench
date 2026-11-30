@@ -7,6 +7,9 @@ import react from '@vitejs/plugin-react';
  * Vite on the first panel request (the workspace packages ship TypeScript), so the config itself
  * stays plain. FLOWBENCH_CLAUDE=off leaves it out; FLOWBENCH_CLAUDE_MODEL picks the model.
  */
+/** Run turns in flight (packages/studio/src/runs increments it around each turn). */
+export const runsBusy = (): boolean => Number((globalThis as { __flowbenchBusy?: unknown }).__flowbenchBusy ?? 0) > 0;
+
 function claudePanel(): Plugin {
   return {
     name: 'flowbench-claude-panel',
@@ -18,7 +21,8 @@ function claudePanel(): Plugin {
       // The server code (studio, the flowbench tools, core) is loaded once. When any workspace
       // package source changes (an edit, a git pull), load it again before the next request, so
       // the agent never works with rules older than the editor's. Never while a turn is running:
-      // its permission questions live in the loaded handler.
+      // its permission questions live in the loaded handler. Nor while a workflow run's turn is in
+      // flight: the studio counts those in globalThis.__flowbenchBusy (design §3.5).
       let stale = false;
       let running = 0;
       server.watcher.on('change', (file) => {
@@ -26,7 +30,7 @@ function claudePanel(): Plugin {
       });
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith('/__flowbench/claude')) return next();
-        if (stale && running === 0) {
+        if (stale && running === 0 && !runsBusy()) {
           stale = false;
           handler = undefined;
           server.environments?.ssr?.moduleGraph.invalidateAll();

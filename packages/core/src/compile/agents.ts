@@ -2,7 +2,7 @@
 import type { AgentDef, FileEntry, HookDef } from '@flowbench/schema';
 import { LineWriter, yamlField } from '../text/index.js';
 import { entryOf } from './files.js';
-import { FB, O, decap, oneLine, scriptFile, type Model } from './model.js';
+import { FB, O, oneLine, paramLine, scriptFile, type Model } from './model.js';
 
 const ENTITY = (a: AgentDef, field: string) => O.ent('agent', a.name, field);
 
@@ -83,7 +83,7 @@ function roleBody(m: Model, a: AgentDef, w: LineWriter, mode: 'native' | 'exec')
   w.add(sys.text.trim(), ENTITY(a, 'system'));
   for (const p of sys.params) {
     w.blank(O.ent('param', p.name));
-    w.add(`\`${p.name}\` differs per repository (${decap(oneLine(p.description))}): print it with \`${FB} config ${p.name}\`.`, O.ent('param', p.name));
+    w.add(paramLine(p), O.ent('param', p.name));
   }
 
   const rules = m.rulesForAgent(a.name);

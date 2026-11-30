@@ -248,7 +248,7 @@ export function buildManifest(m: Model, opts: { sourceHash: string; compilerVers
   );
   const scripts = m.usedScripts.map((s) => tag({ name: s.name, file: scriptFile(s), runtime: s.runtime }, O.ent('script', s.name)));
   const usedBy = m.paramWorkflows();
-  const params = [...m.targetParams.values()].map((x) => tag({ name: x.name, default: x.value, workflows: usedBy.get(x.name) ?? [] }, O.ent('param', x.name)));
+  const params = [...m.targetParams.values()].map((x) => tag({ name: x.name, default: x.value, workflows: usedBy.get(x.name) ?? [], ...(x.optional ? { optional: true as const } : {}) }, O.ent('param', x.name)));
   const perms = {
     allow: p.allow.map((x) => tag(x.rule, x.o)),
     ask: p.ask.map((x) => tag(x.rule, x.o)),

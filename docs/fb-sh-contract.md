@@ -96,3 +96,7 @@
   - A plain `run-start <command>` (no `--new`, no `--resume`) resumes a run with its own worktree only when called from inside that worktree; inside a run worktree it considers only that run. From the main checkout it considers only runs without a worktree, as before (so the terminal's entry skill never lands in a run the app is driving).
 - Two runs with their own worktrees do not share a branch, a checkout or a state folder, so they can work at once. The app (studio) always starts runs this way; the terminal entry skill keeps `run-start <command>` / `--new` (the main checkout, as in v5).
 - Worktrees are not removed when a run finishes or is abandoned (the branch and its work stay); `git worktree remove .work/run-wt/<id>` cleans one up.
+
+## v7 changes (optional settings, 2026-11-30)
+
+- A manifest param may carry `"optional": true` (a target param the workflow marks "May be empty"). `preflight` prints `ok    config <name> (empty, optional)` when it is empty instead of failing; a set value prints `ok    config <name>` as before. Prose that uses it says it may be empty.

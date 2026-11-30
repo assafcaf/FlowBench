@@ -604,6 +604,18 @@ describe('preflight', () => {
   });
 });
 
+describe('preflight: optional settings', () => {
+  it('an optional setting may be empty; a required one may not', () => {
+    const m = { ...MANIFEST, params: [{ name: 'setup_command', workflows: [], optional: true }, { name: 'test_command', workflows: [] }, { name: 'port', workflows: [] }] };
+    const d = kitRepo(m);
+    const r = fb(d, 'preflight');
+    expect(r.lines).toContain('ok    config setup_command (empty, optional)');
+    expect(r.lines).toContain('ok    config test_command');
+    expect(r.lines.some((l) => l.startsWith('FAIL  config: "port" is not set'))).toBe(true);
+    expect(r.lines.some((l) => l.includes('"setup_command" is not set'))).toBe(false);
+  });
+});
+
 /** Review round 2 (docs/review/round-2.md): the fb.sh v3 contract. */
 describe('review round 2', () => {
   const head = (d: string, rev = 'HEAD') => git(d, 'rev-parse', rev).out.trim();

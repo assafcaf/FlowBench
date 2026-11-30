@@ -286,6 +286,7 @@ export const ParamSchema = z.strictObject({
   description: z.string(),
   scope: z.enum(['compile', 'target']),
   value: z.string().optional(),
+  optional: z.boolean().optional(),
 }) satisfies z.ZodType<Param>;
 
 export const WorkflowFileSchema = z.strictObject({

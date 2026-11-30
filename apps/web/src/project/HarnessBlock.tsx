@@ -92,7 +92,10 @@ function SettingsView({ doc }: { doc: WorkflowFile }) {
                   <li key={i}>
                     <code className="x-pn">{p.name}</code>
                     <span>{SCOPE[p.scope]}</span>
-                    <span>{p.value ? <code>{p.value}</code> : <span className="x-h">no default</span>}</span>
+                    <span>
+                      {p.value ? <code>{p.value}</code> : <span className="x-h">no default</span>}
+                      {p.scope === 'target' && p.optional ? <span className="x-h"> · may be empty</span> : null}
+                    </span>
                     <span className="x-h">{p.description}</span>
                   </li>
                 ))}
@@ -182,6 +185,13 @@ function SettingsForm({ doc }: { doc: WorkflowFile }) {
                     ]}
                   />
                   <TextInput mono ariaLabel={`Value of ${p.name}`} value={p.value ?? ''} placeholder={p.scope === 'target' ? 'default (optional)' : 'value'} onChange={(v) => edit((d) => (v ? (d.params![i]!.value = v) : delete d.params![i]!.value), `p/${i}`)} />
+                  {p.scope === 'target' ? (
+                    <label className="x-opt" title="A repo may leave it empty: Run does not ask for it and the harness check passes without it">
+                      <input type="checkbox" checked={!!p.optional} onChange={(e) => edit((d) => (e.target.checked ? (d.params![i]!.optional = true) : delete d.params![i]!.optional))} /> May be empty
+                    </label>
+                  ) : (
+                    <span />
+                  )}
                   <span className="x-h">{p.description}</span>
                   <button type="button" className="fb-x" aria-label={`Remove ${p.name}`} onClick={() => edit((d) => (d.params = d.params!.filter((_, j) => j !== i)))}>
                     <Icon name="close" size={14} />

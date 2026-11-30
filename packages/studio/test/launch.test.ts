@@ -715,4 +715,22 @@ describe('settings per workflow', { timeout: 60_000 }, () => {
     p = launcher.plan({ ...body(d, doc), workflow: 'game' });
     expect(p.settings).toEqual([{ name: 'game_command', description: 'Starts the game' }]);
   });
+
+  it('an optional setting is not asked for, and preflight passes with it empty', async () => {
+    const d = repo();
+    const { launcher, runs } = setup([d]);
+    const doc = twoFlows() as unknown as { params: Array<{ optional?: boolean; value?: string }> };
+    doc.params[0]!.optional = true; // game_command may be empty
+    doc.params[1]!.value = 'plain';
+    const p = launcher.plan({ ...body(d, doc as unknown as WorkflowFile), workflow: 'game' });
+    expect(p.ok).toBe(true);
+    expect(p.settings).toBeUndefined();
+    expect(await launcher.launch({ token: p.token, inputs: {} })).toMatchObject({ ok: true });
+    await runs.idle();
+    const m = JSON.parse(readFileSync(join(d, '.flowbench/manifest.json'), 'utf8')) as { params: unknown[] };
+    expect(m.params).toContainEqual({ name: 'game_command', workflows: ['game'], optional: true });
+    const pre = (await shellFb(d, ['preflight', '--workflow', 'game'])).stdout.trim().split('\n');
+    expect(pre).toContain('ok    config game_command (empty, optional)');
+    expect(pre.at(-1)).toBe('PREFLIGHT OK');
+  });
 });

@@ -1451,18 +1451,21 @@ EOF
   done
 
   # every target param is set in config.env; with --workflow, only the ones that workflow uses
-  # (a param's "workflows" list; a param without one, from an older manifest, counts for all)
+  # (a param's "workflows" list; a param without one, from an older manifest, counts for all).
+  # An optional param ("optional": true) may be empty.
   cfg="$(config_file)"
-  while IFS= read -r p; do
+  while IFS="$(printf '\t')" read -r p opt; do
     [ -n "$p" ] || continue
     if [ -n "$(env_value "$cfg" "$p" 2>/dev/null)" ]; then ok "config $p"
+    elif [ "$opt" = optional ]; then ok "config $p (empty, optional)"
     else bad "config: \"$p\" is not set in .flowbench/config.env. Add a line: $p=<value>"
     fi
   done <<EOF
 $(awk -F'\t' -v w="$only" '
   $1 ~ /^params\.[0-9]+\.name$/ { split($1, a, "."); name[a[2]] = $2; if (a[2] + 0 > top) top = a[2] + 0; seen = 1 }
   $1 ~ /^params\.[0-9]+\.workflows\.[0-9]+$/ { split($1, a, "."); scoped[a[2]] = 1; if ($2 == w) uses[a[2]] = 1 }
-  END { if (seen) for (i = 0; i <= top; i++) if ((i in name) && (w == "" || !(i in scoped) || (i in uses))) print name[i] }' "$m")
+  $1 ~ /^params\.[0-9]+\.optional$/ { split($1, a, "."); if ($2 == "true") opt[a[2]] = 1 }
+  END { if (seen) for (i = 0; i <= top; i++) if ((i in name) && (w == "" || !(i in scoped) || (i in uses))) print name[i] "\t" ((i in opt) ? "optional" : "") }' "$m")
 EOF
 
   # managed files match the lock

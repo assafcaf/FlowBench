@@ -2,7 +2,7 @@
 import type { AgentStep, Connection, FileEntry, Origin, Param, Slug } from '@flowbench/schema';
 import { LineWriter } from '../text/index.js';
 import { entryOf } from './files.js';
-import { BRANCH_CMD, FB, O, decap, endDot, forAgent, keyOf, oneLine, relRun, type Model, type WfInfo } from './model.js';
+import { BRANCH_CMD, FB, O, decap, endDot, forAgent, keyOf, oneLine, paramLine, relRun, type Model, type WfInfo } from './model.js';
 
 export const jobPath = (wf: Slug, step: Slug) => `.flowbench/jobs/${wf}/${step}.md`;
 
@@ -18,7 +18,7 @@ export function judgeWords(m: Model, wf: Slug, id: Slug): string {
 function paramLines(w: LineWriter, params: Param[]): void {
   for (const p of params) {
     w.blank(O.ent('param', p.name));
-    w.add(`\`${p.name}\` differs per repository (${decap(oneLine(p.description))}): print it with \`${FB} config ${p.name}\`.`, O.ent('param', p.name));
+    w.add(paramLine(p), O.ent('param', p.name));
   }
 }
 

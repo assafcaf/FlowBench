@@ -97,6 +97,9 @@ export interface Param {
   scope: 'compile' | 'target';
   /** Required for scope "compile"; the default for scope "target". */
   value?: string;
+  /** scope "target": the setting may be left empty in a repo (preflight does not ask for it; prose
+   *  says it may be empty). Absent: it must be set. */
+  optional?: boolean;
 }
 
 /* ──────────────── Library (primitives) ──────────────── */
@@ -543,7 +546,7 @@ export interface Manifest {
   /** Target-scope params, with defaults; preflight checks each is set in config.env. `workflows`:
    *  the workflows that use it (also through a workflow they call); `preflight --workflow <id>`
    *  checks only those. Absent in manifests from before 2026-11-30: every workflow uses it. */
-  params: Array<{ name: Slug; default?: string; workflows?: Slug[] }>;
+  params: Array<{ name: Slug; default?: string; workflows?: Slug[]; optional?: true }>;
   /** The settings.json permission rules this harness needs (preflight checks each). */
   permissions: Required<PermissionSet>;
 }

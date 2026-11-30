@@ -127,6 +127,32 @@ export function carryState(from: string, to: string, plan: Pick<CarryPlan, 'keys
   return keys.size;
 }
 
+/**
+ * Copy the records a harness keeps in git under the run's id (a script's `refs/<anything>/<run>[/…]`,
+ * e.g. a saved spec or plan) to the same names under the new run's id: the run's files carry over
+ * in its folder, and these are the run's files kept in the repo. A record that named the old
+ * branch's last commit names the new branch's head (the old work plus the merge). Branches, tags
+ * and remotes are not records; a name the new run has already is left alone. Returns the count.
+ */
+export function carryRefs(repo: string, oldId: string, newId: string, move?: { from: string; to: string }): number {
+  const r = git(repo, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/']);
+  if (r.code !== 0) return 0;
+  const have = new Set(r.stdout.split('\n').map((l) => l.split(' ')[0]));
+  let n = 0;
+  for (const line of r.stdout.split('\n')) {
+    const [name, id] = line.trim().split(' ');
+    if (!name || !id || /^refs\/(heads|tags|remotes|stash)(\/|$)/.test(name)) continue;
+    const parts = name.split('/');
+    // whole segments only: a child run's id starts with its parent's
+    if (!parts.includes(oldId)) continue;
+    const to = parts.map((s) => (s === oldId ? newId : s)).join('/');
+    if (have.has(to)) continue;
+    const at = move && id === move.from ? move.to : id;
+    if (git(repo, ['update-ref', to, at]).code === 0) n++;
+  }
+  return n;
+}
+
 /** Merge the old run's branch into the new run's checkout, so the work it committed comes along; a conflict aborts and throws. */
 export function mergeOldWork(runDir: string, branch: string, message: string): { ok: true } | { ok: false; output: string } {
   const r = git(runDir, ['merge', '--no-ff', '--no-edit', '-m', message, branch]);

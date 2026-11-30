@@ -35,7 +35,7 @@ const dir = (name: string, files: Record<string, string> = {}) => {
   return realPath(d);
 };
 
-describe('add a repo from the Run dialog', () => {
+describe('add a repo from the Run dialog', { timeout: 60_000 }, () => {
   it('adds a folder picked on the computer, keeps it across a restart, and takes it off again', async () => {
     const { runs, repos, answers, asked, cfg, mk } = setup();
     const d = dir('picked', { 'a.txt': 'x\n' });

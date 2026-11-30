@@ -18,6 +18,7 @@ import { copiesOf, listItems, listOf } from './copies.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
 import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { adoptLegacyCopy } from './engine.js';
+import { pinDefinition, pinnedDefinition, renderProtocol } from './protocol.js';
 import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
 import { defaultBranch, git, gitInfo, isRunBranch } from './git.js';
@@ -108,6 +109,8 @@ export interface LaunchMeta {
    *  does after `run-start` and before the inputs are written and the first turn starts (merge the
    *  old run's branch, carry its state). A throw there removes the new run again. */
   continues?: { rid: string; prepare: (runId: string, runDir: string) => Promise<void>; line2: string };
+  /** The workflow definition the run starts with: every turn is orchestrated from it (protocol.ts). */
+  definition?: unknown;
 }
 
 /** Repos added in the Run dialog (config.json `runs.repos`), on top of FLOWBENCH_READ_DIRS. */
@@ -636,6 +639,13 @@ export function createRunManager(o: RunManagerOptions) {
         } catch {
           /* the dressed copy runs as it is */
         }
+        // and with this app's orchestration text for the definition it is pinned to (protocol.ts)
+        try {
+          if (renderProtocol(r.folder, co, r.runId).state === 'failed')
+            line(rid, { kind: 'notice', text: 'This app could not compile the workflow this run started with; the run goes on with the text its repo was dressed with.' });
+        } catch {
+          /* the dressed text stays */
+        }
       }
       // A copy's runner names the skill it follows: its workflow, read once per turn.
       let skills: Map<string, string> | undefined;
@@ -901,6 +911,7 @@ export function createRunManager(o: RunManagerOptions) {
           throw e;
         }
       }
+      if (launch.definition !== undefined) pinDefinition(dir, id, launch.definition);
       for (const p of ports) {
         const rel = (p.path ?? `${p.port}.md`).replaceAll('{run}', id);
         const put = await fb(runDir, ['put', id, rel], String(inputs[p.port]));
@@ -1102,6 +1113,7 @@ export function createRunManager(o: RunManagerOptions) {
       ...(old.project ? { project: old.project } : {}),
       ...(same && old.version !== undefined ? { version: old.version } : {}),
       ...(same && old.harnessHash ? { harnessHash: old.harnessHash } : {}),
+      ...(same && pinnedDefinition(old.folder, old.runId) !== undefined ? { definition: pinnedDefinition(old.folder, old.runId) } : {}),
       restartOf: rid,
     });
     const x = rec(rid);

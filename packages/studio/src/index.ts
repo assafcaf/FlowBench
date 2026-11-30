@@ -16,6 +16,7 @@ export { git, gitInfo, commitPaths, type GitInfo } from './runs/git.js';
 export { deriveRun, stepRows, mergeItems, waitItem, gateAnswers, isOpen, answeredHere, untakenAnswers } from './runs/derive.js';
 export { shellFb, parseState, parseLog, parseWait, readDisk, timingOf, WAIT_LINE, type Fb, type FbResult, type FbState, type LogInfo } from './runs/fb.js';
 export { ENGINE, ENGINE_PATH, installEngine, adoptLegacyCopy, mainCheckout, delegates } from './runs/engine.js';
+export { COMPILER_VERSION as ENGINE_COMPILER_VERSION, DEFINITION, isProtocol, pinDefinition, pinnedDefinition, renderProtocol } from './runs/protocol.js';
 export { runStore, type RunStore } from './runs/store.js';
 export { runTitle, readInputs, number, parseQuery, matchRun, ownedBranches, deletePlan, deleteOnDisk, type RunQuery, type DeleteResult } from './runs/history.js';
 export { createTalks, parseActions, runBrief, talkTitle, TALK_INSTRUCTIONS, TalkError, type Talks } from './runs/talks.js';

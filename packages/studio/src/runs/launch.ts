@@ -22,7 +22,8 @@ import { carryRefs, carryState, checkoutSide, mergeOldWork, readStateFiles, tree
 import { planCarry, type CarryPlan } from './carry.js';
 import { LINE2, dirOf } from './manager.js';
 
-export const COMPILER_VERSION = '0.1.0';
+import { COMPILER_VERSION } from './protocol.js';
+export { COMPILER_VERSION };
 export const PLAN_TTL_MS = 10 * 60_000;
 export const STAGES: readonly LaunchStage[] = ['compile', 'check', 'dress', 'commit', 'preflight', 'start'];
 const SHOWN = 3;
@@ -446,6 +447,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
           ...(kept.body.project ? { project: kept.body.project } : {}),
           ...(kept.body.version !== undefined ? { version: kept.body.version } : {}),
           harnessHash: a.tree!.hash,
+          definition: kept.body.doc,
           preflighted: true,
           held: true,
           ...(continues ? { continues } : {}),

@@ -165,7 +165,7 @@ Key `ship.approve-change` · reads `.work/runs/$RUN/changes/<n>.diff` (one per i
 Key `ship.done` · reads `.work/runs/$RUN/changes/<n>.diff` (one per item), `.work/runs/$RUN/tests.md`, `.work/runs/$RUN/summary.md`.
 
 1. Deliver. The workflow asks: "Open a pull request from the change, with the summary as its description." This is the one piece of work you do yourself, and only its part on this machine: pushing is denied, so never push and never open a pull request yourself.
-   Give the user the commands for the rest. Take the run branch from the `BRANCH <name>` line of `fb.sh state $RUN` and the default branch from `fb.sh default-branch`, then show: `git push -u origin <run branch>` and `gh pr create --base <default branch> --head <run branch> --title "<one line>" --body-file <file>`, where `<file>` is the run file the delivery names as the description (use `--fill` instead when it names none).
+   For the rest, tell the user what is ready and where: the run branch (the `BRANCH <name>` line of `fb.sh state $RUN`), the branch it is meant for (`fb.sh default-branch`) and the run file the delivery names as its description, if any. Publishing it is theirs, with whatever tool their repository uses.
 2. `fb.sh step $RUN ship.done done`
 3. `fb.sh log $RUN "Run finished: success"`, then tell the user the run is finished (success), name its branch and list the files above.
 

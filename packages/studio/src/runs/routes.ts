@@ -75,7 +75,7 @@ export async function runsRoute(
       return true;
     }
     if (rest === '/folders' && method === 'GET') {
-      runs.init();
+      await runs.settle();
       json(res, 200, { ok: true, folders: runs.folders(project) });
       return true;
     }

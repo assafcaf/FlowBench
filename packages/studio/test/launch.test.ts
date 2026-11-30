@@ -144,8 +144,8 @@ function fakeFb(calls: string[][], cwds: string[] = []): Fb {
   };
 }
 
-function setup(folders: string[]) {
-  const root = join(TMP, `root${++n}`);
+function setup(folders: string[], at?: string) {
+  const root = at ?? join(TMP, `root${++n}`);
   const cfg = configStore(root);
   const streams = new Set<(e: RunEvent) => void>();
   const events: RunEvent[] = [];
@@ -153,7 +153,7 @@ function setup(folders: string[]) {
   const calls: string[][] = [];
   const cwds: string[] = [];
   const runs = createRunManager({ root, readDirs: folders, agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(calls, cwds), connect: quietAgent(), refreshMs: 50, streams, recents: cfg });
-  return { runs, launcher: createLauncher(runs), cfg, events, calls, cwds };
+  return { runs, launcher: createLauncher(runs), cfg, events, calls, cwds, root };
 }
 
 const body = (folder: string, doc: WorkflowFile = MINI, version = 4) => ({ project: 'p1', workflow: 'main', version, doc, folder });
@@ -227,7 +227,7 @@ describe('POST /runs/launch/plan', () => {
 describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash preflight: slow on Windows CI
   it('dresses, commits exactly the plan paths, preflights and starts; then plans skip; a changed doc updates', async () => {
     const d = repo();
-    const { runs, launcher, cfg, events, calls } = setup([d]);
+    const { runs, launcher, cfg, events, calls, root } = setup([d]);
     const p = launcher.plan(body(d));
     const head0 = sh(d, 'rev-parse', 'HEAD').trim();
     const r = await launcher.launch({ token: p.token, inputs: { request: 'A note about tea.' } });
@@ -275,6 +275,13 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(stage(beside, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('1 run open, this one gets its own worktree') });
     await runs.abandon(rid, 'done looking');
     expect(runs.folders('p1')[0]!.open).toBeUndefined();
+    // after a restart, a finished run whose record has no endedAt is not "open" once settled
+    const file = join(root, '.flowbench', 'runs', `${rid}.json`);
+    const { endedAt: _e, ...noEnd } = JSON.parse(readFileSync(file, 'utf8'));
+    writeFileSync(file, JSON.stringify(noEnd));
+    const fresh = setup([d], root).runs;
+    await fresh.settle();
+    expect(fresh.folders('p1')[0]!.open).toBeUndefined();
 
     // the same version again: nothing to dress or commit
     const again = launcher.plan(body(d));

@@ -62,7 +62,7 @@ describe('search', () => {
   });
 });
 
-describe('delete', () => {
+describe('delete', { timeout: 60_000 }, () => { // real git: worktrees and branches, slow on Windows CI
   it('owns its run branch and its agents\' branches, not a run that started in the same second', () => {
     const bs = ['flowbench/f-1', 'flowbench/f-1-main.impl-1', 'flowbench/f-1-2', 'flowbench/f-1-2-main.impl-1', 'flowbench/f-10', 'main'];
     expect(ownedBranches('f-1', ['f-1', 'f-1-2'], bs)).toEqual(['flowbench/f-1', 'flowbench/f-1-main.impl-1']);

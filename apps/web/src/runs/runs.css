@@ -444,3 +444,14 @@
 .fb-rlog .x-more2 { padding: 0; border: 0; background: none; font: var(--text-caption); cursor: pointer; }
 .fb-rlog .is-gate .x-ans { color: var(--fg-2); font-weight: normal; }
 .fb-rlog .x-gmsg { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-left: 2px solid var(--line-strong); font: var(--text-body); }
+
+/* Expected files not written yet: a ghost (dashed, quiet), a warning once the step ended without it */
+.fb-rblock .x-ghost { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-body); color: var(--fg-3); }
+.fb-rblock .x-ghost .x-fn { border-bottom: 1px dashed var(--line-strong); }
+.fb-rblock .x-ghost .x-fw, .fb-rfiles.is-pending .x-t { font: var(--text-caption); color: var(--fg-3); }
+.fb-rblock .x-ghost.is-writing .x-fw, .fb-rfiles.is-pending .is-writing .x-t { color: var(--running-fg); }
+.fb-rblock .x-ghost.is-missing, .fb-rblock .x-ghost.is-missing .x-fw, .fb-rfiles.is-pending .is-missing .x-g, .fb-rfiles.is-pending .is-missing .x-t { color: var(--needs-fg); }
+.fb-rfiles-h { margin: var(--sp-5) 0 var(--sp-2); font: var(--text-label); color: var(--fg-2); }
+.fb-rfiles.is-pending { background: none; border: 1px dashed var(--line-strong); }
+.fb-rfiles.is-pending .x-file { cursor: default; color: var(--fg-3); }
+.fb-rfiles.is-pending .x-file:hover { background: none; }

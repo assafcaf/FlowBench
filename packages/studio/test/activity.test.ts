@@ -123,3 +123,24 @@ describe('lanes from the Agent tool calls', () => {
     expect(lanes[0]).toMatchObject({ state: 'failed', endedAt: 't9', result: 'Stopped before it ended' });
   });
 });
+
+describe('which expected files the run wrote', () => {
+  it('a run-folder file that exists; elsewhere only one changed since the run began', async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync, utimesSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { withMade } = await import('../src/runs/manager.js');
+    const dir = mkdtempSync(join(tmpdir(), 'fb-made-'));
+    mkdirSync(join(dir, '.work/runs/R'), { recursive: true });
+    writeFileSync(join(dir, '.work/runs/R/spec.md'), 'x');
+    writeFileSync(join(dir, 'README.md'), 'old');
+    utimesSync(join(dir, 'README.md'), new Date('2026-01-01'), new Date('2026-01-01'));
+    writeFileSync(join(dir, 'new.ts'), 'new');
+    const steps = withMade({ folder: dir, startedAt: '2026-06-01T00:00:00Z' }, [
+      { key: 'm.a', name: 'A', kind: 'agent', depth: 0, outputs: ['.work/runs/R/spec.md', '.work/runs/R/plan.md', 'README.md', 'new.ts'] },
+      { key: 'm.b', name: 'B', kind: 'agent', depth: 0 },
+    ]);
+    expect(steps[0]!.made).toEqual(['.work/runs/R/spec.md', 'new.ts']);
+    expect(steps[1]!.made).toBeUndefined();
+  });
+});

@@ -86,6 +86,14 @@ The orchestrator's transcript says only what nothing else on the page says. The 
 - **Agents it started** sit on one row ("owner · 1, 2, 3"), each a link to that agent's transcript.
 - **A message shows its first paragraph;** "More" opens the rest.
 
+## Expected files
+
+The workflow says which files a step writes (`StepRow.outputs`). The server adds `made`, the ones this run has written: a file in the run folder that exists, or a file elsewhere in the checkout changed since the run began. A file that was there before the run is not counted. `apps/web/src/runs/outputs.ts` compares the two:
+
+- A written file is a link.
+- A file not written yet is a ghost: quiet, dashed and never a link. It says "to come" before its step starts, "being written" while the step runs, and "missing" (a warning) once the step ended without it.
+- The step panel shows them in place. The Files tab adds "Still to come" under the written files, each with its step. A block that ended without one says "1 file missing" on its tile.
+
 ## Liveness and ends
 
 - A running lane is called quiet only when something gives a heartbeat. For a script that is its output file. For an agent run headless, it is the files in its session folder. For a live agent, it is its tool calls. A lane with no heartbeat is never called quiet.

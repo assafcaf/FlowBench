@@ -18,6 +18,7 @@ import { activityBadge, laneCounts, lanesOf, laneSays, laneTime, tallyWords, unc
 import type { Lane, Tally } from './api';
 import { TypeIcon } from '../ui/Icon';
 import { PICK_EVENT, showVoice } from './Transcript';
+import { missingWord, OUT_WORD, outputsOf } from './outputs';
 
 /** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
 export function stepTime(s: StepRow, now: number): string {
@@ -101,6 +102,11 @@ const tileBadge = (wf: Workflow, id: Slug, b: BlockRun, run: Pick<RunView, 'lane
   if (b.state === 'idle') return undefined;
   const lanes = lanesOf(run.lanes, `${wf.id}.${id}`);
   const tally = [...lanes].reverse().find((l) => l.tally)?.tally;
+  // A block that ended without a file it should have written says so on its tile.
+  if (b.state !== 'running' && b.state !== 'needs-you') {
+    const missing = missingWord(b.rows);
+    if (missing) return missing;
+  }
   return (tally ? activityBadge([{ ...lanes[0]!, tally }]) : undefined) ?? badgeOf(b) ?? activityBadge(lanes);
 };
 
@@ -122,7 +128,7 @@ function BlockDetail({ doc, wf, id, states, run, now, onFile, depth = 0 }: { doc
   const items = b?.rows.filter((r) => r.kind === 'item' && r.key.startsWith(`${wf.id}.${id}.`)) ?? [];
   const lanes = step?.kind === 'workflow' ? [] : lanesOf(run.lanes, `${wf.id}.${id}`);
   const rest = uncovered(items, lanes);
-  const outputs = [...new Set([own, ...items].flatMap((r) => (r as RowWithOutputs | undefined)?.outputs ?? []))];
+  const outputs = outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r));
   const sub = step?.kind === 'workflow' ? workflowOf(doc, step.workflow) : undefined;
   const subStates = useMemo(() => (sub ? blockStates(doc, sub.id, run) : undefined), [doc, sub, run]);
   const [inner, setInner] = useState<Slug | undefined>();
@@ -156,13 +162,22 @@ function BlockDetail({ doc, wf, id, states, run, now, onFile, depth = 0 }: { doc
       ) : null}
       {outputs.length ? (
         <ul className="x-outs" aria-label="Output files">
-          {outputs.map((p) => (
-            <li key={p}>
-              <button type="button" className="fb-link x-file" onClick={() => onFile(p)} title={p}>
-                <Icon name="file" size={14} /> {p.split('/').pop()}
-              </button>
-            </li>
-          ))}
+          {outputs.map((o) =>
+            o.state === 'made' ? (
+              <li key={o.path}>
+                <button type="button" className="fb-link x-file" onClick={() => onFile(o.path)} title={o.path}>
+                  <Icon name="file" size={14} /> {o.path.split('/').pop()}
+                </button>
+              </li>
+            ) : (
+              // Promised by the workflow, not written yet: a ghost, never a link to nothing.
+              <li key={o.path} className={`x-ghost is-${o.state}`} title={`${o.path}: ${OUT_WORD[o.state]}`}>
+                <Icon name={o.state === 'missing' ? 'warn' : 'file'} size={14} /> <span className="x-fn">{o.path.split('/').pop()}</span>
+                {' '}
+                <span className="x-fw">{OUT_WORD[o.state]}</span>
+              </li>
+            ),
+          )}
         </ul>
       ) : null}
       {lanes.length ? <Activity lanes={lanes} now={now} /> : null}

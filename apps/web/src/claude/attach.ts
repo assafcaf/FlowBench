@@ -1,16 +1,19 @@
 /**
- * Files attached in the Claude panel (📎 or drop): text files are read here and sent as text
- * (HTML as its readable text, so a 400 KB page fits), images as base64. Caps match the server's
- * (packages/studio/src/http.ts).
+ * Files attached in the Claude panel (📎, drop or paste): text files are read here and sent as
+ * text (HTML as its readable text, so a 400 KB page fits), images as base64, and anything else (a
+ * PDF, a text too long to send) as base64 the server saves for the agent to read. Caps match the
+ * server's (packages/studio/src/http.ts).
  */
 export type Attachment =
   | { kind: 'text'; name: string; text: string }
-  | { kind: 'image'; name: string; mediaType: ImageType; data: string };
+  | { kind: 'image'; name: string; mediaType: ImageType; data: string }
+  | { kind: 'file'; name: string; data: string; size: number };
 
 export type ImageType = 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp';
 
 export const MAX_TEXT = 256 * 1024;
 export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_FILES = 20;
 
 const TEXT_EXT = /\.(html?|md|markdown|txt|json|jsonc|ya?ml|toml|csv|tsv|xml|svg|ini|cfg|conf|env\.example|sh|bash|ps1|py|js|mjs|cjs|ts|tsx|jsx|java|kt|go|rs|rb|php|cs|c|h|cpp|hpp|sql|graphql|proto|tf|dockerfile|gitignore|log)$/i;
@@ -46,6 +49,8 @@ export function htmlToText(html: string): string {
 export type ReadResult = { ok: true; attachment: Attachment; note?: string } | { ok: false; error: string };
 
 const kb = (n: number) => `${Math.round(n / 1024)} KB`;
+const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
+const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : kb(n));
 
 function isText(f: { name: string; type: string }): boolean {
   return TEXT_EXT.test(f.name) || f.type.startsWith('text/') || /json|xml|yaml|javascript|typescript/.test(f.type);
@@ -61,18 +66,26 @@ function base64(bytes: Uint8Array): string {
 export async function readAttachment(f: Pick<File, 'name' | 'type' | 'size' | 'text' | 'arrayBuffer'>): Promise<ReadResult> {
   const ext = /\.([a-z0-9]+)$/i.exec(f.name)?.[1]?.toLowerCase() ?? '';
   const image = IMAGE_EXT[ext] ?? (Object.values(IMAGE_EXT).includes(f.type as ImageType) ? (f.type as ImageType) : undefined);
+  const asFile = async (): Promise<ReadResult> => {
+    if (f.size > MAX_FILE_BYTES) return { ok: false, error: `${f.name} is ${mb(f.size)}; files can be up to ${mb(MAX_FILE_BYTES)}. Give the assistant its path instead.` };
+    return { ok: true, attachment: { kind: 'file', name: f.name, size: f.size, data: base64(new Uint8Array(await f.arrayBuffer())) } };
+  };
   if (image) {
-    if (f.size > MAX_IMAGE_BYTES) return { ok: false, error: `${f.name} is ${kb(f.size)}; images can be up to ${kb(MAX_IMAGE_BYTES)}.` };
+    if (f.size > MAX_IMAGE_BYTES) return asFile();
     return { ok: true, attachment: { kind: 'image', name: f.name, mediaType: image, data: base64(new Uint8Array(await f.arrayBuffer())) } };
   }
-  if (!isText(f)) return { ok: false, error: `${f.name} is not a text file or an image (png, jpeg, gif, webp), so Claude cannot read it here.` };
+  if (!isText(f)) return asFile();
   const raw = await f.text();
   const html = /\.html?$/i.test(f.name) || f.type === 'text/html';
   const text = html ? htmlToText(raw) : raw;
-  if (text.length > MAX_TEXT) {
-    return { ok: false, error: `${f.name} is ${kb(text.length)} of text${html ? ' (after removing the HTML)' : ''}; attachments can be up to ${kb(MAX_TEXT)}. Start the editor with FLOWBENCH_READ_DIRS set to its folder and give Claude the path instead.` };
-  }
+  if (text.length > MAX_TEXT) return asFile();
   return { ok: true, attachment: { kind: 'text', name: f.name, text }, ...(html ? { note: `${kb(raw.length)} of HTML sent as ${kb(text.length)} of text` } : {}) };
 }
 
-export const attachmentLabel = (a: Attachment): string => (a.kind === 'text' ? `${a.name} · ${kb(a.text.length)}` : `${a.name} · image`);
+export const attachmentLabel = (a: Attachment): string => (a.kind === 'text' ? `${a.name} · ${kb(a.text.length)}` : a.kind === 'file' ? `${a.name} · ${size(a.size)}` : `${a.name} · image`);
+
+/** A pasted file under a name of its own (every pasted screenshot is "image.png"). */
+export function pastedName(f: Pick<File, 'name' | 'type'>, n: number): string {
+  const ext = /\.([a-z0-9]+)$/i.exec(f.name)?.[1] ?? f.type.split('/')[1]?.replace('jpeg', 'jpg') ?? 'bin';
+  return `Pasted ${f.type.startsWith('image/') ? 'image' : 'file'} ${n}.${ext}`;
+}

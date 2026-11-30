@@ -17,7 +17,7 @@ export const DEFAULT_CONFIG: PanelConfig = { agent: 'claude', models: {} };
 /** Recent repos per project, newest first (design-2 §1.4). */
 export const MAX_RECENT = 5;
 
-/** The file's other keys (today `runs`), which `save` keeps. */
+/** The file's other keys (today `runs` and `assistant`), which `save` keeps. */
 function readRaw(file: string): Record<string, unknown> {
   try {
     const v = JSON.parse(readFileSync(file, 'utf8')) as unknown;
@@ -40,6 +40,13 @@ const recentOf = (raw: Record<string, unknown>): Record<string, string[]> => {
   const out: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(r)) if (Array.isArray(v)) out[k] = v.filter((x): x is string => typeof x === 'string').slice(0, MAX_RECENT);
   return out;
+};
+
+const assistantOf = (raw: Record<string, unknown>): Record<string, unknown> =>
+  raw.assistant && typeof raw.assistant === 'object' && !Array.isArray(raw.assistant) ? (raw.assistant as Record<string, unknown>) : {};
+const readDirsOf = (raw: Record<string, unknown>): string[] => {
+  const d = assistantOf(raw).readDirs;
+  return Array.isArray(d) ? d.filter((x): x is string => typeof x === 'string' && !!x) : [];
 };
 
 export function configStore(root: string, env: NodeJS.ProcessEnv = process.env) {
@@ -75,8 +82,23 @@ export function configStore(root: string, env: NodeJS.ProcessEnv = process.env) 
       }
       const cfg: PanelConfig = { agent: x.agent as AgentId, models };
       const raw = readRaw(file);
-      writeRaw(file, { ...cfg, ...(raw.runs !== undefined ? { runs: raw.runs } : {}) });
+      writeRaw(file, { ...cfg, ...(raw.runs !== undefined ? { runs: raw.runs } : {}), ...(raw.assistant !== undefined ? { assistant: raw.assistant } : {}) });
       return cfg;
+    },
+    /** Folders the person told the Assistant it may always read (`assistant.readDirs`). */
+    readDirs(): string[] {
+      return readDirsOf(readRaw(file));
+    },
+    /** Adds a folder to `assistant.readDirs` (once), keeping every other key. */
+    allowRead(dir: string): void {
+      const raw = readRaw(file);
+      const dirs = readDirsOf(raw);
+      if (!dirs.includes(dir)) writeRaw(file, { ...raw, assistant: { ...assistantOf(raw), readDirs: [...dirs, dir] } });
+    },
+    /** Removes a folder from `assistant.readDirs`. */
+    forgetRead(dir: string): void {
+      const raw = readRaw(file);
+      writeRaw(file, { ...raw, assistant: { ...assistantOf(raw), readDirs: readDirsOf(raw).filter((d) => d !== dir) } });
     },
     /** `runs.recent[project]`, newest first. */
     recent(project: string): string[] {

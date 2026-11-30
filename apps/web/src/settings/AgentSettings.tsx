@@ -9,7 +9,7 @@ import { Badge } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { chatStore } from '../claude/chat';
-import { claudeStatus } from '../claude/client';
+import { claudeStatus, forgetReadDir } from '../claude/client';
 import { cacheModels, cachedModels, loadAgents, saveConfig, testAgent, type AgentId, type AgentStatus, type ModelChoice, type PanelConfig, type TestResult } from '../claude/agents';
 
 type Load = { state: 'loading' } | { state: 'off' } | { state: 'ready'; agents: AgentStatus[]; saved: PanelConfig };
@@ -108,7 +108,11 @@ export function AgentSettings() {
   const [tests, setTests] = useState<Partial<Record<AgentId, TestResult>>>({});
   const [testing, setTesting] = useState<AgentId | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [allowed, setAllowed] = useState<string[]>([]);
 
+  useEffect(() => {
+    void claudeStatus().then((s) => setAllowed(s.allowedDirs ?? []));
+  }, []);
   useEffect(() => {
     loadAgents()
       .then((r) => {
@@ -186,9 +190,34 @@ export function AgentSettings() {
         {changed ? <span className="x-h">Unsaved changes</span> : null}
         {note ? <span className="x-h" role="status">{note}</span> : null}
       </div>
-      <p className="x-h">
-        Saved in <code>.flowbench/config.json</code> on this machine, without keys. To let the assistant read files by path, start the editor with <code>FLOWBENCH_READ_DIRS</code> set to their folder.
-      </p>
+      <p className="x-h">Saved in <code>.flowbench/config.json</code> on this machine, without keys.</p>
+      <section className="x-files" aria-labelledby="fb-files-h">
+        <h3 id="fb-files-h">Files</h3>
+        <p className="x-h">The assistant reads what you attach, drop or paste, and any file you name by path. Before it reads anything else, it asks. It never changes files.</p>
+        {allowed.length ? (
+          <ul className="x-dirs" aria-label="Folders it reads without asking">
+            {allowed.map((d) => (
+              <li key={d}>
+                <Icon name="folder" size={14} />
+                <code title={d}>{d}</code>
+                <button
+                  type="button"
+                  className="fb-btn is-quiet is-small"
+                  onClick={() =>
+                    void forgetReadDir(d)
+                      .then(setAllowed)
+                      .catch((e: Error) => setNote(`Not changed: ${e.message}`))
+                  }
+                  aria-label={`Ask again before reading ${d}`}
+                  title="Ask again before reading this folder"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </section>
     </div>
   );
 }

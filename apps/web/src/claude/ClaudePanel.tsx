@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { editor } from '../store/editor';
 import { Markdown } from '../ui/Markdown';
 import { claudeStatus } from './client';
-import { attachmentLabel, MAX_FILES, readAttachment, type Attachment } from './attach';
+import { attachmentLabel, MAX_FILES, pastedName, readAttachment, type Attachment } from './attach';
 import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
 import { Icon } from '../ui/Icon';
 import './claude.css';
@@ -19,8 +19,48 @@ const SUGGESTIONS = [
   'Fix every error the checks report.',
 ];
 
+/** The last part of a folder, for a button ("Always allow .work"). */
+const leaf = (dir: string) => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
+
+/** A read outside the open folders: the path, then Allow this time · Always allow <folder> · Deny. */
+function ReadAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
+  const path = p.detail ?? p.title.replace(/^read /, '');
+  if (p.answer) {
+    const said = p.answer === 'always' ? `allowed, and ${p.folder ? leaf(p.folder) : 'its folder'} from now on` : p.answer === 'once' ? 'allowed' : 'not allowed';
+    return (
+      <p className="x-note x-readdone" title={path}>
+        Read <code>{leaf(path)}</code> · {said}
+      </p>
+    );
+  }
+  return (
+    <div className="x-ask is-read" role="group" aria-label="The assistant asks to read a file">
+      <p>
+        <strong>Let the assistant read this?</strong>
+      </p>
+      <code className="x-path" title={path}>
+        {`\u200e${path}\u200e`}
+      </code>
+      <div className="x-ask-acts">
+        {p.options.map((o) => (
+          <button
+            key={o.optionId}
+            type="button"
+            className={`fb-btn is-small${o.optionId === 'once' ? ' is-primary' : ''}`}
+            title={o.optionId === 'always' && p.folder ? `Read anything in ${p.folder} without asking (Assistant settings can undo this)` : undefined}
+            onClick={() => void chatStore().getState().answer(p.id, o.optionId)}
+          >
+            {o.optionId === 'always' && p.folder ? `Always allow ${leaf(p.folder)}` : o.name}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** The assistant asks before running a tool; the person picks one of its options. */
 function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
+  if (p.kind === 'read') return <ReadAsk p={p} />;
   if (p.answer) {
     const o = p.options.find((x) => x.optionId === p.answer);
     return (
@@ -110,25 +150,30 @@ export function ClaudePanel() {
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const pasted = useRef(0);
 
   const addFiles = async (list: FileList | File[]) => {
     const notes: string[] = [];
-    const next = [...files];
-    for (const f of Array.from(list)) {
-      if (next.length >= MAX_FILES) {
-        notes.push(`At most ${MAX_FILES} files per message.`);
-        break;
-      }
+    const read: Attachment[] = [];
+    for (const f of Array.from(list).slice(0, MAX_FILES)) {
       const r = await readAttachment(f);
       if (!r.ok) notes.push(r.error);
       else {
-        const i = next.findIndex((a) => a.name === r.attachment.name);
-        if (i >= 0) next[i] = r.attachment;
-        else next.push(r.attachment);
+        read.push(r.attachment);
         if (r.note) notes.push(`${f.name}: ${r.note}.`);
       }
     }
-    setFiles(next);
+    // Merged into the latest list: a paste and a drop can be read at the same time.
+    setFiles((cur) => {
+      const next = [...cur];
+      for (const a of read) {
+        const i = next.findIndex((x) => x.name === a.name);
+        if (i >= 0) next[i] = a;
+        else if (next.length < MAX_FILES) next.push(a);
+        else if (!notes.some((n) => n.startsWith('At most'))) notes.push(`At most ${MAX_FILES} files per message.`);
+      }
+      return next;
+    });
     setFileNote(notes.length ? notes.join(' ') : null);
   };
   const messages = useChat((s) => s.messages);
@@ -300,9 +345,16 @@ export function ClaudePanel() {
             value={text}
             rows={2}
             aria-label="Message"
-            placeholder={available === false ? 'Start npm run dev to use the Assistant' : 'Ask, or describe a change'}
+            placeholder={available === false ? 'Start npm run dev to use the Assistant' : 'Ask, describe a change, or paste a file path'}
             disabled={available === false}
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => {
+              // A pasted screenshot or copied file is an attachment; pasted text stays text.
+              const l = Array.from(e.clipboardData.files);
+              if (!l.length || !available || running) return;
+              e.preventDefault();
+              void addFiles(l.map((f) => new File([f], pastedName(f, ++pasted.current), { type: f.type })));
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
@@ -311,7 +363,7 @@ export function ClaudePanel() {
             }}
           />
           <div className="x-bar">
-            <button type="button" className="fb-btn is-quiet is-small" disabled={available === false || running} onClick={() => picker.current?.click()} title="Attach files" aria-label="Attach files">
+            <button type="button" className="fb-btn is-quiet is-small" disabled={available === false || running} onClick={() => picker.current?.click()} title="Attach files or images (or drop them here, or paste)" aria-label="Attach files">
               <Icon name="attach" />
             </button>
             {running ? (

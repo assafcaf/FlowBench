@@ -15,7 +15,7 @@ export type StudioEvent =
   | { type: 'tool'; id: string; name: string; ok: boolean; parent?: string; did?: string; error?: string; errors?: number; warnings?: number; valid?: boolean; kind?: string; tool?: string; running?: boolean }
   | { type: 'doc'; doc: WorkflowFile }
   /** The agent asks before a tool runs; answer with POST /permission. */
-  | { type: 'permission'; id: string; title: string; kind?: string; options: PermissionOptionView[] }
+  | { type: 'permission'; id: string; title: string; kind?: string; options: PermissionOptionView[]; detail?: string; folder?: string }
   | { type: 'permission-done'; id: string; optionId?: string }
   | { type: 'usage'; costUsd?: number; used?: number; size?: number }
   | { type: 'notice'; text: string }

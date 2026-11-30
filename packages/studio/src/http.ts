@@ -2,7 +2,8 @@
  * The HTTP side of the agent panel, as a connect-style middleware (Vite's dev server, or any
  * node http server):
  *
- *   GET  /__flowbench/claude/status   → {ok, version, readDirs, agent, model}
+ *   GET  /__flowbench/claude/status   → {ok, version, readDirs, allowedDirs, agent, model}
+ *   POST /__flowbench/claude/read-dirs/forget  body {dir}  stop letting the Assistant read a folder without asking
  *   GET  /__flowbench/claude/agents   → {agents: AgentStatus[], config}
  *   GET  /__flowbench/claude/config   → PanelConfig;  PUT body PanelConfig → saved
  *   POST /__flowbench/claude/agents/test  body {agent}  → start it, open a session, list models
@@ -34,17 +35,20 @@ import { agentAsk, catalogStore, findRoute, type Ask, type CatalogStore } from '
 
 export const BASE = '/__flowbench/claude';
 export const STUDIO_VERSION = '0.2.0';
-const MAX_BODY = 24 * 1024 * 1024;
+const MAX_BODY = 64 * 1024 * 1024;
 /** Caps per attachment: text after the browser has read it, images as base64. */
 export const MAX_TEXT_ATTACHMENT = 256 * 1024;
 export const MAX_IMAGE_ATTACHMENT = 7 * 1024 * 1024;
+/** Any other file (a PDF, a large document), as base64: saved for the agent to Read. */
+export const MAX_FILE_ATTACHMENT = 28 * 1024 * 1024;
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 const REPO_DIR = fileURLToPath(new URL('../../../', import.meta.url));
 
 type Next = (err?: unknown) => void;
 
 export interface HandlerOptions {
-  /** Folders the agent may read; default FLOWBENCH_READ_DIRS. */
+  /** Folders runs start in, which the Assistant reads without asking; default FLOWBENCH_READ_DIRS.
+   *  The Assistant asks before reading anywhere else (folders always allowed live in the config). */
   readDirs?: string[];
   /** Where saved chats live; default the repository's .flowbench/chat. */
   chats?: ChatStore;
@@ -93,6 +97,7 @@ function validAttachment(a: unknown): boolean {
   const x = a as Record<string, unknown>;
   if (typeof x.name !== 'string' || !x.name) return false;
   if (x.kind === 'text') return typeof x.text === 'string' && x.text.length <= MAX_TEXT_ATTACHMENT;
+  if (x.kind === 'file') return typeof x.data === 'string' && x.data.length <= MAX_FILE_ATTACHMENT && /^[A-Za-z0-9+/=]*$/.test(x.data);
   if (x.kind === 'image') return IMAGE_TYPES.includes(x.mediaType as string) && typeof x.data === 'string' && x.data.length <= MAX_IMAGE_ATTACHMENT && /^[A-Za-z0-9+/=]*$/.test(x.data);
   return false;
 }
@@ -190,7 +195,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
     }
     if (url === `${BASE}/status` && req.method === 'GET') {
       const c = config.load();
-      return json(res, 200, { ok: true, version: STUDIO_VERSION, readDirs, agent: c.agent, agentName: agentOf(c.agent)?.name, model: c.models[c.agent] ?? null });
+      return json(res, 200, { ok: true, version: STUDIO_VERSION, readDirs, allowedDirs: config.readDirs(), agent: c.agent, agentName: agentOf(c.agent)?.name, model: c.models[c.agent] ?? null });
     }
     if (url.startsWith(`${BASE}/chats`)) return chatsRoute(chats, url, req, res);
     if (url === `${BASE}/agents` && req.method === 'GET') return json(res, 200, { ok: true, agents: agentStatus(), config: config.load() });
@@ -215,6 +220,16 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       if (!agent) return json(res, 400, { ok: false, error: `Unknown agent "${id}".` });
       return json(res, 200, await probe(agent, readDirs[0] ?? REPO_DIR));
     }
+    if (url === `${BASE}/read-dirs/forget` && req.method === 'POST') {
+      try {
+        const dir = (JSON.parse(await readBody(req)) as { dir?: unknown }).dir;
+        if (typeof dir !== 'string' || !dir) return json(res, 400, { ok: false, error: 'Give {dir}.' });
+        config.forgetRead(dir);
+        return json(res, 200, { ok: true, allowedDirs: config.readDirs() });
+      } catch (e) {
+        return json(res, 400, { ok: false, error: (e as Error).message });
+      }
+    }
     if (url === `${BASE}/permission` && req.method === 'POST') {
       try {
         const b = JSON.parse(await readBody(req)) as { id?: unknown; optionId?: unknown };
@@ -237,7 +252,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
     } catch (e) {
       return json(res, 400, { ok: false, error: `Bad request: ${(e as Error).message}` });
     }
-    if (!validRequest(body)) return json(res, 400, { ok: false, error: `Send {message, doc, resume?, context?, attachments?}. Attachments: text up to ${MAX_TEXT_ATTACHMENT / 1024} KB, png/jpeg/gif/webp images up to 5 MB, at most 20.` });
+    if (!validRequest(body)) return json(res, 400, { ok: false, error: `Send {message, doc, resume?, context?, attachments?}. Attachments: text up to ${MAX_TEXT_ATTACHMENT / 1024} KB, png/jpeg/gif/webp images up to 5 MB, other files up to 20 MB, at most 20.` });
 
     res.statusCode = 200;
     res.setHeader('content-type', 'application/x-ndjson; charset=utf-8');
@@ -266,6 +281,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       agent,
       ...(model ? { model } : {}),
       readDirs,
+      readAccess: { allowed: () => config.readDirs(), remember: (dir) => config.allowRead(dir) },
       mcpBase: `http://${host}:${port}${BASE}/mcp`,
       askPermission: (id) =>
         new Promise((resolve) => {

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type ContentBlock, type InitializeResponse, type McpServer, type NewSessionRequest, type NewSessionResponse, type SessionConfigOption, type SessionNotification, type Stream, type ToolCallUpdate } from '@agentclientprotocol/sdk';
 import type { AgentLaunch, AgentSpec } from './agents.js';
 import type { StudioEvent } from './events.js';
-import { readGuard } from './paths.js';
+import { folderOf, readGuard } from './paths.js';
 
 export const BRIDGE = fileURLToPath(new URL('../bin/mcp-bridge.mjs', import.meta.url));
 
@@ -48,6 +48,10 @@ export interface AcpTurn {
    *  ask: every permission request asks, with the tool's command or path as `detail`.
    *  reads: reads inside readDirs are answered here; the rest asks, with `detail` (a talk beside a run). */
   permissions?: 'panel' | 'ask' | 'reads';
+  /** The panel: reads outside readDirs are asked in the panel (Allow once, Always allow the
+   *  folder, Deny) instead of refused. `allowed` = folders the person always allowed (read each
+   *  time), `files` = files the person named in the message (open without asking). */
+  readAsk?: { allowed: () => string[]; files: string[]; remember: (dir: string) => void };
   emit: (e: StudioEvent) => void;
   /** Unique per turn; prefixes permission ids. */
   turnId?: string;
@@ -87,7 +91,7 @@ function pathsOf(t: ToolCallUpdate): string[] {
   const out = (t.locations ?? []).map((l) => l.path);
   const raw = (t.rawInput ?? {}) as Record<string, unknown>;
   for (const k of ['file_path', 'path', 'absolute_path', 'dir_path']) if (typeof raw[k] === 'string') out.push(raw[k] as string);
-  return out;
+  return [...new Set(out)];
 }
 
 /** The `permission` event, with the tool's command or path verbatim when permissions are 'ask'. */
@@ -196,7 +200,17 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     emit({ type: 'done', ok: false, error: `${t.agent.name} is not installed on this machine. Install it with: ${t.agent.install}` });
     return;
   }
-  const guard = readGuard(t.readDirs, t.cwd);
+  const guardNow = () => readGuard([...t.readDirs, ...(t.readAsk?.allowed() ?? [])], t.cwd, t.readAsk?.files ?? []);
+  /** Folders allowed once in this turn (Allow once covers the rest of the turn's reads there). */
+  const onceDirs: string[] = [];
+  let readQueue: Promise<void> = Promise.resolve();
+  const readTurnstile = (): Promise<() => void> => {
+    let done!: () => void;
+    const mine = new Promise<void>((r) => (done = r));
+    const before = readQueue;
+    readQueue = readQueue.then(() => mine);
+    return before.then(() => done);
+  };
   let sessionId: string | undefined;
   let replaying = false;
   let permN = 0;
@@ -278,11 +292,33 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       // Reads: inside the open folders only.
       if (reads && (call.kind === 'read' || call.kind === 'search') && reject) {
         const paths = pathsOf(call);
-        const ok = paths.length > 0 && paths.every((p) => guard.check('Read', { file_path: p }).behavior === 'allow');
-        if (ok && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
-        if (!ok) {
-          emit({ type: 'notice', text: `Refused a read outside the open folders${paths.length ? `: ${paths.join(', ')}` : ''}.` });
-          return { outcome: { outcome: 'selected' as const, optionId: reject.optionId } };
+        // One read question at a time (the panel shows one per answer): a second read waits for the
+        // first answer, which may already open its folder.
+        const release = await readTurnstile();
+        try {
+          const open = readGuard([...guardNow().dirs, ...onceDirs], t.cwd, t.readAsk?.files ?? []);
+          const outside = paths.filter((p) => open.check('Read', { file_path: p }).behavior !== 'allow');
+          const ok = paths.length > 0 && outside.length === 0;
+          if (ok && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
+          if (!ok && t.readAsk && allow && outside.length) {
+            // Outside the open folders: the person decides, once or for good, for the folder it is in.
+            const dir = folderOf(outside[0]!);
+            const id = `${t.turnId ?? 't'}-${++permN}`;
+            const shown = outside.length === 1 ? outside[0]! : outside.join(', ');
+            emit({ type: 'permission', id, title: `read ${shown}`, kind: 'read', detail: shown, folder: dir, options: [{ optionId: 'once', name: 'Allow this time', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow this folder', kind: 'allow_always' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
+            const choice = await t.askPermission(id);
+            emit({ type: 'permission-done', id, ...(choice ? { optionId: choice } : {}) });
+            if (choice === 'always') for (const p of outside) t.readAsk.remember(folderOf(p));
+            if (choice === 'once') for (const p of outside) onceDirs.push(folderOf(p));
+            if (choice === 'once' || choice === 'always') return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
+            return reject ? { outcome: { outcome: 'selected' as const, optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' as const } };
+          }
+          if (!ok) {
+            emit({ type: 'notice', text: `Refused a read outside the open folders${paths.length ? `: ${paths.join(', ')}` : ''}.` });
+            return { outcome: { outcome: 'selected' as const, optionId: reject.optionId } };
+          }
+        } finally {
+          release();
         }
       }
       // Anything else: the person decides in the panel.
@@ -331,7 +367,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     const init = await race(initialize(agentCx));
     const caps = init.agentCapabilities ?? {};
     const mcpServers = t.mcpUrl ? [mcpServerFor(init, t.mcpUrl)] : [];
-    const meta = t.sessionMeta ?? t.agent.sessionMeta?.({ readDirs: t.readDirs });
+    const meta = t.sessionMeta ?? t.agent.sessionMeta?.({ readDirs: t.readDirs, ...(t.readAsk ? { read: true } : {}) });
     const extraDirs = t.readDirs.filter((d) => d !== t.cwd);
     const systemPrompt = caps.sessionCapabilities?.systemPrompt ? { mode: 'append', content: [{ type: 'text' as const, text: t.instructions }] } : undefined;
     const key: SessionKey = { agent: t.agent.id, ...(t.model ? { model: t.model } : {}), cwd: t.cwd, instructions: hashOf(t.instructions + '\n' + t.readDirs.join('\n')) };

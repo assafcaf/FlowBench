@@ -980,6 +980,9 @@ describe('runs with their own worktree', () => {
     await old.stop(ra);
     await old.idle();
     expect(old.isBusy(t.folder)).toBe(false);
+  });
+});
+
 /* ─────────────────────────────── talks beside a run ─────────────────────────────── */
 
 describe('talks', () => {

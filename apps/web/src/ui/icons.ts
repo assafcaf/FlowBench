@@ -87,6 +87,8 @@ const ICON_TEXT = {
   chats: '⌸',
   /** The Runs screen (a nav icon, not the Running state). */
   runs: '≣',
+  /** The Inbox: every run's open requests, across projects. */
+  inbox: '⊔',
 } as const;
 export type IconName = keyof typeof ICON_TEXT;
 

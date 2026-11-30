@@ -177,7 +177,7 @@ let started = false;
 export interface StreamDeps {
   toast: (text: string, open?: () => void) => void;
   /** Opens the run's page, in the run's own project when it has one. */
-  open: (rid: string, project?: string) => void;
+  open: (rid: string, project?: string, item?: string) => void;
   /** The run page open now, if any. */
   currentRid: () => string | undefined;
 }
@@ -217,6 +217,9 @@ export function startRuns(deps: StreamDeps): void {
       st.setState(reduceRuns(before, e));
       if (e.type !== 'summary') return;
       if (before.view?.rid === e.run.rid) void loadView(e.run.rid);
+      // The Inbox lists each open item: a count that moved without the notifier reading (an
+      // answer given elsewhere) is read here.
+      else if (prev && e.run.open > 0 && e.run.open < prev.open) void loadItems(e.run.rid).catch(() => []);
       void notifier?.summary(prev, e.run);
     };
     es.onerror = () => {

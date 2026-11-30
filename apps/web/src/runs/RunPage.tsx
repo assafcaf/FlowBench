@@ -11,7 +11,7 @@ import { editor } from '../store/editor';
 import { href, projectScope, runsHref } from '../store/route';
 import { abandonRun, answerItem, resumeRun, RunsError, stopRun, type NeedsItem, type RunView } from './api';
 import { Dialog, FileViewer } from './FileViewer';
-import { NeedsCard } from './NeedsCard';
+import { NeedsCard, needDomId } from './NeedsCard';
 import { RunGraph } from './RunGraph';
 import { Transcript, VOICE_EVENT } from './Transcript';
 import type { RunWithVersion } from './graph';
@@ -91,12 +91,35 @@ function AbandonDialog({ rid, item, onClose }: { rid: string; item?: NeedsItem; 
   );
 }
 
-export function RunPage({ rid }: { rid: string }) {
+/** A link to one request (`…/runs/<rid>/item/<id>`, from the Inbox or a notification): once the
+ *  run is read, scroll its card into view and focus it; an answered one says so. */
+function useLinkedRequest(item: string | undefined, run: RunView | undefined) {
+  const ready = !!run;
+  useEffect(() => {
+    if (!item || !run) return;
+    const it = run.items.find((i) => i.id === item);
+    if (!it || it.answered || it.expired) {
+      toast(it?.answered ? `Already answered: ${it.answered.label || it.answered.answer}` : 'That request is no longer open.');
+      return;
+    }
+    const el = document.getElementById(needDomId(item));
+    if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    el.focus({ preventScroll: true });
+    el.classList.remove('is-linked');
+    void el.offsetWidth;
+    el.classList.add('is-linked');
+    // Once per link (keyed on `ready`, not `run`): a refetch of the same run does not land again.
+  }, [item, ready]);
+}
+
+export function RunPage({ rid, item }: { rid: string; item?: string }) {
   useEffect(() => {
     void loadView(rid);
     return () => closeView();
   }, [rid]);
   const view = useRuns((s) => (s.view?.rid === rid ? s.view : undefined));
+  useLinkedRequest(item, view?.run);
   const live = useRuns((s) => s.live);
   const now = useNow(1000);
   const [tab, setTab] = useState<Tab>('transcript');

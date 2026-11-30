@@ -41,15 +41,15 @@ export const endText = (r: Pick<RunSummary, 'workflow' | 'folderName' | 'state'>
 
 /** Where "Open" goes: the run's page in the run's own project (design-2 §2); a run from before
  *  projects, or of a project this browser does not have, opens in the open project. */
-export const openHref = (r: Pick<RunSummary, 'rid' | 'project'>, has: (project: string) => boolean = () => true): string => runHref(r.rid, r.project && has(r.project) ? r.project : undefined);
+export const openHref = (r: Pick<RunSummary, 'rid' | 'project'>, has: (project: string) => boolean = () => true, item?: string): string => runHref(r.rid, r.project && has(r.project) ? r.project : undefined, item);
 
 /* ───────── side effects ───────── */
 
 export interface NotifierDeps {
   where: (rid: string) => Where;
   toast: (text: string, open?: () => void) => void;
-  /** Opens the run's page, in the run's project (`project` absent: a run from before projects). */
-  open: (rid: string, project?: string) => void;
+  /** Opens the run's page, in the run's project (`project` absent: a run from before projects), at `item` when given. */
+  open: (rid: string, project?: string, item?: string) => void;
   /** The run's items (fetched when its open count goes up). */
   items: (rid: string) => Promise<NeedsItem[]>;
   /** Shows a system notification; returns a closer. */
@@ -92,9 +92,9 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         if (known.has(it.id)) continue;
         known.add(it.id);
         const plan = notifyPlan(it, deps.where(next.rid));
-        if (plan === 'toast') deps.toast(needsText(next.workflow, it.question), () => deps.open(next.rid, next.project));
+        if (plan === 'toast') deps.toast(needsText(next.workflow, it.question), () => deps.open(next.rid, next.project, it.id));
         else if (plan === 'system' && deps.system) {
-          const close = deps.system('Run needs you', it.question, it.id, () => deps.open(next.rid, next.project));
+          const close = deps.system('Run needs you', it.question, it.id, () => deps.open(next.rid, next.project, it.id));
           if (close) shown.set(it.id, close);
         }
       }

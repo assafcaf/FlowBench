@@ -18,7 +18,7 @@ import { NEEDS_CLAUDE, paramsFor, preflightArgs, RunError, type RunManager } fro
 import type { LaunchPlan, LaunchStage, LaunchStep, RunRecord, UpdatePlan } from './types.js';
 import { runDirOf } from './fb.js';
 import { readInputs } from './history.js';
-import { carryState, checkoutSide, mergeOldWork, readStateFiles, treeSide } from './update.js';
+import { carryRefs, carryState, checkoutSide, mergeOldWork, readStateFiles, treeSide } from './update.js';
 import { planCarry, type CarryPlan } from './carry.js';
 import { LINE2, dirOf } from './manager.js';
 
@@ -429,11 +429,15 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
                 line2: LINE2.continued(old.runId, carry.keys.length),
                 prepare: async (id: string, runDir: string) => {
                   const branch = a.plan.update?.branch;
+                  const oldTip = branch ? git(runDir, ['rev-parse', '-q', '--verify', `${branch}^{commit}`]).stdout.trim() : '';
                   if (branch) {
                     const m = mergeOldWork(runDir, branch, `Continue ${old.runId} on ${kept.body.version !== undefined ? `v${kept.body.version}` : 'a new version'}`);
                     if (!m.ok) throw new RunError(409, `${branch} does not merge cleanly onto the new harness. Nothing was started.`, m.output);
                   }
                   carryState(runDirOf(old.folder, old.runId), runDirOf(dir, id), carry);
+                  // records a harness keeps in git under the run id (a saved spec, a plan) carry too
+                  const head = git(runDir, ['rev-parse', '-q', '--verify', 'HEAD']).stdout.trim();
+                  carryRefs(runDir, old.runId, id, oldTip && head ? { from: oldTip, to: head } : undefined);
                   await runs.fb(runDir, ['log', id, `continues ${old.runId}: ${carry.keys.length} finished step${carry.keys.length === 1 ? '' : 's'} carried over`]);
                 },
               }

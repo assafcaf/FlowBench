@@ -257,6 +257,12 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     writeFileSync(join(oldWt, 'tea.ts'), 'export const tea = 1;\n');
     sh(oldWt, 'add', 'tea.ts');
     sh(oldWt, 'commit', '-q', '-m', 'tea');
+    // a script kept records in git under the run id: a saved spec, a child's, the branch tip; and another run's
+    const blob = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: d, input: 'the spec\n', encoding: 'utf8' }).trim();
+    sh(d, 'update-ref', `refs/pad/spec/${oldId}`, blob);
+    sh(d, 'update-ref', `refs/pad/failed/${oldId}/${oldId}-w1-T1`, blob);
+    sh(d, 'update-ref', `refs/pad/tip/${oldId}`, sh(oldWt, 'rev-parse', 'HEAD').trim());
+    sh(d, 'update-ref', `refs/pad/spec/${oldId}-w1-T1`, blob);
 
     // a working run cannot continue; the same version has nothing to continue on
     expect(launcher.plan({ ...body(MINI, 1), continues: old }).update).toMatchObject({ blocked: 'The run already works with this version.' });
@@ -307,6 +313,13 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     expect(existsSync(join(nrun, 'steps', 'main.read.status'))).toBe(false);
     expect(existsSync(join(nrun, 'steps', 'main.ok.status'))).toBe(false);
     expect(readFileSync(join(nrun, 'note.md'), 'utf8')).toBe('Tea is good.\n');
+    // the records kept in git carry under the new id; the tip names the new branch's head; a child run's own record does not
+    const ref = (r: string) => execFileSync('git', ['rev-parse', '-q', '--verify', r], { cwd: d, encoding: 'utf8' }).trim();
+    expect(ref(`refs/pad/spec/${n.runId}`)).toBe(blob);
+    expect(ref(`refs/pad/failed/${n.runId}/${oldId}-w1-T1`)).toBe(blob);
+    expect(ref(`refs/pad/tip/${n.runId}`)).toBe(sh(nwt, 'rev-parse', 'HEAD').trim());
+    expect(ref(`refs/pad/spec/${oldId}`)).toBe(blob); // the old run keeps its own
+    expect(() => ref(`refs/pad/spec/${n.runId}-w1-T1`)).toThrow();
     // a fresh session, told it continues
     expect(sessions.length).toBe(2);
     expect(prompts.at(-1)).toContain(`continues run ${oldId}`);

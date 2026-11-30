@@ -10,17 +10,21 @@ import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import type { IconName } from '../ui/icons';
 import { Markdown } from '../ui/Markdown';
-import type { Lane, TranscriptLine } from './api';
+import type { Lane, StepRow, TranscriptLine } from './api';
 import { defaultVoice, foldDone, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
-import { actionsWords, readable, type Entry, type Tone } from './readable';
-import { BLOCK_STATE, clock } from './words';
+import { actionsWords, lede, readable, story, type Action, type GateRow, type Section, type Tone } from './readable';
+import { BLOCK_STATE, between, clock, stepWord } from './words';
 
-type Steps = Array<{ key: string; name: string }>;
+type Steps = Array<{ key: string; name: string; kind?: string }>;
 
 export const VOICE_EVENT = 'flowbench:run-voice';
 /** Asked for while the transcript was not shown (the Files tab was open): taken when it mounts. */
 let pending: string | undefined;
 /** Show one agent's transcript (from its row in Activity). */
+export const PICK_EVENT = 'flowbench:run-pick';
+/** Select a step's block in the run graph (from its header in the transcript). */
+export const pickStep = (key: string) => window.dispatchEvent(new CustomEvent(PICK_EVENT, { detail: key }));
+
 export const showVoice = (laneId: string) => {
   pending = laneId;
   window.dispatchEvent(new CustomEvent(VOICE_EVENT, { detail: laneId }));
@@ -45,7 +49,7 @@ function Ok({ ok }: { ok?: boolean }) {
 }
 
 /** A stretch of tool calls: one line that says what they did, opening to each call. A failure shows itself. */
-function Actions({ e }: { e: Extract<Entry, { t: 'actions' }> }) {
+function Actions({ e }: { e: { at: string; actions: Action[] } }) {
   const failed = e.actions.filter((a) => a.line.ok === false).length;
   const [open, setOpen] = useState(false);
   if (e.actions.length === 1) {
@@ -140,6 +144,171 @@ export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]
   );
 }
 
+/** An agent message: its first paragraph, the rest one click away (the details live in its files and cards). */
+function Lede({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const { first, more } = lede(text);
+  return (
+    <div className="x-body">
+      <Markdown text={all ? text : first} />
+      {more ? (
+        <button type="button" className="fb-link x-more2" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Less' : 'More'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** A gate: what was asked and your answer on one line; the message that came with it folded. */
+function Gate({ g }: { g: GateRow }) {
+  const [open, setOpen] = useState(false);
+  const yes = g.decision ?? g.answer?.text;
+  return (
+    <li className="x-line is-event is-gate">
+      <span className="x-at">{clock(g.at)}</span>
+      <span className="x-body">
+        <span className="x-mk is-needs-you">
+          <Icon name="message" size={14} />
+          <span className="sr">Asked</span>
+        </span>{' '}
+        {g.ask.text.replace(/^Asked /, 'Asked ')}
+        {yes ? (
+          <span className="x-ans">
+            {' '}
+            · <strong>You:</strong> {yes}
+          </span>
+        ) : (
+          <span className="x-ans"> · waiting for an answer</span>
+        )}
+        {g.message ? (
+          <>
+            {' '}
+            <button type="button" className="fb-link x-more2" aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? 'Hide the message' : 'The message'}
+            </button>
+            {open ? (
+              <div className="x-gmsg">
+                <Markdown text={g.message.text} />
+              </div>
+            ) : null}
+          </>
+        ) : null}
+      </span>
+    </li>
+  );
+}
+
+/** Agents the orchestrator started, on one line: "owner · 1, 2, 3" when one agent took several items. */
+function Agents({ lines, names, onOpen }: { lines: TranscriptLine[]; names: Map<string, string>; onOpen: (lane: string) => void }) {
+  const named = lines.map((l) => ({ l, name: (l.opens && names.get(l.opens)) || l.text }));
+  const who = named.map((x) => x.name.replace(/ · \d+$/, ''));
+  const one = named.length > 1 && who.every((w) => w === who[0]) && named.every((x) => / · \d+$/.test(x.name));
+  const failed = lines.some((l) => l.ok === false);
+  return (
+    <li className="x-line is-tool">
+      <span className="x-at">{clock(lines[0]!.at)}</span>
+      <span className="x-body">
+        <Ok ok={!failed} /> <TypeIcon kind={{ entity: 'agent' }} size={14} /> {one ? `${who[0]} · ` : null}
+        {named.map((x, i) => (
+          <span key={i}>
+            {i ? ', ' : null}
+            {x.l.opens && names.has(x.l.opens) ? (
+              <button type="button" className="fb-link x-open" onClick={() => onOpen(x.l.opens!)} title={`${x.l.text}: show what it did`}>
+                {one ? x.name.replace(/^.* · /, '') : `${x.name}: ${x.l.text}`}
+              </button>
+            ) : (
+              x.l.text
+            )}
+          </span>
+        ))}
+      </span>
+    </li>
+  );
+}
+
+/** The orchestrator's story: one section per step, the current one open; a header selects its block in the graph. */
+function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]; steps: StepRow[]; names: Map<string, string>; onOpen: (lane: string) => void }) {
+  const sections = story(lines, steps);
+  const live = sections.findLastIndex((s) => {
+    const st = steps.find((x) => x.key === s.key);
+    return st?.waiting || st?.status === 'start';
+  });
+  const dflt = live >= 0 ? live : sections.length - 1;
+  const [open, setOpen] = useState<Record<number, boolean>>({});
+  const now = Date.now();
+  return (
+    <ol className="fb-rstory">
+      {sections.map((sec: Section, i) => {
+        const st = steps.find((x) => x.key === sec.key);
+        const isOpen = open[i] ?? i === dflt;
+        const w = st ? stepWord(st) : undefined;
+        const body = (
+          <ol className="fb-rlog">
+            {sec.entries.map((e, j) => {
+              if (e.t === 'actions') return <Actions key={j} e={e} />;
+              if (e.t === 'gate') return <Gate key={j} g={e.gate} />;
+              if (e.t === 'agents') return <Agents key={j} lines={e.lines} names={names} onOpen={onOpen} />;
+              if (e.t === 'event')
+                return (
+                  <li key={j} className="x-line is-event">
+                    <span className="x-at">{clock(e.at)}</span>
+                    <span className="x-body">
+                      <span className={`x-mk ${TONE[e.mark.tone].cls}`}>
+                        <Icon name={TONE[e.mark.tone].icon} size={14} />
+                        <span className="sr">{TONE[e.mark.tone].word}</span>
+                      </span>{' '}
+                      {e.mark.text}
+                    </span>
+                  </li>
+                );
+              const l = e.line;
+              return (
+                <li key={j} className={`x-line is-${l.kind}`}>
+                  <span className="x-at">{clock(l.at)}</span>
+                  {l.kind === 'text' ? (
+                    <Lede text={l.text} />
+                  ) : l.kind === 'you' ? (
+                    <span className="x-body">
+                      <strong>You:</strong> {l.text}
+                    </span>
+                  ) : (
+                    <span className="x-body x-notice">{l.text}</span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        );
+        if (!sec.key) return <li key={i} className="x-sec is-pre">{body}</li>;
+        const n = sec.entries.length;
+        return (
+          <li key={i} className={`x-sec${isOpen ? ' is-open' : ''}`}>
+            <div className="x-sh">
+              <button type="button" className="x-st" aria-expanded={n ? isOpen : undefined} disabled={!n} onClick={() => setOpen({ ...open, [i]: !isOpen })}>
+                <Icon name="caret" size={14} className="x-car" />
+                <span className={`x-g is-${w?.tone ?? 'neutral'}`}>
+                  <Icon name={w?.icon ?? 'idle'} size={14} />
+                  <span className="sr">{w?.word}</span>
+                </span>
+                <span className="x-sn">{st?.name ?? sec.key}</span>
+                {st?.gate ? <span className="x-sm">· {st.gate.decision}</span> : null}
+                {st?.startedAt ? <span className="x-sm">· {between(st.startedAt, st.endedAt, now)}</span> : null}
+                {!n ? <span className="x-sm">· nothing to read</span> : null}
+              </button>
+              <button type="button" className="x-ingraph" onClick={() => pickStep(sec.key)} title={`Show ${st?.name ?? 'this step'} in the graph`}>
+                <Icon name="arrow" size={14} />
+                <span className="sr">Show in the graph</span>
+              </button>
+            </div>
+            {isOpen && n ? body : null}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
 /** One agent in the list: its state glyph, its name (the item's number in a fan-out), what it was asked. */
 function VoiceRow({ v, on, onPick, inGroup }: { v: Voice; on: boolean; onPick: () => void; inGroup?: VoiceGroup }) {
   const w = v.lane ? laneWord(v.lane) : undefined;
@@ -198,7 +367,7 @@ function Group({ g, cur, onPick }: { g: VoiceGroup; cur: string; onPick: (id: st
   );
 }
 
-export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine[]; lanes?: Lane[]; steps?: Steps }) {
+export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine[]; lanes?: Lane[]; steps?: StepRow[] }) {
   const voices = voicesOf(lines, lanes);
   const [picked, setPicked] = useState<string | undefined>(() => {
     const p = pending;
@@ -222,7 +391,7 @@ export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine
   const names = new Map(voices.flatMap((v) => (v.lane ? [[v.id, voiceName(v.lane)] as const] : [])));
   const lane = voices.find((v) => v.id === cur)?.lane;
   const groups = voiceGroups(voices, steps);
-  const log = shown.length ? <Lines lines={shown} onOpen={setPicked} names={names} steps={steps} /> : <EmptyState inline icon="chats">Nothing said yet.</EmptyState>;
+  const log = !shown.length ? <EmptyState inline icon="chats">Nothing said yet.</EmptyState> : cur === '' ? <Story lines={shown} steps={steps} names={names} onOpen={setPicked} /> : <Lines lines={shown} onOpen={setPicked} names={names} steps={steps} />;
   if (voices.length < 2) return <div className="fb-rtrans" ref={ref}>{log}</div>;
   const stepOf = lane ? groups.find((g) => g.voices.some((v) => v.id === cur)) : undefined;
   return (

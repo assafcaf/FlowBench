@@ -187,6 +187,9 @@ export interface LaunchPlan {
   dress: 'same' | 'update' | 'new';
   files: Array<{ path: string; action: 'create' | 'update' | 'merge' | 'delete' }>;  // what will be written; nothing else
   commit?: { message: string; branch: string; paths: string[] };                    // absent: nothing to commit
+  /** Repo settings (.flowbench/config.env) the harness checks and this repo leaves empty: the dialog
+   *  asks for each, and the launch writes them there and commits them before preflight. */
+  settings?: Array<{ name: string; description?: string }>;
   steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
 }
@@ -197,6 +200,7 @@ export interface FolderInfo {
   name: string;
   dressed: boolean;
   recent?: true;               // in runs.recent[project]
+  added?: true;                // added in the app (config.json runs.repos), so it can be taken off the list there
   git: { repo: boolean; branch?: string; dirty: number; base?: string }; // base: the default branch, when on a run branch
   harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
   open?: { rid: string; runId: string; state: RunState; count: number };  // the newest unfinished run here, and how many there are (a new run still starts: each has its own worktree)

@@ -108,6 +108,51 @@ export function applySet(content: string, set: Record<string, string> | undefine
   return appendLines(lines.join('\n'), extra);
 }
 
+/** The keys a config.env text sets, in order. */
+export function envKeys(content: string): string[] {
+  return content.split('\n').flatMap((l) => {
+    const m = ENV_RE.exec(l);
+    return m ? [m[2]!] : [];
+  });
+}
+
+/** The value of `key` in a config.env text exactly as fb.sh's env_value reads it: the last line
+ *  that starts with `key=`, one pair of surrounding quotes dropped; undefined when none does. */
+export function envValue(content: string, key: string): string | undefined {
+  let v: string | undefined;
+  for (const raw of content.split('\n')) {
+    const l = raw.replace(/\r$/, '');
+    if (/^[ \t]*#/.test(l)) continue;
+    if (l.startsWith(`${key}=`)) v = l.slice(key.length + 1);
+  }
+  if (v === undefined) return undefined;
+  return /^".*"$|^'.*'$/.test(v) ? v.slice(1, -1) : v;
+}
+
+/**
+ * A re-dress of a config.env that is yours: the keys the new harness has and yours lacks are
+ * appended, each with the comment above it in the harness's version and `set` applied; every line
+ * you have stays as it is. Undefined when nothing is missing.
+ */
+export function addMissingKeys(yours: string, harness: string, set?: Record<string, string>): { content: string; added: string[] } | undefined {
+  const have = new Set(envKeys(yours));
+  const lines = harness.split('\n');
+  const out: string[] = [];
+  const added: string[] = [];
+  lines.forEach((l, i) => {
+    const m = ENV_RE.exec(l);
+    if (!m || have.has(m[2]!) || added.includes(m[2]!)) return;
+    const notes: string[] = [];
+    for (let j = i - 1; j >= 0 && /^\s*#/.test(lines[j]!) && !ENV_RE.test(lines[j]!); j--) notes.unshift(lines[j]!);
+    // the file's own header is not a key's note
+    if (notes.length && notes.length === i) notes.length = 0;
+    out.push('', ...notes, set && Object.hasOwn(set, m[2]!) ? `${m[1]}${m[2]}=${set[m[2]!]}` : l);
+    added.push(m[2]!);
+  });
+  if (!added.length) return undefined;
+  return { content: withNl(yours) + out.slice(yours.trim() === '' ? 1 : 0).join('\n') + '\n', added };
+}
+
 /* ──────────────── 3-way ──────────────── */
 
 /** Line-based 3-way merge (node-diff3): yours vs base vs new. `undefined` on a conflict. */

@@ -60,7 +60,7 @@ The research is in the project files at `flowbench/runs/mcp-research.md`. It loo
 
 2. Run the app (`npm run dev`, usually <http://localhost:5173>). The tools find it on localhost ports 5173–5179. With more than one app running, pick one with `FLOWBENCH_URL`.
 
-3. The app may only run in folders listed in `FLOWBENCH_READ_DIRS` (set when the app starts). `list_repos` shows which folders those are.
+3. The app may only run in folders listed in `FLOWBENCH_READ_DIRS` (set when the app starts) or added in the Run dialog. `list_repos` shows which folders those are.
 
 ### Claude Code
 

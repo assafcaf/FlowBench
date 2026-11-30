@@ -208,7 +208,7 @@ describe('POST /runs/launch/plan', () => {
 
     // a folder FlowBench may not use
     p = setup([det]).launcher.plan(body(join(TMP, 'elsewhere')));
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', fix: expect.stringContaining('FLOWBENCH_READ_DIRS') });
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', fix: expect.stringContaining('Add a folder') });
 
     // a version with errors
     const bad = structuredClone(MINI) as unknown as { workflows: Array<{ steps: Array<{ agent?: string }> }> };
@@ -588,5 +588,74 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     const { createClient, callRunTool } = await import('@flowbench/mcp');
     const r = await callRunTool(createClient({ cwd: TMP, url: 'http://127.0.0.1:9' }), { cwd: TMP }, 'list_runs');
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining('FlowBench is not running') });
+  });
+});
+
+describe('repo settings (config.env) before preflight', { timeout: 60_000 }, () => {
+  const withParam = (names: Array<[string, string | undefined]>): WorkflowFile => {
+    const d = structuredClone(MINI) as unknown as { params: unknown[]; harness: { version: string } };
+    d.params = names.map(([name, value]) => ({ name, description: `What ${name} is`, scope: 'target', ...(value !== undefined ? { value } : {}) }));
+    d.harness.version = `0.1.${names.length}`;
+    return d as unknown as WorkflowFile;
+  };
+
+  it('asks for a setting the repo leaves empty, writes and commits it before preflight', async () => {
+    const d = repo();
+    const { launcher, calls, runs } = setup([d]);
+    // the first dress: one setting with a default
+    let p = launcher.plan(body(d, withParam([['test_command', 'npm test']])));
+    expect(p.settings).toBeUndefined();
+    let a = await launcher.launch({ token: p.token, inputs: { request: 'one' } });
+    expect(a.ok).toBe(true);
+    await runs.idle();
+    expect(readFileSync(join(d, '.flowbench/config.env'), 'utf8')).toContain('test_command=npm test');
+
+    // v2 needs two more: one with a default (the re-dress adds it), one without (asked for)
+    const v2 = withParam([['test_command', 'npm test'], ['game_command', undefined], ['lint_command', 'npm run lint']]);
+    p = launcher.plan(body(d, v2, 5));
+    expect(p.ok).toBe(true);
+    expect(p.settings).toEqual([{ name: 'game_command', description: 'What game_command is' }]);
+    expect(p.files).toContainEqual({ path: '.flowbench/config.env', action: 'merge' });
+    expect(p.commit!.paths).toContain('.flowbench/config.env');
+    const before = calls.filter((c) => c[0] === 'preflight').length;
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'two' } })).rejects.toThrow(/Fill in game_command/);
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'two' }, settings: { game_command: 'a\nb' } })).rejects.toThrow(/one line/);
+    a = await launcher.launch({ token: p.token, inputs: { request: 'two' }, settings: { game_command: 'npm start' } });
+    expect(a).toMatchObject({ ok: true });
+    await runs.idle();
+    expect(calls.filter((c) => c[0] === 'preflight')).toHaveLength(before + 1);
+    const cfg = readFileSync(join(d, '.flowbench/config.env'), 'utf8');
+    expect(cfg).toContain('test_command=npm test');
+    expect(cfg).toContain('lint_command=npm run lint');
+    expect(cfg).toContain('game_command=npm start');
+    expect(status(d)).toBe('');
+    expect(sh(d, 'show', '--stat', '--format=%s', 'HEAD')).toContain('.flowbench/config.env');
+
+    // already dressed with v2 and every setting set: nothing asked, nothing committed
+    p = launcher.plan(body(d, v2, 5));
+    expect(p.settings).toBeUndefined();
+    expect(p.commit).toBeUndefined();
+  });
+
+  it('asks on a repo already dressed with this harness whose setting is empty, and commits only that', async () => {
+    const d = repo();
+    const { launcher, runs } = setup([d]);
+    const doc = withParam([['game_command', undefined]]);
+    let p = launcher.plan(body(d, doc));
+    expect(p.settings).toEqual([{ name: 'game_command', description: 'What game_command is' }]);
+    let a = await launcher.launch({ token: p.token, inputs: { request: 'one' }, settings: { game_command: 'go run .' } });
+    expect(a.ok).toBe(true);
+    await runs.idle();
+    // the person empties it by hand and commits that
+    writeFileSync(join(d, '.flowbench/config.env'), readFileSync(join(d, '.flowbench/config.env'), 'utf8').replace('game_command=go run .', 'game_command='));
+    sh(d, 'commit', '-qam', 'empty it');
+    p = launcher.plan(body(d, doc));
+    expect(stage(p, 'dress').state).toBe('skip');
+    expect(p.commit).toMatchObject({ message: 'Set FlowBench settings: game_command', paths: ['.flowbench/config.env'] });
+    a = await launcher.launch({ token: p.token, inputs: { request: 'two' }, settings: { game_command: 'go run ./cmd' } });
+    expect(a.ok).toBe(true);
+    await runs.idle();
+    expect(sh(d, 'log', '-1', '--format=%s')).toContain('Set FlowBench settings: game_command');
+    expect(status(d)).toBe('');
   });
 });

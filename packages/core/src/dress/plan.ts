@@ -42,6 +42,7 @@ import { sha256Hex } from '../text/hash.js';
 import { ownerOf } from './layout.js';
 import { deepEqual, hasAddition, mergeJson, parseObject, removeAddition, stringifyLike, type Addition, type Json } from './json.js';
 import {
+  addMissingKeys,
   appendLines,
   applySet,
   blockNameIn,
@@ -290,9 +291,17 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
       steps.push({ path: p, action: 'create', policy: 'once', reason: 'new file; yours to edit from now on', content, executable: f.executable });
       lockFiles.push({ path: p, sha256: sha256Hex(content), policy: 'once', owner: ownerOf(p) });
     } else {
-      steps.push({ path: p, action: 'keep', policy: 'once', reason: 'yours once written; never changed by a dress' });
-      const old = prevFiles.get(p);
-      if (old) lockFiles.push({ ...old, owner: ownerOf(p) });
+      // Yours: a dress never changes a line you have, but a value the new harness needs and your
+      // file lacks is added, so preflight does not fail on a key the first dress never wrote.
+      const more = p === CONFIG_PATH ? addMissingKeys(now, f.content, opts.set) : undefined;
+      if (more) {
+        steps.push({ path: p, action: 'merge', policy: 'once', reason: `yours; adds ${more.added.join(', ')}, which the harness now needs`, content: more.content, executable: f.executable });
+        lockFiles.push({ path: p, sha256: sha256Hex(more.content), policy: 'once', owner: ownerOf(p) });
+      } else {
+        steps.push({ path: p, action: 'keep', policy: 'once', reason: 'yours once written; never changed by a dress' });
+        const old = prevFiles.get(p);
+        if (old) lockFiles.push({ ...old, owner: ownerOf(p) });
+      }
     }
   }
 

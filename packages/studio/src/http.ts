@@ -28,6 +28,7 @@ import { configStore, type ConfigStore } from './config.js';
 import { readDirsFrom } from './paths.js';
 import { createLauncher, type Launcher } from './runs/launch.js';
 import { createRunManager, type RunManager } from './runs/manager.js';
+import { createRepos, type Repos } from './runs/repos.js';
 import { runsRoute } from './runs/routes.js';
 import { runTurn, type StudioEvent, type TurnOptions, type TurnRequest } from './session.js';
 import { serveMcp } from './tools-mcp.js';
@@ -61,6 +62,8 @@ export interface HandlerOptions {
   runs?: RunManager;
   /** "Run this workflow" (design-2 §1.3); default one over `runs`. */
   launcher?: Launcher;
+  /** Add a repo from the Run dialog; default the computer's folder picker and config.json. */
+  repos?: Repos;
   /** The workflows of every project, as the app last sent them; default .flowbench/catalog.json. */
   catalog?: CatalogStore;
   /** For tests: replaces the agent turn of a search rerank. */
@@ -159,6 +162,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       root: REPO_DIR,
       readDirs,
       recents: config,
+      repos: config,
       agent: () => {
         const c = config.load();
         const model = c.models[c.agent];
@@ -166,6 +170,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       },
     });
   const launcher = opts.launcher ?? createLauncher(runs);
+  const repos = opts.repos ?? createRepos(runs);
   const catalog = opts.catalog ?? catalogStore(REPO_DIR);
   const who = () => {
     const c = config.load();
@@ -242,7 +247,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
         return json(res, 400, { ok: false, error: (e as Error).message });
       }
     }
-    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher)) return;
+    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos)) return;
     if (await findRoute(BASE, url, req, res, () => readBody(req), { catalog, ask, agentName: () => who().agent.name })) return;
     if (url !== `${BASE}/turn` || req.method !== 'POST') return json(res, 404, { ok: false, error: 'Not found.' });
 

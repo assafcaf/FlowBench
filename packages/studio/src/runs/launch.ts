@@ -7,8 +7,9 @@
  * the files you confirmed are the files written), then does each stage, sending `launch` events.
  */
 import { createHash } from 'node:crypto';
-import { basename } from 'node:path';
-import { LOCK_PATH, baseCopies, basePath, compile, lockChanged, planDress, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { CONFIG_PATH, LOCK_PATH, applySet, baseCopies, envValue, basePath, compile, lockChanged, planDress, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
@@ -74,6 +75,16 @@ interface Analysis {
   noop: boolean;
   /** Paths a commit may take (applied files, base copies, the lock, owned dirty paths). */
   candidates: string[];
+  /** Repo settings the person must give before preflight (config.env leaves them empty). */
+  settings: string[];
+}
+
+/** A repo setting's value as typed: one line, at most 1000 characters. */
+const SETTING_VALUE = /^[^\r\n]{1,1000}$/;
+
+/** The settings in `want` that `text` (a config.env) leaves empty, as fb.sh preflight reads them. */
+export function emptySettings(text: string | undefined, want: string[]): string[] {
+  return want.filter((k) => !(envValue(text ?? '', k) ?? ''));
 }
 
 export function createLauncher(runs: RunManager, o: { now?: () => number } = {}) {
@@ -103,7 +114,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       steps,
       ok: false,
     };
-    const out: Analysis = { plan, body, noop: false, candidates: [] };
+    const out: Analysis = { plan, body, noop: false, candidates: [], settings: [] };
     const finish = (g?: GitInfo, dress?: DressPlan): Analysis => {
       plan.ok = !steps.some((s) => s.state === 'failed');
       plan.token = createHash('sha256')
@@ -148,7 +159,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     /* 2 · Check */
     const dir = runs.known(body.folder);
     if (!dir) {
-      fail('check', 'That folder is not open to FlowBench.', 'Add a repo: start the app with FLOWBENCH_READ_DIRS including it.');
+      fail('check', 'That folder is not open to FlowBench.', 'Add it under the repository list (Add a folder…), then Run again.');
       return finish();
     }
     out.dir = dir;
@@ -197,11 +208,27 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       Object.assign(at('dress'), { state: 'todo', text: `Writes ${plural(plan.files.length, 'file')}` });
     } else Object.assign(at('dress'), { state: 'skip', text: 'Already dressed with this harness · skipped' });
     if (recover) out.candidates.push(...g.dirty);
+
+    // Settings preflight checks (config.env), as the file will be after the dress: the empty ones
+    // are asked for in the dialog, written before the commit and committed with it, so preflight
+    // never fails after the dress has already landed on the branch.
+    const cfgStep = dp.steps.find((s) => s.path === CONFIG_PATH && typeof s.content === 'string' && WRITES.has(s.action));
+    const cfgFile = join(dir, CONFIG_PATH);
+    const cfgText = cfgStep ? cfgStep.content : existsSync(cfgFile) ? readFileSync(cfgFile, 'utf8') : undefined;
+    out.settings = emptySettings(cfgText, m.params.map((p) => p.name));
+    if (out.settings.length) {
+      plan.settings = out.settings.map((k) => {
+        const d = doc.params?.find((p) => p.name === k)?.description;
+        return { name: k, ...(d ? { description: d } : {}) };
+      });
+      out.candidates.push(CONFIG_PATH);
+    }
     out.candidates = [...new Set(out.candidates)].sort();
 
     /* 4 · Commit */
     if (out.candidates.length) {
-      plan.commit = { message: commitMessage(name, plan.harness.version, tree.hash), branch: g.branch!, paths: out.candidates };
+      const message = out.noop && !recover && out.settings.length ? `Set FlowBench settings: ${out.settings.join(', ')}` : commitMessage(name, plan.harness.version, tree.hash);
+      plan.commit = { message, branch: g.branch!, paths: out.candidates };
       Object.assign(at('commit'), { state: 'todo', text: `On ${g.branch}: ${plan.commit.message}` });
     } else Object.assign(at('commit'), { state: 'skip', text: 'Skipped' });
 
@@ -245,6 +272,13 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       const v = inputs[p.port];
       if (typeof v !== 'string' || !v.trim()) throw new RunError(400, `Write the ${p.artifact ?? p.port} first.`);
     }
+    const given = b.settings && typeof b.settings === 'object' && !Array.isArray(b.settings) ? (b.settings as Record<string, unknown>) : {};
+    const settings: Record<string, string> = {};
+    for (const k of a.settings) {
+      const v = typeof given[k] === 'string' ? (given[k] as string).trim() : '';
+      if (!SETTING_VALUE.test(v)) throw new RunError(400, v ? `${k} must be one line.` : `Fill in ${k} first.`);
+      settings[k] = v;
+    }
 
     const dir = a.dir!;
     const set = (stage: LaunchStage, patch: Partial<LaunchStep>) => {
@@ -270,6 +304,15 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
           return stop('dress', 'The files could not be written', 'Look at Dress, then Run again.', (e as Error).message);
         }
         set('dress', { state: 'done', text: `Wrote ${plural(a.plan.files.length, 'file')}` });
+      }
+      /* The settings asked for: into config.env, which the commit then takes */
+      if (a.settings.length) {
+        const file = join(dir, CONFIG_PATH);
+        try {
+          writeFileSync(file, applySet(existsSync(file) ? readFileSync(file, 'utf8') : '', settings));
+        } catch (e) {
+          return stop('dress', `${CONFIG_PATH} could not be written`, 'Look at the file, then Run again.', (e as Error).message);
+        }
       }
       /* Commit: what the dress wrote and git sees as changed, nothing else */
       if (a.plan.commit) {

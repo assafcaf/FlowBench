@@ -30,4 +30,4 @@ export {
   planUndress,
 } from './plan.js';
 export { diffTrees, type TreeChange, type TreeDiff, type TreeDiffEntry } from './diff.js';
-export { blockBegin, blockEnd, merge3 } from './text.js';
+export { addMissingKeys, applySet, blockBegin, blockEnd, envKeys, envValue, merge3 } from './text.js';

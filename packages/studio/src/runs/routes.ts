@@ -80,7 +80,7 @@ export async function runsRoute(
       return true;
     }
     if (rest === '' && method === 'GET') {
-      json(res, 200, { ok: true, runs: await runs.list(project) });
+      json(res, 200, { ok: true, runs: await runs.list(project, new URL(req.url ?? '', 'http://x').searchParams.get('q') ?? undefined) });
       return true;
     }
     if (rest === '' && method === 'POST') {
@@ -119,7 +119,7 @@ export async function runsRoute(
       } else json(res, 404, { ok: false, error: 'Not found.' });
       return true;
     }
-    const m = rest.match(/^\/([^/]+)(?:\/(file|answer|stop|resume|abandon|message))?$/);
+    const m = rest.match(/^\/([^/]+)(?:\/(file|answer|stop|resume|abandon|message|restart|delete))?$/);
     if (!m) {
       json(res, 404, { ok: false, error: 'Not found.' });
       return true;
@@ -141,6 +141,20 @@ export async function runsRoute(
       res.setHeader('content-type', 'text/plain; charset=utf-8');
       res.setHeader('cache-control', 'no-store');
       res.end(text);
+      return true;
+    }
+    if (action === 'delete' && method === 'GET') {
+      json(res, 200, { ok: true, plan: runs.planDelete(rid) });
+      return true;
+    }
+    if (action === 'delete' && method === 'POST') {
+      const b = await body();
+      json(res, 200, { ok: true, ...(await runs.remove(rid, { branches: b.branches })) });
+      return true;
+    }
+    if (action === 'restart' && method === 'POST') {
+      await body();
+      json(res, 200, { ok: true, rid: await runs.restart(rid) });
       return true;
     }
     if (method === 'POST' && action) {

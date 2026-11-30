@@ -62,6 +62,12 @@ export function reduceRuns(s: RunsState, e: RunEvent): RunsState {
     }
     return { ...s, runs, view, items };
   }
+  if (e.type === 'removed') {
+    const items = { ...s.items };
+    delete items[e.rid];
+    const runs = s.runs.filter((r) => r.rid !== e.rid).map((r) => (r.restartOf === e.rid || r.restartedAs === e.rid ? unlink(r, e.rid) : r));
+    return { ...s, runs, items, view: s.view?.rid === e.rid ? { ...s.view, error: 'This run was deleted.' } : s.view };
+  }
   if (e.type === 'launch') return { ...s, launches: { ...s.launches, [e.token]: mergeStep(s.launches[e.token], e.step) } };
   if (s.view?.rid !== e.rid) return s;
   if (e.type === 'activity') return s.view.run ? { ...s, view: { ...s.view, run: { ...s.view.run, steps: e.steps, lanes: e.lanes } } } : s;
@@ -74,6 +80,13 @@ export function reduceRuns(s: RunsState, e: RunEvent): RunsState {
   }
   return { ...s, view: { ...s.view, lines: [...s.view.lines, e.line], lastEventAt: later(s.view.lastEventAt, e.line.at) } };
 }
+
+const unlink = (r: RunSummary, rid: string): RunSummary => {
+  const x = { ...r };
+  if (x.restartOf === rid) delete x.restartOf;
+  if (x.restartedAs === rid) delete x.restartedAs;
+  return x;
+};
 
 /** A talk's newest view replaces the old one; most recent first. */
 export const upsertTalk = (talks: Talk[], t: Talk): Talk[] =>
@@ -259,9 +272,9 @@ export function startRuns(deps: StreamDeps): void {
   connect();
 }
 
-/** The run page's title: "Feature · flowbench" (the run id until it is known). */
+/** The run page's title: its own title ("Add CSV export"), else "Feature · flowbench" (the run id until it is known). */
 export const runTitle = (s: RunsState, rid: string): string => {
   const r = (s.view?.rid === rid ? s.view.run : undefined) ?? s.runs.find((x) => x.rid === rid);
-  return r ? `${r.workflow} · ${r.folderName}` : rid;
+  return r ? r.title ?? `${r.workflow} · ${r.folderName}` : rid;
 };
 export const useRunTitle = (rid: string): string => useRuns((s) => runTitle(s, rid));

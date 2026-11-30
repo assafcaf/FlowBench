@@ -19,7 +19,8 @@ import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
 import { gitInfo } from './git.js';
-import type { Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
+import { deleteOnDisk, deletePlan, isEmptyQuery, keepInputs, matchRun, number, parseQuery, readInputs, runTitle, type DeleteResult } from './history.js';
+import type { DeletePlan, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
 
 export type { FolderInfo };
 
@@ -73,6 +74,8 @@ export interface LaunchMeta {
   preflighted?: true;
   /** The caller holds the folder (`hold`); start takes the hold over. */
   held?: true;
+  /** Restart: the run this one starts over from scratch. */
+  restartOf?: string;
 }
 
 /** Recent repos per project (config.json `runs.recent`). */
@@ -240,6 +243,16 @@ export function createRunManager(o: RunManagerOptions) {
       }
       records.set(r.rid, r);
     }
+    for (const r of number([...records.values()])) store.save(r);
+  }
+
+  /** Records from before inputs were kept: read them back once, for the title, search and Restart. */
+  function backfill(r: RunRecord, m: Manifest | undefined): void {
+    if (r.inputs || !m) return;
+    r.inputs = readInputs(m, r);
+    const t = runTitle(r.inputs);
+    if (t) r.title = t;
+    save(r);
   }
 
   const rec = (rid: string): RunRecord => {
@@ -340,6 +353,7 @@ export function createRunManager(o: RunManagerOptions) {
       r.items = d.items;
       save(r);
     }
+    backfill(r, readManifest(r.folder));
     const wf = m.workflows.find((w) => w.id === r.workflowId);
     const summary: RunSummary = {
       rid,
@@ -361,6 +375,10 @@ export function createRunManager(o: RunManagerOptions) {
       workflowId: r.workflowId,
       ...(r.version !== undefined ? { version: r.version } : {}),
       ...(r.harnessHash ? { harnessHash: r.harnessHash } : {}),
+      ...(r.title ? { title: r.title } : {}),
+      ...(r.n ? { n: r.n } : {}),
+      ...(r.restartOf ? { restartOf: r.restartOf } : {}),
+      ...(r.restartedAs ? { restartedAs: r.restartedAs } : {}),
     };
     const working = lives.has(rid) && !['done', 'failed', 'abandoned'].includes(d.state);
     const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
@@ -616,10 +634,19 @@ export function createRunManager(o: RunManagerOptions) {
     await refresh(rid).catch(() => undefined);
   }
 
-  /** Every run, or with `project` that project's runs plus the runs that belong to none. */
-  async function list(project?: string): Promise<RunSummary[]> {
+  /**
+   * Every run, or with `project` that project's runs plus the runs that belong to none, newest first.
+   * With `q` (docs/runs-history.md §Search): only the runs it finds, each with where a word matched.
+   */
+  async function list(project?: string, q?: string): Promise<RunSummary[]> {
     init();
-    for (const r of store.list()) if (!records.has(r.rid)) records.set(r.rid, r);
+    let added = false;
+    for (const r of store.list())
+      if (!records.has(r.rid)) {
+        records.set(r.rid, r);
+        added = true;
+      }
+    if (added) for (const r of number([...records.values()])) save(r);
     // A finished run does not change: its cached view stands, with no fb.sh call.
     const out = await Promise.all(
       [...records.keys()].map((rid) => {
@@ -628,11 +655,25 @@ export function createRunManager(o: RunManagerOptions) {
         return refresh(rid).catch(() => views.get(rid));
       }),
     );
-    return out
-      .filter((v): v is RunView => !!v)
-      .filter((v) => !project || !v.project || v.project === project)
-      .map(({ steps: _s, items: _i, files: _f, lastEventAt: _l, ...s }) => s)
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.rid.localeCompare(a.rid));
+    const query = parseQuery(q ?? '');
+    const rows: RunSummary[] = [];
+    for (const v of out) {
+      if (!v || (project && v.project && v.project !== project) || !records.has(v.rid)) continue;
+      const { steps: _s, items: _i, files: _f, lastEventAt: _l, lanes: _n, ...s } = v;
+      if (isEmptyQuery(query)) {
+        rows.push(s);
+        continue;
+      }
+      const r = records.get(v.rid)!;
+      const hit = matchRun(s, query, {
+        ...(r.inputs ? { inputs: r.inputs } : {}),
+        asked: r.items.map((i) => i.question),
+        answers: r.items.flatMap((i) => (i.answered?.comment ? [i.answered.comment] : [])),
+        transcript: () => store.lines(v.rid, 5000).map((l) => l.text),
+      });
+      if (hit) rows.push({ ...s, ...(hit.match ? { match: hit.match } : {}) });
+    }
+    return rows.sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.rid.localeCompare(a.rid));
   }
 
   /** Hold a folder while a launch dresses and commits it, so no run starts or works in its checkout meanwhile. */
@@ -704,8 +745,13 @@ export function createRunManager(o: RunManagerOptions) {
       ...(launch.project ? { project: launch.project } : {}),
       ...(launch.version !== undefined ? { version: launch.version } : {}),
       ...(launch.harnessHash ? { harnessHash: launch.harnessHash } : {}),
+      inputs: keepInputs(inputs),
+      ...(launch.restartOf ? { restartOf: launch.restartOf } : {}),
     };
+    const title = runTitle(r.inputs);
+    if (title) r.title = title;
     records.set(rid, r);
+    number([...records.values()]);
     save(r);
     startTurn(rid, LINE2.first);
     return rid;
@@ -837,6 +883,88 @@ export function createRunManager(o: RunManagerOptions) {
     await refresh(rid);
   }
 
+  /**
+   * Restart from scratch (docs/runs-history.md §Restart): a new run of the same workflow in the same
+   * folder with the same inputs, on a new branch from the base. The old run stays in history, linked
+   * both ways; when it was not finished it is stopped and abandoned once the new one has started.
+   */
+  async function restart(rid: string): Promise<string> {
+    const old = rec(rid);
+    const v = await refresh(rid);
+    const live = lives.get(rid);
+    if (live) {
+      delete live.pending;
+      live.abort.abort();
+      await live.finished;
+    }
+    if (busy.has(old.folder)) throw new RunError(409, `Another run is working in ${basename(old.folder)}. Wait for it or stop it.`);
+    const m = readManifest(old.folder);
+    backfill(old, m);
+    const inputs = old.inputs && Object.keys(old.inputs).length ? old.inputs : readInputs(m, old);
+    const nrid = await start(old.folder, old.command, inputs, {
+      ...(old.project ? { project: old.project } : {}),
+      ...(old.version !== undefined ? { version: old.version } : {}),
+      ...(old.harnessHash ? { harnessHash: old.harnessHash } : {}),
+      restartOf: rid,
+    });
+    const x = rec(rid);
+    x.restartedAs = nrid;
+    save(x);
+    if (!FINISHED.has(v.state)) {
+      const res = await fb(x.folder, ['abandon', x.runId, `Restarted from scratch as ${rec(nrid).runId}`]);
+      if (res.code === 0) {
+        for (const i of x.items) if (isOpen(i)) i.expired = true;
+        x.endedAt = now();
+        save(x);
+      }
+    }
+    views.delete(rid);
+    await refresh(rid).catch(() => undefined);
+    return nrid;
+  }
+
+  /** What Delete would remove (nothing is changed). */
+  function planDelete(rid: string): DeletePlan {
+    const r = rec(rid);
+    const working = lives.has(rid) || busy.get(r.folder) === rid || talks.list(rid).some((t) => t.working);
+    return deletePlan(r, { working, folderName: basename(r.folder) });
+  }
+
+  /**
+   * Delete a run (docs/runs-history.md §Delete): its record, transcript and talks, its run files and
+   * worktrees; its branches only with `branches` (they may hold the result, so they stay by default).
+   */
+  async function remove(rid: string, o: { branches?: unknown } = {}): Promise<DeleteResult> {
+    const plan = planDelete(rid);
+    if (plan.blocked) throw new RunError(409, plan.blocked);
+    const r = rec(rid);
+    if (o.branches === true && plan.keepBranches) throw new RunError(409, plan.keepBranches);
+    const res = deleteOnDisk(r, plan, { branches: o.branches === true });
+    store.remove(rid);
+    records.delete(rid);
+    views.delete(rid);
+    lastSent.delete(rid);
+    lastEvent.delete(rid);
+    chains.delete(rid);
+    for (const x of records.values()) {
+      let changed = false;
+      if (x.restartOf === rid) {
+        delete x.restartOf;
+        changed = true;
+      }
+      if (x.restartedAs === rid) {
+        delete x.restartedAs;
+        changed = true;
+      }
+      if (changed) {
+        save(x);
+        views.delete(x.rid);
+      }
+    }
+    send({ type: 'removed', rid });
+    return res;
+  }
+
   /** A file inside the run's checkout as text, or a folder inside it as a listing (design §3.4). The
    *  run folder (`.work/…`) lives in the repo's main checkout, so a `.work/` path the run's worktree
    *  does not have is read from there. */
@@ -899,6 +1027,9 @@ export function createRunManager(o: RunManagerOptions) {
     resume,
     message,
     abandon,
+    restart,
+    planDelete,
+    remove,
     file,
     refresh,
     subscribe(fn: (e: RunEvent) => void): () => void {

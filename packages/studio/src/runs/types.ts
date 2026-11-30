@@ -64,6 +64,12 @@ export interface RunSummary {
   workflowId: string;          // manifest = doc workflow id
   version?: number;            // the saved version n that was compiled
   harnessHash?: string;        // tree.hash
+  // run history (docs/runs-history.md):
+  title?: string;              // the first line of its input: "Add CSV export to reports"
+  n?: number;                  // #12: per project and workflow, in start order, never reused
+  restartOf?: string;          // the rid this run restarts from scratch
+  restartedAs?: string;        // the rid that restarted this one
+  match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
 }
 
 /**
@@ -160,7 +166,9 @@ export type RunEvent =
   | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
   /** The steps or the lanes of a run changed. */
   | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
-  | { type: 'launch'; token: string; step: LaunchStep };
+  | { type: 'launch'; token: string; step: LaunchStep }
+  /** The run was deleted. */
+  | { type: 'removed'; rid: string };
 
 /* ─────────── Run this workflow (design-2 §1.3, §4.1) ─────────── */
 
@@ -221,6 +229,12 @@ export interface RunRecord {
   project?: string;
   version?: number;
   harnessHash?: string;
+  /** The trigger's inputs as given (each cut at 8 KB): the title, search, and Restart reuse them. */
+  inputs?: Record<string, string>;
+  title?: string;
+  n?: number;
+  restartOf?: string;
+  restartedAs?: string;
   /** Side talks about this run (their lines are in `<rid>.talk-<id>.ndjson`). */
   talks?: Array<Omit<Talk, 'working' | 'permission'> & { sessionId?: string; sessionKey?: { agent: string; model?: string; cwd: string; instructions: string } }>;
   /** Agents the orchestrator started with its Agent tool, as seen live over ACP (newest last, at most 200). */
@@ -244,4 +258,18 @@ export interface WaitFile {
   show: string[];
   ask: string;
   since: string;
+}
+
+/** `GET /runs/<rid>/delete`: what Delete removes, read from the repo now (docs/runs-history.md §Delete). */
+export interface DeletePlan {
+  rid: string;
+  runId: string;
+  folderName: string;
+  n?: number;
+  blocked?: string;            // the run is working: nothing can be deleted
+  runFiles?: string;           // ".work/runs/<runId>", when it exists
+  worktrees: Array<{ path: string; branch?: string; dirty: number; run?: true }>;   // repo-relative; dirty = uncommitted paths that go with it; run = the run's own worktree (.work/run-wt/<id>)
+  branches: Array<{ name: string; into?: string; merged: boolean; pushed: boolean; current?: true }>;
+  switchTo?: string;           // a branch is checked out: Delete checks this one out first
+  keepBranches?: string;       // why the branches cannot go now (they stay)
 }

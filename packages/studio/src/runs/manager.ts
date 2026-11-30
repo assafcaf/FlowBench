@@ -13,8 +13,9 @@ import { runAcpTurn, type AcpTurn, type PermissionEvent } from '../acp.js';
 import { agentOf, type AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { inside, realPath } from '../paths.js';
+import { allLanes, diskLanes, endLanes, foldCall, readOutputs } from './activity.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
-import { parseState, readDisk, shellFb, type Fb } from './fb.js';
+import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
 import { gitInfo } from './git.js';
 import type { FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
@@ -111,6 +112,8 @@ interface Live {
   finished: Promise<void>;
   text: string;
   lastMessage: string;
+  /** What each agent the orchestrator started is saying, by its Agent call id. */
+  sub: Map<string, string>;
   /** The `done` event of the turn. */
   done?: Extract<StudioEvent, { type: 'done' }>;
   /** ACP permission id → item id. */
@@ -119,6 +122,8 @@ interface Live {
   /** An answer given while the turn was still running: the next turn's line 2. */
   pending?: string;
   debounce?: ReturnType<typeof setTimeout>;
+  /** A refresh asked for by a subagent's tool call (at most one waiting). */
+  activity?: ReturnType<typeof setTimeout>;
 }
 
 const lastLine = (t: string): string => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
@@ -181,6 +186,7 @@ export function createRunManager(o: RunManagerOptions) {
   const busy = new Map<string, string>();
   const views = new Map<string, RunView>();
   const lastSent = new Map<string, string>();
+  const lastActivity = new Map<string, string>();
   const lastEvent = new Map<string, string>();
   const chains = new Map<string, Promise<unknown>>();
   let ready = false;
@@ -203,6 +209,7 @@ export function createRunManager(o: RunManagerOptions) {
     for (const r of store.list()) {
       if (r.turn) {
         delete r.turn;
+        if (r.lanes) endLanes(r.lanes, now());
         r.note = INTERRUPTED;
         for (const i of r.items) if (i.kind === 'permission' && isOpen(i)) i.expired = true;
         store.save(r);
@@ -325,9 +332,17 @@ export function createRunManager(o: RunManagerOptions) {
       ...(r.version !== undefined ? { version: r.version } : {}),
       ...(r.harnessHash ? { harnessHash: r.harnessHash } : {}),
     };
+    const working = lives.has(rid) && !['done', 'failed', 'abandoned'].includes(d.state);
+    const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
     const le = lastEvent.get(rid);
-    const view: RunView = { ...summary, steps: d.steps, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
+    const view: RunView = { ...summary, steps: d.steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
     views.set(rid, view);
+    // What runs inside the steps changes without the summary changing: its own event.
+    const act = JSON.stringify([d.steps, lanes]);
+    if (lastActivity.get(rid) !== act) {
+      lastActivity.set(rid, act);
+      send({ type: 'activity', rid, steps: d.steps, lanes });
+    }
     const key = JSON.stringify(summary);
     if (lastSent.get(rid) !== key) {
       lastSent.set(rid, key);
@@ -352,7 +367,7 @@ export function createRunManager(o: RunManagerOptions) {
     delete r.note;
     delete r.pending; // line2 carries it now
     save(r);
-    const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', acp: new Map(), resolvers: new Map() };
+    const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', sub: new Map(), acp: new Map(), resolvers: new Map() };
     lives.set(rid, live);
     live.finished = runTurnBody(rid, agent, live, line2).finally(() => {
       busy.delete(r.folder);
@@ -378,12 +393,28 @@ export function createRunManager(o: RunManagerOptions) {
   async function runTurnBody(rid: string, agent: AgentSpec, live: Live, line2: string): Promise<void> {
     const r = rec(rid);
     const timer = setInterval(() => void refresh(rid).catch(() => undefined), o.refreshMs ?? 3000);
+    /** Whose line it is: the lane of the Agent call `parent`, or the orchestrator's (nothing). */
+    const whose = (parent?: string): Pick<TranscriptLine, 'lane' | 'by'> => {
+      const lane = parent ? rec(rid).lanes?.find((l) => l.id === `a-${parent}`) : undefined;
+      if (!lane) return {};
+      const n = lane.key.match(/\.(\d+)$/)?.[1];
+      return { lane: lane.id, by: n ? `${lane.who} · ${n}` : lane.who };
+    };
+    const flushSub = (parent: string) => {
+      const text = (live.sub.get(parent) ?? '').trim();
+      live.sub.delete(parent);
+      if (text) line(rid, { kind: 'text', text, ...whose(parent) });
+    };
     const flush = () => {
       const text = live.text.trim();
       live.text = '';
       if (!text) return;
       live.lastMessage = text;
       line(rid, { kind: 'text', text });
+    };
+    const flushAll = () => {
+      flush();
+      for (const p of [...live.sub.keys()]) flushSub(p);
     };
     try {
       const rs = await fb(r.folder, ['run-start', r.command, '--resume', r.runId]);
@@ -397,10 +428,27 @@ export function createRunManager(o: RunManagerOptions) {
       const emit = (e: StudioEvent) => {
         lastEvent.set(rid, now());
         if (e.type === 'text') {
-          live.text += e.text;
+          // A subagent's words are its own lines, never merged into the orchestrator's message.
+          if (e.parent) live.sub.set(e.parent, (live.sub.get(e.parent) ?? '') + e.text);
+          else live.text += e.text;
           return;
         }
-        if (e.type !== 'usage') flush();
+        if (e.type === 'call') {
+          // Not a line of the transcript (the `tool` event is): who works inside a step.
+          const x = rec(rid);
+          x.lanes ??= [];
+          if (e.status !== 'running') flushSub(e.id); // an agent that ends: its last words before its end
+          if (foldCall(x.lanes, e, now()) && !live.activity) {
+            live.activity = setTimeout(() => {
+              live.activity = undefined;
+              save(rec(rid));
+              void refresh(rid).catch(() => undefined);
+            }, 800);
+          }
+          return;
+        }
+        if (e.type === 'tool' && e.parent) flushSub(e.parent);
+        else if (e.type !== 'usage') flush();
         const x = rec(rid);
         switch (e.type) {
           case 'session':
@@ -408,11 +456,14 @@ export function createRunManager(o: RunManagerOptions) {
             x.sessionKey = { agent: e.agent, ...(e.model ? { model: e.model } : {}), cwd: e.cwd, instructions: e.instructions };
             save(x);
             break;
-          case 'tool':
-            line(rid, { kind: 'tool', text: e.name, ok: e.ok });
+          case 'tool': {
+            // A subagent's tool: say whose (its lane), so parallel agents read apart in the transcript.
+            // The orchestrator's Agent call is the line that opens that agent's own transcript.
+            line(rid, { kind: 'tool', text: e.name, ok: e.ok, ...whose(e.parent), ...(x.lanes?.some((l) => l.id === e.id) ? { opens: e.id } : {}) });
             clearTimeout(live.debounce);
             live.debounce = setTimeout(() => void refresh(rid).catch(() => undefined), 300);
             break;
+          }
           case 'notice':
             line(rid, { kind: 'notice', text: e.text });
             break;
@@ -489,11 +540,13 @@ export function createRunManager(o: RunManagerOptions) {
     } finally {
       clearInterval(timer);
       clearTimeout(live.debounce);
-      flush();
+      clearTimeout(live.activity);
+      flushAll();
       for (const res of live.resolvers.values()) res(undefined);
       const x = rec(rid);
       for (const i of x.items) if (i.kind === 'permission' && isOpen(i) && [...live.acp.values()].includes(i.id)) i.expired = true;
       delete x.turn;
+      if (x.lanes) endLanes(x.lanes, now());
       save(x);
     }
     // After the turn: re-read, and when it simply stopped talking, its last message is a question.

@@ -60,6 +60,7 @@ export function reduceRuns(s: RunsState, e: RunEvent): RunsState {
   }
   if (e.type === 'launch') return { ...s, launches: { ...s.launches, [e.token]: mergeStep(s.launches[e.token], e.step) } };
   if (s.view?.rid !== e.rid) return s;
+  if (e.type === 'activity') return s.view.run ? { ...s, view: { ...s.view, run: { ...s.view.run, steps: e.steps, lanes: e.lanes } } } : s;
   return { ...s, view: { ...s.view, lines: [...s.view.lines, e.line], lastEventAt: later(s.view.lastEventAt, e.line.at) } };
 }
 

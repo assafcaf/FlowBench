@@ -32,6 +32,9 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
   };
   const waiting = new Set(fb.waits.map((w) => w.key));
   const row = (key: string, name: string, kind: string, depth: number, outs: string[] = []): StepRow => {
+    // An item writes its own file of a {item} path; the step itself lists only the paths all items share.
+    const n = kind === 'item' ? key.split('.').pop()! : undefined;
+    outs = n ? outs.filter((p) => p.includes('{item}')).map((p) => p.replaceAll('{item}', n)) : outs.filter((p) => !p.includes('{item}'));
     const t = timingOf(log, key);
     // An open wait means the step is under way and waits on a person (fb.sh records no start for a gate).
     const wait = waiting.has(key);
@@ -71,7 +74,7 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
         .filter((x): x is RegExpMatchArray => !!x)
         .map((x) => Number(x[1]))
         .sort((a, b) => a - b);
-      for (const n of items) out.push(row(`${key}.${n}`, `${s.name} · ${n}`, 'item', depth + 1));
+      for (const n of items) out.push(row(`${key}.${n}`, `${s.name} · ${n}`, 'item', depth + 1, outputsOf(s)));
       if (s.kind === 'workflow' && s.workflow) walk(s.workflow, depth + 1, seen);
     }
   };

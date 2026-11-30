@@ -12,7 +12,7 @@ import type { IconName } from '../ui/icons';
 import { Markdown } from '../ui/Markdown';
 import type { Lane, StepRow, TranscriptLine } from './api';
 import { defaultVoice, foldDone, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
-import { actionsWords, lede, readable, story, type Action, type GateRow, type Section, type Tone } from './readable';
+import { actionsWords, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
 import { BLOCK_STATE, between, clock, stepWord } from './words';
 
 type Steps = Array<{ key: string; name: string; kind?: string }>;
@@ -59,6 +59,7 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
         <span className="x-at">{clock(a.line.at)}</span>
         <span className="x-body" title={a.line.text}>
           <Ok ok={a.line.ok} /> {a.text}
+          {a.line.error ? <span className="x-err">{a.line.error}</span> : null}
         </span>
       </li>
     );
@@ -82,6 +83,7 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
             {e.actions.map((a, i) => (
               <li key={i} title={a.line.text}>
                 <Ok ok={a.line.ok} /> {a.text}
+                {a.line.error ? <span className="x-err">{a.line.error}</span> : null}
               </li>
             ))}
           </ol>
@@ -309,6 +311,52 @@ function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]; steps
   );
 }
 
+/** Whose transcript this is and its task: the agent and its step, a short task title, the full brief folded. */
+function TaskHead({ who, step, line }: { who: string; step?: string | undefined; line?: string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const t = line ? taskOf(line) : undefined;
+  return (
+    <div className="x-asked">
+      <p className="x-aw">
+        <span className="x-an">
+          <TypeIcon kind={{ entity: 'agent' }} size={14} />
+          {who}
+        </span>
+        {step ? <span> · {step}</span> : null}
+      </p>
+      {t ? (
+        <p className="x-task">
+          <span className="x-tt">{t.title}</span>
+          {t.brief || t.owns.length ? (
+            <>
+              {' '}
+              <button type="button" className="fb-link x-more2" aria-expanded={open} onClick={() => setOpen(!open)}>
+                {open ? 'Less' : 'The task'}
+              </button>
+            </>
+          ) : null}
+        </p>
+      ) : null}
+      {t && open ? (
+        <div className="x-brief">
+          {t.brief ? <p>{t.brief}</p> : null}
+          {t.owns.length ? (
+            <p className="x-owns">
+              Owns{' '}
+              {t.owns.map((f, i) => (
+                <span key={f}>
+                  {i ? ', ' : null}
+                  <code>{f}</code>
+                </span>
+              ))}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** One agent in the list: its state glyph, its name (the item's number in a fan-out), what it was asked. */
 function VoiceRow({ v, on, onPick, inGroup }: { v: Voice; on: boolean; onPick: () => void; inGroup?: VoiceGroup }) {
   const w = v.lane ? laneWord(v.lane) : undefined;
@@ -427,14 +475,7 @@ export function Transcript({ lines, lanes, steps = [] }: { lines: TranscriptLine
       </label>
       <div className="x-log">
         {lane ? (
-          <p className="x-asked">
-            <span className="x-an">
-              <TypeIcon kind={{ entity: 'agent' }} size={14} />
-              {voiceName(lane)}
-            </span>
-            {stepOf ? <span> · {stepOf.name}</span> : null}
-            {lane.title ? <span className="x-at2"> · {lane.title}</span> : null}
-          </p>
+          <TaskHead who={voiceName(lane)} step={stepOf?.name} line={lane.title} />
         ) : null}
         {log}
       </div>

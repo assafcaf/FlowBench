@@ -380,7 +380,14 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .fb-rtrans .x-pick { display: none; }
 .fb-rtrans .x-pick select { width: 100%; height: var(--h-lg); font: var(--text-body); }
 .fb-rtrans .x-log { min-width: 0; display: flex; flex-direction: column; gap: var(--sp-3); }
-.fb-rtrans .x-asked { margin: 0; font: var(--text-caption); color: var(--fg-2); }
+.fb-rtrans .x-asked { margin: 0 0 var(--sp-3); }
+.fb-rtrans .x-asked p { margin: 0; }
+.fb-rtrans .x-aw { font: var(--text-caption); color: var(--fg-2); }
+.fb-rtrans .x-task { margin-top: 2px; }
+.fb-rtrans .x-tt { font: var(--text-label); color: var(--fg); }
+.fb-rtrans .x-brief { margin-top: var(--sp-2); padding: var(--sp-2) var(--sp-3); border-left: 2px solid var(--line-strong); font: var(--text-body); color: var(--fg-2); display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-rtrans .x-owns code { font-family: var(--mono); font-size: var(--fs-code); }
+.fb-rtrans .x-more2 { padding: 0; border: 0; background: none; font: var(--text-caption); cursor: pointer; }
 .fb-rtrans .x-an { display: inline-flex; align-items: center; gap: 4px; font: var(--text-label); color: var(--fg); }
 @media (max-width: 760px) {
   .fb-rtrans.is-split { display: flex; flex-direction: column; }
@@ -470,3 +477,6 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .fb-ract .x-proof.is-done svg { color: var(--done-fg); }
 .fb-ract .x-proof.is-failed, .fb-ract .x-proof.is-failed svg { color: var(--failed-fg); }
 .fb-ract .x-proof.is-running svg { color: var(--running-fg); }
+
+/* A failed call says why, under it */
+.fb-rlog .x-err { display: block; margin: 2px 0 0 20px; white-space: pre-wrap; font: var(--text-caption); font-family: var(--mono); color: var(--failed-fg); }

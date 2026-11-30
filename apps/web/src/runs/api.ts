@@ -134,6 +134,7 @@ export interface TranscriptLine {
   text: string; // text: one merged agent message; tool: its title; you: what was sent
   ok?: boolean; // tool lines
   tool?: string; // tool lines: the tool's own name (Bash, Read, Edit, Agent…)
+  error?: string; // a failed tool line: why (its last output lines)
   lane?: string; // Lane.id of the agent that said or did it; absent = the orchestrator
   opens?: string; // the orchestrator's Agent call: the lane whose transcript it started
   by?: string; // lines of an agent the orchestrator started: "implementer · 2"

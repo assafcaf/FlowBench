@@ -338,3 +338,27 @@ export function lede(text: string): { first: string; more: boolean } {
   const parts = text.trim().split(/\n\s*\n/);
   return { first: parts[0]!, more: parts.length > 1 };
 }
+
+/* ─────────── an agent's task, in brief ─────────── */
+
+/**
+ * An agent's task from the line it was given ("- T3: Mailbox with prompt priority, one-per-turn
+ * ordered delivery, … (owns: src/hub/mailbox.js, test/mailbox.test.js)"): a short title, the
+ * rest as its brief, and the files it owns.
+ */
+export function taskOf(line: string): { title: string; brief?: string; owns: string[] } {
+  let t = line.trim().replace(/^[-*]\s+/, '');
+  const owns: string[] = [];
+  const m = /\s*\((?:owns|files?):\s*([^)]*)\)?\s*$/i.exec(t);
+  if (m) {
+    owns.push(...m[1]!.split(/,\s*/).map((x) => x.trim().replace(/…$/, '')).filter(Boolean));
+    t = t.slice(0, m.index).trim();
+  }
+  if (t.length <= 72) return { title: t, owns };
+  // The title is the first clause: up to the first comma, semicolon or " with " past a few words.
+  const cut = /(,|;| with | so that | that | to (?=\w+ \w+))/.exec(t.slice(16));
+  const at = cut ? 16 + cut.index : -1;
+  if (at > 0 && at <= 72) return { title: t.slice(0, at).trim(), brief: t, owns };
+  const sp = t.lastIndexOf(' ', 72);
+  return { title: `${t.slice(0, sp > 40 ? sp : 72)}…`, brief: t, owns };
+}

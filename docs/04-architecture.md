@@ -235,6 +235,7 @@ ranges. A test asserts full coverage for every file. `origins.json` (harness-onl
     ├── settings.json                    json-merge → .claude/settings.json
     ├── claude-md-block.md               md-block   → CLAUDE.md
     ├── gitignore.lines                  lines      → .gitignore (.work/ .claude/worktrees/ *.flowbench-new)
+    ├── gitattributes.lines              lines      → .gitattributes (`<folder>/** text eol=lf` per folder of managed files)
     └── config.env                       once       → .flowbench/config.env
 ```
 Run state at run time: `.work/runs/<id>/{log.md, input.md, steps/<step>.status, loops/<id>.count,
@@ -266,7 +267,7 @@ Blockers (nothing written): target not a git repo (`--no-git` overrides); a touc
 | once | absent / present | create / keep (`--set k=v` only on create; later edits are the user's) |
 | json-merge | any | parse (absent = `{}`); arrays under `permissions.{allow,ask,deny}` unioned keeping the user's order then ours; missing keys added; existing scalars never changed; record each addition in that file's `lock.merges[]` entry (one per path: `.claude/settings.json`, `.codex/hooks.json`) |
 | md-block | any | (CLAUDE.md, AGENTS.md) replace text between `<!-- flowbench:begin <name> -->` and `<!-- flowbench:end <name> -->`, else append the block; create the file if absent |
-| lines | any | append lines not already present (exact match) |
+| lines | any | (.gitignore, .gitattributes) append lines not already present (exact match); record them in the lock's `gitignore` / `gitattributes` |
 
 `--force` turns conflicts into backup+overwrite; `--dry-run` prints the plan only. **Idempotent:** a
 re-dress with the same harness is all `skip`/`keep` and rewrites nothing, not even the lock.
@@ -274,7 +275,7 @@ re-dress with the same harness is all `skip`/`keep` and rewrites nothing, not ev
 lock). **Undress** (reverse, from the lock): unedited managed → delete; edited → keep and report
 (`--force` → `.bak` + delete); remove our settings additions still present (never a user entry);
 remove the CLAUDE.md block (and the file if we created it and it is now empty); remove our
-.gitignore lines; delete `config.env` only if unedited; delete base copies, the lock, empty dirs.
+.gitignore and .gitattributes lines (and the file if we created it and it is now empty); delete `config.env` only if unedited; delete base copies, the lock, empty dirs.
 
 ## 7 · CLI
 

@@ -128,6 +128,7 @@ export interface RunFolder {
   name: string;
   dressed: boolean;
   harness?: { name: string; version: string; hash?: string }; // hash from .flowbench/lock.json
+  open?: { rid: string; runId: string; state: RunState }; // an unfinished run here: a new one would start on its branch
   commands: FolderCommand[];
   recent?: true; // in runs.recent[project]
   git: { repo: boolean; branch?: string; dirty: number };

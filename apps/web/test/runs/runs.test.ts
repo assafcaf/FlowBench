@@ -421,6 +421,7 @@ describe('Run dialog', () => {
     expect(folderState(f({}), h)).toEqual({ icon: 'add', text: 'Not dressed · will dress', ok: true });
     expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' } }), h)).toMatchObject({ icon: 'check', text: 'Dressed with this harness', ok: true });
     expect(folderState(f({ harness: { name: 'feature', version: '0.0.9', hash: 'old' } }), h)).toMatchObject({ text: 'Dressed with 0.0.9 · will update', ok: true });
+    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you' } }), h)).toMatchObject({ ok: false, text: expect.stringContaining('Run r1 isn\'t finished') });
     expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository · fix: run git init there' });
     expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x” · fix: remove it on Dress' });
     // dirty files are not a row state (Check names them)

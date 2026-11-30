@@ -111,6 +111,7 @@ export interface FolderInfo {
   recent?: true;               // in runs.recent[project]
   git: { repo: boolean; branch?: string; dirty: number };
   harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
+  open?: { rid: string; runId: string; state: RunState };       // an unfinished run here (a new one would branch off it)
   commands: Array<{ command: string; skill: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;
 }
 

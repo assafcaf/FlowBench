@@ -75,8 +75,8 @@ for (const set of SETS) {
   });
 }
 
-/** Files that describe the target set itself (or every file), so they differ per set by design. */
-const PER_SET = new Set(['README.md', 'harness.lock.json', 'origins.json']);
+/** Files that describe the target set itself (or every file, or the folders it writes), so they differ per set by design. */
+const PER_SET = new Set(['README.md', 'harness.lock.json', 'origins.json', 'payload/gitattributes.lines']);
 
 describe('emitted once', () => {
   // the same source compiled for one target at a time

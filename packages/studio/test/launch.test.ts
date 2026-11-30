@@ -122,6 +122,9 @@ function fakeFb(calls: string[][]): Fb {
       case 'put':
         writeFileSync(join(folder, args[2]!), stdin ?? '');
         return ok('PUT\n');
+      case 'abandon':
+        writeFileSync(join(dir, 'abandoned'), `2026-11-30T08:01:00Z\t${args[2] ?? ''}\n`);
+        return ok(`ABANDONED ${runId}\n`);
       case 'state':
         return ok('BRANCH main\n');
       default:
@@ -249,7 +252,14 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(cfg.recent('p1')).toEqual([d]);
     expect(JSON.parse(readFileSync(cfg.file, 'utf8')).runs.recent.p1).toEqual([d]);
     const folders = runs.folders('p1');
-    expect(folders[0]).toMatchObject({ path: d, recent: true, dressed: true, git: { repo: true, branch: 'main' }, harness: { name: 'mini', hash: p.harness.hash } });
+    expect(folders[0]).toMatchObject({ path: d, recent: true, dressed: true, git: { repo: true, branch: 'main' }, harness: { name: 'mini', hash: p.harness.hash }, open: { rid } });
+
+    // while that run is unfinished, a new one is refused: it would start on its branch
+    const blocked = launcher.plan(body(d));
+    expect(stage(blocked, 'check')).toMatchObject({ state: 'failed', text: expect.stringContaining('is not finished') });
+    await runs.abandon(rid, 'done looking');
+    expect(runs.folders('p1')[0]!.open).toBeUndefined();
+    sh(d, 'checkout', '-q', 'main');
 
     // the same version again: nothing to dress or commit
     const again = launcher.plan(body(d));
@@ -280,8 +290,10 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     const d = repo();
     const { runs, launcher } = setup([d]);
     const p = launcher.plan(body(d));
-    await launcher.launch({ token: p.token, inputs: { request: 'x' } });
+    const first = await launcher.launch({ token: p.token, inputs: { request: 'x' } });
     await runs.idle();
+    await runs.abandon((first as { rid: string }).rid, 'start over');
+    sh(d, 'checkout', '-q', 'main');
     // the person edits the agent's prompt line, and the new version changes the same line
     const agentFile = sh(d, 'ls-files', '.claude/agents').trim().split('\n')[0]!;
     const text = readFileSync(join(d, agentFile), 'utf8').replace('You write one short note of two sentences. Nothing else.', 'Mine: write a haiku.');

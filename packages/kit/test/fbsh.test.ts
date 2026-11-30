@@ -367,6 +367,35 @@ describe('check and script run only manifest scripts', () => {
     expect(existsSync(join(d, '.work/runs', id, 'steps/k.status'))).toBe(false); // nothing ran
   });
 
+  it('a CRLF checkout of a harness file still verifies (CRs are not hashed); a real edit is still refused', () => {
+    const d = kitRepo();
+    const id = start(d);
+    const m = join(d, '.flowbench/manifest.json');
+    const lf = readFileSync(m, 'utf8');
+    writeFileSync(m, lf.replace(/\n/g, '\r\n'));
+    expect(fb(d, 'check', id, 'k', 'say', '0', 'ok').lines).toEqual(['ok', 'VERDICT PASS k']);
+    writeFileSync(m, lf + '\n');
+    const edited = fb(d, 'check', id, 'k', 'say', '0', 'ok');
+    expect(edited.code).toBe(2);
+    expect(edited.err).toMatch(/differs from the dressed harness/);
+  });
+
+  it('with core.autocrlf=true, the dressed .gitattributes keeps a worktree\'s harness files LF, so check runs there', () => {
+    const d = kitRepo();
+    const r = compile(JSON.parse(readFileSync(join(REPO_ROOT, 'fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile, { kit: KIT, compilerVersion: '0.1.0' });
+    expect(r.ok, JSON.stringify(r.diagnostics)).toBe(true);
+    const ga = r.tree!.files.find((f) => f.path === 'payload/gitattributes.lines')!.content;
+    expect(ga).toContain('.flowbench/** text eol=lf\n');
+    commitFile(d, '.gitattributes', ga);
+    const id = start(d);
+    // as on Git for Windows (the helpers turn autocrlf off; -c wins over that)
+    git(d, '-c', 'core.autocrlf=true', 'worktree', 'add', '-q', '.claude/worktrees/crlf', '-b', 'crlf');
+    const wt = join(d, '.claude/worktrees/crlf');
+    expect(readFileSync(join(wt, 'README.md'), 'utf8')).toBe('# t\r\n'); // autocrlf is on
+    for (const p of ['.flowbench/manifest.json', '.flowbench/scripts/say.sh', FB]) expect(readFileSync(join(wt, p), 'utf8'), p).not.toContain('\r');
+    expect(fb(wt, 'check', id, 'k', 'say', '0', 'from the worktree').lines).toEqual(['from the worktree', 'VERDICT PASS k']);
+  });
+
   it('a timeout stops the whole process group (grandchildren too) with exit=124', () => {
     const d = kitRepo();
     const id = start(d);

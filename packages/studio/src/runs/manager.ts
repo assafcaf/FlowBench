@@ -17,7 +17,7 @@ import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } fr
 import { parseState, readDisk, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
 import { gitInfo } from './git.js';
-import type { FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunSummary, RunView, TranscriptLine } from './types.js';
+import type { FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
 
 export type { FolderInfo };
 
@@ -234,6 +234,18 @@ export function createRunManager(o: RunManagerOptions) {
   };
 
   /** The folders a run may use; with `project`, its recent repos first (marked `recent`). */
+  /** The unfinished run in a folder (running, needing you or stopped), newest first; finished runs and launches in flight don't count. */
+  function openIn(folder: string): { rid: string; runId: string; state: RunState } | undefined {
+    init();
+    for (const r of store.list()) if (!records.has(r.rid)) records.set(r.rid, r);
+    const mine = [...records.values()].filter((r) => r.folder === folder).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    for (const r of mine) {
+      const state: RunState = views.get(r.rid)?.state ?? (r.endedAt ? 'done' : 'running');
+      if (!FINISHED.has(state)) return { rid: r.rid, runId: r.runId, state };
+    }
+    return undefined;
+  }
+
   function folders(project?: string): FolderInfo[] {
     const dirs = readDirs();
     const recent = project && o.recents ? o.recents.recent(project).map((p) => known(p)).filter((p): p is string => !!p) : [];
@@ -249,6 +261,8 @@ export function createRunManager(o: RunManagerOptions) {
         git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length },
         commands: [],
       };
+      const open = openIn(path);
+      if (open) info.open = open;
       const lock = lockHarness(path);
       if (!m) {
         if (lock) info.harness = lock;
@@ -726,6 +740,7 @@ export function createRunManager(o: RunManagerOptions) {
     known,
     hold,
     isBusy: (folder: string) => busy.has(folder),
+    openIn,
     /** Send an event to every stream (launch progress). */
     broadcast: send,
     recents: o.recents,

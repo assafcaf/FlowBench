@@ -123,7 +123,13 @@ function ReadyToRun({ project }: { project: string | undefined }) {
               {r.folder.git.branch ? ` · on ${r.folder.git.branch}` : ''}
               {r.folder.git.dirty ? ` · ${r.folder.git.dirty} uncommitted` : ''}
             </span>
-            <Button onClick={() => setOpen({ workflow: r.workflow, folder: r.folder.path })}>Run</Button>
+            {r.folder.open ? (
+              <a className="fb-btn" href={runHref(r.folder.open.rid, project)} title={`Run ${r.folder.open.runId} isn't finished in ${r.folder.name}: a new run would start on its branch`}>
+                Open run
+              </a>
+            ) : (
+              <Button onClick={() => setOpen({ workflow: r.workflow, folder: r.folder.path })}>Run</Button>
+            )}
           </li>
         ))}
       </ul>

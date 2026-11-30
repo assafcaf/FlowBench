@@ -76,6 +76,7 @@ export function folderState(f: RunFolder, harness: { name: string; hash?: string
   if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository · fix: run git init there', ok: false };
   const h = f.harness;
   if (!h) return { icon: 'add', text: 'Not dressed · will dress', ok: true };
+  if (f.open) return { icon: 'error', text: `Run ${f.open.runId} isn't finished here · open it to answer, resume or abandon`, ok: false };
   if (h.name !== harness.name) return { icon: 'error', text: `Dressed with another harness “${h.name}” · fix: remove it on Dress`, ok: false };
   if (harness.hash && h.hash === harness.hash) return { icon: 'check', text: 'Dressed with this harness', ok: true };
   return { icon: 'retry', text: `Dressed with ${h.version} · will update`, ok: true };

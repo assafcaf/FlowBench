@@ -117,6 +117,28 @@ describe('lanes from the Agent tool calls', () => {
     foldCall(lanes, { ...ag('p3', true), status: 'completed', output: 'Async agent launched' }, 't6');
     expect(lanes.find((l) => l.id === 'a-p3')).toMatchObject({ state: 'running' });
   });
+  it('a report handed back through a tool (SubagentHandback) is the agent\'s report: ask, resume, ask again, done', () => {
+    // as in run ship-20261130-230803: the Agent result only says the report was delivered
+    const lanes: Lane[] = [];
+    foldCall(lanes, { id: 's1', title: 'Write spec', status: 'running', agent: { type: 'spec-writer', prompt: 'Run r. Job: .flowbench/jobs/ship/spec.md' } }, 't1');
+    const hand = (id: string, line: string, at: string) => {
+      foldCall(lanes, { id, parent: 's1', title: 'SubagentHandback', status: 'running', report: line }, at);
+      foldCall(lanes, { id, parent: 's1', title: 'SubagentHandback', status: 'completed', report: line }, at);
+    };
+    hand('h1', 'REPORT spec ASK Which venues first?', 't2');
+    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Which venues first?' });
+    // the Agent call ends without a REPORT line: it stays waiting with its question
+    foldCall(lanes, { id: 's1', title: 'Write spec', status: 'completed', output: 'Report delivered to the parent; not repeated here.' }, 't3');
+    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Which venues first?' });
+    // the answer reaches it: it works again, asks again, then hands back DONE
+    foldCall(lanes, { id: 'k1', parent: 's1', title: 'Read request.md', status: 'completed' }, 't4');
+    expect(lanes[0]).toMatchObject({ state: 'running' });
+    hand('h2', 'REPORT spec ASK Is Habima off limits?', 't5');
+    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Is Habima off limits?' });
+    foldCall(lanes, { id: 'k2', parent: 's1', title: 'Write spec.md', status: 'completed' }, 't6');
+    hand('h3', 'REPORT spec DONE', 't7');
+    expect(lanes[0]).toMatchObject({ state: 'done', result: 'DONE', endedAt: 't7' });
+  });
   it('a turn that ends leaves no agent running', () => {
     const lanes: Lane[] = [{ id: 'a-1', key: 'main.design', kind: 'agent', who: 'designer', state: 'running', now: 'Read x' }];
     expect(endLanes(lanes, 't9')).toBe(true);

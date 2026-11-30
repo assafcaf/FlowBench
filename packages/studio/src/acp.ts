@@ -174,6 +174,20 @@ function agentInput(raw: unknown): { type?: string; name?: string; description?:
   return { prompt, ...(type ? { type } : {}), ...(name ? { name } : {}), ...(description ? { description } : {}), ...(r.run_in_background === true ? { background: true } : {}) };
 }
 
+/**
+ * The REPORT line in a call's input, when an agent hands its report back through a tool (the
+ * text of any string field, e.g. SubagentHandback's `message`): the full line, `REPORT <name> <WORD> …`.
+ */
+export function reportInInput(raw: unknown): string | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  for (const v of Object.values(raw as Record<string, unknown>)) {
+    if (typeof v !== 'string' || !v.includes('REPORT ')) continue;
+    const lines = v.split(/\r?\n/).map((l) => l.replace(/^[\s>*-]*`*/, '').replace(/`*\s*$/, ''));
+    for (let i = lines.length - 1; i >= 0; i--) if (/^REPORT \S+ \S+/.test(lines[i]!)) return lines[i];
+  }
+  return undefined;
+}
+
 /** The text of a finished call's content blocks. */
 function outputText(c: ToolCallUpdate): string | undefined {
   const parts = (c.content ?? []).flatMap((b) => {
@@ -216,20 +230,22 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   let permN = 0;
   let lastCost: number | undefined;
   let costAtStart: number | undefined;
-  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }>();
+  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed'; report?: string }>();
   /** Every call as it goes, with the Agent call that owns it (claude-agent-acp's `_meta.claudeCode.parentToolUseId`). */
-  const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }) => {
+  const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed'; report?: string }) => {
     const meta = (c._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode;
     if (typeof meta?.parentToolUseId === 'string') seen.parent = meta.parentToolUseId;
     const had = !!seen.agent;
     seen.agent ??= agentInput(c.rawInput);
+    // A REPORT line an agent hands back through a tool of its own (e.g. SubagentHandback's message), not in the Agent result
+    seen.report ??= reportInInput(c.rawInput);
     // An update with no status keeps the last one; late updates after the end (hook results, progress beats) say nothing new.
     const status: 'running' | 'completed' | 'failed' = c.status === 'completed' ? 'completed' : c.status === 'failed' ? 'failed' : c.status ? 'running' : ((seen.status as 'running' | 'completed' | 'failed' | undefined) ?? 'running');
     if (seen.status === status && (had || !seen.agent)) return;
     if (seen.status === 'completed' || seen.status === 'failed') return;
     seen.status = status;
     const output = status === 'running' ? undefined : outputText(c);
-    emit({ type: 'call', id: c.toolCallId, ...(seen.parent ? { parent: seen.parent } : {}), title: callName(seen), status, ...(seen.agent ? { agent: seen.agent } : {}), ...(output ? { output } : {}) });
+    emit({ type: 'call', id: c.toolCallId, ...(seen.parent ? { parent: seen.parent } : {}), title: callName(seen), status, ...(seen.agent ? { agent: seen.agent } : {}), ...(output ? { output } : {}), ...(seen.report ? { report: seen.report } : {}) });
   };
 
   const app = client({ name: 'flowbench-editor' })

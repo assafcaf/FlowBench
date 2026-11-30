@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import example from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
 import { agentOf, BRIDGE, READ_ONLY, claudeMiddleware, configStore, hashOf, mcpServerFor, modelOption, realPath, runTurn, sameKey, savedChats, type StudioEvent } from '../src/index.js';
+import { reportInInput } from '../src/acp.js';
 
 const DOC = example as unknown as WorkflowFile;
 const TMP = mkdtempSync(join(tmpdir(), 'fb-acp-'));
@@ -320,5 +321,14 @@ describe('reads outside the open folders (the panel asks)', () => {
     const saved = join(tmpdir(), 'flowbench-attachments', 'x', 'spec.pdf');
     const att = await readTurn([saved], []);
     expect(att.asked).toEqual([]);
+  });
+});
+
+describe('reportInInput', () => {
+  it("finds the REPORT line an agent hands back in a tool's input, last one wins", () => {
+    expect(reportInInput({ message: 'Here is my question.\n\nREPORT spec ASK Which venues first?' })).toBe('REPORT spec ASK Which venues first?');
+    expect(reportInInput({ message: '`REPORT spec DONE`', other: 1 })).toBe('REPORT spec DONE');
+    expect(reportInInput({ command: 'ls' })).toBeUndefined();
+    expect(reportInInput(undefined)).toBeUndefined();
   });
 });

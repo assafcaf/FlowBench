@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compile, targetOf } from '@flowbench/core';
 import { KIT } from '../src/index.js';
-import { FB, REPO_ROOT, fromBash, cleanTemps, git, gitRepo, run, tempDir, writeFile } from './helpers.js';
+import { FB, REPO_ROOT, fromBash, cleanTemps, git, gitRepo, run, tempDir, withEngine, writeFile } from './helpers.js';
 
 afterAll(cleanTemps);
 
@@ -73,7 +73,7 @@ function repo(): { d: string; env: Record<string, string> } {
   return { d, env: { PATH: `${bin}${delimiter}${process.env.PATH ?? ''}`, CONC: conc } };
 }
 
-const fbe = (d: string, env: Record<string, string>, ...args: string[]) => run('bash', [FB, ...args], d, env);
+const fbe = (d: string, env: Record<string, string>, ...args: string[]) => (withEngine(d), run('bash', [FB, ...args], d, env));
 function start(d: string, env: Record<string, string>): string {
   const r = fbe(d, env, 'run-start', 'ship');
   expect(r.code, r.err).toBe(0);

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { KIT } from '../src/index.js';
+import { ENGINE, KIT } from '../src/index.js';
 import { BASH, KIT_ROOT } from './helpers.js';
 
 const pkg = JSON.parse(readFileSync(join(KIT_ROOT, 'package.json'), 'utf8')) as { version: string };
@@ -27,7 +27,10 @@ describe('KIT', () => {
     expect(KIT.files['install.sh']!.executable).toBe(true);
     expect(KIT.files['uninstall.sh']!.executable).toBe(true);
     expect(KIT.files['bin/dress.mjs']!.executable).toBe(false);
-    expect(KIT.files['payload/flowbench/bin/fb.sh']!.content).toContain(`FB_KIT_VERSION="${pkg.version}"`);
+    // the harness carries only the entry point; the engine ships with the app (docs/engine.md)
+    expect(KIT.files['payload/flowbench/bin/fb.sh']!.content).not.toContain('FB_KIT_VERSION');
+    expect(ENGINE.version).toBe(pkg.version);
+    expect(ENGINE.content).toContain(`FB_KIT_VERSION="${pkg.version}"`);
   });
 
   it('is up to date with files/** and dist/bin/dress.mjs (run npm run build -w @flowbench/kit)', () => {
@@ -81,7 +84,7 @@ describe('scripts parse', () => {
   });
 
   it('fb.sh uses no GNU-only flags or jq', () => {
-    const sh = KIT.files['payload/flowbench/bin/fb.sh']!.content;
+    const sh = ENGINE.content + KIT.files['payload/flowbench/bin/fb.sh']!.content;
     const code = sh.split('\n').filter((l) => !l.trimStart().startsWith('#')).join('\n');
     expect(code).not.toMatch(/\bjq\b/);
     expect(code).not.toMatch(/\breadlink -f\b|\bsed -i\b|\bdate -d\b|\bstat -c\b|\bgrep -P\b|\btimeout \d/);

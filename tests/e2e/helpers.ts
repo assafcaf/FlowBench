@@ -34,7 +34,7 @@ export function fbJson<T = Record<string, unknown>>(...args: string[]): { code: 
   }
 }
 
-export const sh = (cwd: string, cmd: string, args: string[]): Run => done(spawnSync(cmd, args, { cwd, encoding: 'utf8' }));
+export const sh = (cwd: string, cmd: string, args: string[], env?: Record<string, string>): Run => done(spawnSync(cmd, args, { cwd, encoding: 'utf8', ...(env ? { env: { ...process.env, ...env } } : {}) }));
 
 export function git(repo: string, ...args: string[]): string {
   const r = sh(repo, 'git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.invalid', '-c', 'commit.gpgsign=false', ...args]);

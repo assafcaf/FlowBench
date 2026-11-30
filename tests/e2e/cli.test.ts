@@ -3,7 +3,7 @@
  * repos that already have their own .claude/settings.json and CLAUDE.md.
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { readHarness } from '@flowbench/kit/node';
@@ -117,6 +117,35 @@ describe('SC5 dress', () => {
     const pf = preflight(dir);
     expect(pf.code, pf.out + pf.err).toBe(0);
     expect(pf.out).toMatch(/^PREFLIGHT OK$/m);
+  });
+
+  it('a file of yours where the harness writes one: the harness version goes beside it, and preflight fails until you merge', () => {
+    const { dir } = userRepo();
+    const mine = '---\nname: spec-writer\ndescription: my own\n---\nMine.\n';
+    mkdirSync(join(dir, '.claude/agents'), { recursive: true });
+    writeFileSync(join(dir, SPEC_WRITER), mine);
+    commit(dir, 'my own agent');
+
+    const human = fb('dress', v1, dir, '--apply');
+    expect(human.code).toBe(1); // a conflict exits 1
+    expect(human.out).toMatch(new RegExp(`CONFLICT\\s+${SPEC_WRITER.replace(/[.]/g, '\\.')}`));
+    expect(human.out).toMatch(/merge each <path>\.flowbench-new by hand, then delete it\./);
+    expect(read(dir, SPEC_WRITER)).toBe(mine);
+    expect(read(dir, SPEC_WRITER + '.flowbench-new')).toBe(read(v1, 'payload/claude/agents/spec-writer.md'));
+
+    commit(dir, 'dressed');
+    const pf = preflight(dir);
+    expect(pf.code).toBe(1);
+    expect(pf.out).toMatch(/^FAIL {2}conflict: \.claude\/agents\/spec-writer\.md is still yours/m);
+    expect(pf.out).toMatch(/^PREFLIGHT FAILED 1$/m);
+    expect(fb('doctor', dir).code).toBe(1);
+
+    // resolved: take the harness version, delete the companion
+    writeFileSync(join(dir, SPEC_WRITER), read(dir, SPEC_WRITER + '.flowbench-new'));
+    rmSync(join(dir, SPEC_WRITER + '.flowbench-new'));
+    expect(dress(v1, dir).code).toBe(0);
+    commit(dir, 'merged');
+    expect(preflight(dir).out).toMatch(/^PREFLIGHT OK$/m);
   });
 });
 

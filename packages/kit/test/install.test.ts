@@ -55,6 +55,8 @@ describe('install.sh', () => {
     const r = install(h, t, '--apply', '--set', 'test_command=make test');
     expect(r.code, r.out + r.err).toBe(0);
     expect(r.last).toMatch(/^Dressed .* with ship 0\.1\.0\./);
+    // Commit first, then preflight: an uncommitted harness fails preflight (below).
+    expect(r.last).toMatch(/ Next: commit the new files .*, then check it with `bash \.flowbench\/bin\/fb\.sh preflight`\.$/);
     if (process.platform !== 'win32') {
       expect(statSync(join(t, '.flowbench/bin/fb.sh')).mode & 0o111).not.toBe(0);
       expect(statSync(join(t, '.flowbench/scripts/run-tests.sh')).mode & 0o111).not.toBe(0);

@@ -50,6 +50,18 @@ describe('KIT', () => {
     expect(js).not.toMatch(/node_modules\/zod/);
     expect(js).not.toMatch(/core\/src\/compile/);
   });
+
+  it('the bundled dresser names no build path, so its bytes (and the harness hash) are the same on every machine', () => {
+    const js = KIT.files['bin/dress.mjs']!.content;
+    // esbuild's per-module `// <path>` comments (relative to the build directory and npm's layout).
+    expect(js).not.toMatch(/^\/\/ \S+\.(?:[cm]?[jt]sx?|json)$/m);
+    expect(js).not.toMatch(/(?:\.\.\/)+(?:node_modules|core|schema)\//);
+    expect(js).not.toMatch(/(?:packages|src)\/(?:core|schema|kit|dress)\//);
+    // No absolute path: POSIX home or temp dirs, or a Windows drive.
+    expect(js).not.toMatch(/(?:^|["'`\s(])\/(?:home|Users|tmp|private|var|root|opt|mnt|workspace)\//m);
+    expect(js).not.toMatch(/\b[A-Za-z]:[\\/]{1,2}(?:Users|a|work|src|home)\b/i);
+    expect(js).not.toContain(KIT_ROOT);
+  });
 });
 
 describe('scripts parse', () => {

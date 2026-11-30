@@ -36,24 +36,52 @@ beforeAll(async () => {
   const dir = join(tmp('web-cli'), 'harness');
   cli = { hash: fbJson<{ hash: string }>('compile', FIXTURE, '--out', dir).json.hash, dir };
   if (!pw) return;
-  const port = 4900 + Math.floor(Math.random() * 400);
+  const fails: string[] = [];
+  for (let tryNo = 1; tryNo <= 3; tryNo++) {
+    const port = 4900 + Math.floor(Math.random() * 400);
+    const r = await startPreview(port);
+    if (r.ok) return;
+    fails.push(`try ${tryNo}, port ${port}: ${r.why}\n${r.output.trim() || '(vite printed nothing)'}`);
+    if (!r.exited) break; // still running but silent for 90 s: another port will not help (and the hook has 180 s)
+  }
+  throw new Error(`vite preview did not start (${fails.length} ${fails.length === 1 ? 'try' : 'tries'}):\n\n${fails.join('\n\n')}`);
+});
+
+/** Starts `vite preview` on `port` and waits until it answers. A child that exits early (the
+ *  port is taken, the build is missing) ends the wait at once, with what vite printed; the
+ *  caller then tries another port. */
+async function startPreview(port: number): Promise<{ ok: true } | { ok: false; exited: boolean; why: string; output: string }> {
   // node + vite's own entry: the .bin shim is a shell script on Windows.
-  server = spawn(process.execPath, [join(ROOT, 'node_modules/vite/bin/vite.js'), 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1', '--bypass-lock'], {
+  const child = spawn(process.execPath, [join(ROOT, 'node_modules/vite/bin/vite.js'), 'preview', '--port', String(port), '--strictPort', '--host', '127.0.0.1', '--bypass-lock'], {
     cwd: APP,
-    stdio: ['ignore', 'ignore', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe'],
   });
-  server.stderr?.on('data', (d) => console.error(String(d)));
-  base = `http://127.0.0.1:${port}/`;
+  let output = '';
+  child.stdout?.on('data', (d) => (output += String(d)));
+  child.stderr?.on('data', (d) => {
+    output += String(d);
+    console.error(String(d));
+  });
+  let exited: string | undefined;
+  child.on('exit', (code, signal) => (exited = `vite exited early (${signal ? `signal ${signal}` : `code ${code}`})`));
+  child.on('error', (e) => (exited = `vite could not start: ${e.message}`));
+  const url = `http://127.0.0.1:${port}/`;
   for (let i = 0; i < 360; i++) { // up to 90 s: a cold CI runner can be slow to start vite preview
+    if (exited) return { ok: false, exited: true, why: exited, output };
     try {
-      if ((await fetch(base)).ok) return;
+      if ((await fetch(url, { signal: AbortSignal.timeout(2000) })).ok) { // a stuck socket must not hang the wait
+        server = child;
+        base = url;
+        return { ok: true };
+      }
     } catch {
       /* not up yet */
     }
     await new Promise((r) => setTimeout(r, 250));
   }
-  throw new Error(`vite preview did not start on ${base}`);
-});
+  child.kill();
+  return { ok: false, exited: false, why: `no answer on ${url} after 90 s`, output };
+}
 
 afterAll(() => {
   server?.kill();

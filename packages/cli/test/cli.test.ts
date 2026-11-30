@@ -27,7 +27,7 @@ describe('validate', () => {
     expect(fb('validate', WF)).toMatchObject({ code: 0, first: `${WF}: valid, no problems.` });
     const bad = fb('validate', join(ROOT, 'fixtures/invalid/c2-loop-without-max-attempts.json'));
     expect(bad.code).toBe(1);
-    expect(bad.out[1]).toMatch(/^ERROR {3}C2 .*max attempts/);
+    expect(bad.out[1]).toMatch(/^ERROR {3}C2 .*no limit on tries/);
     expect(fb('validate').code).toBe(2);
     expect(fb('validate', join(TMP, 'nope.json'))).toMatchObject({ code: 2, err: [expect.stringMatching(/does not exist/)] });
   });
@@ -100,7 +100,10 @@ describe('compile → dress → undress', () => {
     expect(dry.out.at(-1)).toMatch(/^Dry run: nothing was written/);
     expect(git(REPO, 'status', '--porcelain')).toBe('');
 
-    expect(fb('dress', H, REPO, '--apply').code).toBe(0);
+    const applied = fb('dress', H, REPO, '--apply');
+    expect(applied.code).toBe(0);
+    // Commit first, then doctor: an uncommitted harness fails preflight.
+    expect(applied.out.at(-1)).toMatch(/ Next: commit the new files .*, then check it with `flowbench doctor .+`\.$/);
     expect(readFileSync(join(REPO, 'CLAUDE.md'), 'utf8')).toMatch(/flowbench:begin ship/);
     git(REPO, 'add', '-A');
     git(REPO, 'commit', '-qm', 'dressed');

@@ -22,7 +22,7 @@ export function checkStructure(ctx: Ctx): void {
     const started = triggers.length - called.length;
     if (root && !started) {
       for (const t of called) {
-        ctx.report('C26', stepAt(wf, wi, t, '/on'), `Trigger "${t.name}" is "called", but "${wf.name}" is the main workflow, which people start. Make it manual (a slash command).`);
+        ctx.report('C26', stepAt(wf, wi, t, '/on'), `Trigger "${t.name}" is "called", but "${wf.name}" is the main workflow, which people start. Make it started by people (a slash command).`);
       }
     }
     // One Trigger per workflow, root, started or block: several ways in are several workflows.
@@ -30,7 +30,7 @@ export function checkStructure(ctx: Ctx): void {
       ctx.report('C26', wfAt, `"${wf.name}" has ${triggers.length} Triggers; a workflow starts at one. Move each extra Trigger, with the steps only it reaches, into its own workflow.`, { action: 'split-workflow' });
     }
     if (!nested && called.length && !started && !root) {
-      ctx.report('F20', wfAt, `Sub-workflow "${wf.name}" is not used by any workflow, so it never runs. Use it as a block in a workflow, or let people start it on its own (make its Trigger manual).`);
+      ctx.report('F20', wfAt, `Sub-workflow "${wf.name}" is not used by any workflow, so it never runs. Use it as a block in a workflow, or make its Trigger started by people (a slash command) so it can run on its own.`);
     }
 
     // C25
@@ -115,7 +115,7 @@ export function checkStructure(ctx: Ctx): void {
     for (const cyc of cyclesOf(g)) {
       const names = [...cyc.path, cyc.path[0]!].map((id) => g.byId.get(id)!.name).join(' → ');
       const ci = wf.connections.indexOf(cyc.closing);
-      ctx.report('F6', connAt(wf, wi, ci), `${names} form a cycle that is not a loop. Make the connection back a loop with max attempts.`, { action: 'set-max-attempts' });
+      ctx.report('F6', connAt(wf, wi, ci), `${names} form a cycle that is not a loop. Make the connection back a loop with a number of tries.`, { action: 'set-max-attempts' });
     }
   }
 }

@@ -5,8 +5,9 @@
  * - each step writes `content` to `path` (create, update, merge), or removes `path` (delete);
  *   `backup` first copies the current file to `<path>.bak`, then writes `content`, or removes
  *   the file when the step has no content (undress --force); skip, keep, orphan and conflict
- *   write nothing. A conflict on an edited file comes with a `create` step for
- *   `<path>.flowbench-new` holding the new version.
+ *   write nothing. A conflict on a managed file (edited, or a file of yours the harness does not
+ *   own) comes with a `create` step for `<path>.flowbench-new` holding the new version;
+ *   `fb.sh preflight` fails while such a file is left.
  * - base copies: `baseCopies(harness, target, plan)` says which base copies to write and remove
  *   (always the harness version of a managed file, never a merge). A base copy of `<path>` is
  *   stored at `basePath(<path>)` = `.flowbench/base/<path>.base`: the `.base` suffix keeps
@@ -193,7 +194,7 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
   let prev = target.lock ? normalizeLock(target.lock) : undefined;
   if (prev && prev.harness.name !== info.name) {
     blockers.push(
-      `This repo is dressed with the harness "${prev.harness.name}", not "${info.name}". Undress it first (flowbench undress).`,
+      `This repo is dressed with the harness "${prev.harness.name}", not "${info.name}". Undress it first: \`flowbench undress <repo>\` shows what it would remove, then run it again with --apply.`,
     );
     prev = undefined;
   }
@@ -213,7 +214,7 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
     };
     const record = () => lockFiles.push({ path: p, sha256: f.sha256, policy: 'managed', owner: ownerOf(p) });
     const keepOld = () => inLock && lockFiles.push(inLock);
-    const conflict = (reason: string, beside: boolean) => {
+    const conflict = (reason: string) => {
       if (opts.force) {
         step('backup', `${reason}; --force: your copy goes to ${p}${BAK_SUFFIX}, then it is replaced`, f.content);
         record();
@@ -221,15 +222,14 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
       }
       step('conflict', reason);
       keepOld();
-      if (beside)
-        steps.push({
-          path: p + NEW_SUFFIX,
-          action: cur(p + NEW_SUFFIX) === f.content ? 'skip' : cur(p + NEW_SUFFIX) === undefined ? 'create' : 'update',
-          policy: 'managed',
-          reason: `the new version of ${p}; merge it into yours by hand, then delete this file`,
-          content: f.content,
-          executable: f.executable,
-        });
+      steps.push({
+        path: p + NEW_SUFFIX,
+        action: cur(p + NEW_SUFFIX) === f.content ? 'skip' : cur(p + NEW_SUFFIX) === undefined ? 'create' : 'update',
+        policy: 'managed',
+        reason: `the new version of ${p}; merge it into yours by hand, then delete this file`,
+        content: f.content,
+        executable: f.executable,
+      });
     };
 
     if (now === undefined) {
@@ -239,7 +239,7 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
       step('skip', 'already up to date');
       record();
     } else if (!inLock) {
-      conflict('a file of yours already exists here and this harness does not own it', false);
+      conflict(`a file of yours already exists here and this harness does not own it; its version goes beside it as ${p}${NEW_SUFFIX}: make yours match it, or dress with --force to replace yours (kept as ${p}${BAK_SUFFIX})`);
     } else if (sha256Hex(now) === inLock.sha256) {
       step('update', 'unchanged since the last dress; the harness has a new version', f.content);
       record();
@@ -249,10 +249,10 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
         step('keep', 'you edited this file and the harness version is unchanged; yours is kept');
         record();
       } else if (base === undefined) {
-        conflict('you edited this file and its base copy is missing, so it cannot be merged', true);
+        conflict('you edited this file and its base copy is missing, so it cannot be merged');
       } else {
         const merged = merge3(now, base, f.content);
-        if (merged === undefined) conflict('you edited this file and the harness changed the same lines', true);
+        if (merged === undefined) conflict('you edited this file and the harness changed the same lines');
         else {
           step('merge', 'you edited this file and the harness changed it too; both changes merged cleanly', merged);
           record();

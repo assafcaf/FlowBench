@@ -1,6 +1,6 @@
 /** The words of what runs inside a block: which lanes are the block's, tallies, times, the badge. */
 import { describe, expect, it } from 'vitest';
-import { activityBadge, laneCounts, lanesOf, laneSays, laneTime, tallyBadge, tallyWords, uncovered } from '../../src/runs/activity';
+import { activityBadge, defaultVoice, laneCounts, lanesOf, laneSays, laneTime, tallyBadge, tallyWords, uncovered, voiceName, voicesOf } from '../../src/runs/activity';
 import type { Lane, StepRow } from '../../src/runs/api';
 
 const T = Date.parse('2026-11-30T10:00:00Z');
@@ -35,5 +35,28 @@ describe('activity words', () => {
     expect(activityBadge(ls)).toBe('2 running');
     expect(activityBadge([ls[1]!])).toBeUndefined();
     expect(activityBadge([lane({ key: 'c', kind: 'script', tally: { unit: 'tests', done: 5, total: 9 } })])).toBe('5/9');
+  });
+  it('no heartbeat is not silence; an agent that asked waits; only failures known still says how many ran', () => {
+    expect(laneTime(lane({ key: 'a', startedAt: at(9) }), T)).toEqual({ text: '9 min' });
+    expect(laneTime(lane({ key: 'a', state: 'waiting', startedAt: at(9), seenAt: at(3) }), T)).toEqual({ text: 'waiting 3 min' });
+    expect(laneSays(lane({ key: 'a', state: 'waiting', result: 'ASK which db?' }))).toBe('ASK which db?');
+    expect(laneCounts([lane({ key: 'a', state: 'waiting' }), lane({ key: 'b' })])).toBe('1 needs you · 1 running');
+    expect(tallyWords({ unit: 'files', done: 3, total: 10, failed: 1 })).toBe('1 failed · 3 files run · 7 to go');
+  });
+});
+
+describe('the transcript, one voice at a time', () => {
+  const a1 = lane({ id: 'a-1', key: 'b.implement.1', state: 'done' });
+  const a2 = lane({ id: 'a-2', key: 'b.implement.2' });
+  const d3 = lane({ id: 'd-b.x', key: 'b.x' });
+  it('the orchestrator, then each agent the orchestrator started that has lines or runs; a replaced try stays reachable', () => {
+    const lines = [{}, { lane: 'a-1' }, { lane: 'a-1' }, { lane: 'a-0' }, {}];
+    expect(voicesOf(lines, [a1, a2, d3]).map((v) => [v.id, v.lines])).toEqual([['', 2], ['a-1', 2], ['a-2', 0], ['a-0', 1]]);
+    expect(voiceName(a2)).toBe('developer · 2');
+  });
+  it('shows the one running agent first; with several running, their parent', () => {
+    expect(defaultVoice(voicesOf([], [a1, a2]))).toBe('a-2');
+    expect(defaultVoice(voicesOf([], [a1, a2, lane({ id: 'a-3', key: 'b.implement.3' })]))).toBe('');
+    expect(defaultVoice(voicesOf([], [a1]))).toBe('');
   });
 });

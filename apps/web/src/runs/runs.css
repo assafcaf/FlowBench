@@ -237,7 +237,10 @@
 .fb-ract .x-g.is-running { color: var(--running-fg); }
 .fb-ract .x-g.is-done { color: var(--done-fg); }
 .fb-ract .x-g.is-failed { color: var(--failed-fg); }
+.fb-ract .x-g.is-needs { color: var(--needs-fg); }
+.fb-ract .x-lane.is-waiting .x-now { color: var(--fg); font-family: var(--font); }
 .fb-ract .x-who { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-label); white-space: nowrap; }
+.fb-ract button.x-what { padding: 0; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
 .fb-ract .x-what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); }
 .fb-ract .x-time { white-space: nowrap; font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .fb-ract .x-time .is-quiet { color: var(--needs-fg); }
@@ -281,3 +284,16 @@
 .fb-ready .x-sep { color: var(--fg-3); }
 .fb-ready .x-d { grid-column: 1; font: var(--text-caption); color: var(--fg-2); }
 .fb-ready .x-row > .fb-btn, .fb-ready .x-row > button { grid-column: 2; grid-row: 1 / span 2; }
+
+/* the transcript, one voice at a time: the orchestrator or one agent it started */
+.fb-rtrans { display: flex; flex-direction: column; gap: var(--sp-3); }
+.fb-rtrans .x-voices { display: flex; gap: var(--sp-1); overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.fb-rtrans .x-voice { display: inline-flex; align-items: center; gap: var(--sp-1); flex: none; height: var(--h-md); padding: 0 var(--sp-2); border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--fg-2); font: var(--text-caption); cursor: pointer; }
+.fb-rtrans .x-voice.is-on { background: var(--bg-selected); border-color: var(--line-strong); color: var(--fg); }
+.fb-rtrans .x-voice .x-g { display: inline-flex; }
+.fb-rtrans .x-voice .x-g.is-running { color: var(--running-fg); }
+.fb-rtrans .x-voice .x-g.is-done { color: var(--done-fg); }
+.fb-rtrans .x-voice .x-g.is-failed { color: var(--failed-fg); }
+.fb-rtrans .x-voice .x-g.is-needs { color: var(--needs-fg); }
+.fb-rtrans .x-asked { margin: 0; font: var(--text-caption); color: var(--fg-2); }
+.fb-rlog .x-open { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0; border: 0; background: none; font: inherit; color: var(--fg); cursor: pointer; text-align: left; }

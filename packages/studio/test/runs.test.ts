@@ -427,9 +427,12 @@ describe('runs over ACP', () => {
     const held = new Promise<void>((r) => (gate = r));
     s.ag.turns.push(async (c) => {
       await c.update({ sessionUpdate: 'tool_call', toolCallId: 'ag1', title: 'Add the toggle', kind: 'think', status: 'in_progress', rawInput: { subagent_type: 'developer', description: 'Add the toggle', prompt } });
+      await c.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I will add the toggle.' }, _meta: meta });
       await c.update({ sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Edit src/theme.ts', kind: 'edit', status: 'in_progress', _meta: meta });
+      await c.say('Waiting for it. ');
       await held;
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta }); // a late repeat counts once
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'ag1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Done.\n`REPORT implement-1 DONE branch=fb/t`' } }] });
       await c.say('Next.');
     });
@@ -441,8 +444,14 @@ describe('runs over ACP', () => {
     const { run, lines } = await s.runs.view(rid);
     expect(run.lanes).toEqual([expect.objectContaining({ state: 'done', result: 'DONE branch=fb/t', tools: 1 })]);
     expect(run.lanes[0]!.now).toBeUndefined();
-    // The transcript keeps its own lines; the lanes travel on their own event.
-    expect(lines.map((l) => l.text)).toEqual(['Edit src/theme.ts', 'Add the toggle', 'Next.']);
+    // Each line says whose it is; the agent's words never merge into the orchestrator's; the Agent call opens the agent.
+    expect(lines.map((l) => [l.kind, l.text, l.lane ?? '', l.by ?? '', l.opens ?? ''])).toEqual([
+      ['text', 'I will add the toggle.', 'a-ag1', 'developer · 1', ''],
+      ['tool', 'Edit src/theme.ts', 'a-ag1', 'developer · 1', ''],
+      ['text', 'Waiting for it.', '', '', ''],
+      ['tool', 'Add the toggle', '', '', 'a-ag1'],
+      ['text', 'Next.', '', '', ''],
+    ]);
     expect(seen.some((e) => e.type === 'activity' && e.rid === rid && e.lanes.some((l) => l.state === 'running'))).toBe(true);
   });
 

@@ -48,3 +48,23 @@ These choices follow `/mnt/project-files/flowbench/runs/activity-research.md`, w
 - **Tallies are words, failures first** ("2 failed · 234 passed · 176 to go"). A thin bar appears only when the total is known. There are no guessed percentages.
 - **The tile badge** on the graph shows the tally (`236/412`), else the items done, else "3 running".
 - **Liveness is a heartbeat, not a spinner.** A running lane that goes silent says "quiet 4 min".
+
+## The transcript, one agent at a time
+
+Every transcript line says whose it is (`lane`, plus `by`, such as "implementer · 2").
+
+- A subagent's words and tool calls come with `_meta.claudeCode.parentToolUseId` over ACP. They become that agent's own lines and are never merged into the orchestrator's message.
+- The orchestrator's line for an Agent call carries `opens`, the lane whose transcript that call started.
+
+The Transcript tab shows one voice at a time. A row of voices sits on top: the Orchestrator, then each agent with its state glyph.
+
+- **The default voice** is the one running agent. When several agents run at once, it is their parent, the orchestrator.
+- **Switching:** the orchestrator's "implementer · 1: …" line opens that agent's transcript. An agent's row in Activity does the same.
+
+## Liveness and ends
+
+- A running lane is called quiet only when something gives a heartbeat. For a script that is its output file. For an agent run headless, it is the files in its session folder. For a live agent, it is its tool calls. A lane with no heartbeat is never called quiet.
+- `REPORT … ASK` makes the lane `waiting`, shown as "Needs you" with the question. The agent's next tool calls make it run again.
+- When no turn is working, or the run has ended, a disk lane with no end line reads "Stopped before it ended". The same holds for a live agent when its turn ends.
+- A retry of a step replaces its earlier, finished lanes, so the latest try is the one shown.
+- A background Agent call is not ended by its "launched" reply.

@@ -77,7 +77,7 @@ export interface Lane {
   who: string;                 // the agent ("developer") or the script ("run-tests")
   title?: string;              // what it was asked: the item's line, the Agent call's description, the script's arguments
   now?: string;                // what it does right now: its latest tool ("Edit src/a.ts"), the script's last output line
-  state: 'running' | 'done' | 'failed';
+  state: 'running' | 'waiting' | 'done' | 'failed';   // waiting: it asked a question (REPORT … ASK) and waits for the answer
   startedAt?: string;
   endedAt?: string;
   seenAt?: string;             // its last sign of life (a tool call, an output line): the UI says "quiet 4 min" past a while
@@ -109,6 +109,9 @@ export interface TranscriptLine {
   kind: 'text' | 'tool' | 'notice' | 'you';
   text: string;                // text: one merged agent message; tool: its title; you: what was sent
   ok?: boolean;                // tool lines
+  lane?: string;               // the lane (Lane.id) of the agent that said or did it; absent = the orchestrator
+  opens?: string;              // the orchestrator's Agent call: the lane whose transcript it started
+  by?: string;                 // lines of an agent the orchestrator started: "implementer · 2" (its lane's agent and item)
 }
 
 /** On the SSE stream. */

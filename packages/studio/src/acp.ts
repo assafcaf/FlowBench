@@ -133,7 +133,7 @@ export function mcpServerFor(init: InitializeResponse, url: string): McpServer {
 }
 
 /** The input of an Agent (Task) tool call: it has a prompt and a subagent type or a description. */
-function agentInput(raw: unknown): { type?: string; name?: string; description?: string; prompt?: string } | undefined {
+function agentInput(raw: unknown): { type?: string; name?: string; description?: string; prompt?: string; background?: boolean } | undefined {
   const r = (raw ?? {}) as Record<string, unknown>;
   const str = (k: string) => (typeof r[k] === 'string' && r[k] ? (r[k] as string) : undefined);
   const prompt = str('prompt');
@@ -141,7 +141,7 @@ function agentInput(raw: unknown): { type?: string; name?: string; description?:
   const type = str('subagent_type');
   const name = str('name');
   const description = str('description');
-  return { prompt, ...(type ? { type } : {}), ...(name ? { name } : {}), ...(description ? { description } : {}) };
+  return { prompt, ...(type ? { type } : {}), ...(name ? { name } : {}), ...(description ? { description } : {}), ...(r.run_in_background === true ? { background: true } : {}) };
 }
 
 /** The text of a finished call's content blocks. */
@@ -167,13 +167,18 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   let permN = 0;
   let lastCost: number | undefined;
   let costAtStart: number | undefined;
-  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; agent?: ReturnType<typeof agentInput>; parent?: string }>();
+  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }>();
   /** Every call as it goes, with the Agent call that owns it (claude-agent-acp's `_meta.claudeCode.parentToolUseId`). */
-  const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; agent?: ReturnType<typeof agentInput>; parent?: string }) => {
+  const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }) => {
     const meta = (c._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode;
     if (typeof meta?.parentToolUseId === 'string') seen.parent = meta.parentToolUseId;
+    const had = !!seen.agent;
     seen.agent ??= agentInput(c.rawInput);
-    const status = c.status === 'completed' ? 'completed' : c.status === 'failed' ? 'failed' : 'running';
+    // An update with no status keeps the last one; late updates after the end (hook results, progress beats) say nothing new.
+    const status: 'running' | 'completed' | 'failed' = c.status === 'completed' ? 'completed' : c.status === 'failed' ? 'failed' : c.status ? 'running' : ((seen.status as 'running' | 'completed' | 'failed' | undefined) ?? 'running');
+    if (seen.status === status && (had || !seen.agent)) return;
+    if (seen.status === 'completed' || seen.status === 'failed') return;
+    seen.status = status;
     const output = status === 'running' ? undefined : outputText(c);
     emit({ type: 'call', id: c.toolCallId, ...(seen.parent ? { parent: seen.parent } : {}), title: seen.title?.trim() || toolTitle(seen.kind, seen.detail), status, ...(seen.agent ? { agent: seen.agent } : {}), ...(output ? { output } : {}) });
   };
@@ -184,7 +189,10 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       const u = params.update as Record<string, unknown> & { sessionUpdate: string };
       switch (u.sessionUpdate) {
         case 'agent_message_chunk':
-          if (textOf(u.content)) emit({ type: 'text', text: textOf(u.content) });
+          if (textOf(u.content)) {
+            const p = (u._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode?.parentToolUseId;
+            emit({ type: 'text', text: textOf(u.content), ...(typeof p === 'string' ? { parent: p } : {}) });
+          }
           break;
         case 'tool_call':
         case 'tool_call_update': {
@@ -196,11 +204,13 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
           const detail = detailOf(c);
           if (detail) seen.detail = detail;
           toolLines.set(c.toolCallId, seen);
+          const ended = seen.status === 'completed' || seen.status === 'failed';
           emitCall(c, seen);
-          if (c.status === 'completed' || c.status === 'failed') {
+          // One line per call: a late repeat of its end (a hook result) is not a second line.
+          if (!ended && (c.status === 'completed' || c.status === 'failed')) {
             // No title from the agent: its kind and what it ran or touched, never a bare "tool".
             const name = seen.title?.trim() || toolTitle(seen.kind, seen.detail);
-            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
+            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
           }
           break;
         }

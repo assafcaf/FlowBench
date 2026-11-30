@@ -78,7 +78,7 @@ export interface Lane {
   who: string; // the agent or the script
   title?: string; // what it was asked: the item's line, the call's description, the script's arguments
   now?: string; // what it does right now
-  state: 'running' | 'done' | 'failed';
+  state: 'running' | 'waiting' | 'done' | 'failed'; // waiting: it asked a question and waits for the answer
   startedAt?: string;
   endedAt?: string;
   seenAt?: string; // its last sign of life
@@ -110,6 +110,9 @@ export interface TranscriptLine {
   kind: 'text' | 'tool' | 'notice' | 'you';
   text: string; // text: one merged agent message; tool: its title; you: what was sent
   ok?: boolean; // tool lines
+  lane?: string; // Lane.id of the agent that said or did it; absent = the orchestrator
+  opens?: string; // the orchestrator's Agent call: the lane whose transcript it started
+  by?: string; // lines of an agent the orchestrator started: "implementer · 2"
 }
 
 /* ───────── design-2 §4.1: launch ───────── */

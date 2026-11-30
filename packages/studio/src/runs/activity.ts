@@ -82,6 +82,7 @@ export function tallyOf(text: string): Tally | undefined {
   let goSkip = 0;
   for (const raw of lines) {
     const l = raw.trim();
+    const top = raw === raw.trimStart(); // TAP and go subtests are indented: count the top level only
     const e = explicit(l);
     if (e) {
       last = e;
@@ -89,10 +90,10 @@ export function tallyOf(text: string): Tally | undefined {
     }
     let m: RegExpMatchArray | null;
     // Vitest: "Tests  2 failed | 120 passed | 3 skipped (125)"; Jest: "Tests:  1 failed, 40 passed, 43 total"
-    if ((m = l.match(/^Tests:?\s+(.*)$/)) && /\d+ (passed|failed)/.test(m[1]!)) {
+    if ((m = l.match(/^Tests:?\s+(.*)$/)) && /\d+ (passed|failed|skipped|total)/.test(m[1]!)) {
       const t = m[1]!;
       summary = tests(count(t, /passed/), count(t, /failed/), (count(t, /skipped/) ?? 0) + (count(t, /todo/) ?? 0), num(t.match(/(\d+) total/)?.[1]) ?? num(t.match(/\((\d+)\)\s*$/)?.[1]));
-    } else if ((m = l.match(/^=+ (.*\d+ (?:passed|failed).*) in [\d.]+s.*=+$/))) {
+    } else if ((m = l.match(/^=*\s*(\d+ (?:passed|failed|skipped|errors?)\b.*) in [\d.]+s\b.*$/))) {
       // pytest: "==== 2 failed, 40 passed, 1 skipped in 3.20s ===="
       const t = m[1]!;
       summary = tests(count(t, /passed/), (count(t, /failed/) ?? 0) + (count(t, /errors?/) ?? 0), count(t, /skipped/));
@@ -110,7 +111,8 @@ export function tallyOf(text: string): Tally | undefined {
       else if (m[1] === 'fail') summary = tests(s.passed, n, s.skipped, s.total);
       else if (m[1] === 'tests') summary = tests(s.passed, s.failed, s.skipped, n);
       else summary = tests(s.passed, s.failed, (s.skipped ?? 0) + n, s.total);
-    } else if ((m = l.match(/^1\.\.(\d+)$/))) plan = Number(m[1]);
+    } else if (!top) continue;
+    else if ((m = l.match(/^1\.\.(\d+)$/))) plan = Number(m[1]);
     else if (/^ok \d+/.test(l)) {
       if (/# (SKIP|TODO)/i.test(l)) skipTap++;
       else ok++;
@@ -145,14 +147,20 @@ export const instOf = (key: string): string => {
 };
 
 export interface Outputs {
-  /** output/<key>.log tail (last 64 KB), by key. */
+  /** output/<key>.log tail (last 1 MB), by key. */
   out: Record<string, { text: string; mtime: string }>;
   /** sessions/<key>/prompt.md first line, by key. */
   prompt: Record<string, string>;
+  /** The newest mtime in sessions/<key>/ (the launcher's log, the agent's files): a dispatched agent's sign of life. */
+  seen?: Record<string, string>;
 }
 
-/** Lanes from log.md: scripts and checks, and agents run with `fb.sh dispatch`. Oldest first. */
-export function diskLanes(log: LogInfo, o: Outputs): Lane[] {
+/**
+ * Lanes from log.md: scripts and checks, and agents run with `fb.sh dispatch`. Oldest first.
+ * `live` false (no turn runs, or the run ended): nothing can still be running, so a lane with no
+ * end line was stopped.
+ */
+export function diskLanes(log: LogInfo, o: Outputs, live = true): Lane[] {
   const lanes: Lane[] = [];
   const open = new Map<string, Lane>(); // id → the lane still running
   for (const e of log.events) {
@@ -176,7 +184,7 @@ export function diskLanes(log: LogInfo, o: Outputs): Lane[] {
     } else if ((m = e.text.match(/^REPORT (\S+) (\S+)(?: (.*))?$/))) {
       const lane = [...open.values()].find((l) => l.id.startsWith('d-') && instOf(l.key) === m![1]);
       if (!lane) continue;
-      lane.state = m[2] === 'DONE' ? 'done' : m[2] === 'ASK' ? 'running' : 'failed';
+      lane.state = m[2] === 'DONE' ? 'done' : m[2] === 'ASK' ? 'waiting' : 'failed';
       lane.result = oneLine(`${m[2]}${m[3] ? ` ${m[3]}` : ''}`);
       if (m[2] !== 'ASK') {
         lane.endedAt = e.at;
@@ -185,6 +193,7 @@ export function diskLanes(log: LogInfo, o: Outputs): Lane[] {
     }
   }
   for (const lane of lanes) {
+    if (lane.kind === 'agent' && lane.state === 'running' && o.seen?.[lane.key]) lane.seenAt = o.seen[lane.key];
     if (lane.kind !== 'script') continue;
     const out = o.out[lane.key];
     if (!out) continue;
@@ -196,7 +205,15 @@ export function diskLanes(log: LogInfo, o: Outputs): Lane[] {
       lane.seenAt = out.mtime;
     }
   }
+  if (!live) for (const l of lanes) if (l.state === 'running') stop(l, l.seenAt ?? l.startedAt);
   return lanes;
+}
+
+function stop(l: Lane, at: string | undefined) {
+  l.state = 'failed';
+  if (at) l.endedAt = at;
+  l.result = 'Stopped before it ended';
+  delete l.now;
 }
 
 /** A key that starts again replaces its earlier lane (a retry): the run view shows the latest try. */
@@ -207,7 +224,7 @@ function replace(lanes: Lane[], open: Map<string, Lane>, lane: Lane) {
   open.set(lane.id, lane);
 }
 
-const TAIL = 64 * 1024;
+const TAIL = 1024 * 1024;
 
 function tail(p: string): string {
   try {
@@ -234,12 +251,24 @@ export function readOutputs(runDir: string, log: LogInfo): Outputs {
     if ((m = e.text.match(/^(?:CHECK|SCRIPT) (\S+) started:/))) {
       const p = join(runDir, 'output', `${m[1]}.log`);
       if (existsSync(p)) o.out[m[1]!] = { text: tail(p), mtime: statSync(p).mtime.toISOString() };
-    } else if ((m = e.text.match(/^DISPATCH (\S+) /)) && !(m[1]! in o.prompt)) {
-      try {
-        o.prompt[m[1]!] = readFileSync(join(runDir, 'sessions', m[1]!, 'prompt.md'), 'utf8').split(/\r?\n/)[0] ?? '';
-      } catch {
-        /* no prompt kept */
+    } else if ((m = e.text.match(/^DISPATCH (\S+) /))) {
+      const sdir = join(runDir, 'sessions', m[1]!);
+      if (!(m[1]! in o.prompt)) {
+        try {
+          o.prompt[m[1]!] = readFileSync(join(sdir, 'prompt.md'), 'utf8').split(/\r?\n/)[0] ?? '';
+        } catch {
+          /* no prompt kept */
+        }
       }
+      let newest = 0;
+      for (const f of ['launcher.log', 'last.md', 'report']) {
+        try {
+          newest = Math.max(newest, statSync(join(sdir, f)).mtimeMs);
+        } catch {
+          /* not written yet */
+        }
+      }
+      if (newest) (o.seen ??= {})[m[1]!] = new Date(newest).toISOString();
     }
   }
   return o;
@@ -251,7 +280,8 @@ export function readOutputs(runDir: string, log: LogInfo): Outputs {
 export function jobOf(prompt: string): { key: string; item?: string } | undefined {
   const m = prompt.match(/Job: \.flowbench\/jobs\/([\w-]+)\/([\w-]+)\.md(?:\.\s*Item (\d+):\s*([^\n]*))?/);
   if (!m) return undefined;
-  return { key: `${m[1]}.${m[2]}${m[3] ? `.${m[3]}` : ''}`, ...(m[4] ? { item: m[4].trim() } : {}) };
+  const item = m[4]?.split(/\.\s+Talk to:/)[0]!.trim();
+  return { key: `${m[1]}.${m[2]}${m[3] ? `.${m[3]}` : ''}`, ...(item ? { item } : {}) };
 }
 
 /** The last `REPORT <name> <WORD> …` line of an agent's final message, after the name. */
@@ -269,7 +299,7 @@ export interface CallEvent {
   id: string;
   parent?: string;            // the Agent tool call whose subagent made it
   title: string;
-  agent?: { type?: string; name?: string; description?: string; prompt?: string };  // an Agent/Task call's input
+  agent?: { type?: string; name?: string; description?: string; prompt?: string; background?: boolean };  // an Agent/Task call's input
   status: 'running' | 'completed' | 'failed';
   output?: string;            // a finished Agent call's text
 }
@@ -285,6 +315,8 @@ export function foldCall(lanes: Lane[], c: CallEvent, at: string): boolean {
   if (!lane && c.agent?.prompt) {
     const job = jobOf(c.agent.prompt);
     if (!job) return false;
+    // A key started again (a retry, a new try after a stop) replaces its finished lanes: the latest try wins.
+    for (let i = lanes.length - 1; i >= 0; i--) if (lanes[i]!.key === job.key && lanes[i]!.state !== 'running') lanes.splice(i, 1);
     lane = {
       id,
       key: job.key,
@@ -302,6 +334,8 @@ export function foldCall(lanes: Lane[], c: CallEvent, at: string): boolean {
   }
   if (lane) {
     if (c.status === 'running' || lane.state !== 'running') return false;
+    // A background agent's call ends at once ("launched"): it goes on working, and its calls keep coming.
+    if (c.status === 'completed' && c.agent?.background) return false;
     lane.state = c.status === 'completed' ? 'done' : 'failed';
     lane.endedAt = at;
     lane.seenAt = at;
@@ -309,13 +343,15 @@ export function foldCall(lanes: Lane[], c: CallEvent, at: string): boolean {
     const r = c.output ? reportOf(c.output) : undefined;
     if (r) {
       lane.result = r;
-      if (!/^DONE\b/.test(r) && !/^ASK\b/.test(r)) lane.state = 'failed';
+      if (/^ASK\b/.test(r)) lane.state = 'waiting';
+      else if (!/^DONE\b/.test(r)) lane.state = 'failed';
     }
     return true;
   }
   if (!c.parent) return false;
   const parent = lanes.find((l) => l.id === `a-${c.parent}`);
-  if (!parent || parent.state !== 'running') return false;
+  if (!parent || (parent.state !== 'running' && parent.state !== 'waiting')) return false;
+  parent.state = 'running'; // an agent that asked works again once it has the answer
   parent.now = oneLine(c.title);
   parent.seenAt = at;
   if (c.status !== 'running') parent.tools = (parent.tools ?? 0) + 1;
@@ -327,10 +363,7 @@ export function endLanes(lanes: Lane[], at: string): boolean {
   let changed = false;
   for (const l of lanes) {
     if (l.state !== 'running') continue;
-    l.state = 'failed';
-    l.endedAt = at;
-    l.result = 'Stopped with the turn';
-    delete l.now;
+    stop(l, at);
     changed = true;
   }
   return changed;

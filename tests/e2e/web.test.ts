@@ -457,6 +457,23 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     ];
     return { steps, lanes, current: tests ? 'Tests pass?' : 'Implement' };
   };
+  /** The transcript of the busy run: the orchestrator's lines and each agent's own. */
+  const talk = () => {
+    const t = (min: number, kind: string, text: string, more: Record<string, unknown> = {}) => ({ at: ago(min), kind, text, ...more });
+    const by = (n: number) => ({ lane: `a-${n}`, by: `implementer · ${n}` });
+    return [
+      t(16, 'text', 'Build has three tasks. I start one implementer per task, at most 3 at once.'),
+      t(15, 'text', 'I start with the theme tokens: they are what the other two read.', by(1)),
+      t(14, 'tool', 'Read src/theme/tokens.css', { ok: true, ...by(1) }),
+      t(13, 'tool', 'Edit src/theme/tokens.css', { ok: true, ...by(1) }),
+      t(12, 'text', 'The toggle lives in Settings. I read how the page keeps its other switches first.', by(2)),
+      t(11, 'tool', 'Read src/settings/SettingsPage.tsx', { ok: true, ...by(2) }),
+      t(9, 'tool', 'Bash npm test -- persist', { ok: false, ...by(3) }),
+      t(7, 'text', 'Done: the tokens have a dark set.\n\n`REPORT implement-1 DONE branch=run/dark-tokens`', by(1)),
+      t(7, 'tool', 'Add the theme tokens for dark mode', { ok: true, opens: 'a-1' }),
+      t(2, 'tool', 'Edit src/settings/ThemeToggle.tsx', { ok: true, ...by(2) }),
+    ];
+  };
   const view = () => {
     if (st.activity) {
       const b = busy(st.activity === 'tests');
@@ -525,7 +542,7 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       st.answered = { answer: JSON.parse(req.postData() ?? '{}').answer, type: (await req.allHeaders())['content-type'] ?? null };
       return json({ ok: true });
     }
-    return json({ ok: true, run: view(), lines: [] });
+    return json({ ok: true, run: view(), lines: st.activity === 'agents' ? talk() : [] });
   };
   return { st, route };
 }
@@ -587,6 +604,25 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       expect(await p.locator('.fb-rblock .x-items').count()).toBe(0);
       await bothThemes(p, 'runs-activity-agents');
       await shot(p, 'runs-activity-agents');
+
+      // the transcript, one voice at a time: two agents run, so their parent (the orchestrator) shows first
+      const tr = p.locator('.fb-rtrans');
+      expect(await tr.locator('.x-voice .x-vn').allTextContents()).toEqual(['Orchestrator', 'implementer · 1', 'implementer · 2', 'implementer · 3']);
+      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('Orchestrator');
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(2);
+      // its Agent call line opens that agent
+      await tr.locator('.x-open').click();
+      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('implementer · 1');
+      expect(await tr.locator('.x-asked').textContent()).toBe('Add the theme tokens for dark mode');
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(4);
+      await tr.getByRole('tab', { name: /implementer · 2/ }).click();
+      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3);
+      // an agent's row in Activity opens its transcript too
+      await act.locator('.x-lane').nth(2).locator('button.x-what').click();
+      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('implementer · 3');
+      await tr.getByRole('tab', { name: /implementer · 2/ }).click();
+      await tr.scrollIntoViewIfNeeded();
+      await bothThemes(p, 'runs-transcript-agent');
 
       stub.st.activity = 'tests';
       await p.reload();

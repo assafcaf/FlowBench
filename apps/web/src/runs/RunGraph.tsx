@@ -17,6 +17,7 @@ import { BLOCK_STATE, between, stepWord, triesWord } from './words';
 import { activityBadge, laneCounts, lanesOf, laneSays, laneTime, tallyWords, uncovered } from './activity';
 import type { Lane, Tally } from './api';
 import { TypeIcon } from '../ui/Icon';
+import { showVoice } from './Transcript';
 
 /** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
 export function stepTime(s: StepRow, now: number): string {
@@ -237,7 +238,7 @@ function Activity({ lanes, now }: { lanes: Lane[]; now: number }) {
       </h4>
       <ol>
         {lanes.map((l) => {
-          const w = l.state === 'running' ? BLOCK_STATE.running : l.state === 'done' ? BLOCK_STATE.done : BLOCK_STATE.failed;
+          const w = BLOCK_STATE[l.state === 'waiting' ? 'needs-you' : l.state];
           const t = laneTime(l, now);
           const says = laneSays(l);
           return (
@@ -251,7 +252,13 @@ function Activity({ lanes, now }: { lanes: Lane[]; now: number }) {
                   {l.who}
                 </span>
               )}
-              <span className="x-what">{l.title ?? ''}</span>
+              {l.id.startsWith('a-') ? (
+                <button type="button" className="fb-link x-what" onClick={() => showVoice(l.id)} title="Show its transcript">
+                  {l.title ?? l.who}
+                </button>
+              ) : (
+                <span className="x-what">{l.title ?? ''}</span>
+              )}
               <span className="x-time">
                 <span className="sr">{w.word} · </span>
                 {l.tools ? `${l.tools} tools · ` : ''}
@@ -260,7 +267,7 @@ function Activity({ lanes, now }: { lanes: Lane[]; now: number }) {
                 </span>
               </span>
               {says ? (
-                <span className={`x-now${l.state === 'running' ? ' is-live' : ''}`} title={says}>
+                <span className={`x-now${l.state === 'running' && l.now ? ' is-live' : ''}`} title={says}>
                   {says}
                 </span>
               ) : null}

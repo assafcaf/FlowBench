@@ -112,6 +112,8 @@ interface Live {
   finished: Promise<void>;
   text: string;
   lastMessage: string;
+  /** What each agent the orchestrator started is saying, by its Agent call id. */
+  sub: Map<string, string>;
   /** The `done` event of the turn. */
   done?: Extract<StudioEvent, { type: 'done' }>;
   /** ACP permission id → item id. */
@@ -330,7 +332,8 @@ export function createRunManager(o: RunManagerOptions) {
       ...(r.version !== undefined ? { version: r.version } : {}),
       ...(r.harnessHash ? { harnessHash: r.harnessHash } : {}),
     };
-    const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log)), r.lanes);
+    const working = lives.has(rid) && !['done', 'failed', 'abandoned'].includes(d.state);
+    const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
     const le = lastEvent.get(rid);
     const view: RunView = { ...summary, steps: d.steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
     views.set(rid, view);
@@ -364,7 +367,7 @@ export function createRunManager(o: RunManagerOptions) {
     delete r.note;
     delete r.pending; // line2 carries it now
     save(r);
-    const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', acp: new Map(), resolvers: new Map() };
+    const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', sub: new Map(), acp: new Map(), resolvers: new Map() };
     lives.set(rid, live);
     live.finished = runTurnBody(rid, agent, live, line2).finally(() => {
       busy.delete(r.folder);
@@ -390,12 +393,28 @@ export function createRunManager(o: RunManagerOptions) {
   async function runTurnBody(rid: string, agent: AgentSpec, live: Live, line2: string): Promise<void> {
     const r = rec(rid);
     const timer = setInterval(() => void refresh(rid).catch(() => undefined), o.refreshMs ?? 3000);
+    /** Whose line it is: the lane of the Agent call `parent`, or the orchestrator's (nothing). */
+    const whose = (parent?: string): Pick<TranscriptLine, 'lane' | 'by'> => {
+      const lane = parent ? rec(rid).lanes?.find((l) => l.id === `a-${parent}`) : undefined;
+      if (!lane) return {};
+      const n = lane.key.match(/\.(\d+)$/)?.[1];
+      return { lane: lane.id, by: n ? `${lane.who} · ${n}` : lane.who };
+    };
+    const flushSub = (parent: string) => {
+      const text = (live.sub.get(parent) ?? '').trim();
+      live.sub.delete(parent);
+      if (text) line(rid, { kind: 'text', text, ...whose(parent) });
+    };
     const flush = () => {
       const text = live.text.trim();
       live.text = '';
       if (!text) return;
       live.lastMessage = text;
       line(rid, { kind: 'text', text });
+    };
+    const flushAll = () => {
+      flush();
+      for (const p of [...live.sub.keys()]) flushSub(p);
     };
     try {
       const rs = await fb(r.folder, ['run-start', r.command, '--resume', r.runId]);
@@ -409,13 +428,16 @@ export function createRunManager(o: RunManagerOptions) {
       const emit = (e: StudioEvent) => {
         lastEvent.set(rid, now());
         if (e.type === 'text') {
-          live.text += e.text;
+          // A subagent's words are its own lines, never merged into the orchestrator's message.
+          if (e.parent) live.sub.set(e.parent, (live.sub.get(e.parent) ?? '') + e.text);
+          else live.text += e.text;
           return;
         }
         if (e.type === 'call') {
           // Not a line of the transcript (the `tool` event is): who works inside a step.
           const x = rec(rid);
           x.lanes ??= [];
+          if (e.status !== 'running') flushSub(e.id); // an agent that ends: its last words before its end
           if (foldCall(x.lanes, e, now()) && !live.activity) {
             live.activity = setTimeout(() => {
               live.activity = undefined;
@@ -425,7 +447,8 @@ export function createRunManager(o: RunManagerOptions) {
           }
           return;
         }
-        if (e.type !== 'usage') flush();
+        if (e.type === 'tool' && e.parent) flushSub(e.parent);
+        else if (e.type !== 'usage') flush();
         const x = rec(rid);
         switch (e.type) {
           case 'session':
@@ -433,11 +456,14 @@ export function createRunManager(o: RunManagerOptions) {
             x.sessionKey = { agent: e.agent, ...(e.model ? { model: e.model } : {}), cwd: e.cwd, instructions: e.instructions };
             save(x);
             break;
-          case 'tool':
-            line(rid, { kind: 'tool', text: e.name, ok: e.ok });
+          case 'tool': {
+            // A subagent's tool: say whose (its lane), so parallel agents read apart in the transcript.
+            // The orchestrator's Agent call is the line that opens that agent's own transcript.
+            line(rid, { kind: 'tool', text: e.name, ok: e.ok, ...whose(e.parent), ...(x.lanes?.some((l) => l.id === e.id) ? { opens: e.id } : {}) });
             clearTimeout(live.debounce);
             live.debounce = setTimeout(() => void refresh(rid).catch(() => undefined), 300);
             break;
+          }
           case 'notice':
             line(rid, { kind: 'notice', text: e.text });
             break;
@@ -515,7 +541,7 @@ export function createRunManager(o: RunManagerOptions) {
       clearInterval(timer);
       clearTimeout(live.debounce);
       clearTimeout(live.activity);
-      flush();
+      flushAll();
       for (const res of live.resolvers.values()) res(undefined);
       const x = rec(rid);
       for (const i of x.items) if (i.kind === 'permission' && isOpen(i) && [...live.acp.values()].includes(i.id)) i.expired = true;

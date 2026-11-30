@@ -20,6 +20,14 @@ describe('tallyOf: tests run so far, from what a script prints', () => {
     expect(tallyOf('TAP version 13\n1..5\nok 1 - a\nnot ok 2 - b\nok 3 - c # SKIP later\n')).toEqual({ unit: 'tests', done: 3, total: 5, passed: 1, failed: 1, skipped: 1 });
     expect(tallyOf('=== RUN TestA\n--- PASS: TestA (0.00s)\n--- FAIL: TestB (0.01s)\n')).toEqual({ unit: 'tests', done: 2, passed: 1, failed: 1 });
   });
+  it('counts only top-level TAP and go lines (subtests are indented)', () => {
+    expect(tallyOf('TAP version 13\n# Subtest: suite\n    ok 1 - a\n    ok 2 - b\n    1..2\nok 1 - suite\nok 2 - c\n1..2\n')).toEqual({ unit: 'tests', done: 2, total: 2, passed: 2, failed: 0 });
+    expect(tallyOf('--- PASS: TestA (0.00s)\n    --- PASS: TestA/x (0.00s)\n    --- PASS: TestA/y (0.00s)\n')).toEqual({ unit: 'tests', done: 1, passed: 1, failed: 0 });
+  });
+  it('reads pytest -q and a Jest run that only skipped', () => {
+    expect(tallyOf('..\n2 passed in 0.01s\n')).toEqual({ unit: 'tests', done: 2, passed: 2, failed: 0 });
+    expect(tallyOf('Tests:       5 skipped, 5 total\n')).toEqual({ unit: 'tests', done: 5, total: 5, passed: 0, failed: 0, skipped: 5 });
+  });
   it('is undefined when the output shows no tests', () => {
     expect(tallyOf('building…\ndone in 3s\n')).toBeUndefined();
   });
@@ -55,6 +63,16 @@ describe('lanes from log.md', () => {
       { id: 'd-main.implement.2', key: 'main.implement.2', kind: 'agent', who: 'developer', title: 'Add the settings page', state: 'running', startedAt: '2026-11-30T09:01:00Z' },
     ]);
   });
+  it('an agent that asked waits; its question is the result; its folder gives its sign of life', () => {
+    const l2 = diskLanes(parseLog('- 2026-11-30T09:01:00Z DISPATCH main.plan planner on codex\n- 2026-11-30T09:02:00Z REPORT plan ASK which db?'), { out: {}, prompt: {}, seen: { 'main.plan': '2026-11-30T09:02:00Z' } });
+    expect(l2[0]).toMatchObject({ state: 'waiting', result: 'ASK which db?' });
+    const l3 = diskLanes(parseLog('- 2026-11-30T09:01:00Z DISPATCH main.plan planner on codex'), { out: {}, prompt: {}, seen: { 'main.plan': '2026-11-30T09:03:00Z' } });
+    expect(l3[0]).toMatchObject({ state: 'running', seenAt: '2026-11-30T09:03:00Z' });
+  });
+  it('with no turn working, a lane with no end line was stopped', () => {
+    const l = diskLanes(parseLog('- 2026-11-30T09:05:00Z CHECK main.test.unit started: run-tests'), { out: {}, prompt: {} }, false);
+    expect(l[0]).toMatchObject({ state: 'failed', result: 'Stopped before it ended', endedAt: '2026-11-30T09:05:00Z' });
+  });
   it('a script or check, with its arguments, last line, tally and verdict', () => {
     expect(lanes.find((l) => l.key === 'main.test.unit')).toEqual({ id: 's-main.test.unit', key: 'main.test.unit', kind: 'script', who: 'run-tests', title: '--ci', state: 'running', startedAt: '2026-11-30T09:05:00Z', now: 'running c…', seenAt: '2026-11-30T09:05:40Z', tally: { unit: 'tests', done: 2, passed: 1, failed: 1 } });
     expect(lanes.find((l) => l.key === 'main.lint')).toMatchObject({ state: 'failed', result: 'Failed · exit=1', endedAt: '2026-11-30T09:06:30Z' });
@@ -68,6 +86,7 @@ describe('lanes from the Agent tool calls', () => {
     expect(jobOf(prompt)).toEqual({ key: 'main.implement.3', item: 'Wire the API' });
     expect(jobOf('Run x. Job: .flowbench/jobs/main/design.md')).toEqual({ key: 'main.design' });
     expect(jobOf('look around')).toBeUndefined();
+    expect(jobOf('Run r. Job: .flowbench/jobs/main/build.md. Item 2: do a. Talk to: the names you gave "reviewer"')).toEqual({ key: 'main.build.2', item: 'do a' });
     expect(reportOf('All set.\n\n`REPORT implement-3 DONE branch=fb/x`\n')).toBe('DONE branch=fb/x');
   });
   it('an Agent call is a lane; its subagent calls say what it does now; its end sets the state', () => {
@@ -84,9 +103,23 @@ describe('lanes from the Agent tool calls', () => {
     // a call of a finished agent changes nothing
     expect(foldCall(lanes, { id: 'c3', parent: 'a1', title: 'Bash ls', status: 'running' }, 't6')).toBe(false);
   });
+  it('ASK waits and comes back to life with its next calls; a retry replaces the finished try; a background call goes on', () => {
+    const lanes: Lane[] = [];
+    const ag = (id: string, background?: boolean) => ({ id, title: 'Plan', status: 'running' as const, agent: { type: 'planner', prompt: 'Run r. Job: .flowbench/jobs/main/plan.md', ...(background ? { background } : {}) } });
+    foldCall(lanes, ag('p1'), 't1');
+    foldCall(lanes, { id: 'p1', title: 'Plan', status: 'completed', output: 'REPORT plan ASK which db?' }, 't2');
+    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK which db?' });
+    foldCall(lanes, { id: 'k', parent: 'p1', title: 'Read db.md', status: 'running' }, 't3');
+    expect(lanes[0]).toMatchObject({ state: 'running', now: 'Read db.md' });
+    foldCall(lanes, { id: 'p1', title: 'Plan', status: 'failed' }, 't4');
+    foldCall(lanes, ag('p2'), 't5');
+    expect(lanes.map((l) => l.id)).toEqual(['a-p2']);
+    foldCall(lanes, { ...ag('p3', true), status: 'completed', output: 'Async agent launched' }, 't6');
+    expect(lanes.find((l) => l.id === 'a-p3')).toMatchObject({ state: 'running' });
+  });
   it('a turn that ends leaves no agent running', () => {
     const lanes: Lane[] = [{ id: 'a-1', key: 'main.design', kind: 'agent', who: 'designer', state: 'running', now: 'Read x' }];
     expect(endLanes(lanes, 't9')).toBe(true);
-    expect(lanes[0]).toMatchObject({ state: 'failed', endedAt: 't9', result: 'Stopped with the turn' });
+    expect(lanes[0]).toMatchObject({ state: 'failed', endedAt: 't9', result: 'Stopped before it ended' });
   });
 });

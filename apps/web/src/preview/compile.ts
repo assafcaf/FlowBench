@@ -3,7 +3,8 @@
  *  The kit comes from one import (switch it here only). */
 import { compile, diffTrees, originKey, ownerOf, sourceHash, type TreeDiff, type TreeDiffEntry } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
-import type { CompileResult, FileEntry, FileTree, KitFiles, Origin, Slug, WorkflowFile } from '@flowbench/schema';
+import type { CompileResult, FileEntry, FileTree, KitFiles, Origin, Slug, Step, WorkflowFile } from '@flowbench/schema';
+import type { IconName } from '../ui/icons';
 
 export { KIT };
 /** The compiler version the CLI writes (= @flowbench/core's package version; a test keeps them equal). */
@@ -181,12 +182,29 @@ export interface OriginView {
   label: string;
   /** Tooltip: kind word + full name + field. */
   title: string;
-  /** Glyph + hue token (type hue on the glyph only). */
+  /** Glyph (plain-text fallback), the icon to draw, and the hue token (on the icon only). */
   glyph: string;
+  icon: OriginIcon;
   hue: string;
   origin: Origin;
 }
 
+/** What a gutter chip draws: an entity type, a block kind, or a shell icon (ui/Icon.tsx). */
+export type OriginIcon = { entity: 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'workflow' } | { step: Step['kind'] } | { icon: IconName };
+const KIND_ICON: Record<Origin['kind'], OriginIcon> = {
+  step: { step: 'agent' },
+  connection: { icon: 'arrow' },
+  workflow: { entity: 'workflow' },
+  agent: { entity: 'agent' },
+  skill: { entity: 'skill' },
+  rule: { entity: 'rule' },
+  artifact: { entity: 'artifact' },
+  script: { entity: 'script' },
+  param: { icon: 'settings' },
+  harness: { icon: 'package' },
+  kit: { icon: 'fileConfig' },
+  compiler: { icon: 'compile' },
+};
 const KIND_META: Record<Origin['kind'], { glyph: string; hue: string; word: string }> = {
   step: { glyph: '▣', hue: 'var(--fg-2)', word: 'Block' },
   connection: { glyph: '→', hue: 'var(--wire-strong)', word: 'Connection' },
@@ -209,23 +227,43 @@ export function viewOrigin(o: Origin, doc: WorkflowFile): OriginView {
   const wf = o.workflow ? doc.workflows.find((w) => w.id === o.workflow) : undefined;
   let label = o.id;
   let glyph = m.glyph;
+  let icon = KIND_ICON[o.kind];
   let hue = m.hue;
   if (o.kind === 'step') {
     const s = wf?.steps.find((x) => x.id === o.id);
     label = s?.name ?? o.id;
     glyph = STEP_GLYPH[s?.kind ?? ''] ?? m.glyph;
+    if (s) icon = { step: s.kind };
     if (s?.kind === 'agent') hue = 'var(--t-agent)';
   } else if (o.kind === 'connection') {
     const c = wf?.connections.find((x) => x.id === o.id);
     const nm = (id?: Slug) => wf?.steps.find((x) => x.id === id)?.name ?? id ?? '?';
-    if (c) label = c.kind === 'loop' ? `↺ ${nm(c.to.step)}` : `${nm(c.from.step)} → ${nm(c.to.step)}`;
-    if (c?.kind === 'loop') glyph = '↺';
+    if (c) label = c.kind === 'loop' ? `back to ${nm(c.to.step)}` : `${nm(c.from.step)} → ${nm(c.to.step)}`;
+    if (c?.kind === 'loop') {
+      glyph = '↺';
+      icon = { icon: 'loop' };
+    }
   } else if (o.kind === 'workflow') label = wf?.name ?? o.id;
   else if (o.kind === 'kit') label = 'kit';
   else if (o.kind === 'compiler') label = 'compiler';
   else if (o.kind === 'harness') label = doc.harness.name;
   const field = o.field ? ` · ${o.field}` : '';
-  return { key: sourceKey(o), label, title: `${m.word} ${label}${field}`, glyph, hue, origin: o };
+  return { key: sourceKey(o), label, title: `${m.word} ${label}${field}`, glyph, icon, hue, origin: o };
+}
+
+/** The icon a compiled file wears in the tree: the entity it carries (agent file, skill, rule,
+ *  artifact type, script, a block's job, the workflow source), a settings file, or a plain file. */
+export function fileIcon(path: string): OriginIcon {
+  const p = path.toLowerCase();
+  if (/(^|\/)agents\/[^/]+\.md$/.test(p)) return { entity: 'agent' };
+  if (/(^|\/)skills\//.test(p)) return { entity: 'skill' };
+  if (/(^|\/)rules\//.test(p)) return { entity: 'rule' };
+  if (/(^|\/)artifacts\//.test(p)) return { entity: 'artifact' };
+  if (/(^|\/)jobs\//.test(p)) return { step: 'agent' };
+  if (/(^|\/)(scripts|bin)\//.test(p) || /\.(sh|mjs|js|py)$/.test(p)) return { entity: 'script' };
+  if (/(^|\/)(harness|workflow)(\.[a-z0-9]+)?\.json$/.test(p)) return { entity: 'workflow' };
+  if (/\.(json|env|toml|ya?ml|lines)$|(^|\/)\.?gitignore|lock/.test(p)) return { icon: 'fileConfig' };
+  return { icon: 'file' };
 }
 
 /** Is this origin the given block (or a connection leaving / entering it)? */
@@ -294,10 +332,10 @@ export const shortHash = (h: string) => h.slice(0, 8);
 
 /** Words for a file policy (where and how it lands). */
 export const POLICY_WORD: Record<FileEntry['policy'], { word: string; hint: string }> = {
-  managed: { word: 'managed', hint: 'Ours: updated on re-dress, merged if you edited it' },
+  managed: { word: 'updated by FlowBench', hint: 'Re-dressing updates it; if you edited it, your edit is merged' },
   once: { word: 'written once', hint: 'Yours after the first dress: never touched again' },
   'json-merge': { word: 'merged into settings', hint: 'Lists are unioned; your values are never changed' },
-  'md-block': { word: 'block in CLAUDE.md', hint: 'Replaces only the text between the FlowBench markers' },
+  'md-block': { word: 'a block in your file', hint: 'Replaces only the text between the FlowBench markers; the rest of the file is yours' },
   lines: { word: 'lines appended', hint: 'Lines added to your file if they are not there yet' },
   'harness-only': { word: 'harness only', hint: 'Stays in the harness; not copied into the repo' },
 };

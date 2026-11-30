@@ -1,94 +1,162 @@
-/** A block on the canvas: compact card with kind, name, the main reference chip, ≤ 3 more chips
- *  + "+n", ports with handles, a problem badge and, for dispatch receivers, a stack. */
+/**
+ * A block on the canvas (round 3, compact card; n8n, Retool): the kind icon and the name on one
+ * line, what it uses under it (agent or script, its skills and rules as "+n"), nothing else. The
+ * kind word, the trigger command and the gate question live in the inspector.
+ * - Ports are dots on the card's edges, named on hover, on selection and while a wire is drawn.
+ * - A decision (Gate, Script · pass/fail) names its outcomes in plain words beside their dots.
+ * - A sub-workflow has one stacked edge and a quiet peek ("5 blocks"); double-click opens it.
+ * Geometry comes from layout.ts (`CARD`), so estimates, handles and the card agree.
+ */
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
-import { memo, useEffect } from 'react';
-import { Chip } from '../ui/Chip';
-import { ENTITY, STEP } from '../ui/types';
-import { CTL_IN, CTL_OUT, IN, OUT } from './connect';
+import { memo, useEffect, useMemo } from 'react';
+import type { Slug, WorkflowFile } from '@flowbench/schema';
+import { currentWorkflow, editor, useEditor } from '../store/editor';
+import { trailTo } from '../store/ops';
+import { trailFor } from '../shell/wfTree';
+import { Icon, TypeIcon } from '../ui/Icon';
+import { STEP } from '../ui/types';
+import { enterWorkflow } from './actions';
+import { CTL_IN, CTL_IN_B, CTL_IN_T, CTL_OUT, CTL_OUT_B, CTL_OUT_T, IN, OUT } from './connect';
 import type { BlockNode as BlockNodeT } from './derive';
+import { positionsOf } from './derive';
+import { CARD, estimateSize, hasRefLine, isPill } from './layout';
+import { refHref } from './RefChip';
+import { useCanvasUi } from './ui';
+
+/** The blocks a sub-workflow holds, in reading order (rows, then left to right). */
+function insideOf(doc: WorkflowFile, id: Slug) {
+  const wf = doc.workflows.find((w) => w.id === id);
+  if (!wf) return [];
+  const pos = positionsOf(wf);
+  return [...wf.steps].sort((a, b) => {
+    const pa = pos[a.id] ?? { x: 0, y: 0 };
+    const pb = pos[b.id] ?? { x: 0, y: 0 };
+    return Math.abs(pa.y - pb.y) > 80 ? pa.y - pb.y : pa.x - pb.x;
+  });
+}
+
+function Peek({ id, name }: { id: Slug; name: string }) {
+  const doc = useEditor((s) => s.doc);
+  const steps = useMemo(() => insideOf(doc, id), [doc, id]);
+  const open = () => {
+    const st = editor().getState();
+    const cur = currentWorkflow(st);
+    const trail = trailFor(st.doc, cur, st.route.screen === 'workflow' ? st.route.via : undefined, trailTo);
+    useCanvasUi.getState().setPeek(null);
+    enterWorkflow(id, trail);
+  };
+  return (
+    <div className="x-peek nodrag nopan" role="group" aria-label={`Inside ${name}`} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+      <ol>
+        {steps.map((s) => (
+          <li key={s.id}>
+            <TypeIcon kind={{ step: s.kind }} size={14} />
+            <span>{s.name}</span>
+          </li>
+        ))}
+      </ol>
+      <button type="button" className="x-open" onClick={open}>
+        Open {name} <Icon name="arrow" size={14} />
+      </button>
+    </div>
+  );
+}
+
+/** y of the i-th of n dots spread over a side of height h. */
+const spread = (i: number, n: number, h: number) => Math.round((h * (i + 1)) / (n + 1));
 
 function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
-  const { step, main, refs, more, inputs, outputs, errors, warnings, stack, detail } = data;
+  const { step, refs, inputs, outputs, errors, warnings, stack } = data;
   const k = STEP[step.kind];
-  const rows = Math.max(inputs.length, outputs.length);
   const hasIn = step.kind !== 'trigger';
   const hasOut = step.kind !== 'end';
-  // React Flow measures handles on mount and on resize only. A port renamed or swapped in place
-  // (the block keeps its size, e.g. an edit from the Claude panel) would leave its wires undrawn,
-  // so re-measure whenever the set of handles changes.
+  const decision = step.kind === 'gate' || step.kind === 'check';
+  const doc = useEditor((s) => s.doc);
+  const peek = useCanvasUi((s) => s.peek === id);
+  const inside = step.kind === 'workflow' ? doc.workflows.find((w) => w.id === step.workflow)?.steps.length : undefined;
+  // A sub-workflow named like its workflow: the peek says what it runs; no echo of the name.
+  const main = step.kind === 'workflow' && data.main?.name === step.name && !data.main.missing ? undefined : data.main;
+  const { width: w, height: h } = estimateSize(step);
+  const pill = isPill(step);
+  const refLine = hasRefLine(step);
+  const outcomeTop = CARD.pad + CARD.line + (refLine ? CARD.ref : 0) + 2;
+  // React Flow measures handles on mount and on resize only: re-measure when the set changes.
   const updateNodeInternals = useUpdateNodeInternals();
   const handles = `${hasIn}|${hasOut}|${inputs.map((p) => p.name).join(',')}|${outputs.map((p) => p.name).join(',')}`;
   useEffect(() => updateNodeInternals(id), [id, handles, updateNodeInternals]);
+  const extra = refs.length;
+  const missing = main?.missing || refs.some((r) => r.missing);
   return (
     <div
-      className={['fb-block', `k-${step.kind}`, selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : ''].filter(Boolean).join(' ')}
+      className={['fb-block', `k-${step.kind}`, pill ? 'is-pill' : '', decision ? 'is-decision' : '', selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : '', peek ? 'is-peek' : ''].filter(Boolean).join(' ')}
       data-step={step.id}
+      style={{ height: h, width: w }}
     >
-      {stack ? (
-        <span className="x-stack" title={stack.parallel > 1 ? `Up to ${stack.parallel} instances run at once${stack.forEach ? `, one per item in ${stack.forEach}` : ''}` : `Instances run one at a time${stack.forEach ? `, one per item in ${stack.forEach}` : ''}`}>
-          {stack.parallel > 1 ? `||| ×${stack.parallel}` : '≡'}
+      {/* An After between two cards of one column runs straight down between these (never dragged). */}
+      <Handle type="source" position={Position.Top} id={CTL_OUT_T} className="fb-h is-v" isConnectable={false} />
+      <Handle type="source" position={Position.Bottom} id={CTL_OUT_B} className="fb-h is-v" isConnectable={false} />
+      <Handle type="target" position={Position.Top} id={CTL_IN_T} className="fb-h is-v" isConnectable={false} />
+      <Handle type="target" position={Position.Bottom} id={CTL_IN_B} className="fb-h is-v" isConnectable={false} />
+      {hasIn ? <Handle type="target" position={Position.Left} id={CTL_IN} className="fb-h is-ctl" style={{ top: inputs.length ? 6 : h / 2 }} /> : null}
+      {hasOut ? <Handle type="source" position={Position.Right} id={CTL_OUT} className="fb-h is-ctl" style={{ top: outputs.length ? 6 : h / 2 }} /> : null}
+      <div className="x-line">
+        <span className="x-kind" title={k.word}>
+          <TypeIcon kind={{ step: step.kind }} size={16} />
         </span>
-      ) : null}
-      {errors || warnings ? (
-        <span className={`x-badge ${errors ? 'is-err' : 'is-warn'}`} title={`${errors ? `${errors} error${errors > 1 ? 's' : ''}` : ''}${errors && warnings ? ', ' : ''}${warnings ? `${warnings} warning${warnings > 1 ? 's' : ''}` : ''}`}>
-          {errors ? `✗ ${errors}` : `! ${warnings}`}
-        </span>
-      ) : null}
-      <div className="x-head">
-        {hasIn ? <Handle type="target" position={Position.Left} id={CTL_IN} className="fb-h is-ctl" /> : null}
-        <span className="x-kind">
-          <span className="x-g" style={{ color: k.hue }} aria-hidden>
-            {step.kind === 'workflow' ? ENTITY.workflow.glyph : k.glyph}
+        <span className="x-name">{step.name}</span>
+        {errors || warnings ? (
+          <span className={`x-badge ${errors ? 'is-err' : 'is-warn'}`}>
+            <Icon name={errors ? 'error' : 'warn'} size={14} />
+            {errors || warnings}
           </span>
-          {k.word}
-        </span>
-        {hasOut ? <Handle type="source" position={Position.Right} id={CTL_OUT} className="fb-h is-ctl" /> : null}
+        ) : null}
       </div>
-      <div className="x-name" title={step.name}>
-        {step.name}
-      </div>
-      {detail ? (
-        <div className="x-detail" title={detail}>
-          {detail}
+      {refLine ? (
+        <div className="x-ref">
+          {main ? (
+            <span className={`x-use${missing ? ' is-missing' : ''}`} {...(refHref(main.kind, main.name, step.kind === 'workflow' ? step.workflow : undefined) ? { 'data-href': refHref(main.kind, main.name, step.kind === 'workflow' ? step.workflow : undefined) } : {})}>
+              {main.missing ? <Icon name="error" size={14} /> : <TypeIcon kind={{ entity: main.kind === 'step' ? 'agent' : (main.kind as 'agent') }} size={14} />}
+              <span className="x-t">{main.name}</span>
+            </span>
+          ) : null}
+          {extra ? <span className="x-more">+{extra}</span> : null}
+          {inside !== undefined ? (
+            <button
+              type="button"
+              className="x-inside nodrag"
+              aria-expanded={peek}
+              aria-label={`${inside} block${inside === 1 ? '' : 's'} inside: peek`}
+              onClick={(e) => {
+                e.stopPropagation();
+                useCanvasUi.getState().setPeek(peek ? null : id);
+              }}
+            >
+              <Icon name="peek" size={14} />
+              {inside} block{inside === 1 ? '' : 's'}
+            </button>
+          ) : null}
         </div>
       ) : null}
-      {main || refs.length ? (
-        <div className="x-refs nodrag">
-          {main ? <Chip kind={main.kind} name={main.name} {...(main.missing ? { missing: true } : {})} {...(main.kind === 'workflow' && step.kind === 'workflow' ? { id: step.workflow } : {})} /> : null}
-          {refs.map((r) => (
-            <Chip key={`${r.kind}:${r.name}`} kind={r.kind} name={r.name} {...(r.missing ? { missing: true } : {})} {...(r.added ? { added: true } : {})} />
+      {decision
+        ? outputs.map((po, i) => (
+            <span key={po.name} className={`x-oc${/^(reject|rejected|fail|no|deny)/i.test(po.name) ? ' is-no' : ''}`} style={{ top: outcomeTop + i * CARD.outcome }}>
+              {po.name}
+              <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" />
+            </span>
+          ))
+        : outputs.map((po, i) => (
+            <span key={po.name} className="x-port is-out" style={{ top: spread(i, outputs.length, h) }}>
+              <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" />
+              <span className="x-pl">{po.name}</span>
+            </span>
           ))}
-          {more ? <span className="x-more" title={`${more} more in the inspector`}>+{more}</span> : null}
-        </div>
-      ) : null}
-      {rows ? (
-        <div className="x-ports">
-          {Array.from({ length: rows }, (_, i) => {
-            const pi = inputs[i];
-            const po = outputs[i];
-            return (
-              <div className="x-row" key={i}>
-                {pi ? (
-                  <span className={`x-in${pi.required ? '' : ' is-opt'}`} title={`Input ${pi.name}${pi.artifact ? ` · takes ${pi.artifact}` : ''}${pi.required ? '' : ' · optional'}`}>
-                    <Handle type="target" position={Position.Left} id={IN + pi.name} className="fb-h" />
-                    {pi.name}
-                  </span>
-                ) : (
-                  <span />
-                )}
-                {po ? (
-                  <span className={`x-out${po.fixed ? ' is-fixed' : ''}`} title={`Output ${po.name}${po.artifact ? ` · gives ${po.artifact}` : ''}`}>
-                    {po.name}
-                    <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" />
-                  </span>
-                ) : (
-                  <span />
-                )}
-              </div>
-            );
-          })}
-        </div>
-      ) : null}
+      {inputs.map((pi, i) => (
+        <span key={pi.name} className={`x-port is-in${pi.required ? '' : ' is-opt'}`} style={{ top: spread(i, inputs.length, h) }}>
+          <Handle type="target" position={Position.Left} id={IN + pi.name} className="fb-h" />
+          <span className="x-pl">{pi.name}</span>
+        </span>
+      ))}
+      {peek && step.kind === 'workflow' ? <Peek id={step.workflow} name={data.main?.name ?? step.name} /> : null}
     </div>
   );
 }

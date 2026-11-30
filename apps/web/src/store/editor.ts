@@ -9,6 +9,7 @@ import { useStore } from 'zustand';
 import type { EntityKind } from '../ui/types';
 import { parseRoute, type Route } from './route';
 import { wfOf } from './ops';
+import { layoutOnly } from './persist';
 
 export type Selection = { kind: 'step'; id: Slug } | { kind: 'connection'; id: Slug } | null;
 
@@ -25,10 +26,19 @@ export interface PickerRequest {
   onPick: (name: string) => void;
 }
 
+/** A button on a toast: Undo of a discard, Edit when view only. */
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 export interface Toast {
   id: number;
   text: string;
+  /** Undo the last edit (the store's undo). */
   undo?: boolean;
+  /** Or a button of its own. */
+  action?: ToastAction;
 }
 
 export interface Ui {
@@ -47,8 +57,8 @@ export interface Ui {
   librarySearch: string;
 }
 
-/** An assistant draft: the person pressed Edit in the agent panel. `doc` is the draft the canvas
- *  shows; `base` is the saved workflow, kept (and autosaved) unchanged until Update. */
+/** The open draft: the person pressed Edit (or a write action opened it). `doc` is the draft the
+ *  canvas shows; `base` is the saved version, kept (and autosaved) unchanged until Save version. */
 export interface Draft {
   base: WorkflowFile;
   /** When Edit was pressed (ms). */
@@ -57,8 +67,12 @@ export interface Draft {
 
 export interface EditorState {
   doc: WorkflowFile;
-  /** Non-null while the agent may edit: changes land in `doc`, the saved workflow is `draft.base`. */
+  /** Non-null while editing: changes land in `doc`, the saved version is `draft.base`. */
   draft: Draft | null;
+  /** The draft Discard draft dropped, until anything else changes: Undo restores it. */
+  discarded: { doc: WorkflowFile; draft: Draft } | null;
+  /** Bumped by each Save version that saved a change (persist.ts records the version on it). */
+  saves: number;
   past: WorkflowFile[];
   future: WorkflowFile[];
   route: Route;
@@ -71,12 +85,15 @@ export interface EditorState {
   /** A workflow Claude edited (the Claude panel). All edits of one turn fold into one undo step.
    *  Ignored unless a draft is open (the person pressed Edit). */
   applyAgent: (doc: WorkflowFile, turn: string) => void;
-  /** Edit pressed: open a draft over the current workflow (no-op when one is open). */
+  /** Edit pressed: open a draft over the saved version (no-op when one is open). */
   startDraft: () => void;
-  /** Update: the draft becomes the saved workflow. Returns the replaced version (to keep). */
+  /** Save version: the draft becomes the saved project. The harness version's patch goes up by
+   *  one unless the draft changed the harness version itself. Returns the replaced version. */
   commitDraft: () => WorkflowFile | undefined;
-  /** Discard: back to the saved workflow; the draft's changes are dropped. */
+  /** Discard draft: back to the saved version; the draft is kept aside for restoreDraft. */
   discardDraft: () => void;
+  /** Undo of Discard draft: the dropped draft is open again (only while nothing else changed). */
+  restoreDraft: () => boolean;
   undo: () => void;
   redo: () => void;
   setUi: (patch: Partial<Ui>) => void;
@@ -85,7 +102,7 @@ export interface EditorState {
   /** Opens a workflow on the canvas, selects a block and centres it. */
   goToStep: (workflow: Slug, step: Slug) => void;
   pick: (req: PickerRequest) => void;
-  toast: (text: string, undo?: boolean) => void;
+  toast: (text: string, undo?: boolean | ToastAction) => void;
 }
 
 export const HISTORY_MAX = 100;
@@ -99,8 +116,14 @@ export function currentWorkflow(s: Pick<EditorState, 'doc' | 'route'>): Slug {
 
 const clone = <T,>(v: T): T => structuredClone(v);
 
-/** What a change outside Edit mode says (the app locks the workflow until Edit). */
-export const LOCKED = 'Press Edit at the top to change this workflow.';
+/** What a change says while the project is view only (the toast carries an Edit button). */
+export const LOCKED = 'View only. Edit opens a draft of the project.';
+
+/** 1.4.2 → 1.4.3 (a pre-release or build suffix is dropped); anything else stays as it is. */
+export function bumpPatch(v: string): string {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$/.exec(v.trim());
+  return m ? `${m[1]}.${m[2]}.${Number(m[3]) + 1}` : v;
+}
 
 export function createEditor(
   doc: WorkflowFile,
@@ -113,6 +136,8 @@ export function createEditor(
   return createStore<EditorState>()((set, get) => ({
     doc,
     draft: opts.draft ?? null,
+    discarded: null,
+    saves: 0,
     past: [],
     future: [],
     route: opts.route ?? { screen: 'workflow' },
@@ -130,7 +155,7 @@ export function createEditor(
       librarySearch: '',
     },
     edit: (fn, coalesce) => {
-      if (opts.requireDraft && !get().draft) return get().toast(LOCKED);
+      if (opts.requireDraft && !get().draft) return get().toast(LOCKED, { label: 'Edit', run: () => get().startDraft() });
       const { doc: cur, past } = get();
       const next = clone(cur);
       fn(next);
@@ -146,6 +171,7 @@ export function createEditor(
       set((s) => ({
         doc: d,
         draft: null,
+        discarded: null,
         past: fresh ? [] : [...past, cur].slice(-HISTORY_MAX),
         future: [],
         ui: { ...s.ui, selection: null, focus: null },
@@ -164,13 +190,22 @@ export function createEditor(
       if (get().draft) return;
       lastKey = undefined;
       // Undo stays inside the draft: it never reaches back past the saved workflow.
-      set({ draft: { base: get().doc, since: now() }, past: [], future: [] });
+      set({ draft: { base: get().doc, since: now() }, discarded: null, past: [], future: [] });
     },
     commitDraft: () => {
       const d = get().draft;
       if (!d) return undefined;
       lastKey = undefined;
-      set({ draft: null, past: [], future: [] });
+      const cur = get().doc;
+      // Nothing but blocks moved (or added and deleted again): no new version; the layout is kept.
+      if (cur === d.base || layoutOnly(d.base, cur)) {
+        set({ draft: null, discarded: null, past: [], future: [] });
+        return d.base;
+      }
+      // One version line: each saved version is a new harness release, unless the draft set one.
+      const same = cur.harness.version === d.base.harness.version;
+      const doc = same ? { ...cur, harness: { ...cur.harness, version: bumpPatch(cur.harness.version) } } : cur;
+      set((s) => ({ doc, draft: null, discarded: null, saves: s.saves + 1, past: [], future: [] }));
       return d.base;
     },
     discardDraft: () => {
@@ -178,8 +213,16 @@ export function createEditor(
       if (!d) return;
       lastKey = undefined;
       const { doc: cur, past } = get();
-      set({ doc: d.base, draft: null, past: opts.requireDraft ? [] : [...past, cur].slice(-HISTORY_MAX), future: [] });
+      set({ doc: d.base, draft: null, discarded: cur === d.base ? null : { doc: cur, draft: d }, past: opts.requireDraft ? [] : [...past, cur].slice(-HISTORY_MAX), future: [] });
       get().select(validSelection(get()));
+    },
+    restoreDraft: () => {
+      const x = get().discarded;
+      if (!x || get().draft || get().doc !== x.draft.base) return false;
+      lastKey = undefined;
+      set({ doc: x.doc, draft: x.draft, discarded: null, past: [], future: [] });
+      get().select(validSelection(get()));
+      return true;
     },
     undo: () => {
       if (opts.requireDraft && !get().draft) return;
@@ -214,7 +257,7 @@ export function createEditor(
       }));
     },
     pick: (picker) => get().setUi({ picker }),
-    toast: (text, undo) => get().setUi({ toast: { id: ++toastN, text, ...(undo ? { undo } : {}) } }),
+    toast: (text, undo) => get().setUi({ toast: { id: ++toastN, text, ...(undo === true ? { undo } : undo ? { action: undo } : {}) } }),
   }));
 }
 

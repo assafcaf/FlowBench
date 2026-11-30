@@ -24,8 +24,22 @@ export function fixLabel(d: Diagnostic): string | undefined {
   }
 }
 
+/** A model missing from a target's model map (T2): the fix is on the Project page. */
+export const isModelMap = (d: Diagnostic): boolean => d.rule === 'T2';
+
+/** Open the Project page at the targets' model map. */
+export function openModelMap(): void {
+  editor().getState().navigate({ screen: 'project' });
+  setTimeout(() => {
+    const el = document.getElementById('model-map') ?? document.getElementById('targets');
+    el?.scrollIntoView({ block: 'center' });
+    el?.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+  }, 80);
+}
+
 /** Selects what a diagnostic points at (and centres it). */
 export function reveal(d: Diagnostic): void {
+  if (isModelMap(d)) return openModelMap();
   const st = editor().getState();
   const { workflow, step, connection, entity } = d.at;
   if (workflow && step) return st.goToStep(workflow, step);

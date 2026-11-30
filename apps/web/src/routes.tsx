@@ -1,8 +1,10 @@
-/** Screens per route (hash). T09 mounts its two screens at #/compile and #/export. */
-import { CanvasScreen } from './canvas/Canvas';
-import { LeftPanel } from './canvas/Palette';
+/** Screens per route (hash). Every project page lives under `#/p/<project>/…` (store/route.ts);
+ *  the project home is the landing page. This file also keeps the URL and the open project in
+ *  step: a link to another project opens it, switching projects rewrites the URL, and an old
+ *  unscoped hash is rewritten to its scoped form. */
+import { useEffect } from 'react';
+import { WorkflowScreen } from './canvas/WorkflowScreen';
 import { DressExport } from './export';
-import { Inspector } from './inspector/Inspector';
 import { EntityPage } from './library/EntityPage';
 import { LibraryList } from './library/LibraryList';
 import { CompilePreview } from './preview';
@@ -11,18 +13,68 @@ import type { MountProps } from './shell/mounts';
 import { currentWorkflow, editor, useEditor } from './store/editor';
 import { hasErrors } from '@flowbench/core';
 import { useDiagnostics } from './validate/diagnostics';
-import { useLayout } from './shell/layout';
 import { AgentSettings } from './settings/AgentSettings';
 import { ProjectPage, ProjectsPage } from './project/ProjectPage';
+import { href, parseLocation, setProjectScope } from './store/route';
+import { unknownWorkflow } from './shell/wfTree';
+import { locationOf, selectFromHash, syncSelectionUrl } from './canvas/route';
+import { openProject, projects } from './store/projects';
+import { HomePage } from './home/HomePage';
+import { VersionPage, VersionsPage } from './versions/VersionsPage';
 
-function WorkflowScreen() {
-  const palette = useLayout((s) => s.palette);
-  const inspector = useLayout((s) => s.inspector);
+// Links are written for the open project.
+setProjectScope(() => projects.getState().current);
+
+/** The hash names a project: open it (when it is another one) and go where the hash says. Then
+ *  write the canonical hash in place (an old unscoped hash becomes `#/p/<project>/…`). */
+function followLocation() {
+  // This listener runs first (registered at load), so location.hash is still what was asked for.
+  const { project, route } = parseLocation(location.hash);
+  const st = editor().getState();
+  if (project && project !== projects.getState().current) {
+    if (!projects.getState().items.some((p) => p.id === project)) st.toast(`No project "${project}" here: showing ${projects.getState().current}.`);
+    else openProject(project, route);
+  } else if (href(route) !== href(st.route)) st.navigate(route);
+  // A block or connection in the hash (`…/step/<id>`, `…/wire/<id>`) opens selected.
+  selectFromHash(editor(), location.hash);
+  const h = locationOf(editor().getState());
+  if (location.hash !== h) history.replaceState(null, '', h);
+}
+
+// Registered when this module loads, so it runs before main.tsx's own hashchange listener (which
+// would otherwise first rewrite a link to another project into the open one).
+if (typeof window !== 'undefined') {
+  window.addEventListener('hashchange', followLocation);
+  // Switching the project in the switcher changes the URL.
+  projects.subscribe((r, p) => {
+    if (r.current === p.current) return;
+    // After the switch has also moved the route (openProject), so this adds no history entry of its own.
+    queueMicrotask(() => {
+      const h = href(editor().getState().route);
+      if (location.hash !== h) location.hash = h;
+    });
+  });
+}
+
+/** On first load: the hash picks the project, and an old unscoped hash becomes the scoped one. */
+function useProjectUrls() {
+  useEffect(() => {
+    followLocation();
+    // Selecting on the canvas writes the selection into the URL (replaceState: no history spam).
+    return syncSelectionUrl(editor());
+  }, []);
+}
+
+/** A hash nothing answers: the header says "Nothing here"; the page offers the way home. Inside
+ *  a project it keeps the project's chrome. */
+function NotFound() {
+  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const scoped = useEditor((s) => s.route.screen !== 'notfound' || !!s.route.scoped);
   return (
-    <div className={`fb-editor${palette ? '' : ' no-left'}${inspector ? '' : ' no-right'}`}>
-      {palette ? <LeftPanel /> : null}
-      <CanvasScreen />
-      {inspector ? <Inspector /> : null}
+    <div className="fb-mount fb-notfound">
+      <a className="fb-link" href={scoped ? href({ screen: 'home' }) : href({ screen: 'projects' })}>
+        {scoped ? `Go to ${name}` : 'Go to your projects'}
+      </a>
     </div>
   );
 }
@@ -36,7 +88,10 @@ function useMountProps(): MountProps {
 }
 
 function CompileRoute() {
-  return <CompilePreview {...useMountProps()} />;
+  // A link to another compiled file (`…/compile/<target>/<path>`) opens it: the preview reads the
+  // file it was linked to when it mounts.
+  const file = useEditor((s) => (s.route.screen === 'compile' ? `${s.route.target ?? ''}/${s.route.file ?? ''}` : ''));
+  return <CompilePreview key={file} {...useMountProps()} />;
 }
 function ExportRoute() {
   return <DressExport {...useMountProps()} />;
@@ -44,10 +99,22 @@ function ExportRoute() {
 
 export function Routes() {
   const route = useEditor((s) => s.route);
+  const unknownWf = useEditor(unknownWorkflow);
+  useProjectUrls();
   let screen;
   switch (route.screen) {
+    case 'home':
+      screen = <HomePage />;
+      break;
+    case 'versions':
+      screen = <VersionsPage />;
+      break;
+    case 'version':
+      screen = <VersionPage n={route.n} vs={route.vs} />;
+      break;
     case 'workflow':
-      screen = <WorkflowScreen />;
+      // A workflow the project does not have is not found (not the root under the wrong URL).
+      screen = unknownWf ? <NotFound /> : <WorkflowScreen />;
       break;
     case 'library':
       screen = <LibraryList tab={route.tab} />;
@@ -69,6 +136,9 @@ export function Routes() {
       break;
     case 'projects':
       screen = <ProjectsPage />;
+      break;
+    case 'notfound':
+      screen = <NotFound />;
       break;
   }
   return <AppShell>{screen}</AppShell>;

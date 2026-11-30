@@ -1,0 +1,13 @@
+/* The Assistant panel's quiet parts (round 3): suggestions as plain text rows, one composer box
+   with attach and send inside. Tokens only. Overrides the older rules in ui/app.css. */
+.fb-claude .x-suggests { list-style: none; margin: 0; padding: 0; display: grid; }
+.fb-claude .x-suggests button.x-suggest { width: 100%; padding: var(--sp-2) var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); }
+.fb-claude .x-suggests .x-suggest:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+
+.fb-claude form.x-compose { display: block; border-top: 0; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
+.fb-claude .x-compose .x-box { display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--bg-raised); }
+.fb-claude .x-compose .x-box:focus-within { outline: 2px solid var(--focus); outline-offset: -1px; }
+.fb-claude .x-compose .x-box textarea { width: 100%; border: 0; background: none; padding: var(--sp-2) var(--sp-3) 0; }
+.fb-claude .x-compose .x-box textarea:focus { outline: none; }
+.fb-claude .x-compose .x-bar { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-1); }
+.fb-claude .x-compose .x-send { aspect-ratio: 1; padding: 0; justify-content: center; }

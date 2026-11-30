@@ -1,8 +1,31 @@
-/** Sidebar: which project is open, and a menu to switch, see all, or start a new one. */
+/**
+ * Top of the sidebar: which project is open. Its menu is where projects come from: switch, see
+ * all, start a new one, import a .json, load the example. It also holds the open project's file
+ * action, Download .json (expert review 2026-11-29: IA F7, product F7).
+ */
 import { useEffect, useRef, useState } from 'react';
-import { useEditor } from '../store/editor';
-import { openProject, useProjects } from '../store/projects';
+import { editor, useEditor } from '../store/editor';
+import { exampleDoc, readFile, saveFile } from '../store/persist';
+import { createProject, openProject, useProjects } from '../store/projects';
 import { href } from '../store/route';
+import { Icon } from '../ui/Icon';
+import type { IconName } from '../ui/icons';
+
+/** A new project is made from outside the open one: refused while its draft is open. */
+const draftOpen = (): boolean => {
+  const st = editor().getState();
+  if (!st.draft) return false;
+  st.toast('Save or discard the open draft first.');
+  return true;
+};
+
+function loadExample() {
+  if (draftOpen()) return;
+  const d = exampleDoc();
+  createProject(d.harness.name, d);
+  editor().getState().navigate({ screen: 'workflow', workflow: d.root });
+  editor().getState().toast('Opened the example as a new project');
+}
 
 export function ProjectSwitcher({ rail }: { rail: boolean }) {
   const items = useProjects((r) => r.items);
@@ -11,6 +34,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
   const [open, setOpen] = useState(false);
   const route = useEditor((s) => s.route);
   const box = useRef<HTMLDivElement>(null);
+  const file = useRef<HTMLInputElement>(null);
   useEffect(() => setOpen(false), [route]);
   useEffect(() => {
     if (!open) return;
@@ -23,24 +47,67 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
       document.removeEventListener('keydown', esc);
     };
   }, [open]);
+  const item = (icon: IconName, label: string, run: () => void, title?: string) => (
+    <li>
+      <button
+        type="button"
+        role="menuitem"
+        title={title}
+        onClick={() => {
+          setOpen(false);
+          run();
+        }}
+      >
+        <Icon name={icon} className="x-mg" />
+        {label}
+      </button>
+    </li>
+  );
   return (
-    <div className="fb-pswitch" ref={box}>
-      <button type="button" className="x-cur" aria-expanded={open} onClick={() => setOpen(!open)} title={`Project: ${name}. Switch project`} aria-label={`Project ${name}, switch project`}>
-        <span className="x-g" aria-hidden>
-          ▣
+    <div className="fb-pswitch fb-psw" ref={box}>
+      <input
+        ref={file}
+        type="file"
+        accept=".json,application/json"
+        hidden
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (!f) return;
+          const r = await readFile(f);
+          const st = editor().getState();
+          if (!r.ok) return st.toast(r.message);
+          if (draftOpen()) return;
+          createProject(r.doc.harness?.name || f.name.replace(/\..*$/, ''), r.doc);
+          st.navigate({ screen: 'workflow', workflow: r.doc.root });
+          st.toast(`Imported ${f.name} as a new project${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`);
+        }}
+      />
+      <button
+        type="button"
+        className="x-cur"
+        aria-expanded={open}
+        aria-haspopup="menu"
+        onClick={() => setOpen(!open)}
+        title={`Project ${name}: switch, new, import or download`}
+        aria-label={`Project ${name}: switch, new, import or download`}
+        {...(rail ? { 'data-tip': `Project ${name}` } : {})}
+      >
+        <span className="x-logo" aria-hidden>
+          <Icon name="logo" size={16} />
         </span>
         {rail ? null : (
           <>
             <span className="x-t">
-              <span className="x-k">Project</span>
               <span className="x-n">{name}</span>
             </span>
-            <span aria-hidden>▾</span>
+            <Icon name="menu" size={14} className="x-caret" />
           </>
         )}
       </button>
       {open ? (
-        <ul className="x-menu" role="menu">
+        <ul className="x-menu" role="menu" aria-label="Projects">
+          <li className="x-mh">Projects</li>
           {items.map((p) => (
             <li key={p.id}>
               <button
@@ -52,15 +119,21 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
                   openProject(p.id);
                 }}
               >
-                <span aria-hidden>{p.id === current ? '✓' : ''}</span> {p.id === current ? name : p.name}
+                {p.id === current ? <Icon name="check" className="x-mg" /> : <Icon name="project" className="x-mg" />}
+                {p.id === current ? name : p.name}
               </button>
             </li>
           ))}
-          <li className="x-sep">
+          <li>
             <a role="menuitem" href={href({ screen: 'projects' })} onClick={() => setOpen(false)}>
-              All projects · + New project
+              <Icon name="add" className="x-mg" />
+              All projects · New project
             </a>
           </li>
+          <li className="x-sep x-mh">File</li>
+          {item('download', 'Download .json', () => saveFile(editor().getState().doc), 'Download the open project as a .json file (what the CLI reads)')}
+          {item('import', 'Import .json…', () => file.current?.click(), 'Open a FlowBench .json file as a new project')}
+          {item('example', 'Load example', loadExample, 'Open the PAD-like example as a new project')}
         </ul>
       ) : null}
     </div>

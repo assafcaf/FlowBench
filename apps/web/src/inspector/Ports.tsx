@@ -1,180 +1,221 @@
-/** Inputs and outputs of a block, each with its artifact type (picked, never typed). */
+/**
+ * A block's connections, by port: one row per port (name, type when it differs, the blocks at the
+ * other end), its problem as the row's state, and a ⋯ menu for Connect, Change type, Rename,
+ * Remove while drafting. An unconnected port offers Connect right on the row.
+ */
 import { workflowPorts, type EffectivePort } from '@flowbench/core';
-import type { Port, Slug, Step, WorkflowFile } from '@flowbench/schema';
+import type { Connection, Port, Slug, Step, WorkflowFile } from '@flowbench/schema';
+import { useState } from 'react';
 import { editor } from '../store/editor';
 import { portify, uniqueName, wfOf } from '../store/ops';
-import { Chip, StepChip } from '../ui/Chip';
-import { CommitInput } from '../ui/controls';
-import { AddButton, editStep } from './common';
+import { StepChip } from '../ui/Chip';
+import { Button, CommitInput } from '../ui/controls';
+import { Menu, type MenuItem } from '../ui/Menu';
+import { Icon, TypeIcon } from '../ui/Icon';
+import { useDiagnostics } from '../validate/diagnostics';
+import { AddButton, editStep, pickThen, useLocked } from './common';
+import type { Origin } from './connect';
+import { ConnectForm, useConnectFlow } from './ConnectForm';
+import { WireGlyph } from './WireGlyph';
 
-/** Where each port of a step is wired (from the canvas): the block on the other end. */
-function wiredTo(doc: WorkflowFile, wf: Slug, step: Slug, port: string, dir: 'in' | 'out'): Array<{ id: Slug; name: string; kind: Step['kind'] }> {
-  const w = wfOf(doc, wf);
-  if (!w) return [];
-  return w.connections
-    .filter((c) => (dir === 'in' ? c.to.step === step && c.to.port === port : c.from.step === step && c.from.port === port))
-    .map((c) => w.steps.find((s) => s.id === (dir === 'in' ? c.from.step : c.to.step)))
-    .filter((s): s is Step => !!s)
-    .map((s) => ({ id: s.id, name: s.name, kind: s.kind }));
+type Flow = ReturnType<typeof useConnectFlow>;
+
+const sameOrigin = (a: Origin | undefined, b: Origin) => !!a && a.step === b.step && a.port === b.port && a.dir === b.dir;
+const connectKey = (o: Origin) => `${o.dir}:${o.port ?? '*'}`;
+
+/** Focus back on the port's menu (or its Connect button) after a form or menu closes. */
+function refocus(o: Origin) {
+  requestAnimationFrame(() => document.querySelector<HTMLElement>(`.fb-inspector [data-connect="${connectKey(o)}"]`)?.focus());
 }
 
-function PortRow({ doc, wf, step, p, dir, editable }: { doc: WorkflowFile; wf: Slug; step: Step; p: EffectivePort; dir: 'in' | 'out'; editable: boolean }) {
+/** One connection on a port: the block at the other end (and its port); opens the connection. */
+function ConnRow({ doc, wf, c, dir, lead }: { doc: WorkflowFile; wf: Slug; c: Connection; dir: 'in' | 'out'; lead?: boolean }) {
+  const w = wfOf(doc, wf);
+  const otherId = dir === 'in' ? c.from.step : c.to.step;
+  const other = w?.steps.find((s) => s.id === otherId);
+  const otherPort = dir === 'in' ? c.from.port : c.to.port;
+  const open = () => editor().getState().select({ kind: 'connection', id: c.id });
+  const name = other?.name ?? otherId;
+  return (
+    <li>
+      {lead ? <span className="x-lead">{dir === 'in' ? 'After' : 'Before'}</span> : null}
+      {c.kind !== 'handoff' && !lead ? <WireGlyph kind={c.kind} word={false} /> : null}
+      <StepChip step={other ?? { id: otherId, name, kind: 'agent' }} workflow={wf} port={otherPort} onClick={open} aria-label={`${dir === 'in' ? 'From' : 'To'} ${name}${otherPort ? ` ${otherPort}` : ''}: open the connection`} />
+      {c.kind === 'loop' ? <span className="x-tries">{c.maxAttempts ?? 3} tries</span> : null}
+    </li>
+  );
+}
+
+function PortRow({ doc, wf, step, p, dir, editable, flow }: { doc: WorkflowFile; wf: Slug; step: Step; p: EffectivePort; dir: 'in' | 'out'; editable: boolean; flow: Flow }) {
+  const locked = useLocked();
+  const [renaming, setRenaming] = useState(false);
   const key = dir === 'in' ? 'inputs' : 'outputs';
-  const others = wiredTo(doc, wf, step.id, p.name, dir);
-  const pickType = () =>
-    editor()
-      .getState()
-      .pick({
-        kind: 'artifact',
-        title: `What does ${p.name} carry?`,
-        allowNew: true,
-        onPick: (name) =>
+  const w = wfOf(doc, wf);
+  const conns = (w?.connections ?? []).filter((c) => c.kind !== 'after' && (dir === 'in' ? c.to.step === step.id && c.to.port === p.name : c.from.step === step.id && c.from.port === p.name));
+  const diags = useDiagnostics().filter((d) => d.at.workflow === wf && d.at.step === step.id && d.at.port === p.name);
+  const origin: Origin = { step: step.id, port: p.name, dir };
+  const connectWord = dir === 'in' ? 'Connect from…' : conns.length ? 'Connect to another…' : 'Connect to…';
+  const open = flow.state && sameOrigin(flow.state.origin, origin);
+  const items: MenuItem[] = [{ label: connectWord, run: () => flow.start(origin) }];
+  if (editable) {
+    items.push({
+      label: p.artifact ? 'Change type…' : 'Pick a type…',
+      run: () =>
+        pickThen({
+          kind: 'artifact',
+          title: `What does ${p.name} carry?`,
+          allowNew: true,
+          onPick: (name) =>
+            editStep(wf, step.id, (s) => {
+              const port = s[key]?.find((x) => x.name === p.name);
+              if (port) port.artifact = name;
+            }),
+        }),
+    });
+    items.push({ label: 'Rename', run: () => setRenaming(true) });
+    if (dir === 'in')
+      items.push({
+        label: p.required ? 'Make optional' : 'Make required',
+        run: () =>
           editStep(wf, step.id, (s) => {
-            const port = s[key]?.find((x) => x.name === p.name);
-            if (port) port.artifact = name;
+            const port = s.inputs?.find((x) => x.name === p.name);
+            if (!port) return;
+            if (p.required) port.required = false;
+            else delete port.required;
           }),
       });
+    items.push({
+      label: 'Remove',
+      danger: true,
+      run: () => {
+        editStep(wf, step.id, (s, d) => {
+          s[key] = (s[key] ?? []).filter((x) => x.name !== p.name);
+          const ww = wfOf(d, wf);
+          if (ww) ww.connections = ww.connections.filter((c) => !(dir === 'in' ? c.to.step === s.id && c.to.port === p.name : c.from.step === s.id && c.from.port === p.name));
+        });
+        editor().getState().toast(`Removed ${dir === 'in' ? 'input' : 'output'} "${p.name}"${conns.length ? ' and its connections' : ''}`, true);
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('.fb-inspector .fb-ports h3')?.focus());
+      },
+    });
+  }
+  const rename = (v: string) => {
+    setRenaming(false);
+    const n = portify(v);
+    editStep(wf, step.id, (s, d) => {
+      const list = s[key] ?? [];
+      const port = list.find((x) => x.name === p.name);
+      if (!port || n === p.name) return;
+      const nn = uniqueName(n, list.map((x) => x.name), '_');
+      port.name = nn;
+      for (const c of wfOf(d, wf)?.connections ?? []) {
+        if (dir === 'in' && c.to.step === s.id && c.to.port === p.name) c.to.port = nn;
+        if (dir === 'out' && c.from.step === s.id && c.from.port === p.name) c.from.port = nn;
+      }
+    });
+    refocus(origin);
+  };
+  const err = diags.find((d) => d.level === 'error') ?? diags[0];
   return (
-    <li className="fb-port">
+    <li className={`fb-prt${err ? (err.level === 'error' ? ' is-err' : ' is-warn') : ''}`}>
       <div className="x-top">
-        {editable ? (
-          <CommitInput
-            mono
-            ariaLabel={`Name of ${dir === 'in' ? 'input' : 'output'} ${p.name}`}
-            value={p.name}
-            onCommit={(v) => {
-              const n = portify(v);
-              editStep(wf, step.id, (s, d) => {
-                const list = s[key] ?? [];
-                const port = list.find((x) => x.name === p.name);
-                if (!port || n === p.name) return;
-                const nn = uniqueName(n, list.map((x) => x.name), '_');
-                port.name = nn;
-                // follow the rename on the wires
-                for (const c of wfOf(d, wf)?.connections ?? []) {
-                  if (dir === 'in' && c.to.step === s.id && c.to.port === p.name) c.to.port = nn;
-                  if (dir === 'out' && c.from.step === s.id && c.from.port === p.name) c.from.port = nn;
-                }
-              });
-            }}
-          />
-        ) : (
-          <span className="x-fixed">{p.name}</span>
-        )}
-        {p.artifact ? (
-          editable ? (
-            <>
-              <Chip kind="artifact" name={p.artifact} />
-              <button type="button" className="fb-link" onClick={pickType} title={`Change what ${p.name} carries`}>
-                Change
-              </button>
-            </>
+        <span className="x-pn">
+          {p.artifact ? <TypeIcon kind={{ entity: 'artifact' }} size={14} /> : null}
+          {renaming ? (
+            <CommitInput mono ariaLabel={`Name of ${dir === 'in' ? 'input' : 'output'} ${p.name}`} value={p.name} onCommit={rename} />
           ) : (
-            <Chip kind="artifact" name={p.artifact} />
-          )
-        ) : editable ? (
-          <button type="button" className="fb-btn is-small is-ghost" onClick={pickType}>
-            Pick a type
-          </button>
-        ) : (
-          <span className="x-untyped">untyped</span>
-        )}
-        {editable ? (
-          <button
-            type="button"
-            className="fb-x"
-            aria-label={`Remove ${p.name}`}
-            title={`Remove ${p.name}`}
-            onClick={() =>
-              editStep(wf, step.id, (s, d) => {
-                s[key] = (s[key] ?? []).filter((x) => x.name !== p.name);
-                const w = wfOf(d, wf);
-                if (w) w.connections = w.connections.filter((c) => !(dir === 'in' ? c.to.step === s.id && c.to.port === p.name : c.from.step === s.id && c.from.port === p.name));
-              })
-            }
-          >
-            ×
-          </button>
-        ) : null}
-      </div>
-      <div className="x-sub">
-        {dir === 'in' && editable ? (
-          <label className="fb-check">
-            <input
-              type="checkbox"
-              checked={p.required}
-              onChange={(e) =>
-                editStep(wf, step.id, (s) => {
-                  const port = s.inputs?.find((x) => x.name === p.name);
-                  if (!port) return;
-                  if (e.target.checked) delete port.required;
-                  else port.required = false;
-                })
-              }
-            />
-            Required
-          </label>
-        ) : null}
-        <span className="x-wired">
-          {others.length ? (
-            <>
-              {dir === 'in' ? 'from' : 'to'} {others.map((o) => <StepChip key={o.id} step={o} workflow={wf} />)}
-            </>
-          ) : (
-            <span className="x-none">not connected</span>
+            <code>{p.name}</code>
           )}
+          {p.artifact && p.artifact !== p.name ? <span className="x-type">{p.artifact}</span> : !p.artifact ? <span className="x-type">no type</span> : null}
+          {dir === 'in' && !p.required ? <span className="x-type">optional</span> : null}
         </span>
+        <ul className="x-peers" aria-label={`Connections ${dir === 'in' ? 'into' : 'from'} ${p.name}`}>
+          {conns.map((c) => (
+            <ConnRow key={c.id} doc={doc} wf={wf} c={c} dir={dir} />
+          ))}
+        </ul>
+        {!locked ? <Menu label={`${p.name}: actions`} items={items} className="x-pmenu" triggerProps={{ 'data-connect': connectKey(origin) }} /> : null}
       </div>
+      {err ? (
+        <p className="x-state">
+          <Icon name={err.level === 'error' ? 'error' : 'warn'} size={14} /> {err.message}
+        </p>
+      ) : !conns.length ? (
+        <p className="x-state is-quiet">Not connected</p>
+      ) : null}
+      {!conns.length && !locked && !open ? (
+        <Button kind="quiet" size="md" className="x-connect" onClick={() => flow.start(origin)}>
+          {connectWord}
+        </Button>
+      ) : null}
+      {open && flow.state ? (
+        <ConnectForm
+          doc={doc}
+          wf={wf}
+          origin={origin}
+          other={flow.state.other}
+          onDone={() => {
+            flow.close();
+            refocus(origin);
+          }}
+          onCancel={() => {
+            flow.close();
+            refocus(origin);
+          }}
+        />
+      ) : null}
     </li>
   );
 }
 
 export function PortsEditor({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Step }) {
+  const locked = useLocked();
   const w = wfOf(doc, wf);
   const eff = w ? workflowPorts(w, doc.library).get(step.id) : undefined;
+  const flow = useConnectFlow(wf);
   const fixed = step.kind === 'check' || step.kind === 'workflow';
-  const showIn = step.kind !== 'trigger';
-  const showOut = step.kind !== 'end';
+  const after = (w?.connections ?? []).filter((c) => c.kind === 'after' && (c.from.step === step.id || c.to.step === step.id));
   const add = (dir: 'in' | 'out') =>
-    editor()
-      .getState()
-      .pick({
-        kind: 'artifact',
-        title: dir === 'in' ? 'What does this block take in?' : 'What does this block give out?',
-        allowNew: true,
-        onPick: (artifact) =>
-          editStep(wf, step.id, (s) => {
-            const key = dir === 'in' ? 'inputs' : 'outputs';
-            const list: Port[] = (s[key] ??= []);
-            list.push({ name: uniqueName(portify(artifact), list.map((x) => x.name), '_'), artifact });
-          }),
-      });
+    pickThen({
+      kind: 'artifact',
+      title: dir === 'in' ? 'What does this block take in?' : 'What does this block give out?',
+      allowNew: true,
+      onPick: (artifact) =>
+        editStep(wf, step.id, (s) => {
+          const key = dir === 'in' ? 'inputs' : 'outputs';
+          const list: Port[] = (s[key] ??= []);
+          list.push({ name: uniqueName(portify(artifact), list.map((x) => x.name), '_'), artifact });
+        }),
+    });
+  const group = (dir: 'in' | 'out', title: string, ports: EffectivePort[], canAdd: boolean) =>
+    ports.length || (canAdd && !locked) ? (
+      <section className="fb-ports" aria-label={title}>
+        <h3 className="fb-sech" tabIndex={-1}>
+          {title}
+        </h3>
+        {ports.length ? (
+          <ul>
+            {ports.map((p) => (
+              <PortRow key={p.name} doc={doc} wf={wf} step={step} p={p} dir={dir} editable={!fixed && !p.fixed} flow={flow} />
+            ))}
+          </ul>
+        ) : null}
+        {canAdd && !locked ? <AddButton onClick={() => add(dir)}>{dir === 'in' ? 'Add input…' : 'Add output…'}</AddButton> : null}
+      </section>
+    ) : null;
   return (
-    <div className="fb-ports">
-      {showIn ? (
-        <div>
-          <h4>Inputs</h4>
-          <ul>
-            {(eff?.inputs ?? []).map((p) => (
-              <PortRow key={p.name} doc={doc} wf={wf} step={step} p={p} dir="in" editable={!fixed && !p.fixed} />
+    <>
+      {step.kind !== 'trigger' ? group('in', 'Inputs', eff?.inputs ?? [], !fixed) : null}
+      {step.kind !== 'end' ? group('out', step.kind === 'gate' ? 'Decisions' : 'Outputs', eff?.outputs ?? [], !fixed && step.kind !== 'gate') : null}
+      {after.length ? (
+        <section className="fb-ports" aria-label="Order">
+          <h3 className="fb-sech">Order</h3>
+          <ul className="x-peers is-list">
+            {after.map((c) => (
+              <ConnRow key={c.id} doc={doc} wf={wf} c={c} dir={c.to.step === step.id ? 'in' : 'out'} lead />
             ))}
           </ul>
-          {!fixed ? <AddButton onClick={() => add('in')}>Add input</AddButton> : null}
-        </div>
+        </section>
       ) : null}
-      {showOut ? (
-        <div>
-          <h4>{step.kind === 'gate' ? 'Decisions' : 'Outputs'}</h4>
-          <ul>
-            {(eff?.outputs ?? []).map((p) => (
-              <PortRow key={p.name} doc={doc} wf={wf} step={step} p={p} dir="out" editable={!fixed && !p.fixed} />
-            ))}
-          </ul>
-          {!fixed && step.kind !== 'gate' ? <AddButton onClick={() => add('out')}>Add output</AddButton> : null}
-        </div>
-      ) : null}
-      {step.kind === 'check' ? <p className="fb-note">Set by the block: in → pass (same type), fail (report). The exit code picks the way.</p> : null}
-      {step.kind === 'workflow' ? <p className="fb-note">Taken from the nested workflow: its Trigger's outputs and its End's inputs.</p> : null}
-    </div>
+    </>
   );
 }

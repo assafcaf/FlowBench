@@ -1,42 +1,96 @@
-/** Inspector helpers: edit one step as one undo step, removable chips, pick buttons. */
+/** Inspector helpers: the lock as a context, one undo step per edit, rows, removable chips, add buttons. */
 import type { Slug, Step, WorkflowFile } from '@flowbench/schema';
-import type { ReactNode } from 'react';
-import { editor } from '../store/editor';
+import { createContext, useContext, type ReactNode } from 'react';
+import { editor, type PickerRequest } from '../store/editor';
 import { stepOf } from '../store/ops';
 import { Chip, type ChipProps } from '../ui/Chip';
+import { Button } from '../ui/controls';
+import { editThen } from '../ui/editGate';
+import { Icon } from '../ui/Icon';
+
+/** True while the project is view only: the panel renders values as text and offers no writes. */
+export const LockedCtx = createContext(false);
+export const useLocked = (): boolean => useContext(LockedCtx);
 
 /** Edits the step `id` of workflow `wf`; edits with the same `key` fold while typing. */
 export function editStep<K extends Step['kind']>(wf: Slug, id: Slug, fn: (s: Extract<Step, { kind: K }>, doc: WorkflowFile) => void, key?: string): void {
-  editor()
-    .getState()
-    .edit((d) => {
-      const s = stepOf(d, wf, id);
-      if (s) fn(s as Extract<Step, { kind: K }>, d);
-    }, key && `${wf}/${id}/${key}`);
+  editThen(() =>
+    editor()
+      .getState()
+      .edit((d) => {
+        const s = stepOf(d, wf, id);
+        if (s) fn(s as Extract<Step, { kind: K }>, d);
+      }, key && `${wf}/${id}/${key}`),
+  );
 }
 
-/** A chip with a remove button beside it. */
-export function RemovableChip({ onRemove, ...chip }: ChipProps & { onRemove: () => void }) {
+/** Any doc edit from the inspector. */
+export function editDoc(fn: (d: WorkflowFile) => void, key?: string): void {
+  editThen(() => editor().getState().edit(fn, key));
+}
+
+/** Opens the shared Picker. */
+export function pickThen(req: PickerRequest): void {
+  editThen(() => editor().getState().pick(req));
+}
+
+/** The one remove control: a quiet × that shows on hover or focus, after the thing it removes. */
+export function RemoveButton({ label, onClick }: { label: string; onClick: () => void }) {
   return (
-    <span className="fb-chipx">
-      <Chip {...chip} />
-      <button type="button" aria-label={`Remove ${chip.name}`} title={`Remove ${chip.name}`} onClick={onRemove}>
-        ×
-      </button>
+    <Button kind="quiet" size="md" icon className="x-rm" aria-label={label} onClick={onClick}>
+      <Icon name="close" size={14} />
+    </Button>
+  );
+}
+
+/** Any reference (a Chip or a StepChip) with a remove control. */
+export function Removable({ children, label, onRemove }: { children: ReactNode; label: string; onRemove: () => void }) {
+  return (
+    <span className="fb-rmchip">
+      {children}
+      <RemoveButton label={label} onClick={onRemove} />
     </span>
   );
 }
 
-export function AddButton({ children, onClick }: { children: ReactNode; onClick: () => void }) {
+/** A chip with a remove control. */
+export function RemovableChip({ onRemove, ...chip }: ChipProps & { onRemove: () => void }) {
   return (
-    <button type="button" className="fb-add" onClick={onClick}>
-      + {children}
-    </button>
+    <Removable label={`Remove ${chip.name}`} onRemove={onRemove}>
+      <Chip {...chip} />
+    </Removable>
+  );
+}
+
+/** The one "Add" style: a quiet text button, verb + noun, an ellipsis when it opens a picker. */
+export function AddButton({ children, onClick, label }: { children: ReactNode; onClick: () => void; label?: string }) {
+  return (
+    <Button kind="quiet" size="md" className="fb-addt" onClick={onClick} aria-label={label}>
+      <Icon name="add" size={14} />
+      {children}
+    </Button>
   );
 }
 
 export function ChipRow({ children }: { children: ReactNode }) {
   return <div className="fb-chiprow">{children}</div>;
+}
+
+/** One property as a row: a label on the left, its value on the right (Linear, Figma). */
+export function Row({ label, children, id }: { label: string; children: ReactNode; id?: string }) {
+  return (
+    <div className="fb-prow">
+      <span className="x-l" id={id}>
+        {label}
+      </span>
+      <div className="x-v">{children}</div>
+    </div>
+  );
+}
+
+/** A value shown as text while locked (multi-line text keeps its lines). */
+export function Text({ children, mono, muted }: { children: ReactNode; mono?: boolean; muted?: boolean }) {
+  return <p className={`fb-ptext${mono ? ' is-mono' : ''}${muted ? ' is-muted' : ''}`}>{children}</p>;
 }
 
 /** Without trailing undefined fields (keeps the saved JSON clean). */

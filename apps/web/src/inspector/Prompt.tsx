@@ -15,7 +15,7 @@ interface Part {
 export function promptParts(doc: WorkflowFile, s: AgentStep): Part[] {
   const a = doc.library.agents.find((x) => x.name === s.agent);
   const parts: Part[] = [];
-  if (a) parts.push({ from: { kind: 'agent', name: a.name }, title: 'Role', text: a.system });
+  if (a) parts.push({ from: { kind: 'agent', name: a.name }, title: 'Role prompt', text: a.system });
   const ruleNames = new Set([...(a?.rules ?? []), ...(s.rules ?? [])]);
   for (const r of doc.library.rules) if (r.appliesTo === '*' || (Array.isArray(r.appliesTo) && r.appliesTo.includes(s.agent))) ruleNames.add(r.name);
   for (const n of ruleNames) {
@@ -34,10 +34,10 @@ export function PromptPreview({ doc, step }: { doc: WorkflowFile; step: AgentSte
       {parts.map((p, i) => (
         <li key={i}>
           <div className="x-src">
-            {p.from.kind === 'step' ? <span className="fb-chip is-static"><span className="x-g" aria-hidden>◉</span><span className="x-t">This block</span></span> : <Chip kind={p.from.kind} name={p.from.name} />}
+            {p.from.kind === 'step' ? <Chip inert kind="step" name="This step" /> : <Chip kind={p.from.kind} name={p.from.name} />}
             <span className="x-title">{p.title}</span>
           </div>
-          <pre>{p.text.trim() || '(empty)'}</pre>
+          <pre>{p.text.trim() || 'Empty'}</pre>
         </li>
       ))}
     </ol>

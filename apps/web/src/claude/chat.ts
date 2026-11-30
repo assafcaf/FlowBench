@@ -1,5 +1,5 @@
 /**
- * The Claude panel's conversation, kept apart from the workflow store (it is not part of the
+ * The Assistant's conversation, kept apart from the workflow store (it is not part of the
  * document and never undone). The agent may change the workflow only after the person presses
  * Edit (draft.tsx): the turn is sent with mode "edit" and every `doc` event lands in the draft
  * through `applyAgent`, so one Undo takes back the whole turn. Without Edit it is read-only.
@@ -274,7 +274,7 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
           else if (e.type === 'usage') {
             if (e.costUsd !== undefined) patchLast((m) => ({ ...m, costUsd: e.costUsd }));
           } else if (e.type === 'notice') patchLast((m) => ({ ...m, notices: [...(m.notices ?? []), e.text] }));
-          else if (e.type === 'done') patchLast((m) => ({ ...m, running: false, ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.ok ? {} : { error: e.error ?? 'The agent stopped.' }) }));
+          else if (e.type === 'done') patchLast((m) => ({ ...m, running: false, ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.ok ? {} : { error: e.error ?? 'The assistant stopped.' }) }));
         };
         try {
           await run(req, onEvent, abort.signal);

@@ -107,19 +107,22 @@ describe.skipIf(!pw)('SC9 web flow', () => {
 
         // load the example (sidebar), then open its root workflow
         await p.goto(base);
+        await p.click('.fb-psw .x-cur'); // the project switcher holds the File actions
         await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
         await p.goto(base + '#/workflow/ship');
         await p.waitForSelector('.fb-block[data-step="approve-spec"]');
         await p.click('button:has-text("Fit")'); // the whole workflow in view, at any width
         await p.waitForTimeout(400);
-        const pill = p.locator('.fb-pill');
+        // status has one home on the canvas (its status button); the header adds no pill there
+        const status = p.locator('.fb-probs');
         const compileBtn = p.locator('.fb-head .x-acts button:has-text("Compile")');
-        expect(await pill.getAttribute('data-status')).toBe('ready');
+        expect(await p.locator('.fb-head .fb-pill').count()).toBe(0);
+        expect(await status.textContent()).not.toMatch(/\d+ errors?/); // warnings are the example's real state
         expect(await compileBtn.isDisabled()).toBe(false);
         await shot('canvas');
 
         // the workflow is locked until Edit (a draft); Update at the end saves it
-        await p.click('.fb-head button:has-text("✎ Edit")');
+        await p.click('.fb-head .x-edit');
         // break a gate wire: Approve spec's "approve" → Plan, picked on the canvas and deleted
         const pt = await p.evaluate(() => {
           const path = document.querySelector('[data-testid="rf__edge-r3"] path') as SVGPathElement;
@@ -136,12 +139,14 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // a click where the wire is drawn; when it is out of view or covered (at 768, or a label on it), the event goes to the wire directly
         if (pt.inView) await p.mouse.click(pt.x, pt.y);
         else await p.locator('[data-testid="rf__edge-r3"]').dispatchEvent('click');
-        await p.click('button:has-text("Delete connection")');
+        await p.click('.fb-inspector header [aria-haspopup="menu"]'); // Delete lives in the header's ⋯
+        await p.click('.fb-inspector header [role="menuitem"]:has-text("Delete")');
         await p.waitForTimeout(300);
-        expect(await pill.getAttribute('data-status')).toBe('errors');
-        expect(await compileBtn.isDisabled()).toBe(true);
-        await p.click('.fb-block[data-step="approve-spec"] .x-head', { position: { x: 60, y: 10 } });
-        await p.click('button:has-text("Problems (")');
+        expect(await status.textContent()).toMatch(/\d+ errors?/);
+        // while drafting, the header's one primary is Save version (Compile is in the sidebar)
+        expect(await compileBtn.count()).toBe(0);
+        await p.click('.fb-block[data-step="approve-spec"] .x-name');
+        await p.click('.fb-inspector [role="tab"]:has-text("Problems (")');
         const row = p.locator('li[data-rule="C22"]');
         await row.first().waitFor();
         expect(await row.count()).toBeGreaterThan(0);
@@ -150,7 +155,10 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // fix it (undo), and the file is clean again
         await p.click('button[aria-label="Undo"]');
         await p.waitForTimeout(300);
-        expect(await pill.getAttribute('data-status')).toBe('ready');
+        expect(await status.textContent()).not.toMatch(/\d+ errors?/); // warnings are the example's real state
+        // nothing changed: Save version keeps v1 and the project is view-only again
+        await p.click('.fb-head button:has-text("Save version")');
+        await p.waitForTimeout(200);
         expect(await compileBtn.isDisabled()).toBe(false);
 
         // compile preview: a file with per-line origin chips
@@ -161,11 +169,11 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         await shot('compile-preview');
 
         // download the zip
-        await p.click('.fb-head button:has-text("Download or dress")');
+        await p.click('.fb-side a[href$="/dress"]'); // Compile has no header primary; Dress is in the sidebar
         await p.waitForSelector('.fb-dx');
         await p.waitForTimeout(200);
         await shot('export');
-        const [dl] = await Promise.all([p.waitForEvent('download'), p.click('button:has-text("Download .zip")')]);
+        const [dl] = await Promise.all([p.waitForEvent('download'), p.click('.fb-dx .x-zip')]);
         const zipPath = join(tmp('web-zip'), dl.suggestedFilename());
         await dl.saveAs(zipPath);
         expect(dl.suggestedFilename()).toMatch(/\.zip$/);
@@ -216,7 +224,8 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
     const browser = await pw!.chromium.launch();
     const errors: string[] = [];
     try {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      // the sidebar folds to a rail on the canvas below 1280 px
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
       await ctx.addInitScript((doc: string) => {
         localStorage.clear();
         localStorage.setItem('flowbench.doc.v1', doc);
@@ -225,10 +234,17 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       p.on('pageerror', (e: Error) => errors.push(String(e)));
       await p.goto(base + '#/workflow/ship/build/wave/owner-queue');
       await p.waitForSelector('.fb-side.is-rail .fb-wfbtn');
-      // one button, not one identical glyph per workflow; it wears the open workflow's monogram
+      // one button, not one identical icon per workflow; it names the open workflow's path
       expect(await p.locator('.fb-side .fb-wfbtn').count()).toBe(1);
-      expect((await p.locator('.fb-side .fb-wfbtn .x-mono').textContent())?.trim()).toBe('OQ');
-      const crumbs = await p.locator('.fb-crumbs a .x-n').allTextContents();
+      expect(await p.locator('.fb-side .fb-wfbtn').getAttribute('aria-label')).toContain('Owner queue');
+      // the header's breadcrumb: project › each workflow on the path (monograms left out)
+      const crumbs = await p.locator('.fb-ph .x-crumbs .x-c a, .fb-ph .x-crumbs h1').evaluateAll((els: Element[]) =>
+        els.map((e) => {
+          const c = e.cloneNode(true) as Element;
+          c.querySelectorAll('.x-mono').forEach((m) => m.remove());
+          return c.textContent!.trim();
+        }),
+      );
       expect(crumbs).toEqual(['Spec to tested change', 'Build', 'Wave', 'Owner queue']);
 
       await p.locator('.fb-wfbtn').focus();
@@ -247,8 +263,8 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       await pop.waitFor({ state: 'detached' });
 
       // a breadcrumb segment opens its workflow
-      await p.click('.fb-crumbs a:has-text("Build")');
-      await p.waitForFunction(() => location.hash === '#/workflow/ship/build');
+      await p.click('.fb-ph .x-crumbs a:has-text("Build")');
+      await p.waitForFunction(() => location.hash.endsWith('/workflow/ship/build'));
       await ctx.close();
     } finally {
       await browser.close();
@@ -296,24 +312,26 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         const shot = (name: string) => p.screenshot({ path: join(SHOTS, `${width}-${name}.png`) });
 
         await p.goto(base);
+        await p.click('.fb-psw .x-cur'); // the project switcher holds the File actions
         await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
         // the targets are the project's settings (Project page), behind ✎ Edit
         await p.goto(base + '#/project');
-        await p.click('.fb-head button:has-text("✎ Edit")');
+        await p.click('.fb-head .x-edit');
         const targets = p.locator('.fb-targets');
         await targets.waitFor();
         await targets.locator('label:has-text("Codex") input').check();
         await targets.locator('label:has-text("Pi") input').check();
-        expect(await p.locator('.fb-target').count()).toBe(3);
+        // the model map gets a column per exec target
+        expect(await p.locator('#model-map thead th').allTextContents()).toEqual(['Agents say', 'Codex', 'Pi']);
         await p.locator('.fb-targets').scrollIntoViewIfNeeded();
         await shot('targets-setting');
-        await p.click('.fb-head button:has-text("Update")');
+        await p.click('.fb-head button:has-text("Save version")');
         await p.waitForTimeout(200);
 
         // compile preview: All shows Shared + each target; Codex shows Shared + Codex only
-        await p.click('.fb-head .x-acts button:has-text("Compile")');
+        await p.click('.fb-side a[href$="/compile"]'); // Project settings has no header primary
         await p.waitForSelector('.fb-cp .x-tswitch');
-        const sections = () => p.locator('.fb-cp .x-tree .x-sec > summary .x-l').allTextContents();
+        const sections = () => p.locator('.fb-cp .x-tree .x-item.is-sec .x-l').allTextContents();
         expect(await sections()).toEqual(['Shared', 'Claude Code', 'Codex', 'Pi', 'Stays in the harness']);
         await p.click('.fb-cp .x-tswitch button:has-text("Codex")');
         expect(await sections()).toEqual(['Shared', 'Codex', 'Stays in the harness']);
@@ -322,24 +340,24 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.waitForTimeout(200);
         await shot('compile-targets');
 
-        // the targets can also be changed here: locked until Edit, then each toggle recompiles at once
-        await p.click('.fb-cp .x-tswitch button:has-text("All")');
-        const pick = p.locator('.fb-cp .x-tpick');
-        expect(await pick.locator('input:checked').count()).toBe(3);
-        expect(await pick.locator('input').first().isDisabled()).toBe(true);
-        await pick.locator('button:has-text("Edit to change")').click();
-        await pick.locator('label:has-text("Pi") input').uncheck();
+        // targets are set on the Project page only; Compile filters what it shows, and still shows a
+        // target that is not enabled (marked so), without opening a draft
+        await p.goto(base + '#/project');
+        await p.click('.fb-head .x-edit'); // settings are locked until Edit, like every page (round 4)
+        await p.locator('.fb-targets label:has-text("Pi") input').uncheck();
         await p.waitForTimeout(200);
-        expect(await pick.locator('input:checked').count()).toBe(2);
-        // Pi is out: the Degrades row no longer names it, and its files show as removed (−) next to the last compile
-        expect(await p.locator('.fb-cp .x-degrades .x-dn').allTextContents()).toEqual([expect.stringMatching(/^Claude Code /), expect.stringMatching(/^Codex /)]);
+        await p.click('.fb-head button:has-text("Save version")');
+        await p.goto(base + '#/compile');
+        await p.waitForSelector('.fb-cp .x-tswitch');
+        expect(await p.locator('.fb-cp .x-tswitch button:has-text("Pi")').textContent()).toContain('not enabled');
+        expect(await p.locator('.fb-cp .x-degrades .x-dn').allTextContents()).toEqual([expect.stringMatching(/^Codex /)]);
+        await p.click('.fb-cp .x-tswitch button:has-text("Pi")');
+        expect(await sections()).toEqual(['Shared', 'Pi', 'Stays in the harness']);
         await shot('compile-target-toggles');
-        await p.click('.fb-head button:has-text("Update")');
 
-        // Download / Dress names the targets
-        await p.click('.fb-head button:has-text("Download or dress")');
-        await p.waitForSelector('.fb-dx');
-        expect(await p.locator('.fb-dx > .x-targets').textContent()).toContain('Claude Code, Codex.');
+        // the harness identity and its targets are Compile's; Dress names only the zip
+        await p.goto(base + '#/export');
+        await p.waitForSelector('.fb-dx .x-zip');
         await ctx.close();
       } finally {
         await browser.close();

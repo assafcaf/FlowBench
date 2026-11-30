@@ -1,132 +1,162 @@
-/** Details of one connection: kind, ends, what it carries (derived), loop and dispatch settings. */
+/**
+ * Details of one connection: its ends, what it carries, one problem box, the kind (one menu while
+ * drafting; the header says it), and the loop or dispatch settings. Delete is in the header's ⋯.
+ * View only shows values as text, and the kind only in the header.
+ */
 import { MAX_ATTEMPTS, MAX_FANOUT } from '@flowbench/core';
 import type { Connection, Slug, WorkflowFile } from '@flowbench/schema';
-import { WireGlyph } from '../canvas/Canvas';
+import { useMemo } from 'react';
 import { editor } from '../store/editor';
-import { connectionArtifact, setConnectionKind, wfOf } from '../store/ops';
+import { connectionArtifact, wfOf } from '../store/ops';
 import { Chip, StepChip } from '../ui/Chip';
-import { Button, Field, ReadOnly, Section, Segmented, Stepper, TextInput } from '../ui/controls';
-import { WIRE } from '../ui/types';
-import { deleteSelection } from '../canvas/actions';
+import { Button, Field, Fold, Segmented, Stepper, TextInput } from '../ui/controls';
+import { Icon } from '../ui/Icon';
+import { Menu } from '../ui/Menu';
+import { useDiagnostics } from '../validate/diagnostics';
+import { editDoc, pickThen, Row, useLocked } from './common';
+import { applyKind, applyRetype, canRetype, KIND_LINE, KIND_WORD, loopTypeNote, switchOptions } from './connect';
+import { WireGlyph } from './WireGlyph';
 
 function editConn(wf: Slug, id: Slug, fn: (c: Connection) => void, key?: string) {
-  editor()
-    .getState()
-    .edit((d) => {
-      const c = wfOf(d, wf)?.connections.find((x) => x.id === id);
-      if (c) fn(c);
-    }, key && `${wf}/${id}/${key}`);
+  editDoc((d) => {
+    const c = wfOf(d, wf)?.connections.find((x) => x.id === id);
+    if (c) fn(c);
+  }, key && `${wf}/${id}/${key}`);
 }
 
 export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Slug; conn: Connection }) {
+  const locked = useLocked();
   const w = wfOf(doc, wf)!;
   const a = w.steps.find((s) => s.id === conn.from.step);
   const b = w.steps.find((s) => s.id === conn.to.step);
   const art = connectionArtifact(doc, w, conn);
-  const src = a;
-  const srcOutputs = src?.outputs?.map((p) => p.name) ?? [];
+  const srcOutputs = a?.outputs?.map((p) => p.name) ?? [];
+  const kinds = useMemo(() => switchOptions(doc, wf, conn), [doc, wf, conn]);
+  const loopNote = loopTypeNote(doc, wf, conn);
+  const retype = !locked && canRetype(doc, wf, conn);
+  const typeProbs = useDiagnostics().filter((d) => d.at.workflow === wf && d.at.connection === conn.id && d.rule === 'C13');
+  const problem = typeProbs[0] ? { err: typeProbs[0].level === 'error', text: typeProbs[0].message } : loopNote ? { err: false, text: `${loopNote} Connect a port that takes it, or change the type.` } : undefined;
+  const target = conn.onExhausted ? w.steps.find((s) => s.id === conn.onExhausted) : undefined;
+  const pickThenTarget = () => pickThen({ kind: 'step', title: 'Where to go when tries run out', steps: w.steps.map((s) => s.id).filter((id) => id !== conn.from.step), onPick: (id) => editConn(wf, conn.id, (c) => (c.onExhausted = id)) });
+  const canWhen = conn.kind !== 'after' && conn.kind !== 'loop' && a?.kind !== 'check' && a?.kind !== 'gate';
+  const retypeIt = () =>
+    pickThen({
+      kind: 'artifact',
+      title: 'What does this connection carry?',
+      allowNew: true,
+      onPick: (n) => {
+        editDoc((d) => applyRetype(d, wf, conn, n));
+        editor().getState().toast(`Both ports now carry ${n}.`, true);
+      },
+    });
+  const when = locked ? (
+    <Row label="Only when">{conn.when}</Row>
+  ) : (
+    <Field label="Only when (in words)">
+      <TextInput value={conn.when ?? ''} placeholder="e.g. when the plan has UI work" onChange={(v) => editConn(wf, conn.id, (c) => (v ? (c.when = v) : delete c.when), 'when')} />
+    </Field>
+  );
   return (
     <>
-      <Section title="Kind">
-        <Segmented
-          label="Connection kind"
-          value={conn.kind}
-          onChange={(k) => editConn(wf, conn.id, (c) => setConnectionKind(c, k))}
-          options={(['handoff', 'dispatch', 'message', 'after', 'loop'] as const).map((k) => ({ value: k, label: <WireGlyph kind={k} />, title: WIRE[k].hint }))}
-        />
-        <p className="fb-note">{WIRE[conn.kind].hint}.</p>
-      </Section>
-      <ReadOnly label="From → to">
-        <span className="fb-ends">
-          {a ? <StepChip step={a} workflow={wf} /> : conn.from.step}
-          {conn.from.port ? <code>{conn.from.port}</code> : null}
-          <span aria-hidden>→</span>
-          {b ? <StepChip step={b} workflow={wf} /> : conn.to.step}
-          {conn.to.port ? <code>{conn.to.port}</code> : null}
-        </span>
-      </ReadOnly>
-      <ReadOnly label="Carries" hint="Set by the ports it joins.">
-        {conn.kind === 'after' ? <span className="x-none">Nothing: order only</span> : art ? <Chip kind="artifact" name={art} /> : <span className="x-none">untyped</span>}
-      </ReadOnly>
+      <Row label="From">{a ? <StepChip step={a} workflow={wf} port={conn.from.port} /> : <span className="x-none">missing block</span>}</Row>
+      <Row label="To">{b ? <StepChip step={b} workflow={wf} port={conn.to.port} /> : <span className="x-none">missing block</span>}</Row>
+      <Row label="Carries">
+        {conn.kind === 'after' ? (
+          <span className="x-none">Nothing, order only</span>
+        ) : art && retype ? (
+          <Chip kind="artifact" name={art} picks aria-label={`Carries ${art}. Change the type`} onClick={retypeIt} />
+        ) : art ? (
+          <Chip kind="artifact" name={art} />
+        ) : retype ? (
+          <Button kind="quiet" size="md" onClick={retypeIt}>
+            Pick a type…
+          </Button>
+        ) : (
+          <span className="x-none">No type yet</span>
+        )}
+      </Row>
+      {problem ? <p className={`x-prob ${problem.err ? 'is-err' : 'is-warn'}`}>{problem.text}</p> : null}
+
+      {!locked && kinds.some((k) => k.kind !== conn.kind) ? (
+        <Row label="Kind">
+          <Menu
+            label="Change the kind"
+            kind="quiet"
+            align="start"
+            items={kinds.filter((k) => k.kind !== conn.kind).map((k) => ({ label: KIND_WORD[k.kind], disabled: !k.ok, title: k.ok ? KIND_LINE[k.kind] : k.reason, run: () => editDoc((d) => applyKind(d, wf, conn.id, k.kind)) }))}
+          >
+            <WireGlyph kind={conn.kind} />
+            <Icon name="menu" size={14} />
+          </Menu>
+        </Row>
+      ) : null}
 
       {conn.kind === 'loop' ? (
-        <Section title="Retry">
-          <Field label="Max tries" hint={`1 to ${MAX_ATTEMPTS}. The run counts each try.`}>
-            <Stepper ariaLabel="Max tries" min={1} max={MAX_ATTEMPTS} value={conn.maxAttempts} onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
-          </Field>
-          <Field label="When tries run out">
-            <div className="fb-chiprow">
-              {conn.onExhausted ? (
-                (() => {
-                  const t = w.steps.find((s) => s.id === conn.onExhausted);
-                  return t ? <StepChip step={t} workflow={wf} /> : <span className="x-none">missing "{conn.onExhausted}"</span>;
-                })()
+        locked ? (
+          <>
+            <Row label="Tries">Up to {conn.maxAttempts ?? 3}</Row>
+            <Row label="Then">{target ? <StepChip step={target} workflow={wf} /> : 'Stop and ask you'}</Row>
+          </>
+        ) : (
+          <>
+            <Row label="Tries">
+              <Stepper ariaLabel="Most tries" min={1} max={MAX_ATTEMPTS} value={conn.maxAttempts} placeholder="3" onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
+            </Row>
+            <Row label="Then">
+              {target ? <StepChip step={target} workflow={wf} picks aria-label={`Then ${target.name}. Change where to go`} onClick={pickThenTarget} /> : <span>Stop and ask you</span>}
+              {!target ? (
+                <Button kind="quiet" size="md" onClick={pickThenTarget}>
+                  Go to a block…
+                </Button>
               ) : (
-                <span className="x-none">Stop and ask you</span>
+                <Button kind="quiet" size="md" onClick={() => editConn(wf, conn.id, (c) => delete c.onExhausted)}>
+                  Stop and ask instead
+                </Button>
               )}
-              <button
-                type="button"
-                className="fb-link"
-                onClick={() =>
-                  editor()
-                    .getState()
-                    .pick({ kind: 'step', title: 'Where to go when tries run out', steps: w.steps.map((s) => s.id).filter((id) => id !== conn.from.step), onPick: (id) => editConn(wf, conn.id, (c) => (c.onExhausted = id)) })
-                }
-              >
-                {conn.onExhausted ? 'Change' : 'Pick a block'}
-              </button>
-              {conn.onExhausted ? (
-                <button type="button" className="fb-link" onClick={() => editConn(wf, conn.id, (c) => delete c.onExhausted)}>
-                  Reset
-                </button>
-              ) : null}
-            </div>
-          </Field>
-        </Section>
+            </Row>
+          </>
+        )
       ) : null}
 
       {conn.kind === 'dispatch' ? (
-        <Section title="Instances">
-          <Field label="One per item in">
-            <Segmented
-              small
-              label="Items"
-              value={conn.forEach ?? ''}
-              onChange={(v) => editConn(wf, conn.id, (c) => (v ? (c.forEach = v) : delete c.forEach))}
-              options={[{ value: '', label: 'Just one' }, ...srcOutputs.map((p) => ({ value: p, label: p }))]}
-            />
-          </Field>
-          <Field label="At once" hint={`1 = one at a time; up to ${MAX_FANOUT}.`}>
-            <Stepper ariaLabel="Instances at once" min={1} max={MAX_FANOUT} value={conn.fanOut ?? 1} onChange={(v) => editConn(wf, conn.id, (c) => (!v || v === 1 ? delete c.fanOut : (c.fanOut = v)))} />
-          </Field>
-          <Field label="Continue when">
-            <Segmented
-              small
-              label="Join"
-              value={conn.join ?? 'all'}
-              onChange={(v) => editConn(wf, conn.id, (c) => (v === 'all' ? delete c.join : (c.join = v)))}
-              options={[
-                { value: 'all', label: 'All are done' },
-                { value: 'first', label: 'The first is done' },
-              ]}
-            />
-          </Field>
-        </Section>
+        locked ? (
+          <>
+            <Row label="Runs">{conn.forEach ? `One per item in ${conn.forEach}` : 'Just one'}</Row>
+            {conn.fanOut && conn.fanOut > 1 ? <Row label="At once">{conn.fanOut}</Row> : null}
+            <Row label="Continue when">{conn.join === 'first' ? 'The first is done' : 'All are done'}</Row>
+          </>
+        ) : (
+          <>
+            <Field label="One run per item in">
+              <Segmented small label="Items" value={conn.forEach ?? ''} onChange={(v) => editConn(wf, conn.id, (c) => (v ? (c.forEach = v) : delete c.forEach))} options={[{ value: '', label: 'Just one' }, ...srcOutputs.map((p) => ({ value: p, label: p }))]} />
+            </Field>
+            <Field label="At once">
+              <Stepper ariaLabel="Runs at once" min={1} max={MAX_FANOUT} value={conn.fanOut ?? 1} onChange={(v) => editConn(wf, conn.id, (c) => (!v || v === 1 ? delete c.fanOut : (c.fanOut = v)))} />
+            </Field>
+            <Field label="Continue when">
+              <Segmented
+                small
+                label="Continue when"
+                value={conn.join ?? 'all'}
+                onChange={(v) => editConn(wf, conn.id, (c) => (v === 'all' ? delete c.join : (c.join = v)))}
+                options={[
+                  { value: 'all', label: 'All are done' },
+                  { value: 'first', label: 'The first is done' },
+                ]}
+              />
+            </Field>
+          </>
+        )
       ) : null}
 
-      {conn.kind !== 'after' && conn.kind !== 'loop' && a?.kind !== 'check' && a?.kind !== 'gate' ? (
-        <Field label="Condition (in words)" hint="Optional; written into the run's instructions.">
-          <TextInput value={conn.when ?? ''} placeholder="e.g. when the plan has UI work" onChange={(v) => editConn(wf, conn.id, (c) => (v ? (c.when = v) : delete c.when), 'when')} />
-        </Field>
-      ) : null}
-      <ReadOnly label="Id">
-        <code>{conn.id}</code>
-      </ReadOnly>
-      <div className="fb-actions">
-        <Button kind="danger" small onClick={deleteSelection}>
-          Delete connection
-        </Button>
-      </div>
+      {canWhen && conn.when ? when : null}
+
+      <Fold title="More">
+        {canWhen && !conn.when && !locked ? when : null}
+        <Row label="Id">
+          <code>{conn.id}</code>
+        </Row>
+      </Fold>
     </>
   );
 }

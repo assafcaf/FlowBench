@@ -1,72 +1,326 @@
-/** Canvas actions shared by the palette, the outline, keyboard and the Validate drawer. */
-import type { Slug, StepKind } from '@flowbench/schema';
-import { currentWorkflow, editor } from '../store/editor';
-import { addStep, removeConnection, removeStep, stepOf, wfOf, type NewStepOpts } from '../store/ops';
+/** Canvas actions shared by the palette, the quick-add, the context menu, keys and the Validate
+ *  drawer. Every write goes through one `edit()` (one undo step). */
+import { workflowPorts } from '@flowbench/core';
+import type { Connection, Slug, StepKind, WorkflowFile } from '@flowbench/schema';
+import { currentWorkflow, editor, LOCKED } from '../store/editor';
+import {
+  addConnection,
+  addConnectedStep,
+  addStep,
+  inputFor,
+  outputFor,
+  canGive,
+  canTake,
+  connectionArtifact,
+  copySteps,
+  keepPositions,
+  pasteSteps,
+  setPosition,
+  removeConnection,
+  removeStep,
+  setConnectionKind,
+  spliceStep,
+  stepOf,
+  wfOf,
+  type NewStepOpts,
+  type WireEnd,
+} from '../store/ops';
 import { workflowHref } from '../store/route';
-import { STEP } from '../ui/types';
-import { positionsOf } from './derive';
-import { CARD_W } from './layout';
+import { editThen } from '../ui/editGate';
+import { STEP, WIRE } from '../ui/types';
+import { probeKind } from './connect';
+import { endWire, isNoPort } from './derive';
+import { CARD_W, COL_GAP, estimateSize } from './layout';
+import { clipboard, useCanvasUi, view, type QuickReq } from './ui';
 
-/** Where a new block goes: right of the selected block, else right of the rightmost one. */
+/** True when the project is open for editing; otherwise says so (keys and drags only: buttons
+ *  use editThen and open the draft themselves). */
+export function canEdit(): boolean {
+  const st = editor().getState();
+  if (st.draft) return true;
+  st.toast(LOCKED);
+  return false;
+}
+
+const shown = () => view.positions;
+const sizeOf = (id: Slug) => view.sizes.get(id) ?? { width: CARD_W, height: 60 };
+
+/** A free place for a card near `p`: moves down until nothing it would cover is there. */
+function freeSpot(p: { x: number; y: number }, h = 60): { x: number; y: number } {
+  const all = Object.entries(shown());
+  let q = { x: Math.round(p.x), y: Math.round(p.y) };
+  for (let i = 0; i < 40 && all.some(([id, o]) => Math.abs(o.x - q.x) < CARD_W + 24 && o.y < q.y + h + 16 && o.y + sizeOf(id).height + 16 > q.y); i++) q = { x: q.x, y: q.y + 24 };
+  return q;
+}
+
+/** The block a new one goes after when nothing is selected: the one that feeds End (else the
+ *  right-most block that is not an End), so it lands next to the flow, never mid-view. */
+export function lastBlock(wfId: Slug): Slug | undefined {
+  const wf = wfOf(editor().getState().doc, wfId);
+  if (!wf) return undefined;
+  const end = wf.steps.find((s) => s.kind === 'end');
+  const feed = end && wf.connections.find((c) => c.to.step === end.id && c.kind !== 'loop' && shown()[c.from.step]);
+  if (feed) return feed.from.step;
+  const rest = wf.steps.filter((s) => s.kind !== 'end' && shown()[s.id]);
+  return rest.sort((a, b) => shown()[b.id]!.x - shown()[a.id]!.x)[0]?.id;
+}
+
+/** Where a new block goes: right of the selected block, else right of the last block. */
 export function placeFor(wfId: Slug): { x: number; y: number } {
   const st = editor().getState();
   const wf = wfOf(st.doc, wfId);
   if (!wf || !wf.steps.length) return { x: 0, y: 0 };
-  const pos = positionsOf(wf);
-  const sel = st.ui.selection?.kind === 'step' ? pos[st.ui.selection.id] : undefined;
-  const all = Object.values(pos);
-  let p = sel ? { x: sel.x + CARD_W + 80, y: sel.y } : { x: Math.max(...all.map((q) => q.x)) + CARD_W + 80, y: Math.min(...all.map((q) => q.y)) };
-  while (all.some((q) => Math.abs(q.x - p.x) < CARD_W && Math.abs(q.y - p.y) < 90)) p = { x: p.x, y: p.y + 120 };
-  return p;
+  const id = st.ui.selection?.kind === 'step' ? st.ui.selection.id : lastBlock(wfId);
+  const at = id ? shown()[id] : undefined;
+  if (at) return freeSpot({ x: at.x + sizeOf(id!).width + COL_GAP, y: at.y });
+  const c = view.centre();
+  return freeSpot({ x: c.x - CARD_W / 2, y: c.y - 30 });
 }
 
-function create(kind: StepKind, opts: NewStepOpts = {}): void {
+/** The first output of a block that nothing reads yet (where "add after" connects). */
+export function freeOutput(wfId: Slug, stepId: Slug): WireEnd | undefined {
+  const st = editor().getState();
+  const wf = wfOf(st.doc, wfId);
+  const s = wf?.steps.find((x) => x.id === stepId);
+  if (!wf || !s || !canGive(s.kind)) return undefined;
+  const outs = workflowPorts(wf, st.doc.library).get(stepId)?.outputs ?? [];
+  const free = outs.find((p) => !wf.connections.some((c) => c.from.step === stepId && c.from.port === p.name));
+  return free ? { step: stepId, port: free.name, ...(free.artifact ? { artifact: free.artifact } : {}) } : undefined;
+}
+
+/** Selects a new block and pans to it when it is out of view (the inspector does not jump open
+ *  on its own; it shows the block because it is selected). */
+function land(wfId: Slug, id: Slug): void {
+  editor().getState().goToStep(wfId, id);
+}
+
+/** Adds a block as the quick-add asked: on a wire, after an output, before an input, or at a
+ *  place. The new block arrives connected and typed. */
+export function placeBlock(kind: StepKind, opts: NewStepOpts, req: Omit<QuickReq, 'screen'>): void {
   const st = editor().getState();
   const wfId = currentWorkflow(st);
-  const position = placeFor(wfId);
   let id = '';
+  let loopTo: Slug | undefined;
+  // A Gate named after what it decides on ("Approve spec"), not a bare "Approve".
+  const conn = req.splice ? wfOf(st.doc, wfId)?.connections.find((x) => x.id === req.splice) : undefined;
+  const wfNow = wfOf(st.doc, wfId);
+  const art = req.from?.artifact ?? req.to?.artifact ?? (conn && wfNow ? connectionArtifact(st.doc, wfNow, conn) : undefined);
+  if (kind === 'gate' && art && !opts.name) opts = { ...opts, name: `Approve ${art.replace(/-/g, ' ')}` };
   st.edit((d) => {
-    id = addStep(d, wfId, kind, { ...opts, position });
+    const wf = wfOf(d, wfId);
+    if (!wf) return;
+    keepPositions(wf, shown());
+    if (req.splice) {
+      const c = wf.connections.find((x) => x.id === req.splice);
+      if (!c) return;
+      const at = shown()[c.to.step];
+      const r = kind === 'gate' || kind === 'check' ? spliceStep(d, wfId, c.id, kind, opts) : spliceOwn(d, wfId, c, kind, opts);
+      if (!r) return;
+      ({ id, loopTo } = r);
+      // A column goes in where the wire's receiver was: it and everything right of it shift right
+      // by the new card; every block keeps its row, nothing else moves.
+      const s = wf.steps.find((x) => x.id === id);
+      if (at && s && at.x > (shown()[c.from.step]?.x ?? -Infinity)) {
+        const sz = estimateSize(s);
+        for (const x of wf.steps) {
+          const p = wf.layout?.positions[x.id];
+          if (p && x.id !== id && x.id !== c.from.step && p.x >= at.x - 1) setPosition(wf, x.id, { x: p.x + sz.width + COL_GAP, y: p.y });
+        }
+        setPosition(wf, id, { x: at.x, y: at.y + Math.round((sizeOf(c.to.step).height - sz.height) / 2) });
+      } else setPosition(wf, id, req.at);
+      return;
+    }
+    ({ id } = addConnectedStep(d, wfId, kind, {
+      ...opts,
+      position: req.at,
+      ...(req.from && canTake(kind) ? { from: req.from } : {}),
+      ...(req.to && canGive(kind) ? { to: req.to } : {}),
+    }));
   });
-  st.goToStep(wfId, id);
+  if (!id) return;
+  land(wfId, id);
+  const s = stepOf(editor().getState().doc, wfId, id);
+  const back = loopTo && stepOf(editor().getState().doc, wfId, loopTo);
+  if (back && s) st.toast(`Added "${s.name}". ${kind === 'gate' ? 'Reject' : 'Fail'} goes back to "${back.name}", at most 3 tries.`, true);
 }
 
-/** Adds a block of `kind`. Blocks that run something pick it first (never an empty id). */
-export function addBlock(kind: StepKind): void {
-  const st = editor().getState();
-  switch (kind) {
-    case 'agent':
-      return st.pick({ kind: 'agent', title: 'Which agent runs this step?', allowNew: true, onPick: (agent) => create('agent', { agent }) });
-    case 'script':
-    case 'check':
-      return st.pick({ kind: 'script', title: kind === 'check' ? 'Which script decides pass or fail?' : 'Which script runs?', allowNew: true, onPick: (script) => create(kind, { script }) });
-    case 'workflow':
-      return st.pick({ kind: 'workflow', title: 'Which workflow does this block run?', allowNew: true, onPick: (workflow) => create('workflow', { workflow }) });
-    default:
-      return create(kind);
+/**
+ * Puts a block on a wire with the block's own ports (round 4, ux F1): it takes what the wire
+ * carries; what it gives goes on to the wire's receiver when the types match, and an End takes
+ * whatever it gives (its input fed only by this wire is retyped). A new agent with one untyped
+ * output passes the type on. No pass-through of the upstream artifact past an agent that makes
+ * its own: a Gate put after it then approves the agent's output.
+ */
+export function spliceOwn(d: WorkflowFile, wfId: Slug, c: Connection, kind: StepKind, opts: NewStepOpts): { id: Slug; loopTo?: Slug } | undefined {
+  const wf = wfOf(d, wfId);
+  if (!wf || !c.from.port || !c.to.port || c.kind === 'after') return spliceStep(d, wfId, c.id, kind, opts);
+  const art = connectionArtifact(d, wf, c);
+  const target = wf.steps.find((x) => x.id === c.to.step);
+  if (!target) return undefined;
+  wf.connections = wf.connections.filter((x) => x.id !== c.id);
+  const id = addStep(d, wfId, kind, opts);
+  const s = wf.steps.find((x) => x.id === id)!;
+  const inPort = inputFor(wf, s, { step: c.from.step, port: c.from.port, ...(art ? { artifact: art } : {}) });
+  if (inPort) addConnection(wf, { kind: c.kind === 'loop' ? 'handoff' : c.kind, from: { step: c.from.step, port: c.from.port }, to: { step: id, port: inPort } });
+  const outs = workflowPorts(wf, d.library).get(id)?.outputs ?? [];
+  const same = outs.find((p) => art && p.artifact === art);
+  if (same) {
+    addConnection(wf, { kind: 'handoff', from: { step: id, port: same.name }, to: { step: target.id, port: c.to.port } });
+  } else if (!outs.length || (outs.length === 1 && !outs[0]!.artifact)) {
+    const port = outputFor(d, wf, s, { step: target.id, port: c.to.port, ...(art ? { artifact: art } : {}) });
+    if (port) addConnection(wf, { kind: 'handoff', from: { step: id, port }, to: { step: target.id, port: c.to.port } });
+  } else {
+    const own = outs[0]!;
+    if (target.kind === 'end' && !wf.connections.some((x) => x.to.step === target.id && x.to.port === c.to.port)) target.inputs = (target.inputs ?? []).filter((p) => p.name !== c.to.port);
+    const port = inputFor(wf, target, { step: id, port: own.name, ...(own.artifact ? { artifact: own.artifact } : {}) });
+    if (port) addConnection(wf, { kind: 'handoff', from: { step: id, port: own.name }, to: { step: target.id, port } });
   }
+  return { id };
+}
+
+/** The wire an insert "after this block" goes on: its main way out (not a loop, a message or a
+ *  reject / fail path; artifact wires before After), to the nearest block to its right. */
+export function wireAfter(wfId: Slug, stepId: Slug): Connection | undefined {
+  const wf = wfOf(editor().getState().doc, wfId);
+  if (!wf) return undefined;
+  const p = (id: Slug) => shown()[id] ?? { x: 0, y: 0 };
+  return wf.connections
+    .filter((c) => c.from.step === stepId && c.kind !== 'loop' && c.kind !== 'message' && !isNoPort(c.from.port ?? ''))
+    .sort((a, b) => Number(a.kind === 'after') - Number(b.kind === 'after') || p(a.to.step).x - p(b.to.step).x || p(a.to.step).y - p(b.to.step).y)[0];
+}
+
+/**
+ * The one insert (rail "+", N, "Add a block after it…"; the wire "+" calls quickOnWire): into the
+ * flow, after the selected block (on its way out), else on the wire into End. Only a block with
+ * no way out (a new, unwired one) gets the old "after its free output" placement.
+ */
+export function quickAfter(stepId: Slug | undefined, screen?: { x: number; y: number }): void {
+  const st = editor().getState();
+  const wfId = currentWorkflow(st);
+  const wf = wfOf(st.doc, wfId);
+  const s = stepId ? wf?.steps.find((x) => x.id === stepId) : undefined;
+  const wire = s && s.kind !== 'end' ? wireAfter(wfId, s.id) : wf ? endWire(wf, shown()) : undefined;
+  if (wire) return quickOnWire(wire.id, screen);
+  const anchor = stepId ?? lastBlock(wfId);
+  const from = anchor ? freeOutput(wfId, anchor) : undefined;
+  const p = anchor ? shown()[anchor] : undefined;
+  const at = p ? freeSpot({ x: p.x + sizeOf(anchor!).width + COL_GAP, y: p.y }) : placeFor(wfId);
+  const sp = screen ?? view.toScreen({ x: at.x, y: at.y + 20 });
+  useCanvasUi.getState().openQuick({ screen: sp, at, ...(from ? { from } : {}) });
+}
+
+/** Opens the quick-add to put a block on a wire, anchored at the wire's middle unless told. */
+export function quickOnWire(connId: Slug, screen?: { x: number; y: number }): void {
+  const st = editor().getState();
+  const wf = wfOf(st.doc, currentWorkflow(st));
+  const c = wf?.connections.find((x) => x.id === connId);
+  if (!c || c.kind === 'loop') return;
+  const at = shown()[c.to.step] ?? view.centre();
+  const a = shown()[c.from.step];
+  const mid = a ? { x: (a.x + sizeOf(c.from.step).width + at.x) / 2, y: (a.y + at.y) / 2 + 40 } : at;
+  useCanvasUi.getState().openQuick({ screen: screen ?? view.toScreen(mid), at, splice: connId });
+}
+
+/** Changes a wire's kind on the canvas; refused (with the reason) when core would refuse it. */
+export function setWireKind(connId: Slug, kind: Exclude<Connection['kind'], 'loop'>): void {
+  editThen(() => {
+    const st = editor().getState();
+    const wfId = currentWorkflow(st);
+    const c = wfOf(st.doc, wfId)?.connections.find((x) => x.id === connId);
+    if (!c || c.kind === kind) return;
+    const p = probeKind(st.doc, wfId, c, kind);
+    if (!p.ok) return st.toast(p.reason);
+    st.edit((d) => {
+      const x = wfOf(d, wfId)?.connections.find((y) => y.id === connId);
+      if (x) setConnectionKind(x, kind);
+    });
+    st.toast(`Now a ${WIRE[kind].word.toLowerCase()}: ${WIRE[kind].hint.toLowerCase()}.`, true);
+  });
+}
+
+/** Deletes one block, with an Undo toast. */
+export function deleteStep(id: Slug): void {
+  const st = editor().getState();
+  const wfId = currentWorkflow(st);
+  const s = stepOf(st.doc, wfId, id);
+  if (!s) return;
+  st.edit((d) => removeStep(d, wfId, id));
+  if (st.ui.selection?.id === id) st.select(null);
+  st.toast(`Deleted ${STEP[s.kind].word.toLowerCase()} "${s.name}"`, true);
+}
+
+/** Deletes one connection, with an Undo toast. */
+export function deleteConnection(id: Slug): void {
+  const st = editor().getState();
+  const wfId = currentWorkflow(st);
+  st.edit((d) => {
+    const wf = wfOf(d, wfId);
+    if (wf) removeConnection(wf, id);
+  });
+  if (st.ui.selection?.id === id) st.select(null);
+  st.toast('Deleted the connection', true);
 }
 
 /** Deletes the selection, with an Undo toast. */
 export function deleteSelection(): void {
-  const st = editor().getState();
-  const sel = st.ui.selection;
+  const sel = editor().getState().ui.selection;
   if (!sel) return;
-  const wfId = currentWorkflow(st);
-  if (sel.kind === 'step') {
-    const s = stepOf(st.doc, wfId, sel.id);
-    st.edit((d) => removeStep(d, wfId, sel.id));
-    st.select(null);
-    st.toast(`Deleted ${s ? `${STEP[s.kind].word.toLowerCase()} "${s.name}"` : 'block'}`, true);
-  } else {
-    st.edit((d) => {
-      const wf = wfOf(d, wfId);
-      if (wf) removeConnection(wf, sel.id);
-    });
-    st.select(null);
-    st.toast('Deleted the connection', true);
-  }
+  if (sel.kind === 'step') deleteStep(sel.id);
+  else deleteConnection(sel.id);
 }
+
+/** Copy: the block into the canvas clipboard. */
+export function copyStep(id: Slug): void {
+  const st = editor().getState();
+  const wfId = currentWorkflow(st);
+  const wf = wfOf(st.doc, wfId);
+  const s = wf?.steps.find((x) => x.id === id);
+  if (!wf || !s) return;
+  clipboard.clip = copySteps(wf, [id], shown());
+  clipboard.from = wfId;
+  clipboard.pastes = 0;
+  st.toast(`Copied "${s.name}". Paste with ${MOD}V.`);
+}
+
+/** Paste: the clipboard at the pointer (or next to the selection), selected. */
+export function paste(at?: { x: number; y: number }): void {
+  const clip = clipboard.clip;
+  const st = editor().getState();
+  if (!clip) return st.toast('Nothing copied yet: select a block and press ' + MOD + 'C.');
+  const wfId = currentWorkflow(st);
+  clipboard.pastes++;
+  const first = Object.values(clip.positions)[0];
+  const spot = at ?? (first && clipboard.from === wfId ? freeSpot({ x: first.x + 24 * clipboard.pastes, y: first.y + 40 * clipboard.pastes }) : placeFor(wfId));
+  let r: { ids: Slug[]; skipped: string[] } = { ids: [], skipped: [] };
+  st.edit((d) => {
+    const wf = wfOf(d, wfId);
+    if (wf) keepPositions(wf, shown());
+    r = pasteSteps(d, wfId, clip, spot);
+  });
+  if (r.ids[0]) land(wfId, r.ids[0]);
+  if (r.skipped.length) st.toast(`Left out ${r.skipped.map((n) => `"${n}"`).join(', ')}: a workflow starts at one Trigger and cannot run itself.`);
+}
+
+/** Duplicate: a copy of the block just below it, selected. */
+export function duplicate(id: Slug): void {
+  const st = editor().getState();
+  const wfId = currentWorkflow(st);
+  const wf = wfOf(st.doc, wfId);
+  const s = wf?.steps.find((x) => x.id === id);
+  const p = shown()[id];
+  if (!wf || !s || !p) return;
+  if (s.kind === 'trigger') return st.toast('A workflow starts at one Trigger, so it cannot be duplicated.');
+  const clip = copySteps(wf, [id], shown());
+  let r: { ids: Slug[]; skipped: string[] } = { ids: [], skipped: [] };
+  st.edit((d) => {
+    const w = wfOf(d, wfId);
+    if (w) keepPositions(w, shown());
+    r = pasteSteps(d, wfId, clip, freeSpot({ x: p.x, y: p.y + sizeOf(id).height + 32 }, sizeOf(id).height));
+  });
+  if (r.ids[0]) land(wfId, r.ids[0]);
+}
+
+export const MOD = typeof navigator !== 'undefined' && navigator.platform.toLowerCase().includes('mac') ? '⌘' : 'Ctrl+';
 
 /** Opens a nested workflow on the canvas; `via` is the path to its parent (breadcrumb). */
 export function enterWorkflow(id: Slug, via?: Slug[]): void {

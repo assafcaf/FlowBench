@@ -10,7 +10,7 @@ import { libraryRows } from '../../src/library/LibraryList';
 import { createEditor, currentWorkflow, HISTORY_MAX, installEditor } from '../../src/store/editor';
 import { addStep, addWorkflow, nestedPorts, removeStep, renameEntity, slugify, portify, trailTo, usagesOf, wfOf, workflowPortsStale } from '../../src/store/ops';
 import { exampleDoc } from '../../src/store/persist';
-import { href, parseRoute } from '../../src/store/route';
+import { href, hrefWith, parseLocation, parseRoute, parseSelection, setProjectScope } from '../../src/store/route';
 import { pickOptions } from '../../src/ui/Picker';
 import { createDiagFeed, diagnose, forStep } from '../../src/validate/diagnostics';
 import { applyFix, fixLabel } from '../../src/validate/fixes';
@@ -81,10 +81,56 @@ describe('store: doc, history, ui', () => {
 
 describe('routes', () => {
   it('parses and formats every screen', () => {
-    for (const h of ['#/workflow/build', '#/library/skills', '#/library/agent/planner', '#/library/agent/planner/edit', '#/compile', '#/export'])
+    for (const h of ['#/workflow/build', '#/library/skills', '#/library/agent/planner', '#/library/agent/planner/edit', '#/compile', '#/dress'])
       expect(href(parseRoute(h))).toBe(h);
-    expect(parseRoute('')).toEqual({ screen: 'workflow' });
+    // Dress is #/dress (sidebar word = title = route); the old #/export still opens it.
+    expect(parseRoute('#/export')).toEqual({ screen: 'export' });
+    // A hash nothing answers is a not-found page, not another page under the wrong URL.
+    expect(parseRoute('#/workflows')).toEqual({ screen: 'notfound', path: 'workflows' });
+    expect(href(parseRoute('#/workflows'))).toBe('#/workflows');
+    // The landing page is the project's home.
+    expect(parseRoute('')).toEqual({ screen: 'home' });
     expect(parseRoute('#/library/nope')).toEqual({ screen: 'library', tab: 'agent' });
+    // The old Project page was the project's settings.
+    expect(parseRoute('#/project')).toEqual({ screen: 'project' });
+  });
+
+  it('scopes every project page under #/p/<project>; the unscoped forms still parse', () => {
+    const scoped = ['#/p/ship', '#/p/ship/workflow/ship/build', '#/p/ship/library/skills', '#/p/ship/library/agent/planner', '#/p/ship/compile', '#/p/ship/dress', '#/p/ship/settings', '#/p/ship/versions', '#/p/ship/versions/3', '#/p/ship/versions/3/vs/1'];
+    for (const h of scoped) {
+      const { project, route } = parseLocation(h);
+      expect(project).toBe('ship');
+      expect(href(route, 'ship')).toBe(h);
+    }
+    expect(parseLocation('#/p/data/settings').route).toEqual({ screen: 'project' });
+    // Outside a project, settings are the Assistant's; Projects is not in a project either.
+    expect(parseLocation('#/settings')).toEqual({ project: null, route: { screen: 'settings' } });
+    expect(href({ screen: 'settings' }, 'ship')).toBe('#/settings');
+    expect(href({ screen: 'projects' }, 'ship')).toBe('#/projects');
+    expect(parseLocation('#/p/ship/versions/3/vs/1').route).toEqual({ screen: 'version', n: 3, vs: 1 });
+    expect(parseLocation('#/p/ship/versions/latest').route.screen).toBe('notfound');
+    // Not-found inside a project keeps the project.
+    expect(parseLocation('#/p/ship/nope').route).toEqual({ screen: 'notfound', path: 'nope', scoped: true });
+    expect(href(parseLocation('#/p/ship/nope').route, 'ship')).toBe('#/p/ship/nope');
+    // A compiled file's address survives, with or without a target.
+    expect(parseLocation('#/p/ship/compile/codex/AGENTS.md').route).toEqual({ screen: 'compile', target: 'codex', file: 'AGENTS.md' });
+    for (const h of ['#/p/ship/compile/.claude/agents/planner.md', '#/p/ship/compile/codex/AGENTS.md']) expect(href(parseLocation(h).route, 'ship')).toBe(h);
+    // A selection rides on the workflow's address and does not change the route.
+    expect(parseLocation('#/p/ship/workflow/ship/build/step/implement').route).toEqual({ screen: 'workflow', workflow: 'build', via: ['ship'] });
+    expect(parseSelection('#/p/ship/workflow/ship/build/step/implement')).toEqual({ kind: 'step', id: 'implement' });
+    expect(parseSelection('#/p/ship/workflow/ship/wire/r3')).toEqual({ kind: 'connection', id: 'r3' });
+    expect(parseSelection('#/p/ship/workflow/ship')).toBeNull();
+    expect(hrefWith({ screen: 'workflow', workflow: 'ship' }, { kind: 'connection', id: 'r3' }, 'ship')).toBe('#/p/ship/workflow/ship/wire/r3');
+    // An old link means the open project: written for it once a scope is known.
+    expect(parseLocation('#/workflow/build')).toEqual({ project: null, route: { screen: 'workflow', workflow: 'build' } });
+    setProjectScope(() => 'p1');
+    try {
+      expect(href(parseRoute('#/workflow/build'))).toBe('#/p/p1/workflow/build');
+      expect(href(parseRoute('#/project'))).toBe('#/p/p1/settings');
+      expect(href(parseRoute(''))).toBe('#/p/p1');
+    } finally {
+      setProjectScope(() => '');
+    }
   });
 });
 
@@ -99,13 +145,15 @@ describe('canvas: derived nodes and edges', () => {
     expect(plan.outputs.map((p) => p.name)).toEqual(['plan', 'tasks']);
   });
 
-  it('typed wires carry the artifact; after wires use node-level handles; loops run over the row', () => {
+  it('typed wires carry the artifact; an After within one column is a vertical link; loops run over the row', () => {
     const { edges, nodes } = buildFlow(doc, 'ship', []);
     const tasks = edges.find((e) => e.data!.conn.from.port === 'tasks')!;
     expect(tasks.data!.artifact).toBe('task-list');
     expect(tasks.sourceHandle).toBe('out:tasks');
     const after = edges.find((e) => e.data!.kind === 'after')!;
-    expect([after.sourceHandle, after.targetHandle]).toEqual(['ctl-out', 'ctl-in']);
+    // Summarize waits under Approve change in one column: the After runs straight up between them
+    expect([after.sourceHandle, after.targetHandle]).toEqual(['ctl-out-t', 'ctl-in-b']);
+    expect(after.data!.vertical).toBe(true);
     const loop = edges.find((e) => e.data!.kind === 'loop')!;
     const top = Math.min(...nodes.map((n) => n.position.y));
     expect(loop.data!.around).toBeLessThan(top);
@@ -114,8 +162,10 @@ describe('canvas: derived nodes and edges', () => {
   it('a dispatch receiver is a stack; a backward message runs under the row', () => {
     const { nodes, edges } = buildFlow(doc, 'build', []);
     expect(nodes.find((n) => n.id === 'implement')!.data.stack).toEqual({ parallel: 3, forEach: 'tasks' });
-    // pad-like's note goes forward (Write tests → Implement): it needs no detour
-    expect(edges.find((e) => e.data!.kind === 'message')!.data!.around).toBeUndefined();
+    // pad-like's note joins two blocks of one column (Write tests under Implement): it runs round
+    // under them, never through a card
+    const note = edges.find((e) => e.data!.kind === 'message')!.data!.around!;
+    expect(note).toBeGreaterThan(Math.max(...nodes.map((n) => n.position.y)));
     // a backward message (Implement → Write tests) runs under the row
     const d = structuredClone(doc);
     const b = wfOf(d, 'build')!;
@@ -257,6 +307,15 @@ describe('picker', () => {
     expect(opts.find((o) => o.value === 'planner')!.chosen).toBe(true);
     expect(pickOptions(doc, 'ship', { kind: 'workflow' }).map((o) => o.value)).toEqual(['build']);
     expect(pickOptions(doc, 'ship', { kind: 'step', steps: ['approve-spec'] })[0]).toMatchObject({ label: 'Approve spec', group: 'This workflow' });
+  });
+
+  it('picking an agent for a step: takes → gives per agent, the current one first and marked', () => {
+    const opts = pickOptions(doc, 'ship', { kind: 'agent' }, '', 'plan');
+    expect(opts[0]).toMatchObject({ value: 'planner', current: true, chosen: false });
+    expect(opts[0]!.takes).toContain('spec');
+    const writer = opts.find((o) => o.value === 'spec-writer')!;
+    expect(writer.gives).toEqual(['spec']);
+    expect(writer.fits).toBe(false);
   });
 });
 

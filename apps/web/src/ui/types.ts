@@ -1,11 +1,16 @@
 /** One glyph + hue per entity type and block kind (docs/03-product-design.md §4.2). The hue is a
- *  CSS token and only ever colours the glyph; text stays --fg. */
+ *  CSS token and only ever colours the glyph; text stays --fg. No glyph appears twice across
+ *  ENTITY, STEP and ICON (ui/icons.ts); every `word` is singular (test/ui/glyphs.test.ts). */
 import type { ConnectionKind, StepKind } from '@flowbench/schema';
+import { glyphMark } from './glyph';
+import { STEP_DRAW, TYPE_DRAW } from './iconset';
 
 export type EntityKind = 'agent' | 'skill' | 'rule' | 'artifact' | 'script';
 export type RefKind = EntityKind | 'workflow' | 'step';
 
 export interface TypeMeta {
+  /** @deprecated Draw <TypeIcon kind> instead. Renders as the SVG icon when used as a JSX child
+   *  (ui/glyph.ts) and stringifies to the old glyph for legacy text. */
   glyph: string;
   hue: string;
   word: string;
@@ -13,12 +18,12 @@ export interface TypeMeta {
 }
 
 export const ENTITY: Record<EntityKind | 'workflow', TypeMeta> = {
-  agent: { glyph: '◉', hue: 'var(--t-agent)', word: 'Agent', plural: 'Agents' },
-  skill: { glyph: '✦', hue: 'var(--t-skill)', word: 'Skill', plural: 'Skills' },
-  rule: { glyph: '§', hue: 'var(--t-rules)', word: 'Rules', plural: 'Rules' },
-  artifact: { glyph: '▤', hue: 'var(--t-artifact)', word: 'Artifact type', plural: 'Artifact types' },
-  script: { glyph: '›_', hue: 'var(--t-script)', word: 'Script', plural: 'Scripts' },
-  workflow: { glyph: '⧉', hue: 'var(--t-workflow)', word: 'Workflow', plural: 'Workflows' },
+  agent: { glyph: glyphMark('◉', TYPE_DRAW.agent, 'fb-icon fb-ticon'), hue: 'var(--t-agent)', word: 'Agent', plural: 'Agents' },
+  skill: { glyph: glyphMark('✦', TYPE_DRAW.skill, 'fb-icon fb-ticon'), hue: 'var(--t-skill)', word: 'Skill', plural: 'Skills' },
+  rule: { glyph: glyphMark('§', TYPE_DRAW.rule, 'fb-icon fb-ticon'), hue: 'var(--t-rules)', word: 'Rule', plural: 'Rules' },
+  artifact: { glyph: glyphMark('▤', TYPE_DRAW.artifact, 'fb-icon fb-ticon'), hue: 'var(--t-artifact)', word: 'Artifact type', plural: 'Artifact types' },
+  script: { glyph: glyphMark('›_', TYPE_DRAW.script, 'fb-icon fb-ticon'), hue: 'var(--t-script)', word: 'Script', plural: 'Scripts' },
+  workflow: { glyph: glyphMark('⧉', TYPE_DRAW.workflow, 'fb-icon fb-ticon'), hue: 'var(--t-workflow)', word: 'Workflow', plural: 'Workflows' },
 };
 
 /** Library collection key per entity kind. */
@@ -31,13 +36,16 @@ export const COLLECTION = {
 } as const satisfies Record<EntityKind, string>;
 
 export const STEP: Record<StepKind, TypeMeta> = {
-  trigger: { glyph: '▶', hue: 'var(--t-trigger)', word: 'Trigger', plural: 'Triggers' },
-  agent: { glyph: '◉', hue: 'var(--t-agent)', word: 'Agent step', plural: 'Agent steps' },
-  script: { glyph: '›_', hue: 'var(--t-script)', word: 'Script', plural: 'Scripts' },
-  check: { glyph: '›?', hue: 'var(--t-script)', word: 'Script · pass/fail', plural: 'Scripts · pass/fail' },
-  gate: { glyph: '◆', hue: 'var(--t-gate)', word: 'Gate', plural: 'Gates' },
-  workflow: { glyph: '⧉', hue: 'var(--t-workflow)', word: 'Workflow', plural: 'Workflows' },
-  end: { glyph: '■', hue: 'var(--t-end)', word: 'End', plural: 'Ends' },
+  trigger: { glyph: glyphMark('▶', STEP_DRAW.trigger, 'fb-icon fb-ticon'), hue: 'var(--t-trigger)', word: 'Trigger', plural: 'Triggers' },
+  // A block that uses an agent: the agent's hue in a frame (◎), never the bare Library glyph.
+  agent: { glyph: glyphMark('◎', STEP_DRAW.agent, 'fb-icon fb-ticon'), hue: 'var(--t-agent)', word: 'Agent step', plural: 'Agent steps' },
+  // A block that runs a Library script (›_): a shell prompt; pass/fail reads its exit code ($?).
+  script: { glyph: glyphMark('$_', STEP_DRAW.script, 'fb-icon fb-ticon'), hue: 'var(--t-script)', word: 'Script', plural: 'Scripts' },
+  check: { glyph: glyphMark('$?', STEP_DRAW.check, 'fb-icon fb-ticon'), hue: 'var(--t-script)', word: 'Script · pass/fail', plural: 'Scripts · pass/fail' },
+  gate: { glyph: glyphMark('◆', STEP_DRAW.gate, 'fb-icon fb-ticon'), hue: 'var(--t-gate)', word: 'Gate', plural: 'Gates' },
+  // A workflow used as a block (glossary: Sub-workflow); ⧉ stays the workflow itself.
+  workflow: { glyph: glyphMark('⊞', STEP_DRAW.workflow, 'fb-icon fb-ticon'), hue: 'var(--t-workflow)', word: 'Sub-workflow', plural: 'Sub-workflows' },
+  end: { glyph: glyphMark('■', STEP_DRAW.end, 'fb-icon fb-ticon'), hue: 'var(--t-end)', word: 'End', plural: 'Ends' },
 };
 
 /** Palette order (§3.2). */

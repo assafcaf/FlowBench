@@ -1,27 +1,28 @@
-/** Shell (docs/03 §3): left sidebar (Library, Workflows, Compile, Dress), page header with the
- *  workflow name, status pill and one primary button, the content, picker and toast. */
-import type { ReactNode } from 'react';
+/** Shell (docs/03 §3): the sidebar (one row per place: the project switcher, Home, Library, the
+ *  workflow tree, Compile, Dress, Settings; Preferences and Collapse at the foot), the page header
+ *  (PageHeader: the one owner of project state), the content, picker and toast.
+ *  The sidebar is the icon rail on a workflow (the canvas gets the room) and in a narrow window
+ *  (below 900 CSS px, so 400% zoom keeps the page); Expand opens it there until you leave. Pages
+ *  outside a project (Projects, Assistant settings) show no project places, only the way back. */
+import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
-import { currentWorkflow, editor, useEditor } from '../store/editor';
-import { wfOf } from '../store/ops';
-import { exampleDoc, readFile, saveFile } from '../store/persist';
-import { createProject } from '../store/projects';
+import { editor, useEditor } from '../store/editor';
 import { ProjectSwitcher } from './ProjectSwitcher';
-import { DraftBar, EditControls } from '../claude/draft';
-import { href, workflowHref } from '../store/route';
-import { Button } from '../ui/controls';
+import { href, inProject } from '../store/route';
 import { Picker } from '../ui/Picker';
-import { ENTITY } from '../ui/types';
-import { errorsOf, useDiagnostics } from '../validate/diagnostics';
-import { StatusPill } from '../validate/StatusPill';
-import { ClaudePanel, ClaudeToggle } from '../claude/ClaudePanel';
+import { Icon } from '../ui/Icon';
+import type { IconName } from '../ui/icons';
+import { ClaudePanel } from '../claude/ClaudePanel';
 import { useChat } from '../claude/chat';
-import { layoutStore, useLayout } from './layout';
+import { PageHeader } from './PageHeader';
 import { RailTip, WorkflowFlyout, WorkflowTreeGroup } from './WorkflowNav';
+import './shell.css';
 
 type Theme = 'system' | 'light' | 'dark';
 const THEME_KEY = 'flowbench.theme';
 const RAIL_KEY = 'flowbench.rail';
+/** Below this window width (CSS px) the sidebar is the rail on every page (WCAG reflow at 400%). */
+const NARROW = 900;
 
 function readPref(key: string): string | null {
   try {
@@ -44,101 +45,110 @@ export function applyTheme(t: Theme) {
   else document.documentElement.dataset.theme = t;
 }
 
-function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => void }) {
-  const doc = useEditor((s) => s.doc);
-  const route = useEditor((s) => s.route);
-  const nav = useRef<HTMLElement>(null);
+/** The sidebar foot's Preferences: this browser's theme and the Assistant's settings (yours, not
+ *  the project's; the project's settings have their own row). Drawn fixed beside its button so the
+ *  sidebar's scroll box never clips it. */
+function PreferencesMenu({ rail, tip }: { rail: boolean; tip: (label: string) => Record<string, string> }) {
   const [theme, setTheme] = useState<Theme>(() => (readPref(THEME_KEY) as Theme) || 'system');
-  const file = useRef<HTMLInputElement>(null);
+  const [at, setAt] = useState<CSSProperties | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const route = useEditor((s) => s.route);
+  const open = at !== null;
   useEffect(() => {
     applyTheme(theme);
     writePref(THEME_KEY, theme === 'system' ? null : theme);
   }, [theme]);
-  const on = (s: string) => route.screen === s || (s === 'library' && route.screen === 'entity');
-  // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
-  const tip = (label: string) => (rail ? { 'data-tip': label, 'aria-label': label } : { title: label });
+  useEffect(() => setAt(null), [route]);
+  useEffect(() => {
+    if (!open) return;
+    box.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
+    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && setAt(null);
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setAt(null);
+      btn.current?.focus();
+    };
+    document.addEventListener('pointerdown', away);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('pointerdown', away);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const toggle = () => {
+    if (open || !btn.current) return setAt(null);
+    const r = btn.current.getBoundingClientRect();
+    setAt(rail ? { left: r.right + 8, bottom: window.innerHeight - r.bottom } : { left: r.left, bottom: window.innerHeight - r.top + 6 });
+  };
+  return (
+    <div className="fb-smenu" ref={box}>
+      <button ref={btn} type="button" className={`x-item${route.screen === 'settings' ? ' is-on' : ''}`} aria-expanded={open} aria-haspopup="menu" onClick={toggle} {...tip('Preferences')}>
+        <Icon name="theme" className="x-g" />
+        <span className="x-t">Preferences</span>
+      </button>
+      {at ? (
+        <div className="x-pop" role="menu" aria-label="Preferences" style={at}>
+          <div className="x-row" role="group" aria-label="Theme">
+            <span className="x-l">Theme</span>
+            <span className="x-seg">
+              {(['system', 'light', 'dark'] as const).map((t) => (
+                <button key={t} type="button" role="menuitemradio" aria-checked={theme === t} className={theme === t ? 'is-on' : undefined} onClick={() => setTheme(t)}>
+                  {t === 'system' ? 'Auto' : t === 'light' ? 'Light' : 'Dark'}
+                </button>
+              ))}
+            </span>
+          </div>
+          <a role="menuitem" className="x-link" href={href({ screen: 'settings' })}>
+            Assistant settings
+          </a>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
-  const item = (key: string, label: string, glyph: string, link: string, hue?: string, extra?: ReactNode) => (
+function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => void }) {
+  const route = useEditor((s) => s.route);
+  const name = useEditor((s) => (s.draft ? s.draft.base : s.doc).harness.name);
+  const nav = useRef<HTMLElement>(null);
+  // One row per place; Versions sit under Project settings (as the header's crumb says).
+  const on = (s: string) =>
+    route.screen === s || (s === 'library' && route.screen === 'entity') || (s === 'project' && (route.screen === 'versions' || route.screen === 'version'));
+  const scoped = inProject(route);
+  // Folded to icons, each icon names itself in a tooltip on hover and focus (RailTip).
+  const tip = (label: string): Record<string, string> => (rail ? { 'data-tip': label, 'aria-label': label } : {});
+
+  const item = (key: string, label: string, icon: IconName, link: string) => (
     <a key={key} href={link} className={`x-item${on(key) ? ' is-on' : ''}`} {...tip(label)} aria-current={on(key) ? 'page' : undefined}>
-      <span className="x-g" style={hue ? { color: hue } : undefined} aria-hidden>
-        {glyph}
-      </span>
+      <Icon name={icon} className="x-g" />
       <span className="x-t">{label}</span>
-      {extra}
     </a>
   );
 
   return (
-    <nav ref={nav} className={`fb-side${rail ? ' is-rail' : ''}`} aria-label="Main">
-      <a className="x-logo" href={workflowHref(doc.root)} {...tip('FlowBench · open the root workflow')}>
-        <span className="x-mark" aria-hidden>
-          ⧉
-        </span>
-        <span className="x-t">FlowBench</span>
-      </a>
+    <nav ref={nav} className={`fb-side fb-sb${rail ? ' is-rail' : ''}`} aria-label="Main">
       <ProjectSwitcher rail={rail} />
-      <div className="x-group">
-        {item('project', 'Project', '▣', href({ screen: 'project' }))}
-        {item('library', 'Library', ENTITY.agent.glyph, href({ screen: 'library', tab: 'agent' }), ENTITY.agent.hue)}
-      </div>
-      {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
-      <div className="x-group">
-        {item('compile', 'Compile', '⚙', href({ screen: 'compile' }))}
-        {item('export', 'Dress', '⇪', href({ screen: 'export' }))}
-      </div>
+      {scoped ? (
+        <>
+          <div className="x-group">
+            {item('home', 'Home', 'project', href({ screen: 'home' }))}
+            {item('library', 'Library', 'library', href({ screen: 'library', tab: 'agent' }))}
+          </div>
+          {rail ? <WorkflowFlyout /> : <WorkflowTreeGroup />}
+          <div className="x-group">
+            {item('compile', 'Compile', 'compile', href({ screen: 'compile' }))}
+            {item('export', 'Dress', 'dress', href({ screen: 'export' }))}
+            {item('project', 'Project settings', 'settings', href({ screen: 'project' }))}
+          </div>
+        </>
+      ) : (
+        <div className="x-group">{item('back', name, 'project', href({ screen: 'home' }))}</div>
+      )}
       <div className="x-foot">
-        <input
-          ref={file}
-          type="file"
-          accept=".json,application/json"
-          hidden
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (!f) return;
-            const r = await readFile(f);
-            const st = editor().getState();
-            if (!r.ok) return st.toast(r.message);
-            if (st.draft) return st.toast('Update or Discard the open draft first.');
-            createProject(r.doc.harness?.name || f.name.replace(/\..*$/, ''), r.doc);
-            st.navigate({ screen: 'workflow', workflow: r.doc.root });
-            st.toast(`Opened ${f.name} as a new project${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`);
-          }}
-        />
-        <button type="button" className="x-item" onClick={() => file.current?.click()} {...tip('Open a workflow .json as a new project')}>
-          <span className="x-g" aria-hidden>↥</span>
-          <span className="x-t">Open…</span>
-        </button>
-        <button type="button" className="x-item" onClick={() => saveFile(editor().getState().doc)} {...tip('Save the workflow as .json (Ctrl+S)')}>
-          <span className="x-g" aria-hidden>↧</span>
-          <span className="x-t">Save .json</span>
-        </button>
-        <button
-          type="button"
-          className="x-item"
-          {...tip('Open the PAD-like example as a new project')}
-          onClick={() => {
-            const st = editor().getState();
-            if (st.draft) return st.toast('Update or Discard the open draft first.');
-            const d = exampleDoc();
-            createProject(d.harness.name, d);
-            st.navigate({ screen: 'workflow', workflow: d.root });
-            st.toast('Opened the example as a new project');
-          }}
-        >
-          <span className="x-g" aria-hidden>↺</span>
-          <span className="x-t">Load example</span>
-        </button>
-        <button type="button" className="x-item" onClick={() => setTheme(theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system')} {...tip(`Theme: ${theme}`)}>
-          <span className="x-g" aria-hidden>
-            {theme === 'dark' ? '☾' : theme === 'light' ? '☀' : '◐'}
-          </span>
-          <span className="x-t">Theme: {theme}</span>
-        </button>
+        <PreferencesMenu rail={rail} tip={tip} />
         <button type="button" className="x-item" onClick={() => setRail(!rail)} {...tip(rail ? 'Expand the sidebar' : 'Collapse the sidebar')}>
-          <span className="x-g" aria-hidden>
-            {rail ? '»' : '«'}
-          </span>
+          <Icon name={rail ? 'expand' : 'collapse'} className="x-g" />
           <span className="x-t">Collapse</span>
         </button>
       </div>
@@ -147,91 +157,29 @@ function Sidebar({ rail, setRail }: { rail: boolean; setRail: (v: boolean) => vo
   );
 }
 
-function Header() {
-  const route = useEditor((s) => s.route);
-  const doc = useEditor((s) => s.doc);
-  const wfId = useEditor(currentWorkflow);
-  const drafting = useEditor((s) => !!s.draft);
-  const errs = errorsOf(useDiagnostics()).length;
-  let title: ReactNode;
-  let sub: ReactNode = null;
-  if (route.screen === 'workflow') {
-    const wf = wfOf(doc, wfId);
-    title = wf?.name ?? wfId;
-    sub = (
-      <span className="x-sub">
-        <code>{doc.harness.name}</code> v{doc.harness.version}
-      </span>
-    );
-  } else if (route.screen === 'library') title = 'Library';
-  else if (route.screen === 'entity')
-    title = (
-      <span className="fb-hcrumbs">
-        <a href={href({ screen: 'library', tab: route.kind })}>Library</a>
-        <span aria-hidden>›</span>
-        <a href={href({ screen: 'library', tab: route.kind })}>{ENTITY[route.kind].plural}</a>
-        <span aria-hidden>›</span>
-        <span>{route.name}</span>
-      </span>
-    );
-  else if (route.screen === 'compile') title = 'Compile preview';
-  else if (route.screen === 'settings') title = 'Settings · Agent';
-  else if (route.screen === 'project') title = 'Project';
-  else if (route.screen === 'projects') title = 'Projects';
-  else title = 'Download or dress a repo';
-  return (
-    <header className="fb-head">
-      <div className="x-title">
-        <h1>{title}</h1>
-        {sub}
-      </div>
-      <div className="x-acts">
-        <StatusPill />
-        {route.screen === 'workflow' ? <PanelToggles /> : null}
-        <ClaudeToggle />
-        <EditControls />
-        {route.screen !== 'compile' && route.screen !== 'export' ? (
-          <Button kind={drafting ? undefined : 'primary'} disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'compile' }))} title={errs ? 'Fix the errors first: compile stays off while there are errors' : 'Preview the files this compiles to'}>
-            Compile
-          </Button>
-        ) : route.screen === 'compile' ? (
-          <Button kind="primary" disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'export' }))}>
-            Download or dress
-          </Button>
-        ) : null}
-      </div>
-    </header>
-  );
-}
-
-/** Show or hide the Blocks palette and the Inspector beside the canvas. */
-function PanelToggles() {
-  const palette = useLayout((s) => s.palette);
-  const inspector = useLayout((s) => s.inspector);
-  return (
-    <div className="fb-undo">
-      <button type="button" className={`fb-btn is-quiet is-small${palette ? ' is-on' : ''}`} aria-pressed={palette} onClick={() => layoutStore.getState().toggle('palette')} title={palette ? 'Hide the Blocks panel' : 'Show the Blocks panel'} aria-label="Blocks panel">
-        ◧
-      </button>
-      <button type="button" className={`fb-btn is-quiet is-small${inspector ? ' is-on' : ''}`} aria-pressed={inspector} onClick={() => layoutStore.getState().toggle('inspector')} title={inspector ? 'Hide the Inspector' : 'Show the Inspector'} aria-label="Inspector">
-        ◨
-      </button>
-    </div>
-  );
-}
-
 function ToastView() {
   const t = useEditor((s) => s.ui.toast);
   useEffect(() => {
     if (!t) return;
-    const h = setTimeout(() => editor().getState().setUi({ toast: null }), 5000);
+    // A toast with Undo stays longer: there is something to take back.
+    const h = setTimeout(() => editor().getState().setUi({ toast: null }), t.undo || t.action ? 10000 : 5000);
     return () => clearTimeout(h);
   }, [t]);
   if (!t) return null;
   return (
     <div className="fb-toast" role="status">
       <span>{t.text}</span>
-      {t.undo ? (
+      {t.action ? (
+        <button
+          type="button"
+          onClick={() => {
+            editor().getState().setUi({ toast: null });
+            t.action!.run();
+          }}
+        >
+          {t.action.label}
+        </button>
+      ) : t.undo ? (
         <button
           type="button"
           onClick={() => {
@@ -243,17 +191,35 @@ function ToastView() {
         </button>
       ) : null}
       <button type="button" aria-label="Dismiss" onClick={() => editor().getState().setUi({ toast: null })}>
-        ✕
+        <Icon name="close" size={14} />
       </button>
     </div>
   );
 }
 
+/** True while the window is narrower than NARROW CSS px (400% zoom of a 1280 window is 320). */
+const narrowQuery = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia(`(max-width: ${NARROW - 0.02}px)`) : null);
+function useNarrow(): boolean {
+  const [narrow, setNarrow] = useState(() => !!narrowQuery()?.matches);
+  useEffect(() => {
+    const q = narrowQuery();
+    if (!q) return;
+    const on = () => setNarrow(q.matches);
+    q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  }, []);
+  return narrow;
+}
+
 export function AppShell({ children }: { children: ReactNode }) {
   const screen = useEditor((s) => s.route.screen);
   const [pref, setPref] = useState<string | null>(() => readPref(RAIL_KEY));
-  // The canvas wants the room: the sidebar folds to icons there unless the user expanded it.
-  const rail = pref === null ? screen === 'workflow' : pref === 'rail';
+  const narrow = useNarrow();
+  // A workflow and a narrow window fold the sidebar; Expand opens it there until the page changes.
+  const [opened, setOpened] = useState(false);
+  useEffect(() => setOpened(false), [screen, narrow]);
+  const forced = screen === 'workflow' || narrow;
+  const rail = forced ? !opened : pref === 'rail';
   const claude = useChat((s) => s.open);
   const full = useChat((s) => s.full) && claude;
   return (
@@ -261,14 +227,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Sidebar
         rail={rail}
         setRail={(v) => {
+          if (forced) return setOpened(!v);
           const p = v ? 'rail' : 'open';
           setPref(p);
           writePref(RAIL_KEY, p);
         }}
       />
       <div className="fb-col">
-        <Header />
-        <DraftBar />
+        <PageHeader />
         <main className="fb-content">{children}</main>
       </div>
       {claude ? <ClaudePanel /> : null}

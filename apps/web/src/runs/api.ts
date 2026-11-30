@@ -111,6 +111,34 @@ export interface Lane {
   tools?: number;
   result?: string; // "DONE wrote x", "Passed", "Failed · exit=1"
   tally?: Tally;
+  parent?: string; // the lane of the agent that started it (a copy's agents sit under its runner)
+  copy?: string; // the copy of a nested workflow it works in ("3", "3-2")
+}
+
+/** One copy of a nested workflow that a block runs once per item (studio runs/types.ts, docs/runs-copies.md). */
+export interface CopyRow {
+  id: string; // "3"; a copy a copy started: "3-2"
+  label: string; // the item's own id ("T3"), else the copy number
+  title?: string; // the rest of the item's line
+  item?: string;
+  status?: StepStatus;
+  startedAt?: string;
+  endedAt?: string;
+  steps: StepRow[]; // the nested workflow's rows for this copy, keyed as if it ran alone
+  copies?: CopySet[];
+}
+
+export interface CopyPass {
+  n: number;
+  startedAt?: string;
+  copies: CopyRow[];
+}
+
+/** The copies of one block, each pass of it kept (a loop that runs the block again starts a pass). */
+export interface CopySet {
+  key: string; // the block's key
+  workflow: string;
+  passes: CopyPass[];
 }
 
 /** A count a step reports as it goes; `total` only when the tool said it. */
@@ -129,6 +157,7 @@ export interface RunView extends RunSummary {
   items: NeedsItem[]; // newest first, open ones first
   files: Array<{ path: string; size: number; mtime: string }>; // under .work/runs/<runId>/, repo-relative
   lastEventAt?: string;
+  copies?: CopySet[]; // blocks that ran a nested workflow once per item
 }
 
 export interface TranscriptLine {
@@ -224,7 +253,7 @@ export type RunEvent =
   | { type: 'line'; rid: string; line: TranscriptLine }
   | { type: 'talk'; rid: string; talk: Talk }
   | { type: 'talkline'; rid: string; tid: string; line: TalkLine }
-  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[] }
+  | { type: 'activity'; rid: string; steps: StepRow[]; lanes: Lane[]; copies?: CopySet[] }
   | { type: 'launch'; token: string; step: LaunchStep }
   | { type: 'removed'; rid: string };
 

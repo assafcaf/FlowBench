@@ -14,6 +14,7 @@ import { agentOf, type AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { inside, realPath } from '../paths.js';
 import { allLanes, diskLanes, endLanes, foldCall, readOutputs } from './activity.js';
+import { copiesOf, listItems, listOf } from './copies.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
 import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
@@ -210,6 +211,22 @@ const fbAt = (r: RunRecord): string => (r.dir && existsSync(r.dir) ? r.dir : r.f
  * Which of a step's outputs the run has written: a file in the run folder that exists, or a file
  * elsewhere changed since the run began (one that was there before is not this run's yet).
  */
+/** The items of a dispatched block's list as the run has it now (its own checkout first, then the repo). */
+export function listNow(r: Pick<RunRecord, 'folder' | 'dir' | 'runId'>, m: Manifest, blockKey: string): string[] | undefined {
+  const l = listOf(m, blockKey);
+  if (!l) return undefined;
+  const rel = l.path.replaceAll('{run}', r.runId);
+  for (const base of [r.folder, r.dir]) {
+    if (!base) continue;
+    try {
+      return listItems(readFileSync(join(base, rel), 'utf8'), l.re);
+    } catch {
+      /* not there */
+    }
+  }
+  return undefined;
+}
+
 export function withMade(r: Pick<RunRecord, 'folder' | 'dir' | 'startedAt'>, steps: StepRow[]): StepRow[] {
   const since = Date.parse(r.startedAt) - 1000;
   const written = (p: string): boolean => {
@@ -518,13 +535,14 @@ export function createRunManager(o: RunManagerOptions) {
     const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
     const le = lastEvent.get(rid);
     const steps = withMade(r, d.steps);
-    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
+    const copies = copiesOf(m, r.workflowId, disk.log, { runId: r.runId, items: (k) => listNow(r, m, k) });
+    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}) };
     views.set(rid, view);
     // What runs inside the steps changes without the summary changing: its own event.
-    const act = JSON.stringify([steps, lanes]);
+    const act = JSON.stringify([steps, lanes, copies]);
     if (lastActivity.get(rid) !== act) {
       lastActivity.set(rid, act);
-      send({ type: 'activity', rid, steps, lanes });
+      send({ type: 'activity', rid, steps, lanes, copies });
     }
     const key = JSON.stringify(summary);
     if (lastSent.get(rid) !== key) {
@@ -609,6 +627,9 @@ export function createRunManager(o: RunManagerOptions) {
         line(rid, { kind: 'notice', text: x.note });
         return;
       }
+      // A copy's runner names the skill it follows: its workflow, read once per turn.
+      let skills: Map<string, string> | undefined;
+      const wfOfSkill = (sk: string) => (skills ??= new Map((runManifest(r)?.workflows ?? []).map((w) => [w.skill, w.id]))).get(sk);
       const emit = (e: StudioEvent) => {
         lastEvent.set(rid, now());
         if (e.type === 'text') {
@@ -628,7 +649,7 @@ export function createRunManager(o: RunManagerOptions) {
           const x = rec(rid);
           x.lanes ??= [];
           if (e.status !== 'running') flushSub(e.id); // an agent that ends: its last words before its end
-          if (foldCall(x.lanes, e, now()) && !live.activity) {
+          if (foldCall(x.lanes, e, now(), { wfOfSkill }) && !live.activity) {
             live.activity = setTimeout(() => {
               live.activity = undefined;
               save(rec(rid));

@@ -518,7 +518,7 @@ class Orch {
       const o = O.conn(wf, disp.id);
       this.add(`1. ${fbc(`step $RUN ${this.key(s.id)} start`)}`, so());
       if (disp.forEach) {
-        this.add(`2. Read the items in ${pathsOf(m.outPaths(wf, disp.from.step, disp.forEach))}: ${itemsText(m, wf, disp)}. Number them 1, 2, … in file order. For each, dispatch the \`${runner}\` agent named \`${me}\` with the prompt \`Run $RUN. Skill: ${inner.skill}. Copy <n>. Item <n>: <the item>\`, at most ${disp.fanOut ?? 1} at once (one batch per message).`, o);
+        this.add(`2. Read the items in ${pathsOf(m.outPaths(wf, disp.from.step, disp.forEach))}: ${itemsText(m, wf, disp)}. Number them 1, 2, … in file order. For each, first ${fbc(`step $RUN ${this.key(s.id)}.<n> start "<the item>"`)} (the item's line as the list has it, so the run shows each copy by its item), then dispatch the \`${runner}\` agent named \`${me}\` with the prompt \`Run $RUN. Skill: ${inner.skill}. Copy <n>. Item <n>: <the item>\`, at most ${disp.fanOut ?? 1} at once (one batch per message).`, o);
       } else {
         this.add(`2. Dispatch the \`${runner}\` agent named \`${me}\` with the prompt \`Run $RUN. Skill: ${inner.skill}. Copy 1.\``, o);
       }

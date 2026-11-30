@@ -2,7 +2,7 @@
  * What runs inside a block, in words (docs/runs-activity.md). Pure: the selected block's
  * Activity list, the tile badge and the header facts read these.
  */
-import type { Lane, StepRow, Tally } from './api';
+import type { CopySet, Lane, StepRow, Tally } from './api';
 import { between, duration } from './words';
 
 /** A running lane with no sign of life for this long reads "quiet 4 min" (a heartbeat, not a spinner). */
@@ -75,14 +75,56 @@ export interface Voice {
   lines: number;
 }
 
-/** The orchestrator first, then each agent that said or did something, in the order they started. */
+/**
+ * The orchestrator first, then each agent that said or did something, in the order they started.
+ * An agent that started agents stays in the list (a copy's runner, a lead), so its agents have a place.
+ */
 export function voicesOf(lines: Array<{ lane?: string }>, lanes: Lane[] | undefined): Voice[] {
   const count = new Map<string, number>();
   for (const l of lines) count.set(l.lane ?? '', (count.get(l.lane ?? '') ?? 0) + 1);
-  const agents = (lanes ?? []).filter((l) => l.id.startsWith('a-') && (count.get(l.id) || l.state === 'running' || l.state === 'waiting'));
+  const all = (lanes ?? []).filter((l) => l.id.startsWith('a-'));
+  const keep = new Set(all.filter((l) => count.get(l.id) || l.state === 'running' || l.state === 'waiting').map((l) => l.id));
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const l of all) {
+      if (keep.has(l.id) && l.parent && !keep.has(l.parent) && all.some((x) => x.id === l.parent)) {
+        keep.add(l.parent);
+        grew = true;
+      }
+    }
+  }
+  const agents = all.filter((l) => keep.has(l.id));
   // Lines of a lane no longer listed (a replaced try) stay reachable.
   const gone = [...count.keys()].filter((k) => k && !agents.some((a) => a.id === k));
   return [{ id: '', lines: count.get('') ?? 0 }, ...agents.map((lane) => ({ id: lane.id, lane, lines: count.get(lane.id) ?? 0 })), ...gone.map((id) => ({ id, lines: count.get(id)! }))];
+}
+
+/** The agents an agent started, in the order they started. */
+export const kidsOf = (voices: Voice[], id: string): Voice[] => voices.filter((v) => v.lane?.parent === id);
+
+/** An agent the list shows at the top of a step: the orchestrator started it (or the one that did is not listed). */
+const isTop = (v: Voice, voices: Voice[]): boolean => !v.lane?.parent || !voices.some((x) => x.id === v.lane!.parent);
+
+/** The voices a voice leads to, at any depth: the path down to a picked agent opens. */
+export function holds(voices: Voice[], id: string, target: string): boolean {
+  if (id === target) return true;
+  return kidsOf(voices, id).some((k) => holds(voices, k.id, target));
+}
+
+const COPY_ID = /^\d+(?:-\d+)*$/;
+
+/** A copy's item as the run names it ("T3 Lists can be renamed"), for its runner and its agents. */
+export function copyName(l: Lane, copies: CopySet[] | undefined): string | undefined {
+  if (!l.copy) return undefined;
+  const wf = l.key.split('.')[0];
+  for (const set of copies ?? []) {
+    if (set.workflow !== wf) continue;
+    for (let i = set.passes.length - 1; i >= 0; i--) {
+      const c = set.passes[i]!.copies.find((x) => x.id === l.copy);
+      if (c) return c.title ? `${c.label} ${c.title}` : c.label;
+    }
+  }
+  return undefined;
 }
 
 /** The voice shown first: the one agent that is running; with several at once, their parent (the orchestrator). */
@@ -115,18 +157,39 @@ export interface VoiceGroup {
   voices: Voice[];
 }
 
-/** The step a lane works for: `<wf>.<step>` of an item or a check key. */
-export const stepKeyOf = (key: string): string => key.split('.').slice(0, 2).join('.');
+/** The step a lane works for: `<wf>.<step>` of an item or a check key; a copy's key without its copy id. */
+export const stepKeyOf = (key: string): string => {
+  const p = key.split('.');
+  return COPY_ID.test(p[1] ?? '') ? `${p[0]}.${p[2] ?? ''}` : p.slice(0, 2).join('.');
+};
+
+/** The step a top-level agent is listed under: a copy's runner under the block that started the copies. */
+function groupKeyOf(l: Lane, copies: CopySet[] | undefined): string {
+  if (l.copy) {
+    const set = copies?.find((s) => s.workflow === l.key.split('.')[0]);
+    if (set) return set.key;
+  }
+  return stepKeyOf(l.key);
+}
+
+/** How the tree names an agent a followed agent started: its step in the copy ("Write it"); the header says which agent. */
+export function kidName(l: Lane, steps: Array<{ key: string; name: string }>, parent?: Lane): string {
+  if (parent && l.key === parent.key) return l.title ?? l.who;
+  const p = l.key.split('.');
+  const step = COPY_ID.test(p[1] ?? '') ? p[2] : p[1];
+  const name = step ? steps.find((s) => s.key === `${p[0]}.${step}`)?.name : undefined;
+  return name ?? voiceName(l);
+}
 
 /**
  * The agents grouped by the step they work for, in the order the steps started: a fan-out is one
  * group of many items, not many chips side by side. Voices with no lane (a replaced try) go last.
  */
-export function voiceGroups(voices: Voice[], steps: Array<{ key: string; name: string }>): VoiceGroup[] {
+export function voiceGroups(voices: Voice[], steps: Array<{ key: string; name: string }>, copies?: CopySet[]): VoiceGroup[] {
   const groups: VoiceGroup[] = [];
   for (const v of voices) {
-    if (!v.id) continue;
-    const key = v.lane ? stepKeyOf(v.lane.key) : '';
+    if (!v.id || !isTop(v, voices)) continue;
+    const key = v.lane ? groupKeyOf(v.lane, copies) : '';
     let g = groups.find((x) => x.key === key);
     if (!g) {
       g = { key, name: key ? (steps.find((s) => s.key === key)?.name ?? key.split('.')[1]!) : 'Earlier tries', voices: [] };
@@ -136,7 +199,8 @@ export function voiceGroups(voices: Voice[], steps: Array<{ key: string; name: s
   }
   for (const g of groups) {
     const who = g.voices[0]?.lane?.who;
-    if (who && g.voices.every((v) => v.lane?.who === who)) g.who = who;
+    // Copies are named by their items, not by the runner they all share.
+    if (who && g.voices.every((v) => v.lane?.who === who && !v.lane.copy)) g.who = who;
   }
   return groups.sort((a, b) => Number(!a.key) - Number(!b.key));
 }

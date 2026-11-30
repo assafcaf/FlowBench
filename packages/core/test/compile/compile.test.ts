@@ -618,3 +618,24 @@ describe('gates write their wait (contract v5)', () => {
     }
   });
 });
+
+describe('copies of a nested workflow', () => {
+  // The build block runs once per task: one workflow-runner copy per item.
+  const f = load('pad-like/workflow.json') as unknown as { workflows: Array<{ id: string; connections: Array<Record<string, unknown>> }> };
+  const c = f.workflows.find((w) => w.id === 'ship')!.connections.find((x) => x.id === 'r6')!;
+  Object.assign(c, { kind: 'dispatch', forEach: 'tasks', fanOut: 3 });
+  const res = compile(f, opts);
+  const files = res.tree?.files ?? [];
+  it('compiles', () => expect(res.ok, JSON.stringify(res.diagnostics)).toBe(true));
+  it('marks each copy with its item before it starts it', () => {
+    const skill = file(files, 'payload/claude/skills/ship-run/SKILL.md').content;
+    expect(skill).toContain('`fb.sh step $RUN ship.build.<n> start "<the item>"`');
+    expect(skill).toContain('`Run $RUN. Skill: build-run. Copy <n>. Item <n>: <the item>`');
+  });
+  it('tells the runner to put its copy id in every key and every prompt', () => {
+    const runner = file(files, 'payload/claude/agents/workflow-runner.md').content;
+    expect(runner).toContain('`<workflow>.<step>` becomes `<workflow>.<copy>.<step>`');
+    expect(runner).toContain('`Run <run>. Copy <copy>.`');
+    expect(runner).toContain('`<copy>-<n>`');
+  });
+});

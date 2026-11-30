@@ -318,7 +318,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       />
       <TabPanel id="fb-run" value={tab} className="fb-rpanel">
         {tab === 'transcript' ? (
-          <Transcript lines={view?.lines ?? []} lanes={run.lanes} steps={run.steps} />
+          <Transcript lines={view?.lines ?? []} lanes={run.lanes} steps={run.steps} {...(run.copies ? { copies: run.copies } : {})} />
         ) : (
           <Files files={run.files} steps={run.steps} onOpen={setFile} />
         )}

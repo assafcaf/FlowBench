@@ -173,10 +173,12 @@ export function emitRunner(m: Model): FileEntry {
   w.add('---', c);
   w.add('You run one copy of a nested workflow for a FlowBench run.', c);
   w.blank(c);
-  w.add('Your prompt gives the run id, the orchestrator skill to follow, your copy number `<n>` and your item.', c);
+  w.add('Your prompt gives the run id, the orchestrator skill to follow, your copy id `<copy>` (the number after `Copy`, maybe with dashes: `3`, `3-2`) and your item.', c);
   w.add('1. Use the Skill tool on that skill with the run id and follow it to its end. You are its orchestrator: dispatch its agents, never do their work.', c);
-  w.add('2. Every `fb.sh` state key in that skill starts with `<workflow>.`; use `<workflow>.<n>.` instead, so copies do not share state.', c);
-  w.add('3. The item is the input the skill reads from its Trigger; where the skill names the list file, work on your item only.', c);
-  w.add('4. When the skill says `WORKFLOW <workflow> DONE`, end with `REPORT <name> DONE`, where `<name>` is the instance name in your prompt. If it halts or fails, end with `REPORT <name> BLOCKED <reason>`.', c);
+  w.add('2. Every `fb.sh` state key you use while you run this copy gets your copy id right after its workflow id, so copies never share state and the run shows each one: `<workflow>.<step>` becomes `<workflow>.<copy>.<step>` (and `<workflow>.<step>.<n>` becomes `<workflow>.<copy>.<step>.<n>`). This holds for every key: steps, checks, scripts, gates, loops, halts, and the keys of any workflow your skill runs in this session.', c);
+  w.add('3. Start every prompt you give an agent with `Run <run>. Copy <copy>.`, then the prompt your skill gives (without its own `Run <run>.`).', c);
+  w.add('4. Where your skill dispatches copies of another workflow, each of those gets the copy id `<copy>-<n>` instead of `<n>`.', c);
+  w.add('5. The item is the input the skill reads from its Trigger; where the skill names the list file, work on your item only.', c);
+  w.add('6. When the skill says `WORKFLOW <workflow> DONE`, end with `REPORT <name> DONE`, where `<name>` is the instance name in your prompt. If it halts or fails, end with `REPORT <name> BLOCKED <reason>`.', c);
   return entryOf(`payload/claude/agents/${m.ns}workflow-runner.md`, w);
 }

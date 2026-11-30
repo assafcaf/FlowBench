@@ -3,6 +3,7 @@
  * (http.ts checks before it gets here); errors are `{ok:false, error}` in plain words.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Launcher } from './launch.js';
 import { RunError, type RunManager } from './manager.js';
 import type { RunEvent } from './types.js';
 
@@ -28,7 +29,15 @@ export function crossSite(req: IncomingMessage): void {
 }
 
 /** Handles `${base}/runs…`; returns false for any other path. */
-export async function runsRoute(runs: RunManager, base: string, url: string, req: IncomingMessage, res: ServerResponse, readBody: () => Promise<string>): Promise<boolean> {
+export async function runsRoute(
+  runs: RunManager,
+  base: string,
+  url: string,
+  req: IncomingMessage,
+  res: ServerResponse,
+  readBody: () => Promise<string>,
+  launcher?: Launcher,
+): Promise<boolean> {
   if (url !== `${base}/runs` && !url.startsWith(`${base}/runs/`)) return false;
   const rest = url.slice(`${base}/runs`.length); // "", "/folders", "/stream", "/<rid>", "/<rid>/answer"…
   const method = req.method ?? 'GET';
@@ -39,6 +48,7 @@ export async function runsRoute(runs: RunManager, base: string, url: string, req
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new RunError(400, 'Send a JSON object.');
     return v as Record<string, unknown>;
   };
+  const project = new URL(req.url ?? '', 'http://x').searchParams.get('project') || undefined;
   try {
     if (method === 'POST') crossSite(req);
     if (rest === '/stream' && method === 'GET') {
@@ -65,17 +75,25 @@ export async function runsRoute(runs: RunManager, base: string, url: string, req
     }
     if (rest === '/folders' && method === 'GET') {
       runs.init();
-      json(res, 200, { ok: true, folders: runs.folders() });
+      json(res, 200, { ok: true, folders: runs.folders(project) });
       return true;
     }
     if (rest === '' && method === 'GET') {
-      json(res, 200, { ok: true, runs: await runs.list() });
+      json(res, 200, { ok: true, runs: await runs.list(project) });
       return true;
     }
     if (rest === '' && method === 'POST') {
       const b = await body();
       const inputs = b.inputs && typeof b.inputs === 'object' ? (b.inputs as Record<string, unknown>) : {};
       json(res, 200, { ok: true, rid: await runs.start(String(b.folder ?? ''), String(b.command ?? ''), inputs) });
+      return true;
+    }
+    if (launcher && rest === '/launch/plan' && method === 'POST') {
+      json(res, 200, { ok: true, plan: launcher.plan(await body()) });
+      return true;
+    }
+    if (launcher && rest === '/launch' && method === 'POST') {
+      json(res, 200, await launcher.launch(await body()));
       return true;
     }
     const m = rest.match(/^\/([^/]+)(?:\/(file|answer|stop|resume|abandon))?$/);
@@ -114,7 +132,10 @@ export async function runsRoute(runs: RunManager, base: string, url: string, req
     json(res, 404, { ok: false, error: 'Not found.' });
     return true;
   } catch (e) {
-    if (e instanceof RunError) json(res, e.status, { ok: false, error: e.message, ...(e.output ? { output: e.output } : {}) });
+    if (e instanceof RunError) {
+      const plan = (e as RunError & { plan?: unknown }).plan;
+      json(res, e.status, { ok: false, error: e.message, ...(e.output ? { output: e.output } : {}), ...(plan ? { plan } : {}) });
+    }
     else if (e instanceof SyntaxError) json(res, 400, { ok: false, error: `Bad request: ${e.message}` });
     else json(res, 500, { ok: false, error: (e as Error).message });
     return true;

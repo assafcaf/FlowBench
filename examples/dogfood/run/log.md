@@ -49,3 +49,28 @@
 - 2026-11-30T08:12:50Z STEP main.review done
 - 2026-11-30T08:12:50Z CHECK main.verdict started: review-verdict .work/runs/feature-20261130-072230/review.md
 - 2026-11-30T08:12:50Z VERDICT PASS main.verdict
+- 2026-11-30T08:25:48Z GATE main.approve-change reject: assaf: I image it differently.... I would like to select a workflow, than run it against a repo, the compiler will dress it preflight and start to the run for me, the run should be at the upper side of the panel, close to library and workflow not as a different object at the pannel
+- 2026-11-30T08:25:49Z ATTEMPT main.c13 1/2 (re-runs: main.implement main.quality main.review main.verdict main.approve-change)
+- 2026-11-30T08:25:49Z Orchestrator deviation: the change-gate feedback is a design change; the loop goes back to Implement only, so the architect writes a design addendum first (finding 16)
+- 2026-11-30T08:31:39Z design-2.md written after the Approve change rejection: Run on the workflow page header (compile saved version, dress or skip by hash, commit with one confirm, preflight, start), Runs as a project place next to Library, run page led by the workflow graph with block states. tasks.md replaced with 3 tasks (studio launch, web flow+placement, web run graph).
+- 2026-11-30T08:32:03Z STEP main.implement start
+- 2026-11-30T08:43:03Z implement-1: launch server built (plan/launch, project scope, recents); studio 52 pass, root 831 pass; smoke on /tmp/fbsmoke/repo reached PREFLIGHT OK
+- 2026-11-30T08:43:26Z STEP main.implement.1 done: branch=flowbench/feature-20261130-072230-r2-implement-1
+- 2026-11-30T08:45:29Z implement-3 (retry 1): run graph built (graph.ts, MiniGraph states, RunGraph, tabs Transcript · Files), commit 9cd7200
+- 2026-11-30T08:45:44Z STEP main.implement.3 done: branch=flowbench/feature-20261130-072230-r2-implement-3
+- 2026-11-30T08:51:51Z implement-2: Run on the workflow + Run dialog + Runs in the project committed; e2e green (graph check activates once RunGraph.tsx lands)
+- 2026-11-30T08:52:07Z STEP main.implement.2 done: branch=flowbench/feature-20261130-072230-r2-implement-2
+- 2026-11-30T08:52:08Z INTEGRATED flowbench/feature-20261130-072230-r2-implement-1
+- 2026-11-30T08:52:08Z CONFLICT flowbench/feature-20261130-072230-r2-implement-2 (merge aborted)
+- 2026-11-30T08:52:15Z INTEGRATED flowbench/feature-20261130-072230-r2-implement-1
+- 2026-11-30T08:52:15Z INTEGRATED flowbench/feature-20261130-072230-r2-implement-2
+- 2026-11-30T08:52:15Z INTEGRATED flowbench/feature-20261130-072230-r2-implement-3
+- 2026-11-30T08:52:19Z STEP main.implement done
+- 2026-11-30T08:52:22Z CHECK main.quality started: quality-gate .work/runs/feature-20261130-072230/quality-report.md
+- 2026-11-30T08:53:31Z VERDICT PASS main.quality
+- 2026-11-30T08:54:44Z COMMIT: Refresh e2e screenshots after the Run button
+- 2026-11-30T08:54:44Z STEP main.review start
+- 2026-11-30T08:57:41Z review 3: PASS. Run-from-workflow, Runs in project, run graph all built to design-2; launch seam (token, exact commit paths, dirty refusal, no writes on plan, CSRF, path safety) holds. Minors: e2e graph assertion shallow, graph screenshots pre-integration, expired-plan shows Compile failed, dead .fb-start css.
+- 2026-11-30T08:57:58Z CHECK main.verdict started: review-verdict .work/runs/feature-20261130-072230/review.md
+- 2026-11-30T08:57:58Z VERDICT PASS main.verdict
+- 2026-11-30T08:58:02Z STEP main.review done

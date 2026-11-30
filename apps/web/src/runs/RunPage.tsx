@@ -1,64 +1,31 @@
 /**
  * One run (`#/runs/<rid>`, design §4). Top to bottom: the header (state, branch, times, the
  * primary that follows the state: Stop while running, Resume when stopped; ⋯ Abandon…, Copy run
- * id), the needs-you cards pinned while open, then Steps · Transcript · Files.
+ * id), the needs-you cards pinned while open, then the run's workflow graph (design-2 §3: the
+ * blocks wear their state; the selected one's facts under it), then Transcript · Files.
  */
 import { useEffect, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
 import { editor } from '../store/editor';
-import { runsHref } from '../store/route';
-import { abandonRun, answerItem, resumeRun, RunsError, stopRun, type NeedsItem, type RunView, type StepRow, type TranscriptLine } from './api';
+import { href, projectScope, runsHref } from '../store/route';
+import { abandonRun, answerItem, resumeRun, RunsError, stopRun, type NeedsItem, type RunView, type TranscriptLine } from './api';
 import { Dialog, FileViewer } from './FileViewer';
 import { NeedsCard } from './NeedsCard';
+import { RunGraph } from './RunGraph';
+import type { RunWithVersion } from './graph';
 import { useNow } from './RunsPage';
 import { closeView, loadView, useRuns } from './store';
-import { RUN_STATE, agoWord, between, clock, isFinished, size, stepWord, triesWord } from './words';
+import { RUN_STATE, agoWord, between, clock, isFinished, size } from './words';
+
+export { stepTime } from './RunGraph';
 import './runs.css';
 
-type Tab = 'steps' | 'transcript' | 'files';
+type Tab = 'transcript' | 'files';
 
 const toast = (t: string) => editor().getState().toast(t);
 const fail = (e: unknown, what: string) => toast(e instanceof RunsError ? e.message : what);
-
-/** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
-export function stepTime(s: StepRow, now: number): string {
-  if (!s.startedAt) return '';
-  if (s.waiting && !s.endedAt) return `waiting ${between(s.startedAt, undefined, now)}`;
-  if (s.status === 'start') return `running ${between(s.startedAt, undefined, now)}`;
-  return s.endedAt ? between(s.startedAt, s.endedAt, now) : '';
-}
-
-function Steps({ steps, now }: { steps: StepRow[]; now: number }) {
-  if (!steps.length) return <EmptyState inline icon="idle">No steps have started yet.</EmptyState>;
-  return (
-    <ol className="fb-rsteps">
-      {steps.map((s) => {
-        const w = stepWord(s);
-        return (
-          <li key={s.key} className={`x-step is-${s.waiting ? 'waiting' : (s.status ?? 'none')}`}>
-            <span className={`x-g is-${w.tone}${s.status === 'start' && !s.waiting ? ' is-pulse' : ''}`} aria-hidden>
-              <Icon name={w.icon} size={14} />
-            </span>
-            <span className="x-w">{w.word}</span>
-            <span className="x-n" style={s.depth ? { marginLeft: `calc(var(--sp-4) * ${s.depth})` } : undefined}>
-              {s.name}
-            </span>
-            {s.tries ? <span className="x-try">{triesWord(s.tries)}</span> : null}
-            {s.gate ? (
-              <span className="x-gate">
-                {s.gate.decision}
-                {s.gate.comment ? ` · ‘${s.gate.comment}’` : ''}
-              </span>
-            ) : null}
-            <span className="x-time">{stepTime(s, now)}</span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
 
 function Transcript({ lines }: { lines: TranscriptLine[] }) {
   if (!lines.length) return <EmptyState inline icon="chats">Nothing said yet.</EmptyState>;
@@ -164,7 +131,7 @@ export function RunPage({ rid }: { rid: string }) {
   const view = useRuns((s) => (s.view?.rid === rid ? s.view : undefined));
   const live = useRuns((s) => s.live);
   const now = useNow(1000);
-  const [tab, setTab] = useState<Tab>('steps');
+  const [tab, setTab] = useState<Tab>('transcript');
   const [file, setFile] = useState<string | undefined>();
   const [abandon, setAbandon] = useState<{ item?: NeedsItem } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -183,6 +150,7 @@ export function RunPage({ rid }: { rid: string }) {
       </div>
     );
 
+  const pinned: RunWithVersion = run;
   const w = RUN_STATE[run.state];
   const act = async (f: () => Promise<void>, what: string) => {
     setBusy(true);
@@ -231,6 +199,11 @@ export function RunPage({ rid }: { rid: string }) {
                 <Icon name="branch" size={14} /> {run.branch}
               </span>
             ) : null}
+            {pinned.version !== undefined ? (
+              <a className="fb-link x-ver" href={href({ screen: 'version', n: pinned.version }, pinned.project ?? projectScope())} title={`The saved version this run started from`}>
+                v{pinned.version}
+              </a>
+            ) : null}
             <span>Started {clock(run.startedAt, now)}</span>
             <span>{between(run.startedAt, run.endedAt, now)}</span>
             {live === 'lost' ? <span className="x-live">Reconnecting…</span> : run.state === 'running' && lastEvent ? <span className="x-live">{agoWord(lastEvent, now)}</span> : null}
@@ -253,19 +226,19 @@ export function RunPage({ rid }: { rid: string }) {
           {last ? <NeedsCard item={last} now={now} onFile={setFile} onAbandon={() => undefined} /> : null}
         </div>
       ) : null}
+      <RunGraph run={pinned} now={now} onFile={setFile} />
       <Tabs
         id="fb-run"
         label="Run"
         value={tab}
         onChange={setTab}
         items={[
-          { value: 'steps', label: 'Steps' },
           { value: 'transcript', label: 'Transcript' },
           { value: 'files', label: 'Files', count: run.files.length },
         ]}
       />
       <TabPanel id="fb-run" value={tab} className="fb-rpanel">
-        {tab === 'steps' ? <Steps steps={run.steps} now={now} /> : tab === 'transcript' ? <Transcript lines={view.lines} /> : <Files files={run.files} onOpen={setFile} />}
+        {tab === 'transcript' ? <Transcript lines={view.lines} /> : <Files files={run.files} onOpen={setFile} />}
       </TabPanel>
       {file ? <FileViewer rid={rid} path={file} onOpen={setFile} onClose={() => setFile(undefined)} /> : null}
       {abandon ? <AbandonDialog rid={rid} {...(abandon.item ? { item: abandon.item } : {})} onClose={() => setAbandon(null)} /> : null}

@@ -1,0 +1,154 @@
+/**
+ * The run's graph (design-2 §4.3): fb.sh keys → blocks over main, item and nested keys, the state
+ * precedence, progress counts, the default selection, the one pulse, and the summary line.
+ * Fixture: fixtures/pad-like (ship › build, where build dispatches Implement per task, fanOut 3).
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { WorkflowFile } from '@flowbench/schema';
+import { describe, expect, it } from 'vitest';
+import { blockOfKey, blockStates, defaultPick, progressWord, pulseOf, summaryParts, workflowOf, type BlockState } from '../../src/runs/graph';
+import { BLOCK_STATE } from '../../src/runs/words';
+import { blockTime } from '../../src/runs/RunGraph';
+import type { NeedsItem, StepRow } from '../../src/runs/api';
+
+const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
+const ship = workflowOf(doc, 'ship')!;
+
+const T = (m: number) => new Date(Date.UTC(2026, 10, 30, 7, m)).toISOString();
+const row = (key: string, status?: StepRow['status'], o: Partial<StepRow> = {}): StepRow => ({
+  key,
+  name: key,
+  kind: /\.\d+$/.test(key) ? 'item' : 'agent',
+  depth: key.split('.').length - 2,
+  ...(status ? { status } : {}),
+  ...o,
+});
+const item = (key: string, o: Partial<NeedsItem> = {}): NeedsItem => ({ id: `r:gate:${key}:x`, rid: 'r', kind: 'gate', key, question: 'Go?', answers: [], show: [], since: T(30), ...o });
+const stateOf = (steps: StepRow[], items: NeedsItem[] = [], wf = 'ship') => {
+  const m = blockStates(doc, wf, { steps, items });
+  return (id: string): BlockState | undefined => m.get(id)?.state;
+};
+
+describe('blockStates: keys to blocks', () => {
+  it('maps main keys; the root Trigger reads done once the run has started; nothing else is idle', () => {
+    const s = stateOf([row('ship.start', 'done'), row('ship.spec', 'done'), row('ship.approve-spec', 'done'), row('ship.plan', 'start')]);
+    expect(s('start')).toBe('done');
+    expect(s('spec')).toBe('done');
+    expect(s('plan')).toBe('running');
+    expect(s('build')).toBe('idle');
+    expect(s('done')).toBe('idle');
+    // A manual trigger is done even before any row is there: the run exists.
+    expect(stateOf([])('start')).toBe('done');
+  });
+
+  it('gathers a nested workflow block from its sub-workflow keys, with steps progress (not counting its Trigger)', () => {
+    const m = blockStates(doc, 'ship', { steps: [row('ship.plan', 'done'), row('build.write-tests', 'done'), row('build.implement', 'start')], items: [] });
+    const b = m.get('build')!;
+    expect(b.state).toBe('running');
+    expect(b.rows.map((r) => r.key)).toEqual(['build.write-tests', 'build.implement']);
+    expect(b.progress).toEqual({ done: 1, total: 4, of: 'steps' });
+    expect(progressWord(b.progress!)).toBe('1 of 4 steps');
+  });
+
+  it('a nested block is done when its End is done', () => {
+    const s = stateOf([row('build.write-tests', 'done'), row('build.implement', 'done'), row('build.run-tests', 'done'), row('build.finish', 'done')]);
+    expect(s('build')).toBe('done');
+  });
+
+  it('item keys: progress is done items of the larger of items seen and the dispatch fanOut', () => {
+    const steps = [row('build.implement.1', 'done'), row('build.implement.2', 'done'), row('build.implement.3', 'start'), row('build.implement.4', 'start')];
+    const m = blockStates(doc, 'build', { steps, items: [] });
+    const imp = m.get('implement')!;
+    expect(imp.state).toBe('running');
+    expect(progressWord(imp.progress!)).toBe('2 of 4');
+    // Fewer items than fanOut (3): the fanOut counts.
+    const few = blockStates(doc, 'build', { steps: [row('build.implement.1', 'done')], items: [] }).get('implement')!;
+    expect(few.progress).toEqual({ done: 1, total: 3, of: 'items' });
+    // Every item done = done.
+    expect(blockStates(doc, 'build', { steps: [row('build.implement.1', 'done'), row('build.implement.2', 'done')], items: [] }).get('implement')!.state).toBe('done');
+    // The nested Trigger (called) is done once its workflow has started, idle before.
+    expect(m.get('start')!.state).toBe('done');
+    expect(blockStates(doc, 'build', { steps: [], items: [] }).get('start')!.state).toBe('idle');
+  });
+});
+
+describe('blockStates: the first state that holds wins', () => {
+  const k = 'build.implement';
+  const items = (st: StepRow['status'][]) => st.map((x, i) => row(`${k}.${i + 1}`, x));
+  const of = (steps: StepRow[], open: NeedsItem[] = []) => blockStates(doc, 'build', { steps, items: open }).get('implement')!.state;
+
+  it('needs-you beats failed (an open item on the block or inside it; answered and expired ones do not count)', () => {
+    expect(of(items(['failed', 'start']), [item(`${k}.2`)])).toBe('needs-you');
+    expect(of(items(['failed']), [item(k)])).toBe('needs-you');
+    expect(of(items(['failed']), [item(k, { answered: { answer: 'approve', label: 'Approve', at: T(31), by: 'you' } })])).toBe('failed');
+    expect(of(items(['failed']), [item(k, { expired: true })])).toBe('failed');
+    expect(of([row(k, 'start', { waiting: true })])).toBe('needs-you');
+  });
+  it('failed > rejected > blocked > running > done > skipped > idle', () => {
+    expect(of(items(['rejected', 'failed', 'blocked', 'start']))).toBe('failed');
+    expect(of(items(['blocked', 'rejected', 'start']))).toBe('rejected');
+    expect(of(items(['start', 'blocked', 'done']))).toBe('blocked');
+    expect(of(items(['done', 'start']))).toBe('running');
+    expect(of([row(k, 'done')])).toBe('done');
+    expect(of([row(k, 'skip')])).toBe('skipped');
+    expect(of([])).toBe('idle');
+  });
+  it('an open item inside a nested workflow makes its block need you at the root', () => {
+    expect(stateOf([row('build.write-tests', 'start')], [item('build.write-tests', { kind: 'permission' })])('build')).toBe('needs-you');
+  });
+  it('a failed check inside a nested block that a loop went past does not fail the block', () => {
+    const s = stateOf([row('build.run-tests', 'failed', { startedAt: T(10), endedAt: T(12) }), row('build.implement', 'start', { startedAt: T(13) })]);
+    expect(s('build')).toBe('running');
+    const t = stateOf([row('build.run-tests', 'failed', { startedAt: T(10), endedAt: T(12) }), row('build.implement', 'done', { startedAt: T(5), endedAt: T(9) })]);
+    expect(t('build')).toBe('failed');
+  });
+});
+
+describe('the page around the states', () => {
+  const steps = [
+    row('ship.start', 'done', { startedAt: T(0), endedAt: T(0) }),
+    row('ship.spec', 'done', { startedAt: T(0), endedAt: T(8) }),
+    row('ship.approve-spec', 'done', { startedAt: T(8), endedAt: T(9) }),
+    row('ship.plan', 'done', { startedAt: T(9), endedAt: T(14) }),
+    row('build.implement', 'start', { startedAt: T(15) }),
+  ];
+  const run = { steps, items: [] as NeedsItem[] };
+  const m = blockStates(doc, 'ship', run);
+
+  it('default pick: needs you, else running, else the last finished', () => {
+    expect(defaultPick(ship, m, run)).toBe('build');
+    const done = { steps: steps.slice(0, 4), items: [] };
+    expect(defaultPick(ship, blockStates(doc, 'ship', done), done)).toBe('plan');
+    const asking = { steps: [...steps.slice(0, 2), row('ship.approve-spec', 'start', { waiting: true })], items: [item('ship.approve-spec')] };
+    expect(defaultPick(ship, blockStates(doc, 'ship', asking), asking)).toBe('approve-spec');
+  });
+
+  it('one pulse: the first running block in stage order', () => {
+    expect(pulseOf(ship, m, run)).toBe('build');
+    const two = { steps: [row('ship.spec', 'start'), row('ship.plan', 'start')], items: [] };
+    expect(pulseOf(ship, blockStates(doc, 'ship', two), two)).toBe('spec');
+  });
+
+  it('the summary line: done counted, running named, the rest counted (the Trigger left out)', () => {
+    expect(summaryParts(ship, m, run)).toEqual([
+      { state: 'done', text: '3 done' },
+      { state: 'running', text: 'Build running' },
+      { state: 'idle', text: '3 not started' },
+    ]);
+  });
+
+  it('every block state has a glyph and a word; list rows map back to their block', () => {
+    for (const w of Object.values(BLOCK_STATE)) expect(w.word && w.icon).toBeTruthy();
+    expect(BLOCK_STATE['needs-you'].word).toBe('Needs you');
+    expect(blockOfKey(m).get('build.implement')).toBe('build');
+    expect(blockOfKey(m).get('ship.plan')).toBe('plan');
+  });
+
+  it('a block time: running for how long, or from first start to last end', () => {
+    const now = Date.parse(T(18));
+    expect(blockTime(m.get('build')!, now)).toBe('running 3 min');
+    expect(blockTime(m.get('spec')!, now)).toBe('8 min');
+    expect(blockTime(m.get('done')!, now)).toBe('');
+  });
+});

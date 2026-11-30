@@ -84,3 +84,7 @@
 /* the Assistant toggle: icon + word while the header has room, the icon (with its tooltip) below */
 .fb-ctog { gap: var(--sp-1); }
 @media (max-width: 1180px) { .fb-ctog .x-l { display: none; } }
+
+/* the project switcher: another project's runs that need you, said beside its name */
+.fb-sb .fb-psw .x-menu .x-pn { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-sb .fb-psw .x-menu .x-need { margin-left: auto; padding-left: var(--sp-3); color: var(--needs-fg); font: var(--text-caption); white-space: nowrap; }

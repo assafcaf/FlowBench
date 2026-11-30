@@ -10,6 +10,7 @@
  */
 import type { NeedsItem, RunState, RunSummary } from './api';
 import { RUN_STATE, isFinished } from './words';
+import { runHref } from '../store/route';
 
 export type Plan = 'none' | 'toast' | 'system';
 
@@ -38,13 +39,17 @@ export function endPlan(state: RunState, where: Pick<Where, 'onThatRun'>): Plan 
 export const needsText = (workflow: string, question: string): string => `${workflow} needs you: ${question.split('\n')[0]!.slice(0, 140)}`;
 export const endText = (r: Pick<RunSummary, 'workflow' | 'folderName' | 'state'>): string => `${r.workflow} · ${r.folderName}: ${RUN_STATE[r.state].word}`;
 
+/** Where "Open" goes: the run's page in the run's own project (design-2 §2); a run from before
+ *  projects, or of a project this browser does not have, opens in the open project. */
+export const openHref = (r: Pick<RunSummary, 'rid' | 'project'>, has: (project: string) => boolean = () => true): string => runHref(r.rid, r.project && has(r.project) ? r.project : undefined);
+
 /* ───────── side effects ───────── */
 
 export interface NotifierDeps {
   where: (rid: string) => Where;
   toast: (text: string, open?: () => void) => void;
-  /** Opens the run's page. */
-  open: (rid: string) => void;
+  /** Opens the run's page, in the run's project (`project` absent: a run from before projects). */
+  open: (rid: string, project?: string) => void;
   /** The run's items (fetched when its open count goes up). */
   items: (rid: string) => Promise<NeedsItem[]>;
   /** Shows a system notification; returns a closer. */
@@ -70,7 +75,7 @@ export function createNotifier(deps: NotifierDeps): Notifier {
   return {
     async summary(prev, next) {
       const where = deps.where(next.rid);
-      if (prev && prev.state !== next.state && endPlan(next.state, where) === 'toast') deps.toast(endText(next), () => deps.open(next.rid));
+      if (prev && prev.state !== next.state && endPlan(next.state, where) === 'toast') deps.toast(endText(next), () => deps.open(next.rid, next.project));
       if (next.open <= (prev?.open ?? 0) && shown.size === 0) return;
       let items: NeedsItem[];
       try {
@@ -87,9 +92,9 @@ export function createNotifier(deps: NotifierDeps): Notifier {
         if (known.has(it.id)) continue;
         known.add(it.id);
         const plan = notifyPlan(it, deps.where(next.rid));
-        if (plan === 'toast') deps.toast(needsText(next.workflow, it.question), () => deps.open(next.rid));
+        if (plan === 'toast') deps.toast(needsText(next.workflow, it.question), () => deps.open(next.rid, next.project));
         else if (plan === 'system' && deps.system) {
-          const close = deps.system('Run needs you', it.question, it.id, () => deps.open(next.rid));
+          const close = deps.system('Run needs you', it.question, it.id, () => deps.open(next.rid, next.project));
           if (close) shown.set(it.id, close);
         }
       }

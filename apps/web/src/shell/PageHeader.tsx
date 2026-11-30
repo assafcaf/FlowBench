@@ -22,6 +22,7 @@ import { errorsOf, useDiagnostics } from '../validate/diagnostics';
 import { useTrail } from './WorkflowNav';
 import { isStarted, unknownWorkflow } from './wfTree';
 import { useRunTitle } from '../runs/store';
+import { RunButton } from '../runs/RunDialog';
 
 type Crumb = { label: ReactNode; href: string; title?: string };
 
@@ -122,14 +123,22 @@ function useTitle(route: Route): { crumbs: Crumb[]; title: ReactNode } {
   }
 }
 
-/** The one primary. While a draft is open: Save version, everywhere. Otherwise Compile, on the
- *  pages where it is the next step (a workflow, the project home); elsewhere nothing. */
+/** The one primary. While a draft is open: Save version, everywhere (on a workflow, Run sits
+ *  beside it as a plain button: it runs the saved version). Otherwise Run on a workflow and
+ *  Compile on the project home; elsewhere nothing. */
 function NextStep({ route }: { route: Route }) {
   const drafting = useEditor((s) => !!s.draft);
   const errs = errorsOf(useDiagnostics()).length;
   // Save version where the draft is edited; an output page (Compile, Dress, Versions) keeps its own.
-  if (drafting) return isEditable(route) ? <SaveVersion /> : null;
-  if (route.screen !== 'workflow' && route.screen !== 'home') return null;
+  if (drafting)
+    return isEditable(route) ? (
+      <>
+        {route.screen === 'workflow' ? <RunButton primary={false} /> : null}
+        <SaveVersion />
+      </>
+    ) : null;
+  if (route.screen === 'workflow') return <RunButton primary />;
+  if (route.screen !== 'home') return null;
   return (
     <Button kind="primary" disabled={errs > 0} onClick={() => (location.hash = href({ screen: 'compile' }))} title={errs ? 'Fix the errors first' : undefined}>
       Compile
@@ -143,6 +152,7 @@ export function PageHeader() {
   const { crumbs, title } = useTitle(route);
   const drafting = useEditor((s) => !!s.draft);
   const missing = useEditor(unknownWorkflow) || route.screen === 'notfound';
+  const runsPage = route.screen === 'runs' || route.screen === 'run';
   return (
     <header className={`fb-head fb-ph${scoped ? ' is-project' : ' is-plain'}${drafting ? ' is-draft' : ''}`}>
       <nav className="x-crumbs" aria-label="You are here">
@@ -169,8 +179,9 @@ export function PageHeader() {
       {scoped && !missing ? (
         <div className="x-acts">
           {/* the canvas shows status on its own route */}
-          {route.screen === 'workflow' ? null : <StatusPill />}
-          <VersionControls />
+          {route.screen === 'workflow' || runsPage ? null : <StatusPill />}
+          {/* a run carries its own version; the project's editing state is not its fact */}
+          {runsPage ? null : <VersionControls />}
           <ClaudeToggle />
           <NextStep route={route} />
         </div>

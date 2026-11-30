@@ -22,7 +22,7 @@ export function stepOf(m: Manifest, key: string): { wf?: ManifestWorkflow; id: s
 }
 
 /** One row per step in stage order, nested workflows and dispatched items indented under theirs. */
-export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogInfo, targets: Record<string, string> = {}): StepRow[] {
+export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogInfo, targets: Record<string, string> = {}, runId?: string): StepRow[] {
   const out: StepRow[] = [];
   const loopTarget = (loop: string): string | undefined => {
     if (targets[loop]) return targets[loop];
@@ -31,7 +31,7 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
     return l ? `${wfId}.${l.to}` : undefined;
   };
   const waiting = new Set(fb.waits.map((w) => w.key));
-  const row = (key: string, name: string, kind: string, depth: number): StepRow => {
+  const row = (key: string, name: string, kind: string, depth: number, outs: string[] = []): StepRow => {
     const t = timingOf(log, key);
     // An open wait means the step is under way and waits on a person (fb.sh records no start for a gate).
     const wait = waiting.has(key);
@@ -52,8 +52,11 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
       ...(status && status !== 'start' && t.endedAt ? { endedAt: t.endedAt } : {}),
       ...(retry ? { tries: { k: retry.k, max: retry.max, loop: retry.loop } } : {}),
       ...(gate ? { gate } : {}),
+      ...(outs.length ? { outputs: outs } : {}),
     };
   };
+  const outputsOf = (s: Manifest['workflows'][number]['steps'][number]): string[] =>
+    s.outputs.map((p) => p.path).filter((p): p is string => !!p).map((p) => (runId ? p.replaceAll('{run}', runId) : p));
   const walk = (wfId: string, depth: number, seen: Set<string>) => {
     const wf = wfOf(m, wfId);
     if (!wf || seen.has(wfId)) return;
@@ -62,7 +65,7 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
     const steps = [...wf.steps].sort((a, b) => a.stage - b.stage || order.indexOf(a.id) - order.indexOf(b.id));
     for (const s of steps) {
       const key = `${wfId}.${s.id}`;
-      out.push(row(key, s.name, s.kind, depth));
+      out.push(row(key, s.name, s.kind, depth, outputsOf(s)));
       const items = Object.keys(fb.steps)
         .map((k) => k.match(new RegExp(`^${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.(\\d+)$`)))
         .filter((x): x is RegExpMatchArray => !!x)
@@ -212,7 +215,7 @@ export function deriveRun(record: RunRecord, fbState: FbState, log: LogInfo, wai
   const m = ctx.manifest;
   const abandoned = ctx.abandoned ?? log.abandoned;
   const items = mergeItems(record, m, fbState, waits, { now: ctx.now ?? new Date().toISOString(), abandoned: !!abandoned, log });
-  const steps = stepRows(m, record.workflowId, fbState, log, ctx.targets);
+  const steps = stepRows(m, record.workflowId, fbState, log, ctx.targets, record.runId);
   const root = wfOf(m, record.workflowId);
   const end = root?.steps.filter((s) => s.kind === 'end').map((s) => steps.find((r) => r.key === `${root.id}.${s.id}`)).find((r) => r?.status === 'done');
   const open = items.filter(isOpen);

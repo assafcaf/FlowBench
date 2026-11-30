@@ -6,7 +6,7 @@
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { STREAM, getRun, listRuns, parseEvent, type RunEvent, type NeedsItem, type RunSummary, type RunView, type TranscriptLine } from './api';
+import { STREAM, getRun, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type TranscriptLine } from './api';
 import { createNotifier, notificationPermission, systemNotify, type Notifier } from './notify';
 
 export interface RunPageView {
@@ -29,9 +29,18 @@ export interface RunsState {
   view: RunPageView | null;
   /** The open items of each run that has some (the list shows their question). */
   items: Record<string, NeedsItem[]>;
+  /** The list could not be read at all: no runs server (a static build). Run says so. */
+  offline?: boolean;
+  /** Launch progress heard on the stream, per plan token: the newest step of each stage, in stage order. */
+  launches: Record<string, LaunchStep[]>;
 }
 
-export const initialRuns = (): RunsState => ({ runs: [], loaded: false, live: 'connecting', view: null, items: {} });
+export const initialRuns = (): RunsState => ({ runs: [], loaded: false, live: 'connecting', view: null, items: {}, launches: {} });
+
+const STAGES = ['compile', 'check', 'dress', 'commit', 'preflight', 'start'] as const;
+/** One stage's newest step replaces the one before it; the list stays in stage order. */
+export const mergeStep = (steps: LaunchStep[] | undefined, step: LaunchStep): LaunchStep[] =>
+  [...(steps ?? []).filter((x) => x.stage !== step.stage), step].sort((a, b) => STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage));
 
 const newestFirst = (a: RunSummary, b: RunSummary) => Date.parse(b.startedAt) - Date.parse(a.startedAt);
 const later = (a: string | undefined, b: string): string => (a && Date.parse(a) > Date.parse(b) ? a : b);
@@ -49,12 +58,35 @@ export function reduceRuns(s: RunsState, e: RunEvent): RunsState {
     }
     return { ...s, runs, view, items };
   }
+  if (e.type === 'launch') return { ...s, launches: { ...s.launches, [e.token]: mergeStep(s.launches[e.token], e.step) } };
   if (s.view?.rid !== e.rid) return s;
   return { ...s, view: { ...s.view, lines: [...s.view.lines, e.line], lastEventAt: later(s.view.lastEventAt, e.line.at) } };
 }
 
 /** What the sidebar badge counts: open items only (no badge at 0). */
 export const openCount = (runs: RunSummary[]): number => runs.reduce((n, r) => n + (r.open > 0 ? r.open : 0), 0);
+
+/** A run started before runs belonged to a project (no `project` on its record). */
+export const isBefore = (r: Pick<RunSummary, 'project'>): boolean => !r.project;
+
+/** A project's runs (design-2 §2): its own, and apart the ones from before projects, which show in every project. */
+export const projectRuns = (runs: RunSummary[], project: string): { mine: RunSummary[]; before: RunSummary[] } => ({
+  mine: runs.filter((r) => r.project === project),
+  before: runs.filter(isBefore),
+});
+
+/** The project's Runs badge: open items of its runs, and of the runs from before projects (no other row shows those). */
+export const projectOpen = (runs: RunSummary[], project: string): number => openCount(runs.filter((r) => r.project === project || isBefore(r)));
+
+/** Open items per project, for the project switcher's "n need you" (runs from before projects are not any project's). */
+export function openByProject(runs: RunSummary[]): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const r of runs) if (r.project && r.open > 0) m.set(r.project, (m.get(r.project) ?? 0) + r.open);
+  return m;
+}
+
+/** "1 needs you", "3 need you". */
+export const needWord = (n: number): string => `${n} need${n === 1 ? 's' : ''} you`;
 
 /** The rows that need you first, then newest first. */
 export const listOrder = (runs: RunSummary[]): RunSummary[] => [...runs].sort((a, b) => Number(b.open > 0 || b.state === 'needs-you') - Number(a.open > 0 || a.state === 'needs-you') || newestFirst(a, b));
@@ -83,12 +115,23 @@ export async function loadRuns(): Promise<void> {
   const st = runsStore();
   try {
     const runs = (await listRuns()).sort(newestFirst);
-    st.setState({ runs, loaded: true, error: undefined });
+    st.setState({ runs, loaded: true, error: undefined, offline: false });
     await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
   } catch (e) {
-    st.setState({ loaded: true, error: (e as Error).message });
+    st.setState({ loaded: true, error: (e as Error).message, offline: true });
   }
 }
+
+let probing = false;
+/** Reads the list once, when nothing has (a static build opens no stream; Run needs to know). */
+export function probeRuns(): void {
+  const s = runsStore().getState();
+  if (!s.loaded && !probing) {
+    probing = true;
+    void loadRuns().finally(() => (probing = false));
+  }
+}
+
 
 let viewing = 0;
 /** Opens (or refreshes) the run page's view. */
@@ -132,7 +175,8 @@ let started = false;
 
 export interface StreamDeps {
   toast: (text: string, open?: () => void) => void;
-  open: (rid: string) => void;
+  /** Opens the run's page, in the run's own project when it has one. */
+  open: (rid: string, project?: string) => void;
   /** The run page open now, if any. */
   currentRid: () => string | undefined;
 }

@@ -153,3 +153,89 @@
 .fb-needs .x-ev .fb-md > :last-child { margin-bottom: 0; }
 .fb-needs .x-ev .x-pre { margin: 0; font: var(--text-code); white-space: pre-wrap; }
 .fb-needs .x-ev.is-folded { max-height: 30em; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, black 75%, transparent); mask-image: linear-gradient(to bottom, black 75%, transparent); }
+
+/* ───── the run's graph (design-2 §3): the hero, its summary line, the selected block ───── */
+.fb-rgraph { display: flex; flex-direction: column; gap: var(--sp-3); margin: 0 0 var(--sp-6); }
+.fb-rgraph .x-hero { background: var(--bg-raised); border-radius: var(--r-lg); padding: var(--sp-2) var(--sp-3); }
+.fb-rgraph .x-note { font: var(--text-caption); }
+.fb-rgraph .x-list { display: none; }
+.fb-rgraph .x-sum { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2); margin: 0; font: var(--text-caption); color: var(--fg-2); }
+.fb-rgraph .x-part { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fb-rgraph .x-dot { color: var(--fg-3); margin-right: var(--sp-1); }
+.fb-rgraph .x-part .x-g { color: var(--fg-3); }
+.fb-rgraph .x-part.is-done .x-g { color: var(--done-fg); }
+.fb-rgraph .x-part.is-running .x-g { color: var(--running-fg); }
+.fb-rgraph .x-part.is-needs .x-g { color: var(--needs-fg); }
+.fb-rgraph .x-part.is-failed .x-g { color: var(--failed-fg); }
+
+/* tiles wearing their run state: glyph badge + tile style + the word in title/aria */
+.fb-mini.is-run .x-n { outline: none; }
+.fb-mini.is-run .x-n[role="button"] { cursor: pointer; }
+.fb-mini.is-run .x-n.is-run-idle > rect:not(.x-sel):not(.x-ring) { fill: var(--bg-sunken); stroke: var(--line-strong); }
+.fb-mini.is-run .x-n.is-run-idle .x-ic, .fb-mini.is-run .x-n.is-run-skipped .x-ic { opacity: .55; }
+.fb-mini.is-run .x-n.is-run-done > rect:not(.x-sel):not(.x-ring) { fill: var(--done-bg); stroke: var(--done-solid); }
+.fb-mini.is-run .x-n.is-run-running > rect:not(.x-sel):not(.x-ring) { fill: var(--running-bg); stroke: var(--running-solid); stroke-width: 1.5; }
+.fb-mini.is-run .x-n.is-run-needs-you > rect:not(.x-sel):not(.x-ring) { fill: var(--needs-bg); stroke: var(--needs-solid); stroke-width: 1.5; }
+.fb-mini.is-run .x-n.is-run-failed > rect:not(.x-sel):not(.x-ring), .fb-mini.is-run .x-n.is-run-rejected > rect:not(.x-sel):not(.x-ring) { fill: var(--failed-bg); stroke: var(--failed-solid); stroke-width: 1.5; }
+.fb-mini.is-run .x-n.is-run-blocked > rect:not(.x-sel):not(.x-ring) { fill: var(--needs-bg); stroke: var(--needs-solid); stroke-dasharray: 3 2; }
+.fb-mini.is-run .x-n.is-run-skipped > rect:not(.x-sel):not(.x-ring) { fill: var(--bg-sunken); stroke: var(--line-strong); stroke-dasharray: 2 2; }
+.fb-mini.is-run .x-n.is-run-skipped .x-l { text-decoration: line-through; }
+.fb-mini.is-run .x-n.is-run-idle .x-l { fill: var(--fg-3); }
+.fb-mini.is-run .x-n .x-l { fill: var(--fg); }
+.fb-mini.is-run .x-n .x-c { font: var(--fs-xs) var(--font); fill: var(--fg-2); font-variant-numeric: tabular-nums; }
+/* needs you: a static ring; selected: the focus ring */
+.fb-mini .x-n .x-ring { fill: none; stroke: var(--needs-solid); stroke-width: 1; opacity: .6; }
+.fb-mini .x-n .x-sel { fill: none; stroke: var(--fg); stroke-width: 1.5; }
+.fb-mini .x-n[role="button"]:focus-visible .x-sel, .fb-mini .x-n[role="button"]:focus-visible > rect:last-of-type { stroke: var(--focus); }
+.fb-mini .x-n[role="button"]:hover > rect:not(.x-sel):not(.x-ring) { filter: brightness(.97); }
+.fb-mini .x-badge circle { fill: var(--bg-raised); stroke: var(--line); stroke-width: 1; }
+.fb-mini .x-bg { display: grid; place-items: center; width: 100%; height: 100%; line-height: 1; color: var(--fg-3); }
+.fb-mini .is-run-done .x-bg { color: var(--done-fg); }
+.fb-mini .is-run-running .x-bg { color: var(--running-fg); }
+.fb-mini .is-run-needs-you .x-bg, .fb-mini .is-run-blocked .x-bg { color: var(--needs-fg); }
+.fb-mini .is-run-failed .x-bg, .fb-mini .is-run-rejected .x-bg { color: var(--failed-fg); }
+/* the run's one pulse */
+.fb-mini .x-n.is-pulse > rect:not(.x-sel):not(.x-ring) { animation: fb-rtile 1.6s ease-in-out infinite; }
+@keyframes fb-rtile { 50% { stroke-opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .fb-mini .x-n.is-pulse > rect { animation: none; } }
+
+/* the selected block's facts */
+.fb-rblock { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); }
+.fb-rblock.is-nested { padding: var(--sp-3) 0 0; background: none; border-top: 1px solid var(--line); border-radius: 0; }
+.fb-rblock .x-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); }
+.fb-rblock .x-head .x-n { margin: 0; font: var(--text-heading); min-width: 0; overflow-wrap: anywhere; }
+.fb-rblock .x-head .x-w, .fb-rblock .x-head .x-k { font: var(--text-caption); color: var(--fg-2); }
+.fb-rblock .x-head .x-k::before { content: '·'; margin-right: var(--sp-2); color: var(--fg-3); }
+.fb-rblock .x-head .x-w { order: 0; }
+.fb-rblock .x-facts { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: var(--sp-3); font: var(--text-caption); color: var(--fg-2); font-variant-numeric: tabular-nums; }
+.fb-rblock .x-g { display: inline-flex; color: var(--fg-3); }
+.fb-rblock .x-g.is-running { color: var(--running-fg); }
+.fb-rblock .x-g.is-done { color: var(--done-fg); }
+.fb-rblock .x-g.is-failed { color: var(--failed-fg); }
+.fb-rblock .x-g.is-needs { color: var(--needs-fg); }
+.fb-rblock .x-gate { margin: 0; }
+.fb-rblock .x-gate .x-l { font: var(--text-label); color: var(--fg-2); margin-right: var(--sp-1); }
+.fb-rblock .x-gate .x-c { color: var(--fg-2); }
+.fb-rblock .x-outs { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); }
+.fb-rblock .x-file { display: inline-flex; align-items: center; gap: var(--sp-1); border: 0; background: none; padding: 0; font: var(--text-body); color: var(--fg); cursor: pointer; }
+.fb-rblock .x-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.fb-rblock .x-items li { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--h-md); border-top: 1px solid var(--line); }
+.fb-rblock .x-items li:first-child { border-top: 0; }
+.fb-rblock .x-items .x-w { width: 84px; flex: none; font: var(--text-caption); color: var(--fg-2); }
+.fb-rblock .x-items .x-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-rblock .x-items .x-time { white-space: nowrap; flex: none; margin-left: auto; font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.fb-rblock .x-sub { display: flex; flex-direction: column; gap: var(--sp-2); }
+
+/* the step list as the narrow form: rows open their block */
+.fb-rsteps .x-step.is-pick { padding: 0; }
+.fb-rsteps .x-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); width: 100%; min-height: var(--h-lg); padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.fb-rsteps .x-step.is-sel { margin: 0; padding: 0 var(--sp-4); background: var(--bg-selected); }
+.fb-rmeta .x-ver { font-family: var(--mono); color: var(--fg-2); }
+
+@media (max-width: 599px) {
+  .fb-rgraph .x-hero { display: none; }
+  .fb-rgraph .x-list { display: block; }
+  .fb-rblock .x-sub > .fb-mini { display: none; }
+  .fb-rblock .x-sub .fb-rblock.is-nested { padding-top: 0; border-top: 0; }
+  .fb-rblock .x-facts { margin-left: 0; flex-basis: 100%; }
+}

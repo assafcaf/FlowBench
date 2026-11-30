@@ -117,21 +117,26 @@ start `claude` and type the workflow's entry command, e.g. `/ship <request>`.
 
 ### 5a. Run a workflow from the app
 
-Start the editor with the dressed repo as a readable folder, then open **Runs** in the sidebar:
+Start the editor with the repos it may run in as readable folders:
 
 ```sh
 FLOWBENCH_READ_DIRS=../my-repo npm run dev        # PowerShell: $env:FLOWBENCH_READ_DIRS="..\my-repo"; npm run dev
 ```
 
-**Start a run** picks the folder, the workflow command and its input. The local server drives Claude
-Code over ACP in that folder (with the repo's own `.claude/settings.json`), and the run page shows
-each step's state, the transcript and the run's files, live. When the run needs you (a Gate, a halt
-asking retry or abandon, a question, or a tool permission the harness does not allow), a **Needs
-you** card shows the question and its evidence, and the sidebar badge counts it; an OS notification
-fires only when the tab is hidden (allow it from the Runs page). **Stop** keeps the work and the run
-can be resumed; **Abandon…** ends it for good. Runs survive a reload and a restart (a turn cut off
-by a restart shows as Stopped). Repos dressed before kit 0.5 need a re-dress so their gates write
-the wait the app reads (`fb.sh wait`).
+Open a workflow and press **Run** in its header. Pick a repo (a clean git checkout) and give the
+workflow its input; the dialog shows what will happen before anything is written: compile the
+version, check the repo, dress it (the files listed), commit them on the current branch as
+"Dress with <name> <version> (#<hash>)", preflight, start. Confirm, and the app does all six and
+opens the run. A repo already dressed with the same harness skips the dress and the commit.
+
+Runs live in the project, under **Runs** next to Home and Library. The run page leads with the
+workflow's graph from the version the run pinned: done blocks are marked done, the running one
+pulses, and the one waiting on you is marked "Needs you". Below it are the Transcript and the run's
+Files. When the run needs you (a Gate, a halt asking retry or abandon, a question, or a tool
+permission the harness does not allow), a **Needs you** card shows the question and its evidence,
+and the sidebar badge counts it; an OS notification fires only when the tab is hidden. **Stop**
+keeps the work and the run can be resumed; **Abandon…** ends it for good. Runs survive a reload and
+a restart.
 
 ![A run waiting on a gate, with its evidence inline](apps/web/screenshots/runs-run-needs-light.png)
 

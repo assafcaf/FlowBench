@@ -16,7 +16,10 @@ import { inside, realPath } from '../paths.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
 import { parseState, readDisk, shellFb, type Fb } from './fb.js';
 import { runStore, type RunStore } from './store.js';
-import type { FileListing, NeedsItem, RunEvent, RunRecord, RunSummary, RunView, TranscriptLine } from './types.js';
+import { gitInfo } from './git.js';
+import type { FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunSummary, RunView, TranscriptLine } from './types.js';
+
+export type { FolderInfo };
 
 declare global {
   /** Turns in flight; above 0 the dev server does not reload the studio module (vite.config.ts). */
@@ -57,12 +60,32 @@ export class RunError extends Error {
 export const hash6 = (folder: string): string => createHash('sha256').update(folder).digest('hex').slice(0, 6);
 export const ridOf = (folder: string, runId: string): string => `${hash6(folder)}-${runId}`;
 
-export interface FolderInfo {
-  path: string;
-  name: string;
-  dressed: boolean;
-  harness?: { name: string; version: string };
-  commands: Array<{ command: string; skill: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;
+/** What a launch stores on the record (design-2 §1.3 step 6). */
+export interface LaunchMeta {
+  project?: string;
+  version?: number;
+  harnessHash?: string;
+  /** The caller ran preflight already: it is not run twice. */
+  preflighted?: true;
+  /** The caller holds the folder (`hold`); start takes the hold over. */
+  held?: true;
+}
+
+/** Recent repos per project (config.json `runs.recent`). */
+export interface RecentStore {
+  recent(project: string): string[];
+  addRecent(project: string, path: string): void;
+}
+
+/** The lock's harness, read from `.flowbench/lock.json`. */
+export function lockHarness(folder: string): { name: string; version: string; hash?: string } | undefined {
+  try {
+    const l = JSON.parse(readFileSync(join(folder, '.flowbench', 'lock.json'), 'utf8')) as { harness?: { name?: unknown; version?: unknown; hash?: unknown } };
+    if (typeof l?.harness?.name !== 'string') return undefined;
+    return { name: l.harness.name, version: String(l.harness.version ?? ''), ...(typeof l.harness.hash === 'string' ? { hash: l.harness.hash } : {}) };
+  } catch {
+    return undefined;
+  }
 }
 
 export interface RunManagerOptions {
@@ -79,6 +102,8 @@ export interface RunManagerOptions {
   refreshMs?: number;
   /** SSE listeners; default one set shared across module reloads. */
   streams?: Set<(e: RunEvent) => void>;
+  /** Recent repos per project; absent = none kept. */
+  recents?: RecentStore;
 }
 
 interface Live {
@@ -208,12 +233,28 @@ export function createRunManager(o: RunManagerOptions) {
     return readDirs().find((d) => inside(d, real) && inside(real, d));
   };
 
-  function folders(): FolderInfo[] {
-    return readDirs().map((path) => {
+  /** The folders a run may use; with `project`, its recent repos first (marked `recent`). */
+  function folders(project?: string): FolderInfo[] {
+    const dirs = readDirs();
+    const recent = project && o.recents ? o.recents.recent(project).map((p) => known(p)).filter((p): p is string => !!p) : [];
+    const ordered = [...recent.filter((p, i) => recent.indexOf(p) === i), ...dirs.filter((d) => !recent.includes(d))];
+    return ordered.map((path) => {
       const m = readManifest(path);
-      const info: FolderInfo = { path, name: basename(path), dressed: !!m, commands: [] };
-      if (!m) return info;
-      info.harness = { name: m.harness?.name, version: m.harness?.version };
+      const g = gitInfo(path);
+      const info: FolderInfo = {
+        path,
+        name: basename(path),
+        dressed: !!m,
+        ...(recent.includes(path) ? { recent: true as const } : {}),
+        git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length },
+        commands: [],
+      };
+      const lock = lockHarness(path);
+      if (!m) {
+        if (lock) info.harness = lock;
+        return info;
+      }
+      info.harness = { name: m.harness?.name, version: m.harness?.version, ...(lock?.hash && lock.name === m.harness?.name ? { hash: lock.hash } : {}) };
       for (const e of m.entries) {
         const wf = m.workflows.find((w) => w.id === e.workflow);
         const trig = wf?.steps.find((s) => s.id === e.trigger);
@@ -265,6 +306,10 @@ export function createRunManager(o: RunManagerOptions) {
       ...(d.endedAt ? { endedAt: d.endedAt } : {}),
       open: d.open,
       ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}),
+      ...(r.project ? { project: r.project } : {}),
+      workflowId: r.workflowId,
+      ...(r.version !== undefined ? { version: r.version } : {}),
+      ...(r.harnessHash ? { harnessHash: r.harnessHash } : {}),
     };
     const le = lastEvent.get(rid);
     const view: RunView = { ...summary, steps: d.steps, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}) };
@@ -463,7 +508,8 @@ export function createRunManager(o: RunManagerOptions) {
     await refresh(rid).catch(() => undefined);
   }
 
-  async function list(): Promise<RunSummary[]> {
+  /** Every run, or with `project` that project's runs plus the runs that belong to none. */
+  async function list(project?: string): Promise<RunSummary[]> {
     init();
     for (const r of store.list()) if (!records.has(r.rid)) records.set(r.rid, r);
     // A finished run does not change: its cached view stands, with no fb.sh call.
@@ -476,11 +522,21 @@ export function createRunManager(o: RunManagerOptions) {
     );
     return out
       .filter((v): v is RunView => !!v)
+      .filter((v) => !project || !v.project || v.project === project)
       .map(({ steps: _s, items: _i, files: _f, lastEventAt: _l, ...s }) => s)
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.rid.localeCompare(a.rid));
   }
 
-  async function start(folder: string, command: string, inputs: Record<string, unknown>): Promise<string> {
+  /** Hold a folder while a launch dresses it, so no run starts there meanwhile. */
+  function hold(folder: string): () => void {
+    if (busy.has(folder)) throw new RunError(409, `Another run is working in ${basename(folder)}. Wait for it or stop it.`);
+    busy.set(folder, '');
+    return () => {
+      if (busy.get(folder) === '') busy.delete(folder);
+    };
+  }
+
+  async function start(folder: string, command: string, inputs: Record<string, unknown>, launch: LaunchMeta = {}): Promise<string> {
     init();
     const dir = known(folder);
     if (!dir) throw new RunError(400, 'That folder is not open to FlowBench. Add it to FLOWBENCH_READ_DIRS and restart the app.');
@@ -496,12 +552,14 @@ export function createRunManager(o: RunManagerOptions) {
       const v = inputs?.[p.port];
       if (typeof v !== 'string' || !v.trim()) throw new RunError(400, `Write the ${p.artifact ?? p.port} first.`);
     }
-    if (busy.has(dir)) throw new RunError(409, `Another run is working in ${basename(dir)}. Wait for it or stop it.`);
-    busy.set(dir, '');
+    if (!launch.held) {
+      if (busy.has(dir)) throw new RunError(409, `Another run is working in ${basename(dir)}. Wait for it or stop it.`);
+      busy.set(dir, '');
+    }
     let runId: string;
     try {
-      const pre = await fb(dir, ['preflight']);
-      if (/^PREFLIGHT FAILED/.test(lastLine(pre.stdout))) throw new RunError(409, 'The harness check failed. Fix what it names, then start again.', pre.stdout + pre.stderr);
+      const pre = launch.preflighted ? undefined : await fb(dir, ['preflight']);
+      if (pre && /^PREFLIGHT FAILED/.test(lastLine(pre.stdout))) throw new RunError(409, 'The harness check failed. Fix what it names, then start again.', pre.stdout + pre.stderr);
       const rs = await fb(dir, ['run-start', entry.command, '--new']);
       const id = rs.stdout.match(/^RUN (\S+)$/m)?.[1];
       if (!id) {
@@ -519,7 +577,22 @@ export function createRunManager(o: RunManagerOptions) {
     }
     const rid = ridOf(dir, runId);
     const skill = m.workflows.find((w) => w.id === entry.workflow)?.skill || entry.skill;
-    const r: RunRecord = { v: 1, rid, runId, folder: dir, command: entry.command, skill, workflowId: entry.workflow, agent: agent.id, ...(model ? { model } : {}), startedAt: now(), items: [] };
+    const r: RunRecord = {
+      v: 1,
+      rid,
+      runId,
+      folder: dir,
+      command: entry.command,
+      skill,
+      workflowId: entry.workflow,
+      agent: agent.id,
+      ...(model ? { model } : {}),
+      startedAt: now(),
+      items: [],
+      ...(launch.project ? { project: launch.project } : {}),
+      ...(launch.version !== undefined ? { version: launch.version } : {}),
+      ...(launch.harnessHash ? { harnessHash: launch.harnessHash } : {}),
+    };
     records.set(rid, r);
     save(r);
     startTurn(rid, LINE2.first);
@@ -650,6 +723,14 @@ export function createRunManager(o: RunManagerOptions) {
 
   return {
     init,
+    known,
+    hold,
+    isBusy: (folder: string) => busy.has(folder),
+    /** Send an event to every stream (launch progress). */
+    broadcast: send,
+    recents: o.recents,
+    agent: o.agent,
+    fb,
     folders,
     list,
     start,

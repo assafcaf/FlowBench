@@ -23,6 +23,7 @@ import { agentOf, agentStatus } from './agents.js';
 import { ChatError, chatStore, validKey, type ChatStore } from './chats.js';
 import { configStore, type ConfigStore } from './config.js';
 import { readDirsFrom } from './paths.js';
+import { createLauncher, type Launcher } from './runs/launch.js';
 import { createRunManager, type RunManager } from './runs/manager.js';
 import { runsRoute } from './runs/routes.js';
 import { runTurn, type StudioEvent, type TurnOptions, type TurnRequest } from './session.js';
@@ -51,6 +52,8 @@ export interface HandlerOptions {
   probe?: typeof probeAgent;
   /** Workflow runs; default records in the repository's .flowbench/runs, fb.sh through bash. */
   runs?: RunManager;
+  /** "Run this workflow" (design-2 §1.3); default one over `runs`. */
+  launcher?: Launcher;
 }
 
 const isLocal = (req: IncomingMessage): boolean => {
@@ -143,12 +146,14 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
     createRunManager({
       root: REPO_DIR,
       readDirs,
+      recents: config,
       agent: () => {
         const c = config.load();
         const model = c.models[c.agent];
         return { agent: agentOf(c.agent)!, ...(model ? { model } : {}) };
       },
     });
+  const launcher = opts.launcher ?? createLauncher(runs);
   /** Permission questions waiting for the person, by id. */
   const waiting = new Map<string, (optionId: string | undefined) => void>();
 
@@ -208,7 +213,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
         return json(res, 400, { ok: false, error: (e as Error).message });
       }
     }
-    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req))) return;
+    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher)) return;
     if (url !== `${BASE}/turn` || req.method !== 'POST') return json(res, 404, { ok: false, error: 'Not found.' });
 
     let body: unknown;

@@ -5,7 +5,7 @@
  * 768 go to tests/e2e/screenshots/.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
@@ -116,9 +116,15 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // status has one home on the canvas (its status button); the header adds no pill there
         const status = p.locator('.fb-probs');
         const compileBtn = p.locator('.fb-head .x-acts button:has-text("Compile")');
+        // on a workflow the header's one primary is Run (design-2 §1.1); with no runs server (this
+        // static build) it says why it cannot; Compile is in the sidebar
+        const runBtn = p.locator('.fb-head .x-acts .fb-btn.is-primary');
         expect(await p.locator('.fb-head .fb-pill').count()).toBe(0);
         expect(await status.textContent()).not.toMatch(/\d+ errors?/); // warnings are the example's real state
-        expect(await compileBtn.isDisabled()).toBe(false);
+        expect(await runBtn.textContent()).toBe('Run');
+        await p.waitForFunction(() => document.querySelector('.fb-head .x-acts .fb-btn.is-primary')?.getAttribute('title') === 'Runs need the local app (npm run dev)');
+        expect(await runBtn.isDisabled()).toBe(true);
+        expect(await compileBtn.count()).toBe(0);
         await shot('canvas');
 
         // the workflow is locked until Edit (a draft); Update at the end saves it
@@ -159,10 +165,10 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         // nothing changed: Save version keeps v1 and the project is view-only again
         await p.click('.fb-head button:has-text("Save version")');
         await p.waitForTimeout(200);
-        expect(await compileBtn.isDisabled()).toBe(false);
+        expect(await runBtn.textContent()).toBe('Run');
 
         // compile preview: a file with per-line origin chips
-        await compileBtn.click();
+        await p.click('.fb-side a[href$="/compile"]');
         await p.waitForSelector('.fb-cp .x-file');
         await p.waitForTimeout(200);
         expect(await p.locator('.fb-cp .x-file .x-oc').count()).toBeGreaterThan(0);
@@ -367,102 +373,253 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
   }
 });
 
-/** The Runs screens (design §4) against a stubbed runs server: the studio routes under
+/** The Runs screens (design §4, design-2) against a stubbed runs server: the studio routes under
  *  /__flowbench/claude/runs are answered in the page, and the stream is an EventSource that stays open. */
+const WEB_SHOTS = join(APP, 'screenshots');
+// The run's graph (RunGraph.tsx) is built by its own task of the same design; until it is on this
+// branch the run page still shows its step list, and the test checks that instead.
+const HAS_GRAPH = existsSync(join(APP, 'src/runs/RunGraph.tsx'));
+
+/** apps/web/screenshots/<name>-light.png and -dark.png of the page as it is now (`clip`: a part of it). */
+async function bothThemes(p: PW, name: string, clip?: { x: number; y: number; width: number; height: number }) {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    await p.emulateMedia({ colorScheme });
+    await p.waitForTimeout(150);
+    await p.screenshot({ path: join(WEB_SHOTS, `${name}-${colorScheme}.png`), ...(clip ? { clip } : {}) });
+  }
+  await p.emulateMedia({ colorScheme: 'light' });
+}
+
+/** A stubbed runs server: what each route answers, and what the page sent. */
+function runsStub(o: { rid: string; project: () => string; dir: string; ago: (min: number) => string }) {
+  const st = {
+    runs: [] as Array<Record<string, unknown>>,
+    answered: undefined as { answer: string; type: string | null } | undefined,
+    plans: [] as Array<Record<string, unknown>>,
+    launches: [] as Array<Record<string, unknown>>,
+    launchFails: 1,
+  };
+  const { rid, dir, ago } = o;
+  const run = () => ({ rid, runId: 'feature-20261130-072230', folder: '/w/app', folderName: 'app', command: '/ship', workflow: 'Spec to tested change', workflowId: 'ship', project: o.project(), version: 1, branch: 'run/feature-20261130-072230', state: 'needs-you', current: 'Approve spec', startedAt: ago(40), open: 1 });
+  const gate = () => ({
+    id: `${rid}:gate:ship.approve-spec:${ago(5)}`,
+    rid,
+    kind: 'gate',
+    key: 'ship.approve-spec',
+    step: 'Approve spec',
+    asks: 'tech-lead',
+    question: 'Build this spec?',
+    answers: [
+      { id: 'approve', label: 'Approve', consequence: 'On to Build' },
+      { id: 'reject', label: 'Reject', needsComment: true, consequence: 'Back to Spec · try 2 of 3' },
+    ],
+    show: [
+      { path: `${dir}/changes`, name: 'changes' },
+      { path: `${dir}/note.md`, name: 'note.md' },
+    ],
+    since: ago(5),
+  });
+  const change = `# Change 1\n\nAdds the **Runs** list.\n\n${Array.from({ length: 30 }, (_, i) => `- line ${i + 1}`).join('\n')}\n`;
+  const steps = () => [
+    { key: 'ship.start', name: 'Start', kind: 'trigger', depth: 0, status: 'done', startedAt: ago(40), endedAt: ago(40) },
+    { key: 'ship.spec', name: 'Spec', kind: 'agent', depth: 0, status: 'done', startedAt: ago(39), endedAt: ago(6) },
+    { key: 'ship.approve-spec', name: 'Approve spec', kind: 'gate', depth: 0, waiting: true },
+  ];
+  const perm = () => ({ id: `${rid}:permission:1:${ago(2)}`, rid, kind: 'permission', step: 'Spec', asks: 'implementer', question: 'Run a command?', tool: { title: 'Bash', detail: 'npm test' }, answers: [{ id: 'allow', label: 'Allow once', kind: 'allow_once' }, { id: 'reject', label: 'Reject', kind: 'reject_once' }], show: [], since: ago(2) });
+  const view = () => ({
+    ...run(),
+    ...(st.answered ? { state: 'running', open: 0 } : {}),
+    steps: steps(),
+    items: st.answered ? [{ ...gate(), answered: { answer: 'approve', label: 'Approve', at: new Date().toISOString(), by: 'you' } }] : [gate(), perm()],
+    files: [{ path: `${dir}/changes/change-1.md`, size: change.length, mtime: ago(6) }],
+  });
+  const step = (stage: string, state: string, text: string, more: Record<string, unknown> = {}) => ({ stage, state, text, ...more });
+  const files = Array.from({ length: 14 }, (_, i) => ({ path: i < 6 ? `.claude/agents/agent-${i + 1}.md` : `.flowbench/jobs/ship/step-${i - 5}.md`, action: i === 0 ? 'merge' : 'create' }));
+  const plan = (token: string) => ({
+    token,
+    folder: '/w/app',
+    folderName: 'app',
+    branch: 'main',
+    harness: { name: 'ship', version: '0.1.0', hash: 'ef3671c8aa11' },
+    command: '/ship',
+    workflowName: 'Spec to tested change',
+    inputs: [{ port: 'request', path: '', label: 'request' }],
+    dress: 'new',
+    files,
+    commit: { message: 'Dress with ship 0.1.0 (#ef3671c8)', branch: 'main', paths: [...files.map((f) => f.path), '.flowbench/base/CLAUDE.md', '.flowbench/lock.json'] },
+    steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · on main · clean'), step('dress', 'todo', 'Writes 14 files'), step('commit', 'todo', 'On main: Dress with ship 0.1.0 (#ef3671c8)'), step('preflight', 'todo', 'PREFLIGHT OK'), step('start', 'todo', 'Starts the run')],
+    ok: true,
+  });
+  const route = async (r: PW) => {
+    const req = r.request();
+    const url = new URL(req.url());
+    const path = url.pathname.replace(/^.*\/__flowbench\/claude\/runs/, '');
+    const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
+    if (path === '' || path === '/') return json({ ok: true, runs: st.runs.length ? [st.answered ? { ...run(), state: 'running', open: 0 } : run()] : [] });
+    if (path === '/folders')
+      return json({
+        ok: true,
+        folders: [
+          { path: '/w/app', name: 'app', dressed: false, commands: [], recent: true, git: { repo: true, branch: 'main', dirty: 0 } },
+          { path: '/w/site', name: 'site', dressed: true, harness: { name: 'ship', version: '0.0.9', hash: 'old' }, commands: [], git: { repo: true, branch: 'main', dirty: 0 } },
+          { path: '/w/notes', name: 'notes', dressed: false, commands: [], git: { repo: false, dirty: 0 } },
+        ],
+      });
+    if (path === '/launch/plan') {
+      const body = JSON.parse(req.postData() ?? '{}');
+      st.plans.push(body);
+      return json({ ok: true, plan: plan(`t${st.plans.length}`) });
+    }
+    if (path === '/launch') {
+      const body = JSON.parse(req.postData() ?? '{}');
+      st.launches.push(body);
+      if (st.launchFails-- > 0)
+        return json({ ok: false, error: 'The commit failed', steps: [step('compile', 'done', 'v1 compiles (#ef3671c8)'), step('check', 'done', 'app · on main · clean'), step('dress', 'done', 'Wrote 14 files'), step('commit', 'failed', 'Author identity unknown', { fix: 'Set git user.name and user.email, then Run again.' }), step('preflight', 'todo', 'PREFLIGHT OK'), step('start', 'todo', 'Starts the run')] });
+      st.runs = [run()];
+      return json({ ok: true, rid });
+    }
+    if (path.endsWith('/file')) {
+      const f = url.searchParams.get('path');
+      if (f === `${dir}/changes`) return json({ ok: true, dir: true, files: [{ path: `${dir}/changes/change-1.md`, size: change.length, mtime: ago(6) }] });
+      return r.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: f?.endsWith('change-1.md') ? change : '# Note\n\nAll green.\n' });
+    }
+    if (path.endsWith('/answer')) {
+      st.answered = { answer: JSON.parse(req.postData() ?? '{}').answer, type: (await req.allHeaders())['content-type'] ?? null };
+      return json({ ok: true });
+    }
+    return json({ ok: true, run: view(), lines: [] });
+  };
+  return { st, route };
+}
+
+/** A context with the stubbed stream and runs server; the example loaded as a project. */
+async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[]) {
+  const browser = await pw!.chromium.launch();
+  const now = Date.now();
+  let project = '';
+  const stub = runsStub({ rid: 'a1b2c3-feature-20261130-072230', project: () => project, dir: '.work/runs/feature-20261130-072230', ago: (min) => new Date(now - min * 60000).toISOString() });
+  const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => {
+    if (!sessionStorage.getItem('e2e')) {
+      localStorage.clear();
+      sessionStorage.setItem('e2e', '1');
+    }
+    // A stream that stays open (a fulfilled route would end it and the app would reconnect).
+    (window as unknown as { EventSource: unknown }).EventSource = class {
+      static CLOSED = 2;
+      readyState = 1;
+      onopen?: () => void;
+      constructor() {
+        setTimeout(() => this.onopen?.(), 20);
+      }
+      close() {}
+    };
+  });
+  await ctx.route('**/__flowbench/claude/runs**', stub.route);
+  const p = await ctx.newPage();
+  p.on('pageerror', (e: Error) => errors.push(String(e)));
+  p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
+  await p.goto(base);
+  await p.click('.fb-psw .x-cur');
+  await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
+  await p.waitForSelector('.fb-block');
+  project = await p.evaluate(() => JSON.parse(localStorage.getItem('flowbench.projects.v1') ?? '{}').current as string);
+  await p.locator('.fb-toast button[aria-label="Dismiss"]').click();
+  return { browser, p, stub, project: () => project };
+}
+
 describe.skipIf(!pw)('Runs screens', () => {
-  it('empty list → a run that needs you → a gate card with its evidence inline → answer it → the card collapses', async () => {
-    const browser = await pw!.chromium.launch();
+  for (const width of [1440, 390]) {
+    it(`at ${width} px: the workflow's Run → the dialog's plan and confirm → a failed stage → Look again → the run page in the project`, async () => {
+      const errors: string[] = [];
+      const { browser, p, stub, project } = await runsPage(width, 'light', errors);
+      try {
+        await p.goto(`${base}#/p/${project()}/workflow/ship`);
+        // Run is the header's one primary on a workflow (Compile is in the sidebar)
+        const run = p.locator('.fb-head .x-acts .fb-btn.is-primary');
+        await run.waitFor();
+        expect(await run.textContent()).toBe('Run');
+        expect(await run.getAttribute('title')).toBe('Runs v1, the saved version');
+        if (width === 1440) await bothThemes(p, 'runs-workflow');
+        await run.click();
+
+        // the dialog: the recent repo is picked and planned; the rows say their state
+        const dlg = p.locator('.fb-launch');
+        await dlg.waitFor();
+        await dlg.locator('.x-stage').first().waitFor();
+        expect(await dlg.locator('h2').textContent()).toMatch(/^Run Spec to tested change\s*v1 · ship 0\.1\.0 · #ef3671c8$/);
+        await dlg.locator('.x-stage').first().waitFor();
+        expect(stub.st.plans[0]).toMatchObject({ project: project(), workflow: 'ship', version: 1, folder: '/w/app' });
+        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentNot dressed · will dress', 'siteDressed with 0.0.9 · will update', 'notesNot a git repository · fix: run git init there']);
+        expect(await dlg.locator('.x-folder', { hasText: 'notes' }).isDisabled()).toBe(true);
+        expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Check', 'Dress', 'Commit', 'Preflight', 'Start']);
+        // the one confirm: 8 files, the rest folded, the branch and the commit message
+        const confirm = dlg.locator('.x-confirm');
+        expect(await confirm.locator('p').first().textContent()).toBe('Writes these files in app and commits them on main:');
+        expect(await confirm.locator('> .x-files li').count()).toBe(8);
+        expect(await confirm.locator('summary').allTextContents()).toEqual([expect.stringContaining('and 6 more'), expect.stringContaining('Also commits 2 FlowBench files')]);
+        expect(await confirm.locator('.x-msg').textContent()).toBe('Dress with ship 0.1.0 (#ef3671c8)');
+        const primary = dlg.locator('footer .fb-btn.is-primary');
+        expect(await primary.textContent()).toBe('Dress, commit and run');
+        await dlg.locator('textarea').fill('Add a dark mode');
+        if (width === 1440) {
+          await bothThemes(p, 'runs-dialog');
+          await shot(p, 'runs-dialog');
+        }
+
+        // a failed stage: it shows its fix; the primary becomes Look again, which plans again
+        await primary.click();
+        await dlg.locator('.x-stage.is-failed').waitFor();
+        expect(stub.st.launches[0]).toMatchObject({ token: 't1', inputs: { request: 'Add a dark mode' }, command: '/ship' });
+        expect(await dlg.locator('.x-stage.is-failed .x-fix').textContent()).toBe('Set git user.name and user.email, then Run again.');
+        expect(await dlg.locator('.x-confirm').count()).toBe(0);
+        expect(await primary.textContent()).toBe('Look again');
+        if (width === 1440) await bothThemes(p, 'runs-dialog-failed');
+        await primary.click();
+        await dlg.locator('.x-confirm').waitFor();
+        expect(stub.st.plans.length).toBe(2);
+        await primary.click();
+
+        // started: the run page, in the project
+        await p.waitForURL(`**#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
+        await p.locator('section.fb-needs.is-gate').waitFor();
+        expect(stub.st.launches[1]).toMatchObject({ token: 't2' });
+        if (HAS_GRAPH && width >= 600) await p.locator('[data-run-graph]').waitFor();
+        else expect(await p.locator('.fb-rsteps .x-step', { hasText: 'Approve spec' }).locator('.x-w').textContent()).toBe('Needs you');
+      } finally {
+        await browser.close();
+      }
+      expect(errors).toEqual([]);
+    });
+  }
+
+  it('Runs in the project: an old link lands there, the empty state, the badge, a gate card answered', async () => {
     const errors: string[] = [];
+    const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
     try {
-      const now = Date.now();
-      const ago = (min: number) => new Date(now - min * 60000).toISOString();
-      const rid = 'a1b2c3-feature-20261130-072230';
-      const dir = '.work/runs/feature-20261130-072230';
-      const run = { rid, runId: 'feature-20261130-072230', folder: '/w/app', folderName: 'app', command: '/feature', workflow: 'Feature', branch: 'run/feature-20261130-072230', state: 'needs-you', current: 'Approve change', startedAt: ago(40), open: 1 };
-      const gate = {
-        id: `${rid}:gate:main.approve-change:${ago(5)}`,
-        rid,
-        kind: 'gate',
-        key: 'main.approve-change',
-        step: 'Approve change',
-        asks: 'tech-lead',
-        question: 'Ship this change?',
-        answers: [
-          { id: 'approve', label: 'Approve', consequence: 'On to Done' },
-          { id: 'reject', label: 'Reject', needsComment: true, consequence: 'Back to Implement · try 2 of 3' },
-        ],
-        show: [
-          { path: `${dir}/changes`, name: 'changes' },
-          { path: `${dir}/note.md`, name: 'note.md' },
-        ],
-        since: ago(5),
-      };
-      const change = `# Change 1\n\nAdds the **Runs** list.\n\n${Array.from({ length: 30 }, (_, i) => `- line ${i + 1}`).join('\n')}\n`;
-      const steps = [
-        { key: 'main.start', name: 'Start', kind: 'trigger', depth: 0, status: 'done', startedAt: ago(40), endedAt: ago(40) },
-        { key: 'main.implement', name: 'Implement', kind: 'agent', depth: 0, status: 'done', startedAt: ago(39), endedAt: ago(6) },
-        { key: 'main.approve-change', name: 'Approve change', kind: 'gate', depth: 0, waiting: true },
-        { key: 'main.end', name: 'Done', kind: 'end', depth: 0 },
-      ];
-      // a second open card: with two, only the first holds the view's one primary
-      const perm = { id: `${rid}:permission:1:${ago(2)}`, rid, kind: 'permission', step: 'Implement', asks: 'implementer', question: 'Run a command?', tool: { title: 'Bash', detail: 'npm test' }, answers: [{ id: 'allow', label: 'Allow once', kind: 'allow_once' }, { id: 'reject', label: 'Reject', kind: 'reject_once' }], show: [], since: ago(2) };
-      let empty = true;
-      let answered: { answer: string; type: string | null } | undefined;
-      const view = () => ({
-        ...run,
-        ...(answered ? { state: 'running', open: 0 } : {}),
-        steps,
-        items: answered ? [{ ...gate, answered: { answer: 'approve', label: 'Approve', at: new Date().toISOString(), by: 'you' } }] : [gate, perm],
-        files: [{ path: `${dir}/changes/change-1.md`, size: change.length, mtime: ago(6) }],
-      });
-
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
-      await ctx.addInitScript(() => {
-        // A stream that stays open (a fulfilled route would end it and the app would reconnect).
-        (window as unknown as { EventSource: unknown }).EventSource = class {
-          static CLOSED = 2;
-          readyState = 1;
-          onopen?: () => void;
-          constructor() {
-            setTimeout(() => this.onopen?.(), 20);
-          }
-          close() {}
-        };
-      });
-      await ctx.route('**/__flowbench/claude/runs**', async (route: PW) => {
-        const req = route.request();
-        const path = new URL(req.url()).pathname.replace(/^.*\/__flowbench\/claude\/runs/, '');
-        const json = (b: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(b) });
-        if (path === '' || path === '/') return json({ ok: true, runs: empty ? [] : [answered ? { ...run, state: 'running', open: 0 } : run] });
-        if (path === '/folders') return json({ ok: true, folders: [] });
-        if (path.endsWith('/file')) {
-          const p = new URL(req.url()).searchParams.get('path');
-          if (p === `${dir}/changes`) return json({ ok: true, dir: true, files: [{ path: `${dir}/changes/change-1.md`, size: change.length, mtime: ago(6) }] });
-          return route.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: p?.endsWith('change-1.md') ? change : '# Note\n\nAll green.\n' });
-        }
-        if (path.endsWith('/answer')) {
-          answered = { answer: JSON.parse(req.postData() ?? '{}').answer, type: (await req.allHeaders())['content-type'] ?? null };
-          return json({ ok: true });
-        }
-        return json({ ok: true, run: view(), lines: [] });
-      });
-      const p = await ctx.newPage();
-      p.on('pageerror', (e: Error) => errors.push(String(e)));
-      p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
-
-      // the empty list says what to do; the sidebar row has no badge at 0
+      // the old unscoped link means the open project's Runs
       await p.goto(base + '#/runs');
-      await p.getByText('No runs yet. Start one in a dressed folder.').waitFor();
+      await p.getByText('No runs yet. Open a workflow and press Run.').waitFor();
+      await p.waitForURL(`**#/p/${project()}/runs`);
+      expect(await p.locator('.fb-estate a').textContent()).toBe('Open Spec to tested change');
+      // Runs sits in the first group with Home and Library; no row elsewhere; no badge at 0
+      expect(await p.locator('.fb-sb .x-group').first().locator('.x-item .x-t').allTextContents()).toEqual(['Home', 'Library', 'Runs']);
+      expect(await p.locator('.fb-runsrow').count()).toBe(1);
       expect(await p.locator('.fb-runsrow .x-badge').count()).toBe(0);
+      expect(await p.locator('.fb-runs .fb-btn.is-primary').count()).toBe(0);
+      await p.screenshot({ path: join(WEB_SHOTS, 'runs-empty.png') });
 
-      // a run that needs you: the row says the question, the sidebar badge counts it
-      empty = false;
+      // a run of this project that needs you: the row says it, the project's badge counts it
+      stub.st.runs = [{}];
       await p.reload();
       const row = p.locator('.fb-runrow');
       await row.first().waitFor();
       expect(await row.count()).toBe(1);
       expect(await row.textContent()).toContain('Needs you');
       expect(await p.locator('.fb-runsrow .x-badge').textContent()).toBe('1');
+      expect(await row.first().getAttribute('href')).toBe(`#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
+      await bothThemes(p, 'runs-list');
+      await bothThemes(p, 'runs-sidebar', { x: 0, y: 0, width: 280, height: 360 });
       await shot(p, 'runs-list');
 
       // the run page: the gate card, the folder listed with its files, the first file inline and folded
@@ -474,10 +631,9 @@ describe.skipIf(!pw)('Runs screens', () => {
       expect(await card.locator('.x-ev').getAttribute('class')).toContain('is-folded');
       await card.getByRole('button', { name: 'Show all' }).click();
       expect(await card.locator('.x-ev').getAttribute('class')).not.toContain('is-folded');
-      // one primary on the view; the waiting gate step reads Needs you
+      // one primary on the view
       expect(await p.locator('section.fb-needs').count()).toBe(2);
       expect(await p.locator('.fb-btn.is-primary').allTextContents()).toEqual(['Approve']);
-      expect(await p.locator('.fb-rsteps .x-step', { hasText: 'Approve change' }).locator('.x-w').textContent()).toBe('Needs you');
       await shot(p, 'runs-gate');
 
       // a file in the folder opens the viewer
@@ -489,10 +645,9 @@ describe.skipIf(!pw)('Runs screens', () => {
       await card.getByRole('button', { name: 'Approve' }).click();
       const done = p.locator('.fb-needs.is-done');
       await done.waitFor();
-      expect(answered).toEqual({ answer: 'approve', type: 'application/json' });
+      expect(stub.st.answered).toEqual({ answer: 'approve', type: 'application/json' });
       expect(await done.textContent()).toContain('Approved by you');
       expect(await p.locator('section.fb-needs').count()).toBe(0);
-      await ctx.close();
     } finally {
       await browser.close();
     }

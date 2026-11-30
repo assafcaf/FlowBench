@@ -718,7 +718,7 @@ describe('the /runs routes', () => {
     try {
       const f = await call('GET', '/__flowbench/claude/runs/folders');
       expect(f.json.folders).toEqual([
-        { path: s.folder, name: basename(s.folder), dressed: true, harness: { name: 'feature', version: '0.1.0' }, commands: [{ command: '/feature', skill: 'feature', workflow: 'main', workflowName: 'Feature', inputs: [{ port: 'request', artifact: 'request', path: '.work/runs/{run}/request.md', label: 'request' }] }] },
+        { path: s.folder, name: basename(s.folder), dressed: true, git: { repo: false, dirty: 0 }, harness: { name: 'feature', version: '0.1.0' }, commands: [{ command: '/feature', skill: 'feature', workflow: 'main', workflowName: 'Feature', inputs: [{ port: 'request', artifact: 'request', path: '.work/runs/{run}/request.md', label: 'request' }] }] },
       ]);
       expect((await call('POST', '/__flowbench/claude/runs', { folder: join(TMP, 'elsewhere'), command: '/feature', inputs: { request: 'x' } })).status).toBe(400);
 

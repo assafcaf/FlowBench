@@ -1,15 +1,19 @@
 /**
- * Runs (`#/runs`, design §4): every workflow run on this machine, the ones that need you first.
- * A row is the state (glyph + word), the workflow · folder, one line (the question, else the
- * current step or the outcome) and when it started and for how long. A row opens the run.
+ * Runs (`#/p/<project>/runs`, design §4 and design-2 §2): this project's runs, the ones that need
+ * you first. A row is the state (glyph + word), the workflow · folder, one line (the question, else
+ * the current step or the outcome) and when it started and for how long. A row opens the run.
+ * Runs start from their workflow (Run in its header), so the list has no start button. Runs from
+ * before runs belonged to a project show in every project, folded apart.
  */
-import { useEffect, useState } from 'react';
-import { Badge, Button, EmptyState, PageHead } from '../ui';
-import { runHref } from '../store/route';
+import { useEffect, useMemo, useState } from 'react';
+import { Badge, Button, EmptyState, Fold, PageHead, Segmented } from '../ui';
+import { runHref, workflowHref } from '../store/route';
+import { useEditor } from '../store/editor';
+import { useProjects } from '../store/projects';
+import { workflowLists } from '../shell/wfTree';
 import type { NeedsItem, RunSummary } from './api';
 import { askPermission, notificationPermission } from './notify';
-import { StartDialog } from './StartDialog';
-import { listOrder, loadRuns, useRuns } from './store';
+import { listOrder, loadRuns, projectRuns, useRuns } from './store';
 import { RUN_STATE, between, clock } from './words';
 import './runs.css';
 
@@ -38,7 +42,7 @@ function RunRow({ r, items, now }: { r: RunSummary; items: NeedsItem[] | undefin
   const line = rowLine(r, items);
   return (
     <li>
-      <a className={`fb-runrow is-${r.state}`} href={runHref(r.rid)}>
+      <a className={`fb-runrow is-${r.state}`} href={runHref(r.rid, r.project)}>
         <Badge tone={w.tone} icon={w.icon} className="x-st">
           {w.word}
         </Badge>
@@ -57,46 +61,74 @@ function RunRow({ r, items, now }: { r: RunSummary; items: NeedsItem[] | undefin
   );
 }
 
+/** The workflows the runs belong to, in the order first seen (the filter shows only with two or more). */
+export function workflowsOf(runs: RunSummary[]): Array<{ id: string; name: string }> {
+  const seen = new Map<string, string>();
+  for (const r of runs) {
+    const id = r.workflowId || r.workflow;
+    if (!seen.has(id)) seen.set(id, r.workflow);
+  }
+  return [...seen].map(([id, name]) => ({ id, name }));
+}
+
+const ALL = '*';
+
+function RunList({ rows, items, now, label }: { rows: RunSummary[]; items: Record<string, NeedsItem[]>; now: number; label: string }) {
+  return (
+    <ul className="fb-runlist" aria-label={label}>
+      {rows.map((r) => (
+        <RunRow key={r.rid} r={r} items={items[r.rid]} now={now} />
+      ))}
+    </ul>
+  );
+}
+
 export function RunsPage() {
   const runs = useRuns((s) => s.runs);
   const loaded = useRuns((s) => s.loaded);
   const error = useRuns((s) => s.error);
   const items = useRuns((s) => s.items);
-  const [starting, setStarting] = useState(false);
+  const project = useProjects((r) => r.current);
+  const doc = useEditor((s) => (s.draft ? s.draft.base : s.doc));
   const [perm, setPerm] = useState(notificationPermission);
+  const [wf, setWf] = useState(ALL);
   const now = useNow(30000);
   useEffect(() => {
     void loadRuns();
   }, []);
-  const rows = listOrder(runs);
+  const { mine, before } = useMemo(() => projectRuns(runs, project), [runs, project]);
+  const wfs = workflowsOf(mine);
+  const shown = listOrder(wf === ALL ? mine : mine.filter((r) => (r.workflowId || r.workflow) === wf));
+  // The empty state's one way on: the first workflow that has a command to run.
+  const first = workflowLists(doc).started.find((w) => w.commands.length);
   return (
     <div className="fb-mount fb-runs">
       <PageHead
         actions={
           <>
+            {wfs.length > 1 ? <Segmented label="Workflow" value={wf} options={[{ value: ALL, label: 'All' }, ...wfs.map((w) => ({ value: w.id, label: w.name }))]} onChange={setWf} /> : null}
             {perm === 'default' ? (
               <Button kind="quiet" onClick={() => void askPermission().then(setPerm)}>
                 Notify me when a run needs you
               </Button>
             ) : null}
-            <Button kind="primary" onClick={() => setStarting(true)}>
-              Start a run
-            </Button>
           </>
         }
       />
       {error && !runs.length ? (
         <EmptyState icon="error">{error}</EmptyState>
-      ) : !loaded ? null : !rows.length ? (
-        <EmptyState icon="runs">No runs yet. Start one in a dressed folder.</EmptyState>
+      ) : !loaded ? null : !mine.length ? (
+        <EmptyState icon="runs" action={first ? <a className="fb-link" href={workflowHref(first.id)}>Open {first.name}</a> : undefined}>
+          No runs yet. Open a workflow and press Run.
+        </EmptyState>
       ) : (
-        <ul className="fb-runlist" aria-label="Runs">
-          {rows.map((r) => (
-            <RunRow key={r.rid} r={r} items={items[r.rid]} now={now} />
-          ))}
-        </ul>
+        <RunList rows={shown} items={items} now={now} label="Runs" />
       )}
-      {starting ? <StartDialog onClose={() => setStarting(false)} /> : null}
+      {loaded && before.length ? (
+        <Fold title="Started before runs belonged to a project" meta={String(before.length)}>
+          <RunList rows={listOrder(before)} items={items} now={now} label="Runs started before runs belonged to a project" />
+        </Fold>
+      ) : null}
     </div>
   );
 }

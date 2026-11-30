@@ -16,6 +16,7 @@ export interface StepRow {
   endedAt?: string;            // ISO, from log.md: last end line for that key after startedAt
   tries?: { k: number; max: number; loop: string };     // from a RETRY line whose loop target is this key
   gate?: { decision: string; comment?: string };        // from GATE
+  outputs?: string[];          // repo-relative paths of the step's manifest outputs, {run} replaced
 }
 
 export interface AnswerOption {
@@ -57,6 +58,11 @@ export interface RunSummary {
   endedAt?: string;
   open: number;                // open NeedsItems (not answered, not expired)
   costUsd?: number;
+  // set by launch; absent on older records:
+  project?: string;            // the app's project id
+  workflowId: string;          // manifest = doc workflow id
+  version?: number;            // the saved version n that was compiled
+  harnessHash?: string;        // tree.hash
 }
 
 export interface RunView extends RunSummary {
@@ -76,7 +82,37 @@ export interface TranscriptLine {
 /** On the SSE stream. */
 export type RunEvent =
   | { type: 'summary'; run: RunSummary }
-  | { type: 'line'; rid: string; line: TranscriptLine };
+  | { type: 'line'; rid: string; line: TranscriptLine }
+  | { type: 'launch'; token: string; step: LaunchStep };
+
+/* ─────────── Run this workflow (design-2 §1.3, §4.1) ─────────── */
+
+export type LaunchStage = 'compile' | 'check' | 'dress' | 'commit' | 'preflight' | 'start';
+export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
+export interface LaunchStep { stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress' }
+export interface LaunchPlan {
+  token: string;
+  folder: string; folderName: string; branch?: string;
+  harness: { name: string; version: string; hash: string };
+  command: string; workflowName: string;
+  inputs: Array<{ port: string; artifact?: string; path: string; label: string }>;
+  dress: 'same' | 'update' | 'new';
+  files: Array<{ path: string; action: 'create' | 'update' | 'merge' | 'delete' }>;  // what will be written; nothing else
+  commit?: { message: string; branch: string; paths: string[] };                    // absent: nothing to commit
+  steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
+  ok: boolean;             // no failed step
+}
+
+/** `GET /runs/folders` rows. */
+export interface FolderInfo {
+  path: string;
+  name: string;
+  dressed: boolean;
+  recent?: true;               // in runs.recent[project]
+  git: { repo: boolean; branch?: string; dirty: number };
+  harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
+  commands: Array<{ command: string; skill: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;
+}
 
 /** What the server keeps about a run that fb.sh cannot know (design §3.6). Never step status. */
 export interface RunRecord {
@@ -99,6 +135,10 @@ export interface RunRecord {
   /** An answer given in the app that no turn has carried yet: the next turn's line 2 (Resume sends it). */
   pending?: string;
   costUsd?: number;
+  /** Set by launch (design-2 §1.3): the app's project, the saved version n, the harness hash. */
+  project?: string;
+  version?: number;
+  harnessHash?: string;
 }
 
 /** `GET /runs/<rid>/file?path=<folder>` for a folder inside the run's folder (application/json). A file answers text/plain. */

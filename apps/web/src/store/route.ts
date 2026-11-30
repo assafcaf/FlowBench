@@ -35,16 +35,15 @@ export type Route =
   | { screen: 'version'; n: number; vs?: number }
   /** Every project: open, create, delete. Not in a project. */
   | { screen: 'projects' }
-  /** Workflow runs on this machine (`#/runs`) and one run (`#/runs/<rid>`). Not in a project:
-   *  a run lives in a dressed folder, not in the open project. */
+  /** The project's runs (`…/runs`) and one run (`…/runs/<rid>`), design-2 §2. The old unscoped
+   *  `#/runs` means the open project's; `#/runs/<rid>` opens the run's own project (routes.tsx). */
   | { screen: 'runs' }
   | { screen: 'run'; rid: string }
   /** A hash nothing answers: says so instead of showing another page under the wrong URL. */
   | { screen: 'notfound'; path: string; /** Under `#/p/<project>/`: keeps the project's chrome. */ scoped?: boolean };
 
 /** Routes that are about the open project (the sidebar and the crumb wear the project). */
-export const inProject = (r: Route): boolean =>
-  r.screen !== 'projects' && r.screen !== 'settings' && r.screen !== 'runs' && r.screen !== 'run' && (r.screen !== 'notfound' || !!r.scoped);
+export const inProject = (r: Route): boolean => r.screen !== 'projects' && r.screen !== 'settings' && (r.screen !== 'notfound' || !!r.scoped);
 
 /** Routes with something to edit: they show the version chip and Edit (round 4: one edit model).
  *  Compile, Dress and the Versions pages are outputs: a quiet version word at most. */
@@ -95,7 +94,6 @@ function parseParts(parts: string[], scoped: boolean): Route {
       return { screen: 'home' };
     case 'projects':
       return { screen: 'projects' };
-    // Runs are machine-wide: `#/p/<x>/runs` means the same page as `#/runs`.
     case 'runs':
       if (b !== undefined) return nf();
       return a ? { screen: 'run', rid: a } : { screen: 'runs' };
@@ -167,6 +165,10 @@ function inner(r: Route): string {
       return 'versions';
     case 'version':
       return `versions/${r.n}${r.vs !== undefined ? `/vs/${r.vs}` : ''}`;
+    case 'runs':
+      return 'runs';
+    case 'run':
+      return `runs/${encodeURIComponent(r.rid)}`;
     case 'notfound':
       return enc(r.path.split('/'));
     default:
@@ -181,10 +183,6 @@ export function href(r: Route, project: string = scopeOf()): string {
       return '#/settings';
     case 'projects':
       return '#/projects';
-    case 'runs':
-      return '#/runs';
-    case 'run':
-      return `#/runs/${encodeURIComponent(r.rid)}`;
     case 'notfound':
       if (!r.scoped || !project) return `#/${enc(r.path.split('/'))}`;
   }
@@ -196,8 +194,9 @@ export function href(r: Route, project: string = scopeOf()): string {
   return `#/${path}`;
 }
 
-export const runsHref = (): string => href({ screen: 'runs' });
-export const runHref = (rid: string): string => href({ screen: 'run', rid });
+export const runsHref = (project?: string): string => href({ screen: 'runs' }, project);
+/** One run, in `project` (default: the open one). */
+export const runHref = (rid: string, project?: string): string => href({ screen: 'run', rid }, project);
 
 export const entityHref = (kind: EntityKind, name: Slug, edit = false): string => href({ screen: 'entity', kind, name, edit });
 export const workflowHref = (id: Slug, via?: Slug[]): string => href({ screen: 'workflow', workflow: id, ...(via?.length ? { via } : {}) });

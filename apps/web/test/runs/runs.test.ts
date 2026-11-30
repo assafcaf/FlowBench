@@ -3,15 +3,16 @@
  * reducer, the needs-you card's view model, and the list's one line. Fixtures follow §3.3.
  */
 import { describe, expect, it } from 'vitest';
-import { href, inProject, isEditable, parseLocation, parseRoute, runHref } from '../../src/store/route';
+import { href, inProject, isEditable, parseLocation, parseRoute, runHref, runsHref } from '../../src/store/route';
 import { RUN_STATE, STEP_STATUS, duration, stepWord, triesWord } from '../../src/runs/words';
-import { createNotifier, endPlan, notifyPlan, type Where } from '../../src/runs/notify';
-import { initialRuns, listOrder, openCount, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
+import { createNotifier, endPlan, notifyPlan, openHref, type Where } from '../../src/runs/notify';
+import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, projectOpen, projectRuns, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
 import { FOLD_LINES, SAY_WHAT, cardView, checkAnswer, inlinePath, isLong, pastOf } from '../../src/runs/NeedsCard';
-import { rowLine } from '../../src/runs/RunsPage';
+import { rowLine, workflowsOf } from '../../src/runs/RunsPage';
 import { stepTime } from '../../src/runs/RunPage';
-import { canRun, folderOrder } from '../../src/runs/StartDialog';
-import { abandonRun, answerItem, parseEvent, readRunFile, resumeRun, startRun, stopRun, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
+import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, primaryLabel, runBlocker, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
+import { abandonRun, answerItem, launch, listFolders, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
+import { exampleDoc } from '../../src/store/persist';
 import { runsBusy } from '../../vite.config';
 
 const summary = (o: Partial<RunSummary> = {}): RunSummary => ({
@@ -21,6 +22,7 @@ const summary = (o: Partial<RunSummary> = {}): RunSummary => ({
   folderName: 'flowbench',
   command: '/feature',
   workflow: 'Feature',
+  workflowId: 'main',
   state: 'running',
   startedAt: '2026-11-30T07:00:00Z',
   open: 0,
@@ -45,20 +47,27 @@ const gate = (o: Partial<NeedsItem> = {}): NeedsItem => ({
 });
 
 describe('routes', () => {
-  it('parses and formats #/runs and #/runs/<rid>, outside any project', () => {
-    expect(parseRoute('#/runs')).toEqual({ screen: 'runs' });
-    expect(parseRoute('#/runs/a1b2c3-feature-1')).toEqual({ screen: 'run', rid: 'a1b2c3-feature-1' });
-    expect(href({ screen: 'runs' }, 'my-project')).toBe('#/runs');
-    expect(href({ screen: 'run', rid: 'a b' }, 'my-project')).toBe('#/runs/a%20b');
-    expect(parseRoute(runHref('a b'))).toEqual({ screen: 'run', rid: 'a b' });
-    expect(inProject({ screen: 'runs' })).toBe(false);
-    expect(inProject({ screen: 'run', rid: 'x' })).toBe(false);
+  it('runs live in the project: #/p/<project>/runs and #/p/<project>/runs/<rid>', () => {
+    expect(parseLocation('#/p/demo/runs')).toEqual({ project: 'demo', route: { screen: 'runs' } });
+    expect(parseLocation('#/p/demo/runs/a1b2c3-feature-1')).toEqual({ project: 'demo', route: { screen: 'run', rid: 'a1b2c3-feature-1' } });
+    expect(href({ screen: 'runs' }, 'demo')).toBe('#/p/demo/runs');
+    expect(href({ screen: 'run', rid: 'a b' }, 'demo')).toBe('#/p/demo/runs/a%20b');
+    expect(runHref('r1', 'other')).toBe('#/p/other/runs/r1');
+    expect(runsHref('demo')).toBe('#/p/demo/runs');
+    expect(parseLocation(runHref('a b', 'demo')).route).toEqual({ screen: 'run', rid: 'a b' });
+    expect(inProject({ screen: 'runs' })).toBe(true);
+    expect(inProject({ screen: 'run', rid: 'x' })).toBe(true);
     expect(isEditable({ screen: 'runs' })).toBe(false);
     expect(isEditable({ screen: 'run', rid: 'x' })).toBe(false);
   });
-  it('a scoped #/p/<x>/runs is the same page; extra segments are not found', () => {
-    expect(parseLocation('#/p/demo/runs').route).toEqual({ screen: 'runs' });
+  it('the old unscoped links still parse (the app rewrites them into a project); extra segments are not found', () => {
+    expect(parseLocation('#/runs')).toEqual({ project: null, route: { screen: 'runs' } });
+    expect(parseLocation('#/runs/a1b2c3-feature-1')).toEqual({ project: null, route: { screen: 'run', rid: 'a1b2c3-feature-1' } });
+    // the unscoped form is written only when no project is known
+    expect(href({ screen: 'runs' }, '')).toBe('#/runs');
+    expect(href({ screen: 'run', rid: 'r' }, '')).toBe('#/runs/r');
     expect(parseRoute('#/runs/x/y').screen).toBe('notfound');
+    expect(parseLocation('#/p/demo/runs/x/y').route).toEqual({ screen: 'notfound', path: 'runs/x/y', scoped: true });
   });
 });
 
@@ -157,6 +166,50 @@ describe('notifier', () => {
   });
 });
 
+describe('notification Open', () => {
+  it('goes to the run in its own project; a run from before projects, or of a project not here, opens in the open one', () => {
+    expect(openHref({ rid: 'r1', project: 'other' })).toBe('#/p/other/runs/r1');
+    expect(openHref({ rid: 'r1', project: 'gone' }, (p) => p !== 'gone')).toBe(runHref('r1'));
+    expect(openHref({ rid: 'r1' })).toBe(runHref('r1'));
+  });
+  it('the notifier opens with the run’s project', async () => {
+    const opened: Array<[string, string | undefined]> = [];
+    const toasts: Array<() => void> = [];
+    const n = createNotifier({ where: () => ({ visible: true, onThatRun: false, permission: 'default' }), toast: (_t, open) => open && toasts.push(open), open: (rid, p) => opened.push([rid, p]), items: async () => [gate()] });
+    await n.summary(summary({ project: 'other' }), summary({ project: 'other', state: 'needs-you', open: 1 }));
+    toasts[0]!();
+    expect(opened).toEqual([['a1b2c3-feature-1', 'other']]);
+  });
+});
+
+describe('runs in a project', () => {
+  const runs = [summary({ rid: 'a', project: 'p1', open: 1 }), summary({ rid: 'b', project: 'p2', open: 2 }), summary({ rid: 'c', open: 1 }), summary({ rid: 'd', project: 'p1', open: 0 })];
+  it('a project lists its own runs, and the ones from before projects apart', () => {
+    const { mine, before } = projectRuns(runs, 'p1');
+    expect(mine.map((r) => r.rid)).toEqual(['a', 'd']);
+    expect(before.map((r) => r.rid)).toEqual(['c']);
+  });
+  it('the Runs badge counts that project’s open items (and the ones from before projects)', () => {
+    expect(projectOpen(runs, 'p1')).toBe(2);
+    expect(projectOpen(runs, 'p2')).toBe(3);
+    expect(projectOpen(runs, 'p3')).toBe(1);
+  });
+  it('the project switcher says "n need you" per project', () => {
+    expect([...openByProject(runs)]).toEqual([
+      ['p1', 1],
+      ['p2', 2],
+    ]);
+    expect(needWord(1)).toBe('1 needs you');
+    expect(needWord(3)).toBe('3 need you');
+  });
+  it('the workflow filter lists each workflow once', () => {
+    expect(workflowsOf([summary(), summary({ rid: 'x', workflowId: 'hotfix', workflow: 'Hotfix' }), summary({ rid: 'y' })])).toEqual([
+      { id: 'main', name: 'Feature' },
+      { id: 'hotfix', name: 'Hotfix' },
+    ]);
+  });
+});
+
 describe('store', () => {
   it('a summary event adds or replaces the run, newest first', () => {
     let s = initialRuns();
@@ -190,6 +243,15 @@ describe('store', () => {
     let s: RunsState = { ...initialRuns(), items: { [summary().rid]: [gate()] } };
     s = reduceRuns(s, { type: 'summary', run: summary({ open: 0 }) });
     expect(s.items).toEqual({});
+  });
+  it('launch events keep the newest step of each stage, in stage order, per token', () => {
+    let s = initialRuns();
+    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'dress', state: 'running', text: 'Writes 14 files' } });
+    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'compile', state: 'done', text: 'v4 compiles' } });
+    s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'dress', state: 'done', text: 'Wrote 14 files' } });
+    expect(s.launches.t!.map((x) => `${x.stage}:${x.state}`)).toEqual(['compile:done', 'dress:done']);
+    expect(mergeStep(undefined, { stage: 'start', state: 'todo', text: '' }).length).toBe(1);
+    expect(parseEvent(JSON.stringify({ type: 'launch', token: 't', step: { stage: 'check', state: 'done', text: 'clean' } }))?.type).toBe('launch');
   });
   it('parses stream data and ignores anything else', () => {
     expect(parseEvent(JSON.stringify({ type: 'summary', run: summary() }))?.type).toBe('summary');
@@ -285,13 +347,90 @@ describe('runs list and start dialog', () => {
     expect(rowLine(summary({ state: 'stopped', note: 'Interrupted when the server stopped' }), undefined)).toBe('Interrupted when the server stopped');
     expect(rowLine(summary({ state: 'done' }), undefined)).toBe('');
   });
-  it('dressed folders come first; an undressed one cannot be picked', () => {
-    const f = (name: string, dressed: boolean, n = 1): RunFolder => ({ path: `/w/${name}`, name, dressed, commands: Array.from({ length: n }, () => ({ command: '/feature', skill: 'feature', workflow: 'feature', workflowName: 'Feature', inputs: [] })) });
-    const order = folderOrder([f('a', false, 0), f('c', true), f('b', true, 0), f('d', true)]);
-    expect(order.map((x) => x.name)).toEqual(['c', 'd', 'a', 'b']);
-    expect(canRun(f('a', false, 0))).toBe(false);
-    expect(canRun(f('b', true, 0))).toBe(false);
-    expect(canRun(f('c', true))).toBe(true);
+});
+
+const step = (stage: LaunchStep['stage'], state: LaunchStep['state'], text = ''): LaunchStep => ({ stage, state, text });
+const plan = (o: Partial<LaunchPlan> = {}): LaunchPlan => ({
+  token: 't1',
+  folder: '/w/app',
+  folderName: 'app',
+  branch: 'main',
+  harness: { name: 'feature', version: '0.1.0', hash: 'ef3671c8aa' },
+  command: '/feature',
+  workflowName: 'Feature',
+  inputs: [],
+  dress: 'new',
+  files: [{ path: '.claude/agents/a.md', action: 'create' }],
+  commit: { message: 'Dress with feature 0.1.0 (#ef3671c8)', branch: 'main', paths: ['.claude/agents/a.md', '.flowbench/lock.json'] },
+  steps: [step('compile', 'done'), step('check', 'done'), step('dress', 'todo'), step('commit', 'todo'), step('preflight', 'todo'), step('start', 'todo')],
+  ok: true,
+  ...o,
+});
+
+describe('Run button', () => {
+  const doc = exampleDoc();
+  const v = { n: 4, doc };
+  it('runs the saved version; says why it cannot, in words', () => {
+    expect(runBlocker({ version: v, workflow: doc.root })).toBeUndefined();
+    expect(runBlocker({ offline: true, version: v, workflow: doc.root })).toBe('Runs need the local app (npm run dev)');
+    expect(runBlocker({ workflow: doc.root })).toBe('Save a version to run it');
+    const sub = doc.workflows.find((w) => w.steps.some((s) => s.kind === 'trigger' && s.on === 'called'));
+    expect(sub).toBeDefined();
+    expect(runBlocker({ version: v, workflow: sub!.id })).toBe('Add a Trigger to run it');
+    const broken = structuredClone(doc);
+    broken.workflows.find((w) => w.id === doc.root)!.connections = [];
+    expect(runBlocker({ version: { n: 4, doc: broken }, workflow: doc.root })).toBe('v4 has errors. Fix them and save a version');
+  });
+  it('with a draft open, the tooltip says the draft is not in it', () => {
+    expect(runButtonTitle(4, undefined)).toBe('Runs v4, the saved version');
+    expect(runButtonTitle(4, 3)).toBe("Runs v4, the saved version. Your draft's 3 changes are not in it.");
+    expect(runButtonTitle(4, 1)).toBe("Runs v4, the saved version. Your draft's 1 change is not in it.");
+  });
+  it('the commands are the workflow’s started Triggers', () => {
+    const c = commandsOf(doc, doc.root);
+    expect(c.length).toBeGreaterThan(0);
+    expect(c[0]!.command.startsWith('/')).toBe(true);
+  });
+});
+
+describe('Run dialog', () => {
+  it('the primary says what will happen: new, update, same, uncommitted, failed', () => {
+    expect(primaryLabel(plan())).toBe('Dress, commit and run');
+    expect(primaryLabel(plan({ dress: 'update' }))).toBe('Dress, commit and run');
+    expect(primaryLabel(plan({ dress: 'same', files: [] }))).toBe('Commit and run');
+    const { commit: _c, ...same } = plan({ dress: 'same', files: [] });
+    expect(primaryLabel(same)).toBe('Run');
+    expect(primaryLabel(plan({ ok: false }))).toBe('Look again');
+    expect(primaryLabel(undefined)).toBe('Look again');
+  });
+  it('lists 8 files, the rest under "and n more"; each with its action word', () => {
+    const files = Array.from({ length: 14 }, (_, i) => i);
+    expect(fileFold(files).shown.length).toBe(8);
+    expect(fileFold(files).more.length).toBe(6);
+    expect(fileFold(files.slice(0, 8)).more).toEqual([]);
+    expect(Object.values(ACTION_WORD)).toEqual(['New', 'Changed', 'Merged', 'Removed']);
+    // the lock and the base copies the commit also holds are folded under the commit
+    expect(commitExtra(plan())).toEqual(['.flowbench/lock.json']);
+  });
+  it('a repo row has one state; the two that cannot run cannot be picked', () => {
+    const f = (o: Partial<RunFolder>): RunFolder => ({ path: '/w/a', name: 'a', dressed: false, commands: [], git: { repo: true, branch: 'main', dirty: 0 }, ...o });
+    const h = { name: 'feature', hash: 'abc' };
+    expect(folderState(f({}), h)).toEqual({ icon: 'add', text: 'Not dressed · will dress', ok: true });
+    expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' } }), h)).toMatchObject({ icon: 'check', text: 'Dressed with this harness', ok: true });
+    expect(folderState(f({ harness: { name: 'feature', version: '0.0.9', hash: 'old' } }), h)).toMatchObject({ text: 'Dressed with 0.0.9 · will update', ok: true });
+    expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository · fix: run git init there' });
+    expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x” · fix: remove it on Dress' });
+    // dirty files are not a row state (Check names them)
+    expect(folderState(f({ git: { repo: true, branch: 'main', dirty: 3 } }), h).ok).toBe(true);
+    const order = folderOrder([f({ name: 'c' }), f({ name: 'b', git: { repo: false, dirty: 0 } }), f({ name: 'a' }), f({ name: 'z', recent: true })], (x) => folderState(x, h).ok);
+    expect(order.map((x) => x.name)).toEqual(['z', 'a', 'c', 'b']);
+  });
+  it('while it runs: the stream replaces the plan’s rows; one row runs at a time', () => {
+    const p = plan().steps;
+    expect(liveSteps(p, undefined).map((s) => s.state)).toEqual(['running', 'todo', 'todo', 'todo', 'todo', 'todo']);
+    const heard = [step('compile', 'done'), step('check', 'done'), step('dress', 'skip')];
+    expect(liveSteps(p, heard).map((s) => s.state)).toEqual(['done', 'done', 'skip', 'running', 'todo', 'todo']);
+    expect(liveSteps(p, [step('compile', 'done'), step('check', 'failed')]).map((s) => s.state)).toEqual(['done', 'failed', 'todo', 'todo', 'todo', 'todo']);
   });
 });
 
@@ -311,12 +450,28 @@ describe('run files', () => {
       seen.push(new Headers(init?.headers).get('content-type'));
       return new Response('{"ok":true,"rid":"r"}', { headers: { 'content-type': 'application/json' } });
     }) as typeof fetch;
-    await startRun({ folder: '/w', command: '/feature', inputs: {} }, f);
+    await planLaunch({ project: 'p1', workflow: 'main', version: 4, doc: {}, folder: '/w' }, f).catch(() => undefined);
+    await launch({ token: 't', inputs: {} }, f);
     await answerItem('r', { item: 'i', answer: 'approve' }, f);
     await stopRun('r', f);
     await resumeRun('r', f);
     await abandonRun('r', 'why', f);
-    expect(seen).toEqual(Array(5).fill('application/json'));
+    expect(seen).toEqual(Array(6).fill('application/json'));
+  });
+  it('the list and the folders ask for the project; a launch that the repo outran answers a new plan', async () => {
+    const urls: string[] = [];
+    const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+    const f = (async (u: string) => {
+      urls.push(u);
+      return ok(u.endsWith('/folders?project=p%201') ? { ok: true, folders: [] } : { ok: true, runs: [] });
+    }) as typeof fetch;
+    await listRuns('p 1', f);
+    await listFolders('p 1', f);
+    expect(urls.map((u) => u.replace(/^.*\/runs/, ''))).toEqual(['?project=p%201', '/folders?project=p%201']);
+    const again = plan({ token: 't2' });
+    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again }, 409)) as typeof fetch)).toEqual({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again });
+    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'x', steps: [step('commit', 'failed', 'no user')] })) as typeof fetch)).toMatchObject({ ok: false, steps: [{ stage: 'commit' }] });
+    expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: true, rid: 'r9' })) as typeof fetch)).toEqual({ ok: true, rid: 'r9' });
   });
 });
 

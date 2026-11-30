@@ -14,6 +14,34 @@ export interface PanelConfig {
 
 export const DEFAULT_CONFIG: PanelConfig = { agent: 'claude', models: {} };
 
+/** Recent repos per project, newest first (design-2 §1.4). */
+export const MAX_RECENT = 5;
+
+/** The file's other keys (today `runs`), which `save` keeps. */
+function readRaw(file: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(readFileSync(file, 'utf8')) as unknown;
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeRaw(file: string, v: Record<string, unknown>): void {
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(v, null, 2) + '\n');
+  renameSync(tmp, file);
+}
+
+const recentOf = (raw: Record<string, unknown>): Record<string, string[]> => {
+  const r = (raw.runs as { recent?: unknown } | undefined)?.recent;
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [k, v] of Object.entries(r)) if (Array.isArray(v)) out[k] = v.filter((x): x is string => typeof x === 'string').slice(0, MAX_RECENT);
+  return out;
+};
+
 export function configStore(root: string, env: NodeJS.ProcessEnv = process.env) {
   const file = join(root, '.flowbench', 'config.json');
   const fallback = (): PanelConfig => ({
@@ -46,11 +74,21 @@ export function configStore(root: string, env: NodeJS.ProcessEnv = process.env) 
         if (typeof m === 'string' && /^[\w.:/@[\]-]{1,120}$/.test(m)) models[a.id] = m;
       }
       const cfg: PanelConfig = { agent: x.agent as AgentId, models };
-      mkdirSync(dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n');
-      renameSync(tmp, file);
+      const raw = readRaw(file);
+      writeRaw(file, { ...cfg, ...(raw.runs !== undefined ? { runs: raw.runs } : {}) });
       return cfg;
+    },
+    /** `runs.recent[project]`, newest first. */
+    recent(project: string): string[] {
+      return recentOf(readRaw(file))[project] ?? [];
+    },
+    /** Puts `path` first in `runs.recent[project]` (at most MAX_RECENT), keeping every other key. */
+    addRecent(project: string, path: string): void {
+      const raw = readRaw(file);
+      const recent = recentOf(raw);
+      recent[project] = [path, ...(recent[project] ?? []).filter((p) => p !== path)].slice(0, MAX_RECENT);
+      const runs = raw.runs && typeof raw.runs === 'object' && !Array.isArray(raw.runs) ? (raw.runs as Record<string, unknown>) : {};
+      writeRaw(file, { ...raw, runs: { ...runs, recent } });
     },
   };
 }

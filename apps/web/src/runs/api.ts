@@ -21,6 +21,7 @@ export interface StepRow {
   tries?: { k: number; max: number; loop: string }; // from a RETRY line whose loop target is this key
   gate?: { decision: string; comment?: string }; // from GATE
   waiting?: true; // a gate or halt wait is open on this step (fb.sh state's waits): reads "Needs you"
+  outputs?: string[]; // repo-relative paths of the step's manifest outputs, {run} replaced
 }
 
 export interface AnswerOption {
@@ -62,6 +63,11 @@ export interface RunSummary {
   endedAt?: string;
   open: number; // open NeedsItems (not answered, not expired)
   costUsd?: number;
+  // set by launch; absent on older records (design-2 §4.1):
+  project?: string; // the app's project id
+  workflowId: string; // manifest = doc workflow id
+  version?: number; // the saved version n that was compiled
+  harnessHash?: string; // tree.hash
 }
 
 export interface RunView extends RunSummary {
@@ -78,8 +84,29 @@ export interface TranscriptLine {
   ok?: boolean; // tool lines
 }
 
+/* ───────── design-2 §4.1: launch ───────── */
+
+export type LaunchStage = 'compile' | 'check' | 'dress' | 'commit' | 'preflight' | 'start';
+export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
+export interface LaunchStep { stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress' }
+export interface LaunchPlan {
+  token: string;
+  folder: string; folderName: string; branch?: string;
+  harness: { name: string; version: string; hash: string };
+  command: string; workflowName: string;
+  inputs: Array<{ port: string; artifact?: string; path: string; label: string }>;
+  dress: 'same' | 'update' | 'new';
+  files: Array<{ path: string; action: 'create' | 'update' | 'merge' | 'delete' }>;  // what will be written; nothing else
+  commit?: { message: string; branch: string; paths: string[] };                    // absent: nothing to commit
+  steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
+  ok: boolean;             // no failed step
+}
+
 /** On the SSE stream. */
-export type RunEvent = { type: 'summary'; run: RunSummary } | { type: 'line'; rid: string; line: TranscriptLine };
+export type RunEvent =
+  | { type: 'summary'; run: RunSummary }
+  | { type: 'line'; rid: string; line: TranscriptLine }
+  | { type: 'launch'; token: string; step: LaunchStep };
 
 /* ───────── §3.4 endpoints ───────── */
 
@@ -100,9 +127,13 @@ export interface RunFolder {
   path: string;
   name: string;
   dressed: boolean;
-  harness?: { name: string; version: string };
+  harness?: { name: string; version: string; hash?: string }; // hash from .flowbench/lock.json
   commands: FolderCommand[];
+  recent?: true; // in runs.recent[project]
+  git: { repo: boolean; branch?: string; dirty: number };
 }
+/** `GET /runs/folders` rows (design-2 §4.1 calls them FolderInfo). */
+export type FolderInfo = RunFolder;
 
 export const RUNS = `${BASE}/runs`;
 
@@ -140,10 +171,37 @@ async function call<T>(path: string, init: RequestInit | undefined, fetchFn: Fet
 const post = (body?: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 const enc = encodeURIComponent;
 
-export const listRuns = async (f: Fetch = fetch): Promise<RunSummary[]> => (await call<{ runs: RunSummary[] }>('', undefined, f)).runs;
-export const listFolders = async (f: Fetch = fetch): Promise<RunFolder[]> => (await call<{ folders: RunFolder[] }>('/folders', undefined, f)).folders;
+const inProject = (project?: string) => (project ? `?project=${enc(project)}` : '');
+/** Every run (`project`: that project's runs plus the runs from before projects). */
+export const listRuns = async (project?: string, f: Fetch = fetch): Promise<RunSummary[]> => (await call<{ runs: RunSummary[] }>(inProject(project), undefined, f)).runs;
+/** The folders the server may use, this project's recent ones first. */
+export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await call<{ folders: RunFolder[] }>(`/folders${inProject(project)}`, undefined, f)).folders;
 export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[] }> => call(`/${enc(rid)}`, undefined, f);
-export const startRun = async (body: { folder: string; command: string; inputs: Record<string, string> }, f: Fetch = fetch): Promise<string> => (await call<{ rid: string }>('', post(body), f)).rid;
+/** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
+export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string }, f: Fetch = fetch): Promise<LaunchPlan> =>
+  (await call<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
+
+/** What `POST /runs/launch` answered: started, stopped at a stage, or the repo changed (409, a new plan). */
+export type LaunchAnswer = { ok: true; rid: string } | { ok: false; error: string; steps?: LaunchStep[]; plan?: LaunchPlan };
+
+export async function launch(body: { token: string; inputs: Record<string, string>; command?: string }, f: Fetch = fetch): Promise<LaunchAnswer> {
+  let r: Response;
+  try {
+    r = await f(`${RUNS}/launch`, post(body));
+  } catch {
+    throw new RunsError('The FlowBench server does not answer. Runs work with npm run dev.', 0);
+  }
+  let j: { ok?: boolean; rid?: string; error?: string; steps?: LaunchStep[]; plan?: LaunchPlan } | undefined;
+  try {
+    j = (await r.json()) as typeof j;
+  } catch {
+    /* not JSON */
+  }
+  if (!j) throw new RunsError(`The server answered ${r.status}.`, r.status);
+  if (r.ok && j.ok !== false && j.rid) return { ok: true, rid: j.rid };
+  return { ok: false, error: j.error ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
+}
+
 export const answerItem = async (rid: string, body: { item: string; answer: string; comment?: string }, f: Fetch = fetch): Promise<void> => {
   await call(`/${enc(rid)}/answer`, post(body), f);
 };
@@ -191,6 +249,7 @@ export function parseEvent(data: string): RunEvent | undefined {
     const e = JSON.parse(data) as RunEvent;
     if (e && e.type === 'summary' && e.run?.rid) return e;
     if (e && e.type === 'line' && e.rid && e.line) return e;
+    if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
   } catch {
     /* a comment or a partial line */
   }

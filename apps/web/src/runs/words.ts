@@ -5,6 +5,7 @@
 import type { BadgeTone } from '../ui/Chip';
 import type { IconName } from '../ui/icons';
 import type { RunState, StepRow, StepStatus } from './api';
+import type { BlockState } from './graph';
 
 export interface StateWord {
   icon: IconName;
@@ -30,6 +31,18 @@ export const STEP_STATUS: Record<StepStatus | 'none', StateWord> = {
   blocked: { icon: 'blocked', word: 'Blocked', tone: 'needs' },
   skip: { icon: 'idle', word: 'Skipped', tone: 'neutral' },
   none: { icon: 'idle', word: 'Not started', tone: 'neutral' },
+};
+
+/** A block of the run's graph (design-2 §3): the step words, keyed by the block's state. */
+export const BLOCK_STATE: Record<BlockState, StateWord> = {
+  idle: STEP_STATUS.none,
+  running: RUN_STATE.running,
+  'needs-you': RUN_STATE['needs-you'],
+  done: RUN_STATE.done,
+  failed: RUN_STATE.failed,
+  rejected: STEP_STATUS.rejected,
+  blocked: STEP_STATUS.blocked,
+  skipped: STEP_STATUS.skip,
 };
 
 /** A step with an open wait (a gate asking, a halt) needs you, whatever its status says. */

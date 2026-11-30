@@ -25,6 +25,9 @@ compile` and dressed onto a copy of this repository.
 | Quality gate | Passed first time. |
 | Review | **Failed**: the server prompted the entry skill instead of the orchestrator skill (a live run worked only because the agent recovered), plus four majors. The loop sent all four tasks back with the review as feedback. |
 | Retry 1 of 2 | Fixes merged; quality gate, goldens and e2e pass; second review passed. |
+| Approve change | **Rejected by the owner**: start a run from the workflow (pick a repo, the app compiles, dresses, commits, preflights and starts), put Runs in the project next to Home and Library, and draw the run as the workflow graph with done and running blocks coloured. The loop goes back only to Implement, so the orchestrator ran the architect first (finding 16). |
+| Redesign | `run/design-2.md`, three tasks (`run/tasks-2.md`) built in parallel (`run/redesign-change-*.md`); an integrate tripped on screenshots e2e had rewritten (finding 17). Quality, 161 goldens and 23 e2e pass. |
+| Review 3 | Passed (`run/review.md`; review 2 is `run/review-2.md`), seven minor findings left as follow-ups. |
 | Live checks | Two real runs of a tiny workflow from the app with Claude Code: gate → approve → done, and reject with a comment → the agent rewrote with that feedback → approve → done. |
 
 ## Limits of FlowBench this ran into
@@ -46,6 +49,8 @@ compile` and dressed onto a copy of this repository.
 | 13 | Quality gate scope | The check ran typecheck, lint and unit tests but not goldens or e2e; the reviewer then asked for e2e coverage. | Author-side: include `npm run golden` and `npm run e2e`; compiler-side: nothing. |
 | 14 | Entry vs orchestrator skill | The manifest's entry skill is `disable-model-invocation` (the slash command); a program that drives a run must use `workflows[].skill`. Easy to confuse; it was the review's blocker. | Name them `entrySkill` and `orchestratorSkill` in the manifest. |
 | 15 | Self-hosting | The repository's own dressed harness predates `fb.sh wait`, so its gates could not write a wait until it is re-dressed. Expected, but a dressed repo has no "your harness is older than the kit" hint. | `flowbench doctor` could compare the lock's kit version with the installed kit. |
+| 16 | Where a reject goes | The owner's reject at "Approve change" was a design change, but the loop goes back only to Implement. The orchestrator had to deviate and run the architect first. | Let a gate's reject offer more than one way back (e.g. "rework" → Implement, "redesign" → Design), chosen when answering. |
+| 17 | Generated screenshots | `npm run e2e` rewrites tracked screenshots, leaving the main checkout dirty, so the next `fb.sh integrate` failed with a merge conflict that was not one. | The quality script (or `fb.sh integrate`) should restore or commit generated files, or e2e screenshots should not be tracked. |
 
 ## Try it
 

@@ -23,6 +23,8 @@ import { HomePage } from './home/HomePage';
 import { VersionPage, VersionsPage } from './versions/VersionsPage';
 import { RunsPage } from './runs/RunsPage';
 import { RunPage } from './runs/RunPage';
+import { runsStore } from './runs/store';
+import { getRun } from './runs/api';
 
 // Links are written for the open project.
 setProjectScope(() => projects.getState().current);
@@ -33,6 +35,8 @@ function followLocation() {
   // This listener runs first (registered at load), so location.hash is still what was asked for.
   const { project, route } = parseLocation(location.hash);
   const st = editor().getState();
+  // An old unscoped `#/runs/<rid>` opens in the run's own project (its summary says which).
+  if (!project && route.screen === 'run') void openRunProject(route.rid);
   if (project && project !== projects.getState().current) {
     if (!projects.getState().items.some((p) => p.id === project)) st.toast(`No project "${project}" here: showing ${projects.getState().current}.`);
     else openProject(project, route);
@@ -41,6 +45,23 @@ function followLocation() {
   selectFromHash(editor(), location.hash);
   const h = locationOf(editor().getState());
   if (location.hash !== h) history.replaceState(null, '', h);
+}
+
+/** Moves an unscoped run link into the run's project, once its summary is known. */
+async function openRunProject(rid: string) {
+  const known = runsStore().getState().runs.find((r) => r.rid === rid);
+  let p = known?.project;
+  if (!known) {
+    try {
+      p = (await getRun(rid)).run.project;
+    } catch {
+      return; // the run page says what is wrong
+    }
+  }
+  const r = projects.getState();
+  if (!p || p === r.current || !r.items.some((x) => x.id === p)) return;
+  const at = editor().getState().route;
+  if (at.screen === 'run' && at.rid === rid) openProject(p, at);
 }
 
 // Registered when this module loads, so it runs before main.tsx's own hashchange listener (which

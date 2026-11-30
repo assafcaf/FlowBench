@@ -212,7 +212,7 @@ export function RunPage({ rid }: { rid: string }) {
         ]}
       />
       <TabPanel id="fb-run" value={tab} className="fb-rpanel">
-        {tab === 'transcript' ? <Transcript lines={view.lines} lanes={run.lanes} /> : <Files files={run.files} onOpen={setFile} />}
+        {tab === 'transcript' ? <Transcript lines={view.lines} lanes={run.lanes} steps={run.steps} /> : <Files files={run.files} onOpen={setFile} />}
       </TabPanel>
       {file ? <FileViewer rid={rid} path={file} onOpen={setFile} onClose={() => setFile(undefined)} /> : null}
       {abandon ? <AbandonDialog rid={rid} {...(abandon.item ? { item: abandon.item } : {})} onClose={() => setAbandon(null)} /> : null}

@@ -443,16 +443,24 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       S('build.implement.1', 'Implement · 1', 'item', 2, 'done', 15, 7),
       S('build.implement.2', 'Implement · 2', 'item', 2, tests ? 'done' : 'start', 15, ...(tests ? [4] : [])),
       S('build.implement.3', 'Implement · 3', 'item', 2, tests ? 'done' : 'start', 9, ...(tests ? [3] : [])),
+      S('build.implement.4', 'Implement · 4', 'item', 2, 'done', 15, 10),
+      S('build.implement.5', 'Implement · 5', 'item', 2, 'done', 14, 9),
       ...(tests ? [S('build.run-tests', 'Tests pass?', 'check', 1, 'start', 2)] : []),
       S('ship.summarize', 'Summarize change', 'script', 0),
       S('ship.approve-change', 'Approve change', 'gate', 0),
       S('ship.done', 'Done', 'end', 0),
     ];
     const L = (id: string, key: string, title: string, state: string, from: number, more: Record<string, unknown> = {}) => ({ id, key, kind: 'agent', who: 'implementer', title, state, startedAt: ago(from), ...more });
+    const A = (id: string, key: string, who: string, title: string, from: number, to: number) => ({ id, key, kind: 'agent', who, title, state: 'done', startedAt: ago(from), endedAt: ago(to), result: 'DONE' });
     const lanes = [
+      A('a-s', 'ship.spec', 'spec-writer', 'Write the spec for dark mode', 51, 38),
+      A('a-p', 'ship.plan', 'planner', 'Plan the work', 35, 24),
+      A('a-t', 'build.write-tests', 'test-designer', 'Write the failing tests', 24, 15),
       L('a-1', 'build.implement.1', 'Add the theme tokens for dark mode', 'done', 15, { endedAt: ago(7), tools: 23, result: 'DONE branch=run/dark-tokens' }),
       L('a-2', 'build.implement.2', 'Wire the theme toggle into Settings', tests ? 'done' : 'running', 15, tests ? { endedAt: ago(4), tools: 41, result: 'DONE branch=run/toggle' } : { seenAt: ago(0.2), tools: 37, now: 'Edit src/settings/ThemeToggle.tsx' }),
       L('a-3', 'build.implement.3', 'Remember the choice across reloads', tests ? 'done' : 'running', 9, tests ? { endedAt: ago(3), tools: 18, result: 'DONE branch=run/persist' } : { seenAt: ago(4), tools: 12, now: 'Bash npm test -- persist' }),
+      L('a-4', 'build.implement.4', 'Add the colour contrast checks', 'done', 15, { endedAt: ago(10), tools: 9, result: 'DONE branch=run/contrast' }),
+      L('a-5', 'build.implement.5', 'Document the theme switch', 'done', 14, { endedAt: ago(9), tools: 6, result: 'DONE branch=run/docs' }),
       ...(tests ? [{ id: 's-build.run-tests', key: 'build.run-tests', kind: 'script', who: 'run-tests', title: '--ci', state: 'running', startedAt: ago(2), seenAt: ago(0.1), now: '✓ src/settings/theme.test.ts (14 tests) 212ms', tally: { unit: 'tests', done: 236, total: 412, passed: 234, failed: 2 } }] : []),
     ];
     return { steps, lanes, current: tests ? 'Tests pass?' : 'Implement' };
@@ -462,6 +470,11 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     const t = (min: number, kind: string, text: string, more: Record<string, unknown> = {}) => ({ at: ago(min), kind, text, ...more });
     const by = (n: number) => ({ lane: `a-${n}`, by: `implementer · ${n}` });
     return [
+      t(50, 'text', 'I read the request and write the spec.', { lane: 'a-s', by: 'spec-writer' }),
+      t(34, 'text', 'Five tasks, each on its own branch.', { lane: 'a-p', by: 'planner' }),
+      t(20, 'tool', 'Write tests/theme.test.ts', { ok: true, lane: 'a-t', by: 'test-designer' }),
+      t(14, 'tool', 'Edit src/a11y/contrast.ts', { ok: true, lane: 'a-4', by: 'implementer · 4' }),
+      t(13, 'tool', 'Write docs/theme.md', { ok: true, lane: 'a-5', by: 'implementer · 5' }),
       t(16, 'text', 'Build has three tasks. I start one implementer per task, at most 3 at once.'),
       t(15, 'text', 'I start with the theme tokens: they are what the other two read.', by(1)),
       t(14, 'tool', 'Read src/theme/tokens.css', { ok: true, ...by(1) }),
@@ -595,34 +608,46 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       // Build is picked (running); its nested Implement opens with its three agents
       const act = p.locator('.fb-ract');
       await act.waitFor();
-      expect(await act.locator('.x-cap').textContent()).toBe('Activity · implementer on 3 tasks · 2 running · 1 done');
+      expect(await act.locator('.x-cap').textContent()).toBe('Activity · implementer on 5 tasks · 2 running · 3 done');
       expect(await act.locator('.x-lane .x-who').count()).toBe(0);
-      expect(await act.locator('.x-lane .x-what').allTextContents()).toEqual(['Add the theme tokens for dark mode', 'Wire the theme toggle into Settings', 'Remember the choice across reloads']);
-      expect(await act.locator('.x-lane .x-now').allTextContents()).toEqual(['DONE branch=run/dark-tokens', 'Edit src/settings/ThemeToggle.tsx', 'Bash npm test -- persist']);
+      expect(await act.locator('.x-lane .x-what').allTextContents()).toEqual(['Add the theme tokens for dark mode', 'Wire the theme toggle into Settings', 'Remember the choice across reloads', 'Add the colour contrast checks', 'Document the theme switch']);
+      expect((await act.locator('.x-lane .x-now').allTextContents()).slice(0, 3)).toEqual(['DONE branch=run/dark-tokens', 'Edit src/settings/ThemeToggle.tsx', 'Bash npm test -- persist']);
       expect(await act.locator('.x-lane').nth(2).locator('.x-time .is-quiet').textContent()).toBe('quiet 4 min');
       // the items the lanes cover are not listed twice
       expect(await p.locator('.fb-rblock .x-items').count()).toBe(0);
       await bothThemes(p, 'runs-activity-agents');
       await shot(p, 'runs-activity-agents');
 
-      // the transcript, one voice at a time: two agents run, so their parent (the orchestrator) shows first
+      // the transcript, one voice at a time: who spoke is listed by step; a fan-out is one group
+      // whose finished items fold away; two agents run, so their parent (the orchestrator) shows first
       const tr = p.locator('.fb-rtrans');
-      expect(await tr.locator('.x-voice .x-vn').allTextContents()).toEqual(['Orchestrator', 'implementer · 1', 'implementer · 2', 'implementer · 3']);
-      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('Orchestrator');
+      const who = tr.locator('nav.x-who');
+      expect(await who.locator('.x-gn').allTextContents()).toEqual(['Write spec', 'Plan', 'Write tests', 'Implement']);
+      expect(await who.locator('.x-gw').textContent()).toBe('implementer on 5 tasks');
+      expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3']);
+      expect(await who.locator('.x-more').textContent()).toBe(' 3 done');
+      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('Orchestrator');
       expect(await tr.locator('.fb-rlog .x-line').count()).toBe(2);
-      // its Agent call line opens that agent
+      // its Agent call line opens that agent (a folded one shows while picked)
       await tr.locator('.x-open').click();
-      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('implementer · 1');
-      expect(await tr.locator('.x-asked').textContent()).toBe('Add the theme tokens for dark mode');
+      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('1');
+      expect(await tr.locator('.x-asked').textContent()).toBe('implementer · 1 · Implement · Add the theme tokens for dark mode');
       expect(await tr.locator('.fb-rlog .x-line').count()).toBe(4);
-      await tr.getByRole('tab', { name: /implementer · 2/ }).click();
+      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
       expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3);
       // an agent's row in Activity opens its transcript too
       await act.locator('.x-lane').nth(2).locator('button.x-what').click();
-      expect(await tr.locator('.x-voice.is-on .x-vn').textContent()).toBe('implementer · 3');
-      await tr.getByRole('tab', { name: /implementer · 2/ }).click();
+      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('3');
+      // the folded items open
+      await who.locator('.x-more').click();
+      expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3', '1', '4', '5']);
+      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
       await tr.scrollIntoViewIfNeeded();
       await bothThemes(p, 'runs-transcript-agent');
+      await p.setViewportSize({ width: 390, height: 844 });
+      expect(await tr.locator('.x-pick select').isVisible()).toBe(true);
+      expect(await who.isVisible()).toBe(false);
+      await p.setViewportSize({ width: 1440, height: 900 });
 
       stub.st.activity = 'tests';
       await p.reload();

@@ -50,12 +50,13 @@ export function launchBody(b: Record<string, unknown>): LaunchBody {
   return { project, workflow, version, doc: doc as WorkflowFile, folder };
 }
 
-/** Every path a dress with `lock` writes: the files it owns, its merges, .gitignore, base copies and the lock. */
+/** Every path a dress with `lock` writes: the files it owns, its merges, .gitignore, .gitattributes, base copies and the lock. */
 export function ownedBy(lock: DressLock | undefined): (path: string) => boolean {
   const own = new Set<string>([LOCK_PATH, ...(lock?.files ?? []).map((f) => f.path), ...(lock?.merges ?? []).map((m) => m.path)]);
   if (lock?.settings) own.add(lock.settings.path);
   if (lock?.claudeMd) own.add(lock.claudeMd.path);
   if (lock?.gitignore?.added.length) own.add('.gitignore');
+  if (lock?.gitattributes?.added.length) own.add('.gitattributes');
   return (p) => own.has(p) || p.startsWith('.flowbench/base/');
 }
 

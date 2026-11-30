@@ -122,6 +122,7 @@ describe('compile', () => {
     expect(pol('payload/settings.json')).toEqual(['json-merge', '.claude/settings.json']);
     expect(pol('payload/claude-md-block.md')).toEqual(['md-block', 'CLAUDE.md']);
     expect(pol('payload/gitignore.lines')).toEqual(['lines', '.gitignore']);
+    expect(pol('payload/gitattributes.lines')).toEqual(['lines', '.gitattributes']);
     expect(pol('payload/config.env')).toEqual(['once', '.flowbench/config.env']);
     expect(pol('payload/claude/agents/owner.md')).toEqual(['managed', '.claude/agents/owner.md']);
     expect(pol('harness.json')).toEqual(['harness-only', undefined]);
@@ -287,6 +288,21 @@ describe('compile', () => {
     expect(block.startsWith('<!-- flowbench:begin ship -->\n')).toBe(true);
     expect(block.endsWith('<!-- flowbench:end ship -->\n')).toBe(true);
     expect(file(tree.files, 'payload/gitignore.lines').content).toBe('.work/\n.claude/worktrees/\n*.flowbench-new\n');
+  });
+
+  it('.gitattributes lines force LF on every managed file, and on no merged file of yours', () => {
+    const { tree } = run(load('pad-like/workflow.json'));
+    const lines = file(tree.files, 'payload/gitattributes.lines').content.split('\n').filter(Boolean);
+    expect(lines.every((l) => l.endsWith(' text eol=lf'))).toBe(true);
+    const covered = (t: string) => lines.some((l) => {
+      const pat = l.slice(0, -' text eol=lf'.length);
+      return pat.endsWith('/**') ? t.startsWith(pat.slice(0, -2)) : t === pat;
+    });
+    for (const f of tree.files) {
+      if (!f.target) continue;
+      if (f.policy === 'managed') expect(covered(f.target), f.target).toBe(true);
+      if (f.policy === 'json-merge' || f.policy === 'md-block') expect(covered(f.target), f.target).toBe(false);
+    }
   });
 
   it('applies the namespace to every emitted agent and skill', () => {

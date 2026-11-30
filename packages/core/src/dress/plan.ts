@@ -81,6 +81,7 @@ export const SETTINGS_PATH = '.claude/settings.json';
 export const CLAUDE_MD_PATH = 'CLAUDE.md';
 export const AGENTS_MD_PATH = 'AGENTS.md';
 export const GITIGNORE_PATH = '.gitignore';
+export const GITATTRIBUTES_PATH = '.gitattributes';
 export const NEW_SUFFIX = '.flowbench-new';
 export const BAK_SUFFIX = '.bak';
 
@@ -312,11 +313,21 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
     const m = planMdBlock(p, byPolicy('md-block').find((f) => f.target === p), cur(p), old?.policy === 'md-block' ? old : undefined, info.name, steps);
     if (m.block) merges.push(m);
   }
-  /* lines (.gitignore) */
-  const gitignore = planGitignore(byPolicy('lines')[0], cur(GITIGNORE_PATH), prev, steps);
+  /* lines (.gitignore, .gitattributes) */
+  const linesFor = (p: string) => byPolicy('lines').find((f) => f.target === p);
+  const gitignore = planLines(GITIGNORE_PATH, linesFor(GITIGNORE_PATH), cur(GITIGNORE_PATH), prev?.gitignore, steps, 'already ignores everything the harness needs');
+  const gitattributes = planLines(GITATTRIBUTES_PATH, linesFor(GITATTRIBUTES_PATH), cur(GITATTRIBUTES_PATH), prev?.gitattributes, steps, 'already has every line the harness needs');
 
   lockFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const lock: DressLock = { format: LOCK_FORMAT, harness: info, targets: harnessTargets(harness), files: lockFiles, merges, gitignore };
+  const lock: DressLock = {
+    format: LOCK_FORMAT,
+    harness: info,
+    targets: harnessTargets(harness),
+    files: lockFiles,
+    merges,
+    gitignore,
+    ...(gitattributes.added.length || gitattributes.created ? { gitattributes } : {}),
+  };
   return finish({ name: info.name, version: info.version, hash: info.hash }, target.lock, steps, blockers, lock, target, opts);
 }
 
@@ -410,24 +421,29 @@ function planMdBlock(
   return { path, policy: 'md-block', owner, block: name, sha256: sha256Hex(block), created };
 }
 
-function planGitignore(
+/** Lines appended to `path` if absent (.gitignore, .gitattributes); the user's own lines are
+ *  never changed. `prev` = what earlier dresses added there. */
+function planLines(
+  path: string,
   f: FileEntry | undefined,
   now: string | undefined,
-  prev: Pick<DressLock, 'gitignore'> | undefined,
+  prev: { added: string[]; created: boolean } | undefined,
   steps: DressStep[],
-): DressLock['gitignore'] {
+  upToDate: string,
+): { added: string[]; created: boolean } {
   const have = new Set((now ?? '').split('\n'));
-  const keptPrev = (prev?.gitignore.added ?? []).filter((l) => have.has(l));
-  const created = (prev?.gitignore.created ?? false) || (now === undefined && !!f);
-  if (!f) return { added: keptPrev, created: prev?.gitignore.created ?? false };
+  const keptPrev = (prev?.added ?? []).filter((l) => have.has(l));
+  const created = (prev?.created ?? false) || (now === undefined && !!f);
+  if (!f) return { added: keptPrev, created: prev?.created ?? false };
   const missing = missingLines(now, linesOf(f.content));
-  if (!missing.length) steps.push({ path: GITIGNORE_PATH, action: 'skip', policy: 'lines', reason: 'already ignores everything the harness needs' });
-  else
+  if (!missing.length) {
+    if (now !== undefined) steps.push({ path, action: 'skip', policy: 'lines', reason: upToDate });
+  } else
     steps.push({
-      path: GITIGNORE_PATH,
+      path,
       action: now === undefined ? 'create' : 'update',
       policy: 'lines',
-      reason: `${missing.length} line${missing.length === 1 ? '' : 's'} appended: ${missing.join(' ')}`,
+      reason: `${missing.length} line${missing.length === 1 ? '' : 's'} appended: ${missing.join(path === GITIGNORE_PATH ? ' ' : '; ')}`,
       content: appendLines(now, missing),
     });
   return { added: [...keptPrev, ...missing.filter((l) => !keptPrev.includes(l))], created };
@@ -493,12 +509,13 @@ export function planUndress(target: TargetSnapshot, opts: DressOptions = {}): Dr
     }
   }
 
-  const gi = cur(GITIGNORE_PATH);
-  if (gi !== undefined && lock.gitignore.added.length) {
-    const rest = removeLines(gi, lock.gitignore.added);
-    if (lock.gitignore.created && rest.trim() === '')
-      steps.push({ path: GITIGNORE_PATH, action: 'delete', policy: 'lines', reason: 'created by the harness and holds nothing else' });
-    else if (rest !== gi) steps.push({ path: GITIGNORE_PATH, action: 'update', policy: 'lines', reason: 'harness lines removed', content: rest });
+  for (const [path, rec] of [[GITIGNORE_PATH, lock.gitignore], [GITATTRIBUTES_PATH, lock.gitattributes]] as const) {
+    const now = cur(path);
+    if (now === undefined || !rec?.added.length) continue;
+    const rest = removeLines(now, rec.added);
+    if (rec.created && rest.trim() === '')
+      steps.push({ path, action: 'delete', policy: 'lines', reason: 'created by the harness and holds nothing else' });
+    else if (rest !== now) steps.push({ path, action: 'update', policy: 'lines', reason: 'harness lines removed', content: rest });
   }
 
   return finish(
@@ -558,7 +575,7 @@ export function lockChanged(plan: DressPlan, target: TargetSnapshot): boolean {
 
 /** Every path a dress or undress may read besides the harness's own targets. */
 export function extraPathsToRead(lock?: DressLock): string[] {
-  return [SETTINGS_PATH, CLAUDE_MD_PATH, AGENTS_MD_PATH, GITIGNORE_PATH, ...mergePathsOf(lock)];
+  return [SETTINGS_PATH, CLAUDE_MD_PATH, AGENTS_MD_PATH, GITIGNORE_PATH, GITATTRIBUTES_PATH, ...mergePathsOf(lock)];
 }
 
 /** True when a plan writes or removes nothing at all (idempotent re-dress). */

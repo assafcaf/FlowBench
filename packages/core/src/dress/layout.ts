@@ -18,6 +18,7 @@ export const PAYLOAD_FILES: Readonly<Record<string, readonly [string, FilePolicy
   'payload/agents-md-block.md': ['AGENTS.md', 'md-block'],
   'payload/codex-hooks.json': ['.codex/hooks.json', 'json-merge'],
   'payload/gitignore.lines': ['.gitignore', 'lines'],
+  'payload/gitattributes.lines': ['.gitattributes', 'lines'],
   'payload/config.env': ['.flowbench/config.env', 'once'],
 };
 

@@ -169,8 +169,8 @@ function readLock(target: string): { lock: DressLock; path: string } | undefined
   return undefined;
 }
 
-/** Every path the harness or the lock names, plus settings.json, CLAUDE.md, .gitignore and
- *  the `.flowbench-new` companions; and every base copy. */
+/** Every path the harness or the lock names, plus settings.json, CLAUDE.md, .gitignore,
+ *  .gitattributes and the `.flowbench-new` companions; and every base copy. */
 export function readTarget(target: string, harness?: FileTree): TargetSnapshot {
   const found = readLock(target);
   const lock = found?.lock;

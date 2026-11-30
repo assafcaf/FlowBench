@@ -35,6 +35,7 @@ import { laneLabel, voiceGroups, voicesOf } from './activity';
 import { TalkTo } from './TalkTo';
 import { Lines as RunLines } from './Transcript';
 import { sendsOnEnter } from './keys';
+import { TALK_MIN, useTalkWidth } from './talkWidth';
 import { loadTalk, loadView, useRuns } from './store';
 import { BLOCK_STATE, clock, isFinished } from './words';
 
@@ -207,6 +208,7 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
   const groups = voiceGroups(voices, run.steps);
   const lane = target.k === 'run' && target.lane ? run.lanes?.find((l) => l.id === target.lane) : undefined;
   const agent = lane ? laneLabel(lane).name : undefined;
+  const size = useTalkWidth();
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -263,7 +265,21 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
         : 'Side talk: its own context; it knows the run and can act on it';
   const runDisabled = target.k === 'run' && finished;
   return (
-    <aside className="fb-talk" aria-label="Talk to the run">
+    <aside className={`fb-talk${size.wide ? ' is-wide' : ''}`} aria-label="Talk to the run">
+      <div
+        className="x-grip"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize the Talk panel"
+        aria-valuemin={TALK_MIN}
+        aria-valuemax={size.max}
+        aria-valuenow={size.width}
+        tabIndex={0}
+        title="Drag to resize · double-click for the usual width"
+        onPointerDown={size.startDrag}
+        onKeyDown={size.onKey}
+        onDoubleClick={size.reset}
+      />
       <header className="x-head">
         <TalkTo
           current={target.k === 'run' ? target : { k: 'talk', ...(talk ? { tid: talk.id } : {}) }}
@@ -274,6 +290,16 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
           sub={sub}
           onPick={(p) => (setTarget(p), box.current?.focus())}
         />
+        <Button
+          kind="quiet"
+          icon
+          aria-label={size.wide ? 'Usual width' : 'Wide: read at full width'}
+          title={size.wide ? 'Usual width' : 'Wide: read at full width'}
+          aria-pressed={size.wide}
+          onClick={() => size.setWide(!size.wide)}
+        >
+          <Icon name={size.wide ? 'exitFullscreen' : 'fullscreen'} size={16} />
+        </Button>
         <Button kind="quiet" icon aria-label="Close" onClick={onClose}>
           <Icon name="close" size={16} />
         </Button>

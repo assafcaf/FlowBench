@@ -164,7 +164,7 @@ export async function runsRoute(
     if (method === 'POST' && action) {
       const b = await body();
       if (action === 'message') {
-        json(res, 200, { ok: true, sent: await runs.message(rid, b.text, b.now) });
+        json(res, 200, { ok: true, sent: await runs.message(rid, b.text, b.now, b.lane) });
         return true;
       }
       if (action === 'answer') await runs.answer(rid, String(b.item ?? ''), String(b.answer ?? ''), typeof b.comment === 'string' ? b.comment : undefined);

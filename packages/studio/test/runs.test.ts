@@ -17,6 +17,7 @@ import {
   createRunManager,
   deriveRun,
   INTERRUPTED,
+  LINE2,
   parseLog,
   parseActions,
   runBrief,
@@ -564,6 +565,9 @@ describe('runs over ACP', () => {
     expect(promptText(u.ag.prompts[2])).toContain('The person sends the run a message: "Use LF line endings".');
     expect((await u.runs.view(u.rid)).lines.some((l) => l.kind === 'you' && l.text === 'Use LF line endings')).toBe(true);
     await expect(u.runs.message(u.rid, '  ')).rejects.toMatchObject({ status: 400 });
+    // a message about an agent the run does not have is refused; one about an agent goes to the orchestrator
+    await expect(u.runs.message(u.rid, 'keep the API', false, 'a-nope')).rejects.toMatchObject({ status: 404 });
+    expect(LINE2.messageAbout('keep the API', 'developer · 2', 'Add the endpoint')).toBe('The person sends a message about the agent developer · 2 (its task: "Add the endpoint"): "keep the API". Pass it on to that agent if it is still working, or act on it yourself (redo or fix that task), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.');
   });
 
   it('a message to a working run waits for the turn, or cuts it short with now', async () => {

@@ -48,6 +48,9 @@ export const LINE2 = {
   retry: (key: string, comment?: string) => `The person chose Retry for the halt at ${key}.${comment ? ` Their note: "${comment}".` : ''}`,
   /** A message the person sends the run at any time (not an answer to a gate unless it says so). */
   message: (text: string) => `The person sends the run a message: "${text}". Act on it if it asks for something (it may tell you how to get past a halt), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
+  /** A message about one agent the orchestrator started (its subagents are reached through it). */
+  messageAbout: (text: string, who: string, task?: string) =>
+    `The person sends a message about the agent ${who}${task ? ` (its task: "${task}")` : ''}: "${text}". Pass it on to that agent if it is still working, or act on it yourself (redo or fix that task), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.`,
   reply: (text: string) => `The person replies: ${text}`,
   resume: 'Resume it.',
 };
@@ -815,16 +818,20 @@ export function createRunManager(o: RunManagerOptions) {
    * stopped): it starts a turn now. Working: it goes with the next turn, or with `now` the turn is
    * cut short and the next one carries it (the session keeps its context either way).
    */
-  async function message(rid: string, textArg: unknown, nowArg?: unknown): Promise<'sent' | 'queued' | 'interrupted'> {
+  async function message(rid: string, textArg: unknown, nowArg?: unknown, laneArg?: unknown): Promise<'sent' | 'queued' | 'interrupted'> {
     const text = typeof textArg === 'string' ? textArg.trim() : '';
     if (!text) throw new RunError(400, 'Write a message.');
     const v = await refresh(rid);
     if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
-    const line2 = LINE2.message(text);
+    const lane = typeof laneArg === 'string' && laneArg ? v.lanes?.find((l) => l.id === laneArg) : undefined;
+    if (typeof laneArg === 'string' && laneArg && !lane) throw new RunError(404, 'That agent is not in this run.');
+    const n = lane?.key.match(/\.(\d+)$/)?.[1];
+    const line2 = lane ? LINE2.messageAbout(text, n ? `${lane.who} · ${n}` : lane.who, lane.title) : LINE2.message(text);
+    const you = lane ? `To ${n ? `${lane.who} · ${n}` : lane.who}: ${text}` : text;
     const live = lives.get(rid);
     if (live) {
       live.pending = live.pending ? `${live.pending}\n${line2}` : line2;
-      line(rid, { kind: 'you', text });
+      line(rid, { kind: 'you', text: you });
       if (nowArg === true) {
         live.abort.abort();
         return 'interrupted';
@@ -833,7 +840,7 @@ export function createRunManager(o: RunManagerOptions) {
     }
     const r = rec(rid);
     startTurn(rid, r.pending ? `${r.pending}\n${line2}` : line2);
-    line(rid, { kind: 'you', text });
+    line(rid, { kind: 'you', text: you });
     return 'sent';
   }
 

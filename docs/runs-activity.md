@@ -76,6 +76,16 @@ A transcript shows what a person needs: what the agents say, what you said, the 
 - **Agents' messages render as Markdown,** tables and rules included. Two messages with work between them never run together: the next one starts a new paragraph.
 - Tool lines carry `tool`, the tool's own name (Bash, Read, Edit…), to word them.
 
+### The orchestrator's story
+
+The orchestrator's transcript says only what nothing else on the page says. The graph and Activity already show each step's state and its agents, the gate card shows the question, and the files hold the spec and the summary. So the orchestrator's lines read as a story by step (`story()` in readable.ts):
+
+- **One section per step it started** (a gate is its own step), in order. The header shows the step's state, name, decision and time, and its arrow selects that block in the graph. The running or waiting step is open; the others fold to their header.
+- **No start and done lines:** the header and the graph say them. End markers (`WORKFLOW build DONE`), the run script's housekeeping, skill loads and the pre-step commit are left out. Merging reads "Merged 4 branches".
+- **A gate is one row:** "Asked the tech lead: Build this spec? · You: approve". The long message that came with it folds behind "The message".
+- **Agents it started** sit on one row ("owner · 1, 2, 3"), each a link to that agent's transcript.
+- **A message shows its first paragraph;** "More" opens the rest.
+
 ## Liveness and ends
 
 - A running lane is called quiet only when something gives a heartbeat. For a script that is its output file. For an agent run headless, it is the files in its session folder. For a live agent, it is its tool calls. A lane with no heartbeat is never called quiet.

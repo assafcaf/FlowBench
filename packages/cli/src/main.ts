@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { compile, diffTrees, hasErrors, normalizeLock, planDress, planIsNoop, planUndress, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
-import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
+import { applyPlan, fbBash, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { Diagnostic, DressOptions, FileTree } from '@flowbench/schema';
 import { USAGE, UsageError, parseCommand, type Command } from './args.js';
 import { COMPILER_VERSION, InputError, isDir, loadTree, readWorkflow, writeTree } from './disk.js';
@@ -57,7 +57,14 @@ function doctor(repo: string, asJson: boolean, io: IO): number {
     const ok = !!v && v.status === 0;
     return { target: t, cli: c?.bin ?? t, ok, version: ok ? (v!.stdout || v!.stderr).trim().split('\n')[0]! : undefined, install: c?.install };
   });
-  const pf = spawnSync('bash', ['.flowbench/bin/fb.sh', 'preflight'], { cwd: repo, encoding: 'utf8' });
+  let bash: string | undefined;
+  let noBash = '';
+  try {
+    bash = fbBash();
+  } catch (e) {
+    noBash = (e as Error).message;
+  }
+  const pf = bash ? spawnSync(bash, [".flowbench/bin/fb.sh", "preflight"], { cwd: repo, encoding: "utf8" }) : { status: 127, stdout: `FAIL  ${noBash}\n` };
   const lines = (pf.stdout ?? '').split(/\r?\n/).filter(Boolean);
   const preflightOk = lines.at(-1) === 'PREFLIGHT OK';
   const ok = preflightOk && clis.every((x) => x.ok);

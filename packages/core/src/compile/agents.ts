@@ -39,6 +39,9 @@ export function emitAgent(m: Model, a: AgentDef): FileEntry[] {
   fm('effort', a.effort, 'effort');
   fm('maxTurns', a.limits?.maxTurns, 'limits');
   if (a.skills?.length) fm('skills', a.skills.map((s) => m.ns + s), 'skills');
+  // Plugin servers by name: the session's connection from `.mcp.json` (one sign-in for all).
+  const servers = m.serversOf(a).map((x) => x.server.name);
+  if (servers.length) fm('mcpServers', servers, 'plugins');
   if (a.memory && a.memory !== 'none') fm('memory', a.memory, 'memory');
   if (a.workspace === 'worktree') fm('isolation', 'worktree', 'workspace');
   if (a.hooks?.length) fm('hooks', hooksYaml(m, a.hooks), 'hooks');

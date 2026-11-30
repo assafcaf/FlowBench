@@ -78,14 +78,16 @@ export type WireEdge = Edge<WireData, 'wire'>;
 const MAX_REFS = 3;
 
 function refsOf(doc: WorkflowFile, s: Step): { main?: Ref; refs: Ref[] } {
-  const has = (kind: 'agent' | 'skill' | 'rule' | 'script', name: Slug) => !!entityOf(doc, kind, name);
+  const has = (kind: 'agent' | 'skill' | 'rule' | 'script' | 'plugin', name: Slug) => !!entityOf(doc, kind, name);
   switch (s.kind) {
     case 'agent': {
       const a = doc.library.agents.find((x) => x.name === s.agent);
       const refs: Ref[] = [];
-      const add = (kind: 'skill' | 'rule', name: Slug, added: boolean) => {
+      const add = (kind: 'skill' | 'rule' | 'plugin', name: Slug, added: boolean) => {
         if (!refs.some((r) => r.kind === kind && r.name === name)) refs.push({ kind, name, ...(added ? { added } : {}), ...(has(kind, name) ? {} : { missing: true }) });
       };
+      // Plugins first: the outside systems a block reaches (Jira, GitHub) say most about it.
+      for (const n of a?.plugins ?? []) add('plugin', n, false);
       for (const n of a?.skills ?? []) add('skill', n, false);
       for (const n of s.skills ?? []) add('skill', n, true);
       for (const n of a?.rules ?? []) add('rule', n, false);

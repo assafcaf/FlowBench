@@ -13,9 +13,9 @@ const r = (id: RuleId, summary: string, level: Diagnostic['level'] = 'error'): R
 export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
   [
     r('S0', 'The file matches flowbench.workflow/v1'),
-    r('F1', 'Every reference resolves (agent, skill, rule, artifact, script, workflow, step, port, peer, judgedBy, onExhausted)'),
+    r('F1', 'Every reference resolves (agent, skill, rule, artifact, script, plugin, workflow, step, port, peer, judgedBy, onExhausted)'),
     r('C16', 'Step and connection ids are unique per workflow; workflow ids are unique'),
-    r('F2', 'Library names are unique per kind; param names are unique'),
+    r('F2', 'Library names are unique per kind, plugin server names across plugins; param names are unique'),
     r('F3', 'No two emitted files share a target path (after the name prefix)'),
     r('F4', 'An emitted name shadows a Claude Code built-in agent or command', 'warning'),
     r('C26', 'Exactly one Trigger and at least one End per workflow (several ways in are several workflows); the main workflow can be started (a manual/schedule/event Trigger); a block enters at its workflow\'s Trigger'),
@@ -57,6 +57,9 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('T7', 'An emitted name shadows a built-in of an exec target (Codex bundled skills, Pi commands)', 'warning'),
     r('F19', 'A script carries its own logic, not only a call to a file the harness does not ship', 'warning'),
     r('F20', 'A sub-workflow (its Trigger is called) is used as a block somewhere, else it never runs', 'warning'),
+    r('F22', 'A plugin server can be reached: a remote one has a url, a local one a command, and no fields of the other kind'),
+    r('F23', 'A plugin holds no credential: a token, key or password is only named, as ${NAME}, and set where the agent runs'),
+    r('T8', 'Plugins reach agents on each target (Claude Code only for now)', 'warning'),
   ].map((x) => [x.id, x]),
 );
 

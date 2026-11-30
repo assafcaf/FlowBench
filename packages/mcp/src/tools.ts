@@ -153,7 +153,7 @@ function mutate(ctx: Ctx, file: string, edit: (doc: WorkflowFile) => Change, opt
 
 const file = z.string().describe('Path to the workflow .json file, relative to the server\'s working folder. Created if missing (blank workflow named after the file).');
 const workflow = z.string().optional().describe('Workflow id; default the root workflow.');
-const kind = z.enum(ENTITY_KINDS).describe('Library kind: agent, skill, rule, artifact (artifact type) or script.');
+const kind = z.enum(ENTITY_KINDS).describe('Library kind: agent, skill, rule, artifact (artifact type), script or plugin (MCP servers agents use, e.g. Jira; credentials only as ${NAME}, never values).');
 const port = z.object({ name: z.string(), artifact: z.string().optional(), required: z.boolean().optional() });
 const position = z.object({ x: z.number(), y: z.number() }).optional().describe('Canvas position; default: right of the rightmost block when the layout is complete, else left to the editor\'s Tidy up.');
 const record = z.record(z.string(), z.unknown());
@@ -263,7 +263,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'list_library',
     title: 'List Library entries',
-    description: 'Library entries (agents, skills, rules, artifact types, scripts) as stored; give kind for one list, name for one entry.',
+    description: 'Library entries (agents, skills, rules, artifact types, scripts, plugins) as stored; give kind for one list, name for one entry.',
     input: { file, kind: kind.optional(), name: z.string().optional() },
     readOnly: true,
     run: (ctx, a) => {

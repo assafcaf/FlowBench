@@ -19,6 +19,9 @@ export function checkReferences(ctx: Ctx): void {
     (ag.rules ?? []).forEach((r, j) => {
       if (!ctx.rules.has(r)) ctx.report('F1', at(`/rules/${j}`), `Agent "${ag.name}" follows rule "${r}", which is not in the Library. ${pickOr(ctx.rules.keys(), 'add the rule to the Library')}`);
     });
+    (ag.plugins ?? []).forEach((p, j) => {
+      if (!ctx.plugins.has(p)) ctx.report('F1', at(`/plugins/${j}`), `Agent "${ag.name}" uses plugin "${p}", which is not in the Library. ${pickOr(ctx.plugins.keys(), 'add the plugin to the Library')}`);
+    });
     (ag.hooks ?? []).forEach((h, j) => {
       if (!ctx.scripts.has(h.script)) ctx.report('F1', at(`/hooks/${j}/script`), `A hook of agent "${ag.name}" runs script "${h.script}", which is not in the Library. ${pickOr(ctx.scripts.keys(), 'add the script to the Library')}`);
     });
@@ -152,12 +155,18 @@ export function checkUnique(ctx: Ctx): void {
     ['rules', 'rule', 'rules'],
     ['artifacts', 'artifact', 'artifact types'],
     ['scripts', 'script', 'scripts'],
+    ['plugins', 'plugin', 'plugins'],
   ] as const;
   for (const [key, kind, plural] of kinds) {
-    const xs = file.library[key] as Array<{ name: string }>;
+    const xs = (file.library[key] ?? []) as Array<{ name: string }>;
     for (const { x, i } of dups(xs, (e) => e.name)) {
       ctx.report('F2', { entity: { kind, name: x.name }, pointer: `/library/${key}/${i}/name` }, `Two ${plural} in the Library have the name "${x.name}". Rename one.`);
     }
+  }
+  // MCP server names share one namespace (.mcp.json, mcp__<server>__ tools) across plugins.
+  const servers = (file.library.plugins ?? []).flatMap((p, pi) => p.servers.map((sv, si) => ({ p, sv, pointer: `/library/plugins/${pi}/servers/${si}/name` })));
+  for (const { x } of dups(servers, (e) => e.sv.name)) {
+    ctx.report('F2', { entity: { kind: 'plugin', name: x.p.name }, pointer: x.pointer }, `Two plugin servers are called "${x.sv.name}"; their tools would mix. Rename the server in plugin "${x.p.name}".`);
   }
   for (const { x, i } of dups(file.params ?? [], (p) => p.name)) {
     ctx.report('F2', { entity: { kind: 'param', name: x.name }, pointer: `/params/${i}/name` }, `Two params have the name "${x.name}". Rename one.`);

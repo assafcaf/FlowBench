@@ -110,6 +110,43 @@ export interface Library {
   rules: RuleDef[];
   artifacts: ArtifactType[];
   scripts: ScriptDef[];
+  /** Outside tools (MCP servers) agents can use, e.g. Jira. Optional: a file without plugins
+   *  omits the key, so existing files and their hashes are unchanged. */
+  plugins?: PluginDef[];
+}
+
+/**
+ * Library Plugin: brings an outside system's tools (one or more MCP servers) to the agents that
+ * list it. Abstract like the rest of the Library: it says how to reach Jira, never whose Jira or
+ * with what key. Credentials are never stored here: a header or env value names an environment
+ * variable as `${NAME}` (F16 refuses a literal secret), and remote servers may sign in with
+ * OAuth instead (`/mcp` in Claude Code), with nothing in the file at all.
+ */
+export interface PluginDef {
+  name: Slug;
+  /** What it gives agents, one line. */
+  description: string;
+  servers: McpServerDef[];
+  /** Where to read how to set it up (sign-in, tokens). Shown on the plugin page and in the README. */
+  docs?: string;
+}
+
+/** One MCP server, in Claude Code's `.mcp.json` shape. Its tools are `mcp__<name>__<tool>`. */
+export interface McpServerDef {
+  /** Server name in `.mcp.json`; unique across the Library's plugins (F2). */
+  name: Slug;
+  /** http = Streamable HTTP (remote); sse = legacy remote; stdio = a local process. */
+  transport: 'http' | 'sse' | 'stdio';
+  /** http/sse: the server's address. May use `${NAME}`. */
+  url?: string;
+  /** http/sse: request headers, e.g. {"Authorization": "Bearer ${GITHUB_TOKEN}"}. Values that
+   *  carry a credential must be `${NAME}` references (F16). Omit for OAuth. */
+  headers?: Record<string, string>;
+  /** stdio: the program to start, e.g. "npx" or "uvx". */
+  command?: string;
+  args?: string[];
+  /** stdio: environment for the process; credentials only as `${NAME}` (F16). */
+  env?: Record<string, string>;
 }
 
 /** A file carried with an agent or skill. `path` is relative to the entity's folder. */
@@ -159,6 +196,9 @@ export interface AgentDef {
   skills?: Slug[];
   /** Library rule names; their text is baked into the agent body. */
   rules?: Slug[];
+  /** Library plugin names: their MCP servers are this agent's (`mcpServers:` frontmatter; the
+   *  servers go to the repo's `.mcp.json`). */
+  plugins?: Slug[];
   hooks?: HookDef[];
   /** `maxTurns` frontmatter. */
   limits?: { maxTurns?: number };
@@ -429,7 +469,7 @@ export interface DiagnosticTarget {
   step?: Slug;
   connection?: Slug;
   port?: PortName;
-  entity?: { kind: 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'param'; name: Slug };
+  entity?: { kind: 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'plugin' | 'param'; name: Slug };
   /** JSON pointer into the WorkflowFile, e.g. "/workflows/0/steps/3/agent". */
   pointer?: string;
 }
@@ -440,7 +480,7 @@ export interface DiagnosticTarget {
  *  from HarnessMeta; `compiler` = structural boilerplate the compiler writes for everyone. */
 export type OriginKind =
   | 'step' | 'connection' | 'workflow'
-  | 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'param'
+  | 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'plugin' | 'param'
   | 'harness' | 'kit' | 'compiler';
 
 export interface Origin {
@@ -549,6 +589,9 @@ export interface Manifest {
   params: Array<{ name: Slug; default?: string; workflows?: Slug[]; optional?: true }>;
   /** The settings.json permission rules this harness needs (preflight checks each). */
   permissions: Required<PermissionSet>;
+  /** Plugins the agents use: their `.mcp.json` server names and the environment variables they
+   *  read (names only; preflight warns when one is not set). Absent when there are none. */
+  plugins?: Array<{ name: Slug; servers: Slug[]; env: string[] }>;
 }
 
 export interface ManifestWorkflow {

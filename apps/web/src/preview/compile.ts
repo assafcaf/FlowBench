@@ -190,7 +190,7 @@ export interface OriginView {
 }
 
 /** What a gutter chip draws: an entity type, a block kind, or a shell icon (ui/Icon.tsx). */
-export type OriginIcon = { entity: 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'workflow' } | { step: Step['kind'] } | { icon: IconName };
+export type OriginIcon = { entity: 'agent' | 'skill' | 'rule' | 'artifact' | 'script' | 'plugin' | 'workflow' } | { step: Step['kind'] } | { icon: IconName };
 const KIND_ICON: Record<Origin['kind'], OriginIcon> = {
   step: { step: 'agent' },
   connection: { icon: 'arrow' },
@@ -200,6 +200,7 @@ const KIND_ICON: Record<Origin['kind'], OriginIcon> = {
   rule: { entity: 'rule' },
   artifact: { entity: 'artifact' },
   script: { entity: 'script' },
+  plugin: { entity: 'plugin' },
   param: { icon: 'settings' },
   harness: { icon: 'package' },
   kit: { icon: 'fileConfig' },
@@ -214,6 +215,7 @@ const KIND_META: Record<Origin['kind'], { glyph: string; hue: string; word: stri
   rule: { glyph: '§', hue: 'var(--t-rules)', word: 'Rules' },
   artifact: { glyph: '▤', hue: 'var(--t-artifact)', word: 'Artifact type' },
   script: { glyph: '›_', hue: 'var(--t-script)', word: 'Script' },
+  plugin: { glyph: '⏚', hue: 'var(--t-plugin)', word: 'Plugin' },
   param: { glyph: '{}', hue: 'var(--fg-3)', word: 'Param' },
   harness: { glyph: '⌂', hue: 'var(--fg-3)', word: 'Harness' },
   kit: { glyph: '⚙', hue: 'var(--fg-3)', word: 'Kit' },

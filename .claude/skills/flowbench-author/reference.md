@@ -25,11 +25,12 @@ The contract is `packages/schema/src/types.ts`; the JSON Schema is `get_schema` 
 
 | Kind | Fields (required in bold) |
 |---|---|
-| agent | **name, description, system** (role prompt, Markdown), model (`sonnet`, `opus`, `haiku`, `inherit`, `claude-…`), effort, tools, disallowedTools, permissions {allow, ask, deny}, skills, rules, hooks [{event, matcher, script}], limits {maxTurns}, workspace (shared, worktree, readonly), memory, files |
+| agent | **name, description, system** (role prompt, Markdown), model (`sonnet`, `opus`, `haiku`, `inherit`, `claude-…`), effort, tools, disallowedTools, permissions {allow, ask, deny}, skills, rules, plugins, hooks [{event, matcher, script}], limits {maxTurns}, workspace (shared, worktree, readonly), memory, files |
 | skill | **name, description, instructions** (SKILL.md body), invocation (auto, manual, both), allowedTools, context (inline, fork), files |
 | rule | **name, text, appliesTo** (`"*"` or agent names), check (script) |
 | artifact | **name, description, format** (markdown, json, code, diff, file, link), path (`.work/runs/{run}/…`, vars {run} {step} {item} {attempt}), template, validator (script), items (regex for list items) |
 | script | **name, description, runtime** (bash, python3, node), **body** (the whole script, never a wrapper around a file in another repository: the harness ships only the body); exit code is the verdict |
+| plugin | **name, description, servers** [{**name, transport** (http, sse, stdio), url, headers (http/sse); command, args, env (stdio)}], docs (setup link). An agent lists it in `plugins`; its tools are `mcp__<server>__*`. **Never put a credential in it**: a token, key or password is written `${NAME}` (e.g. `"Authorization": "Bearer ${GITHUB_TOKEN}"`) and set where Claude Code runs; a remote server with OAuth needs nothing (sign in with `/mcp`). Jira: `{"name":"atlassian","transport":"http","url":"https://mcp.atlassian.com/v2/mcp"}` |
 
 ## Blocks (`steps[]`)
 

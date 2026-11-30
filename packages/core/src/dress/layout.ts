@@ -14,6 +14,7 @@ export const PAYLOAD_DIRS: ReadonlyArray<readonly [string, string]> = [
 /** Payload files merged into a file of the target: harness path → [target, policy]. */
 export const PAYLOAD_FILES: Readonly<Record<string, readonly [string, FilePolicy]>> = {
   'payload/settings.json': ['.claude/settings.json', 'json-merge'],
+  'payload/mcp.json': ['.mcp.json', 'json-merge'],
   'payload/claude-md-block.md': ['CLAUDE.md', 'md-block'],
   'payload/agents-md-block.md': ['AGENTS.md', 'md-block'],
   'payload/codex-hooks.json': ['.codex/hooks.json', 'json-merge'],
@@ -36,7 +37,7 @@ export function policyOf(path: string): FilePolicy {
 /** Which target a dressed file belongs to ("shared" = every target uses it), from its target
  *  path: the dress lock records it, and dropping a target removes that target's files. */
 export function ownerOf(target: string): string {
-  if (target.startsWith('.claude/') || target === 'CLAUDE.md' || target === '.flowbench/claude-md-snippet.md') return 'claude';
+  if (target.startsWith('.claude/') || target === 'CLAUDE.md' || target === '.mcp.json' || target === '.flowbench/claude-md-snippet.md') return 'claude';
   if (target.startsWith('.codex/') || /^\.agents\/skills\/[^/]+\/agents\/openai\.yaml$/.test(target)) return 'codex';
   if (target.startsWith('.pi/')) return 'pi';
   const m = /^\.flowbench\/targets\/([a-z]+)\//.exec(target);

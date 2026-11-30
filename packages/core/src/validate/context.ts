@@ -4,6 +4,7 @@ import type {
   Diagnostic,
   DiagnosticTarget,
   Param,
+  PluginDef,
   RuleDef,
   RuleId,
   ScriptDef,
@@ -31,6 +32,7 @@ export class Ctx {
   readonly rules: Map<string, RuleDef>;
   readonly artifacts: Map<string, ArtifactType>;
   readonly scripts: Map<string, ScriptDef>;
+  readonly plugins: Map<string, PluginDef>;
   readonly params: Map<string, Param>;
   readonly fg: FileGraph;
   readonly ports = new Map<string, Map<string, StepPorts>>();
@@ -51,6 +53,7 @@ export class Ctx {
     this.rules = firstBy(lib.rules);
     this.artifacts = firstBy(lib.artifacts);
     this.scripts = firstBy(lib.scripts);
+    this.plugins = firstBy(lib.plugins ?? []);
     this.params = firstBy(file.params ?? []);
     this.fg = fileGraph(file);
     this.ns = file.harness.namespace ?? '';

@@ -28,7 +28,7 @@ dynamically) are relaxed: values may be resolved at compile time and baked in.
 | G11 | Name clashes with a target's own `.claude/` | **Decision:** optional `harness.namespace` prefix for every emitted agent and skill; dress never overwrites a file it did not write (conflict, or `.bak` + overwrite with `--force`). |
 | G12 | Several harnesses in one repo? | **Decision:** one harness per target in v1 (the lock names it). Dressing a different harness refuses until `undress`. Same name, newer version = upgrade. |
 | G13 | Upgrade when the user edited a dressed file | **Decision:** base copies of what we wrote live in `.claude/flowbench/base/<path>.base`; re-dress 3-way merges (clean → merge, else conflict, the new version beside it as `<file>.flowbench-new`). |
-| G14 | Plugins and MCP servers | **Decision (assaf, 2026-11-29, replaces "out of scope"):** FlowBench ships its own MCP server, `@flowbench/mcp` (bin `flowbench-mcp`, stdio), plus an authoring skill (`skills/flowbench-author/`), so an AI agent can define a workflow without touching the app's code. The server edits the same workflow JSON file the web app and the CLI use, over the same core (`validate`, `compile`, `diffTrees`). Inside a compiled harness, agents may still list MCP tools by full name (`mcp__server__tool`); configuring those servers in a target repo stays the target's job. |
+| G14 | Plugins and MCP servers | **Decision (assaf, 2026-11-29, replaces "out of scope"):** FlowBench ships its own MCP server, `@flowbench/mcp` (bin `flowbench-mcp`, stdio), plus an authoring skill (`skills/flowbench-author/`), so an AI agent can define a workflow without touching the app's code. The server edits the same workflow JSON file the web app and the CLI use, over the same core (`validate`, `compile`, `diffTrees`). Inside a compiled harness, agents may still list MCP tools by full name (`mcp__server__tool`). **Update (assaf, 2026-11-30):** Library **plugins** now carry MCP servers (e.g. Jira) into the harness: `.mcp.json` (merged), the agent's `mcpServers`, never a credential (docs/plugins.md). |
 | G15 | Hooks | **Decision:** emitted only when a Library agent declares them (frontmatter `hooks`); no global hooks. |
 | G16 | "Works" — proven how? | **Decision:** static proof in CI (golden tree, dress e2e, `fb.sh preflight` → `PREFLIGHT OK`); one live run with `claude` on a sample repo as a manual, recorded smoke test. |
 | G17 | The existing POC mock's export | **Decision:** importable later via `flowbench import-mock`; the mapping is in `04-architecture.md` §10. Not a v1 task. |
@@ -67,7 +67,7 @@ dynamically) are relaxed: values may be resolved at compile time and baked in.
 
 - Running workflows from the app: no runs, inbox, boards, schedulers, or a runtime beyond `fb.sh`.
 - Project/personal override layers, publish/version history, governance groups, A/B, evaluations.
-- Plugins, configuring MCP servers in a target repo, connectors, secrets management (target-scope params only).
+- Connectors and secrets management (target-scope params only; plugins name credentials as `${NAME}`, never hold them).
   FlowBench's own authoring MCP server is in scope (G14).
 - Executors other than Claude Code. Async gates (Slack, inbox, timeouts).
 - Dressing from the browser (the web app downloads a zip and shows a dry-run plan; the CLI writes).

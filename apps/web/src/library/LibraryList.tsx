@@ -2,7 +2,7 @@
  *  a search on one line, then a grid of quiet cards: the type glyph inline with the name, one line,
  *  what it is at a glance as plain secondary text, and where it is used. No helper copy: the tab
  *  says what the type is. Patterns: Linear / Vercel lists, Backstage catalog. */
-import type { AgentDef, ArtifactType, Diagnostic, RuleDef, ScriptDef, SkillDef, WorkflowFile } from '@flowbench/schema';
+import type { AgentDef, ArtifactType, Diagnostic, PluginDef, RuleDef, ScriptDef, SkillDef, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { entitiesOf, entityBlurb, entityOf, newEntity, renameEntity, slugify, uniqueName, usagesOf } from '../store/ops';
@@ -14,10 +14,11 @@ import { Icon, TypeIcon } from '../ui/Icon';
 import { PageHead } from '../ui/PageHead';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 import { useDiagnostics } from '../validate/diagnostics';
+import { PluginGallery, pluginFacts } from './plugins';
 import { problemsOf, referencedBy } from './Relations';
 import './library.css';
 
-export const LIB_TABS: EntityKind[] = ['agent', 'skill', 'rule', 'artifact', 'script'];
+export const LIB_TABS: EntityKind[] = ['agent', 'skill', 'plugin', 'rule', 'artifact', 'script'];
 
 export interface LibRow {
   name: string;
@@ -46,6 +47,7 @@ export const LIB_HINT: Record<EntityKind, string> = {
   rule: 'Limits every agent keeps',
   artifact: 'What steps hand over',
   script: 'Code that runs or checks',
+  plugin: 'Outside tools agents use (Jira, GitHub…)',
 };
 
 /** The Library's sections as real tabs (words and counts; Linear, Vercel, Primer). */
@@ -59,7 +61,7 @@ export function LibraryNav({ tab }: { tab: EntityKind }) {
       label="Library sections"
       value={tab}
       onChange={(k) => (location.hash = href({ screen: 'library', tab: k }))}
-      items={LIB_TABS.map((k) => ({ value: k, label: ENTITY[k].plural, count: q.trim() ? libraryRows(doc, k, q).length : doc.library[COLLECTION[k]].length, title: LIB_HINT[k] }))}
+      items={LIB_TABS.map((k) => ({ value: k, label: ENTITY[k].plural, count: q.trim() ? libraryRows(doc, k, q).length : (doc.library[COLLECTION[k]]?.length ?? 0), title: LIB_HINT[k] }))}
     />
   );
 }
@@ -147,6 +149,8 @@ function facts(doc: WorkflowFile, kind: EntityKind, name: string): string[] {
     }
     case 'script':
       return [(e as ScriptDef).runtime];
+    case 'plugin':
+      return pluginFacts(e as PluginDef);
   }
 }
 
@@ -178,13 +182,27 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
   const ds = useDiagnostics();
   const rows = useMemo(() => libraryRows(doc, tab, q), [doc, tab, q]);
   const m = ENTITY[tab];
+  // Plugins are picked from a catalogue, not named from scratch (the gallery has "another server").
+  const [gallery, setGallery] = useState(false);
+  const plugins = tab === 'plugin';
+  const showGallery = plugins && (gallery || (!rows.length && !q));
   return (
     <div className="fb-page fb-libidx">
-      <PageHead actions={<NewEntity key={tab} kind={tab} />} />
+      <PageHead
+        actions={
+          plugins ? (
+            <Button kind="primary" onClick={() => setGallery(true)} disabled={showGallery}>
+              <Icon name="add" size={14} /> Add plugin
+            </Button>
+          ) : (
+            <NewEntity key={tab} kind={tab} />
+          )
+        }
+      />
       <div className="x-filter">
         <LibraryNav tab={tab} />
         {/* search earns its place only on a long list (round 4: under 8 cards you read them) */}
-        {q || doc.library[COLLECTION[tab]].length >= 8 ? (
+        {q || (doc.library[COLLECTION[tab]]?.length ?? 0) >= 8 ? (
           <label className="x-search">
             <Icon name="search" size={14} />
             <input className="fb-input" type="search" placeholder={`Search ${m.plural.toLowerCase()}`} value={q} onChange={(e) => editor().getState().setUi({ librarySearch: e.target.value })} aria-label={`Search ${m.plural.toLowerCase()}`} />
@@ -192,7 +210,8 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
         ) : null}
       </div>
       <TabPanel id="lib" value={tab}>
-        {rows.length ? (
+        {showGallery ? <PluginGallery {...(rows.length ? { onClose: () => setGallery(false) } : {})} /> : null}
+        {showGallery && !rows.length ? null : rows.length ? (
           <ul className="x-grid">
             {rows.map((r) => (
               <li key={r.name}>

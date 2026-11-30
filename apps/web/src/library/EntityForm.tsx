@@ -5,7 +5,7 @@
  * properties). Editing keeps every row in the same place and swaps each value for its control.
  * Fields that reference another entity are picked, never typed.
  */
-import type { AgentDef, ArtifactType, Effort, RuleDef, ScriptDef, SkillDef, Slug, TargetId, WorkflowFile } from '@flowbench/schema';
+import type { AgentDef, ArtifactType, Effort, PluginDef, RuleDef, ScriptDef, SkillDef, Slug, TargetId, WorkflowFile } from '@flowbench/schema';
 import { useState, type ReactNode } from 'react';
 import { FROM_WORDS, TARGET_NAME, modelOn, targetsOf } from '../targets/targets';
 import { editor, useEditor } from '../store/editor';
@@ -18,6 +18,7 @@ import { Icon, TypeIcon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
 import { AddButton, ChipRow, RemovableChip } from '../inspector/common';
 import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
+import { PluginBody } from './plugins';
 import { CLAUDE_TOOLS, CodeView, CompiledBody, DelegatedCallout, DocPanel, FilesEditor, FilesView, ImportButton, runtimeOf, scriptTarget, skeletonOf, useCompiled } from './content';
 
 const TOOLS = CLAUDE_TOOLS;
@@ -94,7 +95,7 @@ function Chips({ kind, xs }: { kind: EntityKind; xs: string[] | undefined }) {
     </>
   );
 }
-const entitiesOfKind = (lib: WorkflowFile['library'], kind: EntityKind): string[] => lib[COLLECTION[kind]].map((e: { name: string }) => e.name);
+const entitiesOfKind = (lib: WorkflowFile['library'], kind: EntityKind): string[] => (lib[COLLECTION[kind]] ?? []).map((e: { name: string }) => e.name);
 const chips = (kind: EntityKind, xs: string[] | undefined) => <Chips kind={kind} xs={xs} />;
 
 /** A select used as a picker (narrow places where a segmented control does not fit). */
@@ -112,7 +113,7 @@ function Pick<T extends string>({ value, options, onChange, label }: { value: T;
 
 /* ───────── pick lists ───────── */
 
-function PickList({ kind, owner, ownerKind, values, field }: { kind: 'skill' | 'rule' | 'agent'; owner: Slug; ownerKind: EntityKind; values: Slug[]; field: string }) {
+function PickList({ kind, owner, ownerKind, values, field }: { kind: 'skill' | 'rule' | 'agent' | 'plugin'; owner: Slug; ownerKind: EntityKind; values: Slug[]; field: string }) {
   const set = (v: Slug[]) => editEntity(ownerKind, owner, (e: AnyEntity) => setOpt(e as unknown as Record<string, unknown>, field, v));
   const word = ENTITY[kind].word.toLowerCase();
   const lib = useEditor((s) => s.doc.library);
@@ -197,6 +198,9 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
               );
             })
           : null}
+      </Def>
+      <Def label="Plugins" show={edit || !!a.plugins?.length}>
+        {edit ? <PickList kind="plugin" owner={n} ownerKind="agent" values={a.plugins ?? []} field="plugins" /> : chips('plugin', a.plugins)}
       </Def>
       <Def label="Skills" show={edit || !!a.skills?.length}>
         {edit ? <PickList kind="skill" owner={n} ownerKind="agent" values={a.skills ?? []} field="skills" /> : chips('skill', a.skills)}
@@ -579,6 +583,8 @@ export function EntityBody({ kind, e, edit }: { kind: EntityKind; e: AnyEntity; 
       return <ArtifactBody a={e as ArtifactType} edit={edit} />;
     case 'script':
       return <ScriptBody s={e as ScriptDef} edit={edit} />;
+    case 'plugin':
+      return <PluginBody p={e as PluginDef} edit={edit} ed={(fn, key) => editEntity('plugin', e.name, fn, key)} />;
   }
 }
 

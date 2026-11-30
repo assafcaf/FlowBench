@@ -32,7 +32,7 @@
   --done-fg: #166534; --done-bg: #EDFAF1; --done-solid: #22C55E;
   --shadow-float: 0 0 0 1px rgba(24,24,27,.06), 0 8px 24px rgba(24,24,27,.10);
   /* type hues: glyph only */
-  --t-agent: #C026D3; --t-skill: #7C3AED; --t-rules: #475569; --t-artifact: #A16207;
+  --t-agent: #C026D3; --t-skill: #7C3AED; --t-rules: #475569; --t-artifact: #A16207; --t-plugin: #DB2777;
   --t-script: #52525B; --t-workflow: #52525B; --t-gate: #52525B; --t-trigger: #52525B; --t-end: #52525B;
   /* wires */
   --wire: #8B8B94; --wire-strong: #52525B; --canvas-dot: #D2D2D8;
@@ -88,7 +88,7 @@
     --failed-fg: #FCA5A5; --failed-bg: #2D1213; --failed-solid: #F87171;
     --done-fg: #86EFAC; --done-bg: #0E2417; --done-solid: #4ADE80;
     --shadow-float: 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px rgba(0,0,0,.5);
-    --t-agent: #E879F9; --t-skill: #A78BFA; --t-rules: #94A3B8; --t-artifact: #D6A531;
+    --t-agent: #E879F9; --t-skill: #A78BFA; --t-rules: #94A3B8; --t-artifact: #D6A531; --t-plugin: #F472B6;
     --t-script: #A1A1AA; --t-workflow: #A1A1AA; --t-gate: #A1A1AA; --t-trigger: #A1A1AA; --t-end: #A1A1AA;
     --wire: #71717A; --wire-strong: #A1A1AA; --canvas-dot: #222227;
   }
@@ -108,7 +108,7 @@
   --failed-fg: #FCA5A5; --failed-bg: #2D1213; --failed-solid: #F87171;
   --done-fg: #86EFAC; --done-bg: #0E2417; --done-solid: #4ADE80;
   --shadow-float: 0 0 0 1px rgba(255,255,255,.08), 0 8px 24px rgba(0,0,0,.5);
-  --t-agent: #E879F9; --t-skill: #A78BFA; --t-rules: #94A3B8; --t-artifact: #D6A531;
+  --t-agent: #E879F9; --t-skill: #A78BFA; --t-rules: #94A3B8; --t-artifact: #D6A531; --t-plugin: #F472B6;
   --t-script: #A1A1AA; --t-workflow: #A1A1AA; --t-gate: #A1A1AA; --t-trigger: #A1A1AA; --t-end: #A1A1AA;
   --wire: #71717A; --wire-strong: #A1A1AA; --canvas-dot: #222227;
 }

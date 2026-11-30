@@ -83,6 +83,7 @@ export function describe(doc: WorkflowFile, diags: Diagnostic[]): string {
   row('rules', lib.rules.map((r) => `${r.name} → ${r.appliesTo === '*' ? 'every agent' : r.appliesTo.join('/')}`));
   row('artifacts', lib.artifacts.map((a) => `${a.name} (${a.format})`));
   row('scripts', lib.scripts.map((s) => `${s.name} (${s.runtime})`));
+  if (lib.plugins?.length) row('plugins', lib.plugins.map((p) => `${p.name} (${p.servers.map((s) => s.name).join(', ')})`));
   L.push(...structureLines(doc));
   for (const wf of doc.workflows) {
     L.push(`Workflow ${wf.id} "${wf.name}"${wf.id === doc.root ? ' (root)' : ''}`);

@@ -396,7 +396,7 @@ function DoneWhen({ wf, step }: { wf: Slug; step: AgentStep }) {
 function AgentMain({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: AgentStep }) {
   const locked = useLocked();
   const agent = doc.library.agents.find((a) => a.name === step.agent);
-  const comes = [...(agent?.skills ?? []).map((n) => ['skill', n] as const), ...(agent?.rules ?? []).map((n) => ['rule', n] as const)];
+  const comes = [...(agent?.plugins ?? []).map((n) => ['plugin', n] as const), ...(agent?.skills ?? []).map((n) => ['skill', n] as const), ...(agent?.rules ?? []).map((n) => ['rule', n] as const)];
   return (
     <>
       <Row label="Agent">

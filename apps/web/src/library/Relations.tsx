@@ -25,6 +25,7 @@ export function referencedBy(doc: WorkflowFile, kind: EntityKind, name: Slug): R
   const out: Ref[] = [];
   if (kind === 'skill') for (const a of L.agents) if (a.skills?.includes(name)) out.push({ kind: 'agent', name: a.name, via: 'preloads it' });
   if (kind === 'rule') for (const a of L.agents) if (a.rules?.includes(name)) out.push({ kind: 'agent', name: a.name, via: 'follows it' });
+  if (kind === 'plugin') for (const a of L.agents) if (a.plugins?.includes(name)) out.push({ kind: 'agent', name: a.name, via: 'uses its tools' });
   if (kind === 'script') {
     for (const r of L.rules) if (r.check === name) out.push({ kind: 'rule', name: r.name, via: 'checks with it' });
     for (const a of L.artifacts) if (a.validator === name) out.push({ kind: 'artifact', name: a.name, via: 'validates with it' });
@@ -43,6 +44,7 @@ export function referencesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): R
     const a = L.agents.find((x) => x.name === name)!;
     for (const s of a.skills ?? []) out.push({ kind: 'skill', name: s, via: 'preloads' });
     for (const r of a.rules ?? []) out.push({ kind: 'rule', name: r, via: 'follows' });
+    for (const p of a.plugins ?? []) out.push({ kind: 'plugin', name: p, via: 'uses' });
     for (const r of L.rules) if (!a.rules?.includes(r.name) && (r.appliesTo === '*' || r.appliesTo.includes(name))) out.push({ kind: 'rule', name: r.name, via: r.appliesTo === '*' ? 'applies to every agent' : 'applies to it' });
     for (const h of a.hooks ?? []) if (!out.some((o) => o.kind === 'script' && o.name === h.script)) out.push({ kind: 'script', name: h.script, via: `on ${h.event}` });
   }
@@ -92,7 +94,9 @@ export function becomesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): stri
           ? [scriptTarget(e as Parameters<typeof scriptTarget>[0])]
           : kind === 'artifact' && 'template' in e && e.template
             ? [`.flowbench/artifacts/${name}.md`]
-            : [];
+            : kind === 'plugin'
+              ? ['.mcp.json']
+              : [];
   const tree = compileDoc(doc).tree;
   if (!tree) return [];
   return want.filter((p) => tree.files.some((f) => f.target === p));

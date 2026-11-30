@@ -27,7 +27,7 @@ import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-launch-')));
-afterAll(() => rmSync(TMP, { recursive: true, force: true }));
+afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); // Windows may still hold a file briefly
 
 /** examples/dogfood/mini.workflow.json */
 const MINI: WorkflowFile = {
@@ -209,7 +209,7 @@ describe('POST /runs/launch/plan', () => {
   });
 });
 
-describe('POST /runs/launch', () => {
+describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash preflight: slow on Windows CI
   it('dresses, commits exactly the plan paths, preflights and starts; then plans skip; a changed doc updates', async () => {
     const d = repo();
     const { runs, launcher, cfg, events, calls } = setup([d]);
@@ -315,7 +315,7 @@ describe('POST /runs/launch', () => {
   });
 });
 
-describe('the launch routes', () => {
+describe('the launch routes', { timeout: 60_000 }, () => {
   let server: Server | undefined;
   afterAll(() => server?.close());
   it('serves plan, launch, ?project= and refuses cross-site posts', async () => {

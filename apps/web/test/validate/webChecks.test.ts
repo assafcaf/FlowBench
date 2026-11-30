@@ -13,34 +13,23 @@ const ship = (doc: WorkflowFile) => doc.workflows.find((w) => w.id === doc.root)
 const rule = (doc: WorkflowFile, r: string) => webChecks(doc).filter((d) => d.rule === r);
 
 describe('web checks', () => {
-  it('the example: only its real bypass of Approve change (tests and the summary reach Done unapproved)', () => {
+  it('the example has no web-side findings and no errors', () => {
     const doc = fixture();
-    const ds = webChecks(doc);
-    expect(ds.map((d) => d.rule)).toEqual(['W1']);
-    expect(ds[0]!.at).toEqual({ workflow: 'ship', connection: 'r7' });
-    expect(ds[0]!.message).toBe('Gate "Approve change" is skipped: "Build" also sends "change" to "Summarize change" and "tests" to "Done" around it, so they reach "Done" unapproved. Pass them through "Approve change", or remove those connections.');
+    expect(webChecks(doc)).toEqual([]);
     expect(check(doc).filter((d) => d.level === 'error')).toEqual([]);
   });
 
-  it('W1: a gate on "plan" while "tasks" goes straight to Build', () => {
+  it('a gate on "plan" while "tasks" goes straight to Build is reported once, by core (F21)', () => {
     const doc = fixture();
     const w = ship(doc);
     w.steps.push({ id: 'approve-plan', kind: 'gate', name: 'Approve plan', question: 'Is the plan right?', inputs: [{ name: 'plan', artifact: 'plan' }], outputs: [{ name: 'approve', artifact: 'plan' }, { name: 'reject', artifact: 'plan' }] } as never);
     const r5 = w.connections.find((c) => c.id === 'r5')!;
     r5.to = { step: 'approve-plan', port: 'plan' };
     w.connections.push({ id: 'g1', kind: 'handoff', from: { step: 'approve-plan', port: 'approve' }, to: { step: 'build', port: 'plan' } } as Connection);
-    const w1 = rule(doc, 'W1').filter((d) => d.message.includes('Approve plan'));
-    expect(w1).toHaveLength(1);
-    expect(w1[0]!.at.connection).toBe('r6');
-    expect(w1[0]!.message).toBe('Gate "Approve plan" is skipped: "Plan" also sends "tasks" to "Build" around it, so it reaches "Build" unapproved. Pass it through "Approve plan", or remove that connection.');
-  });
-
-  it('W1 ignores order-only, message and loop connections', () => {
-    const doc = fixture();
-    const w = ship(doc);
-    w.connections = w.connections.filter((c) => c.id !== 'r7' && c.id !== 'r12');
-    w.connections.push({ id: 'x1', kind: 'after', from: { step: 'build' }, to: { step: 'done' } } as Connection);
-    expect(rule(doc, 'W1')).toEqual([]);
+    const f21 = check(doc).filter((d) => d.rule === 'F21');
+    expect(f21).toHaveLength(1);
+    expect(f21[0]!.at.connection).toBe('r6');
+    expect(webChecks(doc)).toEqual([]);
   });
 
   it('W2: Trigger → End while other blocks exist, and not for a new Trigger + End workflow', () => {

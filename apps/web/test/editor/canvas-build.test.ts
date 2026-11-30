@@ -42,7 +42,8 @@ describe('new blocks can be wired at once', () => {
     const id = r!.id;
     expect(wiresOf(doc, id).sort()).toEqual([`handoff ${id}.approve->build.tasks`, `handoff plan.tasks->${id}.tasks`, `loop ${id}.reject->plan.spec`].sort());
     expect(wfOf(doc, 'ship')!.connections.some((c) => c.id === 'r6')).toBe(false);
-    expect(validate(doc).filter((d) => d.level === 'error')).toEqual([]);
+    // Plan also sends "plan" to Build on r5, around the new gate: core reports exactly that bypass (F21).
+    expect(validate(doc).filter((d) => d.level === 'error').map((d) => [d.rule, d.at.connection])).toEqual([['F21', 'r5']]);
   });
 
   it('paste gives new ids and names, keeps inner wires, leaves out a second Trigger', () => {

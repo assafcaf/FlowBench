@@ -22,7 +22,6 @@
 .fb-find .x-top b { font-weight: var(--fw-strong); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .fb-find .x-top code { font-family: var(--mono); font-size: var(--fs-xs); color: var(--fg-2); white-space: nowrap; }
 .fb-find .x-top .x-q { font-size: var(--fs-xs); color: var(--fg-3); white-space: nowrap; }
-.fb-find .x-proj { margin-left: auto; padding-left: var(--sp-2); font-size: var(--fs-xs); color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
 .fb-find .x-sub, .fb-find .x-why { font-size: var(--fs-sm); color: var(--fg-2); line-height: 20px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .fb-find .x-why { color: var(--fg); }
 .fb-find .x-r + .x-r::before { content: ' · '; color: var(--fg-3); }

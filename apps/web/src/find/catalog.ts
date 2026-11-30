@@ -1,7 +1,6 @@
 /**
- * What the finder searches: every workflow of every project in this browser. The open project is
- * read as it is on screen (a draft included); the others from their saved slots. The same
- * catalogue, at each project's newest saved version (what Run runs), goes to the local server so
+ * What the finder searches: the open project's workflows, as on screen (a draft included). The
+ * catalogue of every project, at its newest saved version (what Run runs), goes to the local server so
  * MCP clients (find_workflow) search the same workflows; that push is quiet and best effort.
  */
 import type { WorkflowFile } from '@flowbench/schema';
@@ -12,13 +11,13 @@ import { versionsKey, type SavedVersion } from '../store/persist';
 import { versions } from '../store/versions';
 import { BASE, claudeStatus } from '../claude/client';
 
-/** Every project's workflows as search entries (keys `<project>/<workflow>`). */
+/** The open project's workflows as search entries (keys `<project>/<workflow>`), as on screen
+ *  (a draft included). Find never shows another project's workflows (assaf, 2026-11-30). */
 export function catalogEntries(): SearchEntry[] {
   const r = projects.getState();
-  return r.items.flatMap((p) => {
-    const doc = p.id === r.current ? editor().getState().doc : projectDoc(p.id);
-    return doc ? entriesOf(doc, { prefix: `${p.id}/`, project: { id: p.id, name: doc.harness.name || p.name } }) : [];
-  });
+  const doc = editor().getState().doc;
+  const p = r.items.find((x) => x.id === r.current);
+  return entriesOf(doc, { prefix: `${r.current}/`, project: { id: r.current, name: doc.harness.name || p?.name || r.current } });
 }
 
 function savedVersions(id: string): SavedVersion[] {

@@ -13,7 +13,7 @@ export const CARD_MAX = 232;
 /** Kept for callers that need one width before a card exists (a new block). */
 export const CARD_W = CARD_MIN;
 /** Room between two columns: an arrow, the artifact name and the "+" of a hovered wire. */
-export const COL_GAP = 40;
+export const COL_GAP = 64;
 /** Extra room before the End: its wire in keeps a "+" (insert into the flow) clear of the ports. */
 const END_GAP = 24;
 /** Room between two blocks in one column (a branch). */

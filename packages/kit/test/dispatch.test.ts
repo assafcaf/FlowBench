@@ -5,7 +5,7 @@ import { delimiter, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { compile, targetOf } from '@flowbench/core';
 import { KIT } from '../src/index.js';
-import { FB, REPO_ROOT, cleanTemps, git, gitRepo, run, tempDir, writeFile } from './helpers.js';
+import { FB, REPO_ROOT, fromBash, cleanTemps, git, gitRepo, run, tempDir, writeFile } from './helpers.js';
 
 afterAll(cleanTemps);
 
@@ -163,7 +163,7 @@ describe('fb.sh dispatch', () => {
     git(wt, 'add', '-A');
     git(wt, 'commit', '-q', '-m', 'run work');
     expect(fbe(wt, env, 'dispatch', id, 'ship.review', 'dev', JOB).last).toBe('REPORT review DONE wrote x');
-    expect(realpathSync(sess(d, id, 'ship.review', 'seen.txt').split('\n')[0]!.split('|')[4]!)).toBe(realpathSync(wt));
+    expect(realpathSync(fromBash(sess(d, id, 'ship.review', 'seen.txt').split('\n')[0]!.split('|')[4]!))).toBe(realpathSync(wt));
     expect(fbe(d, env, 'dispatch', id, 'ship.fix', 'wt', JOB).last).toBe('REPORT fix DONE');
     const item = join(d, '.work/wt', id, 'ship.fix-1');
     expect(sess(d, id, 'ship.fix', 'branch').trim()).toBe(`flowbench/${id}-ship.fix-1`);

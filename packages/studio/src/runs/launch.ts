@@ -24,11 +24,13 @@ const WRITES = new Set<DressAction>(['create', 'update', 'merge', 'delete', 'bac
 const PROJECT = /^[A-Za-z0-9_.-]{1,64}$/;
 const SLUG = /^[A-Za-z0-9_.-]{1,80}$/;
 
-/** `POST /runs/launch/plan` body. */
+/** `POST /runs/launch/plan` body. A launch from a workflow file (the MCP `start_run`) has no
+ *  project and no saved version: its run then shows in every project, like a run started in a
+ *  dressed repo. */
 export interface LaunchBody {
-  project: string;
+  project?: string;
   workflow: string;
-  version: number;
+  version?: number;
   doc: WorkflowFile;
   folder: string;
 }
@@ -42,12 +44,12 @@ const listed = (ps: string[]) => ps.slice(0, SHOWN).join(', ') + (ps.length > SH
 /** Throws 400 unless `b` is a plan body. */
 export function launchBody(b: Record<string, unknown>): LaunchBody {
   const { project, workflow, version, doc, folder } = b;
-  if (typeof project !== 'string' || !PROJECT.test(project)) throw new RunError(400, 'Send the project id.');
+  if (project !== undefined && (typeof project !== 'string' || !PROJECT.test(project))) throw new RunError(400, 'Send the project id.');
   if (typeof workflow !== 'string' || !SLUG.test(workflow)) throw new RunError(400, 'Send the workflow id.');
-  if (typeof version !== 'number' || !Number.isInteger(version) || version < 1) throw new RunError(400, 'Send the saved version number.');
+  if (version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 1)) throw new RunError(400, 'Send the saved version number.');
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new RunError(400, 'Send the saved version (doc).');
   if (typeof folder !== 'string' || !folder) throw new RunError(400, 'Pick a repository.');
-  return { project, workflow, version, doc: doc as WorkflowFile, folder };
+  return { ...(project !== undefined ? { project } : {}), workflow, ...(version !== undefined ? { version } : {}), doc: doc as WorkflowFile, folder };
 }
 
 /** Every path a dress with `lock` writes: the files it owns, its merges, .gitignore, .gitattributes, base copies and the lock. */
@@ -86,7 +88,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     const steps: LaunchStep[] = STAGES.map((stage) => ({ stage, state: 'todo', text: '' }));
     const at = (s: LaunchStage) => steps[STAGES.indexOf(s)]!;
     const fail = (s: LaunchStage, text: string, fix?: string, extra: Partial<LaunchStep> = {}) => Object.assign(at(s), { state: 'failed', text, ...(fix ? { fix } : {}), ...extra });
-    const v = `v${body.version}`;
+    const v = body.version !== undefined ? `v${body.version}` : 'The workflow';
     const name = typeof doc.harness?.name === 'string' ? doc.harness.name : '';
     const plan: LaunchPlan = {
       token: '',
@@ -294,13 +296,13 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       set('start', { state: 'running' });
       let rid: string;
       try {
-        rid = await runs.start(dir, entry.command, inputs, { project: kept.body.project, version: kept.body.version, harnessHash: a.tree!.hash, preflighted: true, held: true });
+        rid = await runs.start(dir, entry.command, inputs, { ...(kept.body.project ? { project: kept.body.project } : {}), ...(kept.body.version !== undefined ? { version: kept.body.version } : {}), harnessHash: a.tree!.hash, preflighted: true, held: true });
       } catch (e) {
         return stop('start', (e as Error).message, undefined, (e as RunError).output);
       }
       set('start', { state: 'done', text: `Run ${rid.slice(7)} started` });
       plans.delete(token);
-      runs.recents?.addRecent(kept.body.project, dir);
+      if (kept.body.project) runs.recents?.addRecent(kept.body.project, dir);
       return { ok: true, rid };
     } finally {
       release();

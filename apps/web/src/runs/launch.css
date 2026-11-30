@@ -85,3 +85,22 @@
 .fb-launch .x-set { display: flex; flex-direction: column; gap: 2px; }
 .fb-launch .x-set .x-k { font: var(--text-code); color: var(--fg); }
 .fb-launch .x-set .fb-input { margin-top: 2px; }
+
+/* continue a run on a newer version (RunUpdate.tsx): the run's steps under the new version */
+.fb-update .x-carry { display: flex; flex-direction: column; gap: var(--sp-2); }
+.fb-update .x-lead { margin: 0; }
+.fb-update .x-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-md); max-height: 300px; overflow: auto; }
+.fb-update .x-cstep { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto auto; align-items: baseline; column-gap: var(--sp-2); padding: var(--sp-1) var(--sp-3); }
+.fb-update .x-cstep + .x-cstep { border-top: 1px solid var(--line); }
+.fb-update .x-cstep .x-g { align-self: start; margin-top: 2px; color: var(--fg-3); }
+.fb-update .x-cstep .x-n { overflow-wrap: anywhere; }
+.fb-update .x-cstep .x-w { font: var(--text-caption); color: var(--fg-2); text-align: right; overflow-wrap: anywhere; }
+.fb-update .x-cstep.is-keep .x-g { color: var(--done-fg); }
+.fb-update .x-cstep.is-again .x-g, .fb-update .x-cstep.is-new .x-g { color: var(--running-fg); }
+.fb-update .x-cstep.is-gone .x-n { color: var(--fg-3); text-decoration: line-through; }
+.fb-update .x-cstep.is-todo .x-n { color: var(--fg-2); }
+.fb-update .x-keep { display: inline-flex; align-items: center; gap: var(--sp-1); font: var(--text-caption); color: var(--fg-2); cursor: pointer; }
+@media (max-width: 600px) {
+  .fb-update .x-cstep { grid-template-columns: 16px minmax(0, 1fr) auto; }
+  .fb-update .x-cstep .x-w { grid-column: 2 / -1; text-align: left; }
+}

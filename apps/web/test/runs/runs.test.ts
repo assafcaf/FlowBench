@@ -427,9 +427,10 @@ describe('Run dialog', () => {
     expect(folderState(f({ harness: { name: 'feature', version: '0.1.0', hash: 'abc' }, open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 2 } }), h)).toEqual({ icon: 'check', text: 'Dressed with this harness · 2 runs open here', ok: true });
     expect(folderState(f({ open: { rid: 'x-r1', runId: 'r1', state: 'running', count: 1 } }), h)).toMatchObject({ text: 'Not dressed · will dress · 1 run open here', ok: true });
     // a checkout left on a run's branch cannot take a dress commit
-    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · fix: check out your own branch there' });
+    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0, base: 'main' } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · a new run starts from your own branch', fix: { label: 'Switch to main', action: 'switch' } });
+    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 2 } }), h).fix).toBeUndefined();
     expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository · fix: run git init there' });
-    expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x” · fix: remove it on Dress' });
+    expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x”', fix: { label: 'Remove “x”', action: 'undress' } });
     // dirty files are not a row state (Check names them)
     expect(folderState(f({ git: { repo: true, branch: 'main', dirty: 3 } }), h).ok).toBe(true);
     const order = folderOrder([f({ name: 'c' }), f({ name: 'b', git: { repo: false, dirty: 0 } }), f({ name: 'a' }), f({ name: 'z', recent: true })], (x) => folderState(x, h).ok);

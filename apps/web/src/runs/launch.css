@@ -9,7 +9,10 @@
 /* repositories: one row each, name left, its one state (glyph + words) right */
 .fb-launch .x-folders { display: flex; flex-direction: column; max-height: 232px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
 .fb-launch .x-folder { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-height: var(--h-lg); padding: var(--sp-2) var(--sp-3); border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
-.fb-launch .x-folder + .x-folder { border-top: 1px solid var(--line); }
+.fb-launch .x-fwrap + .x-fwrap { border-top: 1px solid var(--line); }
+.fb-launch .x-fwrap > .x-folder { width: 100%; }
+.fb-launch .x-ffix { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3) var(--sp-2); }
+.fb-launch .x-ffix .x-err, .fb-launch .x-ffix .x-quiet { margin: 0; font: var(--text-caption); }
 .fb-launch .x-folder:hover:not(:disabled) { background: var(--bg-hover); }
 .fb-launch .x-folder.is-on { background: var(--bg-selected); box-shadow: inset 2px 0 0 var(--fg); }
 .fb-launch .x-folder:disabled { cursor: not-allowed; }

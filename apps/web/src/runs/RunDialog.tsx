@@ -22,7 +22,7 @@ import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { isStarted } from '../shell/wfTree';
 import { Dialog } from './FileViewer';
-import { launch, listFolders, planLaunch, RunsError, type LaunchPlan, type LaunchStage, type LaunchStep, type RunFolder, type StageState } from './api';
+import { fixFolder, launch, listFolders, planLaunch, RunsError, type LaunchPlan, type LaunchStage, type LaunchStep, type RunFolder, type StageState } from './api';
 import { loadRuns, probeRuns, useRuns } from './store';
 import './launch.css';
 
@@ -70,6 +70,8 @@ export interface FolderState {
   icon: IconName;
   text: string;
   ok: boolean;
+  /** One press that clears the block: the button's label and what the server does. */
+  fix?: { label: string; action: 'switch' | 'undress' };
 }
 
 /** "2 runs open here" when unfinished runs are in the folder; each run has its own worktree, so a new one still starts. */
@@ -80,12 +82,18 @@ export const onRunBranch = (f: Pick<RunFolder, 'git'>): boolean => !!f.git?.bran
 
 export function folderState(f: RunFolder, harness: { name: string; hash?: string }): FolderState {
   if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository · fix: run git init there', ok: false };
-  if (onRunBranch(f)) return { icon: 'error', text: `On the run branch ${f.git.branch} · fix: check out your own branch there`, ok: false };
+  if (onRunBranch(f))
+    return f.git.dirty
+      ? { icon: 'error', text: `On the run branch ${f.git.branch}, with uncommitted changes · fix: commit or stash them, then check out your own branch`, ok: false }
+      : { icon: 'error', text: `On the run branch ${f.git.branch} · a new run starts from your own branch`, ok: false, fix: { label: `Switch to ${f.git.base ?? 'main'}`, action: 'switch' } };
   const h = f.harness;
   const open = openNote(f);
   const ok = (icon: IconName, text: string): FolderState => ({ icon, text: open ? `${text} · ${open}` : text, ok: true });
   if (!h) return ok('add', 'Not dressed · will dress');
-  if (h.name !== harness.name) return { icon: 'error', text: `Dressed with another harness “${h.name}” · fix: remove it on Dress`, ok: false };
+  if (h.name !== harness.name)
+    return f.git?.dirty
+      ? { icon: 'error', text: `Dressed with another harness “${h.name}”, with uncommitted changes · fix: commit or stash them, or remove it on Dress`, ok: false }
+      : { icon: 'error', text: `Dressed with another harness “${h.name}”`, ok: false, fix: { label: `Remove “${h.name}”`, action: 'undress' } };
   if (harness.hash && h.hash === harness.hash) return ok('check', 'Dressed with this harness');
   return ok('retry', `Dressed with ${h.version} · will update`);
 }
@@ -254,18 +262,37 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const heard = useRuns((s) => (plan ? s.launches[plan.token] : undefined));
   const stateOf = (f: RunFolder) => folderState(f, { name: doc.harness.name, ...(hash ? { hash } : {}) });
 
-  useEffect(() => {
+  const [fixing, setFixing] = useState<string | undefined>();
+  const [fixNote, setFixNote] = useState<{ path: string; text: string; error?: boolean } | undefined>();
+  const readFolders = (want: string | undefined) =>
     listFolders(project).then(
       (fs) => {
         const ok = (f: RunFolder) => folderState(f, { name: doc.harness.name, ...(hash ? { hash } : {}) }).ok;
         const sorted = folderOrder(fs, ok);
         setFolders(sorted);
-        setPath((sorted.find((f) => f.path === folder && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path);
+        setPath((sorted.find((f) => f.path === want && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path);
       },
       (e: Error) => setLoadErr(e.message),
     );
+  useEffect(() => {
+    void readFolders(folder);
     // Once, when the dialog opens.
   }, []);
+
+  /** A blocked row's one fix: the server does it, then the rows are read again and the fixed repo is picked. */
+  const fix = async (f: RunFolder, action: 'switch' | 'undress') => {
+    setFixing(f.path);
+    setFixNote(undefined);
+    try {
+      const text = await fixFolder(f.path, action);
+      setFixNote({ path: f.path, text });
+      await readFolders(f.path);
+    } catch (e) {
+      setFixNote({ path: f.path, text: e instanceof RunsError ? e.message : 'That did not work.', error: true });
+    } finally {
+      setFixing(undefined);
+    }
+  };
 
   const look = async (folder: string | undefined = path) => {
     if (!folder) return;
@@ -369,17 +396,34 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
               {folders.map((f) => {
                 const st = stateOf(f);
                 const on = f.path === path;
+                const said = fixNote?.path === f.path ? fixNote : undefined;
                 return (
-                  <button key={f.path} type="button" role="radio" aria-checked={on} disabled={!st.ok || phase === 'launching'} className={`x-folder${on ? ' is-on' : ''}${st.ok ? '' : ' is-no'}`} onClick={() => on || setPath(f.path)} title={f.path}>
-                    <span className="x-n">
-                      {f.name}
-                      {f.recent ? <span className="x-rec">Recent</span> : null}
-                    </span>
-                    <span className="x-d">
-                      <Icon name={st.icon} size={14} className="x-dg" />
-                      {st.text}
-                    </span>
-                  </button>
+                  <div key={f.path} className="x-fwrap">
+                    <button type="button" role="radio" aria-checked={on} disabled={!st.ok || phase === 'launching'} className={`x-folder${on ? ' is-on' : ''}${st.ok ? '' : ' is-no'}`} onClick={() => on || setPath(f.path)} title={f.path}>
+                      <span className="x-n">
+                        {f.name}
+                        {f.recent ? <span className="x-rec">Recent</span> : null}
+                      </span>
+                      <span className="x-d">
+                        <Icon name={st.icon} size={14} className="x-dg" />
+                        {st.text}
+                      </span>
+                    </button>
+                    {st.fix || said ? (
+                      <div className="x-ffix">
+                        {st.fix ? (
+                          <Button disabled={!!fixing || phase === 'launching'} onClick={() => void fix(f, st.fix!.action)}>
+                            {fixing === f.path ? 'Working…' : st.fix.label}
+                          </Button>
+                        ) : null}
+                        {said ? (
+                          <span className={said.error ? 'x-err' : 'x-quiet'} role={said.error ? 'alert' : 'status'}>
+                            {said.error ? <Icon name="error" size={14} /> : null} {said.text}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
                 );
               })}
             </div>

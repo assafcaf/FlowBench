@@ -186,7 +186,7 @@ export interface FolderInfo {
   name: string;
   dressed: boolean;
   recent?: true;               // in runs.recent[project]
-  git: { repo: boolean; branch?: string; dirty: number };
+  git: { repo: boolean; branch?: string; dirty: number; base?: string }; // base: the default branch, when on a run branch
   harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
   open?: { rid: string; runId: string; state: RunState; count: number };  // the newest unfinished run here, and how many there are (a new run still starts: each has its own worktree)
   commands: Array<{ command: string; skill: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;

@@ -534,6 +534,7 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
           { path: '/w/app', name: 'app', dressed: false, commands: [], recent: true, git: { repo: true, branch: 'main', dirty: 0 } },
           { path: '/w/site', name: 'site', dressed: true, harness: { name: 'ship', version: '0.0.9', hash: 'old' }, commands: [], git: { repo: true, branch: 'main', dirty: 0 } },
           { path: '/w/notes', name: 'notes', dressed: false, commands: [], git: { repo: false, dirty: 0 } },
+          { path: '/w/old', name: 'old', dressed: true, harness: { name: 'ship', version: '0.1.0', hash: 'old' }, commands: [], git: { repo: true, branch: 'flowbench/ship-1', dirty: 0, base: 'main' } },
         ],
       });
     if (path === '/launch/plan') {
@@ -698,8 +699,10 @@ describe.skipIf(!pw)('Runs screens', () => {
         expect(await dlg.locator('h2').textContent()).toMatch(/^Run Spec to tested change\s*v1 · ship 0\.1\.0 · #ef3671c8$/);
         await dlg.locator('.x-stage').first().waitFor();
         expect(stub.st.plans[0]).toMatchObject({ project: project(), workflow: 'ship', version: 1, folder: '/w/app' });
-        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentNot dressed · will dress', 'siteDressed with 0.0.9 · will update', 'notesNot a git repository · fix: run git init there']);
+        expect(await dlg.locator('.x-folder').allTextContents()).toEqual(['appRecentNot dressed · will dress', 'siteDressed with 0.0.9 · will update', 'notesNot a git repository · fix: run git init there', 'oldOn the run branch flowbench/ship-1 · a new run starts from your own branch']);
         expect(await dlg.locator('.x-folder', { hasText: 'notes' }).isDisabled()).toBe(true);
+        // a blocked row that one press can clear offers that press under it
+        expect(await dlg.locator('.x-ffix button').allTextContents()).toEqual(['Switch to main']);
         expect(await dlg.locator('.x-stage .x-n').allTextContents()).toEqual(['Compile', 'Check', 'Dress', 'Commit', 'Preflight', 'Start']);
         // the one confirm: 8 files, the rest folded, the branch and the commit message
         const confirm = dlg.locator('.x-confirm');

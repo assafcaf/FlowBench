@@ -287,6 +287,20 @@ describe('fb.sh state and log.md', () => {
     expect(log.startedAt).toBe('2026-11-30T07:00:00Z');
   });
 
+  it('an item lists its own file of an {item} path; the step lists only the shared ones', () => {
+    const m = structuredClone(MANIFEST) as typeof MANIFEST;
+    (m.workflows[0]!.steps.find((x) => x.id === 'implement')! as { outputs: unknown[] }).outputs = [
+      { port: 'diff', artifact: 'diff', path: '.work/runs/{run}/{item}.diff' },
+      { port: 'notes', artifact: 'notes', path: '.work/runs/{run}/notes.md' },
+    ];
+    const rows = stepRows(m, 'main', state, log, {}, 'r1');
+    expect(rows.filter((r) => r.key.startsWith('main.implement')).map((r) => [r.key, r.outputs])).toEqual([
+      ['main.implement', ['.work/runs/r1/notes.md']],
+      ['main.implement.1', ['.work/runs/r1/1.diff']],
+      ['main.implement.2', ['.work/runs/r1/2.diff']],
+    ]);
+  });
+
   it('gives StepRows in stage order with items, timings, tries and the gate', () => {
     const rows = stepRows(MANIFEST, 'main', state, log);
     expect(rows.map((r) => [r.key, r.depth])).toEqual([
@@ -685,7 +699,7 @@ describe('runs over ACP', () => {
 });
 
 describe('the ACP turn options a run uses', () => {
-  it('a tool line with no title reads as its kind and command or path, never "tool"', async () => {
+  it('a tool line with no title, or a placeholder one, reads as what it ran or touched, or its tool', async () => {
     const ag = fakeAgent();
     const events: StudioEvent[] = [];
     ag.turns.push(async (c) => {
@@ -694,9 +708,13 @@ describe('the ACP turn options a run uses', () => {
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'a', status: 'completed' });
       await c.update({ sessionUpdate: 'tool_call', toolCallId: 'b', title: ' ', kind: 'read', status: 'completed', rawInput: { file_path: 'a.md' } });
       await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'c', status: 'failed' });
+      // Placeholder titles give way to what the call ran; a nameless call says its tool.
+      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'd', title: 'Terminal', kind: 'execute', status: 'pending' });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'd', status: 'completed', rawInput: { command: 'git status' } });
+      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'e', status: 'completed', _meta: { claudeCode: { toolName: 'TodoWrite' } } });
     });
     await runAcpTurn({ agent: claude, cwd: TMP, readDirs: [TMP], instructions: 'x', prompt: [{ type: 'text', text: 'hi' }], emit: (e) => events.push(e), askPermission: async () => undefined, connect: ag.connect as never });
-    expect(events.filter((e) => e.type === 'tool').map((e) => (e as { name: string }).name)).toEqual(['Execute npm test', 'Read a.md', 'Tool']);
+    expect(events.filter((e) => e.type === 'tool').map((e) => (e as { name: string }).name)).toEqual(['Ran npm test', 'Read a.md', 'Tool', 'Ran git status', 'TodoWrite']);
   });
 
   it("permissions 'ask' asks even for reads inside the folder and passes the path as detail; the panel default answers them", async () => {

@@ -99,6 +99,22 @@ export function detailOf(t: ToolCallUpdate): string | undefined {
   return undefined;
 }
 
+/** Titles the agent sends before it knows the input (Bash streams its command later), or for no tool in particular. */
+const PLACEHOLDER = new Set(['Terminal', 'Tool', 'Unknown Tool', 'Task', '']);
+
+/**
+ * A tool line's words: the agent's title when it says what the call did; else what it ran or
+ * touched ("Ran npm test", "Read a.md"); else the tool's own name ("TodoWrite"); never a bare "Tool"
+ * when anything better is known.
+ */
+export function callName(seen: { title?: string; kind?: string; detail?: string; tool?: string }): string {
+  const t = seen.title?.trim() ?? '';
+  if (!PLACEHOLDER.has(t)) return t;
+  if (seen.detail) return seen.kind === 'execute' || seen.tool === 'Bash' || seen.tool === 'PowerShell' ? `Ran ${seen.detail}` : toolTitle(seen.kind, seen.detail);
+  if (seen.tool && !/^mcp__/.test(seen.tool)) return seen.tool;
+  return t || toolTitle(seen.kind);
+}
+
 /** A tool line's words when the agent gave no title: its ACP kind plus the command or path. */
 export function toolTitle(kind?: string, detail?: string): string {
   const k = kind && kind !== 'other' ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Tool';
@@ -167,9 +183,9 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   let permN = 0;
   let lastCost: number | undefined;
   let costAtStart: number | undefined;
-  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }>();
+  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }>();
   /** Every call as it goes, with the Agent call that owns it (claude-agent-acp's `_meta.claudeCode.parentToolUseId`). */
-  const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }) => {
+  const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed' }) => {
     const meta = (c._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode;
     if (typeof meta?.parentToolUseId === 'string') seen.parent = meta.parentToolUseId;
     const had = !!seen.agent;
@@ -180,7 +196,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     if (seen.status === 'completed' || seen.status === 'failed') return;
     seen.status = status;
     const output = status === 'running' ? undefined : outputText(c);
-    emit({ type: 'call', id: c.toolCallId, ...(seen.parent ? { parent: seen.parent } : {}), title: seen.title?.trim() || toolTitle(seen.kind, seen.detail), status, ...(seen.agent ? { agent: seen.agent } : {}), ...(output ? { output } : {}) });
+    emit({ type: 'call', id: c.toolCallId, ...(seen.parent ? { parent: seen.parent } : {}), title: callName(seen), status, ...(seen.agent ? { agent: seen.agent } : {}), ...(output ? { output } : {}) });
   };
 
   const app = client({ name: 'flowbench-editor' })
@@ -203,13 +219,15 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
           if (c.kind) seen.kind = c.kind;
           const detail = detailOf(c);
           if (detail) seen.detail = detail;
+          const tool = (c._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode?.toolName;
+          if (typeof tool === 'string' && tool) seen.tool = tool;
           toolLines.set(c.toolCallId, seen);
           const ended = seen.status === 'completed' || seen.status === 'failed';
           emitCall(c, seen);
           // One line per call: a late repeat of its end (a hook result) is not a second line.
           if (!ended && (c.status === 'completed' || c.status === 'failed')) {
             // No title from the agent: its kind and what it ran or touched, never a bare "tool".
-            const name = seen.title?.trim() || toolTitle(seen.kind, seen.detail);
+            const name = callName(seen);
             emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(c.status === 'completed' ? { did: name } : { error: 'failed' }) });
           }
           break;

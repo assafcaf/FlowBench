@@ -1,6 +1,22 @@
 /** The words of what runs inside a block: which lanes are the block's, tallies, times, the badge. */
 import { describe, expect, it } from 'vitest';
-import { activityBadge, defaultVoice, foldDone, laneCounts, lanesOf, laneSays, laneTime, tallyBadge, tallyWords, stepKeyOf, uncovered, voiceGroups, voiceName, voicesOf } from '../../src/runs/activity';
+import {
+  activityBadge,
+  defaultVoice,
+  foldDone,
+  laneCounts,
+  lanesOf,
+  laneSays,
+  laneTime,
+  tallyBadge,
+  tallyWords,
+  stepKeyOf,
+  uncovered,
+  voiceGroups,
+  voiceName,
+  voicesOf,
+  laneLabel,
+} from '../../src/runs/activity';
 import type { Lane, StepRow } from '../../src/runs/api';
 
 const T = Date.parse('2026-11-30T10:00:00Z');
@@ -51,8 +67,18 @@ describe('the transcript, one voice at a time', () => {
   const d3 = lane({ id: 'd-b.x', key: 'b.x' });
   it('the orchestrator, then each agent the orchestrator started that has lines or runs; a replaced try stays reachable', () => {
     const lines = [{}, { lane: 'a-1' }, { lane: 'a-1' }, { lane: 'a-0' }, {}];
-    expect(voicesOf(lines, [a1, a2, d3]).map((v) => [v.id, v.lines])).toEqual([['', 2], ['a-1', 2], ['a-2', 0], ['a-0', 1]]);
+    expect(voicesOf(lines, [a1, a2, d3]).map((v) => [v.id, v.lines])).toEqual([
+      ['', 2],
+      ['a-1', 2],
+      ['a-2', 0],
+      ['a-0', 1],
+    ]);
     expect(voiceName(a2)).toBe('developer · 2');
+  });
+  it('names a lane by its agent, or by its task when the agent name says nothing', () => {
+    expect(laneLabel(lane({ id: 'a-3', key: 'b.implement', title: 'Fix the parser\nmore' }))).toEqual({ name: 'developer', detail: 'Fix the parser' });
+    expect(laneLabel(lane({ id: 'a-4', key: 'b.implement', who: 'general-purpose', title: 'Fix the parser' }))).toEqual({ name: 'Fix the parser', detail: 'general-purpose' });
+    expect(laneLabel(lane({ id: 'a-5', key: 'b.implement', who: 'agent' }))).toEqual({ name: 'agent' });
   });
   it('shows the one running agent first; with several running, their parent', () => {
     expect(defaultVoice(voicesOf([], [a1, a2]))).toBe('a-2');
@@ -63,11 +89,19 @@ describe('the transcript, one voice at a time', () => {
 
 describe('the transcript list, by step', () => {
   const mk = (id: string, key: string, who: string, state: Lane['state']) => lane({ id, key, who, state });
-  const lanes = [mk('a-s', 'm.spec', 'writer', 'done'), ...[1, 2, 3, 4, 5].map((n) => mk(`a-${n}`, `m.impl.${n}`, 'dev', n < 4 ? 'done' : 'running')), mk('a-r', 'm.impl.review', 'reviewer', 'running')];
+  const lanes = [
+    mk('a-s', 'm.spec', 'writer', 'done'),
+    ...[1, 2, 3, 4, 5].map((n) => mk(`a-${n}`, `m.impl.${n}`, 'dev', n < 4 ? 'done' : 'running')),
+    mk('a-r', 'm.impl.review', 'reviewer', 'running'),
+  ];
   const voices = voicesOf(lanes.map((l) => ({ lane: l.id })).concat({ lane: 'a-0' }), lanes);
   it('groups agents by the step they work for, named from the run; a replaced try goes last; one agent is named once', () => {
     const gs = voiceGroups(voices, [{ key: 'm.impl', name: 'Implement' }]);
-    expect(gs.map((g) => [g.name, g.who, g.voices.length])).toEqual([['spec', 'writer', 1], ['Implement', undefined, 6], ['Earlier tries', undefined, 1]]);
+    expect(gs.map((g) => [g.name, g.who, g.voices.length])).toEqual([
+      ['spec', 'writer', 1],
+      ['Implement', undefined, 6],
+      ['Earlier tries', undefined, 1],
+    ]);
     expect(stepKeyOf('m.impl.3')).toBe('m.impl');
   });
   it('a busy group folds its finished agents, but never the one shown', () => {

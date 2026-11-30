@@ -13,14 +13,30 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { Button, EmptyState } from '../ui';
-import { Icon } from '../ui/Icon';
+import { Icon, TypeIcon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
 import { editor } from '../store/editor';
-import { answerTalkPermission, applyTalkAction, messageRun, openTalk, RunsError, sayInTalk, stopTalk, type NeedsItem, type RunView, type Talk, type TalkAction, type TalkLine, type TranscriptLine } from './api';
-import { voiceGroups, voiceName, voicesOf } from './activity';
+import {
+  answerTalkPermission,
+  applyTalkAction,
+  messageRun,
+  openTalk,
+  RunsError,
+  sayInTalk,
+  stopTalk,
+  type NeedsItem,
+  type RunView,
+  type Talk,
+  type TalkAction,
+  type TalkLine,
+  type TranscriptLine,
+} from './api';
+import { laneLabel, voiceGroups, voicesOf } from './activity';
+import { TalkTo } from './TalkTo';
 import { Lines as RunLines } from './Transcript';
+import { sendsOnEnter } from './keys';
 import { loadTalk, loadView, useRuns } from './store';
-import { BLOCK_STATE, clock, duration, isFinished } from './words';
+import { BLOCK_STATE, clock, isFinished } from './words';
 
 const NO_TALKS: Talk[] = [];
 const toast = (t: string) => editor().getState().toast(t);
@@ -154,15 +170,22 @@ export function parseTarget(v: string): Target {
 export function messageHint(state: RunView['state'], agent?: string): string {
   if (isFinished(state)) return 'The run has finished.';
   if (agent) return `It goes through the orchestrator, which passes it on to ${agent} or redoes its task${state === 'running' ? ' when its current turn ends' : ''}.`;
-  return state === 'running' ? 'It reaches the run when its current turn ends. Send now cuts the turn short and keeps the work.' : 'The run reads it now, with everything it knows so far, and acts on it.';
+  return state === 'running'
+    ? 'It reaches the run when its current turn ends. Send now cuts the turn short and keeps the work.'
+    : 'The run reads it now, with everything it knows so far, and acts on it.';
 }
 
 /** The run's transcript for one voice, read-only, the way the Transcript tab draws it. */
 function RunVoice({ run, lines, lane, onOpen }: { run: RunView; lines: TranscriptLine[]; lane: string; onOpen: (lane: string) => void }) {
   const voices = voicesOf(lines, run.lanes);
-  const names = new Map(voices.flatMap((v) => (v.lane ? [[v.id, voiceName(v.lane)] as const] : [])));
+  const names = new Map(voices.flatMap((v) => (v.lane ? [[v.id, laneLabel(v.lane).name] as const] : [])));
   const shown = lines.filter((l) => (l.lane ?? '') === lane);
-  if (!shown.length) return <EmptyState inline icon="chats">Nothing said yet.</EmptyState>;
+  if (!shown.length)
+    return (
+      <EmptyState inline icon="chats">
+        Nothing said yet.
+      </EmptyState>
+    );
   return <RunLines lines={shown} onOpen={onOpen} names={names} steps={run.steps} />;
 }
 const NO_LINES: TranscriptLine[] = [];
@@ -183,7 +206,7 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
   const voices = voicesOf(runLines, run.lanes);
   const groups = voiceGroups(voices, run.steps);
   const lane = target.k === 'run' && target.lane ? run.lanes?.find((l) => l.id === target.lane) : undefined;
-  const agent = lane ? voiceName(lane) : undefined;
+  const agent = lane ? laneLabel(lane).name : undefined;
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -233,7 +256,7 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
   const sub =
     target.k === 'run'
       ? lane
-        ? [lane.title, BLOCK_STATE[lane.state === 'waiting' ? 'needs-you' : lane.state].word].filter(Boolean).join(' · ')
+        ? [laneLabel(lane).detail, BLOCK_STATE[lane.state === 'waiting' ? 'needs-you' : lane.state].word].filter(Boolean).join(' · ')
         : 'Runs the workflow; its transcript, live'
       : talk
         ? `Side talk · started ${clock(talk.startedAt)}`
@@ -242,42 +265,19 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
   return (
     <aside className="fb-talk" aria-label="Talk to the run">
       <header className="x-head">
-        <label className="x-to">
-          <span className="x-tl">Talk to</span>
-          <select value={targetValue(target, talk)} onChange={(e) => (setTarget(parseTarget(e.target.value)), box.current?.focus())}>
-            <optgroup label="On the side (its own context)">
-              <option value="talk:new">New side talk</option>
-              {talks.map((t) => (
-                <option key={t.id} value={`talk:${t.id}`}>
-                  {t.title}
-                  {t.working ? ' · answering…' : ` · ${duration(Date.now() - Date.parse(t.lastAt ?? t.startedAt))} ago`}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="The run">
-              <option value="lane:">Orchestrator</option>
-            </optgroup>
-            {groups.map((g) => (
-              <optgroup key={g.key || 'earlier'} label={g.name}>
-                {g.voices.flatMap((v) =>
-                  v.lane ? [
-                    <option key={v.id} value={`lane:${v.id}`}>
-                      {voiceName(v.lane)} · {BLOCK_STATE[v.lane.state === 'waiting' ? 'needs-you' : v.lane.state].word}
-                    </option>,
-                  ] : [],
-                )}
-              </optgroup>
-            ))}
-          </select>
-        </label>
+        <TalkTo
+          current={target.k === 'run' ? target : { k: 'talk', ...(talk ? { tid: talk.id } : {}) }}
+          talks={talks}
+          groups={groups}
+          icon={target.k === 'run' ? <TypeIcon kind={{ entity: lane ? 'agent' : 'workflow' }} size={20} /> : <Icon name="chats" size={20} />}
+          title={title}
+          sub={sub}
+          onPick={(p) => (setTarget(p), box.current?.focus())}
+        />
         <Button kind="quiet" icon aria-label="Close" onClick={onClose}>
           <Icon name="close" size={16} />
         </Button>
       </header>
-      <div className="x-title">
-        <h2 className="x-h">{title}</h2>
-        <span className="x-sub">{sub}</span>
-      </div>
       <div className="x-body">
         {target.k === 'run' ? (
           <RunVoice run={run} lines={runLines} lane={target.lane} onOpen={(l) => setTarget({ k: 'run', lane: l })} />
@@ -303,11 +303,19 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
           rows={3}
           aria-label={`Message to ${target.k === 'run' ? (agent ?? 'the orchestrator') : 'the side talk'}`}
           value={text}
-          placeholder={target.k === 'run' ? (agent ? `e.g. Tell ${agent} to keep the old API` : 'e.g. I set core.autocrlf to false, retry the build') : about?.kind === 'halt' ? 'e.g. Why did it halt? Can you fix it?' : 'e.g. What is it doing now?'}
+          placeholder={
+            target.k === 'run'
+              ? agent
+                ? `e.g. Tell ${agent} to keep the old API`
+                : 'e.g. I set core.autocrlf to false, retry the build'
+              : about?.kind === 'halt'
+                ? 'e.g. Why did it halt? Can you fix it?'
+                : 'e.g. What is it doing now?'
+          }
           disabled={sending || runDisabled}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            if (sendsOnEnter(e)) {
               e.preventDefault();
               void send();
             }
@@ -325,7 +333,7 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
               Send now
             </Button>
           ) : null}
-          <Button type="submit" size="md" disabled={sending || runDisabled || !text.trim() || !!talk?.working} title="⌘↵">
+          <Button type="submit" size="md" disabled={sending || runDisabled || !text.trim() || !!talk?.working} title="Enter sends · Shift+Enter for a new line">
             Send
           </Button>
         </div>

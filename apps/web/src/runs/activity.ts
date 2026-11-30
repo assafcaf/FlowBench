@@ -79,7 +79,7 @@ export interface Voice {
 export function voicesOf(lines: Array<{ lane?: string }>, lanes: Lane[] | undefined): Voice[] {
   const count = new Map<string, number>();
   for (const l of lines) count.set(l.lane ?? '', (count.get(l.lane ?? '') ?? 0) + 1);
-  const agents = (lanes ?? []).filter((l) => l.id.startsWith('a-') && (count.get(l.id) || l.state === 'running'));
+  const agents = (lanes ?? []).filter((l) => l.id.startsWith('a-') && (count.get(l.id) || l.state === 'running' || l.state === 'waiting'));
   // Lines of a lane no longer listed (a replaced try) stay reachable.
   const gone = [...count.keys()].filter((k) => k && !agents.some((a) => a.id === k));
   return [{ id: '', lines: count.get('') ?? 0 }, ...agents.map((lane) => ({ id: lane.id, lane, lines: count.get(lane.id) ?? 0 })), ...gone.map((id) => ({ id, lines: count.get(id)! }))];
@@ -96,6 +96,16 @@ export const voiceName = (l: Lane): string => {
   const n = l.key.match(/\.(\d+)$/)?.[1];
   return n ? `${l.who} · ${n}` : l.who;
 };
+
+/** Agent names that say nothing (a native subagent with no type): the picker names the lane by its task instead. */
+const GENERIC_WHO = new Set(['', 'agent', 'general-purpose', 'subagent', 'task']);
+
+/** How a picker names a lane: its agent (and item), or its task when the agent's name is generic; `detail` is the other one. */
+export function laneLabel(l: Lane): { name: string; detail?: string } {
+  const title = l.title?.trim().split('\n')[0];
+  if (GENERIC_WHO.has(l.who.trim().toLowerCase()) && title) return { name: title, detail: voiceName(l) };
+  return { name: voiceName(l), ...(title ? { detail: title } : {}) };
+}
 
 /** The agents of one step in the transcript's list: its name, the agent when they all share one, its voices. */
 export interface VoiceGroup {

@@ -12,6 +12,7 @@ import { emitArtifact, emitRule, emitScript } from './library.js';
 import {
   buildManifest,
   emitConfig,
+  emitGitattributes,
   emitGitignore,
   emitHarnessJson,
   emitLock,
@@ -70,6 +71,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
     const k = opts.kit.files[path]!;
     files.push(entryOf(path, new LineWriter().add(k.content, O.kit(path)), k.executable));
   }
+  files.push(emitGitattributes(files));
 
   // lock + origins: the lock's tree hash covers every file but the lock itself
   const versions = { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion, targets: ids };

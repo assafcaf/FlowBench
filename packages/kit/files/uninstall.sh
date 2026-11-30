@@ -4,7 +4,7 @@
 #   bash uninstall.sh [<target repo>] [--apply] [--force] [--json]
 #
 # Files you edited are kept (with --force: copied to <path>.bak, then removed); your own
-# settings entries, CLAUDE.md text and .gitignore lines are never touched.
+# settings entries, CLAUDE.md text and .gitignore / .gitattributes lines are never touched.
 # Without --apply it only prints the plan.
 set -u
 self="${BASH_SOURCE[0]:-$0}"

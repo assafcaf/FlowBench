@@ -230,6 +230,52 @@ describe('lines policy (.gitignore)', () => {
   });
 });
 
+describe('lines policy (.gitattributes)', () => {
+  const GA = '.flowbench/** text eol=lf\n.claude/agents/** text eol=lf\n.claude/skills/** text eol=lf\n';
+  const h = tree({ managed: { [A]: v1 }, gitignore: '.work/\n', gitattributes: GA });
+  const ga = (p: DressPlan) => p.steps.find((s) => s.path === '.gitattributes');
+
+  it('a repo without one gets .gitattributes with the LF lines; the lock says created', () => {
+    const p = planDress(h, repo());
+    expect(ga(p)).toMatchObject({ action: 'create', policy: 'lines', content: GA });
+    expect(p.lock.gitattributes).toEqual({ added: ['.flowbench/** text eol=lf', '.claude/agents/** text eol=lf', '.claude/skills/** text eol=lf'], created: true });
+  });
+
+  it('an existing one keeps the user’s lines and gets only the missing ones', () => {
+    const mine = '* text=auto\n*.png binary\n.flowbench/** text eol=lf\n';
+    const p = planDress(h, repo({ '.gitattributes': mine }));
+    expect(ga(p)).toMatchObject({ action: 'update', content: mine + '.claude/agents/** text eol=lf\n.claude/skills/** text eol=lf\n' });
+    expect(p.lock.gitattributes).toEqual({ added: ['.claude/agents/** text eol=lf', '.claude/skills/** text eol=lf'], created: false });
+  });
+
+  it('a re-dress is a skip and rewrites nothing', () => {
+    const once = dressed(h, { '.gitattributes': '* text=auto\n' });
+    const again = planDress(h, once);
+    expect(ga(again)).toMatchObject({ action: 'skip' });
+    expect(planIsNoop(again, once, h)).toBe(true);
+    expect(again.lock.gitattributes).toEqual(once.lock!.gitattributes);
+  });
+
+  it('undress removes our lines, and the file when we created it', () => {
+    const mine = '* text=auto\n';
+    const d = dressed(h, { '.gitattributes': mine });
+    expect(apply(d, planUndress(d), undefined, true).files['.gitattributes']).toBe(mine);
+    const fresh = dressed(h);
+    const u = planUndress(fresh);
+    expect(ga(u)).toMatchObject({ action: 'delete' });
+    expect(apply(fresh, u, undefined, true).files['.gitattributes']).toBeUndefined();
+  });
+
+  it('a lock without gitattributes (older dress) reads fine and the harness adds them', () => {
+    const old = dressed(tree({ managed: { [A]: v1 }, gitignore: '.work/\n' }));
+    expect(old.lock!.gitattributes).toBeUndefined();
+    expect(planUndress(old).steps.some((s) => s.path === '.gitattributes')).toBe(false);
+    const p = planDress(h, old);
+    expect(ga(p)).toMatchObject({ action: 'create' });
+    expect(p.lock.gitattributes?.created).toBe(true);
+  });
+});
+
 describe('blockers', () => {
   const h = tree({ managed: { [A]: v1 } });
   it('not a git repo, unless --no-git', () => {
@@ -260,6 +306,7 @@ describe('whole dress', () => {
       settings: { permissions: { allow: ['Bash(.flowbench/bin/fb.sh *)'] } },
       claudeMd: '## PAD\nRun /ship.\n',
       gitignore: '.work/\n.claude/worktrees/\n*.flowbench-new\n',
+      gitattributes: '.flowbench/** text eol=lf\n.claude/agents/** text eol=lf\n',
       configEnv: 'tracker=local\n',
     });
   const userRepo = {
@@ -267,6 +314,7 @@ describe('whole dress', () => {
     '.claude/settings.json': JSON.stringify({ permissions: { allow: ['Read'], deny: ['WebFetch'] }, model: 'sonnet' }, null, 4) + '\n',
     'CLAUDE.md': '# App\n\nBe nice.\n',
     '.gitignore': 'node_modules\n.work/\n',
+    '.gitattributes': '* text=auto\n',
   };
 
   it('is idempotent: a second plan is all skip/keep and rewrites nothing, not even the lock', () => {
@@ -313,7 +361,7 @@ describe('whole dress', () => {
     const d = dressed(full());
     const p = planDress(full('2.0.0', v2), d);
     expect(actions(p)[A]).toBe('update');
-    expect(p.summary).toMatchObject({ update: 1, skip: 4, keep: 1, create: 0 });
+    expect(p.summary).toMatchObject({ update: 1, skip: 5, keep: 1, create: 0 });
     expect(p.lock.harness.version).toBe('2.0.0');
   });
 });

@@ -129,6 +129,12 @@ version, check the repo, dress it (the files listed), commit them on the current
 "Dress with <name> <version> (#<hash>)", preflight, start. Confirm, and the app does all six and
 opens the run. A repo already dressed with the same harness skips the dress and the commit.
 
+Each run works in its own git worktree, `.work/run-wt/<run id>` inside the repo, on its own branch
+`flowbench/<run id>` made from the commit you are on, so you can start the same workflow (or another
+one of the same harness) several times at once in one repo: your own checkout stays where it is.
+The repo's checkout has to be on your own branch, not a run's `flowbench/…` branch, because the
+dress commits there. Ready to run and the dialog say how many runs are still open in a repo.
+
 Runs live in the project, under **Runs** next to Home and Library. The run page leads with the
 workflow's graph from the version the run pinned: done blocks are marked done, the running one
 pulses, and the one waiting on you is marked "Needs you". Below it are the Transcript and the run's

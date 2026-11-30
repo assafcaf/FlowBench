@@ -46,8 +46,9 @@ export interface NeedsItem {
 export interface RunSummary {
   rid: string;                 // `${hash6(folder)}-${runId}`, the app's id for the run
   runId: string;               // fb.sh's id
-  folder: string;              // absolute
+  folder: string;              // absolute: the repo
   folderName: string;          // basename
+  dir?: string;                // absolute: the run's own worktree (<folder>/.work/run-wt/<runId>); absent = it works in the repo's checkout
   command: string;             // "/feature"
   workflow: string;            // manifest workflow name: "Feature"
   branch?: string;
@@ -186,7 +187,7 @@ export interface FolderInfo {
   recent?: true;               // in runs.recent[project]
   git: { repo: boolean; branch?: string; dirty: number };
   harness?: { name: string; version: string; hash?: string };   // hash from .flowbench/lock.json
-  open?: { rid: string; runId: string; state: RunState };       // an unfinished run here (a new one would branch off it)
+  open?: { rid: string; runId: string; state: RunState; count: number };  // the newest unfinished run here, and how many there are (a new run still starts: each has its own worktree)
   commands: Array<{ command: string; skill: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;
 }
 
@@ -195,7 +196,11 @@ export interface RunRecord {
   v: 1;
   rid: string;
   runId: string;
+  /** The repo: grouping, Ready to run, the folder list. */
   folder: string;
+  /** The run's own worktree, where its turns work (cwd) and its files are read. Absent on records
+   *  from before run worktrees: they work in `folder`. */
+  dir?: string;
   command: string;
   skill: string;
   workflowId: string;

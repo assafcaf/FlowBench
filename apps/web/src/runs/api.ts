@@ -53,6 +53,7 @@ export interface RunSummary {
   runId: string; // fb.sh's id
   folder: string; // absolute
   folderName: string; // basename
+  dir?: string; // absolute: the run's own worktree (<folder>/.work/run-wt/<runId>); absent = it works in the repo's checkout
   command: string; // "/feature"
   workflow: string; // manifest workflow name: "Feature"
   branch?: string;
@@ -193,7 +194,7 @@ export interface RunFolder {
   name: string;
   dressed: boolean;
   harness?: { name: string; version: string; hash?: string }; // hash from .flowbench/lock.json
-  open?: { rid: string; runId: string; state: RunState }; // an unfinished run here: a new one would start on its branch
+  open?: { rid: string; runId: string; state: RunState; count: number }; // the newest unfinished run here and how many: a new run still starts (each has its own worktree)
   commands: FolderCommand[];
   recent?: true; // in runs.recent[project]
   git: { repo: boolean; branch?: string; dirty: number };

@@ -82,7 +82,7 @@ export function runBrief(
   const out: string[] = [];
   out.push(`<run id="${r.runId}">`);
   out.push(
-    `Workflow ${v.workflow} (${v.command}), folder ${r.folder}${v.branch ? `, branch ${v.branch}` : ""}.`,
+    `Workflow ${v.workflow} (${v.command}), folder ${r.dir ?? r.folder}${v.branch ? `, branch ${v.branch}` : ""}.`,
   );
   out.push(
     `State: ${v.state}${v.current ? `, at ${v.current}` : ""}.${v.note ? ` Note: ${v.note}` : ""}`,
@@ -374,8 +374,8 @@ export function createTalks(d: TalkDeps) {
         await runAcpTurn({
           agent,
           ...(r.model ? { model: r.model } : {}),
-          cwd: r.folder,
-          readDirs: [r.folder],
+          cwd: r.dir ?? r.folder,
+          readDirs: r.dir && r.dir !== r.folder ? [r.dir, r.folder] : [r.folder],
           instructions: TALK_INSTRUCTIONS,
           prompt,
           ...(t.sessionId && t.sessionKey

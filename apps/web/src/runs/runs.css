@@ -415,17 +415,6 @@
   .fb-ract.is-one .x-what { grid-column: 2; }
 }
 
-/* Ready to run: repos already dressed with this project's harness */
-.fb-ready { margin-bottom: var(--sp-6); }
-.fb-ready .x-h { margin: 0 0 var(--sp-2); font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-2); }
-.fb-ready ul { list-style: none; margin: 0; padding: 0; background: var(--bg-raised); border-radius: var(--r-lg); }
-.fb-ready .x-row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 var(--sp-3); padding: var(--sp-2) var(--sp-3); }
-.fb-ready .x-row + .x-row { border-top: 1px solid var(--line); }
-.fb-ready .x-n { font: var(--text-body); font-weight: var(--fw-medium); min-width: 0; overflow-wrap: anywhere; }
-.fb-ready .x-sep { color: var(--fg-3); }
-.fb-ready .x-d { grid-column: 1; font: var(--text-caption); color: var(--fg-2); }
-.fb-ready .x-row > .fb-btn, .fb-ready .x-row > button { grid-column: 2; grid-row: 1 / span 2; }
-
 /* ───── Talk: a side conversation docked on the right of the run page ───── */
 .fb-run.has-talk { padding-right: calc(var(--talk-push, 400px) + var(--sp-8)); max-width: calc(880px + var(--talk-push, 400px)); }
 .fb-run .fb-phead .x-count { color: var(--fg-2); font-variant-numeric: tabular-nums; }
@@ -537,6 +526,7 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .fb-rfind .x-box { flex: 1; min-width: 14em; display: flex; align-items: center; gap: var(--sp-2); height: var(--h-lg, 36px); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-raised); color: var(--fg-3); }
 .fb-rfind .x-box:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 .fb-rfind .x-in { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--fg); font: inherit; }
+.fb-rfind .x-wf { width: auto; max-width: 16em; }
 .fb-rfind .x-in::placeholder { color: var(--fg-3); }
 .fb-rcount { margin: 0 0 var(--sp-2); font: var(--text-caption); color: var(--fg-2); }
 .fb-rhist { display: flex; flex-direction: column; gap: var(--sp-6); }

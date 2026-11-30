@@ -2,9 +2,10 @@
  * Runs (`#/p/<project>/runs`, design §4 and design-2 §2): this project's runs, the ones that need
  * you first. A row is the state (glyph + word), the workflow · folder, one line (the question, else
  * the current step or the outcome) and when it started and for how long. A row opens the run.
- * Runs start from their workflow (Run in its header). Repos already dressed with this project's
- * harness are listed above the runs as "Ready to run", each command with its own Run (the same
- * dialog, the repo picked). Runs from
+ * Run in the header starts one: pick the workflow (the last one run first), then the repo in the
+ * dialog, which starts on the repo it last ran in. The page never lists workflow × repo pairs, so it
+ * keeps its size however many there are (GitHub Actions, CircleCI, Buildkite: one launch action,
+ * the target picked inside it). Runs from
  * before runs belonged to a project show in every project, folded apart.
  *
  * History (docs/runs-history.md): a run is named by its title (its input's first line) and
@@ -15,17 +16,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, EmptyState, Fold, Menu, PageHead, Segmented } from '../ui';
 import { Icon } from '../ui/Icon';
-import { runHref, workflowHref } from '../store/route';
-import { useEditor } from '../store/editor';
+import { runHref } from '../store/route';
 import { useProjects } from '../store/projects';
 import { workflowLists } from '../shell/wfTree';
-import type { Slug, WorkflowFile } from '@flowbench/schema';
-import { listFolders, searchRuns, type NeedsItem, type RunFolder, type RunState, type RunSummary } from './api';
+import type { Slug } from '@flowbench/schema';
+import { searchRuns, type NeedsItem, type RunState, type RunSummary } from './api';
 import { composeQuery, dayGroups, rowTitle, runName, STATE_FILTERS } from './history';
 import { DeleteDialog, RestartDialog } from './RunActions';
-import { openNote, RunDialog } from './RunDialog';
+import { RunDialog, runBlocker } from './RunDialog';
 import { useVersions } from '../store/versions';
-import { wfOf } from '../store/ops';
 import { askPermission, notificationPermission } from './notify';
 import { listOrder, loadRuns, projectRuns, useRuns } from './store';
 import { RUN_STATE, between, clock } from './words';
@@ -156,54 +155,63 @@ function useSearch(project: string | undefined, q: string, runs: RunSummary[]): 
   return res.q === q ? res : {};
 }
 
-/** Commands of repos dressed with this project's harness whose workflow the saved version still has. */
-export function readyRows(folders: RunFolder[], doc: WorkflowFile | undefined): Array<{ folder: RunFolder; workflow: string; name: string; command: string }> {
-  if (!doc) return [];
-  return folders
-    .filter((f) => f.dressed && f.git.repo && f.harness?.name === doc.harness.name)
-    .flatMap((f) => f.commands.filter((c) => wfOf(doc, c.workflow as Slug)).map((c) => ({ folder: f, workflow: c.workflow, name: c.workflowName, command: c.command })));
+/** The workflows Run can start (a Trigger with a command), the ones you ran most recently first. */
+export function launchOrder<W extends { id: string }>(started: W[], runs: RunSummary[]): W[] {
+  const last = new Map<string, string>();
+  for (const r of runs) {
+    const id = r.workflowId || r.workflow;
+    if ((last.get(id) ?? '') < r.startedAt) last.set(id, r.startedAt);
+  }
+  return started
+    .map((w, i) => ({ w, i, t: last.get(w.id) ?? '' }))
+    .sort((a, b) => (a.t === b.t ? a.i - b.i : a.t < b.t ? 1 : -1))
+    .map((x) => x.w);
 }
 
-/** Ready to run: the dressed repos, one row per command, each with its own Run. */
-function ReadyToRun({ project }: { project: string | undefined }) {
+/** The repo you last ran a workflow in: the dialog starts on it (else on the project's recent one). */
+export const lastFolder = (runs: RunSummary[], workflow: string): string | undefined =>
+  runs.filter((r) => (r.workflowId || r.workflow) === workflow).sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0]?.folder;
+
+/**
+ * Run, in the Runs page's header: the one way to start a run here (GitHub Actions' "Run workflow",
+ * CircleCI's "Trigger pipeline"). It never lists workflow × repo pairs: the workflow is picked from
+ * a menu (the last one run first; none when there is only one) and the repo in the dialog, which
+ * starts on the repo that workflow last ran in.
+ */
+function RunsRun({ runs }: { runs: RunSummary[] }) {
   const v = useVersions()[0];
   const offline = useRuns((s) => s.offline);
-  const [folders, setFolders] = useState<RunFolder[]>([]);
-  const [open, setOpen] = useState<{ workflow: string; folder: string } | undefined>();
-  useEffect(() => {
-    if (offline) return;
-    listFolders(project).then(setFolders, () => setFolders([]));
-  }, [project, offline]);
-  const rows = readyRows(folders, v?.doc);
-  if (!v || !rows.length) return null;
+  const [open, setOpen] = useState<string | undefined>();
+  const started = v ? launchOrder(workflowLists(v.doc).started.filter((w) => w.commands.length), runs) : [];
+  const why = (id: string) => runBlocker({ offline, version: v, workflow: id as Slug });
+  const go = started.filter((w) => !why(w.id));
+  const dialog = open && v ? <RunDialog version={v} workflow={open as Slug} folder={lastFolder(runs, open)} onClose={() => setOpen(undefined)} /> : null;
+  if (!go.length) {
+    const title = started.length ? why(started[0]!.id) : v ? 'Add a Trigger to a workflow to run it' : 'Save a version to run it';
+    return <Button kind="primary" disabled title={title}>Run</Button>;
+  }
+  if (started.length === 1)
+    return (
+      <>
+        <Button kind="primary" title={started[0]!.commands[0]} onClick={() => setOpen(started[0]!.id)}>Run</Button>
+        {dialog}
+      </>
+    );
   return (
-    <section className="fb-ready" aria-labelledby="fb-ready-h">
-      <h2 id="fb-ready-h" className="x-h">Ready to run</h2>
-      <ul>
-        {rows.map((r) => (
-          <li key={`${r.folder.path}|${r.command}`} className="x-row">
-            <span className="x-n">
-              {r.name} <span className="x-sep">·</span> {r.folder.name}
-            </span>
-            <span className="x-d" title={r.folder.path}>
-              {r.command}
-              {r.folder.git.branch ? ` · on ${r.folder.git.branch}` : ''}
-              {r.folder.git.dirty ? ` · ${r.folder.git.dirty} uncommitted` : ''}
-              {r.folder.open ? (
-                <>
-                  {' · '}
-                  <a className="fb-link" href={runHref(r.folder.open.rid, project)} title={`The newest unfinished run here is ${r.folder.open.runId}. A new run gets its own worktree, so it starts beside them.`}>
-                    {openNote(r.folder)}
-                  </a>
-                </>
-              ) : null}
-            </span>
-            <Button onClick={() => setOpen({ workflow: r.workflow, folder: r.folder.path })}>Run</Button>
-          </li>
-        ))}
-      </ul>
-      {open ? <RunDialog version={v} workflow={open.workflow as Slug} folder={open.folder} onClose={() => setOpen(undefined)} /> : null}
-    </section>
+    <>
+      <Menu
+        label="Run a workflow"
+        kind="primary"
+        align="end"
+        items={started.map((w) => {
+          const b = why(w.id);
+          return { label: w.name, title: b ?? w.commands.join(' · '), disabled: !!b, run: () => setOpen(w.id) };
+        })}
+      >
+        Run
+      </Menu>
+      {dialog}
+    </>
   );
 }
 
@@ -213,7 +221,6 @@ export function RunsPage() {
   const error = useRuns((s) => s.error);
   const items = useRuns((s) => s.items);
   const project = useProjects((r) => r.current);
-  const doc = useEditor((s) => (s.draft ? s.draft.base : s.doc));
   const [perm, setPerm] = useState(notificationPermission);
   const [wf, setWf] = useState(ALL);
   const [text, setText] = useState('');
@@ -231,23 +238,20 @@ export function RunsPage() {
   const inWf = (r: RunSummary) => wf === ALL || (r.workflowId || r.workflow) === wf;
   const found = search.found?.filter((r) => (r.project === project || !r.project) && inWf(r));
   const shown = (found ?? mine).filter(inWf);
-  // The empty state's one way on: the first workflow that has a command to run.
-  const first = workflowLists(doc).started.find((w) => w.commands.length);
   return (
     <div className="fb-mount fb-runs">
       <PageHead
         actions={
           <>
-            {wfs.length > 1 ? <Segmented label="Workflow" value={wf} options={[{ value: ALL, label: 'All' }, ...wfs.map((w) => ({ value: w.id, label: w.name }))]} onChange={setWf} /> : null}
             {perm === 'default' ? (
               <Button kind="quiet" onClick={() => void askPermission().then(setPerm)}>
                 Notify me when a run needs you
               </Button>
             ) : null}
+            <RunsRun runs={mine} />
           </>
         }
       />
-      <ReadyToRun project={project} />
       {mine.length || q ? (
         <div className="fb-rfind" role="search">
           <label className="x-box">
@@ -263,15 +267,21 @@ export function RunsPage() {
               onKeyDown={(e) => e.key === 'Escape' && setText('')}
             />
           </label>
+          {wfs.length > 1 ? (
+            <select className="fb-input x-wf" aria-label="Workflow" value={wf} onChange={(e) => setWf(e.target.value)}>
+              <option value={ALL}>All workflows</option>
+              {wfs.map((w) => (
+                <option key={w.id} value={w.id}>{w.name}</option>
+              ))}
+            </select>
+          ) : null}
           <Segmented label="State" small value={state} options={STATE_FILTERS} onChange={setState} />
         </div>
       ) : null}
       {error && !runs.length ? (
         <EmptyState icon="error">{error}</EmptyState>
       ) : !loaded ? null : !mine.length && !q ? (
-        <EmptyState icon="runs" action={first ? <a className="fb-link" href={workflowHref(first.id)}>Open {first.name}</a> : undefined}>
-          No runs yet. Open a workflow and press Run.
-        </EmptyState>
+        <EmptyState icon="runs">No runs yet. Press Run to start one.</EmptyState>
       ) : search.error ? (
         <EmptyState inline icon="error">{search.error}</EmptyState>
       ) : q && !found ? null : q && !shown.length ? (

@@ -8,10 +8,7 @@ import { RUN_STATE, STEP_STATUS, duration, stepWord, triesWord } from '../../src
 import { createNotifier, endPlan, notifyPlan, openHref, type Where } from '../../src/runs/notify';
 import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, projectOpen, projectRuns, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
 import { SAY_WHAT, cardView, checkAnswer, pastOf } from '../../src/runs/NeedsCard';
-import { readyRows, rowLine, workflowsOf } from '../../src/runs/RunsPage';
-import type { WorkflowFile } from '@flowbench/schema';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/RunsPage';
 import { stepTime } from '../../src/runs/RunPage';
 import { messageHint, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
@@ -513,22 +510,21 @@ describe('vite reload guard', () => {
   });
 });
 
-describe('Ready to run', () => {
-  const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
-  const wf = doc.workflows[0]!.id;
-  const folder = (o: Partial<RunFolder>): RunFolder => ({ path: '/r', name: 'r', dressed: true, harness: { name: doc.harness.name, version: '0.1.0' }, commands: [{ command: '/go', skill: 'go-run', workflow: wf, workflowName: 'Go', inputs: [] }], git: { repo: true, branch: 'main', dirty: 0 }, ...o });
-  it('lists each command of a repo dressed with this harness, and nothing else', () => {
-    expect(readyRows([folder({})], doc).map((r) => [r.folder.name, r.command, r.workflow])).toEqual([['r', '/go', wf]]);
-    expect(readyRows([folder({ dressed: false, harness: undefined })], doc)).toEqual([]);
-    expect(readyRows([folder({ harness: { name: 'other', version: '1' } })], doc)).toEqual([]);
-    expect(readyRows([folder({ commands: [{ command: '/x', skill: 'x', workflow: 'gone', workflowName: 'Gone', inputs: [] }] })], doc)).toEqual([]);
-    expect(readyRows([folder({})], undefined)).toEqual([]);
+describe('Run on the Runs page', () => {
+  const started = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }, { id: 'c', name: 'C' }];
+  it('offers the workflows you ran most recently first, the rest in their order', () => {
+    const runs = [summary({ rid: '1', workflowId: 'c', startedAt: '2026-11-30T07:00:00Z' }), summary({ rid: '2', workflowId: 'b', startedAt: '2026-11-30T09:00:00Z' }), summary({ rid: '3', workflowId: 'c', startedAt: '2026-11-30T08:00:00Z' })];
+    expect(launchOrder(started, runs).map((w) => w.id)).toEqual(['b', 'c', 'a']);
+    expect(launchOrder(started, []).map((w) => w.id)).toEqual(['a', 'b', 'c']);
   });
-  it('a repo with unfinished runs is still ready: Run starts another beside them, and the row counts them', () => {
-    const busy = folder({ open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 3 } });
-    expect(readyRows([busy], doc).map((r) => r.command)).toEqual(['/go']);
-    expect(openNote(busy)).toBe('3 runs open here');
-    expect(openNote(folder({}))).toBeUndefined();
+  it('starts the dialog on the repo that workflow last ran in', () => {
+    const runs = [summary({ rid: '1', workflowId: 'a', folder: '/old', startedAt: '2026-11-29T07:00:00Z' }), summary({ rid: '2', workflowId: 'a', folder: '/new', startedAt: '2026-11-30T07:00:00Z' }), summary({ rid: '3', workflowId: 'b', folder: '/b', startedAt: '2026-11-30T09:00:00Z' })];
+    expect(lastFolder(runs, 'a')).toBe('/new');
+    expect(lastFolder(runs, 'z')).toBeUndefined();
+  });
+  it('the dialog counts unfinished runs in a repo', () => {
+    expect(openNote({ open: { rid: 'x-r1', runId: 'r1', state: 'needs-you', count: 3 } })).toBe('3 runs open here');
+    expect(openNote({})).toBeUndefined();
   });
 });
 

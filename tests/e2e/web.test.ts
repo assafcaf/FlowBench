@@ -851,15 +851,15 @@ describe.skipIf(!pw)('Runs screens', () => {
     try {
       // the old unscoped link means the open project's Runs
       await p.goto(base + '#/runs');
-      await p.getByText('No runs yet. Open a workflow and press Run.').waitFor();
+      await p.getByText('No runs yet. Press Run to start one.').waitFor();
       await p.waitForURL(`**#/p/${project()}/runs`);
-      expect(await p.locator('.fb-estate a').textContent()).toBe('Open Spec to tested change');
       // Runs sits in the first group with Home and Library; no row elsewhere; no badge at 0
       expect(await p.locator('.fb-sb .x-group').first().locator('.x-item .x-t').allTextContents()).toEqual(['Home', 'Library', 'Runs']);
       // the Inbox (every project's requests) sits above the project's places; no badge at 0
       expect(await p.locator('.fb-sb .fb-inboxrow .x-t').textContent()).toBe('Inbox');
       expect(await p.locator('.fb-inboxrow .x-badge').count()).toBe(0);
-      expect(await p.locator('.fb-runs .fb-btn.is-primary').count()).toBe(0);
+      // one way to start a run: Run in the header (one workflow here, so it opens the dialog), no workflow × repo rows
+      expect(await p.locator('.fb-runs .fb-btn.is-primary').allTextContents()).toEqual(['Run']);
       await p.screenshot({ path: join(WEB_SHOTS, 'runs-empty.png') });
 
       // a run of this project that needs you: the row says it, the Inbox counts it

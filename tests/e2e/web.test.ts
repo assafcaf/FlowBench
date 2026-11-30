@@ -604,23 +604,36 @@ describe.skipIf(!pw)('Runs screens', () => {
       expect(await p.locator('.fb-estate a').textContent()).toBe('Open Spec to tested change');
       // Runs sits in the first group with Home and Library; no row elsewhere; no badge at 0
       expect(await p.locator('.fb-sb .x-group').first().locator('.x-item .x-t').allTextContents()).toEqual(['Home', 'Library', 'Runs']);
-      expect(await p.locator('.fb-runsrow').count()).toBe(1);
-      expect(await p.locator('.fb-runsrow .x-badge').count()).toBe(0);
+      // the Inbox (every project's requests) sits above the project's places; no badge at 0
+      expect(await p.locator('.fb-sb .fb-inboxrow .x-t').textContent()).toBe('Inbox');
+      expect(await p.locator('.fb-inboxrow .x-badge').count()).toBe(0);
       expect(await p.locator('.fb-runs .fb-btn.is-primary').count()).toBe(0);
       await p.screenshot({ path: join(WEB_SHOTS, 'runs-empty.png') });
 
-      // a run of this project that needs you: the row says it, the project's badge counts it
+      // a run of this project that needs you: the row says it, the Inbox counts it
       stub.st.runs = [{}];
       await p.reload();
       const row = p.locator('.fb-runrow');
       await row.first().waitFor();
       expect(await row.count()).toBe(1);
       expect(await row.textContent()).toContain('Needs you');
-      expect(await p.locator('.fb-runsrow .x-badge').textContent()).toBe('1');
+      expect(await p.locator('.fb-inboxrow .x-badge').textContent()).toBe('1');
       expect(await row.first().getAttribute('href')).toBe(`#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
       await bothThemes(p, 'runs-list');
       await bothThemes(p, 'runs-sidebar', { x: 0, y: 0, width: 280, height: 360 });
       await shot(p, 'runs-list');
+
+      // the Inbox: project › run › request; a request opens its own card on the run page, focused
+      await p.locator('.fb-inboxrow > button').click();
+      const inbox = p.locator('.fb-inbox');
+      await inbox.waitFor();
+      expect(await inbox.locator('.x-req .x-head').allTextContents()).toEqual(['Permission · Spec · asks implementer', 'Approve spec · asks tech-lead']);
+      await shot(p, 'runs-inbox');
+      await inbox.locator('.x-req', { hasText: 'Approve spec' }).click();
+      await p.waitForURL(/\/runs\/a1b2c3-feature-20261130-072230\/item\//);
+      await inbox.waitFor({ state: 'detached' });
+      await p.waitForFunction(() => document.activeElement?.matches('section.fb-needs.is-gate'));
+      await p.goBack();
 
       // the run page: the gate card, the folder listed with its files, the first file inline and folded
       await row.first().click();

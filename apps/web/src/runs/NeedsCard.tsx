@@ -15,6 +15,9 @@ import { clock, duration } from './words';
 
 export const SAY_WHAT = 'Say what must change.';
 
+/** The card's element id, so a link (the Inbox, a notification) can land on that request. */
+export const needDomId = (item: string): string => `need-${item}`;
+
 /** The past tense of an answer's first word: "Approve" → "Approved", "Send" → "Sent". */
 export function pastOf(label: string): string {
   const clean = label.replace(/…$/, '').trim();
@@ -167,7 +170,7 @@ export function NeedsCard({
 
   if (!v.open)
     return (
-      <p className="fb-needs is-done" role="status">
+      <p className="fb-needs is-done" role="status" id={needDomId(item.id)} tabIndex={-1}>
         <Icon name={item.expired ? 'idle' : 'check'} size={14} className="x-g" />
         <span className="x-h">{v.head}</span>
         <span className="x-o">{v.outcome}</span>
@@ -201,7 +204,7 @@ export function NeedsCard({
   const consequence = (b: AnswerOption) => b.consequence?.replace(/^\w/, (c) => c.toLowerCase());
 
   return (
-    <section className={`fb-needs is-${item.kind}`} aria-label={v.head}>
+    <section className={`fb-needs is-${item.kind}`} aria-label={v.head} id={needDomId(item.id)} tabIndex={-1}>
       <header className="x-head">
         {/* The run's header already says "Needs you"; the card keeps the glyph. */}
         <span className="x-tag" title="Needs you">

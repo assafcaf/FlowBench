@@ -17,7 +17,10 @@ export const OUT_WORD: Record<Exclude<OutState, 'made'>, string> = { 'to-come': 
 const stateOf = (r: StepRow, path: string): OutState => {
   if (r.made?.includes(path)) return 'made';
   if (!r.status) return 'to-come';
-  if (r.status === 'start') return 'writing';
+  // A nested workflow's files are written by its own steps, one at a time, some on branches it
+  // may never take: while it runs they are still to come (the step writing one says so itself).
+  // A step the run stopped in is not writing anything either.
+  if (r.status === 'start') return r.kind === 'workflow' || r.stopped ? 'to-come' : 'writing';
   return r.status === 'skip' ? 'to-come' : 'missing';
 };
 

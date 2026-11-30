@@ -23,6 +23,7 @@ import { missingWord, OUT_WORD, outputsOf } from './outputs';
 /** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
 export function stepTime(s: StepRow, now: number): string {
   if (!s.startedAt) return '';
+  if (s.stopped) return s.endedAt ? `ran ${between(s.startedAt, s.endedAt, now)}` : '';
   if (s.waiting && !s.endedAt) return `waiting ${between(s.startedAt, undefined, now)}`;
   if (s.status === 'start') return `running ${between(s.startedAt, undefined, now)}`;
   return s.endedAt ? between(s.startedAt, s.endedAt, now) : '';
@@ -35,6 +36,10 @@ export function blockTime(b: BlockRun, now: number): string {
   const from = new Date(Math.min(...starts)).toISOString();
   if (b.state === 'needs-you') return `waiting ${between(b.rows.find((r) => r.waiting)?.startedAt ?? from, undefined, now)}`;
   if (b.state === 'running') return `running ${between(from, undefined, now)}`;
+  if (b.state === 'stopped') {
+    const ends = b.rows.filter((r) => r.endedAt).map((r) => Date.parse(r.endedAt!));
+    return ends.length ? `ran ${between(from, Math.max(...ends), now)}` : '';
+  }
   const ends = b.rows.filter((r) => r.endedAt).map((r) => Date.parse(r.endedAt!));
   return ends.length ? between(from, Math.max(...ends), now) : '';
 }
@@ -43,7 +48,7 @@ export function blockTime(b: BlockRun, now: number): string {
 export function Steps({ steps, now, onPick, picked }: { steps: StepRow[]; now: number; onPick?: (key: string) => void; picked?: (key: string) => boolean }) {
   if (!steps.length) return <EmptyState inline icon="idle">No steps have started yet.</EmptyState>;
   // The run's one pulse: the first running row.
-  const pulse = steps.find((s) => s.status === 'start' && !s.waiting)?.key;
+  const pulse = steps.find((s) => s.status === 'start' && !s.waiting && !s.stopped)?.key;
   return (
     <ol className="fb-rsteps">
       {steps.map((s) => {

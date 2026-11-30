@@ -86,7 +86,7 @@ export interface MiniGraphProps {
 }
 
 /** The run states a tile can wear (the same words as the run's BlockState). */
-export type RunTileState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skipped';
+export type RunTileState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skipped' | 'stopped';
 const RUN_GLYPH: Record<RunTileState, IconName | undefined> = {
   idle: undefined,
   running: 'running',
@@ -96,6 +96,7 @@ const RUN_GLYPH: Record<RunTileState, IconName | undefined> = {
   rejected: 'error',
   blocked: 'blocked',
   skipped: 'idle',
+  stopped: 'stop',
 };
 
 export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, label, states, selected, onPick, pulse, node }: MiniGraphProps) {

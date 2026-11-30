@@ -23,6 +23,7 @@ export interface StepRow {
   waiting?: true; // a gate or halt wait is open on this step (fb.sh state's waits): reads "Needs you"
   outputs?: string[]; // repo-relative paths of the step's manifest outputs, {run} replaced
   made?: string[]; // the outputs written so far; the rest are still to come (or missing once the step ended)
+  stopped?: true; // set on the client (graph.ts settle): it was under way when the run stopped; endedAt = when
 }
 
 export interface AnswerOption {

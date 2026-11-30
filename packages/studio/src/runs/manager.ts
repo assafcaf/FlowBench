@@ -204,7 +204,39 @@ export function withMade(r: Pick<RunRecord, 'folder' | 'dir' | 'startedAt'>, ste
     }
     return false;
   };
-  return steps.map((s) => (s.outputs?.length ? { ...s, made: s.outputs.filter(written) } : s));
+  return steps.map((s) => {
+    if (!s.outputs?.length) return s;
+    const outputs = s.outputs.map((p) => attemptOf([dirOf(r), r.folder], p));
+    return { ...s, outputs, made: outputs.filter(written) };
+  });
+}
+
+/**
+ * A path numbered per attempt (`recut-{attempt}.md`, which `fb.sh next-path` numbers) names its
+ * latest attempt on disk, or attempt 1 before any was written, never the bare `{attempt}`.
+ */
+export function attemptOf(bases: string[], p: string): string {
+  const tag = /\{attempt\}|<attempt>/;
+  if (!tag.test(p)) return p;
+  const slash = p.lastIndexOf('/');
+  const dir = slash < 0 ? '' : p.slice(0, slash);
+  const name = p.slice(slash + 1);
+  const [pre = '', post = ''] = name.split(tag);
+  let n = 0;
+  for (const base of new Set(bases)) {
+    let files: string[] = [];
+    try {
+      files = readdirSync(join(base, dir));
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      if (!f.startsWith(pre) || !f.endsWith(post)) continue;
+      const mid = f.slice(pre.length, f.length - post.length);
+      if (/^\d+$/.test(mid)) n = Math.max(n, Number(mid));
+    }
+  }
+  return p.replace(new RegExp(tag.source, 'g'), String(n || 1));
 }
 
 const inRepo = (r: RunRecord): boolean => !r.dir || r.dir === r.folder;

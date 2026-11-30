@@ -21,3 +21,15 @@ describe('expected files', () => {
     expect(missingWord([rows[0]!])).toBeUndefined();
   });
 });
+
+describe('expected files of a nested workflow and a stopped step', () => {
+  it('a running nested workflow is not writing every file it may end with; its running step is', () => {
+    const wf = row({ key: 'ship.build', kind: 'workflow', status: 'start', outputs: ['build-result.md', 'ruling.md'], made: [] });
+    expect(outputsOf([wf]).map((o) => o.state)).toEqual(['to-come', 'to-come']);
+    const inner = row({ key: 'build.rule', kind: 'agent', depth: 1, status: 'start', outputs: ['ruling.md'], made: [] });
+    expect(pendingOf([wf, inner]).map((o) => [o.path, o.state])).toEqual([['build-result.md', 'to-come'], ['ruling.md', 'writing']]);
+  });
+  it('a step the run stopped in writes nothing', () => {
+    expect(outputsOf([row({ status: 'start', stopped: true, outputs: ['a.md'], made: [] })])[0]!.state).toBe('to-come');
+  });
+});

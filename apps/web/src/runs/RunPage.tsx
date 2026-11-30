@@ -4,7 +4,7 @@
  * id), the needs-you cards pinned while open, then the run's workflow graph (design-2 §3: the
  * blocks wear their state; the selected one's facts under it), then Transcript · Files.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
 import { Icon } from '../ui/Icon';
 import { editor } from '../store/editor';
@@ -18,7 +18,7 @@ import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { Transcript, VOICE_EVENT } from './Transcript';
 import { OUT_WORD, pendingOf } from './outputs';
-import type { RunWithVersion } from './graph';
+import { settle, type RunWithVersion } from './graph';
 import { useNow } from './RunsPage';
 import { closeView, loadView, useRuns } from './store';
 import { RUN_STATE, agoWord, between, clock, isFinished, size } from './words';
@@ -167,7 +167,9 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   const [talk, setTalk] = useState<{ tid?: string; about?: string; n: number } | null>(null);
   const talkAbout = (item: NeedsItem) => setTalk((t) => ({ about: item.id, n: (t?.n ?? 0) + 1 }));
   const talks = view?.talks ?? [];
-  const run = view?.run;
+  // A stopped run's unfinished steps read "Stopped during this step" everywhere on the page.
+  const raw = view?.run;
+  const run = useMemo(() => (raw ? settle(raw) : raw), [raw]);
 
   if (!run)
     return (
@@ -218,7 +220,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   );
   const open = run.items.filter((i) => !i.answered && !i.expired);
   const last = !open.length ? run.items[0] : undefined;
-  const lastEvent = view.lastEventAt ?? run.lastEventAt;
+  const lastEvent = view?.lastEventAt ?? run.lastEventAt;
 
   return (
     <div className={`fb-mount fb-run${talk ? ' has-talk' : ''}`}>
@@ -279,7 +281,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
           {open.map((it, i) => (
             <NeedsCard key={it.id} item={it} now={now} primary={i === 0} onFile={setFile} onAbandon={(item) => setAbandon({ item })} onTalk={talkAbout} />
           ))}
-          {last ? <NeedsCard item={last} now={now} onFile={setFile} onAbandon={() => undefined} /> : null}
+          {last ? <NeedsCard item={last} now={now} after={run.steps.find((r) => r.key === last.key)?.status} onFile={setFile} onAbandon={() => undefined} /> : null}
         </div>
       ) : null}
       <RunGraph run={pinned} now={now} onFile={setFile} />
@@ -295,7 +297,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       />
       <TabPanel id="fb-run" value={tab} className="fb-rpanel">
         {tab === 'transcript' ? (
-          <Transcript lines={view.lines} lanes={run.lanes} steps={run.steps} />
+          <Transcript lines={view?.lines ?? []} lanes={run.lanes} steps={run.steps} />
         ) : (
           <Files files={run.files} steps={run.steps} onOpen={setFile} />
         )}

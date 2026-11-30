@@ -74,7 +74,7 @@ export function parseActions(
 
 /** What the talk is told about the run on each turn (pure, tested). */
 export function runBrief(
-  r: Pick<RunRecord, "runId" | "folder">,
+  r: Pick<RunRecord, "runId" | "folder" | "dir">,
   v: RunView,
   orchestrator: TranscriptLine[],
   about?: NeedsItem,

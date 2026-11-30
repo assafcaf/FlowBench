@@ -426,14 +426,15 @@ describe('compile · review round 1', () => {
     expect(front(file(r.tree.files, 'payload/claude/agents/owner.md').content).tools).toContain('SendMessage');
   });
 
-  it('never makes agents switch branches; Deliver prints the push and gh pr create commands (findings 11, 12)', () => {
+  it('never makes agents switch branches; Deliver names what is ready and assumes no hosting tool (findings 11, 12; docs/engine.md)', () => {
     const { tree } = run();
     const entry = file(tree.files, 'payload/claude/skills/ship/SKILL.md').content;
     expect(entry).toContain('`BRANCH <name>`');
     expect(entry).toContain('never switch branches');
     const ship = orch(tree.files, 'ship');
     expect(ship).toContain('never push and never open a pull request yourself');
-    expect(ship).toContain('`gh pr create --base <default branch> --head <run branch>');
+    expect(ship).toContain('Publishing it is theirs');
+    expect(ship).not.toMatch(/gh pr|git push/);
     expect(ship).toContain('`fb.sh default-branch`');
     const s = JSON.parse(file(tree.files, 'payload/settings.json').content) as { permissions: { allow: string[]; deny: string[] } };
     expect(s.permissions.deny).toContain('Bash(git push *)');

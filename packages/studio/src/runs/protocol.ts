@@ -1,0 +1,94 @@
+/**
+ * How a run is orchestrated is the app's, not the repo's (docs/engine.md). A run is pinned to the
+ * workflow definition it started with (`definition.json` in its run folder); at every turn the app
+ * compiles that definition with its own compiler and gives the run's worktree the result's
+ * orchestration text: the skills, the job prompts and the agent files. So two runs of the same
+ * workflow behave the same whatever day their repo was dressed, and a compiler fix reaches a run
+ * at its next turn. The workflow's own files (manifest, scripts, rules) stay as dressed: fb.sh
+ * checks them against the lock.
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { compile, resolveTargets, targetOf } from '@flowbench/core';
+import { KIT } from '@flowbench/kit';
+import { runDirOf } from './fb.js';
+
+/** The compiler version the app compiles with (written into each harness). */
+export const COMPILER_VERSION = '0.1.0';
+
+/** The pinned definition, in the run folder. */
+export const DEFINITION = 'definition.json';
+
+/** Dressed paths that are orchestration text, rendered by the app per turn. */
+const PROTOCOL = ['.claude/skills/', '.claude/agents/', '.flowbench/jobs/', '.agents/', '.codex/', '.pi/'];
+export const isProtocol = (path: string): boolean => PROTOCOL.some((p) => path.startsWith(p));
+
+/** Keep the definition a run starts with, so every turn renders from the same workflow. */
+export function pinDefinition(mainCheckout: string, runId: string, definition: unknown): void {
+  const dir = runDirOf(mainCheckout, runId);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, DEFINITION), JSON.stringify(definition, null, 2) + '\n');
+}
+
+/** The definition a run is pinned to, or undefined for a run started before pinning. */
+export function pinnedDefinition(mainCheckout: string, runId: string): unknown {
+  try {
+    return JSON.parse(readFileSync(join(runDirOf(mainCheckout, runId), DEFINITION), 'utf8')) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+const tracked = (checkout: string, rel: string): boolean => {
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', '--', rel], { cwd: checkout, stdio: 'ignore', windowsHide: true });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export interface ProtocolResult {
+  /** `legacy`: no pinned definition (the run keeps its dressed text); `failed`: it does not compile with this app. */
+  state: 'rendered' | 'legacy' | 'failed';
+  /** Files whose text changed. */
+  written: string[];
+}
+
+/**
+ * Give `checkout` (the run's own worktree, never the person's checkout) the orchestration text
+ * this app's compiler makes from the run's pinned definition. Only files the dressed harness has
+ * are written (a new file would be committed by the run); git is told to leave them alone
+ * (skip-worktree), so the run never commits the app's text. Job paths are absolute into this
+ * checkout, so an agent in another worktree reads the current text too.
+ */
+export function renderProtocol(mainCheckout: string, checkout: string, runId: string, compilerVersion = COMPILER_VERSION): ProtocolResult {
+  const def = pinnedDefinition(mainCheckout, runId);
+  if (def === undefined) return { state: 'legacy', written: [] };
+  let res;
+  try {
+    const targets = resolveTargets(def as Parameters<typeof resolveTargets>[0]).map((t) => t.id);
+    res = compile(def, { kit: KIT, compilerVersion, targets, jobRoot: checkout });
+  } catch {
+    return { state: 'failed', written: [] };
+  }
+  if (!res.ok || !res.tree) return { state: 'failed', written: [] };
+  const written: string[] = [];
+  for (const f of res.tree.files) {
+    const rel = targetOf(f.path);
+    if (!rel || !isProtocol(rel)) continue;
+    const abs = join(checkout, rel);
+    if (!existsSync(abs) || !tracked(checkout, rel)) continue;
+    if (readFileSync(abs, 'utf8') === f.content) continue;
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, f.content);
+    try {
+      execFileSync('git', ['update-index', '--skip-worktree', '--', rel], { cwd: checkout, stdio: 'ignore', windowsHide: true });
+    } catch {
+      /* tracked a moment ago; nothing more to do */
+    }
+    written.push(rel);
+  }
+  return { state: 'rendered', written };
+}

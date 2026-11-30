@@ -173,7 +173,11 @@ export class Model {
   /** Workflows that run as copies of a dispatched workflow block (and the ones they run in place). */
   readonly copyWfs = new Set<Slug>();
 
-  constructor(readonly file: WorkflowFile) {
+  constructor(
+    readonly file: WorkflowFile,
+    /** CompileOptions.jobRoot: where an orchestrator's job paths point ('' = relative). */
+    readonly jobRoot = '',
+  ) {
     const lib = file.library;
     this.ns = file.harness.namespace ?? '';
     this.agents = firstBy(lib.agents);

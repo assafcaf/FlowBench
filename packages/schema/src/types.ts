@@ -555,6 +555,12 @@ export interface CompileOptions {
   targets?: string[];
   /** @flowbench/core version, written into VERSION, the manifest and the harness lock. */
   compilerVersion: string;
+  /**
+   * Where the job files are when the app renders a run's orchestration at run time (docs/engine.md):
+   * an absolute folder that holds `.flowbench/jobs/`, so an agent in any worktree reads the
+   * current text. Default: none (paths relative to the checkout, as dressed).
+   */
+  jobRoot?: string;
 }
 
 export interface CompileResult {

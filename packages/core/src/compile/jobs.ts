@@ -4,7 +4,7 @@ import { LineWriter } from '../text/index.js';
 import { entryOf } from './files.js';
 import { BRANCH_CMD, FB, O, decap, endDot, forAgent, keyOf, oneLine, paramLine, relRun, type Model, type WfInfo } from './model.js';
 
-export const jobPath = (wf: Slug, step: Slug) => `.flowbench/jobs/${wf}/${step}.md`;
+export const jobPath = (wf: Slug, step: Slug, root = '') => `${root ? root.replace(/\\/g, '/').replace(/\/$/, '') + '/' : ''}.flowbench/jobs/${wf}/${step}.md`;
 
 /** "Plan" (a person, at a gate) — how a judge step decides. */
 export function judgeWords(m: Model, wf: Slug, id: Slug): string {
@@ -38,7 +38,7 @@ function dispatchLines(m: Model, w: LineWriter, info: WfInfo, s: AgentStep): voi
     const t = info.g.byId.get(c.to.step)!;
     const o = O.conn(wf, c.id);
     const agent = t.kind === 'agent' ? m.agentName(t.agent) : `${m.ns}workflow-runner`;
-    const job = t.kind === 'agent' ? `Job: ${jobPath(wf, t.id)}` : `Skill: ${m.info((t as { workflow: Slug }).workflow).skill}`;
+    const job = t.kind === 'agent' ? `Job: ${jobPath(wf, t.id, m.jobRoot)}` : `Skill: ${m.info((t as { workflow: Slug }).workflow).skill}`;
     w.blank(o);
     w.add(`## Dispatch "${t.name}"`, o);
     w.blank(o);

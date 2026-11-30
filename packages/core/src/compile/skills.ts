@@ -298,7 +298,7 @@ class Orch {
       return;
     }
     const me = m.instanceName(wf, s.id);
-    const prompt = `Run $RUN. Job: ${jobPath(wf, s.id)}${itemized ? `. Item <n>: <the item's line>` : ''}${this.talkTo(s.id)}`;
+    const prompt = `Run $RUN. Job: ${jobPath(wf, s.id, this.m.jobRoot)}${itemized ? `. Item <n>: <the item's line>` : ''}${this.talkTo(s.id)}`;
     const done = fbc(`step $RUN ${this.key(s.id)}${itemized ? '.<n>' : ''} done${wt ? ' "branch=<branch>"' : ''}`);
     const one = { agent, me, key: this.key(s.id), job: jobPath(wf, s.id), prompt };
     let n = 1;
@@ -569,7 +569,7 @@ class Orch {
     if (s.deliver) {
       this.add(`${n++}. Deliver. The workflow asks: "${endDot(oneLine(m.prose(s.deliver).text))}" This is the one piece of work you do yourself, and only its part on this machine: pushing is denied, so never push and never open a pull request yourself.`, so('deliver'));
       this.add(
-        `   Give the user the commands for the rest. Take the run branch from the \`BRANCH <name>\` line of ${fbc('state $RUN')} and the default branch from ${fbc('default-branch')}, then show: \`git push -u origin <run branch>\` and \`gh pr create --base <default branch> --head <run branch> --title "<one line>" --body-file <file>\`, where \`<file>\` is the run file the delivery names as the description (use \`--fill\` instead when it names none).`,
+        `   For the rest, tell the user what is ready and where: the run branch (the \`BRANCH <name>\` line of ${fbc('state $RUN')}), the branch it is meant for (${fbc('default-branch')}) and the run file the delivery names as its description, if any. Publishing it is theirs, with whatever tool their repository uses.`,
         so('deliver'),
       );
     }

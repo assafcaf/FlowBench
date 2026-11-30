@@ -27,10 +27,27 @@ never changes it (design and plan: the "Platform owns the run engine" doc, 2026-
 `FLOWBENCH_HARNESS` is for one call: fb.sh unsets it after reading it, so the agents and scripts it
 starts find their own harness.
 
+## The orchestration text is the app's too
+
+A run is pinned to the workflow definition it started with: the launch writes it to
+`.work/runs/<id>/definition.json` (a restart of the same harness keeps it). At every turn the app
+compiles that definition with its own compiler (`packages/studio/src/runs/protocol.ts`) and gives
+the run's own worktree the result's orchestration text: `.claude/skills/`, `.claude/agents/`,
+`.flowbench/jobs/` and the other targets' folders. Only files the dressed harness has are written,
+each marked `skip-worktree`, so the run never commits them. The orchestrator's job paths are
+absolute into the run worktree (`CompileOptions.jobRoot`), so an agent in its own worktree reads
+the current text too. The workflow's own files (manifest, scripts, rules) stay as dressed, since
+fb.sh checks them against the lock.
+
+So the protocol (resume table, REPORT lines, halts, loops, instance names the app reads) is the
+app's at every turn, whatever day the repo was dressed. A run started before pinning keeps its
+dressed text; a definition this app cannot compile does too, with a notice in the transcript.
+
+The End step no longer assumes a hosting tool: it names the run branch, the branch it is meant for
+and the description file, and leaves publishing to the person.
+
 ## Next
 
-- The orchestrator and job prompts still spell out the engine's protocol in compiled prose. The
-  engine renders them per turn instead (PR 2).
 - The dress stops writing engine files into repos, and terminal runs go through `flowbench run`
   (PR 3, decided by assaf 2026-11-30).
 - A deterministic engine in TypeScript replaces fb.sh and the LLM orchestrator (PR 4).

@@ -39,7 +39,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
 
   const targets = resolveTargets(file, opts.targets);
-  const m = new Model(file);
+  const m = new Model(file, opts.jobRoot);
   const src = sourceHash(file);
   const kitVersion = opts.kit.version;
   const perms = permissionsOf(m);

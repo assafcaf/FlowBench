@@ -1,4 +1,4 @@
-/** Harness-level files: settings fragment, CLAUDE.md block, gitignore lines, config.env,
+/** Harness-level files: settings fragment, CLAUDE.md block, gitignore and gitattributes lines, config.env,
  *  manifest, README, VERSION, harness.json, harness.lock.json, origins.json. */
 import type { FileEntry, Manifest, ManifestConnection, PermissionSet, WorkflowFile } from '@flowbench/schema';
 import { MANIFEST_FORMAT } from '@flowbench/schema';
@@ -112,6 +112,24 @@ export function emitGitignore(): FileEntry {
   const w = new LineWriter();
   for (const l of ['.work/', '.claude/worktrees/', '*.flowbench-new']) w.add(l, O.compiler('gitignore'));
   return entryOf('payload/gitignore.lines', w);
+}
+
+/** `.gitattributes` lines forcing LF on every folder of managed files (the ones the dress lock
+ *  hashes): with core.autocrlf=true a fresh clone or worktree would check them out with CRLF, so
+ *  their sha256 (`fb.sh check|script|dispatch`) would differ and bash would choke on the scripts.
+ *  `.flowbench/` as a whole; elsewhere the folder two levels deep (`.claude/agents/`), never a
+ *  merged file of yours (settings.json, CLAUDE.md, AGENTS.md). Only lines a repo lacks are appended. */
+export function emitGitattributes(files: FileEntry[]): FileEntry {
+  const paths = new Set<string>();
+  for (const f of files) {
+    if (f.policy !== 'managed' || !f.target) continue;
+    const parts = f.target.split('/');
+    // a managed file right under a folder of yours (none today) is named alone
+    paths.add(parts[0] === '.flowbench' ? '.flowbench/**' : parts.length < 3 ? f.target : parts.slice(0, 2).join('/') + '/**');
+  }
+  const w = new LineWriter();
+  for (const p of [...paths].sort()) w.add(`${p} text eol=lf`, O.compiler('gitattributes'));
+  return entryOf('payload/gitattributes.lines', w);
 }
 
 export function emitConfig(m: Model): FileEntry | undefined {

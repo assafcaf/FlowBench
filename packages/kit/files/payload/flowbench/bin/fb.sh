@@ -113,10 +113,13 @@ write_file() { # path, content (one line)
 
 first_line() { local l=""; [ -f "$1" ] || return 0; IFS= read -r l <"$1"; printf '%s\n' "$l"; }
 
+# sha256_of <file>: the sha256 of a harness file as the lock records it (LF line endings). CRs
+# are dropped first, so a checkout with CRLF (core.autocrlf=true, no .gitattributes yet) still
+# verifies; harness files never hold a CR of their own.
 sha256_of() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1" | awk '{print $1}'
-  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 <"$1" | awk '{print $1}'
-  else openssl dgst -sha256 <"$1" | awk '{print $NF}'
+  if command -v sha256sum >/dev/null 2>&1; then tr -d '\r' <"$1" | sha256sum | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then tr -d '\r' <"$1" | shasum -a 256 | awk '{print $1}'
+  else tr -d '\r' <"$1" | openssl dgst -sha256 | awk '{print $NF}'
   fi
 }
 

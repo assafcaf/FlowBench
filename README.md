@@ -300,6 +300,7 @@ ship-0.1.0/
     ├── claude-md-block.md    one marked block for CLAUDE.md
     ├── agents-md-block.md    one marked block for AGENTS.md (Codex, Pi)
     ├── gitignore.lines       lines for .gitignore
+    ├── gitattributes.lines   lines for .gitattributes: LF for every folder of harness files
     └── config.env            per-repo values, written once
 ```
 
@@ -320,11 +321,15 @@ last; base copies of what was written live in `.flowbench/base/<path>.base` (the
 | Harness files (agents, skills, `.flowbench/`) | created; an existing file of yours is a conflict | unchanged → skip; untouched → update; you edited it → 3-way merge, or a conflict with `<file>.flowbench-new` beside it | removed if unedited; edited files are kept and reported |
 | `.claude/settings.json`, `.codex/hooks.json` | our entries added after yours; your values never changed | entries the new version dropped are removed | our entries removed; your original bytes come back |
 | `CLAUDE.md`, `AGENTS.md` | one marked block appended; your text kept | the block is replaced | the block is removed |
-| `.gitignore` | missing lines appended | missing lines appended | our lines removed |
+| `.gitignore`, `.gitattributes` | missing lines appended | missing lines appended | our lines removed |
 | `.flowbench/config.env` | written once, with `--set name=value` | never changed: it is yours | removed if unedited |
 
 A second dress with the same harness changes nothing (not even the lock). `--force` turns conflicts
 into a `.bak` copy plus overwrite.
+
+The `.gitattributes` lines (`.flowbench/** text eol=lf`, `.claude/agents/** text eol=lf`, … one per
+folder of harness files) keep a clone or worktree LF under `core.autocrlf=true` (Git for Windows):
+`fb.sh` checks those files' sha256 against the lock, and bash cannot run a script with CRLF.
 
 One repo can be dressed for several targets at once, with one lock: it lists the targets, the
 target each file belongs to (`shared` = all of them), and every merge it made. Dressing again with

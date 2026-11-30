@@ -465,7 +465,7 @@ export interface LineOrigin {
  *   once         user-owned once written (config.env); never touched after create
  *   json-merge   merged into an existing JSON file (settings.json): lists unioned, scalars kept
  *   md-block     a marked block inside a user file (CLAUDE.md)
- *   lines        lines appended if absent (.gitignore)
+ *   lines        lines appended if absent (.gitignore, .gitattributes)
  *   harness-only not dressed (install.sh, README.md, harness.json, ...)
  */
 export type FilePolicy = 'managed' | 'once' | 'json-merge' | 'md-block' | 'lines' | 'harness-only';
@@ -680,6 +680,9 @@ export interface DressLock {
   claudeMd?: { path: string; block: string; sha256: string; created: boolean };
   /** Lines we appended to .gitignore. */
   gitignore: { added: string[]; created: boolean };
+  /** Lines we appended to .gitattributes (LF for the managed files). Absent in an older lock,
+   *  and when the harness has no such lines and none were added before. */
+  gitattributes?: { added: string[]; created: boolean };
 }
 
 /** What the planner needs to know about a target repo. Read by the CLI / bin/dress.mjs (from
@@ -691,7 +694,8 @@ export interface TargetSnapshot {
   /** Where `lock` was read; `.claude/flowbench.lock.json` means the next apply moves it. */
   lockPath?: string;
   /** Target-relative path → current content, for every path the harness or the lock names
-   *  (absent paths are simply missing), plus settings.json, CLAUDE.md and .gitignore. */
+   *  (absent paths are simply missing), plus settings.json, CLAUDE.md, .gitignore and
+   *  .gitattributes. */
   files: Record<string, string>;
   /** Target-relative path → base copy from `.claude/flowbench.base/` (what we last wrote). */
   base: Record<string, string>;

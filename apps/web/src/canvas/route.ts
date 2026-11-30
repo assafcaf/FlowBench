@@ -84,10 +84,15 @@ export interface WireIn {
   around?: number;
   /** Offset for the vertical run, so wires leaving one block do not merge. */
   lane: number;
+  /** Where the vertical run should be (wires turning into one block, set by the router). */
+  jx?: number;
   /** Label sizes: full and icon-only; none when the wire has no label. */
   label?: { full: number; compact: number; h: number };
   /** Place this label before the others (loops: their label is the point of the wire). */
   first?: boolean;
+  /** A loop: out of its outcome, over the row at `around`, down into the top of the block it
+   *  retries (tx, ty is that block's top). */
+  loop?: boolean;
 }
 
 export interface WireRoute {
@@ -119,12 +124,13 @@ const clear = (pts: Pt[], boxes: Box[]) =>
     return Math.abs(p[1] - q[1]) < 0.5 ? !hBlocked(p[1], q[0], p[0], boxes) : !vBlocked(p[0], q[1], p[1], boxes);
   });
 
-/** A forward wire: one jog, placed near the receiver so the stretch after the sender is long
- *  enough for its label; when every one-jog route crosses a block, a channel between blocks. */
+/** A forward wire: one jog in the middle of the gap; when every one-jog route crosses a block,
+ *  a channel between blocks. */
 function forward(w: WireIn, boxes: Box[]): Pt[] {
   const lo = w.sx + 12;
   const hi = w.tx - 12;
-  const want = Math.min(Math.max(w.tx - 22 + w.lane, lo), hi);
+  // The turn sits in the middle of the gap: both stretches read as part of one line.
+  const want = Math.min(Math.max(w.jx ?? Math.round((w.sx + w.tx) / 2) + w.lane, lo), hi);
   const one = (x: number): Pt[] => [
     [w.sx, w.sy],
     [x, w.sy],
@@ -154,6 +160,17 @@ function forward(w: WireIn, boxes: Box[]): Pt[] {
 }
 
 export function pathOf(w: WireIn, boxes: Box[], inset = 0): Pt[] {
+  if (w.loop) {
+    const up = w.around ?? Math.min(w.sy, w.ty) - 40;
+    const out = w.sx + STUB + Math.max(0, w.lane);
+    return [
+      [w.sx, w.sy],
+      [out, w.sy],
+      [out, up],
+      [w.tx + inset, up],
+      [w.tx + inset, w.ty],
+    ];
+  }
   if (w.around !== undefined) {
     const out = w.sx + STUB + Math.max(0, w.lane);
     const inn = w.tx - STUB - inset;
@@ -210,7 +227,33 @@ export function routeWires(wires: WireIn[], blocks: Box[]): Map<string, WireRout
     const same = back.filter((o) => Math.abs(o.tx - w.tx) < 2).sort((a, b) => b.around! - a.around!);
     inset.set(w.id, same.indexOf(w) * 10);
   }
-  for (const w of wires) routes.set(w.id, { pts: pathOf(w, blocks, inset.get(w.id) ?? 0), label: null });
+  // Loops into one block come down side by side.
+  const loops = wires.filter((w) => w.loop);
+  for (const w of loops) inset.set(w.id, loops.filter((o) => Math.abs(o.tx - w.tx) < 2).sort((a, b) => b.around! - a.around!).indexOf(w) * 10);
+  // Forward wires that turn into one block turn near it, side by side like a comb, in the order
+  // that crosses (or runs along another wire) least.
+  const lane = new Map<string, number>();
+  const fwd = wires.filter((w) => w.around === undefined && !w.loop && Math.abs(w.sy - w.ty) >= 1);
+  const done = new Set<string>();
+  for (const w of fwd) {
+    if (done.has(w.id)) continue;
+    const same = fwd.filter((o) => Math.abs(o.tx - w.tx) < 40 && Math.abs(o.ty - w.ty) < 80);
+    same.forEach((o) => done.add(o.id));
+    if (same.length < 2) continue;
+    // Tallest turn farthest out first, so a tie keeps that order.
+    same.sort((a, b) => Math.abs(b.sy - b.ty) - Math.abs(a.sy - a.ty));
+    const n = same.length;
+    let best: number[] = same.map((_, i) => i);
+    let fewest = Infinity;
+    const slot = (k: number) => Math.min(...same.map((o) => o.tx)) - 14 - k * 12;
+    for (const perm of n <= 5 ? permutations(n) : [best]) {
+      const paths = same.map((o, i) => forward({ ...o, jx: slot(perm[i]!) }, blocks));
+      const x = crossings(paths);
+      if (x < fewest) [fewest, best] = [x, perm];
+    }
+    same.forEach((o, i) => lane.set(o.id, slot(best[i]!)));
+  }
+  for (const w of wires) routes.set(w.id, { pts: pathOf(lane.has(w.id) ? { ...w, jx: lane.get(w.id)! } : w, blocks, inset.get(w.id) ?? 0), label: null });
   const taken: Box[] = blocks.map((b) => grow(b, 4));
   const segLen = (w: WireIn) => Math.max(0, ...routes.get(w.id)!.pts.slice(1).map((p, i) => Math.abs(p[0] - routes.get(w.id)!.pts[i]![0])));
   const order = wires.filter((w) => w.label).sort((a, b) => Number(!!b.first) - Number(!!a.first) || segLen(a) - segLen(b));
@@ -245,6 +288,43 @@ export function routeWires(wires: WireIn[], blocks: Box[]): Map<string, WireRout
     r.label = placed;
   }
   return routes;
+}
+
+/** Every order of 0..n-1. */
+function permutations(n: number): number[][] {
+  if (n <= 1) return [[0]];
+  const out: number[][] = [];
+  for (const p of permutations(n - 1)) for (let i = 0; i <= p.length; i++) out.push([...p.slice(0, i), n - 1, ...p.slice(i)]);
+  return out;
+}
+
+/** How many times these orthogonal paths cross one another. */
+export function crossings(paths: Pt[][]): number {
+  const segs = paths.map((p) => p.slice(1).map((q, i) => [p[i]!, q] as const));
+  const cross = (a: readonly [Pt, Pt], b: readonly [Pt, Pt]) => {
+    const ah = Math.abs(a[0][1] - a[1][1]) < 0.5;
+    const bh = Math.abs(b[0][1] - b[1][1]) < 0.5;
+    if (ah === bh) return false;
+    const [h, v] = ah ? [a, b] : [b, a];
+    const y = h[0][1];
+    const x = v[0][0];
+    const within = (t: number, p: number, q: number) => t > Math.min(p, q) + 0.5 && t < Math.max(p, q) - 0.5;
+    return within(x, h[0][0], h[1][0]) && within(y, v[0][1], v[1][1]);
+  };
+  // Two runs along each other (closer than a few px) read as one wire: as bad as a crossing.
+  const along = (a: readonly [Pt, Pt], b: readonly [Pt, Pt]) => {
+    const ah = Math.abs(a[0][1] - a[1][1]) < 0.5;
+    if (ah !== Math.abs(b[0][1] - b[1][1]) < 0.5) return false;
+    const k = ah ? 1 : 0;
+    const o = 1 - k;
+    if (Math.abs(a[0][k] - b[0][k]) > 4) return false;
+    const lo = Math.max(Math.min(a[0][o], a[1][o]), Math.min(b[0][o], b[1][o]));
+    const hi = Math.min(Math.max(a[0][o], a[1][o]), Math.max(b[0][o], b[1][o]));
+    return hi - lo > 2;
+  };
+  let n = 0;
+  for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) for (const a of segs[i]!) for (const b of segs[j]!) if (cross(a, b) || along(a, b)) n++;
+  return n;
 }
 
 /** Orthogonal polyline with rounded corners, as an SVG path. */

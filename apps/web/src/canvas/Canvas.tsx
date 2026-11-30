@@ -234,9 +234,10 @@ function CanvasInner() {
     for (const e of derived.edges) {
       const a = end(e.source, e.sourceHandle, 'source');
       const b = end(e.target, e.targetHandle, 'target');
-      if (!a || !b || !e.data || e.data.kind === 'loop' || e.data.vertical) continue; // a loop is an arc of its own; a vertical After is a straight link
+      if (!a || !b || !e.data || e.data.vertical) continue; // a vertical After is a straight link
       const label = labelSize(e.data);
-      wires.push({ id: e.id, sx: a.x, sy: a.y, tx: b.x, ty: b.y, lane: e.data.lane, ...(e.data.around !== undefined ? { around: e.data.around } : {}), ...(label ? { label } : {}) });
+      const loop = e.data.kind === 'loop';
+      wires.push({ id: e.id, sx: a.x, sy: a.y, tx: b.x, ty: b.y, lane: e.data.lane, ...(e.data.around !== undefined ? { around: e.data.around } : {}), ...(label ? { label } : {}), ...(loop ? { loop, first: true } : {}) });
     }
     return routeWires(wires, boxes);
   }, [nodes, derived.edges, rf]);

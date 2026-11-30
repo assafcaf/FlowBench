@@ -18,7 +18,7 @@ import { STEP } from '../ui/types';
 import { enterWorkflow } from './actions';
 import { CTL_IN, CTL_IN_B, CTL_IN_T, CTL_OUT, CTL_OUT_B, CTL_OUT_T, IN, OUT } from './connect';
 import type { BlockNode as BlockNodeT } from './derive';
-import { positionsOf } from './derive';
+import { positionsOf, spread } from './derive';
 import { CARD, estimateSize, hasRefLine, isPill } from './layout';
 import { refHref } from './RefChip';
 import { useCanvasUi } from './ui';
@@ -62,11 +62,9 @@ function Peek({ id, name }: { id: Slug; name: string }) {
   );
 }
 
-/** y of the i-th of n dots spread over a side of height h. */
-const spread = (i: number, n: number, h: number) => Math.round((h * (i + 1)) / (n + 1));
 
 function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
-  const { step, refs, inputs, outputs, errors, warnings, stack } = data;
+  const { step, refs, inputs, outputs, errors, warnings, stack, portY } = data;
   const k = STEP[step.kind];
   const hasIn = step.kind !== 'trigger';
   const hasOut = step.kind !== 'end';
@@ -82,7 +80,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const outcomeTop = CARD.pad + CARD.line + (refLine ? CARD.ref : 0) + 2;
   // React Flow measures handles on mount and on resize only: re-measure when the set changes.
   const updateNodeInternals = useUpdateNodeInternals();
-  const handles = `${hasIn}|${hasOut}|${inputs.map((p) => p.name).join(',')}|${outputs.map((p) => p.name).join(',')}`;
+  const handles = `${hasIn}|${hasOut}|${inputs.map((p) => `${p.name}@${portY?.in[p.name] ?? ''}`).join(',')}|${outputs.map((p) => `${p.name}@${portY?.out[p.name] ?? ''}`).join(',')}`;
   useEffect(() => updateNodeInternals(id), [id, handles, updateNodeInternals]);
   const extra = refs.length;
   const missing = main?.missing || refs.some((r) => r.missing);
@@ -145,13 +143,13 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
             </span>
           ))
         : outputs.map((po, i) => (
-            <span key={po.name} className="x-port is-out" style={{ top: spread(i, outputs.length, h) }}>
+            <span key={po.name} className="x-port is-out" style={{ top: portY?.out[po.name] ?? spread(i, outputs.length, h) }}>
               <Handle type="source" position={Position.Right} id={OUT + po.name} className="fb-h" />
               <span className="x-pl">{po.name}</span>
             </span>
           ))}
       {inputs.map((pi, i) => (
-        <span key={pi.name} className={`x-port is-in${pi.required ? '' : ' is-opt'}`} style={{ top: spread(i, inputs.length, h) }}>
+        <span key={pi.name} className={`x-port is-in${pi.required ? '' : ' is-opt'}`} style={{ top: portY?.in[pi.name] ?? spread(i, inputs.length, h) }}>
           <Handle type="target" position={Position.Left} id={IN + pi.name} className="fb-h" />
           <span className="x-pl">{pi.name}</span>
         </span>

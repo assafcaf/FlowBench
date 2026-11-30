@@ -1,0 +1,3 @@
+.claude/agents/** text eol=lf
+.claude/skills/** text eol=lf
+.flowbench/** text eol=lf

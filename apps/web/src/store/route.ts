@@ -38,7 +38,8 @@ export type Route =
   /** The project's runs (`…/runs`) and one run (`…/runs/<rid>`), design-2 §2. The old unscoped
    *  `#/runs` means the open project's; `#/runs/<rid>` opens the run's own project (routes.tsx). */
   | { screen: 'runs' }
-  | { screen: 'run'; rid: string }
+  /** `item`: one of its needs-you requests (`…/runs/<rid>/item/<id>`), scrolled to and focused. */
+  | { screen: 'run'; rid: string; item?: string }
   /** A hash nothing answers: says so instead of showing another page under the wrong URL. */
   | { screen: 'notfound'; path: string; /** Under `#/p/<project>/`: keeps the project's chrome. */ scoped?: boolean };
 
@@ -95,6 +96,7 @@ function parseParts(parts: string[], scoped: boolean): Route {
     case 'projects':
       return { screen: 'projects' };
     case 'runs':
+      if (a && b === 'item' && c && d === undefined) return { screen: 'run', rid: a, item: c };
       if (b !== undefined) return nf();
       return a ? { screen: 'run', rid: a } : { screen: 'runs' };
     case 'versions': {
@@ -168,7 +170,7 @@ function inner(r: Route): string {
     case 'runs':
       return 'runs';
     case 'run':
-      return `runs/${encodeURIComponent(r.rid)}`;
+      return `runs/${encodeURIComponent(r.rid)}${r.item ? `/item/${encodeURIComponent(r.item)}` : ''}`;
     case 'notfound':
       return enc(r.path.split('/'));
     default:
@@ -196,7 +198,7 @@ export function href(r: Route, project: string = scopeOf()): string {
 
 export const runsHref = (project?: string): string => href({ screen: 'runs' }, project);
 /** One run, in `project` (default: the open one). */
-export const runHref = (rid: string, project?: string): string => href({ screen: 'run', rid }, project);
+export const runHref = (rid: string, project?: string, item?: string): string => href({ screen: 'run', rid, ...(item ? { item } : {}) }, project);
 
 export const entityHref = (kind: EntityKind, name: Slug, edit = false): string => href({ screen: 'entity', kind, name, edit });
 export const workflowHref = (id: Slug, via?: Slug[]): string => href({ screen: 'workflow', workflow: id, ...(via?.length ? { via } : {}) });

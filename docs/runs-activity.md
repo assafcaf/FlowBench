@@ -56,7 +56,12 @@ Every transcript line says whose it is (`lane`, plus `by`, such as "implementer 
 - A subagent's words and tool calls come with `_meta.claudeCode.parentToolUseId` over ACP. They become that agent's own lines and are never merged into the orchestrator's message.
 - The orchestrator's line for an Agent call carries `opens`, the lane whose transcript that call started.
 
-The Transcript tab shows one voice at a time. A row of voices sits on top: the Orchestrator, then each agent with its state glyph.
+The Transcript tab shows one voice at a time. Beside it, a list of who spoke (a mail or chat sidebar, not a row of chips, so many agents stay orderly):
+
+- **Orchestrator** is pinned on top.
+- **Then one group per step**, in the order the steps started, named by the step. A fan-out of one agent is one group, named once ("implementer on 5 tasks"); its rows show only the item number and task.
+- **Finished items fold away** in a group of 4 or more, behind "3 done", so the agents at work stay in view. The one being read never folds.
+- Below 760 px the list becomes one picker, grouped the same way.
 
 - **The default voice** is the one running agent. When several agents run at once, it is their parent, the orchestrator.
 - **Switching:** the orchestrator's "implementer · 1: …" line opens that agent's transcript. An agent's row in Activity does the same.

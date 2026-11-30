@@ -168,6 +168,8 @@ export const SHELL_DRAW: Record<IconName, Drawing> = {
   chats: ['M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z', 'M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1'],
   // Lucide list-video: the runs, a list of things played through (a nav icon, not a state).
   runs: ['M12 12H3', 'M16 6H3', 'M12 18H3', 'm16 12 5 3-5 3v-6Z'],
+  // Lucide bell: what runs ask of you, across projects (GitHub's notifications mark; the inbox tray is "empty").
+  inbox: ['M10.268 21a2 2 0 0 0 3.464 0', 'M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326'],
   // Lucide circle-slash: blocks nothing writes.
   blocked: [{ c: [12, 12, 10] }, 'M9 15 15 9'],
 };

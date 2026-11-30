@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { parseWorkflow, type WorkflowFile } from '@flowbench/schema';
+import { buildIndex, digestText, entriesOf, type SearchEntry } from '@flowbench/core';
 
 /* ───────── the app's shapes (packages/studio/src/runs/types.ts, the fields used here) ───────── */
 
@@ -270,6 +271,22 @@ async function ridOf(c: Client, ref: string): Promise<string> {
 
 const view = async (c: Client, rid: string) => c.get<{ run: RunView; lines: TranscriptLine[] }>(`/runs/${enc(rid)}`);
 
+/* ───────── the app's catalogue (packages/studio/src/find.ts) ───────── */
+
+interface CatalogProject { id: string; name: string; version?: number; doc: WorkflowFile }
+const catalog = async (c: Client) => (await c.get<{ projects: CatalogProject[]; at: string | null }>('/catalog'));
+
+function readWorkflowFile(ctx: RunsCtx, file: string): WorkflowFile {
+  try {
+    const p = isAbsolute(file) ? file : resolve(ctx.cwd, file);
+    const parsed = parseWorkflow(JSON.parse(readFileSync(p, 'utf8')));
+    if (!parsed.ok) throw new Error(parsed.diagnostics.map((d) => d.message).join('; '));
+    return parsed.value;
+  } catch (e) {
+    throw new RunToolError(`Could not read ${file}: ${(e as Error).message}`);
+  }
+}
+
 /* ───────── tools ───────── */
 
 export interface RunToolDef {
@@ -287,6 +304,64 @@ const s = (a: Record<string, unknown>, k: string): string | undefined => (typeof
 const RID = z.string().describe('The run: its rid (from list_runs or start_run), its run id, or #n.');
 
 export const RUN_TOOLS: RunToolDef[] = [
+  {
+    name: 'find_workflow',
+    title: 'Find a workflow for a use case',
+    description:
+      "Find the workflows that fit a use case described in words (\"fix a flaky test\", \"ship a small feature with approvals\"), across every project in the FlowBench app (each at its newest saved version), plus a workflow.json when you pass file. Ranked by the words they share with the use case (stems and common synonyms), not by meaning: read each match's summary (steps, gates, loops, what it delivers) and decide which fits; pick only from the returned keys. When few or no words match, `others` lists the remaining startable workflows so you can still judge by meaning. To run one: start_run with repo, project and workflow from the match, after the person agrees.",
+    input: {
+      query: z.string().min(1).max(2000).describe('The use case, in words.'),
+      project: z.string().optional().describe("Only this app project (its id). Usually omit."),
+      file: z.string().optional().describe('Also search this workflow.json (relative to the server folder or absolute).'),
+      limit: z.number().int().min(1).max(10).optional().describe('Matches to return. Default 5.'),
+    },
+    readOnly: true,
+    idempotent: true,
+    run: async (c, ctx, a) => {
+      const file = s(a, 'file');
+      const only = s(a, 'project');
+      let projects: CatalogProject[] = [];
+      let appError: string | undefined;
+      try {
+        projects = (await catalog(c)).projects;
+      } catch (e) {
+        if (!file) throw e;
+        appError = (e as Error).message;
+      }
+      if (only) {
+        projects = projects.filter((p) => p.id === only);
+        if (!projects.length) throw new RunToolError(`The app has no project ${only}.`);
+      }
+      const entries: SearchEntry[] = projects.flatMap((p) => entriesOf(p.doc, { prefix: `${p.id}/`, project: { id: p.id, name: p.name } }));
+      if (file) entries.push(...entriesOf(readWorkflowFile(ctx, file), { prefix: 'file/' }));
+      if (!entries.length) return { matches: [], note: 'The app has no workflows yet (it sends them when it is open in a browser).' };
+      const ix = buildIndex(entries);
+      const hits = ix.search(String(a.query), { limit: typeof a.limit === 'number' ? a.limit : 5 });
+      const ver = new Map(projects.map((p) => [p.id, p.version]));
+      const shown = new Set(hits.map((h) => h.key));
+      const strong = hits.filter((h) => h.coverage >= 0.5).length;
+      const others = strong >= 2 ? [] : ix.all().filter((d) => d.startable && !shown.has(d.key)).slice(0, 15);
+      return {
+        matches: hits.map((h) => {
+          const pid = h.entry.project?.id;
+          const v = pid ? ver.get(pid) : undefined;
+          return {
+            key: h.key,
+            ...(pid ? { project: pid, version: v ?? null } : { file }),
+            workflow: h.digest.workflow,
+            name: h.digest.name,
+            ...(h.digest.command ? { command: h.digest.command } : { runs: 'only as a block inside another workflow' }),
+            wordsMatched: `${Math.round(h.coverage * 100)}%`,
+            why: h.reasons.map((r) => (r.snippet ? `${r.label}: ${r.snippet}` : r.label)),
+            summary: digestText(h.digest),
+          };
+        }),
+        ...(others.length ? { others: others.map((d) => digestText(d)) } : {}),
+        ...(appError ? { app: `Not searched: ${appError}` } : {}),
+        next: 'Pick by meaning from these keys only. To run one, ask the person, then start_run with repo, project and workflow (a file match: repo, file and workflow).',
+      };
+    },
+  },
   {
     name: 'list_repos',
     title: 'Repos FlowBench can run in',
@@ -420,6 +495,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     description:
       'Start a workflow run, the same way the app does; the run shows in the app at once. Two ways:\n' +
       '- In a dressed repo (list_repos): pass `repo` and, when it has more than one workflow, `command`.\n' +
+      '- From an app project (find_workflow names them): pass `repo`, `project` and `workflow`; it runs that project\'s newest saved version, the way the app\'s Run does.\n' +
       '- From a workflow file: pass `repo` and `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools). The app compiles it, checks the repo, dresses it, commits exactly what the dress wrote, runs preflight and starts. Use dryRun first to see the six stages and the files it would write.\n' +
       "`inputs` fills the Trigger's inputs by port (list_repos names them); `input` is enough when it has one. Each run works in its own git worktree on its own branch.",
     input: {
@@ -428,14 +504,15 @@ export const RUN_TOOLS: RunToolDef[] = [
       input: z.string().optional().describe("The text for the Trigger's only input (the ticket, the request)."),
       inputs: z.record(z.string(), z.string()).optional().describe('Input text by port, when the Trigger has several.'),
       file: z.string().optional().describe('A workflow.json to compile, dress into the repo and run (relative to the server folder or absolute).'),
-      workflow: z.string().optional().describe('With file: the workflow id when the file has several with a command.'),
-      project: z.string().optional().describe("With file: the app's project id, so the run shows under that project only. Usually omit."),
+      workflow: z.string().optional().describe('With file or project: the workflow id (find_workflow gives it).'),
+      project: z.string().optional().describe("The app's project id: with workflow, run that project's newest saved version; with file, the run shows under that project only."),
       dryRun: z.boolean().optional().describe('Check and plan only: nothing is written or started.'),
     },
     readOnly: false,
     run: async (c, ctx, a) => {
       const repo = await repoOf(c, String(a.repo ?? ''), s(a, 'project'));
       const file = s(a, 'file');
+      const fromProject = !file && s(a, 'project') && s(a, 'workflow') ? s(a, 'project') : undefined;
       const fill = (ports: Array<{ port: string; label: string }>): Record<string, string> => {
         const given = (a.inputs && typeof a.inputs === 'object' ? a.inputs : {}) as Record<string, string>;
         const out = { ...given };
@@ -447,7 +524,7 @@ export const RUN_TOOLS: RunToolDef[] = [
         }
         return out;
       };
-      if (!file) {
+      if (!file && !fromProject) {
         if (!repo.dressed) throw new RunToolError(`${repo.name} is not dressed with a harness yet. Pass file (a workflow.json) to dress it and run, or dress it from the app.`);
         const want = s(a, 'command');
         const cmd = want ? repo.commands.find((m) => m.command === want || m.command === `/${want.replace(/^\//, '')}`) : repo.commands.length === 1 ? repo.commands[0] : undefined;
@@ -461,17 +538,16 @@ export const RUN_TOOLS: RunToolDef[] = [
       }
       // From a workflow file: plan (compile, check, dress, commit, preflight, start), then launch.
       let doc: WorkflowFile;
-      try {
-        const p = isAbsolute(file) ? file : resolve(ctx.cwd, file);
-        const parsed = parseWorkflow(JSON.parse(readFileSync(p, 'utf8')));
-        if (!parsed.ok) throw new Error(parsed.diagnostics.map((d) => d.message).join('; '));
-        doc = parsed.value;
-      } catch (e) {
-        throw new RunToolError(`Could not read ${file}: ${(e as Error).message}`);
-      }
+      const source = file ?? `project ${fromProject}`;
+      if (fromProject) {
+        const p = (await catalog(c)).projects.find((x) => x.id === fromProject);
+        if (!p) throw new RunToolError(`The app has no project ${fromProject}. find_workflow lists them.`);
+        if (p.version === undefined) throw new RunToolError(`${p.name} has no saved version yet: save one in the app first.`);
+        doc = p.doc;
+      } else doc = readWorkflowFile(ctx, file!);
       const withCommand = (doc.workflows ?? []).filter((w) => w.steps.some((st) => st.kind === 'trigger' && (st as { command?: string }).command));
       const wfId = s(a, 'workflow') ?? (withCommand.length === 1 ? withCommand[0]!.id : undefined);
-      if (!wfId) throw new RunToolError(`${file} has ${withCommand.length} workflows with a command: pass workflow.`, { workflows: withCommand.map((w) => w.id) });
+      if (!wfId) throw new RunToolError(`${source} has ${withCommand.length} workflows with a command: pass workflow.`, { workflows: withCommand.map((w) => w.id) });
       const body = { workflow: wfId, doc, folder: repo.path, ...(s(a, 'project') ? { project: s(a, 'project') } : {}) };
       const { plan } = await c.post<{ plan: LaunchPlan }>('/runs/launch/plan', body);
       const stages = plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}${x.output ? `\n${cut(x.output, 1500)}` : ''}`);

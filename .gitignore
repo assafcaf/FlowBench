@@ -11,3 +11,4 @@ test-results/
 .flowbench/chat/
 .flowbench/config.json
 .flowbench/runs/
+.flowbench/catalog.json

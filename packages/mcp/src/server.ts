@@ -10,8 +10,8 @@ const INSTRUCTIONS =
   'Build and edit FlowBench workflow files (flowbench.workflow/v1). Start with describe (or new_workflow), ' +
   'add Library entries before the blocks that use them, connect blocks, then validate and compile_preview. ' +
   'Every edit returns the checks; errors are fine while building, the goal is valid: true. ' +
-  'Run tools (list_repos, start_run, get_run, list_needs, answer_need, wait_for_run, message_run, stop/resume/restart/abandon_run) drive runs in the FlowBench app running on this machine: ' +
-  'list_repos, then start_run, then wait_for_run until it needs someone, answer_need, and wait again. The app shows the same runs.';
+  'Run tools (find_workflow, list_repos, start_run, get_run, list_needs, answer_need, wait_for_run, message_run, stop/resume/restart/abandon_run) drive runs in the FlowBench app running on this machine: ' +
+  'find_workflow to pick a workflow for a use case, list_repos, then start_run, then wait_for_run until it needs someone, answer_need, and wait again. The app shows the same runs.';
 
 export function createServer(ctx: Ctx = { cwd: process.cwd() }, o: { runs?: Client | false } = {}): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: INSTRUCTIONS });

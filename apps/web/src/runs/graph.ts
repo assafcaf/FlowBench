@@ -14,7 +14,7 @@ import type { NeedsItem, RunView, StepRow } from './api';
 import type { StateWord } from './words';
 import { BLOCK_STATE } from './words';
 
-export type BlockState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skipped';
+export type BlockState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skipped' | 'stopped';
 export interface BlockRun {
   state: BlockState;
   rows: StepRow[];
@@ -27,6 +27,29 @@ export type RunWithVersion = RunView & { project?: string; workflowId?: string; 
 export type RowWithOutputs = StepRow & { outputs?: string[] };
 
 const isOpen = (i: NeedsItem): boolean => !i.answered && !i.expired;
+
+/** The run's last sign of life: its end, else the latest time any step or lane shows. */
+function lastSign(run: Pick<RunView, 'steps' | 'lanes'> & { endedAt?: string }): string | undefined {
+  if (run.endedAt) return run.endedAt;
+  const ts = [...run.steps.flatMap((r) => [r.startedAt, r.endedAt]), ...(run.lanes ?? []).flatMap((l) => [l.startedAt, l.endedAt, l.seenAt])].filter((t): t is string => !!t);
+  return ts.length ? ts.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a)) : undefined;
+}
+
+/**
+ * A run that no longer works (stopped, failed, abandoned) leaves steps that fb.sh still calls
+ * started. They read "Stopped during this step" with the time they ran, not "Running" with a
+ * timer that keeps counting. A step with an open wait still needs you. Pure; the same run back
+ * when it is running or waits on you.
+ */
+export function settle<T extends Pick<RunView, 'state' | 'steps' | 'lanes'> & { endedAt?: string }>(run: T): T {
+  if (run.state === 'running' || run.state === 'needs-you' || run.state === 'done') return run;
+  if (!run.steps.some((r) => r.status === 'start' && !r.waiting)) return run;
+  const at = lastSign(run);
+  return {
+    ...run,
+    steps: run.steps.map((r) => (r.status === 'start' && !r.waiting ? { ...r, stopped: true as const, ...(at && r.startedAt && Date.parse(at) >= Date.parse(r.startedAt) ? { endedAt: at } : {}) } : r)),
+  };
+}
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export const workflowOf = (doc: WorkflowFile, id: Slug): Workflow | undefined => doc.workflows.find((w) => w.id === id);
@@ -86,8 +109,10 @@ export function blockStates(doc: WorkflowFile, workflowId: Slug, run: Pick<RunVi
             ? 'rejected'
             : has('blocked')
               ? 'blocked'
-              : rows.some((r) => r.status === 'start')
+              : rows.some((r) => r.status === 'start' && !r.stopped)
                 ? 'running'
+                : rows.some((r) => r.stopped)
+                  ? 'stopped'
                 : ownRow?.status === 'done' || (items.length > 0 && items.every((r) => r.status === 'done')) || nestedEnd || triggerDone
                   ? 'done'
                   : ownRow?.status === 'skip'
@@ -131,9 +156,9 @@ export function defaultPick(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick
   const order = inStageOrder(wf, states, run);
   const by = (st: BlockState) => order.find((s) => states.get(s.id)?.state === st)?.id;
   const finished = order
-    .filter((s) => s.kind !== 'trigger' && ['done', 'failed', 'rejected', 'blocked'].includes(states.get(s.id)?.state ?? ''))
+    .filter((s) => s.kind !== 'trigger' && ['done', 'failed', 'rejected', 'blocked', 'stopped'].includes(states.get(s.id)?.state ?? ''))
     .sort((a, b) => endOf(states.get(b.id)!) - endOf(states.get(a.id)!));
-  return by('needs-you') ?? by('running') ?? finished[0]?.id ?? order.find((s) => states.get(s.id)?.state === 'done')?.id;
+  return by('needs-you') ?? by('running') ?? by('stopped') ?? finished[0]?.id ?? order.find((s) => states.get(s.id)?.state === 'done')?.id;
 }
 
 /** The step list's row keys → the block of the run's workflow that holds them. */
@@ -167,6 +192,7 @@ export function summaryParts(wf: Workflow, states: Map<Slug, BlockRun>, run: Pic
     ...named('failed', 'failed'),
     ...named('rejected', 'rejected'),
     ...named('blocked', 'blocked'),
+    ...named('stopped', 'stopped during the step'),
     ...counted('skipped', 'skipped'),
     ...counted('idle', 'not started'),
   ];

@@ -295,6 +295,16 @@ describe('NeedsCard view', () => {
     expect(cardView(gate({ answered: { answer: 'approve', label: 'approve', at: at.toISOString(), by: 'elsewhere' } }), now).outcome).toBe('Answered elsewhere · approve');
     expect(cardView(gate({ kind: 'permission', expired: true }), now).outcome).toMatch(/^Expired/);
   });
+  it('a halt you retried whose step then passed says so; a long note folds to its start', () => {
+    const note = 'Port 5173 is free: pid 2784 (the compiler-app Vite dev server) was stopped, and a follow-up check found no listener on 5173.';
+    const halt = gate({ kind: 'halt', step: 'Red for the right reason?', answered: { answer: 'retry', label: 'Retry', comment: note, at: '2026-11-30T07:33:00Z', by: 'you' } });
+    expect(cardView(halt, now, true, 'done').head).toBe('Red for the right reason? passed after a retry');
+    expect(cardView(halt, now, true, 'start').head).toBe('Red for the right reason? halted');
+    const v = cardView(halt, now);
+    expect(v.full).toBe(note);
+    expect(v.outcome).toMatch(/‘Port 5173 is free: .*…’$/);
+    expect(v.outcome!.length).toBeLessThan(note.length);
+  });
   it('a halt: Retry primary, Abandon… danger and asked for in its own confirm', () => {
     const halt = gate({
       kind: 'halt',

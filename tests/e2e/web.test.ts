@@ -666,8 +666,20 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       stub.st.runs = [{}];
       await p.goto(`${base}#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
       await p.locator('[data-run-graph]').waitFor();
+      // the run as a plan: a phase per gate or sub-workflow, the one at work open, its steps as rows
+      const prog = p.locator('.fb-rprog');
+      expect(await prog.locator('.x-ph .x-pn').allTextContents()).toEqual(['Write spec', 'Plan', 'Build', 'Summarize change']);
+      expect(await prog.locator('.x-phase.is-open .x-ph .x-pn').allTextContents()).toEqual(['Build']);
+      expect(await prog.locator('.x-phase.is-open .x-st > .x-row .x-n').allTextContents()).toEqual(['Write tests', 'Implement']);
+      // the check that judges Implement is a mark on its row, not a row of its own
+      expect(await prog.locator('.x-st[data-key="build.implement"] > .x-line .x-mark').allTextContents()).toEqual(['Not started: Tests pass?']);
+      // the workflow's graph is one press away
+      expect(await p.locator('.fb-rgraph .fb-mini').count()).toBe(0);
+      await prog.locator('.x-showwf').click();
+      await p.locator('.fb-rgraph .fb-mini').waitFor();
+      await prog.locator('.x-showwf').click();
       // Build is picked (running); its nested Implement opens with its three agents
-      const act = p.locator('.fb-ract');
+      const act = p.locator('.x-st[data-key="build.implement"] .fb-ract');
       await act.waitFor();
       expect(await act.locator('.x-cap').textContent()).toBe('Activity · implementer on 5 tasks · 2 running · 3 done');
       expect(await act.locator('.x-lane .x-who').count()).toBe(0);
@@ -675,7 +687,7 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       expect((await act.locator('.x-lane .x-now').allTextContents()).slice(0, 3)).toEqual(['DONE branch=run/dark-tokens', 'Edit src/settings/ThemeToggle.tsx', 'Bash npm test -- persist']);
       expect(await act.locator('.x-lane').nth(2).locator('.x-time .is-quiet').textContent()).toBe('quiet 4 min');
       // the items the lanes cover are not listed twice
-      expect(await p.locator('.fb-rblock .x-items').count()).toBe(0);
+      expect(await p.locator('.fb-rgraph .x-items').count()).toBe(0);
       expect(await act.locator('.x-lane').count()).toBe(5);
       expect(await act.locator('.x-lane').first().locator('.x-proof').textContent()).toBe('Done: no main branch');
       // files the workflow promises: written ones link, the rest are ghosts that say why
@@ -707,7 +719,7 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       expect(await tr.locator('.fb-rlog table tbody tr').count()).toBe(3);
       // a header shows its block in the graph
       await story.locator('.x-sec', { hasText: 'Plan' }).locator('.x-ingraph').click();
-      expect(await p.locator('.fb-rgraph .x-step.is-sel').textContent()).toContain('Plan');
+      expect(await p.locator('.fb-rgraph .x-st.is-open[data-key="ship.plan"]').count()).toBe(1);
       await story.locator('.x-sec', { hasText: 'Implement' }).locator('.x-ingraph').click();
       // its Agent call line opens that agent (a folded one shows while picked)
       await tr.locator('.x-open').click();
@@ -750,7 +762,10 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       await p.reload();
       await p.locator('.fb-ract .x-tally').waitFor();
       expect(await p.locator('.fb-ract .x-tally').textContent()).toBe('2 failed · 234 passed · 176 to go');
-      expect(await p.locator('.fb-ract .x-who').allTextContents()).toEqual(['run-tests']);
+      // the running check's count shows on the row it judges, with its mark
+      expect(await p.locator('.x-st[data-key="build.implement"] > .x-line .x-tw').textContent()).toBe('2 failed · 234 passed · 176 to go');
+      // the check's worker shows under the step it judges, after that step's own agents
+      expect((await p.locator('.fb-ract .x-who').allTextContents()).at(-1)).toBe('run-tests');
       await bothThemes(p, 'runs-activity-tests');
       await p.setViewportSize({ width: 390, height: 844 });
       await p.waitForTimeout(200);
@@ -820,8 +835,9 @@ describe.skipIf(!pw)('Runs screens', () => {
         await p.waitForURL(`**#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
         await p.locator('section.fb-needs.is-gate').waitFor();
         expect(stub.st.launches[1]).toMatchObject({ token: 't2' });
-        if (HAS_GRAPH && width >= 600) await p.locator('[data-run-graph]').waitFor();
-        else expect(await p.locator('.fb-rsteps .x-step', { hasText: 'Approve spec' }).locator('.x-w').textContent()).toBe('Needs you');
+        // the run as a plan at every width: the gate that asks is in its open phase, saying so
+        await p.locator('[data-run-graph]').waitFor();
+        expect(await p.locator('.fb-rgraph .x-st[data-key="ship.approve-spec"] .x-g').getAttribute('title')).toBe('Needs you');
       } finally {
         await browser.close();
       }

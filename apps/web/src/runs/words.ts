@@ -33,6 +33,9 @@ export const STEP_STATUS: Record<StepStatus | 'none', StateWord> = {
   none: { icon: 'idle', word: 'Not started', tone: 'neutral' },
 };
 
+/** A step that was under way when the run stopped, failed or was abandoned: no timer, no spinner. */
+export const STOPPED_STEP: StateWord = { icon: 'stop', word: 'Stopped during this step', tone: 'neutral' };
+
 /** A block of the run's graph (design-2 §3): the step words, keyed by the block's state. */
 export const BLOCK_STATE: Record<BlockState, StateWord> = {
   idle: STEP_STATUS.none,
@@ -43,10 +46,11 @@ export const BLOCK_STATE: Record<BlockState, StateWord> = {
   rejected: STEP_STATUS.rejected,
   blocked: STEP_STATUS.blocked,
   skipped: STEP_STATUS.skip,
+  stopped: STOPPED_STEP,
 };
 
 /** A step with an open wait (a gate asking, a halt) needs you, whatever its status says. */
-export const stepWord = (s: Pick<StepRow, 'status' | 'waiting'>): StateWord => (s.waiting ? RUN_STATE['needs-you'] : STEP_STATUS[s.status ?? 'none']);
+export const stepWord = (s: Pick<StepRow, 'status' | 'waiting' | 'stopped'>): StateWord => (s.waiting ? RUN_STATE['needs-you'] : s.stopped ? STOPPED_STEP : STEP_STATUS[s.status ?? 'none']);
 
 /** A run whose work is over: nothing more will happen without a new run. */
 export const isFinished = (s: RunState): boolean => s === 'done' || s === 'failed' || s === 'abandoned';

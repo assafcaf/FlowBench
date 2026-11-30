@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
-import { blockOfKey, blockStates, defaultPick, progressWord, pulseOf, summaryParts, workflowOf, type BlockState } from '../../src/runs/graph';
+import { blockOfKey, blockStates, defaultPick, progressWord, pulseOf, settle, summaryParts, workflowOf, type BlockState } from '../../src/runs/graph';
 import { BLOCK_STATE } from '../../src/runs/words';
 import { blockTime } from '../../src/runs/RunGraph';
 import type { NeedsItem, StepRow } from '../../src/runs/api';
@@ -150,5 +150,28 @@ describe('the page around the states', () => {
     expect(blockTime(m.get('build')!, now)).toBe('running 3 min');
     expect(blockTime(m.get('spec')!, now)).toBe('8 min');
     expect(blockTime(m.get('done')!, now)).toBe('');
+  });
+});
+
+describe('a stopped run', () => {
+  const steps = [row('ship.start', 'done', { startedAt: T(0), endedAt: T(0) }), row('ship.spec', 'start', { startedAt: T(1) })];
+  it('its unfinished step reads "Stopped during this step", with the time it ran, and no pulse', () => {
+    const run = settle({ state: 'stopped' as const, steps, lanes: [], endedAt: T(9) });
+    const spec = run.steps.find((r) => r.key === 'ship.spec')!;
+    expect(spec.stopped).toBe(true);
+    expect(spec.endedAt).toBe(T(9));
+    const m = blockStates(doc, 'ship', { steps: run.steps, items: [] });
+    expect(m.get('spec')!.state).toBe('stopped');
+    expect(BLOCK_STATE.stopped.word).toBe('Stopped during this step');
+    expect(blockTime(m.get('spec')!, Date.parse(T(50)))).toBe('ran 8 min');
+    expect(pulseOf(ship, m, run)).toBeUndefined();
+  });
+  it('without an end time it stops at the last sign of life; a running or waiting run is left as it is', () => {
+    const lanes = [{ id: 'a-1', key: 'ship.spec', kind: 'agent' as const, who: 'writer', state: 'running' as const, startedAt: T(1), seenAt: T(6) }];
+    expect(settle({ state: 'failed' as const, steps, lanes }).steps[1]!.endedAt).toBe(T(6));
+    const live = { state: 'running' as const, steps, lanes: [] };
+    expect(settle(live)).toBe(live);
+    const asking = settle({ state: 'stopped' as const, steps: [row('ship.approve-spec', 'start', { waiting: true, startedAt: T(2) })], lanes: [] });
+    expect(asking.steps[0]!.stopped).toBeUndefined();
   });
 });

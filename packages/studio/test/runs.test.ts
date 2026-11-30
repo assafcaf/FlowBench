@@ -20,6 +20,7 @@ import {
   LINE2,
   parseLog,
   parseActions,
+  agentAsks,
   runBrief,
   parseState,
   parseWait,
@@ -1139,5 +1140,23 @@ describe('talks', () => {
     expect(b).toContain('- main.build (Build): waiting on the person');
     expect(b).toContain('- halt at Build: autocrlf');
     expect(b).toContain('Orchestrator: Halting: autocrlf');
+  });
+});
+
+describe('an agent asks the person itself', () => {
+  const lane = (o: Record<string, unknown>) => ({ id: 'a-t1', key: 'main.spec', kind: 'agent' as const, who: 'spec-writer', title: 'Write the spec', state: 'waiting' as const, result: 'ASK Which sessions should see each other?', ...o });
+  it('cards the agent’s own words once, labelled with the agent', () => {
+    expect(agentAsks([lane({})], [])).toEqual([{ lane: 'a-t1', who: 'spec-writer', question: 'Which sessions should see each other?', step: 'Write the spec' }]);
+    expect(agentAsks([lane({ key: 'main.build.2', who: 'developer' })], [])[0]!.who).toBe('developer · 2');
+    // already carded, still running, or done: nothing new
+    expect(agentAsks([lane({})], [{ id: 'q', rid: 'r', kind: 'question', lane: 'a-t1', question: 'Which sessions should see each other?', answers: [], show: [], since: T0 }])).toEqual([]);
+    expect(agentAsks([lane({ state: 'running' })], [])).toEqual([]);
+    expect(agentAsks([lane({ state: 'done', result: 'DONE wrote spec.md' })], [])).toEqual([]);
+  });
+  it('the answer goes back to that agent word for word', () => {
+    expect(LINE2.agentReply('spec-writer', 'Which sessions?', 'All windows')).toBe(
+      'The person answers the question spec-writer asked ("Which sessions?"): "All windows". Pass this answer to spec-writer word for word, as your REPORT … ASK row says (SendMessage it, or run its fb.sh dispatch line again with --answer), add nothing, and act on its next REPORT line.',
+    );
+    expect(LINE2.message('x')).toContain('find that agent and pass it on');
   });
 });

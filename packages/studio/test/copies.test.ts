@@ -143,4 +143,14 @@ describe('copies of a dispatched block', () => {
     expect(rows.find((r) => r.key === 'one.write')).toBeUndefined();
     expect(rows.flatMap((r) => r.outputs ?? []).some((p) => p.includes('copies/'))).toBe(false);
   });
+  it('shows a copy whose step halted, and the block once every open copy halted, as waiting on you', () => {
+    const halt = { events: [...log.events.slice(0, 14), ev(10, 'HALTED one.2.test: no tries left')] };
+    const rows = stepRows(M, 'main', stateFromLog(halt), halt, {}, 'r1');
+    const st = (key: string) => rows.find((r) => r.key === key)?.status;
+    expect([st('main.build'), st('main.build.1'), st('main.build.2')]).toEqual(['blocked', 'done', 'blocked']);
+    // another copy still works: the block keeps running
+    const busy = { events: [...halt.events, ev(11, 'STEP main.build.3 start'), ev(11, 'STEP one.3.write start')] };
+    const rows2 = stepRows(M, 'main', stateFromLog(busy), busy, {}, 'r1');
+    expect(['main.build', 'main.build.3'].map((k) => rows2.find((r) => r.key === k)?.status)).toEqual(['start', 'start']);
+  });
 });

@@ -198,7 +198,21 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     const same = lock?.harness.hash === tree.hash;
     plan.dress = same ? 'same' : lock && lock.harness.name === name ? 'update' : 'new';
     const owned = ownedBy(lock);
-    const recover = same && g.dirty.length > 0 && g.dirty.every(owned);
+    const set = Object.fromEntries((doc.params ?? []).filter((p) => p.scope === 'target' && p.value !== undefined && p.value !== '').map((p) => [p.name, String(p.value)]));
+    // Uncommitted files the harness does not own and the dress does not write stay out of the dress
+    // commit, and the run's worktree starts from the last commit, so they never reach the run: they
+    // do not block it. The rest (harness files, files the dress writes) still do.
+    const written = (): Set<string> => {
+      try {
+        return new Set(planDress(tree, snap, { set, allowDirty: true }).steps.filter((s) => WRITES.has(s.action)).map((s) => s.path));
+      } catch {
+        return new Set(g.dirty);
+      }
+    };
+    const writes = g.dirty.some((p) => !owned(p)) ? written() : new Set<string>();
+    const loose = g.dirty.filter((p) => !owned(p) && !writes.has(p));
+    const held = g.dirty.filter((p) => !loose.includes(p));
+    const recover = same && held.length > 0 && held.every(owned);
     // Each run gets its own worktree from this checkout's HEAD, so other runs, finished or not, do
     // not stand in the way. The dress commits here, so this checkout must be the repo's own branch.
     const open = runs.openIn(dir);
@@ -209,12 +223,17 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       fail('check', `${plan.folderName} is on the run branch ${g.branch}`, `A new run starts from your own branch, and the dress commits there. Check out ${base ?? 'your base branch'} in ${dir} (\`git checkout ${base ?? '<branch>'}\`), then Run again.`);
     else if (runs.isBusy(dir)) fail('check', `Another run is working in ${plan.folderName}'s checkout`, 'Wait for it or stop it, then Run again.');
     else if (lock && lock.harness.name !== name) fail('check', `Dressed with another harness "${lock.harness.name}"`, 'Remove it on Dress, then Run again.', { link: 'dress' });
-    else if (g.dirty.length && !recover) fail('check', `${plural(g.dirty.length, 'uncommitted change')} (${listed(g.dirty)})`, 'Commit or stash them (`git stash -u`), then Run again.');
-    else Object.assign(at('check'), { state: 'done', text: `${plan.folderName} · on ${g.branch} · ${recover ? 'harness files to commit' : 'clean'}${open ? ` · ${plural(open.count, 'run')} open, this one gets its own worktree` : ''}` });
+    else if (held.length && !recover)
+      fail('check', `${listed(held)} ${held.length === 1 ? 'has changes' : 'have changes'} not committed yet`, `This run would write over ${held.length === 1 ? 'it' : 'them'}. Commit to keep ${held.length === 1 ? 'it' : 'them'} on ${g.branch}, or set ${held.length === 1 ? 'it' : 'them'} aside to bring back later.`, { dirty: held });
+    else
+      Object.assign(at('check'), {
+        state: 'done',
+        text: `${plan.folderName} · on ${g.branch} · ${recover ? 'harness files to commit' : loose.length ? `${plural(loose.length, 'file')} not committed` : 'clean'}${open ? ` · ${plural(open.count, 'run')} open, this one gets its own worktree` : ''}`,
+        ...(loose.length ? { note: `${listed(loose)} ${loose.length === 1 ? "isn't" : "aren't"} committed, so this run won't see ${loose.length === 1 ? 'it' : 'them'}.`, dirty: loose } : {}),
+      });
     if (at('check').state === 'failed') return finish(g);
 
     /* 3 · Dress */
-    const set = Object.fromEntries((doc.params ?? []).filter((p) => p.scope === 'target' && p.value !== undefined && p.value !== '').map((p) => [p.name, String(p.value)]));
     const dp = planDress(tree, snap, { set });
     out.dress = dp;
     out.noop = same && planIsNoop(dp, snap, tree) && !hasLegacyBase(dir);
@@ -232,7 +251,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       out.candidates = [...plan.files.map((f) => f.path), ...Object.keys(b.write).map(basePath), ...b.remove.map(basePath), ...(lockChanged(dp, snap) ? [LOCK_PATH] : [])];
       Object.assign(at('dress'), { state: 'todo', text: `Writes ${plural(plan.files.length, 'file')}` });
     } else Object.assign(at('dress'), { state: 'skip', text: 'Already dressed with this harness · skipped' });
-    if (recover) out.candidates.push(...g.dirty);
+    if (recover) out.candidates.push(...held);
 
     // Settings preflight checks (config.env), as the file will be after the dress: the empty ones
     // are asked for in the dialog, written before the commit and committed with it, so preflight
@@ -465,21 +484,28 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
   }
 
   /**
-   * The two fixes the Run dialog offers on a repo row, so a blocked repo is one press from usable:
+   * The fixes the Run dialog offers, so a blocked repo is one press from usable:
    * `switch` checks out the repo's default branch when the checkout sits on an old run's branch
    * (the run branch stays as it is); `undress` removes the other harness and commits that, so the
-   * next Run dresses with this one. Both need a clean checkout no run is working in.
+   * next Run dresses with this one; `commit` commits uncommitted files and `stash` sets them aside
+   * (`git stash`), each for the `paths` sent (all uncommitted files when none). None runs while a
+   * run is working in the checkout.
    */
   function fixFolder(b: Record<string, unknown>): { ok: true; text: string } {
     runs.init();
     const dir = runs.known(typeof b.folder === 'string' ? b.folder : '');
     if (!dir) throw new RunError(400, 'That folder is not open to FlowBench.');
     const action = b.action;
-    if (action !== 'switch' && action !== 'undress') throw new RunError(400, 'Send action switch or undress.');
+    if (action !== 'switch' && action !== 'undress' && action !== 'commit' && action !== 'stash') throw new RunError(400, 'Send action switch, undress, commit or stash.');
     const g = gitInfo(dir);
     if (!g.repo) throw new RunError(409, 'Not a git repository.');
     if (runs.isBusy(dir)) throw new RunError(409, `A run is working in ${basename(dir)}'s checkout. Wait for it or stop it first.`);
-    if (g.dirty.length) throw new RunError(409, `${basename(dir)} has ${plural(g.dirty.length, 'uncommitted change')} (${listed(g.dirty)}). Commit or stash them first.`);
+    if (action === 'commit' || action === 'stash') return saveChanges(dir, g, action, b.paths);
+    const lock = action === 'undress' ? readTarget(dir).lock : undefined;
+    // switching takes the checkout's changes along, so it needs a clean one; removing the harness
+    // commits only its own files, so only those must be clean
+    const blocking = action === 'switch' ? g.dirty : g.dirty.filter(ownedBy(lock));
+    if (blocking.length) throw new RunError(409, `${listed(blocking)} ${blocking.length === 1 ? 'has changes' : 'have changes'} not committed yet. Commit them or set them aside first.`);
     const release = runs.hold(dir);
     try {
       if (action === 'switch') {
@@ -492,7 +518,6 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       }
       if (isRunBranch(g.branch)) throw new RunError(409, `${basename(dir)} is on the run branch ${g.branch}. Switch to your branch first.`);
       const snap = readTarget(dir);
-      const lock = snap.lock;
       if (!lock) throw new RunError(409, `${basename(dir)} is not dressed.`);
       const full = planUndress(snap);
       if (full.blockers.length) throw new RunError(409, full.blockers[0]!);
@@ -508,6 +533,31 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       }
       const kept = p.steps.filter((s) => s.action === 'keep').length;
       return { ok: true, text: `Removed ${lock.harness.name} from ${basename(dir)}${kept ? `; ${plural(kept, 'file')} you edited stayed` : ''}.` };
+    } finally {
+      release();
+    }
+  }
+
+  /** Commit or stash the uncommitted `paths` (strings git reports as uncommitted; all of them when none are sent). */
+  function saveChanges(dir: string, g: GitInfo, action: 'commit' | 'stash', want: unknown): { ok: true; text: string } {
+    if (want !== undefined && (!Array.isArray(want) || want.some((p) => typeof p !== 'string'))) throw new RunError(400, 'Send the paths as a list.');
+    const asked = (want as string[] | undefined) ?? g.dirty;
+    const paths = g.dirty.filter((p) => asked.includes(p));
+    if (!paths.length) return { ok: true, text: 'Nothing left to commit.' };
+    const release = runs.hold(dir);
+    try {
+      const names = listed(paths);
+      if (action === 'commit') {
+        const r = commitPaths(dir, paths, paths.length === 1 ? `Add ${paths[0]}` : `Commit ${paths.length} files before a run`);
+        if (r.code !== 0) {
+          const who = /user\.(name|email)|tell me who you are|identity/i.test(r.stderr + r.stdout);
+          throw Object.assign(new RunError(409, who ? 'git does not know who you are. Set `git config user.name` and `user.email`, then try again.' : 'git commit failed.'), { output: (r.stderr || r.stdout).trim() });
+        }
+        return { ok: true, text: `Committed ${names} on ${g.branch ?? 'the branch'}.` };
+      }
+      const r = git(dir, ['stash', 'push', '--include-untracked', '-m', 'Set aside by FlowBench before a run', '--', ...paths]);
+      if (r.code !== 0) throw Object.assign(new RunError(409, 'git stash failed.'), { output: (r.stderr || r.stdout).trim() });
+      return { ok: true, text: `Set aside ${names}. \`git stash pop\` brings ${paths.length === 1 ? 'it' : 'them'} back.` };
     } finally {
       release();
     }

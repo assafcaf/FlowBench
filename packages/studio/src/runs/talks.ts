@@ -294,6 +294,7 @@ export function createTalks(d: TalkDeps) {
           prompt,
           ...(t.sessionId && t.sessionKey ? { resume: { sessionId: t.sessionId, key: t.sessionKey } } : {}),
           ...(agent.runMeta ? { sessionMeta: agent.runMeta() } : {}),
+          ...(agent.runEnv ? { env: agent.runEnv } : {}),
           permissions: 'reads',
           emit,
           turnId: randomBytes(4).toString('hex'),

@@ -63,7 +63,9 @@ library skills, permissions, MCP servers, scripts, rules, artifacts, the manifes
 section, no block in CLAUDE.md or AGENTS.md. Every word an agent reads is the workflow's (its agent
 file and the step's brief, `packages/core/src/compile/brief.ts`) or the person's. Whether a step is
 done, asks or is stuck comes from the session (its stop reason), the files it wrote and the checks
-the engine runs, so this holds for any ACP harness. A run started in a terminal goes through the
+the engine runs, so this holds for any ACP harness. A run's agent processes also get only the tools
+the workflow gives them: each agent's `runEnv` (`packages/studio/src/agents.ts`) shuts out what the
+person's account would add, e.g. Claude Code's claude.ai connectors (`ENABLE_CLAUDEAI_MCP_SERVERS=false`). A run started in a terminal goes through the
 same engine (`flowbench run <repo> <command>`, `packages/studio/src/runs/terminal.ts`).
 
 The End step no longer assumes a hosting tool: it names the run branch, the branch it is meant for

@@ -236,6 +236,7 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
       prompt: [{ type: 'text', text }],
       ...(!c.fresh && a.sessionId && a.sessionKey ? { resume: { sessionId: a.sessionId, key: a.sessionKey }, ...(a.prompt ? { freshPrompt: [{ type: 'text' as const, text: `${a.prompt}\n\n${text}` }] } : {}) } : {}),
       sessionMeta: agent.stepMeta!(c.agent),
+      ...(agent.runEnv ? { env: agent.runEnv } : {}),
       // its needs: the servers of the plugins this repo picked, in its own session only (runs/needs.ts)
       ...(a.needs?.length ? { extraServers: (init: InitializeResponse) => acpServers(toolsFor(x, a.needs!), init, agent.name) } : {}),
       permissions: 'ask',

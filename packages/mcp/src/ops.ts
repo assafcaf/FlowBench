@@ -305,7 +305,7 @@ export function setHarness(doc: WorkflowFile, o: HarnessSet): void {
 /** Kind-specific fields each block takes (besides id, kind, name, description). */
 export const STEP_FIELDS: Record<StepKind, readonly string[]> = {
   trigger: ['on', 'command', 'argumentHint', 'schedule', 'event', 'outputs', 'reads'],
-  agent: ['agent', 'task', 'doneWhen', 'limits', 'canAskHuman', 'peers', 'rules', 'skills', 'inputs', 'outputs', 'reads'],
+  agent: ['agent', 'task', 'doneWhen', 'limits', 'canAskHuman', 'peers', 'rules', 'skills', 'needs', 'inputs', 'outputs', 'reads'],
   script: ['script', 'args', 'writes', 'timeoutSeconds', 'inputs', 'outputs', 'reads'],
   check: ['script', 'args', 'timeoutSeconds', 'reads'],
   gate: ['question', 'decisions', 'approvers', 'inputs', 'reads'],

@@ -5,14 +5,14 @@
  */
 import { basename } from 'node:path';
 import type { Steer } from '../acp.js';
-import type { StudioEvent } from '../events.js';
 import { allLanes, diskLanes, endLanes, readOutputs } from './activity.js';
 import { EMPTY, FINISHED, INTERRUPTED, RunError, type RunManagerOptions } from './common.js';
 import { copiesOf } from './copies.js';
 import { deriveRun, isOpen } from './derive.js';
-import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
+import { parseState, readDisk, runDirOf, shellFb, type Fb, type FbResult } from './fb.js';
 import { fbAt, listNow, runManifest, withMade } from './files.js';
 import { isEmptyQuery, matchRun, number, parseQuery, readInputs, runTitle } from './history.js';
+import { stateCall, whereOf } from './state.js';
 import { runStore, type RunStore } from './store.js';
 import type { Manifest } from '@flowbench/schema';
 import type { RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
@@ -25,30 +25,17 @@ declare global {
 }
 globalThis.__flowbenchBusy ??= 0;
 
-/** A run that works now: its drive (or turn), and what waits on it. */
+/** A run the engine walks now (one drive), or an agent's turn outside a drive. */
 export interface Live {
   abort: AbortController;
   finished: Promise<void>;
-  text: string;
-  /** Something else happened since the last words (an agent worked): the next words start a new paragraph. */
-  brk?: boolean;
-  lastMessage: string;
-  /** What each agent the orchestrator started is saying, by its Agent call id. */
-  sub: Map<string, string>;
-  /** The `done` event of the turn. */
-  done?: Extract<StudioEvent, { type: 'done' }>;
   /** ACP permission id → item id. */
   acp: Map<string, string>;
   resolvers: Map<string, (optionId: string | undefined) => void>;
-  /** An answer given while the turn was still running: the next turn's line 2. */
-  pending?: string;
-  /** Puts a message into the running turn, when the agent can take one mid-turn. */
-  steer?: Steer;
-  debounce?: ReturnType<typeof setTimeout>;
-  /** A refresh asked for by a subagent's tool call (at most one waiting). */
+  /** A refresh asked for by an agent's work (at most one waiting). */
   activity?: ReturnType<typeof setTimeout>;
-  /** An engine drive (drive.ts): what waits on the person, and each running agent's way in. */
-  engine?: EngineLive;
+  /** What waits on the person, and each running agent's way in. */
+  engine: EngineLive;
 }
 
 export interface EngineLive {
@@ -62,16 +49,12 @@ export interface EngineLive {
   again?: boolean;
 }
 
-/** A fresh `Live`; with `engine`, one for an engine drive. */
-export const newLive = (engine?: true): Live => ({
+export const newLive = (): Live => ({
   abort: new AbortController(),
   finished: Promise.resolve(),
-  text: '',
-  lastMessage: '',
-  sub: new Map(),
   acp: new Map(),
   resolvers: new Map(),
-  ...(engine ? { engine: { waits: new Map(), steers: new Map(), running: new Set() } } : {}),
+  engine: { waits: new Map(), steers: new Map(), running: new Set() },
 });
 
 export interface RunCtx {
@@ -100,6 +83,9 @@ export interface RunCtx {
   line(rid: string, l: Omit<TranscriptLine, 'at'>): void;
   refresh(rid: string): Promise<RunView>;
   backfill(r: RunRecord, m: Manifest | undefined): void;
+  /** A run-state command (state.ts) in-process, as fb.sh would answer it when called in `at`; for
+   *  a run, in its checkout, with its run folder in the repo it started in. */
+  state(at: string | RunRecord, args: string[], stdin?: string): Promise<FbResult>;
 }
 
 export function createRunCtx(o: RunManagerOptions): RunCtx {
@@ -177,9 +163,11 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
     return next;
   }
 
+  const state = (at: string | RunRecord, args: string[], stdin?: string) => stateCall(typeof at === 'string' ? whereOf(at) : whereOf(fbAt(at), at.folder), args, stdin);
+
   async function doRefresh(rid: string): Promise<RunView> {
     const first = rec(rid);
-    const st = await fb(fbAt(first), ['state', first.runId]);
+    const st = await state(first, ['state', first.runId]);
     const r = rec(rid); // after the await: answers given meanwhile are in it
     const m = runManifest(r) ?? EMPTY;
     const fbState = parseState(st.code === 0 ? st.stdout : '');
@@ -224,7 +212,7 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
     const le = lastEvent.get(rid);
     const steps = withMade(r, d.steps);
     const copies = copiesOf(m, r.workflowId, disk.log, { runId: r.runId, items: (k) => listNow(r, m, k) });
-    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}), ...(lives.get(rid)?.steer || lives.get(rid)?.engine?.steers.size ? { answersNow: true } : {}) };
+    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}), ...(lives.get(rid)?.engine.steers.size ? { answersNow: true } : {}) };
     views.set(rid, view);
     // What runs inside the steps changes without the summary changing: its own event.
     const act = JSON.stringify([steps, lanes, copies]);
@@ -240,7 +228,7 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
     return view;
   }
 
-  return { o, fb, store, streams, records, lives, busy, views, lastSent, lastActivity, lastEvent, chains, asides, now, send, init, rec, save, line, refresh, backfill };
+  return { o, fb, store, streams, records, lives, busy, views, lastSent, lastActivity, lastEvent, chains, asides, now, send, init, rec, save, line, refresh, backfill, state };
 }
 
 /** Every record on disk is in the cache; true when some were not. */

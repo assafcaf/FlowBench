@@ -163,7 +163,7 @@ async function launch(ag: ReturnType<typeof fakeAgent>) {
   const d = repo();
   const root = join(TMP, `root${++n}`);
   const events: RunEvent[] = [];
-  const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), connect: ag.connect, refreshMs: 1000, streams: new Set([(e: RunEvent) => events.push(e)]), recents: configStore(root), driver: 'engine' });
+  const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), connect: ag.connect, refreshMs: 1000, streams: new Set([(e: RunEvent) => events.push(e)]), recents: configStore(root) });
   const launcher = createLauncher(runs);
   const p = launcher.plan({ project: 'p1', workflow: 'main', version: 1, doc: MINI, folder: d });
   expect(p.ok).toBe(true);

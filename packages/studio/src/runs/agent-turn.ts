@@ -41,7 +41,7 @@ export const voiceOf = (key: string, a: EngineAgent) => (a.item !== undefined &&
  */
 export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live: Live, c: AgentCall & { aside?: true }): Promise<AgentEnd> {
   const { o, lastEvent, now, rec, save, line, refresh } = ctx;
-  const el = live.engine!;
+  const el = live.engine;
   const x = rec(rid);
   const e = engineOf(x);
   const prev = e.agents[c.key];
@@ -97,7 +97,11 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
     if (!live.activity) {
       live.activity = setTimeout(() => {
         live.activity = undefined;
-        save(rec(rid));
+        try {
+          save(rec(rid));
+        } catch {
+          return; // the run was deleted meanwhile
+        }
         void refresh(rid).catch(() => undefined);
       }, 800);
     }

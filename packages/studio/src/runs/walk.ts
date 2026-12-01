@@ -13,7 +13,7 @@ import { isOpen } from './derive.js';
 import { drive } from './drive.js';
 import { adoptLegacyCopy } from './engine.js';
 import { engineIO, engineOf, milestone } from './engine-io.js';
-import { dirOf, fbAt } from './files.js';
+import { dirOf } from './files.js';
 import { pinnedDefinition, renderProtocol } from './protocol.js';
 import { newLive, type Live, type RunCtx } from './records.js';
 import type { RunRecord } from './types.js';
@@ -21,7 +21,7 @@ import type { RunRecord } from './types.js';
 export const keyOfLane = (r: RunRecord, lane: string): string | undefined => Object.entries(r.engine?.agents ?? {}).find(([, a]) => a.lane === lane)?.[0];
 
 export function createEngineDriver(ctx: RunCtx) {
-  const { o, fb, lives, asides, now, rec, save, line, refresh } = ctx;
+  const { o, fb, lives, asides, now, rec, save, line, refresh, state } = ctx;
 
   /** Start the engine's walk of `rid` (one per run). `before` runs once it may start. */
   function startDrive(rid: string, before?: (r: RunRecord) => void): Live {
@@ -33,15 +33,14 @@ export function createEngineDriver(ctx: RunCtx) {
     before?.(r);
     r.turn = { startedAt: now() };
     delete r.note;
-    delete r.pending;
     save(r);
-    const live: Live = newLive(true);
+    const live: Live = newLive();
     lives.set(rid, live);
     live.finished = runDrive(rid, agent, live).finally(() => {
       lives.delete(rid);
       globalThis.__flowbenchBusy = Math.max(0, (globalThis.__flowbenchBusy ?? 1) - 1);
       // an answer came that the walk was not waiting for: walk again
-      if (live.engine!.again && !live.abort.signal.aborted) {
+      if (live.engine.again && !live.abort.signal.aborted) {
         try {
           startDrive(rid);
         } catch {
@@ -128,10 +127,10 @@ export function createEngineDriver(ctx: RunCtx) {
     const a = x.engine?.agents[key];
     if (a) delete a.asked;
     const live = lives.get(rid);
-    const w = live?.engine?.waits.get(`ask:${key}`);
+    const w = live?.engine.waits.get(`ask:${key}`);
     if (w) {
       save(x);
-      live!.engine!.waits.delete(`ask:${key}`);
+      live!.engine.waits.delete(`ask:${key}`);
       w(text);
       return;
     }
@@ -143,13 +142,13 @@ export function createEngineDriver(ctx: RunCtx) {
   /** A gate answered on an engine run: recorded now (fb.sh gate), then the walk takes its route. */
   async function answerGate(rid: string, key: string, decision: string, comment: string | undefined): Promise<void> {
     const r = rec(rid);
-    const res = await fb(fbAt(r), ['gate', r.runId, key, decision, ...(comment ? [comment] : [])]);
+    const res = await state(r, ['gate', r.runId, key, decision, ...(comment ? [comment] : [])]);
     if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The answer could not be recorded.', res.stderr);
     line(rid, { ...milestone(['gate', r.runId, key, decision, ...(comment ? [comment] : [])]), ok: true });
     const live = lives.get(rid);
-    const w = live?.engine?.waits.get(`gate:${key}`);
+    const w = live?.engine.waits.get(`gate:${key}`);
     if (w) {
-      live!.engine!.waits.delete(`gate:${key}`);
+      live!.engine.waits.delete(`gate:${key}`);
       w(true);
       return;
     }
@@ -161,13 +160,12 @@ export function createEngineDriver(ctx: RunCtx) {
     const r = rec(rid);
     const e = engineOf(r);
     const h = e.halts[key];
-    const at = fbAt(r);
     if (h?.loop) {
-      await fb(at, ['reset-loop', r.runId, h.loop.key]);
-      const res = await fb(at, ['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]);
+      await state(r, ['reset-loop', r.runId, h.loop.key]);
+      const res = await state(r, ['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]);
       line(rid, { ...milestone(['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]), ok: res.code === 0 });
     } else {
-      const res = await fb(at, ['step', r.runId, key, 'start']);
+      const res = await state(r, ['step', r.runId, key, 'start']);
       if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The run could not be retried.', res.stderr);
     }
     const x = rec(rid);
@@ -190,13 +188,13 @@ export function createEngineDriver(ctx: RunCtx) {
     if (laneArg && !key) throw new RunError(404, 'That agent is not in this run.');
     if (!key) {
       // to "the run": the one agent that works or waits now, when there is exactly one
-      const busy = Object.entries(r.engine?.agents ?? {}).filter(([k, a]) => live?.engine?.running.has(k) || a.asked);
+      const busy = Object.entries(r.engine?.agents ?? {}).filter(([k, a]) => live?.engine.running.has(k) || a.asked);
       if (busy.length !== 1) throw new RunError(400, busy.length ? 'Several agents work now: choose who to write to.' : 'No agent works right now: choose who to write to.');
       key = busy[0]![0];
     }
     const a = r.engine!.agents[key]!;
     const by = voiceOf(key, a);
-    const steer = live?.engine?.steers.get(a.lane);
+    const steer = live?.engine.steers.get(a.lane);
     if (steer && nowArg !== true) {
       let took: 'injected' | 'idle' | 'unknown';
       try {
@@ -219,13 +217,13 @@ export function createEngineDriver(ctx: RunCtx) {
       answerAgent(rid, key, text);
       return 'sent';
     }
-    if (live?.engine?.running.has(key)) throw new RunError(409, `${by} is in the middle of a turn and cannot take a message now. Try again in a moment.`);
+    if (live?.engine.running.has(key)) throw new RunError(409, `${by} is in the middle of a turn and cannot take a message now. Try again in a moment.`);
     if (!a.sessionId || !a.sessionKey) throw new RunError(409, `${by} has no session yet.`);
     const agent = agentOf(r.agent);
     if (!agent?.stepMeta) throw new RunError(400, NEEDS_CLAUDE);
     const k = `${rid}:${key}`;
     if (asides.has(k)) throw new RunError(409, `${by} is answering your last message.`);
-    const side: Live = live ?? newLive(true);
+    const side: Live = live ?? newLive();
     const p = runAgent(ctx, rid, agent, side, { key, step: a.step, agent: a.agent, prompt: a.prompt ?? '', ...(a.item !== undefined ? { item: a.item } : {}), fresh: false, say: text, aside: true })
       .catch(() => undefined)
       .finally(() => asides.delete(k));

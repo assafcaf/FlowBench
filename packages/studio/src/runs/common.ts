@@ -13,6 +13,10 @@ import type { RunEvent } from './types.js';
 
 export const INTERRUPTED = 'Interrupted when the server stopped';
 export const NEEDS_CLAUDE = 'Running workflows needs Claude Code. Choose it on Settings · Agent.';
+/** A repo dressed before its workflow definition was dressed with it: the app cannot walk it. */
+export const NEEDS_DRESS = (name: string): string => `${name} was dressed by an older FlowBench and has no .flowbench/workflow.json, so this app cannot run it. Dress it again (start the run from the editor's Run dialog, or flowbench dress), then start the run.`;
+/** An unfinished run of the old orchestrator with no workflow definition of its own. */
+export const OLD_RUN = 'This run was started by the old orchestrator from a repo dressed before the app ran workflows itself, so it cannot go on. Restart it once the repo is dressed again, or abandon it.';
 
 export class RunError extends Error {
   constructor(
@@ -39,10 +43,10 @@ export interface LaunchMeta {
   /** Restart: the run this one starts over from scratch. */
   restartOf?: string;
   /** Continue on a new version (docs/runs-update.md): the run this one continues, and what it
-   *  does after `run-start` and before the inputs are written and the first turn starts (merge the
+   *  does after `run-start` and before the inputs are written and the first drive starts (merge the
    *  old run's branch, carry its state). A throw there removes the new run again. */
-  continues?: { rid: string; prepare: (runId: string, runDir: string) => Promise<void>; line2: string };
-  /** The workflow definition the run starts with: every turn is orchestrated from it (protocol.ts). */
+  continues?: { rid: string; prepare: (runId: string, runDir: string) => Promise<void> };
+  /** The workflow definition the run starts with: the engine walks it (protocol.ts). */
   definition?: unknown;
 }
 
@@ -77,8 +81,6 @@ export interface RunManagerOptions {
   recents?: RecentStore;
   /** Repos added in the app; absent = only readDirs. */
   repos?: RepoStore;
-  /** Who walks the workflow: the platform's engine (default) or the old orchestrator agent. Default from FLOWBENCH_DRIVER. */
-  driver?: 'engine' | 'orchestrator';
 }
 
 /** `fb.sh preflight` for one workflow: `--workflow <id>` when the manifest says which workflows use
@@ -130,6 +132,3 @@ export function branchInLog(log: LogInfo, key: string): string | undefined {
   }
   return undefined;
 }
-
-/** Runs the app walks itself (drive.ts) unless FLOWBENCH_DRIVER=orchestrator. */
-export const useEngine = (env: NodeJS.ProcessEnv = process.env): boolean => env.FLOWBENCH_DRIVER !== 'orchestrator';

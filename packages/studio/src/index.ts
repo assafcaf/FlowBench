@@ -9,7 +9,7 @@ export { configStore, DEFAULT_CONFIG, MAX_RECENT, type PanelConfig, type ConfigS
 export { bindTools, buildServer, serveMcp, MCP_NAME, READ_ONLY } from './tools-mcp.js';
 export { chatStore as savedChats, validChat, validKey, MAX_CHATS, ChatError, type SavedChat, type ChatMeta, type ChatStore } from './chats.js';
 export type { RunState, StepStatus, StepRow, AnswerOption, NeedsItem, RunSummary, RunView, TranscriptLine, RunEvent, RunRecord, WaitFile, FileListing, Talk, TalkLine, TalkAction, TalkPermission, LaunchStage, StageState, LaunchStep, LaunchPlan, DeletePlan, UpdatePlan, CarryRow } from './runs/types.js';
-export { createRunManager, agentAsks, RunError, hash6, ridOf, promptLine1, LINE2, INSTRUCTIONS, INTERRUPTED, NEEDS_CLAUDE, STEER_WORDS, AGENT_INSTRUCTIONS, useEngine, listFolder, lockHarness, runManifest, type RunManager, type RunManagerOptions, type FolderInfo, type LaunchMeta, type RecentStore, type RepoStore } from './runs/manager.js';
+export { createRunManager, RunError, hash6, ridOf, INTERRUPTED, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, STEER_WORDS, AGENT_INSTRUCTIONS, listFolder, lockHarness, runManifest, type RunManager, type RunManagerOptions, type FolderInfo, type LaunchMeta, type RecentStore, type RepoStore } from './runs/manager.js';
 export { createRepos, osPickFolder, REPO_NAME, type PickFolder, type Repos } from './runs/repos.js';
 export { createLauncher, emptySettings, launchBody, commitMessage, ownedBy, STAGES, PLAN_TTL_MS, type Launcher, type LaunchBody } from './runs/launch.js';
 export { git, gitInfo, commitPaths, type GitInfo } from './runs/git.js';

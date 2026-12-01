@@ -13,6 +13,7 @@ import type { AgentCall, AgentEnd, DriveIO } from './drive.js';
 import { parseState, readDisk, runDirOf, type FbOptions } from './fb.js';
 import { dirOf, fbAt } from './files.js';
 import { git } from './git.js';
+import { STATE_VERBS } from './state.js';
 import type { Live, RunCtx } from './records.js';
 import type { EngineRecord, NeedsItem, RunRecord, TranscriptLine } from './types.js';
 
@@ -55,15 +56,16 @@ export function instanceWorktree(ctx: RunCtx, rid: string, key: string): { dir: 
 
 /** The DriveIO of one drive of `rid`: `plan` is its run plan, `agent` runs one agent instance's turn. */
 export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, agent: (c: AgentCall) => Promise<AgentEnd>): DriveIO {
-  const { fb, now, rec, save, line, refresh } = ctx;
-  const el = live.engine!;
+  const { fb, now, rec, save, line, refresh, state } = ctx;
+  const el = live.engine;
   const r = rec(rid);
   const co = dirOf(r);
   const at = fbAt(rec(rid));
   const runDir = runDirOf(r.folder, r.runId);
-  /** The run's own voice: each fb.sh move as a line, the way the run page tells a run's story. */
+  /** One move: a state command in-process (state.ts), anything else through fb.sh; each move but
+   *  the housekeeping ones is a milestone line, the way the run page tells a run's story. */
   const call = async (args: string[], stdin?: string, opts?: FbOptions) => {
-    const res = await fb(at, args, stdin, opts);
+    const res = STATE_VERBS.has(args[0]!) ? await state(r, args, stdin) : await fb(at, args, stdin, opts);
     if (!['state', 'log', 'next-path', 'feedback'].includes(args[0]!)) line(rid, { ...milestone(args), ok: res.code === 0, ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });
     return res;
   };
@@ -74,7 +76,7 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
     signal: live.abort.signal,
     fb: call,
     state: async () => {
-      const st = await fb(at, ['state', r.runId]);
+      const st = await state(r, ['state', r.runId]);
       return parseState(st.code === 0 ? st.stdout : '');
     },
     loopTarget: (loop) => {

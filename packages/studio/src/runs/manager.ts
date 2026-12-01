@@ -6,13 +6,12 @@
  * - folders.ts: the folders a run may start in;
  * - lifecycle.ts: start, stop, resume, abandon, restart, delete;
  * - walk.ts + engine-io.ts + agent-turn.ts: the platform's engine walking a run (drive.ts);
- * - orchestrator.ts: the old LLM orchestrator driver;
+ * - state.ts: the run's state (the run folder fb.sh keeps), in-process;
  * - files.ts: a run's files.
  */
 import { createTalks } from './talks.js';
-import { agentAsks, INSTRUCTIONS, LINE2, promptLine1, createOrchestrator } from './orchestrator.js';
 import { AGENT_INSTRUCTIONS, RUN_FILES, STEER_WORDS, voiceOf } from './agent-turn.js';
-import { branchInLog, hash6, INTERRUPTED, lockHarness, NEEDS_CLAUDE, paramsFor, preflightArgs, ridOf, RunError, useEngine, type LaunchMeta, type RecentStore, type RepoStore, type RunManagerOptions } from './common.js';
+import { branchInLog, hash6, INTERRUPTED, lockHarness, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, paramsFor, preflightArgs, ridOf, RunError, type LaunchMeta, type RecentStore, type RepoStore, type RunManagerOptions } from './common.js';
 import { isOpen } from './derive.js';
 import { attemptOf, dirOf, listFolder, listNow, MAX_FILE, MAX_LIST, runFile, runManifest, runWorktree, withMade } from './files.js';
 import { createFolders } from './folders.js';
@@ -22,19 +21,16 @@ import { createEngineDriver, keyOfLane } from './walk.js';
 import type { FolderInfo, RunEvent, RunRecord, Talk, TranscriptLine, RunView } from './types.js';
 
 export type { FolderInfo, LaunchMeta, RecentStore, RepoStore, RunManagerOptions };
-export { agentAsks, AGENT_INSTRUCTIONS, attemptOf, branchInLog, dirOf, hash6, INSTRUCTIONS, INTERRUPTED, LINE2, listFolder, listNow, lockHarness, MAX_FILE, MAX_LIST, NEEDS_CLAUDE, paramsFor, preflightArgs, promptLine1, ridOf, RUN_FILES, RunError, runManifest, runWorktree, STEER_WORDS, useEngine, withMade };
+export { AGENT_INSTRUCTIONS, attemptOf, branchInLog, dirOf, hash6, INTERRUPTED, listFolder, listNow, lockHarness, MAX_FILE, MAX_LIST, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, paramsFor, preflightArgs, ridOf, RUN_FILES, RunError, runManifest, runWorktree, STEER_WORDS, withMade };
 
 export function createRunManager(o: RunManagerOptions) {
   const ctx = createRunCtx(o);
   const { fb, lives, now, init, rec, save, line, refresh, send, store, streams, asides, busy, chains } = ctx;
   const { known, folders } = createFolders(ctx);
-  const { startTurn, resumeLine } = createOrchestrator(ctx);
   const { startDrive, answerAgent, answerGate, retryHalt, messageAgent } = createEngineDriver(ctx);
-  const { hold, start, stop, resume, abandon, restart, planDelete, remove } = createLifecycle(ctx, {
+  const { hold, start, stop, resume, abandon, restart, planDelete, remove, adopt } = createLifecycle(ctx, {
     known,
     startDrive,
-    startTurn,
-    resumeLine,
     talking: (rid) => talks.list(rid).some((t) => t.working),
   });
 
@@ -79,88 +75,38 @@ export function createRunManager(o: RunManagerOptions) {
       line(rid, { kind: 'you', text: you });
       return;
     }
-    if (r.driver === 'engine') {
-      // no orchestrator: a gate is recorded and walked on, a halt retried, an agent's question answered in its own session
-      if (it.kind === 'gate') {
-        await answerGate(rid, it.key ?? '', opt.id, text || undefined);
-        mark(rec(rid));
-        line(rid, { kind: 'you', text: you });
-      } else if (it.kind === 'halt') {
-        await retryHalt(rid, it.key ?? '', text || undefined);
-        mark(rec(rid));
-        line(rid, { kind: 'you', text: you });
-      } else {
-        const key = it.lane ? keyOfLane(r, it.lane) : undefined;
-        if (!key) throw new RunError(409, 'That question is no longer open.');
-        mark(r);
-        const a = r.engine!.agents[key]!;
-        line(rid, { kind: 'you', text, lane: a.lane, by: voiceOf(key, a) });
-        answerAgent(rid, key, text);
-      }
-      await refresh(rid);
-      return;
-    }
-    const line2 =
-      it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '', text || undefined) : it.lane && it.asks ? LINE2.agentReply(it.asks, it.question, text) : LINE2.reply(text);
-    const live = lives.get(rid);
-    if (live) {
-      // The turn that asked is still ending: the answer goes with the next turn, and stays in the
-      // record until a turn carries it (so a failed start does not lose it).
-      live.pending = line2;
-      r.pending = line2;
+    adopt(rid);
+    // a gate is recorded and walked on, a halt retried, an agent's question answered in its own session
+    if (it.kind === 'gate') {
+      await answerGate(rid, it.key ?? '', opt.id, text || undefined);
+      mark(rec(rid));
+      line(rid, { kind: 'you', text: you });
+    } else if (it.kind === 'halt') {
+      await retryHalt(rid, it.key ?? '', text || undefined);
+      mark(rec(rid));
+      line(rid, { kind: 'you', text: you });
+    } else {
+      const key = it.lane ? keyOfLane(r, it.lane) : undefined;
+      if (!key) throw new RunError(409, 'That question is no longer open.');
       mark(r);
-    } else startTurn(rid, line2, mark);
-    line(rid, { kind: 'you', text: you });
+      const a = r.engine!.agents[key]!;
+      line(rid, { kind: 'you', text, lane: a.lane, by: voiceOf(key, a) });
+      answerAgent(rid, key, text);
+    }
     await refresh(rid);
   }
 
   /**
-   * A message from the person to the run's orchestrator session, at any time. Idle (needs you,
-   * stopped): it starts a turn now. Working: it goes into the running turn when the agent takes a
-   * message mid-turn (the orchestrator answers, then carries on: `delivered`); otherwise it goes
-   * with the next turn (kept in the record, so Stop or a restart does not lose it), or with `now`
-   * the turn is cut short and the next one carries it (the session keeps its context either way).
+   * A message from the person to one agent of the run (its lane), or to "the run": the one agent
+   * at work. It goes straight into that agent's session (walk.ts `messageAgent`).
    */
   async function message(rid: string, textArg: unknown, nowArg?: unknown, laneArg?: unknown): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> {
     const text = typeof textArg === 'string' ? textArg.trim() : '';
     if (!text) throw new RunError(400, 'Write a message.');
     const v = await refresh(rid);
     if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
-    if (rec(rid).driver === 'engine') return messageAgent(rid, text, typeof laneArg === 'string' && laneArg ? laneArg : undefined, nowArg);
-    const lane = typeof laneArg === 'string' && laneArg ? v.lanes?.find((l) => l.id === laneArg) : undefined;
-    if (typeof laneArg === 'string' && laneArg && !lane) throw new RunError(404, 'That agent is not in this run.');
-    const n = lane?.key.match(/\.(\d+)$/)?.[1];
-    const who = lane ? (n ? `${lane.who} · ${n}` : lane.who) : undefined;
-    const line2 = lane ? LINE2.messageAbout(text, who!, lane.title) : LINE2.message(text);
-    const you = who ? `To ${who}: ${text}` : text;
-    const live = lives.get(rid);
-    if (live && nowArg !== true && live.steer) {
-      try {
-        if ((await live.steer(LINE2.steer(text, who, lane?.title))) === 'injected') {
-          line(rid, { kind: 'you', text: you });
-          return 'delivered';
-        }
-      } catch {
-        /* not taken: it goes with the next turn */
-      }
-    }
-    const now2 = lives.get(rid);
-    if (now2) {
-      now2.pending = now2.pending ? `${now2.pending}\n${line2}` : line2;
-      const r = rec(rid);
-      r.pending = now2.pending; // kept: if the turn is stopped, Resume sends it
-      save(r);
-      line(rid, { kind: 'you', text: you });
-      if (nowArg === true) {
-        now2.abort.abort();
-        return 'interrupted';
-      }
-      return 'queued';
-    }
-    const r = rec(rid);
-    startTurn(rid, r.pending ? `${r.pending}\n${line2}` : line2);
-    line(rid, { kind: 'you', text: you });
-    return 'sent';
+    adopt(rid);
+    return messageAgent(rid, text, typeof laneArg === 'string' && laneArg ? laneArg : undefined, nowArg);
   }
 
   /** A file inside the run's checkout as text, or a folder inside it as a listing (design §3.4). */

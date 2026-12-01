@@ -237,7 +237,7 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     const root = join(TMP, `root${Math.random().toString(36).slice(2, 8)}`);
     const prompts: string[] = [];
     const sessions: string[] = [];
-    const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(), connect: agent(prompts, sessions), refreshMs: 50, streams: new Set<(e: RunEvent) => void>(), recents: configStore(root), driver: 'orchestrator' });
+    const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(), connect: agent(prompts, sessions), refreshMs: 50, streams: new Set<(e: RunEvent) => void>(), recents: configStore(root) });
     const launcher = createLauncher(runs);
     const body = (doc: WorkflowFile, version: number) => ({ project: 'p1', workflow: 'main', version, doc, folder: d });
 
@@ -308,10 +308,12 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     expect(readFileSync(join(nwt, 'tea.ts'), 'utf8')).toBe('export const tea = 1;\n');
     expect(readFileSync(join(nwt, '.claude', 'agents', 'reader.md'), 'utf8')).toContain('You read the note twice.');
     expect(readFileSync(join(oldWt, '.claude', 'agents', 'reader.md'), 'utf8')).not.toContain('twice');
-    // its state: Write note done, nothing else; the old files came along
+    // its state: Write note carried done; the engine picked up at Read note (this fake reader never
+    // reports, so it halts there); the old files came along
     const nrun = join(d, '.work', 'runs', n.runId);
     expect(readFileSync(join(nrun, 'steps', 'main.write.status'), 'utf8').trim()).toBe('done');
-    expect(existsSync(join(nrun, 'steps', 'main.read.status'))).toBe(false);
+    expect(readFileSync(join(nrun, 'log.md'), 'utf8')).not.toMatch(/STEP main\.write start/);
+    expect(readFileSync(join(nrun, 'steps', 'main.read.status'), 'utf8').trim()).toBe('blocked');
     expect(existsSync(join(nrun, 'steps', 'main.ok.status'))).toBe(false);
     expect(readFileSync(join(nrun, 'note.md'), 'utf8')).toBe('Tea is good.\n');
     // the records kept in git carry under the new id; the tip names the new branch's head; a child run's own record does not
@@ -321,10 +323,9 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     expect(ref(`refs/pad/tip/${n.runId}`)).toBe(sh(nwt, 'rev-parse', 'HEAD').trim());
     expect(ref(`refs/pad/spec/${oldId}`)).toBe(blob); // the old run keeps its own
     expect(() => ref(`refs/pad/spec/${n.runId}-w1-T1`)).toThrow();
-    // a fresh session, told it continues
+    // a fresh session for the step it picks up at, never the carried one
     expect(sessions.length).toBe(2);
-    expect(prompts.at(-1)).toContain(`continues run ${oldId}`);
-    expect(prompts.at(-1)).toContain('the 1 finished step');
+    expect(prompts.filter((p) => p.startsWith(`Run ${n.runId}. Job:`)).map((p) => p.split('\n')[0])).toEqual([expect.stringMatching(/read/)]);
     // the summaries link both ways; the view draws the new run with v2's steps
     const v = await runs.view(nrid);
     expect(v.run).toMatchObject({ continues: old, version: 2 });

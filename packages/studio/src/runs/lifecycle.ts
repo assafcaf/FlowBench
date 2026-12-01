@@ -3,12 +3,11 @@
  * stop, resume, abandon, restart from scratch and delete.
  */
 import { basename } from 'node:path';
-import { fbMessage, FINISHED, lastLine, lockHarness, NEEDS_CLAUDE, preflightArgs, readManifest, ridOf, RunError, useEngine, type LaunchMeta } from './common.js';
+import { fbMessage, FINISHED, lastLine, lockHarness, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, preflightArgs, readManifest, ridOf, RunError, type LaunchMeta } from './common.js';
 import { isOpen } from './derive.js';
-import { discardNew, fbAt, runWorktree } from './files.js';
+import { discardNew, runWorktree } from './files.js';
 import { deleteOnDisk, deletePlan, keepInputs, number, readInputs, runTitle, type DeleteResult } from './history.js';
 import { dressedDefinition, pinDefinition, pinnedDefinition } from './protocol.js';
-import { LINE2 } from './orchestrator.js';
 import type { RunCtx } from './records.js';
 import type { DeletePlan, RunRecord } from './types.js';
 
@@ -16,15 +15,28 @@ export interface LifecycleDeps {
   /** Whether the folder is open to runs: its real path, else undefined. */
   known(folder: string): string | undefined;
   startDrive(rid: string): unknown;
-  startTurn(rid: string, line2: string): unknown;
-  resumeLine(r: RunRecord): string;
   /** A talk of the run is in a turn. */
   talking(rid: string): boolean;
 }
 
 export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
-  const { o, fb, records, lives, busy, views, lastSent, lastEvent, chains, asides, now, send, init, rec, save, refresh, backfill, store } = ctx;
-  const { known, startDrive, startTurn, resumeLine } = d;
+  const { o, fb, records, lives, busy, views, lastSent, lastEvent, chains, now, send, init, rec, save, line, refresh, backfill, store, state } = ctx;
+  const { known, startDrive } = d;
+
+  /**
+   * A run started by the old orchestrator agent (a record from before the app walked every run) is
+   * walked by the engine from here, from its run state and the definition it was pinned to. One
+   * started from a repo dressed before that has none: it cannot go on (Restart it after a dress).
+   */
+  function adopt(rid: string): void {
+    const r = rec(rid);
+    if (r.driver === 'engine') return;
+    if (pinnedDefinition(r.folder, r.runId) === undefined) throw new RunError(409, OLD_RUN);
+    r.driver = 'engine';
+    delete r.pending;
+    save(r);
+    line(rid, { kind: 'notice', text: 'This run was started by the old orchestrator; the app walks it from here.' });
+  }
 
   /** Hold a folder while a launch dresses and commits it, so no run starts or works in its checkout meanwhile. */
   function hold(folder: string): () => void {
@@ -44,20 +56,22 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
     const entry = m.entries.find((e) => e.command === command || e.command === `/${String(command).replace(/^\//, '')}`);
     if (!entry) throw new RunError(400, `${basename(dir)} has no command ${command}. It has ${m.entries.map((e) => e.command).join(', ') || 'none'}.`);
     const { agent, model } = o.agent();
-    if (!agent.runMeta) throw new RunError(400, NEEDS_CLAUDE);
+    if (!agent.stepMeta) throw new RunError(400, NEEDS_CLAUDE);
     const trig = m.workflows.find((w) => w.id === entry.workflow)?.steps.find((s) => s.id === entry.trigger);
     const ports = trig?.outputs ?? [];
     for (const p of ports) {
       const v = inputs?.[p.port];
       if (typeof v !== 'string' || !v.trim()) throw new RunError(400, `Write the ${p.artifact ?? p.port} first.`);
     }
+    // the workflow the engine walks: the launch's, else the one dressed into the repo, so a run started
+    // without the app's dialog (MCP, POST /runs, a restart) is walked by the app too. A repo dressed
+    // before the definition was dressed with it has none: dress it again.
+    const definition = launch.definition ?? dressedDefinition(dir);
+    if (definition === undefined) throw new RunError(409, NEEDS_DRESS(basename(dir)));
     if (!launch.held) {
       if (busy.has(dir)) throw new RunError(409, `Another run is working in ${basename(dir)}. Wait for it or stop it.`);
       busy.set(dir, '');
     }
-    // the workflow the engine walks: the launch's, else the one dressed into the repo, so a run started
-    // without the app's dialog (MCP, POST /runs, a restart) is walked by the app too
-    const definition = launch.definition ?? dressedDefinition(dir);
     let runId: string;
     let runDir = dir;
     try {
@@ -80,10 +94,10 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
           throw e;
         }
       }
-      if (definition !== undefined) pinDefinition(dir, id, definition);
+      pinDefinition(dir, id, definition);
       for (const p of ports) {
         const rel = (p.path ?? `${p.port}.md`).replaceAll('{run}', id);
-        const put = await fb(runDir, ['put', id, rel], String(inputs[p.port]));
+        const put = await state(dir, ['put', id, rel], String(inputs[p.port]));
         if (put.code !== 0) throw new RunError(409, fbMessage(put.stderr) || `Could not write ${rel}.`, put.stderr);
       }
     } finally {
@@ -110,11 +124,10 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
       inputs: keepInputs(inputs),
       ...(launch.restartOf ? { restartOf: launch.restartOf } : {}),
       ...(launch.continues ? { continues: launch.continues.rid } : {}),
+      driver: 'engine',
     };
     const title = runTitle(r.inputs);
     if (title) r.title = title;
-    // the app walks the run itself when it has the definition and the agent can run a step as a session
-    if ((o.driver ? o.driver === 'engine' : useEngine()) && definition !== undefined && agent.stepMeta) r.driver = 'engine';
     records.set(rid, r);
     number([...records.values()]);
     save(r);
@@ -124,8 +137,7 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
       save(x);
       void refresh(x.rid).catch(() => undefined);
     }
-    if (r.driver === 'engine') startDrive(rid);
-    else startTurn(rid, launch.continues?.line2 ?? LINE2.first);
+    startDrive(rid);
     return rid;
   }
 
@@ -133,23 +145,16 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
     rec(rid);
     const live = lives.get(rid);
     if (!live) throw new RunError(409, 'The run is not working.');
-    delete live.pending;
     live.abort.abort();
     await live.finished;
-    const r = rec(rid);
-    if (r.pending) {
-      r.note = 'Your message is kept: Resume sends it.';
-      save(r);
-      await refresh(rid).catch(() => undefined);
-    }
   }
 
   async function resume(rid: string): Promise<void> {
     const v = await refresh(rid);
     if (v.state === 'running' || lives.has(rid)) throw new RunError(409, 'The run is working already.');
     if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
-    if (rec(rid).driver === 'engine') startDrive(rid);
-    else startTurn(rid, resumeLine(rec(rid)));
+    adopt(rid);
+    startDrive(rid);
   }
 
   async function abandon(rid: string, reason: unknown, before?: (r: RunRecord) => void): Promise<void> {
@@ -158,11 +163,10 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
     if (!why) throw new RunError(400, 'Say why the run is abandoned.');
     const live = lives.get(rid);
     if (live) {
-      delete live.pending;
       live.abort.abort();
       await live.finished;
     }
-    const res = await fb(fbAt(r), ['abandon', r.runId, why]);
+    const res = await state(r, ['abandon', r.runId, why]);
     if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The run could not be abandoned.', res.stderr);
     const x = rec(rid);
     before?.(x);
@@ -182,7 +186,6 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
     const v = await refresh(rid);
     const live = lives.get(rid);
     if (live) {
-      delete live.pending;
       live.abort.abort();
       await live.finished;
     }
@@ -204,7 +207,7 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
     x.restartedAs = nrid;
     save(x);
     if (!FINISHED.has(v.state)) {
-      const res = await fb(x.folder, ['abandon', x.runId, `Restarted from scratch as ${rec(nrid).runId}`]);
+      const res = await state(x, ['abandon', x.runId, `Restarted from scratch as ${rec(nrid).runId}`]);
       if (res.code === 0) {
         for (const i of x.items) if (isOpen(i)) i.expired = true;
         x.endedAt = now();
@@ -219,7 +222,7 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
   /** What Delete would remove (nothing is changed). */
   function planDelete(rid: string): DeletePlan {
     const r = rec(rid);
-    const working = lives.has(rid) || busy.get(r.folder) === rid || d.talking(rid) || [...asides.keys()].some((k) => k.startsWith(`${rid}:`));
+    const working = lives.has(rid) || busy.get(r.folder) === rid || d.talking(rid) || [...ctx.asides.keys()].some((k) => k.startsWith(`${rid}:`));
     return deletePlan(r, { working, folderName: basename(r.folder) });
   }
 
@@ -258,5 +261,5 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
     return res;
   }
 
-  return { hold, start, stop, resume, abandon, restart, planDelete, remove };
+  return { hold, start, stop, resume, abandon, restart, planDelete, remove, adopt };
 }

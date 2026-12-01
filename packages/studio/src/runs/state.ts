@@ -134,13 +134,21 @@ export interface StateWhere {
   manifest: () => unknown;
 }
 
-/** The state root for a checkout (its main checkout's runs) and its harness. */
-export function whereOf(checkout: string): StateWhere {
-  let main = checkout;
-  try {
-    main = mainCheckout(checkout);
-  } catch {
-    /* not a git checkout: the folder itself, as fb.sh */
+/** Checkout → its main checkout (a checkout never moves to another repo, so it is asked once). */
+const mains = new Map<string, string>();
+
+/** The state root for a checkout (its main checkout's runs) and its harness. `main`, when the
+ *  caller knows it (a run's record names the repo it started in), saves asking git. */
+export function whereOf(checkout: string, main0?: string): StateWhere {
+  let main = main0 ?? mains.get(checkout);
+  if (main === undefined) {
+    try {
+      main = mainCheckout(checkout);
+    } catch {
+      main = checkout; // not a git checkout: the folder itself, as fb.sh
+    }
+    // only a git answer is kept: a folder that becomes a repo later is asked again
+    if (main !== checkout || existsSync(join(checkout, '.git'))) mains.set(checkout, main);
   }
   let m: unknown;
   let read = false;

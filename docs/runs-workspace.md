@@ -5,7 +5,7 @@ then three columns. assaf approved the layout on 2026-12-01 (option A with more 
 run's own graph, every step kind, subagents at any depth, later steps folded).
 
 ```
-┌ header: state · branch · version · times          Talk · Files · Stop · ⋯ ┐
+┌ header: state · branch · version · times                 Files · Stop · ⋯ ┐
 ├ band: Run › Build [Copy 2 of 5 ▾]          ✓ 2 done · Implement running   ┤
 │   ▷──◉──◇──◉──⊞──[ Later steps · 1 needs your approval ]                  │
 ├ steps & agents ─┬ the selection ──────────────────┬ its status ───────────┤
@@ -33,15 +33,22 @@ run's own graph, every step kind, subagents at any depth, later steps folded).
   agent step, its agents; under an agent, the agents it started, at any depth (`laneTree`). With
   four or more siblings, finished ones fold: "researcher ×20 · 1 failed" when all are done, "+3
   done" while others work. A failed one stays in view while siblings work; the selected agent and
-  its parents never fold. Side talks list at the bottom.
+  its parents never fold. A nested workflow's steps sit under it in the same list (under each copy
+  when it runs once per item), open while the work or your selection is inside, a caret otherwise.
+  Pressing it, or its tile in the band, goes straight inside and selects its step at work: there is
+  no page in between. Questions you asked (Ask) list at the bottom.
 - **The selection** (middle): an agent's conversation; a script's command and output (read again
-  while it runs); a gate's question and answers; a trigger's input; an end's result; a nested
-  workflow's summary with Open. Requests that belong elsewhere show as one line each at the top.
+  while it runs); a gate's question and answers; a trigger's input; an end's result; an Ask
+  conversation. Requests that belong elsewhere show as one line each at the top.
 - **Status** (right): the step's kind and state, how long it worked and how long it waited on you,
   tries, tests so far, the command, who decides, files it produces (with states), checks (rule
   proofs and the steps that judge it), who works here (direct, then per level below), and next.
-- **One message box** naming the recipient ("To: spec-writer"). A script can't be talked to: the
-  box goes to the run. An agent another agent started is view only, with "Message <parent>".
+- **One message box** with two ways to talk: **To: <who>** (the selected agent, or the run) and
+  **Ask**, a side question with its own context that knows the run, reads its files and never
+  interrupts it (it replaces the old Talk panel). Ask shows its conversation in the middle like an
+  agent's; "To: …" goes back. "Talk about this" on a request opens an Ask about it. A script can't
+  be talked to: the box goes to the run. An agent another agent started is view only, with
+  "Message <parent>" and Ask. A finished run keeps Ask.
 
 A run whose version is no longer kept in this browser keeps the earlier step list and transcript.
 

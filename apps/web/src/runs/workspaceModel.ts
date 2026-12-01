@@ -225,8 +225,8 @@ export function itemsOf(s: Scope, id: Slug): NeedsItem[] {
 }
 
 /** The step to select first: what needs you, else what works, else the last that ended. */
-export function defaultStep(s: Scope): Slug | undefined {
-  const order = stepsInOrder(s);
+export function defaultStep(s: Scope, notWorkflows = false): Slug | undefined {
+  const order = stepsInOrder(s).filter((x) => !notWorkflows || x.kind !== 'workflow');
   const by = (st: BlockState) => order.find((x) => s.states.get(x.id)?.state === st)?.id;
   const ended = order.filter((x) => x.kind !== 'trigger' && s.states.get(x.id)?.state !== 'idle');
   return by('needs-you') ?? by('failed') ?? by('running') ?? by('blocked') ?? by('stopped') ?? ended.at(-1)?.id ?? order[0]?.id;
@@ -295,6 +295,22 @@ export function activePath(doc: WorkflowFile, root: Workflow, run: RunView): Lev
     const st = id ? s.states.get(id)?.state : undefined;
     if (step?.kind !== 'workflow' || (st !== 'running' && st !== 'needs-you')) break;
     path.push({ block: step.id });
+  }
+  return path;
+}
+
+/**
+ * Where a press on a nested workflow lands: inside it, and on down while the step that would be
+ * selected there is itself a nested workflow that started (a finished one shows its last step).
+ */
+export function settlePath(doc: WorkflowFile, root: Workflow, run: RunView, start: Level[]): Level[] {
+  let path = scopeAt(doc, root, run, start).path;
+  for (let i = 0; i < 6; i++) {
+    const s = scopeAt(doc, root, run, path);
+    const id = defaultStep(s);
+    const step = s.wf.steps.find((x) => x.id === id);
+    if (step?.kind !== 'workflow' || (s.states.get(step.id)?.state ?? 'idle') === 'idle') break;
+    path = scopeAt(doc, root, run, [...path, { block: step.id }]).path;
   }
   return path;
 }

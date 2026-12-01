@@ -368,3 +368,5 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
     </aside>
   );
 }
+
+export { Lines as TalkLines, Permission as TalkAsks };

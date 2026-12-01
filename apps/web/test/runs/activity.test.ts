@@ -77,6 +77,15 @@ describe('the transcript, one voice at a time', () => {
     ]);
     expect(voiceName(a2)).toBe('developer · 2');
   });
+  it("an agent the app's engine runs (lane e-<key>) is a voice too, never an agent from an earlier try", () => {
+    const e1 = lane({ id: 'e-main.list', key: 'main.list', state: 'done' });
+    const e2 = lane({ id: 'e-one.2.write', key: 'one.2.write', copy: '2', state: 'done' });
+    expect(voicesOf([{ lane: 'e-main.list' }, { lane: 'e-one.2.write' }], [e1, e2]).map((v) => [v.id, !!v.lane])).toEqual([
+      ['', false],
+      ['e-main.list', true],
+      ['e-one.2.write', true],
+    ]);
+  });
   it('names a lane by its agent, or by its task when the agent name says nothing', () => {
     expect(laneLabel(lane({ id: 'a-3', key: 'b.implement', title: 'Fix the parser\nmore' }))).toEqual({ name: 'developer', detail: 'Fix the parser' });
     expect(laneLabel(lane({ id: 'a-4', key: 'b.implement', who: 'general-purpose', title: 'Fix the parser' }))).toEqual({ name: 'Fix the parser', detail: 'general-purpose' });

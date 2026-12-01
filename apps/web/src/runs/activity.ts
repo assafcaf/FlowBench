@@ -82,7 +82,8 @@ export interface Voice {
 export function voicesOf(lines: Array<{ lane?: string }>, lanes: Lane[] | undefined): Voice[] {
   const count = new Map<string, number>();
   for (const l of lines) count.set(l.lane ?? '', (count.get(l.lane ?? '') ?? 0) + 1);
-  const all = (lanes ?? []).filter((l) => l.id.startsWith('a-'));
+  // agents: a native agent's lane (a-) or one the app's engine runs (e-)
+  const all = (lanes ?? []).filter((l) => l.id.startsWith('a-') || l.id.startsWith('e-'));
   const keep = new Set(all.filter((l) => count.get(l.id) || l.state === 'running' || l.state === 'waiting').map((l) => l.id));
   for (let grew = true; grew; ) {
     grew = false;

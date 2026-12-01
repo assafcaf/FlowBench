@@ -67,7 +67,7 @@ export function Activity({ lanes: all }: { lanes: Lane[] }) {
                   {l.who}
                 </span>
               )}
-              {l.id.startsWith('a-') ? (
+              {l.id.startsWith('a-') || l.id.startsWith('e-') ? (
                 <button type="button" className="fb-link x-what" onClick={() => showVoice(l.id)} title="Show its transcript">
                   {l.title ?? l.who}
                 </button>

@@ -6,7 +6,7 @@
  * several agents of one run read apart. Nothing here is fetched or stored: runs/store.ts holds it.
  */
 import type { NeedsItem, RunSummary } from './api';
-import { cardView } from './NeedsCard';
+import { cardView } from './needsModel';
 
 export interface InboxRequest {
   item: NeedsItem;

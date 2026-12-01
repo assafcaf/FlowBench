@@ -13,21 +13,22 @@ import { errorText } from '../server/http';
 import { useServerAction } from '../server/useServerAction';
 import { abandonRun, answerItem, resumeRun, stopRun, type NeedsItem, type RunView } from './api';
 import { Dialog, FileViewer } from './FileViewer';
-import { NeedsCard, needDomId } from './NeedsCard';
+import { NeedsCard } from './NeedsCard';
+import { needDomId } from './needsModel';
 import { RunGraph } from './RunGraph';
 import { DeleteDialog, RestartDialog } from './RunActions';
-import { UpdateDialog, updateOffer } from './RunUpdate';
+import { UpdateDialog } from './RunUpdate';
+import { updateOffer } from './updateModel';
 import { useVersions } from '../store/versions';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { Transcript, VOICE_EVENT } from './Transcript';
 import { OUT_WORD, pendingOf } from './outputs';
 import { settle, type RunWithVersion } from './graph';
-import { useNow } from './RunsPage';
+import { useNow } from './useNow';
 import { closeView, loadView, useRuns } from './store';
 import { RUN_STATE, agoWord, between, clock, isFinished, size } from './words';
 
-export { stepTime } from './RunGraph';
 import './runs.css';
 
 type Tab = 'transcript' | 'files';

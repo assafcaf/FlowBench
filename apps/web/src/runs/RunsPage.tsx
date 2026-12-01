@@ -14,6 +14,8 @@
  * word matched. Each row's ⋯ restarts or deletes the run.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNow } from './useNow';
+import { launchOrder, lastFolder, rowLine, workflowsOf } from './listModel';
 import { Badge, Button, EmptyState, Fold, Menu, PageHead, Segmented } from '../ui';
 import { Icon } from '../ui/Icon';
 import { runHref } from '../store/route';
@@ -23,32 +25,13 @@ import type { Slug } from '@flowbench/schema';
 import { searchRuns, type NeedsItem, type RunState, type RunSummary } from './api';
 import { composeQuery, dayGroups, rowTitle, runName, STATE_FILTERS } from './history';
 import { DeleteDialog, RestartDialog } from './RunActions';
-import { RunDialog, runBlocker } from './RunDialog';
+import { RunDialog } from './RunDialog';
+import { runBlocker } from './dialogModel';
 import { useVersions } from '../store/versions';
 import { askPermission, notificationPermission } from './notify';
 import { listOrder, loadRuns, projectRuns, useRuns } from './store';
 import { RUN_STATE, between, clock } from './words';
 import './runs.css';
-
-/** "now", ticking every `ms` (durations and "waiting" stay true without a re-fetch). */
-export function useNow(ms: number): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const h = setInterval(() => setNow(Date.now()), ms);
-    return () => clearInterval(h);
-  }, [ms]);
-  return now;
-}
-
-/** The row's one line: what it asks when it needs you, else where it is or how it ended. */
-export function rowLine(r: RunSummary, items: NeedsItem[] | undefined): string {
-  const q = items?.find((i) => !i.answered && !i.expired);
-  if (q) return `${q.step ? `${q.step}: ` : ''}${q.question.split('\n')[0]}`;
-  if (r.state === 'needs-you') return r.current ? `${r.current} needs an answer` : 'Needs an answer';
-  if (r.note && !r.restartedAs) return r.note; // "Restarted from scratch as …": the row links it already
-  if (r.state === 'running' || r.state === 'stopped') return r.current ? `At ${r.current}` : '';
-  return '';
-}
 
 type RowAct = { kind: 'restart' | 'delete'; run: RunSummary };
 
@@ -95,16 +78,6 @@ function RunRow({ r, items, now, byRid, onAct }: { r: RunSummary; items: NeedsIt
       />
     </li>
   );
-}
-
-/** The workflows the runs belong to, in the order first seen (the filter shows only with two or more). */
-export function workflowsOf(runs: RunSummary[]): Array<{ id: string; name: string }> {
-  const seen = new Map<string, string>();
-  for (const r of runs) {
-    const id = r.workflowId || r.workflow;
-    if (!seen.has(id)) seen.set(id, r.workflow);
-  }
-  return [...seen].map(([id, name]) => ({ id, name }));
 }
 
 const ALL = '*';
@@ -154,23 +127,6 @@ function useSearch(project: string | undefined, q: string, runs: RunSummary[]): 
   }, [project, q, runs]);
   return res.q === q ? res : {};
 }
-
-/** The workflows Run can start (a Trigger with a command), the ones you ran most recently first. */
-export function launchOrder<W extends { id: string }>(started: W[], runs: RunSummary[]): W[] {
-  const last = new Map<string, string>();
-  for (const r of runs) {
-    const id = r.workflowId || r.workflow;
-    if ((last.get(id) ?? '') < r.startedAt) last.set(id, r.startedAt);
-  }
-  return started
-    .map((w, i) => ({ w, i, t: last.get(w.id) ?? '' }))
-    .sort((a, b) => (a.t === b.t ? a.i - b.i : a.t < b.t ? 1 : -1))
-    .map((x) => x.w);
-}
-
-/** The repo you last ran a workflow in: the dialog starts on it (else on the project's recent one). */
-export const lastFolder = (runs: RunSummary[], workflow: string): string | undefined =>
-  runs.filter((r) => (r.workflowId || r.workflow) === workflow).sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))[0]?.folder;
 
 /**
  * Run, in the Runs page's header: the one way to start a run here (GitHub Actions' "Run workflow",

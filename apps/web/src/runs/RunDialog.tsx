@@ -5,14 +5,13 @@
  * would write to the repo, the files, the branch and the commit message are listed under the
  * stages, and the primary says what pressing it does ("Dress, commit and run"). Pressing it is the
  * confirm; the same rows then move live from the stream. A failure stops at its stage with the fix,
- * and the primary becomes Look again. The pure parts (labels, folds, row states) are exported.
+ * and the primary becomes Look again. The pure parts (labels, folds, row states) are in dialogModel.ts.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { hasErrors, resolveTargets, validate } from '@flowbench/core';
+import { resolveTargets } from '@flowbench/core';
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { Button, Fold, Segmented } from '../ui/controls';
 import { Icon } from '../ui/Icon';
-import type { IconName } from '../ui/icons';
 import { currentWorkflow, useEditor } from '../store/editor';
 import { useProjects } from '../store/projects';
 import { useVersions } from '../store/versions';
@@ -20,29 +19,14 @@ import { href, runHref } from '../store/route';
 import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
-import { isStarted } from '../shell/wfTree';
 import { Dialog } from './FileViewer';
 import { errorText } from '../server/http';
-import { addFolder, fixFolder, launch, newRepo, pickPlace, planLaunch, readFolders, removeFolder, type LaunchPlan, type LaunchStage, type LaunchStep, type RunFolder, type StageState } from './api';
+import { addFolder, fixFolder, launch, newRepo, pickPlace, planLaunch, readFolders, removeFolder, type LaunchPlan, type LaunchStep, type RunFolder } from './api';
+import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing, STAGE_WORD, STATE_SHOW } from './dialogModel';
 import { loadRuns, probeRuns, useRuns } from './store';
 import './launch.css';
 
 /* ───────── the Run button ───────── */
-
-/** Why Run cannot run now, in words (undefined: it can). Checked in this order. */
-export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: WorkflowFile }; workflow: Slug }): string | undefined {
-  if (o.offline) return 'Runs need the local app (npm run dev)';
-  if (!o.version || !wfOf(o.version.doc, o.workflow)) return 'Save a version to run it';
-  if (!isStarted(o.version.doc, o.workflow)) return 'Add a Trigger to run it';
-  if (hasErrors(validate(o.version.doc))) return `v${o.version.n} has errors. Fix them and save a version`;
-  return undefined;
-}
-
-/** The button's tooltip: what it runs (the saved version), and what a draft leaves out. */
-export const runTitle = (n: number, draftChanges: number | undefined): string =>
-  draftChanges === undefined
-    ? `Runs v${n}, the saved version`
-    : `Runs v${n}, the saved version. Your draft's ${draftChanges} change${draftChanges === 1 ? ' is' : 's are'} not in it.`;
 
 /** Run, in the workflow page's header: the primary without a draft, a plain button beside Save version with one. */
 export function RunButton({ primary }: { primary: boolean }) {
@@ -61,111 +45,6 @@ export function RunButton({ primary }: { primary: boolean }) {
       </Button>
       {open && v && !blocked ? <RunDialog version={v} workflow={workflow} draftChanges={drafting ? changes : undefined} onClose={() => setOpen(false)} /> : null}
     </>
-  );
-}
-
-/* ───────── pure parts of the dialog ───────── */
-
-/** A folder row's one state (design-2 §1.2): glyph + words, and whether it can be picked. */
-export interface FolderState {
-  icon: IconName;
-  text: string;
-  ok: boolean;
-  /** One press that clears the block: the button's label and what the server does. */
-  fix?: { label: string; action: 'switch' | 'undress' | 'init' };
-}
-
-/** "2 runs open here" when unfinished runs are in the folder; each run has its own worktree, so a new one still starts. */
-export const openNote = (f: Pick<RunFolder, 'open'>): string | undefined => (f.open ? `${f.open.count} run${f.open.count === 1 ? '' : 's'} open here` : undefined);
-
-/** The checkout is on a branch fb.sh made for a run: the dress would commit onto that run. */
-export const onRunBranch = (f: Pick<RunFolder, 'git'>): boolean => !!f.git?.branch?.startsWith('flowbench/');
-
-export function folderState(f: RunFolder, harness: { name: string; hash?: string }): FolderState {
-  if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository yet', ok: false, fix: { label: 'Make it a git repository', action: 'init' } };
-  if (onRunBranch(f))
-    return f.git.dirty
-      ? { icon: 'error', text: `On the run branch ${f.git.branch}, with uncommitted changes · fix: commit or stash them, then check out your own branch`, ok: false }
-      : { icon: 'error', text: `On the run branch ${f.git.branch} · a new run starts from your own branch`, ok: false, fix: { label: `Switch to ${f.git.base ?? 'main'}`, action: 'switch' } };
-  const h = f.harness;
-  const open = openNote(f);
-  const ok = (icon: IconName, text: string): FolderState => ({ icon, text: open ? `${text} · ${open}` : text, ok: true });
-  if (!h) return ok('add', 'Not dressed · will dress');
-  if (h.name !== harness.name)
-    return f.git?.dirty
-      ? { icon: 'error', text: `Dressed with another harness “${h.name}”, with uncommitted changes · fix: commit or stash them, or remove it on Dress`, ok: false }
-      : { icon: 'error', text: `Dressed with another harness “${h.name}”`, ok: false, fix: { label: `Remove “${h.name}”`, action: 'undress' } };
-  if (harness.hash && h.hash === harness.hash) return ok('check', 'Dressed with this harness');
-  return ok('retry', `Dressed with ${h.version} · will update`);
-}
-
-/** Why a new repository's name cannot be used (undefined: it can), as the server checks it. */
-export function repoNameProblem(name: string, taken: string[] = []): string | undefined {
-  const n = name.trim();
-  if (!n) return 'Give it a name.';
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(n) || /\.$/.test(n)) return 'Use letters, digits, dots, dashes or underscores.';
-  if (taken.some((t) => t.toLowerCase() === n.toLowerCase())) return `${n} is already in the list.`;
-  return undefined;
-}
-
-/** The settings the plan asks for that are still empty. */
-export const settingsMissing = (plan: Pick<LaunchPlan, 'settings'> | undefined, values: Record<string, string>): string[] =>
-  (plan?.settings ?? []).map((x) => x.name).filter((k) => !(values[k] ?? '').trim());
-
-/** This project's recent repos first, then the ones that can be picked, each by name. */
-export const folderOrder = (fs: RunFolder[], ok: (f: RunFolder) => boolean): RunFolder[] =>
-  [...fs].sort((a, b) => Number(!!b.recent) - Number(!!a.recent) || Number(ok(b)) - Number(ok(a)) || a.name.localeCompare(b.name));
-
-/** The primary's label says what pressing it does. */
-export function primaryLabel(plan: Pick<LaunchPlan, 'ok' | 'files' | 'commit'> | undefined): string {
-  if (!plan || !plan.ok) return 'Look again';
-  if (plan.files.length) return 'Dress, commit and run';
-  if (plan.commit) return 'Commit and run';
-  return 'Run';
-}
-
-export const ACTION_WORD: Record<LaunchPlan['files'][number]['action'], string> = { create: 'New', update: 'Changed', merge: 'Merged', delete: 'Removed' };
-
-/** The files the confirm lists: the first `max`, the rest folded under "and n more". */
-export function fileFold<T>(files: T[], max = 8): { shown: T[]; more: T[] } {
-  return files.length <= max ? { shown: files, more: [] } : { shown: files.slice(0, max), more: files.slice(max) };
-}
-
-/** The commit's paths the file list does not name (the lock, .flowbench/base/…). */
-export const commitExtra = (plan: Pick<LaunchPlan, 'files' | 'commit'>): string[] => {
-  const named = new Set(plan.files.map((f) => f.path));
-  return (plan.commit?.paths ?? []).filter((p) => !named.has(p));
-};
-
-export const STAGE_WORD: Record<LaunchStage, string> = { compile: 'Compile', check: 'Check', dress: 'Dress', commit: 'Commit', preflight: 'Preflight', start: 'Start' };
-export const STATE_SHOW: Record<StageState, { icon: IconName; word: string }> = {
-  todo: { icon: 'todo', word: 'Not yet' },
-  running: { icon: 'running', word: 'Running' },
-  done: { icon: 'check', word: 'Done' },
-  skip: { icon: 'blocked', word: 'Skipped' },
-  failed: { icon: 'error', word: 'Failed' },
-};
-
-/**
- * The rows while a launch runs: the plan's stages start over (a skip stays a skip), what the
- * stream said replaces them stage by stage, and until a stage says it runs, the first one not
- * done is the running one (launch starts at once, and no spinner goes without its stage).
- */
-export function liveSteps(plan: LaunchStep[], heard: LaunchStep[] | undefined): LaunchStep[] {
-  const by = new Map((heard ?? []).map((s) => [s.stage, s]));
-  const rows = plan.map((s) => by.get(s.stage) ?? { ...s, state: s.state === 'skip' ? ('skip' as const) : ('todo' as const) });
-  if (!rows.some((s) => s.state === 'running' || s.state === 'failed')) {
-    const i = rows.findIndex((s) => s.state === 'todo');
-    if (i >= 0) rows[i] = { ...rows[i]!, state: 'running' };
-  }
-  return rows;
-}
-
-/** The workflow's commands in the saved version: "/<namespace><command>" for each started Trigger, with its inputs. */
-export function commandsOf(doc: WorkflowFile, workflow: Slug): Array<{ command: string; name: string; inputs: Array<{ port: string; label: string }> }> {
-  const ns = doc.harness.namespace ?? '';
-  return (wfOf(doc, workflow)?.steps ?? []).flatMap((s) =>
-    s.kind === 'trigger' && s.on !== 'called' ? [{ command: `/${ns}${s.command ?? s.id}`, name: s.name, inputs: (s.outputs ?? []).map((p) => ({ port: p.name, label: p.artifact ?? p.name })) }] : [],
   );
 }
 

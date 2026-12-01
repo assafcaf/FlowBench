@@ -12,7 +12,7 @@ import { runHref } from '../store/route';
 import { editor } from '../store/editor';
 import { deleteRun, planDelete, restartRun, type DeletePlan, type RunSummary } from './api';
 import { Dialog } from './FileViewer';
-import { runName } from './history';
+import { branchWord, runName } from './history';
 import { isFinished } from './words';
 
 const toast = (t: string) => editor().getState().toast(t);
@@ -54,13 +54,6 @@ export function RestartDialog({ run, onClose }: { run: RunSummary; onClose: () =
 }
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
-
-/** What happens to one branch, in words. */
-export function branchWord(b: DeletePlan['branches'][number]): string {
-  const parts = [b.merged ? `merged into ${b.into}` : b.into ? `not merged into ${b.into}` : 'not merged', b.pushed ? 'pushed' : 'not pushed'];
-  if (b.current) parts.push('checked out');
-  return parts.join(' · ');
-}
 
 /** Delete: reads the plan, lists what goes, one box for the branches (off), then deletes. */
 export function DeleteDialog({ run, onClose, onDeleted }: { run: RunSummary; onClose: () => void; onDeleted?: () => void }) {

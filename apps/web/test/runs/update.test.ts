@@ -1,7 +1,7 @@
 /** Continue a run on a newer version (docs/runs-update.md): when the run page offers it, and which rows the dialog lists. */
 import { describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
-import { carryLines, updateOffer } from '../../src/runs/RunUpdate';
+import { carryLines, updateOffer } from '../../src/runs/updateModel';
 import type { CarryRow } from '../../src/runs/api';
 
 const doc = (ids: string[]) => ({ workflows: ids.map((id) => ({ id, name: id, steps: [], connections: [] })) }) as unknown as WorkflowFile;

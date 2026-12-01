@@ -7,12 +7,12 @@ import { href, inProject, isEditable, parseLocation, parseRoute, runHref, runsHr
 import { RUN_STATE, STEP_STATUS, duration, stepWord, triesWord } from '../../src/runs/words';
 import { createNotifier, endPlan, notifyPlan, openHref, type Where } from '../../src/runs/notify';
 import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, projectOpen, projectRuns, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
-import { SAY_WHAT, cardView, checkAnswer, pastOf } from '../../src/runs/NeedsCard';
-import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/RunsPage';
-import { stepTime } from '../../src/runs/RunPage';
+import { SAY_WHAT, cardView, checkAnswer, pastOf } from '../../src/runs/needsModel';
+import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/listModel';
+import { stepTime } from '../../src/runs/graph';
 import { atWork, messageHint, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, runVoiceName } from '../../src/runs/words';
-import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
+import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
 import { abandonRun, answerItem, launch, listFolders, messageRun, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
 import type { Talk } from '../../src/runs/api';

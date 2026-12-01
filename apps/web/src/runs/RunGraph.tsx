@@ -12,41 +12,18 @@ import { Icon } from '../ui/Icon';
 import { STEP } from '../ui/types';
 import { useVersions, versionOf } from '../store/versions';
 import type { RunView, StepRow } from './api';
-import { badgeOf, blockOfKey, blockStates, blockWord, defaultPick, progressWord, pulseOf, workflowOf, type BlockRun, type BlockState, type RowWithOutputs, type RunWithVersion } from './graph';
-import { BLOCK_STATE, between, stepWord, triesWord } from './words';
+import { badgeOf, blockOfKey, blockStates, blockTime, stepTime, blockWord, defaultPick, progressWord, pulseOf, workflowOf, type BlockRun, type BlockState, type RowWithOutputs, type RunWithVersion } from './graph';
+import { BLOCK_STATE, stepWord, triesWord } from './words';
 import { judgedBy, openPhases, phaseOfBlock, phasesOf, phaseShare, phaseState, retryWord, type Phase, type ProgressStep } from './progress';
 import { activityBadge, foldProofs, laneCounts, lanesOf, laneSays, laneTime, proofName, tallyWords, uncovered } from './activity';
 import type { Lane, Tally } from './api';
 import { TypeIcon } from '../ui/Icon';
 import { PICK_EVENT, showVoice } from './Transcript';
-import { pastOf } from './NeedsCard';
+import { pastOf } from './needsModel';
 import { missingWord, OUT_WORD, outputsOf } from './outputs';
 import { copiesWord, copyAt, copyRun, copySetOf, copyState, lastPass, runnerOf, stripRows } from './copies';
 import type { CopyPass, CopyRow, CopySet } from './api';
 
-/** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
-export function stepTime(s: StepRow, now: number): string {
-  if (!s.startedAt) return '';
-  if (s.stopped) return s.endedAt ? `ran ${between(s.startedAt, s.endedAt, now)}` : '';
-  if (s.waiting && !s.endedAt) return `waiting ${between(s.startedAt, undefined, now)}`;
-  if (s.status === 'start') return `running ${between(s.startedAt, undefined, now)}`;
-  return s.endedAt ? between(s.startedAt, s.endedAt, now) : '';
-}
-
-/** A block's time: from its first start to its last end, or "running 3 min" while it goes on. */
-export function blockTime(b: BlockRun, now: number): string {
-  const starts = b.rows.filter((r) => r.startedAt).map((r) => Date.parse(r.startedAt!));
-  if (!starts.length) return '';
-  const from = new Date(Math.min(...starts)).toISOString();
-  if (b.state === 'needs-you') return `waiting ${between(b.rows.find((r) => r.waiting)?.startedAt ?? from, undefined, now)}`;
-  if (b.state === 'running') return `running ${between(from, undefined, now)}`;
-  if (b.state === 'stopped') {
-    const ends = b.rows.filter((r) => r.endedAt).map((r) => Date.parse(r.endedAt!));
-    return ends.length ? `ran ${between(from, Math.max(...ends), now)}` : '';
-  }
-  const ends = b.rows.filter((r) => r.endedAt).map((r) => Date.parse(r.endedAt!));
-  return ends.length ? between(from, Math.max(...ends), now) : '';
-}
 
 /** The step list (narrow screens, versions no longer kept): rows open their block when they can. */
 export function Steps({ steps, now, onPick, picked }: { steps: StepRow[]; now: number; onPick?: (key: string) => void; picked?: (key: string) => boolean }) {

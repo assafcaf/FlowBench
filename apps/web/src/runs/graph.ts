@@ -12,7 +12,7 @@
 import type { Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import type { NeedsItem, RunView, StepRow } from './api';
 import type { StateWord } from './words';
-import { BLOCK_STATE } from './words';
+import { BLOCK_STATE, between } from './words';
 
 export type BlockState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skipped' | 'stopped';
 export interface BlockRun {
@@ -204,3 +204,27 @@ export function summaryParts(wf: Workflow, states: Map<Slug, BlockRun>, run: Pic
 
 /** The badge text of a block for the graph: its progress, once it has started. */
 export const badgeOf = (b: BlockRun): string | undefined => (b.progress && b.state !== 'idle' ? progressWord(b.progress) : undefined);
+
+/** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
+export function stepTime(s: StepRow, now: number): string {
+  if (!s.startedAt) return '';
+  if (s.stopped) return s.endedAt ? `ran ${between(s.startedAt, s.endedAt, now)}` : '';
+  if (s.waiting && !s.endedAt) return `waiting ${between(s.startedAt, undefined, now)}`;
+  if (s.status === 'start') return `running ${between(s.startedAt, undefined, now)}`;
+  return s.endedAt ? between(s.startedAt, s.endedAt, now) : '';
+}
+
+/** A block's time: from its first start to its last end, or "running 3 min" while it goes on. */
+export function blockTime(b: BlockRun, now: number): string {
+  const starts = b.rows.filter((r) => r.startedAt).map((r) => Date.parse(r.startedAt!));
+  if (!starts.length) return '';
+  const from = new Date(Math.min(...starts)).toISOString();
+  if (b.state === 'needs-you') return `waiting ${between(b.rows.find((r) => r.waiting)?.startedAt ?? from, undefined, now)}`;
+  if (b.state === 'running') return `running ${between(from, undefined, now)}`;
+  if (b.state === 'stopped') {
+    const ends = b.rows.filter((r) => r.endedAt).map((r) => Date.parse(r.endedAt!));
+    return ends.length ? `ran ${between(from, Math.max(...ends), now)}` : '';
+  }
+  const ends = b.rows.filter((r) => r.endedAt).map((r) => Date.parse(r.endedAt!));
+  return ends.length ? between(from, Math.max(...ends), now) : '';
+}

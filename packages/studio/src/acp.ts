@@ -40,6 +40,8 @@ export interface AcpTurn {
   prompt: ContentBlock[];
   /** A session to continue (with what it was opened with). */
   resume?: { sessionId: string; key: SessionKey };
+  /** Sent instead of `prompt` when the session could not be resumed and a new one was opened (it lacks the context `prompt` assumes). */
+  freshPrompt?: ContentBlock[];
   /** Where the flowbench tools are served for this turn; absent = no MCP servers. */
   mcpUrl?: string;
   /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
@@ -439,7 +441,8 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     emit({ type: 'session', id: sessionId!, agent: t.agent.id, ...(t.model ? { model: t.model } : {}), cwd: t.cwd, instructions: key.instructions, resumed });
 
     // Agents without a system prompt option get the instructions with the first message.
-    const given = caps.promptCapabilities?.image ? t.prompt : t.prompt.map((b): ContentBlock => (b.type === 'image' ? { type: 'text', text: '(An image was attached, but this agent does not take images.)' } : b));
+    const asked = !resumed && t.resume && t.freshPrompt ? t.freshPrompt : t.prompt;
+    const given = caps.promptCapabilities?.image ? asked : asked.map((b): ContentBlock => (b.type === 'image' ? { type: 'text', text: '(An image was attached, but this agent does not take images.)' } : b));
     const prompt: ContentBlock[] = !systemPrompt && !resumed ? [{ type: 'text', text: `<instructions>\n${t.instructions}\n</instructions>` }, ...given] : given;
     if (t.onSteer && canSteer(init)) {
       const sid = sessionId!;

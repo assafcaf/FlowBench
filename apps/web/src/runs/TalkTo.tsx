@@ -9,7 +9,7 @@ import { Icon, TypeIcon } from '../ui/Icon';
 import { useMenuKeys } from '../ui/Menu';
 import type { Talk } from './api';
 import { laneLabel, type VoiceGroup } from './activity';
-import { BLOCK_STATE, duration } from './words';
+import { BLOCK_STATE, duration, runVoiceName } from './words';
 
 export type Pick = { k: 'talk'; tid?: string } | { k: 'run'; lane: string };
 
@@ -35,6 +35,7 @@ export function TalkTo({
   title,
   sub,
   onPick,
+  engine = false,
 }: {
   current: Pick;
   talks: Talk[];
@@ -43,6 +44,8 @@ export function TalkTo({
   title: string;
   sub: string;
   onPick: (p: Pick) => void;
+  /** The app walks the run: no orchestrator; each agent below is its own session. */
+  engine?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
@@ -114,8 +117,8 @@ export function TalkTo({
           <Row
             on={isLane('')}
             icon={<TypeIcon kind={{ entity: 'workflow' }} size={16} />}
-            name="Orchestrator"
-            detail="Runs the workflow; finds the right agent for you"
+            name={runVoiceName(engine)}
+            detail={engine ? 'The steps the app ran; write to an agent below' : 'Runs the workflow; finds the right agent for you'}
             onPick={() => pick({ k: 'run', lane: '' })}
           />
           {groups.map((g) => {

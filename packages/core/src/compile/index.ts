@@ -23,6 +23,7 @@ import {
   permissionsOf,
 } from './meta.js';
 import { Model, O } from './model.js';
+import { runPlanOf, type RunPlan } from './plan.js';
 import { resolveTargets } from './targets/config.js';
 import { ADAPTERS } from './targets/index.js';
 import { emitExecShared } from './targets/shared.js';
@@ -82,4 +83,16 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   files.sort(byPath);
 
   return { ok: true, diagnostics, tree: { files, hash: treeHash(files), sourceHash: src }, manifest };
+}
+
+export { RUN_PLAN_FORMAT, PLAN_MERGE_TRIES, runPlanOf, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanTrigger, type PlanRoute, type PlanLoop, type PlanItems } from './plan.js';
+
+/** The run plan of a workflow file (plan.ts), or the diagnostics that stop it compiling. Job paths
+ *  are absolute under `jobRoot` when given, as the orchestration text the app renders per turn. */
+export function runPlan(input: unknown, opts: { jobRoot?: string; targets?: CompileOptions['targets'] } = {}): { ok: true; plan: RunPlan } | { ok: false; diagnostics: CompileResult['diagnostics'] } {
+  const parsed = parseWorkflow(input);
+  if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
+  const diagnostics = validateWorkflow(parsed.value, { targets: opts.targets });
+  if (hasErrors(diagnostics)) return { ok: false, diagnostics };
+  return { ok: true, plan: runPlanOf(new Model(parsed.value, opts.jobRoot)) };
 }

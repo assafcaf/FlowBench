@@ -38,7 +38,7 @@ import { useFollow } from '../ui/useFollow';
 import { sendsOnEnter } from './keys';
 import { TALK_MIN, useTalkWidth } from './talkWidth';
 import { loadTalk, loadView, useRuns } from './store';
-import { BLOCK_STATE, clock, isFinished, messageHint } from './words';
+import { agentHint, BLOCK_STATE, clock, isFinished, messageHint, runVoiceName } from './words';
 
 const NO_TALKS: Talk[] = [];
 const toast = (t: string) => editor().getState().toast(t);
@@ -170,6 +170,12 @@ export function parseTarget(v: string): Target {
 
 export { messageHint } from './words';
 
+/** The lane of the one agent at work or waiting on an answer, when there is exactly one. */
+export function atWork(run: Pick<RunView, 'lanes'>): string | undefined {
+  const busy = (run.lanes ?? []).filter((l) => l.state === 'running' || l.state === 'waiting');
+  return busy.length === 1 ? busy[0]!.id : undefined;
+}
+
 /** The run's transcript for one voice, read-only, the way the Transcript tab draws it. */
 function RunVoice({ run, lines, lane, onOpen }: { run: RunView; lines: TranscriptLine[]; lane: string; onOpen: (lane: string) => void }) {
   const voices = voicesOf(lines, run.lanes);
@@ -190,7 +196,9 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
   const rid = run.rid;
   const talks = useRuns((s) => (s.view?.rid === rid ? (s.view.talks ?? NO_TALKS) : NO_TALKS));
   const runLines = useRunLines(rid);
-  const fromOpen = (): Target => (open.lane !== undefined ? { k: 'run', lane: open.lane } : { k: 'talk', ...(open.tid ? { tid: open.tid } : {}), ...(open.about ? { about: open.about } : {}) });
+  const engine = run.driver === 'engine';
+  // A run the app walks has no orchestrator to write to: "the run" means the one agent at work, when there is one.
+  const fromOpen = (): Target => (open.lane !== undefined ? { k: 'run', lane: open.lane === '' && engine ? (atWork(run) ?? '') : open.lane } : { k: 'talk', ...(open.tid ? { tid: open.tid } : {}), ...(open.about ? { about: open.about } : {}) });
   const [target, setTarget] = useState<Target>(fromOpen);
   useEffect(() => {
     setTarget(fromOpen());
@@ -230,7 +238,8 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
     try {
       if (target.k === 'run') {
         const r = await messageRun(rid, t, now, target.lane || undefined);
-        toast(r === 'delivered' ? 'Sent. The run answers while it works.' : r === 'queued' ? 'Sent. The run reads it when its current turn ends.' : r === 'interrupted' ? 'Sent. The run stops its turn and reads it.' : 'Sent. The run is reading it.');
+        if (engine) toast(r === 'delivered' ? `Delivered to ${agent ?? 'the agent'} directly. It answers while it works.` : `Sent to ${agent ?? 'the agent'} directly.`);
+        else toast(r === 'delivered' ? 'Sent. The run answers while it works.' : r === 'queued' ? 'Sent. The run reads it when its current turn ends.' : r === 'interrupted' ? 'Sent. The run stops its turn and reads it.' : 'Sent. The run is reading it.');
         void loadView(rid);
       } else if (talk) await sayInTalk(rid, talk.id, t);
       else {
@@ -246,12 +255,14 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
     }
   };
 
-  const title = target.k === 'run' ? (agent ?? 'Orchestrator') : (talk?.title ?? (about ? `${about.step ?? about.key ?? 'The run'} ${about.kind === 'halt' ? 'halted' : about.kind}` : 'New talk'));
+  const title = target.k === 'run' ? (agent ?? runVoiceName(engine)) : (talk?.title ?? (about ? `${about.step ?? about.key ?? 'The run'} ${about.kind === 'halt' ? 'halted' : about.kind}` : 'New talk'));
   const sub =
     target.k === 'run'
       ? lane
         ? [laneLabel(lane).detail, BLOCK_STATE[lane.state === 'waiting' ? 'needs-you' : lane.state].word].filter(Boolean).join(' · ')
-        : 'Runs the workflow; its transcript, live'
+        : engine
+          ? 'The steps the app ran; each agent is its own session'
+          : 'Runs the workflow; its transcript, live'
       : talk
         ? `Side talk · started ${clock(talk.startedAt)}`
         : 'Side talk: its own context; it knows the run and can act on it';
@@ -277,6 +288,7 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
           current={target.k === 'run' ? target : { k: 'talk', ...(talk ? { tid: talk.id } : {}) }}
           talks={talks}
           groups={groups}
+          engine={engine}
           icon={target.k === 'run' ? <TypeIcon kind={{ entity: lane ? 'agent' : 'workflow' }} size={20} /> : <Icon name="chats" size={20} />}
           title={title}
           sub={sub}
@@ -323,12 +335,14 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
           ref={box}
           className="fb-input fb-area"
           rows={3}
-          aria-label={`Message to ${target.k === 'run' ? (agent ?? 'the orchestrator') : 'the side talk'}`}
+          aria-label={`Message to ${target.k === 'run' ? (agent ?? (engine ? 'the agent at work' : 'the orchestrator')) : 'the side talk'}`}
           value={text}
           placeholder={
             target.k === 'run'
               ? agent
-                ? `e.g. Tell ${agent} to keep the old API`
+                ? engine
+                  ? 'e.g. Keep the old API'
+                  : `e.g. Tell ${agent} to keep the old API`
                 : 'e.g. I set core.autocrlf to false, retry the build'
               : about?.kind === 'halt'
                 ? 'e.g. Why did it halt? Can you fix it?'
@@ -344,13 +358,13 @@ export function TalkPanel({ run, open, onClose }: { run: RunView; open: { tid?: 
           }}
         />
         <div className="x-acts">
-          <span className="x-hint">{target.k === 'run' ? messageHint(run.state, agent, run.answersNow) : talkHint(about)}</span>
+          <span className="x-hint">{target.k === 'run' ? (engine ? agentHint(run.state, agent, !!run.answersNow) : messageHint(run.state, agent, run.answersNow)) : talkHint(about)}</span>
           {talk?.working ? (
             <Button size="md" onClick={() => void stopTalk(rid, talk.id).catch((e) => fail(e, 'It did not stop.'))}>
               <Icon name="stop" size={14} /> Stop
             </Button>
           ) : null}
-          {target.k === 'run' && !lane && run.state === 'running' && !run.answersNow ? (
+          {target.k === 'run' && !engine && !lane && run.state === 'running' && !run.answersNow ? (
             <Button size="md" disabled={sending || !text.trim()} onClick={() => void send(true)} title="Cuts the current turn short; the work is kept">
               Send now
             </Button>

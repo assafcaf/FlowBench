@@ -5,6 +5,7 @@ export * from './validate/index.js';
 export * from './dress/index.js';
 export * from './edit/index.js';
 export { targetOf, policyOf, ownerOf, PAYLOAD_DIRS, PAYLOAD_FILES } from './dress/layout.js';
+export { runPlan, runPlanOf, RUN_PLAN_FORMAT, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanRoute, type PlanLoop, type PlanItems } from './compile/index.js';
 export { compile, resolveTargets, targetConfigs, parseTargetList, isTargetId, type ResolvedTarget } from './compile/index.js';
 export { modelFor } from './compile/targets/exec.js';
 export * from './search/index.js';

@@ -49,6 +49,43 @@ dressed text; a definition this app cannot compile does too, with a notice in th
 The End step no longer assumes a hosting tool: it names the run branch, the branch it is meant for
 and the description file, and leaves publishing to the person.
 
+## The app walks the run (no orchestrator)
+
+A run started from the app is walked by the app itself (`packages/studio/src/runs/drive.ts`), not
+by an orchestrator agent. The record says so with `driver: 'engine'`.
+
+1. **The run plan.** `runPlan(definition, {jobRoot})` (`packages/core/src/compile/plan.ts`,
+   format `flowbench.runplan/v1`) is the orchestration text as data: per workflow its stages in
+   order; per step its kind, job file, instance name, items, worktree, script/check command and
+   verdicts, gate answers and their routes (go, loop with its budget and resets, halt), nested
+   workflows and their copies, and the End's result. The app builds it from the pinned definition
+   at every drive, so the protocol is the app's, never the repo's.
+2. **The walk.** Stage by stage, steps of a stage at once. Every move is an fb.sh call (`step`,
+   `wait`, `gate`, `attempt`, `reset-loop`, `next-path`, `commit`, `integrate`, `gather`, `halt`),
+   so fb.sh stays the run's state and every reader (Activity, derive, copies, continue on a new
+   version) works unchanged. The transcript shows those calls in the run's own voice ("Run").
+3. **One session per agent step.** Each agent step (each item of a fanned-out step, each copy of a
+   dispatched nested workflow) is its own ACP session, started as that agent
+   (`_meta.claudeCode.options.agent`, with `settingSources: ['project']`), so its role, tools and
+   model come from `.claude/agents/<name>.md`. It reads its job file and ends with its REPORT line.
+4. **Talking to an agent goes straight to it.**
+   - `REPORT <me> ASK <question>` puts the question on its own card (named for the agent, `lane`
+     = its transcript). The answer goes into the same session, word for word; nothing relays it.
+   - A message to an agent that is working reaches it mid-turn (ACP `_session/steering`); it
+     answers and carries on. If the steer call fails after it may have been delivered, the app
+     says "delivery not confirmed" and never sends it twice.
+   - A message to an idle agent (the run waits on a gate, or it finished) is a turn on its own
+     session; it does not answer a gate or move the run.
+   - A message to "the run" goes to the one agent at work; with several, the person picks one.
+5. **Waiting on the person.** Gates and questions pause only their branch. When every branch
+   waits, the drive ends; an answer starts it again from fb.sh state.
+6. **Halts.** `BLOCKED`, a missing REPORT after one reminder, an exhausted loop or a failed
+   integrate halt the run on the step. Retry gives an exhausted loop a fresh budget, or runs the
+   step again in its own session with the person's note.
+
+`FLOWBENCH_DRIVER=orchestrator` (or `createRunManager({driver: 'orchestrator'})`) keeps the old
+orchestrator agent for new runs; runs started that way stay so.
+
 ## Next
 
-- A deterministic engine in TypeScript replaces fb.sh and the LLM orchestrator (PR 4).
+- Port the state store from fb.sh to TypeScript, then retire the orchestration prose.

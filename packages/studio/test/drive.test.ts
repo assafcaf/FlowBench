@@ -1,0 +1,260 @@
+/**
+ * The platform's run engine (drive.ts, docs/engine.md): the app walks the run plan itself, each agent step is
+ * its own session, and the person talks to that session directly. Real compiler, dresser and fb.sh
+ * in a temp git repo; the ACP agent is an in-process fake that follows a script per prompt.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { agent as agentApp, methods, type ClientApp, type ContentBlock } from '@agentclientprotocol/sdk';
+import type { WorkflowFile } from '@flowbench/schema';
+import { afterAll, describe, expect, it } from 'vitest';
+import { agentOf, configStore, createLauncher, createRunManager, realPath, STEER_WORDS, type RunEvent } from '../src/index.js';
+
+const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-drive-')));
+afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+
+/** examples/dogfood/mini.workflow.json: write a note, a person approves it (reject sends it back, twice at most). */
+const MINI = {
+  format: 'flowbench.workflow/v1',
+  harness: { name: 'mini', version: '0.1.0', description: 'Write a note and ask a person to approve it.' },
+  params: [],
+  library: {
+    agents: [{ name: 'writer', description: 'Writes a short note', system: 'You write one short note of two sentences. Nothing else.', model: 'haiku', tools: ['Read', 'Write'] }],
+    skills: [],
+    rules: [],
+    artifacts: [
+      { name: 'request', description: 'What the note is about', format: 'markdown' },
+      { name: 'note', description: 'The note', format: 'markdown', path: '.work/runs/{run}/note.md' },
+    ],
+    scripts: [],
+  },
+  workflows: [
+    {
+      id: 'main',
+      name: 'Mini',
+      description: 'Write a note and approve it.',
+      steps: [
+        { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'mini', outputs: [{ name: 'request', artifact: 'request' }] },
+        { id: 'write', kind: 'agent', name: 'Write note', agent: 'writer', task: 'Write a two-sentence note about the request.', inputs: [{ name: 'request', artifact: 'request' }], outputs: [{ name: 'note', artifact: 'note' }] },
+        { id: 'ok', kind: 'gate', name: 'Approve note', question: 'Keep this note?', inputs: [{ name: 'note', artifact: 'note' }] },
+        { id: 'done', kind: 'end', name: 'Done', result: 'success', inputs: [{ name: 'note', artifact: 'note' }] },
+      ],
+      connections: [
+        { id: 'c1', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'write', port: 'request' } },
+        { id: 'c2', kind: 'handoff', from: { step: 'write', port: 'note' }, to: { step: 'ok', port: 'note' } },
+        { id: 'c3', kind: 'handoff', from: { step: 'ok', port: 'approve' }, to: { step: 'done', port: 'note' } },
+        { id: 'c4', kind: 'loop', from: { step: 'ok', port: 'reject' }, to: { step: 'write', port: 'request' }, maxAttempts: 2 },
+      ],
+    },
+  ],
+  root: 'main',
+} as unknown as WorkflowFile;
+
+const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+let n = 0;
+function repo(): string {
+  const d = join(TMP, `repo${++n}`);
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, 'README.md'), '# A repo\n');
+  sh(d, 'init', '-q', '-b', 'main');
+  sh(d, 'config', 'user.name', 'Test');
+  sh(d, 'config', 'user.email', 'test@local');
+  sh(d, 'add', '-A');
+  sh(d, 'commit', '-q', '-m', 'init');
+  return d;
+}
+
+interface Turn {
+  session: string;
+  text: string;
+  say: (t: string) => Promise<void>;
+  /** Writes a file in the session's folder. */
+  write: (path: string, body: string) => void;
+}
+
+/** An ACP agent that takes mid-turn messages; each prompt runs the next scripted turn (default: ends with a DONE report). */
+function fakeAgent() {
+  const self = {
+    sessions: [] as Array<{ id: string; cwd: string; meta: unknown }>,
+    resumed: [] as string[],
+    prompts: [] as Array<{ session: string; text: string }>,
+    steered: [] as string[],
+    turns: [] as Array<(t: Turn) => Promise<void>>,
+    connect: undefined as never,
+  };
+  const cwdOf = new Map<string, string>();
+  let running = 0;
+  const app = agentApp({ name: 'fake-claude' })
+    .onRequest(methods.agent.initialize, () => ({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, systemPrompt: {} } }, authMethods: [], _meta: { steering: { supported: true } } }))
+    .onRequest('_session/steering' as never, ((p: unknown) => p) as never, (({ params }: { params: { prompt: Array<{ text: string }> } }) => {
+      if (!running) return { outcome: 'promptRequired', reason: 'noRunningTurn' };
+      self.steered.push(params.prompt[0]!.text);
+      return { outcome: 'injected' };
+    }) as never)
+    .onRequest(methods.agent.session.new, ({ params }) => {
+      const id = `s${self.sessions.length + 1}`;
+      self.sessions.push({ id, cwd: params.cwd, meta: params._meta });
+      cwdOf.set(id, params.cwd);
+      return { sessionId: id };
+    })
+    .onRequest(methods.agent.session.resume, ({ params }) => {
+      self.resumed.push(params.sessionId);
+      cwdOf.set(params.sessionId, params.cwd);
+      return {};
+    })
+    .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+      const text = (params.prompt as ContentBlock[]).map((b) => (b.type === 'text' ? b.text : '')).join('');
+      self.prompts.push({ session: params.sessionId, text });
+      const sessionId = params.sessionId;
+      const t: Turn = {
+        session: sessionId,
+        text,
+        say: (s) => client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: s } } }),
+        write: (path, body) => {
+          const f = join(cwdOf.get(sessionId)!, path);
+          mkdirSync(join(f, '..'), { recursive: true });
+          writeFileSync(f, body);
+        },
+      };
+      running++;
+      try {
+        const b = self.turns.shift();
+        if (b) await b(t);
+        else await t.say('Done.\nREPORT writer DONE');
+      } finally {
+        running--;
+      }
+      return { stopReason: 'end_turn' as const };
+    });
+  self.connect = ((cApp: ClientApp) => {
+    const c = cApp.connect(app);
+    return { agent: c.agent, close: () => c.close() };
+  }) as never;
+  return self;
+}
+
+const runIdOf = (prompt: string) => prompt.match(/Run (\S+)\./)![1]!;
+const until = async (f: () => boolean | Promise<boolean>, ms = 15_000) => {
+  for (let i = 0; i < ms / 20; i++) {
+    if (await f()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error('timed out');
+};
+
+async function launch(ag: ReturnType<typeof fakeAgent>) {
+  const d = repo();
+  const root = join(TMP, `root${++n}`);
+  const events: RunEvent[] = [];
+  const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), connect: ag.connect, refreshMs: 50, streams: new Set([(e: RunEvent) => events.push(e)]), recents: configStore(root), driver: 'engine' });
+  const launcher = createLauncher(runs);
+  const p = launcher.plan({ project: 'p1', workflow: 'main', version: 1, doc: MINI, folder: d });
+  expect(p.ok).toBe(true);
+  const r = await launcher.launch({ token: p.token, inputs: { request: 'A note about tea.' } });
+  expect(r).toMatchObject({ ok: true });
+  return { runs, rid: (r as { rid: string }).rid, folder: d, events };
+}
+
+describe('the platform walks the run', { timeout: 90_000 }, () => {
+  it('an agent asks: its own card, the answer goes word for word into its session; the gate is the person\'s; reject loops back', async () => {
+    const ag = fakeAgent();
+    const writeNote = (body: string) => async (t: Turn) => {
+      t.write(`.work/runs/${runIdOf(ag.prompts.find((p) => p.session === t.session)!.text)}/note.md`, body);
+      await t.say('Wrote it.\nREPORT writer DONE');
+    };
+    ag.turns.push(async (t) => t.say('One thing first.\nREPORT writer ASK Warm or formal?'), writeNote('Tea is warm. Drink it.\n'));
+    const { runs, rid, folder } = await launch(ag);
+
+    // the writer's question is its own card, named for it, not the run's
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'question' && !i.answered));
+    let v = await runs.view(rid);
+    const q = v.run.items.find((i) => i.kind === 'question')!;
+    expect(q).toMatchObject({ asks: 'writer', question: 'Warm or formal?', lane: 'e-main.write' });
+    expect(v.run.driver).toBe('engine');
+    // one session per agent step, started as that agent (its own role, tools and model)
+    expect(ag.sessions).toHaveLength(1);
+    expect(ag.sessions[0]!.meta).toMatchObject({ claudeCode: { options: { agent: expect.stringContaining('writer') } } });
+    expect(ag.prompts[0]!.text).toContain('Job:');
+
+    await runs.answer(rid, q.id, 'reply', 'Warm');
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    // the answer went into the same session, word for word
+    expect(ag.prompts[1]).toEqual({ session: 's1', text: 'Warm' });
+    expect(ag.sessions).toHaveLength(1);
+
+    // reject: the gate sends the note back; the writer starts over in a new session
+    ag.turns.push(writeNote('Tea is good. Have some.\n'));
+    v = await runs.view(rid);
+    const g = v.run.items.find((i) => i.kind === 'gate' && !i.answered)!;
+    await runs.answer(rid, g.id, 'reject', 'Shorter, please');
+    await until(async () => (await runs.view(rid)).run.items.filter((i) => i.kind === 'gate' && !i.answered).length === 1 && ag.prompts.length === 3);
+    // (a gate asked again within the same second is a new card, not the answered one)
+    expect(ag.sessions).toHaveLength(2);
+    // the new try is told so; the reviewer's words wait in the loop's feedback, as its job file says
+    expect(ag.prompts[2]!.text).toContain('Retry 1/2 · loop main.c4');
+    const runId = runIdOf(ag.prompts[2]!.text);
+    expect(readFileSync(join(folder, '.work', 'runs', runId, 'loops', 'main.c4.feedback'), 'utf8')).toContain('Shorter, please');
+
+    const g2 = (await runs.view(rid)).run.items.find((i) => i.kind === 'gate' && !i.answered)!;
+    await runs.answer(rid, g2.id, 'approve');
+    await until(async () => (await runs.view(rid)).run.state === 'done');
+    v = await runs.view(rid);
+    // the run speaks for itself: no orchestrator turn ran, every prompt went to the writer
+    expect(ag.prompts.every((p) => !/orchestrat/i.test(p.text))).toBe(true);
+    expect(v.lines.some((l) => l.kind === 'tool' && /fb\.sh gate \S+ main\.ok approve/.test(l.text))).toBe(true);
+    await runs.idle();
+  });
+
+  it('a message to a working agent reaches it mid-turn; to an idle one it is answered in its own session', async () => {
+    const ag = fakeAgent();
+    let release!: () => void;
+    ag.turns.push(async (t) => {
+      await new Promise<void>((r) => (release = r));
+      t.write(`.work/runs/${runIdOf(t.text)}/note.md`, 'Tea.\n');
+      await t.say('REPORT writer DONE');
+    });
+    const { runs, rid } = await launch(ag);
+    await until(async () => (await runs.view(rid)).run.answersNow === true);
+    // to the run: the one agent that works takes it, at once, while it works
+    expect(await runs.message(rid, 'why tea?')).toBe('delivered');
+    expect(ag.steered).toEqual([STEER_WORDS('why tea?')]);
+    let v = await runs.view(rid);
+    expect(v.lines.find((l) => l.kind === 'you' && l.text === 'why tea?')).toMatchObject({ lane: 'e-main.write' });
+    release();
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    expect(ag.prompts).toHaveLength(1); // no extra turn: it was delivered in the one that ran
+
+    // the writer is idle now (the run waits on the gate): a message to it is a turn on its own session
+    ag.turns.push(async (t) => t.say('Because you asked for tea.'));
+    expect(await runs.message(rid, 'and why two sentences?', false, 'e-main.write')).toBe('sent');
+    await until(() => ag.prompts.length === 2);
+    await runs.idle();
+    expect(ag.prompts[1]!.session).toBe('s1');
+    expect(ag.prompts[1]!.text).toContain('and why two sentences?');
+    v = await runs.view(rid);
+    // the gate still waits: talking to an agent does not answer it
+    expect(v.run.items.some((i) => i.kind === 'gate' && !i.answered)).toBe(true);
+    expect(v.run.state).toBe('needs-you');
+  });
+
+  it('an agent that gives up halts the run on its step; Retry runs it again in its session', async () => {
+    const ag = fakeAgent();
+    ag.turns.push(async (t) => t.say('REPORT writer BLOCKED The request is empty'));
+    const { runs, rid } = await launch(ag);
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'halt' && !i.answered));
+    const h = (await runs.view(rid)).run.items.find((i) => i.kind === 'halt')!;
+    expect(h.key).toBe('main.write');
+    expect((await runs.view(rid)).run.note).toContain('The request is empty');
+    ag.turns.push(async (t) => {
+      t.write(`.work/runs/${runIdOf(ag.prompts[0]!.text)}/note.md`, 'Tea.\n');
+      await t.say('REPORT writer DONE');
+    });
+    await runs.answer(rid, h.id, 'retry', 'It is about tea');
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    expect(ag.prompts[1]!.session).toBe('s1');
+    expect(ag.prompts[1]!.text).toContain('It is about tea');
+    await runs.idle();
+  });
+});

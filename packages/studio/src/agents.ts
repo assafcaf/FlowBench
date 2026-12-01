@@ -40,6 +40,9 @@ export interface AgentSpec {
   /** `_meta` for a workflow run's orchestrator session (the harness's own settings, agents and
    *  skills apply). Only agents that can run a FlowBench orchestrator have it. */
   runMeta?: () => Record<string, unknown>;
+  /** `_meta` for one agent step of a run the app's engine drives: the session runs as that agent
+   *  of the dressed harness (its role, tools and model), with the harness's settings. */
+  stepMeta?: (agent: string) => Record<string, unknown>;
 }
 
 const require = createRequire(import.meta.url);
@@ -89,6 +92,8 @@ export const AGENTS: AgentSpec[] = [
     // A run: the dressed folder's .claude/settings.json, agents and skills, with Claude Code's own
     // tools (claude-agent-acp forwards _meta.claudeCode.options to the SDK; `tools` absent = preset).
     runMeta: () => ({ claudeCode: { options: { settingSources: ['project'] } } }),
+    // An agent step the engine starts: the main thread runs as that agent (`.claude/agents/<agent>.md`).
+    stepMeta: (agent) => ({ claudeCode: { options: { settingSources: ['project'], agent } } }),
   },
   {
     id: 'codex',

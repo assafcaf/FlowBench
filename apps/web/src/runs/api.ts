@@ -56,6 +56,7 @@ export interface RunSummary {
   runId: string; // fb.sh's id
   folder: string; // absolute
   folderName: string; // basename
+  driver?: 'engine'; // the app walks the run itself: each agent step is its own session, no orchestrator
   dir?: string; // absolute: the run's own worktree (<folder>/.work/run-wt/<runId>); absent = it works in the repo's checkout
   command: string; // "/feature"
   workflow: string; // manifest workflow name: "Feature"

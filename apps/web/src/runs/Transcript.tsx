@@ -17,7 +17,7 @@ import { loadEarlier } from './store';
 import { sendsOnEnter } from './keys';
 import { copyName, defaultVoice, foldDone, holds, kidName, kidsOf, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
 import { actionsWords, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
-import { BLOCK_STATE, between, clock, isFinished, messageHint, stepWord } from './words';
+import { agentHint, BLOCK_STATE, between, clock, isFinished, messageHint, runVoiceName, stepWord } from './words';
 
 type Steps = Array<{ key: string; name: string; kind?: string }>;
 
@@ -541,6 +541,7 @@ function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; wh
   const [sending, setSending] = useState(false);
   const [said, setSaid] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string } | undefined>();
   const finished = isFinished(run.state);
+  const engine = run.driver === 'engine';
   const send = async () => {
     const t = text.trim();
     if (!t || sending || finished) return;
@@ -549,7 +550,9 @@ function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; wh
       const r = await messageRun(run.rid, t, false, lane?.id);
       setText('');
       setSaid(
-        r === 'delivered'
+        engine
+          ? { tone: 'ok', text: r === 'delivered' ? `Delivered to ${who ?? 'the agent'} directly. It answers while it works.` : `Sent to ${who ?? 'the agent'} directly.` }
+          : r === 'delivered'
           ? { tone: 'ok', text: who ? 'Delivered. The orchestrator answers and passes it on, without stopping its work.' : 'Delivered. It answers while it works.' }
           : r === 'queued'
             ? { tone: 'wait', text: 'Waiting: it reaches the run when its current turn ends. It is kept if the run stops.' }
@@ -567,8 +570,8 @@ function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; wh
       <textarea
         className="fb-input fb-area"
         rows={2}
-        aria-label={`Message to ${who ? `${who}, through the orchestrator` : 'the orchestrator'}`}
-        placeholder={who ? `Message about ${who} (through the orchestrator)` : 'Message the run'}
+        aria-label={engine ? `Message to ${who ?? 'the agent at work'}` : `Message to ${who ? `${who}, through the orchestrator` : 'the orchestrator'}`}
+        placeholder={engine ? (who ? `Message ${who}` : 'Message the agent at work') : who ? `Message about ${who} (through the orchestrator)` : 'Message the run'}
         value={text}
         disabled={sending}
         onChange={(e) => setText(e.target.value)}
@@ -581,7 +584,7 @@ function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; wh
       />
       <div className="x-crow">
         <span className={`x-hint${said ? ` is-${said.tone}` : ''}`} role="status">
-          {said?.text ?? messageHint(run.state, who, run.answersNow, false)}
+          {said?.text ?? (engine ? agentHint(run.state, who, !!run.answersNow) : messageHint(run.state, who, run.answersNow, false))}
         </span>
         <Button type="submit" size="md" disabled={sending || !text.trim()} title="Enter sends · Shift+Enter for a new line">
           Send
@@ -654,7 +657,7 @@ export function Transcript({ lines: recent, lanes, steps = [], copies, run, olde
           <li>
             <button type="button" aria-current={cur === '' ? 'true' : undefined} className={`x-voice x-orch${cur === '' ? ' is-on' : ''}`} onClick={() => setPicked('')}>
               <TypeIcon kind={{ entity: 'workflow' }} size={14} />
-              <span className="x-vn">Orchestrator</span>
+              <span className="x-vn">{runVoiceName(run?.driver === 'engine')}</span>
             </button>
           </li>
           {groups.map((g) => (
@@ -665,7 +668,7 @@ export function Transcript({ lines: recent, lanes, steps = [], copies, run, olde
       <label className="x-pick">
         <span className="sr">Whose transcript</span>
         <select value={cur} onChange={(e) => setPicked(e.target.value)}>
-          <option value="">Orchestrator</option>
+          <option value="">{runVoiceName(run?.driver === 'engine')}</option>
           {groups.map((g) => (
             <optgroup key={g.key || 'earlier'} label={g.name}>
               {g.voices.flatMap((v) => flat(v, 0)).map(({ v, d, name }) => (

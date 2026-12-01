@@ -236,7 +236,7 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     const root = join(TMP, `root${Math.random().toString(36).slice(2, 8)}`);
     const prompts: string[] = [];
     const sessions: string[] = [];
-    const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(), connect: agent(prompts, sessions), refreshMs: 50, streams: new Set<(e: RunEvent) => void>(), recents: configStore(root) });
+    const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(), connect: agent(prompts, sessions), refreshMs: 50, streams: new Set<(e: RunEvent) => void>(), recents: configStore(root), driver: 'orchestrator' });
     const launcher = createLauncher(runs);
     const body = (doc: WorkflowFile, version: number) => ({ project: 'p1', workflow: 'main', version, doc, folder: d });
 

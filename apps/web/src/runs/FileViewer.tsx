@@ -1,5 +1,6 @@
 /** A run file, read only: Markdown rendered, other text in mono (design §4.3 Files). Also the
  *  small dialog frame the runs screens share (Start a run, Abandon). */
+import { naturally } from './present';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
@@ -48,7 +49,7 @@ export function FolderList({ files, onOpen, label }: { files: Array<{ path: stri
   if (!files.length) return <p className="x-quiet">The folder is empty.</p>;
   return (
     <ul className="fb-rfolder" aria-label={label}>
-      {files.map((f) => (
+      {[...files].sort((a, b) => naturally(a.path, b.path)).map((f) => (
         <li key={f.path}>
           <button type="button" className="fb-link" onClick={() => onOpen(f.path)} title={f.path}>
             <Icon name="file" size={14} /> {f.path.split('/').pop()}

@@ -11,7 +11,7 @@ import { copiesOf } from './copies.js';
 import { deriveRun, isOpen } from './derive.js';
 import { parseState, readDisk, runDirOf, shellFb, type Fb, type FbResult } from './fb.js';
 import { fbAt, listNow, runManifest, withMade } from './files.js';
-import { isEmptyQuery, matchRun, number, parseQuery, readInputs, runTitle } from './history.js';
+import { isEmptyQuery, matchRun, number, parseQuery, readInputs, requestOf, runTitle } from './history.js';
 import { stateCall, whereOf } from './state.js';
 import { runStore, type RunStore } from './store.js';
 import type { Manifest } from '@flowbench/schema';
@@ -126,6 +126,9 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
         for (const i of r.items) if (i.kind === 'permission' && isOpen(i)) i.expired = true;
         store.save(r);
       }
+      // Titles follow today's rule (history.ts runTitle), also for runs saved under an older one.
+      const t = runTitle(r.inputs);
+      if (t) r.title = t;
       records.set(r.rid, r);
     }
     for (const r of number([...records.values()])) store.save(r);
@@ -212,7 +215,8 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
     const le = lastEvent.get(rid);
     const steps = withMade(r, d.steps);
     const copies = copiesOf(m, r.workflowId, disk.log, { runId: r.runId, items: (k) => listNow(r, m, k) });
-    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}), ...(lives.get(rid)?.engine.steers.size ? { answersNow: true } : {}) };
+    const request = requestOf(r.inputs);
+    const view: RunView = { ...summary, ...(request ? { request } : {}), steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}), ...(lives.get(rid)?.engine.steers.size ? { answersNow: true } : {}) };
     views.set(rid, view);
     // What runs inside the steps changes without the summary changing: its own event.
     const act = JSON.stringify([steps, lanes, copies]);

@@ -7,7 +7,7 @@
  */
 import type { Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Button } from '../ui/controls';
+import { Button, Segmented } from '../ui/controls';
 import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
@@ -25,7 +25,10 @@ import { RunBand } from './RunBand';
 import './workspace.css';
 import { Frame, Lines, Story, TaskHead } from './Transcript';
 import { sendsOnEnter } from './keys';
-import { agentHint, BLOCK_STATE, between, clock, isFinished, runVoiceName, triesWord } from './words';
+import { baseName, changedFiles, doingNow, lastMessage } from './present';
+import { actionOf, actionsWords } from './readable';
+import { Markdown } from '../ui/Markdown';
+import { agentHint, BLOCK_STATE, between, clock, runEnd, isFinished, runVoiceName, triesWord } from './words';
 import {
   activePath,
   ancestors,
@@ -341,11 +344,95 @@ function StepTree(t: TreeProps) {
 
 /* ─────────── middle: the selection itself ─────────── */
 
+/** An agent's work as a report: where it got to, what it said last, what it did and changed, what
+ *  you told it. The same lines as the conversation, regrouped; nothing is asked of the agent for it. */
+function LaneReport({ lane, lines, now }: { lane: Lane; lines: TranscriptLine[]; now: number }) {
+  const last = lastMessage(lines);
+  const did = actionsWords(lines.filter((l) => l.kind === 'tool' && !l.opens).map(actionOf));
+  const yours = lines.filter((l) => l.kind === 'you');
+  return (
+    <div className="fb-lreport">
+      <LaneFoot lane={lane} lines={lines} now={now} />
+      {last ? (
+        <section aria-label="What it said last" className="x-last">
+          <Markdown text={last} />
+        </section>
+      ) : (
+        <EmptyState inline icon="chats">{lane.state === 'running' ? 'Nothing said yet.' : 'It said nothing.'}</EmptyState>
+      )}
+      {did ? (
+        <Section title="What it did">
+          <p className="x-did">{did}</p>
+        </Section>
+      ) : null}
+      {yours.length ? (
+        <Section title="What you told it">
+          <ul className="x-yours">
+            {yours.map((l, i) => (
+              <li key={i}>
+                <span className="x-at">{clock(l.at, now)}</span> {l.text}
+              </li>
+            ))}
+          </ul>
+        </Section>
+      ) : null}
+    </div>
+  );
+}
+
+/** Under an agent's words: while it works, its own plan (when its harness sends one) or what it does
+ *  now; once it ended, one result line with the files it changed. All of it read from what any ACP
+ *  harness already sends: nothing is asked of the agent for it (present.ts). */
+function LaneFoot({ lane, lines, now }: { lane: Lane; lines: TranscriptLine[]; now: number }) {
+  const doing = doingNow(lane);
+  if (doing.plan)
+    return (
+      <ol className="fb-lplan" aria-label="Its plan">
+        {doing.plan.map((e, i) => (
+          <li key={i} className={`is-${e.state}`}>
+            <Icon name={e.state === 'done' ? 'check' : e.state === 'running' ? 'running' : 'todo'} size={14} className={e.state === 'running' ? 'x-g is-pulse' : 'x-g'} />
+            <span className="sr">{e.state === 'done' ? 'Done' : e.state === 'running' ? 'Now' : 'Later'}</span>
+            {e.text}
+          </li>
+        ))}
+      </ol>
+    );
+  if (doing.now)
+    return (
+      <p className="fb-lnow">
+        <Icon name="running" size={14} className="x-g is-pulse" /> {doing.now}
+      </p>
+    );
+  if (lane.state !== 'done' && lane.state !== 'failed') return null;
+  const files = changedFiles(lines);
+  const took = lane.startedAt ? between(lane.startedAt, lane.endedAt, now) : undefined;
+  return (
+    <section className={`fb-lend is-${lane.state}`} aria-label="Result">
+      <p className="x-h">
+        <Icon name={lane.state === 'done' ? 'check' : 'error'} size={14} className="x-g" />
+        {lane.state === 'done' ? 'Finished' : 'Ended without finishing'}
+        {took ? <span className="x-t"> · {took}</span> : null}
+      </p>
+      {files.length ? (
+        <ul className="x-files" aria-label="Files it changed">
+          {files.map((f) => (
+            <li key={f} title={f}>
+              <Icon name="file" size={14} /> {baseName(f)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
 type MiddleProps = WorkspaceProps & { scope: Scope; sel: Sel; step: Step | undefined; onLane: (lane: string) => void; onSel: (s: Sel) => void; onAsk: (o: { tid?: string; item?: NeedsItem }) => void };
 
 function Middle(p: MiddleProps) {
   const { scope, sel, step, run, now } = p;
   const names = useMemo(() => new Map((run.lanes ?? []).map((l) => [l.id, voiceName(l)] as const)), [run.lanes]);
+  // An agent reads as a conversation, or as a report of it (the same lines, regrouped): your pick holds as you move.
+  const [view, setView] = useState<'chat' | 'report'>('chat');
   if ('talk' in sel) return <AskView run={run} sel={sel} talks={p.talks} onBack={() => p.onSel(sel.back ?? { voice: 'run' })} onAsked={(tid) => p.onSel({ ...sel, talk: tid })} />;
   // A request tied to no step and no agent (a permission the run asks) shows wherever you are.
   const loose = run.items.filter((i) => !i.key && !i.lane && isOpen(i));
@@ -369,8 +456,14 @@ function Middle(p: MiddleProps) {
     const own = items.filter((i) => i.lane === lane.id);
     body = (
       <>
-        <TaskHead who={[...up].reverse().concat(lane).map((x) => nameOf(x, run.lanes)).join(' › ')} step={step.name} line={lane.title} />
-        {shown.length ? <Lines lines={shown} onOpen={p.onLane} names={names} steps={run.steps} /> : <EmptyState inline icon="chats">{lane.state === 'running' ? 'Working. Nothing said yet.' : 'Nothing said.'}</EmptyState>}
+        <div className="fb-lhead">
+          <TaskHead who={[...up].reverse().concat(lane).map((x) => nameOf(x, run.lanes)).join(' › ')} step={step.name} line={lane.title} />
+          <Segmented label="Show" small value={view} onChange={setView} options={[{ value: 'chat', label: 'Conversation' }, { value: 'report', label: 'Report' }]} />
+        </div>
+        {view === 'report' ? (
+          <LaneReport lane={lane} lines={shown} now={now} />
+        ) : shown.length ? <Lines lines={shown} onOpen={p.onLane} names={names} steps={run.steps} /> : !doingNow(lane).plan && !doingNow(lane).now ? <EmptyState inline icon="chats">{lane.state === 'running' ? 'Working. Nothing said yet.' : 'Nothing said.'}</EmptyState> : null}
+        {view === 'chat' ? <LaneFoot lane={lane} lines={shown} now={now} /> : null}
         <Cards items={[...own, ...loose]} {...p} />
       </>
     );
@@ -620,7 +713,8 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
       </div>
     );
   const lane = to.kind === 'lane' ? to.lane : undefined;
-  const who = to.kind === 'lane' ? to.name : 'the agent at work';
+  // A script can't be talked to: then the box speaks to the run, and says so.
+  const who = to.kind === 'lane' ? to.name : to.why ? 'the run' : 'the agent at work';
   const send = async () => {
     const t = text.trim();
     if (!t || sending) return;
@@ -644,7 +738,7 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
           className="fb-input fb-area"
           rows={1}
           aria-label={`Message to ${who}`}
-          placeholder={to.kind === 'run' && to.why ? `${to.why} Message the run` : lane?.state === 'waiting' ? 'Answer its question' : `Message ${who}`}
+          placeholder={to.kind === 'run' && to.why ? to.why : lane?.state === 'waiting' ? 'Answer its question' : `Message ${who}`}
           value={text}
           disabled={sending}
           onChange={(e) => setText(e.target.value)}
@@ -936,7 +1030,7 @@ function RunStatus({ run, now }: { run: RunView; now: number }) {
     <aside className="fb-rstat" aria-label="The run's status">
       <p className="x-kind">Run</p>
       <h2 className="x-name">{run.title ?? run.workflow}</h2>
-      <p className="x-quiet">{`Started ${clock(run.startedAt, now)} · ${between(run.startedAt, run.endedAt, now)}`}</p>
+      <p className="x-quiet">{`Started ${clock(run.startedAt, now)} · ${between(run.startedAt, runEnd(run), now)}`}</p>
       {run.files.length ? (
         <Section title="Files">
           <p className="x-line">{run.files.length} written so far</p>

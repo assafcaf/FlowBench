@@ -398,6 +398,7 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     plans: [] as Array<Record<string, unknown>>,
     launches: [] as Array<Record<string, unknown>>,
     launchFails: 1,
+    ask: false,
     /** Side questions asked (Ask), what each asked first. */
     asked: [] as string[],
     /** 'agents': Build's Implement fans out to three agents; 'tests': its check runs the tests. */
@@ -518,7 +519,9 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
   const view = () => {
     if (st.activity) {
       const b = busy(st.activity === 'tests');
-      return { ...run(), state: 'running', open: 0, current: b.current, steps: b.steps, lanes: b.lanes, items: [], files: [] };
+      // An agent's question that ends on the answers it offers, in its own words (nothing asked of it for that shape).
+      const ask = { id: `${rid}:question:1:${ago(1)}`, rid, kind: 'question', asks: 'implementer · 2', lane: 'a-2', key: 'build.implement', step: 'Implement', question: 'Settings has no switch row yet. How should the toggle look?\n\n- **A (my suggestion)**: a switch row like Notifications - one tap, fits the page\n- **B**: a select with Light, Dark and System\n- **C**: leave it to the system setting', answers: [{ id: 'reply', label: 'Send', needsComment: true }], show: [], since: ago(1) };
+      return { ...run(), state: st.ask ? 'needs-you' : 'running', open: st.ask ? 1 : 0, current: b.current, steps: b.steps, lanes: b.lanes, items: st.ask ? [ask] : [], files: [] };
     }
     return view0();
   };
@@ -750,8 +753,25 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await tree.locator('.x-step[data-key="build.run-tests"] > .x-row').click();
       expect(await tree.locator('.x-step[data-key="build.run-tests"] .x-tag').textContent()).toBe('57%');
       expect(await stat.locator('.x-sec', { hasText: 'Tests so far' }).locator('.x-line').textContent()).toBe('236 of 412 · 2 failed · 234 passed · 176 to go');
-      expect(await to.textContent()).toBe('To: the agent at work');
+      expect(await to.textContent()).toBe('To: the run');
       await bothThemes(p, 'runs-ws-script');
+      // a question that offers answers: numbered buttons, a suggested one, and your own words
+      stub.st.activity = 'agents';
+      stub.st.ask = true;
+      await p.reload();
+      await band.waitFor();
+      await impl.locator('.x-lane', { hasText: 'implementer · 2' }).locator('.x-row').first().click();
+      const q = p.locator('.fb-rmid .fb-needs.is-question');
+      expect(await q.locator('.x-head .x-h').textContent()).toBe('implementer · 2 asks · Implement');
+      expect(await q.locator('.x-choice .x-cl').allTextContents()).toEqual(['A switch row like NotificationsSuggested', 'A select with Light, Dark and System', 'Leave it to the system setting']);
+      expect(await q.locator('textarea').count()).toBe(0);
+      await bothThemes(p, 'runs-ws-question');
+      await q.locator('.fb-btn', { hasText: 'Something else…' }).click();
+      expect(await q.locator('textarea').count()).toBe(1);
+      stub.st.ask = false;
+      stub.st.activity = 'tests';
+      await p.reload();
+      await band.waitFor();
       await p.setViewportSize({ width: 390, height: 844 });
       await p.waitForTimeout(200);
       await p.screenshot({ path: join(WEB_SHOTS, 'runs-ws-390.png'), fullPage: true });
@@ -866,7 +886,7 @@ describe.skipIf(!pw)('Runs screens', () => {
       await p.locator('.fb-inboxrow > button').click();
       const inbox = p.locator('.fb-inbox');
       await inbox.waitFor();
-      expect(await inbox.locator('.x-req .x-head').allTextContents()).toEqual(['Permission · Spec · asks implementer', 'Approve spec · asks tech-lead']);
+      expect(await inbox.locator('.x-req .x-head').allTextContents()).toEqual(['implementer asks · Spec', 'Approve spec · you decide']);
       await shot(p, 'runs-inbox');
       await inbox.locator('.x-req', { hasText: 'Approve spec' }).click();
       await p.waitForURL(/\/runs\/a1b2c3-feature-20261130-072230\/item\//);
@@ -885,7 +905,7 @@ describe.skipIf(!pw)('Runs screens', () => {
       expect(await card.locator('.x-open').allTextContents()).toEqual([' note.md']);
       // one primary on the view
       expect(await p.locator('section.fb-needs').count()).toBe(2);
-      expect(await p.locator('.fb-btn.is-primary').allTextContents()).toEqual(['Approve']);
+      expect(await p.locator('.fb-btn.is-primary').locator('.x-bl').allTextContents()).toEqual(['Approve']);
       await shot(p, 'runs-gate');
 
       // a file in the folder opens the viewer

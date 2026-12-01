@@ -46,8 +46,17 @@
 .fb-needs .x-comment .x-l, .fb-rdlg .x-l { font: var(--text-label); color: var(--fg-2); }
 .fb-runs .x-err, .fb-run .x-err, .fb-rdlg .x-err { display: flex; align-items: center; gap: var(--sp-1); margin: 0; color: var(--failed-fg); font: var(--text-caption); }
 .fb-needs .x-answers { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3) var(--sp-4); }
-.fb-needs .x-ans { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); max-width: 240px; }
-.fb-needs .x-ans .x-c { font: var(--text-caption); color: var(--fg-3); }
+.fb-needs .fb-btn.x-ans { flex-direction: column; align-items: flex-start; gap: 0; height: auto; min-height: var(--h-lg); padding-block: var(--sp-1); max-width: 260px; text-align: left; }
+.fb-needs .x-ans .x-c { font: var(--text-caption); opacity: .8; white-space: normal; }
+.fb-needs .x-note { color: var(--fg-2); }
+/* the answers a question offered in its own words: numbered rows, one tap sends */
+.fb-needs .x-choices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-needs .x-choice { display: grid; grid-template-columns: auto 1fr; column-gap: var(--sp-3); align-items: baseline; width: 100%; padding: var(--sp-2) var(--sp-3); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-md); color: var(--fg); font: var(--text-body); text-align: left; cursor: pointer; }
+.fb-needs .x-choice:hover:not(:disabled) { border-color: var(--line-strong); background: var(--bg-hover); }
+.fb-needs .x-choice .x-n { color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.fb-needs .x-choice .x-cl { font-weight: var(--fw-medium); }
+.fb-needs .x-choice .x-cd { grid-column: 2; color: var(--fg-2); font: var(--text-caption); }
+.fb-needs .x-choice .x-sug { margin-left: var(--sp-2); font: var(--text-caption); color: var(--needs-fg); font-weight: var(--fw-medium); }
 /* answered: one line, the outcome, no buttons */
 .fb-needs.is-done { flex-direction: row; align-items: center; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2); padding: var(--sp-2) var(--sp-4); box-shadow: none; font: var(--text-caption); color: var(--fg-2); }
 .fb-needs.is-done .x-g { color: var(--fg-3); }
@@ -76,6 +85,11 @@
 .fb-rlog { display: flex; flex-direction: column; gap: var(--sp-3); }
 .fb-rlog .x-line { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: var(--sp-3); align-items: baseline; }
 .fb-rlog .x-at { font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+/* the time of each line shows on hover or focus: a chat reads by its words, not its clock */
+@media (hover: hover) {
+  .fb-rlog .x-line > .x-at { opacity: 0; transition: opacity .12s; }
+  .fb-rlog .x-line:hover > .x-at, .fb-rlog .x-line:focus-within > .x-at { opacity: 1; }
+}
 .fb-rlog .x-body { min-width: 0; overflow-wrap: anywhere; }
 .fb-rlog .fb-md th, .fb-rlog .fb-md td, .fb-tlines .fb-md th, .fb-tlines .fb-md td { overflow-wrap: normal; }
 .fb-rlog .fb-md td:first-child, .fb-rlog .fb-md th, .fb-tlines .fb-md td:first-child, .fb-tlines .fb-md th { min-width: 7em; }
@@ -433,7 +447,7 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 .fb-talkto { position: relative; flex: 1; min-width: 0; }
 .fb-talkto .x-trig { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-width: 0; padding: var(--sp-1) var(--sp-2); margin-left: calc(-1 * var(--sp-2)); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); text-align: left; cursor: pointer; }
 .fb-talkto .x-trig:hover, .fb-talkto .x-trig[aria-expanded='true'] { background: var(--bg-hover); }
-.fb-talkto .x-trig:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fb-talkto .x-trig:focus-visible { outline: var(--focus-ring, 2px solid var(--accent)); outline-offset: 1px; }
 .fb-talkto .x-ti { display: inline-flex; flex: none; }
 .fb-talkto .x-tt { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .fb-talkto .x-h { font: var(--text-heading); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -622,3 +636,4 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 /* A failed call says why, under it */
 .fb-rlog .x-err { display: block; margin: 2px 0 0 20px; white-space: pre-wrap; font: var(--text-caption); font-family: var(--mono); color: var(--failed-fg); }
 .fb-talk .x-newer { position: relative; z-index: 1; align-self: center; margin: calc(-1 * (var(--h-md) + var(--sp-3))) 0 var(--sp-3); display: inline-flex; align-items: center; min-height: var(--h-md); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: 999px; background: var(--bg-raised); color: var(--fg); font: var(--text-label); box-shadow: var(--shadow-2, 0 2px 8px rgb(0 0 0 / .12)); cursor: pointer; }
+.fb-rreq { max-height: 60vh; overflow: auto; overflow-wrap: anywhere; }

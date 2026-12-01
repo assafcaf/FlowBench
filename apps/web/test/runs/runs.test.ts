@@ -269,7 +269,7 @@ describe('NeedsCard view', () => {
   it('an open gate: who asks, its answers, a comment field, the advancing one primary', () => {
     const v = cardView(gate(), now);
     expect(v.open).toBe(true);
-    expect(v.head).toBe('Approve design · asks tech-lead');
+    expect(v.head).toBe('Approve design · you decide');
     expect(v.buttons.map((b) => [b.label, b.primary])).toEqual([
       ['Approve', true],
       ['Reject', false],
@@ -334,7 +334,7 @@ describe('NeedsCard view', () => {
       ],
     });
     const v = cardView(p, now);
-    expect(v.head).toBe('Permission');
+    expect(v.head).toBe('An agent asks');
     expect(v.buttons.find((b) => b.primary)?.label).toBe('Always allow Bash(npm test:*)');
     expect(v.comment).toBe(false);
   });

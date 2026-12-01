@@ -70,6 +70,11 @@ export function duration(ms: number): string {
   return h % 24 ? `${d} d ${h % 24} h` : `${d} d`;
 }
 
+/** When a run's clock stops: its end, or for a run that stopped without one, its last sign of life
+ *  (a stopped run's time must not keep counting). Undefined while it goes on. */
+export const runEnd = (r: { state: string; endedAt?: string | undefined; lastEventAt?: string | undefined }): string | undefined =>
+  r.endedAt ?? (r.state === 'running' || r.state === 'needs-you' ? undefined : r.lastEventAt);
+
 export const between = (from: string, to: string | number | undefined, now: number): string => duration((to === undefined ? now : typeof to === 'number' ? to : Date.parse(to)) - Date.parse(from));
 
 /** A clock time, "07:42", with the day in front when it is not today ("Nov 29 07:42"). */

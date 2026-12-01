@@ -7,6 +7,7 @@
  */
 import type { TranscriptLine } from './api';
 import { stepKeyOf } from './activity';
+import { actOf } from './present';
 
 export type Tone = 'start' | 'done' | 'failed' | 'ask';
 /** One milestone a run-script call stands for. */
@@ -165,7 +166,9 @@ export function actionOf(line: TranscriptLine): Action {
   const tool = line.tool ?? '';
   const text = line.text.trim();
   const ran = /^Ran\s+/.exec(text);
-  if (ran || tool === 'Bash' || tool === 'PowerShell' || line.kind === 'milestone') {
+  // The protocol's own kind of act comes first (any ACP harness sends it); tool names are the fallback.
+  const act = line.act ? actOf(line) : undefined;
+  if (ran || act === 'run' || tool === 'Bash' || tool === 'PowerShell' || line.kind === 'milestone') {
     const cmd = ran ? text.slice(ran[0].length) : '';
     const parts = (line.kind === 'milestone' ? callsOf(line) : shellParts(cmd)).filter((w) => w[0] !== 'cd');
     const fb = parts.map(fbCall).find(Boolean);
@@ -177,6 +180,7 @@ export function actionOf(line: TranscriptLine): Action {
     return { line, kind: 'run', text: rest ? `Ran ${rest}` : 'Ran a command' };
   }
   const short = unworktree(text);
+  if (act === 'read' || act === 'edit' || act === 'search') return { line, kind: act, text: short };
   if (/^(Read|View)\b/.test(text) || tool === 'Read') return { line, kind: 'read', text: short };
   if (/^(Edit|Write|Create|Delete|Move)\b/.test(text) || /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool)) return { line, kind: 'edit', text: short };
   if (/^(Grep|Glob|Search|Find|List)\b/.test(text) || /^(Grep|Glob|LS)$/.test(tool)) return { line, kind: 'search', text: short };

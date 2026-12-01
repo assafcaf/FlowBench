@@ -64,6 +64,8 @@ function AgentCard({
             </dd>
           </>
         ) : null}
+        <dt>Runs</dt>
+        <dd>{a.runs ? `Runs workflows whose harnesses include ${a.name}, and the Assistant.` : 'The Assistant only: it cannot run workflow steps yet.'}</dd>
         <dt>Model</dt>
         <dd>
           {models?.length ? (

@@ -7,13 +7,37 @@
  *   claude  @agentclientprotocol/claude-agent-acp 0.113.0 (a dependency of this package)
  *   codex   @zed-industries/codex-acp 0.16.0 (ships a win32-x64 binary; install globally)
  *   gemini  @google/gemini-cli 0.71.1, flag --acp (install globally)
+ *   pi      pi-acp 0.0.35 + @earendil-works/pi-coding-agent 1.7.0 (install globally; 2026-12-01)
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { piTools } from '@flowbench/core';
+import type { AgentDef } from '@flowbench/schema';
 
-export type AgentId = 'claude' | 'codex' | 'gemini';
+export type AgentId = 'claude' | 'codex' | 'gemini' | 'pi';
+
+/** One agent of a workflow, as a run step starts it. */
+export interface StepAgent {
+  /** Its name in the harness (`.claude/agents/<name>.md`, `.flowbench/agents/<name>.md`). */
+  name: string;
+  /** The folder it works in. */
+  cwd: string;
+  /** Its definition, for a harness with no agent files of its own (`roleFile`): the text of `.flowbench/agents/<name>.md` and where it is. */
+  role?: { text: string; path: string };
+  /** Its Library definition in the run's workflow (its tools, workspace). */
+  def?: AgentDef;
+}
+
+/** How a run's agent step starts: the process (default `launch()`), session `_meta`, extra environment. */
+export interface StepStart {
+  launch?: AgentLaunch | null;
+  meta?: Record<string, unknown>;
+  env?: Record<string, string>;
+}
 
 export interface AgentLaunch {
   command: string;
@@ -40,9 +64,17 @@ export interface AgentSpec {
   /** `_meta` for a workflow run's orchestrator session (the harness's own settings, agents and
    *  skills apply). Only agents that can run a FlowBench orchestrator have it. */
   runMeta?: () => Record<string, unknown>;
-  /** `_meta` for one agent step of a run the app's engine drives: the session runs as that agent
-   *  of the dressed harness (its role, tools and model), with the harness's settings. */
-  stepMeta?: (agent: string) => Record<string, unknown>;
+  /** One agent step of a run the app's engine drives: the session runs as that agent of the
+   *  dressed harness, its definition being the harness's own system prompt, never a message of
+   *  ours. Agents without it cannot run workflows. */
+  step?: (a: StepAgent) => StepStart;
+  /** The harness has no agent files of its own: `step` gets the agent's definition (`role`) from the
+   *  exec layer the compiler emits for it (`.flowbench/agents/`), so the workflow must target it. */
+  roleFile?: boolean;
+  /** The workflow's target id that emits this agent's harness files (core `TargetId`). */
+  target?: string;
+  /** It takes no MCP servers in a session, so a step that needs a tool cannot run on it. */
+  noMcp?: boolean;
   /** Environment for the agent processes of a run (its steps, a talk beside it): so they get only
    *  the tools the workflow gives them, never the person's own connectors or account servers. */
   runEnv?: Record<string, string>;
@@ -96,7 +128,8 @@ export const AGENTS: AgentSpec[] = [
     // tools (claude-agent-acp forwards _meta.claudeCode.options to the SDK; `tools` absent = preset).
     runMeta: () => ({ claudeCode: { options: { settingSources: ['project'] } } }),
     // An agent step the engine starts: the main thread runs as that agent (`.claude/agents/<agent>.md`).
-    stepMeta: (agent) => ({ claudeCode: { options: { settingSources: ['project'], agent } } }),
+    step: (a) => ({ meta: { claudeCode: { options: { settingSources: ['project'], agent: a.name } } } }),
+    target: 'claude',
     // Claude Code also loads the MCP connectors of the signed-in claude.ai account (Atlassian,
     // Google Drive…): a run's agents must not reach those, only the servers the workflow binds.
     runEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' },
@@ -113,6 +146,19 @@ export const AGENTS: AgentSpec[] = [
       const p = onPath('codex-acp');
       return p ? { command: 'codex-acp', args: [], shell: win } : null;
     },
+    // A step: the agent's definition is Codex's own developer instructions (`-c developer_instructions`,
+    // Codex config), its folder is trusted so the harness's `.codex/` rules and hooks load, and
+    // FLOWBENCH_AGENT scopes those hooks to it. Started through node, never a shell, so the text
+    // reaches Codex as one argument.
+    step: (a) => {
+      const entry = npmBin('codex-acp', '@zed-industries/codex-acp', 'bin/codex-acp.js');
+      if (!entry) return { launch: null };
+      const args = [entry, '-c', `developer_instructions=${tomlString(a.role?.text ?? '')}`];
+      args.push('-c', `projects={ ${tomlString(a.cwd)} = { trust_level = "trusted" } }`);
+      return { launch: { command: process.execPath, args }, env: { FLOWBENCH_AGENT: a.name } };
+    },
+    roleFile: true,
+    target: 'codex',
   },
   {
     id: 'gemini',
@@ -127,7 +173,70 @@ export const AGENTS: AgentSpec[] = [
       return p ? { command: 'gemini', args: ['--acp'], shell: win } : null;
     },
   },
+  {
+    id: 'pi',
+    name: 'Pi',
+    vendor: 'Earendil',
+    subscription: 'the model providers you set up in Pi (an API key or a provider sign-in)',
+    login: 'pi   (then type /login, or set a provider\'s API key)',
+    apiKeyEnv: ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY', 'GEMINI_API_KEY'],
+    install: 'npm install -g pi-acp@0.0.35 @earendil-works/pi-coding-agent@1.7.0',
+    launch: () => {
+      const p = onPath('pi-acp');
+      return p && onPath('pi') ? { command: 'pi-acp', args: [], shell: win } : null;
+    },
+    // A step: pi-acp starts `pi --mode rpc`; PI_ACP_PI_COMMAND points it at a launcher that adds the
+    // agent's definition as Pi's own system prompt (`--append-system-prompt <file>`), its tools
+    // (`--tools`) and trust in the folder (`-a`, so the harness's `.pi/` guard loads). FLOWBENCH_AGENT
+    // scopes the guard's hooks to it.
+    step: (a) => {
+      const entry = npmBin('pi-acp', 'pi-acp', 'dist/index.js');
+      const pi = winCmd(onPath('pi'));
+      if (!entry || !pi) return { launch: null };
+      const args = ['-a', ...(a.role ? ['--append-system-prompt', a.role.path] : []), ...(a.def && piTools(a.def) ? ['--tools', piTools(a.def)] : [])];
+      return { launch: { command: process.execPath, args: [entry] }, env: { FLOWBENCH_AGENT: a.name, PI_ACP_PI_COMMAND: launcher(pi, args) } };
+    },
+    roleFile: true,
+    target: 'pi',
+    // Pi has no MCP: pi-acp takes the servers of session/new and gives them to nobody
+    noMcp: true,
+  },
 ];
+
+/** On Windows, npm's `.cmd` shim beside an extensionless one (`where` can list the sh shim first). */
+const winCmd = (p: string | null): string | null => (p && win && !/\.\w+$/.test(p) && existsSync(`${p}.cmd`) ? `${p}.cmd` : p);
+
+/** A TOML basic string (JSON's escapes are TOML's). */
+export const tomlString = (s: string): string => JSON.stringify(s);
+
+/**
+ * The JS entry of a globally installed npm command, so it starts through node with its arguments
+ * as given (a Windows `.cmd` shim would go through cmd.exe, which breaks a multi-line argument):
+ * the symlink's target (Unix), else `node_modules/<pkg>/<rel>` beside the shim (Windows npm).
+ */
+export function npmBin(cmd: string, pkg: string, rel: string): string | null {
+  const p = onPath(cmd);
+  if (!p) return null;
+  try {
+    const real = realpathSync(p);
+    if (/\.[cm]?js$/.test(real)) return real;
+  } catch {
+    /* not there after all */
+  }
+  for (const c of [join(dirname(p), 'node_modules', pkg, rel), join(dirname(p), '..', 'lib', 'node_modules', pkg, rel)]) if (existsSync(c)) return c;
+  return null;
+}
+
+/** A small script that starts `cmd` with `args` before the caller's own (content-addressed, in the temp folder). */
+export function launcher(cmd: string, args: string[]): string {
+  const q = (x: string) => (win ? `"${x.replace(/"/g, '""')}"` : `'${x.replace(/'/g, `'\\''`)}'`);
+  const body = win ? `@echo off\r\n${[cmd, ...args].map(q).join(' ')} %*\r\n` : `#!/bin/sh\nexec ${[cmd, ...args].map(q).join(' ')} "$@"\n`;
+  const dir = join(tmpdir(), 'flowbench-launch');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${createHash('sha256').update(body).digest('hex').slice(0, 16)}${win ? '.cmd' : '.sh'}`);
+  if (!existsSync(file)) writeFileSync(file, body, { mode: 0o755 });
+  return file;
+}
 
 export const agentOf = (id: string): AgentSpec | undefined => AGENTS.find((a) => a.id === id);
 
@@ -141,6 +250,10 @@ export interface AgentStatus {
   login: string;
   /** API-key variables found in the server's environment (names only). */
   apiKeys: string[];
+  /** It can run a workflow's agent steps; without it, the Assistant only. */
+  runs: boolean;
+  /** Runs need the workflow to target it (its harness files): the target's id. */
+  target?: string;
 }
 
 export function agentStatus(env: NodeJS.ProcessEnv = process.env): AgentStatus[] {
@@ -153,5 +266,7 @@ export function agentStatus(env: NodeJS.ProcessEnv = process.env): AgentStatus[]
     install: a.install,
     login: a.login,
     apiKeys: a.apiKeyEnv.filter((k) => !!env[k]),
+    runs: !!a.step,
+    ...(a.target ? { target: a.target } : {}),
   }));
 }

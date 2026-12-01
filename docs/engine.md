@@ -71,6 +71,25 @@ same engine (`flowbench run <repo> <command>`, `packages/studio/src/runs/termina
 The End step no longer assumes a hosting tool: it names the run branch, the branch it is meant for
 and the description file, and leaves publishing to the person.
 
+### Which harness runs a step
+
+Every agent step is an ACP session of the agent chosen on Settings · Agent
+(`packages/studio/src/agents.ts`, `step`), run as one agent of the workflow. Its definition is the
+harness's own system prompt, never a message of ours:
+
+| Agent | How it becomes the workflow's agent | Its harness files |
+| --- | --- | --- |
+| Claude Code | `_meta.claudeCode.options.agent`: `.claude/agents/<agent>.md` | the `claude` target |
+| Codex | `codex-acp -c developer_instructions=<the agent's role>`, its folder trusted (`.codex/` rules and hooks load), `FLOWBENCH_AGENT` | the `codex` target (`.flowbench/agents/<agent>.md`) |
+| Pi | pi-acp starts `pi -a --append-system-prompt <role file> --tools <its tools>` (`PI_ACP_PI_COMMAND`), `FLOWBENCH_AGENT` | the `pi` target (`.flowbench/agents/<agent>.md`, `.pi/extensions/flowbench-guard.ts`) |
+
+A run whose workflow does not target the chosen agent is refused at launch; a step on a repo with no
+role file for it halts with a plain message. Codex and Pi start through node (their npm entry), never
+a shell, so the role reaches them as one argument. A step's needs (outside tools) reach Codex and
+Claude Code as session MCP servers named after the need (`tracker`, so the agent's tools read
+`mcp__tracker__…` whichever plugin the repo picked, and its tool list allows that pick only); Pi
+takes no MCP servers, so such a step cannot run on it. Gemini CLI has no `step`: the Assistant only.
+
 ## The app walks the run (no orchestrator)
 
 Every run is walked by the app itself (`packages/studio/src/runs/drive.ts`); the orchestrator agent

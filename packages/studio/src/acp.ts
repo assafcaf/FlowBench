@@ -48,6 +48,8 @@ export interface AcpTurn {
   extraServers?: (init: InitializeResponse) => McpServer[];
   /** Added to the agent process's environment (a run: `agent.runEnv`). */
   env?: Record<string, string>;
+  /** Replaces `agent.launch()` (a run's step: `agent.step(...)`); null = it is not installed. */
+  launch?: AgentLaunch | null;
   /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
   sessionMeta?: Record<string, unknown>;
   /** panel (default): flowbench tools and reads inside readDirs are answered here, the rest asks.
@@ -233,7 +235,7 @@ export function errorOf(c: ToolCallUpdate): string | undefined {
 /** Run one turn. Resolves after the `done` event. */
 export async function runAcpTurn(t: AcpTurn): Promise<void> {
   const { emit } = t;
-  const launch = t.connect ? null : t.agent.launch();
+  const launch = t.connect ? null : t.launch !== undefined ? t.launch : t.agent.launch();
   if (!t.connect && !launch) {
     emit({ type: 'done', ok: false, error: `${t.agent.name} is not installed on this machine. Install it with: ${t.agent.install}` });
     return;
@@ -253,7 +255,6 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   let replaying = false;
   let permN = 0;
   let lastCost: number | undefined;
-  let costAtStart: number | undefined;
   const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed'; report?: string; paths?: string[] }>();
   /** Every call as it goes, with the Agent call that owns it (claude-agent-acp's `_meta.claudeCode.parentToolUseId`). */
   const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed'; report?: string }) => {
@@ -327,7 +328,6 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
         case 'usage_update': {
           const cost = (u.cost as { amount?: number; currency?: string } | undefined) ?? undefined;
           if (cost?.amount !== undefined && (cost.currency ?? 'USD') === 'USD') {
-            costAtStart ??= cost.amount;
             lastCost = cost.amount;
           }
           emit({ type: 'usage', ...(lastCost !== undefined ? { costUsd: lastCost } : {}), ...(typeof u.used === 'number' ? { used: u.used } : {}), ...(typeof u.size === 'number' ? { size: u.size } : {}) });
@@ -478,7 +478,9 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       });
     }
     const done = await race(agentCx.request(methods.agent.session.prompt, { sessionId: sessionId!, prompt }));
-    const turnCost = lastCost !== undefined && costAtStart !== undefined && lastCost >= costAtStart ? lastCost - (resumed ? costAtStart : 0) : lastCost;
+    // One prompt per agent process: its cost total is this turn's, a resumed session included
+    // (claude-agent-acp reports the process's total, measured 2026-12-01: a resumed session starts again from 0).
+    const turnCost = lastCost;
     const ok = done.stopReason === 'end_turn' || done.stopReason === 'max_tokens' || done.stopReason === 'max_turn_requests';
     emit({
       type: 'done',

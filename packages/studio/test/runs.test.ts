@@ -19,6 +19,7 @@ import {
   deriveRun,
   INTERRUPTED,
   isOpen,
+  NEEDS_CLAUDE,
   NEEDS_DRESS,
   OLD_RUN,
   parseLog,
@@ -512,7 +513,7 @@ describe('runs walked by the engine', () => {
     expect(readFileSync(join(s.fake.dir(), 'request.md'), 'utf8')).toBe('Add dark mode');
     expect(existsSync(join(s.fake.dir(), 'definition.json'))).toBe(true);
     // the designer's own session, as that agent, told its job
-    expect(s.ag.newSessions).toEqual([{ mcpServers: [], _meta: claude.stepMeta!('designer') }]);
+    expect(s.ag.newSessions).toEqual([{ mcpServers: [], _meta: claude.step!({ name: 'designer', cwd: '' }).meta }]);
     expect(promptText(s.ag.prompts[0])).toMatch(/^Design it\.\n\nReads:\n- request \(request: what to build\): `\S+request\.md`\n\nWrites:\n- design \(design: the design\): `\S+design\.md`$/);
     const { run, lines } = await s.runs.view(rid);
     expect(run).toMatchObject({ state: 'needs-you', open: 1, workflow: 'Feature', folderName: basename(s.folder), branch: 'flowbench/feature-20261130-070000', command: '/feature', driver: 'engine' });
@@ -548,7 +549,7 @@ describe('runs walked by the engine', () => {
     await s.runs.idle();
     v = (await s.runs.view(s.rid)).run;
     expect(v).toMatchObject({ state: 'done', open: 0 });
-    expect(s.ag.newSessions.map((x) => x._meta)).toEqual([claude.stepMeta!('designer'), claude.stepMeta!('designer'), claude.stepMeta!('builder')]);
+    expect(s.ag.newSessions.map((x) => x._meta)).toEqual([claude.step!({ name: 'designer', cwd: '' }).meta, claude.step!({ name: 'designer', cwd: '' }).meta, claude.step!({ name: 'builder', cwd: '' }).meta]);
   });
 
   it('halt: Abandon abandons and starts nothing; Retry with a note goes back into the agent\'s session; a message goes to the agent', async () => {
@@ -758,8 +759,8 @@ describe('runs walked by the engine', () => {
     await expect(s.runs.start(s.folder, '/feature', { request: 'x' })).rejects.toMatchObject({ status: 409, message: 'Commit or stash your changes first: a run starts on its own branch.' });
     await expect(s.runs.start(s.folder, '/feature', { request: ' ' })).rejects.toMatchObject({ status: 400, message: 'Write the request first.' });
     await expect(s.runs.start(s.folder, '/nope', { request: 'x' })).rejects.toMatchObject({ status: 400 });
-    const codex = createRunManager({ root: s.root, readDirs: [s.folder], agent: () => ({ agent: agentOf('codex')! }), fb: s.fake.fb, streams: new Set() });
-    await expect(codex.start(s.folder, '/feature', { request: 'x' })).rejects.toMatchObject({ status: 400, message: 'Running workflows needs Claude Code. Choose it on Settings · Agent.' });
+    const gemini = createRunManager({ root: s.root, readDirs: [s.folder], agent: () => ({ agent: agentOf('gemini')! }), fb: s.fake.fb, streams: new Set() });
+    await expect(gemini.start(s.folder, '/feature', { request: 'x' })).rejects.toMatchObject({ status: 400, message: NEEDS_CLAUDE });
     // dressed before the workflow was dressed with it: no fallback, a plain message to dress it again
     rmSync(join(s.folder, '.flowbench', 'workflow.json'));
     s.fake.calls.length = 0;
@@ -790,7 +791,7 @@ describe('runs walked by the engine', () => {
     const v = await old.view(s.rid);
     expect(v.run).toMatchObject({ state: 'done', driver: 'engine' });
     expect(v.lines.some((l) => l.kind === 'notice' && /old orchestrator/.test(l.text))).toBe(true);
-    expect(s.ag.newSessions.map((x) => x._meta)).toEqual([claude.stepMeta!('builder')]);
+    expect(s.ag.newSessions.map((x) => x._meta)).toEqual([claude.step!({ name: 'builder', cwd: '' }).meta]);
   });
 });
 

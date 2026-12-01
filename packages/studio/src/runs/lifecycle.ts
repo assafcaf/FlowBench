@@ -56,7 +56,7 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
     const entry = m.entries.find((e) => e.command === command || e.command === `/${String(command).replace(/^\//, '')}`);
     if (!entry) throw new RunError(400, `${basename(dir)} has no command ${command}. It has ${m.entries.map((e) => e.command).join(', ') || 'none'}.`);
     const { agent, model } = o.agent();
-    if (!agent.stepMeta) throw new RunError(400, NEEDS_CLAUDE);
+    if (!agent.step) throw new RunError(400, NEEDS_CLAUDE);
     const trig = m.workflows.find((w) => w.id === entry.workflow)?.steps.find((s) => s.id === entry.trigger);
     const ports = trig?.outputs ?? [];
     for (const p of ports) {

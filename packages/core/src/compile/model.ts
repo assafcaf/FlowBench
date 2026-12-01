@@ -21,7 +21,7 @@ import type {
   Workflow,
   WorkflowFile,
 } from '@flowbench/schema';
-import { needKey, needsIn, needsOf, orList, providersOf, type NeedInfo } from '../needs/index.js';
+import { needKey, needsIn, needsOf, needToolPatterns, orList, type NeedInfo } from '../needs/index.js';
 import {
   CHECK_FAIL,
   CHECK_IN,
@@ -562,12 +562,12 @@ export class Model {
       if ((s.skills ?? []).length) add('Skill', `"${s.name}" uses extra skills`, O.step(wf, s.id, 'skills'));
     }
     for (const { plugin, server } of this.serversOf(a)) add(`mcp__${server.name}__*`, `plugin "${plugin.name}" gives you its tools`, O.ent('plugin', plugin.name, 'servers'));
-    // a need's tools: whichever plugin the repo picks, its servers' tools are allowed
+    // a need's tools: the engine names the picked plugin's servers after the need, so the list
+    // allows the repo's pick and no other plugin (needs/index.ts needServerName)
     for (const { info, s } of this.agentSteps()) {
       if (s.agent !== a.name) continue;
       for (const n of needsOf(s))
-        for (const plugin of providersOf(this.file, n.capability))
-          for (const server of plugin.servers) add(`mcp__${server.name}__*`, `"${s.name}" needs a ${n.capability}; plugin "${plugin.name}" gives its tools where the repo picks it`, O.step(info.wf.id, s.id, 'needs'));
+        for (const tool of needToolPatterns(this.file, n.capability)) add(tool, `"${s.name}" needs a ${n.capability}; the plugin the repo picks gives these tools`, O.step(info.wf.id, s.id, 'needs'));
     }
     return { tools: [...tools, ...added.map((x) => x.tool)], added };
   }

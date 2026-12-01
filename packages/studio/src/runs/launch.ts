@@ -154,9 +154,11 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       fail('compile', `${v} has errors`, 'Fix them, save a version, then Run.', { output: errors.map((e) => e.message).join('\n') });
       return finish();
     }
-    const targets = resolveTargets(doc).map((t) => t.id);
-    if (!targets.includes('claude')) {
-      fail('compile', 'Running from the app needs the Claude Code target.', 'Add it in Project settings.');
+    const targets: string[] = resolveTargets(doc).map((t) => t.id);
+    // the harness the run's agent reads: its own target's files (Claude Code's agents, or the exec layer Codex and Pi read)
+    const runner = runs.agent().agent;
+    if (!targets.includes(runner.target ?? 'claude')) {
+      fail('compile', `Running with ${runner.step ? runner.name : 'Claude Code'} needs the ${runner.step ? runner.name : 'Claude Code'} target.`, 'Add it in Project settings.');
       return finish();
     }
     const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets });
@@ -286,7 +288,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
 
     /* 5 · Preflight, 6 · Start */
     Object.assign(at('preflight'), { text: `Checks the harness for ${plan.workflowName} (PREFLIGHT OK)` });
-    if (!runs.agent().agent.runMeta) fail('start', NEEDS_CLAUDE, 'Choose Claude Code on Settings · Agent.');
+    if (!runs.agent().agent.step) fail('start', NEEDS_CLAUDE, 'Choose Claude Code, Codex or Pi on Settings · Agent.');
     else Object.assign(at('start'), { text: `Starts ${plan.command}` });
     return finish(g, dp);
   }

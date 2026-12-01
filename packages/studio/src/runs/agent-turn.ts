@@ -3,14 +3,15 @@
  * tools on its lane, its permissions on its own cards, and steering while it works.
  */
 import { randomBytes } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { InitializeResponse } from '@agentclientprotocol/sdk';
 import { stepTools, type Need } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
 import { runAcpTurn, type PermissionEvent } from '../acp.js';
 import { acpServers, repoSettings } from './needs.js';
 import { pinnedDefinition } from './protocol.js';
-import type { AgentSpec } from '../agents.js';
+import type { AgentSpec, StepStart } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { askedLine, oneLine } from './activity.js';
 import { isOpen, itemId, sortItems } from './derive.js';
@@ -30,6 +31,25 @@ function toolsFor(x: RunRecord, needs: Need[]) {
   const m = t.missing[0];
   if (m) throw new Error(`This step needs a ${m.capability}, and the repo has not picked one in .flowbench/config.env.`);
   return t.servers;
+}
+
+/**
+ * How the run's agent `name` starts on `agent` in `cwd`: for a harness with no agent files of its
+ * own, its definition from the exec layer the compiler emitted (`.flowbench/agents/<name>.md`).
+ * A string says why it cannot start.
+ */
+export function stepStart(agent: AgentSpec, x: RunRecord, name: string, cwd: string, needs: boolean): StepStart | string {
+  if (!agent.step) return `${agent.name} cannot run workflow steps yet.`;
+  if (needs && agent.noMcp) return `This step needs an outside tool, and ${agent.name} takes no MCP servers. Run this workflow with another agent.`;
+  const def = pinnedDefinition(x.folder, x.runId) as WorkflowFile | undefined;
+  const lib = def?.library?.agents?.find((a) => `${def.harness?.namespace ?? ''}${a.name}` === name);
+  let role: { text: string; path: string } | undefined;
+  if (agent.roleFile) {
+    const path = join(cwd, '.flowbench', 'agents', `${name}.md`);
+    if (!existsSync(path)) return `This repo has no ${agent.name} harness for agent ${name}. Add ${agent.name} to the workflow's harnesses, dress the repo again, then start the run.`;
+    role = { text: readFileSync(path, 'utf8'), path };
+  }
+  return agent.step({ name, cwd, ...(role ? { role } : {}), ...(lib ? { def: lib } : {}) });
 }
 
 /** "owner · 2" for an item, else the agent's name. */
@@ -226,6 +246,11 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
         return;
     }
   };
+  const start = stepStart(agent, x, c.agent, cwd, !!a.needs?.length);
+  if (typeof start === 'string') {
+    line(rid, { kind: 'notice', text: start, lane: a.lane, by });
+    return { text: '', error: start };
+  }
   el.running.add(c.key);
   try {
     await runAcpTurn({
@@ -235,8 +260,9 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
       instructions: '',
       prompt: [{ type: 'text', text }],
       ...(!c.fresh && a.sessionId && a.sessionKey ? { resume: { sessionId: a.sessionId, key: a.sessionKey }, ...(a.prompt ? { freshPrompt: [{ type: 'text' as const, text: `${a.prompt}\n\n${text}` }] } : {}) } : {}),
-      sessionMeta: agent.stepMeta!(c.agent),
-      ...(agent.runEnv ? { env: agent.runEnv } : {}),
+      ...(start.launch !== undefined ? { launch: start.launch } : {}),
+      ...(start.meta ? { sessionMeta: start.meta } : {}),
+      ...(agent.runEnv || start.env ? { env: { ...agent.runEnv, ...start.env } } : {}),
       // its needs: the servers of the plugins this repo picked, in its own session only (runs/needs.ts)
       ...(a.needs?.length ? { extraServers: (init: InitializeResponse) => acpServers(toolsFor(x, a.needs!), init, agent.name) } : {}),
       permissions: 'ask',

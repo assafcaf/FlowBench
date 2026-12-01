@@ -25,7 +25,7 @@ below is the short version.
 | [Node.js](https://nodejs.org) (with npm) | 20 or newer (22.13+ recommended) | `node -v` | builds and runs everything |
 | git | 2.28 or newer | `git --version` | dressing works on git repos |
 | bash | macOS/Linux bash, or Git Bash on Windows ([Git for Windows](https://git-scm.com/download/win)) | `bash --version` | the harness runtime `fb.sh`, `npm run demo` |
-| An AI agent, signed in | [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex or Gemini CLI | | the editor's agent panel, and running a dressed repo |
+| An AI agent, signed in | [Claude Code](https://docs.claude.com/en/docs/claude-code), Codex, Pi or Gemini CLI | | the editor's agent panel, and running a dressed repo (Claude Code, Codex or Pi) |
 
 On Windows, run `npm run demo` and `bash …/fb.sh` from **Git Bash**. Everything else also works in
 PowerShell.
@@ -87,6 +87,7 @@ machine with **your own** sign-in; FlowBench never asks for or stores keys.
    | Claude Code | included by `npm install` | `claude`, then `/login` (Claude Pro/Max) | `ANTHROPIC_API_KEY` |
    | Codex | `npm install -g @zed-industries/codex-acp@0.16.0 @openai/codex` | `codex login` (ChatGPT plans) | `OPENAI_API_KEY` |
    | Gemini CLI | `npm install -g @google/gemini-cli@0.71.1` | `gemini`, then "Login with Google" | `GEMINI_API_KEY` |
+   | Pi | `npm install -g pi-acp@0.0.35 @earendil-works/pi-coding-agent@1.7.0` | `pi`, then `/login` | a provider's key, e.g. `ANTHROPIC_API_KEY` |
 
 2. In the editor, open the panel, then ⚙ **Settings · Agent** (or <http://localhost:5173/#/settings>).
    Pick the agent and press **Test**: it checks the sign-in without spending tokens and loads the
@@ -266,6 +267,14 @@ sign-in, and the work counts against that subscription:
 | Claude Code | `claude`, then `/login` (Claude Pro/Max), or `ANTHROPIC_API_KEY` | included (`@agentclientprotocol/claude-agent-acp` 0.113.0) |
 | Codex | `codex login` (ChatGPT plans), or `OPENAI_API_KEY` | `npm i -g @zed-industries/codex-acp@0.16.0 @openai/codex` |
 | Gemini CLI | `gemini`, then Login with Google, or `GEMINI_API_KEY` | `npm i -g @google/gemini-cli@0.71.1` |
+| Pi | `pi`, then `/login`, or a provider's API key | `npm i -g pi-acp@0.0.35 @earendil-works/pi-coding-agent@1.7.0` |
+
+**Running workflows.** Claude Code, Codex and Pi run a workflow's steps; Gemini CLI is the
+Assistant only (its harness files can still be compiled). A run uses the agent chosen here, and the
+workflow must list it among its harnesses (Project settings · Targets), so the repo has its files.
+Each step's agent gets its definition as that harness's own system prompt: Claude Code's agent
+file, Codex's developer instructions, Pi's `--append-system-prompt`. Pi takes no MCP servers, so a
+step that needs an outside tool (a tracker) cannot run on it.
 
 **Test** starts the agent and opens a session (no tokens spent): it reports sign-in problems in plain
 words and loads the models the agent offers you. The choice is saved in `.flowbench/config.json`

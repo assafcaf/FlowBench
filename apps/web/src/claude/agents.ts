@@ -2,7 +2,7 @@
 import { KEYS, readJson, writeJson } from '../storage';
 import { BASE, call as serverCall, send } from '../server/http';
 
-export type AgentId = 'claude' | 'codex' | 'gemini';
+export type AgentId = 'claude' | 'codex' | 'gemini' | 'pi';
 
 export interface AgentStatus {
   id: AgentId;
@@ -14,6 +14,8 @@ export interface AgentStatus {
   login: string;
   /** API-key variables set in the server's environment (names only). */
   apiKeys: string[];
+  /** It can run a workflow's agent steps (else the Assistant only). */
+  runs?: boolean;
 }
 
 export interface PanelConfig {

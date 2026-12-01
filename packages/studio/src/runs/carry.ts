@@ -11,7 +11,7 @@
 import type { Manifest, ManifestStep, ManifestWorkflow } from '@flowbench/schema';
 import type { FbState } from './fb.js';
 import type { CarryRow, StepStatus } from './types.js';
-import { ORDERING_KINDS } from '@flowbench/core';
+import { DRESSED_WORKFLOW, ORDERING_KINDS, runPlan, type RunPlan } from '@flowbench/core';
 
 export type { CarryRow };
 export type Fate = CarryRow['fate'];
@@ -43,6 +43,32 @@ function definition(s: ManifestStep): string {
 /** CRs dropped: a CRLF checkout of the same file is the same file. */
 const text = (side: Side, path: string | undefined): string => (path ? (side.file(path) ?? '\0missing').replace(/\r/g, '') : '');
 
+const plans = new WeakMap<Side, RunPlan | null>();
+/** The run plan of the workflow a side holds (`.flowbench/workflow.json`), or null when it holds none. */
+function planOf(side: Side): RunPlan | null {
+  if (plans.has(side)) return plans.get(side)!;
+  let plan: RunPlan | null = null;
+  try {
+    const text = side.file(DRESSED_WORKFLOW);
+    const r = text === undefined ? undefined : runPlan(JSON.parse(text) as unknown);
+    if (r?.ok) plan = r.plan;
+  } catch {
+    /* not a workflow this app reads */
+  }
+  plans.set(side, plan);
+  return plan;
+}
+
+/**
+ * What a step is told, for comparing: the brief the engine sends it (the workflow's own words), from
+ * each side's workflow; a repo dressed before the harness carried its workflow has a job file instead.
+ */
+function instructions(side: Side, wf: string | undefined, s: ManifestStep & { job?: string }): string {
+  const p = wf ? planOf(side)?.workflows[wf]?.steps[s.id] : undefined;
+  if (p) return p.kind === 'agent' ? JSON.stringify(p.brief) : '';
+  return text(side, s.job);
+}
+
 const agentFile = (m: Manifest, name: string | undefined): string | undefined => (name ? m.agents.find((a) => a.name === name)?.file : undefined);
 
 /** In words, what differs between the old and the new step; [] when nothing does. */
@@ -58,7 +84,7 @@ export function stepChanges(oldSide: Side, a: ManifestStep, newSide: Side, b: Ma
   if ((a.script ?? '') !== (b.script ?? '') || text(oldSide, a.script) !== text(newSide, b.script)) out.push('its script');
   if ((a.workflow ?? '') !== (b.workflow ?? '')) out.push('the workflow it runs');
   if (JSON.stringify([a.inputs, a.outputs]) !== JSON.stringify([b.inputs, b.outputs])) out.push('its inputs or outputs');
-  if (text(oldSide, a.job) !== text(newSide, b.job)) out.push('its instructions');
+  if (instructions(oldSide, wf, a) !== instructions(newSide, wf, b)) out.push('its instructions');
   if (a.kind === 'gate' && gate(oldSide) !== gate(newSide)) out.push('its question or answers');
   if (!out.length && definition(a) !== definition(b)) out.push('how it reports');
   return out;

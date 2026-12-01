@@ -97,7 +97,7 @@ describe('compile → dress → undress', () => {
     const dry = fb('dress', H, REPO);
     expect(dry.code).toBe(0);
     expect(dry.first).toMatch(/^Dress .* with ship 0\.1\.0: \+\d+ new/);
-    expect(dry.out).toContain('UPDATE CLAUDE.md');
+    expect(dry.out).not.toContain('UPDATE CLAUDE.md');
     expect(dry.out.at(-1)).toMatch(/^Dry run: nothing was written/);
     expect(git(REPO, 'status', '--porcelain')).toBe('');
 
@@ -105,7 +105,7 @@ describe('compile → dress → undress', () => {
     expect(applied.code).toBe(0);
     // Commit first, then doctor: an uncommitted harness fails preflight.
     expect(applied.out.at(-1)).toMatch(/ Next: commit the new files .*, then check it with `flowbench doctor .+`\.$/);
-    expect(readFileSync(join(REPO, 'CLAUDE.md'), 'utf8')).toMatch(/flowbench:begin ship/);
+    expect(readFileSync(join(REPO, 'CLAUDE.md'), 'utf8')).toBe('# Repo\n');
     git(REPO, 'add', '-A');
     git(REPO, 'commit', '-qm', 'dressed');
 

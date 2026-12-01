@@ -14,7 +14,7 @@ const SRC = JSON.parse(readFileSync(join(FIXTURE, 'workflow.json'), 'utf8')) as 
 const GOLDEN = join(FIXTURE, 'runplan.json');
 
 const planOf = (src: unknown): RunPlan => {
-  const r = runPlan(src, { jobRoot: '/repo' });
+  const r = runPlan(src);
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   return r.plan;
 };
@@ -50,27 +50,21 @@ describe('no words of our own (docs/engine.md)', () => {
     expect(write.brief.text).not.toContain('*');
   });
 
-  it('the engine\'s agent files carry the definition only; the dressed ones keep the terminal protocol', () => {
-    const files = (engine: boolean) => {
-      const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(engine ? { engine: true } : {}) });
+  it('every agent file carries its definition only: no platform protocol, whichever target', () => {
+    for (const targets of [['claude'], ['codex'], ['pi']] as const) {
+      const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [...targets] });
       if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-      return r.tree!.files.filter((f) => /^payload\/claude\/agents\/(?!.*workflow-runner)/.test(f.path));
-    };
-    const engine = files(true);
-    expect(engine.length).toBeGreaterThan(2);
-    for (const f of engine) expect(f.content).not.toMatch(PROTOCOL);
-    expect(files(false).some((f) => /How you are run/.test(f.content))).toBe(true);
+      const agents = r.tree!.files.filter((f) => /^payload\/(claude\/agents|flowbench\/agents)\//.test(f.path));
+      expect(agents.length).toBeGreaterThan(2);
+      for (const f of agents) expect(f.content, f.path).not.toMatch(PROTOCOL);
+    }
   });
 
-  it('the engine adds no tools of its own: an agent gets the tools its definition gives', () => {
+  it('adds no tools of its own: an agent gets the tools its definition gives', () => {
     const MINI = JSON.parse(readFileSync(join(FIXTURE, '../../examples/dogfood/mini.workflow.json'), 'utf8')) as unknown;
-    const writer = (engine: boolean) => {
-      const r = compile(MINI, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(engine ? { engine: true } : {}) });
-      if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-      return r.tree!.files.find((f) => /payload\/claude\/agents\/[^/]*writer\.md$/.test(f.path))!.content.match(/^tools: (.*)$/m)![1];
-    };
-    expect(writer(true)).toBe('Read, Write');
-    expect(writer(false)).toContain('Bash');
+    const r = compile(MINI, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION });
+    if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+    expect(r.tree!.files.find((f) => /payload\/claude\/agents\/[^/]*writer\.md$/.test(f.path))!.content.match(/^tools: (.*)$/m)![1]).toBe('Read, Write');
   });
 });
 
@@ -121,44 +115,4 @@ describe('runPlan', () => {
     expect(r.ok).toBe(false);
     expect(r.ok ? [] : r.diagnostics.length).toBeGreaterThan(0);
   });
-});
-
-/** The orchestrator skill is the LLM's copy of the run plan: while both exist they must name the
- *  same steps, stages and loops (keys and tries), on the native and the exec target alike. */
-describe('orchestrator prose and runPlan', () => {
-  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const loopsOf = (v: unknown, out: Array<{ key: string; max: number }> = []): Array<{ key: string; max: number }> => {
-    if (Array.isArray(v)) for (const x of v) loopsOf(x, out);
-    else if (v && typeof v === 'object')
-      for (const [k, x] of Object.entries(v)) {
-        if (k === 'loop' && x && typeof x === 'object' && 'key' in x) out.push(x as { key: string; max: number });
-        else loopsOf(x, out);
-      }
-    return out;
-  };
-  for (const [target, dir] of [['claude', 'payload/claude/skills'], ['codex', 'payload/agents/skills']] as const)
-    it(`names every step, stage and loop of the plan (${target})`, () => {
-      const plan = planOf(SRC);
-      const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [target] });
-      if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-      let loops = 0;
-      for (const w of Object.values(plan.workflows)) {
-        const skill = r.manifest!.workflows.find((x) => x.id === w.id)!.skill;
-        const text = r.tree!.files.find((f) => f.path === `${dir}/${skill}/SKILL.md`)!.content;
-        for (const s of Object.values(w.steps) as PlanStep[]) {
-          // a Trigger is named in the start section; every other step has its heading and key
-          if (s.kind === 'trigger') expect(text, s.key).toContain(`"${s.name}"`);
-          else {
-            expect(text, `${s.key} (${s.name})`).toContain(`### ${s.name} · `);
-            expect(text, s.key).toContain(`\`${s.key}\``);
-          }
-        }
-        expect(text.match(/^## Stage \d+ · /gm) ?? []).toHaveLength(w.stages.length - 1);
-        for (const l of loopsOf(w.steps)) {
-          loops++;
-          expect(text, l.key).toMatch(new RegExp(`^\\| \`${esc(l.key)}\` \\|.*\\| ${l.max} times \\|`, 'm'));
-        }
-      }
-      expect(loops).toBeGreaterThan(0);
-    });
 });

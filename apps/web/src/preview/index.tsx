@@ -183,7 +183,7 @@ function Counts({ n, diff, baseWord }: { n: number; diff: TreeDiff; baseWord?: s
 }
 
 function firstFile(files: FileEntry[], touched: Set<string>): string {
-  const t = files.find((f) => touched.has(f.path) && f.target?.includes('/jobs/')) ?? files.find((f) => touched.has(f.path) && !!f.target);
+  const t = files.find((f) => touched.has(f.path) && !!f.target);
   return (t ?? files.find((f) => f.target?.startsWith('.claude/agents/')) ?? files[0]!).path;
 }
 

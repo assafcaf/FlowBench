@@ -275,7 +275,7 @@ export interface ScriptDef {
 /* ──────────────── Workflow, steps, connections ──────────────── */
 
 export interface Workflow {
-  /** Unique across `workflows`; names the orchestrator skill `<namespace><id>-run`. */
+  /** Unique across `workflows`. */
   id: Slug;
   name: string;
   description: string;
@@ -340,7 +340,7 @@ export interface AgentStep extends StepBase {
   kind: 'agent';
   /** Library agent name. */
   agent: Slug;
-  /** What this station does (Markdown). Goes into the step's job file, not the agent file. */
+  /** What this station does (Markdown). The engine sends it as the step's first message (its brief), never into the agent file. */
   task: string;
   doneWhen?: DoneWhen[];
   /** Max turns for this station; overrides the agent's. */
@@ -351,7 +351,7 @@ export interface AgentStep extends StepBase {
   peers?: Slug[];
   /** Extra library rules for this station only (EXTENDS the agent's). */
   rules?: Slug[];
-  /** Extra library skills for this station only, named in the job file. */
+  /** Extra library skills for this station only, named in its brief. */
   skills?: Slug[];
 }
 
@@ -558,18 +558,6 @@ export interface CompileOptions {
   targets?: string[];
   /** @flowbench/core version, written into VERSION, the manifest and the harness lock. */
   compilerVersion: string;
-  /**
-   * Where the job files are when the app renders a run's orchestration at run time (docs/engine.md):
-   * an absolute folder that holds `.flowbench/jobs/`, so an agent in any worktree reads the
-   * current text. Default: none (paths relative to the checkout, as dressed).
-   */
-  jobRoot?: string;
-  /**
-   * The text for the app's engine (docs/engine.md, "No words of our own"): agent files carry only
-   * the workflow's own words (no "How you are run", no report protocol, no fb.sh). Default: the
-   * dressed text, which a terminal orchestrator reads.
-   */
-  engine?: boolean;
 }
 
 export interface CompileResult {
@@ -612,7 +600,7 @@ export interface Manifest {
 export interface ManifestWorkflow {
   id: Slug;
   name: string;
-  /** Orchestrator skill name. */
+  /** `<namespace><id>-run`: a name for the workflow, kept for readers of older manifests (no skill of that name is emitted). */
   skill: string;
   /** Topological stages over starting connections (handoff, dispatch, after), loops removed.
    *  Steps in one stage with no edge between them may run in parallel. */
@@ -630,7 +618,6 @@ export interface ManifestStep {
   /** Index into `stages`. */
   stage: number;
   agent?: string; // emitted agent name (namespace applied)
-  job?: string; // ".flowbench/jobs/<wf>/<step>.md"
   script?: string; // ".flowbench/scripts/<name>.<ext>"
   workflow?: Slug; // nested workflow id
   inputs: Array<{ port: PortName; artifact?: Slug; path?: string }>;

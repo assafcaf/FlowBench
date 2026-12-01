@@ -60,7 +60,7 @@ export const FIELD_DOCS: Record<string, string> = {
   'script.body': 'Full file content (shebang optional): the real logic, never a wrapper that runs a file from another repository (F19). Only compile params as {{name}}; read target params with `bash .flowbench/bin/fb.sh config <name>`.',
 
   // workflows, ports, blocks
-  'workflow.id': 'Slug, unique; names the orchestrator skill <id>-run.',
+  'workflow.id': 'Slug, unique across workflows.',
   'workflow.name': 'Display name.',
   'workflow.description': 'One sentence; the entry command says "Starts a run of <name>: <description>".',
   'workflow.steps': 'The blocks.',
@@ -82,7 +82,7 @@ export const FIELD_DOCS: Record<string, string> = {
   'trigger.schedule': 'Kept for later versions; prose only.',
   'trigger.event': 'Kept for later versions; prose only.',
   'agent-step.agent': 'Library agent name.',
-  'agent-step.task': 'What this station does (Markdown); goes into the step\'s job file.',
+  'agent-step.task': 'What this station does (Markdown); the engine sends it as the step\'s brief.',
   'agent-step.doneWhen': '[{text, judgedBy?}]: criteria; judgedBy = a check or gate that runs after this step. It may be named before that block is added (an error until it exists).',
   'agent-step.limits': '{maxTurns} for this station; overrides the agent\'s.',
   'agent-step.canAskHuman': 'Default false: questions go to whoever dispatched it.',

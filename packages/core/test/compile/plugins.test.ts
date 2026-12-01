@@ -52,7 +52,6 @@ describe('plugins', () => {
     expect(owner.mcpServers).toBeUndefined();
     expect(String(owner.tools)).not.toContain('mcp__');
     expect(at(files, 'README.md')!.content).toContain('sign in once with `/mcp`');
-    expect(at(files, 'payload/claude-md-block.md')!.content).toContain('Plugin `jira`');
   });
 
   it('a plugin no used agent lists is not emitted', () => {

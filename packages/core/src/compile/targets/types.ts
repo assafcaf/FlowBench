@@ -18,8 +18,8 @@ export interface TargetCtx {
 
 export interface TargetAdapter {
   id: TargetId;
-  /** native: the orchestrator dispatches agents with the CLI's own subagents; exec: `fb.sh
-   *  dispatch` launches each agent step headless through `.flowbench/targets/<id>/launch.sh`. */
+  /** How the target was once orchestrated, kept as configured: every run is now walked by the
+   *  platform's engine (docs/engine.md), so the harness carries no orchestration for either. */
   orchestration: 'native' | 'exec';
   /** This target's files (payload paths). */
   emit(m: Model, ctx: TargetCtx): FileEntry[];

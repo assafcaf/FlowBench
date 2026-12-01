@@ -186,12 +186,15 @@ describe('POST /runs/launch/plan', () => {
   it('fails the stage that cannot pass, with its fix, and writes nothing', () => {
     // a dirty file the dress writes: Check names it and offers to commit it or set it aside
     const dirty = repo();
-    writeFileSync(join(dirty, 'CLAUDE.md'), 'mine\n');
+    writeFileSync(join(dirty, '.gitignore'), 'mine\n');
+    sh(dirty, 'add', '.gitignore');
+    sh(dirty, 'commit', '-q', '-m', 'ignore');
+    writeFileSync(join(dirty, '.gitignore'), 'mine\nmore\n');
     const { launcher } = setup([dirty]);
     const before = status(dirty);
     let p = launcher.plan(body(dirty));
     expect(p.ok).toBe(false);
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'CLAUDE.md has changes not committed yet', fix: expect.stringContaining('This run would write over it'), dirty: ['CLAUDE.md'] });
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: '.gitignore has changes not committed yet', fix: expect.stringContaining('This run would write over it'), dirty: ['.gitignore'] });
     expect(stage(p, 'dress').state).toBe('todo');
     expect(status(dirty)).toBe(before);
 

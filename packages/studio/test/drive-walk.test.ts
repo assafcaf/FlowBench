@@ -215,7 +215,7 @@ describe('copies of a nested workflow (engine walk)', () => {
   // the Build block run once per task: a dispatch connection with forEach
   const src = JSON.parse(readFileSync(join(ROOT, 'fixtures/pad-like/workflow.json'), 'utf8')) as { workflows: Array<{ id: string; connections: Array<Record<string, unknown>> }> };
   Object.assign(src.workflows.find((w) => w.id === 'ship')!.connections.find((x) => x.id === 'r6')!, { kind: 'dispatch', forEach: 'tasks', fanOut: 2 });
-  const r = runPlan(src, { jobRoot: '/repo' });
+  const r = runPlan(src);
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   const plan = r.plan;
   const make2 = (o: FakeOptions = {}) => fakeDrive(plan, 'ship', { agent: working, ...o });
@@ -261,7 +261,7 @@ describe('copies of a nested workflow (engine walk)', () => {
 });
 
 describe('copies with their own item and checks (examples/dogfood/copies.workflow.json)', () => {
-  const r = runPlan(JSON.parse(readFileSync(join(ROOT, 'examples/dogfood/copies.workflow.json'), 'utf8')), { jobRoot: '/repo' });
+  const r = runPlan(JSON.parse(readFileSync(join(ROOT, 'examples/dogfood/copies.workflow.json'), 'utf8')));
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
   const TOPICS = `.work/runs/${RUN}/topics.md`;
   const lister = (c: AgentCall, f: FakeDrive) => {

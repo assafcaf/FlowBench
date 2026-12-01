@@ -61,20 +61,9 @@ describe('codex', () => {
     expect(check('rm', '-rf', '/').decision).toBeUndefined();
   });
 
-  it('marks every command and orchestrator skill explicit-only', () => {
-    const paths = tree(['codex']).files.map((f) => f.path).filter((p) => p.endsWith('/agents/openai.yaml'));
-    expect(paths.sort()).toEqual(['payload/agents/skills/build-run/agents/openai.yaml', 'payload/agents/skills/ship-run/agents/openai.yaml', 'payload/agents/skills/ship/agents/openai.yaml']);
-    expect(fileOf(['codex'], paths[0]!)).toBe('policy:\n  allow_implicit_invocation: false\n');
-  });
-});
-
-describe('launchers', () => {
-  it.each([['codex'], ['pi']])('%s: the launcher is shellcheck-clean', (t) => {
-    if (!has('shellcheck')) return;
-    const f = join(tmp, `${t}-launch.sh`);
-    writeFileSync(f, fileOf([t], `payload/flowbench/targets/${t}/launch.sh`));
-    const r = spawnSync('shellcheck', ['-s', 'bash', '-S', 'warning', f], { encoding: 'utf8' });
-    expect(r.stdout + r.stderr).toBe('');
+  it('carries no command, orchestrator or launcher: the engine walks every run', () => {
+    const paths = tree(['codex', 'pi']).files.map((f) => f.path);
+    expect(paths.filter((p) => /-run\/|\/ship\/|targets\/|pi\/prompts\/|agents-md/.test(p))).toEqual([]);
   });
 });
 

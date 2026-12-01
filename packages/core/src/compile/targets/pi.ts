@@ -1,9 +1,7 @@
 /**
- * Pi (exec mode, docs/research/harness-targets.md §2): `.pi/prompts/<cmd>.md` (the `/cmd`
- * entry), the launcher (`pi -a -p`, the role appended to the system prompt, a session per step
- * that `--answer` resumes, the tool map), and `.pi/extensions/flowbench-guard.ts`, which blocks
+ * Pi (docs/research/harness-targets.md §2): `.pi/extensions/flowbench-guard.ts`, which blocks
  * the deny rules, asks for the ask rules (blocks them when nobody can be asked) and runs the
- * agents' PreToolUse/PostToolUse hooks. Roles, skills and AGENTS.md are the shared exec layer.
+ * agents' PreToolUse/PostToolUse hooks. Roles and skills are the shared exec layer.
  */
 import type { AgentDef, FileEntry } from '@flowbench/schema';
 import { LineWriter } from '../../text/index.js';
@@ -11,10 +9,8 @@ import { entryOf } from '../files.js';
 import type { Perms } from '../perms.js';
 import { O, type Model } from '../model.js';
 import { scriptFile } from '../paths.js';
-import { endDot, oneLine } from '../../text/prose.js';
-import { commandOf, rootTriggers, triggerWf } from '../entry.js';
 import { PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from './caps.js';
-import { bashPrefix, emitLauncher, rowsOf } from './exec.js';
+import { bashPrefix } from './exec.js';
 import { GUARD_BODY } from './pi-guard.generated.js';
 import type { TargetAdapter } from './types.js';
 
@@ -31,31 +27,6 @@ export function piTools(a: AgentDef): string {
   return out.join(',');
 }
 
-const RUN = [
-  'native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf \'%s\\n\' "$1"; fi; }',
-  '# one session per step instance, so --answer resumes it',
-  'sid="$(printf \'%s-%s\' "${FLOWBENCH_RUN:-run}" "${FLOWBENCH_STEP:-$agent}" | tr -c \'A-Za-z0-9._-\' \'-\')"',
-  'printf \'%s\\n\' "$sid" >"$out/session"',
-  'set -- -a -p --session-dir "$(native "$out/pi")" --session-id "$sid" --append-system-prompt "$(native "$role")"',
-  '[ -z "$model" ] || set -- "$@" --model "$model"',
-  '[ -z "$effort" ] || set -- "$@" --thinking "$effort"',
-  '[ -z "$tools" ] || set -- "$@" --tools "$tools"',
-  'pi "$@" -- "$(cat "$prompt")" >"$out/last.md"',
-];
-
-/** `.pi/prompts/<cmd>.md`: `/cmd <args>` opens the shared entry skill with the arguments. */
-function emitPrompt(m: Model, name: string, t: ReturnType<typeof rootTriggers>[number]): FileEntry {
-  const root = triggerWf(m, t);
-  const so = (f?: string) => O.step(root.wf.id, t.id, f);
-  const c = O.compiler('pi-prompt');
-  const w = new LineWriter();
-  w.add('---', c);
-  w.add(`description: ${JSON.stringify(`${endDot(oneLine(m.sub(t.description ?? root.wf.description)) || `Runs ${root.wf.name}`)} Starts the FlowBench workflow "${root.wf.name}".`)}`, so('description'));
-  if (t.argumentHint) w.add(`argument-hint: ${JSON.stringify(t.argumentHint)}`, so('argumentHint'));
-  w.add('---', c);
-  w.add(`Open the skill \`${name}\` (\`.agents/skills/${name}/SKILL.md\`) and follow it, step by step, in this session. The input of the run, what the user typed after /${name}: $ARGUMENTS`, c);
-  return entryOf(`payload/pi/prompts/${name}.md`, w);
-}
 
 type GuardRule = { tool: string; arg?: string; tokens?: string[]; exact?: boolean; rule: string };
 
@@ -107,13 +78,10 @@ export const pi: TargetAdapter = {
   orchestration: 'exec',
   emit(m, ctx) {
     const files: FileEntry[] = [];
-    const rows = rowsOf(m, ctx.target, (a) => ({ tools: piTools(a) }));
-    files.push(emitLauncher(m, ctx.target, { name: 'Pi', bin: 'pi', install: 'npm install -g @earendil-works/pi-coding-agent' }, rows, RUN));
-    for (const t of rootTriggers(m)) files.push(emitPrompt(m, commandOf(m, t), t));
     files.push(emitGuard(m, ctx.perms));
     return files;
   },
   check: () => [],
-  readme: 'Pi: `/<command>`; each agent step runs headless through `fb.sh dispatch` and `.flowbench/targets/pi/launch.sh` (`pi -p`), with `.agents/skills/`, `.pi/prompts/`, the `.pi/extensions/flowbench-guard.ts` extension and `AGENTS.md`.',
+  readme: 'Pi: the agents\' roles (`.flowbench/agents/`), `.agents/skills/` and the `.pi/extensions/flowbench-guard.ts` extension.',
   builtins: { agents: [], commands: PI_BUILTIN_COMMANDS },
 };

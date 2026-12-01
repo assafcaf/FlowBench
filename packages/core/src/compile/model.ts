@@ -109,18 +109,10 @@ export class Model {
   readonly usedArtifacts: ArtifactType[];
   /** Plugins the used agents list: their servers go to `.mcp.json`. */
   readonly usedPlugins: PluginDef[];
-  /** A workflow block is dispatched somewhere: emit the runner agent. */
-  readonly runner: boolean;
   /** Workflows that run as copies of a dispatched workflow block (and the ones they run in place). */
   readonly copyWfs = new Set<Slug>();
 
-  constructor(
-    readonly file: WorkflowFile,
-    /** CompileOptions.jobRoot: where an orchestrator's job paths point ('' = relative). */
-    readonly jobRoot = '',
-    /** CompileOptions.engine: agent files for the app's engine, with only the workflow's own words. */
-    readonly engine = false,
-  ) {
+  constructor(readonly file: WorkflowFile) {
     const lib = file.library;
     this.ns = file.harness.namespace ?? '';
     this.agents = firstBy(lib.agents);
@@ -159,7 +151,6 @@ export class Model {
     const ruleNames = new Set<string>();
     const scriptNames = new Set<string>();
     const artNames = new Set<string>();
-    let runner = false;
     for (const { g, ports } of this.wfs) {
       for (const s of g.steps) {
         const p = ports.get(s.id);
@@ -171,10 +162,8 @@ export class Model {
           for (const r of s.rules ?? []) ruleNames.add(r);
         }
         if (s.kind === 'script' || s.kind === 'check') scriptNames.add(s.script);
-        if (s.kind === 'workflow' && g.pred.get(s.id)!.some((c) => c.kind === 'dispatch')) runner = true;
       }
     }
-    this.runner = runner;
     // Workflows that run as copies, and those they run in place: each copy writes in its own folder.
     const mark = (id: Slug) => {
       if (this.copyWfs.has(id)) return;
@@ -543,15 +532,10 @@ export class Model {
       if (tools.includes(tool) || added.some((x) => x.tool === tool)) return;
       added.push({ tool, why, origin });
     };
-    // the app's engine logs, checks and dispatches itself: an agent it runs gets only the tools its definition gives
-    if (!this.engine) add('Bash', 'you run `fb.sh` for logs and checks', O.compiler('tools'));
     for (const { info, s } of this.agentSteps()) {
       if (s.agent !== a.name) continue;
       const wf = info.wf.id;
       const g = info.g;
-      for (const c of g.succ.get(s.id)!)
-        if (c.kind === 'dispatch' && !this.engine)
-          add('Agent', `"${s.name}" dispatches "${g.byId.get(c.to.step)!.name}"`, O.conn(wf, c.id, 'kind'));
       for (const c of this.messagesFrom(wf, s.id))
         if (this.messageMode(wf, c) === 'live') add('SendMessage', `"${s.name}" messages "${g.byId.get(c.to.step)!.name}" while both run`, O.conn(wf, c.id, 'kind'));
       for (const c of this.messagesTo(wf, s.id))

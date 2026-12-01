@@ -7,7 +7,6 @@ import { LineWriter, sourceHash } from '../text/index.js';
 import { hasErrors, validateWorkflow } from '../validate/index.js';
 import { byPath, entryOf, treeHash } from './files.js';
 import { emitAgentFiles } from './agents.js';
-import { emitJob } from './jobs.js';
 import { emitArtifact, emitRule, emitScript } from './library.js';
 import { buildManifest, emitDressedWorkflow, emitHarnessJson, emitLock, emitManifest, emitOrigins, emitVersions } from './manifest.js';
 import { emitConfig, emitGitattributes, emitGitignore } from './meta.js';
@@ -31,14 +30,14 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
 
   const targets = resolveTargets(file, opts.targets);
-  const m = new Model(file, opts.jobRoot, opts.engine);
+  // every run is walked by the platform's engine: the harness carries the workflow, never a protocol
+  const m = new Model(file);
   const src = sourceHash(file);
   const kitVersion = opts.kit.version;
   const perms = permissionsOf(m);
   const files: FileEntry[] = [];
 
   // shared parts, once
-  for (const { info, s } of m.agentSteps()) files.push(emitJob(m, info, s));
   for (const r of m.usedRules) files.push(emitRule(m, r));
   for (const a of m.usedArtifacts) if (a.template !== undefined) files.push(emitArtifact(m, a));
   for (const s of m.usedScripts) files.push(emitScript(m, s));
@@ -83,12 +82,11 @@ export const COMPILER_VERSION = '0.1.0';
 export { type PlanBrief } from './brief.js';
 export { RUN_PLAN_FORMAT, PLAN_MERGE_TRIES, runPlanOf, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanTrigger, type PlanRoute, type PlanLoop, type PlanItems } from './plan.js';
 
-/** The run plan of a workflow file (plan.ts), or the diagnostics that stop it compiling. Job paths
- *  are absolute under `jobRoot` when given, as the orchestration text the app renders per turn. */
-export function runPlan(input: unknown, opts: { jobRoot?: string; targets?: CompileOptions['targets'] } = {}): { ok: true; plan: RunPlan } | { ok: false; diagnostics: CompileResult['diagnostics'] } {
+/** The run plan of a workflow file (plan.ts), or the diagnostics that stop it compiling. */
+export function runPlan(input: unknown, opts: { targets?: CompileOptions['targets'] } = {}): { ok: true; plan: RunPlan } | { ok: false; diagnostics: CompileResult['diagnostics'] } {
   const parsed = parseWorkflow(input);
   if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
   const diagnostics = validateWorkflow(parsed.value, { targets: opts.targets });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
-  return { ok: true, plan: runPlanOf(new Model(parsed.value, opts.jobRoot)) };
+  return { ok: true, plan: runPlanOf(new Model(parsed.value)) };
 }

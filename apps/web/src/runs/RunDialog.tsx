@@ -7,22 +7,23 @@
  * confirm; the same rows then move live from the stream. A failure stops at its stage with the fix,
  * and the primary becomes Look again. The pure parts (labels, folds, row states) are in dialogModel.ts.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { resolveTargets } from '@flowbench/core';
 import type { Slug, WorkflowFile } from '@flowbench/schema';
-import { Button, Fold, Segmented } from '../ui/controls';
+import { Button, Segmented } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { currentWorkflow, useEditor } from '../store/editor';
 import { useProjects } from '../store/projects';
 import { useVersions } from '../store/versions';
-import { href, runHref } from '../store/route';
+import { runHref } from '../store/route';
 import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
-import { errorText } from '../server/http';
-import { addFolder, fixFolder, launch, newRepo, pickPlace, planLaunch, readFolders, removeFolder, type LaunchPlan, type LaunchStep, type RunFolder } from './api';
-import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing, STAGE_WORD, STATE_SHOW } from './dialogModel';
+import { commandsOf, primaryLabel, runBlocker, runTitle, settingsMissing } from './dialogModel';
+import { Confirm, StageRow } from './LaunchRows';
+import { useFolders } from './useFolders';
+import { useLaunchPlan } from './useLaunchPlan';
 import { loadRuns, probeRuns, useRuns } from './store';
 import './launch.css';
 
@@ -50,84 +51,6 @@ export function RunButton({ primary }: { primary: boolean }) {
 
 /* ───────── the dialog ───────── */
 
-type Phase = 'plan' | 'launching' | 'failed';
-
-export function StageRow({ s }: { s: LaunchStep }) {
-  const show = STATE_SHOW[s.state];
-  return (
-    <li className={`x-stage is-${s.state}`} aria-label={`${STAGE_WORD[s.stage]}: ${show.word}. ${s.text}`}>
-      <Icon name={show.icon} size={16} className={`x-g${s.state === 'running' ? ' is-pulse' : ''}`} />
-      <span className="x-n">{STAGE_WORD[s.stage]}</span>
-      <span className="x-txt">
-        <span className="x-line">{s.text}</span>
-        {s.state === 'failed' && (s.fix || s.link) ? (
-          <span className="x-fix">
-            {s.fix}
-            {s.link === 'dress' ? (
-              <>
-                {' '}
-                <a className="fb-link" href={href({ screen: 'export' })}>
-                  Open Dress
-                </a>
-              </>
-            ) : null}
-          </span>
-        ) : null}
-        {s.output ? (
-          <Fold title="Details">
-            <pre className="x-pre">{s.output}</pre>
-          </Fold>
-        ) : null}
-      </span>
-      {/* the glyph says todo and done; the word is there when the state is news */}
-      {s.state === 'running' || s.state === 'skip' || s.state === 'failed' ? <span className="x-w">{show.word}</span> : null}
-    </li>
-  );
-}
-
-export function Confirm({ plan }: { plan: LaunchPlan }) {
-  const writes = plan.files.length > 0;
-  const rows = writes ? plan.files.map((f) => ({ path: f.path, word: ACTION_WORD[f.action] })) : (plan.commit?.paths ?? []).map((path) => ({ path, word: '' }));
-  const { shown, more } = fileFold(rows);
-  const branch = plan.commit?.branch ?? plan.branch;
-  // The commit also holds the harness's own bookkeeping (the lock, its base copies): folded under it.
-  const extra = writes ? commitExtra(plan) : [];
-  const row = (f: { path: string; word: string }) => (
-    <li key={f.path}>
-      {f.word ? <span className="x-act">{f.word}</span> : null}
-      <span className="x-p">{f.path}</span>
-    </li>
-  );
-  return (
-    <section className="x-confirm" aria-label="What it writes">
-      <p>
-        {writes ? 'Writes these files in ' : 'Commits these files in '}
-        <strong>{plan.folderName}</strong>
-        {writes && plan.commit ? ' and commits them' : ''}
-        {branch ? (
-          <>
-            {' on '}
-            <strong>{branch}</strong>
-          </>
-        ) : null}
-        :
-      </p>
-      <ul className="x-files">{shown.map(row)}</ul>
-      {more.length ? (
-        <Fold title={`and ${more.length} more`}>
-          <ul className="x-files">{more.map(row)}</ul>
-        </Fold>
-      ) : null}
-      {plan.commit ? <code className="x-msg">{plan.commit.message}</code> : null}
-      {extra.length ? (
-        <Fold title={`Also commits ${extra.length} FlowBench file${extra.length === 1 ? '' : 's'}`}>
-          <ul className="x-files">{extra.map((path) => row({ path, word: '' }))}</ul>
-        </Fold>
-      ) : null}
-    </section>
-  );
-}
-
 export function RunDialog({ version, workflow, draftChanges, folder, onClose }: { version: { n: number; doc: WorkflowFile }; workflow: Slug; draftChanges?: number; folder?: string; onClose: () => void }) {
   const project = useProjects((r) => r.current);
   const doc = version.doc;
@@ -141,131 +64,21 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     }
   }, [doc]);
   const commands = useMemo(() => commandsOf(doc, workflow), [doc, workflow]);
-  const [folders, setFolders] = useState<RunFolder[] | undefined>();
-  const [canAdd, setCanAdd] = useState(false);
-  const [place, setPlace] = useState<string | undefined>();
-  /** The new-repository form, when open: its name and any error. */
-  const [creating, setCreating] = useState<{ name: string; error?: string } | undefined>();
-  const [adding, setAdding] = useState<'add' | 'place' | 'new' | undefined>();
-  const [addNote, setAddNote] = useState<{ text: string; error?: boolean } | undefined>();
   const [settings, setSettings] = useState<Record<string, string>>({});
-  const [loadErr, setLoadErr] = useState<string | undefined>();
-  const [path, setPath] = useState<string | undefined>();
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  const [plan, setPlan] = useState<LaunchPlan | undefined>();
-  const [planning, setPlanning] = useState(false);
-  const [phase, setPhase] = useState<Phase>('plan');
-  const [failed, setFailed] = useState<LaunchStep[] | undefined>();
-  const [note, setNote] = useState<string | undefined>();
-  const asked = useRef(0);
-  const heard = useRuns((s) => (plan ? s.launches[plan.token] : undefined));
-  const stateOf = (f: RunFolder) => folderState(f, { name: doc.harness.name, ...(hash ? { hash } : {}) });
-
-  const [fixing, setFixing] = useState<string | undefined>();
-  const [fixNote, setFixNote] = useState<{ path: string; text: string; error?: boolean } | undefined>();
-  const reread = (want: string | undefined) =>
-    readFolders(project).then(
-      (r) => {
-        const ok = (f: RunFolder) => folderState(f, { name: doc.harness.name, ...(hash ? { hash } : {}) }).ok;
-        const sorted = folderOrder(r.folders, ok);
-        setFolders(sorted);
-        setCanAdd(!!r.canAdd);
-        setPlace((p) => p ?? r.place);
-        const next = (sorted.find((f) => f.path === want && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path;
-        setPath(next);
-        // a repo just added but blocked (not a git repo yet): its row is shown, its fix next to it
-        if (want && !next) document.querySelector<HTMLElement>(`[data-folder="${CSS.escape(want)}"]`)?.scrollIntoView({ block: 'nearest' });
-      },
-      (e: Error) => setLoadErr(e.message),
-    );
-  useEffect(() => {
-    void reread(folder);
-    // Once, when the dialog opens.
-  }, []);
-
-  /** A blocked row's one fix: the server does it, then the rows are read again and the fixed repo is picked. */
-  const fix = async (f: RunFolder, action: 'switch' | 'undress' | 'init' | 'remove') => {
-    setFixing(f.path);
-    setFixNote(undefined);
-    try {
-      const text = action === 'remove' ? await removeFolder(f.path) : await fixFolder(f.path, action);
-      setFixNote({ path: f.path, text });
-      await reread(action === 'remove' ? path : f.path);
-    } catch (e) {
-      setFixNote({ path: f.path, text: errorText(e, 'That did not work.'), error: true });
-    } finally {
-      setFixing(undefined);
-    }
-  };
-
-  /** The server opens the computer's folder picker and waits for the person there. */
-  const addExisting = async () => {
-    setAdding('add');
-    setAddNote(undefined);
-    try {
-      const r = await addFolder();
-      if (r.path) {
-        await reread(r.path);
-        setFixNote({ path: r.path, text: r.text ?? 'Added.' });
-      }
-    } catch (e) {
-      setAddNote({ text: errorText(e, 'The folder could not be added.'), error: true });
-    } finally {
-      setAdding(undefined);
-    }
-  };
-  const changePlace = async () => {
-    setAdding('place');
-    try {
-      const r = await pickPlace();
-      if (r.path) setPlace(r.path);
-    } catch (e) {
-      setCreating((c) => c && { ...c, error: errorText(e, 'The folder picker did not open.') });
-    } finally {
-      setAdding(undefined);
-    }
-  };
-  const create = async () => {
-    if (!creating || !place) return;
-    const bad = repoNameProblem(creating.name, folders?.map((f) => f.name));
-    if (bad) return setCreating({ ...creating, error: bad });
-    setAdding('new');
-    try {
-      const r = await newRepo(creating.name.trim(), place);
-      setCreating(undefined);
-      await reread(r.path);
-      setFixNote({ path: r.path, text: r.text });
-    } catch (e) {
-      setCreating({ ...creating, error: errorText(e, 'The repository could not be made.') });
-    } finally {
-      setAdding(undefined);
-    }
-  };
-
-  const look = async (folder: string | undefined = path) => {
-    if (!folder) return;
-    const n = ++asked.current;
-    setPlanning(true);
-    setNote(undefined);
-    setFailed(undefined);
-    setPhase('plan');
-    try {
-      const p = await planLaunch({ project, workflow, version: version.n, doc, folder });
-      if (n === asked.current) setPlan(p);
-    } catch (e) {
-      if (n !== asked.current) return;
-      setPlan(undefined);
-      setNote(errorText(e, 'The plan could not be made.'));
-    } finally {
-      if (n === asked.current) setPlanning(false);
-    }
-  };
-  useEffect(() => {
-    setPlan(undefined);
-    void look(path);
-    // A new folder: a new plan.
-  }, [path]);
+  const { folders, canAdd, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create } = useFolders({ project, harness: { name: doc.harness.name, ...(hash ? { hash } : {}) }, ...(folder ? { folder } : {}) });
+  const { plan, planning, phase, note, setNote, look, start, steps } = useLaunchPlan({
+    project,
+    workflow,
+    version,
+    path,
+    onStarted: (rid) => {
+      void loadRuns();
+      onClose();
+      location.hash = runHref(rid, project);
+    },
+  });
 
   const command = commands.find((c) => c.command === cmd) ?? commands[0];
   const fields = plan && (!command || command.command === plan.command) ? plan.inputs.map((i) => ({ port: i.port, label: i.label })) : (command?.inputs ?? []);
@@ -276,34 +89,10 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     if (!plan || !plan.ok || phase === 'failed') return void look();
     if (missing.length) return setNote(`Write ${missing.map((m) => m.label).join(', ')} first.`);
     if (unset.length) return setNote(`Fill in ${unset.join(', ')} first.`);
-    setNote(undefined);
-    setPhase('launching');
-    try {
-      const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, (settings[x.name] ?? '').trim()]));
-      const a = await launch({ token: plan.token, inputs, ...(command ? { command: command.command } : {}), ...(plan.settings?.length ? { settings: given } : {}) });
-      if (a.ok) {
-        void loadRuns();
-        onClose();
-        location.hash = runHref(a.rid, project);
-        return;
-      }
-      if (a.plan) {
-        // The repo changed since the plan: show the new one, to confirm again.
-        setPlan(a.plan);
-        setPhase('plan');
-        setNote(a.error);
-        return;
-      }
-      setFailed(a.steps);
-      setNote(a.steps?.some((s) => s.state === 'failed') ? undefined : a.error);
-      setPhase('failed');
-    } catch (e) {
-      setNote(errorText(e, 'The run did not start.'));
-      setPhase('failed');
-    }
+    const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, (settings[x.name] ?? '').trim()]));
+    await start(plan, { inputs, ...(command ? { command: command.command } : {}), ...(plan.settings?.length ? { settings: given } : {}) });
   };
 
-  const steps = !plan ? [] : phase === 'launching' ? liveSteps(plan.steps, heard) : phase === 'failed' ? (failed ?? liveSteps(plan.steps, heard).map((s) => (s.state === 'running' ? { ...s, state: 'failed' as const } : s))) : plan.steps;
   const label = phase === 'failed' || !plan ? 'Look again' : primaryLabel(plan);
   const writes = !!plan && plan.ok && phase === 'plan' && (plan.files.length > 0 || !!plan.commit);
   const sub = [`v${version.n}`, `${doc.harness.name} ${doc.harness.version}`, plan?.harness.hash ? `#${shortHash(plan.harness.hash)}` : hash ? `#${shortHash(hash)}` : ''].filter(Boolean).join(' · ');

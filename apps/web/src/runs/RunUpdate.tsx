@@ -17,7 +17,7 @@ import { editor } from '../store/editor';
 import { Dialog } from './FileViewer';
 import { errorText } from '../server/http';
 import { launch, planLaunch, type CarryRow, type LaunchPlan, type LaunchStep, type RunSummary } from './api';
-import { Confirm, StageRow } from './RunDialog';
+import { Confirm, StageRow } from './LaunchRows';
 import { liveSteps, settingsMissing } from './dialogModel';
 import { carryLines } from './updateModel';
 import { runName } from './history';

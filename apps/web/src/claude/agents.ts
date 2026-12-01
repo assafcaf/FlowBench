@@ -1,4 +1,5 @@
 /** The settings page's calls to the local server: which agents exist here, the choice, a test. */
+import { KEYS, readJson, writeJson } from '../storage';
 import { BASE, call as serverCall, send } from '../server/http';
 
 export type AgentId = 'claude' | 'codex' | 'gemini';
@@ -40,19 +41,6 @@ export const loadAgents = (f?: typeof fetch) => call<{ agents: AgentStatus[]; co
 export const saveConfig = (c: PanelConfig, f?: typeof fetch) => call<{ config: PanelConfig }>('/config', put(c), f).then((r) => r.config);
 export const testAgent = (agent: AgentId, f?: typeof fetch) => call<TestResult>('/agents/test', post({ agent }), f);
 
-const MODELS_KEY = 'flowbench.agent-models';
 /** Model lists from earlier tests, so the picker is filled without starting the agent again. */
-export function cachedModels(): Partial<Record<AgentId, ModelChoice[]>> {
-  try {
-    return JSON.parse(localStorage.getItem(MODELS_KEY) ?? '{}') as Partial<Record<AgentId, ModelChoice[]>>;
-  } catch {
-    return {};
-  }
-}
-export function cacheModels(agent: AgentId, models: ModelChoice[]): void {
-  try {
-    localStorage.setItem(MODELS_KEY, JSON.stringify({ ...cachedModels(), [agent]: models }));
-  } catch {
-    /* a convenience */
-  }
-}
+export const cachedModels = (): Partial<Record<AgentId, ModelChoice[]>> => readJson<Partial<Record<AgentId, ModelChoice[]>>>(KEYS.agentModels, {});
+export const cacheModels = (agent: AgentId, models: ModelChoice[]): void => writeJson(KEYS.agentModels, { ...cachedModels(), [agent]: models });

@@ -2,6 +2,7 @@
  * Where Claude panel chats are kept: the local server (packages/studio, `.flowbench/chat/`),
  * mirrored to localStorage so a chat survives even when the server is restarted without it.
  */
+import { KEYS, readJson, writeJson } from '../storage';
 import { BASE, call as serverCall, send } from '../server/http';
 
 export interface SavedChat {
@@ -29,24 +30,9 @@ export interface ChatBackend {
   setCurrent: (key: string, id: string | null) => Promise<void>;
 }
 
-const mirrorKey = (key: string) => `flowbench.chat.${key}`;
-
-function mirror(key: string): SavedChat | null {
-  try {
-    const t = localStorage.getItem(mirrorKey(key));
-    return t ? (JSON.parse(t) as SavedChat) : null;
-  } catch {
-    return null;
-  }
-}
-function setMirror(key: string, c: SavedChat | null) {
-  try {
-    if (c) localStorage.setItem(mirrorKey(key), JSON.stringify(c));
-    else localStorage.removeItem(mirrorKey(key));
-  } catch {
-    /* storage full or off: the server copy is enough */
-  }
-}
+// Storage full or off: the server copy is enough.
+const mirror = (key: string): SavedChat | null => readJson<SavedChat | null>(KEYS.chat(key), null);
+const setMirror = (key: string, c: SavedChat | null) => writeJson(KEYS.chat(key), c);
 
 /** The server, with the localStorage mirror as a fallback. */
 export function chatBackend(fetchFn: typeof fetch = (...a) => fetch(...a)): ChatBackend {

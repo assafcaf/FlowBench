@@ -3,6 +3,7 @@
  * catalogue of every project, at its newest saved version (what Run runs), goes to the local server so
  * MCP clients (find_workflow) search the same workflows; that push is quiet and best effort.
  */
+import { readJson } from '../storage';
 import type { WorkflowFile } from '@flowbench/schema';
 import { entriesOf, type SearchEntry } from '@flowbench/core';
 import { editor } from '../store/editor';
@@ -23,12 +24,8 @@ export function catalogEntries(): SearchEntry[] {
 
 function savedVersions(id: string): SavedVersion[] {
   if (id === projects.getState().current) return versions.getState().list;
-  try {
-    const v = JSON.parse(localStorage.getItem(versionsKey(id)) ?? '[]') as SavedVersion[];
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
-  }
+  const v = readJson<SavedVersion[]>(versionsKey(id), []);
+  return Array.isArray(v) ? v : [];
 }
 
 /** What the server keeps: each project at its newest saved version (else its saved file). */

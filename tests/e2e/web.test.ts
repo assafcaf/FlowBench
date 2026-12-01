@@ -521,7 +521,7 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       const b = busy(st.activity === 'tests');
       // An agent's question that ends on the answers it offers, in its own words (nothing asked of it for that shape).
       const ask = { id: `${rid}:question:1:${ago(1)}`, rid, kind: 'question', asks: 'implementer · 2', lane: 'a-2', key: 'build.implement', step: 'Implement', question: 'Settings has no switch row yet. How should the toggle look?\n\n- **A (my suggestion)**: a switch row like Notifications - one tap, fits the page\n- **B**: a select with Light, Dark and System\n- **C**: leave it to the system setting', answers: [{ id: 'reply', label: 'Send', needsComment: true }], show: [], since: ago(1) };
-      return { ...run(), state: st.ask ? 'needs-you' : 'running', open: st.ask ? 1 : 0, current: b.current, steps: b.steps, lanes: b.lanes, items: st.ask ? [ask] : [], files: [] };
+      return { ...run(), state: st.ask ? 'needs-you' : 'running', open: st.ask ? 1 : 0, current: b.current, steps: b.steps, lanes: b.lanes, items: st.ask ? [ask, gate()] : [], files: [] };
     }
     return view0();
   };
@@ -768,6 +768,14 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await bothThemes(p, 'runs-ws-question');
       await q.locator('.fb-btn', { hasText: 'Something else…' }).click();
       expect(await q.locator('textarea').count()).toBe(1);
+      // a finished agent hands on: the approval that waits in the next step is offered under its result
+      await tree.locator('.x-step[data-key="ship.spec"] > .x-row').click();
+      await tree.locator('.x-lane', { hasText: 'spec-writer' }).locator('.x-row').first().click();
+      const next = p.locator('.fb-rmid .fb-lnext');
+      expect(await next.locator('.x-h').textContent()).toBe(' Next: Approve spec needs you');
+      await bothThemes(p, 'runs-ws-handoff');
+      await next.getByRole('button', { name: 'Review and decide' }).click();
+      await p.locator('.fb-rmid section.fb-needs.is-gate').waitFor();
       stub.st.ask = false;
       stub.st.activity = 'tests';
       await p.reload();

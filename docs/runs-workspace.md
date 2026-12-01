@@ -63,6 +63,9 @@ files) and parses its words plainly (`apps/web/src/runs/present.ts`).
   calls named. Its thinking is folded under "Thinking". A line's time shows on hover. Groups of tool
   calls read as words ("Changed 2 files, ran 3 commands"), with no count of calls or failed tries:
   each is in the open list. The engine's protocol lines are never shown.
+- **Handing on.** When a finished agent's next step waits on you (a gate's approval, a halt), the
+  conversation ends in "Next: <step> needs you" with one button that opens it there ("Review and
+  decide"). Other requests elsewhere show at the top, one line each, with "Open".
 - **Conversation | Report** switches an agent between its conversation and a report of the same
   lines: the result, what it said last, what it did, what you told it.
 - **A question** shows the agent's whole message. When it ends on a list of answers (marked A/B/1/2,

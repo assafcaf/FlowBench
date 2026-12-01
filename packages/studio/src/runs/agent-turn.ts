@@ -78,7 +78,8 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   const runFiles = join(x.folder, '.work', 'runs', x.runId);
   const where = cwd !== x.folder ? `\n${RUN_FILES(x.runId, runFiles)}` : '';
   const text = c.fresh || !a.sessionId ? `${c.prompt}${where}` : (c.say ?? 'Carry on.');
-  if (!c.fresh && c.say !== undefined && a.sessionId) line(rid, { kind: 'you', text: c.say, lane: a.lane, by });
+  // An aside's message is recorded here; an answer was recorded when you sent it (walk.ts, manager.ts), so never twice.
+  if (c.aside && !c.fresh && c.say !== undefined && a.sessionId) line(rid, { kind: 'you', text: c.say, lane: a.lane, by });
   let turnText = '';
   /** What it said since its last tool call: at the end of a turn, its last message (an answer, a question). */
   let lastSaid = '';

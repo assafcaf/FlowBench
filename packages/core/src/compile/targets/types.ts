@@ -4,7 +4,7 @@
  * entry command, permissions, hooks, instructions block, launcher).
  */
 import type { Diagnostic, FileEntry, TargetId } from '@flowbench/schema';
-import type { Perms } from '../meta.js';
+import type { Perms } from '../perms.js';
 import type { Model } from '../model.js';
 import type { ResolvedTarget } from './config.js';
 
@@ -25,6 +25,8 @@ export interface TargetAdapter {
   emit(m: Model, ctx: TargetCtx): FileEntry[];
   /** Diagnostics for what this target cannot carry (T rules). */
   check(m: Model): Diagnostic[];
+  /** This target's line under the README's "Targets" (shown when the targets are not Claude alone). */
+  readme: string;
   /** Names the CLI already uses (F4 per target). */
   builtins: { agents: string[]; commands: string[] };
 }

@@ -9,20 +9,10 @@ import { byPath, entryOf, treeHash } from './files.js';
 import { emitAgentFiles } from './agents.js';
 import { emitJob } from './jobs.js';
 import { emitArtifact, emitRule, emitScript } from './library.js';
-import {
-  buildManifest,
-  emitConfig,
-  emitGitattributes,
-  emitGitignore,
-  emitHarnessJson,
-  emitDressedWorkflow,
-  emitLock,
-  emitManifest,
-  emitOrigins,
-  emitReadme,
-  emitVersions,
-  permissionsOf,
-} from './meta.js';
+import { buildManifest, emitDressedWorkflow, emitHarnessJson, emitLock, emitManifest, emitOrigins, emitVersions } from './manifest.js';
+import { emitConfig, emitGitattributes, emitGitignore } from './meta.js';
+import { permissionsOf } from './perms.js';
+import { emitReadme } from './readme.js';
 import { Model, O } from './model.js';
 import { runPlanOf, type RunPlan } from './plan.js';
 import { resolveTargets } from './targets/config.js';
@@ -65,7 +55,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (config) files.push(config);
   const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);
   const ids = targets.map((t) => t.id);
-  files.push(...emitManifest(tagged), emitReadme(m, perms, ids), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
+  files.push(...emitManifest(tagged), emitReadme(m, perms, targets.map((t) => ({ id: t.id, readme: ADAPTERS[t.id]?.readme }))), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
 
   // kit files, copied as they are
   for (const path of Object.keys(opts.kit.files).sort()) {
@@ -86,7 +76,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   return { ok: true, diagnostics, tree: { files, hash: treeHash(files), sourceHash: src }, manifest };
 }
 
-export { DRESSED_WORKFLOW } from './meta.js';
+export { DRESSED_WORKFLOW } from './manifest.js';
 /** The compiler version written into each harness's manifest and lock (= @flowbench/core's package
  *  version; a test keeps them equal). One value for the CLI, the app and the run engine. */
 export const COMPILER_VERSION = '0.1.0';

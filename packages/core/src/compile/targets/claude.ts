@@ -1,7 +1,8 @@
 /** Claude Code (native subagents): `.claude/agents`, `.claude/skills`, settings.json, CLAUDE.md. */
 import { emitAgent, emitRunner } from '../agents.js';
 import { nativeDispatcher } from '../dispatch.js';
-import { emitClaudeMd, emitMcp, emitSettings } from '../meta.js';
+import { emitMcp, emitSettings } from '../perms.js';
+import { emitClaudeMd } from '../readme.js';
 import { rootTriggers } from '../entry.js';
 import { emitOrchestrator } from '../orchestrator.js';
 import { emitEntry, emitSkill } from '../skills.js';
@@ -23,5 +24,6 @@ export const claude: TargetAdapter = {
     return files;
   },
   check: () => [],
+  readme: 'Claude Code: `/<command>`; agents run as native subagents (`.claude/agents/`, `.claude/skills/`, `.claude/settings.json`, `CLAUDE.md`).',
   builtins: { agents: ['general-purpose', 'Explore', 'Plan'], commands: [] },
 };

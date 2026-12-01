@@ -8,7 +8,7 @@
 import type { AgentDef, FileEntry } from '@flowbench/schema';
 import { LineWriter } from '../../text/index.js';
 import { entryOf } from '../files.js';
-import type { Perms } from '../meta.js';
+import type { Perms } from '../perms.js';
 import { O, type Model } from '../model.js';
 import { scriptFile } from '../paths.js';
 import { endDot, oneLine } from '../../text/prose.js';
@@ -195,5 +195,6 @@ export const pi: TargetAdapter = {
     return files;
   },
   check: () => [],
+  readme: 'Pi: `/<command>`; each agent step runs headless through `fb.sh dispatch` and `.flowbench/targets/pi/launch.sh` (`pi -p`), with `.agents/skills/`, `.pi/prompts/`, the `.pi/extensions/flowbench-guard.ts` extension and `AGENTS.md`.',
   builtins: { agents: [], commands: PI_BUILTIN_COMMANDS },
 };

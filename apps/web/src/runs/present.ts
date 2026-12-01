@@ -100,7 +100,12 @@ export function actOf(l: Pick<TranscriptLine, 'act' | 'tool' | 'text'>): Act {
 /** The files an agent changed, from its edit calls' paths (the protocol names them), newest last. */
 export function changedFiles(lines: TranscriptLine[]): string[] {
   const out: string[] = [];
-  for (const l of lines) if (l.kind === 'tool' && l.ok !== false && actOf(l) === 'edit') for (const p of l.paths ?? []) if (!out.includes(p)) out.push(p);
+  for (const l of lines) {
+    if (l.kind !== 'tool' || l.ok === false || actOf(l) !== 'edit') continue;
+    // the call's files as the protocol names them; on older records, the path in its title
+    const named = l.paths?.length ? l.paths : [/^(?:Edit|Write|Create|MultiEdit|Update)\s+`?([^\s`]+)/.exec(l.text.trim())?.[1]].filter((p): p is string => !!p);
+    for (const p of named) if (!out.includes(p)) out.push(p);
+  }
   return out;
 }
 

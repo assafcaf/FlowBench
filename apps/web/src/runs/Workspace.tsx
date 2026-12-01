@@ -358,7 +358,7 @@ function LaneReport({ lane, lines, now }: { lane: Lane; lines: TranscriptLine[];
           <Markdown text={last} />
         </section>
       ) : (
-        <EmptyState inline icon="chats">{lane.state === 'running' ? 'Nothing said yet.' : 'It said nothing.'}</EmptyState>
+        <EmptyState inline icon="chats">{lane.state === 'running' ? 'Nothing said yet.' : 'No words of its own were recorded for this agent.'}</EmptyState>
       )}
       {did ? (
         <Section title="What it did">
@@ -444,9 +444,22 @@ function Middle(p: MiddleProps) {
   const up = lane ? ancestors(run.lanes, lane.id) : [];
   // Elsewhere: what needs you outside this selection, one line each, a press away.
   const elsewhere = run.items.filter(isOpen).filter((i) => !items.includes(i));
+  /** Go to where a request is answered: its agent, or its step (a gate, a halt), else the run. */
+  const openItem = (i: NeedsItem) => {
+    if (i.lane) return p.onLane(i.lane);
+    const id = i.key?.split('.')[1];
+    if (id && scope.wf.steps.some((s) => s.id === id) && i.key?.startsWith(`${scope.wf.id}.`)) p.onSel({ step: id });
+    else p.onSel({ voice: 'run' });
+  };
+  // An agent that finished hands on to the next steps: what waits on you there is offered right under its result.
+  const handoff = (l: Lane) =>
+    l.state === 'done' && step ? elsewhere.filter((i) => !i.lane && nextOf(scope.wf, step.id).some((n) => i.key === `${scope.wf.id}.${n.step.id}`)) : [];
   const voice = lane?.id ?? '';
   const shown = [...(p.older?.[voice] ?? []), ...p.lines.filter((l) => (l.lane ?? '') === voice)];
 
+  // offered under the finished agent's result, so not again at the top
+  const handed = lane ? handoff(lane) : [];
+  const above = elsewhere.filter((i) => !handed.includes(i));
   let body: ReactElement;
   let to: Recipient;
   if ('voice' in sel || !step) {
@@ -463,8 +476,19 @@ function Middle(p: MiddleProps) {
         {view === 'report' ? (
           <LaneReport lane={lane} lines={shown} now={now} />
         ) : shown.length ? <Lines lines={shown} onOpen={p.onLane} names={names} steps={run.steps} /> : !doingNow(lane).plan && !doingNow(lane).now ? <EmptyState inline icon="chats">{lane.state === 'running' ? 'Working. Nothing said yet.' : 'Nothing said.'}</EmptyState> : null}
-        {view === 'chat' ? <LaneFoot lane={lane} lines={shown} now={now} /> : null}
         <Cards items={[...own, ...loose]} {...p} />
+        {view === 'chat' ? <LaneFoot lane={lane} lines={shown} now={now} /> : null}
+        {handed.map((i) => (
+          <section key={i.id} className="fb-lnext" aria-label={`Next: ${i.step ?? 'a step'}`}>
+            <p className="x-h">
+              <Icon name="message" size={14} className="x-g" /> Next: {i.step ?? 'a step'} needs you
+            </p>
+            <p className="x-q">{i.question.split('\n')[0]}</p>
+            <Button kind="primary" onClick={() => openItem(i)}>
+              {i.kind === 'gate' ? 'Review and decide' : 'Open'}
+            </Button>
+          </section>
+        ))}
       </>
     );
     to = up.length ? { kind: 'view', parent: up[0]!, name: nameOf(up[0]!, run.lanes) } : { kind: 'lane', lane, name: nameOf(lane, run.lanes) };
@@ -508,21 +532,17 @@ function Middle(p: MiddleProps) {
   }
   return (
     <section className="fb-rmid fb-rtrans" aria-label="The selection">
-      {elsewhere.length ? (
+      {above.length ? (
         <ul className="x-else" aria-label="Also needs you">
-          {elsewhere.map((i) => (
+          {above.map((i) => (
             <li key={i.id}>
               <button
                 type="button"
                 className="x-row"
-                onClick={() => {
-                  if (i.lane) return p.onLane(i.lane);
-                  const id = i.key?.split('.')[1];
-                  if (id && scope.wf.steps.some((s) => s.id === id) && i.key?.startsWith(`${scope.wf.id}.`)) p.onSel({ step: id });
-                  else p.onSel({ voice: 'run' });
-                }}
+                onClick={() => openItem(i)}
               >
                 <Icon name="message" size={14} /> {i.step ?? 'The run'} needs you <span className="x-q">· {i.question.split('\n')[0]}</span>
+                <span className="x-go">Open <Icon name="arrow" size={14} /></span>
               </button>
             </li>
           ))}

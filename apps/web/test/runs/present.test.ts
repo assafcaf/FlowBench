@@ -70,3 +70,40 @@ describe('choices written in other common shapes', () => {
     expect(c.choices[0]!.reply).toBe('A: a switch row - one tap');
   });
 });
+
+describe('tool calls as any harness titles them', () => {
+  it('a shell call titled with its command, or with nothing, and long absolute paths', async () => {
+    const { actionOf } = await import('../../src/runs/readable');
+    const line = (text: string, act: string) => ({ kind: 'tool' as const, at: '', text, act });
+    expect(actionOf(line('`python -m pytest -q`', 'execute')).text).toBe('Ran python -m pytest -q');
+    expect(actionOf(line('Terminal', 'execute')).text).toBe('Ran a command');
+    expect(actionOf(line('Run the unit tests', 'execute')).text).toBe('Run the unit tests');
+    expect(actionOf(line('Read D:/programing/FlowBench/TLV/.work/runs/ship-1/spec.md', 'read')).text).toBe('Read …/ship-1/spec.md');
+  });
+});
+
+describe('reading older records too', () => {
+  it('a bare command, escaped marks, a long script; the useful error line; merged reads; edited files from titles', async () => {
+    const { actionOf, errorLine, groupActions } = await import('../../src/runs/readable');
+    const t = (text: string, act: string, more: Partial<TranscriptLine> = {}): TranscriptLine => ({ kind: 'tool', at: '', text, act, ...more });
+    expect(actionOf(t('cd D:/programing/FlowBench/TLV &amp;&amp; bash run.sh', 'execute')).text).toBe('Ran bash run.sh');
+    expect(actionOf(t('python - <<EOF\nprint(1)\nEOF', 'execute')).text).toBe('Ran python - <<EOF …');
+    expect(errorLine("  x = f()\n      ~~~~^^^^\nUnicodeEncodeError: 'charmap' codec can't encode\n```")).toBe("UnicodeEncodeError: 'charmap' codec can't encode");
+    const g = groupActions(['Read a/spec.md', 'Read a/tasks.md', 'Ran ls'].map((x) => actionOf(t(x, x.startsWith('Read') ? 'read' : 'execute'))));
+    expect(g.map((x) => x.text)).toEqual(['Read spec.md, tasks.md', 'Ran ls']);
+    expect(changedFiles([t('Write src/a.ts', 'edit'), t('Edit src/b.ts', 'edit', { paths: ['/r/src/b.ts'] })])).toEqual(['src/a.ts', '/r/src/b.ts']);
+  });
+});
+
+describe('a task cut short in an older record', () => {
+  it('says so and leaves out a file name cut short', async () => {
+    const { taskOf } = await import('../../src/runs/readable');
+    const old = `T5: Add the TickChak source with a parser for its event pages, dates in Israel time, and fixtures from saved pages (owns: src/sources/tickchak.js, test/sources/tickchak…`;
+    const t = taskOf(old.padStart(150, ' '));
+    expect(t.cut).toBe(true);
+    expect(t.owns).toEqual(['src/sources/tickchak.js']);
+    const whole = taskOf('T1: Scaffold Node project and week logic with tests (owns: package.json, src/week.js)');
+    expect(whole.cut).toBeUndefined();
+    expect(whole.owns).toEqual(['package.json', 'src/week.js']);
+  });
+});

@@ -635,5 +635,7 @@ body.is-resizing { cursor: col-resize; user-select: none; }
 
 /* A failed call says why, under it */
 .fb-rlog .x-err { display: block; margin: 2px 0 0 20px; white-space: pre-wrap; font: var(--text-caption); font-family: var(--mono); color: var(--failed-fg); }
+.fb-rlog details.x-err > summary { cursor: pointer; overflow-wrap: anywhere; }
+.fb-rlog details.x-err > pre { margin: var(--sp-1) 0 0; padding: var(--sp-2); max-height: 240px; overflow: auto; background: var(--bg-sunken); border-radius: var(--r-md); color: var(--fg-2); white-space: pre-wrap; font: inherit; }
 .fb-talk .x-newer { position: relative; z-index: 1; align-self: center; margin: calc(-1 * (var(--h-md) + var(--sp-3))) 0 var(--sp-3); display: inline-flex; align-items: center; min-height: var(--h-md); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: 999px; background: var(--bg-raised); color: var(--fg); font: var(--text-label); box-shadow: var(--shadow-2, 0 2px 8px rgb(0 0 0 / .12)); cursor: pointer; }
 .fb-rreq { max-height: 60vh; overflow: auto; overflow-wrap: anywhere; }

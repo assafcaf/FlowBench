@@ -73,6 +73,13 @@
 .fb-rmid .x-else { list-style: none; margin: 0; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--sp-1); background: var(--needs-bg); }
 .fb-rmid .x-else .x-row { display: flex; align-items: center; gap: var(--sp-1); width: 100%; padding: 0; border: 0; background: none; color: var(--needs-fg); font: var(--text-caption); text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .fb-rmid .x-else .x-q { color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; }
+.fb-rmid .x-else .x-go { margin-left: auto; padding-left: var(--sp-3); display: inline-flex; align-items: center; gap: var(--sp-1); color: var(--needs-fg); font-weight: var(--fw-medium); flex: none; }
+.fb-rmid .x-else .x-row { overflow: visible; }
+.fb-rmid .x-else .x-row > .x-q { min-width: 0; white-space: nowrap; }
+/* a finished agent hands on: what waits on you in the next step, a press away */
+.fb-lnext { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); margin: var(--sp-2) 0; padding: var(--sp-3) var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: inset 3px 0 0 var(--needs-solid); }
+.fb-lnext .x-h { margin: 0; display: flex; align-items: center; gap: var(--sp-2); color: var(--needs-fg); font-weight: var(--fw-medium); }
+.fb-lnext .x-q { margin: 0; color: var(--fg); }
 .fb-rmid .fb-rneeds { margin: var(--sp-4) 0 0; }
 .fb-rmid .x-tcompose { margin: 0; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); background: var(--bg-raised); }
 .fb-rmid .x-tcompose .x-to { display: flex; align-items: flex-end; gap: var(--sp-2); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2); border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--bg); }

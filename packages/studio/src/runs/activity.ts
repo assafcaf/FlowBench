@@ -21,6 +21,9 @@ const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]/g;
 const MAX_NOW = 160;
 
 /** One line for the UI: no colour codes, no carriage-return progress frames, at most 160 characters. */
+/** What an agent was asked, on one line and whole (up to 2,000 characters): the page folds it, never the record. */
+export const askedLine = (s: string): string => s.replace(ANSI, '').replace(/\s+/g, ' ').trim().slice(0, 2000);
+
 export function oneLine(s: string): string {
   const t = s.replace(ANSI, '').split('\r').pop()!.replace(/\s+/g, ' ').trim();
   return t.length > MAX_NOW ? `${t.slice(0, MAX_NOW - 1)}…` : t;
@@ -180,7 +183,7 @@ export function diskLanes(log: LogInfo, o: Outputs, live = true): Lane[] {
     } else if ((m = e.text.match(/^DISPATCH (\S+) (\S+) on (\S+)/))) {
       const key = m[1]!;
       const title = o.prompt[key]?.match(/Item \d+: (.*)$/)?.[1];
-      replace(lanes, open, { id: `d-${key}`, key, kind: 'agent', who: m[2]!, ...(title ? { title: oneLine(title) } : {}), state: 'running', startedAt: e.at });
+      replace(lanes, open, { id: `d-${key}`, key, kind: 'agent', who: m[2]!, ...(title ? { title: askedLine(title) } : {}), state: 'running', startedAt: e.at });
     } else if ((m = e.text.match(/^REPORT (\S+) (\S+)(?: (.*))?$/))) {
       const lane = [...open.values()].find((l) => l.id.startsWith('d-') && instOf(l.key) === m![1]);
       if (!lane) continue;

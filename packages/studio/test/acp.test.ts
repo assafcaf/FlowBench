@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import example from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
 import { agentOf, BRIDGE, READ_ONLY, claudeMiddleware, configStore, hashOf, mcpServerFor, modelOption, realPath, runTurn, sameKey, savedChats, type StudioEvent } from '../src/index.js';
-import { agentEnv, isHandback, reportInInput, startAgent } from '../src/acp.js';
+import { agentEnv, isHandback, reportInInput, runAcpTurn, startAgent } from '../src/acp.js';
 
 const DOC = example as unknown as WorkflowFile;
 const TMP = mkdtempSync(join(tmpdir(), 'fb-acp-'));
@@ -353,5 +353,23 @@ describe("a run's agent process", () => {
     await new Promise((r) => proc.once('exit', r));
     expect(readFileSync(out, 'utf8')).toBe('false');
     rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('the cost of a turn', () => {
+  it("counts all of a resumed session's cost: each turn is a new process, whose total starts again from 0", async () => {
+    // as claude-agent-acp 0.113.0 reports it (measured 2026-12-01): one usage_update with the process's total, at the end
+    const app = agentApp({ name: 'fake' })
+      .onRequest(methods.agent.initialize, () => ({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: {}, promptCapabilities: {}, sessionCapabilities: { resume: {} } }, agentInfo: { name: 'fake', version: '1' }, authMethods: [] }))
+      .onRequest(methods.agent.session.resume, () => ({}))
+      .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+        await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'usage_update', used: 4195, size: 200000, cost: { amount: 0.18, currency: 'USD' } } });
+        return { stopReason: 'end_turn' };
+      });
+    const events: StudioEvent[] = [];
+    const key = { agent: 'claude', cwd: tmpdir(), instructions: hashOf('\n' + tmpdir()) };
+    await runAcpTurn({ agent: agentOf('claude')!, cwd: tmpdir(), readDirs: [tmpdir()], instructions: '', prompt: [{ type: 'text', text: 'two' }], resume: { sessionId: 's1', key }, emit: (e) => events.push(e), askPermission: async () => undefined, connect: connectTo(app as never) });
+    expect(events.find((e) => e.type === 'session')).toMatchObject({ resumed: true });
+    expect(events.at(-1)).toMatchObject({ type: 'done', ok: true, costUsd: 0.18 });
   });
 });

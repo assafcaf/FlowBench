@@ -10,7 +10,7 @@ import { BRANCH_ALLOW, FB, FB_ALLOW, HARNESS_DENY, MERGE_ALLOW } from './fbsh.js
 import { scriptFile } from './paths.js';
 import { decap, endDot, oneLine } from '../text/prose.js';
 import { pluginEnv } from '../validate/plugins.js';
-import { commandOf, reportLineOf, rootTriggers, triggerWf } from './skills.js';
+import { commandOf, reportLineOf, rootTriggers, triggerWf } from './entry.js';
 
 /* ──────────────── permissions ──────────────── */
 

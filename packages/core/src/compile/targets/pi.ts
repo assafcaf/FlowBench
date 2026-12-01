@@ -12,7 +12,7 @@ import type { Perms } from '../meta.js';
 import { O, type Model } from '../model.js';
 import { scriptFile } from '../paths.js';
 import { endDot, oneLine } from '../../text/prose.js';
-import { commandOf, rootTriggers, triggerWf } from '../skills.js';
+import { commandOf, rootTriggers, triggerWf } from '../entry.js';
 import { PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from './caps.js';
 import { bashPrefix, emitLauncher, rowsOf } from './exec.js';
 import type { TargetAdapter } from './types.js';

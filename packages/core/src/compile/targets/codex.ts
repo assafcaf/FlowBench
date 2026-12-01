@@ -12,7 +12,7 @@ import type { Perms } from '../meta.js';
 import { O, type Model } from '../model.js';
 import { HARNESS_DENY } from '../fbsh.js';
 import { scriptFile } from '../paths.js';
-import { commandOf, rootTriggers } from '../skills.js';
+import { commandOf, rootTriggers } from '../entry.js';
 import { CODEX_BUILTIN_SKILLS, CODEX_HOOK_EVENTS } from './caps.js';
 import type { ResolvedTarget } from './config.js';
 import { bashPrefix, emitLauncher, rowsOf, shq } from './exec.js';

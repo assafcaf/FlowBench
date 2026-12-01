@@ -2,7 +2,9 @@
 import { emitAgent, emitRunner } from '../agents.js';
 import { nativeDispatcher } from '../dispatch.js';
 import { emitClaudeMd, emitMcp, emitSettings } from '../meta.js';
-import { emitEntry, emitOrchestrator, emitSkill, rootTriggers } from '../skills.js';
+import { rootTriggers } from '../entry.js';
+import { emitOrchestrator } from '../orchestrator.js';
+import { emitEntry, emitSkill } from '../skills.js';
 import type { TargetAdapter } from './types.js';
 
 export const claude: TargetAdapter = {

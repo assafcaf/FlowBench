@@ -9,7 +9,9 @@ import { emitRole } from '../agents.js';
 import { execDispatcher } from '../dispatch.js';
 import { emitAgentsMd } from '../meta.js';
 import type { Model } from '../model.js';
-import { emitEntry, emitOrchestrator, emitSkill, rootTriggers } from '../skills.js';
+import { rootTriggers } from '../entry.js';
+import { emitOrchestrator } from '../orchestrator.js';
+import { emitEntry, emitSkill } from '../skills.js';
 
 export const AGENTS_SKILLS = 'payload/agents/skills';
 

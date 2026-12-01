@@ -220,6 +220,15 @@ describe('steps', () => {
     expect(r.notes).toEqual(['"review" (judge of "implement") is not in "main" yet: add a check or gate with that id, after "implement".']);
     expect((r.diagnostics as string[]).some((d) => d.includes('F1'))).toBe(true);
   });
+  it('update_step sets and clears what an agent step needs', () => {
+    buildTo(MINIMAL_CALLS.length, 5);
+    ok('update_step', { step: 'code', set: { needs: ['tracker'] } });
+    expect(doc().workflows[0].steps.find((s: { id: string }) => s.id === 'code').needs).toEqual(['tracker']);
+    ok('update_step', { step: 'code', set: { needs: [{ capability: 'tracker', optional: true }] } });
+    expect(doc().workflows[0].steps.find((s: { id: string }) => s.id === 'code').needs).toEqual([{ capability: 'tracker', optional: true }]);
+    ok('update_step', { step: 'code', set: { needs: null } });
+    expect(doc().workflows[0].steps.find((s: { id: string }) => s.id === 'code').needs).toBeUndefined();
+  });
   it('remove_step drops its connections and references', () => {
     buildTo(MINIMAL_CALLS.length, 5);
     const r = ok('remove_step', { step: 'tests' });

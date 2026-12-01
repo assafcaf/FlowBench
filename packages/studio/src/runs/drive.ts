@@ -34,6 +34,8 @@ export type Outcome =
 export interface AgentEnd {
   report?: { word: string; rest: string };
   text: string;
+  /** What it said after its last tool call: its last message, whole. */
+  last?: string;
   /** The turn was cut short (Stop, an error). */
   stopped?: boolean;
   error?: string;
@@ -188,6 +190,20 @@ export function itemsIn(text: string, match?: string): string[] {
     }
   }
   return listItems(text, match).map((l) => l.trim());
+}
+
+/**
+ * The question an agent asks, whole: its last message with the REPORT line taken out, so the
+ * person reads everything it wrote around the question (options, examples), not only that line.
+ */
+export function askText(last: string | undefined, rest: string): string {
+  const body = (last ?? '')
+    .split(/\r?\n/)
+    .filter((l) => !/^[\s>*-]*`*REPORT \S+ (DONE|ASK|BLOCKED)\b/.test(l))
+    .join('\n')
+    .trim();
+  if (!body) return rest;
+  return rest && !body.includes(rest) ? `${body}\n\n${rest}` : body;
 }
 
 const lastLines = (t: string, n = 3) => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-n).join(' ').slice(0, 400);
@@ -551,7 +567,7 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, me
     }
     nudged = false;
     if (rep.word === 'ASK') {
-      const a = await answer(rep.rest || lastLines(end.text, 1));
+      const a = await answer(askText(end.last, rep.rest) || lastLines(end.text, 1));
       if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
       say = a;
       continue;

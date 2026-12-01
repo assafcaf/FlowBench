@@ -98,6 +98,8 @@
 .fb-rlog .x-acts[aria-expanded="true"] .x-car { transform: rotate(90deg); }
 .fb-rlog .x-alist li { overflow-wrap: anywhere; }
 .fb-rlog .x-notice { color: var(--fg-3); font: var(--text-caption); }
+.fb-rlog .x-thought { color: var(--fg-2); font: var(--text-caption); }
+.fb-rlog .x-thought summary { cursor: pointer; color: var(--fg-3); }
 .fb-rlog .is-you .x-body { color: var(--fg); }
 
 /* files */

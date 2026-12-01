@@ -138,6 +138,11 @@ export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]
               </span>
             ) : l.kind === 'you' ? (
               <You text={l.text} />
+            ) : l.kind === 'thought' ? (
+              <details className="x-body x-thought">
+                <summary>Thinking</summary>
+                <Markdown text={l.text} />
+              </details>
             ) : (
               <span className="x-body x-notice">{l.text}</span>
             )}
@@ -293,6 +298,11 @@ export function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]
                     <Lede text={l.text} />
                   ) : l.kind === 'you' ? (
                     <You text={l.text} />
+                  ) : l.kind === 'thought' ? (
+                    <details className="x-body x-thought">
+                      <summary>Thinking</summary>
+                      <Markdown text={l.text} />
+                    </details>
                   ) : (
                     <span className="x-body x-notice">{l.text}</span>
                   )}

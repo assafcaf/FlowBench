@@ -126,6 +126,13 @@ export interface Lane {
   tally?: Tally;
   parent?: string;             // the lane (id) of the agent that started this one: a copy's agents sit under its runner
   copy?: string;               // the copy it works in ("3"), when it works inside a copy of a nested workflow
+  plan?: PlanEntry[];          // its own plan as the agent last sent it (ACP plan updates), when its harness sends one
+}
+
+/** One entry of an agent's plan, in its words, as its harness sent it (nothing is asked of the agent for it). */
+export interface PlanEntry {
+  text: string;
+  state: 'pending' | 'running' | 'done';
 }
 
 /** A count a step reports as it goes (tests run so far). `total` only when the tool said it: no guessed percentages. */
@@ -150,10 +157,12 @@ export interface RunView extends RunSummary {
 
 export interface TranscriptLine {
   at: string;
-  kind: 'text' | 'tool' | 'notice' | 'you' | 'milestone';
+  kind: 'text' | 'thought' | 'tool' | 'notice' | 'you' | 'milestone';   // thought: the agent's reasoning, when its harness streams it
   text: string;                // text: one merged agent message; tool: its title; you: what was sent; milestone: its words, plain
   ok?: boolean;                // tool lines
   tool?: string;               // tool lines: the tool's own name (Bash, Read, Edit, Agent…), to fold and word them
+  act?: string;                // tool lines: what kind of act it was, as the protocol says (read, edit, delete, move, search, execute, think, fetch, other)
+  paths?: string[];            // tool lines: the files it touched, as the protocol says
   error?: string;              // a failed tool line: why, in its own words (its last output lines)
   lane?: string;               // the lane (Lane.id) of the agent that said or did it; absent = the orchestrator
   opens?: string;              // the orchestrator's Agent call: the lane whose transcript it started

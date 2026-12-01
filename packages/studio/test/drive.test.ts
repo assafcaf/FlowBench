@@ -119,7 +119,11 @@ function fakeAgent() {
         text,
         say: (s) => client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: s } } }),
         write: (path, body) => {
-          const f = join(cwdOf.get(sessionId)!, path);
+          // as an agent reads its prompt: a run file goes to the run folder the prompt names
+          const first = self.prompts.find((p) => p.session === sessionId)!.text;
+          const runDir = first.match(/in the repo's main checkout, at (.+?)\. Use that folder/)?.[1];
+          const m = path.match(/^\.work\/runs\/[^/]+\/(.+)$/);
+          const f = runDir && m ? join(runDir, m[1]!) : join(cwdOf.get(sessionId)!, path);
           mkdirSync(join(f, '..'), { recursive: true });
           writeFileSync(f, body);
         },
@@ -192,6 +196,9 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     expect(ag.sessions).toHaveLength(1);
     expect(ag.sessions[0]!.meta).toMatchObject({ claudeCode: { options: { agent: expect.stringContaining('writer') } } });
     expect(ag.prompts[0]!.text).toContain('Job:');
+    // it works in the run's worktree; its run files are in the main checkout, and its prompt says where
+    expect(ag.sessions[0]!.cwd).toContain(join('.work', 'run-wt'));
+    expect(ag.prompts[0]!.text).toContain(`in the repo's main checkout, at ${join(folder, '.work', 'runs', runIdOf(ag.prompts[0]!.text))}.`);
 
     await runs.answer(rid, q.id, 'reply', 'Warm');
     await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
@@ -215,6 +222,7 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     const g2 = (await runs.view(rid)).run.items.find((i) => i.kind === 'gate' && !i.answered)!;
     await runs.answer(rid, g2.id, 'approve');
     await until(async () => (await runs.view(rid)).run.state === 'done');
+    expect(readFileSync(join(folder, '.work', 'runs', runId, 'note.md'), 'utf8')).toBe('Tea is good. Have some.\n');
     v = await runs.view(rid);
     // the run speaks for itself: no orchestrator turn ran, every prompt went to the writer
     expect(ag.prompts.every((p) => !/orchestrat/i.test(p.text))).toBe(true);

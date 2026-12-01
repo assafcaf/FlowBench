@@ -12,8 +12,8 @@ export const USAGE = `Usage:
   flowbench diff     <a> <b> [--target t,...] [--json]   a, b = workflow.json or harness dir
   flowbench diff     <a> --repo <repo>                   same as dress <a> <repo> (a dry run)
   flowbench doctor   <repo> [--json]                     each dressed target's CLI, then fb.sh preflight
-  flowbench run      <repo> [<command> [<input>...]]     put this FlowBench's run engine in the repo,
-                                                         then start <command> (e.g. /ship) in Claude Code
+  flowbench run      <repo> [<command> [<input>...]]     run <command> (e.g. /ship) in the repo with
+                                                         FlowBench's run engine, here in the terminal
 
 --target picks the coding agents to compile for: claude, codex, pi (default: the workflow's
 harness.targets, else claude). dress and undress are dry runs unless you pass --apply.

@@ -22,7 +22,11 @@ The harness never carries the engine (kit 0.7.0 on). `KIT` holds only the entry 
    agent (which call `bash .flowbench/bin/fb.sh`) get the app's engine. With no engine in place it
    stops and says how to start a run: from the app, or `flowbench run <repo> <command>`.
 3. **A terminal run**: `flowbench run <repo> [<command> [<input>…]]` puts the CLI's engine in
-   place, then starts the command in Claude Code there. `flowbench doctor` puts it in place too.
+   place, then walks the run with the same engine the app runs, in the terminal
+   (`packages/studio/src/runs/terminal.ts`): no orchestrator agent, no protocol for the agents.
+   The terminal prints what the agents say and asks what the app's cards would ask (a gate, an
+   agent's question, a halt, a permission). The record is kept where the app keeps its records, so
+   the app lists the run too. `flowbench doctor` puts the engine in place as well.
 4. **Repos dressed before** carry an older copy of fb.sh. When the app resumes a run whose own
    worktree has one, it writes the entry point over it, marked `skip-worktree` so git never commits
    it (`adoptLegacyCopy`). The person's own checkout is never touched; the next dress replaces it.

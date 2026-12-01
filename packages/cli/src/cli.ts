@@ -9,7 +9,7 @@ for (const s of [process.stdout, process.stderr])
   });
 
 try {
-  process.exitCode = run(process.argv.slice(2));
+  process.exitCode = await run(process.argv.slice(2));
 } catch (e) {
   console.error(`flowbench: ${(e as Error).message}`);
   process.exitCode = 1;

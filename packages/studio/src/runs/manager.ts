@@ -17,7 +17,7 @@ import { inside, realPath } from '../paths.js';
 import { allLanes, diskLanes, endLanes, foldCall, oneLine, readOutputs } from './activity.js';
 import { copiesOf, listItems, listOf } from './copies.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
-import { parseState, readDisk, runDirOf, shellFb, type Fb, type LogInfo } from './fb.js';
+import { parseState, readDisk, runDirOf, shellFb, type Fb, type FbOptions, type LogInfo } from './fb.js';
 import { adoptLegacyCopy } from './engine.js';
 import { pinDefinition, pinnedDefinition, renderProtocol } from './protocol.js';
 import { drive, parseReport, type AgentCall, type AgentEnd, type DriveIO } from './drive.js';
@@ -958,8 +958,8 @@ export function createRunManager(o: RunManagerOptions) {
       const at = fbAt(rec(rid));
       const runDir = runDirOf(r.folder, r.runId);
       /** The run's own voice: each fb.sh move as a line, the way the run page tells a run's story. */
-      const call = async (args: string[], stdin?: string) => {
-        const res = await fb(at, args, stdin);
+      const call = async (args: string[], stdin?: string, opts?: FbOptions) => {
+        const res = await fb(at, args, stdin, opts);
         if (!['state', 'log', 'next-path', 'feedback'].includes(args[0]!)) {
           const shown = args.map((a) => (/^[\w./:=,-]+$/.test(a) ? a : `"${a.replace(/"/g, "'")}"`)).join(' ');
           line(rid, { kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh ${shown}`, ok: res.code === 0, tool: 'Bash', ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });

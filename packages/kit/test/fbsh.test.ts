@@ -1,5 +1,5 @@
 /** fb.sh behaviour (docs/fb-sh-contract.md, v2 to v5), run in temp git repos with a hand-made manifest. */
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -408,6 +408,24 @@ describe('check and script run only manifest scripts', () => {
     const grandchild = Number(readFileSync(pidfile, 'utf8').trim());
     expect(grandchild).toBeGreaterThan(0);
     expect(isGone(grandchild)).toBe(true);
+  });
+
+  // the app stops fb.sh with SIGTERM (Stop, or its time limit); Windows walks the tree with taskkill instead
+  it.skipIf(IS_WINDOWS)('a TERM to fb.sh while a script runs stops the script\'s process group too', async () => {
+    const d = kitRepo();
+    const id = start(d);
+    const pidfile = join(d, '.work/grandchild.pid');
+    const t0 = Date.now();
+    const p = spawn(BASH, [FB, 'check', id, 'c', 'spawner', pidfile], { cwd: d, stdio: 'ignore' });
+    const closed = new Promise<number | null>((r) => p.on('close', (code) => r(code)));
+    while (!existsSync(pidfile) || !readFileSync(pidfile, 'utf8').trim()) {
+      if (Date.now() - t0 > 10_000) throw new Error('the script did not start');
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    p.kill('SIGTERM');
+    expect(await closed).toBe(143);
+    expect(Date.now() - t0).toBeLessThan(10_000);
+    expect(isGone(Number(readFileSync(pidfile, 'utf8').trim()))).toBe(true);
   });
 
   it('runs the script with the caller\'s locale: fb.sh\'s LC_ALL=C does not leak', () => {

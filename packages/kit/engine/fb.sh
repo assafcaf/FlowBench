@@ -1134,6 +1134,9 @@ run_cmd() {
   fi
   pid=$!
   set +m 2>/dev/null
+  # stopped from outside (the app's Stop, a caller's time limit): the script runs in its own
+  # process group, so stop it and what it started too, never leave it running alone
+  trap 'kill_tree TERM "$pid"; sleep 1; kill_tree KILL "$pid"; [ -z "$wd" ] || kill "$wd" 2>/dev/null; printf "Stopped.\n" >>"$out"; exit 143' TERM INT HUP
   if [ -n "$timeout" ]; then
     (
       i=0
@@ -1147,6 +1150,7 @@ run_cmd() {
     wd=$!
   fi
   wait "$pid"; rc=$?
+  trap - TERM INT HUP
   if [ -n "$wd" ]; then kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null; fi
   if [ -f "$mark" ]; then
     rc=124; rm -f "$mark"
@@ -1243,6 +1247,7 @@ dispatch_one() {
     wd=$!
   fi
   wait "$pid"; rc=$?
+  trap - TERM INT HUP
   if [ -n "$wd" ]; then kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null; fi
   local line=""
   if [ -f "$mark" ]; then

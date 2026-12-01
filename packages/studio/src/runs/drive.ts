@@ -13,7 +13,7 @@
  * Generic for any workflow: it knows step kinds, routes and loops, never a workflow's names.
  */
 import type { PlanAgent, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, RunPlan } from '@flowbench/core';
-import type { FbResult, FbState } from './fb.js';
+import type { FbOptions, FbResult, FbState } from './fb.js';
 import { listItems } from './copies.js';
 
 /** What one step, a stage or a workflow comes to. */
@@ -65,7 +65,8 @@ export interface DriveIO {
   /** The root workflow. */
   workflow: string;
   signal: AbortSignal;
-  fb(args: string[], stdin?: string): Promise<FbResult>;
+  /** One fb.sh call; `opts` sets its time limit and what stops it (a script or check step). */
+  fb(args: string[], stdin?: string, opts?: FbOptions): Promise<FbResult>;
   state(): Promise<FbState>;
   /** The loop each RETRY line goes back to (`loops/<loop>.target`). */
   loopTarget(loop: string): string | undefined;
@@ -371,6 +372,12 @@ async function gateStep(io: DriveIO, pause: Pause, s: PlanGate): Promise<Outcome
 
 /* ─────────── scripts and checks ─────────── */
 
+/**
+ * The limit for a script or check step: no limit when the step sets none, else its own timeout
+ * plus a grace period, since fb.sh enforces the step's timeout itself and reports it as a failure.
+ */
+export const scriptLimitMs = (timeoutS?: number): number => (timeoutS ? timeoutS * 1000 + 30_000 : 0);
+
 async function scriptStep(io: DriveIO, s: PlanScript): Promise<Outcome> {
   const st = await io.state();
   const status = has(st, s.key);
@@ -399,7 +406,9 @@ async function scriptStep(io: DriveIO, s: PlanScript): Promise<Outcome> {
   if (resumeFail) passed = false;
   else {
     const args = [s.kind, io.runId, s.key, ...(s.timeout ? ['--timeout', String(s.timeout)] : []), ...(s.stdout ? ['--stdout', at(s.stdout)] : []), s.script, ...s.args.map(at)];
-    const r = await io.fb(args);
+    // the step's own timeout, not the bookkeeping limit; Stop ends the script and what it started
+    const r = await io.fb(args, undefined, { timeoutMs: scriptLimitMs(s.timeout), signal: io.signal });
+    if (io.signal.aborted) return { k: 'stopped' };
     output = r.stdout + r.stderr;
     const line = lastLine(r.stdout);
     if (new RegExp(`^(VERDICT PASS|SCRIPT OK) ${s.key.replace(/\./g, '\\.')}`).test(line)) passed = true;

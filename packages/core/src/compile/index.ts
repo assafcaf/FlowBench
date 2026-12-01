@@ -15,6 +15,7 @@ import {
   emitGitattributes,
   emitGitignore,
   emitHarnessJson,
+  emitDressedWorkflow,
   emitLock,
   emitManifest,
   emitOrigins,
@@ -64,7 +65,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (config) files.push(config);
   const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);
   const ids = targets.map((t) => t.id);
-  files.push(...emitManifest(tagged), emitReadme(m, perms, ids), ...emitVersions(m), emitHarnessJson(file));
+  files.push(...emitManifest(tagged), emitReadme(m, perms, ids), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
 
   // kit files, copied as they are
   for (const path of Object.keys(opts.kit.files).sort()) {
@@ -85,6 +86,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   return { ok: true, diagnostics, tree: { files, hash: treeHash(files), sourceHash: src }, manifest };
 }
 
+export { DRESSED_WORKFLOW } from './meta.js';
 export { RUN_PLAN_FORMAT, PLAN_MERGE_TRIES, runPlanOf, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanTrigger, type PlanRoute, type PlanLoop, type PlanItems } from './plan.js';
 
 /** The run plan of a workflow file (plan.ts), or the diagnostics that stop it compiling. Job paths

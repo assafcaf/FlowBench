@@ -362,6 +362,14 @@ export function emitHarnessJson(file: WorkflowFile): FileEntry {
   return entryOf('harness.json', writeJson(new LineWriter(), tagged, O.harness('source')));
 }
 
+/** The workflow in the dressed repo (`.flowbench/workflow.json`): canonical source, so the app's engine
+ *  can walk any run there from the repo alone, whoever starts it (app, MCP, terminal). */
+export const DRESSED_WORKFLOW = '.flowbench/workflow.json';
+
+export function emitDressedWorkflow(file: WorkflowFile): FileEntry {
+  return entryOf('payload/flowbench/workflow.json', writeJson(new LineWriter(), sortKeys(withoutLayout(file)), O.harness('source')));
+}
+
 export function emitVersions(m: Model): FileEntry[] {
   const v = () => new LineWriter().add(m.file.harness.version, O.harness('version'));
   return [entryOf('VERSION', v()), entryOf('payload/flowbench/VERSION', v())];

@@ -33,7 +33,11 @@ scripts it starts find their own harness.
 ## The orchestration text is the app's too
 
 A run is pinned to the workflow definition it started with: the launch writes it to
-`.work/runs/<id>/definition.json` (a restart of the same harness keeps it). At every turn the app
+`.work/runs/<id>/definition.json` (a restart of the same harness keeps it). A run started without
+the app's dialog (MCP `start_run` on a dressed repo, `POST /runs`, a restart with nothing pinned)
+takes the workflow dressed into the repo, `.flowbench/workflow.json` (the canonical source the
+compiler emits as `payload/flowbench/workflow.json`), so the app walks it as well. Only a repo
+dressed before that file existed falls back to the orchestrator; dressing it again fixes that. At every turn the app
 compiles that definition with its own compiler (`packages/studio/src/runs/protocol.ts`) and gives
 the run's own worktree the result's orchestration text: `.claude/skills/`, `.claude/agents/`,
 `.flowbench/jobs/` and the other targets' folders. Only files the dressed harness has are written,

@@ -19,7 +19,7 @@ import { copiesOf, listItems, listOf } from './copies.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
 import { parseState, readDisk, runDirOf, shellFb, type Fb, type FbOptions, type LogInfo } from './fb.js';
 import { adoptLegacyCopy } from './engine.js';
-import { pinDefinition, pinnedDefinition, renderProtocol } from './protocol.js';
+import { dressedDefinition, pinDefinition, pinnedDefinition, renderProtocol } from './protocol.js';
 import { drive, parseReport, type AgentCall, type AgentEnd, type DriveIO } from './drive.js';
 import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
@@ -1530,6 +1530,9 @@ export function createRunManager(o: RunManagerOptions) {
       if (busy.has(dir)) throw new RunError(409, `Another run is working in ${basename(dir)}. Wait for it or stop it.`);
       busy.set(dir, '');
     }
+    // the workflow the engine walks: the launch's, else the one dressed into the repo, so a run started
+    // without the app's dialog (MCP, POST /runs, a restart) is walked by the app too
+    const definition = launch.definition ?? dressedDefinition(dir);
     let runId: string;
     let runDir = dir;
     try {
@@ -1552,7 +1555,7 @@ export function createRunManager(o: RunManagerOptions) {
           throw e;
         }
       }
-      if (launch.definition !== undefined) pinDefinition(dir, id, launch.definition);
+      if (definition !== undefined) pinDefinition(dir, id, definition);
       for (const p of ports) {
         const rel = (p.path ?? `${p.port}.md`).replaceAll('{run}', id);
         const put = await fb(runDir, ['put', id, rel], String(inputs[p.port]));
@@ -1586,7 +1589,7 @@ export function createRunManager(o: RunManagerOptions) {
     const title = runTitle(r.inputs);
     if (title) r.title = title;
     // the app walks the run itself when it has the definition and the agent can run a step as a session
-    if ((o.driver ? o.driver === 'engine' : useEngine()) && launch.definition !== undefined && agent.stepMeta) r.driver = 'engine';
+    if ((o.driver ? o.driver === 'engine' : useEngine()) && definition !== undefined && agent.stepMeta) r.driver = 'engine';
     records.set(rid, r);
     number([...records.values()]);
     save(r);

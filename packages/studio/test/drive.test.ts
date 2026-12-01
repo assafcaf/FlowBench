@@ -230,6 +230,31 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     await runs.idle();
   });
 
+  it('a run started without the app\'s dialog (MCP, POST /runs) is walked by the app from the workflow dressed into the repo', async () => {
+    const ag = fakeAgent();
+    const writeNote = async (t: Turn) => {
+      t.write(`.work/runs/${runIdOf(ag.prompts.find((p) => p.session === t.session)!.text)}/note.md`, 'Tea.\n');
+      await t.say('REPORT writer DONE');
+    };
+    ag.turns.push(writeNote, writeNote);
+    const { runs, rid, folder } = await launch(ag);
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    const g = (await runs.view(rid)).run.items.find((i) => i.kind === 'gate' && !i.answered)!;
+    await runs.answer(rid, g.id, 'approve');
+    await until(async () => (await runs.view(rid)).run.state === 'done');
+    // the dress put the workflow in the repo
+    expect(JSON.parse(readFileSync(join(folder, '.flowbench', 'workflow.json'), 'utf8'))).toMatchObject({ format: 'flowbench.workflow/v1', root: 'main' });
+
+    // what POST /runs does: a folder, a command and inputs, no definition
+    const rid2 = await runs.start(folder, 'mini', { request: 'Another note.' });
+    const v = await runs.view(rid2);
+    expect(v.run.driver).toBe('engine');
+    await until(async () => (await runs.view(rid2)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    expect(ag.prompts.every((p) => !/orchestrat/i.test(p.text))).toBe(true);
+    await runs.stop(rid2);
+    await runs.idle();
+  });
+
   it('a message to a working agent reaches it mid-turn; to an idle one it is answered in its own session', async () => {
     const ag = fakeAgent();
     let release!: () => void;

@@ -10,7 +10,8 @@ import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, 
 import { SAY_WHAT, cardView, checkAnswer, pastOf } from '../../src/runs/NeedsCard';
 import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/RunsPage';
 import { stepTime } from '../../src/runs/RunPage';
-import { messageHint, parseTarget, targetValue } from '../../src/runs/TalkPanel';
+import { atWork, messageHint, parseTarget, targetValue } from '../../src/runs/TalkPanel';
+import { agentHint, runVoiceName } from '../../src/runs/words';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/RunDialog';
 import { abandonRun, answerItem, launch, listFolders, messageRun, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
@@ -537,6 +538,20 @@ describe('Message the run', () => {
     expect(messageHint('running', 'developer · 2')).toContain('passes it on to developer · 2');
     expect(messageHint('running', undefined, true)).toContain('answers now');
     expect(messageHint('running', 'developer · 2', true)).toContain('without stopping');
+  });
+  it('on a run the app walks, a message goes straight to the agent, never through an orchestrator', () => {
+    expect(runVoiceName(true)).toBe('Run');
+    expect(runVoiceName(false)).toBe('Orchestrator');
+    expect(agentHint('running', 'writer', true)).toBe('It goes straight to writer, which answers while it works.');
+    expect(agentHint('needs-you', 'writer', false)).toBe('It goes straight to writer, in its own session.');
+    expect(agentHint('running', undefined, true)).toContain('pick one');
+    expect(agentHint('done', 'writer', false)).toBe('The run has finished.');
+    for (const h of [agentHint('running', 'writer', true), agentHint('needs-you', undefined, false)]) expect(h).not.toMatch(/orchestrator/i);
+    const lane = (id: string, state: 'running' | 'waiting' | 'done') => ({ id, state }) as never;
+    expect(atWork({ lanes: [lane('e-a', 'done'), lane('e-b', 'running')] })).toBe('e-b');
+    expect(atWork({ lanes: [lane('e-a', 'waiting')] })).toBe('e-a');
+    expect(atWork({ lanes: [lane('e-a', 'running'), lane('e-b', 'running')] })).toBeUndefined();
+    expect(atWork({})).toBeUndefined();
   });
   it('the Talk to picker round-trips its targets', () => {
     expect(parseTarget('talk:new')).toEqual({ k: 'talk' });

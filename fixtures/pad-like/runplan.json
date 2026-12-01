@@ -1,0 +1,289 @@
+{
+  "format": "flowbench.runplan/v1",
+  "workflows": {
+    "ship": {
+      "id": "ship",
+      "name": "Spec to tested change",
+      "stages": [
+        [
+          "start"
+        ],
+        [
+          "spec"
+        ],
+        [
+          "approve-spec"
+        ],
+        [
+          "plan"
+        ],
+        [
+          "build"
+        ],
+        [
+          "summarize"
+        ],
+        [
+          "approve-change"
+        ],
+        [
+          "done"
+        ]
+      ],
+      "steps": {
+        "start": {
+          "id": "start",
+          "key": "ship.start",
+          "name": "Ship",
+          "kind": "trigger"
+        },
+        "spec": {
+          "id": "spec",
+          "key": "ship.spec",
+          "name": "Write spec",
+          "kind": "agent",
+          "agent": "spec-writer",
+          "job": "/repo/.flowbench/jobs/ship/spec.md",
+          "me": "spec",
+          "canAsk": true,
+          "worktree": false,
+          "commit": false,
+          "talksTo": []
+        },
+        "approve-spec": {
+          "id": "approve-spec",
+          "key": "ship.approve-spec",
+          "name": "Approve spec",
+          "kind": "gate",
+          "question": "Build this spec?",
+          "answers": [
+            "approve",
+            "reject"
+          ],
+          "commentOn": [
+            "reject"
+          ],
+          "show": [
+            ".work/runs/{run}/spec.md"
+          ],
+          "ask": "the tech lead",
+          "routes": {
+            "approve": {
+              "go": {
+                "skip": []
+              }
+            },
+            "reject": {
+              "loop": {
+                "key": "ship.r4",
+                "max": 3,
+                "resets": [
+                  "ship.spec",
+                  "ship.approve-spec"
+                ],
+                "to": "spec",
+                "exhausted": "halt"
+              }
+            }
+          }
+        },
+        "plan": {
+          "id": "plan",
+          "key": "ship.plan",
+          "name": "Plan",
+          "kind": "agent",
+          "agent": "planner",
+          "job": "/repo/.flowbench/jobs/ship/plan.md",
+          "me": "plan",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "talksTo": []
+        },
+        "build": {
+          "id": "build",
+          "key": "ship.build",
+          "name": "Build",
+          "kind": "workflow",
+          "workflow": "build",
+          "copyIn": []
+        },
+        "summarize": {
+          "id": "summarize",
+          "key": "ship.summarize",
+          "name": "Summarize change",
+          "kind": "script",
+          "script": "diff-stat",
+          "args": [
+            ".work/runs/{run}/summary.md"
+          ],
+          "tries": [],
+          "pass": {
+            "go": {
+              "skip": []
+            }
+          },
+          "fail": {
+            "halt": true
+          }
+        },
+        "approve-change": {
+          "id": "approve-change",
+          "key": "ship.approve-change",
+          "name": "Approve change",
+          "kind": "gate",
+          "question": "Ship this change?",
+          "answers": [
+            "approve",
+            "reject"
+          ],
+          "commentOn": [
+            "reject"
+          ],
+          "show": [
+            ".work/runs/{run}/changes",
+            ".work/runs/{run}/summary.md"
+          ],
+          "routes": {
+            "approve": {
+              "go": {
+                "skip": []
+              }
+            },
+            "reject": {
+              "loop": {
+                "key": "ship.r11",
+                "max": 2,
+                "resets": [
+                  "ship.build",
+                  "build",
+                  "ship.summarize",
+                  "ship.approve-change"
+                ],
+                "to": "build",
+                "exhausted": "halt"
+              }
+            }
+          }
+        },
+        "done": {
+          "id": "done",
+          "key": "ship.done",
+          "name": "Done",
+          "kind": "end",
+          "result": "success",
+          "deliver": "Open a pull request from the change, with the summary as its description."
+        }
+      },
+      "isRoot": true
+    },
+    "build": {
+      "id": "build",
+      "name": "Build",
+      "stages": [
+        [
+          "start"
+        ],
+        [
+          "write-tests"
+        ],
+        [
+          "implement"
+        ],
+        [
+          "run-tests"
+        ],
+        [
+          "finish"
+        ]
+      ],
+      "steps": {
+        "start": {
+          "id": "start",
+          "key": "build.start",
+          "name": "Start build",
+          "kind": "trigger"
+        },
+        "write-tests": {
+          "id": "write-tests",
+          "key": "build.write-tests",
+          "name": "Write tests",
+          "kind": "agent",
+          "agent": "test-designer",
+          "job": "/repo/.flowbench/jobs/build/write-tests.md",
+          "me": "write-tests",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "talksTo": []
+        },
+        "implement": {
+          "id": "implement",
+          "key": "build.implement",
+          "name": "Implement",
+          "kind": "agent",
+          "agent": "owner",
+          "job": "/repo/.flowbench/jobs/build/implement.md",
+          "me": "implement-<n>",
+          "canAsk": false,
+          "worktree": true,
+          "commit": true,
+          "items": {
+            "list": ".work/runs/{run}/tasks.md",
+            "match": "^- T[0-9]+:",
+            "max": 3,
+            "first": false
+          },
+          "talksTo": []
+        },
+        "run-tests": {
+          "id": "run-tests",
+          "key": "build.run-tests",
+          "name": "Tests pass?",
+          "kind": "check",
+          "script": "run-tests",
+          "args": [
+            ".work/runs/{run}/reports/run-tests-{attempt}.md"
+          ],
+          "timeout": 900,
+          "tries": [
+            "reports/run-tests-{attempt}.md"
+          ],
+          "pass": {
+            "go": {
+              "skip": []
+            }
+          },
+          "fail": {
+            "loop": {
+              "key": "build.n7",
+              "max": 3,
+              "resets": [
+                "build.implement",
+                "build.run-tests"
+              ],
+              "to": "implement",
+              "exhausted": "halt"
+            }
+          },
+          "failReport": "reports/run-tests-{attempt}.md"
+        },
+        "finish": {
+          "id": "finish",
+          "key": "build.finish",
+          "name": "Build done",
+          "kind": "end",
+          "result": "success"
+        }
+      },
+      "isRoot": false
+    }
+  },
+  "entries": [
+    {
+      "command": "ship",
+      "workflow": "ship",
+      "trigger": "start"
+    }
+  ]
+}

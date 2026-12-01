@@ -5,25 +5,27 @@
  * folder on each refresh; the record keeps only the session, the items and their answers.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, openSync, readSync, closeSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { existsSync, mkdirSync, openSync, readSync, closeSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { ContentBlock } from '@agentclientprotocol/sdk';
 import type { Manifest } from '@flowbench/schema';
+import { runPlan, resolveTargets } from '@flowbench/core';
 import { runAcpTurn, type AcpTurn, type PermissionEvent, type Steer } from '../acp.js';
 import { agentOf, type AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { inside, realPath } from '../paths.js';
-import { allLanes, diskLanes, endLanes, foldCall, readOutputs } from './activity.js';
+import { allLanes, diskLanes, endLanes, foldCall, oneLine, readOutputs } from './activity.js';
 import { copiesOf, listItems, listOf } from './copies.js';
 import { deriveRun, isOpen, itemId, ORCHESTRATOR, sortItems, untakenAnswers } from './derive.js';
-import { parseState, readDisk, runDirOf, shellFb, type Fb } from './fb.js';
+import { parseState, readDisk, runDirOf, shellFb, type Fb, type LogInfo } from './fb.js';
 import { adoptLegacyCopy } from './engine.js';
 import { pinDefinition, pinnedDefinition, renderProtocol } from './protocol.js';
+import { drive, parseReport, type AgentCall, type AgentEnd, type DriveIO } from './drive.js';
 import { runStore, type RunStore } from './store.js';
 import { createTalks } from './talks.js';
 import { defaultBranch, git, gitInfo, isRunBranch } from './git.js';
 import { deleteOnDisk, deletePlan, isEmptyQuery, keepInputs, matchRun, number, parseQuery, readInputs, runTitle, type DeleteResult } from './history.js';
-import type { DeletePlan, Lane, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, StepRow, TranscriptLine } from './types.js';
+import type { DeletePlan, EngineAgent, EngineRecord, Lane, Talk, FileListing, FolderInfo, NeedsItem, RunEvent, RunRecord, RunState, RunSummary, RunView, StepRow, TranscriptLine } from './types.js';
 
 export type { FolderInfo };
 
@@ -170,6 +172,8 @@ export interface RunManagerOptions {
   recents?: RecentStore;
   /** Repos added in the app; absent = only readDirs. */
   repos?: RepoStore;
+  /** Who walks the workflow: the platform's engine (default) or the old orchestrator agent. Default from FLOWBENCH_DRIVER. */
+  driver?: 'engine' | 'orchestrator';
 }
 
 interface Live {
@@ -193,10 +197,48 @@ interface Live {
   debounce?: ReturnType<typeof setTimeout>;
   /** A refresh asked for by a subagent's tool call (at most one waiting). */
   activity?: ReturnType<typeof setTimeout>;
+  /** An engine drive (drive.ts): what waits on the person, and each running agent's way in. */
+  engine?: EngineLive;
 }
+
+interface EngineLive {
+  /** Answers the drive waits for, by `ask:<key>` / `gate:<key>`. */
+  waits: Map<string, (v: unknown) => void>;
+  /** A running agent instance's steering, by its lane. */
+  steers: Map<string, Steer>;
+  /** Instances whose session is in a turn now, by key. */
+  running: Set<string>;
+  /** Something changed that the walk must see again (an answer it was not waiting for): walk once more. */
+  again?: boolean;
+}
+
+/** What an agent step's session is told about how it runs (the app's engine starts it). */
+export const AGENT_INSTRUCTIONS = [
+  'You run one step of a FlowBench workflow run; the FlowBench app started this session for you. Your prompt names your job file: read it first and do only that job.',
+  'The person can follow your work and may write to you directly, also while you work: answer them in a sentence or two, then carry on.',
+  'When you need the person to decide or confirm something, ask as your job file says (its REPORT … ASK line) and end your turn: their answer comes as your next message, word for word.',
+  'End every turn that finishes, asks or gives up with your REPORT line, as your job file says.',
+].join('\n');
+
+/** What a working agent is given when the person writes to it mid-turn. */
+export const STEER_WORDS = (text: string): string => `The person writes to you: "${text}"\nAnswer them now in a few sentences, then carry on with what you were doing. It does not answer a question you asked with your REPORT line unless it says so.`;
+
+/** Runs the app walks itself (drive.ts) unless FLOWBENCH_DRIVER=orchestrator. */
+export const useEngine = (env: NodeJS.ProcessEnv = process.env): boolean => env.FLOWBENCH_DRIVER !== 'orchestrator';
 
 const lastLine = (t: string): string => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
 const fbMessage = (t: string): string => lastLine(t).replace(/^fb\.sh:\s*/, '');
+
+/** The last branch the log records for a key (`STEP <key> done: branch=<b>`, or a REPORT line's `branch=`). */
+export function branchInLog(log: LogInfo, key: string): string | undefined {
+  const esc = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`^STEP ${esc} done: branch=(\\S+)`);
+  for (let i = log.events.length - 1; i >= 0; i--) {
+    const m = log.events[i]!.text.match(re);
+    if (m) return m[1];
+  }
+  return undefined;
+}
 
 function readManifest(folder: string): Manifest | undefined {
   try {
@@ -539,13 +581,14 @@ export function createRunManager(o: RunManagerOptions) {
       ...(r.restartedAs ? { restartedAs: r.restartedAs } : {}),
       ...(r.continues ? { continues: r.continues } : {}),
       ...(r.continuedAs ? { continuedAs: r.continuedAs } : {}),
+      ...(r.driver ? { driver: r.driver } : {}),
     };
     const working = lives.has(rid) && !['done', 'failed', 'abandoned'].includes(d.state);
     const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
     const le = lastEvent.get(rid);
     const steps = withMade(r, d.steps);
     const copies = copiesOf(m, r.workflowId, disk.log, { runId: r.runId, items: (k) => listNow(r, m, k) });
-    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}), ...(lives.get(rid)?.steer ? { answersNow: true } : {}) };
+    const view: RunView = { ...summary, steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}), ...(lives.get(rid)?.steer || lives.get(rid)?.engine?.steers.size ? { answersNow: true } : {}) };
     views.set(rid, view);
     // What runs inside the steps changes without the summary changing: its own event.
     const act = JSON.stringify([steps, lanes, copies]);
@@ -827,6 +870,588 @@ export function createRunManager(o: RunManagerOptions) {
     await refresh(rid).catch(() => undefined);
   }
 
+  /* ─────────── the engine: the app walks the run itself (drive.ts) ─────────── */
+
+  const engineOf = (r: RunRecord): EngineRecord => (r.engine ??= { agents: {}, halts: {} });
+  const laneOfKey = (key: string) => `e-${key}`;
+  const keyOfLane = (r: RunRecord, lane: string): string | undefined => Object.entries(r.engine?.agents ?? {}).find(([, a]) => a.lane === lane)?.[0];
+  /** "owner · 2" for an item, else the agent's name. */
+  const voiceOf = (key: string, a: EngineAgent) => (a.item !== undefined && /\.\d+$/.test(key) ? `${a.agent} · ${key.split('.').pop()}` : a.agent);
+
+  /** Start the engine's walk of `rid` (one per run). `before` runs once it may start. */
+  function startDrive(rid: string, before?: (r: RunRecord) => void): Live {
+    const r = rec(rid);
+    if (lives.has(rid)) throw new RunError(409, 'This run is working already.');
+    const agent = agentOf(r.agent);
+    if (!agent?.stepMeta) throw new RunError(400, NEEDS_CLAUDE);
+    globalThis.__flowbenchBusy = (globalThis.__flowbenchBusy ?? 0) + 1;
+    before?.(r);
+    r.turn = { startedAt: now() };
+    delete r.note;
+    delete r.pending;
+    save(r);
+    const live: Live = { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', sub: new Map(), acp: new Map(), resolvers: new Map(), engine: { waits: new Map(), steers: new Map(), running: new Set() } };
+    lives.set(rid, live);
+    live.finished = runDrive(rid, agent, live).finally(() => {
+      lives.delete(rid);
+      globalThis.__flowbenchBusy = Math.max(0, (globalThis.__flowbenchBusy ?? 1) - 1);
+      // an answer came that the walk was not waiting for: walk again
+      if (live.engine!.again && !live.abort.signal.aborted) {
+        try {
+          startDrive(rid);
+        } catch {
+          /* the run went on another way */
+        }
+      }
+    });
+    void refresh(rid).catch(() => undefined);
+    return live;
+  }
+
+  /** Walk again: a drive that runs takes it on its next pass, else a new drive starts. */
+  function kick(rid: string): void {
+    const live = lives.get(rid);
+    if (live?.engine) live.engine.again = true;
+    else if (!live) startDrive(rid);
+  }
+
+  async function runDrive(rid: string, agent: AgentSpec, live: Live): Promise<void> {
+    const r = rec(rid);
+    const timer = setInterval(() => void refresh(rid).catch(() => undefined), o.refreshMs ?? 3000);
+    const el = live.engine!;
+    try {
+      // from the repo: fb.sh makes a removed run worktree again there
+      const rs = await fb(r.folder, ['run-start', r.command, '--resume', r.runId]);
+      if (rs.code !== 0 || !/^RESUME \S+/m.test(rs.stdout)) {
+        const x = rec(rid);
+        x.note = fbMessage(rs.stderr) || fbMessage(rs.stdout) || 'The run could not be resumed.';
+        save(x);
+        line(rid, { kind: 'notice', text: x.note });
+        return;
+      }
+      const co = dirOf(rec(rid));
+      if (co !== r.folder && existsSync(co)) {
+        try {
+          adoptLegacyCopy(co);
+        } catch {
+          /* the dressed copy runs as it is */
+        }
+        try {
+          renderProtocol(r.folder, co, r.runId);
+        } catch {
+          /* the dressed text stays */
+        }
+      }
+      const def = pinnedDefinition(r.folder, r.runId);
+      const planned = def === undefined ? undefined : runPlan(def, { jobRoot: co, targets: resolveTargets(def as Parameters<typeof resolveTargets>[0]).map((t) => t.id) });
+      if (!planned?.ok) {
+        const x = rec(rid);
+        x.note = 'This app cannot walk this run: its workflow definition is missing or does not compile.';
+        save(x);
+        line(rid, { kind: 'notice', text: x.note });
+        return;
+      }
+      const at = fbAt(rec(rid));
+      const runDir = runDirOf(r.folder, r.runId);
+      /** The run's own voice: each fb.sh move as a line, the way the run page tells a run's story. */
+      const call = async (args: string[], stdin?: string) => {
+        const res = await fb(at, args, stdin);
+        if (!['state', 'log', 'next-path', 'feedback'].includes(args[0]!)) {
+          const shown = args.map((a) => (/^[\w./:=,-]+$/.test(a) ? a : `"${a.replace(/"/g, "'")}"`)).join(' ');
+          line(rid, { kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh ${shown}`, ok: res.code === 0, tool: 'Bash', ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });
+        }
+        return res;
+      };
+      const io: DriveIO = {
+        runId: r.runId,
+        plan: planned.plan,
+        workflow: r.workflowId,
+        signal: live.abort.signal,
+        fb: call,
+        state: async () => {
+          const st = await fb(at, ['state', r.runId]);
+          return parseState(st.code === 0 ? st.stdout : '');
+        },
+        loopTarget: (loop) => {
+          try {
+            return readFileSync(join(runDir, 'loops', `${loop}.target`), 'utf8').trim() || undefined;
+          } catch {
+            return undefined;
+          }
+        },
+        read: (path) => {
+          const bases = /^\.work[\\/]runs[\\/]/.test(path) ? [r.folder, co] : [co, r.folder];
+          for (const b of bases) {
+            try {
+              return readFileSync(join(b, path), 'utf8');
+            } catch {
+              /* not there */
+            }
+          }
+          return undefined;
+        },
+        copy: (from, to) => {
+          const text = io.read(from);
+          if (text === undefined) return;
+          const base = /^\.work[\\/]runs[\\/]/.test(to) ? r.folder : co;
+          mkdirSync(dirname(join(base, to)), { recursive: true });
+          writeFileSync(join(base, to), text);
+        },
+        worktree: (key) => instanceWorktree(rid, key),
+        agent: (c) => runAgent(rid, agent, live, c),
+        hasSession: (key) => !!rec(rid).engine?.agents[key]?.sessionId,
+        forget: (key) => {
+          const x = rec(rid);
+          const e = x.engine;
+          if (!e) return;
+          let changed = false;
+          for (const k of Object.keys(e.agents)) {
+            if (k !== key && !k.startsWith(`${key}.`)) continue;
+            const a = e.agents[k]!;
+            delete a.sessionId;
+            delete a.sessionKey;
+            delete a.asked;
+            delete a.answer;
+            delete a.branch;
+            delete a.cwd;
+            changed = true;
+          }
+          if (changed) save(x);
+        },
+        takeAnswer: (key) => {
+          const x = rec(rid);
+          const a = x.engine?.agents[key];
+          if (a?.answer === undefined) return undefined;
+          const v = a.answer;
+          delete a.answer;
+          save(x);
+          return v;
+        },
+        takeRetryNote: (key) => {
+          const x = rec(rid);
+          const v = x.engine?.notes?.[key];
+          if (v === undefined) return undefined;
+          delete x.engine!.notes![key];
+          save(x);
+          return v;
+        },
+        asked: (key) => rec(rid).engine?.agents[key]?.asked?.question,
+        ask: (key, who, step, question) => {
+          const x = rec(rid);
+          const a = (engineOf(x).agents[key] ??= { lane: laneOfKey(key), agent: who, step });
+          const open = a.asked && x.items.find((i) => i.id === a.asked!.item && isOpen(i));
+          if (!open) {
+            const since = now();
+            const n = x.items.filter((i) => i.kind === 'question').length + 1;
+            const item: NeedsItem = { id: itemId(rid, 'question', n, since), rid, kind: 'question', asks: who, lane: a.lane, step, question, answers: [{ id: 'reply', label: 'Send', needsComment: true }], show: [], since };
+            x.items = sortItems([...x.items, item]);
+            a.asked = { question, item: item.id };
+            const lane = x.lanes?.find((l) => l.id === a.lane);
+            if (lane) {
+              lane.state = 'waiting';
+              delete lane.now;
+              lane.result = oneLine(`ASK ${question}`);
+            }
+            save(x);
+            void refresh(rid).catch(() => undefined);
+          }
+          return new Promise<string>((resolve) => el.waits.set(`ask:${key}`, resolve as (v: unknown) => void));
+        },
+        gate: (key) => new Promise<true>((resolve) => el.waits.set(`gate:${key}`, resolve as (v: unknown) => void)),
+        unwait: (key) => {
+          el.waits.delete(`ask:${key}`);
+          el.waits.delete(`gate:${key}`);
+        },
+        halted: (key, why) => {
+          const x = rec(rid);
+          engineOf(x).halts[key] = { ...(why.loop ? { loop: { key: why.loop.key, max: why.loop.max, resets: why.loop.resets } } : {}), ...(why.inst ? { inst: why.inst } : {}) };
+          save(x);
+        },
+        notice: (text) => line(rid, { kind: 'notice', text }),
+        branchOf: (key) => rec(rid).engine?.agents[key]?.branch ?? branchInLog(readDisk(r.folder, r.runId).log, key),
+        setBranch: (key, branch) => {
+          const x = rec(rid);
+          const a = engineOf(x).agents[key];
+          if (a) {
+            a.branch = branch;
+            save(x);
+          }
+        },
+      };
+      const out = await drive(io);
+      if (out.k === 'stopped' && !live.abort.signal.aborted) line(rid, { kind: 'notice', text: 'The run stopped.' });
+    } catch (e) {
+      const x = rec(rid);
+      x.note = (e as Error).message;
+      save(x);
+      line(rid, { kind: 'notice', text: x.note });
+    } finally {
+      clearInterval(timer);
+      for (const res of live.resolvers.values()) res(undefined);
+      const x = rec(rid);
+      for (const i of x.items) if (i.kind === 'permission' && isOpen(i) && [...live.acp.values()].includes(i.id)) i.expired = true;
+      delete x.turn;
+      if (x.lanes) {
+        // a lane that waits on its question keeps waiting; the rest that still ran were stopped
+        for (const l of x.lanes) if (l.state === 'running' && l.id.startsWith('e-')) {
+          l.state = 'failed';
+          l.endedAt = now();
+          l.result = 'Stopped before it ended';
+          delete l.now;
+        }
+      }
+      save(x);
+    }
+    await refresh(rid).catch(() => undefined);
+  }
+
+  /** The git worktree an agent instance works in: `.work/wt/<run>/<key>-<seq>` on its own branch, from the run branch. */
+  function instanceWorktree(rid: string, key: string): { dir: string; branch: string } {
+    const r = rec(rid);
+    const co = dirOf(r);
+    const base = join(r.folder, '.work', 'wt', r.runId);
+    mkdirSync(base, { recursive: true });
+    let seq = 1;
+    while (existsSync(join(base, `${key}-${seq}`))) seq++;
+    const dir = join(base, `${key}-${seq}`);
+    const branch = `flowbench/${r.runId}-${key}-${seq}`;
+    const res = git(co, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
+    if (res.code !== 0) throw new RunError(409, `Could not make a worktree for ${key}: ${lastLine(res.stderr) || lastLine(res.stdout)}`.trim());
+    const x = rec(rid);
+    const a = (engineOf(x).agents[key] ??= { lane: laneOfKey(key), agent: '', step: '' });
+    a.cwd = dir;
+    a.branch = branch;
+    save(x);
+    return { dir, branch };
+  }
+
+  /**
+   * One turn of an agent instance's own session: a new session with its prompt, or the session
+   * continued with what it is told (an answer, a nudge, a retry note). Its words and tools are its
+   * lane's lines; it can be steered while it works; it asks permission on its own card.
+   */
+  async function runAgent(rid: string, agent: AgentSpec, live: Live, c: AgentCall & { aside?: true }): Promise<AgentEnd> {
+    const el = live.engine!;
+    const x = rec(rid);
+    const e = engineOf(x);
+    const prev = e.agents[c.key];
+    const a: EngineAgent = (e.agents[c.key] = { ...(prev ?? {}), lane: laneOfKey(c.key), agent: c.agent, step: c.step, ...(c.item !== undefined ? { item: c.item } : {}) });
+    if (c.fresh) {
+      delete a.sessionId;
+      delete a.sessionKey;
+      delete a.asked;
+    }
+    if (c.cwd) a.cwd = c.cwd;
+    if (c.prompt) a.prompt = c.prompt;
+    delete a.asked;
+    const by = voiceOf(c.key, a);
+    x.lanes ??= [];
+    let lane = x.lanes.find((l) => l.id === a.lane);
+    /** A turn the person asked for outside the walk: the lane goes back to what it was. */
+    const before = c.aside && lane ? { state: lane.state, ...(lane.result ? { result: lane.result } : {}), ...(lane.endedAt ? { endedAt: lane.endedAt } : {}) } : undefined;
+    const at = now();
+    if (!lane || c.fresh) {
+      if (lane) x.lanes.splice(x.lanes.indexOf(lane), 1);
+      lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(c.item !== undefined ? { title: oneLine(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
+      x.lanes.push(lane);
+      line(rid, { kind: 'tool', text: `${c.agent}: ${c.step}${c.item !== undefined && /\.\d+$/.test(c.key) ? ` · ${c.key.split('.').pop()}` : ''}`, ok: true, tool: 'Agent', opens: a.lane });
+    } else {
+      lane.state = 'running';
+      delete lane.endedAt;
+      delete lane.result;
+      lane.seenAt = at;
+    }
+    save(x);
+    void refresh(rid).catch(() => undefined);
+    const cwd = a.cwd && existsSync(a.cwd) ? a.cwd : dirOf(x);
+    const text = c.fresh || !a.sessionId ? c.prompt : (c.say ?? 'Carry on.');
+    if (!c.fresh && c.say !== undefined && a.sessionId) line(rid, { kind: 'you', text: c.say, lane: a.lane, by });
+    let turnText = '';
+    let buf = '';
+    let brk = false;
+    let done: Extract<StudioEvent, { type: 'done' }> | undefined;
+    const flush = () => {
+      const t = buf.trim();
+      buf = '';
+      if (t) line(rid, { kind: 'text', text: t, lane: a.lane, by });
+    };
+    const touch = (now2?: string) => {
+      const y = rec(rid);
+      const l = y.lanes?.find((q) => q.id === a.lane);
+      if (!l) return;
+      l.seenAt = now();
+      if (now2) l.now = oneLine(now2);
+      if (!live.activity) {
+        live.activity = setTimeout(() => {
+          live.activity = undefined;
+          save(rec(rid));
+          void refresh(rid).catch(() => undefined);
+        }, 800);
+      }
+    };
+    const emit = (ev: StudioEvent) => {
+      lastEvent.set(rid, now());
+      switch (ev.type) {
+        case 'text':
+          if (brk && buf && !/\s$/.test(buf)) buf += '\n\n';
+          brk = false;
+          buf += ev.text;
+          if (!ev.parent) turnText += ev.text;
+          touch();
+          return;
+        case 'call':
+          brk = true;
+          if (ev.status === 'running') touch(ev.title);
+          return;
+        case 'tool': {
+          flush();
+          brk = true;
+          turnText += '\n';
+          line(rid, { kind: 'tool', text: ev.name, ok: ev.ok, ...(ev.tool ? { tool: ev.tool } : {}), ...(ev.ok === false && ev.error && ev.error !== 'failed' ? { error: ev.error } : {}), lane: a.lane, by });
+          const y = rec(rid);
+          const l = y.lanes?.find((q) => q.id === a.lane);
+          if (l && !ev.parent) l.tools = (l.tools ?? 0) + 1;
+          touch(ev.name);
+          return;
+        }
+        case 'session': {
+          const y = rec(rid);
+          const b = engineOf(y).agents[c.key];
+          if (b) {
+            b.sessionId = ev.id;
+            b.sessionKey = { agent: ev.agent, ...(ev.model ? { model: ev.model } : {}), cwd: ev.cwd, instructions: ev.instructions };
+            save(y);
+          }
+          return;
+        }
+        case 'notice':
+          flush();
+          line(rid, { kind: 'notice', text: ev.text, lane: a.lane, by });
+          return;
+        case 'permission': {
+          flush();
+          const p = ev as PermissionEvent;
+          const y = rec(rid);
+          const since = now();
+          const n = y.items.filter((i) => i.kind === 'permission').length + 1;
+          const item: NeedsItem = {
+            id: itemId(rid, 'permission', n, since),
+            rid,
+            kind: 'permission',
+            asks: by,
+            lane: a.lane,
+            step: c.step,
+            question: `Allow ${p.title}?`,
+            answers: p.options.map((op) => ({ id: op.optionId, label: op.name, kind: op.kind })),
+            show: [],
+            tool: { title: p.title, ...(p.kind ? { kind: p.kind } : {}), ...(p.detail ? { detail: p.detail } : {}) },
+            since,
+          };
+          live.acp.set(p.id, item.id);
+          y.items = sortItems([...y.items, item]);
+          save(y);
+          void refresh(rid).catch(() => undefined);
+          return;
+        }
+        case 'permission-done': {
+          const y = rec(rid);
+          const id = live.acp.get(ev.id);
+          const it = y.items.find((i) => i.id === id);
+          if (it && isOpen(it) && !ev.optionId) {
+            it.expired = true;
+            save(y);
+          }
+          return;
+        }
+        case 'done': {
+          flush();
+          done = ev;
+          const y = rec(rid);
+          if (ev.costUsd !== undefined) y.costUsd = (y.costUsd ?? 0) + ev.costUsd;
+          save(y);
+          if (ev.error && ev.error !== 'Stopped.') line(rid, { kind: 'notice', text: ev.error, lane: a.lane, by });
+          return;
+        }
+        default:
+          return;
+      }
+    };
+    el.running.add(c.key);
+    try {
+      await runAcpTurn({
+        agent,
+        cwd,
+        readDirs: [...new Set([cwd, dirOf(x), x.folder])],
+        instructions: AGENT_INSTRUCTIONS,
+        prompt: [{ type: 'text', text }],
+        ...(!c.fresh && a.sessionId && a.sessionKey ? { resume: { sessionId: a.sessionId, key: a.sessionKey }, ...(a.prompt ? { freshPrompt: [{ type: 'text' as const, text: `${a.prompt}\n\n${text}` }] } : {}) } : {}),
+        sessionMeta: agent.stepMeta!(c.agent),
+        permissions: 'ask',
+        emit,
+        turnId: randomBytes(4).toString('hex'),
+        askPermission: (acpId) =>
+          new Promise((resolve) => {
+            const id = live.acp.get(acpId);
+            if (!id) return resolve(undefined);
+            live.resolvers.set(id, (v) => {
+              live.resolvers.delete(id);
+              resolve(v);
+            });
+          }),
+        signal: live.abort.signal,
+        onSteer: (st) => {
+          if (st) el.steers.set(a.lane, st);
+          else el.steers.delete(a.lane);
+        },
+        ...(o.connect ? { connect: o.connect } : {}),
+      });
+    } finally {
+      el.running.delete(c.key);
+      el.steers.delete(a.lane);
+      flush();
+    }
+    const stopped = live.abort.signal.aborted || done?.error === 'Stopped.';
+    const rep = parseReport(turnText);
+    const y = rec(rid);
+    const l = y.lanes?.find((q) => q.id === a.lane);
+    if (l && before) {
+      l.seenAt = now();
+      delete l.now;
+      l.state = before.state;
+      if (before.result) l.result = before.result;
+      if (before.endedAt) l.endedAt = before.endedAt;
+    } else if (l) {
+      l.seenAt = now();
+      delete l.now;
+      if (stopped) {
+        l.state = 'failed';
+        l.endedAt = now();
+        l.result = 'Stopped before it ended';
+      } else if (rep) {
+        l.result = oneLine(`${rep.word}${rep.rest ? ` ${rep.rest}` : ''}`);
+        l.state = rep.word === 'DONE' ? 'done' : rep.word === 'ASK' ? 'waiting' : 'failed';
+        if (rep.word !== 'ASK') l.endedAt = now();
+      }
+    }
+    save(y);
+    void refresh(rid).catch(() => undefined);
+    return { text: turnText, ...(rep ? { report: rep } : {}), ...(stopped ? { stopped: true } : {}), ...(done && !done.ok && done.error ? { error: done.error } : {}) };
+  }
+
+  /** An answer to an engine agent's own question: straight into its session (the drive waits for it, or the next one sends it). */
+  function answerAgent(rid: string, key: string, text: string): void {
+    const x = rec(rid);
+    const a = x.engine?.agents[key];
+    if (a) delete a.asked;
+    const live = lives.get(rid);
+    const w = live?.engine?.waits.get(`ask:${key}`);
+    if (w) {
+      save(x);
+      live!.engine!.waits.delete(`ask:${key}`);
+      w(text);
+      return;
+    }
+    if (a) a.answer = text;
+    save(x);
+    kick(rid);
+  }
+
+  /** A gate answered on an engine run: recorded now (fb.sh gate), then the walk takes its route. */
+  async function answerGate(rid: string, key: string, decision: string, comment: string | undefined): Promise<void> {
+    const r = rec(rid);
+    const res = await fb(fbAt(r), ['gate', r.runId, key, decision, ...(comment ? [comment] : [])]);
+    if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The answer could not be recorded.', res.stderr);
+    line(rid, { kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh gate ${r.runId} ${key} ${decision}${comment ? ` "${comment.replace(/"/g, "'")}"` : ''}`, ok: true, tool: 'Bash' });
+    const live = lives.get(rid);
+    const w = live?.engine?.waits.get(`gate:${key}`);
+    if (w) {
+      live!.engine!.waits.delete(`gate:${key}`);
+      w(true);
+      return;
+    }
+    kick(rid);
+  }
+
+  /** Retry on a halt of an engine run: an exhausted loop gets a fresh budget, anything else runs its step again. */
+  async function retryHalt(rid: string, key: string, note: string | undefined): Promise<void> {
+    const r = rec(rid);
+    const e = engineOf(r);
+    const h = e.halts[key];
+    const at = fbAt(r);
+    if (h?.loop) {
+      await fb(at, ['reset-loop', r.runId, h.loop.key]);
+      const res = await fb(at, ['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]);
+      line(rid, { kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh attempt ${r.runId} ${h.loop.key} ${h.loop.max} ${h.loop.resets.join(' ')}`, ok: res.code === 0, tool: 'Bash' });
+    } else {
+      const res = await fb(at, ['step', r.runId, key, 'start']);
+      if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The run could not be retried.', res.stderr);
+    }
+    const x = rec(rid);
+    const ex = engineOf(x);
+    delete ex.halts[key];
+    if (note) (ex.notes ??= {})[h?.inst ?? key] = note;
+    save(x);
+    kick(rid);
+  }
+
+  /**
+   * A message to one agent of an engine run, at any time, in the person's own words. Working: it
+   * goes into its running turn. Waiting on its question: it is the answer. Otherwise its session
+   * takes it as a turn of its own (the run's state does not move; a halt's Retry moves it on).
+   */
+  async function messageAgent(rid: string, text: string, laneArg: string | undefined, nowArg: unknown): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> {
+    const r = rec(rid);
+    const live = lives.get(rid);
+    let key = laneArg ? keyOfLane(r, laneArg) : undefined;
+    if (laneArg && !key) throw new RunError(404, 'That agent is not in this run.');
+    if (!key) {
+      // to "the run": the one agent that works or waits now, when there is exactly one
+      const busy = Object.entries(r.engine?.agents ?? {}).filter(([k, a]) => live?.engine?.running.has(k) || a.asked);
+      if (busy.length !== 1) throw new RunError(400, busy.length ? 'Several agents work now: choose who to write to.' : 'No agent works right now: choose who to write to.');
+      key = busy[0]![0];
+    }
+    const a = r.engine!.agents[key]!;
+    const by = voiceOf(key, a);
+    const steer = live?.engine?.steers.get(a.lane);
+    if (steer && nowArg !== true) {
+      let took: 'injected' | 'idle' | 'unknown';
+      try {
+        took = await steer(STEER_WORDS(text));
+      } catch {
+        // it may have reached the agent before the error: never send it twice, say so instead
+        took = 'unknown';
+      }
+      if (took !== 'idle') {
+        line(rid, { kind: 'you', text, lane: a.lane, by });
+        if (took === 'unknown') line(rid, { kind: 'notice', text: `Delivery to ${by} not confirmed. If it does not answer, send it again.`, lane: a.lane });
+        return 'delivered';
+      }
+    }
+    if (a.asked) {
+      const it = r.items.find((i) => i.id === a.asked!.item);
+      if (it && isOpen(it)) it.answered = { answer: 'reply', label: 'Send', comment: text, at: now(), by: 'you' };
+      save(r);
+      line(rid, { kind: 'you', text, lane: a.lane, by });
+      answerAgent(rid, key, text);
+      return 'sent';
+    }
+    if (live?.engine?.running.has(key)) throw new RunError(409, `${by} is in the middle of a turn and cannot take a message now. Try again in a moment.`);
+    if (!a.sessionId || !a.sessionKey) throw new RunError(409, `${by} has no session yet.`);
+    const agent = agentOf(r.agent);
+    if (!agent?.stepMeta) throw new RunError(400, NEEDS_CLAUDE);
+    const k = `${rid}:${key}`;
+    if (asides.has(k)) throw new RunError(409, `${by} is answering your last message.`);
+    const side: Live = live ?? { abort: new AbortController(), finished: Promise.resolve(), text: '', lastMessage: '', sub: new Map(), acp: new Map(), resolvers: new Map(), engine: { waits: new Map(), steers: new Map(), running: new Set() } };
+    const p = runAgent(rid, agent, side, { key, step: a.step, agent: a.agent, prompt: a.prompt ?? '', ...(a.item !== undefined ? { item: a.item } : {}), fresh: false, say: text, aside: true })
+      .catch(() => undefined)
+      .finally(() => asides.delete(k));
+    asides.set(k, p);
+    return 'sent';
+  }
+
+  /** Turns an idle agent session takes outside a drive (the person wrote to it), by `<rid>:<key>`. */
+  const asides = new Map<string, Promise<unknown>>();
+
   /**
    * Every run, or with `project` that project's runs plus the runs that belong to none, newest first.
    * With `q` (docs/runs-history.md §Search): only the runs it finds, each with where a word matched.
@@ -953,6 +1578,8 @@ export function createRunManager(o: RunManagerOptions) {
     };
     const title = runTitle(r.inputs);
     if (title) r.title = title;
+    // the app walks the run itself when it has the definition and the agent can run a step as a session
+    if ((o.driver ? o.driver === 'engine' : useEngine()) && launch.definition !== undefined && agent.stepMeta) r.driver = 'engine';
     records.set(rid, r);
     number([...records.values()]);
     save(r);
@@ -962,7 +1589,8 @@ export function createRunManager(o: RunManagerOptions) {
       save(x);
       void refresh(x.rid).catch(() => undefined);
     }
-    startTurn(rid, launch.continues?.line2 ?? LINE2.first);
+    if (r.driver === 'engine') startDrive(rid);
+    else startTurn(rid, launch.continues?.line2 ?? LINE2.first);
     return rid;
   }
 
@@ -1007,6 +1635,27 @@ export function createRunManager(o: RunManagerOptions) {
       line(rid, { kind: 'you', text: you });
       return;
     }
+    if (r.driver === 'engine') {
+      // no orchestrator: a gate is recorded and walked on, a halt retried, an agent's question answered in its own session
+      if (it.kind === 'gate') {
+        await answerGate(rid, it.key ?? '', opt.id, text || undefined);
+        mark(rec(rid));
+        line(rid, { kind: 'you', text: you });
+      } else if (it.kind === 'halt') {
+        await retryHalt(rid, it.key ?? '', text || undefined);
+        mark(rec(rid));
+        line(rid, { kind: 'you', text: you });
+      } else {
+        const key = it.lane ? keyOfLane(r, it.lane) : undefined;
+        if (!key) throw new RunError(409, 'That question is no longer open.');
+        mark(r);
+        const a = r.engine!.agents[key]!;
+        line(rid, { kind: 'you', text, lane: a.lane, by: voiceOf(key, a) });
+        answerAgent(rid, key, text);
+      }
+      await refresh(rid);
+      return;
+    }
     const line2 =
       it.kind === 'gate' ? LINE2.gate(it.key ?? '', opt.id, text || undefined) : it.kind === 'halt' ? LINE2.retry(it.key ?? '', text || undefined) : it.lane && it.asks ? LINE2.agentReply(it.asks, it.question, text) : LINE2.reply(text);
     const live = lives.get(rid);
@@ -1033,6 +1682,7 @@ export function createRunManager(o: RunManagerOptions) {
     if (!text) throw new RunError(400, 'Write a message.');
     const v = await refresh(rid);
     if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
+    if (rec(rid).driver === 'engine') return messageAgent(rid, text, typeof laneArg === 'string' && laneArg ? laneArg : undefined, nowArg);
     const lane = typeof laneArg === 'string' && laneArg ? v.lanes?.find((l) => l.id === laneArg) : undefined;
     if (typeof laneArg === 'string' && laneArg && !lane) throw new RunError(404, 'That agent is not in this run.');
     const n = lane?.key.match(/\.(\d+)$/)?.[1];
@@ -1088,7 +1738,8 @@ export function createRunManager(o: RunManagerOptions) {
     const v = await refresh(rid);
     if (v.state === 'running' || lives.has(rid)) throw new RunError(409, 'The run is working already.');
     if (v.state === 'done' || v.state === 'failed' || v.state === 'abandoned') throw new RunError(409, 'The run is finished.');
-    startTurn(rid, resumeLine(rec(rid)));
+    if (rec(rid).driver === 'engine') startDrive(rid);
+    else startTurn(rid, resumeLine(rec(rid)));
   }
 
   /** Resume's line 2: an answer no turn carried yet, else "Resume it." */
@@ -1168,7 +1819,7 @@ export function createRunManager(o: RunManagerOptions) {
   /** What Delete would remove (nothing is changed). */
   function planDelete(rid: string): DeletePlan {
     const r = rec(rid);
-    const working = lives.has(rid) || busy.get(r.folder) === rid || talks.list(rid).some((t) => t.working);
+    const working = lives.has(rid) || busy.get(r.folder) === rid || talks.list(rid).some((t) => t.working) || [...asides.keys()].some((k) => k.startsWith(`${rid}:`));
     return deletePlan(r, { working, folderName: basename(r.folder) });
   }
 
@@ -1291,7 +1942,7 @@ export function createRunManager(o: RunManagerOptions) {
     },
     /** Resolves when no turn is in flight (tests). */
     async idle(): Promise<void> {
-      while (lives.size || talks.busy()) await Promise.all([...[...lives.values()].map((l) => l.finished), talks.idle()]);
+      while (lives.size || talks.busy() || asides.size) await Promise.all([...[...lives.values()].map((l) => l.finished), talks.idle(), ...asides.values()]);
       await Promise.all([...chains.values()]);
     },
     busyCount: () => lives.size,

@@ -968,7 +968,11 @@ describe.skipIf(!pw)('Run history', () => {
     it(`at ${width} px: grouped by day, named by title and #n, searched by state and words, restarted, deleted with what it removes`, async () => {
       const errors: string[] = [];
       const { browser, p, stub, project } = await runsPage(width, 'light', errors);
-      const now = Date.now();
+      // the day groups follow the clock: just after midnight, runs from 90 min ago are yesterday's,
+      // so before 08:00 the fixture's "now" is 08:00 today (every run still lands where it should)
+      const morning = new Date();
+      morning.setHours(8, 0, 0, 0);
+      const now = Math.max(Date.now(), morning.getTime());
       try {
         stub.st.history = hist(project(), (min) => new Date(now - min * 60000).toISOString());
         await p.goto(`${base}#/p/${project()}/runs`);

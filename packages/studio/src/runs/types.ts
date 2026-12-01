@@ -101,6 +101,7 @@ export interface RunSummary {
   continues?: string;          // the rid this run continues on a newer version (docs/runs-update.md)
   continuedAs?: string;        // the rid that continues this one on a newer version
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
+  driver?: 'engine';           // the app walks the run itself (docs/engine.md): each agent step is its own session, no orchestrator
 }
 
 /**
@@ -308,6 +309,36 @@ export interface RunRecord {
   talks?: Array<Omit<Talk, 'working' | 'permission'> & { sessionId?: string; sessionKey?: { agent: string; model?: string; cwd: string; instructions: string } }>;
   /** Agents the orchestrator started with its Agent tool, as seen live over ACP (newest last, at most 200). */
   lanes?: Lane[];
+  /** `engine`: the app walks the run itself (drive.ts); absent: an LLM orchestrator follows the skill. */
+  driver?: 'engine';
+  /** What the engine keeps beside fb.sh's state: each agent instance's own session, halts' reasons. */
+  engine?: EngineRecord;
+}
+
+/** One agent instance the engine started: its own session, reachable directly. */
+export interface EngineAgent {
+  lane: string;                // its Lane.id: "e-<key>"
+  agent: string;
+  step: string;
+  item?: string;
+  /** The first message of its session (its job), sent again if a lost session must start over. */
+  prompt?: string;
+  sessionId?: string;
+  sessionKey?: { agent: string; model?: string; cwd: string; instructions: string };
+  cwd?: string;                // its own worktree, when it works in one
+  branch?: string;
+  /** Its question on a card that has no answer yet (the card's NeedsItem id). */
+  asked?: { question: string; item: string };
+  /** The person's answer, given while no drive ran: the next drive sends it. */
+  answer?: string;
+}
+
+export interface EngineRecord {
+  agents: Record<string, EngineAgent>;
+  /** Why the run halted at a key: an exhausted loop (Retry resets it), or the instance that stopped. */
+  halts: Record<string, { loop?: { key: string; max: number; resets: string[] }; inst?: string }>;
+  /** The note given with Retry, by instance key (taken once). */
+  notes?: Record<string, string>;
 }
 
 /** `GET /runs/<rid>/file?path=<folder>` for a folder inside the run's folder (application/json). A file answers text/plain. */

@@ -153,7 +153,7 @@ function setup(folders: string[], at?: string) {
   streams.add((e) => events.push(e));
   const calls: string[][] = [];
   const cwds: string[] = [];
-  const runs = createRunManager({ root, readDirs: folders, agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(calls, cwds), connect: quietAgent(), refreshMs: 50, streams, recents: cfg });
+  const runs = createRunManager({ root, readDirs: folders, agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(calls, cwds), connect: quietAgent(), refreshMs: 50, streams, recents: cfg, driver: 'orchestrator' });
   return { runs, launcher: createLauncher(runs), cfg, events, calls, cwds, root };
 }
 

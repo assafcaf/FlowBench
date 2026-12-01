@@ -181,7 +181,11 @@ export function mergeItems(record: RunRecord, m: Manifest, fb: FbState, waits: W
   const log = o.log ?? { events: [] };
   for (const w of waits) {
     const it = waitItem(record.rid, m, w, fb);
-    const same = items.find((i) => i.id === it.id) ?? items.find((i) => i.kind === it.kind && i.key === it.key && isOpen(i));
+    if (record.driver === 'engine' && it.asks === ORCHESTRATOR) it.asks = 'the run'; // no orchestrator: the app halted it
+    // an answered item with this id is the same wait only while the run has not taken the answer:
+    // a gate asked again within the same second (a fast loop) gets an id of its own
+    const byId = items.find((i) => i.id === it.id);
+    const same = (byId && isOpen(byId) ? byId : undefined) ?? items.find((i) => i.kind === it.kind && i.key === it.key && isOpen(i));
     if (same) {
       onDisk.add(same.id);
       continue;
@@ -190,6 +194,11 @@ export function mergeItems(record: RunRecord, m: Manifest, fb: FbState, waits: W
     if (answered) {
       onDisk.add(answered.id);
       continue;
+    }
+    if (byId) {
+      let k = 2;
+      while (items.some((i) => i.id === `${it.id}~${k}`)) k++;
+      it.id = `${it.id}~${k}`;
     }
     onDisk.add(it.id);
     items.push(it);

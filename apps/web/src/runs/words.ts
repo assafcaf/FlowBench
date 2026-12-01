@@ -90,6 +90,16 @@ export function size(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** The run's own voice in the transcript: the orchestrator agent, or (engine runs) the app walking the steps. */
+export const runVoiceName = (engine: boolean): string => (engine ? 'Run' : 'Orchestrator');
+
+/** What Send does on a run the app walks itself: it goes straight to the agent's own session (pure, tested). */
+export function agentHint(state: RunState, agent: string | undefined, answersNow: boolean): string {
+  if (isFinished(state)) return 'The run has finished.';
+  if (!agent) return 'It goes straight to the agent at work. With several at once, pick one above.';
+  return answersNow && state === 'running' ? `It goes straight to ${agent}, which answers while it works.` : `It goes straight to ${agent}, in its own session.`;
+}
+
 /** What Send does when it goes to the run (pure, tested). */
 export function messageHint(state: RunState, agent?: string, answersNow = false, sendNow = true): string {
   if (isFinished(state)) return 'The run has finished.';

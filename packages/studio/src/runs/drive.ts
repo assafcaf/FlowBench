@@ -211,7 +211,8 @@ export function endsWithQuestion(text: string | undefined): boolean {
 export function asksSomething(text: string | undefined): boolean {
   if (endsWithQuestion(text)) return true;
   const blocks = (text ?? '').trim().split(/\n\s*\n/).slice(-3);
-  return blocks.some((b) => b.split(/\r?\n/).some((l) => /\?$/.test(l.trim().replace(/[*_`)\]"'”’]+$/, ''))));
+  // a sentence that ends in "?", at a line's end or before the next sentence ("…use? Once you answer, I'll…")
+  return blocks.some((b) => b.split(/\r?\n/).some((l) => /\?[*_`)\]"'”’]*(\s|$)/.test(l.trim())));
 }
 
 /** Why a turn that ended on its own did not end its work (ACP stop reasons other than end_turn). */

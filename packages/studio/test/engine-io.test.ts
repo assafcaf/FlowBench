@@ -47,6 +47,8 @@ describe('an output written this try', () => {
 describe('a turn that asks', () => {
   it('a question followed by a closing line still reads as a question', () => {
     expect(asksSomething('Which fruit should they be about?\n\n1. Apple\n2. Banana\n3. Cherry\n\nOnce you pick one, I\'ll write it down.')).toBe(true);
+    expect(asksSomething('Which colour should I use? Once you answer, I\'ll rewrite colour.md.')).toBe(true);
     expect(asksSomething('I looked at the repo and wrote nothing.')).toBe(false);
+    expect(asksSomething('See https://x.test/a?b=1 for the list.')).toBe(false);
   });
 });

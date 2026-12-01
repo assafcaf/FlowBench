@@ -64,12 +64,32 @@ function repo(): string {
 
 const CLOCK = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g;
 /** Git for Windows' bash names C:\x as /c/x. */
-const msysPath = (p: string) => p.replace(/^([A-Za-z]):[\\/]/, (_, d: string) => `/${d.toLowerCase()}/`).replace(/\\/g, '/');
+const msysPath = (p: string) => p.replace(/^([A-Za-z]):\//, (_, d: string) => `/${d.toLowerCase()}/`);
+const slash = (p: string) => p.replace(/\\/g, '/');
 /** The clock and the repo's own path drop out; on Windows both path spellings and both separators read the same. */
 const norm = (s: string, root: string) => {
   const t = s.replace(CLOCK, '<T>').split(root).join('<ROOT>');
-  return process.platform === 'win32' ? t.split(msysPath(root)).join('<ROOT>').replace(/\\/g, '/') : t;
+  if (process.platform !== 'win32') return t;
+  const r = slash(root);
+  return [r, msysPath(r)].reduce((x, form) => x.replace(new RegExp(form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '<ROOT>'), slash(t));
 };
+
+/**
+ * fb.sh as the reference, given its arguments as written. Git for Windows' bash expands braces in
+ * the arguments a Windows process passes it ("copies/{n}/r.md" arrives as "copies/n/r.md"), and
+ * turning that off (MSYS=noglob) changes how it reads quotes, so it is off only for those calls.
+ */
+async function reference(root: string, args: string[], stdin?: string): Promise<FbResult> {
+  if (process.platform !== 'win32' || !args.some((a) => a.includes('{'))) return shellFb(root, args, stdin);
+  const was = process.env.MSYS;
+  process.env.MSYS = [was, 'noglob'].filter(Boolean).join(' ');
+  try {
+    return await shellFb(root, args, stdin);
+  } finally {
+    if (was === undefined) delete process.env.MSYS;
+    else process.env.MSYS = was;
+  }
+}
 
 /** Every file of the run folder (relative path → content, clock normalised). */
 function tree(root: string): Record<string, string> {
@@ -96,7 +116,7 @@ async function both(calls: Array<{ args: string[]; stdin?: string; before?: (roo
   for (const c of calls) {
     c.before?.(sh);
     c.before?.(ts);
-    const a = await shellFb(sh, c.args, c.stdin);
+    const a = await reference(sh, c.args, c.stdin);
     const b = await stateCall(where, c.args, c.stdin);
     const show = (r: FbResult, root: string) => ({ code: r.code, stdout: norm(r.stdout, root), stderr: norm(r.stderr, root) });
     expect({ call: c.args, ...show(b, ts) }).toEqual({ call: c.args, ...show(a, sh) });

@@ -62,10 +62,7 @@ export const shellFb: Fb = (folder, args, stdin, opts = {}) =>
       resolve({ code: 127, stdout: '', stderr: `fb.sh: ${(e as Error).message}\n` });
       return;
     }
-    // Git for Windows' bash expands braces and globs in the arguments a Windows process passes it
-    // ("copies/{n}/r.md" arrives as "copies/n/r.md"); noglob hands them over as written.
-    const msys = process.platform === 'win32' ? { MSYS: [process.env.MSYS, 'noglob'].filter(Boolean).join(' ') } : {};
-    const env = { ...process.env, ...msys, FLOWBENCH_HARNESS: join(folder, '.flowbench') };
+    const env = { ...process.env, FLOWBENCH_HARNESS: join(folder, '.flowbench') };
     const p = spawn(bash, [engine, ...args], { cwd: folder, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';

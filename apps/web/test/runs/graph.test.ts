@@ -9,7 +9,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
 import { blockOfKey, blockStates, defaultPick, progressWord, pulseOf, settle, summaryParts, workflowOf, type BlockState } from '../../src/runs/graph';
 import { BLOCK_STATE } from '../../src/runs/words';
-import { askTime, blockTime } from '../../src/runs/RunGraph';
+import { askTime, blockLanes, blockTime } from '../../src/runs/RunGraph';
 import type { NeedsItem, StepRow } from '../../src/runs/api';
 
 const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
@@ -188,5 +188,20 @@ describe('askTime: a step whose agent asked you something waits on you', () => {
   });
   it('an agent waiting without a card counts from when it last spoke', () => {
     expect(askTime({ items: [] }, [{ id: 'a-1', state: 'waiting', seenAt: '2026-12-01T07:58:00Z' }], now)).toBe('needs you · waiting 2 min');
+  });
+  it('once you answered, a lagging waiting mark says "reply sent", not "needs you"', () => {
+    const done = { ...q, answered: { answer: 'go', label: 'Send', at: '', by: 'you' as const } };
+    expect(askTime({ items: [done] as never }, [{ id: 'a-1', state: 'waiting', seenAt: '2026-12-01T07:53:00Z' }], now)).toBe('reply sent');
+  });
+  it('one agent asks while another works: both are said', () => {
+    expect(askTime({ items: [q] as never }, [{ id: 'a-1', state: 'waiting' }, { id: 'a-2', state: 'running' }], now)).toBe('needs you · waiting 7 min · 1 live');
+  });
+  it("a nested workflow's agents belong to the block that runs it", () => {
+    const lane = (id: string, key: string) => ({ id, key, agent: id, state: 'waiting' as const }) as never;
+    const nested = ship.steps.find((s) => s.kind === 'workflow')!;
+    const sub = (nested as { workflow: string }).workflow;
+    const run = { lanes: [lane('x', `${sub}.implement`), lane('y', 'ship.spec')] };
+    expect(blockLanes(doc, ship, nested.id, run).map((l) => l.id)).toEqual(['x']);
+    expect(askTime({ items: [] }, blockLanes(doc, ship, nested.id, run), now)).toBe('needs you');
   });
 });

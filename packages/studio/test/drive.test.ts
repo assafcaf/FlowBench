@@ -64,7 +64,8 @@ function repo(): string {
   const d = join(TMP, `repo${++n}`);
   mkdirSync(d, { recursive: true });
   writeFileSync(join(d, 'README.md'), '# A repo\n');
-  sh(d, 'init', '-q', '-b', 'main');
+  sh(d, 'init', '-q');
+  sh(d, 'symbolic-ref', 'HEAD', 'refs/heads/main'); // git 2.23 has no init -b
   sh(d, 'config', 'user.name', 'Test');
   sh(d, 'config', 'user.email', 'test@local');
   sh(d, 'add', '-A');

@@ -63,7 +63,8 @@ export function userRepo(): { dir: string; pre: string } {
   put('CLAUDE.md', USER_CLAUDE_MD);
   put('src/index.js', 'export const add = (a, b) => a + b;\n');
   put('package.json', '{ "name": "sample", "private": true, "scripts": { "test": "node -e 0" } }\n');
-  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'init', '-q');
+  git(dir, 'symbolic-ref', 'HEAD', 'refs/heads/main'); // git 2.23 has no init -b
   return { dir, pre: commit(dir, 'sample app') };
 }
 

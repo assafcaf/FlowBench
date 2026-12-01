@@ -11,7 +11,12 @@ import { ENGINE_COMPILER_VERSION, isProtocol, pinDefinition, pinnedDefinition, r
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-protocol-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t.invalid', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t.invalid', GIT_CONFIG_NOSYSTEM: '1' };
-const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...a], { cwd, env: ENV, encoding: 'utf8' });
+const git = (cwd: string, ...a: string[]): string => {
+  const out = execFileSync('git', ['-c', 'commit.gpgsign=false', ...a], { cwd, env: ENV, encoding: 'utf8' });
+  // a new repo starts on main (git 2.23 has no init.defaultBranch or init -b)
+  if (a[0] === 'init') execFileSync('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], { cwd, env: ENV });
+  return out;
+};
 const DEF = JSON.parse(readFileSync(join(__dirname, '../../../fixtures/pad-like/workflow.json'), 'utf8')) as unknown;
 
 /** A repo dressed with the protocol text as compiled into a repo (relative job paths), plus a run worktree. */

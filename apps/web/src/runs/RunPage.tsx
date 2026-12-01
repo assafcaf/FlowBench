@@ -7,6 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
 import { Icon } from '../ui/Icon';
+import { copyText } from '../ui/CopyButton';
 import { editor } from '../store/editor';
 import { href, projectScope, runHref, runsHref } from '../store/route';
 import { errorText } from '../server/http';
@@ -213,7 +214,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
     <Menu
       label="More for this run"
       items={[
-        { label: 'Copy run id', run: () => void navigator.clipboard?.writeText(run.runId).then(() => toast(`Copied ${run.runId}`)) },
+        { label: 'Copy run id', run: () => copyText(run.runId, () => toast(`Copied ${run.runId}`)) },
         ...(newer ? [{ label: `Continue on v${newer.n}…`, run: () => setHist('update') }] : []),
         { label: 'Restart from scratch…', run: () => setHist('restart') },
         ...(isFinished(run.state) ? [] : [{ label: 'Abandon…', danger: true, run: () => setAbandon({}) }]),

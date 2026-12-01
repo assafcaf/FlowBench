@@ -10,7 +10,7 @@ import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, 
 import { SAY_WHAT, cardView, checkAnswer, pastOf } from '../../src/runs/needsModel';
 import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/listModel';
 import { stepTime } from '../../src/runs/graph';
-import { atWork, messageHint, parseTarget, targetValue } from '../../src/runs/TalkPanel';
+import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, runVoiceName } from '../../src/runs/words';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
 import { abandonRun, answerItem, launch, listFolders, messageRun, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
@@ -530,16 +530,7 @@ describe('Run on the Runs page', () => {
 });
 
 describe('Message the run', () => {
-  it('says when the run reads it', () => {
-    expect(messageHint('running')).toContain('current turn ends');
-    expect(messageHint('needs-you')).toContain('reads it now');
-    expect(messageHint('stopped')).toContain('reads it now');
-    expect(messageHint('done')).toBe('The run has finished.');
-    expect(messageHint('running', 'developer · 2')).toContain('passes it on to developer · 2');
-    expect(messageHint('running', undefined, true)).toContain('answers now');
-    expect(messageHint('running', 'developer · 2', true)).toContain('without stopping');
-  });
-  it('on a run the app walks, a message goes straight to the agent, never through an orchestrator', () => {
+  it('a message goes straight to the agent, never through an orchestrator; old runs still name that voice', () => {
     expect(runVoiceName(true)).toBe('Run');
     expect(runVoiceName(false)).toBe('Orchestrator');
     expect(agentHint('running', 'writer', true)).toBe('It goes straight to writer, which answers while it works.');

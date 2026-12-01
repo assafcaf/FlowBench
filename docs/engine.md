@@ -18,7 +18,7 @@ The harness never carries the engine (kit 0.7.0 on). `KIT` holds only the entry 
 1. **The app** (`studio/runs/engine.ts`, `installEngine` from `@flowbench/kit/node`) writes its
    engine to `<main checkout>/.work/engine/fb.sh` before every call (only when the bytes differ)
    and runs it with `FLOWBENCH_HARNESS=<checkout>/.flowbench`. `.work/` is git-ignored.
-2. **The entry point** in a repo hands every call to that file, so the orchestrator and every
+2. **The entry point** in a repo hands every call to that file, so every
    agent (which call `bash .flowbench/bin/fb.sh`) get the app's engine. With no engine in place it
    stops and says how to start a run: from the app, or `flowbench run <repo> <command>`.
 3. **A terminal run**: `flowbench run <repo> [<command> [<input>…]]` puts the CLI's engine in
@@ -36,18 +36,21 @@ A run is pinned to the workflow definition it started with: the launch writes it
 `.work/runs/<id>/definition.json` (a restart of the same harness keeps it). A run started without
 the app's dialog (MCP `start_run` on a dressed repo, `POST /runs`, a restart with nothing pinned)
 takes the workflow dressed into the repo, `.flowbench/workflow.json` (the canonical source the
-compiler emits as `payload/flowbench/workflow.json`), so the app walks it as well. Only a repo
-dressed before that file existed falls back to the orchestrator; dressing it again fixes that. At every turn the app
+compiler emits as `payload/flowbench/workflow.json`), so the app walks it as well. A repo dressed
+before that file existed has nothing to walk: the start is refused with a plain message, "dress it
+again, then start the run" (`NEEDS_DRESS`), before anything is written. At every drive the app
 compiles that definition with its own compiler (`packages/studio/src/runs/protocol.ts`) and gives
 the run's own worktree the result's orchestration text: `.claude/skills/`, `.claude/agents/`,
 `.flowbench/jobs/` and the other targets' folders. Only files the dressed harness has are written,
-each marked `skip-worktree`, so the run never commits them. The orchestrator's job paths are
+each marked `skip-worktree`, so the run never commits them. Job paths are
 absolute into the run worktree (`CompileOptions.jobRoot`), so an agent in its own worktree reads
 the current text too. The workflow's own files (manifest, scripts, rules) stay as dressed, since
 fb.sh checks them against the lock.
 
-So the protocol (resume table, REPORT lines, halts, loops, instance names the app reads) is the
-app's at every turn, whatever day the repo was dressed. A run started before pinning keeps its
+So the protocol (REPORT lines, halts, loops, instance names the app reads) is the app's at every
+drive, whatever day the repo was dressed. The root workflow's orchestration skill is no longer read
+at run time; the skills of nested workflows still are (a dispatched copy runs a runner session
+with `Skill: <skill>`). A run started before pinning keeps its
 dressed text; a definition this app cannot compile does too, with a notice in the transcript.
 
 The End step no longer assumes a hosting tool: it names the run branch, the branch it is meant for
@@ -55,8 +58,8 @@ and the description file, and leaves publishing to the person.
 
 ## The app walks the run (no orchestrator)
 
-A run started from the app is walked by the app itself (`packages/studio/src/runs/drive.ts`), not
-by an orchestrator agent. The record says so with `driver: 'engine'`.
+Every run is walked by the app itself (`packages/studio/src/runs/drive.ts`); the orchestrator agent
+is retired. The record says so with `driver: 'engine'`.
 
 1. **The run plan.** `runPlan(definition, {jobRoot})` (`packages/core/src/compile/plan.ts`,
    format `flowbench.runplan/v1`) is the orchestration text as data: per workflow its stages in
@@ -64,10 +67,13 @@ by an orchestrator agent. The record says so with `driver: 'engine'`.
    verdicts, gate answers and their routes (go, loop with its budget and resets, halt), nested
    workflows and their copies, and the End's result. The app builds it from the pinned definition
    at every drive, so the protocol is the app's, never the repo's.
-2. **The walk.** Stage by stage, steps of a stage at once. Every move is an fb.sh call (`step`,
-   `wait`, `gate`, `attempt`, `reset-loop`, `next-path`, `commit`, `integrate`, `gather`, `halt`),
-   so fb.sh stays the run's state and every reader (Activity, derive, copies, continue on a new
-   version) works unchanged. The transcript shows those calls in the run's own voice ("Run").
+2. **The walk.** Stage by stage, steps of a stage at once. Every move is a run-state command
+   (`step`, `wait`, `gate`, `attempt`, `reset-loop`, `next-path`, `gather`, `halt`, `put`,
+   `abandon`, `state`…) answered in-process by `state.ts`, or an fb.sh call for what needs git or
+   the harness lock (`run-start`, `preflight`, `check`, `script`, `commit`, `integrate`). The
+   run folder keeps fb.sh's files and format, so every reader (Activity, derive, copies, continue on
+   a new version, a terminal `fb.sh state`) works unchanged. Each move is a milestone line in the
+   run's own voice ("Run").
 3. **One session per agent step.** Each agent step (each item of a fanned-out step, each copy of a
    dispatched nested workflow) is its own ACP session, started as that agent
    (`_meta.claudeCode.options.agent`, with `settingSources: ['project']`), so its role, tools and
@@ -90,9 +96,25 @@ by an orchestrator agent. The record says so with `driver: 'engine'`.
    integrate halt the run on the step. Retry gives an exhausted loop a fresh budget, or runs the
    step again in its own session with the person's note.
 
-`FLOWBENCH_DRIVER=orchestrator` (or `createRunManager({driver: 'orchestrator'})`) keeps the old
-orchestrator agent for new runs; runs started that way stay so.
+## Run state in TypeScript (`state.ts`)
+
+`stateCall(whereOf(checkout), args, stdin)` answers fb.sh's state verbs (`STATE_VERBS`) with the
+same files, the same output lines and the same exit codes (`fb.sh: <message>` on stderr, code 2).
+Writes are atomic (a temp file, then rename) and every command of one run holds a per-run mutex
+(`withRunLock`), so two agents' moves on one run never interleave. The run folder is the main
+checkout's (`<repo>/.work/runs/<id>/`); a run's record names its repo, so no git call is needed.
+`packages/studio/test/state.test.ts` runs every verb through both fb.sh and `state.ts` on twin
+folders and compares output, exit code and files.
+
+## Old runs
+
+- Records and transcripts of runs the orchestrator walked read as before: the voice is named
+  "Orchestrator", its `DISPATCH` and Agent lanes still read from log.md.
+- An unfinished run of the orchestrator is adopted when the person answers, messages or resumes
+  it: if it has its pinned definition the app walks it from its state (no step done again), with a
+  notice line; without one it is refused (`OLD_RUN`): restart it once the repo is dressed again, or
+  abandon it.
 
 ## Next
 
-- Port the state store from fb.sh to TypeScript, then retire the orchestration prose.
+- Retire the root orchestration skill from the compiler (it is no longer read at run time).

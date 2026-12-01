@@ -417,7 +417,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     name: 'list_needs',
     title: 'What waits on a person',
     description:
-      'Everything open across runs (or in one run) that waits on a person: gates to approve or reject, halted steps (retry or abandon), questions an agent or the orchestrator asked, and permission requests for a tool call. Each item has its id, the question, evidence files and the answer options for answer_need.',
+      'Everything open across runs (or in one run) that waits on a person: gates to approve or reject, halted steps (retry or abandon), questions an agent asked, and permission requests for a tool call. Each item has its id, the question, evidence files and the answer options for answer_need.',
     input: { run: RID.optional() },
     readOnly: true,
     run: async (c, _ctx, a) => {
@@ -604,8 +604,8 @@ export const RUN_TOOLS: RunToolDef[] = [
     name: 'message_run',
     title: 'Message a run',
     description:
-      "Tell a run's orchestrator something (steer it: a correction, more context, a new priority), or one agent working inside it (`agent`: a lane id from get_run). By default it is delivered at the next turn boundary; now: true interrupts the current turn. Answers sent, queued or interrupted.",
-    input: { run: RID, text: z.string().describe('What to tell it.'), agent: z.string().optional().describe('A lane id from get_run (an agent inside a step). Omit for the orchestrator.'), now: z.boolean().optional() },
+      "Tell one agent of a run something (a correction, more context, a new priority): it goes straight into that agent's own session (`agent`: a lane id from get_run). A working agent reads it mid-turn and carries on; an idle one answers in a turn of its own. Without `agent` it goes to the one agent at work, and fails when there is none or several. Answers sent or delivered.",
+    input: { run: RID, text: z.string().describe('What to tell it.'), agent: z.string().optional().describe('A lane id from get_run (an agent inside a step). Omit for the one agent at work.'), now: z.boolean().optional() },
     readOnly: false,
     run: async (c, _ctx, a) => {
       const rid = await ridOf(c, String(a.run ?? ''));

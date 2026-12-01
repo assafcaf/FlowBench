@@ -399,9 +399,13 @@ copies (`test/skill.test.ts`), and the web app opening the built file
 
 ### 11.4 · Runs from the app (studio server, `packages/studio/src/runs/`)
 
-The studio server runs a dressed folder's orchestrator as a series of ACP **turns** on one session.
-No process lives between turns: a run that waits is a file on disk (`waits/<key>.wait`, written by
-`fb.sh wait` / `halt`, contract v5), and answering starts the next turn.
+The studio server walks a dressed folder's workflow itself (docs/engine.md): one ACP session per
+agent step, every move a run-state command answered in-process by `state.ts` (fb.sh's files and
+format) or an fb.sh call for git and the lock. No process lives between drives: a run that waits is
+a file on disk (`waits/<key>.wait`, contract v5), and answering starts the next drive. The table
+below still describes the files around the run; `manager.ts` is split into `common`, `files`,
+`records`, `folders`, `lifecycle`, `walk`, `engine-io`, `agent-turn` and `state`, and the
+orchestrator turn it describes is retired.
 
 | File | Holds |
 |---|---|

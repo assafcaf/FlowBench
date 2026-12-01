@@ -21,7 +21,9 @@ import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
 import { commandsOf, primaryLabel, runBlocker, runTitle, settingsMissing } from './dialogModel';
-import { Confirm, StageRow } from './LaunchRows';
+import { Confirm, Said, StageRow, type SaveAction } from './LaunchRows';
+import { fixFolder } from './api';
+import { errorText } from '../server/http';
 import { useFolders } from './useFolders';
 import { useLaunchPlan } from './useLaunchPlan';
 import { loadRuns, probeRuns, useRuns } from './store';
@@ -79,6 +81,24 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       location.hash = runHref(rid, project);
     },
   });
+
+  /** The check's uncommitted files, committed or set aside in place; then the plan is made again. */
+  const [saving, setSaving] = useState<SaveAction | undefined>();
+  const [saved, setSaved] = useState<string | undefined>();
+  const save = async (action: SaveAction, paths: string[]) => {
+    if (!path) return;
+    setSaving(action);
+    setSaved(undefined);
+    try {
+      setSaved(await fixFolder(path, action, fetch, paths));
+      await look();
+    } catch (e) {
+      setNote(errorText(e, 'That did not work.'));
+    } finally {
+      setSaving(undefined);
+    }
+  };
+  useEffect(() => setSaved(undefined), [path]);
 
   const command = commands.find((c) => c.command === cmd) ?? commands[0];
   const fields = plan && (!command || command.command === plan.command) ? plan.inputs.map((i) => ({ port: i.port, label: i.label })) : (command?.inputs ?? []);
@@ -150,24 +170,24 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                         {st.text}
                       </span>
                     </button>
-                    {st.fix || said || (f.added && (on || !st.ok)) ? (
+                    {st.fix || (f.added && (on || !st.ok)) ? (
                       <div className="x-ffix">
                         {st.fix ? (
-                          <Button disabled={!!fixing || phase === 'launching'} onClick={() => void fix(f, st.fix!.action)}>
+                          <Button size="md" disabled={!!fixing || phase === 'launching'} onClick={() => void fix(f, st.fix!.action)}>
                             {fixing === f.path ? 'Working…' : st.fix.label}
                           </Button>
                         ) : null}
-                        {said ? (
-                          <span className={said.error ? 'x-err' : 'x-quiet'} role={said.error ? 'alert' : 'status'}>
-                            {said.error ? <Icon name="error" size={14} /> : null} {said.text}
-                          </span>
-                        ) : null}
                         {f.added && (on || !st.ok) ? (
-                          <Button kind="quiet" size="md" className="x-rm" disabled={!!fixing || phase === 'launching'} title={`Take ${f.name} off this list. Its folder stays as it is.`} onClick={() => void fix(f, 'remove')}>
-                            Remove from list
+                          <Button kind="quiet" size="md" className="x-rm" disabled={!!fixing || phase === 'launching'} aria-label={`Remove ${f.name} from this list`} title={`Take ${f.name} off this list. Its folder stays as it is.`} onClick={() => void fix(f, 'remove')}>
+                            <Icon name="close" size={14} />
                           </Button>
                         ) : null}
                       </div>
+                    ) : null}
+                    {said ? (
+                      <p className={`x-said ${said.error ? 'x-err' : 'x-quiet'}`} role={said.error ? 'alert' : 'status'}>
+                        {said.error ? <Icon name="error" size={14} /> : null} <Said text={said.text} />
+                      </p>
                     ) : null}
                   </div>
                 );
@@ -293,10 +313,15 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
           ) : (
             <ol className="x-stages">
               {steps.map((s) => (
-                <StageRow key={s.stage} s={s} />
+                <StageRow key={s.stage} s={s} {...(s.stage === 'check' && phase === 'plan' ? { onSave: (a: SaveAction, ps: string[]) => void save(a, ps), ...(saving ? { saving } : {}) } : {})} />
               ))}
             </ol>
           )}
+          {saved ? (
+            <p className="x-quiet x-cap" role="status">
+              <Said text={saved} />
+            </p>
+          ) : null}
         </section>
       ) : null}
       {writes && plan ? <Confirm plan={plan} /> : null}

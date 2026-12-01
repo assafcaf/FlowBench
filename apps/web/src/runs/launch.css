@@ -10,11 +10,15 @@
 .fb-launch .x-folders { display: flex; flex-direction: column; max-height: 232px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); }
 .fb-launch .x-folder { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-3); min-height: var(--h-lg); padding: var(--sp-2) var(--sp-3); border: 0; background: none; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .fb-launch .x-fwrap + .x-fwrap { border-top: 1px solid var(--line); }
-.fb-launch .x-fwrap > .x-folder { width: 100%; }
-.fb-launch .x-ffix { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: 0 var(--sp-3) var(--sp-2); }
-.fb-launch .x-ffix .x-err, .fb-launch .x-ffix .x-quiet { margin: 0; font: var(--text-caption); }
+/* a row and its fix on one line, so a fix is never a scroll away from the row it clears */
+.fb-launch .x-fwrap { display: flex; flex-wrap: wrap; align-items: center; }
+.fb-launch .x-fwrap > .x-folder { flex: 1 1 0; min-width: 0; }
+.fb-launch .x-ffix { display: flex; flex: none; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2) 0 0; }
+.fb-launch .x-said { flex-basis: 100%; margin: 0; padding: 0 var(--sp-3) var(--sp-2); font: var(--text-caption); }
+.fb-launch .x-said code, .fb-launch .x-stage code, .fb-launch .x-plan code { font: var(--text-code); font-size: inherit; }
 .fb-launch .x-folder:hover:not(:disabled) { background: var(--bg-hover); }
-.fb-launch .x-folder.is-on { background: var(--bg-selected); box-shadow: inset 2px 0 0 var(--fg); }
+.fb-launch .x-fwrap:has(> .x-folder.is-on) { background: var(--bg-selected); box-shadow: inset 2px 0 0 var(--fg); }
+.fb-launch .x-folder.is-on:hover { background: none; }
 .fb-launch .x-folder:disabled { cursor: not-allowed; }
 .fb-launch .x-folder.is-no .x-n { color: var(--fg-2); }
 .fb-launch .x-folder .x-n { display: inline-flex; flex: none; max-width: 100%; align-items: baseline; gap: var(--sp-2); font-weight: var(--fw-medium); min-width: 0; overflow-wrap: anywhere; }
@@ -42,6 +46,7 @@
 .fb-launch .x-stage.is-failed .x-g, .fb-launch .x-stage.is-failed .x-w { color: var(--failed-fg); }
 .fb-launch .x-stage.is-failed .x-line { color: var(--fg); }
 .fb-launch .x-stage .x-fix { color: var(--fg-2); font: var(--text-caption); }
+.fb-launch .x-stage .x-sfix { display: flex; flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-1); }
 .fb-launch .x-stage .x-pre { margin: var(--sp-1) 0 0; padding: var(--sp-2); background: var(--bg-sunken); border-radius: var(--r-md); font: var(--text-code); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
 .fb-launch .x-g.is-pulse { animation: fb-lpulse 1.6s ease-in-out infinite; }
 @keyframes fb-lpulse { 50% { opacity: .35; } }
@@ -76,7 +81,7 @@
 .fb-launch .x-new .x-err { margin: 0; font: var(--text-caption); }
 .fb-launch .x-newacts { display: flex; justify-content: flex-end; gap: var(--sp-2); }
 .fb-launch .x-cap { font: var(--text-caption); }
-.fb-launch .x-ffix .x-rm { margin-left: auto; }
+.fb-launch .x-ffix .x-rm { color: var(--fg-3); }
 
 /* repo settings the harness needs and the repo leaves empty */
 .fb-launch .x-settings { display: flex; flex-direction: column; gap: var(--sp-2); margin: 0; padding: 0; border: 0; min-width: 0; }

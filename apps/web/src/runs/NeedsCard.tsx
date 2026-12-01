@@ -1,7 +1,9 @@
 /**
  * One "needs you" item, answered in place (design §4.2): gate, halt, question or permission.
- * Open: who asks and what, the evidence, one button per answer with its consequence under it,
- * how long it has waited, and a comment field when an answer needs one. Answered: one line with
+ * Open: who asks and what, the evidence, one button per answer with its consequence inside it,
+ * and how long it has waited. A question that offers a list of answers in its own words (present.ts
+ * reads it, the agent is never asked for a shape) shows them as numbered buttons, with "Something
+ * else…" for your own words. A note is folded behind "Add a note" until an answer needs one. Answered: one line with
  * the outcome and no buttons (n8n "show outcome and remove buttons"). The pure part is needsModel.ts.
  */
 import { sendsOnEnter } from './keys';
@@ -13,6 +15,7 @@ import { ServerError } from '../server/http';
 import { useServerAction } from '../server/useServerAction';
 import { answerItem, readRunFile, type AnswerOption, type NeedsItem, type RunFile, type StepRow } from './api';
 import { cardView, checkAnswer, needDomId, type CardView } from './needsModel';
+import { choicesOf, cleanText, type Choice } from './present';
 import { FolderList } from './FileViewer';
 import { loadView, markAnswered } from './store';
 import { duration } from './words';
@@ -83,6 +86,20 @@ export function NeedsCard({
   const [comment, setComment] = useState('');
   const { busy, err, setErr, run } = useServerAction();
   const field = useRef<HTMLTextAreaElement>(null);
+  const offer = v.open && item.kind === 'question' ? choicesOf(item.question) : undefined;
+  // The note (or your own reply) is folded until you ask for it, or an answer needs it.
+  const [writing, setWriting] = useState(false);
+  const [focusNote, setFocusNote] = useState(false);
+  useEffect(() => {
+    if (focusNote && field.current) {
+      field.current.focus();
+      setFocusNote(false);
+    }
+  }, [focusNote, writing]);
+  const openNote = () => {
+    setWriting(true);
+    setFocusNote(true);
+  };
 
   if (!v.open)
     return (
@@ -100,24 +117,32 @@ export function NeedsCard({
     const miss = checkAnswer(a, comment);
     if (miss) {
       setErr(item.kind === 'question' ? 'Write your reply first.' : miss);
-      field.current?.focus();
+      openNote();
       return;
     }
+    await send(a, comment.trim());
+  };
+
+  /** Picking one of the answers the question offered sends its words as your reply. */
+  const pick = (c: Choice) => {
+    const reply = v.buttons.find((b) => b.id === 'reply') ?? v.buttons[0];
+    if (reply) void send(reply, c.reply);
+  };
+
+  const send = async (a: AnswerOption, c: string) => {
     setErr(undefined);
-    const c = comment.trim();
     await run(
       async () => {
         await answerItem(item.rid, { item: item.id, answer: a.id, ...(c ? { comment: c } : {}) });
         markAnswered(item.id, { answer: a.id, label: a.label, ...(c ? { comment: c } : {}) });
       },
       'The answer did not reach the server.',
-      (e) => e instanceof ServerError && e.status === 400 && field.current?.focus(),
+      (e) => e instanceof ServerError && e.status === 400 && openNote(),
     );
     void loadView(item.rid);
   };
 
   const kindOf = (b: CardView['buttons'][number]): ButtonKind | undefined => (b.primary ? 'primary' : b.danger ? 'danger' : undefined);
-  const consequence = (b: AnswerOption) => b.consequence?.replace(/^\w/, (c) => c.toLowerCase());
 
   return (
     <section className={`fb-needs is-${item.kind}`} aria-label={v.head} id={needDomId(item.id)} tabIndex={-1}>
@@ -131,7 +156,7 @@ export function NeedsCard({
       </header>
       {item.kind === 'question' ? (
         <div className="x-q is-md">
-          <Markdown text={item.question} />
+          <Markdown text={offer ? offer.lead : cleanText(item.question)} />
         </div>
       ) : (
         <p className="x-q">{item.question}</p>
@@ -143,13 +168,32 @@ export function NeedsCard({
         </div>
       ) : null}
       {item.show.length ? <Evidence rid={item.rid} show={item.show} onFile={onFile} /> : null}
-      {v.comment ? (
+      {offer ? (
+        <ol className="x-choices" aria-label="Answers it offers">
+          {offer.choices.map((c, i) => (
+            <li key={c.reply}>
+              <button type="button" className="x-choice" disabled={busy} onClick={() => pick(c)} title={`Reply “${c.reply}”`}>
+                <span className="x-n" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <span className="x-cl">
+                  {c.label}
+                  {c.suggested ? <span className="x-sug">Suggested</span> : null}
+                </span>
+                {c.detail ? <span className="x-cd">{c.detail}</span> : null}
+              </button>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {v.comment && (writing || comment || (item.kind === 'question' && !offer)) ? (
         <label className="x-comment">
           <span className="x-l">{v.commentLabel}</span>
           <textarea
             ref={field}
             className="fb-input fb-area"
             rows={item.kind === 'question' ? 3 : 2}
+            placeholder={offer ? 'Your own answer' : undefined}
             value={comment}
             aria-invalid={!!err && !comment.trim()}
             onChange={(e) => {
@@ -172,18 +216,23 @@ export function NeedsCard({
         </p>
       ) : null}
       <div className="x-answers">
-        {v.buttons.map((b) => (
-          <div key={b.id} className="x-ans">
-            <Button kind={kindOf(b)} disabled={busy} onClick={() => void press(b)}>
-              {b.label}
+        {offer && !writing ? (
+          <Button disabled={busy} onClick={openNote}>
+            Something else…
+          </Button>
+        ) : (
+          v.buttons.map((b) => (
+            <Button key={b.id} kind={kindOf(b)} className="x-ans" disabled={busy} onClick={() => void press(b)}>
+              <span className="x-bl">{b.label}</span>
+              {b.consequence ? <span className="x-c">{b.consequence}</span> : null}
             </Button>
-            {b.consequence ? (
-              <span className="x-c">
-                <Icon name="arrow" size={14} /> {consequence(b)}
-              </span>
-            ) : null}
-          </div>
-        ))}
+          ))
+        )}
+        {v.comment && item.kind !== 'question' && !writing && !comment ? (
+          <Button kind="quiet" className="x-note" onClick={openNote}>
+            <Icon name="add" size={14} /> Add a note
+          </Button>
+        ) : null}
         {onTalk && item.kind !== 'permission' ? (
           <Button kind="quiet" className="x-talk" title="Ask about it, or have it fixed, in a side conversation that knows the run" onClick={() => onTalk(item)}>
             <Icon name="chats" size={14} /> Talk about this

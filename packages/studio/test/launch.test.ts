@@ -184,14 +184,14 @@ describe('POST /runs/launch/plan', () => {
   });
 
   it('fails the stage that cannot pass, with its fix, and writes nothing', () => {
-    // a dirty file
+    // a dirty file the dress writes: Check names it and offers to commit it or set it aside
     const dirty = repo();
-    writeFileSync(join(dirty, 'a.ts'), 'x\n');
+    writeFileSync(join(dirty, 'CLAUDE.md'), 'mine\n');
     const { launcher } = setup([dirty]);
     const before = status(dirty);
     let p = launcher.plan(body(dirty));
     expect(p.ok).toBe(false);
-    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: '1 uncommitted change (a.ts)', fix: expect.stringContaining('git stash -u') });
+    expect(stage(p, 'check')).toMatchObject({ state: 'failed', text: 'CLAUDE.md has changes not committed yet', fix: expect.stringContaining('This run would write over it'), dirty: ['CLAUDE.md'] });
     expect(stage(p, 'dress').state).toBe('todo');
     expect(status(dirty)).toBe(before);
 
@@ -318,6 +318,31 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(sh(d, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
   });
 
+  it('a file of yours the run does not touch stays out of the commit and does not block the run', async () => {
+    const d = repo();
+    writeFileSync(join(d, 'run-dashboard.cmd'), '@echo off\n');
+    const { launcher } = setup([d]);
+    const p = launcher.plan(body(d));
+    expect(p.ok).toBe(true);
+    expect(stage(p, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('1 file not committed'), note: "run-dashboard.cmd isn't committed, so this run won't see it.", dirty: ['run-dashboard.cmd'] });
+    expect(p.commit!.paths).not.toContain('run-dashboard.cmd');
+  });
+
+  it("the dialog's fixes commit or set aside the files Check names, and nothing else", () => {
+    const d = repo();
+    writeFileSync(join(d, 'a.ts'), 'a\n');
+    writeFileSync(join(d, 'b.ts'), 'b\n');
+    const { launcher } = setup([d]);
+    expect(launcher.fixFolder({ folder: d, action: 'commit', paths: ['a.ts'] })).toMatchObject({ ok: true, text: 'Committed a.ts on main.' });
+    expect(sh(d, 'log', '-1', '--format=%s').trim()).toBe('Add a.ts');
+    expect(status(d).trim()).toBe('?? b.ts');
+    expect(launcher.fixFolder({ folder: d, action: 'stash', paths: ['b.ts'] })).toMatchObject({ ok: true, text: expect.stringContaining('Set aside b.ts') });
+    expect(status(d).trim()).toBe('');
+    expect(sh(d, 'stash', 'list').trim()).toContain('Set aside by FlowBench');
+    expect(launcher.fixFolder({ folder: d, action: 'commit', paths: ['gone.ts'] })).toMatchObject({ text: 'Nothing left to commit.' });
+    expect(() => launcher.fixFolder({ folder: d, action: 'commit', paths: 'a.ts' })).toThrow(/as a list/);
+  });
+
   it('refuses a repo whose checkout is on a run branch: the dress would commit onto that run', () => {
     const d = repo();
     sh(d, 'checkout', '-q', '-b', 'flowbench/feature-20261101-090000');
@@ -334,7 +359,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     const { launcher, runs } = setup([d]);
     expect(runs.folders('p1')[0]!.git).toMatchObject({ branch: 'flowbench/feature-20261101-090000', base: 'main' });
     writeFileSync(join(d, 'b.ts'), 'y\n');
-    expect(() => launcher.fixFolder({ folder: d, action: 'switch' })).toThrow(/uncommitted change/);
+    expect(() => launcher.fixFolder({ folder: d, action: 'switch' })).toThrow(/b\.ts has changes not committed/);
     rmSync(join(d, 'b.ts'));
     expect(launcher.fixFolder({ folder: d, action: 'switch' })).toMatchObject({ ok: true, text: expect.stringContaining('is on main') });
     expect(sh(d, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
@@ -369,7 +394,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     const p = launcher.plan(body(d));
     writeFileSync(join(d, 'b.ts'), 'y\n');
     const before = status(d);
-    await expect(launcher.launch({ token: p.token, inputs: { request: 'x' } })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Look again'), plan: expect.objectContaining({ ok: false }) });
+    await expect(launcher.launch({ token: p.token, inputs: { request: 'x' } })).rejects.toMatchObject({ status: 409, message: expect.stringContaining('Look again'), plan: expect.objectContaining({ ok: true }) });
     expect(status(d)).toBe(before);
     await expect(launcher.launch({ token: 'nope', inputs: {} })).rejects.toMatchObject({ status: 409 });
   });

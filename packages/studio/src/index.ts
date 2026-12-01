@@ -19,7 +19,7 @@ export { ENGINE, ENGINE_PATH, ENTRY, installEngine, adoptLegacyCopy, mainCheckou
 export { stateCall, whereOf, withRunLock, writeAtomic, STATE_VERBS, type StateWhere } from './runs/state.js';
 export { COMPILER_VERSION as ENGINE_COMPILER_VERSION, DEFINITION, isProtocol, pinDefinition, pinnedDefinition, renderProtocol } from './runs/protocol.js';
 export { runStore, type RunStore } from './runs/store.js';
-export { runTitle, readInputs, number, parseQuery, matchRun, ownedBranches, deletePlan, deleteOnDisk, type RunQuery, type DeleteResult } from './runs/history.js';
+export { runTitle, requestOf, readInputs, number, parseQuery, matchRun, ownedBranches, deletePlan, deleteOnDisk, type RunQuery, type DeleteResult } from './runs/history.js';
 export { createTalks, parseActions, runBrief, talkTitle, TALK_INSTRUCTIONS, TalkError, type Talks } from './runs/talks.js';
 export { runsRoute, crossSite } from './runs/routes.js';
 export { planCarry, stepChanges, stepKeyOf, type CarryPlan, type Side } from './runs/carry.js';

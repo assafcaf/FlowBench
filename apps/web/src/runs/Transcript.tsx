@@ -16,7 +16,8 @@ import { messageRun, type CopySet, type Lane, type RunView, type StepRow, type T
 import { loadEarlier } from './store';
 import { sendsOnEnter } from './keys';
 import { copyName, defaultVoice, foldDone, holds, kidName, kidsOf, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
-import { actionsWords, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
+import { cleanText } from './present';
+import { actionsWords, errorLine, groupActions, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
 import { agentHint, BLOCK_STATE, between, clock, isFinished, runVoiceName, stepWord } from './words';
 
 type Steps = Array<{ key: string; name: string; kind?: string }>;
@@ -53,8 +54,22 @@ function Ok({ ok }: { ok?: boolean }) {
 }
 
 /** A stretch of tool calls: one line that says what they did, opening to each call. A failure shows itself. */
+/** A line worth reading: an agent's words that are more than the engine's protocol lines. */
+const said = (l: TranscriptLine): boolean => l.kind !== 'text' || !!cleanText(l.text);
+
+/** A failed call's error: the line that says what went wrong; the whole output folded under it. */
+function Err({ text }: { text: string }) {
+  const line = errorLine(text);
+  if (line === text.trim()) return <span className="x-err">{line}</span>;
+  return (
+    <details className="x-err">
+      <summary>{line}</summary>
+      <pre>{text}</pre>
+    </details>
+  );
+}
+
 function Actions({ e }: { e: { at: string; actions: Action[] } }) {
-  const failed = e.actions.filter((a) => a.line.ok === false).length;
   const [open, setOpen] = useState(false);
   if (e.actions.length === 1) {
     const a = e.actions[0]!;
@@ -63,7 +78,7 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
         <span className="x-at">{clock(a.line.at)}</span>
         <span className="x-body" title={a.line.text}>
           <Ok ok={a.line.ok} /> {a.text}
-          {a.line.error ? <span className="x-err">{a.line.error}</span> : null}
+          {a.line.error ? <Err text={a.line.error} /> : null}
         </span>
       </li>
     );
@@ -74,20 +89,15 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
       <div className="x-body">
         <button type="button" className="x-acts" aria-expanded={open} onClick={() => setOpen(!open)}>
           <Icon name="caret" size={14} className="x-car" />
-          {e.actions.length} actions · {actionsWords(e.actions)}
-          {failed ? (
-            <span className="x-fail">
-              {' '}
-              · <Icon name="error" size={14} /> {failed} failed
-            </span>
-          ) : null}
+          {/* What it did, in words; a call that failed and was tried again is shown in the list, not counted here. */}
+          {actionsWords(e.actions)}
         </button>
         {open ? (
           <ol className="x-alist">
-            {e.actions.map((a, i) => (
-              <li key={i} title={a.line.text}>
-                <Ok ok={a.line.ok} /> {a.text}
-                {a.line.error ? <span className="x-err">{a.line.error}</span> : null}
+            {groupActions(e.actions).map((g, i) => (
+              <li key={i} title={g.items.map((a) => a.line.text).join('\n')}>
+                <Ok ok={g.items[0]!.line.ok} /> {g.text}
+                {g.items[0]!.line.error ? <Err text={g.items[0]!.line.error} /> : null}
               </li>
             ))}
           </ol>
@@ -100,7 +110,7 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
 export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]; onOpen: (lane: string) => void; names: Map<string, string>; steps: Steps }) {
   return (
     <ol className="fb-rlog">
-      {readable(lines, steps).map((e, i) => {
+      {readable(lines.filter(said), steps).map((e, i) => {
         if (e.t === 'actions') return <Actions key={i} e={e} />;
         if (e.t === 'event')
           return e.marks.map((m, j) => (
@@ -122,7 +132,7 @@ export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]
             <span className="x-at">{clock(l.at)}</span>
             {l.kind === 'text' ? (
               <div className="x-body">
-                <Markdown text={l.text} />
+                <Markdown text={cleanText(l.text)} />
               </div>
             ) : l.kind === 'tool' ? (
               <span className="x-body">
@@ -257,7 +267,7 @@ function Agents({ lines, names, onOpen }: { lines: TranscriptLine[]; names: Map<
 
 /** The orchestrator's story: one section per step, the current one open; a header selects its block in the graph. */
 export function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]; steps: StepRow[]; names: Map<string, string>; onOpen: (lane: string) => void }) {
-  const sections = story(lines, steps);
+  const sections = story(lines.filter(said), steps);
   const live = sections.findLastIndex((s) => {
     const st = steps.find((x) => x.key === s.key);
     return st?.waiting || st?.status === 'start';
@@ -295,7 +305,7 @@ export function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]
                 <li key={j} className={`x-line is-${l.kind}`}>
                   <span className="x-at">{clock(l.at)}</span>
                   {l.kind === 'text' ? (
-                    <Lede text={l.text} />
+                    <Lede text={cleanText(l.text)} />
                   ) : l.kind === 'you' ? (
                     <You text={l.text} />
                   ) : l.kind === 'thought' ? (
@@ -369,6 +379,7 @@ export function TaskHead({ who, step, line }: { who: string; step?: string | und
       {t && open ? (
         <div className="x-brief">
           {t.brief ? <p>{t.brief}</p> : null}
+          {t.cut ? <p className="x-quiet">Only the start of this task was recorded.</p> : null}
           {t.owns.length ? (
             <p className="x-owns">
               Owns{' '}

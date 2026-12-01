@@ -231,6 +231,8 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     // the answer went into the same session, word for word
     expect(ag.prompts[1]).toEqual({ session: 's1', text: 'Warm' });
     expect(ag.sessions).toHaveLength(1);
+    // your answer shows once in the conversation
+    expect((await runs.view(rid)).lines.filter((l) => l.kind === 'you' && l.text === 'Warm')).toHaveLength(1);
 
     // reject: the gate sends the note back; the writer starts over in a new session
     ag.turns.push(writeNote('Tea is good. Have some.\n'));

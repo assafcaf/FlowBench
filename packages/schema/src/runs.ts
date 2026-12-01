@@ -149,6 +149,7 @@ export interface RunView extends RunSummary {
   steps: StepRow[];
   lanes: Lane[];               // oldest first
   items: NeedsItem[];          // newest first, open ones first
+  request?: string;            // what you asked, whole (its first input with words); `title` is its summary
   files: Array<{ path: string; size: number; mtime: string }>;  // under .work/runs/<runId>/, repo-relative, internals (steps/ loops/ gates/ waits/ seq/ checks/ run.env) left out
   lastEventAt?: string;
   answersNow?: boolean;        // the run is working and takes a message now (it answers, then carries on)
@@ -225,7 +226,13 @@ export type RunEvent =
 
 export type LaunchStage = 'compile' | 'check' | 'dress' | 'commit' | 'preflight' | 'start';
 export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
-export interface LaunchStep { stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress' }
+export interface LaunchStep {
+  stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress';
+  /** A quiet line under the text in any state (an uncommitted file the run leaves out). */
+  note?: string;
+  /** The uncommitted files the check names: the dialog offers to commit them or set them aside. */
+  dirty?: string[];
+}
 export interface LaunchPlan {
   token: string;
   folder: string; folderName: string; branch?: string;

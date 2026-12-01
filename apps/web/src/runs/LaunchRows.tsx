@@ -1,21 +1,40 @@
 /** The launch's rows, in the Run dialog and in Continue on vN: one stage each, and what the run writes. */
-import { Fold } from '../ui/controls';
+import { Fragment, type ReactNode } from 'react';
+import { Button, Fold } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { href } from '../store/route';
 import type { LaunchPlan, LaunchStep } from './api';
 import { ACTION_WORD, commitExtra, fileFold, STAGE_WORD, STATE_SHOW } from './dialogModel';
 
-export function StageRow({ s }: { s: LaunchStep }) {
+/** Server words with `code` in backticks: the backticks become code, never raw marks. */
+export function Said({ text }: { text: string }): ReactNode {
+  return text.split(/`([^`]+)`/).map((t, i) => (i % 2 ? <code key={i}>{t}</code> : <Fragment key={i}>{t}</Fragment>));
+}
+
+/** What a stage's files can be: committed on the branch, or set aside (git stash). */
+export type SaveAction = 'commit' | 'stash';
+
+/** `onSave`: the check's uncommitted files get one-press fixes (commit, set aside); `saving` is the one under way. */
+export function StageRow({ s, onSave, saving }: { s: LaunchStep; onSave?: (action: SaveAction, paths: string[]) => void; saving?: SaveAction }) {
   const show = STATE_SHOW[s.state];
+  const files = onSave && s.dirty?.length ? s.dirty : undefined;
+  const one = files?.length === 1;
   return (
     <li className={`x-stage is-${s.state}`} aria-label={`${STAGE_WORD[s.stage]}: ${show.word}. ${s.text}`}>
       <Icon name={show.icon} size={16} className={`x-g${s.state === 'running' ? ' is-pulse' : ''}`} />
       <span className="x-n">{STAGE_WORD[s.stage]}</span>
       <span className="x-txt">
-        <span className="x-line">{s.text}</span>
+        <span className="x-line">
+          <Said text={s.text} />
+        </span>
+        {s.note ? (
+          <span className="x-fix">
+            <Said text={s.note} />
+          </span>
+        ) : null}
         {s.state === 'failed' && (s.fix || s.link) ? (
           <span className="x-fix">
-            {s.fix}
+            {s.fix ? <Said text={s.fix} /> : null}
             {s.link === 'dress' ? (
               <>
                 {' '}
@@ -23,6 +42,18 @@ export function StageRow({ s }: { s: LaunchStep }) {
                   Open Dress
                 </a>
               </>
+            ) : null}
+          </span>
+        ) : null}
+        {files ? (
+          <span className="x-sfix">
+            <Button size="md" kind={s.state === 'failed' ? undefined : 'quiet'} disabled={!!saving} title={`Commit ${files.join(', ')} on this branch`} onClick={() => onSave!('commit', files)}>
+              {saving === 'commit' ? 'Committing…' : one ? 'Commit it' : 'Commit them'}
+            </Button>
+            {s.state === 'failed' ? (
+              <Button size="md" disabled={!!saving} title="git stash: out of the way now, back with git stash pop" onClick={() => onSave!('stash', files)}>
+                {saving === 'stash' ? 'Setting aside…' : one ? 'Set it aside' : 'Set them aside'}
+              </Button>
             ) : null}
           </span>
         ) : null}

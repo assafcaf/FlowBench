@@ -5,6 +5,7 @@
  * in each, the selection, its status. A run whose version is no longer kept here shows the needs-you
  * cards, the step list, then Transcript · Files.
  */
+import { Markdown } from '../ui/Markdown';
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
 import { Icon } from '../ui/Icon';
@@ -30,7 +31,7 @@ import { OUT_WORD, pendingOf } from './outputs';
 import { settle, workflowOf, type RunWithVersion } from './graph';
 import { useNow } from './useNow';
 import { closeView, loadView, useRuns } from './store';
-import { RUN_STATE, agoWord, between, clock, isFinished, size } from './words';
+import { RUN_STATE, agoWord, between, clock, runEnd, isFinished, size } from './words';
 
 import './runs.css';
 
@@ -158,6 +159,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   }, []);
   const [file, setFile] = useState<string | undefined>();
   const [filesOpen, setFilesOpen] = useState(false);
+  const [asked, setAsked] = useState(false);
   const [abandon, setAbandon] = useState<{ item?: NeedsItem } | null>(null);
   const [hist, setHist] = useState<'restart' | 'delete' | 'update' | undefined>();
   const versions = useVersions();
@@ -246,6 +248,11 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
                 {runName(run)} · {run.folderName}
               </span>
             ) : null}
+            {run.request && run.request.trim() !== run.title ? (
+              <button type="button" className="fb-link x-req" title="What you asked, in your words" onClick={() => setAsked(true)}>
+                What you asked
+              </button>
+            ) : null}
             {run.restartOf ? (
               <a className="fb-link" href={runHref(run.restartOf, run.project)}>
                 Restart of {numOf(run.restartOf) ?? 'an earlier run'}
@@ -282,7 +289,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
               </button>
             ) : null}
             <span>Started {clock(run.startedAt, now)}</span>
-            <span>{between(run.startedAt, run.endedAt, now)}</span>
+            <span>{between(run.startedAt, runEnd(run), now)}</span>
             {live === 'lost' ? <span className="x-live">Reconnecting…</span> : run.state === 'running' && lastEvent ? <span className="x-live">{agoWord(lastEvent, now)}</span> : null}
           </span>
         }
@@ -297,7 +304,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
               <Icon name="chats" size={14} /> Talk{talks.length ? <span className="x-count"> · {talks.length}</span> : null}
             </Button>
             )}
-            {doc && root ? (
+            {doc && root && run.files.length ? (
               <Button title="Every file the run wrote, and the ones still to come" onClick={() => setFilesOpen(true)}>
                 <Icon name="folder" size={14} /> Files<span className="x-count"> · {run.files.length}</span>
               </Button>
@@ -361,6 +368,13 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
         </TabPanel>
         </>
       )}
+      {asked && run.request ? (
+        <Dialog title="What you asked" onClose={() => setAsked(false)} actions={<Button onClick={() => setAsked(false)}>Close</Button>}>
+          <div className="fb-rreq">
+            <Markdown text={run.request} />
+          </div>
+        </Dialog>
+      ) : null}
       {filesOpen ? (
         <Dialog title="Files of this run" onClose={() => setFilesOpen(false)} actions={<Button onClick={() => setFilesOpen(false)}>Close</Button>}>
           <Files files={run.files} steps={run.steps} onOpen={(f) => (setFilesOpen(false), setFile(f))} />

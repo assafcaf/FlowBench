@@ -32,7 +32,7 @@ export interface FolderState {
   text: string;
   ok: boolean;
   /** One press that clears the block: the button's label and what the server does. */
-  fix?: { label: string; action: 'switch' | 'undress' | 'init' };
+  fix?: { label: string; action: 'switch' | 'undress' | 'init' | 'stash' };
 }
 
 /** "2 runs open here" when unfinished runs are in the folder; each run has its own worktree, so a new one still starts. */
@@ -45,16 +45,14 @@ export function folderState(f: RunFolder, harness: { name: string; hash?: string
   if (f.git && !f.git.repo) return { icon: 'error', text: 'Not a git repository yet', ok: false, fix: { label: 'Make it a git repository', action: 'init' } };
   if (onRunBranch(f))
     return f.git.dirty
-      ? { icon: 'error', text: `On the run branch ${f.git.branch}, with uncommitted changes · fix: commit or stash them, then check out your own branch`, ok: false }
+      ? { icon: 'error', text: `On the run branch ${f.git.branch}, with changes not committed`, ok: false, fix: { label: 'Set them aside', action: 'stash' } }
       : { icon: 'error', text: `On the run branch ${f.git.branch} · a new run starts from your own branch`, ok: false, fix: { label: `Switch to ${f.git.base ?? 'main'}`, action: 'switch' } };
   const h = f.harness;
   const open = openNote(f);
   const ok = (icon: IconName, text: string): FolderState => ({ icon, text: open ? `${text} · ${open}` : text, ok: true });
   if (!h) return ok('add', 'Not dressed · will dress');
-  if (h.name !== harness.name)
-    return f.git?.dirty
-      ? { icon: 'error', text: `Dressed with another harness “${h.name}”, with uncommitted changes · fix: commit or stash them, or remove it on Dress`, ok: false }
-      : { icon: 'error', text: `Dressed with another harness “${h.name}”`, ok: false, fix: { label: `Remove “${h.name}”`, action: 'undress' } };
+  // removing it commits only its own files, so changes of yours elsewhere do not stand in the way
+  if (h.name !== harness.name) return { icon: 'error', text: `Dressed with another harness “${h.name}”`, ok: false, fix: { label: `Remove “${h.name}”`, action: 'undress' } };
   if (harness.hash && h.hash === harness.hash) return ok('check', 'Dressed with this harness');
   return ok('retry', `Dressed with ${h.version} · will update`);
 }

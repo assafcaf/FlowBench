@@ -269,7 +269,7 @@ describe('NeedsCard view', () => {
   it('an open gate: who asks, its answers, a comment field, the advancing one primary', () => {
     const v = cardView(gate(), now);
     expect(v.open).toBe(true);
-    expect(v.head).toBe('Approve design · asks tech-lead');
+    expect(v.head).toBe('Approve design · you decide');
     expect(v.buttons.map((b) => [b.label, b.primary])).toEqual([
       ['Approve', true],
       ['Reject', false],
@@ -334,7 +334,7 @@ describe('NeedsCard view', () => {
       ],
     });
     const v = cardView(p, now);
-    expect(v.head).toBe('Permission');
+    expect(v.head).toBe('An agent asks');
     expect(v.buttons.find((b) => b.primary)?.label).toBe('Always allow Bash(npm test:*)');
     expect(v.comment).toBe(false);
   });
@@ -430,7 +430,7 @@ describe('Run dialog', () => {
     expect(folderState(f({ open: { rid: 'x-r1', runId: 'r1', state: 'running', count: 1 } }), h)).toMatchObject({ text: 'Not dressed · will dress · 1 run open here', ok: true });
     // a checkout left on a run's branch cannot take a dress commit
     expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 0, base: 'main' } }), h)).toMatchObject({ ok: false, text: 'On the run branch flowbench/feature-1 · a new run starts from your own branch', fix: { label: 'Switch to main', action: 'switch' } });
-    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 2 } }), h).fix).toBeUndefined();
+    expect(folderState(f({ git: { repo: true, branch: 'flowbench/feature-1', dirty: 2 } }), h).fix).toEqual({ label: 'Set them aside', action: 'stash' });
     expect(folderState(f({ git: { repo: false, dirty: 0 } }), h)).toMatchObject({ ok: false, text: 'Not a git repository yet', fix: { label: 'Make it a git repository', action: 'init' } });
     expect(folderState(f({ harness: { name: 'x', version: '1' } }), h)).toMatchObject({ ok: false, text: 'Dressed with another harness “x”', fix: { label: 'Remove “x”', action: 'undress' } });
     // dirty files are not a row state (Check names them)

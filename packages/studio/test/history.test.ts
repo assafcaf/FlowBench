@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { deleteOnDisk, deletePlan, matchRun, number, ownedBranches, parseQuery, realPath, runTitle, type RunRecord, type RunSummary } from '../src/index.js';
+import { deleteOnDisk, deletePlan, matchRun, number, ownedBranches, parseQuery, realPath, requestOf, runTitle, type RunRecord, type RunSummary } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-hist-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
@@ -17,6 +17,8 @@ const rec = (o: Partial<RunRecord>): RunRecord => ({ v: 1, rid: 'abc123-r', runI
 describe('titles and numbers', () => {
   it('a title is the first line with words in it, markdown marks dropped, cut at 80', () => {
     expect(runTitle({ request: '# Add CSV export to reports\n\nUsers want…' })).toBe('Add CSV export to reports');
+    // the whole request stays on the run: the title is only its summary
+    expect(requestOf({ empty: ' ', request: '# Add CSV export\n\nUsers want it.\n' })).toBe('# Add CSV export\n\nUsers want it.');
     expect(runTitle({ request: '\n---\n- **Fix** the `login` loop' })).toBe('Fix the login loop');
     expect(runTitle({ request: 'Ticket:\nPAD-12 retry on timeout' })).toBe('PAD-12 retry on timeout');
     expect(runTitle({ request: 'x'.repeat(200) })!.length).toBe(64);

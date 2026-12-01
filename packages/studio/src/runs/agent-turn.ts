@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { runAcpTurn, type PermissionEvent } from '../acp.js';
 import type { AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
-import { oneLine } from './activity.js';
+import { askedLine, oneLine } from './activity.js';
 import { isOpen, itemId, sortItems } from './derive.js';
 import type { AgentCall, AgentEnd } from './drive.js';
 import { engineOf, laneOfKey } from './engine-io.js';
@@ -46,7 +46,7 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   const at = now();
   if (!lane || c.fresh) {
     if (lane) x.lanes.splice(x.lanes.indexOf(lane), 1);
-    lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(c.item !== undefined ? { title: oneLine(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
+    lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(c.item !== undefined ? { title: askedLine(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
     x.lanes.push(lane);
     line(rid, { kind: 'tool', text: `${c.agent}: ${c.step}${c.item !== undefined && /\.\d+$/.test(c.key) ? ` · ${c.key.split('.').pop()}` : ''}`, ok: true, tool: 'Agent', opens: a.lane });
   } else {
@@ -60,7 +60,8 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   const cwd = a.cwd && existsSync(a.cwd) ? a.cwd : dirOf(x);
   // nothing of ours: a new session gets its brief, a session continued gets what it is told
   const text = c.fresh || !a.sessionId ? c.prompt : (c.say ?? c.prompt);
-  if (!c.fresh && c.say !== undefined && a.sessionId) line(rid, { kind: 'you', text: c.say, lane: a.lane, by });
+  // An aside's message is recorded here; an answer was recorded when you sent it (walk.ts, manager.ts), so never twice.
+  if (c.aside && !c.fresh && c.say !== undefined && a.sessionId) line(rid, { kind: 'you', text: c.say, lane: a.lane, by });
   let turnText = '';
   /** What it said since its last tool call: at the end of a turn, its last message (an answer, a question). */
   let lastSaid = '';

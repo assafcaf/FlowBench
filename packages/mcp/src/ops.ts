@@ -11,11 +11,15 @@
 import {
   COLLECTION,
   ENTITY_KINDS,
+  blankStep,
   libraryUsersOf,
   portFor,
   removeEntity,
+  removeStep as removeBlock,
   renameEntity,
+  resyncCallers,
   slugify,
+  syncWorkflowPorts,
   uniqueName,
   usagesOf as coreUsagesOf,
   workflowPorts,
@@ -397,23 +401,7 @@ function stepRefs(doc: WorkflowFile, wf: Workflow, s: Step, notes: string[] = []
   }
 }
 
-/** Ports a Workflow block must have: the nested `called` Trigger's outputs and the End inputs. */
-export function syncWorkflowPorts(doc: WorkflowFile, s: Step): void {
-  if (s.kind !== 'workflow') return;
-  const nested = doc.workflows.find((w) => w.id === s.workflow);
-  if (!nested) return;
-  const strip = (p: Port): Port => ({ name: p.name, ...(p.artifact ? { artifact: p.artifact } : {}) });
-  const trigger = nested.steps.find((x) => x.kind === 'trigger');
-  const outputs: Port[] = [];
-  for (const e of nested.steps) if (e.kind === 'end') for (const p of e.inputs ?? []) if (!outputs.some((o) => o.name === p.name)) outputs.push(strip(p));
-  s.inputs = (trigger?.outputs ?? []).map(strip);
-  s.outputs = outputs;
-}
-
-/** Re-syncs every Workflow block that runs `nestedId` (after its Trigger or Ends changed). */
-function resyncCallers(doc: WorkflowFile, nestedId: Slug): void {
-  for (const w of doc.workflows) for (const s of w.steps) if (s.kind === 'workflow' && s.workflow === nestedId) syncWorkflowPorts(doc, s);
-}
+export { syncWorkflowPorts };
 
 /** Keeps a complete layout complete: a new block goes right of the rightmost one. An empty or
  *  partial layout is left for the editor's Tidy up. Positions of other blocks never move. */
@@ -439,16 +427,6 @@ export interface StepSpec {
   position?: { x: number; y: number };
 }
 
-const DEFAULTS: Record<StepKind, (doc: WorkflowFile, wf: Workflow) => Record<string, unknown>> = {
-  trigger: (doc, wf) => ({ on: wf.id === doc.root ? 'manual' : 'called', outputs: [] }),
-  agent: () => ({ agent: '', task: '', inputs: [], outputs: [] }),
-  script: () => ({ script: '', inputs: [], outputs: [] }),
-  check: () => ({ script: '' }),
-  gate: () => ({ question: 'Go ahead?', inputs: [] }),
-  workflow: () => ({ workflow: '' }),
-  end: () => ({ inputs: [] }),
-};
-
 export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpec, notes: string[] = []): Slug {
   const wf = wfOf(doc, wfId);
   if (!STEP_KINDS.includes(spec.kind)) throw new ToolError(`"${spec.kind}" is not a block kind. Pick one of: ${STEP_KINDS.join(', ')}.`, STEP_KINDS);
@@ -458,7 +436,8 @@ export function addStep(doc: WorkflowFile, wfId: Slug | undefined, spec: StepSpe
   if (has) throw new ToolError(`"${wf.name}" already has Trigger "${has.name}"; a workflow starts at one. For another way in (another slash command), add a workflow with add_workflow and give its Trigger on "manual".`);
   const id = spec.id ?? uniqueName(slugify(spec.name, spec.kind), wf.steps.map((s) => s.id));
   if (wf.steps.some((s) => s.id === id)) throw new ToolError(`Workflow "${wf.id}" already has a step "${id}". Pick another id.`, wf.steps.map((s) => s.id));
-  const merged: Record<string, unknown> = { ...DEFAULTS[spec.kind](doc, wf) };
+  const { id: _i, kind: _k, name: _n, ...defaults } = blankStep(spec.kind, id, spec.name, { root: wf.id === doc.root }) as unknown as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...defaults };
   for (const [k, v] of Object.entries(fields)) if (v !== null && v !== undefined) merged[k] = v;
   // Key order as in types.ts: base, kind fields, ports.
   const step: Record<string, unknown> = { id, kind: spec.kind, name: spec.name };
@@ -532,16 +511,7 @@ function renameStep(wf: Workflow, from: Slug, to: Slug): void {
 export function removeStep(doc: WorkflowFile, wfId: Slug | undefined, id: Slug): Slug[] {
   const wf = wfOf(doc, wfId);
   const s = stepOf(wf, id);
-  wf.steps = wf.steps.filter((x) => x.id !== id);
-  const gone = wf.connections.filter((c) => c.from.step === id || c.to.step === id).map((c) => c.id);
-  wf.connections = wf.connections.filter((c) => !gone.includes(c.id));
-  for (const c of wf.connections) if (c.onExhausted === id) delete c.onExhausted;
-  for (const x of wf.steps) {
-    if (x.kind !== 'agent') continue;
-    if (x.peers) x.peers = x.peers.filter((p) => p !== id);
-    for (const d of x.doneWhen ?? []) if (d.judgedBy === id) delete d.judgedBy;
-  }
-  if (wf.layout) delete wf.layout.positions[id];
+  const gone = removeBlock(wf, id);
   if (s.kind === 'trigger' || s.kind === 'end') resyncCallers(doc, wf.id);
   return gone;
 }

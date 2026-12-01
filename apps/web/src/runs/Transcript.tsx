@@ -17,7 +17,7 @@ import { loadEarlier } from './store';
 import { sendsOnEnter } from './keys';
 import { copyName, defaultVoice, foldDone, holds, kidName, kidsOf, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
 import { actionsWords, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
-import { agentHint, BLOCK_STATE, between, clock, isFinished, messageHint, runVoiceName, stepWord } from './words';
+import { agentHint, BLOCK_STATE, between, clock, isFinished, runVoiceName, stepWord } from './words';
 
 type Steps = Array<{ key: string; name: string; kind?: string }>;
 
@@ -535,13 +535,12 @@ export function Frame({ voice, lines, left, rid, children }: { voice: string; li
   );
 }
 
-/** Under the transcript: a message to the voice shown (the orchestrator, or about an agent), and what became of it. */
+/** Under the transcript: a message straight to the agent shown (or the one at work), and what became of it. */
 function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; who?: string | undefined }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [said, setSaid] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string } | undefined>();
   const finished = isFinished(run.state);
-  const engine = run.driver === 'engine';
   const send = async () => {
     const t = text.trim();
     if (!t || sending || finished) return;
@@ -549,15 +548,7 @@ function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; wh
     try {
       const r = await messageRun(run.rid, t, false, lane?.id);
       setText('');
-      setSaid(
-        engine
-          ? { tone: 'ok', text: r === 'delivered' ? `Delivered to ${who ?? 'the agent'} directly. It answers while it works.` : `Sent to ${who ?? 'the agent'} directly.` }
-          : r === 'delivered'
-          ? { tone: 'ok', text: who ? 'Delivered. The orchestrator answers and passes it on, without stopping its work.' : 'Delivered. It answers while it works.' }
-          : r === 'queued'
-            ? { tone: 'wait', text: 'Waiting: it reaches the run when its current turn ends. It is kept if the run stops.' }
-            : { tone: 'ok', text: 'Sent. The run is reading it.' },
-      );
+      setSaid({ tone: 'ok', text: r === 'delivered' ? `Delivered to ${who ?? 'the agent'} directly. It answers while it works.` : `Sent to ${who ?? 'the agent'} directly.` });
     } catch (e) {
       setSaid({ tone: 'failed', text: `Not sent: ${(e as Error).message}` });
     } finally {
@@ -570,8 +561,8 @@ function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; wh
       <textarea
         className="fb-input fb-area"
         rows={2}
-        aria-label={engine ? `Message to ${who ?? 'the agent at work'}` : `Message to ${who ? `${who}, through the orchestrator` : 'the orchestrator'}`}
-        placeholder={engine ? (who ? `Message ${who}` : 'Message the agent at work') : who ? `Message about ${who} (through the orchestrator)` : 'Message the run'}
+        aria-label={`Message to ${who ?? 'the agent at work'}`}
+        placeholder={who ? `Message ${who}` : 'Message the agent at work'}
         value={text}
         disabled={sending}
         onChange={(e) => setText(e.target.value)}
@@ -584,7 +575,7 @@ function Compose({ run, lane, who }: { run: RunView; lane?: Lane | undefined; wh
       />
       <div className="x-crow">
         <span className={`x-hint${said ? ` is-${said.tone}` : ''}`} role="status">
-          {said?.text ?? (engine ? agentHint(run.state, who, !!run.answersNow) : messageHint(run.state, who, run.answersNow, false))}
+          {said?.text ?? agentHint(run.state, who, !!run.answersNow)}
         </span>
         <Button type="submit" size="md" disabled={sending || !text.trim()} title="Enter sends · Shift+Enter for a new line">
           Send

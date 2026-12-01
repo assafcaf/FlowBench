@@ -2,7 +2,8 @@
  * Where Claude panel chats are kept: the local server (packages/studio, `.flowbench/chat/`),
  * mirrored to localStorage so a chat survives even when the server is restarted without it.
  */
-import { BASE } from './client';
+import { KEYS, readJson, writeJson } from '../storage';
+import { BASE, call as serverCall, send } from '../server/http';
 
 export interface SavedChat {
   id: string;
@@ -29,34 +30,13 @@ export interface ChatBackend {
   setCurrent: (key: string, id: string | null) => Promise<void>;
 }
 
-const mirrorKey = (key: string) => `flowbench.chat.${key}`;
-
-function mirror(key: string): SavedChat | null {
-  try {
-    const t = localStorage.getItem(mirrorKey(key));
-    return t ? (JSON.parse(t) as SavedChat) : null;
-  } catch {
-    return null;
-  }
-}
-function setMirror(key: string, c: SavedChat | null) {
-  try {
-    if (c) localStorage.setItem(mirrorKey(key), JSON.stringify(c));
-    else localStorage.removeItem(mirrorKey(key));
-  } catch {
-    /* storage full or off: the server copy is enough */
-  }
-}
+// Storage full or off: the server copy is enough.
+const mirror = (key: string): SavedChat | null => readJson<SavedChat | null>(KEYS.chat(key), null);
+const setMirror = (key: string, c: SavedChat | null) => writeJson(KEYS.chat(key), c);
 
 /** The server, with the localStorage mirror as a fallback. */
 export function chatBackend(fetchFn: typeof fetch = (...a) => fetch(...a)): ChatBackend {
-  const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
-    const r = await fetchFn(`${BASE}${path}`, init);
-    const j = (await r.json()) as T & { ok?: boolean; error?: string };
-    if (!r.ok || j.ok === false) throw new Error(j.error ?? `The Claude server answered ${r.status}.`);
-    return j;
-  };
-  const send = (method: string, body: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const call = <T>(path: string, init?: RequestInit): Promise<T> => serverCall<T>(`${BASE}${path}`, init, fetchFn, { failed: (status) => `The Claude server answered ${status}.` });
   return {
     load: async (key) => {
       try {

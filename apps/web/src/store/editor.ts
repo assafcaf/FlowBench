@@ -10,6 +10,7 @@ import type { EntityKind } from '../ui/types';
 import { parseRoute, type Route } from './route';
 import { wfOf } from './ops';
 import { layoutOnly } from './persist';
+import { watchEdits } from './watch';
 
 export type Selection = { kind: 'step'; id: Slug } | { kind: 'connection'; id: Slug } | null;
 
@@ -275,9 +276,11 @@ function validSelection(s: EditorState): Selection {
 
 let app: StoreApi<EditorState> | undefined;
 
-/** Installs the app store (main.tsx; tests make their own with createEditor). */
+/** Installs the app store (main.tsx; tests make their own with createEditor), with what it
+ *  does after each change (watch.ts: layout freeze, Undo toast cleanup). */
 export function installEditor(store: StoreApi<EditorState>): void {
   app = store;
+  watchEdits(store);
 }
 
 export function editor(): StoreApi<EditorState> {

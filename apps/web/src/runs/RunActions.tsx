@@ -4,33 +4,29 @@
  * read from the repo, and leaves the run's branches unless the person ticks the box.
  */
 import { useEffect, useState } from 'react';
+import { errorText } from '../server/http';
+import { useServerAction } from '../server/useServerAction';
 import { Button } from '../ui';
 import { Icon } from '../ui/Icon';
 import { runHref } from '../store/route';
 import { editor } from '../store/editor';
-import { deleteRun, planDelete, restartRun, RunsError, type DeletePlan, type RunSummary } from './api';
+import { deleteRun, planDelete, restartRun, type DeletePlan, type RunSummary } from './api';
 import { Dialog } from './FileViewer';
-import { runName } from './history';
+import { branchWord, runName } from './history';
 import { isFinished } from './words';
 
 const toast = (t: string) => editor().getState().toast(t);
 
 /** Restart: one confirm, then the new run opens. */
 export function RestartDialog({ run, onClose }: { run: RunSummary; onClose: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | undefined>();
-  const go = async () => {
-    setBusy(true);
-    try {
+  const { busy, err, run: call } = useServerAction();
+  const go = () =>
+    call(async () => {
       const rid = await restartRun(run.rid);
       onClose();
       toast(`Started again from scratch. ${runName(run)} stays in history.`);
       location.hash = runHref(rid, run.project);
-    } catch (e) {
-      setErr(e instanceof RunsError ? e.message : 'The run did not start again.');
-      setBusy(false);
-    }
-  };
+    }, 'The run did not start again.');
   return (
     <Dialog
       title="Restart from scratch?"
@@ -59,34 +55,21 @@ export function RestartDialog({ run, onClose }: { run: RunSummary; onClose: () =
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
-/** What happens to one branch, in words. */
-export function branchWord(b: DeletePlan['branches'][number]): string {
-  const parts = [b.merged ? `merged into ${b.into}` : b.into ? `not merged into ${b.into}` : 'not merged', b.pushed ? 'pushed' : 'not pushed'];
-  if (b.current) parts.push('checked out');
-  return parts.join(' · ');
-}
-
 /** Delete: reads the plan, lists what goes, one box for the branches (off), then deletes. */
 export function DeleteDialog({ run, onClose, onDeleted }: { run: RunSummary; onClose: () => void; onDeleted?: () => void }) {
   const [plan, setPlan] = useState<DeletePlan | undefined>();
   const [branches, setBranches] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | undefined>();
+  const { busy, err, setErr, run: call } = useServerAction();
   useEffect(() => {
-    planDelete(run.rid).then(setPlan, (e) => setErr(e instanceof RunsError ? e.message : 'Could not read what the run left.'));
-  }, [run.rid]);
-  const go = async () => {
-    setBusy(true);
-    try {
+    planDelete(run.rid).then(setPlan, (e) => setErr(errorText(e, 'Could not read what the run left.')));
+  }, [run.rid, setErr]);
+  const go = () =>
+    call(async () => {
       const r = await deleteRun(run.rid, branches);
       onClose();
       onDeleted?.();
       toast(r.errors.length ? `Deleted ${runName(run)}. Not removed: ${r.errors.join('; ')}` : `Deleted ${runName(run)}.`);
-    } catch (e) {
-      setErr(e instanceof RunsError ? e.message : 'The run was not deleted.');
-      setBusy(false);
-    }
-  };
+    }, 'The run was not deleted.');
   const own = plan?.worktrees.find((w) => w.run);
   const agents = plan?.worktrees.filter((w) => !w.run) ?? [];
   const dirty = agents.reduce((n, w) => n + w.dirty, 0);

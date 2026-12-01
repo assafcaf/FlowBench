@@ -189,28 +189,83 @@ function finish(
 
 /* ════════════════════════════ dress ════════════════════════════ */
 
+/** What every phase of a dress reads, and the lists they fill (in phase order). */
+interface DressCtx {
+  target: TargetSnapshot;
+  opts: DressOptions;
+  info: HarnessInfo;
+  /** The lock of the last dress, when it was this harness's (`undefined` for another one). */
+  prev: ReturnType<typeof normalizeLock> | undefined;
+  prevFiles: Map<string, DressLock['files'][number]>;
+  /** The harness files that land in the repo (not harness-only), each with its target path. */
+  payload: Array<FileEntry & { target: string }>;
+  byPolicy: (p: FilePolicy) => Array<FileEntry & { target: string }>;
+  /** The repo's current content of a path, `undefined` when it has none. */
+  cur: (p: string) => string | undefined;
+  steps: DressStep[];
+  blockers: string[];
+  lockFiles: DressLock['files'];
+}
+
 export function planDress(harness: FileTree, target: TargetSnapshot, opts: DressOptions = {}): DressPlan {
   const info = harnessInfo(harness);
   const blockers: string[] = [];
-  const steps: DressStep[] = [];
-  let prev = target.lock ? normalizeLock(target.lock) : undefined;
+  const prev = previousLock(info, target, blockers);
+  const payload = harness.files.filter((f): f is FileEntry & { target: string } => f.policy !== 'harness-only' && !!f.target);
+  const ctx: DressCtx = {
+    target,
+    opts,
+    info,
+    prev,
+    prevFiles: new Map((prev?.files ?? []).map((f) => [f.path, f])),
+    payload,
+    byPolicy: (p) => payload.filter((f) => f.policy === p),
+    cur: (p) => (Object.hasOwn(target.files, p) ? target.files[p] : undefined),
+    steps: [],
+    blockers,
+    lockFiles: [],
+  };
+
+  planManaged(ctx);
+  planGone(ctx);
+  planOnce(ctx);
+  const merges = planMerges(ctx);
+  const { gitignore, gitattributes } = planLineFiles(ctx);
+
+  ctx.lockFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const lock: DressLock = {
+    format: LOCK_FORMAT,
+    harness: info,
+    targets: harnessTargets(harness),
+    files: ctx.lockFiles,
+    merges,
+    gitignore,
+    ...(gitattributes.added.length || gitattributes.created ? { gitattributes } : {}),
+  };
+  return finish({ name: info.name, version: info.version, hash: info.hash }, target.lock, ctx.steps, blockers, lock, target, opts);
+}
+
+/** The lock of the last dress, normalised; a lock of another harness blocks the dress and counts
+ *  as none. */
+function previousLock(info: HarnessInfo, target: TargetSnapshot, blockers: string[]): DressCtx['prev'] {
+  const prev = target.lock ? normalizeLock(target.lock) : undefined;
   if (prev && prev.harness.name !== info.name) {
     blockers.push(
       `This repo is dressed with the harness "${prev.harness.name}", not "${info.name}". Undress it first: \`flowbench undress <repo>\` shows what it would remove, then run it again with --apply.`,
     );
-    prev = undefined;
+    return undefined;
   }
-  const prevFiles = new Map((prev?.files ?? []).map((f) => [f.path, f]));
-  const lockFiles: DressLock['files'] = [];
-  const payload = harness.files.filter((f): f is FileEntry & { target: string } => f.policy !== 'harness-only' && !!f.target);
-  const byPolicy = (p: FilePolicy) => payload.filter((f) => f.policy === p);
-  const cur = (p: string) => (Object.hasOwn(target.files, p) ? target.files[p] : undefined);
+  return prev;
+}
 
-  /* managed */
-  for (const f of byPolicy('managed')) {
+/** Managed files: create, skip, update, keep, three-way merge, or a conflict (with the new
+ *  version beside it as `<path>.flowbench-new`, or a backup under --force). */
+function planManaged(ctx: DressCtx): void {
+  const { opts, steps, lockFiles, cur } = ctx;
+  for (const f of ctx.byPolicy('managed')) {
     const p = f.target;
     const now = cur(p);
-    const inLock = prevFiles.get(p);
+    const inLock = ctx.prevFiles.get(p);
     const step = (action: DressAction, reason: string, content?: string): void => {
       steps.push({ path: p, action, policy: 'managed', reason, ...(content !== undefined ? { content, executable: f.executable } : {}) });
     };
@@ -246,7 +301,7 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
       step('update', 'unchanged since the last dress; the harness has a new version', f.content);
       record();
     } else {
-      const base = Object.hasOwn(target.base, p) ? target.base[p] : undefined;
+      const base = Object.hasOwn(ctx.target.base, p) ? ctx.target.base[p] : undefined;
       if (base === f.content) {
         step('keep', 'you edited this file and the harness version is unchanged; yours is kept');
         record();
@@ -262,11 +317,15 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
       }
     }
   }
+}
 
-  /* gone from the new harness (deletes come from the lock) */
-  const payloadPaths = new Set(payload.map((f) => f.target));
-  const configMoved = byPolicy('once').some((f) => f.target === CONFIG_PATH) && cur(CONFIG_PATH) === undefined;
-  for (const old of prev?.files ?? []) {
+/** Files gone from the new harness (deletes come from the lock): deleted when unchanged, else
+ *  left as orphans; the legacy config.env is deleted once it moved. */
+function planGone(ctx: DressCtx): void {
+  const { steps, cur } = ctx;
+  const payloadPaths = new Set(ctx.payload.map((f) => f.target));
+  const configMoved = ctx.byPolicy('once').some((f) => f.target === CONFIG_PATH) && cur(CONFIG_PATH) === undefined;
+  for (const old of ctx.prev?.files ?? []) {
     if (payloadPaths.has(old.path)) continue;
     const now = cur(old.path);
     if (now === undefined) continue;
@@ -277,9 +336,13 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
     else
       steps.push({ path: old.path, action: 'orphan', policy: old.policy, reason: 'no longer in the harness, but you edited it; left in place and now yours' });
   }
+}
 
-  /* once */
-  for (const f of byPolicy('once')) {
+/** Once files (config.env): written when missing (or moved from the legacy path), then yours;
+ *  a key the harness now needs is added to config.env. */
+function planOnce(ctx: DressCtx): void {
+  const { opts, steps, lockFiles, cur } = ctx;
+  for (const f of ctx.byPolicy('once')) {
     const p = f.target;
     const now = cur(p);
     const legacy = p === CONFIG_PATH && now === undefined ? cur(LEGACY_CONFIG_PATH) : undefined;
@@ -299,17 +362,20 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
         lockFiles.push({ path: p, sha256: sha256Hex(more.content), policy: 'once', owner: ownerOf(p) });
       } else {
         steps.push({ path: p, action: 'keep', policy: 'once', reason: 'yours once written; never changed by a dress' });
-        const old = prevFiles.get(p);
+        const old = ctx.prevFiles.get(p);
         if (old) lockFiles.push({ ...old, owner: ownerOf(p) });
       }
     }
   }
+}
 
-  /* json-merge (settings.json, .codex/hooks.json, …) and md-block (CLAUDE.md, AGENTS.md):
-     one entry per path, from the new harness or the old lock (a path only the old lock has is
-     a merge to take back: a dropped target) */
+/** json-merge (settings.json, .codex/hooks.json, …) and md-block (CLAUDE.md, AGENTS.md): one
+ *  entry per path, from the new harness or the old lock (a path only the old lock has is a merge
+ *  to take back: a dropped target). Returns the lock's merges. */
+function planMerges(ctx: DressCtx): DressMerge[] {
+  const { target, steps, blockers, cur, byPolicy } = ctx;
   const merges: DressMerge[] = [];
-  const prevMerges = new Map((prev?.merges ?? []).map((x) => [x.path, x]));
+  const prevMerges = new Map((ctx.prev?.merges ?? []).map((x) => [x.path, x]));
   const mergePaths = (policy: FilePolicy) => [...new Set([...byPolicy(policy).map((f) => f.target), ...[...prevMerges.values()].filter((x) => x.policy === policy).map((x) => x.path)])].sort();
   for (const p of mergePaths('json-merge')) {
     const old = prevMerges.get(p);
@@ -319,25 +385,19 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
   }
   for (const p of mergePaths('md-block')) {
     const old = prevMerges.get(p);
-    const m = planMdBlock(p, byPolicy('md-block').find((f) => f.target === p), cur(p), old?.policy === 'md-block' ? old : undefined, info.name, steps);
+    const m = planMdBlock(p, byPolicy('md-block').find((f) => f.target === p), cur(p), old?.policy === 'md-block' ? old : undefined, ctx.info.name, steps);
     if (m.block) merges.push(m);
   }
-  /* lines (.gitignore, .gitattributes) */
-  const linesFor = (p: string) => byPolicy('lines').find((f) => f.target === p);
+  return merges;
+}
+
+/** Lines files (.gitignore, .gitattributes): the lines the harness needs, appended. */
+function planLineFiles(ctx: DressCtx): { gitignore: { added: string[]; created: boolean }; gitattributes: { added: string[]; created: boolean } } {
+  const { steps, cur, prev } = ctx;
+  const linesFor = (p: string) => ctx.byPolicy('lines').find((f) => f.target === p);
   const gitignore = planLines(GITIGNORE_PATH, linesFor(GITIGNORE_PATH), cur(GITIGNORE_PATH), prev?.gitignore, steps, 'already ignores everything the harness needs');
   const gitattributes = planLines(GITATTRIBUTES_PATH, linesFor(GITATTRIBUTES_PATH), cur(GITATTRIBUTES_PATH), prev?.gitattributes, steps, 'already has every line the harness needs');
-
-  lockFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-  const lock: DressLock = {
-    format: LOCK_FORMAT,
-    harness: info,
-    targets: harnessTargets(harness),
-    files: lockFiles,
-    merges,
-    gitignore,
-    ...(gitattributes.added.length || gitattributes.created ? { gitattributes } : {}),
-  };
-  return finish({ name: info.name, version: info.version, hash: info.hash }, target.lock, steps, blockers, lock, target, opts);
+  return { gitignore, gitattributes };
 }
 
 function planJson(

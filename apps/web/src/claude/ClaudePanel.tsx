@@ -11,6 +11,7 @@ import { claudeStatus } from './client';
 import { attachmentLabel, MAX_FILES, pastedName, readAttachment, type Attachment } from './attach';
 import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
 import { Icon } from '../ui/Icon';
+import { PermissionButtons } from '../ui/PermissionPrompt';
 import './claude.css';
 
 const SUGGESTIONS = [
@@ -82,11 +83,7 @@ function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
         </p>
       )}
       <div className="x-ask-acts">
-        {p.options.map((o) => (
-          <button key={o.optionId} type="button" className={`fb-btn is-small${o.kind.startsWith('allow') ? ' is-primary' : ''}`} onClick={() => void chatStore().getState().answer(p.id, o.optionId)}>
-            {o.name}
-          </button>
-        ))}
+        <PermissionButtons options={p.options} className="is-small" onAnswer={(id) => void chatStore().getState().answer(p.id, id)} />
       </div>
     </div>
   );

@@ -3,13 +3,15 @@
  * catalogue of every project, at its newest saved version (what Run runs), goes to the local server so
  * MCP clients (find_workflow) search the same workflows; that push is quiet and best effort.
  */
+import { readJson } from '../storage';
 import type { WorkflowFile } from '@flowbench/schema';
 import { entriesOf, type SearchEntry } from '@flowbench/core';
 import { editor } from '../store/editor';
 import { projectDoc, projects } from '../store/projects';
 import { versionsKey, type SavedVersion } from '../store/persist';
 import { versions } from '../store/versions';
-import { BASE, claudeStatus } from '../claude/client';
+import { claudeStatus } from '../claude/client';
+import { BASE, JSON_HEADERS } from '../server/http';
 
 /** The open project's workflows as search entries (keys `<project>/<workflow>`), as on screen
  *  (a draft included). Find never shows another project's workflows (assaf, 2026-11-30). */
@@ -22,12 +24,8 @@ export function catalogEntries(): SearchEntry[] {
 
 function savedVersions(id: string): SavedVersion[] {
   if (id === projects.getState().current) return versions.getState().list;
-  try {
-    const v = JSON.parse(localStorage.getItem(versionsKey(id)) ?? '[]') as SavedVersion[];
-    return Array.isArray(v) ? v : [];
-  } catch {
-    return [];
-  }
+  const v = readJson<SavedVersion[]>(versionsKey(id), []);
+  return Array.isArray(v) ? v : [];
 }
 
 /** What the server keeps: each project at its newest saved version (else its saved file). */
@@ -49,7 +47,7 @@ async function push(): Promise<void> {
   const body = JSON.stringify({ projects: catalogPayload() });
   if (body === last) return;
   try {
-    const r = await fetch(`${BASE}/catalog`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
+    const r = await fetch(`${BASE}/catalog`, { method: 'PUT', headers: JSON_HEADERS, body });
     if (r.ok) last = body;
   } catch {
     /* no local server (a static build): nothing to keep in step */

@@ -14,13 +14,14 @@ import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
 import { commitPaths, defaultBranch, git, gitInfo, isRunBranch, type GitInfo } from './git.js';
-import { NEEDS_CLAUDE, paramsFor, preflightArgs, RunError, type RunManager } from './manager.js';
+import { NEEDS_CLAUDE, paramsFor, preflightArgs, RunError } from './common.js';
+import type { RunManager } from './manager.js';
 import type { LaunchPlan, LaunchStage, LaunchStep, RunRecord, UpdatePlan } from './types.js';
 import { runDirOf } from './fb.js';
 import { readInputs } from './history.js';
 import { carryRefs, carryState, checkoutSide, mergeOldWork, readStateFiles, treeSide } from './update.js';
 import { planCarry, type CarryPlan } from './carry.js';
-import { LINE2, dirOf } from './manager.js';
+import { dirOf } from './files.js';
 
 import { COMPILER_VERSION } from './protocol.js';
 export { COMPILER_VERSION };
@@ -427,7 +428,6 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
           old && carry
             ? {
                 rid: old.rid,
-                line2: LINE2.continued(old.runId, carry.keys.length),
                 prepare: async (id: string, runDir: string) => {
                   const branch = a.plan.update?.branch;
                   const oldTip = branch ? git(runDir, ['rev-parse', '-q', '--verify', `${branch}^{commit}`]).stdout.trim() : '';

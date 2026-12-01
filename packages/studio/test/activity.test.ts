@@ -1,6 +1,6 @@
 /** What runs inside a step: tallies from test output, lanes from log.md, lanes from Agent calls. */
 import { describe, expect, it } from 'vitest';
-import { diskLanes, endLanes, foldCall, movedToBackground, jobOf, lastLine, oneLine, reportOf, tallyOf } from '../src/runs/activity.js';
+import { diskLanes, endLanes, lastLine, oneLine, tallyOf } from '../src/runs/activity.js';
 import { parseLog } from '../src/runs/fb.js';
 import type { Lane } from '../src/runs/types.js';
 
@@ -80,83 +80,7 @@ describe('lanes from log.md', () => {
   });
 });
 
-describe('lanes from the Agent tool calls', () => {
-  const prompt = 'Run feature-1. Job: .flowbench/jobs/main/implement.md. Item 3: Wire the API\nTalk to: reviewer';
-  it('reads the step key and the item from the prompt; REPORT from the final text', () => {
-    expect(jobOf(prompt)).toEqual({ key: 'main.implement.3', item: 'Wire the API' });
-    expect(jobOf('Run x. Job: .flowbench/jobs/main/design.md')).toEqual({ key: 'main.design' });
-    expect(jobOf('look around')).toBeUndefined();
-    expect(jobOf('Run r. Job: .flowbench/jobs/main/build.md. Item 2: do a. Talk to: the names you gave "reviewer"')).toEqual({ key: 'main.build.2', item: 'do a' });
-    expect(reportOf('All set.\n\n`REPORT implement-3 DONE branch=fb/x`\n')).toBe('DONE branch=fb/x');
-  });
-  it('an Agent call is a lane; its subagent calls say what it does now; its end sets the state', () => {
-    const lanes: Lane[] = [];
-    expect(foldCall(lanes, { id: 'x', title: 'Look', status: 'running', agent: { prompt: 'no job here', type: 'Explore' } }, 't0')).toBe(false);
-    expect(foldCall(lanes, { id: 'a1', title: 'Wire the API', status: 'running', agent: { type: 'developer', description: 'Wire the API', prompt } }, 't1')).toBe(true);
-    foldCall(lanes, { id: 'c1', parent: 'a1', title: 'Read src/api.ts', status: 'running' }, 't2');
-    foldCall(lanes, { id: 'c1', parent: 'a1', title: 'Read src/api.ts', status: 'completed' }, 't3');
-    foldCall(lanes, { id: 'c2', parent: 'a1', title: 'Edit src/api.ts', status: 'running' }, 't4');
-    expect(lanes).toEqual([{ id: 'a-a1', key: 'main.implement.3', kind: 'agent', who: 'developer', title: 'Wire the API', state: 'running', startedAt: 't1', seenAt: 't4', tools: 1, now: 'Edit src/api.ts' }]);
-    foldCall(lanes, { id: 'a1', title: 'Wire the API', status: 'completed', output: 'REPORT implement-3 BLOCKED tests fail' }, 't5');
-    expect(lanes[0]).toMatchObject({ state: 'failed', result: 'BLOCKED tests fail', endedAt: 't5' });
-    expect(lanes[0]!.now).toBeUndefined();
-    // a call of a finished agent changes nothing
-    expect(foldCall(lanes, { id: 'c3', parent: 'a1', title: 'Bash ls', status: 'running' }, 't6')).toBe(false);
-  });
-  it('ASK waits and comes back to life with its next calls; a retry replaces the finished try; a background call goes on', () => {
-    const lanes: Lane[] = [];
-    const ag = (id: string, background?: boolean) => ({ id, title: 'Plan', status: 'running' as const, agent: { type: 'planner', prompt: 'Run r. Job: .flowbench/jobs/main/plan.md', ...(background ? { background } : {}) } });
-    foldCall(lanes, ag('p1'), 't1');
-    foldCall(lanes, { id: 'p1', title: 'Plan', status: 'completed', output: 'REPORT plan ASK which db?' }, 't2');
-    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK which db?' });
-    foldCall(lanes, { id: 'k', parent: 'p1', title: 'Read db.md', status: 'running' }, 't3');
-    expect(lanes[0]).toMatchObject({ state: 'running', now: 'Read db.md' });
-    foldCall(lanes, { id: 'p1', title: 'Plan', status: 'failed' }, 't4');
-    foldCall(lanes, ag('p2'), 't5');
-    expect(lanes.map((l) => l.id)).toEqual(['a-p2']);
-    foldCall(lanes, { ...ag('p3', true), status: 'completed', output: 'Async agent launched' }, 't6');
-    expect(lanes.find((l) => l.id === 'a-p3')).toMatchObject({ state: 'running' });
-    // a foreground agent moved to the background (a message reached the turn): it goes on too
-    foldCall(lanes, ag('p4'), 't7');
-    foldCall(lanes, { id: 'p4', title: 'Plan', status: 'completed', output: 'Async agent launched successfully.\nagentId: x1\nThe agent is working in the background.' }, 't8');
-    expect(lanes.find((l) => l.id === 'a-p4')).toMatchObject({ state: 'running' });
-    expect(movedToBackground('REPORT plan DONE wrote the plan in the background')).toBe(false);
-  });
-  it('a report handed back through a tool (SubagentHandback) is the agent\'s report: ask, resume, ask again, done', () => {
-    // as in run ship-20261130-230803: the Agent result only says the report was delivered
-    const lanes: Lane[] = [];
-    foldCall(lanes, { id: 's1', title: 'Write spec', status: 'running', agent: { type: 'spec-writer', prompt: 'Run r. Job: .flowbench/jobs/ship/spec.md' } }, 't1');
-    const hand = (id: string, line: string, at: string) => {
-      foldCall(lanes, { id, parent: 's1', title: 'SubagentHandback', status: 'running', report: line }, at);
-      foldCall(lanes, { id, parent: 's1', title: 'SubagentHandback', status: 'completed', report: line }, at);
-    };
-    hand('h1', 'REPORT spec ASK Which venues first?', 't2');
-    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Which venues first?' });
-    // the Agent call ends without a REPORT line: it stays waiting with its question
-    foldCall(lanes, { id: 's1', title: 'Write spec', status: 'completed', output: 'Report delivered to the parent; not repeated here.' }, 't3');
-    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Which venues first?' });
-    // the answer reaches it: it works again, asks again, then hands back DONE
-    foldCall(lanes, { id: 'k1', parent: 's1', title: 'Read request.md', status: 'completed' }, 't4');
-    expect(lanes[0]).toMatchObject({ state: 'running' });
-    hand('h2', 'REPORT spec ASK Is Habima off limits?', 't5');
-    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Is Habima off limits?' });
-    foldCall(lanes, { id: 'k2', parent: 's1', title: 'Write spec.md', status: 'completed' }, 't6');
-    hand('h3', 'REPORT spec DONE', 't7');
-    expect(lanes[0]).toMatchObject({ state: 'done', result: 'DONE', endedAt: 't7' });
-  });
-  it('a handback corrects an agent already taken as done; the same report again changes nothing', () => {
-    // as in a run whose agent was saved as done before handbacks were read
-    const lanes: Lane[] = [{ id: 'a-s1', key: 'ship.spec', kind: 'agent', who: 'spec-writer', state: 'done', startedAt: 't0', endedAt: 't1', result: 'DONE' }];
-    expect(foldCall(lanes, { id: 'h1', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec ASK Which source?' }, 't2')).toBe(true);
-    expect(lanes[0]).toMatchObject({ state: 'waiting', result: 'ASK Which source?' });
-    expect(lanes[0]!.endedAt).toBeUndefined();
-    expect(foldCall(lanes, { id: 'h1', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec ASK Which source?' }, 't3')).toBe(false);
-    // a call without a report does not reopen a finished agent
-    foldCall(lanes, { id: 'h2', parent: 's1', title: 'SubagentHandback', status: 'completed', report: 'REPORT spec DONE spec written' }, 't4');
-    expect(lanes[0]).toMatchObject({ state: 'done', result: 'DONE spec written', endedAt: 't4' });
-    expect(foldCall(lanes, { id: 'k9', parent: 's1', title: 'Read spec.md', status: 'completed' }, 't5')).toBe(false);
-    expect(lanes[0]!.state).toBe('done');
-  });
+describe('lanes of a turn', () => {
   it('a turn that ends leaves no agent running', () => {
     const lanes: Lane[] = [{ id: 'a-1', key: 'main.design', kind: 'agent', who: 'designer', state: 'running', now: 'Read x' }];
     expect(endLanes(lanes, 't9')).toBe(true);

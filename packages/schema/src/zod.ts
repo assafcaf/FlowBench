@@ -41,7 +41,7 @@ import type {
   WorkflowFile,
   WorkflowStep,
 } from './types.js';
-import { WORKFLOW_FORMAT } from './types.js';
+import { CONNECTION_KINDS, WORKFLOW_FORMAT } from './types.js';
 
 export const SLUG_RE = /^[a-z][a-z0-9-]{0,47}$/;
 /** Port names and gate decisions share one pattern: a gate's decisions are its output ports.
@@ -267,7 +267,7 @@ export const PortRefSchema = z.strictObject({
 
 export const ConnectionSchema = z.strictObject({
   id: slug(),
-  kind: z.enum(['handoff', 'dispatch', 'message', 'after', 'loop']),
+  kind: z.enum(CONNECTION_KINDS),
   from: PortRefSchema,
   to: PortRefSchema,
   when: z.string().optional(),

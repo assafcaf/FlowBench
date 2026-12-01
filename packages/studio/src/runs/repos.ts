@@ -14,7 +14,8 @@ import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, parse } from 'node:path';
 import { inside, realPath } from '../paths.js';
 import { git, gitInfo } from './git.js';
-import { RunError, type RunManager } from './manager.js';
+import { RunError } from './common.js';
+import type { RunManager } from './manager.js';
 
 /** A new repo's name: a folder name that is the same on every OS. */
 export const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;

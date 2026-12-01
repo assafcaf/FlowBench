@@ -1,5 +1,6 @@
 export {
   STARTING_KINDS,
+  ORDERING_KINDS,
   buildGraph,
   cyclesOf,
   downstreamOf,

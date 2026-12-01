@@ -5,7 +5,9 @@
 import type { WorkflowFile } from '@flowbench/schema';
 import type { Attachment } from './attach';
 
-export const BASE = '/__flowbench/claude';
+import { BASE, call, send } from '../server/http';
+
+export { BASE };
 
 export interface SessionKey {
   agent: string;
@@ -67,15 +69,13 @@ export async function claudeStatus(fetchFn: typeof fetch = fetch): Promise<Claud
 
 /** Stop letting the Assistant read a folder without asking; resolves with the folders left. */
 export async function forgetReadDir(dir: string, fetchFn: typeof fetch = fetch): Promise<string[]> {
-  const r = await fetchFn(`${BASE}/read-dirs/forget`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ dir }) });
-  const j = (await r.json()) as { ok?: boolean; allowedDirs?: string[]; error?: string };
-  if (!j.ok) throw new Error(j.error ?? 'Not changed.');
+  const j = await call<{ allowedDirs?: string[] }>(`${BASE}/read-dirs/forget`, send('POST', { dir }), fetchFn, { ok: 'true', failed: () => 'Not changed.' });
   return j.allowedDirs ?? [];
 }
 
 /** Answer a permission question from the agent (undefined = cancel). */
 export async function answerPermission(id: string, optionId: string | undefined, fetchFn: typeof fetch = fetch): Promise<void> {
-  await fetchFn(`${BASE}/permission`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, optionId: optionId ?? null }) });
+  await fetchFn(`${BASE}/permission`, send('POST', { id, optionId: optionId ?? null }));
 }
 
 /** Split NDJSON chunks into events; keeps a partial last line for the next chunk. */

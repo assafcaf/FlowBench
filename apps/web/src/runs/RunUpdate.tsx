@@ -15,20 +15,15 @@ import type { IconName } from '../ui/icons';
 import { runHref } from '../store/route';
 import { editor } from '../store/editor';
 import { Dialog } from './FileViewer';
-import { launch, planLaunch, RunsError, type CarryRow, type LaunchPlan, type LaunchStep, type RunSummary } from './api';
-import { Confirm, StageRow, liveSteps, settingsMissing } from './RunDialog';
+import { errorText } from '../server/http';
+import { launch, planLaunch, type CarryRow, type LaunchPlan, type LaunchStep, type RunSummary } from './api';
+import { Confirm, StageRow } from './LaunchRows';
+import { liveSteps, settingsMissing } from './dialogModel';
+import { carryLines } from './updateModel';
 import { runName } from './history';
 import { loadRuns, useRuns } from './store';
-import { isFinished } from './words';
 import './launch.css';
 
-/** The newer saved version a run can continue on, or nothing (pure). */
-export function updateOffer(run: Pick<RunSummary, 'project' | 'version' | 'workflowId' | 'state' | 'continuedAs'>, latest: { n: number; doc: WorkflowFile } | undefined, project: string): { n: number; doc: WorkflowFile } | undefined {
-  if (!latest || run.version === undefined || !run.project || run.project !== project) return undefined;
-  if (latest.n <= run.version || isFinished(run.state) || run.continuedAs) return undefined;
-  if (!latest.doc.workflows.some((w) => w.id === run.workflowId)) return undefined;
-  return latest;
-}
 
 export const FATE: Record<CarryRow['fate'], { icon: IconName; word: string }> = {
   keep: { icon: 'check', word: 'Kept' },
@@ -38,11 +33,6 @@ export const FATE: Record<CarryRow['fate'], { icon: IconName; word: string }> = 
   todo: { icon: 'todo', word: 'To do' },
 };
 
-/** The rows worth a line: what changes for the run. Steps still to do that nothing touched fold into a count (pure). */
-export function carryLines(rows: CarryRow[]): { shown: CarryRow[]; todo: number } {
-  const shown = rows.filter((r) => r.fate !== 'todo' || r.why || r.forced);
-  return { shown, todo: rows.length - shown.length };
-}
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
@@ -66,7 +56,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
         setPhase('plan');
       }
     } catch (e) {
-      if (n === asked.current) setNote(e instanceof RunsError ? e.message : 'Could not compare the versions.');
+      if (n === asked.current) setNote(errorText(e, 'Could not compare the versions.'));
     }
   };
   useEffect(() => {
@@ -100,7 +90,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
       setNote(a.steps?.some((s) => s.state === 'failed') ? undefined : a.error);
       setPhase('failed');
     } catch (e) {
-      setNote(e instanceof RunsError ? e.message : 'The run did not continue.');
+      setNote(errorText(e, 'The run did not continue.'));
       setPhase('failed');
     }
   };

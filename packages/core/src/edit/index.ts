@@ -1,1 +1,5 @@
 export { splitWorkflow, type SplitResult } from './split.js';
+export { portFor, portify, slugify, titleCase, uniqueName } from './names.js';
+export { COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, libraryUsersOf, removeEntity, renameEntity, usagesOf, type EntityKind, type LibraryEntity, type Usage } from './library.js';
+export { blankStep, nestedPorts, removeStep, resyncCallers, syncWorkflowPorts, workflowPortsStale } from './steps.js';
+export { addWorkflow, newWorkflow, requestPort, startedCommands, type NewWorkflowOpts } from './workflows.js';

@@ -68,7 +68,7 @@ export function runBrief(r: Pick<RunRecord, 'runId' | 'folder' | 'dir'>, v: RunV
   const open = v.items.filter(isOpen);
   if (open.length) out.push('Waiting on the person:', ...open.map((i) => `- ${i.kind} at ${i.step ?? i.key ?? 'the run'}: ${oneLine(i.question)}`));
   out.push(`Its log: .work/runs/${r.runId}/log.md. Its files: .work/runs/${r.runId}/.`);
-  const tail = orchestrator.filter((l) => l.kind !== 'tool').slice(-8);
+  const tail = orchestrator.filter((l) => l.kind !== 'tool' && l.kind !== 'milestone').slice(-8);
   if (tail.length)
     out.push("The orchestrator's last lines:", ...tail.map((l) => `- ${l.kind === 'you' ? 'The person' : l.kind === 'notice' ? 'Notice' : 'Orchestrator'}: ${cut(oneLine(l.text), 400)}`));
   if (about) out.push(`The person opened this talk about: ${about.kind} at ${about.step ?? about.key ?? 'the run'}: ${cut(about.question, 1200)}`);

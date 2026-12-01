@@ -21,10 +21,10 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@flowbench/core": "*",
     "@flowbench/schema": "*"
   },
   "devDependencies": {
-    "@flowbench/core": "*",
     "esbuild": "^0.28.2"
   }
 }

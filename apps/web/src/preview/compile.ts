@@ -1,14 +1,15 @@
 /** The compile side of the preview, without React: compile cached on the source hash, the
  *  "last compile" baseline for +/~/- markers, the display tree, origin labels and a line diff.
  *  The kit comes from one import (switch it here only). */
-import { compile, diffTrees, originKey, ownerOf, sourceHash, type TreeDiff, type TreeDiffEntry } from '@flowbench/core';
+import { KEYS, readJson, writeJson } from '../storage';
+import { compile, COMPILER_VERSION, diffTrees, originKey, ownerOf, sourceHash, type TreeDiff, type TreeDiffEntry } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import type { CompileResult, FileEntry, FileTree, KitFiles, Origin, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import type { IconName } from '../ui/icons';
 
 export { KIT };
-/** The compiler version the CLI writes (= @flowbench/core's package version; a test keeps them equal). */
-export const COMPILER_VERSION = '0.1.0';
+/** The compiler version the CLI and the app write (core's). */
+export { COMPILER_VERSION };
 
 const cache = new Map<string, CompileResult>();
 
@@ -26,7 +27,7 @@ export function compileDoc(doc: WorkflowFile, kit: KitFiles = KIT, targets?: str
 
 /* ───────── baseline: the last compile this browser showed ───────── */
 
-const BASE_KEY = 'flowbench.lastCompile.v1';
+const BASE_KEY = KEYS.lastCompile;
 type Slim = Pick<FileEntry, 'path' | 'target' | 'content' | 'executable' | 'sha256' | 'policy'>;
 interface SlimTree {
   hash: string;
@@ -46,21 +47,9 @@ const slim = (t: FileTree): SlimTree => ({
 /** A slim tree back as a FileTree (no origins: only diffing reads it). */
 const fat = (t: SlimTree): FileTree => ({ hash: t.hash, sourceHash: t.sourceHash, files: t.files.map((f) => ({ ...f, lines: [], sources: [] })) });
 
-function readBase(): BaseStore {
-  try {
-    const raw = localStorage.getItem(BASE_KEY);
-    return raw ? (JSON.parse(raw) as BaseStore) : {};
-  } catch {
-    return {};
-  }
-}
-function writeBase(s: BaseStore) {
-  try {
-    localStorage.setItem(BASE_KEY, JSON.stringify(s));
-  } catch {
-    /* the baseline is a convenience */
-  }
-}
+// The baseline is a convenience.
+const readBase = (): BaseStore => readJson<BaseStore>(BASE_KEY, {});
+const writeBase = (s: BaseStore) => writeJson(BASE_KEY, s);
 
 /** The tree to compare with: the compile shown before this one (a new hash rolls the window). */
 export function baselineFor(tree: FileTree, store: { read: () => BaseStore; write: (s: BaseStore) => void } = { read: readBase, write: writeBase }): FileTree | undefined {

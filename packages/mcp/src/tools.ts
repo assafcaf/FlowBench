@@ -10,12 +10,12 @@
  */
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
-import { compile, diffTrees, hasErrors, splitWorkflow, validate } from '@flowbench/core';
+import { COMPILER_VERSION, compile, diagnosticLine, diffTrees, hasErrors, splitWorkflow, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
-import { COMPILER_VERSION, diagnosticLine, loadTree } from '@flowbench/cli';
-import { parseWorkflow, type Diagnostic, type Step, type WorkflowFile } from '@flowbench/schema';
+import { loadTree } from '@flowbench/cli';
+import { parseWorkflow, PICKED_KINDS, type Diagnostic, type Step, type WorkflowFile } from '@flowbench/schema';
 import schemaJson from '@flowbench/schema/workflow.schema.json' with { type: 'json' };
-import padLike from '../../../fixtures/pad-like/workflow.json' with { type: 'json' };
+import padLike from '../../../examples/pad-like/workflow.json' with { type: 'json' };
 import minimal from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
 import { describe } from './describe.js';
 import { FIELD_PARTS, fieldDocs } from './fields.js';
@@ -213,7 +213,7 @@ export const TOOLS: ToolDef[] = [
     name: 'new_workflow',
     title: 'New workflow file',
     description:
-      'Create a workflow file: harness meta, an empty Library, and a root workflow with a manual Trigger "start" (the slash command) and an End "done". ' +
+      'Create a workflow file: harness meta, an empty Library, and a root workflow with a manual Trigger "start" (the slash command) and an End "done", joined by a hand-off of the input (default "request"); the first connection from another step into "done" replaces that hand-off. ' +
       'Give input to have the Trigger hand something to the first step (it adds the artifact type too). Refuses an existing file unless overwrite is true.',
     input: {
       file,
@@ -244,7 +244,7 @@ export const TOOLS: ToolDef[] = [
         ...(a.input ? { input: a.input as TriggerInput } : {}),
       });
       const out = fresh.workflows[0]!.steps[0]!.outputs?.[0];
-      return mutate(ctx, str(a, 'file'), () => ({ did: `Created workflow "${fresh.root}" with steps start (trigger${out ? `, output ${out.name}:${String(out.artifact)}` : ''}) and done (end).` }), { fresh });
+      return mutate(ctx, str(a, 'file'), () => ({ did: `Created workflow "${fresh.root}" with steps start (trigger${out ? `, output ${out.name}${out.artifact ? `:${out.artifact}` : ''}` : ''}) and done (end)${out ? `, joined by a hand-off of ${out.name}` : ''}.` }), { fresh });
     },
   },
   {
@@ -317,7 +317,10 @@ export const TOOLS: ToolDef[] = [
     run: (ctx, a) =>
       mutate(ctx, str(a, 'file'), (doc) => {
         const used = removeEntry(doc, a.kind as EntityKind, str(a, 'name'));
-        return { did: `Removed ${String(a.kind)} "${str(a, 'name')}".`, notes: used.map((u) => `Still named by ${u}: change or remove it.`) };
+        return {
+          did: `Removed ${String(a.kind)} "${str(a, 'name')}".`,
+          notes: used.map((u) => (u.direct ? `Still named by ${u.text}: change or remove it.` : `Was used by ${u.text}.`)),
+        };
       }),
   },
   {
@@ -345,7 +348,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'add_workflow',
     title: 'Add a nested workflow',
-    description: 'Add a workflow (a called Trigger "start" and an End "done"); use it from a block with add_step kind "workflow", fields {workflow: id}. input gives the Trigger an output (the block\'s input). For another slash command, set its Trigger on "manual" (and command) with update_step: a workflow has one Trigger, so each command is its own workflow.',
+    description: 'Add a workflow (a called Trigger "start" and an End "done", joined by an after); use it from a block with add_step kind "workflow", fields {workflow: id}. input gives the Trigger an output (the block\'s input). For another slash command, set its Trigger on "manual" (and command) with update_step: a workflow has one Trigger, so each command is its own workflow.',
     input: { file, name: z.string(), id: z.string().optional(), description: z.string().optional(), input },
     readOnly: false,
     run: (ctx, a) =>
@@ -412,7 +415,7 @@ export const TOOLS: ToolDef[] = [
       position,
       connectFrom: z.string().optional().describe('Also connect "step.port" → this block, in the same call (port of this block inferred or created).'),
       connectTo: z.string().optional().describe('Also connect this block → "step.port", in the same call.'),
-      connectKind: z.enum(['handoff', 'dispatch', 'message', 'after']).optional().describe('Kind of those connections; default handoff. Loops: use set_loop.'),
+      connectKind: z.enum(PICKED_KINDS).optional().describe('Kind of those connections; default handoff. Loops: use set_loop.'),
     },
     readOnly: false,
     run: (ctx, a) =>
@@ -485,7 +488,7 @@ export const TOOLS: ToolDef[] = [
       workflow,
       from: end,
       to: end,
-      kind: z.enum(CONNECTION_KINDS as [string, ...string[]]).optional(),
+      kind: z.enum(CONNECTION_KINDS).optional(),
       id: z.string().optional(),
       artifact: z.string().optional().describe('Artifact type for a port this call creates when neither end has one.'),
       addPorts: z.boolean().optional().describe('Default true.'),

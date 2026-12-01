@@ -18,6 +18,7 @@
  */
 import type { Connection, EndStep, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import { STARTING_KINDS, buildGraph, reachable } from '../graph/index.js';
+import { uniqueName } from './names.js';
 
 export interface SplitResult {
   file: WorkflowFile;
@@ -42,11 +43,6 @@ const slugOf = (name: string): string =>
     .replace(/^[^a-z]+|-+$/g, '')
     .slice(0, 44)
     .replace(/-+$/, '');
-
-function uniqueId(base: string, taken: Set<string>): string {
-  if (!taken.has(base)) return base;
-  for (let i = 2; ; i++) if (!taken.has(`${base}-${i}`)) return `${base}-${i}`;
-}
 
 export function splitWorkflow(file: WorkflowFile, workflowId: Slug, triggerId: Slug): SplitResult {
   const f = structuredClone(file);
@@ -109,7 +105,7 @@ export function splitWorkflow(file: WorkflowFile, workflowId: Slug, triggerId: S
     });
 
   const taken = new Set(f.workflows.map((w) => w.id));
-  const id = uniqueId(slugOf(trigger.name) || slugOf(trigger.id) || 'workflow', taken);
+  const id = uniqueName(slugOf(trigger.name) || slugOf(trigger.id) || 'workflow', taken);
   const next: Workflow = {
     id,
     name: trigger.name,

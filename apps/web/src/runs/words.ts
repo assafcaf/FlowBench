@@ -90,7 +90,7 @@ export function size(n: number): string {
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
 
-/** The run's own voice in the transcript: the orchestrator agent, or (engine runs) the app walking the steps. */
+/** The run's own voice in the transcript: the app walking the steps, or, in a run of the old orchestrator, that agent. */
 export const runVoiceName = (engine: boolean): string => (engine ? 'Run' : 'Orchestrator');
 
 /** What Send does on a run the app walks itself: it goes straight to the agent's own session (pure, tested). */
@@ -98,14 +98,4 @@ export function agentHint(state: RunState, agent: string | undefined, answersNow
   if (isFinished(state)) return 'The run has finished.';
   if (!agent) return 'It goes straight to the agent at work. With several at once, pick one above.';
   return answersNow && state === 'running' ? `It goes straight to ${agent}, which answers while it works.` : `It goes straight to ${agent}, in its own session.`;
-}
-
-/** What Send does when it goes to the run (pure, tested). */
-export function messageHint(state: RunState, agent?: string, answersNow = false, sendNow = true): string {
-  if (isFinished(state)) return 'The run has finished.';
-  if (answersNow && state === 'running') return agent ? `The run answers now and passes it on to ${agent}, without stopping its work.` : 'The run answers now, without stopping its work.';
-  if (agent) return `It goes through the orchestrator, which passes it on to ${agent} or redoes its task${state === 'running' ? ' when its current turn ends' : ''}.`;
-  return state === 'running'
-    ? `It reaches the run when its current turn ends.${sendNow ? ' Send now cuts the turn short and keeps the work.' : ''}`
-    : 'The run reads it now, with everything it knows so far, and acts on it.';
 }

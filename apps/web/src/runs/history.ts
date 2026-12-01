@@ -2,7 +2,7 @@
  * Run history on the Runs page (docs/runs-history.md): how a run is named, the day groups, and
  * the one search box's query (`is:` from the state filter, the person's words as typed). Pure.
  */
-import type { RunState, RunSummary } from './api';
+import type { DeletePlan, RunState, RunSummary } from './api';
 
 /** "Feature #12": the workflow and the run's number, like a CI run. */
 export const runName = (r: Pick<RunSummary, 'workflow' | 'n'>): string => (r.n ? `${r.workflow} #${r.n}` : r.workflow);
@@ -48,4 +48,11 @@ export function dayGroups(rows: RunSummary[], now: number): Array<{ label: strin
     else out.push({ label, rows: [r] });
   }
   return out;
+}
+
+/** What happens to one branch, in words. */
+export function branchWord(b: DeletePlan['branches'][number]): string {
+  const parts = [b.merged ? `merged into ${b.into}` : b.into ? `not merged into ${b.into}` : 'not merged', b.pushed ? 'pushed' : 'not pushed'];
+  if (b.current) parts.push('checked out');
+  return parts.join(' · ');
 }

@@ -6,6 +6,9 @@
 import type { Connection, ConnectionKind, Slug, Step, Workflow } from '@flowbench/schema';
 
 export const STARTING_KINDS: readonly ConnectionKind[] = ['handoff', 'dispatch', 'after'];
+/** Kinds that put their sender before their receiver: the starting kinds and messages (a note
+ *  in the receiver's inbox is sent before it reads it). Loops point back, so they are left out. */
+export const ORDERING_KINDS: readonly ConnectionKind[] = [...STARTING_KINDS, 'message'];
 export const isStarting = (c: Connection): boolean => STARTING_KINDS.includes(c.kind);
 
 export interface WorkflowGraph {

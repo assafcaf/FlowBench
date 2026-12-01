@@ -10,14 +10,15 @@ npm workspaces, TypeScript strict, ESM, Node >= 20.
 
 | Path · package | Depends on | Holds / exposes |
 |---|---|---|
-| `packages/schema` · @flowbench/schema | zod | `types.ts` (frozen), `zod.ts`, generated `workflow.schema.json`; `parseWorkflow(json) → {ok, value} \| {ok:false, diagnostics}` (S0) |
-| `packages/core` · @flowbench/core | schema, @noble/hashes, node-diff3, yaml | **pure** (no fs, process, Date, randomness): `src/{graph,validate,compile,dress,text}`; `validate`, `compile`, `planDress`, `planUndress`, `diffTrees` |
-| `packages/kit` · @flowbench/kit | core (bundled into dress.mjs only) | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`) |
-| `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; the only package that touches disk |
-| `packages/mcp` · @flowbench/mcp | schema, core, kit, cli, @modelcontextprotocol/sdk, zod | stdio MCP server (bin `flowbench-mcp`, esbuild → `dist/server.js`): tools that read, edit, validate, compile-preview and diff a workflow file (§11) |
-| `packages/studio` · @flowbench/studio | mcp, schema, @agentclientprotocol/sdk, @agentclientprotocol/claude-agent-acp, @modelcontextprotocol/sdk, zod | the agent panel's server (§11.3): an ACP client, a connect middleware the web app's Vite dev server loads |
+| `packages/schema` · @flowbench/schema | zod | `types.ts` (frozen), `runs.ts` (the runs API shapes), `zod.ts`, generated `workflow.schema.json`; `parseWorkflow(json) → {ok, value} \| {ok:false, diagnostics}` (S0) |
+| `packages/core` · @flowbench/core | schema, @noble/hashes, node-diff3, yaml | **pure** (no fs, process, Date, randomness): `src/{graph,validate,compile,dress,edit,search,text}`; `validate`, `compile`, `planDress`, `planUndress`, `diffTrees`, `diagnosticLine`; `src/edit`: the edit model the app and MCP share (names, Library rename/usages, blocks, `newWorkflow`, `splitWorkflow`) |
+| `packages/kit` · @flowbench/kit | schema, core | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`); `@flowbench/kit/node`: the node fs adapter around core's dress planner (also bundled into dress.mjs), the bash finder and the run engine install |
+| `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; reads and writes workflow files and harness folders (`loadTree`, `writeTree`); core, schema and web stay off disk, kit (`/node`), mcp and studio use node fs for their own jobs |
+| `packages/mcp` · @flowbench/mcp | schema, core, kit, cli (`loadTree` only), @modelcontextprotocol/sdk, zod | stdio MCP server (bin `flowbench-mcp`, esbuild → `dist/server.js`): tools that read, edit, validate, compile-preview and diff a workflow file (§11) |
+| `packages/studio` · @flowbench/studio | schema, core, kit, mcp, @agentclientprotocol/sdk, @agentclientprotocol/claude-agent-acp, @modelcontextprotocol/sdk, zod | the agent panel's server (§11.3): an ACP client, a connect middleware the web app's Vite dev server loads; the runs server (`src/runs`) |
 | `apps/web` · @flowbench/web | schema, core, kit, @xyflow/react, zustand, fflate | the app; core runs in the browser |
-| `fixtures/` | — | `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
+| `examples/` | — | `pad-like/workflow.json`: the example the app opens with and the MCP `example` tool returns (equal to the fixture for now, tested); `demo/`, `dogfood/` |
+| `fixtures/` | — | test inputs only: `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
 | `tests/e2e/` | cli, kit | dress e2e on throwaway git repos; Playwright for the web app |
 
 Core takes the kit as an argument (`CompileOptions.kit`), so core never imports kit and the
@@ -399,13 +400,17 @@ copies (`test/skill.test.ts`), and the web app opening the built file
 
 ### 11.4 · Runs from the app (studio server, `packages/studio/src/runs/`)
 
-The studio server runs a dressed folder's orchestrator as a series of ACP **turns** on one session.
-No process lives between turns: a run that waits is a file on disk (`waits/<key>.wait`, written by
-`fb.sh wait` / `halt`, contract v5), and answering starts the next turn.
+The studio server walks a dressed folder's workflow itself (docs/engine.md): one ACP session per
+agent step, every move a run-state command answered in-process by `state.ts` (fb.sh's files and
+format) or an fb.sh call for git and the lock. No process lives between drives: a run that waits is
+a file on disk (`waits/<key>.wait`, contract v5), and answering starts the next drive. The table
+below still describes the files around the run; `manager.ts` is split into `common`, `files`,
+`records`, `folders`, `lifecycle`, `walk`, `engine-io`, `agent-turn` and `state`, and the
+orchestrator turn it describes is retired.
 
 | File | Holds |
 |---|---|
-| `types.ts` | `RunState`, `StepRow`, `NeedsItem`, `RunSummary`, `RunView`, `TranscriptLine`, `RunEvent` (mirrored verbatim in `apps/web/src/runs/api.ts`), plus `RunRecord`, `WaitFile` |
+| `types.ts` | `RunRecord`, `EngineRecord`, `WaitFile` (server-only); it re-exports the runs API shapes (`RunState`, `StepRow`, `NeedsItem`, `RunSummary`, `RunView`, `TranscriptLine`, `RunEvent`, launch and folder rows), which live in `packages/schema/src/runs.ts` so the app and the MCP tools import the same definitions |
 | `fb.ts` | The injectable runner `Fb = (folder, args, stdin?) => {code, stdout, stderr}` (`shellFb`: `bash .flowbench/bin/fb.sh …`, cwd = folder, 60 s); pure parsers of `fb.sh state` (the WAIT line is `/^WAIT (\S+) (gate\|halt) "(.*)"$/`), `log.md` and wait files; `readDisk` (log, waits, `abandoned`, loop targets, the run's files without fb.sh internals) |
 | `derive.ts` | Pure. `stepRows` (stage order, nested workflows and `<key>.<n>` items indented, timings from log.md, tries from RETRY, gate from GATE; a step with an open WAIT reads `start` with `waiting: true`, the root trigger reads `done` once the run exists), `waitItem` (gate answers with consequences from manifest decisions + LOOP counts; halt = Retry / Abandon…), `mergeItems` (one item per open wait: a re-asked wait whose `since` changed keeps the open item of its key; a re-asked wait the person already answered in the app stays answered by you until log.md shows GATE / HALTED / STEP start for the key after the answer (`answeredHere`, `untakenAnswers`); an open wait gone from disk = answered elsewhere), `deriveRun` (abandoned › End done = done / failed › turn in flight = running or needs-you with an open permission › any open item = needs-you › stopped) |
 | `store.ts` | `<repo>/.flowbench/runs/<rid>.json` (the record: session, items and answers, turn flag; never step status; atomic) and `<rid>.ndjson` (transcript, agent text merged per message) |

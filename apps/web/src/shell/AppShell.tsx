@@ -5,6 +5,7 @@
  *  The sidebar is the icon rail on a workflow (the canvas gets the room) and in a narrow window
  *  (below 900 CSS px, so 400% zoom keeps the page); Expand opens it there until you leave. Pages
  *  outside a project (Projects, Assistant settings) show no project places, only the way back. */
+import { KEYS, readText, writeText } from '../storage';
 import type { CSSProperties, ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { editor, useEditor } from '../store/editor';
@@ -25,26 +26,13 @@ import { RailTip, WorkflowFlyout, WorkflowTreeGroup } from './WorkflowNav';
 import './shell.css';
 
 type Theme = 'system' | 'light' | 'dark';
-const THEME_KEY = 'flowbench.theme';
-const RAIL_KEY = 'flowbench.rail';
+const THEME_KEY = KEYS.theme;
+const RAIL_KEY = KEYS.rail;
 /** Below this window width (CSS px) the sidebar is the rail on every page (WCAG reflow at 400%). */
 const NARROW = 900;
 
-function readPref(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-function writePref(key: string, v: string | null) {
-  try {
-    if (v === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, v);
-  } catch {
-    /* preferences are a convenience */
-  }
-}
+const readPref = readText;
+const writePref = writeText;
 
 export function applyTheme(t: Theme) {
   if (t === 'system') delete document.documentElement.dataset.theme;

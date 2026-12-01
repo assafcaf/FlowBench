@@ -10,6 +10,7 @@
 import type { Slug, Step, Workflow } from '@flowbench/schema';
 import type { RunView, StepRow } from './api';
 import { inStageOrder, type BlockRun, type BlockState } from './graph';
+import { ORDERING_KINDS } from '@flowbench/core';
 
 export interface ProgressStep {
   step: Step;
@@ -26,7 +27,7 @@ export interface Phase {
   workflow?: Slug;
 }
 
-const WAKES = new Set(['handoff', 'dispatch', 'message', 'after']);
+const WAKES = new Set<string>(ORDERING_KINDS);
 const isRow = (s: Step): boolean => s.kind !== 'trigger' && s.kind !== 'end' && s.kind !== 'check';
 
 /** Each check → the step it judges (absent: it judges nothing that is a row, and is shown as one). */

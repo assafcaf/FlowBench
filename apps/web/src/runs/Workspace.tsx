@@ -21,7 +21,7 @@ import { RunBand } from './RunBand';
 import './workspace.css';
 import { Frame, Lines, Story, TaskHead } from './Transcript';
 import { sendsOnEnter } from './keys';
-import { agentHint, BLOCK_STATE, between, clock, isFinished, messageHint, runVoiceName, triesWord } from './words';
+import { agentHint, BLOCK_STATE, between, clock, isFinished, runVoiceName, triesWord } from './words';
 import {
   activePath,
   ancestors,
@@ -487,7 +487,6 @@ function Compose({ run, to, onParent }: { run: RunView; to: Recipient; onParent:
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [said, setSaid] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string } | undefined>();
-  const engine = engineOf(run);
   if (isFinished(run.state)) return null;
   if (to.kind === 'view')
     return (
@@ -499,7 +498,7 @@ function Compose({ run, to, onParent }: { run: RunView; to: Recipient; onParent:
       </div>
     );
   const lane = to.kind === 'lane' ? to.lane : undefined;
-  const who = to.kind === 'lane' ? to.name : engine ? 'the run' : 'the orchestrator';
+  const who = to.kind === 'lane' ? to.name : 'the agent at work';
   const send = async () => {
     const t = text.trim();
     if (!t || sending) return;
@@ -514,7 +513,7 @@ function Compose({ run, to, onParent }: { run: RunView; to: Recipient; onParent:
       setSending(false);
     }
   };
-  const hint = said?.text ?? (engine && lane ? agentHint(run.state, who, !!run.answersNow) : messageHint(run.state, lane ? who : undefined, run.answersNow, false));
+  const hint = said?.text ?? agentHint(run.state, lane ? who : undefined, !!run.answersNow);
   return (
     <form className="x-tcompose" onSubmit={(e) => (e.preventDefault(), void send())}>
       <div className="x-to">

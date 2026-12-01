@@ -260,7 +260,8 @@ describe('compile', () => {
 
   it('bakes compile params in and points target params at fb.sh config', () => {
     const { tree } = run();
-    const all = tree.files.filter((f) => f.path !== 'harness.json').map((f) => f.content).join('\n');
+    // the source (harness.json, and its copy dressed into the repo) keeps its placeholders
+    const all = tree.files.filter((f) => f.path !== 'harness.json' && f.path !== 'payload/flowbench/workflow.json').map((f) => f.content).join('\n');
     expect(all).not.toContain('{{max_task_hours}}');
     expect(all).not.toContain('{{test_command}}');
     expect(file(tree.files, 'payload/claude/skills/write-plan/SKILL.md').content).toContain('at most 2 hours each');
@@ -276,6 +277,10 @@ describe('compile', () => {
     const src = load('pad-like/workflow.json');
     const { tree } = run();
     expect(file(tree.files, 'harness.json').content).toBe(canonicalJson(withoutLayout(src)));
+    // the repo gets the same source, so the app's engine can walk any run there from the repo alone
+    const dressed = file(tree.files, 'payload/flowbench/workflow.json');
+    expect(dressed.content).toBe(canonicalJson(withoutLayout(src)));
+    expect(dressed.target).toBe('.flowbench/workflow.json');
     const lock = JSON.parse(file(tree.files, 'harness.lock.json').content) as Record<string, string>;
     expect(lock).toMatchObject({ name: 'ship', version: '0.1.0', sourceHash: tree.sourceHash, compilerVersion: '0.1.0', kitVersion: '0.0.0-stub' });
     expect(lock.treeHash).toBe(hashOf(tree.files.filter((f) => f.path !== 'harness.lock.json')));

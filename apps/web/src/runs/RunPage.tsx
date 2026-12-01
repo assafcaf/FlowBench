@@ -1,8 +1,9 @@
 /**
  * One run (`#/runs/<rid>`, design §4). Top to bottom: the header (state, branch, times, the
  * primary that follows the state: Stop while running, Resume when stopped; ⋯ Abandon…, Copy run
- * id), the needs-you cards pinned while open, then the run's workflow graph (design-2 §3: the
- * blocks wear their state; the selected one's facts under it), then Transcript · Files.
+ * id), then the workspace (docs/runs-workspace.md): the run's own graph, the steps with who works
+ * in each, the selection, its status. A run whose version is no longer kept here shows the needs-you
+ * cards, the step list, then Transcript · Files.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
@@ -20,12 +21,13 @@ import { RunGraph } from './RunGraph';
 import { DeleteDialog, RestartDialog } from './RunActions';
 import { UpdateDialog } from './RunUpdate';
 import { updateOffer } from './updateModel';
-import { useVersions } from '../store/versions';
+import { useVersions, versionOf } from '../store/versions';
+import { Workspace } from './Workspace';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
 import { Transcript, VOICE_EVENT } from './Transcript';
 import { OUT_WORD, pendingOf } from './outputs';
-import { settle, type RunWithVersion } from './graph';
+import { settle, workflowOf, type RunWithVersion } from './graph';
 import { useNow } from './useNow';
 import { closeView, loadView, useRuns } from './store';
 import { RUN_STATE, agoWord, between, clock, isFinished, size } from './words';
@@ -155,9 +157,11 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
     return () => window.removeEventListener(VOICE_EVENT, on);
   }, []);
   const [file, setFile] = useState<string | undefined>();
+  const [filesOpen, setFilesOpen] = useState(false);
   const [abandon, setAbandon] = useState<{ item?: NeedsItem } | null>(null);
   const [hist, setHist] = useState<'restart' | 'delete' | 'update' | undefined>();
-  const latest = useVersions()[0];
+  const versions = useVersions();
+  const latest = versions[0];
   const all = useRuns((s) => s.runs);
   const numOf = (r: string): string | undefined => {
     const n = all.find((x) => x.rid === r)?.n;
@@ -222,12 +226,15 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       ]}
     />
   );
+  // The workspace needs the run's version (its graph); without it the page keeps the step list.
+  const doc = run.version !== undefined ? versionOf(versions, run.version)?.doc : undefined;
+  const root = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const open = run.items.filter((i) => !i.answered && !i.expired);
   const last = !open.length ? run.items[0] : undefined;
   const lastEvent = view?.lastEventAt ?? run.lastEventAt;
 
   return (
-    <div className={`fb-mount fb-run${talk ? ' has-talk' : ''}`}>
+    <div className={`fb-mount fb-run${doc && root ? ' is-ws' : ''}${talk ? ' has-talk' : ''}`}>
       <PageHead
         line={
           <span className="fb-rmeta">
@@ -288,47 +295,76 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
             >
               <Icon name="chats" size={14} /> Talk{talks.length ? <span className="x-count"> · {talks.length}</span> : null}
             </Button>
+            {doc && root ? (
+              <Button title="Every file the run wrote, and the ones still to come" onClick={() => setFilesOpen(true)}>
+                <Icon name="folder" size={14} /> Files<span className="x-count"> · {run.files.length}</span>
+              </Button>
+            ) : null}
             {primary}
             {menu}
           </>
         }
       />
       {run.note && !open.length ? <p className="fb-rnote">{run.note}</p> : null}
-      {open.length || last ? (
-        <div className="fb-rneeds">
-          {/* One primary per view: only the first open card's advancing answer is primary. */}
-          {open.map((it, i) => (
-            <NeedsCard key={it.id} item={it} now={now} primary={i === 0} onFile={setFile} onAbandon={(item) => setAbandon({ item })} onTalk={talkAbout} />
-          ))}
-          {last ? <NeedsCard item={last} now={now} after={run.steps.find((r) => r.key === last.key)?.status} onFile={setFile} onAbandon={() => undefined} /> : null}
-        </div>
+      {doc && root ? (
+        <Workspace
+          doc={doc}
+          root={root}
+          run={run}
+          lines={view?.lines ?? []}
+          {...(view?.older ? { older: view.older } : {})}
+          {...(view?.earlier ? { earlier: view.earlier } : {})}
+          talks={talks}
+          now={now}
+          item={item}
+          onFile={setFile}
+          onAbandon={(it) => setAbandon({ item: it })}
+          onTalk={(o) => (o.item ? talkAbout(o.item) : setTalk((t) => ({ ...(o.tid ? { tid: o.tid } : {}), n: (t?.n ?? 0) + 1 })))}
+        />
+      ) : (
+        <>
+        {open.length || last ? (
+          <div className="fb-rneeds">
+            {/* One primary per view: only the first open card's advancing answer is primary. */}
+            {open.map((it, i) => (
+              <NeedsCard key={it.id} item={it} now={now} primary={i === 0} onFile={setFile} onAbandon={(item) => setAbandon({ item })} onTalk={talkAbout} />
+            ))}
+            {last ? <NeedsCard item={last} now={now} after={run.steps.find((r) => r.key === last.key)?.status} onFile={setFile} onAbandon={() => undefined} /> : null}
+          </div>
+        ) : null}
+        <RunGraph run={pinned} now={now} onFile={setFile} />
+        <Tabs
+          id="fb-run"
+          label="Run"
+          value={tab}
+          onChange={setTab}
+          items={[
+            { value: 'transcript', label: 'Transcript' },
+            { value: 'files', label: 'Files', count: run.files.length },
+          ]}
+        />
+        <TabPanel id="fb-run" value={tab} className="fb-rpanel">
+          {tab === 'transcript' ? (
+            <Transcript
+              lines={view?.lines ?? []}
+              lanes={run.lanes}
+              steps={run.steps}
+              run={run}
+              {...(run.copies ? { copies: run.copies } : {})}
+              {...(view?.older ? { older: view.older } : {})}
+              {...(view?.earlier ? { earlier: view.earlier } : {})}
+            />
+          ) : (
+            <Files files={run.files} steps={run.steps} onOpen={setFile} />
+          )}
+        </TabPanel>
+        </>
+      )}
+      {filesOpen ? (
+        <Dialog title="Files of this run" onClose={() => setFilesOpen(false)} actions={<Button onClick={() => setFilesOpen(false)}>Close</Button>}>
+          <Files files={run.files} steps={run.steps} onOpen={(f) => (setFilesOpen(false), setFile(f))} />
+        </Dialog>
       ) : null}
-      <RunGraph run={pinned} now={now} onFile={setFile} />
-      <Tabs
-        id="fb-run"
-        label="Run"
-        value={tab}
-        onChange={setTab}
-        items={[
-          { value: 'transcript', label: 'Transcript' },
-          { value: 'files', label: 'Files', count: run.files.length },
-        ]}
-      />
-      <TabPanel id="fb-run" value={tab} className="fb-rpanel">
-        {tab === 'transcript' ? (
-          <Transcript
-            lines={view?.lines ?? []}
-            lanes={run.lanes}
-            steps={run.steps}
-            run={run}
-            {...(run.copies ? { copies: run.copies } : {})}
-            {...(view?.older ? { older: view.older } : {})}
-            {...(view?.earlier ? { earlier: view.earlier } : {})}
-          />
-        ) : (
-          <Files files={run.files} steps={run.steps} onOpen={setFile} />
-        )}
-      </TabPanel>
       {file ? <FileViewer rid={rid} path={file} onOpen={setFile} onClose={() => setFile(undefined)} /> : null}
       {hist === 'update' && newer ? <UpdateDialog run={run} to={newer} onClose={() => setHist(undefined)} /> : null}
       {hist === 'restart' ? <RestartDialog run={run} onClose={() => setHist(undefined)} /> : null}

@@ -251,7 +251,7 @@ function Agents({ lines, names, onOpen }: { lines: TranscriptLine[]; names: Map<
 }
 
 /** The orchestrator's story: one section per step, the current one open; a header selects its block in the graph. */
-function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]; steps: StepRow[]; names: Map<string, string>; onOpen: (lane: string) => void }) {
+export function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]; steps: StepRow[]; names: Map<string, string>; onOpen: (lane: string) => void }) {
   const sections = story(lines, steps);
   const live = sections.findLastIndex((s) => {
     const st = steps.find((x) => x.key === s.key);
@@ -331,7 +331,7 @@ function Story({ lines, steps, names, onOpen }: { lines: TranscriptLine[]; steps
 }
 
 /** Whose transcript this is and its task: the agent and its step, a short task title, the full brief folded. */
-function TaskHead({ who, step, line }: { who: string; step?: string | undefined; line?: string | undefined }) {
+export function TaskHead({ who, step, line }: { who: string; step?: string | undefined; line?: string | undefined }) {
   const [open, setOpen] = useState(false);
   const t = line ? taskOf(line) : undefined;
   return (
@@ -489,7 +489,7 @@ export interface TranscriptProps {
 }
 
 /** The transcript frame: it scrolls by itself, follows the newest line at the bottom, reads earlier lines in at the top. */
-function Frame({ voice, lines, left, rid, children }: { voice: string; lines: TranscriptLine[]; left: number; rid?: string | undefined; children: ReactNode }) {
+export function Frame({ voice, lines, left, rid, children }: { voice: string; lines: TranscriptLine[]; left: number; rid?: string | undefined; children: ReactNode }) {
   const last = lines[lines.length - 1];
   const f = useFollow<HTMLDivElement>(`${lines.length}:${last?.text.length ?? 0}`, voice);
   const [reading, setReading] = useState(false);

@@ -54,12 +54,15 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
     return a ? ` (${a.name}: ${decap(oneLine(m.sub(a.description)))})` : '';
   };
 
+  /** A step run once per item reads its own item's files; any other reads every item's. */
+  const perItem = g.wf.connections.some((x) => x.to.step === s.id && x.kind === 'dispatch' && !!x.forEach);
+  const each = (path: string) => (!perItem && path.includes('{item}') ? `${code(path.replace(/\{item\}/g, '*'))} (one per item)` : code(path));
   const reads: string[] = [];
   for (const p of ports.inputs) {
     const conns = g.wf.connections.filter((x) => x.to.step === s.id && x.to.port === p.name);
     // the item of a fanned-out step comes with the prompt, not as a file
     if (conns.some((x) => x.kind === 'dispatch' && x.forEach)) continue;
-    const paths = m.inPaths(wf, s.id, p.name).map((r) => code(r.path));
+    const paths = [...new Set(m.inPaths(wf, s.id, p.name).map((r) => each(r.path)))];
     if (!paths.length) continue;
     reads.push(`- ${p.name}${what(p.artifact)}${p.required === false ? ', if there' : ''}: ${paths.join(', ')}`);
   }

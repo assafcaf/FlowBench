@@ -43,6 +43,11 @@ describe('no words of our own (docs/engine.md)', () => {
     expect(plan.brief.checks).toEqual([{ name: 'list-lint', script: 'list-lint', args: ['.work/runs/{run}/tasks.md'] }]);
     // a note-only output is written only when there is something to say: never required
     expect(plan.brief.outputs).toEqual(['.work/runs/{run}/tasks.md']);
+    // after a fan-out: the next step reads every item's file, an item its own
+    const review = steps.review as Extract<PlanStep, { kind: 'agent' }>;
+    expect(review.brief.text).toContain('`.work/runs/{run}/changes/*.diff` (one per item)');
+    const write = steps.write as Extract<PlanStep, { kind: 'agent' }>;
+    expect(write.brief.text).not.toContain('*');
   });
 
   it('the engine\'s agent files carry the definition only; the dressed ones keep the terminal protocol', () => {

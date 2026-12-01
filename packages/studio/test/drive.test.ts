@@ -136,12 +136,16 @@ function fakeAgent() {
 }
 
 const runIdOf = (prompt: string) => prompt.match(/Run (\S+)\./)![1]!;
-const until = async (f: () => boolean | Promise<boolean>, ms = 15_000) => {
-  for (let i = 0; i < ms / 20; i++) {
+/** Polls until f holds. fb.sh is slow on Windows CI (a bash start per call), so the budget is wide;
+ *  on a miss it says what the run shows. */
+let shown: () => Promise<unknown> = async () => undefined;
+const until = async (f: () => boolean | Promise<boolean>, ms = 120_000) => {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
     if (await f()) return;
-    await new Promise((r) => setTimeout(r, 20));
+    await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error('timed out');
+  throw new Error(`timed out; the run shows ${JSON.stringify(await shown().catch((e) => String(e)), null, 1).slice(0, 6000)}`);
 };
 
 async function launch(ag: ReturnType<typeof fakeAgent>) {
@@ -154,10 +158,15 @@ async function launch(ag: ReturnType<typeof fakeAgent>) {
   expect(p.ok).toBe(true);
   const r = await launcher.launch({ token: p.token, inputs: { request: 'A note about tea.' } });
   expect(r).toMatchObject({ ok: true });
-  return { runs, rid: (r as { rid: string }).rid, folder: d, events };
+  const rid = (r as { rid: string }).rid;
+  shown = async () => {
+    const v = await runs.view(rid);
+    return { state: v.run.state, note: v.run.note, items: v.run.items.map((i) => [i.kind, i.key ?? i.question, !!i.answered]), prompts: ag.prompts, lines: v.lines.slice(-12).map((l) => `${l.kind}: ${l.text}`) };
+  };
+  return { runs, rid, folder: d, events };
 }
 
-describe('the platform walks the run', { timeout: 90_000 }, () => {
+describe('the platform walks the run', { timeout: 300_000 }, () => {
   it('an agent asks: its own card, the answer goes word for word into its session; the gate is the person\'s; reject loops back', async () => {
     const ag = fakeAgent();
     const writeNote = (body: string) => async (t: Turn) => {

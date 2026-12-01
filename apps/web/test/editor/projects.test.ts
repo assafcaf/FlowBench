@@ -29,6 +29,17 @@ describe('projects', () => {
     expect(r.current).toBe('p1');
   });
 
+  it('marks a list born from empty storage as fresh (never sent over the server\'s), until a real change', async () => {
+    const { untouched } = await import('../../src/find/catalog');
+    expect(P.projects.getState().fresh).toBe(true);
+    expect(untouched()).toBe(true);
+    P.syncCurrentName(store.getState().doc);
+    expect(P.projects.getState().fresh).toBeUndefined();
+    expect(JSON.parse(mem.get(P.PROJECTS_KEY)!).fresh).toBeUndefined();
+    // Still the untouched sample by content (a profile from before the mark): not sent over a real list.
+    expect(untouched()).toBe(true);
+  });
+
   it('creates a blank project, opens it, and switches back without losing either file', () => {
     const id = P.createProject('Data pipeline');
     expect(P.projects.getState().current).toBe(id);

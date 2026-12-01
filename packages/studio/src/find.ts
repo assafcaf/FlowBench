@@ -3,7 +3,8 @@
  *
  *   GET  /__flowbench/claude/catalog  → {projects: [{id, name, version?, doc}], at}
  *        every project's workflows as the app last sent them, so MCP clients search the same ones
- *   PUT  /__flowbench/claude/catalog  body {projects}  the app sends it when a project changes
+ *   PUT  /__flowbench/claude/catalog  body {projects, fresh?}  the app sends it when a project changes;
+ *        a `fresh` list (a browser with empty storage: the untouched sample) never replaces one the server has (409)
  *   POST /__flowbench/claude/find     body {query, candidates: Digest[]} → {picks, none?, costUsd?}
  *        the agent's rerank: one tool-less turn of the configured agent over the candidates only
  *
@@ -143,8 +144,11 @@ export async function findRoute(base: string, url: string, req: IncomingMessage,
       if (req.method === 'GET') return json(res, 200, { ok: true, ...o.catalog.load() }), true;
       if (req.method !== 'PUT') return json(res, 405, { ok: false, error: 'GET or PUT.' }), true;
       crossSite(req);
-      const b = JSON.parse((await body()) || '{}') as { projects?: unknown };
+      const b = JSON.parse((await body()) || '{}') as { projects?: unknown; fresh?: unknown };
       if (!validProjects(b.projects)) return json(res, 400, { ok: false, error: `Send {projects: [{id, name, version?, doc}]}, at most ${MAX_PROJECTS}.` }), true;
+      // A browser with empty storage sends its sample (fresh): it never replaces a list someone made.
+      const had = o.catalog.load();
+      if (b.fresh === true && had.projects.length) return json(res, 409, { ok: false, kept: true, at: had.at, projects: had.projects.length, error: 'This browser has only the sample project; the server keeps the list it already has.' }), true;
       const c = o.catalog.save(b.projects);
       return json(res, 200, { ok: true, at: c.at, projects: c.projects.length }), true;
     }

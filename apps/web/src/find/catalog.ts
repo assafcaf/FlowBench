@@ -8,7 +8,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { entriesOf, type SearchEntry } from '@flowbench/core';
 import { editor } from '../store/editor';
 import { projectDoc, projects } from '../store/projects';
-import { versionsKey, type SavedVersion } from '../store/persist';
+import { exampleDoc, versionsKey, type SavedVersion } from '../store/persist';
 import { versions } from '../store/versions';
 import { claudeStatus } from '../claude/client';
 import { BASE, JSON_HEADERS } from '../server/http';
@@ -37,6 +37,17 @@ export function catalogPayload(): Array<{ id: string; name: string; version?: nu
   });
 }
 
+/** This browser holds only what it was born with: the sample project, never saved or changed (a
+ *  browser with empty storage). Its list must not replace the one the server keeps from a browser
+ *  someone works in; the server refuses it when it already has projects. Profiles made before the
+ *  `fresh` mark are recognised by content: one project, one version, the untouched sample. */
+export function untouched(): boolean {
+  const r = projects.getState();
+  if (r.fresh) return true;
+  if (r.items.length !== 1 || savedVersions(r.items[0].id).length > 1) return false;
+  return JSON.stringify(projectDoc(r.items[0].id)) === JSON.stringify(exampleDoc());
+}
+
 let timer: ReturnType<typeof setTimeout> | undefined;
 let last = '';
 /** Whether the local server is there (asked once: a static build has none, and a PUT would 404). */
@@ -44,11 +55,12 @@ let server: Promise<boolean> | undefined;
 async function push(): Promise<void> {
   server ??= claudeStatus().then((s) => s.available);
   if (!(await server)) return;
-  const body = JSON.stringify({ projects: catalogPayload() });
+  const body = JSON.stringify({ projects: catalogPayload(), ...(untouched() ? { fresh: true } : {}) });
   if (body === last) return;
   try {
     const r = await fetch(`${BASE}/catalog`, { method: 'PUT', headers: JSON_HEADERS, body });
-    if (r.ok) last = body;
+    // 409: the server kept its own list over this browser's untouched sample; asking again won't change that.
+    if (r.ok || r.status === 409) last = body;
   } catch {
     /* no local server (a static build): nothing to keep in step */
   }

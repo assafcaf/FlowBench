@@ -52,6 +52,15 @@ describe('catalog and find routes', () => {
     expect(catalogStore(TMP).load().projects[0]!.id).toBe('p1');
   });
 
+  it('never lets a browser with empty storage (its sample, fresh) replace the list it has', async () => {
+    const r = await call('PUT', '/catalog', { projects: [{ id: 'p1', name: 'sample', doc: pad }], fresh: true });
+    expect(r.status).toBe(409);
+    expect(r.json).toMatchObject({ ok: false, kept: true, projects: 1 });
+    expect(catalogStore(TMP).load().projects[0]!.version).toBe(3);
+    // Once someone works in that browser, its list is a real one again.
+    expect((await call('PUT', '/catalog', { projects: [{ id: 'p1', name: 'mine', doc: pad }] })).status).toBe(200);
+  });
+
   it('reranks the candidates only, and drops invented picks', async () => {
     const cands = entriesOf(pad, { prefix: 'p1/' }).map(digestOf);
     answer = 'Here: {"picks":[{"key":"p1/ship","why":"Has an approval gate."},{"key":"nope","why":"x"}]}';

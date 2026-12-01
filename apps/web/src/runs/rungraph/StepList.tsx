@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Icon, TypeIcon } from '../../ui/Icon';
 import { STEP } from '../../ui/types';
 import type { RunView, StepRow } from '../api';
-import { askTime, blockLanes, blockStates, blockTime, blockWord, defaultPick, progressWord, pulseOf, stepTime, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from '../graph';
+import { askTime, asksYou, blockLanes, blockStates, blockTime, blockWord, defaultPick, progressWord, pulseOf, stepTime, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from '../graph';
 import { BLOCK_STATE, stepWord } from '../words';
 import { judgedBy, phasesOf, retryWord, type ProgressStep } from '../progress';
 import { lanesOf, tallyWords, uncovered } from '../activity';
@@ -123,7 +123,7 @@ function StepLine({ wf, ps, states, run, depth, open, onToggle, pulse }: { wf: W
   const asks = askTime(run, step.kind === 'workflow' ? blockLanes(doc, wf, step.id, run) : lanes, now);
   const facts = [b.progress && b.state !== 'idle' ? progressWord(b.progress) : '', asks ?? time].filter(Boolean).join(' · ');
   // An agent of it asked you something: the step needs you (its glyph says so too).
-  const sw = asks && asks !== 'reply sent' && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
+  const sw = asksYou(asks) && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
   const hasMore = b.state !== 'idle' && b.rows.length > 0 && (step.kind === 'workflow' || lanes.length > 0 || items.length > 0 || !!own?.gate?.comment || outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).some((o) => o.state !== 'made'));
   const second = marks.length || retry || own?.gate || made.length || items.length > 1 || tally || b.state === 'stopped';
   return (

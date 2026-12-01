@@ -12,7 +12,7 @@ import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { useVersions, versionOf } from '../store/versions';
 import type { Lane, RunView, StepRow } from './api';
-import { askTime, badgeOf, blockLanes, blockOfKey, blockStates, blockTime, stepTime, blockWord, progressWord, pulseOf, workflowOf, type BlockRun, type BlockState, type RowWithOutputs, type RunWithVersion } from './graph';
+import { askTime, asksYou, badgeOf, blockLanes, blockOfKey, blockStates, blockTime, stepTime, blockWord, progressWord, pulseOf, workflowOf, type BlockRun, type BlockState, type RowWithOutputs, type RunWithVersion } from './graph';
 import { BLOCK_STATE, stepWord, triesWord } from './words';
 import { openPhases, phaseOfBlock, phasesOf, phaseShare, phaseState, type Phase } from './progress';
 import { activityBadge, lanesOf } from './activity';
@@ -191,7 +191,7 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
           states={states}
           asks={(p) => {
             const a = phaseState(p, states) === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined;
-            return !!a && a !== 'reply sent';
+            return asksYou(a);
           }}
         />
       ) : null}
@@ -201,7 +201,7 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
             const st0 = phaseState(p, states);
             // An agent in it asked you something: the heading says so, folded or not.
             const asks = st0 === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined;
-            const st: BlockState = asks && asks !== 'reply sent' ? 'needs-you' : st0;
+            const st: BlockState = asksYou(asks) ? 'needs-you' : st0;
             const w = BLOCK_STATE[st];
             const open = isOpen(p);
             const all: BlockRun = { state: st0, rows: p.steps.flatMap((s) => [s.step, ...s.checks]).flatMap((s) => states.get(s.id)?.rows ?? []) };

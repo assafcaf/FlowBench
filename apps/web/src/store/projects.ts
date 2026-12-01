@@ -24,6 +24,9 @@ export interface ProjectMeta {
 interface Registry {
   current: string;
   items: ProjectMeta[];
+  /** Made here because this browser's storage was empty: the sample, nothing anyone chose yet.
+   *  Cleared by the first real change (a save, a new, renamed, switched or deleted project). */
+  fresh?: boolean;
 }
 
 function storage(): Storage | undefined {
@@ -55,20 +58,20 @@ function loadRegistry(): Registry {
   const r = read<Registry>(PROJECTS_KEY);
   if (r && Array.isArray(r.items) && r.items.some((p) => p.id === r.current)) return r;
   const doc = loadDoc();
-  const first = { current: 'p1', items: [{ id: 'p1', name: doc.harness.name, updatedAt: Date.now() }] };
+  const first: Registry = { current: 'p1', items: [{ id: 'p1', name: doc.harness.name, updatedAt: Date.now() }], fresh: true };
   write(PROJECTS_KEY, first);
   return first;
 }
 
 export const projects = createStore<Registry & { refresh: () => void }>()((set) => ({
   ...loadRegistry(),
-  refresh: () => set(loadRegistry()),
+  refresh: () => set({ fresh: undefined, ...loadRegistry() }),
 }));
 export const useProjects = <T,>(sel: (r: Registry) => T): T => useStore(projects, sel);
 
 function saveRegistry(r: Registry) {
-  write(PROJECTS_KEY, r);
-  projects.setState({ current: r.current, items: r.items });
+  write(PROJECTS_KEY, { current: r.current, items: r.items });
+  projects.setState({ current: r.current, items: r.items, fresh: undefined });
 }
 
 /** Point the versions at a project (v1 = what it holds when first seen). */
@@ -92,6 +95,7 @@ export function projectDoc(id: string): WorkflowFile | undefined {
 export function syncCurrentName(doc: WorkflowFile): void {
   const r = projects.getState();
   const cur = r.items.find((p) => p.id === r.current);
+  if (cur && r.fresh) return saveRegistry({ current: r.current, items: r.items.map((p) => (p.id === r.current ? { ...p, name: doc.harness.name, updatedAt: Date.now() } : p)) });
   if (!cur || (cur.name === doc.harness.name && Date.now() - cur.updatedAt < 60_000)) return;
   saveRegistry({ current: r.current, items: r.items.map((p) => (p.id === r.current ? { ...p, name: doc.harness.name, updatedAt: Date.now() } : p)) });
 }

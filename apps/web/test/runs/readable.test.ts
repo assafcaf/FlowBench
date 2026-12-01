@@ -52,6 +52,9 @@ describe("the engine's milestone lines", () => {
     const shape = (x: typeof a) => x.map((s) => ({ key: s.key, entries: s.entries.map((e) => (e.t === 'gate' ? { t: e.t, ask: e.gate.ask, decision: e.gate.decision, answer: e.gate.answer?.text } : { t: e.t })) }));
     expect(shape(b)).toEqual(shape(a));
     expect(shape(b)[1]!.entries[0]).toMatchObject({ t: 'gate', decision: 'approve', answer: 'approve' });
+    // the engine marks a gate's start after its wait: still one section for the gate
+    const c = story([ms('wait', 'ship.approve-spec', ['gate', 'Build this spec?']), ms('step', 'ship.approve-spec', ['start']), you, ms('gate', 'ship.approve-spec', ['approve'])], S);
+    expect(c.map((x) => x.key)).toEqual(['ship.approve-spec']);
   });
 });
 

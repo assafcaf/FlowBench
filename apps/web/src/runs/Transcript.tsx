@@ -140,7 +140,7 @@ export function Lines({ lines, onOpen, names, steps }: { lines: TranscriptLine[]
                 {l.opens && names.has(l.opens) ? (
                   <button type="button" className="fb-link x-open" onClick={() => onOpen(l.opens!)} title={`Show what ${names.get(l.opens)} did`}>
                     <TypeIcon kind={{ entity: 'agent' }} size={14} />
-                    {names.get(l.opens)}: {l.text}
+                    {l.text.startsWith(`${names.get(l.opens)}: `) ? l.text : `${names.get(l.opens)}: ${l.text}`}
                   </button>
                 ) : (
                   l.text

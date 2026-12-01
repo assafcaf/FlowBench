@@ -411,19 +411,28 @@ export function lede(text: string): { first: string; more: boolean } {
  * ordered delivery, … (owns: src/hub/mailbox.js, test/mailbox.test.js)"): a short title, the
  * rest as its brief, and the files it owns.
  */
-export function taskOf(line: string): { title: string; brief?: string; owns: string[] } {
-  let t = line.trim().replace(/^[-*]\s+/, '');
+export function taskOf(line: string): { title: string; brief?: string; owns: string[]; cut?: boolean } {
+  // Older records kept only the first 160 characters of a long task: the page says so, and a file
+  // name cut short is no name.
+  const whole = line.trim();
+  const cutShort = whole.length >= 150 && whole.endsWith('…');
+  let t = whole.replace(/^[-*]\s+/, '').replace(/…$/, cutShort ? '' : '…');
   const owns: string[] = [];
   const m = /\s*\((?:owns|files?):\s*([^)]*)\)?\s*$/i.exec(t);
   if (m) {
-    owns.push(...m[1]!.split(/,\s*/).map((x) => x.trim().replace(/…$/, '')).filter(Boolean));
+    const names = m[1]!.split(/,\s*/).map((x) => x.trim().replace(/…$/, '')).filter(Boolean);
+    if (cutShort && !m[0].trim().endsWith(')')) names.pop();
+    owns.push(...names);
     t = t.slice(0, m.index).trim();
   }
-  if (t.length <= 72) return { title: t, owns };
+  const mark = cutShort ? { cut: true as const } : {};
+  if (t.length <= 72 && !cutShort) return { title: t, owns };
   // The title is the first clause: up to the first comma, semicolon or " with " past a few words.
   const cut = /(,|;| with | so that | that | to (?=\w+ \w+))/.exec(t.slice(16));
   const at = cut ? 16 + cut.index : -1;
-  if (at > 0 && at <= 72) return { title: t.slice(0, at).trim(), brief: t, owns };
+  const brief = cutShort ? `${t}…` : t;
+  if (at > 0 && at <= 72) return { title: t.slice(0, at).trim(), brief, owns, ...mark };
+  if (t.length <= 72) return { title: t, brief, owns, ...mark };
   const sp = t.lastIndexOf(' ', 72);
-  return { title: `${t.slice(0, sp > 40 ? sp : 72)}…`, brief: t, owns };
+  return { title: `${t.slice(0, sp > 40 ? sp : 72)}…`, brief, owns, ...mark };
 }

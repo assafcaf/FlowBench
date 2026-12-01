@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { runAcpTurn, type PermissionEvent } from '../acp.js';
 import type { AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
-import { oneLine } from './activity.js';
+import { askedLine, oneLine } from './activity.js';
 import { isOpen, itemId, sortItems } from './derive.js';
 import { parseReport, type AgentCall, type AgentEnd } from './drive.js';
 import { engineOf, laneOfKey } from './engine-io.js';
@@ -62,7 +62,7 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   const at = now();
   if (!lane || c.fresh) {
     if (lane) x.lanes.splice(x.lanes.indexOf(lane), 1);
-    lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(c.item !== undefined ? { title: oneLine(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
+    lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(c.item !== undefined ? { title: askedLine(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
     x.lanes.push(lane);
     line(rid, { kind: 'tool', text: `${c.agent}: ${c.step}${c.item !== undefined && /\.\d+$/.test(c.key) ? ` · ${c.key.split('.').pop()}` : ''}`, ok: true, tool: 'Agent', opens: a.lane });
   } else {

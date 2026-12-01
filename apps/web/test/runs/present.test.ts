@@ -94,3 +94,16 @@ describe('reading older records too', () => {
     expect(changedFiles([t('Write src/a.ts', 'edit'), t('Edit src/b.ts', 'edit', { paths: ['/r/src/b.ts'] })])).toEqual(['src/a.ts', '/r/src/b.ts']);
   });
 });
+
+describe('a task cut short in an older record', () => {
+  it('says so and leaves out a file name cut short', async () => {
+    const { taskOf } = await import('../../src/runs/readable');
+    const old = `T5: Add the TickChak source with a parser for its event pages, dates in Israel time, and fixtures from saved pages (owns: src/sources/tickchak.js, test/sources/tickchak…`;
+    const t = taskOf(old.padStart(150, ' '));
+    expect(t.cut).toBe(true);
+    expect(t.owns).toEqual(['src/sources/tickchak.js']);
+    const whole = taskOf('T1: Scaffold Node project and week logic with tests (owns: package.json, src/week.js)');
+    expect(whole.cut).toBeUndefined();
+    expect(whole.owns).toEqual(['package.json', 'src/week.js']);
+  });
+});

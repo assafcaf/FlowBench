@@ -379,6 +379,7 @@ export function TaskHead({ who, step, line }: { who: string; step?: string | und
       {t && open ? (
         <div className="x-brief">
           {t.brief ? <p>{t.brief}</p> : null}
+          {t.cut ? <p className="x-quiet">Only the start of this task was recorded.</p> : null}
           {t.owns.length ? (
             <p className="x-owns">
               Owns{' '}

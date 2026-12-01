@@ -13,7 +13,7 @@ import { copyState } from './copies';
 import { badgeOf, blockWord, pulseOf, summaryParts } from './graph';
 import { missingWord } from './outputs';
 import { BLOCK_STATE } from './words';
-import { foldLater, laneTree, tileWork, type Level, type Scope } from './workspace';
+import { foldLater, laneTree, tileWork, type Level, type Scope } from './workspaceModel';
 
 /** The container's width, for an SVG drawn in screen units. */
 export function useWidth(fallback: number): [RefObject<HTMLDivElement | null>, number] {

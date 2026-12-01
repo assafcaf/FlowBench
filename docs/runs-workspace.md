@@ -47,6 +47,6 @@ A run whose version is no longer kept in this browser keeps the earlier step lis
 
 ## Pure parts
 
-`apps/web/src/runs/workspace.ts` (tested in `apps/web/test/runs/workspace.test.ts`): `scopeAt`,
+`apps/web/src/runs/workspaceModel.ts` (tested in `apps/web/test/runs/workspace.test.ts`): `scopeAt`,
 `activePath`, `laneTree`, `foldSiblings`, `countWork`/`workWords`/`tileWork`/`levelWords`,
 `itemsOf`, `defaultStep`, `nextOf`, `foldLater`, `nameOf`.

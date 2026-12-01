@@ -42,7 +42,7 @@ import {
   type LaneNode,
   type Level,
   type Scope,
-} from './workspace';
+} from './workspaceModel';
 
 /** What the middle shows: the run's own voice, a step, or one agent in a step. */
 export type Sel = { voice: 'run' } | { step: Slug; lane?: string };

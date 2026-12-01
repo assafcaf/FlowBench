@@ -9,7 +9,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
 import { blockStates, workflowOf } from '../../src/runs/graph';
 import type { Lane, RunView, StepRow } from '../../src/runs/api';
-import { activePath, countWork, foldLater, foldSiblings, foldWord, laneTree, levelWords, nameOf, nextOf, scopeAt, tileWork, workWords } from '../../src/runs/workspace';
+import { activePath, countWork, foldLater, foldSiblings, foldWord, laneTree, levelWords, nameOf, nextOf, scopeAt, tileWork, workWords } from '../../src/runs/workspaceModel';
 
 const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
 const ship = workflowOf(doc, 'ship')!;

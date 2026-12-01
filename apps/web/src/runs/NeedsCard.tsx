@@ -9,7 +9,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, type ButtonKind } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
-import { answerItem, readRunFile, RunsError, type AnswerOption, type NeedsItem, type RunFile, type StepRow } from './api';
+import { ServerError } from '../server/http';
+import { useServerAction } from '../server/useServerAction';
+import { answerItem, readRunFile, type AnswerOption, type NeedsItem, type RunFile, type StepRow } from './api';
 import { FolderList } from './FileViewer';
 import { loadView, markAnswered } from './store';
 import { clock, duration } from './words';
@@ -150,8 +152,7 @@ export function NeedsCard({
 }) {
   const v = cardView(item, now, primary, after);
   const [comment, setComment] = useState('');
-  const [err, setErr] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
+  const { busy, err, setErr, run } = useServerAction();
   const field = useRef<HTMLTextAreaElement>(null);
 
   if (!v.open)
@@ -173,19 +174,17 @@ export function NeedsCard({
       field.current?.focus();
       return;
     }
-    setBusy(true);
     setErr(undefined);
-    try {
-      const c = comment.trim();
-      await answerItem(item.rid, { item: item.id, answer: a.id, ...(c ? { comment: c } : {}) });
-      markAnswered(item.id, { answer: a.id, label: a.label, ...(c ? { comment: c } : {}) });
-    } catch (e) {
-      setErr(e instanceof RunsError ? e.message : 'The answer did not reach the server.');
-      if (e instanceof RunsError && e.status === 400) field.current?.focus();
-    } finally {
-      setBusy(false);
-      void loadView(item.rid);
-    }
+    const c = comment.trim();
+    await run(
+      async () => {
+        await answerItem(item.rid, { item: item.id, answer: a.id, ...(c ? { comment: c } : {}) });
+        markAnswered(item.id, { answer: a.id, label: a.label, ...(c ? { comment: c } : {}) });
+      },
+      'The answer did not reach the server.',
+      (e) => e instanceof ServerError && e.status === 400 && field.current?.focus(),
+    );
+    void loadView(item.rid);
   };
 
   const kindOf = (b: CardView['buttons'][number]): ButtonKind | undefined => (b.primary ? 'primary' : b.danger ? 'danger' : undefined);

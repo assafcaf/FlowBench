@@ -15,7 +15,8 @@ import type { IconName } from '../ui/icons';
 import { runHref } from '../store/route';
 import { editor } from '../store/editor';
 import { Dialog } from './FileViewer';
-import { launch, planLaunch, RunsError, type CarryRow, type LaunchPlan, type LaunchStep, type RunSummary } from './api';
+import { errorText } from '../server/http';
+import { launch, planLaunch, type CarryRow, type LaunchPlan, type LaunchStep, type RunSummary } from './api';
 import { Confirm, StageRow, liveSteps, settingsMissing } from './RunDialog';
 import { runName } from './history';
 import { loadRuns, useRuns } from './store';
@@ -66,7 +67,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
         setPhase('plan');
       }
     } catch (e) {
-      if (n === asked.current) setNote(e instanceof RunsError ? e.message : 'Could not compare the versions.');
+      if (n === asked.current) setNote(errorText(e, 'Could not compare the versions.'));
     }
   };
   useEffect(() => {
@@ -100,7 +101,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
       setNote(a.steps?.some((s) => s.state === 'failed') ? undefined : a.error);
       setPhase('failed');
     } catch (e) {
-      setNote(e instanceof RunsError ? e.message : 'The run did not continue.');
+      setNote(errorText(e, 'The run did not continue.'));
       setPhase('failed');
     }
   };

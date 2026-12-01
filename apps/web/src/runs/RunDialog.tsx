@@ -22,7 +22,8 @@ import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { isStarted } from '../shell/wfTree';
 import { Dialog } from './FileViewer';
-import { addFolder, fixFolder, launch, newRepo, pickPlace, planLaunch, readFolders, removeFolder, RunsError, type LaunchPlan, type LaunchStage, type LaunchStep, type RunFolder, type StageState } from './api';
+import { errorText } from '../server/http';
+import { addFolder, fixFolder, launch, newRepo, pickPlace, planLaunch, readFolders, removeFolder, type LaunchPlan, type LaunchStage, type LaunchStep, type RunFolder, type StageState } from './api';
 import { loadRuns, probeRuns, useRuns } from './store';
 import './launch.css';
 
@@ -313,7 +314,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       setFixNote({ path: f.path, text });
       await reread(action === 'remove' ? path : f.path);
     } catch (e) {
-      setFixNote({ path: f.path, text: e instanceof RunsError ? e.message : 'That did not work.', error: true });
+      setFixNote({ path: f.path, text: errorText(e, 'That did not work.'), error: true });
     } finally {
       setFixing(undefined);
     }
@@ -330,7 +331,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
         setFixNote({ path: r.path, text: r.text ?? 'Added.' });
       }
     } catch (e) {
-      setAddNote({ text: e instanceof RunsError ? e.message : 'The folder could not be added.', error: true });
+      setAddNote({ text: errorText(e, 'The folder could not be added.'), error: true });
     } finally {
       setAdding(undefined);
     }
@@ -341,7 +342,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       const r = await pickPlace();
       if (r.path) setPlace(r.path);
     } catch (e) {
-      setCreating((c) => c && { ...c, error: e instanceof RunsError ? e.message : 'The folder picker did not open.' });
+      setCreating((c) => c && { ...c, error: errorText(e, 'The folder picker did not open.') });
     } finally {
       setAdding(undefined);
     }
@@ -357,7 +358,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       await reread(r.path);
       setFixNote({ path: r.path, text: r.text });
     } catch (e) {
-      setCreating({ ...creating, error: e instanceof RunsError ? e.message : 'The repository could not be made.' });
+      setCreating({ ...creating, error: errorText(e, 'The repository could not be made.') });
     } finally {
       setAdding(undefined);
     }
@@ -376,7 +377,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     } catch (e) {
       if (n !== asked.current) return;
       setPlan(undefined);
-      setNote(e instanceof RunsError ? e.message : 'The plan could not be made.');
+      setNote(errorText(e, 'The plan could not be made.'));
     } finally {
       if (n === asked.current) setPlanning(false);
     }
@@ -418,7 +419,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
       setNote(a.steps?.some((s) => s.state === 'failed') ? undefined : a.error);
       setPhase('failed');
     } catch (e) {
-      setNote(e instanceof RunsError ? e.message : 'The run did not start.');
+      setNote(errorText(e, 'The run did not start.'));
       setPhase('failed');
     }
   };

@@ -9,7 +9,9 @@ import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui
 import { Icon } from '../ui/Icon';
 import { editor } from '../store/editor';
 import { href, projectScope, runHref, runsHref } from '../store/route';
-import { abandonRun, answerItem, resumeRun, RunsError, stopRun, type NeedsItem, type RunView } from './api';
+import { errorText } from '../server/http';
+import { useServerAction } from '../server/useServerAction';
+import { abandonRun, answerItem, resumeRun, stopRun, type NeedsItem, type RunView } from './api';
 import { Dialog, FileViewer } from './FileViewer';
 import { NeedsCard, needDomId } from './NeedsCard';
 import { RunGraph } from './RunGraph';
@@ -31,7 +33,7 @@ import './runs.css';
 type Tab = 'transcript' | 'files';
 
 const toast = (t: string) => editor().getState().toast(t);
-const fail = (e: unknown, what: string) => toast(e instanceof RunsError ? e.message : what);
+const fail = (e: unknown, what: string) => toast(errorText(e, what));
 
 function Files({ files, steps, onOpen }: { files: RunView['files']; steps: RunView['steps']; onOpen: (p: string) => void }) {
   // Files the workflow promises that nobody wrote yet: ghosts under the written ones, with their step.
@@ -75,21 +77,15 @@ function Files({ files, steps, onOpen }: { files: RunView['files']; steps: RunVi
 /** Abandon…: ends the run for good, after a reason. From a halt it answers the halt. */
 function AbandonDialog({ rid, item, onClose }: { rid: string; item?: NeedsItem; onClose: () => void }) {
   const [reason, setReason] = useState('');
-  const [err, setErr] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
+  const { busy, err, setErr, run } = useServerAction();
   const go = async () => {
     if (!reason.trim()) return setErr('Say why you abandon it.');
-    setBusy(true);
-    try {
+    await run(async () => {
       if (item) await answerItem(rid, { item: item.id, answer: 'abandon', comment: reason.trim() });
       else await abandonRun(rid, reason.trim());
       onClose();
       void loadView(rid);
-    } catch (e) {
-      setErr(e instanceof RunsError ? e.message : 'The run was not abandoned.');
-    } finally {
-      setBusy(false);
-    }
+    }, 'The run was not abandoned.');
   };
   return (
     <Dialog

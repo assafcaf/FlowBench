@@ -64,7 +64,8 @@ function repo(): string {
   const d = join(TMP, `repo${++n}`);
   mkdirSync(d, { recursive: true });
   writeFileSync(join(d, 'README.md'), '# A repo\n');
-  sh(d, 'init', '-q', '-b', 'main');
+  sh(d, 'init', '-q');
+  sh(d, 'symbolic-ref', 'HEAD', 'refs/heads/main'); // git 2.23 has no init -b
   sh(d, 'config', 'user.name', 'Test');
   sh(d, 'config', 'user.email', 'test@local');
   sh(d, 'add', '-A');
@@ -162,7 +163,7 @@ async function launch(ag: ReturnType<typeof fakeAgent>) {
   const d = repo();
   const root = join(TMP, `root${++n}`);
   const events: RunEvent[] = [];
-  const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), connect: ag.connect, refreshMs: 1000, streams: new Set([(e: RunEvent) => events.push(e)]), recents: configStore(root), driver: 'engine' });
+  const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), connect: ag.connect, refreshMs: 1000, streams: new Set([(e: RunEvent) => events.push(e)]), recents: configStore(root) });
   const launcher = createLauncher(runs);
   const p = launcher.plan({ project: 'p1', workflow: 'main', version: 1, doc: MINI, folder: d });
   expect(p.ok).toBe(true);
@@ -226,7 +227,33 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     v = await runs.view(rid);
     // the run speaks for itself: no orchestrator turn ran, every prompt went to the writer
     expect(ag.prompts.every((p) => !/orchestrat/i.test(p.text))).toBe(true);
-    expect(v.lines.some((l) => l.kind === 'tool' && /fb\.sh gate \S+ main\.ok approve/.test(l.text))).toBe(true);
+    // its moves are milestone lines, never shell commands it did not run
+    expect(v.lines.some((l) => l.kind === 'milestone' && l.verb === 'gate' && l.key === 'main.ok' && l.fields?.[0] === 'approve')).toBe(true);
+    expect(v.lines.some((l) => /fb\.sh/.test(l.text))).toBe(false);
+    await runs.idle();
+  });
+
+  it('a run started without the app\'s dialog (MCP, POST /runs) is walked by the app from the workflow dressed into the repo', async () => {
+    const ag = fakeAgent();
+    const writeNote = async (t: Turn) => {
+      t.write(`.work/runs/${runIdOf(ag.prompts.find((p) => p.session === t.session)!.text)}/note.md`, 'Tea.\n');
+      await t.say('REPORT writer DONE');
+    };
+    ag.turns.push(writeNote, writeNote);
+    const { runs, rid, folder } = await launch(ag);
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    const g = (await runs.view(rid)).run.items.find((i) => i.kind === 'gate' && !i.answered)!;
+    await runs.answer(rid, g.id, 'approve');
+    await until(async () => (await runs.view(rid)).run.state === 'done');
+    // the dress put the workflow in the repo
+    expect(JSON.parse(readFileSync(join(folder, '.flowbench', 'workflow.json'), 'utf8'))).toMatchObject({ format: 'flowbench.workflow/v1', root: 'main' });
+
+    // what POST /runs does: a folder, a command and inputs, no definition
+    const rid2 = await runs.start(folder, 'mini', { request: 'Another note.' });
+    const v = await runs.view(rid2);
+    expect(v.run.driver).toBe('engine');
+    await until(async () => (await runs.view(rid2)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    expect(ag.prompts.every((p) => !/orchestrat/i.test(p.text))).toBe(true);
     await runs.idle();
   });
 

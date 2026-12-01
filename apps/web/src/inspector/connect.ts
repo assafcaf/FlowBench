@@ -7,7 +7,7 @@
  * inspector, the canvas and the CLI can never disagree.
  */
 import { workflowPorts, type EffectivePort } from '@flowbench/core';
-import type { Connection, ConnectionKind, Slug, Step, WorkflowFile } from '@flowbench/schema';
+import { CONNECTION_KINDS, PICKED_KINDS, type Connection, type ConnectionKind, type Slug, type Step, type WorkflowFile } from '@flowbench/schema';
 import { CTL_IN, CTL_OUT, IN, OUT, probeConnection } from '../canvas/connect';
 import { addConnection, portify, setConnectionKind, uniqueName, wfOf } from '../store/ops';
 
@@ -51,7 +51,7 @@ export const KIND_LINE: Record<ConnectionKind, string> = {
 export const KIND_WORD: Record<ConnectionKind, string> = { handoff: 'Hand-off', dispatch: 'Dispatch', message: 'Message', after: 'After', loop: 'Loop' };
 
 /** Kinds offered when a connection is made (a loop is inferred, never picked up front). */
-export const NEW_KINDS = ['handoff', 'dispatch', 'message', 'after'] as const;
+export const NEW_KINDS = PICKED_KINDS;
 
 const a = (w: string) => (/^[aeiou]/i.test(w) ? `an ${w}` : `a ${w}`);
 
@@ -170,8 +170,7 @@ export function switchOptions(doc: WorkflowFile, wfId: Slug, conn: Connection): 
   if (!w) return [];
   w.connections = w.connections.filter((c) => c.id !== conn.id);
   const hasPorts = !!conn.from.port && !!conn.to.port;
-  const all: ConnectionKind[] = ['handoff', 'dispatch', 'message', 'after', 'loop'];
-  return all.map((kind) => {
+  return CONNECTION_KINDS.map((kind) => {
     if (kind === conn.kind) return { kind, ok: true };
     if (kind === 'after') {
       const r = probe(d, wfId, { step: conn.from.step }, { step: conn.to.step }, 'after');

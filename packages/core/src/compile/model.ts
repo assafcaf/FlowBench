@@ -1,7 +1,8 @@
 /**
  * Normalised view of a valid WorkflowFile for the emitters (04-architecture §4 steps 2-7):
  * namespaced names, effective ports, artifact paths resolved across nested workflows, stages,
- * dispatch depth, loop reset sets, branch skips and fb.sh state keys. Pure.
+ * dispatch depth, loop reset sets and branch skips. Pure. Path templates are in paths.ts, fb.sh
+ * constants and state keys in fbsh.ts, text helpers in text/prose.ts.
  */
 import type {
   AgentDef,
@@ -37,9 +38,9 @@ import {
   type WorkflowGraph,
 } from '../graph/index.js';
 import { substituteParams } from '../text/index.js';
-
-export const FB = 'bash .flowbench/bin/fb.sh';
-export const FB_ALLOW = 'Bash(bash .flowbench/bin/fb.sh *)';
+import { escapeRe } from '../text/prose.js';
+import { keyOf } from './fbsh.js';
+import { copiesOut, inCopyDir } from './paths.js';
 
 const firstBy = <T extends { name: string }>(xs: T[]) => {
   const m = new Map<string, T>();
@@ -62,66 +63,6 @@ export const O = {
     ...(field ? { field } : {}),
   }),
 };
-
-/* ──────────────── scripts ──────────────── */
-
-const EXT = { bash: 'sh', python3: 'py', node: 'mjs' } as const;
-const SHEBANG = { bash: '#!/usr/bin/env bash', python3: '#!/usr/bin/env python3', node: '#!/usr/bin/env node' } as const;
-
-export const scriptFile = (s: ScriptDef) => `.flowbench/scripts/${s.name}.${EXT[s.runtime]}`;
-export const shebang = (s: ScriptDef) => SHEBANG[s.runtime];
-/** Agents in a worktree read their branch name with this (fb.sh integrate needs it). */
-export const BRANCH_CMD = 'git branch --show-current';
-export const BRANCH_ALLOW = `Bash(${BRANCH_CMD})`;
-/** A worktree agent sent back after a conflict merges its earlier branch into its new one. */
-export const MERGE_ALLOW = 'Bash(git merge *)';
-/** fb.sh runs only the harness's own files (it checks them against the lock), and no agent may
- *  edit them: an edited script run through the allowlisted fb.sh would bypass every deny rule. */
-export const HARNESS_DENY = ['Edit(.flowbench/**)', 'Write(.flowbench/**)'];
-/** How often an item whose branch conflicts at integrate goes back to its owner. */
-export const MERGE_TRIES = 2;
-
-/* ──────────────── path rendering ──────────────── */
-
-/** Internal path templates keep `{run}`, `{item}`, `{attempt}`; render for each reader. */
-export const forOrchestrator = (p: string) => p.replace(/\{run\}/g, '$RUN').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>').replace(/\{copy\}/g, '<copy>');
-export const forAgent = (p: string) => p.replace(/\{run\}/g, '<run>').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>').replace(/\{copy\}/g, '<copy>');
-
-/** The folder of one copy's run files, under the run folder (docs/runs-copies.md). */
-export const COPY_DIR = 'copies/{copy}/';
-
-/** A run-folder path in a copy's own folder (`.work/runs/{run}/x.md` → `.work/runs/{run}/copies/{copy}/x.md`); other paths as they are. */
-export const inCopyDir = (p: string): string => {
-  const rel = relRun(p);
-  return rel === undefined || rel.startsWith(COPY_DIR) ? p : p.slice(0, p.length - rel.length) + COPY_DIR + rel;
-};
-
-/** The merged file of a path in a copy's folder: the same path without the copy's folder. */
-export const outOfCopyDir = (p: string): string => p.replace(`/${COPY_DIR}`, '/');
-
-/** A copy's path that `fb.sh gather` merges: one file per copy (not one per item or per try, which stay in each copy's folder). */
-export const gathered = (rel: string): boolean => rel.startsWith(COPY_DIR) && !/\{item\}|\{attempt\}/.test(rel);
-
-/** What a dispatched workflow block outputs for a path its copies wrote: the merged file, or
- *  (per item or per try) the files in every copy's folder (`copies/<every copy>/…`). `inCopy`: the block
- *  itself runs in a copy, whose copies are `<copy>-<n>`. */
-export function copiesOut(p: string, inCopy: boolean): string {
-  const rel = relRun(p);
-  if (rel === undefined || !rel.startsWith(COPY_DIR)) return p;
-  if (gathered(rel)) return inCopy ? inCopyDir(outOfCopyDir(p)) : outOfCopyDir(p);
-  return p.replace(`/${COPY_DIR}`, inCopy ? '/copies/{copy}-*/' : '/copies/*/');
-}
-
-/** A path under the run folder, relative to it (`fb.sh put|path|--stdout|--feedback-from`). */
-export const relRun = (p: string): string | undefined => {
-  const m = /^(?:\.\/)?\.work\/runs\/\{run\}\/(.+)$/.exec(p);
-  return m ? m[1] : undefined;
-};
-
-/** fb.sh state key of a step or loop: `<workflow>.<id>` (slugs never hold a dot). */
-export const keyOf = (wf: Slug, id: Slug) => `${wf}.${id}`;
-
-export const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* ──────────────── model ──────────────── */
 
@@ -627,12 +568,4 @@ export class Model {
   }
 }
 
-export const decap = (s: string) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
-export const endDot = (s: string) => (/[.!?]$/.test(s.trim()) ? s.trim() : s.trim() + '.');
-export const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\n+/g, ' ');
-export const oneLine = (s: string) => s.replace(/\s*\n\s*/g, ' ').trim();
-
-/** The line prose gets for a target param it uses: where to read it, and whether it may be empty. */
-export const paramLine = (p: { name: string; description: string; optional?: boolean }): string =>
-  `\`${p.name}\` differs per repository (${decap(oneLine(p.description))}): print it with \`${FB} config ${p.name}\`.${p.optional ? ' It may be empty in a repository: then there is nothing to do for it.' : ''}`;
 export { CHECK_FAIL, CHECK_IN, CHECK_PASS };

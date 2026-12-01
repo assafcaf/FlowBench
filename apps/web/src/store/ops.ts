@@ -3,15 +3,10 @@
  * it a fresh clone), so they compose inside one `edit()` and one undo step.
  */
 import type {
-  AgentDef,
-  ArtifactType,
   Connection,
-  PluginDef,
   Port,
   PortName,
   RuleDef,
-  ScriptDef,
-  SkillDef,
   Slug,
   Step,
   StepKind,
@@ -19,41 +14,31 @@ import type {
   Workflow,
   WorkflowFile,
 } from '@flowbench/schema';
-import { workflowPorts } from '@flowbench/core';
-import { COLLECTION, type EntityKind } from '../ui/types';
+import {
+  addWorkflow as addCoreWorkflow,
+  blankStep,
+  entitiesOf,
+  nestedPorts,
+  findEntity,
+  portify,
+  removeEntity,
+  removeStep as removeBlock,
+  renameEntity,
+  syncWorkflowPorts as syncPorts,
+  slugify,
+  titleCase,
+  uniqueName,
+  usagesOf,
+  workflowPorts,
+  workflowPortsStale,
+  type LibraryEntity,
+  type Usage,
+} from '@flowbench/core';
+import type { EntityKind } from '../ui/types';
 
-/* ───────── names ───────── */
+/* ───────── names (core's edit model; re-exported for the app's callers) ───────── */
 
-/** Turn any text into a slug (lower-case letters, digits, dashes; starts with a letter). */
-export function slugify(text: string, fallback = 'item'): string {
-  let s = text
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  if (!/^[a-z]/.test(s)) s = s ? `${fallback}-${s}` : fallback;
-  return s.slice(0, 48).replace(/-+$/, '');
-}
-
-/** Turn any text into a port name (lower-case letters, digits, underscores). */
-export function portify(text: string, fallback = 'port'): string {
-  let s = text
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  if (!/^[a-z]/.test(s)) s = s ? `${fallback}_${s}` : fallback;
-  return s.slice(0, 32);
-}
-
-export function uniqueName(base: string, taken: Iterable<string>, sep = '-'): string {
-  const set = new Set(taken);
-  if (!set.has(base)) return base;
-  for (let i = 2; ; i++) {
-    const cand = `${base}${sep}${i}`;
-    if (!set.has(cand)) return cand;
-  }
-}
+export { portify, slugify, titleCase, uniqueName };
 
 /* ───────── lookups ───────── */
 
@@ -65,15 +50,11 @@ export function stepOf(doc: WorkflowFile, wf: Slug, id: Slug): Step | undefined 
   return wfOf(doc, wf)?.steps.find((s) => s.id === id);
 }
 
-export type AnyEntity = AgentDef | SkillDef | RuleDef | ArtifactType | ScriptDef | PluginDef;
-
-export function entitiesOf(doc: WorkflowFile, kind: EntityKind): AnyEntity[] {
-  // `plugins` is optional in the file (absent = none), the other collections are always there.
-  return (doc.library[COLLECTION[kind]] ?? []) as AnyEntity[];
-}
+export type AnyEntity = LibraryEntity;
+export { entitiesOf, renameEntity, removeEntity, usagesOf, type Usage };
 
 export function entityOf(doc: WorkflowFile, kind: EntityKind, name: Slug): AnyEntity | undefined {
-  return entitiesOf(doc, kind).find((e) => e.name === name);
+  return findEntity(doc, kind, name);
 }
 
 /** Text shown as an entity's one-line description. */
@@ -167,30 +148,7 @@ export function addStep(doc: WorkflowFile, wfId: Slug, kind: StepKind, opts: New
     (kind === 'agent' && opts.agent ? titleCase(opts.agent) : kind === 'workflow' && opts.workflow ? wfOf(doc, opts.workflow)?.name : undefined) ??
     DEFAULT_NAME[kind];
   const id = uniqueName(slugify(name, kind), wf.steps.map((s) => s.id));
-  let step: Step;
-  switch (kind) {
-    case 'trigger':
-      step = { id, kind, name, on: wfId === doc.root ? 'manual' : 'called', outputs: [] };
-      break;
-    case 'agent':
-      step = { id, kind, name, agent: opts.agent ?? '', task: '', inputs: [], outputs: [] };
-      break;
-    case 'script':
-      step = { id, kind, name, script: opts.script ?? '', inputs: [], outputs: [] };
-      break;
-    case 'check':
-      step = { id, kind, name, script: opts.script ?? '' };
-      break;
-    case 'gate':
-      step = { id, kind, name, question: 'Go ahead?', inputs: [] };
-      break;
-    case 'workflow':
-      step = { id, kind, name, workflow: opts.workflow ?? '' };
-      break;
-    case 'end':
-      step = { id, kind, name, inputs: [] };
-      break;
-  }
+  const step = blankStep(kind, id, name, { root: wfId === doc.root, ...(opts.agent ? { agent: opts.agent } : {}), ...(opts.script ? { script: opts.script } : {}), ...(opts.workflow ? { workflow: opts.workflow } : {}) });
   if (kind !== 'workflow' && kind !== 'check') {
     const ports = portsFromUse(doc, kind, opts.agent ?? opts.script) ?? defaultPorts(kind);
     if (ports.inputs && 'inputs' in step) step.inputs = ports.inputs;
@@ -202,11 +160,6 @@ export function addStep(doc: WorkflowFile, wfId: Slug, kind: StepKind, opts: New
   return id;
 }
 
-export function titleCase(slug: string): string {
-  const s = slug.replace(/[-_]+/g, ' ').trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
 export function setPosition(wf: Workflow, id: Slug, p: { x: number; y: number }): void {
   wf.layout ??= { positions: {} };
   wf.layout.positions[id] = { x: Math.round(p.x), y: Math.round(p.y) };
@@ -215,67 +168,25 @@ export function setPosition(wf: Workflow, id: Slug, p: { x: number; y: number })
 /** Removes a block, every connection touching it and every reference to it in this workflow. */
 export function removeStep(doc: WorkflowFile, wfId: Slug, id: Slug): void {
   const wf = wfOf(doc, wfId);
-  if (!wf) return;
-  wf.steps = wf.steps.filter((s) => s.id !== id);
-  const gone = new Set(wf.connections.filter((c) => c.from.step === id || c.to.step === id).map((c) => c.id));
-  wf.connections = wf.connections.filter((c) => !gone.has(c.id));
-  for (const c of wf.connections) if (c.onExhausted === id) delete c.onExhausted;
-  for (const s of wf.steps) {
-    if (s.kind !== 'agent') continue;
-    if (s.peers) s.peers = s.peers.filter((p) => p !== id);
-    for (const d of s.doneWhen ?? []) if (d.judgedBy === id) delete d.judgedBy;
-  }
-  if (wf.layout) delete wf.layout.positions[id];
+  if (wf) removeBlock(wf, id);
 }
 
-/** Ports a Workflow block must have: the nested `called` trigger's outputs and End inputs. */
-export function nestedPorts(doc: WorkflowFile, nestedId: Slug): { inputs: Port[]; outputs: Port[] } | undefined {
-  const nested = wfOf(doc, nestedId);
-  if (!nested) return undefined;
-  const trigger = nested.steps.find((s) => s.kind === 'trigger');
-  const inputs = (trigger?.outputs ?? []).map((p) => ({ name: p.name, ...(p.artifact ? { artifact: p.artifact } : {}) }));
-  const outputs: Port[] = [];
-  for (const s of nested.steps) {
-    if (s.kind !== 'end') continue;
-    for (const p of s.inputs ?? []) if (!outputs.some((o) => o.name === p.name)) outputs.push({ name: p.name, ...(p.artifact ? { artifact: p.artifact } : {}) });
-  }
-  return { inputs, outputs };
-}
+export { nestedPorts, workflowPortsStale };
 
+/** Sets a Workflow block's ports from its nested workflow. */
 export function syncWorkflowPorts(doc: WorkflowFile, wfId: Slug, id: Slug): void {
-  const s = stepOf(doc, wfId, id);
-  if (!s || s.kind !== 'workflow') return;
-  const ports = nestedPorts(doc, s.workflow);
-  if (!ports) return;
-  s.inputs = ports.inputs;
-  s.outputs = ports.outputs;
+  syncPorts(doc, stepOf(doc, wfId, id));
 }
 
-/** True when a Workflow block's ports differ from what its nested workflow defines. */
-export function workflowPortsStale(doc: WorkflowFile, s: Step): boolean {
-  if (s.kind !== 'workflow') return false;
-  const want = nestedPorts(doc, s.workflow);
-  if (!want) return false;
-  const key = (ps: Port[] | undefined) => JSON.stringify((ps ?? []).map((p) => [p.name, p.artifact ?? '']));
-  return key(want.inputs) !== key(s.inputs) || key(want.outputs) !== key(s.outputs);
-}
+/** The layout a new workflow opens with: Trigger left, End to its right. */
+export const newLayout = (): NonNullable<Workflow['layout']> => ({ positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } });
 
-/** Creates a workflow with a Trigger and an End; returns its id. A sub-workflow (the default)
- *  starts at a "called" Trigger and runs as a block; a started one gets a slash command. */
+/** Creates a workflow (core's one new-workflow shape) and returns its id. A sub-workflow (the
+ *  default) starts at a "called" Trigger and runs as a block; a started one gets a slash command
+ *  and hands the request to its End, so a block put on that wire is wired at once. */
 export function addWorkflow(doc: WorkflowFile, name: string, started = false): Slug {
-  const id = uniqueName(slugify(name, 'flow'), doc.workflows.map((w) => w.id));
-  const taken = doc.workflows.flatMap((w) => w.steps.flatMap((s) => (s.kind === 'trigger' && s.on !== 'called' ? [s.command ?? s.id] : [])));
-  doc.workflows.push({
-    id,
-    name,
-    description: '',
-    steps: [
-      started ? { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: uniqueName(id, taken), outputs: [] } : { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
-      { id: 'done', kind: 'end', name: 'Done', inputs: [] },
-    ],
-    connections: [{ id: 'start-done', kind: 'after', from: { step: 'start' }, to: { step: 'done' } }],
-    layout: { positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } },
-  });
+  const id = addCoreWorkflow(doc, { name, started });
+  wfOf(doc, id)!.layout = newLayout();
   return id;
 }
 
@@ -551,110 +462,6 @@ export function newEntity(doc: WorkflowFile, kind: EntityKind): Slug {
       break;
   }
   return name;
-}
-
-export function removeEntity(doc: WorkflowFile, kind: EntityKind, name: Slug): void {
-  const key = COLLECTION[kind];
-  const rest = entitiesOf(doc, kind).filter((e) => e.name !== name);
-  // No plugins left: drop the key, so the file is what it was before plugins.
-  if (kind === 'plugin' && !rest.length) delete doc.library.plugins;
-  else (doc.library as unknown as Record<string, AnyEntity[]>)[key] = rest;
-}
-
-const swap = (list: Slug[] | undefined, from: Slug, to: Slug): Slug[] | undefined => list?.map((x) => (x === from ? to : x));
-
-/** Renames a Library entity and every reference to it, so a rename never breaks the file. */
-export function renameEntity(doc: WorkflowFile, kind: EntityKind, from: Slug, to: Slug): void {
-  if (from === to) return;
-  const e = entityOf(doc, kind, from);
-  if (!e) return;
-  e.name = to;
-  const L = doc.library;
-  const steps = doc.workflows.flatMap((w) => w.steps);
-  switch (kind) {
-    case 'agent':
-      for (const s of steps) if (s.kind === 'agent' && s.agent === from) s.agent = to;
-      for (const r of L.rules) if (Array.isArray(r.appliesTo)) r.appliesTo = r.appliesTo.map((x) => (x === from ? to : x));
-      break;
-    case 'skill':
-      for (const a of L.agents) if (a.skills) a.skills = swap(a.skills, from, to);
-      for (const s of steps) if (s.kind === 'agent' && s.skills) s.skills = swap(s.skills, from, to);
-      break;
-    case 'rule':
-      for (const a of L.agents) if (a.rules) a.rules = swap(a.rules, from, to);
-      for (const s of steps) if (s.kind === 'agent' && s.rules) s.rules = swap(s.rules, from, to);
-      break;
-    case 'artifact':
-      for (const s of steps) {
-        for (const p of [...(s.inputs ?? []), ...(s.outputs ?? [])]) if (p.artifact === from) p.artifact = to;
-        if (s.reads) s.reads = swap(s.reads, from, to);
-      }
-      break;
-    case 'script':
-      for (const s of steps) if ((s.kind === 'script' || s.kind === 'check') && s.script === from) s.script = to;
-      for (const a of L.agents) for (const h of a.hooks ?? []) if (h.script === from) h.script = to;
-      for (const r of L.rules) if (r.check === from) r.check = to;
-      for (const a of L.artifacts) if (a.validator === from) a.validator = to;
-      break;
-    case 'plugin':
-      for (const a of L.agents) if (a.plugins) a.plugins = swap(a.plugins, from, to);
-      break;
-  }
-}
-
-/* ───────── usage ───────── */
-
-export interface Usage {
-  workflow: Slug;
-  workflowName: string;
-  step: Slug;
-  stepName: string;
-  kind: StepKind;
-  /** How the block uses it: "agent", "skill", "via agent planner", "input plan"… */
-  via: string;
-}
-
-/** Blocks that use an entity, directly or through their agent. */
-export function usagesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): Usage[] {
-  const out: Usage[] = [];
-  const agent = (n: Slug) => doc.library.agents.find((a) => a.name === n);
-  for (const w of doc.workflows) {
-    for (const s of w.steps) {
-      const push = (via: string) => out.push({ workflow: w.id, workflowName: w.name, step: s.id, stepName: s.name, kind: s.kind, via });
-      switch (kind) {
-        case 'agent':
-          if (s.kind === 'agent' && s.agent === name) push('runs it');
-          break;
-        case 'skill':
-        case 'rule': {
-          if (s.kind !== 'agent') break;
-          const own = kind === 'skill' ? s.skills : s.rules;
-          const a = agent(s.agent);
-          const viaAgent = kind === 'skill' ? a?.skills : a?.rules;
-          const star = kind === 'rule' && doc.library.rules.find((r) => r.name === name)?.appliesTo;
-          if (own?.includes(name)) push('added here');
-          else if (viaAgent?.includes(name)) push(`through ${s.agent}`);
-          else if (star === '*' || (Array.isArray(star) && star.includes(s.agent))) push('applies to every agent');
-          break;
-        }
-        case 'artifact': {
-          const ins = (s.inputs ?? []).filter((p) => p.artifact === name).map((p) => p.name);
-          const outs = (s.outputs ?? []).filter((p) => p.artifact === name).map((p) => p.name);
-          if (outs.length) push(`writes ${outs.join(', ')}`);
-          else if (ins.length) push(`reads ${ins.join(', ')}`);
-          else if (s.reads?.includes(name)) push('context');
-          break;
-        }
-        case 'script':
-          if ((s.kind === 'script' || s.kind === 'check') && s.script === name) push('runs it');
-          break;
-        case 'plugin':
-          if (s.kind === 'agent' && agent(s.agent)?.plugins?.includes(name)) push(`through ${s.agent}`);
-          break;
-      }
-    }
-  }
-  return out;
 }
 
 /* ───────── workflows in a project ───────── */

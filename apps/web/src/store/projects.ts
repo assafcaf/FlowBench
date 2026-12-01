@@ -8,7 +8,8 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { editor } from './editor';
 import { dropHistory, ensureHistory, loadDoc, loadVersions, setVersionScope } from './persist';
-import { slugify, uniqueName } from './ops';
+import { newWorkflow } from '@flowbench/core';
+import { newLayout, slugify, uniqueName } from './ops';
 import { versions } from './versions';
 import type { Route } from './route';
 
@@ -95,28 +96,19 @@ export function syncCurrentName(doc: WorkflowFile): void {
   saveRegistry({ current: r.current, items: r.items.map((p) => (p.id === r.current ? { ...p, name: doc.harness.name, updatedAt: Date.now() } : p)) });
 }
 
-/** An empty project: a harness, an empty Library, one workflow with a Trigger and an End. */
+/** An empty project: a harness, an empty Library, one workflow people start (core's new-workflow
+ *  shape: Trigger → End, handing on the request). */
 export function blankProject(name: string): WorkflowFile {
   const slug = slugify(name, 'project');
-  return {
+  const doc: WorkflowFile = {
     format: 'flowbench.workflow/v1',
     harness: { name: slug, version: '0.1.0', description: '' },
     library: { agents: [], skills: [], rules: [], artifacts: [], scripts: [] },
-    workflows: [
-      {
-        id: 'main',
-        name: 'Main',
-        description: '',
-        steps: [
-          { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: slug, outputs: [] },
-          { id: 'done', kind: 'end', name: 'Done', inputs: [] },
-        ],
-        connections: [{ id: 'start-done', kind: 'after', from: { step: 'start' }, to: { step: 'done' } }],
-        layout: { positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } },
-      },
-    ],
+    workflows: [],
     root: 'main',
   };
+  doc.workflows.push({ ...newWorkflow(doc, { id: 'main', name: 'Main', started: true, command: slug }), layout: newLayout() });
+  return doc;
 }
 
 const refuseWhileDraft = (): boolean => {

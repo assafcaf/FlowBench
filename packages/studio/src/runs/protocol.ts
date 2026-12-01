@@ -10,12 +10,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { compile, resolveTargets, targetOf } from '@flowbench/core';
+import { compile, COMPILER_VERSION, DRESSED_WORKFLOW, resolveTargets, targetOf } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { runDirOf } from './fb.js';
 
-/** The compiler version the app compiles with (written into each harness). */
-export const COMPILER_VERSION = '0.1.0';
+/** The compiler version the app compiles with (written into each harness): core's. */
+export { COMPILER_VERSION };
 
 /** The pinned definition, in the run folder. */
 export const DEFINITION = 'definition.json';
@@ -35,6 +35,15 @@ export function pinDefinition(mainCheckout: string, runId: string, definition: u
 export function pinnedDefinition(mainCheckout: string, runId: string): unknown {
   try {
     return JSON.parse(readFileSync(join(runDirOf(mainCheckout, runId), DEFINITION), 'utf8')) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The workflow dressed into a checkout (`.flowbench/workflow.json`; repos dressed before it have none), or undefined. */
+export function dressedDefinition(checkout: string): unknown {
+  try {
+    return JSON.parse(readFileSync(join(checkout, DRESSED_WORKFLOW), 'utf8')) as unknown;
   } catch {
     return undefined;
   }

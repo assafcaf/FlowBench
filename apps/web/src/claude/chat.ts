@@ -9,6 +9,7 @@
  * in the workspace change, a git pull, closing the tab) keeps the conversation, and the next
  * message resumes the same agent session (when the agent, model and instructions are unchanged). The store itself also survives hot updates.
  */
+import { KEYS, readText, writeText } from '../storage';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { currentWorkflow, editor, type EditorState } from '../store/editor';
@@ -83,8 +84,8 @@ export interface ChatState {
   reset: () => Promise<void>;
 }
 
-const OPEN_KEY = 'flowbench.claude';
-const FULL_KEY = 'flowbench.claude.full';
+const OPEN_KEY = KEYS.assistantOpen;
+const FULL_KEY = KEYS.assistantFull;
 
 const READS = new Set(['Read', 'Glob', 'Grep']);
 const LOOKS = new Set(['describe', 'validate', 'list_library', 'list_examples', 'get_example', 'get_schema', 'compile_preview', 'explain_rule', 'diff']);
@@ -118,20 +119,8 @@ export function toolSummary(tools: ToolLine[]): string {
   return parts.join(' · ') || plural(tools.length, 'tool call');
 }
 
-const pref = (key: string): string | null => {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-};
-const setPref = (key: string, v: string) => {
-  try {
-    localStorage.setItem(key, v);
-  } catch {
-    /* a preference */
-  }
-};
+const pref = readText;
+const setPref = writeText;
 
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 const titleOf = (messages: ChatMessage[]) => (messages.find((m) => m.role === 'you')?.text ?? 'New chat').replace(/\s+/g, ' ').slice(0, 80);

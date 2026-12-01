@@ -33,6 +33,7 @@
   "payload/flowbench/scripts/run-tests.sh": [{"from":1,"to":1,"origin":{"kind":"script","id":"run-tests","field":"runtime"}},{"from":2,"to":9,"origin":{"kind":"script","id":"run-tests","field":"body"}}],
   "payload/flowbench/scripts/spec-lint.mjs": [{"from":1,"to":1,"origin":{"kind":"script","id":"spec-lint","field":"runtime"}},{"from":2,"to":20,"origin":{"kind":"script","id":"spec-lint","field":"body"}}],
   "payload/flowbench/targets/codex/launch.sh": [{"from":1,"to":9,"origin":{"kind":"compiler","id":"","field":"launcher-codex"}},{"from":10,"to":10,"origin":{"kind":"agent","id":"spec-writer"}},{"from":11,"to":11,"origin":{"kind":"agent","id":"planner"}},{"from":12,"to":12,"origin":{"kind":"agent","id":"test-designer"}},{"from":13,"to":13,"origin":{"kind":"agent","id":"owner"}},{"from":14,"to":41,"origin":{"kind":"compiler","id":"","field":"launcher-codex"}}],
+  "payload/flowbench/workflow.json": [{"from":1,"to":788,"origin":{"kind":"harness","id":"","field":"source"}}],
   "payload/gitattributes.lines": [{"from":1,"to":3,"origin":{"kind":"compiler","id":"","field":"gitattributes"}}],
   "payload/gitignore.lines": [{"from":1,"to":3,"origin":{"kind":"compiler","id":"","field":"gitignore"}}]
 }

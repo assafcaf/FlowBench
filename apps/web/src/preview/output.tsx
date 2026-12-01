@@ -6,10 +6,10 @@
  *   the short tree hash, the same on every output screen, the zip and the branch.
  */
 import type { FileTree, WorkflowFile } from '@flowbench/schema';
-import { useState } from 'react';
 import { editor, useEditor } from '../store/editor';
 import { useVersions } from '../store/versions';
 import { Icon } from '../ui/Icon';
+import { useCopied } from '../ui/CopyButton';
 import { diagnose, errorsOf } from '../validate/diagnostics';
 import { shortHash } from './compile';
 import './preview.css';
@@ -48,7 +48,7 @@ export function useHarnessIdentity(doc: WorkflowFile, tree: FileTree, fallback =
 /** "ship v1 · #e221542b" (or "ship draft · #…"): the harness, shown once, on Compile. The
  *  semver is in the zip name; the hash copies on click. */
 export function HarnessId({ id, className = '' }: { id: HarnessIdentity; className?: string }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopied();
   return (
     <span className={`fb-hid ${className}`}>
       <span className="x-name">{id.name}</span>
@@ -57,12 +57,7 @@ export function HarnessId({ id, className = '' }: { id: HarnessIdentity; classNa
         type="button"
         className="x-hash"
         aria-label={`Copy tree hash ${id.hash}`}
-        onClick={() => {
-          void navigator.clipboard?.writeText(id.hash).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1500);
-          });
-        }}
+        onClick={() => copy(id.hash)}
       >
         #{shortHash(id.hash)}
         {copied ? <Icon name="check" size={12} className="x-ok" /> : null}

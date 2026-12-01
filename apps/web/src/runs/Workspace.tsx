@@ -25,7 +25,7 @@ import { RunBand } from './RunBand';
 import './workspace.css';
 import { Frame, Lines, Story, TaskHead } from './Transcript';
 import { sendsOnEnter } from './keys';
-import { agentHint, BLOCK_STATE, between, clock, isFinished, messageHint, runVoiceName, triesWord } from './words';
+import { agentHint, BLOCK_STATE, between, clock, isFinished, runVoiceName, triesWord } from './words';
 import {
   activePath,
   ancestors,
@@ -600,7 +600,6 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [said, setSaid] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string } | undefined>();
-  const engine = engineOf(run);
   if (isFinished(run.state))
     return (
       <div className="x-tcompose is-view">
@@ -621,7 +620,7 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
       </div>
     );
   const lane = to.kind === 'lane' ? to.lane : undefined;
-  const who = to.kind === 'lane' ? to.name : engine ? 'the run' : 'the orchestrator';
+  const who = to.kind === 'lane' ? to.name : 'the agent at work';
   const send = async () => {
     const t = text.trim();
     if (!t || sending) return;
@@ -636,7 +635,7 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
       setSending(false);
     }
   };
-  const hint = said?.text ?? (engine && lane ? agentHint(run.state, who, !!run.answersNow) : messageHint(run.state, lane ? who : undefined, run.answersNow, false));
+  const hint = said?.text ?? agentHint(run.state, lane ? who : undefined, !!run.answersNow);
   return (
     <form className="x-tcompose" onSubmit={(e) => (e.preventDefault(), void send())}>
       <div className="x-to">
@@ -735,7 +734,7 @@ function AskView({ run, sel, talks, onBack, onAsked }: { run: RunView; sel: Extr
       </div>
       <form className="x-tcompose" onSubmit={(e) => (e.preventDefault(), void send())}>
         <div className="x-to">
-          <Mode ask who={sel.back ? backName(sel.back, run) : runVoiceName(engineOf(run))} onMessage={onBack} />
+          <Mode ask who={sel.back ? backName(sel.back, run) : 'the agent at work'} onMessage={onBack} />
           <textarea
             ref={box}
             className="fb-input fb-area"
@@ -775,7 +774,7 @@ function backName(b: Exclude<Sel, { talk: string | null }>, run: RunView): strin
     const l = (run.lanes ?? []).find((x) => x.id === b.lane);
     if (l) return nameOf(l, run.lanes);
   }
-  return engineOf(run) ? 'the run' : 'the orchestrator';
+  return 'the agent at work';
 }
 
 /* ─────────── right: the selected step's status ─────────── */

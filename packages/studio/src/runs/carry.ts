@@ -11,6 +11,7 @@
 import type { Manifest, ManifestStep, ManifestWorkflow } from '@flowbench/schema';
 import type { FbState } from './fb.js';
 import type { CarryRow, StepStatus } from './types.js';
+import { ORDERING_KINDS } from '@flowbench/core';
 
 export type { CarryRow };
 export type Fate = CarryRow['fate'];
@@ -31,7 +32,7 @@ export interface Side {
   file: (path: string) => string | undefined;
 }
 
-const WAKING = new Set(['handoff', 'dispatch', 'after', 'message']);
+const WAKING = new Set<string>(ORDERING_KINDS);
 const DONE = new Set<StepStatus>(['done', 'skip']);
 
 /** What a step is, for comparing across versions: no name, no stage (both may move without the work changing). */

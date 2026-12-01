@@ -8,14 +8,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui';
 import { Icon } from '../ui/Icon';
+import { copyText } from '../ui/CopyButton';
 import { editor } from '../store/editor';
 import { href, projectScope, runHref, runsHref } from '../store/route';
-import { abandonRun, answerItem, resumeRun, RunsError, stopRun, type NeedsItem, type RunView } from './api';
+import { errorText } from '../server/http';
+import { useServerAction } from '../server/useServerAction';
+import { abandonRun, answerItem, resumeRun, stopRun, type NeedsItem, type RunView } from './api';
 import { Dialog, FileViewer } from './FileViewer';
-import { NeedsCard, needDomId } from './NeedsCard';
+import { NeedsCard } from './NeedsCard';
+import { needDomId } from './needsModel';
 import { RunGraph } from './RunGraph';
 import { DeleteDialog, RestartDialog } from './RunActions';
-import { UpdateDialog, updateOffer } from './RunUpdate';
+import { UpdateDialog } from './RunUpdate';
+import { updateOffer } from './updateModel';
 import { useVersions, versionOf } from '../store/versions';
 import { Workspace } from './Workspace';
 import { runName } from './history';
@@ -23,17 +28,16 @@ import { TalkPanel } from './TalkPanel';
 import { Transcript, VOICE_EVENT } from './Transcript';
 import { OUT_WORD, pendingOf } from './outputs';
 import { settle, workflowOf, type RunWithVersion } from './graph';
-import { useNow } from './RunsPage';
+import { useNow } from './useNow';
 import { closeView, loadView, useRuns } from './store';
 import { RUN_STATE, agoWord, between, clock, isFinished, size } from './words';
 
-export { stepTime } from './RunGraph';
 import './runs.css';
 
 type Tab = 'transcript' | 'files';
 
 const toast = (t: string) => editor().getState().toast(t);
-const fail = (e: unknown, what: string) => toast(e instanceof RunsError ? e.message : what);
+const fail = (e: unknown, what: string) => toast(errorText(e, what));
 
 function Files({ files, steps, onOpen }: { files: RunView['files']; steps: RunView['steps']; onOpen: (p: string) => void }) {
   // Files the workflow promises that nobody wrote yet: ghosts under the written ones, with their step.
@@ -77,21 +81,15 @@ function Files({ files, steps, onOpen }: { files: RunView['files']; steps: RunVi
 /** Abandon…: ends the run for good, after a reason. From a halt it answers the halt. */
 function AbandonDialog({ rid, item, onClose }: { rid: string; item?: NeedsItem; onClose: () => void }) {
   const [reason, setReason] = useState('');
-  const [err, setErr] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
+  const { busy, err, setErr, run } = useServerAction();
   const go = async () => {
     if (!reason.trim()) return setErr('Say why you abandon it.');
-    setBusy(true);
-    try {
+    await run(async () => {
       if (item) await answerItem(rid, { item: item.id, answer: 'abandon', comment: reason.trim() });
       else await abandonRun(rid, reason.trim());
       onClose();
       void loadView(rid);
-    } catch (e) {
-      setErr(e instanceof RunsError ? e.message : 'The run was not abandoned.');
-    } finally {
-      setBusy(false);
-    }
+    }, 'The run was not abandoned.');
   };
   return (
     <Dialog
@@ -220,7 +218,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
     <Menu
       label="More for this run"
       items={[
-        { label: 'Copy run id', run: () => void navigator.clipboard?.writeText(run.runId).then(() => toast(`Copied ${run.runId}`)) },
+        { label: 'Copy run id', run: () => copyText(run.runId, () => toast(`Copied ${run.runId}`)) },
         ...(newer ? [{ label: `Continue on v${newer.n}…`, run: () => setHist('update') }] : []),
         { label: 'Restart from scratch…', run: () => setHist('restart') },
         ...(isFinished(run.state) ? [] : [{ label: 'Abandon…', danger: true, run: () => setAbandon({}) }]),

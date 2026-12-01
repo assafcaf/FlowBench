@@ -19,6 +19,7 @@ import { WireGlyph } from './WireGlyph';
 import type { WireData, WireEdge } from './derive';
 import { rounded, type Pt, type WireIn, type WireRoute } from './route';
 import { hoverWire, useCanvasUi } from './ui';
+import { PICKED_KINDS } from '@flowbench/schema';
 
 /** Marker ids defined once in <WireMarkers/>. */
 const END: Record<string, string> = {
@@ -188,7 +189,7 @@ function WireTools({ id, kind, x, y }: { id: string; kind: WireData['kind']; x: 
   return (
     <EdgeToolbar edgeId={id} x={x} y={y - 22} alignY="bottom" isVisible className="fb-wtools nodrag nopan">
       <span role="radiogroup" aria-label="Connection kind" className="x-kinds">
-        {(['handoff', 'dispatch', 'message', 'after'] as const).map((k) => (
+        {PICKED_KINDS.map((k) => (
           <button key={k} type="button" role="radio" aria-checked={kind === k} className={kind === k ? 'is-on' : ''} title={`${WIRE[k].word}: ${WIRE[k].hint}${editing ? '' : ' (opens a draft)'}`} onClick={() => setWireKind(id, k)}>
             <WireGlyph kind={k} bare />
           </button>

@@ -1,7 +1,6 @@
 /** A compact text summary of a workflow file: what an agent reads before it edits. Pure. */
-import { workflowPorts, type EffectivePort } from '@flowbench/core';
+import { diagnosticLine, workflowPorts, type EffectivePort } from '@flowbench/core';
 import type { Diagnostic, Step, TriggerStep, WorkflowFile } from '@flowbench/schema';
-import { diagnosticLine } from '@flowbench/cli';
 import { endText } from './ops.js';
 
 const ports = (ps: EffectivePort[]): string => ps.map((p) => `${p.name}${p.artifact ? `:${p.artifact}` : ''}${p.required ? '' : '?'}`).join(' ');

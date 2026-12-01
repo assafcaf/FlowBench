@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { composeQuery, dayGroups, dayLabel, rowTitle, runName } from '../../src/runs/history';
-import { branchWord } from '../../src/runs/RunActions';
+import { branchWord } from '../../src/runs/history';
 import { initialRuns, reduceRuns, runTitle } from '../../src/runs/store';
 import type { RunSummary } from '../../src/runs/api';
 

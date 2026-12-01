@@ -18,7 +18,8 @@ import { addWorkflow } from '../store/ops';
 import { href, workflowHref } from '../store/route';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
-import { BASE, claudeStatus } from '../claude/client';
+import { claudeStatus } from '../claude/client';
+import { BASE, call, send } from '../server/http';
 import { catalogEntries } from './catalog';
 import './find.css';
 
@@ -42,9 +43,8 @@ export function finderKeys(e: KeyboardEvent): boolean {
 type Ask = { state: 'idle' } | { state: 'asking'; query: string } | { state: 'done'; query: string; picks: Array<{ key: string; why: string }>; none?: string } | { state: 'error'; query: string; error: string };
 
 async function askAgent(query: string, candidates: Digest[], signal: AbortSignal): Promise<{ picks: Array<{ key: string; why: string }>; none?: string }> {
-  const r = await fetch(`${BASE}/find`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, candidates }), signal });
-  const j = (await r.json().catch(() => ({}))) as { ok?: boolean; error?: string; picks?: Array<{ key: string; why: string }>; none?: string };
-  if (!r.ok || !j.ok) throw new Error(j.error ?? `The local app answered ${r.status}.`);
+  const failed = (status: number) => `The local app answered ${status}.`;
+  const j = await call<{ picks?: Array<{ key: string; why: string }>; none?: string }>(`${BASE}/find`, { ...send('POST', { query, candidates }), signal }, fetch, { ok: 'true', notJson: failed, failed });
   return { picks: j.picks ?? [], ...(j.none ? { none: j.none } : {}) };
 }
 

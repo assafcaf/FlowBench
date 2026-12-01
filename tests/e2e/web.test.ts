@@ -750,7 +750,7 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await tree.locator('.x-step[data-key="build.run-tests"] > .x-row').click();
       expect(await tree.locator('.x-step[data-key="build.run-tests"] .x-tag').textContent()).toBe('57%');
       expect(await stat.locator('.x-sec', { hasText: 'Tests so far' }).locator('.x-line').textContent()).toBe('236 of 412 · 2 failed · 234 passed · 176 to go');
-      expect(await to.textContent()).toBe('To: the orchestrator');
+      expect(await to.textContent()).toBe('To: the agent at work');
       await bothThemes(p, 'runs-ws-script');
       await p.setViewportSize({ width: 390, height: 844 });
       await p.waitForTimeout(200);

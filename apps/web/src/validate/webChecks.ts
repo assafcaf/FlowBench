@@ -4,10 +4,10 @@
  * a Trigger wired straight to an End while other blocks exist (W2), and an agent step whose agent
  * has no role prompt (W3). A gate another output goes around is core's F21. Pure.
  */
-import type { ConnectionKind, Diagnostic, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
+import type { Diagnostic, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
+import { STARTING_KINDS } from '@flowbench/core';
 
-/** Kinds that start the receiver (core's STARTING_KINDS). */
-const STARTS: readonly ConnectionKind[] = ['handoff', 'dispatch', 'after'];
+const STARTS = STARTING_KINDS;
 
 export const WEB_RULES: Record<string, string> = {
   W2: 'A Trigger is not wired straight to an End while the workflow has other blocks',

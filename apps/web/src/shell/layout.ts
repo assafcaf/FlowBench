@@ -8,6 +8,7 @@
  * `palette` / `inspector` / `toggle` keep the older two-toggle API working (header buttons).
  * Remembered in localStorage (the minimap only: panels open on demand).
  */
+import { KEYS, readJson, writeJson } from '../storage';
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 
@@ -27,15 +28,7 @@ export interface LayoutState {
   toggle: (panel: 'palette' | 'inspector') => void;
 }
 
-const KEY = 'flowbench.layout';
-
-function readMinimap(): boolean {
-  try {
-    return (JSON.parse(localStorage.getItem(KEY) ?? '{}') as { minimap?: boolean }).minimap === true;
-  } catch {
-    return false;
-  }
-}
+const readMinimap = (): boolean => readJson<{ minimap?: boolean } | null>(KEYS.layout, {})?.minimap === true;
 
 export const layoutStore = createStore<LayoutState>()((set, get) => ({
   left: null,
@@ -47,11 +40,7 @@ export const layoutStore = createStore<LayoutState>()((set, get) => ({
   setDetails: (details) => set({ details, inspector: details }),
   setMinimap: (minimap) => {
     set({ minimap });
-    try {
-      localStorage.setItem(KEY, JSON.stringify({ minimap }));
-    } catch {
-      /* a preference */
-    }
+    writeJson(KEYS.layout, { minimap });
   },
   toggle: (panel) => {
     if (panel === 'palette') get().openLeft(get().left ? null : 'blocks');

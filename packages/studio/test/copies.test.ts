@@ -1,9 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Manifest } from '@flowbench/schema';
 import { copiesOf, copyKey, labelOf, listItems, listOf, scopeLog, stateFromLog, wfTree } from '../src/runs/copies.js';
-import { foldCall, jobOf, runnerOf } from '../src/runs/activity.js';
 import { stepRows } from '../src/runs/derive.js';
-import type { Lane } from '../src/runs/types.js';
 
 const step = (id: string, kind: string, name: string, stage: number, extra: object = {}) => ({ id, kind, name, stage, inputs: [], outputs: [], reportLine: '', depth: 0, ...extra });
 
@@ -143,31 +141,5 @@ describe('copies of a dispatched block', () => {
     const rows = stepRows(M, 'main', stateFromLog(log), log, {}, 'r1');
     expect(rows.find((r) => r.key === 'one.write')).toBeDefined();
     expect(rows.flatMap((r) => r.outputs ?? []).some((p) => p.includes('copies/'))).toBe(false);
-  });
-});
-
-describe('agents of a copy', () => {
-  it('reads the copy from a prompt', () => {
-    expect(jobOf('Run r. Copy 3. Job: .flowbench/jobs/one/write.md')).toEqual({ key: 'one.3.write', copy: '3' });
-    expect(runnerOf('Run r. Skill: one-run. Copy 3. Item 3: - A1: First')).toEqual({ skill: 'one-run', copy: '3', item: '- A1: First' });
-  });
-  it('puts a copy\'s agents under its runner, keyed by the copy', () => {
-    const lanes: Lane[] = [];
-    const wfOfSkill = (s: string) => (s === 'one-run' ? 'one' : undefined);
-    foldCall(lanes, { id: 'r3', title: 'build', status: 'running', agent: { type: 'workflow-runner', prompt: 'Run r. Skill: one-run. Copy 3. Item 3: - A1: First' } }, 't1', { wfOfSkill });
-    // the runner forgot the copy in its agent's prompt: the agent still works in copy 3
-    foldCall(lanes, { id: 'w3', parent: 'r3', title: 'write', status: 'running', agent: { type: 'builder', prompt: 'Run r. Job: .flowbench/jobs/one/write.md' } }, 't2', { wfOfSkill });
-    // an agent with a prompt of its own, started by a followed agent, sits under it
-    foldCall(lanes, { id: 'x3', parent: 'w3', title: 'look', status: 'running', agent: { type: 'Explore', description: 'Find the tests', prompt: 'find tests' } }, 't3', { wfOfSkill });
-    expect(lanes.map((l) => [l.id, l.key, l.who, l.copy, l.parent, l.title])).toEqual([
-      ['a-r3', 'one.3', 'workflow-runner', '3', undefined, '- A1: First'],
-      ['a-w3', 'one.3.write', 'builder', '3', 'a-r3', undefined],
-      ['a-x3', 'one.3.write', 'Explore', '3', 'a-w3', 'Find the tests'],
-    ]);
-  });
-  it('keeps the agents of two copies apart', () => {
-    const lanes: Lane[] = [];
-    for (const c of ['1', '2']) foldCall(lanes, { id: `w${c}`, title: 'write', status: 'completed', output: 'REPORT write DONE', agent: { type: 'builder', prompt: `Run r. Copy ${c}. Job: .flowbench/jobs/one/write.md` } }, 't1');
-    expect(lanes.map((l) => l.key)).toEqual(['one.1.write', 'one.2.write']);
   });
 });

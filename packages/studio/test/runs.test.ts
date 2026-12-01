@@ -1,8 +1,9 @@
 /**
- * Runs from the app (design §3.3–3.7) against a fake in-process ACP agent and a fake `Fb` runner
- * that keeps the run folder the way fb.sh does (state lines, log.md, waits/*.wait, abandoned).
+ * Runs from the app (design §3.3–3.7, docs/engine.md) against a fake in-process ACP agent and a
+ * fake `Fb` runner for what fb.sh still does (preflight, run-start); the run's state moves
+ * in-process (state.ts), so the run folder is the real one.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -17,14 +18,15 @@ import {
   createRunManager,
   deriveRun,
   INTERRUPTED,
-  LINE2,
+  isOpen,
+  NEEDS_DRESS,
+  OLD_RUN,
   parseLog,
   parseActions,
-  agentAsks,
+  pinDefinition,
   runBrief,
   parseState,
   parseWait,
-  promptLine1,
   realPath,
   ridOf,
   runAcpTurn,
@@ -82,6 +84,48 @@ const MANIFEST = {
   permissions: { allow: [], ask: [], deny: [] },
 } as unknown as Manifest;
 
+/** The workflow MANIFEST is compiled from: the definition the engine walks. */
+const DEF = {
+  format: 'flowbench.workflow/v1',
+  harness: { name: 'feature', version: '0.1.0', description: 'Design, approve, implement.' },
+  params: [],
+  library: {
+    agents: [
+      { name: 'designer', description: 'Designs', system: 'You design.', model: 'haiku', tools: ['Read'] },
+      { name: 'builder', description: 'Builds', system: 'You build.', model: 'haiku', tools: ['Read'] },
+    ],
+    skills: [],
+    rules: [],
+    scripts: [],
+    artifacts: [
+      { name: 'request', description: 'What to build', format: 'markdown', path: '.work/runs/{run}/request.md' },
+      { name: 'design', description: 'The design', format: 'markdown', path: '.work/runs/{run}/design.md' },
+    ],
+  },
+  workflows: [
+    {
+      id: 'main',
+      name: 'Feature',
+      description: 'Design, approve, implement.',
+      steps: [
+        { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'feature', outputs: [{ name: 'request', artifact: 'request' }] },
+        { id: 'design', kind: 'agent', name: 'Design', agent: 'designer', task: 'Design it.', inputs: [{ name: 'request', artifact: 'request' }], outputs: [{ name: 'design', artifact: 'design' }] },
+        { id: 'approve', kind: 'gate', name: 'Approve design', question: 'Build this design?', inputs: [{ name: 'design', artifact: 'design' }] },
+        { id: 'implement', kind: 'agent', name: 'Implement', agent: 'builder', task: 'Build it.', inputs: [{ name: 'design', artifact: 'design' }], outputs: [{ name: 'design', artifact: 'design' }] },
+        { id: 'done', kind: 'end', name: 'Done', result: 'success', inputs: [{ name: 'design', artifact: 'design' }] },
+      ],
+      connections: [
+        { id: 'c1', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'design', port: 'request' } },
+        { id: 'c2', kind: 'handoff', from: { step: 'design', port: 'design' }, to: { step: 'approve', port: 'design' } },
+        { id: 'c3', kind: 'handoff', from: { step: 'approve', port: 'approve' }, to: { step: 'implement', port: 'design' } },
+        { id: 'c4', kind: 'handoff', from: { step: 'implement', port: 'design' }, to: { step: 'done', port: 'design' } },
+        { id: 'c6', kind: 'loop', from: { step: 'approve', port: 'reject' }, to: { step: 'design', port: 'request' }, maxAttempts: 3 },
+      ],
+    },
+  ],
+  root: 'main',
+};
+
 const T0 = '2026-11-30T07:00:00Z';
 
 /* ─────────────────────────── a fake fb.sh over a real folder ─────────────────────────── */
@@ -89,8 +133,6 @@ const T0 = '2026-11-30T07:00:00Z';
 interface FakeFb {
   fb: Fb;
   calls: string[][];
-  /** Extra `fb.sh state` lines (STEP, GATE, LOOP…). WAIT and BRANCH lines come from the folder. */
-  state: string[];
   dir: () => string;
   preflight: string;
   runStart?: { code: number; stdout: string; stderr: string };
@@ -102,20 +144,20 @@ function makeFolder(name: string): string {
   const f = join(TMP, name);
   mkdirSync(join(f, '.flowbench'), { recursive: true });
   writeFileSync(join(f, '.flowbench', 'manifest.json'), JSON.stringify(MANIFEST));
+  writeFileSync(join(f, '.flowbench', 'workflow.json'), JSON.stringify(DEF));
   return f;
 }
 
-/** With `worktree`, `run-start --worktree` makes `.work/run-wt/<id>` and prints its DIR line, as fb.sh does. */
+/** fb.sh's preflight and run-start (everything else is in-process). With `worktree`,
+ *  `run-start --worktree` makes `.work/run-wt/<id>` and prints its DIR line, as fb.sh does. */
 function fakeFb(folder: string, runId = 'feature-20261130-070000', o: { worktree?: boolean } = {}): FakeFb {
   const dir = join(folder, '.work', 'runs', runId);
-  const log = (text: string) => writeFileSync(join(dir, 'log.md'), `${readFileSync(join(dir, 'log.md'), 'utf8')}- ${T0} ${text}\n`);
   const self: FakeFb = {
     calls: [],
     at: [],
-    state: [],
     dir: () => dir,
     preflight: 'ok    harness\nPREFLIGHT OK\n',
-    fb: async (f, args, stdin) => {
+    fb: async (f, args) => {
       self.calls.push(args);
       self.at.push(f);
       const ok = (stdout: string) => ({ code: 0, stdout, stderr: '' });
@@ -127,6 +169,7 @@ function fakeFb(folder: string, runId = 'feature-20261130-070000', o: { worktree
           if (args.includes('--new')) {
             mkdirSync(dir, { recursive: true });
             writeFileSync(join(dir, 'log.md'), `# Run ${runId}\n\n- ${T0} run started (/feature) on branch flowbench/${runId} from HEAD\n`);
+            writeFileSync(join(dir, 'run.env'), `command=feature\nbranch=flowbench/${runId}\n`);
             if (o.worktree && args.includes('--worktree')) {
               const wt = join(folder, '.work', 'run-wt', runId);
               mkdirSync(join(wt, '.flowbench'), { recursive: true });
@@ -136,24 +179,6 @@ function fakeFb(folder: string, runId = 'feature-20261130-070000', o: { worktree
             return ok(`BRANCH flowbench/${runId}\nRUN ${runId}\n`);
           }
           return ok(`BRANCH flowbench/${runId}\nRESUME ${runId}\n`);
-        case 'put': {
-          const rel = args[2]!.replace(`.work/runs/${runId}/`, '');
-          writeFileSync(join(dir, rel), stdin ?? '');
-          return ok(`PUT ${rel}\n`);
-        }
-        case 'state': {
-          const waits = existsSync(join(dir, 'waits')) ? readdirSync(join(dir, 'waits')) : [];
-          const w = waits.map((f) => {
-            const p = parseWait(f.replace(/\.wait$/, ''), readFileSync(join(dir, 'waits', f), 'utf8'))!;
-            return `WAIT ${p.key} ${p.kind} "${p.question.replace(/"/g, "'")}"`;
-          });
-          return ok([...self.state, ...w, `BRANCH flowbench/${runId}`].join('\n') + '\n');
-        }
-        case 'abandon':
-          writeFileSync(join(dir, 'abandoned'), `${T0}\t${args[2]}\n`);
-          rmSync(join(dir, 'waits'), { recursive: true, force: true });
-          log(`ABANDONED: ${args[2]}`);
-          return ok(`ABANDONED ${runId}\n`);
         default:
           return { code: 2, stdout: '', stderr: `fb.sh: unknown ${args[0]}` };
       }
@@ -185,7 +210,7 @@ interface FakeAgent {
   cwds: Array<{ cwd: string; extra?: string[] }>;
   resumed: Array<{ sessionId: string; _meta: unknown }>;
   prompts: ContentBlock[][];
-  /** One behaviour per prompt, in order; the default just says "Ok." */
+  /** One behaviour per prompt, in order; the default reports DONE. */
   turns: Array<(c: TurnCtx) => Promise<void>>;
   connect: (app: ClientApp) => { agent: never; close: () => void };
   /** Say it takes a message mid-turn (ACP `_session/steering`); what it was given while a turn ran. */
@@ -243,7 +268,7 @@ function fakeAgent(): FakeAgent {
       running = true;
       try {
         if (b) await b(ctx);
-        else await ctx.say('Ok.');
+        else await ctx.say('REPORT design DONE');
       } finally {
         running = false;
       }
@@ -451,227 +476,120 @@ describe('the transcript on disk, per voice', () => {
   });
 });
 
-describe('runs over ACP', () => {
+describe('runs walked by the engine', () => {
   let s: ReturnType<typeof setup>;
   beforeEach(() => {
     s = setup();
   });
 
-  it('starts a run: preflight, run-start, the input, turn 1 with the two prompt lines and the run session meta', async () => {
-    s.ag.turns.push(async (c) => {
-      await c.tool('fb.sh state');
-      await c.say('What should the feature be called?');
-    });
+  it('starts a run: preflight, run-start, the input in its run folder, then each agent step in its own session up to the gate', async () => {
     const rid = await s.runs.start(s.folder, '/feature', { request: 'Add dark mode' });
     expect(rid).toBe(s.rid);
     await s.runs.idle();
-    expect(s.fake.calls.map((c) => c.slice(0, 2).join(' '))).toEqual(expect.arrayContaining(['preflight', 'run-start /feature', 'put feature-20261130-070000']));
-    expect(s.fake.calls.find((c) => c[0] === 'run-start' && c.includes('--resume'))).toEqual(['run-start', '/feature', '--resume', 'feature-20261130-070000']);
+    // fb.sh is called only for what needs git or the lock; the run's state moves in-process
+    expect(s.fake.calls).toEqual([['preflight'], ['run-start', '/feature', '--new', '--worktree'], ['run-start', '/feature', '--resume', 'feature-20261130-070000']]);
     expect(readFileSync(join(s.fake.dir(), 'request.md'), 'utf8')).toBe('Add dark mode');
-    // The workflow's orchestrator skill (manifest.workflows[].skill), never the entry skill.
-    expect(promptText(s.ag.prompts[0])).toBe(`${promptLine1('feature-20261130-070000', 'main-run')}\nIts input is written.`);
-    expect(promptText(s.ag.prompts[0])).not.toContain('skill feature ');
-    expect(s.ag.newSessions[0]).toEqual({ mcpServers: [], _meta: { claudeCode: { options: { settingSources: ['project'] } } } });
-    // The turn ended with no wait: its last message is a question item.
+    expect(existsSync(join(s.fake.dir(), 'definition.json'))).toBe(true);
+    // the designer's own session, as that agent, told its job
+    expect(s.ag.newSessions).toEqual([{ mcpServers: [], _meta: claude.stepMeta!('designer') }]);
+    expect(promptText(s.ag.prompts[0])).toMatch(/^Run feature-20261130-070000\. Job: \S+main[\\/]design\.md$/);
     const { run, lines } = await s.runs.view(rid);
-    expect(run).toMatchObject({ state: 'needs-you', open: 1, workflow: 'Feature', folderName: basename(s.folder), branch: 'flowbench/feature-20261130-070000', command: '/feature' });
-    expect(run.items[0]).toMatchObject({ kind: 'question', question: 'What should the feature be called?', answers: [{ id: 'reply', label: 'Send', needsComment: true }] });
-    expect(lines.map((l) => [l.kind, l.text])).toEqual([
-      ['tool', 'fb.sh state'],
-      ['text', 'What should the feature be called?'],
+    expect(run).toMatchObject({ state: 'needs-you', open: 1, workflow: 'Feature', folderName: basename(s.folder), branch: 'flowbench/feature-20261130-070000', command: '/feature', driver: 'engine' });
+    expect(run.items[0]).toMatchObject({ kind: 'gate', key: 'main.approve', question: 'Build this design?' });
+    expect(readFileSync(join(s.fake.dir(), 'steps', 'main.design.status'), 'utf8')).toBe('done\n');
+    // its moves are milestone lines; the agent's words are its own lane's
+    expect(lines.filter((l) => l.kind === 'milestone').map((l) => [l.verb, l.key, l.fields?.[0]])).toEqual([
+      ['step', 'main.design', 'start'],
+      ['step', 'main.design', 'done'],
+      ['wait', 'main.approve', 'gate'],
+      ['step', 'main.approve', 'start'],
     ]);
-    // A reply starts the next turn on the same session.
-    await s.runs.answer(rid, run.items[0]!.id, 'reply', 'Night mode');
-    await s.runs.idle();
-    expect(promptText(s.ag.prompts[1])).toContain('\nThe person replies: Night mode');
-    expect(s.ag.resumed[0]).toMatchObject({ sessionId: 's1', _meta: { claudeCode: { options: { settingSources: ['project'] } } } });
+    expect(lines.find((l) => l.kind === 'text')).toMatchObject({ text: 'REPORT design DONE', lane: 'e-main.design', by: 'designer' });
     expect(globalThis.__flowbenchBusy).toBe(0);
   });
 
-  it('an agent the orchestrator starts is a lane of its step: what it does now while it runs, its REPORT after', async () => {
-    const seen: RunEvent[] = [];
-    s.streams.add((e) => seen.push(e));
-    const prompt = 'Run feature-20261130-070000. Job: .flowbench/jobs/main/implement.md. Item 1: Add the toggle';
-    const meta = { claudeCode: { parentToolUseId: 'ag1' } };
-    let gate = () => {};
-    const held = new Promise<void>((r) => (gate = r));
-    s.ag.turns.push(async (c) => {
-      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'ag1', title: 'Add the toggle', kind: 'think', status: 'in_progress', rawInput: { subagent_type: 'developer', description: 'Add the toggle', prompt } });
-      await c.update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'I will add the toggle.' }, _meta: meta });
-      await c.update({ sessionUpdate: 'tool_call', toolCallId: 'k1', title: 'Edit src/theme.ts', kind: 'edit', status: 'in_progress', _meta: meta });
-      await c.say('Waiting for it.');
-      await held;
-      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta });
-      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'k1', status: 'completed', _meta: meta }); // a late repeat counts once
-      await c.say('Still waiting.'); // a new message after the agent worked: its own paragraph
-      await c.update({ sessionUpdate: 'tool_call_update', toolCallId: 'ag1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Done.\n`REPORT implement-1 DONE branch=fb/t`' } }] });
-      await c.say('Next.');
-    });
-    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
-    await until(async () => (await s.runs.refresh(rid)).lanes.some((l) => l.now === 'Edit src/theme.ts'));
-    expect((await s.runs.refresh(rid)).lanes).toEqual([expect.objectContaining({ key: 'main.implement.1', kind: 'agent', who: 'developer', title: 'Add the toggle', state: 'running', tools: 0 })]);
-    gate();
-    await s.runs.idle();
-    const { run, lines } = await s.runs.view(rid);
-    expect(run.lanes).toEqual([expect.objectContaining({ state: 'done', result: 'DONE branch=fb/t', tools: 1 })]);
-    expect(run.lanes[0]!.now).toBeUndefined();
-    // Each line says whose it is; the agent's words never merge into the orchestrator's; the Agent call opens the agent.
-    expect(lines.map((l) => [l.kind, l.text, l.lane ?? '', l.by ?? '', l.opens ?? ''])).toEqual([
-      ['text', 'I will add the toggle.', 'a-ag1', 'developer · 1', ''],
-      ['tool', 'Edit src/theme.ts', 'a-ag1', 'developer · 1', ''],
-      ['text', 'Waiting for it.\n\nStill waiting.', '', '', ''],
-      ['tool', 'Add the toggle', '', '', 'a-ag1'],
-      ['text', 'Next.', '', '', ''],
-    ]);
-    expect(seen.some((e) => e.type === 'activity' && e.rid === rid && e.lanes.some((l) => l.state === 'running'))).toBe(true);
-  });
-
-  it('a gate wait needs you; a gate answer starts a turn with the exact answer line', async () => {
-    s.ag.turns.push(async (c) => {
-      writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);
-      await c.tool('fb.sh wait');
-      await c.say('Build this design?');
-    });
+  it('a gate answer walks on: reject sends the step back with its comment, approve goes on to the end', async () => {
     await s.runs.start(s.folder, '/feature', { request: 'x' });
     await s.runs.idle();
-    const { run } = await s.runs.view(s.rid);
-    expect(run.state).toBe('needs-you');
-    expect(run.items.filter((i) => i.kind === 'question')).toEqual([]); // the wait is the question
-    const gate = run.items[0]!;
-    expect(gate).toMatchObject({ kind: 'gate', asks: 'tech-lead' });
+    let gate = (await s.runs.view(s.rid)).run.items[0]!;
     await expect(s.runs.answer(s.rid, gate.id, 'reject')).rejects.toMatchObject({ status: 400, message: 'Say what must change.' });
-    await expect(s.runs.answer(s.rid, 'nope', 'approve')).rejects.toMatchObject({ status: 409, message: 'That question is no longer open.' });
-    await s.runs.answer(s.rid, gate.id, 'reject', 'smaller please');
+    await s.runs.answer(s.rid, gate.id, 'reject', 'More contrast');
     await s.runs.idle();
-    expect(promptText(s.ag.prompts[1]).split('\n')[1]).toBe('The person answered the gate main.approve: reject. Their comment: "smaller please".');
-    // The answer is kept, and a second answer is refused.
-    const after = (await s.runs.view(s.rid)).run.items.find((i) => i.id === gate.id)!;
-    expect(after.answered).toMatchObject({ answer: 'reject', label: 'Reject', comment: 'smaller please', by: 'you' });
-    await expect(s.runs.answer(s.rid, gate.id, 'approve')).rejects.toMatchObject({ status: 409 });
+    expect(readFileSync(join(s.fake.dir(), 'loops', 'main.c6.feedback'), 'utf8')).toBe('More contrast\n');
+    // a fresh session for the new try, told which try it is
+    expect(s.ag.newSessions).toHaveLength(2);
+    expect(promptText(s.ag.prompts.at(-1))).toContain('Retry 1/3 · loop main.c6');
+    let v = (await s.runs.view(s.rid)).run;
+    expect(v.items.find((i) => i.id === gate.id)!.answered).toMatchObject({ answer: 'reject', comment: 'More contrast', by: 'you' });
+    gate = v.items.find((i) => isOpen(i))!;
+    expect(gate).toMatchObject({ kind: 'gate', key: 'main.approve' });
+    await s.runs.answer(s.rid, gate.id, 'approve');
+    await s.runs.idle();
+    v = (await s.runs.view(s.rid)).run;
+    expect(v).toMatchObject({ state: 'done', open: 0 });
+    expect(s.ag.newSessions.map((x) => x._meta)).toEqual([claude.stepMeta!('designer'), claude.stepMeta!('designer'), claude.stepMeta!('builder')]);
   });
 
-  it('halt: Abandon runs fb.sh abandon and starts no turn; Retry starts one', async () => {
-    s.ag.turns.push(async (c) => {
-      writeWait(s.fake.dir(), 'main.design', { kind: 'halt', question: 'BLOCKED no access', answers: 'retry,abandon', comment: '', show: '', ask: '', since: '2026-11-30T07:41:00Z' });
-      s.fake.state.push('STEP main.design blocked', 'HALTED main.design BLOCKED no access');
-      await c.say('Halted.');
-    });
+  it('halt: Abandon abandons and starts nothing; Retry with a note goes back into the agent\'s session; a message goes to the agent', async () => {
+    s.ag.turns.push(async (c) => c.say('REPORT design BLOCKED no access'));
     await s.runs.start(s.folder, '/feature', { request: 'x' });
     await s.runs.idle();
     const v = (await s.runs.view(s.rid)).run;
-    expect(v).toMatchObject({ state: 'needs-you', note: 'BLOCKED no access' });
+    expect(v).toMatchObject({ state: 'needs-you', note: 'no access' });
     const halt = v.items[0]!;
+    expect(halt).toMatchObject({ kind: 'halt', key: 'main.design', question: 'no access' });
     await expect(s.runs.answer(s.rid, halt.id, 'abandon')).rejects.toMatchObject({ status: 400 });
     const prompts = s.ag.prompts.length;
     await s.runs.answer(s.rid, halt.id, 'abandon', 'not needed');
     await s.runs.idle();
-    expect(s.fake.calls.at(-2)).toEqual(['abandon', 'feature-20261130-070000', 'not needed']);
     expect(s.ag.prompts.length).toBe(prompts);
     const done = (await s.runs.view(s.rid)).run;
     expect(done).toMatchObject({ state: 'abandoned', note: 'not needed', open: 0 });
     expect(done.items.find((i) => i.id === halt.id)!.answered).toMatchObject({ answer: 'abandon', by: 'you', comment: 'not needed' });
     await expect(s.runs.resume(s.rid)).rejects.toMatchObject({ status: 409 });
-    // A finished run is not read again on every list.
-    await s.runs.list();
-    const states = s.fake.calls.filter((c) => c[0] === 'state').length;
-    await s.runs.list();
-    await s.runs.list();
-    expect(s.fake.calls.filter((c) => c[0] === 'state').length).toBe(states);
+    await expect(s.runs.message(s.rid, 'hello')).rejects.toMatchObject({ status: 409, message: 'The run is finished.' });
 
-    const t = setup({ runId: 'feature-2' });
-    t.ag.turns.push(async () => writeWait(t.fake.dir(), 'main.design', { kind: 'halt', question: 'BLOCKED', answers: 'retry,abandon', since: T0 }));
-    await t.runs.start(t.folder, '/feature', { request: 'x' });
-    await t.runs.idle();
-    const h = (await t.runs.view(t.rid)).run.items[0]!;
-    await t.runs.answer(t.rid, h.id, 'retry');
-    await t.runs.idle();
-    expect(promptText(t.ag.prompts[1]).split('\n')[1]).toBe('The person chose Retry for the halt at main.design.');
-
-    // a Retry with a note carries it
+    // Retry with a note: the same session carries on, told the note
     const u = setup({ runId: 'feature-3' });
-    u.ag.turns.push(async () => writeWait(u.fake.dir(), 'main.design', { kind: 'halt', question: 'BLOCKED', answers: 'retry,abandon', since: T0 }));
+    u.ag.turns.push(async (c) => c.say('REPORT design BLOCKED core.autocrlf is true'));
     await u.runs.start(u.folder, '/feature', { request: 'x' });
     await u.runs.idle();
-    const h2 = (await u.runs.view(u.rid)).run.items[0]!;
-    await u.runs.answer(u.rid, h2.id, 'retry', 'I set core.autocrlf false');
+    const h = (await u.runs.view(u.rid)).run.items[0]!;
+    await u.runs.answer(u.rid, h.id, 'retry', 'I set core.autocrlf false');
     await u.runs.idle();
-    expect(promptText(u.ag.prompts[1]).split('\n')[1]).toBe('The person chose Retry for the halt at main.design. Their note: "I set core.autocrlf false".');
+    expect(u.ag.newSessions).toHaveLength(1);
+    expect(promptText(u.ag.prompts[1])).toBe('The person chose Retry: "I set core.autocrlf false". Carry on with your job, and end with your REPORT line.');
+    expect((await u.runs.view(u.rid)).run.items.find((i) => isOpen(i))).toMatchObject({ kind: 'gate' });
 
-    // a message to an idle run starts a turn on the same session, with the message
-    expect(await u.runs.message(u.rid, 'Use LF line endings')).toBe('sent');
+    // a message to an idle agent is a turn of its own session; "the run" with nobody at work needs a pick
+    expect(await u.runs.message(u.rid, 'Use LF line endings', false, 'e-main.design')).toBe('sent');
     await u.runs.idle();
-    expect(promptText(u.ag.prompts[2])).toContain('The person sends the run a message: "Use LF line endings".');
-    expect((await u.runs.view(u.rid)).lines.some((l) => l.kind === 'you' && l.text === 'Use LF line endings')).toBe(true);
+    expect(promptText(u.ag.prompts.at(-1))).toBe('Use LF line endings');
+    expect((await u.runs.view(u.rid)).lines.some((l) => l.kind === 'you' && l.text === 'Use LF line endings' && l.lane === 'e-main.design')).toBe(true);
+    await expect(u.runs.message(u.rid, 'hi')).rejects.toMatchObject({ status: 400, message: 'No agent works right now: choose who to write to.' });
     await expect(u.runs.message(u.rid, '  ')).rejects.toMatchObject({ status: 400 });
-    // a message about an agent the run does not have is refused; one about an agent goes to the orchestrator
     await expect(u.runs.message(u.rid, 'keep the API', false, 'a-nope')).rejects.toMatchObject({ status: 404 });
-    expect(LINE2.messageAbout('keep the API', 'developer · 2', 'Add the endpoint')).toBe('The person sends a message about the agent developer · 2 (its task: "Add the endpoint"): "keep the API". Pass it on to that agent if it is still working, or act on it yourself (redo or fix that task), then go on with the run from fb.sh state. It does not answer an open gate unless it says so.');
-  });
-
-  it('a message to a working run waits for the turn, or cuts it short with now', async () => {
-    let release!: () => void;
-    s.ag.turns.push(() => new Promise<void>((r) => (release = r)));
-    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
-    await new Promise((r) => setTimeout(r, 20));
-    expect(await s.runs.message(rid, 'first')).toBe('queued');
-    release();
-    await s.runs.idle();
-    expect(promptText(s.ag.prompts[1])).toContain('message: "first"');
-  });
-
-  it('a message to a working run reaches the turn when the agent takes one mid-turn: it answers and carries on', async () => {
-    s.ag.steering = true;
-    let release!: () => void;
-    s.ag.turns.push(() => new Promise<void>((r) => (release = r)));
-    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
-    await until(async () => (await s.runs.view(rid)).run.answersNow === true);
-    expect(await s.runs.message(rid, 'why can the spec agent search?')).toBe('delivered');
-    expect(s.ag.steered).toEqual([LINE2.steer('why can the spec agent search?')]);
-    expect(s.ag.steered[0]).toContain('Answer them now in a few sentences, then carry on with what you were doing.');
-    expect(s.ag.steered[0]).toContain('It does not answer an open gate or question');
-    release();
-    await s.runs.idle();
-    // no extra turn: the message was delivered in the one that ran
-    expect(s.ag.prompts.length).toBe(1);
-    expect((await s.runs.view(rid)).run.answersNow).toBeUndefined();
-    expect((await s.runs.view(rid)).lines.some((l) => l.kind === 'you' && l.text === 'why can the spec agent search?')).toBe(true);
-  });
-
-  it('a queued message is kept through Stop: Resume sends it', async () => {
-    s.ag.turns.push(async (c) => {
-      await c.say('Working…');
-      await until(() => c.signal.cancelled, 5000);
-    });
-    const rid = await s.runs.start(s.folder, '/feature', { request: 'x' });
-    await until(() => s.ag.prompts.length === 1);
-    expect(await s.runs.message(rid, 'use the open data')).toBe('queued');
-    await s.runs.stop(rid);
-    expect((await s.runs.view(rid)).run.state).toBe('stopped');
-    expect(s.ag.prompts.length).toBe(1);
-    await s.runs.resume(rid);
-    await s.runs.idle();
-    expect(promptText(s.ag.prompts[1])).toContain('message: "use the open data"');
   });
 
   it('a permission becomes an item, and answering it resolves the ACP request', async () => {
     let outcome: unknown;
     s.ag.turns.push(async (c) => {
       outcome = await c.ask('Run npm test', { command: 'npm test -- --run' });
-      await c.say('Tests ran.');
+      await c.say('REPORT design DONE');
     });
     await s.runs.start(s.folder, '/feature', { request: 'x' });
     let item: Awaited<ReturnType<RunManager['view']>>['run']['items'][number] | undefined;
     await until(async () => !!(item = (await s.runs.view(s.rid)).run.items.find((i) => i.kind === 'permission')));
     const v = (await s.runs.view(s.rid)).run;
     expect(v).toMatchObject({ state: 'needs-you', open: 1 });
-    expect(item).toMatchObject({ tool: { title: 'Run npm test', kind: 'execute', detail: 'npm test -- --run' }, answers: [{ id: 'once', label: 'Allow', kind: 'allow_once' }, { id: 'always', label: 'Always allow Bash(npm test:*)', kind: 'allow_always' }, { id: 'no', label: 'Reject', kind: 'reject_once' }] });
+    expect(item).toMatchObject({ asks: 'designer', lane: 'e-main.design', tool: { title: 'Run npm test', kind: 'execute', detail: 'npm test -- --run' }, answers: [{ id: 'once', label: 'Allow', kind: 'allow_once' }, { id: 'always', label: 'Always allow Bash(npm test:*)', kind: 'allow_always' }, { id: 'no', label: 'Reject', kind: 'reject_once' }] });
     await s.runs.answer(s.rid, item!.id, 'always');
     await s.runs.idle();
     expect(outcome).toEqual({ outcome: 'selected', optionId: 'always' });
     expect((await s.runs.view(s.rid)).run.items.find((i) => i.id === item!.id)!.answered).toMatchObject({ answer: 'always', by: 'you' });
   });
 
-  it('Stop cancels the turn and the run is Stopped; Resume starts "Resume it."', async () => {
+  it('Stop cancels the agent\'s turn and the run is Stopped; Resume carries on in the same session', async () => {
     s.ag.turns.push(async (c) => {
       await c.say('Working…');
       await until(() => c.signal.cancelled, 5000);
@@ -686,13 +604,14 @@ describe('runs over ACP', () => {
     expect(v.items).toEqual([]);
     await s.runs.resume(s.rid);
     await s.runs.idle();
-    expect(promptText(s.ag.prompts[1]).split('\n')[1]).toBe('Resume it.');
+    expect(promptText(s.ag.prompts[1])).toBe('Carry on with your job from where you stopped, and end with your REPORT line.');
+    expect(s.ag.newSessions).toHaveLength(1);
   });
 
   it('history: a run has a title from its input and a number; search finds it by input, answer or transcript', async () => {
     s.ag.turns.push(async (c) => {
       await c.tool('npm test');
-      await c.say('TypeError in the exporter. Retry?');
+      await c.say('REPORT design ASK TypeError in the exporter. Retry?');
     });
     await s.runs.start(s.folder, '/feature', { request: '# Add CSV export\n\nWith pagination on big reports.' });
     await s.runs.idle();
@@ -704,6 +623,12 @@ describe('runs over ACP', () => {
     expect((await s.runs.list(undefined, 'typeerror'))[0]!.match?.where).toBe('Asked you'); // the open question carries it first
     expect(await s.runs.list(undefined, 'is:done')).toEqual([]);
     expect(await s.runs.list(undefined, 'nowhere')).toEqual([]);
+    // the agent's question is its own card; the answer goes into its session word for word
+    const q = (await s.runs.view(s.rid)).run.items[0]!;
+    expect(q).toMatchObject({ kind: 'question', asks: 'designer', lane: 'e-main.design', question: 'TypeError in the exporter. Retry?' });
+    await s.runs.answer(s.rid, q.id, 'reply', 'Yes, once');
+    await s.runs.idle();
+    expect(promptText(s.ag.prompts.at(-1))).toBe('Yes, once');
   });
 
   it('restart: a new run of the same workflow with the same input, linked both ways; the old one is abandoned', async () => {
@@ -713,7 +638,7 @@ describe('runs over ACP', () => {
     let started = 0;
     const fb: Fb = (f, args, stdin) => {
       if (args[0] === 'run-start' && args.includes('--new')) return (started++ ? b : a).fb(f, args, stdin);
-      return (args[1] === 'feature-2' || (args[0] === 'run-start' && started > 1) ? b : a).fb(f, args, stdin);
+      return (args.includes('feature-2') ? b : a).fb(f, args, stdin);
     };
     const ag = fakeAgent();
     const runs = createRunManager({ root: join(TMP, `root${n}`), readDirs: [folder], agent: () => ({ agent: claude }), fb, connect: ag.connect as never, refreshMs: 50, streams: new Set() });
@@ -756,37 +681,9 @@ describe('runs over ACP', () => {
     expect(await s.runs.list()).toEqual([]);
   });
 
-  it('a second turn in the same folder gets 409', async () => {
-    s.ag.turns.push(async (c) => {
-      writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);
-      await c.say('Build this design?');
-    });
-    await s.runs.start(s.folder, '/feature', { request: 'x' });
-    await s.runs.idle();
-    const gate = (await s.runs.view(s.rid)).run.items[0]!;
-    // Another run of the same folder holds the checkout.
-    const other = createRunManager({ root: s.root, readDirs: [s.folder], agent: () => ({ agent: claude }), fb: s.fake.fb, connect: s.ag.connect as never, streams: new Set() });
-    s.ag.turns.push(async (c) => until(() => c.signal.cancelled, 5000));
-    await s.runs.answer(s.rid, gate.id, 'approve');
-    await until(() => s.ag.prompts.length === 2);
-    await expect(s.runs.start(s.folder, '/feature', { request: 'y' })).rejects.toMatchObject({ status: 409, message: `Another run is working in ${basename(s.folder)}. Wait for it or stop it.` });
-    await expect(s.runs.resume(s.rid)).rejects.toMatchObject({ status: 409 });
-    await s.runs.stop(s.rid);
-    expect(other).toBeDefined();
-  });
-
-  it('a run that is starting holds its folder: no other turn starts there meanwhile', async () => {
-    s.ag.turns.push(async (c) => {
-      writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);
-      await c.say('Build this design?');
-    });
-    await s.runs.start(s.folder, '/feature', { request: 'x' });
-    await s.runs.idle();
-    const gate = (await s.runs.view(s.rid)).run.items[0]!;
-    // Hold the next preflight: the second start sits in its window.
+  it('a run that is starting holds its folder: no other run starts there meanwhile', async () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    const real = s.fake.fb;
     const runs2 = createRunManager({
       root: s.root,
       readDirs: [s.folder],
@@ -796,68 +693,19 @@ describe('runs over ACP', () => {
           await held;
           return { code: 1, stdout: 'PREFLIGHT FAILED 1\n', stderr: '' };
         }
-        return real(f, a, i);
+        return s.fake.fb(f, a, i);
       },
       connect: s.ag.connect as never,
       refreshMs: 50,
       streams: new Set(),
     });
-    await runs2.view(s.rid);
     const starting = runs2.start(s.folder, '/feature', { request: 'y' });
-    await until(() => s.fake.calls.length > 0);
-    await expect(runs2.answer(s.rid, gate.id, 'approve')).rejects.toMatchObject({ status: 409, message: `Another run is working in ${basename(s.folder)}. Wait for it or stop it.` });
-    await expect(runs2.resume(s.rid)).rejects.toMatchObject({ status: 409 });
+    await until(() => runs2.isBusy(s.folder));
+    await expect(runs2.start(s.folder, '/feature', { request: 'z' })).rejects.toMatchObject({ status: 409, message: `Another run is working in ${basename(s.folder)}. Wait for it or stop it.` });
     release();
     await expect(starting).rejects.toMatchObject({ status: 409 });
+    expect(runs2.isBusy(s.folder)).toBe(false);
     expect(runs2.busyCount()).toBe(0);
-    expect((await runs2.view(s.rid)).run.items[0]).toMatchObject({ id: gate.id });
-    expect((await runs2.view(s.rid)).run.items[0]!.answered).toBeUndefined();
-  });
-
-  it('a gate asked again after an app answer keeps one answered item, and Resume sends the answer again', async () => {
-    s.ag.turns.push(async (c) => {
-      writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);
-      await c.say('Build this design?');
-    });
-    // Turn 2 loses the answer and asks again: `fb.sh wait` writes a new since.
-    s.ag.turns.push(async (c) => {
-      writeWait(s.fake.dir(), 'main.approve', { ...GATE_WAIT, since: '2026-11-30T07:59:00Z' });
-      await c.say('Build this design?');
-    });
-    await s.runs.start(s.folder, '/feature', { request: 'x' });
-    await s.runs.idle();
-    const gate = (await s.runs.view(s.rid)).run.items[0]!;
-    await s.runs.answer(s.rid, gate.id, 'approve');
-    await s.runs.idle();
-    const v = (await s.runs.view(s.rid)).run;
-    expect(v.items).toHaveLength(1);
-    expect(v.items[0]).toMatchObject({ id: gate.id, answered: { answer: 'approve', by: 'you' } });
-    expect(v).toMatchObject({ state: 'stopped', open: 0 });
-    expect(v.note).toContain('Resume sends it');
-    expect(v.steps.find((r) => r.key === 'main.approve')).toMatchObject({ status: 'start', waiting: true });
-    await s.runs.resume(s.rid);
-    await s.runs.idle();
-    expect(promptText(s.ag.prompts[2]).split('\n')[1]).toBe('The person answered the gate main.approve: approve.');
-  });
-
-  it('an answer given while the asking turn ends is kept in the record until a turn carries it', async () => {
-    let go!: () => void;
-    const gone = new Promise<void>((r) => (go = r));
-    s.ag.turns.push(async (c) => {
-      writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);
-      await c.say('Build this design?');
-      await gone;
-    });
-    await s.runs.start(s.folder, '/feature', { request: 'x' });
-    let gate: Awaited<ReturnType<RunManager['view']>>['run']['items'][number] | undefined;
-    await until(async () => !!(gate = (await s.runs.view(s.rid)).run.items.find((i) => i.kind === 'gate')));
-    await s.runs.answer(s.rid, gate!.id, 'approve');
-    const line = 'The person answered the gate main.approve: approve.';
-    expect(runStore(s.root).get(s.rid)!.pending).toBe(line);
-    go();
-    await s.runs.idle();
-    expect(promptText(s.ag.prompts[1]).split('\n')[1]).toBe(line);
-    expect(runStore(s.root).get(s.rid)!.pending).toBeUndefined();
   });
 
   it('a restart marks the run interrupted and expires its open permission', async () => {
@@ -865,7 +713,7 @@ describe('runs over ACP', () => {
     const perm = { id: `${s.rid}:permission:1:${T0}`, rid: s.rid, kind: 'permission' as const, question: 'Allow x?', answers: [{ id: 'once', label: 'Allow' }], show: [], since: T0 };
     mkdirSync(s.fake.dir(), { recursive: true });
     writeFileSync(join(s.fake.dir(), 'log.md'), `# Run\n\n- ${T0} run started (/feature)\n`);
-    store.save({ v: 1, rid: s.rid, runId: 'feature-20261130-070000', folder: s.folder, command: '/feature', skill: 'feature', workflowId: 'main', agent: 'claude', startedAt: T0, items: [perm], turn: { startedAt: T0 } });
+    store.save({ v: 1, rid: s.rid, runId: 'feature-20261130-070000', folder: s.folder, command: '/feature', skill: 'feature', workflowId: 'main', agent: 'claude', startedAt: T0, items: [perm], turn: { startedAt: T0 }, driver: 'engine' });
     const fresh = createRunManager({ root: s.root, readDirs: [s.folder], agent: () => ({ agent: claude }), fb: s.fake.fb, streams: new Set() });
     const v = (await fresh.view(s.rid)).run;
     expect(v).toMatchObject({ state: 'stopped', note: INTERRUPTED, open: 0 });
@@ -874,7 +722,7 @@ describe('runs over ACP', () => {
     await expect(fresh.answer(s.rid, perm.id, 'once')).rejects.toMatchObject({ status: 409 });
   });
 
-  it('refuses a start that preflight or run-start refuses, and an agent that cannot run workflows', async () => {
+  it('refuses a start that preflight or run-start refuses, a repo dressed without its workflow, and an agent that cannot run workflows', async () => {
     s.fake.preflight = 'FAIL  harness files are untracked\nPREFLIGHT FAILED 1\n';
     await expect(s.runs.start(s.folder, '/feature', { request: 'x' })).rejects.toMatchObject({ status: 409, output: expect.stringContaining('untracked') });
     s.fake.preflight = 'PREFLIGHT OK\n';
@@ -884,6 +732,37 @@ describe('runs over ACP', () => {
     await expect(s.runs.start(s.folder, '/nope', { request: 'x' })).rejects.toMatchObject({ status: 400 });
     const codex = createRunManager({ root: s.root, readDirs: [s.folder], agent: () => ({ agent: agentOf('codex')! }), fb: s.fake.fb, streams: new Set() });
     await expect(codex.start(s.folder, '/feature', { request: 'x' })).rejects.toMatchObject({ status: 400, message: 'Running workflows needs Claude Code. Choose it on Settings · Agent.' });
+    // dressed before the workflow was dressed with it: no fallback, a plain message to dress it again
+    rmSync(join(s.folder, '.flowbench', 'workflow.json'));
+    s.fake.calls.length = 0;
+    await expect(s.runs.start(s.folder, '/feature', { request: 'x' })).rejects.toMatchObject({ status: 409, message: NEEDS_DRESS(basename(s.folder)) });
+    expect(s.fake.calls).toEqual([]);
+    expect(s.runs.isBusy(s.folder)).toBe(false);
+  });
+
+  it('an unfinished run of the old orchestrator: walked by the engine from its state when it has its definition, else refused plainly', async () => {
+    const store = runStore(s.root);
+    const runId = 'feature-20261130-070000';
+    mkdirSync(join(s.fake.dir(), 'steps'), { recursive: true });
+    writeFileSync(join(s.fake.dir(), 'log.md'), `# Run\n\n- ${T0} run started (/feature)\n`);
+    writeFileSync(join(s.fake.dir(), 'steps', 'main.design.status'), 'done\n');
+    writeFileSync(join(s.fake.dir(), 'steps', 'main.approve.status'), 'start\n');
+    writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);
+    // a record as the orchestrator left it: no driver, a session of its own
+    store.save({ v: 1, rid: s.rid, runId, folder: s.folder, command: '/feature', skill: 'feature', workflowId: 'main', agent: 'claude', startedAt: T0, items: [], sessionId: 'old' });
+    const old = createRunManager({ root: s.root, readDirs: [s.folder], agent: () => ({ agent: claude }), fb: s.fake.fb, connect: s.ag.connect as never, refreshMs: 50, streams: new Set() });
+    const gate = (await old.view(s.rid)).run.items[0]!;
+    expect(gate).toMatchObject({ kind: 'gate', key: 'main.approve' });
+    await expect(old.answer(s.rid, gate.id, 'approve')).rejects.toMatchObject({ status: 409, message: OLD_RUN });
+    await expect(old.resume(s.rid)).rejects.toMatchObject({ status: 409, message: OLD_RUN });
+    // with the definition it started with, the engine takes it from its state: no step done again
+    pinDefinition(s.folder, runId, DEF);
+    await old.answer(s.rid, gate.id, 'approve');
+    await old.idle();
+    const v = await old.view(s.rid);
+    expect(v.run).toMatchObject({ state: 'done', driver: 'engine' });
+    expect(v.lines.some((l) => l.kind === 'notice' && /old orchestrator/.test(l.text))).toBe(true);
+    expect(s.ag.newSessions.map((x) => x._meta)).toEqual([claude.stepMeta!('builder')]);
   });
 });
 
@@ -976,23 +855,18 @@ describe('the /runs routes', () => {
       });
       stream.end();
       await until(() => s.streams.size === 1);
-      s.ag.turns.push(async (c) => {
-        writeWait(s.fake.dir(), 'main.approve', GATE_WAIT);
-        await c.say('Build this design?');
-      });
       const st = await call('POST', '/__flowbench/claude/runs', { folder: s.folder, command: '/feature', inputs: { request: 'x' } });
       expect(st.json).toEqual({ ok: true, rid: s.rid });
       await s.runs.idle();
       await until(() => events.some((e) => e.type === 'summary' && e.run.state === 'needs-you'));
-      expect(events.some((e) => e.type === 'line' && e.line.text === 'Build this design?')).toBe(true);
+      expect(events.some((e) => e.type === 'line' && e.line.kind === 'milestone' && e.line.verb === 'wait' && e.line.fields?.[1] === 'Build this design?')).toBe(true);
       stream.destroy();
 
       const list = await call('GET', '/__flowbench/claude/runs');
       expect((list.json.runs as Array<{ rid: string; open: number }>).map((r) => [r.rid, r.open])).toEqual([[s.rid, 1]]);
       const v = await call('GET', `/__flowbench/claude/runs/${s.rid}`);
       const run = v.json.run as { items: Array<{ id: string }>; files: Array<{ path: string }> };
-      expect(run.files.map((x) => x.path)).toEqual(['.work/runs/feature-20261130-070000/log.md', '.work/runs/feature-20261130-070000/request.md']);
-      expect((v.json.lines as unknown[]).length).toBe(1);
+      expect(run.files.map((x) => x.path)).toEqual(['.work/runs/feature-20261130-070000/definition.json', '.work/runs/feature-20261130-070000/log.md', '.work/runs/feature-20261130-070000/request.md']);
 
       expect((await call('GET', `/__flowbench/claude/runs/${s.rid}/file?path=.work/runs/feature-20261130-070000/request.md`)).text).toBe('x');
       expect((await call('GET', `/__flowbench/claude/runs/${s.rid}/file?path=../secret`)).status).toBe(400);
@@ -1003,12 +877,8 @@ describe('the /runs routes', () => {
       const dir = await call('GET', `/__flowbench/claude/runs/${s.rid}/file?path=.work/runs/feature-20261130-070000`);
       expect(dir.type).toContain('application/json');
       expect(dir.json).toMatchObject({ ok: true, dir: true });
-      expect((dir.json.files as Array<{ path: string; size: number; mtime: string }>).map((x) => x.path)).toEqual([
-        '.work/runs/feature-20261130-070000/log.md',
-        '.work/runs/feature-20261130-070000/request.md',
-        '.work/runs/feature-20261130-070000/waits/main.approve.wait',
-      ]);
-      expect((dir.json.files as Array<{ size: number }>)[1]!.size).toBe(1);
+      expect((dir.json.files as Array<{ path: string; size: number; mtime: string }>).map((x) => x.path)).toEqual(expect.arrayContaining(['.work/runs/feature-20261130-070000/request.md', '.work/runs/feature-20261130-070000/waits/main.approve.wait']));
+      expect((dir.json.files as Array<{ path: string; size: number }>).find((x) => x.path.endsWith('request.md'))!.size).toBe(1);
       // A POST must be JSON and not cross-site.
       const plain = await call('POST', `/__flowbench/claude/runs/${s.rid}/abandon`, { reason: 'x' }, { 'content-type': 'text/plain' });
       expect(plain).toMatchObject({ status: 415, json: { ok: false, error: 'Send the request as application/json.' } });
@@ -1059,21 +929,21 @@ describe('runs with their own worktree', () => {
     return { folder, fa, fbB, fb, calls, ag, root, runs, wtA: join(folder, '.work', 'run-wt', A), wtB: join(folder, '.work', 'run-wt', B) };
   }
 
-  it('two runs start in one repo and work at once, each turn in its own worktree', async () => {
+  it('two runs start in one repo and work at once, each agent in its run\'s own worktree', async () => {
     const t = twoRuns();
     let releaseA!: () => void;
     const holdA = new Promise<void>((r) => (releaseA = r));
     t.ag.turns.push(async (c) => {
       await holdA;
-      await c.say('A asks.');
+      await c.say('REPORT design DONE');
     });
     t.ag.turns.push(async (c) => {
       await holdA;
-      await c.say('B asks.');
+      await c.say('REPORT design DONE');
     });
     const ra = await t.runs.start(t.folder, '/feature', { request: 'a' });
     await until(() => t.ag.prompts.length === 1);
-    // A's turn is still working: B starts all the same
+    // A's agent is still working: B starts all the same
     const rb = await t.runs.start(t.folder, '/feature', { request: 'b' });
     await until(() => t.ag.prompts.length === 2);
     expect(t.runs.busyCount()).toBe(2);
@@ -1087,10 +957,9 @@ describe('runs with their own worktree', () => {
     expect(t.ag.cwds.map((c) => c.cwd)).toEqual([t.wtA, t.wtB]);
     // the repo stays readable: the run folder lives in its main checkout
     expect(t.ag.cwds[0]!.extra).toEqual([t.folder]);
-    // put and state for each run go to its worktree; resume goes through the repo
-    expect(t.calls.find((c) => c.args[0] === 'put' && c.args[1] === B)!.at).toBe(t.wtB);
-    expect(t.calls.find((c) => c.args[0] === 'state' && c.args[1] === A)!.at).toBe(t.wtA);
-    expect(t.calls.find((c) => c.args[0] === 'run-start' && c.args.includes('--resume'))!.at).toBe(t.folder);
+    // each run's input is in its run folder in the repo; resume goes through the repo
+    expect(readFileSync(join(t.folder, '.work', 'runs', B, 'request.md'), 'utf8')).toBe('b');
+    expect(t.calls.filter((c) => c.args[0] === 'run-start' && c.args.includes('--resume')).every((c) => c.at === t.folder)).toBe(true);
     const va = (await t.runs.view(ra)).run;
     const vb = (await t.runs.view(rb)).run;
     expect([va.folder, va.dir, vb.folder, vb.dir]).toEqual([t.folder, t.wtA, t.folder, t.wtB]);
@@ -1101,28 +970,6 @@ describe('runs with their own worktree', () => {
     expect(t.runs.file(ra, 'notes.md')).toBe('from A');
     expect(() => t.runs.file(rb, 'notes.md')).toThrow(/no such file/);
     expect(t.runs.file(ra, `.work/runs/${A}/request.md`)).toBe('a');
-  });
-
-  it('a record without dir (started before run worktrees) still runs in the repo, one turn there at a time', async () => {
-    const t = twoRuns();
-    t.ag.turns.push(async (c) => c.say('A asks.'));
-    const ra = await t.runs.start(t.folder, '/feature', { request: 'a' });
-    await t.runs.idle();
-    const file = join(t.root, '.flowbench', 'runs', `${ra}.json`);
-    const rec = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
-    delete rec.dir;
-    writeFileSync(file, JSON.stringify(rec));
-    const old = createRunManager({ root: t.root, readDirs: [t.folder], agent: () => ({ agent: claude }), fb: t.fb, connect: t.ag.connect as never, refreshMs: 50, streams: new Set() });
-    const v = (await old.view(ra)).run;
-    expect(v.dir).toBeUndefined();
-    t.ag.turns.push(async (c) => until(() => c.signal.cancelled, 5000));
-    await old.answer(ra, v.items[0]!.id, 'reply', 'go on');
-    await until(() => t.ag.prompts.length === 2);
-    expect(t.ag.cwds.at(-1)!.cwd).toBe(t.folder);
-    expect(old.isBusy(t.folder)).toBe(true);
-    await old.stop(ra);
-    await old.idle();
-    expect(old.isBusy(t.folder)).toBe(false);
   });
 });
 
@@ -1141,7 +988,7 @@ describe('talks', () => {
 
   it('a talk is its own session, told the run state, and its Retry goes through the halt', async () => {
     const t = setup({ runId: 'feature-9' });
-    t.ag.turns.push(async () => writeWait(t.fake.dir(), 'main.design', { kind: 'halt', question: 'core.autocrlf is true', answers: 'retry,abandon', since: T0 }));
+    t.ag.turns.push(async (c) => c.say('REPORT design BLOCKED core.autocrlf is true'));
     await t.runs.start(t.folder, '/feature', { request: 'x' });
     await t.runs.idle();
     const halt = (await t.runs.view(t.rid)).run.items[0]!;
@@ -1152,7 +999,7 @@ describe('talks', () => {
     });
     const tid = await t.runs.talks.open(t.rid, 'How do I get past this?', halt.id);
     await t.runs.idle();
-    // its own session, not the orchestrator's
+    // its own session, not the agent's
     expect(t.ag.newSessions.length).toBe(2);
     const p = promptText(t.ag.prompts[1]);
     expect(p).toContain('<run id="feature-9">');
@@ -1172,10 +1019,10 @@ describe('talks', () => {
     expect(again).toBe(tid);
     expect(t.ag.resumed.some((x) => x.sessionId === 's2')).toBe(true);
 
-    // applying the proposal retries the halt with the note, like the card does
+    // applying the proposal retries the halt with the note, like the card does: into the agent's own session
     await t.runs.talks.apply(t.rid, tid, said.actions![0]!.id);
     await t.runs.idle();
-    expect(promptText(t.ag.prompts.at(-1)).split('\n')[1]).toBe('The person chose Retry for the halt at main.design. Their note: "core.autocrlf is false now; build again".');
+    expect(t.ag.prompts.map(promptText)).toContain('The person chose Retry: "core.autocrlf is false now; build again". Carry on with your job, and end with your REPORT line.');
     expect(t.runs.talks.get(t.rid, tid).talk.applied?.[said.actions![0]!.id]).toBeTruthy();
     await expect(t.runs.talks.apply(t.rid, tid, said.actions![0]!.id)).rejects.toMatchObject({ status: 409 });
     // a new talk is a new context
@@ -1205,29 +1052,11 @@ describe('talks', () => {
     expect(t.runs.talks.get(t.rid, tid).talk.permission).toBeUndefined();
   });
 
-  it('the brief names the open waits and the orchestrator\'s last lines', () => {
+  it('the brief names the open waits and the run\'s last lines', () => {
     const v = { workflow: 'Feature', command: '/feature', state: 'needs-you', current: 'Build', steps: [{ key: 'main.build', name: 'Build', kind: 'agent', depth: 0, status: 'start', waiting: true }], items: [{ id: 'i', rid: 'r', kind: 'halt', key: 'main.build', step: 'Build', question: 'autocrlf', answers: [], show: [], since: T0 }], files: [] } as never;
     const b = runBrief({ runId: 'f-1', folder: '/x' }, v, [{ at: T0, kind: 'text', text: 'Halting: autocrlf' }]);
     expect(b).toContain('- main.build (Build): waiting on the person');
     expect(b).toContain('- halt at Build: autocrlf');
     expect(b).toContain('Orchestrator: Halting: autocrlf');
-  });
-});
-
-describe('an agent asks the person itself', () => {
-  const lane = (o: Record<string, unknown>) => ({ id: 'a-t1', key: 'main.spec', kind: 'agent' as const, who: 'spec-writer', title: 'Write the spec', state: 'waiting' as const, result: 'ASK Which sessions should see each other?', ...o });
-  it('cards the agent’s own words once, labelled with the agent', () => {
-    expect(agentAsks([lane({})], [])).toEqual([{ lane: 'a-t1', who: 'spec-writer', question: 'Which sessions should see each other?', step: 'Write the spec' }]);
-    expect(agentAsks([lane({ key: 'main.build.2', who: 'developer' })], [])[0]!.who).toBe('developer · 2');
-    // already carded, still running, or done: nothing new
-    expect(agentAsks([lane({})], [{ id: 'q', rid: 'r', kind: 'question', lane: 'a-t1', question: 'Which sessions should see each other?', answers: [], show: [], since: T0 }])).toEqual([]);
-    expect(agentAsks([lane({ state: 'running' })], [])).toEqual([]);
-    expect(agentAsks([lane({ state: 'done', result: 'DONE wrote spec.md' })], [])).toEqual([]);
-  });
-  it('the answer goes back to that agent word for word', () => {
-    expect(LINE2.agentReply('spec-writer', 'Which sessions?', 'All windows')).toBe(
-      'The person answers the question spec-writer asked ("Which sessions?"): "All windows". Pass this answer to spec-writer word for word, as your REPORT … ASK row says (SendMessage it, or run its fb.sh dispatch line again with --answer), add nothing, and act on its next REPORT line.',
-    );
-    expect(LINE2.message('x')).toContain('find that agent and pass it on');
   });
 });

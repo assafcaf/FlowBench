@@ -2,7 +2,8 @@
 import type { ArtifactType, FileEntry, RuleDef, ScriptDef } from '@flowbench/schema';
 import { LineWriter, yamlField } from '../text/index.js';
 import { entryOf } from './files.js';
-import { O, scriptFile, shebang, type Model } from './model.js';
+import { O, type Model } from './model.js';
+import { scriptFile, shebang } from './paths.js';
 
 export function emitRule(m: Model, r: RuleDef): FileEntry {
   const o = (f: string) => O.ent('rule', r.name, f);

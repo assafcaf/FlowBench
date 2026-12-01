@@ -74,7 +74,8 @@ describe('delete', { timeout: 60_000 }, () => { // real git: worktrees and branc
   function repo(): { dir: string; r: RunRecord } {
     const dir = join(TMP, `repo${Math.random().toString(16).slice(2, 8)}`);
     mkdirSync(dir);
-    g(dir, 'init', '-q', '-b', 'main');
+    g(dir, 'init', '-q');
+    g(dir, 'symbolic-ref', 'HEAD', 'refs/heads/main'); // git 2.23 has no init -b
     g(dir, 'config', 'user.email', 't@t');
     g(dir, 'config', 'user.name', 't');
     writeFileSync(join(dir, '.gitignore'), '.work/\n');
@@ -128,7 +129,8 @@ describe('delete', { timeout: 60_000 }, () => { // real git: worktrees and branc
   it("a run with its own worktree (.work/run-wt/<id>): it goes too, last, and its branch can then be deleted", () => {
     const dir = join(TMP, `rwt${Math.random().toString(16).slice(2, 8)}`);
     mkdirSync(dir);
-    g(dir, 'init', '-q', '-b', 'main');
+    g(dir, 'init', '-q');
+    g(dir, 'symbolic-ref', 'HEAD', 'refs/heads/main'); // git 2.23 has no init -b
     g(dir, 'config', 'user.email', 't@t');
     g(dir, 'config', 'user.name', 't');
     writeFileSync(join(dir, '.gitignore'), '.work/\n');

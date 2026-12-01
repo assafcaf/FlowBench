@@ -1,8 +1,8 @@
 /**
  * The transcript in a person's words (docs/runs-activity.md, "Reading a transcript"). Pure. What
  * an agent says, what you said, and the run's milestones stay in view; the tool calls between
- * them fold into one "n actions" line per stretch. The run script's calls (fb.sh step, wait,
- * gate…) read as the milestones they are ("Write spec done", "Asked the tech lead: Build this
+ * them fold into one "n actions" line per stretch. The engine's milestone lines (and, in older
+ * transcripts, the run script's calls: fb.sh step, wait, gate…) read as the milestones they are ("Write spec done", "Asked the tech lead: Build this
  * spec?"), never as shell commands.
  */
 import type { TranscriptLine } from './api';
@@ -140,6 +140,20 @@ export function milestonesOf(cmd: string, steps: Steps): Milestone[] {
   return shellParts(cmd).flatMap((w) => milestoneOf(w, steps) ?? []);
 }
 
+/**
+ * The run-script calls a line stands for, as simple commands: the engine's own `milestone` line
+ * (verb, key, fields), or the commands of a `Ran …` tool line (an orchestrator's, or an engine
+ * transcript from before milestone lines). None for anything else.
+ */
+export function callsOf(line: TranscriptLine): string[][] {
+  if (line.kind === 'milestone') return line.verb ? [['fb.sh', line.verb, '', ...(line.key ? [line.key] : []), ...(line.fields ?? [])]] : [];
+  if (line.kind !== 'tool' || !/^Ran\s+/.test(line.text)) return [];
+  return shellParts(line.text.replace(/^Ran\s+/, ''));
+}
+
+/** The milestones a line stands for. */
+export const marksOf = (line: TranscriptLine, steps: Steps): Milestone[] => callsOf(line).flatMap((w) => milestoneOf(w, steps) ?? []);
+
 /** A path inside an agent's own worktree, from the repo's root: ".claude/worktrees/agent-x/src/a.ts" → "src/a.ts". */
 const unworktree = (s: string) => s.replace(/\\/g, '/').replace(/(?:[A-Za-z]:)?[^\s"']*?\.claude\/worktrees\/[^/\s"']+\/?/g, '').replace(/(^|\s)\.\/(?=\S)/g, '$1');
 
@@ -151,9 +165,9 @@ export function actionOf(line: TranscriptLine): Action {
   const tool = line.tool ?? '';
   const text = line.text.trim();
   const ran = /^Ran\s+/.exec(text);
-  if (ran || tool === 'Bash' || tool === 'PowerShell') {
+  if (ran || tool === 'Bash' || tool === 'PowerShell' || line.kind === 'milestone') {
     const cmd = ran ? text.slice(ran[0].length) : '';
-    const parts = shellParts(cmd).filter((w) => w[0] !== 'cd');
+    const parts = (line.kind === 'milestone' ? callsOf(line) : shellParts(cmd)).filter((w) => w[0] !== 'cd');
     const fb = parts.map(fbCall).find(Boolean);
     if (fb) {
       const name = fb.verb === 'check' || fb.verb === 'script' ? `Ran ${fb.verb} ${plainArgs(fb.args)[0] ?? ''}`.trim() : (QUIET[fb.verb] ?? `Ran fb.sh ${fb.verb}`);
@@ -173,9 +187,8 @@ export function actionOf(line: TranscriptLine): Action {
 export function readable(lines: TranscriptLine[], steps: Steps): Entry[] {
   const out: Entry[] = [];
   for (const line of lines) {
-    if (line.kind === 'tool' && !line.opens) {
-      const cmd = /^Ran\s+/.test(line.text) ? line.text.replace(/^Ran\s+/, '') : '';
-      const marks = cmd ? milestonesOf(cmd, steps) : [];
+    if ((line.kind === 'tool' && !line.opens) || line.kind === 'milestone') {
+      const marks = marksOf(line, steps);
       if (marks.length) {
         out.push({ t: 'event', line, marks });
         continue;
@@ -263,9 +276,8 @@ export function story(lines: TranscriptLine[], steps: Steps): Section[] {
       else push({ t: 'agents', lines: [line] });
       continue;
     }
-    if (line.kind === 'tool') {
-      const cmd = /^Ran\s+/.test(line.text) ? line.text.replace(/^Ran\s+/, '') : '';
-      const marks = cmd ? milestonesOf(cmd, steps) : [];
+    if (line.kind === 'tool' || line.kind === 'milestone') {
+      const marks = marksOf(line, steps);
       if (!marks.length) {
         const a = actionOf(line);
         if (isHousekeeping(a) && line.ok !== false) continue;
@@ -274,7 +286,7 @@ export function story(lines: TranscriptLine[], steps: Steps): Section[] {
         else push({ t: 'actions', at: line.at, actions: [a] });
         continue;
       }
-      for (const c of shellParts(cmd)) {
+      for (const c of callsOf(line)) {
         const f = fbCall(c);
         if (!f) continue;
         const [key = '', a] = f.args;

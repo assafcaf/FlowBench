@@ -1,7 +1,7 @@
 /** Autosave to localStorage, open / save a workflow .json, and the default example. */
 import { parseWorkflowText, type WorkflowFile } from '@flowbench/schema';
 import type { StoreApi } from 'zustand/vanilla';
-import example from '../../../../fixtures/pad-like/workflow.json';
+import example from '../../../../examples/pad-like/workflow.json';
 import type { Draft, EditorState } from './editor';
 
 /** The saved project. While a draft is open this stays the version the draft started from. */
@@ -18,7 +18,7 @@ export function setVersionScope(project: string): void {
   scope = project;
 }
 
-/** The PAD-like example (fixtures/pad-like/workflow.json), loaded when nothing is saved. */
+/** The PAD-like example (examples/pad-like/workflow.json), loaded when nothing is saved. */
 export const exampleDoc = (): WorkflowFile => structuredClone(example as unknown as WorkflowFile);
 
 function storage(): Storage | undefined {

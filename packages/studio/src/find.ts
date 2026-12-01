@@ -19,7 +19,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { runAcpTurn } from './acp.js';
 import type { AgentSpec } from './agents.js';
 import { crossSite } from './runs/routes.js';
-import { RunError } from './runs/manager.js';
+import { RunError } from './runs/common.js';
 
 export interface CatalogProject {
   id: string;

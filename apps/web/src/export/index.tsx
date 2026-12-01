@@ -22,6 +22,7 @@ import { useEditor } from '../store/editor';
 import { projectScope } from '../store/route';
 import { Chip } from '../ui/Chip';
 import { Button } from '../ui/controls';
+import { CopyButton } from '../ui/CopyButton';
 import { AnyIcon, Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
 import { ProblemList } from '../validate/ProblemList';
@@ -63,30 +64,6 @@ function Page({ doc, fallback, draftErrors }: { doc: WorkflowFile; fallback: boo
   );
 }
 
-function Copy({ text, label = 'Copy' }: { text: string; label?: string }) {
-  const [done, setDone] = useState(false);
-  return (
-    <Button
-      small
-      kind="ghost"
-      onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setDone(true);
-          setTimeout(() => setDone(false), 1500);
-        });
-      }}
-    >
-      {done ? (
-        <>
-          <Icon name="check" size={14} /> Copied
-        </>
-      ) : (
-        label
-      )}
-    </Button>
-  );
-}
-
 /** One command to copy: a short label, the line, Copy. */
 function Cmd({ label, text, note }: { label?: string; text: string; note?: string }) {
   return (
@@ -94,7 +71,7 @@ function Cmd({ label, text, note }: { label?: string; text: string; note?: strin
       {label ? <span className="x-l">{label}</span> : null}
       <div className="x-line">
         <code>{text}</code>
-        <Copy text={text} />
+        <CopyButton text={text} />
       </div>
       {note ? <span className="x-cnote">{note}</span> : null}
     </div>
@@ -440,7 +417,7 @@ function ApplyStep({ plan, zipFile, zipBase: zb, set, unzipped }: { plan: DressP
       <details className="x-fold">
         <summary>PR description</summary>
         <pre className="x-pre">{pr}</pre>
-        <Copy text={pr} label="Copy description" />
+        <CopyButton text={pr} label="Copy description" />
       </details>
       <details className="x-fold">
         <summary>Remove the harness</summary>
@@ -488,7 +465,7 @@ function RunStep({ tree, targets }: { tree: FileTree; targets: TargetId[] }) {
                 <code>{s.cli}</code>
                 <span className="x-then">then</span>
                 <code>{s.type}</code>
-                <Copy text={s.type.replace(' <request>', ' ')} />
+                <CopyButton text={s.type.replace(' <request>', ' ')} />
               </li>
             );
           }),

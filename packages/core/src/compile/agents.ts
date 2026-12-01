@@ -2,7 +2,10 @@
 import type { AgentDef, FileEntry, HookDef } from '@flowbench/schema';
 import { LineWriter, yamlField } from '../text/index.js';
 import { entryOf } from './files.js';
-import { FB, O, oneLine, paramLine, scriptFile, type Model } from './model.js';
+import { O, type Model } from './model.js';
+import { FB, paramLine } from './fbsh.js';
+import { scriptFile } from './paths.js';
+import { oneLine } from '../text/prose.js';
 
 const ENTITY = (a: AgentDef, field: string) => O.ent('agent', a.name, field);
 

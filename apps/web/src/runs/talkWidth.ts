@@ -3,12 +3,13 @@
  * browser, and a wide reading mode that gives it most of the window. The run page makes room
  * through `--talk-push` on the root (`--talk-w` is the panel's own width). `clampWidth`, `wideWidth` and `pushWidth` are the pure parts (tested).
  */
+import { KEYS, readText, writeText } from '../storage';
 import { useEffect, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 
 export const TALK_MIN = 320;
 export const TALK_DEFAULT = 400;
-const KEY = 'flowbench.talk.width';
-const WIDE_KEY = 'flowbench.talk.wide';
+const KEY = KEYS.talkWidth;
+const WIDE_KEY = KEYS.talkWide;
 /** What the run page keeps beside the panel so the run stays readable. */
 const PAGE_MIN = 360;
 
@@ -29,20 +30,9 @@ export function wideWidth(viewport: number): number {
   return clampWidth(Math.min(viewport * 0.72, 1100), viewport);
 }
 
-const read = (k: string): string | null => {
-  try {
-    return localStorage.getItem(k);
-  } catch {
-    return null;
-  }
-};
-const write = (k: string, v: string) => {
-  try {
-    localStorage.setItem(k, v);
-  } catch {
-    /* private window: the width is not remembered */
-  }
-};
+// A private window: the width is not remembered.
+const read = readText;
+const write = writeText;
 
 export function useTalkWidth() {
   const [vw, setVw] = useState(() => window.innerWidth);

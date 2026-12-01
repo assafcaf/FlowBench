@@ -76,8 +76,10 @@ export const fb = (cwd: string, ...args: string[]): Run => (withEngine(cwd), run
 export const fbIn = (cwd: string, input: string, ...args: string[]): Run => (withEngine(cwd), run('bash', [FB, ...args], cwd, {}, input));
 
 export const git = (cwd: string, ...args: string[]): Run => {
-  const r = run('git', ['-c', 'init.defaultBranch=main', '-c', 'commit.gpgsign=false', ...args], cwd);
+  const r = run('git', ['-c', 'commit.gpgsign=false', ...args], cwd);
   if (r.code !== 0) throw new Error(`git ${args.join(' ')} failed: ${r.err}`);
+  // a new repo starts on main (git 2.23, on Windows PCs, has no init.defaultBranch or init -b)
+  if (args[0] === 'init') run('git', ['symbolic-ref', 'HEAD', 'refs/heads/main'], cwd);
   return r;
 };
 

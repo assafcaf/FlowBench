@@ -11,7 +11,9 @@
 import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf } from '../graph/index.js';
 import { jobPath } from './jobs.js';
-import { CHECK_FAIL, CHECK_PASS, COPY_DIR, MERGE_TRIES, gathered, keyOf, relRun, type Model, type WfInfo } from './model.js';
+import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
+import { MERGE_TRIES, keyOf } from './fbsh.js';
+import { COPY_DIR, gathered, relRun } from './paths.js';
 
 export const RUN_PLAN_FORMAT = 'flowbench.runplan/v1' as const;
 

@@ -5,7 +5,8 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Launcher } from './launch.js';
 import type { Repos } from './repos.js';
-import { RunError, type RunManager } from './manager.js';
+import { RunError } from './common.js';
+import type { RunManager } from './manager.js';
 import { TalkError } from './talks.js';
 import type { RunEvent } from './types.js';
 

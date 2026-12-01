@@ -64,11 +64,12 @@ describe('catalogue', () => {
 });
 
 describe('new_workflow', () => {
-  it('creates a trigger and an end, and refuses to overwrite', () => {
+  it('creates a trigger and an end joined by a hand-off of the request, and refuses to overwrite', () => {
     const r = ok('new_workflow', { name: 'demo' });
-    expect(r).toMatchObject({ created: true, valid: false });
+    expect(r).toMatchObject({ created: true, valid: true });
     expect(doc().workflows[0].steps.map((s: { kind: string }) => s.kind)).toEqual(['trigger', 'end']);
     expect(doc().workflows[0].steps[0].command).toBe('demo');
+    expect(doc().workflows[0].connections).toEqual([{ id: 'start-done', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'done', port: 'request' } }]);
     expect(call('new_workflow', { name: 'demo' })).toMatchObject({ ok: false });
     expect(ok('new_workflow', { name: 'again', overwrite: true }).ok).toBe(true);
     expect(doc().harness.name).toBe('again');
@@ -131,6 +132,12 @@ describe('library tools', () => {
     const r = ok('remove_library_entry', { kind: 'agent', name: 'coder' });
     expect(r.notes).toEqual(['Still named by step main › code: change or remove it.']);
     expect((r.diagnostics as string[]).some((d) => d.includes('F1'))).toBe(true);
+  });
+  it('remove_library_entry also notes blocks that had it through their agent or a rule for every agent', () => {
+    ok('add_step', MINIMAL_CALLS[5]![1]);
+    ok('add_library_entry', { kind: 'rule', entry: { name: 'be-brief', text: 'Be brief.' } });
+    const r = ok('remove_library_entry', { kind: 'rule', name: 'be-brief' });
+    expect(r.notes).toEqual(['Was used by step main › code (applies to every agent).']);
   });
 });
 
@@ -246,6 +253,10 @@ describe('connections', () => {
     const r = ok('connect', { from: 'approve.approve', to: 'done' });
     expect(doc().workflows[0].connections.at(-1)).toMatchObject({ to: { step: 'done', port: 'change' } });
     expect(r.did).toContain('added input "change" (change) to "done"');
+    // The new workflow's starting hand-off start → done was a placeholder: it goes, with its End input.
+    expect(r.did).toContain('Removed the starting hand-off start.request → done.request');
+    expect(doc().workflows[0].connections.some((c: { id: string }) => c.id === 'start-done')).toBe(false);
+    expect(doc().workflows[0].steps.find((s: { id: string }) => s.id === 'done').inputs).toEqual([{ name: 'change', artifact: 'change' }]);
   });
   it('a multi-word gate decision ("not-merged") is a port the tools connect', () => {
     ok('update_step', { step: 'approve', set: { decisions: ['merged', 'not-merged'] } });
@@ -279,7 +290,7 @@ describe('connections', () => {
   });
   it('connect fills a side with exactly one port, and checks kind-only fields', () => {
     expect(ok('connect', { from: 'code', to: 'tests' }).connection).toBe('c1');
-    expect(doc().workflows[0].connections[0]).toEqual({ id: 'c1', kind: 'handoff', from: { step: 'code', port: 'change' }, to: { step: 'tests', port: 'in' } });
+    expect(doc().workflows[0].connections[1]).toEqual({ id: 'c1', kind: 'handoff', from: { step: 'code', port: 'change' }, to: { step: 'tests', port: 'in' } });
     expect(call('connect', { from: 'tests.fail', to: 'code.request', kind: 'loop' }).ok).toBe(false);
     expect(call('connect', { from: 'tests.pass', to: 'approve.change', maxAttempts: 2 }).ok).toBe(false);
     expect(call('connect', { from: 'start', to: 'code', kind: 'after' }).ok).toBe(true);
@@ -294,11 +305,12 @@ describe('connections', () => {
     ok('connect', { from: 'code', to: 'tests' });
     ok('connect', { from: 'tests.fail', to: 'code.request', kind: 'loop', maxAttempts: 1 });
     ok('set_loop', { id: 'c2', maxAttempts: 4, onExhausted: 'done' });
-    expect(doc().workflows[0].connections[1]).toMatchObject({ kind: 'loop', maxAttempts: 4, onExhausted: 'done' });
+    const c2 = () => doc().workflows[0].connections.find((c: { id: string }) => c.id === 'c2');
+    expect(c2()).toMatchObject({ kind: 'loop', maxAttempts: 4, onExhausted: 'done' });
     ok('set_loop', { from: 'tests.fail', to: 'code', maxAttempts: 5, onExhausted: null });
-    expect(doc().workflows[0].connections[1]).not.toHaveProperty('onExhausted');
+    expect(c2()).not.toHaveProperty('onExhausted');
     expect(ok('set_loop', { from: 'approve.reject', to: 'code.request', maxAttempts: 2 }).connection).toBe('c3');
-    expect(call('set_loop', { connection: 'zz', maxAttempts: 2 })).toMatchObject({ ok: false, validNames: ['c1', 'c2', 'c3'] });
+    expect(call('set_loop', { connection: 'zz', maxAttempts: 2 })).toMatchObject({ ok: false, validNames: ['start-done', 'c1', 'c2', 'c3'] });
     const r = ok('set_loop', { connection: 'c1', maxAttempts: 25 });
     expect(r.notes).toEqual(['Connection "c1" was a handoff; it is a loop now.']);
     expect((r.diagnostics as string[]).some((d) => d.includes('C2'))).toBe(true);

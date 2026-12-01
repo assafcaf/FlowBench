@@ -11,7 +11,8 @@ import { readHarness } from '@flowbench/kit/node';
 import { parseWorkflowText, type Diagnostic, type FileTree } from '@flowbench/schema';
 
 /** @flowbench/core's version, written into VERSION, the manifest and the harness lock. */
-export const COMPILER_VERSION = '0.1.0';
+export { COMPILER_VERSION } from '@flowbench/core';
+import { COMPILER_VERSION } from '@flowbench/core';
 
 /** A problem the user fixes by changing what they passed (exit `code`). */
 export class InputError extends Error {

@@ -1,6 +1,6 @@
 /** Right-click menu on a block, a wire or empty canvas: the main actions, with their keys.
  *  Writes open the draft when the project is locked (editThen), like every write button. */
-import type { Slug } from '@flowbench/schema';
+import { PICKED_KINDS, type Slug } from '@flowbench/schema';
 import { useEffect, useRef } from 'react';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { wfOf } from '../store/ops';
@@ -59,7 +59,7 @@ function Menu() {
     if (c) {
       items.push([{ label: 'Show in the inspector', keys: 'Enter', run: () => editor().getState().select({ kind: 'connection', id: c.id }) }]);
       if (c.kind !== 'loop') {
-        items.push((['handoff', 'dispatch', 'message', 'after'] as const).map((k) => ({ label: WIRE[k].word, on: c.kind === k, write: true, run: () => setWireKind(c.id, k) })));
+        items.push(PICKED_KINDS.map((k) => ({ label: WIRE[k].word, on: c.kind === k, write: true, run: () => setWireKind(c.id, k) })));
         items.push([{ label: 'Put a block on this wire…', write: true, run: () => quickOnWire(c.id, { x: menu.x, y: menu.y }) }]);
       }
       items.push([{ label: 'Delete', keys: 'Del', write: true, danger: true, run: () => deleteConnection(c.id) }]);

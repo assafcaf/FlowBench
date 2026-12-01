@@ -9,7 +9,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
 import { blockOfKey, blockStates, defaultPick, progressWord, pulseOf, settle, summaryParts, workflowOf, type BlockState } from '../../src/runs/graph';
 import { BLOCK_STATE } from '../../src/runs/words';
-import { askTime, blockLanes, blockTime } from '../../src/runs/RunGraph';
+import { askTime, blockLanes, blockTime } from '../../src/runs/graph';
 import type { NeedsItem, StepRow } from '../../src/runs/api';
 
 const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;

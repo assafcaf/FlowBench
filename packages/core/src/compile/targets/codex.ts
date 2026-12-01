@@ -8,9 +8,11 @@
 import type { FileEntry } from '@flowbench/schema';
 import { LineWriter } from '../../text/index.js';
 import { entryOf, tag, writeJson } from '../files.js';
-import type { Perms } from '../meta.js';
-import { HARNESS_DENY, O, scriptFile, type Model } from '../model.js';
-import { commandOf, rootTriggers } from '../skills.js';
+import type { Perms } from '../perms.js';
+import { O, type Model } from '../model.js';
+import { HARNESS_DENY } from '../fbsh.js';
+import { scriptFile } from '../paths.js';
+import { commandOf, rootTriggers } from '../entry.js';
 import { CODEX_BUILTIN_SKILLS, CODEX_HOOK_EVENTS } from './caps.js';
 import type { ResolvedTarget } from './config.js';
 import { bashPrefix, emitLauncher, rowsOf, shq } from './exec.js';
@@ -100,5 +102,6 @@ export const codex: TargetAdapter = {
     return files;
   },
   check: () => [],
+  readme: 'Codex CLI: `$<command>`; each agent step runs headless through `fb.sh dispatch` and `.flowbench/targets/codex/launch.sh` (`codex exec`), with `.agents/skills/`, `.codex/rules/flowbench.rules` and `AGENTS.md`.',
   builtins: { agents: [], commands: CODEX_BUILTIN_SKILLS },
 };

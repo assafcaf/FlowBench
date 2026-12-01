@@ -38,14 +38,18 @@ export function stepTime(s: StepRow, now: number): string {
  * only when the app has no record of its question, since once you answered its mark can lag until
  * its next turn ("reply sent" meanwhile). `live` counts the others still at work.
  */
-export function waitOf(run: Pick<RunView, 'items'>, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>): { asks: boolean; since?: string; replied: boolean; live: number } {
+export function waitOf(run: Pick<RunView, 'items'> & { state?: RunView['state'] }, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>): { asks: boolean; since?: string; replied: boolean; live: number } {
+  // A run that ended waits on nobody: its open questions expired, its marks stay as they were.
+  if (run.state && run.state !== 'running' && run.state !== 'needs-you') return { asks: false, replied: false, live: 0 };
   const ids = new Set(lanes.map((l) => l.id));
   const qs = run.items.filter((i) => i.kind === 'question' && !!i.lane && ids.has(i.lane));
   const open = qs.filter((i) => !i.answered && !i.expired);
   const asked = new Set(open.map((i) => i.lane!));
   const known = new Set(qs.map((i) => i.lane!));
+  // Its latest question, answered by you: the reply is on its way.
+  const latest = (id: string) => qs.filter((i) => i.lane === id).sort((a, b) => a.since.localeCompare(b.since)).at(-1);
   const marked = lanes.filter((l) => l.state === 'waiting' && !known.has(l.id));
-  const replied = lanes.some((l) => l.state === 'waiting' && known.has(l.id) && !asked.has(l.id));
+  const replied = lanes.some((l) => l.state === 'waiting' && !asked.has(l.id) && !!latest(l.id)?.answered);
   const since = [...open.map((i) => i.since), ...marked.map((l) => l.seenAt).filter((x): x is string => !!x)].sort()[0];
   const waiting = new Set([...asked, ...marked.map((l) => l.id)]);
   const live = lanes.filter((l) => l.state === 'running' && !waiting.has(l.id)).length;
@@ -55,15 +59,20 @@ export function waitOf(run: Pick<RunView, 'items'>, lanes: Array<Pick<Lane, 'id'
 /**
  * A step whose agent asked you something waits on you, not on its work: "needs you · waiting 7 min",
  * from the open question (else from when the agent last spoke), with "· 1 live" when another agent
- * of it still works. "reply sent" once you answered, until the agent picks it up. Undefined otherwise.
+ * of it still works. "reply sent" once you answered, until the agent picks it up. Undefined otherwise,
+ * and always once the run has ended.
  */
-export function askTime(run: Pick<RunView, 'items'>, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>, now: number): string | undefined {
+export function askTime(run: Pick<RunView, 'items'> & { state?: RunView['state'] }, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>, now: number): string | undefined {
   const w = waitOf(run, lanes);
-  if (w.replied) return 'reply sent';
+  const live = w.live ? ` · ${w.live} live` : '';
+  if (w.replied) return `${REPLY_SENT}${live}`;
   if (!w.asks) return undefined;
-  const head = w.since ? `needs you · waiting ${between(w.since, undefined, now)}` : 'needs you';
-  return w.live ? `${head} · ${w.live} live` : head;
+  return `${w.since ? `needs you · waiting ${between(w.since, undefined, now)}` : 'needs you'}${live}`;
 }
+
+const REPLY_SENT = 'reply sent';
+/** The words say the agent waits on you (not "reply sent"). */
+const asksYou = (t: string | undefined): boolean => !!t && !t.startsWith(REPLY_SENT);
 
 /** Every agent of a block, the ones of its nested workflows too. */
 export function blockLanes(doc: WorkflowFile, wf: Workflow, id: Slug, run: Pick<RunView, 'lanes'>): Lane[] {
@@ -279,7 +288,7 @@ function StepLine({ doc, wf, ps, states, run, now, onFile, depth, open, onToggle
   const asks = askTime(run, step.kind === 'workflow' ? blockLanes(doc, wf, step.id, run) : lanes, now);
   const facts = [b.progress && b.state !== 'idle' ? progressWord(b.progress) : '', asks ?? time].filter(Boolean).join(' · ');
   // An agent of it asked you something: the step needs you (its glyph says so too).
-  const sw = asks && asks !== 'reply sent' && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
+  const sw = asksYou(asks) && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
   const hasMore = b.state !== 'idle' && b.rows.length > 0 && (step.kind === 'workflow' || lanes.length > 0 || items.length > 0 || !!own?.gate?.comment || outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).some((o) => o.state !== 'made'));
   const second = marks.length || retry || own?.gate || made.length || items.length > 1 || tally || b.state === 'stopped';
   return (
@@ -535,13 +544,13 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   const pulse = pulseOf(wf, states, run);
   return (
     <div className="fb-rgraph fb-rprog" data-run-graph="" ref={box}>
-      {many ? <Strip phases={phases} states={states} asks={(p) => { const a = phaseState(p, states) === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined; return !!a && a !== 'reply sent'; }} /> : null}
+      {many ? <Strip phases={phases} states={states} asks={(p) => { const a = phaseState(p, states) === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined; return asksYou(a); }} /> : null}
       <ol className="x-phases">
         {phases.map((p) => {
           const st0 = phaseState(p, states);
           // An agent in it asked you something: the heading says so, folded or not.
           const asks = st0 === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined;
-          const st: BlockState = asks && asks !== 'reply sent' ? 'needs-you' : st0;
+          const st: BlockState = asksYou(asks) ? 'needs-you' : st0;
           const w = BLOCK_STATE[st];
           const open = isOpen(p);
           const all: BlockRun = { state: st0, rows: p.steps.flatMap((s) => [s.step, ...s.checks]).flatMap((s) => states.get(s.id)?.rows ?? []) };

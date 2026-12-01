@@ -196,6 +196,16 @@ describe('askTime: a step whose agent asked you something waits on you', () => {
   it('one agent asks while another works: both are said', () => {
     expect(askTime({ items: [q] as never }, [{ id: 'a-1', state: 'waiting' }, { id: 'a-2', state: 'running' }], now)).toBe('needs you · waiting 7 min · 1 live');
   });
+  it('"reply sent" counts the agents still at work, and needs a real answer', () => {
+    const done = { ...q, answered: { answer: 'go', label: 'Send', at: '', by: 'you' as const } };
+    expect(askTime({ items: [done] as never }, [{ id: 'a-1', state: 'waiting' }, { id: 'a-2', state: 'running' }], now)).toBe('reply sent · 1 live');
+    // An expired question was never answered: no "reply sent".
+    expect(askTime({ items: [{ ...q, expired: true }] as never }, [{ id: 'a-1', state: 'waiting' }], now)).toBeUndefined();
+  });
+  it('a run that ended waits on nobody', () => {
+    expect(askTime({ items: [q] as never, state: 'abandoned' as never }, [{ id: 'a-1', state: 'waiting' }], now)).toBeUndefined();
+    expect(askTime({ items: [q] as never, state: 'needs-you' }, [{ id: 'a-1', state: 'waiting' }], now)).toBe('needs you · waiting 7 min');
+  });
   it("a nested workflow's agents belong to the block that runs it", () => {
     const lane = (id: string, key: string) => ({ id, key, agent: id, state: 'waiting' as const }) as never;
     const nested = ship.steps.find((s) => s.kind === 'workflow')!;

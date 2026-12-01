@@ -251,7 +251,6 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     expect(v.run.driver).toBe('engine');
     await until(async () => (await runs.view(rid2)).run.items.some((i) => i.kind === 'gate' && !i.answered));
     expect(ag.prompts.every((p) => !/orchestrat/i.test(p.text))).toBe(true);
-    await runs.stop(rid2);
     await runs.idle();
   });
 

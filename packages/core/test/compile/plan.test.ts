@@ -33,6 +33,18 @@ describe('no words of our own (docs/engine.md)', () => {
     }
   });
 
+  it('a repository value is left for the engine, in code, never in two code spans', () => {
+    const STRESS = JSON.parse(readFileSync(join(FIXTURE, '../../examples/dogfood/stress.workflow.json'), 'utf8')) as unknown;
+    const steps = planOf(STRESS).workflows.main!.steps;
+    const plan = steps.plan as Extract<PlanStep, { kind: 'agent' }>;
+    expect(plan.brief.params).toEqual([{ name: 'fruit_dir' }]);
+    expect(plan.brief.text).toContain('under `{param:fruit_dir}/`');
+    expect(plan.brief.text).not.toContain('``');
+    expect(plan.brief.checks).toEqual([{ name: 'list-lint', script: 'list-lint', args: ['.work/runs/{run}/tasks.md'] }]);
+    // a note-only output is written only when there is something to say: never required
+    expect(plan.brief.outputs).toEqual(['.work/runs/{run}/tasks.md']);
+  });
+
   it('the engine\'s agent files carry the definition only; the dressed ones keep the terminal protocol', () => {
     const files = (engine: boolean) => {
       const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(engine ? { engine: true } : {}) });

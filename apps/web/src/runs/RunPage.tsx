@@ -290,6 +290,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
         }
         actions={
           <>
+            {doc && root ? null : (
             <Button
               aria-pressed={!!talk}
               title="A side conversation that knows where the run is and can act on it"
@@ -297,6 +298,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
             >
               <Icon name="chats" size={14} /> Talk{talks.length ? <span className="x-count"> · {talks.length}</span> : null}
             </Button>
+            )}
             {doc && root ? (
               <Button title="Every file the run wrote, and the ones still to come" onClick={() => setFilesOpen(true)}>
                 <Icon name="folder" size={14} /> Files<span className="x-count"> · {run.files.length}</span>
@@ -321,7 +323,6 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
           item={item}
           onFile={setFile}
           onAbandon={(it) => setAbandon({ item: it })}
-          onTalk={(o) => (o.item ? talkAbout(o.item) : setTalk((t) => ({ ...(o.tid ? { tid: o.tid } : {}), n: (t?.n ?? 0) + 1 })))}
         />
       ) : (
         <>

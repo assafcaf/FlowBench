@@ -6,14 +6,18 @@
  * there, its time, what comes next). One message box under the middle names who gets it.
  */
 import type { Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
-import { useEffect, useMemo, useState, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { Button } from '../ui/controls';
 import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
-import { messageRun, readRunFile, type Lane, type NeedsItem, type RunView, type Talk, type TranscriptLine } from './api';
+import { messageRun, openTalk, readRunFile, sayInTalk, stopTalk, type Lane, type NeedsItem, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { loadTalk, useRuns } from './store';
+import { talkHint, TalkAsks, TalkLines } from './TalkPanel';
+import { useFollow } from '../ui/useFollow';
+import { copySetOf, copyState, lastPass } from './copies';
 import { laneSays, laneTime, proofName, tallyWords, voiceName } from './activity';
-import { blockWord, progressWord, type BlockRun } from './graph';
+import { blockWord, progressWord, type BlockRun, type BlockState } from './graph';
 import { judgedBy } from './progress';
 import { NeedsCard } from './NeedsCard';
 import { outputsOf, OUT_WORD } from './outputs';
@@ -36,6 +40,7 @@ import {
   levelWords,
   nextOf,
   scopeAt,
+  settlePath,
   stepOfLane,
   stepsInOrder,
   workWords,
@@ -45,7 +50,7 @@ import {
 } from './workspaceModel';
 
 /** What the middle shows: the run's own voice, a step, or one agent in a step. */
-export type Sel = { voice: 'run' } | { step: Slug; lane?: string };
+export type Sel = { voice: 'run' } | { step: Slug; lane?: string } | { talk: string | null; about?: string; back?: Exclude<Sel, { talk: string | null }> };
 
 export interface WorkspaceProps {
   doc: WorkflowFile;
@@ -58,7 +63,8 @@ export interface WorkspaceProps {
   now: number;
   onFile: (path: string) => void;
   onAbandon: (item: NeedsItem) => void;
-  onTalk: (o: { tid?: string; item?: NeedsItem }) => void;
+  /** Set inside the workspace: "Talk about this" on a card opens an Ask in the middle. */
+  onTalk?: (o: { tid?: string; item?: NeedsItem }) => void;
   /** A request linked from the Inbox: its step is selected first. */
   item?: string | undefined;
 }
@@ -79,19 +85,28 @@ export function Workspace(p: WorkspaceProps) {
     const id = l ? l.key.split('.')[1] : it?.key?.startsWith(`${root.id}.`) ? it.key.split('.')[1] : undefined;
     return id && root.steps.some((s) => s.id === id) ? { step: id, ...(l ? { lane: l.id } : {}) } : undefined;
   });
-  // A selection that no longer exists at this level falls back to what needs you or works.
-  const sel: Sel = picked && ('voice' in picked || scope.wf.steps.some((s) => s.id === picked.step)) ? picked : { step: defaultStep(scope) ?? '' };
+  // A selection that no longer exists at this level falls back to what needs you or works; never
+  // to a nested workflow itself (its steps are in the list, under it).
+  const valid = picked && ('voice' in picked || 'talk' in picked || scope.wf.steps.some((s) => s.id === picked.step && s.kind !== 'workflow'));
+  const fallback = defaultStep(scope, true);
+  const sel: Sel = valid ? picked! : fallback ? { step: fallback } : { voice: 'run' };
   const stepId = 'step' in sel ? sel.step : undefined;
   const step = scope.wf.steps.find((s) => s.id === stepId);
+  /** Down into a nested workflow (and on into the one at work in it); its step at work selected. */
   const open = (next: Level[]) => {
+    setPath(settlePath(doc, root, run, next));
+    setPicked(undefined);
+  };
+  /** Up to a level: its own steps, never back into the nested one. */
+  const up = (next: Level[]) => {
     setPath(next);
     setPicked(undefined);
   };
-  const pick = (id: Slug) => {
-    const s = scope.wf.steps.find((x) => x.id === id);
-    // A nested workflow opens in place: the band shows its own graph.
-    if (s?.kind === 'workflow' && stepId === id) return open([...scope.path, { block: id }]);
-    setPicked({ step: id });
+  const pickAt = (lv: Level[], id: Slug, lane?: string) => {
+    const s = scopeAt(doc, root, run, lv).wf.steps.find((x) => x.id === id);
+    if (s?.kind === 'workflow') return open([...lv, { block: id }]);
+    setPath(lv);
+    setPicked({ step: id, ...(lane ? { lane } : {}) });
   };
   // An Inbox link or an agent picked elsewhere names a lane: select it where it works.
   const pickLane = (lane: string) => {
@@ -99,13 +114,20 @@ export function Workspace(p: WorkspaceProps) {
     const st = l ? stepOfLane(scope, l) : undefined;
     if (st) setPicked({ step: st, lane });
   };
+  // Ask: a side talk, in the middle like any agent. About the request you were looking at, if any.
+  const ask = (o: { tid?: string; item?: NeedsItem }) => {
+    const back = 'talk' in sel ? sel.back : sel;
+    const had = o.item ? p.talks.find((t) => t.about === o.item!.id) : undefined;
+    const tid = o.tid ?? had?.id;
+    setPicked({ talk: tid ?? null, ...(o.item && !tid ? { about: o.item.id } : {}), ...(back ? { back } : {}) });
+  };
   return (
     <div className="fb-rws">
-      <RunBand scope={scope} selected={stepId} onPick={pick} onPath={open} />
+      <RunBand scope={scope} selected={stepId} onPick={(id) => pickAt(scope.path, id)} onPath={up} />
       <div className="fb-rcols">
-        <StepTree scope={scope} sel={sel} onSel={setPicked} onOpen={open} talks={p.talks} onTalk={(tid) => p.onTalk({ tid })} engine={engineOf(run)} />
-        <Middle {...p} scope={scope} sel={sel} step={step} onLane={pickLane} onSel={setPicked} onOpen={(id) => open([...scope.path, { block: id }])} />
-        {step ? <Status scope={scope} step={step} now={now} onFile={p.onFile} onPick={pick} /> : <RunStatus run={run} now={now} />}
+        <StepTree doc={doc} root={root} run={run} scope={scope} sel={sel} onPick={pickAt} onSel={setPicked} onOpen={open} talks={p.talks} onAsk={ask} engine={engineOf(run)} />
+        <Middle {...p} onTalk={ask} scope={scope} sel={sel} step={step} onLane={pickLane} onSel={setPicked} onAsk={ask} />
+        {step ? <Status scope={scope} step={step} now={now} onFile={p.onFile} onPick={(id) => pickAt(scope.path, id)} /> : <RunStatus run={run} now={now} />}
       </div>
     </div>
   );
@@ -125,16 +147,49 @@ function stepTag(s: Step, b: BlockRun | undefined, scope: Scope): string | undef
   return undefined;
 }
 
-function StepTree({ scope, sel, onSel, onOpen, talks, onTalk, engine }: { scope: Scope; sel: Sel; onSel: (s: Sel) => void; onOpen: (p: Level[]) => void; talks: Talk[]; onTalk: (tid: string) => void; engine: boolean }) {
+const sameLevel = (a: Level[], b: Level[]) => a.length === b.length && a.every((x, i) => x.block === b[i]!.block && (x.copy ?? '') === (b[i]!.copy ?? ''));
+const under = (outer: Level[], inner: Level[]) => outer.length <= inner.length && outer.every((x, i) => x.block === inner[i]!.block && (x.copy === undefined || x.copy === inner[i]!.copy));
+
+function StateMark({ state }: { state: BlockState }) {
+  const w = BLOCK_STATE[state];
+  if (state === 'idle') return null;
+  return (
+    <span className={`x-g is-${w.tone}`} title={w.word}>
+      <Icon name={w.icon} size={14} />
+      <span className="sr">{w.word}</span>
+    </span>
+  );
+}
+
+interface TreeProps {
+  doc: WorkflowFile;
+  root: Workflow;
+  run: RunView;
+  scope: Scope;
+  sel: Sel;
+  onPick: (lv: Level[], id: Slug, lane?: string) => void;
+  onSel: (s: Sel) => void;
+  onOpen: (p: Level[]) => void;
+  talks: Talk[];
+  onAsk: (o: { tid?: string }) => void;
+  engine: boolean;
+}
+
+/**
+ * The steps as one tree: a nested workflow's steps sit under it (a copy per item first, when it runs
+ * once per item), open while the work or your selection is inside, a press away otherwise.
+ */
+function StepTree(t: TreeProps) {
+  const { scope, sel, engine, talks } = t;
   const [unfolded, setUnfolded] = useState<Set<string>>(new Set());
-  const steps = stepsInOrder(scope);
+  const [toggled, setToggled] = useState<Map<string, boolean>>(new Map());
   const stepId = 'step' in sel ? sel.step : undefined;
   const laneId = 'step' in sel ? sel.lane : undefined;
   const keep = new Set([...(laneId ? [laneId, ...ancestors(scope.run.lanes, laneId).map((l) => l.id)] : [])]);
-  const nested = scope.crumbs.length > 1;
-  const level = nested ? `${scope.crumbs.at(-1)!.name}${scope.copies ? ` · copy ${scope.copies.all.indexOf(scope.copies.copy) + 1}` : ''}` : 'Steps';
+  const keyOf = (lv: Level[]) => lv.map((x) => `${x.block}${x.copy ? `:${x.copy}` : ''}`).join('/');
+  const toggle = (k: string, open: boolean) => setToggled((m) => new Map(m).set(k, !open));
 
-  const laneRows = (nodes: LaneNode[], depth: number, step: Slug, parent: string): ReactElement[] =>
+  const laneRows = (s: Scope, lv: Level[], nodes: LaneNode[], depth: number, step: Slug, parent: string): ReactElement[] =>
     foldSiblings(nodes, keep, parent).flatMap((r) => {
       if (r.kind === 'fold' && !unfolded.has(r.id))
         return [
@@ -155,86 +210,143 @@ function StepTree({ scope, sel, onSel, onOpen, talks, onTalk, engine }: { scope:
         const c = countWork(n.kids);
         return [
           <li key={l.id} className={`x-lane is-${l.state}`} style={{ ['--d' as string]: depth }}>
-            <button type="button" className={`x-row${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => onSel({ step, lane: l.id })} title={l.title}>
+            <button type="button" className={`x-row${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => t.onPick(lv, step, l.id)} title={l.title}>
               <span className={`x-g is-${w.tone}`} title={w.word}>
                 <Icon name={w.icon} size={14} />
                 <span className="sr">{w.word}: </span>
               </span>
               <span className="x-n">
-                {nameOf(l, scope.run.lanes)}
+                {nameOf(l, s.run.lanes)}
                 {l.title && depth > 0 ? <span className="x-t"> · {l.title}</span> : null}
               </span>
               {l.state === 'waiting' ? <span className="x-tag is-needs">asks</span> : c.total ? <span className="x-tag">+{c.total}</span> : null}
             </button>
           </li>,
-          ...laneRows(n.kids, depth + 1, step, l.id),
+          ...laneRows(s, lv, n.kids, depth + 1, step, l.id),
         ];
       });
     });
 
-  return (
-    <nav className="fb-rtree" aria-label="Steps and who works in them">
-      <button type="button" className={`x-voice${'voice' in sel ? ' is-on' : ''}`} aria-current={'voice' in sel ? 'true' : undefined} onClick={() => onSel({ voice: 'run' })}>
-        {runVoiceName(engine)}
-      </button>
-      <h3 className="x-h">{level}</h3>
-      <ol className="x-steps">
-        {steps.map((s) => {
-          const b = scope.states.get(s.id);
-          const w = blockWord(b);
-          const on = stepId === s.id && !laneId;
-          const tree = s.kind === 'agent' || s.kind === 'script' || s.kind === 'check' ? laneTree(scope.run.lanes, `${scope.wf.id}.${s.id}`) : [];
-          const tag = stepTag(s, b, scope);
-          const showLanes = tree.length > 0 && (stepId === s.id || b?.state === 'running' || b?.state === 'needs-you');
-          return (
-            <li key={s.id} className={`x-step is-${b?.state ?? 'idle'}`} data-key={`${scope.wf.id}.${s.id}`}>
-              <button
-                type="button"
-                className={`x-row${on ? ' is-on' : ''}`}
-                aria-current={on ? 'true' : undefined}
-                onClick={() => (s.kind === 'workflow' ? onOpen([...scope.path, { block: s.id }]) : onSel({ step: s.id }))}
-                title={`${STEP[s.kind].word} · ${w.word}${s.kind === 'workflow' ? ' · opens it' : ''}`}
-              >
-                <TypeIcon kind={{ step: s.kind }} size={14} />
-                <span className="x-n">{s.name}</span>
-                {tag ? (
-                  <span className={`x-tag${b?.state === 'needs-you' ? ' is-needs' : ''}`}>{tag}</span>
-                ) : b && b.state !== 'idle' ? (
-                  <span className={`x-g is-${w.tone}`} title={w.word}>
-                    <Icon name={w.icon} size={14} />
-                    <span className="sr">{w.word}</span>
-                  </span>
+  const level = (lv: Level[], depth: number): ReactElement => {
+    const s = sameLevel(lv, scope.path) ? scope : scopeAt(t.doc, t.root, t.run, lv);
+    const here = sameLevel(lv, scope.path);
+    return (
+      <ol className="x-steps" style={{ ['--lv' as string]: depth }}>
+        {stepsInOrder(s).map((x) => {
+          const b = s.states.get(x.id);
+          const state = b?.state ?? 'idle';
+          const on = here && stepId === x.id && !laneId;
+          const tag = stepTag(x, b, s);
+          const own = `${s.wf.id}.${x.id}`;
+          if (x.kind === 'workflow') {
+            const inner: Level[] = [...lv, { block: x.id }];
+            const k = keyOf(inner);
+            const auto = under(inner, scope.path) || state === 'running' || state === 'needs-you';
+            const open = toggled.get(k) ?? auto;
+            const set = copySetOf(s.run, own);
+            const copies = set ? lastPass(set).copies : [];
+            return (
+              <li key={x.id} className={`x-step is-wf is-${state}`} data-key={own}>
+                <div className="x-wfrow">
+                  <button type="button" className="x-car" aria-expanded={open} aria-label={open ? `Fold ${x.name}` : `Show the steps of ${x.name}`} onClick={() => toggle(k, open)}>
+                    <Icon name="caret" size={14} />
+                  </button>
+                  <button type="button" className="x-row" onClick={() => t.onOpen(inner)} title={`${STEP.workflow.word} · ${BLOCK_STATE[state].word}`}>
+                    <TypeIcon kind={{ step: x.kind }} size={14} />
+                    <span className="x-n">{x.name}</span>
+                    {tag ? <span className={`x-tag${state === 'needs-you' ? ' is-needs' : ''}`}>{tag}</span> : <StateMark state={state} />}
+                  </button>
+                </div>
+                {open ? (
+                  copies.length ? (
+                    <ol className="x-copies">
+                      {copies.map((c, i) => {
+                        const at: Level[] = [...lv, { block: x.id, copy: c.id }];
+                        const ck = keyOf(at);
+                        const cst = copyState(c, s.run);
+                        const cOpen = toggled.get(ck) ?? under(at, scope.path);
+                        return (
+                          <li key={c.id} className={`x-copy is-${cst}`}>
+                            <div className="x-wfrow">
+                              <button type="button" className="x-car" aria-expanded={cOpen} aria-label={cOpen ? 'Fold this copy' : 'Show its steps'} onClick={() => toggle(ck, cOpen)}>
+                                <Icon name="caret" size={14} />
+                              </button>
+                              <button type="button" className={`x-row${under(at, scope.path) && !cOpen ? ' is-on' : ''}`} onClick={() => t.onOpen(at)} title={`Copy ${i + 1} of ${copies.length}`}>
+                                <span className="x-n">
+                                  {c.label}
+                                  {c.title ? <span className="x-t"> {c.title}</span> : null}
+                                </span>
+                                <StateMark state={cst} />
+                              </button>
+                            </div>
+                            {cOpen ? level(at, depth + 2) : null}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  ) : (
+                    level(inner, depth + 1)
+                  )
                 ) : null}
+              </li>
+            );
+          }
+          const tree = x.kind === 'agent' || x.kind === 'script' || x.kind === 'check' ? laneTree(s.run.lanes, own) : [];
+          const showLanes = tree.length > 0 && ((here && stepId === x.id) || state === 'running' || state === 'needs-you');
+          return (
+            <li key={x.id} className={`x-step is-${state}`} data-key={own}>
+              <button type="button" className={`x-row${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => t.onPick(lv, x.id)} title={`${STEP[x.kind].word} · ${BLOCK_STATE[state].word}`}>
+                <TypeIcon kind={{ step: x.kind }} size={14} />
+                <span className="x-n">{x.name}</span>
+                {tag ? <span className={`x-tag${state === 'needs-you' ? ' is-needs' : ''}`}>{tag}</span> : <StateMark state={state} />}
               </button>
-              {showLanes ? <ol className="x-lanes">{laneRows(tree.filter((n) => n.lane.kind === 'agent'), 0, s.id, s.id)}</ol> : null}
+              {showLanes ? <ol className="x-lanes">{laneRows(s, lv, tree.filter((n) => n.lane.kind === 'agent'), 0, x.id, x.id)}</ol> : null}
             </li>
           );
         })}
       </ol>
-      {talks.length ? (
-        <>
-          <h3 className="x-h">Side talks</h3>
-          <ol className="x-talks">
-            {talks.map((t) => (
-              <li key={t.id}>
-                <button type="button" className="x-row" onClick={() => onTalk(t.id)}>
-                  <Icon name="chats" size={14} />
-                  <span className="x-n">{t.title}</span>
-                </button>
-              </li>
-            ))}
-          </ol>
-        </>
-      ) : null}
+    );
+  };
+
+  return (
+    <nav className="fb-rtree" aria-label="Steps and who works in them">
+      <button type="button" className={`x-voice${'voice' in sel ? ' is-on' : ''}`} aria-current={'voice' in sel ? 'true' : undefined} onClick={() => t.onSel({ voice: 'run' })}>
+        {runVoiceName(engine)}
+      </button>
+      <h3 className="x-h">Steps</h3>
+      {level([], 0)}
+      <h3 className="x-h">Ask</h3>
+      <ol className="x-talks">
+        {talks.map((x) => {
+          const on = 'talk' in sel && sel.talk === x.id;
+          return (
+            <li key={x.id}>
+              <button type="button" className={`x-row${on ? ' is-on' : ''}`} aria-current={on ? 'true' : undefined} onClick={() => t.onAsk({ tid: x.id })}>
+                <Icon name="chats" size={14} />
+                <span className="x-n">{x.title}</span>
+              </button>
+            </li>
+          );
+        })}
+        <li>
+          <button type="button" className={`x-row x-new${'talk' in sel && sel.talk === null ? ' is-on' : ''}`} onClick={() => t.onAsk({})}>
+            <Icon name="add" size={14} />
+            <span className="x-n">Ask about the run</span>
+          </button>
+        </li>
+      </ol>
     </nav>
   );
 }
 
 /* ─────────── middle: the selection itself ─────────── */
 
-function Middle(p: WorkspaceProps & { scope: Scope; sel: Sel; step: Step | undefined; onLane: (lane: string) => void; onSel: (s: Sel) => void; onOpen: (id: Slug) => void }) {
+type MiddleProps = WorkspaceProps & { scope: Scope; sel: Sel; step: Step | undefined; onLane: (lane: string) => void; onSel: (s: Sel) => void; onAsk: (o: { tid?: string; item?: NeedsItem }) => void };
+
+function Middle(p: MiddleProps) {
   const { scope, sel, step, run, now } = p;
   const names = useMemo(() => new Map((run.lanes ?? []).map((l) => [l.id, voiceName(l)] as const)), [run.lanes]);
+  if ('talk' in sel) return <AskView run={run} sel={sel} talks={p.talks} onBack={() => p.onSel(sel.back ?? { voice: 'run' })} onAsked={(tid) => p.onSel({ ...sel, talk: tid })} />;
   // A request tied to no step and no agent (a permission the run asks) shows wherever you are.
   const loose = run.items.filter((i) => !i.key && !i.lane && isOpen(i));
   const items = step ? [...itemsOf(scope, step.id), ...loose] : run.items.filter((i) => !i.key && !i.lane);
@@ -273,21 +385,6 @@ function Middle(p: WorkspaceProps & { scope: Scope; sel: Sel; step: Step | undef
     to = { kind: 'run', why: 'A script can’t be talked to.' };
   } else if (step.kind === 'gate') {
     body = <GateView {...p} scope={scope} step={step} items={items} />;
-    to = { kind: 'run' };
-  } else if (step.kind === 'workflow') {
-    const b = scope.states.get(step.id);
-    body = (
-      <div className="fb-rgate">
-        <p className="x-q">{step.name} runs a workflow of its own.</p>
-        <p className="x-quiet">{[blockWord(b).word, b?.progress ? progressWord(b.progress) : ''].filter(Boolean).join(' · ')}</p>
-        <Cards items={items} {...p} />
-        <p>
-          <Button size="md" onClick={() => p.onOpen(step.id)}>
-            Open {step.name}
-          </Button>
-        </p>
-      </div>
-    );
     to = { kind: 'run' };
   } else if (step.kind === 'trigger') {
     body = <TriggerView run={run} now={now} />;
@@ -349,7 +446,7 @@ function Middle(p: WorkspaceProps & { scope: Scope; sel: Sel; step: Step | undef
           </div>
         </div>
       )}
-      <Compose run={run} to={to} onParent={(l) => p.onLane(l.id)} />
+      <Compose run={run} to={to} onParent={(l) => p.onLane(l.id)} onAsk={() => p.onAsk({})} />
     </section>
   );
 }
@@ -361,7 +458,7 @@ function Cards({ items, run, now, onFile, onAbandon, onTalk }: { items: NeedsIte
   return (
     <div className="fb-rneeds">
       {open.map((it, i) => (
-        <NeedsCard key={it.id} item={it} now={now} primary={i === 0} onFile={onFile} onAbandon={onAbandon} onTalk={(item) => onTalk({ item })} />
+        <NeedsCard key={it.id} item={it} now={now} primary={i === 0} onFile={onFile} onAbandon={onAbandon} onTalk={(item) => onTalk?.({ item })} />
       ))}
       {last ? <NeedsCard item={last} now={now} after={run.steps.find((r) => r.key === last.key)?.status} onFile={onFile} onAbandon={() => undefined} /> : null}
     </div>
@@ -483,19 +580,44 @@ function EndView({ scope, step }: { scope: Scope; step: Step }) {
 
 type Recipient = { kind: 'run'; why?: string } | { kind: 'lane'; lane: Lane; name: string } | { kind: 'view'; parent: Lane; name: string };
 
-function Compose({ run, to, onParent }: { run: RunView; to: Recipient; onParent: (l: Lane) => void }) {
+/** Message or Ask: the two ways to talk from the one box. Ask opens a side question that has its own context and never interrupts the run. */
+function Mode({ ask, who, onMessage, onAsk }: { ask: boolean; who?: string | undefined; onMessage?: (() => void) | undefined; onAsk?: (() => void) | undefined }) {
+  return (
+    <span className="x-mode" role="group" aria-label="Talk how">
+      {who !== undefined ? (
+        <button type="button" aria-pressed={!ask} onClick={ask ? onMessage : undefined} title={ask ? `Back to ${who}` : undefined}>
+          To: {who}
+        </button>
+      ) : null}
+      <button type="button" aria-pressed={ask} onClick={ask ? undefined : onAsk} title="A side question with its own context. It knows the run, reads its files, and never interrupts it.">
+        <Icon name="chats" size={14} /> Ask
+      </button>
+    </span>
+  );
+}
+
+function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; onParent: (l: Lane) => void; onAsk: () => void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [said, setSaid] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string } | undefined>();
   const engine = engineOf(run);
-  if (isFinished(run.state)) return null;
+  if (isFinished(run.state))
+    return (
+      <div className="x-tcompose is-view">
+        <span className="x-hint">The run has finished. Ask about it: why something failed, what changed.</span>
+        <Mode ask={false} onAsk={onAsk} />
+      </div>
+    );
   if (to.kind === 'view')
     return (
       <div className="x-tcompose is-view">
         <span className="x-hint">View only: an agent another agent started takes its messages from it.</span>
-        <Button size="md" onClick={() => onParent(to.parent)}>
-          Message {to.name}
-        </Button>
+        <span className="x-acts">
+          <Button size="md" onClick={() => onParent(to.parent)}>
+            Message {to.name}
+          </Button>
+          <Mode ask={false} onAsk={onAsk} />
+        </span>
       </div>
     );
   const lane = to.kind === 'lane' ? to.lane : undefined;
@@ -518,7 +640,7 @@ function Compose({ run, to, onParent }: { run: RunView; to: Recipient; onParent:
   return (
     <form className="x-tcompose" onSubmit={(e) => (e.preventDefault(), void send())}>
       <div className="x-to">
-        <span className="x-chip">To: {who}</span>
+        <Mode ask={false} who={who} onAsk={onAsk} />
         <textarea
           className="fb-input fb-area"
           rows={1}
@@ -543,6 +665,117 @@ function Compose({ run, to, onParent }: { run: RunView; to: Recipient; onParent:
       </span>
     </form>
   );
+}
+
+/* ─────────── Ask: a side question, in the middle like any agent ─────────── */
+
+const NO_TALK_LINES: TalkLine[] = [];
+
+function AskView({ run, sel, talks, onBack, onAsked }: { run: RunView; sel: Extract<Sel, { talk: string | null }>; talks: Talk[]; onBack: () => void; onAsked: (tid: string) => void }) {
+  const rid = run.rid;
+  const talk = sel.talk ? talks.find((t) => t.id === sel.talk) : undefined;
+  const stored = useRuns((s) => (talk && s.view?.rid === rid ? s.view.talkLines?.[talk.id] : undefined));
+  const lines = stored ?? NO_TALK_LINES;
+  const about = run.items.find((i) => i.id === (talk?.about ?? sel.about));
+  const [text, setText] = useState('');
+  const [sending, setSending] = useState(false);
+  const [failed, setFailed] = useState<string | undefined>();
+  const box = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (talk && !stored) void loadTalk(rid, talk.id).catch(() => undefined);
+  }, [rid, talk?.id, !!stored]);
+  useEffect(() => {
+    box.current?.focus();
+  }, [sel.talk]);
+  const follow = useFollow<HTMLDivElement>(`${lines.length}:${talk?.permission?.id ?? ''}:${talk?.working ? 1 : 0}`, talk?.id ?? 'new');
+  const send = async () => {
+    const t = text.trim();
+    if (!t || sending) return;
+    setSending(true);
+    setFailed(undefined);
+    try {
+      if (talk) await sayInTalk(rid, talk.id, t);
+      else {
+        const tid = await openTalk(rid, t, sel.about);
+        onAsked(tid);
+        await loadTalk(rid, tid);
+      }
+      setText('');
+    } catch (e) {
+      setFailed(`Not sent: ${(e as Error).message}`);
+    } finally {
+      setSending(false);
+    }
+  };
+  const title = talk?.title ?? (about ? `About: ${about.step ?? 'the run'} ${about.kind === 'halt' ? 'halted' : 'asks'}` : 'A new question');
+  return (
+    <section className="fb-rmid fb-rtrans is-ask" aria-label="Ask">
+      <div className="x-frame">
+        <div className="x-scroll" ref={follow.ref} onScroll={follow.onScroll} tabIndex={0} aria-label={title}>
+          <div className="fb-rask">
+            <p className="x-who">
+              <Icon name="chats" size={14} /> {title}
+              {talk ? <span className="x-t"> · asked {clock(talk.startedAt)}</span> : null}
+            </p>
+            {talk && lines.length ? (
+              <>
+                <TalkLines lines={lines} rid={rid} talk={talk} run={run} />
+                {talk.permission ? <TalkAsks rid={rid} talk={talk} /> : null}
+                {talk.working && !talk.permission ? <p className="x-working">Thinking…</p> : null}
+              </>
+            ) : talk ? (
+              <p className="x-working">Reading…</p>
+            ) : (
+              <EmptyState inline icon="chats">
+                {about ? 'Ask how to get past it, or tell it what to fix.' : 'Ask what the run is doing, why something failed, or what to change.'}
+              </EmptyState>
+            )}
+          </div>
+        </div>
+      </div>
+      <form className="x-tcompose" onSubmit={(e) => (e.preventDefault(), void send())}>
+        <div className="x-to">
+          <Mode ask who={sel.back ? backName(sel.back, run) : runVoiceName(engineOf(run))} onMessage={onBack} />
+          <textarea
+            ref={box}
+            className="fb-input fb-area"
+            rows={1}
+            aria-label="Ask"
+            placeholder={about?.kind === 'halt' ? 'Why did it halt? Can you fix it?' : talk ? 'Ask a follow-up' : 'What is it doing now?'}
+            value={text}
+            disabled={sending}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (sendsOnEnter(e)) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+          />
+          {talk?.working ? (
+            <Button size="md" onClick={() => void stopTalk(rid, talk.id).catch(() => undefined)}>
+              <Icon name="stop" size={14} /> Stop
+            </Button>
+          ) : null}
+          <Button type="submit" size="md" disabled={sending || !text.trim() || !!talk?.working} title="Enter sends · Shift+Enter for a new line">
+            Ask
+          </Button>
+        </div>
+        <span className={`x-hint${failed ? ' is-failed' : ''}`} role="status">
+          {failed ?? talkHint(about)}
+        </span>
+      </form>
+    </section>
+  );
+}
+
+/** Who the box went to before you asked: the agent, the step's run, or the run's own voice. */
+function backName(b: Exclude<Sel, { talk: string | null }>, run: RunView): string {
+  if ('step' in b && b.lane) {
+    const l = (run.lanes ?? []).find((x) => x.id === b.lane);
+    if (l) return nameOf(l, run.lanes);
+  }
+  return engineOf(run) ? 'the run' : 'the orchestrator';
 }
 
 /* ─────────── right: the selected step's status ─────────── */

@@ -53,6 +53,18 @@
 .fb-rtree .x-lanes { position: relative; }
 .fb-rtree .x-lane.is-fold .x-row { color: var(--fg-2); }
 .fb-rtree .x-talks .x-row { color: var(--fg-2); }
+.fb-rtree .x-talks .x-new { color: var(--fg-3); }
+/* Nested workflows open in the list itself: their steps sit under them, one indent deeper. */
+.fb-rtree .x-steps { --lv: 0; }
+.fb-rtree .x-steps .x-steps, .fb-rtree .x-copies { margin-left: var(--sp-3); padding-left: var(--sp-1); border-left: 1px solid var(--line); }
+.fb-rtree .x-wfrow { display: flex; align-items: center; }
+.fb-rtree .x-wfrow .x-row { flex: 1; min-width: 0; padding-left: var(--sp-1); }
+.fb-rtree .x-car { flex: none; display: grid; place-items: center; width: var(--sp-6); height: var(--h-md); padding: 0; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg-3); cursor: pointer; }
+.fb-rtree .x-car:hover { background: var(--bg-hover); color: var(--fg); }
+.fb-rtree .x-car svg { transition: transform .12s; }
+.fb-rtree .x-car[aria-expanded="true"] svg { transform: rotate(90deg); }
+.fb-rtree .x-copy .x-row { font: var(--text-caption); min-height: var(--h-sm); }
+.fb-rtree .x-copy .x-car { height: var(--h-sm); }
 
 /* middle: the selection */
 .fb-rmid { display: flex; flex-direction: column; gap: 0; padding: 0; background: var(--bg-sunken); --trans-h: none; }
@@ -65,6 +77,14 @@
 .fb-rmid .x-tcompose { margin: 0; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); background: var(--bg-raised); }
 .fb-rmid .x-tcompose .x-to { display: flex; align-items: flex-end; gap: var(--sp-2); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2); border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--bg); }
 .fb-rmid .x-tcompose .x-to:focus-within { border-color: var(--focus); }
+.fb-rmid .x-tcompose .x-mode { flex: none; align-self: center; display: inline-flex; padding: 0; gap: 0; border-radius: var(--r-md); background: var(--bg-raised); }
+.fb-rmid .x-tcompose .x-mode button { display: inline-flex; align-items: center; gap: var(--sp-1); padding: 0 var(--sp-2); min-height: var(--h-sm); border: 0; border-radius: var(--r-sm); background: none; font: var(--text-caption); color: var(--fg-2); white-space: nowrap; cursor: pointer; }
+.fb-rmid .x-tcompose .x-mode button:hover { color: var(--fg); }
+.fb-rmid .x-tcompose .x-mode button[aria-pressed="true"] { background: var(--bg-selected); color: var(--fg); cursor: default; }
+.fb-rmid .x-tcompose.is-view .x-acts { display: flex; align-items: center; gap: var(--sp-2); }
+.fb-rask { display: flex; flex-direction: column; gap: var(--sp-3); }
+.fb-rask .x-who { display: flex; align-items: center; gap: var(--sp-1); margin: 0; font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-2); }
+.fb-rask .x-working { margin: 0; color: var(--fg-2); font: var(--text-caption); }
 .fb-rmid .x-tcompose .x-chip { flex: none; align-self: center; padding: 0 var(--sp-2); border-radius: var(--r-sm); background: var(--bg-selected); font: var(--text-caption); color: var(--fg-2); white-space: nowrap; }
 .fb-rmid .x-tcompose textarea { flex: 1; min-width: 0; border: 0; background: none; resize: none; box-shadow: none; outline: none; }
 .fb-rmid .x-tcompose .x-hint { display: block; margin-top: var(--sp-1); font: var(--text-caption); color: var(--fg-3); }

@@ -398,6 +398,8 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     plans: [] as Array<Record<string, unknown>>,
     launches: [] as Array<Record<string, unknown>>,
     launchFails: 1,
+    /** Side questions asked (Ask), what each asked first. */
+    asked: [] as string[],
     /** 'agents': Build's Implement fans out to three agents; 'tests': its check runs the tests. */
     activity: undefined as 'agents' | 'tests' | undefined,
     /** Run history: these summaries instead of the one run; the server's search is faked on them. */
@@ -617,11 +619,21 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       if (f === `${dir}/changes`) return json({ ok: true, dir: true, files: [{ path: `${dir}/changes/change-1.md`, size: change.length, mtime: ago(6) }] });
       return r.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: f?.endsWith('change-1.md') ? change : '# Note\n\nAll green.\n' });
     }
+    if (path.endsWith('/talks') && req.method() === 'POST') {
+      st.asked.push(JSON.parse(req.postData() ?? '{}').text);
+      return json({ ok: true, tid: `t-${st.asked.length}` });
+    }
+    const tm = path.match(/\/talks\/(t-\d+)$/);
+    if (tm) {
+      const n = Number(tm[1]!.slice(2));
+      const talk = { id: tm[1], rid, title: st.asked[n - 1] ?? 'A question', startedAt: ago(1) };
+      return json({ ok: true, talk, lines: [{ at: ago(1), kind: 'you', text: st.asked[n - 1] }, { at: ago(0), kind: 'text', text: 'Implement runs once per test file. Two are done, the third is reading the theme tokens.' }] });
+    }
     if (path.endsWith('/answer')) {
       st.answered = { answer: JSON.parse(req.postData() ?? '{}').answer, type: (await req.allHeaders())['content-type'] ?? null };
       return json({ ok: true });
     }
-    return json({ ok: true, run: view(), lines: st.activity === 'agents' ? talk() : [] });
+    return json({ ok: true, run: view(), lines: st.activity === 'agents' ? talk() : [], talks: st.asked.map((t, i) => ({ id: `t-${i + 1}`, rid, title: t, startedAt: ago(1) })) });
   };
   return { st, route };
 }
@@ -674,9 +686,14 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await band.waitFor();
       // the page follows the work into Build: the band shows Build's own graph, with a path back
       expect(await band.locator('.x-crumbs').textContent()).toBe('Run›Build');
+      // the steps list holds the run's steps, with Build's own open in place under it
       const tree = p.locator('.fb-rtree');
-      expect(await tree.locator('.x-h').first().textContent()).toBe('Build');
-      expect(await tree.locator('.x-step > .x-row .x-n').allTextContents()).toEqual(['Start build', 'Write tests', 'Implement', 'Tests pass?', 'Build done']);
+      expect(await tree.locator('> .x-steps > .x-step > .x-row .x-n, > .x-steps > .x-step > .x-wfrow .x-n').allTextContents()).toEqual(['Ship', 'Write spec', 'Approve spec', 'Plan', 'Build', 'Summarize change', 'Approve change', 'Done']);
+      const build = tree.locator('.x-step.is-wf[data-key="ship.build"]');
+      expect(await build.locator('.x-car').getAttribute('aria-expanded')).toBe('true');
+      expect(await build.locator('.x-steps .x-step > .x-row .x-n').allTextContents()).toEqual(['Start build', 'Write tests', 'Implement', 'Tests pass?', 'Build done']);
+      // no page in between: nothing says "runs a workflow of its own"
+      expect(await p.locator('.fb-rmid').textContent()).not.toContain('workflow of its own');
       // Implement works: its implementers, the running one's agents under it, at any depth
       const impl = tree.locator('.x-step[data-key="build.implement"]');
       expect(await impl.locator('.x-lane .x-n').first().textContent()).toBe('+3 done');
@@ -687,7 +704,8 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       // an agent: its conversation, the one box names it; a subagent is view only, with a way to its parent
       await impl.locator('.x-lane', { hasText: 'implementer · 2' }).locator('.x-row').click();
       const mid = p.locator('.fb-rmid');
-      expect(await mid.locator('.x-chip').textContent()).toBe('To: implementer · 2');
+      const to = mid.locator('.x-mode button[aria-pressed="true"]');
+      expect(await to.textContent()).toBe('To: implementer · 2');
       await impl.locator('.x-lane', { hasText: 'fetch' }).locator('.x-row').click();
       expect(await mid.locator('.x-tcompose.is-view .fb-btn').textContent()).toBe('Message explorer');
       await mid.locator('.x-tcompose.is-view .fb-btn').click();
@@ -697,6 +715,24 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       expect(await stat.locator('.x-name').textContent()).toBe('Implement');
       expect(await stat.locator('.x-sec', { hasText: 'Who works here' }).locator('.x-line').textContent()).toBe('5 agents · 3 subagents');
       await bothThemes(p, 'runs-ws-subagent');
+
+      // Ask, from the same box: a side question opens in the middle, and Message goes back
+      await mid.locator('.x-tcompose.is-view .x-mode button', { hasText: 'Ask' }).click();
+      await mid.locator('textarea').fill('What is implementer 2 waiting for?');
+      await mid.locator('textarea').press('Enter');
+      await mid.locator('.fb-tlines .x-said').waitFor();
+      expect(stub.st.asked).toEqual(['What is implementer 2 waiting for?']);
+      expect(await tree.locator('.x-talks .x-row.is-on .x-n').textContent()).toBe('What is implementer 2 waiting for?');
+      expect(await p.locator('.fb-head .fb-btn', { hasText: 'Talk' }).count()).toBe(0);
+      await bothThemes(p, 'runs-ws-ask');
+      await mid.locator('.x-mode button', { hasText: 'To:' }).click();
+      expect(await mid.locator('.x-tcompose.is-view .fb-btn').textContent()).toBe('Message implementer · 2');
+
+      // a nested workflow's tile in the band goes inside it, no page in between
+      await band.locator('.x-crumbs button', { hasText: 'Run' }).click();
+      await band.locator('.fb-mini .x-n', { hasText: 'Build' }).first().click();
+      expect(await band.locator('.x-crumbs').textContent()).toBe('Run›Build');
+      expect(await stat.locator('.x-name').textContent()).not.toBe('Build');
 
       // back to the run: its graph folds later steps into one group; Write spec's finished researchers fold
       await band.locator('.x-crumbs button', { hasText: 'Run' }).click();
@@ -714,7 +750,7 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await tree.locator('.x-step[data-key="build.run-tests"] > .x-row').click();
       expect(await tree.locator('.x-step[data-key="build.run-tests"] .x-tag').textContent()).toBe('57%');
       expect(await stat.locator('.x-sec', { hasText: 'Tests so far' }).locator('.x-line').textContent()).toBe('236 of 412 · 2 failed · 234 passed · 176 to go');
-      expect(await mid.locator('.x-chip').textContent()).toBe('To: the orchestrator');
+      expect(await to.textContent()).toBe('To: the orchestrator');
       await bothThemes(p, 'runs-ws-script');
       await p.setViewportSize({ width: 390, height: 844 });
       await p.waitForTimeout(200);

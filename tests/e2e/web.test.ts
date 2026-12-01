@@ -466,6 +466,11 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
       L('a-3', 'build.implement.3', 'Remember the choice across reloads', tests ? 'done' : 'running', 9, tests ? { endedAt: ago(3), tools: 18, result: 'DONE branch=run/persist' } : { seenAt: ago(4), tools: 12, now: 'Bash npm test -- persist' }),
       L('a-4', 'build.implement.4', 'Add the colour contrast checks', 'done', 15, { endedAt: ago(10), tools: 9, result: 'DONE branch=run/contrast' }),
       L('a-5', 'build.implement.5', 'Document the theme switch', 'done', 14, { endedAt: ago(9), tools: 6, result: 'DONE branch=run/docs' }),
+      // agents an agent started: under it, at any depth (spec-writer's finished researchers fold)
+      ...[1, 2, 3, 4, 5].map((n) => ({ id: `a-r${n}`, key: 'ship.spec', kind: 'agent', who: 'researcher', title: `Sources on topic ${n}`, state: n === 4 ? 'failed' : 'done', startedAt: ago(50), endedAt: ago(45), parent: 'a-s', result: n === 4 ? 'BLOCKED no access' : 'DONE' })),
+      { id: 'a-x1', key: 'build.implement.2', kind: 'agent', who: 'explorer', title: 'Find how Settings keeps its switches', state: 'done', startedAt: ago(12), endedAt: ago(10), parent: 'a-2', tools: 9 },
+      { id: 'a-x2', key: 'build.implement.2', kind: 'agent', who: 'explorer', title: 'Find the theme tokens', state: tests ? 'done' : 'running', startedAt: ago(3), seenAt: ago(0.2), parent: 'a-2', tools: 4, ...(tests ? { endedAt: ago(2) } : { now: 'Grep --color' }) },
+      { id: 'a-x3', key: 'build.implement.2', kind: 'agent', who: 'fetch', title: 'Read the CSS variables spec', state: tests ? 'done' : 'running', startedAt: ago(2), seenAt: ago(0.1), parent: 'a-x2', tools: 1, ...(tests ? { endedAt: ago(2) } : { now: 'WebFetch' }) },
       // each agent proves its rules with a script before it reports: marks on its row, not rows
       ...[1, 4, 5].map((n) => ({ id: `s-build.implement.${n}.no-main-branch`, key: `build.implement.${n}.no-main-branch`, kind: 'script', who: 'no-main-branch', state: 'done', startedAt: ago(8), endedAt: ago(8), result: 'Finished' })),
       ...(tests ? [{ id: 's-build.run-tests', key: 'build.run-tests', kind: 'script', who: 'run-tests', title: '--ci', state: 'running', startedAt: ago(2), seenAt: ago(0.1), now: '✓ src/settings/theme.test.ts (14 tests) 212ms', tally: { unit: 'tests', done: 236, total: 412, passed: 234, failed: 2 } }] : []),
@@ -657,132 +662,63 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   return { browser, p, stub, project: () => project };
 }
 
-describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
-  it('fan-out agents: who runs, what each was asked, what it does now, a quiet one; a check: its tests so far', async () => {
+describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
+  it('the run\'s own graph on top, steps with their agents at any depth, the selection, its status', async () => {
     const errors: string[] = [];
     const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
     try {
       stub.st.activity = 'agents';
       stub.st.runs = [{}];
       await p.goto(`${base}#/p/${project()}/runs/a1b2c3-feature-20261130-072230`);
-      await p.locator('[data-run-graph]').waitFor();
-      // the run as a plan: a phase per gate or sub-workflow, the one at work open, its steps as rows
-      const prog = p.locator('.fb-rprog');
-      expect(await prog.locator('.x-ph .x-pn').allTextContents()).toEqual(['Write spec', 'Plan', 'Build', 'Summarize change']);
-      expect(await prog.locator('.x-phase.is-open .x-ph .x-pn').allTextContents()).toEqual(['Build']);
-      expect(await prog.locator('.x-phase.is-open .x-st > .x-row .x-n').allTextContents()).toEqual(['Write tests', 'Implement']);
-      // the check that judges Implement is a mark on its row, not a row of its own
-      expect(await prog.locator('.x-st[data-key="build.implement"] > .x-line .x-mark').allTextContents()).toEqual(['Not started: Tests pass?']);
-      // the workflow's graph is one press away
-      expect(await p.locator('.fb-rgraph .fb-mini').count()).toBe(0);
-      await prog.locator('.x-showwf').click();
-      await p.locator('.fb-rgraph .fb-mini').waitFor();
-      await prog.locator('.x-showwf').click();
-      // Build is picked (running); its nested Implement opens with its three agents
-      const act = p.locator('.x-st[data-key="build.implement"] .fb-ract');
-      await act.waitFor();
-      expect(await act.locator('.x-cap').textContent()).toBe('Activity · implementer on 5 tasks · 2 running · 3 done');
-      expect(await act.locator('.x-lane .x-who').count()).toBe(0);
-      expect(await act.locator('.x-lane .x-what').allTextContents()).toEqual(['Add the theme tokens for dark mode', 'Wire the theme toggle into Settings', 'Remember the choice across reloads', 'Add the colour contrast checks', 'Document the theme switch']);
-      expect((await act.locator('.x-lane .x-now').allTextContents()).slice(0, 3)).toEqual(['DONE branch=run/dark-tokens', 'Edit src/settings/ThemeToggle.tsx', 'Bash npm test -- persist']);
-      expect(await act.locator('.x-lane').nth(2).locator('.x-time .is-quiet').textContent()).toBe('quiet 4 min');
-      // the items the lanes cover are not listed twice
-      expect(await p.locator('.fb-rgraph .x-items').count()).toBe(0);
-      expect(await act.locator('.x-lane').count()).toBe(5);
-      expect(await act.locator('.x-lane').first().locator('.x-proof').textContent()).toBe('Done: no main branch');
-      // files the workflow promises: written ones link, the rest are ghosts that say why
-      const outs = act.locator('xpath=..').locator('.x-outs');
-      expect(await outs.locator('.x-file').allTextContents()).toEqual([' 1.diff']);
-      expect(await outs.locator('.x-ghost').allTextContents()).toEqual([' 2.diff being written', ' 4.diff missing']);
-      await bothThemes(p, 'runs-activity-agents');
-      await shot(p, 'runs-activity-agents');
+      const band = p.locator('[data-run-graph]');
+      await band.waitFor();
+      // the page follows the work into Build: the band shows Build's own graph, with a path back
+      expect(await band.locator('.x-crumbs').textContent()).toBe('Run›Build');
+      const tree = p.locator('.fb-rtree');
+      expect(await tree.locator('.x-h').first().textContent()).toBe('Build');
+      expect(await tree.locator('.x-step > .x-row .x-n').allTextContents()).toEqual(['Start build', 'Write tests', 'Implement', 'Tests pass?', 'Build done']);
+      // Implement works: its implementers, the running one's agents under it, at any depth
+      const impl = tree.locator('.x-step[data-key="build.implement"]');
+      expect(await impl.locator('.x-lane .x-n').first().textContent()).toBe('+3 done');
+      expect(await impl.locator('.x-lane.is-running .x-n').allTextContents()).toEqual(['implementer · 2', 'explorer · Find the theme tokens', 'fetch · Read the CSS variables spec', 'implementer · 3']);
+      await bothThemes(p, 'runs-ws-build');
+      await shot(p, 'runs-ws-build');
 
-      // the transcript, one voice at a time: who spoke is listed by step; a fan-out is one group
-      // whose finished items fold away; two agents run, so their parent (the orchestrator) shows first
-      const tr = p.locator('.fb-rtrans');
-      const who = tr.locator('nav.x-who');
-      expect(await who.locator('.x-gn').allTextContents()).toEqual(['Write spec', 'Plan', 'Write tests', 'Implement']);
-      expect(await who.locator('.x-gw').textContent()).toBe('implementer on 5 tasks');
-      expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3']);
-      expect(await who.locator('.x-more').textContent()).toBe(' 3 done');
-      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('Orchestrator');
-      // the orchestrator's story: a section per step (the current one open), a gate is one row, a message shows its first paragraph
-      const story = tr.locator('.fb-rstory');
-      expect(await story.locator('.x-sn').allTextContents()).toEqual(['Write spec', 'Approve spec', 'Plan', 'Implement']);
-      expect(await story.locator('.x-sec.is-open .x-sn').textContent()).toBe('Implement');
-      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3); // what came before the first step, then Implement's
-      await story.locator('.x-st', { hasText: 'Approve spec' }).click();
-      expect(await story.locator('.is-gate .x-body').textContent()).toBe('Asked Asked the tech lead: Build this spec? · You: approve The message');
-      await story.locator('.x-st', { hasText: 'Approve spec' }).click();
-      expect(await tr.locator('.fb-rlog table').count()).toBe(0);
-      await story.locator('.x-more2', { hasText: 'More' }).click();
-      expect(await tr.locator('.fb-rlog table tbody tr').count()).toBe(3);
-      // a header shows its block in the graph
-      await story.locator('.x-sec', { hasText: 'Plan' }).locator('.x-ingraph').click();
-      expect(await p.locator('.fb-rgraph .x-st.is-open[data-key="ship.plan"]').count()).toBe(1);
-      await story.locator('.x-sec', { hasText: 'Implement' }).locator('.x-ingraph').click();
-      // its Agent call line opens that agent (a folded one shows while picked)
-      await tr.locator('.x-open').click();
-      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('1');
-      expect(await tr.locator('.x-asked .x-aw').textContent()).toBe('implementer · 1 · Implement');
-      expect(await tr.locator('.x-asked .x-tt').textContent()).toBe('Add the theme tokens for dark mode');
-      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(3);
-      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
-      expect(await tr.locator('.fb-rlog .x-line').count()).toBe(2);
-      // an agent's row in Activity opens its transcript too
-      await act.locator('.x-lane').nth(2).locator('button.x-what').click();
-      expect(await who.locator('.x-voice.is-on .x-vn').textContent()).toBe('3');
-      // a failed call says what it ran and why it failed
-      expect(await tr.locator('.fb-rlog .is-tool .x-body').first().textContent()).toBe('Failed Ran npm test -- persistFAIL test/persist.test.ts > keeps the choice\nexit 1');
-      // the folded items open
-      await who.locator('.x-more').click();
-      expect(await who.locator('.x-group').last().locator('.x-voice .x-vn').allTextContents()).toEqual(['2', '3', '1', '4', '5']);
-      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
-      await tr.scrollIntoViewIfNeeded();
-      await bothThemes(p, 'runs-transcript-agent');
-      await who.locator('.x-orch').click();
-      await story.locator('.x-st', { hasText: 'Approve spec' }).click();
-      await story.locator('.is-gate .x-more2').click();
-      await tr.scrollIntoViewIfNeeded();
-      await bothThemes(p, 'runs-transcript-orch');
-      // the Files tab lists what is still to come, with its step and why
-      await p.getByRole('tab', { name: /Files/ }).click();
-      const pend = p.locator('.fb-rfiles.is-pending');
-      expect(await pend.locator('.x-n').allTextContents()).toEqual(['changes/2.diff', 'changes/4.diff', 'summary.md']);
-      expect(await pend.locator('.x-t').allTextContents()).toEqual(['being written', 'missing', 'to come']);
-      await pend.scrollIntoViewIfNeeded();
-      await bothThemes(p, 'runs-files-pending');
-      await p.getByRole('tab', { name: /Transcript/ }).click();
-      // a chat: the transcript scrolls in its own frame, the message box under it stays in view
-      const frame = tr.locator('.x-scroll');
-      const fh = await frame.evaluate((el: HTMLElement) => parseFloat(getComputedStyle(el).maxHeight));
-      expect(fh).toBeGreaterThanOrEqual(320);
-      expect(await frame.evaluate((el: HTMLElement) => getComputedStyle(el).overflowY)).toBe('auto');
-      await tr.locator('.x-tcompose').scrollIntoViewIfNeeded();
-      expect(await tr.locator('.x-tcompose textarea').isVisible()).toBe(true);
-      expect(await tr.locator('.x-tcompose textarea').getAttribute('placeholder')).toBe('Message the run');
-      await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
-      expect(await tr.locator('.x-tcompose textarea').getAttribute('aria-label')).toBe('Message to implementer · 2, through the orchestrator');
-      expect(await frame.evaluate((el: HTMLElement) => el.getBoundingClientRect().height)).toBeLessThanOrEqual(fh);
-      await who.locator('.x-orch').click();
-      await p.setViewportSize({ width: 390, height: 844 });
-      expect(await tr.locator('.x-pick select').isVisible()).toBe(true);
-      expect(await tr.locator('.x-tcompose textarea').isVisible()).toBe(true);
-      expect(await who.isVisible()).toBe(false);
-      await p.setViewportSize({ width: 1440, height: 900 });
+      // an agent: its conversation, the one box names it; a subagent is view only, with a way to its parent
+      await impl.locator('.x-lane', { hasText: 'implementer · 2' }).locator('.x-row').click();
+      const mid = p.locator('.fb-rmid');
+      expect(await mid.locator('.x-chip').textContent()).toBe('To: implementer · 2');
+      await impl.locator('.x-lane', { hasText: 'fetch' }).locator('.x-row').click();
+      expect(await mid.locator('.x-tcompose.is-view .fb-btn').textContent()).toBe('Message explorer');
+      await mid.locator('.x-tcompose.is-view .fb-btn').click();
+      expect(await mid.locator('.x-tcompose.is-view .fb-btn').textContent()).toBe('Message implementer · 2');
+      // status: who works here, direct and under them
+      const stat = p.locator('.fb-rstat');
+      expect(await stat.locator('.x-name').textContent()).toBe('Implement');
+      expect(await stat.locator('.x-sec', { hasText: 'Who works here' }).locator('.x-line').textContent()).toBe('5 agents · 3 subagents');
+      await bothThemes(p, 'runs-ws-subagent');
+
+      // back to the run: its graph folds later steps into one group; Write spec's finished researchers fold
+      await band.locator('.x-crumbs button', { hasText: 'Run' }).click();
+      expect(await band.locator('.x-fold title').textContent()).toBe('Later steps · 1 needs your approval');
+      await tree.locator('.x-step[data-key="ship.spec"] > .x-row').click();
+      expect(await tree.locator('.x-step[data-key="ship.spec"] .x-lane.is-fold').textContent()).toBe('researcher ×5 · 1 failed');
+      await bothThemes(p, 'runs-ws-root');
+      // the later steps unfold on a press
+      await band.locator('.x-fold').click();
+      expect(await band.locator('.x-fold').count()).toBe(0);
 
       stub.st.activity = 'tests';
       await p.reload();
-      await p.locator('.fb-ract .x-tally').waitFor();
-      expect(await p.locator('.fb-ract .x-tally').textContent()).toBe('2 failed · 234 passed · 176 to go');
-      // the running check's count shows on the row it judges, with its mark
-      expect(await p.locator('.x-st[data-key="build.implement"] > .x-line .x-tw').textContent()).toBe('2 failed · 234 passed · 176 to go');
-      // the check's worker shows under the step it judges, after that step's own agents
-      expect((await p.locator('.fb-ract .x-who').allTextContents()).at(-1)).toBe('run-tests');
-      await bothThemes(p, 'runs-activity-tests');
+      await band.waitFor();
+      await tree.locator('.x-step[data-key="build.run-tests"] > .x-row').click();
+      expect(await tree.locator('.x-step[data-key="build.run-tests"] .x-tag').textContent()).toBe('57%');
+      expect(await stat.locator('.x-sec', { hasText: 'Tests so far' }).locator('.x-line').textContent()).toBe('236 of 412 · 2 failed · 234 passed · 176 to go');
+      expect(await mid.locator('.x-chip').textContent()).toBe('To: the orchestrator');
+      await bothThemes(p, 'runs-ws-script');
       await p.setViewportSize({ width: 390, height: 844 });
       await p.waitForTimeout(200);
-      await p.screenshot({ path: join(WEB_SHOTS, 'runs-activity-tests-390.png'), fullPage: true });
+      await p.screenshot({ path: join(WEB_SHOTS, 'runs-ws-390.png'), fullPage: true });
     } finally {
       await browser.close();
     }
@@ -850,7 +786,9 @@ describe.skipIf(!pw)('Runs screens', () => {
         expect(stub.st.launches[1]).toMatchObject({ token: 't2' });
         // the run as a plan at every width: the gate that asks is in its open phase, saying so
         await p.locator('[data-run-graph]').waitFor();
-        expect(await p.locator('.fb-rgraph .x-st[data-key="ship.approve-spec"] .x-g').getAttribute('title')).toBe('Needs you');
+        // the step that asks is selected; the list and the graph say it needs you
+        expect(await p.locator('.fb-rtree .x-step[data-key="ship.approve-spec"] .x-tag').textContent()).toBe('you decide');
+        expect(await p.locator('.fb-rband .fb-mini .x-n.is-run-needs-you').count()).toBe(1);
       } finally {
         await browser.close();
       }

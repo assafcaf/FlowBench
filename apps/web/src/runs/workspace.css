@@ -1,0 +1,121 @@
+/* The run as a workspace (docs/runs-workspace.md): the run's graph on top, then the steps, the
+   selection and its status side by side. Tokens only (scripts/check-css.mjs). State is glyph + word. */
+
+.fb-run.is-ws { max-width: none; }
+.fb-rws { --ws-h: clamp(420px, calc(100vh - 380px), 820px); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-raised); overflow: hidden; }
+.fb-rws .x-g { display: inline-flex; flex: none; color: var(--fg-3); }
+.fb-rws .x-g.is-running { color: var(--running-fg); }
+.fb-rws .x-g.is-done { color: var(--done-fg); }
+.fb-rws .x-g.is-failed { color: var(--failed-fg); }
+.fb-rws .x-g.is-needs { color: var(--needs-fg); }
+.fb-rws .x-quiet { margin: 0; color: var(--fg-2); font: var(--text-caption); }
+
+/* ───── the band: the run's own graph ───── */
+.fb-rband { padding: var(--sp-3) var(--sp-4) var(--sp-2); border-bottom: 1px solid var(--line); }
+.fb-rband .x-bar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
+.fb-rband .x-crumbs { display: flex; align-items: center; gap: var(--sp-1); font: var(--text-label); }
+.fb-rband .x-cr { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fb-rband .x-cr.is-here { color: var(--fg); }
+.fb-rband .x-sep { color: var(--fg-3); }
+.fb-rband .x-copy select { height: var(--h-md); font: var(--text-caption); max-width: 28em; }
+.fb-rband .x-sum { display: flex; flex-wrap: wrap; gap: 0 var(--sp-3); margin: 0 0 0 auto; padding: 0; list-style: none; font: var(--text-caption); color: var(--fg-2); }
+.fb-rband .x-sum li { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fb-rband .x-sum .is-needs-you { color: var(--needs-fg); }
+.fb-rband .x-sum .is-running { color: var(--running-fg); }
+.fb-rband .x-sum .is-failed { color: var(--failed-fg); }
+.fb-rband .x-refold { font: var(--text-caption); }
+.fb-rband .x-graph { margin-top: var(--sp-1); }
+.fb-mini .x-fold rect { fill: var(--bg-raised); stroke: var(--line-strong); stroke-dasharray: 3 3; }
+.fb-mini .x-fold .x-fl { font: var(--fs-xs) var(--font); fill: var(--fg-2); }
+.fb-mini .x-fold[role="button"] { cursor: pointer; outline: none; }
+.fb-mini .x-fold[role="button"]:hover rect { fill: var(--bg-hover); }
+.fb-mini .x-fold[role="button"]:focus-visible rect { stroke: var(--focus); stroke-dasharray: none; }
+
+/* ───── three columns ───── */
+.fb-rcols { display: grid; grid-template-columns: 248px minmax(0, 1fr) 300px; height: var(--ws-h); min-height: 0; }
+.fb-rcols > * { min-height: 0; overflow-y: auto; }
+
+/* left: the steps, the agents under them */
+.fb-rtree { padding: var(--sp-3) var(--sp-2); border-right: 1px solid var(--line); background: var(--bg); }
+.fb-rtree ol { list-style: none; margin: 0; padding: 0; }
+.fb-rtree .x-h { margin: var(--sp-3) var(--sp-2) var(--sp-1); font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em; }
+.fb-rtree .x-voice, .fb-rtree .x-row { display: flex; align-items: center; gap: var(--sp-2); width: 100%; min-height: var(--h-md); padding: 0 var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg); font: var(--text-body); text-align: left; cursor: pointer; }
+.fb-rtree .x-voice { font-weight: var(--fw-medium); }
+.fb-rtree .x-voice:hover, .fb-rtree .x-row:hover { background: var(--bg-hover); }
+.fb-rtree .x-voice.is-on, .fb-rtree .x-row.is-on { background: var(--bg-selected); }
+.fb-rtree .x-n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-rtree .x-t { color: var(--fg-2); }
+.fb-rtree .x-tag { flex: none; font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.fb-rtree .x-tag.is-needs { color: var(--needs-fg); }
+.fb-rtree .x-step.is-idle > .x-row { color: var(--fg-2); }
+.fb-rtree .x-lane { --d: 0; }
+.fb-rtree .x-lane .x-row { padding-left: calc(var(--sp-6) + var(--d) * var(--sp-4)); font: var(--text-caption); min-height: var(--h-sm); }
+.fb-rtree .x-lanes { position: relative; }
+.fb-rtree .x-lane.is-fold .x-row { color: var(--fg-2); }
+.fb-rtree .x-talks .x-row { color: var(--fg-2); }
+
+/* middle: the selection */
+.fb-rmid { display: flex; flex-direction: column; gap: 0; padding: 0; background: var(--bg-sunken); --trans-h: none; }
+.fb-rmid .x-frame { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.fb-rmid .x-scroll { flex: 1; max-height: none; padding: var(--sp-4); }
+.fb-rmid .x-else { list-style: none; margin: 0; padding: var(--sp-2) var(--sp-4); border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--sp-1); background: var(--needs-bg); }
+.fb-rmid .x-else .x-row { display: flex; align-items: center; gap: var(--sp-1); width: 100%; padding: 0; border: 0; background: none; color: var(--needs-fg); font: var(--text-caption); text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fb-rmid .x-else .x-q { color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; }
+.fb-rmid .fb-rneeds { margin: var(--sp-4) 0 0; }
+.fb-rmid .x-tcompose { margin: 0; padding: var(--sp-3) var(--sp-4); border-top: 1px solid var(--line); background: var(--bg-raised); }
+.fb-rmid .x-tcompose .x-to { display: flex; align-items: flex-end; gap: var(--sp-2); padding: var(--sp-1) var(--sp-1) var(--sp-1) var(--sp-2); border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--bg); }
+.fb-rmid .x-tcompose .x-to:focus-within { border-color: var(--focus); }
+.fb-rmid .x-tcompose .x-chip { flex: none; align-self: center; padding: 0 var(--sp-2); border-radius: var(--r-sm); background: var(--bg-selected); font: var(--text-caption); color: var(--fg-2); white-space: nowrap; }
+.fb-rmid .x-tcompose textarea { flex: 1; min-width: 0; border: 0; background: none; resize: none; box-shadow: none; outline: none; }
+.fb-rmid .x-tcompose .x-hint { display: block; margin-top: var(--sp-1); font: var(--text-caption); color: var(--fg-3); }
+.fb-rmid .x-tcompose .x-hint.is-failed { color: var(--failed-fg); }
+.fb-rmid .x-tcompose.is-view { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+.fb-rmid .x-tcompose.is-view .x-hint { margin: 0; }
+
+.fb-ragents { list-style: none; margin: var(--sp-4) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-ragents .x-row { display: grid; grid-template-columns: auto minmax(0, 10em) minmax(0, 1fr) auto; grid-template-areas: "g n t time" ". now now now"; align-items: baseline; gap: 0 var(--sp-2); width: 100%; padding: var(--sp-2) var(--sp-3); border: 0; border-radius: var(--r-md); background: var(--bg-raised); color: var(--fg); font: var(--text-body); text-align: left; cursor: pointer; }
+.fb-ragents .x-row:hover { background: var(--bg-hover); }
+.fb-ragents .x-g { grid-area: g; align-self: center; }
+.fb-ragents .x-n { grid-area: n; font-weight: var(--fw-medium); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-ragents .x-t { grid-area: t; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-2); }
+.fb-ragents .x-now { grid-area: now; font: var(--text-caption); color: var(--fg-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fb-ragents .x-time { grid-area: time; font: var(--text-caption); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.fb-ragents .x-time.is-quiet { color: var(--needs-fg); }
+
+.fb-rscript .x-cmd { display: flex; align-items: center; gap: var(--sp-1); margin: 0 0 var(--sp-3); font: var(--text-label); }
+.fb-rscript .x-cmd code { font: var(--text-code); color: var(--fg-2); }
+.fb-rscript .x-out { margin: 0 0 var(--sp-2); padding: var(--sp-3); border-radius: var(--r-md); background: var(--bg-raised); font: var(--text-code); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fb-rgate .x-q { margin: 0 0 var(--sp-2); font: var(--text-heading); }
+.fb-rgate .x-dec { display: flex; align-items: center; gap: var(--sp-1); margin: 0; color: var(--done-fg); }
+
+/* right: the selected step's status */
+.fb-rstat { padding: var(--sp-4); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-rstat .x-kind { margin: 0; font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em; }
+.fb-rstat .x-name { display: flex; align-items: center; gap: var(--sp-2); margin: 0; font: var(--text-heading); }
+.fb-rstat .x-sec { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.fb-rstat .x-h { margin: 0 0 var(--sp-2); font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em; }
+.fb-rstat .x-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); font: var(--text-caption); color: var(--fg); }
+.fb-rstat .x-list li { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }
+.fb-rstat .x-list .fb-link { display: inline-flex; align-items: center; gap: var(--sp-1); text-align: left; }
+.fb-rstat .x-file { display: inline-flex; align-items: center; gap: var(--sp-1); }
+.fb-rstat .is-writing .x-w { color: var(--running-fg); }
+.fb-rstat .is-missing .x-w { color: var(--failed-fg); }
+.fb-rstat .x-w { color: var(--fg-3); }
+.fb-rstat .x-line { margin: 0; font: var(--text-caption); color: var(--fg); }
+.fb-rstat .x-line code { font: var(--text-code); }
+.fb-rstat .x-an { color: var(--t-agent); font-weight: var(--fw-medium); }
+.fb-rstat .x-lv { --d: 1; padding-left: calc(var(--d) * var(--sp-3)); color: var(--fg-2); }
+.fb-rstat .x-lv::before { content: '└'; margin-right: var(--sp-1); color: var(--fg-3); }
+.fb-rstat .x-bar { display: flex; height: var(--sp-1); border-radius: var(--r-full); background: var(--bg-sunken); overflow: hidden; margin-bottom: var(--sp-1); }
+.fb-rstat .x-bar .is-done { background: var(--done-solid); }
+.fb-rstat .x-bar .is-failed { background: var(--failed-solid); }
+
+@media (max-width: 1100px) {
+  .fb-rcols { grid-template-columns: 220px minmax(0, 1fr); height: auto; }
+  .fb-rcols > .fb-rmid { height: var(--ws-h); }
+  .fb-rstat { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (max-width: 760px) {
+  .fb-rcols { grid-template-columns: minmax(0, 1fr); }
+  .fb-rtree { border-right: 0; border-bottom: 1px solid var(--line); max-height: 260px; }
+}

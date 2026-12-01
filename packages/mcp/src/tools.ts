@@ -15,7 +15,7 @@ import { KIT } from '@flowbench/kit';
 import { loadTree } from '@flowbench/cli';
 import { parseWorkflow, PICKED_KINDS, type Diagnostic, type Step, type WorkflowFile } from '@flowbench/schema';
 import schemaJson from '@flowbench/schema/workflow.schema.json' with { type: 'json' };
-import padLike from '../../../fixtures/pad-like/workflow.json' with { type: 'json' };
+import padLike from '../../../examples/pad-like/workflow.json' with { type: 'json' };
 import minimal from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
 import { describe } from './describe.js';
 import { FIELD_PARTS, fieldDocs } from './fields.js';

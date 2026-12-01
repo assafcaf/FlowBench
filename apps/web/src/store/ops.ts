@@ -15,6 +15,7 @@ import type {
   WorkflowFile,
 } from '@flowbench/schema';
 import {
+  addWorkflow as addCoreWorkflow,
   blankStep,
   entitiesOf,
   nestedPorts,
@@ -177,22 +178,15 @@ export function syncWorkflowPorts(doc: WorkflowFile, wfId: Slug, id: Slug): void
   syncPorts(doc, stepOf(doc, wfId, id));
 }
 
-/** Creates a workflow with a Trigger and an End; returns its id. A sub-workflow (the default)
- *  starts at a "called" Trigger and runs as a block; a started one gets a slash command. */
+/** The layout a new workflow opens with: Trigger left, End to its right. */
+export const newLayout = (): NonNullable<Workflow['layout']> => ({ positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } });
+
+/** Creates a workflow (core's one new-workflow shape) and returns its id. A sub-workflow (the
+ *  default) starts at a "called" Trigger and runs as a block; a started one gets a slash command
+ *  and hands the request to its End, so a block put on that wire is wired at once. */
 export function addWorkflow(doc: WorkflowFile, name: string, started = false): Slug {
-  const id = uniqueName(slugify(name, 'flow'), doc.workflows.map((w) => w.id));
-  const taken = doc.workflows.flatMap((w) => w.steps.flatMap((s) => (s.kind === 'trigger' && s.on !== 'called' ? [s.command ?? s.id] : [])));
-  doc.workflows.push({
-    id,
-    name,
-    description: '',
-    steps: [
-      started ? { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: uniqueName(id, taken), outputs: [] } : { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
-      { id: 'done', kind: 'end', name: 'Done', inputs: [] },
-    ],
-    connections: [{ id: 'start-done', kind: 'after', from: { step: 'start' }, to: { step: 'done' } }],
-    layout: { positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } },
-  });
+  const id = addCoreWorkflow(doc, { name, started });
+  wfOf(doc, id)!.layout = newLayout();
   return id;
 }
 

@@ -14,21 +14,37 @@ import type { DeletePlan, RunRecord, RunState, RunSummary } from './types.js';
 
 /* ───────── title and number ───────── */
 
-export const TITLE_MAX = 80;
+export const TITLE_MAX = 64;
 const INPUT_MAX = 8 * 1024;
 
-/** A run's title: the first line of its first input with words in it, markdown marks dropped. */
+/** Openings that say nothing about the work ("I need a way to …", "Please …", "Can you …"). */
+const FILLER = /^(?:(?:hi|hey|hello)[,!.]?\s+)?(?:please\s+|pls\s+)?(?:(?:i|we)\s+(?:need|want|would like|'d like)\s+(?:a\s+way\s+|you\s+)?to\s+|(?:can|could|would)\s+you\s+(?:please\s+)?|let'?s\s+|help\s+me\s+|i\s+need\s+|we\s+need\s+)/i;
+
+/**
+ * A run's title, worked out from what you asked, with no model: the first line of its first input
+ * with words in it, markdown marks and filler openings dropped, cut at the end of its first clause
+ * or at a word, never mid-word. The whole request stays on the run.
+ */
 export function runTitle(inputs: Record<string, string> | undefined): string | undefined {
   for (const v of Object.values(inputs ?? {})) {
     for (const raw of String(v).split(/\r?\n/)) {
-      const l = raw
+      let l = raw
         .replace(/^\s*(?:#{1,6}\s+|[-*+>]\s+|\d+[.)]\s+)*/, '')
         .replace(/[*_`]+/g, '')
         .replace(/\s+/g, ' ')
         .trim();
       if (!/[\p{L}\p{N}]/u.test(l)) continue;
       if (/^(title|ticket|task|spec)\s*:?$/i.test(l)) continue;
-      return l.length > TITLE_MAX ? `${l.slice(0, TITLE_MAX - 1).trimEnd()}…` : l;
+      const bare = l.replace(FILLER, '');
+      if (/[\p{L}\p{N}]/u.test(bare) && bare.length >= 8) l = bare.charAt(0).toUpperCase() + bare.slice(1);
+      // one sentence; then its first clause when the clause says enough
+      l = l.replace(/^(.{12,}?[.!?])\s.*$/, '$1').replace(/[.!]$/, '');
+      const clause = l.match(/^(.{20,}?)(?:,|;|:|\s[-–—]\s)\s/);
+      if (clause && l.length > TITLE_MAX) l = clause[1]!;
+      if (l.length <= TITLE_MAX) return l;
+      const cut = l.slice(0, TITLE_MAX - 1);
+      const at = cut.lastIndexOf(' ');
+      return `${(at > TITLE_MAX / 2 ? cut.slice(0, at) : cut).trimEnd()}…`;
     }
   }
   return undefined;

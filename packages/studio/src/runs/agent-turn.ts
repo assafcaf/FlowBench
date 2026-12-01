@@ -80,10 +80,19 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   const text = c.fresh || !a.sessionId ? `${c.prompt}${where}` : (c.say ?? 'Carry on.');
   if (!c.fresh && c.say !== undefined && a.sessionId) line(rid, { kind: 'you', text: c.say, lane: a.lane, by });
   let turnText = '';
+  /** What it said since its last tool call: at the end of a turn, its last message (an answer, a question). */
+  let lastSaid = '';
+  let thinking = '';
   let buf = '';
   let brk = false;
   let done: Extract<StudioEvent, { type: 'done' }> | undefined;
+  const flushThought = () => {
+    const t = thinking.trim();
+    thinking = '';
+    if (t) line(rid, { kind: 'thought', text: t, lane: a.lane, by });
+  };
   const flush = () => {
+    flushThought();
     const t = buf.trim();
     buf = '';
     if (t) line(rid, { kind: 'text', text: t, lane: a.lane, by });
@@ -110,12 +119,32 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
     lastEvent.set(rid, now());
     switch (ev.type) {
       case 'text':
+        flushThought();
         if (brk && buf && !/\s$/.test(buf)) buf += '\n\n';
         brk = false;
         buf += ev.text;
-        if (!ev.parent) turnText += ev.text;
+        if (!ev.parent) {
+          turnText += ev.text;
+          lastSaid += ev.text;
+        }
         touch();
         return;
+      case 'thought':
+        if (ev.parent) return; // a subagent's reasoning stays with it
+        if (buf.trim()) flush();
+        thinking += ev.text;
+        touch();
+        return;
+      case 'plan': {
+        const y = rec(rid);
+        const l = y.lanes?.find((q) => q.id === a.lane);
+        if (l) {
+          if (ev.entries.length) l.plan = ev.entries;
+          else delete l.plan;
+        }
+        touch();
+        return;
+      }
       case 'call':
         brk = true;
         if (ev.status === 'running') touch(ev.title);
@@ -124,7 +153,8 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
         flush();
         brk = true;
         turnText += '\n';
-        line(rid, { kind: 'tool', text: ev.name, ok: ev.ok, ...(ev.tool ? { tool: ev.tool } : {}), ...(ev.ok === false && ev.error && ev.error !== 'failed' ? { error: ev.error } : {}), lane: a.lane, by });
+        if (!ev.parent) lastSaid = '';
+        line(rid, { kind: 'tool', text: ev.name, ok: ev.ok, ...(ev.tool ? { tool: ev.tool } : {}), ...(ev.kind ? { act: ev.kind } : {}), ...(ev.paths?.length ? { paths: ev.paths } : {}), ...(ev.ok === false && ev.error && ev.error !== 'failed' ? { error: ev.error } : {}), lane: a.lane, by });
         const y = rec(rid);
         const l = y.lanes?.find((q) => q.id === a.lane);
         if (l && !ev.parent) l.tools = (l.tools ?? 0) + 1;
@@ -252,5 +282,5 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   }
   save(y);
   void refresh(rid).catch(() => undefined);
-  return { text: turnText, ...(rep ? { report: rep } : {}), ...(stopped ? { stopped: true } : {}), ...(done && !done.ok && done.error ? { error: done.error } : {}) };
+  return { text: turnText, ...(lastSaid.trim() ? { last: lastSaid.trim() } : {}), ...(rep ? { report: rep } : {}), ...(stopped ? { stopped: true } : {}), ...(done && !done.ok && done.error ? { error: done.error } : {}) };
 }

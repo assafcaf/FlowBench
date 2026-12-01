@@ -5,8 +5,11 @@ CircleCI, Buildkite, Argo): `flowbench/runs/history/research.md` in the project 
 
 ## Naming a run
 
-- **Title**: the first line of the run's input with words in it, with the markdown marks dropped,
-  cut at 80 characters (`runTitle`). For example, "Add CSV export to reports". Runs from before
+- **Title**: worked out from the run's input with no model call (`runTitle`): its first line with
+  words in it, markdown marks and filler openings ("I need a way to", "Please", "Can you") dropped,
+  its first sentence, then its first clause when the line is long, cut at a word to 64 characters.
+  "I need a way to see all the shows in Tel Aviv every day, with details…" becomes "See all the
+  shows in Tel Aviv every day". The whole request stays on the run. Runs from before
   inputs were kept read their input back from the run folder once.
 - **Number**: `#n` per project and workflow, in start order, like a CI run number. A number is
   never reused after a delete.

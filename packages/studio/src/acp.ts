@@ -247,7 +247,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   let permN = 0;
   let lastCost: number | undefined;
   let costAtStart: number | undefined;
-  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed'; report?: string }>();
+  const toolLines = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed'; report?: string; paths?: string[] }>();
   /** Every call as it goes, with the Agent call that owns it (claude-agent-acp's `_meta.claudeCode.parentToolUseId`). */
   const emitCall = (c: ToolCallUpdate, seen: { title?: string; kind?: string; detail?: string; tool?: string; agent?: ReturnType<typeof agentInput>; parent?: string; status?: 'running' | 'completed' | 'failed'; report?: string }) => {
     const meta = (c._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode;
@@ -277,6 +277,22 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
             emit({ type: 'text', text: textOf(u.content), ...(typeof p === 'string' ? { parent: p } : {}) });
           }
           break;
+        case 'agent_thought_chunk':
+          if (textOf(u.content)) {
+            const p = (u._meta as { claudeCode?: { parentToolUseId?: unknown } } | undefined)?.claudeCode?.parentToolUseId;
+            emit({ type: 'thought', text: textOf(u.content), ...(typeof p === 'string' ? { parent: p } : {}) });
+          }
+          break;
+        case 'plan': {
+          const entries = Array.isArray(u.entries) ? (u.entries as Array<{ content?: unknown; status?: unknown }>) : [];
+          emit({
+            type: 'plan',
+            entries: entries
+              .filter((e) => typeof e.content === 'string' && e.content.trim())
+              .map((e) => ({ text: (e.content as string).trim(), state: e.status === 'completed' ? 'done' : e.status === 'in_progress' ? 'running' : 'pending' })),
+          });
+          break;
+        }
         case 'tool_call':
         case 'tool_call_update': {
           const c = u as unknown as ToolCallUpdate;
@@ -288,6 +304,8 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
           if (detail) seen.detail = detail;
           const tool = (c._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode?.toolName;
           if (typeof tool === 'string' && tool) seen.tool = tool;
+          const touched = pathsOf(c);
+          if (touched.length) seen.paths = [...new Set([...(seen.paths ?? []), ...touched])];
           toolLines.set(c.toolCallId, seen);
           const ended = seen.status === 'completed' || seen.status === 'failed';
           emitCall(c, seen);
@@ -295,7 +313,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
           if (!ended && (c.status === 'completed' || c.status === 'failed')) {
             // No title from the agent: its kind and what it ran or touched, never a bare "tool".
             const name = callName(seen);
-            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(seen.tool ? { tool: seen.tool } : {}), ...(c.status === 'completed' ? { did: name } : { error: errorOf(c) ?? 'failed' }) });
+            emit({ type: 'tool', id: `a-${c.toolCallId}`, name, ok: c.status === 'completed', ...(seen.parent ? { parent: seen.parent } : {}), ...(seen.kind ? { kind: seen.kind } : {}), ...(seen.tool ? { tool: seen.tool } : {}), ...(seen.paths?.length ? { paths: seen.paths } : {}), ...(c.status === 'completed' ? { did: name } : { error: errorOf(c) ?? 'failed' }) });
           }
           break;
         }

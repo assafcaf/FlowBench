@@ -77,6 +77,8 @@ interface Turn {
   session: string;
   text: string;
   say: (t: string) => Promise<void>;
+  /** Raw session updates (a thought, a plan), as any ACP agent sends them. */
+  update: (u: Record<string, unknown>) => Promise<void>;
   /** Writes a file in the session's folder. */
   write: (path: string, body: string) => void;
 }
@@ -119,6 +121,7 @@ function fakeAgent() {
         session: sessionId,
         text,
         say: (s) => client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: s } } }),
+        update: (u) => client.notify(methods.client.session.update, { sessionId, update: u as never }),
         write: (path, body) => {
           // as an agent reads its prompt: a run file goes to the run folder the prompt names
           const first = self.prompts.find((p) => p.session === sessionId)!.text;
@@ -184,15 +187,22 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
       t.write(`.work/runs/${runIdOf(ag.prompts.find((p) => p.session === t.session)!.text)}/note.md`, body);
       await t.say('Wrote it.\nREPORT writer DONE');
     };
-    ag.turns.push(async (t) => t.say('One thing first.\nREPORT writer ASK Warm or formal?'), writeNote('Tea is warm. Drink it.\n'));
+    ag.turns.push(async (t) => {
+      // what its harness sends on its own: a thought and a plan, kept as they came
+      await t.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'The tone decides the words.' } });
+      await t.update({ sessionUpdate: 'plan', entries: [{ content: 'Ask the tone', status: 'in_progress', priority: 'high' }, { content: 'Write the note', status: 'pending', priority: 'high' }] });
+      await t.say('One thing first.\nREPORT writer ASK Warm or formal?');
+    }, writeNote('Tea is warm. Drink it.\n'));
     const { runs, rid, folder } = await launch(ag);
 
     // the writer's question is its own card, named for it, not the run's
     await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'question' && !i.answered));
     let v = await runs.view(rid);
     const q = v.run.items.find((i) => i.kind === 'question')!;
-    expect(q).toMatchObject({ asks: 'writer', question: 'Warm or formal?', lane: 'e-main.write' });
+    expect(q).toMatchObject({ asks: 'writer', question: 'One thing first.\n\nWarm or formal?', lane: 'e-main.write' });
     expect(v.run.driver).toBe('engine');
+    expect(v.lines.find((l) => l.kind === 'thought')).toMatchObject({ text: 'The tone decides the words.', lane: 'e-main.write' });
+    expect(v.run.lanes.find((l) => l.id === 'e-main.write')?.plan).toEqual([{ text: 'Ask the tone', state: 'running' }, { text: 'Write the note', state: 'pending' }]);
     // one session per agent step, started as that agent (its own role, tools and model)
     expect(ag.sessions).toHaveLength(1);
     expect(ag.sessions[0]!.meta).toMatchObject({ claudeCode: { options: { agent: expect.stringContaining('writer') } } });

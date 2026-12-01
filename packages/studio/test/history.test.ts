@@ -19,7 +19,9 @@ describe('titles and numbers', () => {
     expect(runTitle({ request: '# Add CSV export to reports\n\nUsers want…' })).toBe('Add CSV export to reports');
     expect(runTitle({ request: '\n---\n- **Fix** the `login` loop' })).toBe('Fix the login loop');
     expect(runTitle({ request: 'Ticket:\nPAD-12 retry on timeout' })).toBe('PAD-12 retry on timeout');
-    expect(runTitle({ request: 'x'.repeat(200) })!.length).toBe(80);
+    expect(runTitle({ request: 'x'.repeat(200) })!.length).toBe(64);
+    expect(runTitle({ request: 'I need a way to see all the shows in Tel Aviv every day, with details and a link to buy tickets' })).toBe('See all the shows in Tel Aviv every day');
+    expect(runTitle({ request: 'implement a pythin based snake game wiht pythion, dont ask me questions, do it all' })).toBe('Implement a pythin based snake game wiht pythion');
     expect(runTitle({})).toBeUndefined();
   });
 

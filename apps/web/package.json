@@ -26,6 +26,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@flowbench/cli": "*",
     "@flowbench/studio": "*",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

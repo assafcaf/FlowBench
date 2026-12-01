@@ -1,7 +1,7 @@
-/** Every CLI line the app shows is parsed by the CLI's own argument parser (packages/cli/src/args.ts),
+/** Every CLI line the app shows is parsed by the CLI's own argument parser (@flowbench/cli's parseCommand),
  *  so a wrong flag, a missing --apply or an `npx flowbench` fails here, not in someone's repo. */
 import { describe, expect, it } from 'vitest';
-import { parseCommand } from '../../../../packages/cli/src/args';
+import { parseCommand } from '@flowbench/cli';
 import { CLI, PREFLIGHT, SETUP, applySequence, commandFor, harnessDir, shellQuote, unzipCommand } from '../../src/export/commands';
 import { zipBase, zipName } from '../../src/export/zip';
 

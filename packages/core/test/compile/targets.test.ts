@@ -89,6 +89,22 @@ describe('pi guard extension', () => {
     return d && existsSync(d) ? d : existsSync(PI) ? PI : undefined;
   })();
 
+  it('embeds pi-guard.runtime.ts below its GUARD BODY line, and its head matches the emitted one', () => {
+    const dir = fileURLToPath(new URL('../../src/compile/targets/', import.meta.url));
+    const runtime = readFileSync(join(dir, 'pi-guard.runtime.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const marker = runtime.indexOf('\n', runtime.indexOf('// ──────────────── GUARD BODY'));
+    const body = runtime.slice(marker + 1).trim();
+    const gen = join(dir, 'pi-guard.generated.ts');
+    const text =
+      '// Generated from pi-guard.runtime.ts (the lines below its GUARD BODY line) by test/compile/targets.test.ts\n' +
+      `// with UPDATE_GOLDEN=1. Do not edit.\nexport const GUARD_BODY: string = ${JSON.stringify(body)};\n`;
+    if (process.env.UPDATE_GOLDEN === '1') writeFileSync(gen, text);
+    expect(readFileSync(gen, 'utf8'), 'pi-guard.generated.ts is out of date: run UPDATE_GOLDEN=1 npx vitest run test/compile/targets.test.ts').toBe(text);
+    expect(src.endsWith(body + '\n')).toBe(true);
+    // the stand-ins above the marker are the types emitGuard writes
+    for (const l of src.split('\n').filter((x) => /^type (Rule|Hook) =/.test(x))) expect(runtime).toContain(l);
+  });
+
   it.skipIf(!piDir)('type-checks against the installed pi package', () => {
     const d = mkdtempSync(join(tmpdir(), 'fb-guard-'));
     mkdirSync(join(d, 'node_modules/@earendil-works'), { recursive: true });

@@ -12,7 +12,7 @@ import { Icon } from '../ui/Icon';
 import { STEP } from '../ui/types';
 import { useVersions, versionOf } from '../store/versions';
 import type { RunView, StepRow } from './api';
-import { badgeOf, blockOfKey, blockStates, blockWord, defaultPick, progressWord, pulseOf, workflowOf, type BlockRun, type BlockState, type RowWithOutputs, type RunWithVersion } from './graph';
+import { badgeOf, blockOfKey, nestedIds, blockStates, blockWord, defaultPick, progressWord, pulseOf, workflowOf, type BlockRun, type BlockState, type RowWithOutputs, type RunWithVersion } from './graph';
 import { BLOCK_STATE, between, stepWord, triesWord } from './words';
 import { judgedBy, openPhases, phaseOfBlock, phasesOf, phaseShare, phaseState, retryWord, type Phase, type ProgressStep } from './progress';
 import { activityBadge, foldProofs, laneCounts, lanesOf, laneSays, laneTime, proofName, tallyWords, uncovered } from './activity';
@@ -34,16 +34,49 @@ export function stepTime(s: StepRow, now: number): string {
 }
 
 /**
+ * Whether these agents wait on you. An open question names its agent; an agent marked waiting counts
+ * only when the app has no record of its question, since once you answered its mark can lag until
+ * its next turn ("reply sent" meanwhile). `live` counts the others still at work.
+ */
+export function waitOf(run: Pick<RunView, 'items'>, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>): { asks: boolean; since?: string; replied: boolean; live: number } {
+  const ids = new Set(lanes.map((l) => l.id));
+  const qs = run.items.filter((i) => i.kind === 'question' && !!i.lane && ids.has(i.lane));
+  const open = qs.filter((i) => !i.answered && !i.expired);
+  const asked = new Set(open.map((i) => i.lane!));
+  const known = new Set(qs.map((i) => i.lane!));
+  const marked = lanes.filter((l) => l.state === 'waiting' && !known.has(l.id));
+  const replied = lanes.some((l) => l.state === 'waiting' && known.has(l.id) && !asked.has(l.id));
+  const since = [...open.map((i) => i.since), ...marked.map((l) => l.seenAt).filter((x): x is string => !!x)].sort()[0];
+  const waiting = new Set([...asked, ...marked.map((l) => l.id)]);
+  const live = lanes.filter((l) => l.state === 'running' && !waiting.has(l.id)).length;
+  return { asks: waiting.size > 0, ...(since ? { since } : {}), replied: replied && !waiting.size, live };
+}
+
+/**
  * A step whose agent asked you something waits on you, not on its work: "needs you · waiting 7 min",
- * from the open question (else from when the agent last spoke). Undefined when no agent of it asks.
+ * from the open question (else from when the agent last spoke), with "· 1 live" when another agent
+ * of it still works. "reply sent" once you answered, until the agent picks it up. Undefined otherwise.
  */
 export function askTime(run: Pick<RunView, 'items'>, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>, now: number): string | undefined {
-  const asked = run.items.find((i) => i.kind === 'question' && !i.answered && !i.expired && !!i.lane && lanes.some((l) => l.id === i.lane));
-  const lane = lanes.find((l) => l.state === 'waiting');
-  if (!asked && !lane) return undefined;
-  const since = asked?.since ?? lane?.seenAt;
-  return since ? `needs you · waiting ${between(since, undefined, now)}` : 'needs you';
+  const w = waitOf(run, lanes);
+  if (w.replied) return 'reply sent';
+  if (!w.asks) return undefined;
+  const head = w.since ? `needs you · waiting ${between(w.since, undefined, now)}` : 'needs you';
+  return w.live ? `${head} · ${w.live} live` : head;
 }
+
+/** Every agent of a block, the ones of its nested workflows too. */
+export function blockLanes(doc: WorkflowFile, wf: Workflow, id: Slug, run: Pick<RunView, 'lanes'>): Lane[] {
+  const step = wf.steps.find((s) => s.id === id);
+  const own = lanesOf(run.lanes, `${wf.id}.${id}`);
+  if (step?.kind !== 'workflow') return own;
+  const subs = nestedIds(doc, step.workflow);
+  return [...own, ...(run.lanes ?? []).filter((l) => subs.has(l.key.split('.')[0]!) && !own.includes(l))];
+}
+
+/** A phase's agents: of its steps and the checks that judge them. */
+const phaseLanes = (doc: WorkflowFile, wf: Workflow, p: Phase, run: Pick<RunView, 'lanes'>): Lane[] =>
+  p.steps.flatMap((s) => [s.step.id, ...s.checks.map((c) => c.id)]).flatMap((id) => blockLanes(doc, wf, id, run));
 
 /** A block's time: from its first start to its last end, or "running 3 min" while it goes on. */
 export function blockTime(b: BlockRun, now: number): string {
@@ -242,10 +275,11 @@ function StepLine({ doc, wf, ps, states, run, now, onFile, depth, open, onToggle
   const tally = [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))].reverse().find((l) => l.tally && l.state === 'running')?.tally;
   // It opens only when there is more to see: who works in it, its files, its items, its own steps, what was said.
   const lanes = step.kind === 'workflow' ? [] : [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))];
-  const asks = askTime(run, lanes, now);
+  // A nested workflow's agents count too: one asking inside it makes this row need you.
+  const asks = askTime(run, step.kind === 'workflow' ? blockLanes(doc, wf, step.id, run) : lanes, now);
   const facts = [b.progress && b.state !== 'idle' ? progressWord(b.progress) : '', asks ?? time].filter(Boolean).join(' · ');
   // An agent of it asked you something: the step needs you (its glyph says so too).
-  const sw = asks && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
+  const sw = asks && asks !== 'reply sent' && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
   const hasMore = b.state !== 'idle' && b.rows.length > 0 && (step.kind === 'workflow' || lanes.length > 0 || items.length > 0 || !!own?.gate?.comment || outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).some((o) => o.state !== 'made'));
   const second = marks.length || retry || own?.gate || made.length || items.length > 1 || tally || b.state === 'stopped';
   return (
@@ -424,11 +458,11 @@ function Activity({ lanes: all, now }: { lanes: Lane[]; now: number }) {
 }
 
 /** The phases as one strip: a segment each, as wide as its steps, filled as far as it got. */
-function Strip({ phases, states }: { phases: Phase[]; states: Map<Slug, BlockRun> }) {
+function Strip({ phases, states, asks }: { phases: Phase[]; states: Map<Slug, BlockRun>; asks: (p: Phase) => boolean }) {
   return (
     <div className="x-strip" aria-hidden>
       {phases.map((p) => {
-        const st = phaseState(p, states);
+        const st: BlockState = asks(p) ? 'needs-you' : phaseState(p, states);
         return (
           <span key={p.id} className={`x-seg is-${BLOCK_STATE[st].tone}${st === 'idle' ? '' : ' is-on'}`} style={{ flexGrow: Math.max(1, p.steps.length) }}>
             <i>
@@ -501,15 +535,18 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   const pulse = pulseOf(wf, states, run);
   return (
     <div className="fb-rgraph fb-rprog" data-run-graph="" ref={box}>
-      {many ? <Strip phases={phases} states={states} /> : null}
+      {many ? <Strip phases={phases} states={states} asks={(p) => { const a = phaseState(p, states) === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined; return !!a && a !== 'reply sent'; }} /> : null}
       <ol className="x-phases">
         {phases.map((p) => {
-          const st = phaseState(p, states);
+          const st0 = phaseState(p, states);
+          // An agent in it asked you something: the heading says so, folded or not.
+          const asks = st0 === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined;
+          const st: BlockState = asks && asks !== 'reply sent' ? 'needs-you' : st0;
           const w = BLOCK_STATE[st];
           const open = isOpen(p);
-          const all: BlockRun = { state: st, rows: p.steps.flatMap((s) => [s.step, ...s.checks]).flatMap((s) => states.get(s.id)?.rows ?? []) };
+          const all: BlockRun = { state: st0, rows: p.steps.flatMap((s) => [s.step, ...s.checks]).flatMap((s) => states.get(s.id)?.rows ?? []) };
           const wb = p.workflow ? states.get(p.steps[0]!.step.id) : undefined;
-          const time = [wb?.progress && st !== 'idle' ? progressWord(wb.progress) : '', blockTime(all, now)].filter(Boolean).join(' · ');
+          const time = [wb?.progress && st !== 'idle' ? progressWord(wb.progress) : '', asks ?? blockTime(all, now)].filter(Boolean).join(' · ');
           const sum = !open && st === 'done' ? phaseSum(p, wf, states) : '';
           return (
             <li key={p.id} className={`x-phase is-${st}${open ? ' is-open' : ''}`}>

@@ -55,7 +55,7 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const workflowOf = (doc: WorkflowFile, id: Slug): Workflow | undefined => doc.workflows.find((w) => w.id === id);
 
 /** A sub-workflow and every workflow nested in it (cycle-safe). */
-function nestedIds(doc: WorkflowFile, id: Slug, seen = new Set<Slug>()): Set<Slug> {
+export function nestedIds(doc: WorkflowFile, id: Slug, seen = new Set<Slug>()): Set<Slug> {
   if (seen.has(id)) return seen;
   seen.add(id);
   for (const s of workflowOf(doc, id)?.steps ?? []) if (s.kind === 'workflow') nestedIds(doc, s.workflow, seen);

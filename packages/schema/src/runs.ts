@@ -149,6 +149,7 @@ export interface RunView extends RunSummary {
   steps: StepRow[];
   lanes: Lane[];               // oldest first
   items: NeedsItem[];          // newest first, open ones first
+  request?: string;            // what you asked, whole (its first input with words); `title` is its summary
   files: Array<{ path: string; size: number; mtime: string }>;  // under .work/runs/<runId>/, repo-relative, internals (steps/ loops/ gates/ waits/ seq/ checks/ run.env) left out
   lastEventAt?: string;
   answersNow?: boolean;        // the run is working and takes a message now (it answers, then carries on)

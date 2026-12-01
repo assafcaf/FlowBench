@@ -52,8 +52,32 @@ run's own graph, every step kind, subagents at any depth, later steps folded).
 
 A run whose version is no longer kept in this browser keeps the earlier step list and transcript.
 
+## Reading agents
+
+Nothing here asks an agent for a shape: no extra words go into any prompt. The page reads what any
+ACP harness already sends (its messages, its thinking, its plan, its tool calls with their kind and
+files) and parses its words plainly (`apps/web/src/runs/present.ts`).
+
+- **An agent's conversation** ends, while it works, in its own plan (when its harness sends one) or
+  what it does now; once it ended, in one result line: finished or not, how long, the files its edit
+  calls named. Its thinking is folded under "Thinking". A line's time shows on hover. Groups of tool
+  calls read as words ("Changed 2 files, ran 3 commands"), with no count of calls or failed tries:
+  each is in the open list. The engine's protocol lines are never shown.
+- **Conversation | Report** switches an agent between its conversation and a report of the same
+  lines: the result, what it said last, what it did, what you told it.
+- **A question** shows the agent's whole message. When it ends on a list of answers (marked A/B/1/2,
+  or a list after a line that asks), each answer is a numbered button that sends its words, and
+  "Something else…" opens a field for your own. A suggested answer says so. Other requests carry
+  their consequence inside each button; a note is folded behind "Add a note" until an answer needs
+  one. The card's head names who asks: "implementer asks · Spec", "coder asks", "Approve spec ·
+  you decide".
+- **The header** keeps the run's short title and offers "What you asked" (the whole request); Files
+  shows only once the run wrote any. A stopped run's clock stops at its last sign of life.
+
 ## Pure parts
 
 `apps/web/src/runs/workspaceModel.ts` (tested in `apps/web/test/runs/workspace.test.ts`): `scopeAt`,
 `activePath`, `laneTree`, `foldSiblings`, `countWork`/`workWords`/`tileWork`/`levelWords`,
-`itemsOf`, `defaultStep`, `nextOf`, `foldLater`, `nameOf`.
+`itemsOf`, `defaultStep`, `nextOf`, `foldLater`, `nameOf`. `apps/web/src/runs/present.ts` (tested in
+`apps/web/test/runs/present.test.ts`): `cleanText`, `choicesOf`, `actOf`, `changedFiles`,
+`lastMessage`, `doingNow`, `naturally`.

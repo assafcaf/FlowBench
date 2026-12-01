@@ -20,7 +20,7 @@ export function pastOf(label: string): string {
 
 export interface CardView {
   open: boolean;
-  /** "Approve design · asks tech-lead" */
+  /** "Approve design · you decide", "coder asks · Build" */
   head: string;
   /** The answer buttons (none once answered). */
   buttons: Array<AnswerOption & { primary: boolean; danger: boolean }>;
@@ -42,16 +42,17 @@ const short = (c: string): string => (c.length > SHORT ? `${c.slice(0, SHORT).re
 
 /** `after`: the status its step has now. A halt you retried whose step then passed says so. */
 export function cardView(item: NeedsItem, now: number = Date.now(), primary = true, after?: StepRow['status']): CardView {
-  const who = item.asks ? ` · asks ${item.asks}` : '';
+  // Who asks, in plain words: the agent by name, a gate as your decision (its role name is the workflow's, not yours).
   const passed = item.kind === 'halt' && item.answered?.answer === 'retry' && after === 'done';
+  const step = item.step ? ` · ${item.step}` : '';
   const head =
     item.kind === 'permission'
-      ? `Permission${item.step ? ` · ${item.step}` : ''}${who}`
+      ? `${item.asks ?? 'An agent'} asks${step}`
       : item.kind === 'question'
-        ? `Question${who}`
+        ? `${item.asks ?? 'The run'} asks${step}`
         : item.kind === 'halt'
           ? `${item.step ?? item.key ?? 'A step'} ${passed ? 'passed after a retry' : 'halted'}`
-          : `${item.step ?? item.key ?? 'Gate'}${who}`;
+          : `${item.step ?? item.key ?? 'A gate'} · you decide`;
   const commentLabel = item.kind === 'question' ? 'Your reply' : item.kind === 'halt' ? 'Note for the retry (optional): what to do differently' : 'Comment';
   if (item.answered || item.expired) {
     const a = item.answered;

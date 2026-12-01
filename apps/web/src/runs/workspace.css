@@ -139,3 +139,33 @@
   .fb-rcols { grid-template-columns: minmax(0, 1fr); }
   .fb-rtree { border-right: 0; border-bottom: 1px solid var(--line); max-height: 260px; }
 }
+
+/* under an agent's words: its plan or what it does now while it works, a result line once it ended */
+.fb-lplan { list-style: none; margin: 0; padding: var(--sp-2) 0; display: flex; flex-direction: column; gap: var(--sp-1); font: var(--text-body); }
+.fb-lplan li { display: flex; align-items: baseline; gap: var(--sp-2); color: var(--fg-2); }
+.fb-lplan li.is-running { color: var(--fg); font-weight: var(--fw-medium); }
+.fb-lplan li.is-done { color: var(--fg-3); }
+.fb-lplan .fb-icon, .fb-lnow .fb-icon, .fb-lend .fb-icon { flex: none; vertical-align: -2px; }
+.fb-lplan .is-running .x-g, .fb-lnow .x-g { color: var(--running-fg); }
+.fb-lplan .is-done .x-g { color: var(--done-fg); }
+.fb-lplan .x-g.is-pulse, .fb-lnow .x-g.is-pulse { animation: fb-rpulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .fb-lplan .x-g.is-pulse, .fb-lnow .x-g.is-pulse { animation: none; } }
+.fb-lnow { margin: 0; padding: var(--sp-2) 0; color: var(--fg-2); font: var(--text-body); overflow-wrap: anywhere; }
+.fb-lend { display: flex; flex-direction: column; gap: var(--sp-2); margin: var(--sp-2) 0; padding: var(--sp-3) var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); }
+.fb-lend .x-h { margin: 0; display: flex; align-items: center; gap: var(--sp-2); font-weight: var(--fw-medium); }
+.fb-lend.is-done .x-g { color: var(--done-fg); }
+.fb-lend.is-failed .x-g { color: var(--failed-fg); }
+.fb-lend .x-t { color: var(--fg-3); font-weight: var(--fw-regular); }
+.fb-lend .x-files { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); font: var(--text-caption); color: var(--fg-2); }
+.fb-lend .x-files li { display: inline-flex; align-items: center; gap: var(--sp-1); }
+/* an agent's head: who and its task, with the Conversation | Report switch on the right */
+.fb-lhead { display: flex; align-items: flex-start; gap: var(--sp-3); }
+.fb-lhead > .x-asked { flex: 1; min-width: 0; }
+.fb-lhead > .fb-seg { flex: none; }
+.fb-lreport { display: flex; flex-direction: column; gap: var(--sp-3); }
+.fb-lreport .x-last { font: var(--text-body); overflow-wrap: anywhere; }
+.fb-lreport .x-sec { padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.fb-lreport .x-sec .x-h { margin: 0 0 var(--sp-1); font: var(--text-label); color: var(--fg-2); }
+.fb-lreport .x-did { margin: 0; }
+.fb-lreport .x-yours { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-lreport .x-yours .x-at { color: var(--fg-3); font: var(--text-caption); font-variant-numeric: tabular-nums; }

@@ -60,8 +60,8 @@ describe('inboxGroups', () => {
     expect(g[1]!.runs.map((r) => r.run.rid)).toEqual(['r1', 'r3']);
     // two agents of one run read apart: who asks is in each head
     expect(g[1]!.runs[0]!.requests.map((r) => [r.head, r.line])).toEqual([
-      ['Question · asks coder', 'Which DB?'],
-      ['Approve design · asks tech-lead', 'Build this design?'],
+      ['coder asks', 'Which DB?'],
+      ['Approve design · you decide', 'Build this design?'],
     ]);
     expect(inboxCount(g)).toBe(4);
   });

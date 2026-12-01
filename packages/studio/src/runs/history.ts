@@ -50,6 +50,11 @@ export function runTitle(inputs: Record<string, string> | undefined): string | u
   return undefined;
 }
 
+/** What you asked, whole: the first input with words in it, as you wrote it (the title is its summary). */
+export function requestOf(inputs: Record<string, string> | undefined): string | undefined {
+  return Object.values(inputs ?? {}).find((v) => /[\p{L}\p{N}]/u.test(v))?.trim();
+}
+
 /** The trigger's inputs of a run, read back from the run folder (records from before inputs were kept). */
 export function readInputs(manifest: Manifest | undefined, r: Pick<RunRecord, 'folder' | 'runId' | 'command' | 'workflowId'>): Record<string, string> {
   const entry = manifest?.entries.find((e) => e.command === r.command && e.workflow === r.workflowId) ?? manifest?.entries.find((e) => e.command === r.command);

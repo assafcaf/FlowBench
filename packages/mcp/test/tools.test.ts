@@ -132,6 +132,12 @@ describe('library tools', () => {
     expect(r.notes).toEqual(['Still named by step main › code: change or remove it.']);
     expect((r.diagnostics as string[]).some((d) => d.includes('F1'))).toBe(true);
   });
+  it('remove_library_entry also notes blocks that had it through their agent or a rule for every agent', () => {
+    ok('add_step', MINIMAL_CALLS[5]![1]);
+    ok('add_library_entry', { kind: 'rule', entry: { name: 'be-brief', text: 'Be brief.' } });
+    const r = ok('remove_library_entry', { kind: 'rule', name: 'be-brief' });
+    expect(r.notes).toEqual(['Was used by step main › code (applies to every agent).']);
+  });
 });
 
 describe('set_harness and add_workflow', () => {

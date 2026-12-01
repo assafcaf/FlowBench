@@ -317,7 +317,10 @@ export const TOOLS: ToolDef[] = [
     run: (ctx, a) =>
       mutate(ctx, str(a, 'file'), (doc) => {
         const used = removeEntry(doc, a.kind as EntityKind, str(a, 'name'));
-        return { did: `Removed ${String(a.kind)} "${str(a, 'name')}".`, notes: used.map((u) => `Still named by ${u}: change or remove it.`) };
+        return {
+          did: `Removed ${String(a.kind)} "${str(a, 'name')}".`,
+          notes: used.map((u) => (u.direct ? `Still named by ${u.text}: change or remove it.` : `Was used by ${u.text}.`)),
+        };
       }),
   },
   {

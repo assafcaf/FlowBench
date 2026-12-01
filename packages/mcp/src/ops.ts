@@ -8,21 +8,29 @@
  * Key order: new objects are built in the order types.ts declares; edits keep existing keys
  * where they are and append new ones, so a diff of the file shows only what changed.
  */
-import { portFor, slugify, uniqueName, workflowPorts } from '@flowbench/core';
+import {
+  COLLECTION,
+  ENTITY_KINDS,
+  libraryUsersOf,
+  portFor,
+  removeEntity,
+  renameEntity,
+  slugify,
+  uniqueName,
+  usagesOf as coreUsagesOf,
+  workflowPorts,
+  type EntityKind,
+  type LibraryEntity,
+} from '@flowbench/core';
 import {
   PORT_RE,
   WORKFLOW_FORMAT,
-  type AgentDef,
   type ArtifactType,
   type Connection,
   type ConnectionKind,
   type Param,
   type Port,
   type PortRef,
-  type RuleDef,
-  type PluginDef,
-  type ScriptDef,
-  type SkillDef,
   type Slug,
   type Step,
   type StepKind,
@@ -161,12 +169,10 @@ export function stepOf(wf: Workflow, id: Slug): Step {
 
 /* ───────── Library ───────── */
 
-export const ENTITY_KINDS = ['agent', 'skill', 'rule', 'artifact', 'script', 'plugin'] as const;
-export type EntityKind = (typeof ENTITY_KINDS)[number];
-export const COLLECTION = { agent: 'agents', skill: 'skills', rule: 'rules', artifact: 'artifacts', script: 'scripts', plugin: 'plugins' } as const;
+export { COLLECTION, ENTITY_KINDS, type EntityKind };
 const WORD: Record<EntityKind, string> = { agent: 'agent', skill: 'skill', rule: 'rule', artifact: 'artifact type', script: 'script', plugin: 'plugin' };
 
-type Entity = AgentDef | SkillDef | RuleDef | ArtifactType | ScriptDef | PluginDef;
+type Entity = LibraryEntity;
 
 /** A Library collection; `plugins` is optional in the file, so `create` adds it when missing. */
 function coll(doc: WorkflowFile, kind: EntityKind, create = false): Entity[] {
@@ -254,71 +260,21 @@ export function updateEntry(doc: WorkflowFile, kind: EntityKind, name: Slug, set
 
 const swap = (xs: Slug[] | undefined, from: Slug, to: Slug): Slug[] | undefined => xs?.map((x) => (x === from ? to : x));
 
-function renameEntity(doc: WorkflowFile, kind: EntityKind, from: Slug, to: Slug): void {
-  entityOf(doc, kind, from).name = to;
-  const L = doc.library;
-  const steps = doc.workflows.flatMap((w) => w.steps);
-  switch (kind) {
-    case 'agent':
-      for (const s of steps) if (s.kind === 'agent' && s.agent === from) s.agent = to;
-      for (const r of L.rules) if (Array.isArray(r.appliesTo)) r.appliesTo = swap(r.appliesTo, from, to)!;
-      break;
-    case 'skill':
-      for (const a of L.agents) if (a.skills) a.skills = swap(a.skills, from, to);
-      for (const s of steps) if (s.kind === 'agent' && s.skills) s.skills = swap(s.skills, from, to);
-      break;
-    case 'rule':
-      for (const a of L.agents) if (a.rules) a.rules = swap(a.rules, from, to);
-      for (const s of steps) if (s.kind === 'agent' && s.rules) s.rules = swap(s.rules, from, to);
-      break;
-    case 'artifact':
-      for (const s of steps) {
-        for (const p of [...(s.inputs ?? []), ...(s.outputs ?? [])]) if (p.artifact === from) p.artifact = to;
-        if (s.reads) s.reads = swap(s.reads, from, to);
-      }
-      break;
-    case 'script':
-      for (const s of steps) if ((s.kind === 'script' || s.kind === 'check') && s.script === from) s.script = to;
-      for (const a of L.agents) for (const h of a.hooks ?? []) if (h.script === from) h.script = to;
-      for (const r of L.rules) if (r.check === from) r.check = to;
-      for (const a of L.artifacts) if (a.validator === from) a.validator = to;
-      break;
-    case 'plugin':
-      for (const a of L.agents) if (a.plugins) a.plugins = swap(a.plugins, from, to);
-      break;
-  }
+/** Where an entity is used, for remove_library_entry's notes: blocks that name it
+ *  ("step main › code"), blocks that get it through their agent or a rule for every agent
+ *  ("step main › code (through planner)"), and Library entries that name it ("agent planner"). */
+export function usagesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): Array<{ text: string; direct: boolean }> {
+  return [
+    ...coreUsagesOf(doc, kind, name).map((u) => ({ text: `step ${u.workflow} › ${u.step}${u.direct ? '' : ` (${u.via})`}`, direct: u.direct })),
+    ...libraryUsersOf(doc, kind, name).map((u) => ({ text: `${u.kind} ${u.name}`, direct: true })),
+  ];
 }
 
-/** Where an entity is used ("main › code (agent)"), for remove_library_entry's notes. */
-export function usagesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): string[] {
-  const out: string[] = [];
-  for (const w of doc.workflows)
-    for (const s of w.steps) {
-      const hit =
-        (kind === 'agent' && s.kind === 'agent' && s.agent === name) ||
-        (kind === 'skill' && s.kind === 'agent' && s.skills?.includes(name)) ||
-        (kind === 'rule' && s.kind === 'agent' && s.rules?.includes(name)) ||
-        (kind === 'script' && (s.kind === 'script' || s.kind === 'check') && s.script === name) ||
-        (kind === 'artifact' && ([...(s.inputs ?? []), ...(s.outputs ?? [])].some((p) => p.artifact === name) || s.reads?.includes(name)));
-      if (hit) out.push(`step ${w.id} › ${s.id}`);
-    }
-  for (const a of doc.library.agents) {
-    if ((kind === 'skill' && a.skills?.includes(name)) || (kind === 'rule' && a.rules?.includes(name)) || (kind === 'plugin' && a.plugins?.includes(name)) || (kind === 'script' && a.hooks?.some((h) => h.script === name)))
-      out.push(`agent ${a.name}`);
-  }
-  for (const r of doc.library.rules)
-    if ((kind === 'agent' && Array.isArray(r.appliesTo) && r.appliesTo.includes(name)) || (kind === 'script' && r.check === name)) out.push(`rule ${r.name}`);
-  for (const a of doc.library.artifacts) if (kind === 'script' && a.validator === name) out.push(`artifact ${a.name}`);
-  return out;
-}
-
-export function removeEntry(doc: WorkflowFile, kind: EntityKind, name: Slug): string[] {
+/** Removes a Library entry; returns where it is still used (see usagesOf). */
+export function removeEntry(doc: WorkflowFile, kind: EntityKind, name: Slug): Array<{ text: string; direct: boolean }> {
   entityOf(doc, kind, name);
   const used = usagesOf(doc, kind, name);
-  const key = COLLECTION[kind];
-  const rest = coll(doc, kind).filter((e) => e.name !== name);
-  if (kind === 'plugin' && !rest.length) delete doc.library.plugins;
-  else (doc.library as unknown as Record<string, Entity[]>)[key] = rest;
+  removeEntity(doc, kind, name);
   return used;
 }
 

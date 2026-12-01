@@ -3,15 +3,10 @@
  * it a fresh clone), so they compose inside one `edit()` and one undo step.
  */
 import type {
-  AgentDef,
-  ArtifactType,
   Connection,
-  PluginDef,
   Port,
   PortName,
   RuleDef,
-  ScriptDef,
-  SkillDef,
   Slug,
   Step,
   StepKind,
@@ -19,8 +14,21 @@ import type {
   Workflow,
   WorkflowFile,
 } from '@flowbench/schema';
-import { portify, slugify, titleCase, uniqueName, workflowPorts } from '@flowbench/core';
-import { COLLECTION, type EntityKind } from '../ui/types';
+import {
+  entitiesOf,
+  findEntity,
+  portify,
+  removeEntity,
+  renameEntity,
+  slugify,
+  titleCase,
+  uniqueName,
+  usagesOf,
+  workflowPorts,
+  type LibraryEntity,
+  type Usage,
+} from '@flowbench/core';
+import type { EntityKind } from '../ui/types';
 
 /* ───────── names (core's edit model; re-exported for the app's callers) ───────── */
 
@@ -36,15 +44,11 @@ export function stepOf(doc: WorkflowFile, wf: Slug, id: Slug): Step | undefined 
   return wfOf(doc, wf)?.steps.find((s) => s.id === id);
 }
 
-export type AnyEntity = AgentDef | SkillDef | RuleDef | ArtifactType | ScriptDef | PluginDef;
-
-export function entitiesOf(doc: WorkflowFile, kind: EntityKind): AnyEntity[] {
-  // `plugins` is optional in the file (absent = none), the other collections are always there.
-  return (doc.library[COLLECTION[kind]] ?? []) as AnyEntity[];
-}
+export type AnyEntity = LibraryEntity;
+export { entitiesOf, renameEntity, removeEntity, usagesOf, type Usage };
 
 export function entityOf(doc: WorkflowFile, kind: EntityKind, name: Slug): AnyEntity | undefined {
-  return entitiesOf(doc, kind).find((e) => e.name === name);
+  return findEntity(doc, kind, name);
 }
 
 /** Text shown as an entity's one-line description. */
@@ -517,110 +521,6 @@ export function newEntity(doc: WorkflowFile, kind: EntityKind): Slug {
       break;
   }
   return name;
-}
-
-export function removeEntity(doc: WorkflowFile, kind: EntityKind, name: Slug): void {
-  const key = COLLECTION[kind];
-  const rest = entitiesOf(doc, kind).filter((e) => e.name !== name);
-  // No plugins left: drop the key, so the file is what it was before plugins.
-  if (kind === 'plugin' && !rest.length) delete doc.library.plugins;
-  else (doc.library as unknown as Record<string, AnyEntity[]>)[key] = rest;
-}
-
-const swap = (list: Slug[] | undefined, from: Slug, to: Slug): Slug[] | undefined => list?.map((x) => (x === from ? to : x));
-
-/** Renames a Library entity and every reference to it, so a rename never breaks the file. */
-export function renameEntity(doc: WorkflowFile, kind: EntityKind, from: Slug, to: Slug): void {
-  if (from === to) return;
-  const e = entityOf(doc, kind, from);
-  if (!e) return;
-  e.name = to;
-  const L = doc.library;
-  const steps = doc.workflows.flatMap((w) => w.steps);
-  switch (kind) {
-    case 'agent':
-      for (const s of steps) if (s.kind === 'agent' && s.agent === from) s.agent = to;
-      for (const r of L.rules) if (Array.isArray(r.appliesTo)) r.appliesTo = r.appliesTo.map((x) => (x === from ? to : x));
-      break;
-    case 'skill':
-      for (const a of L.agents) if (a.skills) a.skills = swap(a.skills, from, to);
-      for (const s of steps) if (s.kind === 'agent' && s.skills) s.skills = swap(s.skills, from, to);
-      break;
-    case 'rule':
-      for (const a of L.agents) if (a.rules) a.rules = swap(a.rules, from, to);
-      for (const s of steps) if (s.kind === 'agent' && s.rules) s.rules = swap(s.rules, from, to);
-      break;
-    case 'artifact':
-      for (const s of steps) {
-        for (const p of [...(s.inputs ?? []), ...(s.outputs ?? [])]) if (p.artifact === from) p.artifact = to;
-        if (s.reads) s.reads = swap(s.reads, from, to);
-      }
-      break;
-    case 'script':
-      for (const s of steps) if ((s.kind === 'script' || s.kind === 'check') && s.script === from) s.script = to;
-      for (const a of L.agents) for (const h of a.hooks ?? []) if (h.script === from) h.script = to;
-      for (const r of L.rules) if (r.check === from) r.check = to;
-      for (const a of L.artifacts) if (a.validator === from) a.validator = to;
-      break;
-    case 'plugin':
-      for (const a of L.agents) if (a.plugins) a.plugins = swap(a.plugins, from, to);
-      break;
-  }
-}
-
-/* ───────── usage ───────── */
-
-export interface Usage {
-  workflow: Slug;
-  workflowName: string;
-  step: Slug;
-  stepName: string;
-  kind: StepKind;
-  /** How the block uses it: "agent", "skill", "via agent planner", "input plan"… */
-  via: string;
-}
-
-/** Blocks that use an entity, directly or through their agent. */
-export function usagesOf(doc: WorkflowFile, kind: EntityKind, name: Slug): Usage[] {
-  const out: Usage[] = [];
-  const agent = (n: Slug) => doc.library.agents.find((a) => a.name === n);
-  for (const w of doc.workflows) {
-    for (const s of w.steps) {
-      const push = (via: string) => out.push({ workflow: w.id, workflowName: w.name, step: s.id, stepName: s.name, kind: s.kind, via });
-      switch (kind) {
-        case 'agent':
-          if (s.kind === 'agent' && s.agent === name) push('runs it');
-          break;
-        case 'skill':
-        case 'rule': {
-          if (s.kind !== 'agent') break;
-          const own = kind === 'skill' ? s.skills : s.rules;
-          const a = agent(s.agent);
-          const viaAgent = kind === 'skill' ? a?.skills : a?.rules;
-          const star = kind === 'rule' && doc.library.rules.find((r) => r.name === name)?.appliesTo;
-          if (own?.includes(name)) push('added here');
-          else if (viaAgent?.includes(name)) push(`through ${s.agent}`);
-          else if (star === '*' || (Array.isArray(star) && star.includes(s.agent))) push('applies to every agent');
-          break;
-        }
-        case 'artifact': {
-          const ins = (s.inputs ?? []).filter((p) => p.artifact === name).map((p) => p.name);
-          const outs = (s.outputs ?? []).filter((p) => p.artifact === name).map((p) => p.name);
-          if (outs.length) push(`writes ${outs.join(', ')}`);
-          else if (ins.length) push(`reads ${ins.join(', ')}`);
-          else if (s.reads?.includes(name)) push('context');
-          break;
-        }
-        case 'script':
-          if ((s.kind === 'script' || s.kind === 'check') && s.script === name) push('runs it');
-          break;
-        case 'plugin':
-          if (s.kind === 'agent' && agent(s.agent)?.plugins?.includes(name)) push(`through ${s.agent}`);
-          break;
-      }
-    }
-  }
-  return out;
 }
 
 /* ───────── workflows in a project ───────── */

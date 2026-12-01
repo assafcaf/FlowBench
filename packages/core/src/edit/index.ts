@@ -1,2 +1,3 @@
 export { splitWorkflow, type SplitResult } from './split.js';
 export { portFor, portify, slugify, titleCase, uniqueName } from './names.js';
+export { COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, libraryUsersOf, removeEntity, renameEntity, usagesOf, type EntityKind, type LibraryEntity, type Usage } from './library.js';

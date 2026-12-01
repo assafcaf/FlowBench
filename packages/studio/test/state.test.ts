@@ -195,6 +195,32 @@ describe('the run state in TypeScript answers as fb.sh does', () => {
     ]);
   }, 60_000);
 
+  it('Retry of one of two halts lifts that halt only: the other keeps its block, card and mark', async () => {
+    const { results } = await both([
+      S('attempt', RUN, 'one.1.d4', '1', 'one.1.write', 'one.1.check'),
+      S('halt', RUN, 'one.1.check', 'sent back 1 times'),
+      S('attempt', RUN, 'one.2.d4', '1', 'one.2.write', 'one.2.check'),
+      S('halt', RUN, 'one.2.check', 'sent back 1 times'),
+      // the older one first, by its loop
+      S('reset-loop', RUN, 'one.1.d4', 'one.1.check'),
+      S('state', RUN),
+      // a halt that is not a loop's: its own start lifts its card though a later halt is the latest
+      S('halt', RUN, 'one.3.write', 'declined to go on'),
+      S('halt', RUN, 'one.4.write', 'declined to go on'),
+      S('step', RUN, 'one.3.write', 'start'),
+      S('state', RUN),
+      S('reset-loop', RUN, 'one.2.d4', 'one.2.check'),
+      S('state', RUN),
+    ]);
+    const st = (i: number) => results[i]![1].stdout;
+    expect(st(5)).toContain('WAIT one.2.check halt');
+    expect(st(5)).toContain('STEP one.2.check blocked');
+    expect(st(5)).not.toContain('one.1.check');
+    expect(st(9)).not.toContain('WAIT one.3.write');
+    expect(st(9)).toContain('WAIT one.4.write halt');
+    expect(st(11)).not.toContain('one.2.check');
+  }, 60_000);
+
   it('attempt counts, clears reset keys (instances, a whole nested workflow, never its own counter), then EXHAUSTED; feedback kept', async () => {
     await both([
       S('step', RUN, 'ship.spec', 'done'),

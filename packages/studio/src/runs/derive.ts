@@ -81,7 +81,9 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
         .map((x) => Number(x[1]))
         .sort((a, b) => a - b);
       for (const n of items) out.push(row(`${key}.${n}`, `${s.name} · ${n}`, 'item', depth + 1, outputsOf(s)));
-      if (s.kind === 'workflow' && s.workflow) walk(s.workflow, depth + 1, seen);
+      // a block run as copies has no rows of its own inside: each copy's are in its copy (copies.ts)
+      const copied = wf.connections.some((c) => c.kind === 'dispatch' && c.to.step === s.id);
+      if (s.kind === 'workflow' && s.workflow && !copied) walk(s.workflow, depth + 1, seen);
     }
   };
   walk(workflowId, 0, new Set());

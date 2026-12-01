@@ -82,7 +82,11 @@ export function stateFromLog(log: LogInfo): FbState & { targets: Record<string, 
     else if ((m = text.match(/^GATE (\S+) (\S+)(?:: (.*))?$/))) {
       s.gates[m[1]!] = { decision: m[2]!, ...(m[3] ? { comment: m[3] } : {}) };
       s.waits = s.waits.filter((w) => w.key !== m![1]);
-    } else if ((m = text.match(/^HALTED (\S+)(?:: (.*))?$/))) s.halted = { key: m[1]!, ...(m[2] ? { reason: m[2] } : {}) };
+    } else if ((m = text.match(/^HALTED (\S+)(?:: (.*))?$/))) {
+      // fb.sh halt marks the step blocked as it writes this line
+      s.halted = { key: m[1]!, ...(m[2] ? { reason: m[2] } : {}) };
+      s.steps[m[1]!] = 'blocked';
+    }
     else if ((m = text.match(/^ATTEMPT (\S+) (\d+)\/(\d+)(?: \(re-runs: ?(.*)\))?$/))) {
       const loop = m[1]!;
       const resets = (m[4] ?? '').split(/\s+/).filter(Boolean);

@@ -137,9 +137,10 @@ describe('copies of a dispatched block', () => {
   it('shows the files each copy wrote in its own folder', () => {
     const [p1] = sets[0]!.passes;
     expect(p1!.copies.map((c) => c.steps.find((r) => r.key === 'one.write')?.outputs)).toEqual([['.work/runs/r1/copies/1/brief.md'], ['.work/runs/r1/copies/2/brief.md']]);
-    // the run's own rows name no copy's file
+    // the run's own rows name no copy's file, and list no row of the copied workflow (it has none of
+    // its own outside its copies: those would read "Not started" though every copy finished)
     const rows = stepRows(M, 'main', stateFromLog(log), log, {}, 'r1');
-    expect(rows.find((r) => r.key === 'one.write')).toBeDefined();
+    expect(rows.find((r) => r.key === 'one.write')).toBeUndefined();
     expect(rows.flatMap((r) => r.outputs ?? []).some((p) => p.includes('copies/'))).toBe(false);
   });
 });

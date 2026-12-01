@@ -284,6 +284,8 @@ function step(c: Ctx, a: string[]): void {
     clearHaltWait(dir);
     rm(join(dir, 'halted'));
   }
+  // its own halt's card goes too, even when a later halt beside it is the run's latest
+  if (status === 'start' && envValue(join(dir, 'waits', `${key}.wait`), 'kind') === 'halt') rm(join(dir, 'waits', `${key}.wait`));
   appendLog(dir, `STEP ${key} ${status}${note ? `: ${note}` : ''}`);
   c.out.push(`STEP ${key} ${status}`);
 }
@@ -461,14 +463,24 @@ function nextPath(c: Ctx, a: string[]): void {
   c.out.push(`NEXT .work/runs/${run}/${tpl.replace(/<attempt>|\{attempt\}/g, String(n))}`);
 }
 
+/** One halt lifted: its blocked status and its card; the run's latest-halt mark only when it is this one. */
+function liftHalt(dir: string, key: string): void {
+  if (firstLine(join(dir, 'steps', `${key}.status`)) === 'blocked') rm(join(dir, 'steps', `${key}.status`));
+  if (envValue(join(dir, 'waits', `${key}.wait`), 'kind') === 'halt') rm(join(dir, 'waits', `${key}.wait`));
+  if (readOr(join(dir, 'halted'))?.split('\n')[0]!.split('\t')[0] === key) rm(join(dir, 'halted'));
+}
+
 function resetLoop(c: Ctx, a: string[]): void {
-  if (a.length < 2) die('usage: fb.sh reset-loop <run> <loop>');
-  const [run, loop = ''] = a;
+  if (a.length < 2) die('usage: fb.sh reset-loop <run> <loop> [<halted key>]');
+  const [run, loop = '', key] = a;
   const dir = runDir(c, run);
   needKey(loop);
+  if (key !== undefined) needKey(key);
   rm(join(dir, 'loops', `${loop}.count`));
   const h = readOr(join(dir, 'halted'));
-  if (h !== undefined) {
+  // with the halt it answers: that halt only (others side by side keep theirs)
+  if (key !== undefined) liftHalt(dir, key);
+  else if (h !== undefined) {
     const k = h.split('\n')[0]!.split('\t')[0]!;
     if (k && validKey(k) && firstLine(join(dir, 'steps', `${k}.status`)) === 'blocked') rm(join(dir, 'steps', `${k}.status`));
     clearHaltWait(dir);

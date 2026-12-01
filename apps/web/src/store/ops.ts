@@ -19,41 +19,12 @@ import type {
   Workflow,
   WorkflowFile,
 } from '@flowbench/schema';
-import { workflowPorts } from '@flowbench/core';
+import { portify, slugify, titleCase, uniqueName, workflowPorts } from '@flowbench/core';
 import { COLLECTION, type EntityKind } from '../ui/types';
 
-/* ───────── names ───────── */
+/* ───────── names (core's edit model; re-exported for the app's callers) ───────── */
 
-/** Turn any text into a slug (lower-case letters, digits, dashes; starts with a letter). */
-export function slugify(text: string, fallback = 'item'): string {
-  let s = text
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  if (!/^[a-z]/.test(s)) s = s ? `${fallback}-${s}` : fallback;
-  return s.slice(0, 48).replace(/-+$/, '');
-}
-
-/** Turn any text into a port name (lower-case letters, digits, underscores). */
-export function portify(text: string, fallback = 'port'): string {
-  let s = text
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '');
-  if (!/^[a-z]/.test(s)) s = s ? `${fallback}_${s}` : fallback;
-  return s.slice(0, 32);
-}
-
-export function uniqueName(base: string, taken: Iterable<string>, sep = '-'): string {
-  const set = new Set(taken);
-  if (!set.has(base)) return base;
-  for (let i = 2; ; i++) {
-    const cand = `${base}${sep}${i}`;
-    if (!set.has(cand)) return cand;
-  }
-}
+export { portify, slugify, titleCase, uniqueName };
 
 /* ───────── lookups ───────── */
 
@@ -200,11 +171,6 @@ export function addStep(doc: WorkflowFile, wfId: Slug, kind: StepKind, opts: New
   if (opts.position) setPosition(wf, id, opts.position);
   if (kind === 'workflow' && opts.workflow) syncWorkflowPorts(doc, wfId, id);
   return id;
-}
-
-export function titleCase(slug: string): string {
-  const s = slug.replace(/[-_]+/g, ' ').trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 export function setPosition(wf: Workflow, id: Slug, p: { x: number; y: number }): void {

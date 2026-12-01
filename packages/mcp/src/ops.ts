@@ -8,7 +8,7 @@
  * Key order: new objects are built in the order types.ts declares; edits keep existing keys
  * where they are and append new ones, so a diff of the file shows only what changed.
  */
-import { workflowPorts } from '@flowbench/core';
+import { portFor, slugify, uniqueName, workflowPorts } from '@flowbench/core';
 import {
   PORT_RE,
   WORKFLOW_FORMAT,
@@ -47,23 +47,9 @@ export class ToolError extends Error {
   }
 }
 
-/* ───────── names ───────── */
+/* ───────── names (core's, re-exported for the tools' callers) ───────── */
 
-export function slugify(text: string, fallback = 'item'): string {
-  let s = text
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  if (!/^[a-z]/.test(s)) s = s ? `${fallback}-${s}` : fallback;
-  return s.slice(0, 48).replace(/-+$/, '');
-}
-
-export function uniqueName(base: string, taken: Iterable<string>, sep = '-'): string {
-  const set = new Set(taken);
-  if (!set.has(base)) return base;
-  for (let i = 2; ; i++) if (!set.has(`${base}${sep}${i}`)) return `${base}${sep}${i}`;
-}
+export { portFor, slugify, uniqueName };
 
 const list = (xs: string[]): string => (xs.length ? xs.join(', ') : '(none yet)');
 
@@ -96,9 +82,6 @@ export interface NewWorkflowOpts {
   command?: Slug;
   argumentHint?: string;
 }
-
-/** A port name for an artifact type: "bug-report" → "bug_report". */
-export const portFor = (artifact: Slug): string => artifact.replace(/-/g, '_').slice(0, 32);
 
 /** Resolves a TriggerInput into the artifact type to add (if new) and the port. */
 function triggerInput(lib: { artifacts: ArtifactType[] }, i: TriggerInput): { port: Port; add?: ArtifactType } {

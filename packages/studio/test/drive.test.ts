@@ -13,7 +13,13 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { agentOf, configStore, createLauncher, createRunManager, realPath, STEER_WORDS, type RunEvent } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-drive-')));
-afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
+afterAll(() => {
+  try {
+    rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  } catch {
+    /* Windows may still hold a worktree folder: the temp folder is left */
+  }
+});
 
 /** examples/dogfood/mini.workflow.json: write a note, a person approves it (reject sends it back, twice at most). */
 const MINI = {
@@ -136,14 +142,14 @@ function fakeAgent() {
 }
 
 const runIdOf = (prompt: string) => prompt.match(/Run (\S+)\./)![1]!;
-/** Polls until f holds. fb.sh is slow on Windows CI (a bash start per call), so the budget is wide;
- *  on a miss it says what the run shows. */
+/** Polls until f holds. fb.sh is slow on Windows CI (a bash start per call), so the budget is wide
+ *  and polls (and the run's own refresh) are sparse; on a miss it says what the run shows. */
 let shown: () => Promise<unknown> = async () => undefined;
 const until = async (f: () => boolean | Promise<boolean>, ms = 120_000) => {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await f()) return;
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 250));
   }
   throw new Error(`timed out; the run shows ${JSON.stringify(await shown().catch((e) => String(e)), null, 1).slice(0, 6000)}`);
 };
@@ -152,7 +158,7 @@ async function launch(ag: ReturnType<typeof fakeAgent>) {
   const d = repo();
   const root = join(TMP, `root${++n}`);
   const events: RunEvent[] = [];
-  const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), connect: ag.connect, refreshMs: 50, streams: new Set([(e: RunEvent) => events.push(e)]), recents: configStore(root), driver: 'engine' });
+  const runs = createRunManager({ root, readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), connect: ag.connect, refreshMs: 1000, streams: new Set([(e: RunEvent) => events.push(e)]), recents: configStore(root), driver: 'engine' });
   const launcher = createLauncher(runs);
   const p = launcher.plan({ project: 'p1', workflow: 'main', version: 1, doc: MINI, folder: d });
   expect(p.ok).toBe(true);

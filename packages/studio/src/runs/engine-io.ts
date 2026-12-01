@@ -1,0 +1,176 @@
+/**
+ * The engine's way into the app (drive.ts `DriveIO`): fb.sh calls in the run's voice, the run
+ * record's agent sessions, answers and halts, files of the run, and the git worktree an agent
+ * instance works in.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { RunPlan } from '@flowbench/core';
+import { oneLine } from './activity.js';
+import { branchInLog, lastLine, RunError } from './common.js';
+import { isOpen, itemId, sortItems } from './derive.js';
+import type { AgentCall, AgentEnd, DriveIO } from './drive.js';
+import { parseState, readDisk, runDirOf, type FbOptions } from './fb.js';
+import { dirOf, fbAt } from './files.js';
+import { git } from './git.js';
+import type { Live, RunCtx } from './records.js';
+import type { EngineRecord, NeedsItem, RunRecord } from './types.js';
+
+export const engineOf = (r: RunRecord): EngineRecord => (r.engine ??= { agents: {}, halts: {} });
+export const laneOfKey = (key: string) => `e-${key}`;
+
+/** The git worktree an agent instance works in: `.work/wt/<run>/<key>-<seq>` on its own branch, from the run branch. */
+export function instanceWorktree(ctx: RunCtx, rid: string, key: string): { dir: string; branch: string } {
+  const r = ctx.rec(rid);
+  const co = dirOf(r);
+  const base = join(r.folder, '.work', 'wt', r.runId);
+  mkdirSync(base, { recursive: true });
+  let seq = 1;
+  while (existsSync(join(base, `${key}-${seq}`))) seq++;
+  const dir = join(base, `${key}-${seq}`);
+  const branch = `flowbench/${r.runId}-${key}-${seq}`;
+  const res = git(co, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
+  if (res.code !== 0) throw new RunError(409, `Could not make a worktree for ${key}: ${lastLine(res.stderr) || lastLine(res.stdout)}`.trim());
+  const x = ctx.rec(rid);
+  const a = (engineOf(x).agents[key] ??= { lane: laneOfKey(key), agent: '', step: '' });
+  a.cwd = dir;
+  a.branch = branch;
+  ctx.save(x);
+  return { dir, branch };
+}
+
+/** The DriveIO of one drive of `rid`: `plan` is its run plan, `agent` runs one agent instance's turn. */
+export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, agent: (c: AgentCall) => Promise<AgentEnd>): DriveIO {
+  const { fb, now, rec, save, line, refresh } = ctx;
+  const el = live.engine!;
+  const r = rec(rid);
+  const co = dirOf(r);
+  const at = fbAt(rec(rid));
+  const runDir = runDirOf(r.folder, r.runId);
+  /** The run's own voice: each fb.sh move as a line, the way the run page tells a run's story. */
+  const call = async (args: string[], stdin?: string, opts?: FbOptions) => {
+    const res = await fb(at, args, stdin, opts);
+    if (!['state', 'log', 'next-path', 'feedback'].includes(args[0]!)) {
+      const shown = args.map((a) => (/^[\w./:=,-]+$/.test(a) ? a : `"${a.replace(/"/g, "'")}"`)).join(' ');
+      line(rid, { kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh ${shown}`, ok: res.code === 0, tool: 'Bash', ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });
+    }
+    return res;
+  };
+  const io: DriveIO = {
+    runId: r.runId,
+    plan,
+    workflow: r.workflowId,
+    signal: live.abort.signal,
+    fb: call,
+    state: async () => {
+      const st = await fb(at, ['state', r.runId]);
+      return parseState(st.code === 0 ? st.stdout : '');
+    },
+    loopTarget: (loop) => {
+      try {
+        return readFileSync(join(runDir, 'loops', `${loop}.target`), 'utf8').trim() || undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    read: (path) => {
+      const bases = /^\.work[\\/]runs[\\/]/.test(path) ? [r.folder, co] : [co, r.folder];
+      for (const b of bases) {
+        try {
+          return readFileSync(join(b, path), 'utf8');
+        } catch {
+          /* not there */
+        }
+      }
+      return undefined;
+    },
+    copy: (from, to) => {
+      const text = io.read(from);
+      if (text === undefined) return;
+      const base = /^\.work[\\/]runs[\\/]/.test(to) ? r.folder : co;
+      mkdirSync(dirname(join(base, to)), { recursive: true });
+      writeFileSync(join(base, to), text);
+    },
+    worktree: (key) => instanceWorktree(ctx, rid, key),
+    agent,
+    hasSession: (key) => !!rec(rid).engine?.agents[key]?.sessionId,
+    forget: (key) => {
+      const x = rec(rid);
+      const e = x.engine;
+      if (!e) return;
+      let changed = false;
+      for (const k of Object.keys(e.agents)) {
+        if (k !== key && !k.startsWith(`${key}.`)) continue;
+        const a = e.agents[k]!;
+        delete a.sessionId;
+        delete a.sessionKey;
+        delete a.asked;
+        delete a.answer;
+        delete a.branch;
+        delete a.cwd;
+        changed = true;
+      }
+      if (changed) save(x);
+    },
+    takeAnswer: (key) => {
+      const x = rec(rid);
+      const a = x.engine?.agents[key];
+      if (a?.answer === undefined) return undefined;
+      const v = a.answer;
+      delete a.answer;
+      save(x);
+      return v;
+    },
+    takeRetryNote: (key) => {
+      const x = rec(rid);
+      const v = x.engine?.notes?.[key];
+      if (v === undefined) return undefined;
+      delete x.engine!.notes![key];
+      save(x);
+      return v;
+    },
+    asked: (key) => rec(rid).engine?.agents[key]?.asked?.question,
+    ask: (key, who, step, question) => {
+      const x = rec(rid);
+      const a = (engineOf(x).agents[key] ??= { lane: laneOfKey(key), agent: who, step });
+      const open = a.asked && x.items.find((i) => i.id === a.asked!.item && isOpen(i));
+      if (!open) {
+        const since = now();
+        const n = x.items.filter((i) => i.kind === 'question').length + 1;
+        const item: NeedsItem = { id: itemId(rid, 'question', n, since), rid, kind: 'question', asks: who, lane: a.lane, step, question, answers: [{ id: 'reply', label: 'Send', needsComment: true }], show: [], since };
+        x.items = sortItems([...x.items, item]);
+        a.asked = { question, item: item.id };
+        const lane = x.lanes?.find((l) => l.id === a.lane);
+        if (lane) {
+          lane.state = 'waiting';
+          delete lane.now;
+          lane.result = oneLine(`ASK ${question}`);
+        }
+        save(x);
+        void refresh(rid).catch(() => undefined);
+      }
+      return new Promise<string>((resolve) => el.waits.set(`ask:${key}`, resolve as (v: unknown) => void));
+    },
+    gate: (key) => new Promise<true>((resolve) => el.waits.set(`gate:${key}`, resolve as (v: unknown) => void)),
+    unwait: (key) => {
+      el.waits.delete(`ask:${key}`);
+      el.waits.delete(`gate:${key}`);
+    },
+    halted: (key, why) => {
+      const x = rec(rid);
+      engineOf(x).halts[key] = { ...(why.loop ? { loop: { key: why.loop.key, max: why.loop.max, resets: why.loop.resets } } : {}), ...(why.inst ? { inst: why.inst } : {}) };
+      save(x);
+    },
+    notice: (text) => line(rid, { kind: 'notice', text }),
+    branchOf: (key) => rec(rid).engine?.agents[key]?.branch ?? branchInLog(readDisk(r.folder, r.runId).log, key),
+    setBranch: (key, branch) => {
+      const x = rec(rid);
+      const a = engineOf(x).agents[key];
+      if (a) {
+        a.branch = branch;
+        save(x);
+      }
+    },
+  };
+  return io;
+}

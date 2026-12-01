@@ -56,6 +56,17 @@ describe('no words of our own (docs/engine.md)', () => {
     for (const f of engine) expect(f.content).not.toMatch(PROTOCOL);
     expect(files(false).some((f) => /How you are run/.test(f.content))).toBe(true);
   });
+
+  it('the engine adds no tools of its own: an agent gets the tools its definition gives', () => {
+    const MINI = JSON.parse(readFileSync(join(FIXTURE, '../../examples/dogfood/mini.workflow.json'), 'utf8')) as unknown;
+    const writer = (engine: boolean) => {
+      const r = compile(MINI, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(engine ? { engine: true } : {}) });
+      if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+      return r.tree!.files.find((f) => /payload\/claude\/agents\/[^/]*writer\.md$/.test(f.path))!.content.match(/^tools: (.*)$/m)![1];
+    };
+    expect(writer(true)).toBe('Read, Write');
+    expect(writer(false)).toContain('Bash');
+  });
 });
 
 describe('runPlan', () => {

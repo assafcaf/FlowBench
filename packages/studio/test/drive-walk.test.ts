@@ -66,6 +66,10 @@ describe('engine walk (in-memory fb.sh)', () => {
     const lint = f.fbCalls.find((c) => c.args[0] === 'script' && c.args[2] === 'ship.spec.spec-lint')!;
     // where the check runs (the run's worktree) has no run folder: it gets the file where it is
     expect(lint.args.slice(3)).toEqual(['spec-lint', `/repo/.work/runs/${RUN}/spec.md`]);
+    expect(lint.opts?.cwd).toBeUndefined();
+    // an item in its own worktree: its checks run there, where its files are
+    const rule = f.fbCalls.find((c) => c.args[0] === 'script' && c.args[2] === 'build.implement.2.no-main-push')!;
+    expect(rule.opts?.cwd).toBe('/wt/build.implement.2');
     expect(f.settled.get('ship.spec')).toEqual({ state: 'done', result: 'Done.' });
   });
 

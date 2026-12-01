@@ -1,0 +1,52 @@
+/** How the engine tells an output was written this try (bug: a worktree's checkout counted as written). */
+import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { asksSomething } from '../src/runs/drive.js';
+import { stamp, unwritten } from '../src/runs/engine-io.js';
+
+describe('an output written this try', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'fb-out-'));
+  const file = join(dir, 'colour.md');
+
+  it('a file the checkout brought in, untouched, is not written, however new its mtime', () => {
+    writeFileSync(file, 'red\n');
+    const was = stamp(file)!;
+    expect(unwritten(stamp(file), was)).toBe(true);
+  });
+
+  it('a changed file is written; so is one rewritten with the same words (a newer mtime)', () => {
+    writeFileSync(file, 'red\n');
+    const was = stamp(file)!;
+    writeFileSync(file, 'blue\n');
+    expect(unwritten(stamp(file), was)).toBe(false);
+    writeFileSync(file, 'red\n');
+    const t = new Date(was.m + 5000);
+    utimesSync(file, t, t);
+    expect(unwritten(stamp(file), was)).toBe(false);
+  });
+
+  it('a file not there at the start counts once it is there and not empty', () => {
+    const f = join(dir, 'new.md');
+    expect(unwritten(stamp(f), null)).toBe(true);
+    writeFileSync(f, '');
+    expect(unwritten(stamp(f), null)).toBe(true);
+    writeFileSync(f, 'x');
+    expect(unwritten(stamp(f), null)).toBe(false);
+  });
+
+  it('a record from before keeps the mtime rule', () => {
+    writeFileSync(file, 'red\n');
+    const cur = stamp(file)!;
+    expect(unwritten(cur, undefined, cur.m + 1)).toBe(true);
+    expect(unwritten(cur, undefined, cur.m - 1)).toBe(false);
+  });
+});
+
+describe('a turn that asks', () => {
+  it('a question followed by a closing line still reads as a question', () => {
+    expect(asksSomething('Which fruit should they be about?\n\n1. Apple\n2. Banana\n3. Cherry\n\nOnce you pick one, I\'ll write it down.')).toBe(true);
+    expect(asksSomething('I looked at the repo and wrote nothing.')).toBe(false);
+  });
+});

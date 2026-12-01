@@ -113,10 +113,12 @@ export interface DriveIO {
   setBranch(key: string, branch: string): void;
   /** The run folder, as an agent reaches it (absolute in the app): `.work/runs/<run>` in a brief becomes this. */
   runFiles: string;
-  /** An instance starts afresh: what it writes from now on counts as this step's. */
-  begin(key: string): void;
-  /** The outputs (filled paths) an instance has not written since it began. */
+  /** An instance starts afresh, where it works (its worktree made): its outputs as they are now; only a change from this counts as written. */
+  begin(key: string, paths: string[]): void;
+  /** The outputs (filled paths) an instance has not written (changed) since it began. */
   missing(key: string, paths: string[]): string[];
+  /** The folder an instance works in (its worktree), if it has its own. */
+  cwdOf(key: string): string | undefined;
   /** Commit what an instance left in its worktree; the branch it is on. */
   commit(key: string, message: string): string | undefined;
   /** How an instance's lane ends: done, or failed (a halt). */
@@ -199,6 +201,17 @@ export function endsWithQuestion(text: string | undefined): boolean {
   if (lines.every(isItem)) return q(blocks.at(-2)?.split(/\r?\n/).at(-1));
   const head = lines.findIndex(isItem);
   return head > 0 && lines.slice(head).every((l) => isItem(l) || /^\s{2,}\S/.test(l)) && q(lines[head - 1]);
+}
+
+/**
+ * Whether a turn that left its outputs unwritten was asking the person something: it ends with a
+ * question, or one of its last paragraphs holds one (a closing line after the choices, "Once you
+ * pick one, I'll…"). Then its message is the question as is; otherwise the card says what is missing.
+ */
+export function asksSomething(text: string | undefined): boolean {
+  if (endsWithQuestion(text)) return true;
+  const blocks = (text ?? '').trim().split(/\n\s*\n/).slice(-3);
+  return blocks.some((b) => b.split(/\r?\n/).some((l) => /\?$/.test(l.trim().replace(/[*_`)\]"'”’]+$/, ''))));
 }
 
 /** Why a turn that ended on its own did not end its work (ACP stop reasons other than end_turn). */
@@ -589,7 +602,6 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
   if (resume && say === undefined && note) say = note;
   // a session with nothing to be told (a restart mid-turn): a new one, from its brief; what it wrote stays
   let fresh = !resume || say === undefined;
-  if (!resume) io.begin(key);
   const feedback = fresh ? await feedbackOf(io, loop) : '';
   const first = [prompt, feedback, ...(note && fresh ? [note] : [])].filter(Boolean).join('\n\n');
   let wt: { dir: string; branch: string } | undefined;
@@ -600,6 +612,10 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
       return halt(io, s.key, (e as Error).message, { inst: key });
     }
   }
+  // after the worktree: a checkout's files are not this try's work
+  if (!resume) io.begin(key, outputs);
+  /** A check runs where the agent worked, so it reads the files it wrote. */
+  const at = s.worktree ? io.cwdOf(key) : undefined;
   const stop = async (why: string): Promise<Outcome> => {
     io.settle(key, 'failed', why);
     return halt(io, s.key, why, { inst: key });
@@ -619,7 +635,7 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     if (runnerHalt) return stop(runnerHalt[1]!.trim() || `${who} halted`);
     const missing = io.missing(key, outputs);
     if (missing.length) {
-      const q = endsWithQuestion(last) ? last : `${who} ended without writing ${missing.map((p) => p.split('/').pop()).join(', ')}.${last ? `\n\n${last}` : ''}`;
+      const q = asksSomething(last) ? last : `${who} ended without writing ${missing.map((p) => p.split('/').pop()).join(', ')}.${last ? `\n\n${last}` : ''}`;
       const a = await answer(q);
       if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
       say = a;
@@ -629,7 +645,7 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     let failed: string | undefined;
     for (const c of checks) {
       const ck = `${key}.${c.name}`;
-      const r = await io.fb(['script', io.runId, ck, c.script, ...c.args.map((x) => atRunFiles(io, fill(x, io.runId, n)))], undefined, { signal: io.signal });
+      const r = await io.fb(['script', io.runId, ck, c.script, ...c.args.map((x) => atRunFiles(io, fill(x, io.runId, n)))], undefined, { signal: io.signal, ...(at ? { cwd: at } : {}) });
       if (io.signal.aborted) return { k: 'stopped' };
       if (new RegExp(`^SCRIPT OK ${ck.replace(/\./g, '\\.')}`, 'm').test(r.stdout)) continue;
       // a check that could not run is the platform's problem, never the agent's to fix

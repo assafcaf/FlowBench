@@ -63,7 +63,9 @@ export interface EngineAgent {
   item?: string;
   /** The first message of its session (its brief), sent again if a lost session must start over. */
   prompt?: string;
-  /** When this try began (ISO): an output counts as this step's only when written since. */
+  /** Its outputs as they were when this try began (null = not there): an output counts as written only when it changed. */
+  outs?: Record<string, { m: number; h: string } | null>;
+  /** Records from before `outs`: when this try began (ISO); an output counts when written since. */
   since?: string;
   sessionId?: string;
   sessionKey?: { agent: string; model?: string; cwd: string; instructions: string };

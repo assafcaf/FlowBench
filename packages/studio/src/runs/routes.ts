@@ -128,7 +128,10 @@ export async function runsRoute(
       return true;
     }
     if (launcher && rest === '/launch/plan' && method === 'POST') {
-      json(res, 200, { ok: true, plan: launcher.plan(await body()) });
+      const b = await body();
+      // a finished run whose state was not worked out since the server started is not "open"
+      await runs.settle();
+      json(res, 200, { ok: true, plan: launcher.plan(b) });
       return true;
     }
     if (launcher && rest === '/launch' && method === 'POST') {

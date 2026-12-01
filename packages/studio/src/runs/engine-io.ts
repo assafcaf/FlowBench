@@ -3,7 +3,7 @@
  * record's agent sessions, answers and halts, files of the run, and the git worktree an agent
  * instance works in.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { RunPlan } from '@flowbench/core';
 import { oneLine } from './activity.js';
@@ -13,6 +13,7 @@ import type { AgentCall, AgentEnd, DriveIO } from './drive.js';
 import { parseState, readDisk, runDirOf, type FbOptions } from './fb.js';
 import { dirOf, fbAt } from './files.js';
 import { git } from './git.js';
+import { renderProtocol } from './protocol.js';
 import { STATE_VERBS } from './state.js';
 import type { Live, RunCtx } from './records.js';
 import type { EngineRecord, NeedsItem, RunRecord, TranscriptLine } from './types.js';
@@ -46,12 +47,32 @@ export function instanceWorktree(ctx: RunCtx, rid: string, key: string): { dir: 
   const branch = `flowbench/${r.runId}-${key}-${seq}`;
   const res = git(co, ['worktree', 'add', '-b', branch, dir, 'HEAD']);
   if (res.code !== 0) throw new RunError(409, `Could not make a worktree for ${key}: ${lastLine(res.stderr) || lastLine(res.stdout)}`.trim());
+  try {
+    // its agent file as the engine has it (the workflow's own words), never as dressed
+    renderProtocol(r.folder, dir, r.runId);
+  } catch {
+    /* the dressed text stays */
+  }
   const x = ctx.rec(rid);
   const a = (engineOf(x).agents[key] ??= { lane: laneOfKey(key), agent: '', step: '' });
   a.cwd = dir;
   a.branch = branch;
   ctx.save(x);
   return { dir, branch };
+}
+
+/**
+ * Commit everything an agent left in its worktree (the engine never asks an agent to commit) and
+ * say which branch it is on. Run files are git-ignored (`.work/`), the app's rendered text is
+ * skip-worktree: neither is committed.
+ */
+export function commitAll(dir: string, message: string): string | undefined {
+  git(dir, ['add', '-A']);
+  if (git(dir, ['diff', '--cached', '--quiet']).code !== 0) {
+    if (git(dir, ['commit', '-q', '-m', message]).code !== 0) git(dir, ['-c', 'user.name=FlowBench', '-c', 'user.email=flowbench@localhost', 'commit', '-q', '-m', message]);
+  }
+  const b = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+  return b && b !== 'HEAD' ? b : undefined;
 }
 
 /** The DriveIO of one drive of `rid`: `plan` is its run plan, `agent` runs one agent instance's turn. */
@@ -66,7 +87,7 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
    *  the housekeeping ones is a milestone line, the way the run page tells a run's story. */
   const call = async (args: string[], stdin?: string, opts?: FbOptions) => {
     const res = STATE_VERBS.has(args[0]!) ? await state(r, args, stdin) : await fb(at, args, stdin, opts);
-    if (!['state', 'log', 'next-path', 'feedback'].includes(args[0]!)) line(rid, { ...milestone(args), ok: res.code === 0, ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });
+    if (!['state', 'log', 'next-path', 'feedback', 'config'].includes(args[0]!)) line(rid, { ...milestone(args), ok: res.code === 0, ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });
     return res;
   };
   const io: DriveIO = {
@@ -183,6 +204,42 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
         a.branch = branch;
         save(x);
       }
+    },
+    runFiles: runDir,
+    begin: (key) => {
+      const x = rec(rid);
+      (engineOf(x).agents[key] ??= { lane: laneOfKey(key), agent: '', step: '' }).since = now();
+      save(x);
+    },
+    missing: (key, paths) => {
+      const a = rec(rid).engine?.agents[key];
+      const since = a?.since ? Date.parse(a.since) - 2000 : 0;
+      return paths.filter((p) => {
+        const abs = /^\.work[\\/]runs[\\/]/.test(p) ? join(r.folder, p) : join(a?.cwd && existsSync(a.cwd) ? a.cwd : co, p);
+        try {
+          const st = statSync(abs);
+          return !(st.isFile() && st.size > 0 && st.mtimeMs >= since);
+        } catch {
+          return true;
+        }
+      });
+    },
+    commit: (key, message) => {
+      const dir = rec(rid).engine?.agents[key]?.cwd;
+      if (!dir || !existsSync(dir)) return undefined;
+      return commitAll(dir, message);
+    },
+    settle: (key, st, result) => {
+      const x = rec(rid);
+      const a = x.engine?.agents[key];
+      const lane = a && x.lanes?.find((l) => l.id === a.lane);
+      if (!lane) return;
+      lane.state = st;
+      lane.result = oneLine(result) || (st === 'done' ? 'Done' : 'Stopped');
+      lane.endedAt = now();
+      delete lane.now;
+      save(x);
+      void refresh(rid).catch(() => undefined);
     },
   };
   return io;

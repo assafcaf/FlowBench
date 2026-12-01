@@ -516,12 +516,12 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     r = await tool('list_repos');
     expect(r.repos[0]).toMatchObject({ dressed: true, workflows: [{ command: '/mini', inputs: [{ port: 'request' }] }] });
 
-    // the writer ended without its REPORT line, even when reminded: the run halts on its step and
-    // waits on a person; wait returns at once
+    // the writer ended its turn without writing its note: the person decides, never a nudge; wait
+    // returns at once
     r = await tool('wait_for_run', { run: rid, timeoutSec: 10 });
     expect(r).toMatchObject({ ok: true, returned: 'already', rid, state: 'needs-you' });
     const item = r.needsYou[0];
-    expect(item).toMatchObject({ kind: 'halt', answers: [{ id: 'retry' }, { id: 'abandon' }] });
+    expect(item).toMatchObject({ kind: 'question', answers: [{ id: 'reply' }] });
 
     r = await tool('list_needs');
     expect(r).toMatchObject({ open: 1, items: [{ item: item.item, rid }] });
@@ -529,18 +529,18 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     expect(r).toMatchObject({ ok: true, rid, workflow: 'Mini', needsYou: [{ item: item.item }] });
     expect(r.transcript.some((l: string) => l.includes('Ok.'))).toBe(true);
 
-    // a wrong option is refused with the choices; Retry with a note goes through
-    r = await tool('answer_need', { item: item.item, answer: 'maybe' });
-    expect(r.ok).toBe(false);
-    r = await tool('answer_need', { item: item.item, answer: 'retry', comment: 'Carry on with the note.' });
+    // a reply goes through
+    r = await tool('answer_need', { item: item.item, answer: 'reply', comment: 'Carry on with the note.' });
     expect(r).toMatchObject({ ok: true, rid });
     await s.runs.idle();
     const v = await s.runs.view(rid);
-    expect(v.run.items.find((i) => i.id === item.item)?.answered).toMatchObject({ answer: 'retry', comment: 'Carry on with the note.' });
+    expect(v.run.items.find((i) => i.id === item.item)?.answered).toMatchObject({ answer: 'reply', comment: 'Carry on with the note.' });
 
-    // a message to "the run" with no agent at work needs an agent; to the writer it goes to its session
+    // it still wrote nothing and waits on the person again: a message to "the run" goes to it, the
+    // one agent waiting; so does one to the writer by name
     r = await tool('message_run', { run: rid, text: 'Keep it short.' });
-    expect(r.ok).toBe(false);
+    expect(r).toMatchObject({ ok: true, delivery: 'sent' });
+    await s.runs.idle();
     r = await tool('message_run', { run: rid, text: 'Keep it short.', agent: 'e-main.write' });
     expect(r).toMatchObject({ ok: true, delivery: 'sent' });
     await s.runs.idle();

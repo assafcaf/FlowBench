@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { createServer, request, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { agent as agentApp, methods, type ClientApp, type ContentBlock } from '@agentclientprotocol/sdk';
 import type { Manifest } from '@flowbench/schema';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
@@ -202,6 +202,8 @@ interface TurnCtx {
   tool: (title: string, ok?: boolean) => Promise<void>;
   ask: (title: string, rawInput: Record<string, unknown>) => Promise<unknown>;
   signal: { cancelled: boolean };
+  /** Write a file of its brief, by its name (`design.md`). */
+  write: (name: string, body?: string) => void;
 }
 
 interface FakeAgent {
@@ -210,8 +212,8 @@ interface FakeAgent {
   cwds: Array<{ cwd: string; extra?: string[] }>;
   resumed: Array<{ sessionId: string; _meta: unknown }>;
   prompts: ContentBlock[][];
-  /** One behaviour per prompt, in order; the default reports DONE. */
-  turns: Array<(c: TurnCtx) => Promise<void>>;
+  /** One behaviour per prompt, in order; the default writes its outputs. It may end with another stop reason. */
+  turns: Array<(c: TurnCtx) => Promise<void | 'refusal'>>;
   connect: (app: ClientApp) => { agent: never; close: () => void };
   /** Say it takes a message mid-turn (ACP `_session/steering`); what it was given while a turn ran. */
   steering?: boolean;
@@ -222,6 +224,7 @@ function fakeAgent(): FakeAgent {
   const self: FakeAgent = { newSessions: [], cwds: [], resumed: [], prompts: [], turns: [], connect: undefined as never, steered: [] };
   let cancel = { cancelled: false };
   let running = false;
+  const firstOf = new Map<string, string>();
   const app = agentApp({ name: 'fake-claude' })
     .onRequest(methods.agent.initialize, () => ({ protocolVersion: 1, agentCapabilities: { sessionCapabilities: { resume: {}, systemPrompt: {} } }, authMethods: [], ...(self.steering ? { _meta: { steering: { supported: true } } } : {}) }))
     .onRequest('_session/steering' as never, ((p: unknown) => p) as never, (({ params }: { params: { prompt: Array<{ text: string }> } }) => {
@@ -247,6 +250,12 @@ function fakeAgent(): FakeAgent {
       cancel = { cancelled: false };
       const sessionId = params.sessionId;
       const ctx: TurnCtx = {
+        write: (name, body = 'Done.\n') => {
+          const f = writesOf(firstOf.get(sessionId) ?? promptText(params.prompt)).find((x) => x.endsWith(`/${name}`) || x.endsWith(`\\${name}`));
+          if (!f) throw new Error(`${name} is not in the brief`);
+          mkdirSync(dirname(f), { recursive: true });
+          writeFileSync(f, body);
+        },
         signal: cancel,
         update: (u) => client.notify(methods.client.session.update, { sessionId, update: u as never }),
         say: (text) => client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } }),
@@ -265,14 +274,24 @@ function fakeAgent(): FakeAgent {
           ).outcome,
       };
       const b = self.turns.shift();
+      let stop: 'refusal' | undefined;
+      const text = promptText(params.prompt);
+      if (!firstOf.has(sessionId)) firstOf.set(sessionId, text);
       running = true;
       try {
-        if (b) await b(ctx);
-        else await ctx.say('REPORT design DONE');
+        if (b) stop = (await b(ctx)) ?? undefined;
+        else {
+          // does its job: writes every file its brief says it writes
+          for (const f of writesOf(firstOf.get(sessionId)!)) {
+            mkdirSync(dirname(f), { recursive: true });
+            writeFileSync(f, 'Done.\n');
+          }
+          await ctx.say('Done.');
+        }
       } finally {
         running = false;
       }
-      return { stopReason: cancel.cancelled ? ('cancelled' as const) : ('end_turn' as const) };
+      return { stopReason: cancel.cancelled ? ('cancelled' as const) : (stop ?? ('end_turn' as const)) };
     });
   self.connect = ((cApp: ClientApp) => {
     const c = cApp.connect(app);
@@ -293,6 +312,8 @@ function setup(o: { runId?: string } = {}) {
   return { folder, fake, ag, root, runs, streams, rid: ridOf(folder, o.runId ?? 'feature-20261130-070000') };
 }
 
+/** The files a brief says the step writes. */
+const writesOf = (prompt: string) => (prompt.split('Writes:\n')[1] ?? '').split('\n\n')[0]!.split('\n').map((l) => l.match(/`([^`]+)`/)?.[1]).filter((x): x is string => !!x);
 const promptText = (p: ContentBlock[] | undefined) => (p ?? []).map((b) => (b.type === 'text' ? b.text : '')).join('');
 const until = async (f: () => boolean | Promise<boolean>, ms = 3000) => {
   for (let i = 0; i < ms / 10; i++) {
@@ -492,7 +513,7 @@ describe('runs walked by the engine', () => {
     expect(existsSync(join(s.fake.dir(), 'definition.json'))).toBe(true);
     // the designer's own session, as that agent, told its job
     expect(s.ag.newSessions).toEqual([{ mcpServers: [], _meta: claude.stepMeta!('designer') }]);
-    expect(promptText(s.ag.prompts[0])).toMatch(/^Run feature-20261130-070000\. Job: \S+main[\\/]design\.md$/);
+    expect(promptText(s.ag.prompts[0])).toMatch(/^Design it\.\n\nReads:\n- request \(request: what to build\): `\S+request\.md`\n\nWrites:\n- design \(design: the design\): `\S+design\.md`$/);
     const { run, lines } = await s.runs.view(rid);
     expect(run).toMatchObject({ state: 'needs-you', open: 1, workflow: 'Feature', folderName: basename(s.folder), branch: 'flowbench/feature-20261130-070000', command: '/feature', driver: 'engine' });
     expect(run.items[0]).toMatchObject({ kind: 'gate', key: 'main.approve', question: 'Build this design?' });
@@ -504,7 +525,7 @@ describe('runs walked by the engine', () => {
       ['wait', 'main.approve', 'gate'],
       ['step', 'main.approve', 'start'],
     ]);
-    expect(lines.find((l) => l.kind === 'text')).toMatchObject({ text: 'REPORT design DONE', lane: 'e-main.design', by: 'designer' });
+    expect(lines.find((l) => l.kind === 'text')).toMatchObject({ text: 'Done.', lane: 'e-main.design', by: 'designer' });
     expect(globalThis.__flowbenchBusy).toBe(0);
   });
 
@@ -516,9 +537,9 @@ describe('runs walked by the engine', () => {
     await s.runs.answer(s.rid, gate.id, 'reject', 'More contrast');
     await s.runs.idle();
     expect(readFileSync(join(s.fake.dir(), 'loops', 'main.c6.feedback'), 'utf8')).toBe('More contrast\n');
-    // a fresh session for the new try, told which try it is
+    // a fresh session for the new try: its brief and the reviewer's words as written
     expect(s.ag.newSessions).toHaveLength(2);
-    expect(promptText(s.ag.prompts.at(-1))).toContain('Retry 1/3 · loop main.c6');
+    expect(promptText(s.ag.prompts.at(-1))).toMatch(/^Design it\.[^]*\n\nMore contrast$/);
     let v = (await s.runs.view(s.rid)).run;
     expect(v.items.find((i) => i.id === gate.id)!.answered).toMatchObject({ answer: 'reject', comment: 'More contrast', by: 'you' });
     gate = v.items.find((i) => isOpen(i))!;
@@ -531,13 +552,16 @@ describe('runs walked by the engine', () => {
   });
 
   it('halt: Abandon abandons and starts nothing; Retry with a note goes back into the agent\'s session; a message goes to the agent', async () => {
-    s.ag.turns.push(async (c) => c.say('REPORT design BLOCKED no access'));
+    s.ag.turns.push(async (c) => {
+      await c.say('I have no access.');
+      return 'refusal';
+    });
     await s.runs.start(s.folder, '/feature', { request: 'x' });
     await s.runs.idle();
     const v = (await s.runs.view(s.rid)).run;
-    expect(v).toMatchObject({ state: 'needs-you', note: 'no access' });
+    expect(v).toMatchObject({ state: 'needs-you', note: 'designer declined to go on' });
     const halt = v.items[0]!;
-    expect(halt).toMatchObject({ kind: 'halt', key: 'main.design', question: 'no access' });
+    expect(halt).toMatchObject({ kind: 'halt', key: 'main.design', question: 'designer declined to go on' });
     await expect(s.runs.answer(s.rid, halt.id, 'abandon')).rejects.toMatchObject({ status: 400 });
     const prompts = s.ag.prompts.length;
     await s.runs.answer(s.rid, halt.id, 'abandon', 'not needed');
@@ -549,16 +573,19 @@ describe('runs walked by the engine', () => {
     await expect(s.runs.resume(s.rid)).rejects.toMatchObject({ status: 409 });
     await expect(s.runs.message(s.rid, 'hello')).rejects.toMatchObject({ status: 409, message: 'The run is finished.' });
 
-    // Retry with a note: the same session carries on, told the note
+    // Retry with a note: the same session carries on with the note, as typed
     const u = setup({ runId: 'feature-3' });
-    u.ag.turns.push(async (c) => c.say('REPORT design BLOCKED core.autocrlf is true'));
+    u.ag.turns.push(async (c) => {
+      await c.say('core.autocrlf is true');
+      return 'refusal';
+    });
     await u.runs.start(u.folder, '/feature', { request: 'x' });
     await u.runs.idle();
     const h = (await u.runs.view(u.rid)).run.items[0]!;
     await u.runs.answer(u.rid, h.id, 'retry', 'I set core.autocrlf false');
     await u.runs.idle();
     expect(u.ag.newSessions).toHaveLength(1);
-    expect(promptText(u.ag.prompts[1])).toBe('The person chose Retry: "I set core.autocrlf false". Carry on with your job, and end with your REPORT line.');
+    expect(promptText(u.ag.prompts[1])).toBe('I set core.autocrlf false');
     expect((await u.runs.view(u.rid)).run.items.find((i) => isOpen(i))).toMatchObject({ kind: 'gate' });
 
     // a message to an idle agent is a turn of its own session; "the run" with nobody at work needs a pick
@@ -575,7 +602,8 @@ describe('runs walked by the engine', () => {
     let outcome: unknown;
     s.ag.turns.push(async (c) => {
       outcome = await c.ask('Run npm test', { command: 'npm test -- --run' });
-      await c.say('REPORT design DONE');
+      await c.write('design.md');
+      await c.say('Done.');
     });
     await s.runs.start(s.folder, '/feature', { request: 'x' });
     let item: Awaited<ReturnType<RunManager['view']>>['run']['items'][number] | undefined;
@@ -589,7 +617,7 @@ describe('runs walked by the engine', () => {
     expect((await s.runs.view(s.rid)).run.items.find((i) => i.id === item!.id)!.answered).toMatchObject({ answer: 'always', by: 'you' });
   });
 
-  it('Stop cancels the agent\'s turn and the run is Stopped; Resume carries on in the same session', async () => {
+  it('Stop cancels the agent\'s turn and the run is Stopped; Resume starts it again from its brief, nothing added', async () => {
     s.ag.turns.push(async (c) => {
       await c.say('Working…');
       await until(() => c.signal.cancelled, 5000);
@@ -604,14 +632,14 @@ describe('runs walked by the engine', () => {
     expect(v.items).toEqual([]);
     await s.runs.resume(s.rid);
     await s.runs.idle();
-    expect(promptText(s.ag.prompts[1])).toBe('Carry on with your job from where you stopped, and end with your REPORT line.');
-    expect(s.ag.newSessions).toHaveLength(1);
+    expect(promptText(s.ag.prompts[1])).toBe(promptText(s.ag.prompts[0]));
+    expect(s.ag.newSessions).toHaveLength(2);
   });
 
   it('history: a run has a title from its input and a number; search finds it by input, answer or transcript', async () => {
     s.ag.turns.push(async (c) => {
       await c.tool('npm test');
-      await c.say('REPORT design ASK TypeError in the exporter. Retry?');
+      await c.say('TypeError in the exporter. Retry?');
     });
     await s.runs.start(s.folder, '/feature', { request: '# Add CSV export\n\nWith pagination on big reports.' });
     await s.runs.idle();
@@ -866,7 +894,7 @@ describe('the /runs routes', () => {
       expect((list.json.runs as Array<{ rid: string; open: number }>).map((r) => [r.rid, r.open])).toEqual([[s.rid, 1]]);
       const v = await call('GET', `/__flowbench/claude/runs/${s.rid}`);
       const run = v.json.run as { items: Array<{ id: string }>; files: Array<{ path: string }> };
-      expect(run.files.map((x) => x.path)).toEqual(['.work/runs/feature-20261130-070000/definition.json', '.work/runs/feature-20261130-070000/log.md', '.work/runs/feature-20261130-070000/request.md']);
+      expect(run.files.map((x) => x.path)).toEqual(['.work/runs/feature-20261130-070000/definition.json', '.work/runs/feature-20261130-070000/design.md', '.work/runs/feature-20261130-070000/log.md', '.work/runs/feature-20261130-070000/request.md']);
 
       expect((await call('GET', `/__flowbench/claude/runs/${s.rid}/file?path=.work/runs/feature-20261130-070000/request.md`)).text).toBe('x');
       expect((await call('GET', `/__flowbench/claude/runs/${s.rid}/file?path=../secret`)).status).toBe(400);
@@ -988,7 +1016,10 @@ describe('talks', () => {
 
   it('a talk is its own session, told the run state, and its Retry goes through the halt', async () => {
     const t = setup({ runId: 'feature-9' });
-    t.ag.turns.push(async (c) => c.say('REPORT design BLOCKED core.autocrlf is true'));
+    t.ag.turns.push(async (c) => {
+      await c.say('core.autocrlf is true');
+      return 'refusal';
+    });
     await t.runs.start(t.folder, '/feature', { request: 'x' });
     await t.runs.idle();
     const halt = (await t.runs.view(t.rid)).run.items[0]!;
@@ -1022,7 +1053,7 @@ describe('talks', () => {
     // applying the proposal retries the halt with the note, like the card does: into the agent's own session
     await t.runs.talks.apply(t.rid, tid, said.actions![0]!.id);
     await t.runs.idle();
-    expect(t.ag.prompts.map(promptText)).toContain('The person chose Retry: "core.autocrlf is false now; build again". Carry on with your job, and end with your REPORT line.');
+    expect(t.ag.prompts.map(promptText)).toContain('core.autocrlf is false now; build again');
     expect(t.runs.talks.get(t.rid, tid).talk.applied?.[said.actions![0]!.id]).toBeTruthy();
     await expect(t.runs.talks.apply(t.rid, tid, said.actions![0]!.id)).rejects.toMatchObject({ status: 409 });
     // a new talk is a new context

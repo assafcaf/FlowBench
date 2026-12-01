@@ -118,6 +118,8 @@ export class Model {
     readonly file: WorkflowFile,
     /** CompileOptions.jobRoot: where an orchestrator's job paths point ('' = relative). */
     readonly jobRoot = '',
+    /** CompileOptions.engine: agent files for the app's engine, with only the workflow's own words. */
+    readonly engine = false,
   ) {
     const lib = file.library;
     this.ns = file.harness.namespace ?? '';

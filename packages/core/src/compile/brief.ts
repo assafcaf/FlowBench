@@ -1,0 +1,97 @@
+/**
+ * What the app's engine sends an agent step, and nothing else (docs/engine.md, "No words of our
+ * own"): the step's task as the workflow says it, the files it reads and writes, its done-when.
+ * Never how it is run: no report lines, no fb.sh, no state keys, no instance names. The engine
+ * tells how a turn ended from the protocol and the step's files (`outputs`), and runs the checks
+ * that prove the outputs itself (`checks`).
+ *
+ * Paths keep the Model's templates (`{run}`, `{item}`, `{copy}`); `{param:<name>}` stands for a
+ * value that differs per repository. The engine fills all of them in.
+ */
+import type { AgentStep, Slug } from '@flowbench/schema';
+import { decap, endDot, oneLine } from '../text/prose.js';
+import type { Model, WfInfo } from './model.js';
+
+export interface PlanBrief {
+  /** The step's first message (a template). */
+  text: string;
+  /** Files the step must write (path templates): it is done only when each was written during it. */
+  outputs: string[];
+  /** Scripts that prove the outputs (an artifact's validator, a rule's check), run by the engine after the turn. */
+  checks: Array<{ name: string; script: string; args: string[] }>;
+  /** Repository values the text names (`{param:<name>}`). */
+  params: Array<{ name: string; optional?: boolean }>;
+}
+
+const code = (x: string) => '`' + x + '`';
+
+/** The brief of one agent step. */
+export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
+  const wf = info.wf.id;
+  const g = info.g;
+  const ports = info.ports.get(s.id)!;
+  const parts: string[] = [];
+  const params = new Map<string, { name: string; optional?: boolean }>();
+  /** The workflow's text, a repository value left as `{param:<name>}` for the engine to fill. */
+  const prose = (t: string) =>
+    m
+      .sub(t)
+      .replace(/\{\{\s*([A-Za-z][A-Za-z0-9_-]*)\s*\}\}/g, (whole, name: string) => {
+        const p = m.targetParams.get(name);
+        if (!p) return whole;
+        params.set(name, { name, ...(p.optional ? { optional: true } : {}) });
+        return "`{param:" + name + "}`";
+      })
+      .trim();
+
+  if (s.description) parts.push(oneLine(m.sub(s.description)));
+  parts.push(prose(s.task));
+
+  const what = (art: Slug | undefined) => {
+    const a = art ? m.artifacts.get(art) : undefined;
+    return a ? ` (${a.name}: ${decap(oneLine(m.sub(a.description)))})` : '';
+  };
+
+  const reads: string[] = [];
+  for (const p of ports.inputs) {
+    const conns = g.wf.connections.filter((x) => x.to.step === s.id && x.to.port === p.name);
+    // the item of a fanned-out step comes with the prompt, not as a file
+    if (conns.some((x) => x.kind === 'dispatch' && x.forEach)) continue;
+    const paths = m.inPaths(wf, s.id, p.name).map((r) => code(r.path));
+    if (!paths.length) continue;
+    reads.push(`- ${p.name}${what(p.artifact)}${p.required === false ? ', if there' : ''}: ${paths.join(', ')}`);
+  }
+  for (const r of s.reads ?? []) reads.push(`- ${r}${what(r)}: ${code(m.readPath(wf, r))}`);
+  if (reads.length) parts.push(['Reads:', ...reads].join('\n'));
+
+  const outputs: string[] = [];
+  const checks: PlanBrief['checks'] = [];
+  const writes: string[] = [];
+  const noteOnly = new Set(m.messagesFrom(wf, s.id).filter((x) => !g.succ.get(s.id)!.some((y) => y.kind !== 'message' && y.from.port === x.from.port)).map((x) => x.from.port));
+  for (const p of ports.outputs) {
+    const path = m.outPaths(wf, s.id, p.name)[0]?.path;
+    if (!path) continue;
+    const art = p.artifact ? m.artifacts.get(p.artifact) : undefined;
+    const extra = [
+      ...(art?.items ? [`one item per line matching ${code(art.items)}`] : []),
+      ...(art?.template ? [`template ${code(`.flowbench/artifacts/${art.name}.md`)}`] : []),
+      ...(noteOnly.has(p.name) ? ['only when there is something to say'] : []),
+    ];
+    writes.push(`- ${p.name}${what(p.artifact)}: ${code(path)}${extra.length ? `; ${extra.join('; ')}` : ''}`);
+    if (!noteOnly.has(p.name)) outputs.push(path);
+    const v = art?.validator ? m.scripts.get(art.validator) : undefined;
+    if (v) checks.push({ name: v.name, script: v.name, args: [path] });
+  }
+  if (writes.length) parts.push(['Writes:', ...writes].join('\n'));
+
+  if (s.doneWhen?.length) parts.push(['Done when:', ...s.doneWhen.map((d) => `- ${endDot(oneLine(prose(d.text))).replace(/\.$/, '')}`)].join('\n'));
+
+  const stepRules = (s.rules ?? []).map((r) => m.rules.get(r)).filter((r) => r !== undefined && !m.rulesForAgent(s.agent).includes(r));
+  if (stepRules.length) parts.push(['Rules:', ...stepRules.map((r) => `- ${oneLine(prose(r!.text))}`)].join('\n'));
+  for (const r of m.rulesForStep(s)) if (r.check && m.scripts.has(r.check)) checks.push({ name: r.name, script: m.scripts.get(r.check)!.name, args: [] });
+
+  const skills = (s.skills ?? []).map((k) => m.skills.get(k)).filter((k) => k !== undefined);
+  if (skills.length) parts.push(`Skills: ${skills.map((k) => code(`${m.ns}${k.name}`)).join(', ')}`);
+
+  return { text: parts.filter(Boolean).join('\n\n'), outputs, checks, params: [...params.values()] };
+}

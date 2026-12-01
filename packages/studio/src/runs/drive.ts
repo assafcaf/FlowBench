@@ -11,6 +11,12 @@
  * server restart) and start again from the top, skipping what is done.
  *
  * Generic for any workflow: it knows step kinds, routes and loops, never a workflow's names.
+ *
+ * No words of its own (docs/engine.md): an agent is sent its step's brief (the workflow's task,
+ * files and done-when) and the person's words as typed, nothing else. How a turn ended comes from
+ * the harness's stop reason and the step's files: done when every output was written during the
+ * step and the checks that prove them pass; a question when it ended with one; otherwise the
+ * person decides. The same for any ACP harness.
  */
 import type { PlanAgent, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, RunPlan } from '@flowbench/core';
 import type { FbOptions, FbResult, FbState } from './fb.js';
@@ -30,12 +36,13 @@ export type Outcome =
   /** An End step ran. */
   | { k: 'end'; result: string };
 
-/** How an agent's turn ended: its REPORT line (after the instance name), its last words. */
+/** How an agent's turn ended, as its harness tells it: its words, its last message, the stop reason. */
 export interface AgentEnd {
-  report?: { word: string; rest: string };
   text: string;
   /** What it said after its last tool call: its last message, whole. */
   last?: string;
+  /** ACP's stop reason: end_turn, max_tokens, max_turn_requests, refusal, cancelled. */
+  stopReason?: string;
   /** The turn was cut short (Stop, an error). */
   stopped?: boolean;
   error?: string;
@@ -48,7 +55,7 @@ export interface AgentCall {
   /** The step's name and kind word, for the lane. */
   step: string;
   agent: string;
-  /** "Run <id>. Job: …" or "Run <id>. Skill: … Copy n." — the first message of a new session. */
+  /** The first message of a new session: the step's brief, filled in (and the item, a loop's feedback, the person's note). */
   prompt: string;
   /** The item's line, when it works on one. */
   item?: string;
@@ -56,7 +63,7 @@ export interface AgentCall {
   cwd?: string;
   /** A new try (a loop sent the run back): a fresh session, never the earlier one's. */
   fresh: boolean;
-  /** What to tell an existing session (an answer, a nudge, the person's retry note). */
+  /** What to tell an existing session: the person's words as typed, or a check's own output. */
   say?: string;
 }
 
@@ -100,10 +107,20 @@ export interface DriveIO {
   halted(key: string, why: { loop?: PlanLoop; inst?: string }): void;
   /** A line in the run's own voice. */
   notice(text: string): void;
-  /** The branch an instance worked on (what it reported, else its worktree's, else the log's). */
+  /** The branch an instance worked on (its worktree's, else the log's). */
   branchOf(key: string): string | undefined;
-  /** Record the branch an instance reported. */
+  /** Record the branch an instance worked on. */
   setBranch(key: string, branch: string): void;
+  /** The run folder, as an agent reaches it (absolute in the app): `.work/runs/<run>` in a brief becomes this. */
+  runFiles: string;
+  /** An instance starts afresh: what it writes from now on counts as this step's. */
+  begin(key: string): void;
+  /** The outputs (filled paths) an instance has not written since it began. */
+  missing(key: string, paths: string[]): string[];
+  /** Commit what an instance left in its worktree; the branch it is on. */
+  commit(key: string, message: string): string | undefined;
+  /** How an instance's lane ends: done, or failed (a halt). */
+  settle(key: string, state: 'done' | 'failed', result: string): void;
 }
 
 /**
@@ -166,17 +183,30 @@ const isOver = (s: string | undefined) => s === 'done' || s === 'skip';
 export const fill = (p: string, run: string, item?: number, copy?: string): string =>
   p.replace(/\{run\}/g, run).replace(/\{item\}/g, item !== undefined ? String(item) : '1').replace(/\{copy\}/g, copy ?? '1');
 
-/** The last REPORT line of a message, for the instance `me`: its word and the rest. */
-export function parseReport(text: string, me?: string): { word: string; rest: string } | undefined {
-  const lines = text.split(/\r?\n/).map((l) => l.replace(/^[\s>*-]*`*/, '').replace(/`*\s*$/, ''));
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const m = lines[i]!.match(/^REPORT (\S+) (DONE|ASK|BLOCKED)\b\s*(.*)$/);
-    if (!m) continue;
-    if (me && m[1] !== me) continue;
-    return { word: m[2]!, rest: m[3]!.trim() };
-  }
-  return undefined;
+/**
+ * Whether a message ends by asking the person something: its last paragraph ends with "?", or it
+ * ends with a list of choices under a line that does. Plain parsing; the card shows the whole
+ * message either way, so a wrong guess costs nothing.
+ */
+export function endsWithQuestion(text: string | undefined): boolean {
+  const blocks = (text ?? '').trim().split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
+  const last = blocks.at(-1);
+  if (!last) return false;
+  const q = (l: string | undefined) => !!l && /\?$/.test(l.trim().replace(/[*_`)\]"'”’]+$/, ''));
+  const lines = last.split(/\r?\n/);
+  if (q(lines.at(-1))) return true;
+  const isItem = (l: string) => /^\s*([-*•]|\d+[.)]|[A-Za-z][.)])\s+/.test(l);
+  if (lines.every(isItem)) return q(blocks.at(-2)?.split(/\r?\n/).at(-1));
+  const head = lines.findIndex(isItem);
+  return head > 0 && lines.slice(head).every((l) => isItem(l) || /^\s{2,}\S/.test(l)) && q(lines[head - 1]);
 }
+
+/** Why a turn that ended on its own did not end its work (ACP stop reasons other than end_turn). */
+export const STOP_WORDS: Record<string, string> = {
+  refusal: 'declined to go on',
+  max_tokens: 'ran out of room for its answer',
+  max_turn_requests: 'reached its limit of turns',
+};
 
 /** The items of a list: its item lines (or those matching `match`), or a JSON array's elements. */
 export function itemsIn(text: string, match?: string): string[] {
@@ -190,20 +220,6 @@ export function itemsIn(text: string, match?: string): string[] {
     }
   }
   return listItems(text, match).map((l) => l.trim());
-}
-
-/**
- * The question an agent asks, whole: its last message with the REPORT line taken out, so the
- * person reads everything it wrote around the question (options, examples), not only that line.
- */
-export function askText(last: string | undefined, rest: string): string {
-  const body = (last ?? '')
-    .split(/\r?\n/)
-    .filter((l) => !/^[\s>*-]*`*REPORT \S+ (DONE|ASK|BLOCKED)\b/.test(l))
-    .join('\n')
-    .trim();
-  if (!body) return rest;
-  return rest && !body.includes(rest) ? `${body}\n\n${rest}` : body;
 }
 
 const lastLines = (t: string, n = 3) => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-n).join(' ').slice(0, 400);
@@ -238,14 +254,21 @@ export async function drive(io: DriveIO): Promise<Outcome> {
   }
 }
 
-/** The `Retry <k>/<max> · loop <loop>` line for a key the run goes back to, if it does. */
+/** The loop that sent the run back to a key, if one did. */
 async function retryFor(io: DriveIO, key: string): Promise<string | undefined> {
   const st = await io.state();
   for (const r of st.retries) {
     const t = io.loopTarget(r.loop);
-    if (t && (t === key || key.startsWith(`${t}.`))) return `Retry ${r.k}/${r.max} · loop ${r.loop}`;
+    if (t && (t === key || key.startsWith(`${t}.`))) return r.loop;
   }
   return undefined;
+}
+
+/** What a loop kept for the try it sent back: a reviewer's words or a failed check's report, as written. */
+async function feedbackOf(io: DriveIO, loop: string | undefined): Promise<string> {
+  if (!loop) return '';
+  const r = await io.fb(['feedback', io.runId, loop]);
+  return r.code === 0 ? r.stdout.trim() : '';
 }
 
 /** Walk one workflow's stages in order. `copy`: not used by the engine itself (copies are runner sessions). */
@@ -467,13 +490,8 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   const status = has(st, s.key);
   if (isOver(status)) return DONE;
   if (status === 'blocked') return { k: 'halted' };
-  if (s.startedBy) {
-    // its own agent step started it (its job file says how): record it once that step is done
-    if (!isOver(has(st, wf.steps[s.startedBy]?.key ?? ''))) return DONE;
-    if (s.worktree) return integrate(io, s, s.items ? Object.keys(st.steps).filter((k) => k.startsWith(`${s.key}.`) && /^\d+$/.test(k.slice(s.key.length + 1))).sort((a, b) => Number(a.split('.').pop()) - Number(b.split('.').pop())) : [s.key]);
-    await step(io, s.key, 'done');
-    return DONE;
-  }
+  // a step another agent step dispatches (s.startedBy) runs here too, after that step: the engine
+  // starts every agent itself, so no agent is told how to start another
   if (status !== 'start') await step(io, s.key, 'start');
   if (s.commit) {
     const c = await io.fb(['commit', io.runId, `${wf.id}: before ${s.name}`]);
@@ -481,7 +499,9 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   }
   const ownRetry = retry ?? (await retryFor(io, s.key));
   if (!s.items) {
-    const o = await instance(io, pause, s, s.key, s.me, `Run ${io.runId}. Job: ${s.job}`, undefined, ownRetry);
+    const brief = await briefFor(io, s);
+    if (typeof brief !== 'string') return halt(io, s.key, brief.missing);
+    const o = await instance(io, pause, s, s.key, brief, undefined, ownRetry);
     if (o.k !== 'done') return o;
     if (s.worktree) return integrate(io, s, [s.key]);
     await step(io, s.key, 'done');
@@ -500,7 +520,9 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
       const { n, line } = todo[i]!;
       const key = `${s.key}.${n}`;
       const r = ownRetry ?? (await retryFor(io, key));
-      return instance(io, pause, s, key, `${s.id}-${n}`, `Run ${io.runId}. Job: ${s.job}. Item ${n}: ${line}`, line, r);
+      const brief = await briefFor(io, s, n);
+      if (typeof brief !== 'string') return halt(io, s.key, brief.missing, { inst: key });
+      return instance(io, pause, s, key, `${brief}\n\nItem ${n}: ${line}`, line, r, n);
     },
     (o) => s.items!.first && o.k === 'done',
   );
@@ -514,13 +536,36 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   return DONE;
 }
 
+/** A step's brief with the run's values in: `{run}`, `{item}`, its repository values (`{param:…}`), run paths as the agent reaches them. */
+async function briefFor(io: DriveIO, s: PlanAgent, item?: number): Promise<string | { missing: string }> {
+  let text = fill(s.brief.text, io.runId, item);
+  for (const p of s.brief.params) {
+    const r = await io.fb(['config', p.name]);
+    const v = r.code === 0 ? r.stdout.trim() : '';
+    if (!v && !p.optional) return { missing: lastLine(r.stderr) || `${p.name} is not set for this repository (.flowbench/config.env).` };
+    text = text.split(`{param:${p.name}}`).join(v);
+  }
+  return atRunFiles(io, text);
+}
+
+/** Run paths (`.work/runs/<run>/…`) where the agent reaches them. */
+const atRunFiles = (io: DriveIO, text: string): string => text.split(`.work/runs/${io.runId}/`).join(`${io.runFiles}/`).split(`.work/runs/${io.runId}\``).join(`${io.runFiles}\``);
+
+/** How often a failed output check goes back to the agent (its own output, as is) before the step halts. */
+export const CHECK_TRIES = 2;
+
 /**
- * One agent instance until it reports: a new session with its prompt, or its session continued
- * (after an answer, a retry, a restart). ASK puts the question on its card and waits for the
- * answer, which goes into the same session word for word. A single step's DONE is recorded by its
- * step; an item's here (with its branch, for integrate).
+ * One agent instance until its work is done: a new session with its brief, or its session
+ * continued (after an answer, a Retry, a restart). Nothing of the engine's reaches it: only the
+ * brief, the person's words as typed, a loop's feedback and a check's output as they were written.
+ *
+ * A turn that ends (`end_turn`) with every output written and every check passed is done. One
+ * that ends with outputs missing goes to the person: as its question when it asked one, else as
+ * "it ended without writing …"; their reply goes into the same session. A refusal, a turn limit
+ * or a harness error halts the step. A single step's done is recorded by its step; an item's here
+ * (with its branch, for integrate).
  */
-async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, me: string, prompt: string, item: string | undefined, retry: string | undefined): Promise<Outcome> {
+async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, prompt: string, item: string | undefined, loop: string | undefined, n?: number): Promise<Outcome> {
   const st = await io.state();
   const status = has(st, key);
   if (isOver(status)) return DONE;
@@ -528,6 +573,8 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, me
   const who = item !== undefined && key !== s.key ? `${s.agent} · ${key.split('.').pop()}` : s.agent;
   /** Wait for the answer to the question on its card; undefined = the walk ends here. */
   const answer = async (q: string): Promise<string | undefined> => pause.wait(io.ask(key, who, s.name, q), () => io.unwait(key));
+  const outputs = (s.brief?.outputs ?? []).map((p) => fill(p, io.runId, n));
+  const checks = s.brief?.checks ?? [];
   const resume = io.hasSession(key);
   const note = io.takeRetryNote(key) ?? (key !== s.key ? undefined : io.takeRetryNote(s.key));
   let say: string | undefined = resume ? io.takeAnswer(key) : undefined;
@@ -539,8 +586,12 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, me
       if (say === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
     }
   }
-  if (resume && say === undefined) say = note ? `The person chose Retry: "${note}". Carry on with your job, and end with your REPORT line.` : 'Carry on with your job from where you stopped, and end with your REPORT line.';
-  const first = [prompt, ...(retry ? [retry] : []), ...(note && !resume ? [`The person's note: ${note}`] : [])].join('\n');
+  if (resume && say === undefined && note) say = note;
+  // a session with nothing to be told (a restart mid-turn): a new one, from its brief; what it wrote stays
+  let fresh = !resume || say === undefined;
+  if (!resume) io.begin(key);
+  const feedback = fresh ? await feedbackOf(io, loop) : '';
+  const first = [prompt, feedback, ...(note && fresh ? [note] : [])].filter(Boolean).join('\n\n');
   let wt: { dir: string; branch: string } | undefined;
   if (s.worktree && !resume) {
     try {
@@ -549,40 +600,59 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, me
       return halt(io, s.key, (e as Error).message, { inst: key });
     }
   }
-  let nudged = false;
-  let fresh = !resume;
+  const stop = async (why: string): Promise<Outcome> => {
+    io.settle(key, 'failed', why);
+    return halt(io, s.key, why, { inst: key });
+  };
+  let checked = 0;
   for (;;) {
     if (io.signal.aborted) return { k: 'stopped' };
     const end = await io.agent({ key, step: s.name, agent: s.agent, prompt: first, ...(item !== undefined ? { item } : {}), ...(wt ? { cwd: wt.dir } : {}), fresh, ...(say !== undefined && !fresh ? { say } : {}) });
     fresh = false;
     say = undefined;
     if (end.stopped) return { k: 'stopped' };
-    const rep = end.report ?? parseReport(end.text, me) ?? parseReport(end.text);
-    if (!rep) {
-      if (end.error && !end.text.trim()) return halt(io, s.key, end.error, { inst: key });
-      if (nudged) return halt(io, s.key, `${who} ended without its REPORT line`, { inst: key });
-      nudged = true;
-      say = 'End with your REPORT line.';
-      continue;
-    }
-    nudged = false;
-    if (rep.word === 'ASK') {
-      const a = await answer(askText(end.last, rep.rest) || lastLines(end.text, 1));
+    if (end.stopReason && end.stopReason !== 'end_turn') return stop(`${who} ${STOP_WORDS[end.stopReason] ?? `stopped (${end.stopReason})`}`);
+    if (end.error) return stop(end.error);
+    const last = (end.last ?? end.text).trim();
+    // the runner of a nested workflow's copy is the app's own agent (until copies move into the engine): it says so when its copy halts
+    const runnerHalt = !s.brief.text ? last.match(/^REPORT \S+ BLOCKED\b\s*(.*)$/m) : null;
+    if (runnerHalt) return stop(runnerHalt[1]!.trim() || `${who} halted`);
+    const missing = io.missing(key, outputs);
+    if (missing.length) {
+      const q = endsWithQuestion(last) ? last : `${who} ended without writing ${missing.map((p) => p.split('/').pop()).join(', ')}.${last ? `\n\n${last}` : ''}`;
+      const a = await answer(q);
       if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
       say = a;
       continue;
     }
-    if (rep.word === 'BLOCKED') return halt(io, s.key, rep.rest || `${who} is blocked`, { inst: key });
-    // DONE
-    const branch = s.worktree ? (rep.rest.match(/\bbranch=(\S+)/)?.[1] ?? wt?.branch ?? io.branchOf(key)) : undefined;
+    // every output is there: the checks that prove them, run here, never by the agent
+    let failed: string | undefined;
+    for (const c of checks) {
+      const ck = `${key}.${c.name}`;
+      const r = await io.fb(['script', io.runId, ck, c.script, ...c.args.map((x) => fill(x, io.runId, n))], undefined, { signal: io.signal });
+      if (io.signal.aborted) return { k: 'stopped' };
+      if (new RegExp(`^SCRIPT OK ${ck.replace(/\./g, '\\.')}`, 'm').test(r.stdout)) continue;
+      // a check that could not run is the platform's problem, never the agent's to fix
+      if (!/^SCRIPT FAILED /m.test(r.stdout)) return stop(lastLine(r.stderr) || lastLine(r.stdout) || `${c.script} could not run`);
+      failed = `${(r.stdout + r.stderr).trim().split(/\r?\n/).filter((l) => !/^SCRIPT (OK|FAILED) /.test(l)).join('\n').trim().slice(-4000)}` || `${c.script} failed`;
+      break;
+    }
+    if (failed !== undefined) {
+      if (checked >= CHECK_TRIES) return stop(lastLines(failed));
+      checked++;
+      say = failed;
+      continue;
+    }
+    const branch = s.worktree ? (io.commit(key, `${s.name}${item !== undefined ? ` · ${key.split('.').pop()}` : ''}`) ?? wt?.branch ?? io.branchOf(key)) : undefined;
     if (branch) io.setBranch(key, branch);
+    io.settle(key, 'done', last);
     if (key !== s.key) await step(io, key, 'done', branch ? `branch=${branch}` : undefined);
-    else await io.fb(['log', io.runId, `REPORT ${me} DONE${branch ? ` branch=${branch}` : ''}`]);
+    else await io.fb(['log', io.runId, `${s.me} done${branch ? ` branch=${branch}` : ''}`]);
     return DONE;
   }
 }
 
-/** Merge the worktree branches of a step's instances into the run branch; a conflict goes back to its owner. */
+/** Merge the worktree branches of a step's instances into the run branch; a conflict goes to the person. */
 async function integrate(io: DriveIO, s: PlanAgent, keys: string[]): Promise<Outcome> {
   const branches: Array<{ key: string; branch: string }> = [];
   for (const k of keys) {
@@ -597,12 +667,9 @@ async function integrate(io: DriveIO, s: PlanAgent, keys: string[]): Promise<Out
     return DONE;
   }
   const bad = line.match(/^INTEGRATE FAILED (\S+)/)?.[1];
-  const who = branches.find((b) => b.branch === bad);
-  if (!bad || !who) return halt(io, s.key, lastLine(r.stderr) || line || 'Integrate failed.');
-  if (s.startedBy) return halt(io, s.key, `${bad} conflicts with the run branch`);
-  const loop: PlanLoop = { key: `${s.key}.merge`, max: 2, resets: [who.key], to: s.id, exhausted: 'halt' };
-  const fbText = `Your branch ${bad} conflicts with the run branch. Your new worktree starts from the run branch: merge ${bad} into it (git merge ${bad}), resolve every conflict so that both changes work, commit, and report with your new branch.`;
-  return takeLoop(io, loop, ['--feedback', fbText], s.key);
+  if (!bad) return halt(io, s.key, lastLine(r.stderr) || line || 'Integrate failed.');
+  // the engine tells no agent how to merge: the person merges the branch, then Retry merges the rest
+  return halt(io, s.key, `${bad} conflicts with the run branch: merge it into the run branch, then Retry`);
 }
 
 /* ─────────── nested workflows ─────────── */
@@ -632,7 +699,7 @@ async function copies(io: DriveIO, pause: Pause, s: PlanWorkflow, c: NonNullable
   if (!items.length) return halt(io, s.key, `The list ${fill(c.items!.list, io.runId)} has no items.`);
   const st = await io.state();
   const todo = items.map((line, i) => ({ n: i + 1, line })).filter((x) => !isOver(has(st, `${s.key}.${x.n}`)));
-  const runner: PlanAgent = { kind: 'agent', id: s.id, key: s.key, name: s.name, agent: c.runner, job: '', me: c.me, canAsk: false, worktree: false, commit: false, talksTo: [] };
+  const runner: PlanAgent = { kind: 'agent', id: s.id, key: s.key, name: s.name, agent: c.runner, job: '', me: c.me, canAsk: false, worktree: false, commit: false, talksTo: [], brief: { text: '', outputs: [], checks: [], params: [] } };
   const outs = await pool(
     pause,
     todo.length,
@@ -643,7 +710,7 @@ async function copies(io: DriveIO, pause: Pause, s: PlanWorkflow, c: NonNullable
       const now = await io.state();
       if (has(now, key) !== 'start') await step(io, key, 'start', line ?? undefined);
       const prompt = `Run ${io.runId}. Skill: ${c.skill}. Copy ${n}.${line ? ` Item ${n}: ${line}` : ''}`;
-      return instance(io, pause, runner, key, c.items ? `${s.id}-${n}` : s.id, prompt, line, retry);
+      return instance(io, pause, runner, key, prompt, line, retry);
     },
     (o) => c.first && o.k === 'done',
   );

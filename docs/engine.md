@@ -77,24 +77,59 @@ is retired. The record says so with `driver: 'engine'`.
 3. **One session per agent step.** Each agent step (each item of a fanned-out step, each copy of a
    dispatched nested workflow) is its own ACP session, started as that agent
    (`_meta.claudeCode.options.agent`, with `settingSources: ['project']`), so its role, tools and
-   model come from `.claude/agents/<name>.md`. It reads its job file and ends with its REPORT line.
-   It works in the run's worktree (or its step's own), while the run folder lives in the main
-   checkout: its prompt names that folder (`RUN_FILES`), and the main checkout is one of its
+   model come from `.claude/agents/<name>.md` (rendered for the engine: its definition only). Its
+   first message is its step's brief (below). It works in the run's worktree (or its step's own);
+   the brief names run files by their absolute path in the main checkout, which is one of its
    readable folders.
 4. **Talking to an agent goes straight to it.**
-   - `REPORT <me> ASK <question>` puts the question on its own card (named for the agent, `lane`
-     = its transcript). The answer goes into the same session, word for word; nothing relays it.
-   - A message to an agent that is working reaches it mid-turn (ACP `_session/steering`); it
-     answers and carries on. If the steer call fails after it may have been delivered, the app
+   - A turn that ends with a question and without its outputs puts the whole last message on the
+     agent's own card (`lane` = its transcript). The answer goes into the same session, word for
+     word; nothing relays it.
+   - A message to an agent that is working reaches it mid-turn (ACP `_session/steering`), as typed.
+     If the steer call fails after it may have been delivered, the app
      says "delivery not confirmed" and never sends it twice.
    - A message to an idle agent (the run waits on a gate, or it finished) is a turn on its own
      session; it does not answer a gate or move the run.
    - A message to "the run" goes to the one agent at work; with several, the person picks one.
 5. **Waiting on the person.** Gates and questions pause only their branch. When every branch
    waits, the drive ends; an answer starts it again from fb.sh state.
-6. **Halts.** `BLOCKED`, a missing REPORT after one reminder, an exhausted loop or a failed
-   integrate halt the run on the step. Retry gives an exhausted loop a fresh budget, or runs the
-   step again in its own session with the person's note.
+6. **Halts.** A refusal, a turn or output limit, a harness error, an output check that still
+   fails after two tries, an exhausted loop or a failed integrate halt the run on the step. Retry
+   gives an exhausted loop a fresh budget, or sends the person's note as typed into the agent's
+   session (no note: a fresh session from its brief).
+
+## No words of our own
+
+A run must not change what a workflow's agents are told (assaf, 2026-12-01): the platform adds no
+tokens to an agent's calls, for any ACP harness. What reaches an agent:
+
+- **Its definition**, as the workflow wrote it: the engine renders agent files with
+  `CompileOptions.engine` (no "How you are run", no report protocol, no fb.sh).
+- **Its brief**, the first message (`PlanAgent.brief`, `core/compile/brief.ts`): the step's task,
+  the files it reads and writes (`Reads:` / `Writes:`), its done-when, step rules and skills, the
+  item of a fanned-out step (`Item <n>: <line>`), repository values filled in. A loop's feedback
+  (a reviewer's words, a check's report) and a Retry note follow it as written.
+- **The person's words, as typed**: an answer, a message while it works, a Retry note.
+- **A failed output check's own output**, as is, at most twice (`CHECK_TRIES`).
+
+Nothing else: no session instructions, no steering frame, no nudges, no "Retry k/max" lines.
+
+How a turn ended comes from the harness and the step's files:
+
+| The turn | The engine |
+| --- | --- |
+| `end_turn`, every output written since the try began, every check passes | Done (a worktree's leftovers committed, the branch read from git) |
+| `end_turn`, an output missing, the last message asks something | The message on the agent's card; the answer into its session |
+| `end_turn`, an output missing, no question | "It ended without writing …" on its card; the person replies, retries or stops |
+| `end_turn`, a check fails | Its output back to the agent, twice at most, then a halt |
+| `refusal`, `max_tokens`, `max_turn_requests`, an error | A halt with the reason |
+
+The engine runs the checks that prove outputs (an artifact's validator, a rule's check) itself
+after the turn, as `fb.sh script <run> <key>.<name> …`. A merge conflict halts for the person.
+A step another agent step dispatches is started by the engine after that step.
+
+Still to move (they keep protocol words): copies of a nested workflow run by the runner agent,
+and the dressed harness a terminal orchestrator reads.
 
 ## Run state in TypeScript (`state.ts`)
 

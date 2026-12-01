@@ -564,6 +564,12 @@ export interface CompileOptions {
    * current text. Default: none (paths relative to the checkout, as dressed).
    */
   jobRoot?: string;
+  /**
+   * The text for the app's engine (docs/engine.md, "No words of our own"): agent files carry only
+   * the workflow's own words (no "How you are run", no report protocol, no fb.sh). Default: the
+   * dressed text, which a terminal orchestrator reads.
+   */
+  engine?: boolean;
 }
 
 export interface CompileResult {

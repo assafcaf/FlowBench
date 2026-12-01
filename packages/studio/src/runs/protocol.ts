@@ -78,7 +78,8 @@ export function renderProtocol(mainCheckout: string, checkout: string, runId: st
   let res;
   try {
     const targets = resolveTargets(def as Parameters<typeof resolveTargets>[0]).map((t) => t.id);
-    res = compile(def, { kit: KIT, compilerVersion, targets, jobRoot: checkout });
+    // the engine's text: agent files with the workflow's own words only (no report protocol)
+    res = compile(def, { kit: KIT, compilerVersion, targets, jobRoot: checkout, engine: true });
   } catch {
     return { state: 'failed', written: [] };
   }

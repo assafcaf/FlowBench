@@ -98,7 +98,7 @@ function roleBody(m: Model, a: AgentDef, w: LineWriter, mode: 'native' | 'exec')
     w.add('## Rules', O.compiler('rules'));
     w.blank(O.compiler('rules'));
     for (const r of rules) {
-      const proof = r.check ? ' Your job file names the check that proves it; run it before you report.' : '';
+      const proof = r.check && !m.engine ? ' Your job file names the check that proves it; run it before you report.' : '';
       w.add(`- ${oneLine(m.prose(r.text).text)} (rule ${r.name})${proof}`, O.ent('rule', r.name, 'text'));
     }
   }
@@ -111,6 +111,8 @@ function roleBody(m: Model, a: AgentDef, w: LineWriter, mode: 'native' | 'exec')
     for (const f of a.files) w.add(`- \`.flowbench/files/${a.name}/${f.path}\``, ENTITY(a, 'files'));
   }
 
+  // the app's engine adds no words of its own: the agent is its definition and nothing else
+  if (m.engine) return;
   const c = O.compiler('how-you-are-run');
   w.blank(c);
   w.add('## How you are run', c);

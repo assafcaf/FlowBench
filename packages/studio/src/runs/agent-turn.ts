@@ -4,32 +4,16 @@
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { runAcpTurn, type PermissionEvent } from '../acp.js';
 import type { AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { oneLine } from './activity.js';
 import { isOpen, itemId, sortItems } from './derive.js';
-import { parseReport, type AgentCall, type AgentEnd } from './drive.js';
+import type { AgentCall, AgentEnd } from './drive.js';
 import { engineOf, laneOfKey } from './engine-io.js';
 import { dirOf } from './files.js';
 import type { Live, RunCtx } from './records.js';
 import type { EngineAgent, NeedsItem } from './types.js';
-
-/** What an agent step's session is told about how it runs (the app's engine starts it). */
-export const AGENT_INSTRUCTIONS = [
-  'You run one step of a FlowBench workflow run; the FlowBench app started this session for you. Your prompt names your job file: read it first and do only that job.',
-  'The person can follow your work and may write to you directly, also while you work: answer them in a sentence or two, then carry on.',
-  'When you need the person to decide or confirm something, ask as your job file says (its REPORT … ASK line) and end your turn: their answer comes as your next message, word for word.',
-  'End every turn that finishes, asks or gives up with your REPORT line, as your job file says.',
-].join('\n');
-
-/** Where the run's files are, for an agent that works in a worktree: its job file names them relative to the main checkout. */
-export const RUN_FILES = (runId: string, dir: string): string =>
-  `Run files: a path \`.work/runs/${runId}/…\` in your job file is in the repo's main checkout, at ${dir}. Use that folder wherever your job file names a run file (reading it, or writing it when the job file gives no other way); your working folder has no copy.`;
-
-/** What a working agent is given when the person writes to it mid-turn. */
-export const STEER_WORDS = (text: string): string => `The person writes to you: "${text}"\nAnswer them now in a few sentences, then carry on with what you were doing. It does not answer a question you asked with your REPORT line unless it says so.`;
 
 /** "owner · 2" for an item, else the agent's name. */
 export const voiceOf = (key: string, a: EngineAgent) => (a.item !== undefined && /\.\d+$/.test(key) ? `${a.agent} · ${key.split('.').pop()}` : a.agent);
@@ -74,10 +58,8 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   save(x);
   void refresh(rid).catch(() => undefined);
   const cwd = a.cwd && existsSync(a.cwd) ? a.cwd : dirOf(x);
-  // the run folder lives in the repo's main checkout, not under a run's or a step's own worktree
-  const runFiles = join(x.folder, '.work', 'runs', x.runId);
-  const where = cwd !== x.folder ? `\n${RUN_FILES(x.runId, runFiles)}` : '';
-  const text = c.fresh || !a.sessionId ? `${c.prompt}${where}` : (c.say ?? 'Carry on.');
+  // nothing of ours: a new session gets its brief, a session continued gets what it is told
+  const text = c.fresh || !a.sessionId ? c.prompt : (c.say ?? c.prompt);
   if (!c.fresh && c.say !== undefined && a.sessionId) line(rid, { kind: 'you', text: c.say, lane: a.lane, by });
   let turnText = '';
   /** What it said since its last tool call: at the end of a turn, its last message (an answer, a question). */
@@ -229,9 +211,9 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
       agent,
       cwd,
       readDirs: [...new Set([cwd, dirOf(x), x.folder])],
-      instructions: AGENT_INSTRUCTIONS,
+      instructions: '',
       prompt: [{ type: 'text', text }],
-      ...(!c.fresh && a.sessionId && a.sessionKey ? { resume: { sessionId: a.sessionId, key: a.sessionKey }, ...(a.prompt ? { freshPrompt: [{ type: 'text' as const, text: `${a.prompt}${where}\n\n${text}` }] } : {}) } : {}),
+      ...(!c.fresh && a.sessionId && a.sessionKey ? { resume: { sessionId: a.sessionId, key: a.sessionKey }, ...(a.prompt ? { freshPrompt: [{ type: 'text' as const, text: `${a.prompt}\n\n${text}` }] } : {}) } : {}),
       sessionMeta: agent.stepMeta!(c.agent),
       permissions: 'ask',
       emit,
@@ -258,7 +240,6 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
     flush();
   }
   const stopped = live.abort.signal.aborted || done?.error === 'Stopped.';
-  const rep = parseReport(turnText);
   const y = rec(rid);
   const l = y.lanes?.find((q) => q.id === a.lane);
   if (l && before) {
@@ -274,13 +255,10 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
       l.state = 'failed';
       l.endedAt = now();
       l.result = 'Stopped before it ended';
-    } else if (rep) {
-      l.result = oneLine(`${rep.word}${rep.rest ? ` ${rep.rest}` : ''}`);
-      l.state = rep.word === 'DONE' ? 'done' : rep.word === 'ASK' ? 'waiting' : 'failed';
-      if (rep.word !== 'ASK') l.endedAt = now();
     }
+    // otherwise the engine says how the lane ends (done, a question, a halt) once it has looked at the step's files
   }
   save(y);
   void refresh(rid).catch(() => undefined);
-  return { text: turnText, ...(lastSaid.trim() ? { last: lastSaid.trim() } : {}), ...(rep ? { report: rep } : {}), ...(stopped ? { stopped: true } : {}), ...(done && !done.ok && done.error ? { error: done.error } : {}) };
+  return { text: turnText, ...(lastSaid.trim() ? { last: lastSaid.trim() } : {}), ...(done?.stopReason ? { stopReason: done.stopReason } : {}), ...(stopped ? { stopped: true } : {}), ...(done && !done.ok && done.error ? { error: done.error } : {}) };
 }

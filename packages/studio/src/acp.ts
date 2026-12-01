@@ -421,7 +421,8 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     const mcpServers = t.mcpUrl ? [mcpServerFor(init, t.mcpUrl)] : [];
     const meta = t.sessionMeta ?? t.agent.sessionMeta?.({ readDirs: t.readDirs, ...(t.readAsk ? { read: true } : {}) });
     const extraDirs = t.readDirs.filter((d) => d !== t.cwd);
-    const systemPrompt = caps.sessionCapabilities?.systemPrompt ? { mode: 'append', content: [{ type: 'text' as const, text: t.instructions }] } : undefined;
+    // no instructions (a run's agent step): the session gets nothing of ours
+    const systemPrompt = t.instructions && caps.sessionCapabilities?.systemPrompt ? { mode: 'append', content: [{ type: 'text' as const, text: t.instructions }] } : undefined;
     const key: SessionKey = { agent: t.agent.id, ...(t.model ? { model: t.model } : {}), cwd: t.cwd, instructions: hashOf(t.instructions + '\n' + t.readDirs.join('\n')) };
     const base = { cwd: t.cwd, mcpServers, ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}), ...(systemPrompt ? { systemPrompt } : {}), ...(meta ? { _meta: meta } : {}) };
 
@@ -461,7 +462,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     // Agents without a system prompt option get the instructions with the first message.
     const asked = !resumed && t.resume && t.freshPrompt ? t.freshPrompt : t.prompt;
     const given = caps.promptCapabilities?.image ? asked : asked.map((b): ContentBlock => (b.type === 'image' ? { type: 'text', text: '(An image was attached, but this agent does not take images.)' } : b));
-    const prompt: ContentBlock[] = !systemPrompt && !resumed ? [{ type: 'text', text: `<instructions>\n${t.instructions}\n</instructions>` }, ...given] : given;
+    const prompt: ContentBlock[] = t.instructions && !systemPrompt && !resumed ? [{ type: 'text', text: `<instructions>\n${t.instructions}\n</instructions>` }, ...given] : given;
     if (t.onSteer && canSteer(init)) {
       const sid = sessionId!;
       t.onSteer(async (text) => {

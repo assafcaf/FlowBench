@@ -46,7 +46,28 @@ describe('engine walk (in-memory fb.sh)', () => {
     expect(f.notices.at(-1)).toMatch(/the run is finished \(success\)/);
   });
 
-  it('a gate rejected with a comment sends the run back: a fresh session, told which try it is', async () => {
+  it('an agent is sent the workflow\'s words only: its brief, never the engine\'s protocol', async () => {
+    const f = make();
+    await drive(f.io);
+    f.answerGate('ship.approve-spec', 'approve');
+    await drive(f.io);
+    expect(f.calls.length).toBeGreaterThan(3);
+    for (const c of f.calls) {
+      expect(c.prompt).not.toMatch(/REPORT|fb\.sh|FlowBench|Job:|\bRun r1\b|state key/);
+      expect(c.say).toBeUndefined();
+    }
+    const spec = f.calls[0]!.prompt;
+    expect(spec).toMatch(/^Write the spec for the request\./);
+    expect(spec).toContain(`.work/runs/${RUN}/spec.md`);
+    expect(f.calls.find((c) => c.key === 'build.implement.2')!.prompt).toMatch(/Item 2: - T2: two$/);
+    // a value that differs per repository is filled in, never looked up by the agent
+    expect(f.calls.find((c) => c.key === 'build.implement.2')!.prompt).toContain('Run the tests (`<test_command>`)');
+    // the checks that prove the outputs ran in the engine, per instance
+    expect(f.fbCalls.filter((c) => c.args[0] === 'script').map((c) => c.args[2])).toContain('ship.spec.spec-lint');
+    expect(f.settled.get('ship.spec')).toEqual({ state: 'done', result: 'Done.' });
+  });
+
+  it('a gate rejected with a comment sends the run back: a fresh session with the reviewer\'s words as written', async () => {
     const f = make();
     await drive(f.io);
     f.answerGate('ship.approve-spec', 'reject', 'Too vague');
@@ -54,7 +75,8 @@ describe('engine walk (in-memory fb.sh)', () => {
     const again = f.calls.filter((c) => c.key === 'ship.spec');
     expect(again).toHaveLength(2);
     expect(again[1]).toMatchObject({ fresh: true });
-    expect(again[1]!.prompt).toContain('Retry 1/3 · loop ship.r4');
+    expect(again[1]!.prompt).toMatch(/\n\nToo vague$/);
+    expect(again[1]!.prompt).not.toMatch(/Retry|loop/);
     const attempt = f.fbCalls.find((c) => c.args[0] === 'attempt')!.args;
     expect(attempt).toEqual(['attempt', RUN, 'ship.r4', '3', '--feedback', 'Too vague', 'ship.spec', 'ship.approve-spec']);
   });
@@ -75,53 +97,63 @@ describe('engine walk (in-memory fb.sh)', () => {
     expect(new Set(paths).size).toBe(4);
   });
 
-  it('an agent that asks waits for the answer, which goes into its own session word for word', async () => {
+  it('an agent that ends with a question and no outputs waits for the answer, which goes into its own session word for word', async () => {
     let asked = false;
+    const q = 'Who is this for?\n\n1. Admins\n2. Everyone';
     const f = make({
       agent: (c, x) => {
         if (c.key === 'ship.spec' && !asked) {
           asked = true;
-          return { report: { word: 'ASK', rest: 'Which users?' }, text: 'REPORT spec ASK Which users?' };
+          return done(q);
         }
         return working(c, x);
       },
+      missing: (key, paths) => (key === 'ship.spec' && asked && f.calls.filter((c) => c.key === key).length === 1 ? paths : []),
     });
     expect(await drive(f.io)).toEqual({ k: 'waiting' });
-    expect(f.questions.get('ship.spec')).toBe('Which users?');
+    expect(f.questions.get('ship.spec')).toBe(q);
     f.answerAsk('ship.spec', 'Admins only');
     expect(await drive(f.io)).toEqual({ k: 'waiting' });
     const spec = f.calls.filter((c) => c.key === 'ship.spec');
     expect(spec[1]).toMatchObject({ fresh: false, say: 'Admins only' });
   });
 
-  it('a blocked agent halts the run on its step, and the halt names the instance for Retry', async () => {
-    const f = make({ agent: (c, x) => (c.key === 'build.implement.2' ? { report: { word: 'BLOCKED', rest: 'no access to the API' }, text: '' } : working(c, x)) });
+  it('a refusal halts the run on its step, and the halt names the instance for Retry', async () => {
+    const f = make({ agent: (c, x) => (c.key === 'build.implement.2' ? { text: 'I cannot do that.', stopReason: 'refusal' } : working(c, x)) });
     await drive(f.io);
     f.answerGate('ship.approve-spec', 'approve');
     expect(await drive(f.io)).toEqual({ k: 'halted' });
-    expect(f.state.halted).toMatchObject({ key: 'build.implement', reason: 'no access to the API' });
+    expect(f.state.halted).toMatchObject({ key: 'build.implement', reason: 'owner · 2 declined to go on' });
     expect(f.halts.at(-1)).toMatchObject({ key: 'build.implement', inst: 'build.implement.2' });
+    expect(f.settled.get('build.implement.2')?.state).toBe('failed');
   });
 
-  it('an agent that ends without its REPORT line is nudged once, then the run halts', async () => {
-    const f = make({ agent: () => ({ text: 'I think I am finished.' }) });
+  it('a turn that ends without its outputs and without a question goes to the person, never nudged', async () => {
+    const f = make({ agent: () => done('I think I am finished.'), missing: (_k, paths) => paths });
+    expect(await drive(f.io)).toEqual({ k: 'waiting' });
+    expect(f.calls.filter((c) => c.key === 'ship.spec')).toHaveLength(1);
+    expect(f.questions.get('ship.spec')).toBe('spec-writer ended without writing spec.md.\n\nI think I am finished.');
+    f.answerAsk('ship.spec', 'Write it to the path you were given.');
+    await drive(f.io);
+    expect(f.calls.filter((c) => c.key === 'ship.spec')[1]).toMatchObject({ fresh: false, say: 'Write it to the path you were given.' });
+  });
+
+  it('a failed output check goes back to the agent as its own output, at most twice, then halts', async () => {
+    const f = make({ script: (args) => (args[2] === 'ship.spec.spec-lint' ? { code: 0, stdout: 'spec.md: behaviour 2 has no example\nSCRIPT FAILED ship.spec.spec-lint exit=1\n', stderr: '' } : true) });
     expect(await drive(f.io)).toEqual({ k: 'halted' });
     const spec = f.calls.filter((c) => c.key === 'ship.spec');
-    expect(spec.map((c) => c.say)).toEqual([undefined, 'End with your REPORT line.']);
-    expect(f.state.halted?.reason).toMatch(/ended without its REPORT line/);
+    expect(spec.map((c) => c.say)).toEqual([undefined, 'spec.md: behaviour 2 has no example', 'spec.md: behaviour 2 has no example']);
+    expect(f.state.halted).toMatchObject({ key: 'ship.spec', reason: 'spec.md: behaviour 2 has no example' });
   });
 
-  it('a merge conflict sends that item back to its owner, in a new worktree', async () => {
+  it('a merge conflict halts for the person; no agent is told how to merge', async () => {
     let conflicts = 1;
     const f = make({ integrate: (b) => (conflicts-- > 0 ? b[1] : undefined) });
     await drive(f.io);
     f.answerGate('ship.approve-spec', 'approve');
-    expect(await drive(f.io)).toEqual({ k: 'waiting' });
-    const second = f.calls.filter((c) => c.key === 'build.implement.2');
-    expect(second).toHaveLength(2);
-    expect(second[1]!.prompt).toContain('Retry 1/2 · loop build.implement.merge');
-    expect(f.calls.filter((c) => c.key === 'build.implement.1')).toHaveLength(1);
-    expect(f.state.steps['build.implement']).toBe('done');
+    expect(await drive(f.io)).toEqual({ k: 'halted' });
+    expect(f.state.halted?.reason).toMatch(/^fb\/build\.implement\.2 conflicts with the run branch/);
+    expect(f.calls.filter((c) => c.key === 'build.implement.2')).toHaveLength(1);
   });
 
   it('resumes from the state the run has: finished steps are not run again', async () => {

@@ -10,9 +10,9 @@
  */
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
-import { compile, diffTrees, hasErrors, splitWorkflow, validate } from '@flowbench/core';
+import { COMPILER_VERSION, compile, diagnosticLine, diffTrees, hasErrors, splitWorkflow, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
-import { COMPILER_VERSION, diagnosticLine, loadTree } from '@flowbench/cli';
+import { loadTree } from '@flowbench/cli';
 import { parseWorkflow, PICKED_KINDS, type Diagnostic, type Step, type WorkflowFile } from '@flowbench/schema';
 import schemaJson from '@flowbench/schema/workflow.schema.json' with { type: 'json' };
 import padLike from '../../../fixtures/pad-like/workflow.json' with { type: 'json' };

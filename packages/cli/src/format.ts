@@ -1,27 +1,11 @@
 /** Human output for `flowbench`: one summary line first, then one line per item. Pure. */
-import type { TreeDiff } from '@flowbench/core';
-import type { Diagnostic, DiagnosticTarget, DressAction, DressPlan } from '@flowbench/schema';
+import { diagnosticLine, type TreeDiff } from '@flowbench/core';
+import type { Diagnostic, DressAction, DressPlan } from '@flowbench/schema';
+
+/** The one-line diagnostic formatter lives in core (the MCP server uses it too). */
+export { diagnosticLine, whereOf } from '@flowbench/core';
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
-
-/** Where a diagnostic points, by name, always workflow first: "main › review", "main › review.plan",
- *  "main › connection c2 (port plan)", "agent planner". */
-export function whereOf(at: DiagnosticTarget): string {
-  const parts: string[] = [];
-  const path: string[] = at.workflow ? [at.workflow] : [];
-  if (at.step) path.push(at.port ? `${at.step}.${at.port}` : at.step);
-  if (at.connection) path.push(`connection ${at.connection}${at.port && !at.step ? ` (port ${at.port})` : ''}`);
-  else if (at.port && !at.step) path.push(`port ${at.port}`);
-  if (path.length) parts.push(path.join(' › '));
-  if (at.entity) parts.push(`${at.entity.kind} ${at.entity.name}`);
-  if (!parts.length && at.pointer) parts.push(at.pointer);
-  return parts.join(', ');
-}
-
-export function diagnosticLine(d: Diagnostic): string {
-  const where = whereOf(d.at);
-  return `${d.level === 'error' ? 'ERROR  ' : 'WARNING'} ${d.rule}${where ? ` ${where}` : ''}: ${d.message}`;
-}
 
 export function diagnosticsSummary(file: string, diags: Diagnostic[]): string {
   const e = diags.filter((d) => d.level === 'error').length;

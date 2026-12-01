@@ -4,3 +4,4 @@ export { LineWriter, countLines, coversAllLines, originKey, sameOrigin, type Wri
 export { frontmatter, yamlField, type FrontmatterEntry } from './yaml.js';
 export { paramRefs, portRefs, substituteParams } from './params.js';
 export { delegatedPath, delegatedPaths } from './delegate.js';
+export { diagnosticLine, whereOf } from './diagnostic.js';

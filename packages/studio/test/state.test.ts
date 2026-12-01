@@ -63,7 +63,13 @@ function repo(): string {
 }
 
 const CLOCK = /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ/g;
-const norm = (s: string, root: string) => s.replace(CLOCK, '<T>').split(root).join('<ROOT>');
+/** Git for Windows' bash names C:\x as /c/x. */
+const msysPath = (p: string) => p.replace(/^([A-Za-z]):[\\/]/, (_, d: string) => `/${d.toLowerCase()}/`).replace(/\\/g, '/');
+/** The clock and the repo's own path drop out; on Windows both path spellings and both separators read the same. */
+const norm = (s: string, root: string) => {
+  const t = s.replace(CLOCK, '<T>').split(root).join('<ROOT>');
+  return process.platform === 'win32' ? t.split(msysPath(root)).join('<ROOT>').replace(/\\/g, '/') : t;
+};
 
 /** Every file of the run folder (relative path → content, clock normalised). */
 function tree(root: string): Record<string, string> {

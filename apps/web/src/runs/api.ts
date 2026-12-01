@@ -72,8 +72,8 @@ export const stopTalk = async (rid: string, tid: string, f: Fetch = fetch): Prom
   await call(`/${enc(rid)}/talks/${enc(tid)}/stop`, post(), f);
 };
 /** A repo row's fix in the Run dialog: `switch` checks out the default branch, `undress` removes the other harness and commits that. */
-export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init', f: Fetch = fetch): Promise<string> =>
-  (await call<{ text: string }>('/folders/fix', post({ folder, action }), f)).text;
+export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init' | 'commit' | 'stash', f: Fetch = fetch, paths?: string[]): Promise<string> =>
+  (await call<{ text: string }>('/folders/fix', post({ folder, action, ...(paths ? { paths } : {}) }), f)).text;
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
 export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string; continues?: string; force?: string[] }, f: Fetch = fetch): Promise<LaunchPlan> =>
   (await call<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;

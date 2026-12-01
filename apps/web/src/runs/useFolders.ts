@@ -8,7 +8,7 @@ import { errorText } from '../server/http';
 import { addFolder, fixFolder, newRepo, pickPlace, readFolders, removeFolder, type RunFolder } from './api';
 import { folderOrder, folderState, repoNameProblem, type FolderState } from './dialogModel';
 
-export type FolderFix = 'switch' | 'undress' | 'init' | 'remove';
+export type FolderFix = 'switch' | 'undress' | 'init' | 'stash' | 'remove';
 
 export function useFolders({ project, harness, folder }: { project: string; harness: { name: string; hash?: string }; folder?: string }) {
   const [folders, setFolders] = useState<RunFolder[] | undefined>();

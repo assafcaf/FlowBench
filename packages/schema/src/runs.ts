@@ -226,7 +226,13 @@ export type RunEvent =
 
 export type LaunchStage = 'compile' | 'check' | 'dress' | 'commit' | 'preflight' | 'start';
 export type StageState = 'todo' | 'running' | 'done' | 'skip' | 'failed';
-export interface LaunchStep { stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress' }
+export interface LaunchStep {
+  stage: LaunchStage; state: StageState; text: string; fix?: string; output?: string; link?: 'dress';
+  /** A quiet line under the text in any state (an uncommitted file the run leaves out). */
+  note?: string;
+  /** The uncommitted files the check names: the dialog offers to commit them or set them aside. */
+  dirty?: string[];
+}
 export interface LaunchPlan {
   token: string;
   folder: string; folderName: string; branch?: string;

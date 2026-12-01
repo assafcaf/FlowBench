@@ -408,6 +408,9 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     queries: [] as string[],
     deleted: [] as Array<{ rid: string; branches: boolean }>,
     restarted: [] as string[],
+    /** The repo has an uncommitted file of yours: 'clash' the dress writes it, 'aside' it does not. */
+    dirty: undefined as 'clash' | 'aside' | undefined,
+    fixes: [] as Array<Record<string, unknown>>,
   };
   const { rid, dir, ago } = o;
   const run = () => ({ rid, runId: 'feature-20261130-072230', folder: '/w/app', folderName: 'app', command: '/ship', workflow: 'Spec to tested change', workflowId: 'ship', project: o.project(), version: 1, branch: 'run/feature-20261130-072230', state: 'needs-you', current: 'Approve spec', startedAt: ago(40), open: 1 });
@@ -607,7 +610,18 @@ function runsStub(o: { rid: string; project: () => string; dir: string; ago: (mi
     if (path === '/launch/plan') {
       const body = JSON.parse(req.postData() ?? '{}');
       st.plans.push(body);
-      return json({ ok: true, plan: plan(`t${st.plans.length}`) });
+      const pl = plan(`t${st.plans.length}`);
+      if (st.dirty === 'clash')
+        Object.assign(pl, { ok: false, commit: undefined, files: [], steps: pl.steps.map((x) => (x.stage === 'check' ? step('check', 'failed', 'CLAUDE.md has changes not committed yet', { fix: 'This run would write over it. Commit to keep it on main, or set it aside to bring it back later.', dirty: ['CLAUDE.md'] }) : x.stage === 'compile' ? x : { ...x, state: 'todo' })) });
+      if (st.dirty === 'aside')
+        Object.assign(pl, { steps: pl.steps.map((x) => (x.stage === 'check' ? step('check', 'done', 'app · on main · 1 file not committed', { note: "run-dashboard.cmd isn't committed, so this run won't see it.", dirty: ['run-dashboard.cmd'] }) : x)) });
+      return json({ ok: true, plan: pl });
+    }
+    if (path === '/folders/fix') {
+      const body = JSON.parse(req.postData() ?? '{}');
+      st.fixes.push(body);
+      if (body.action === 'commit') st.dirty = 'aside';
+      return json({ ok: true, text: body.action === 'commit' ? 'Committed CLAUDE.md on main.' : 'Set aside CLAUDE.md. `git stash pop` brings it back.' });
     }
     if (path === '/launch') {
       const body = JSON.parse(req.postData() ?? '{}');
@@ -676,6 +690,37 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   await p.locator('.fb-toast button[aria-label="Dismiss"]').click();
   return { browser, p, stub, project: () => project };
 }
+
+describe.skipIf(!pw)('Run dialog: uncommitted files', () => {
+  it('a file the dress writes stops Check with one-press fixes; a file it does not touch is a note, and the run goes on', async () => {
+    const errors: string[] = [];
+    const { browser, p, stub, project } = await runsPage(1440, 'light', errors);
+    try {
+      stub.st.dirty = 'clash';
+      await p.goto(`${base}#/p/${project()}/workflow/ship`);
+      await p.locator('.fb-head .x-acts .fb-btn.is-primary').click();
+      const dlg = p.locator('.fb-launch');
+      const check = dlg.locator('.x-stage').nth(1);
+      await check.locator('.x-sfix').waitFor();
+      expect(await check.locator('.x-sfix button').allTextContents()).toEqual(['Commit it', 'Set it aside']);
+      // a blocked row's fix sits on the row's own line, never a scroll away from it
+      const row = dlg.locator('.x-fwrap', { hasText: 'old' });
+      const [a, b] = await Promise.all([row.locator('.x-folder').boundingBox(), row.locator('.x-ffix button').boundingBox()]);
+      expect(Math.abs(a!.y + a!.height / 2 - (b!.y + b!.height / 2))).toBeLessThan(4);
+      await bothThemes(p, 'runs-dialog-dirty');
+      await check.locator('.x-sfix button', { hasText: 'Commit it' }).click();
+      await check.locator('.x-fix', { hasText: "won't see it" }).waitFor();
+      expect(stub.st.fixes[0]).toMatchObject({ folder: '/w/app', action: 'commit', paths: ['CLAUDE.md'] });
+      expect(stub.st.plans.length).toBe(2);
+      expect(await check.getAttribute('class')).toContain('is-done');
+      expect(await dlg.locator('footer .fb-btn.is-primary').textContent()).toBe('Dress, commit and run');
+      await bothThemes(p, 'runs-dialog-dirty-aside');
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+});
 
 describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
   it('the run\'s own graph on top, steps with their agents at any depth, the selection, its status', async () => {

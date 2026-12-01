@@ -68,6 +68,9 @@ by an orchestrator agent. The record says so with `driver: 'engine'`.
    dispatched nested workflow) is its own ACP session, started as that agent
    (`_meta.claudeCode.options.agent`, with `settingSources: ['project']`), so its role, tools and
    model come from `.claude/agents/<name>.md`. It reads its job file and ends with its REPORT line.
+   It works in the run's worktree (or its step's own), while the run folder lives in the main
+   checkout: its prompt names that folder (`RUN_FILES`), and the main checkout is one of its
+   readable folders.
 4. **Talking to an agent goes straight to it.**
    - `REPORT <me> ASK <question>` puts the question on its own card (named for the agent, `lane`
      = its transcript). The answer goes into the same session, word for word; nothing relays it.

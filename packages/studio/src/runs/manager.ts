@@ -220,6 +220,10 @@ export const AGENT_INSTRUCTIONS = [
   'End every turn that finishes, asks or gives up with your REPORT line, as your job file says.',
 ].join('\n');
 
+/** Where the run's files are, for an agent that works in a worktree: its job file names them relative to the main checkout. */
+export const RUN_FILES = (runId: string, dir: string): string =>
+  `Run files: a path \`.work/runs/${runId}/…\` in your job file is in the repo's main checkout, at ${dir}. Use that folder wherever your job file names a run file (reading it, or writing it when the job file gives no other way); your working folder has no copy.`;
+
 /** What a working agent is given when the person writes to it mid-turn. */
 export const STEER_WORDS = (text: string): string => `The person writes to you: "${text}"\nAnswer them now in a few sentences, then carry on with what you were doing. It does not answer a question you asked with your REPORT line unless it says so.`;
 
@@ -1164,7 +1168,10 @@ export function createRunManager(o: RunManagerOptions) {
     save(x);
     void refresh(rid).catch(() => undefined);
     const cwd = a.cwd && existsSync(a.cwd) ? a.cwd : dirOf(x);
-    const text = c.fresh || !a.sessionId ? c.prompt : (c.say ?? 'Carry on.');
+    // the run folder lives in the repo's main checkout, not under a run's or a step's own worktree
+    const runFiles = join(x.folder, '.work', 'runs', x.runId);
+    const where = cwd !== x.folder ? `\n${RUN_FILES(x.runId, runFiles)}` : '';
+    const text = c.fresh || !a.sessionId ? `${c.prompt}${where}` : (c.say ?? 'Carry on.');
     if (!c.fresh && c.say !== undefined && a.sessionId) line(rid, { kind: 'you', text: c.say, lane: a.lane, by });
     let turnText = '';
     let buf = '';
@@ -1284,7 +1291,7 @@ export function createRunManager(o: RunManagerOptions) {
         readDirs: [...new Set([cwd, dirOf(x), x.folder])],
         instructions: AGENT_INSTRUCTIONS,
         prompt: [{ type: 'text', text }],
-        ...(!c.fresh && a.sessionId && a.sessionKey ? { resume: { sessionId: a.sessionId, key: a.sessionKey }, ...(a.prompt ? { freshPrompt: [{ type: 'text' as const, text: `${a.prompt}\n\n${text}` }] } : {}) } : {}),
+        ...(!c.fresh && a.sessionId && a.sessionKey ? { resume: { sessionId: a.sessionId, key: a.sessionKey }, ...(a.prompt ? { freshPrompt: [{ type: 'text' as const, text: `${a.prompt}${where}\n\n${text}` }] } : {}) } : {}),
         sessionMeta: agent.stepMeta!(c.agent),
         permissions: 'ask',
         emit,

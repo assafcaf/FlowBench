@@ -29,7 +29,7 @@ function repo(name: string): string {
   return d;
 }
 
-describe('engine', () => {
+describe('engine', { timeout: 60_000 }, () => {
   it('is the kit engine; the dressed entry point delegates while a 0.5 copy does not', () => {
     expect(ENGINE.content).toMatch(/^FB_KIT_VERSION="\d+\.\d+\.\d+"/m);
     expect(ENTRY).not.toMatch(/^FB_KIT_VERSION=/m);

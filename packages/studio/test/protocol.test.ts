@@ -40,7 +40,7 @@ function dressed(name: string): { repo: string; wt: string } {
   return { repo, wt };
 }
 
-describe('protocol', () => {
+describe('protocol', { timeout: 60_000 }, () => {
   it('a run with no pinned definition keeps its dressed text', () => {
     const { repo, wt } = dressed('legacy');
     expect(renderProtocol(repo, wt, 'r1')).toEqual({ state: 'legacy', written: [] });

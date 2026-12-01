@@ -57,7 +57,8 @@ export function emitClaudeMd(m: Model): FileEntry[] {
   const name = m.file.harness.name;
   const block = new LineWriter();
   block.add(`<!-- flowbench:begin ${name} -->`, O.compiler('marker'));
-  snippetLines(m, block);
+  // an agent the app's engine runs reads the repo's CLAUDE.md as the person wrote it: the block is empty
+  if (!m.engine) snippetLines(m, block);
   block.add(`<!-- flowbench:end ${name} -->`, O.compiler('marker'));
   const snip = new LineWriter();
   snippetLines(m, snip);
@@ -70,6 +71,11 @@ export function emitAgentsMd(m: Model): FileEntry {
   const w = new LineWriter();
   const c = O.compiler('agents-md');
   w.add(`<!-- flowbench:begin ${h.name} -->`, O.compiler('marker'));
+  if (m.engine) {
+    // an agent the app's engine runs reads the repo's AGENTS.md as the person wrote it: the block is empty
+    w.add(`<!-- flowbench:end ${h.name} -->`, O.compiler('marker'));
+    return entryOf('payload/agents-md-block.md', w);
+  }
   w.add(`## FlowBench harness: ${h.name} ${h.version}`, O.harness('name'));
   w.blank(O.harness('description'));
   w.add(endDot(oneLine(m.sub(h.description))), O.harness('description'));

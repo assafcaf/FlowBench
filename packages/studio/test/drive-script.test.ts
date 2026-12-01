@@ -64,6 +64,7 @@ function fakeIO(plan: RunPlan, run: (args: string[], opts?: FbOptions) => Promis
     loopTarget: () => undefined,
     read: () => undefined,
     copy: none,
+    write: none,
     worktree: none,
     agent: none,
     hasSession: () => false,

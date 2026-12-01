@@ -83,6 +83,8 @@ export interface DriveIO {
   read(path: string): string | undefined;
   /** Copy a file the run has to another path (a nested workflow's own input). */
   copy(from: string, to: string): void;
+  /** Write a run file (a copy's item list). */
+  write(path: string, text: string): void;
   /** Make the git worktree an instance works in; returns its folder and branch. */
   worktree(key: string): { dir: string; branch: string };
   /** Run an agent instance (a new session, or its session continued) until its turn ends. */
@@ -285,9 +287,48 @@ async function feedbackOf(io: DriveIO, loop: string | undefined): Promise<string
   return r.code === 0 ? r.stdout.trim() : '';
 }
 
-/** Walk one workflow's stages in order. `copy`: not used by the engine itself (copies are runner sessions). */
-async function walk(io: DriveIO, pause: Pause, wfId: string, retry: string | undefined, from: number | undefined): Promise<Outcome> {
-  const wf = io.plan.workflows[wfId];
+/**
+ * A copy of a nested workflow (docs/runs-copies.md): its id (`3`, `3-2` for a copy a copy
+ * starts) and, for a copy per item, that item. The copy is the workflow run for its item: its
+ * keys carry its id (`<wf>.<copy>.<step>`), its files sit in its own folder (`copies/<copy>/`),
+ * a list it reads that is its parent's item list holds only its item, and its agents are told
+ * the item the way an item step's are.
+ */
+export interface Scope {
+  copy: string;
+  item?: { list: string; n: number; line: string };
+}
+
+/**
+ * A workflow of the plan as one copy runs it: `{copy}` filled, every state key of a workflow
+ * given the copy id after its workflow id. A copies block's own copy-in targets keep `{copy}`:
+ * they name its copies' folders, filled per copy.
+ */
+export function scoped(plan: RunPlan, wf: PlanWf, copy: string): PlanWf {
+  const ids = new Set(Object.keys(plan.workflows));
+  const str = (t: string): string => {
+    const m = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_.-]+)$/.exec(t);
+    if (m && ids.has(m[1]!)) return `${m[1]}.${copy}.${m[2]}`;
+    return t.split('{copy}').join(copy);
+  };
+  const map = (v: unknown, keepCopy = false): unknown => {
+    if (typeof v === 'string') return keepCopy ? v : str(v);
+    if (Array.isArray(v)) return v.map((x) => map(x, keepCopy));
+    if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      const copies = o.kind === 'workflow' && !!o.copies;
+      return Object.fromEntries(Object.entries(o).map(([k, x]) => [k, copies && k === 'copyIn' ? (x as Array<{ from: string; to: string }>).map((c) => ({ from: str(c.from), to: c.to })) : map(x, keepCopy)]));
+    }
+    return v;
+  };
+  // ids, stage lists and names are not keys: only the steps are mapped
+  return { ...wf, steps: Object.fromEntries(Object.entries(wf.steps).map(([id, s]) => [id, map(s) as PlanStep])) };
+}
+
+/** Walk one workflow's stages in order; `scope`: as one copy of it (or of the copy it runs in). */
+async function walk(io: DriveIO, pause: Pause, wfId: string, retry: string | undefined, from: number | undefined, scope?: Scope): Promise<Outcome> {
+  const plain = io.plan.workflows[wfId];
+  const wf = plain && scope ? scoped(io.plan, plain, scope.copy) : plain;
   if (!wf) {
     io.notice(`The workflow ${wfId} is not in this run's plan.`);
     return { k: 'halted' };
@@ -297,17 +338,17 @@ async function walk(io: DriveIO, pause: Pause, wfId: string, retry: string | und
     const ids = wf.stages[i]!.filter((id) => wf.steps[id]?.kind !== 'trigger');
     const outs = await fork(
       pause,
-      ids.map((id) => () => runStep(io, pause, wf, wf.steps[id]!, retry)),
+      ids.map((id) => () => runStep(io, pause, wf, wf.steps[id]!, retry, scope)),
     );
     const pick = pickOutcome(outs);
     if (pick.k === 'done') continue;
     if (pick.k === 'jump') {
       const target = wf.steps[pick.to];
       if (!target) return { k: 'halted' };
-      const o = await runStep(io, pause, wf, target, retry);
+      const o = await runStep(io, pause, wf, target, retry, scope);
       if (o.k !== 'done') return o;
       const at = wf.stages.findIndex((s) => s.includes(pick.to));
-      return walk(io, pause, wfId, retry, at > 0 ? at + 1 : 1);
+      return walk(io, pause, wfId, retry, at > 0 ? at + 1 : 1, scope);
     }
     return pick;
   }
@@ -325,19 +366,19 @@ export function pickOutcome(outs: Outcome[]): Outcome {
   return DONE;
 }
 
-async function runStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanStep, retry: string | undefined): Promise<Outcome> {
+async function runStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanStep, retry: string | undefined, scope?: Scope): Promise<Outcome> {
   switch (s.kind) {
     case 'trigger':
       return DONE;
     case 'agent':
-      return agentStep(io, pause, wf, s, retry);
+      return agentStep(io, pause, wf, s, retry, scope);
     case 'script':
     case 'check':
       return scriptStep(io, s);
     case 'gate':
       return gateStep(io, pause, s);
     case 'workflow':
-      return workflowStep(io, pause, s, retry);
+      return workflowStep(io, pause, s, retry, scope);
     case 'end': {
       const st = await io.state();
       if (has(st, s.key) === 'skip') return DONE;
@@ -494,12 +535,15 @@ async function pool<T>(pause: Pause, n: number, max: number, run: (i: number) =>
   return out;
 }
 
-function readItems(io: DriveIO, items: PlanItems): string[] | undefined {
-  const text = io.read(fill(items.list, io.runId));
-  return text === undefined ? undefined : itemsIn(text, items.match);
+/** The items of a list, numbered; in a copy per item, its parent's item list holds only that item. */
+function readItems(io: DriveIO, items: PlanItems, scope?: Scope): Array<{ n: number; line: string }> | undefined {
+  const list = fill(items.list, io.runId);
+  if (scope?.item && scope.item.list === list) return [{ n: scope.item.n, line: scope.item.line }];
+  const text = io.read(list);
+  return text === undefined ? undefined : itemsIn(text, items.match).map((line, i) => ({ n: i + 1, line }));
 }
 
-async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, retry: string | undefined): Promise<Outcome> {
+async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, retry: string | undefined, scope?: Scope): Promise<Outcome> {
   const st = await io.state();
   const status = has(st, s.key);
   if (isOver(status)) return DONE;
@@ -515,17 +559,19 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   if (!s.items) {
     const brief = await briefFor(io, s);
     if (typeof brief !== 'string') return halt(io, s.key, brief.missing);
-    const o = await instance(io, pause, s, s.key, brief, undefined, ownRetry);
+    // in a copy per item, the item is its agents' input, said the way an item step's is
+    const it = scope?.item;
+    const o = await instance(io, pause, s, s.key, it ? `${brief}\n\nItem ${it.n}: ${it.line}` : brief, undefined, ownRetry);
     if (o.k !== 'done') return o;
     if (s.worktree) return integrate(io, s, [s.key]);
     await step(io, s.key, 'done');
     return DONE;
   }
-  const items = readItems(io, s.items);
+  const items = readItems(io, s.items, scope);
   if (!items) return halt(io, s.key, `The list ${fill(s.items.list, io.runId)} is not there.`);
   if (!items.length) return halt(io, s.key, `The list ${fill(s.items.list, io.runId)} has no items.`);
   const now = await io.state();
-  const todo = items.map((line, i) => ({ n: i + 1, line })).filter((x) => !isOver(has(now, `${s.key}.${x.n}`)));
+  const todo = items.filter((x) => !isOver(has(now, `${s.key}.${x.n}`)));
   const outs = await pool(
     pause,
     todo.length,
@@ -543,7 +589,7 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   const pick = pickOutcome(outs.filter(Boolean));
   if (pick.k !== 'done') return pick;
   const fin = await io.state();
-  const done = items.map((_, i) => `${s.key}.${i + 1}`).filter((k) => has(fin, k) === 'done');
+  const done = items.map((x) => `${s.key}.${x.n}`).filter((k) => has(fin, k) === 'done');
   if (s.items.first ? !done.length : done.length < items.length) return { k: 'waiting' };
   if (s.worktree) return integrate(io, s, done);
   await step(io, s.key, 'done');
@@ -631,9 +677,6 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     if (end.stopReason && end.stopReason !== 'end_turn') return stop(`${who} ${STOP_WORDS[end.stopReason] ?? `stopped (${end.stopReason})`}`);
     if (end.error) return stop(end.error);
     const last = (end.last ?? end.text).trim();
-    // the runner of a nested workflow's copy is the app's own agent (until copies move into the engine): it says so when its copy halts
-    const runnerHalt = !s.brief.text ? last.match(/^REPORT \S+ BLOCKED\b\s*(.*)$/m) : null;
-    if (runnerHalt) return stop(runnerHalt[1]!.trim() || `${who} halted`);
     const missing = io.missing(key, outputs);
     if (missing.length) {
       const q = asksSomething(last) ? last : `${who} ended without writing ${missing.map((p) => p.split('/').pop()).join(', ')}.${last ? `\n\n${last}` : ''}`;
@@ -691,16 +734,17 @@ async function integrate(io: DriveIO, s: PlanAgent, keys: string[]): Promise<Out
 
 /* ─────────── nested workflows ─────────── */
 
-async function workflowStep(io: DriveIO, pause: Pause, s: PlanWorkflow, retry: string | undefined): Promise<Outcome> {
+async function workflowStep(io: DriveIO, pause: Pause, s: PlanWorkflow, retry: string | undefined, scope?: Scope): Promise<Outcome> {
   const st = await io.state();
   const status = has(st, s.key);
   if (isOver(status)) return DONE;
   if (status === 'blocked') return { k: 'halted' };
   if (status !== 'start') await step(io, s.key, 'start');
-  for (const c of s.copyIn) io.copy(fill(c.from, io.runId), fill(c.to, io.runId));
   const ownRetry = retry ?? (await retryFor(io, s.key));
-  if (s.copies) return copies(io, pause, s, s.copies, ownRetry);
-  const o = await walk(io, pause, s.workflow, ownRetry, undefined);
+  if (s.copies) return copies(io, pause, s, s.copies, ownRetry, scope);
+  for (const c of s.copyIn) io.copy(fill(c.from, io.runId), fill(c.to, io.runId));
+  // a nested workflow run once inside a copy is part of that copy
+  const o = await walk(io, pause, s.workflow, ownRetry, undefined, scope);
   if (o.k === 'done' || (o.k === 'end' && /^success$/i.test(o.result))) {
     await step(io, s.key, 'done');
     return DONE;
@@ -709,32 +753,51 @@ async function workflowStep(io: DriveIO, pause: Pause, s: PlanWorkflow, retry: s
   return o;
 }
 
-/** A workflow block run as copies: one runner session per item (or one copy), each its own session. */
-async function copies(io: DriveIO, pause: Pause, s: PlanWorkflow, c: NonNullable<PlanWorkflow['copies']>, retry: string | undefined): Promise<Outcome> {
-  const items = c.items ? readItems(io, c.items) : [undefined];
+/**
+ * A workflow block run as copies (a dispatch connection runs it per item, or once as its own
+ * instance): the engine walks each copy itself, at most `max` at once, as it walks any workflow.
+ * No agent runs a copy and none is told how. Each copy is marked `<block key>.<n>` with its item;
+ * when they are done, what each wrote in its folder is merged into the block's outputs.
+ */
+async function copies(io: DriveIO, pause: Pause, s: PlanWorkflow, c: NonNullable<PlanWorkflow['copies']>, retry: string | undefined, scope?: Scope): Promise<Outcome> {
+  const items: Array<{ n: number; line?: string }> | undefined = c.items ? readItems(io, c.items, scope) : [{ n: 1 }];
   if (!items) return halt(io, s.key, `The list ${fill(c.items!.list, io.runId)} is not there.`);
   if (!items.length) return halt(io, s.key, `The list ${fill(c.items!.list, io.runId)} has no items.`);
+  const list = c.items ? fill(c.items.list, io.runId) : undefined;
   const st = await io.state();
-  const todo = items.map((line, i) => ({ n: i + 1, line })).filter((x) => !isOver(has(st, `${s.key}.${x.n}`)));
-  const runner: PlanAgent = { kind: 'agent', id: s.id, key: s.key, name: s.name, agent: c.runner, job: '', me: c.me, canAsk: false, worktree: false, commit: false, talksTo: [], brief: { text: '', outputs: [], checks: [], params: [] } };
+  const todo = items.filter((x) => !isOver(has(st, `${s.key}.${x.n}`)));
   const outs = await pool(
     pause,
     todo.length,
     c.max,
-    async (i) => {
+    async (i): Promise<Outcome> => {
       const { n, line } = todo[i]!;
       const key = `${s.key}.${n}`;
       const now = await io.state();
-      if (has(now, key) !== 'start') await step(io, key, 'start', line ?? undefined);
-      const prompt = `Run ${io.runId}. Skill: ${c.skill}. Copy ${n}.${line ? ` Item ${n}: ${line}` : ''}`;
-      return instance(io, pause, runner, key, prompt, line, retry);
+      const status = has(now, key);
+      if (status === 'blocked') return { k: 'halted' };
+      if (status !== 'start') await step(io, key, 'start', line);
+      const copy = scope ? `${scope.copy}-${n}` : String(n);
+      // the copy's input: the item alone where the block's input is the item list
+      for (const ci of s.copyIn) {
+        const to = fill(ci.to.split('{copy}').join(copy), io.runId);
+        if (line !== undefined && fill(ci.from, io.runId) === list) io.write(to, `${line}\n`);
+        else io.copy(fill(ci.from, io.runId), to);
+      }
+      const o = await walk(io, pause, s.workflow, retry, undefined, { copy, ...(line !== undefined && list ? { item: { list, n, line } } : {}) });
+      if (o.k === 'done' || (o.k === 'end' && /^success$/i.test(o.result))) {
+        await step(io, key, 'done');
+        return DONE;
+      }
+      if (o.k === 'end') return halt(io, key, `${s.name} ${n} ended: ${o.result}`);
+      return o;
     },
     (o) => c.first && o.k === 'done',
   );
   const pick = pickOutcome(outs.filter(Boolean));
   if (pick.k !== 'done') return pick;
   const fin = await io.state();
-  const done = items.map((_, i) => `${s.key}.${i + 1}`).filter((k) => has(fin, k) === 'done');
+  const done = items.map((x) => `${s.key}.${x.n}`).filter((k) => has(fin, k) === 'done');
   if (c.first ? !done.length : done.length < items.length) return { k: 'waiting' };
   for (const g of c.gather) {
     const r = await io.fb(['gather', io.runId, g.out, s.key, g.tpl]);

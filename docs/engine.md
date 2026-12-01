@@ -48,9 +48,8 @@ the current text too. The workflow's own files (manifest, scripts, rules) stay a
 fb.sh checks them against the lock.
 
 So the protocol (REPORT lines, halts, loops, instance names the app reads) is the app's at every
-drive, whatever day the repo was dressed. The root workflow's orchestration skill is no longer read
-at run time; the skills of nested workflows still are (a dispatched copy runs a runner session
-with `Skill: <skill>`). A run started before pinning keeps its
+drive, whatever day the repo was dressed. No orchestration skill is read at run time (a copy of a
+nested workflow is walked by the engine too). A run started before pinning keeps its
 dressed text; a definition this app cannot compile does too, with a notice in the transcript.
 
 The End step no longer assumes a hosting tool: it names the run branch, the branch it is meant for
@@ -128,8 +127,19 @@ The engine runs the checks that prove outputs (an artifact's validator, a rule's
 after the turn, as `fb.sh script <run> <key>.<name> …`. A merge conflict halts for the person.
 A step another agent step dispatches is started by the engine after that step.
 
-Still to move (they keep protocol words): copies of a nested workflow run by the runner agent,
-and the dressed harness a terminal orchestrator reads.
+**Copies of a nested workflow** (a dispatch connection runs a workflow block per item) are walked
+by the engine like any workflow, at most `fanOut` at once (`copies`, `scoped` in drive.ts): no
+runner agent. A copy keeps the keys and folders docs/runs-copies.md describes (`<wf>.<copy>.<step>`,
+`copies/<copy>/`, `<outer>-<n>` for a copy a copy starts), so every reader works unchanged. Inside
+a copy per item, the parent's item list holds only that item, and its agents get the item after
+their brief (`Item <n>: <line>`), as an item step's do. When the copies are done, each copy's files
+are merged into the block's outputs (`fb.sh gather`).
+
+**The repo's CLAUDE.md and AGENTS.md** keep the person's text; in the run's worktree the harness
+block between the FlowBench markers is rendered empty (skip-worktree), so an agent never reads the
+terminal commands, `fb.sh` or the run folder in it.
+
+Still to move: the dressed harness a terminal orchestrator reads (`flowbench run` in a terminal).
 
 ## Run state in TypeScript (`state.ts`)
 

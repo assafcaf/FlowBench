@@ -31,6 +31,8 @@ function dressed(name: string): { repo: string; wt: string } {
     mkdirSync(dirname(join(repo, rel)), { recursive: true });
     writeFileSync(join(repo, rel), f.content);
   }
+  // the person's CLAUDE.md, with the harness block the dress merged in
+  writeFileSync(join(repo, 'CLAUDE.md'), `# My repo\n\nUse pnpm.\n\n${res.tree.files.find((f) => f.path === 'payload/claude-md-block.md')!.content}\nKeep it short.\n`);
   writeFileSync(join(repo, '.gitignore'), '.work/\n');
   git(repo, 'init', '-q');
   git(repo, 'add', '-A');
@@ -53,7 +55,11 @@ describe('protocol', { timeout: 60_000 }, () => {
     const r = renderProtocol(repo, wt, 'r1');
     expect(r.state).toBe('rendered');
     expect(r.written.length).toBeGreaterThan(0);
-    expect(r.written.every(isProtocol)).toBe(true);
+    expect(r.written.every((p) => isProtocol(p) || p === 'CLAUDE.md')).toBe(true);
+    // an agent reads the person's CLAUDE.md, with the harness block left empty: none of our commands
+    const md = readFileSync(join(wt, 'CLAUDE.md'), 'utf8');
+    expect(md).toMatch(/^# My repo\n\nUse pnpm\.\n\n<!-- flowbench:begin [^>]+ -->\n<!-- flowbench:end [^>]+ -->\n+Keep it short\.\n$/);
+    expect(readFileSync(join(repo, 'CLAUDE.md'), 'utf8')).toContain('preflight');
     const skill = r.written.find((p) => /^\.claude\/skills\/.*-run\/SKILL\.md$/.test(p))!;
     expect(readFileSync(join(wt, skill), 'utf8')).toContain(`Job: ${wt.replace(/\\/g, '/')}/.flowbench/jobs/`);
     expect(git(wt, 'status', '--porcelain')).toBe('');

@@ -760,9 +760,9 @@ describe.skipIf(!pw || !HAS_GRAPH)('What runs inside a step', () => {
       expect(await frame.evaluate((el: HTMLElement) => getComputedStyle(el).overflowY)).toBe('auto');
       await tr.locator('.x-tcompose').scrollIntoViewIfNeeded();
       expect(await tr.locator('.x-tcompose textarea').isVisible()).toBe(true);
-      expect(await tr.locator('.x-tcompose textarea').getAttribute('placeholder')).toBe('Message the run');
+      expect(await tr.locator('.x-tcompose textarea').getAttribute('placeholder')).toBe('Message the agent at work');
       await who.locator('.x-voice', { hasText: 'Wire the theme toggle' }).click();
-      expect(await tr.locator('.x-tcompose textarea').getAttribute('aria-label')).toBe('Message to implementer · 2, through the orchestrator');
+      expect(await tr.locator('.x-tcompose textarea').getAttribute('aria-label')).toBe('Message to implementer · 2');
       expect(await frame.evaluate((el: HTMLElement) => el.getBoundingClientRect().height)).toBeLessThanOrEqual(fh);
       await who.locator('.x-orch').click();
       await p.setViewportSize({ width: 390, height: 844 });

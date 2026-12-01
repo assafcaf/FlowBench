@@ -63,7 +63,13 @@ describe('engine walk (in-memory fb.sh)', () => {
     // a value that differs per repository is filled in, never looked up by the agent
     expect(f.calls.find((c) => c.key === 'build.implement.2')!.prompt).toContain('Run the tests (`<test_command>`)');
     // the checks that prove the outputs ran in the engine, per instance
-    expect(f.fbCalls.filter((c) => c.args[0] === 'script').map((c) => c.args[2])).toContain('ship.spec.spec-lint');
+    const lint = f.fbCalls.find((c) => c.args[0] === 'script' && c.args[2] === 'ship.spec.spec-lint')!;
+    // where the check runs (the run's worktree) has no run folder: it gets the file where it is
+    expect(lint.args.slice(3)).toEqual(['spec-lint', `/repo/.work/runs/${RUN}/spec.md`]);
+    expect(lint.opts?.cwd).toBeUndefined();
+    // an item in its own worktree: its checks run there, where its files are
+    const rule = f.fbCalls.find((c) => c.args[0] === 'script' && c.args[2] === 'build.implement.2.no-main-push')!;
+    expect(rule.opts?.cwd).toBe('/wt/build.implement.2');
     expect(f.settled.get('ship.spec')).toEqual({ state: 'done', result: 'Done.' });
   });
 

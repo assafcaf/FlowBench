@@ -83,6 +83,7 @@ function fakeIO(plan: RunPlan, run: (args: string[], opts?: FbOptions) => Promis
     missing: () => [],
     commit: () => undefined,
     settle: () => undefined,
+    cwdOf: () => undefined,
   };
   return { io, calls, abort, state };
 }

@@ -3,6 +3,7 @@
  * record's agent sessions, answers and halts, files of the run, and the git worktree an agent
  * instance works in.
  */
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { RunPlan } from '@flowbench/core';
@@ -75,6 +76,28 @@ export function commitAll(dir: string, message: string): string | undefined {
   return b && b !== 'HEAD' ? b : undefined;
 }
 
+/** A file as it is (mtime, content hash); undefined when it is not there or empty. */
+export function stamp(abs: string): { m: number; h: string } | undefined {
+  try {
+    const st = statSync(abs);
+    if (!st.isFile() || st.size === 0) return undefined;
+    return { m: st.mtimeMs, h: createHash('sha1').update(readFileSync(abs)).digest('hex') };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether an output was not written this try: not there or empty, or unchanged since the try
+ * began (`was`; null = it was not there). A file a checkout brought in, or the last try left, is
+ * not this try's work, however new its mtime. Records from before `was` compare mtimes with `since`.
+ */
+export function unwritten(cur: { m: number; h: string } | undefined, was: { m: number; h: string } | null | undefined, since = 0): boolean {
+  if (!cur) return true;
+  if (was === undefined) return cur.m < since;
+  return !!was && was.h === cur.h && cur.m <= was.m;
+}
+
 /** The DriveIO of one drive of `rid`: `plan` is its run plan, `agent` runs one agent instance's turn. */
 export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, agent: (c: AgentCall) => Promise<AgentEnd>): DriveIO {
   const { fb, now, rec, save, line, refresh, state } = ctx;
@@ -83,6 +106,8 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
   const co = dirOf(r);
   const at = fbAt(rec(rid));
   const runDir = runDirOf(r.folder, r.runId);
+  /** Where an output path is: run files in the main checkout, the rest where the agent works. */
+  const where = (a: { cwd?: string } | undefined, p: string) => (/^\.work[\\/]runs[\\/]/.test(p) ? join(r.folder, p) : join(a?.cwd && existsSync(a.cwd) ? a.cwd : co, p));
   /** One move: a state command in-process (state.ts), anything else through fb.sh; each move but
    *  the housekeeping ones is a milestone line, the way the run page tells a run's story. */
   const call = async (args: string[], stdin?: string, opts?: FbOptions) => {
@@ -206,23 +231,23 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
       }
     },
     runFiles: runDir,
-    begin: (key) => {
+    begin: (key, paths) => {
       const x = rec(rid);
-      (engineOf(x).agents[key] ??= { lane: laneOfKey(key), agent: '', step: '' }).since = now();
+      const a = (engineOf(x).agents[key] ??= { lane: laneOfKey(key), agent: '', step: '' });
+      a.outs = Object.fromEntries(paths.map((p) => [p, stamp(where(a, p)) ?? null]));
+      delete a.since;
       save(x);
     },
     missing: (key, paths) => {
       const a = rec(rid).engine?.agents[key];
       const since = a?.since ? Date.parse(a.since) - 2000 : 0;
       return paths.filter((p) => {
-        const abs = /^\.work[\\/]runs[\\/]/.test(p) ? join(r.folder, p) : join(a?.cwd && existsSync(a.cwd) ? a.cwd : co, p);
-        try {
-          const st = statSync(abs);
-          return !(st.isFile() && st.size > 0 && st.mtimeMs >= since);
-        } catch {
-          return true;
-        }
+        return unwritten(stamp(where(a, p)), a?.outs && p in a.outs ? a.outs[p]! : undefined, since);
       });
+    },
+    cwdOf: (key) => {
+      const d = rec(rid).engine?.agents[key]?.cwd;
+      return d && existsSync(d) ? d : undefined;
     },
     commit: (key, message) => {
       const dir = rec(rid).engine?.agents[key]?.cwd;

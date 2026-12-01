@@ -1,0 +1,57 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": { "name": "stress", "version": "0.1.0", "description": "Exercises every path of the app's engine: a question, a check that fails first, a fan-out into worktrees, a note, a rule check, a repo value and a rejected gate." },
+  "params": [
+    { "name": "fruit_dir", "description": "Folder the fruit notes go in", "scope": "target", "value": "fruits" }
+  ],
+  "library": {
+    "agents": [
+      { "name": "asker", "description": "Finds out what the person wants", "system": "You find out what the person wants before anything is written. Ask one question, offering the choices as a numbered list.", "model": "haiku", "tools": ["Read", "Write"] },
+      { "name": "planner", "description": "Splits the work into tasks", "system": "You split work into small tasks, one per line.", "model": "haiku", "tools": ["Read", "Write", "Bash"] },
+      { "name": "writer", "description": "Writes one short fruit note", "system": "You write one short paragraph of plain prose. Nothing else.", "model": "haiku", "tools": ["Read", "Write", "Edit", "Bash", "Glob"], "workspace": "worktree" },
+      { "name": "reviewer", "description": "Reviews the notes", "system": "You review short notes and say plainly whether they are good.", "model": "haiku", "tools": ["Read", "Write", "Glob", "Bash"] }
+    ],
+    "skills": [],
+    "rules": [
+      { "name": "no-todo", "text": "Never leave the word TODO in a note.", "appliesTo": ["writer"], "check": "no-todo" }
+    ],
+    "artifacts": [
+      { "name": "request", "description": "What the person asked for", "format": "markdown", "path": ".work/runs/{run}/request.md" },
+      { "name": "choice", "description": "The fruit the person chose and why", "format": "markdown", "path": ".work/runs/{run}/choice.md" },
+      { "name": "task-list", "description": "One line per note: `- T<n>: <topic> (file: <path>)`", "format": "markdown", "path": ".work/runs/{run}/tasks.md", "items": "^- T[0-9]+:", "validator": "list-lint" },
+      { "name": "note", "description": "A remark from the planner to the writers", "format": "markdown", "path": ".work/runs/{run}/notes/{step}.md" },
+      { "name": "diff", "description": "The note one writer added", "format": "diff", "path": ".work/runs/{run}/changes/{item}.diff" },
+      { "name": "report", "description": "Why the notes check failed", "format": "markdown", "path": ".work/runs/{run}/reports/{step}-{attempt}.md" },
+      { "name": "review", "description": "The review of all notes", "format": "markdown", "path": ".work/runs/{run}/review.md" }
+    ],
+    "scripts": [
+      { "name": "list-lint", "description": "Checks the task list: its first line must be `# Task list v2`, then two or three tasks", "runtime": "bash", "body": "set -euo pipefail\nf=\"${1:?usage: list-lint <task list>}\"\nfirst=\"$(head -n 1 \"$f\" | tr -d '\\r')\"\nif [ \"$first\" != \"# Task list v2\" ]; then\n  echo \"the first line of $f must be exactly: # Task list v2 (it is: $first)\" >&2\n  exit 1\nfi\nn=\"$(grep -cE '^- T[0-9]+:' \"$f\" || true)\"\nif [ \"$n\" -lt 2 ] || [ \"$n\" -gt 3 ]; then\n  echo \"$f must hold two or three tasks; it holds $n\" >&2\n  exit 1\nfi\n" },
+      { "name": "no-todo", "description": "Fails when a note in the working folder says TODO", "runtime": "bash", "body": "set -euo pipefail\ndir=\"${FLOWBENCH_CWD:-$PWD}\"\nif grep -rIl 'TODO' \"$dir\" --include='*.md' --exclude-dir=.work --exclude-dir=.flowbench --exclude-dir=.claude >/dev/null 2>&1; then\n  echo 'a note says TODO' >&2\n  exit 1\nfi\n" },
+      { "name": "notes-check", "description": "Passes when every task's note exists and is not empty", "runtime": "bash", "body": "set -euo pipefail\nout=\"${1:?usage: notes-check <report path>}\"\nmkdir -p \"$(dirname \"$out\")\"\ndir=\"$(bash .flowbench/bin/fb.sh config fruit_dir)\"\nif [ -d \"$dir\" ] && [ \"$(find \"$dir\" -name '*.md' -size +0 | wc -l)\" -ge 2 ]; then exit 0; fi\necho \"fewer than two notes in $dir\" >\"$out\"\nexit 1\n" }
+    ]
+  },
+  "workflows": [ { "id": "main", "name": "Stress", "description": "Ask, plan, write notes in parallel, check them, review, approve.",
+    "steps": [
+      { "id": "start", "kind": "trigger", "name": "Start", "on": "manual", "command": "stress", "outputs": [ { "name": "request", "artifact": "request" } ] },
+      { "id": "ask", "kind": "agent", "name": "Ask which fruit", "agent": "asker", "task": "Ask the person which fruit the notes should be about: apple, banana or cherry. Wait for the answer, then write it down with one sentence on why it suits the request.", "inputs": [ { "name": "request", "artifact": "request" } ], "outputs": [ { "name": "choice", "artifact": "choice" } ], "canAskHuman": true },
+      { "id": "plan", "kind": "agent", "name": "Plan notes", "agent": "planner", "task": "Write two tasks, each one note about a different side of the chosen fruit, each in its own file under `{{fruit_dir}}/`. If the writers should know something the tasks do not say, leave them a note.", "inputs": [ { "name": "choice", "artifact": "choice" } ], "outputs": [ { "name": "tasks", "artifact": "task-list" }, { "name": "note", "artifact": "note" } ] },
+      { "id": "write", "kind": "agent", "name": "Write note", "agent": "writer", "task": "Write the one note your task names, three sentences, in the file it names.", "inputs": [ { "name": "tasks", "artifact": "task-list" }, { "name": "notes", "artifact": "note", "required": false } ], "outputs": [ { "name": "change", "artifact": "diff" } ], "doneWhen": [ { "text": "The note exists and is not empty", "judgedBy": "check-notes" } ] },
+      { "id": "check-notes", "kind": "check", "name": "Notes there?", "script": "notes-check", "args": ["{{out.fail}}"] },
+      { "id": "review", "kind": "agent", "name": "Review notes", "agent": "reviewer", "task": "Read every note under `{{fruit_dir}}/` and write a short review: one line per note, good or not and why.", "inputs": [ { "name": "change", "artifact": "diff" } ], "outputs": [ { "name": "review", "artifact": "review" } ] },
+      { "id": "ok", "kind": "gate", "name": "Approve review", "question": "Is this review good enough?", "inputs": [ { "name": "review", "artifact": "review" } ] },
+      { "id": "done", "kind": "end", "name": "Done", "result": "success", "inputs": [ { "name": "review", "artifact": "review" } ] }
+    ],
+    "connections": [
+      { "id": "c1", "kind": "handoff", "from": { "step": "start", "port": "request" }, "to": { "step": "ask", "port": "request" } },
+      { "id": "c2", "kind": "handoff", "from": { "step": "ask", "port": "choice" }, "to": { "step": "plan", "port": "choice" } },
+      { "id": "c3", "kind": "dispatch", "from": { "step": "plan", "port": "tasks" }, "to": { "step": "write", "port": "tasks" }, "forEach": "tasks", "fanOut": 2, "join": "all" },
+      { "id": "c4", "kind": "message", "from": { "step": "plan", "port": "note" }, "to": { "step": "write", "port": "notes" } },
+      { "id": "c5", "kind": "handoff", "from": { "step": "write", "port": "change" }, "to": { "step": "check-notes", "port": "in" } },
+      { "id": "c6", "kind": "handoff", "from": { "step": "check-notes", "port": "pass" }, "to": { "step": "review", "port": "change" } },
+      { "id": "c7", "kind": "loop", "from": { "step": "check-notes", "port": "fail" }, "to": { "step": "write", "port": "tasks" }, "maxAttempts": 2 },
+      { "id": "c8", "kind": "handoff", "from": { "step": "review", "port": "review" }, "to": { "step": "ok", "port": "review" } },
+      { "id": "c9", "kind": "handoff", "from": { "step": "ok", "port": "approve" }, "to": { "step": "done", "port": "review" } },
+      { "id": "c10", "kind": "loop", "from": { "step": "ok", "port": "reject" }, "to": { "step": "review", "port": "change" }, "maxAttempts": 2 }
+    ] } ],
+  "root": "main"
+}

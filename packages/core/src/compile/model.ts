@@ -543,13 +543,14 @@ export class Model {
       if (tools.includes(tool) || added.some((x) => x.tool === tool)) return;
       added.push({ tool, why, origin });
     };
-    add('Bash', 'you run `fb.sh` for logs and checks', O.compiler('tools'));
+    // the app's engine logs, checks and dispatches itself: an agent it runs gets only the tools its definition gives
+    if (!this.engine) add('Bash', 'you run `fb.sh` for logs and checks', O.compiler('tools'));
     for (const { info, s } of this.agentSteps()) {
       if (s.agent !== a.name) continue;
       const wf = info.wf.id;
       const g = info.g;
       for (const c of g.succ.get(s.id)!)
-        if (c.kind === 'dispatch')
+        if (c.kind === 'dispatch' && !this.engine)
           add('Agent', `"${s.name}" dispatches "${g.byId.get(c.to.step)!.name}"`, O.conn(wf, c.id, 'kind'));
       for (const c of this.messagesFrom(wf, s.id))
         if (this.messageMode(wf, c) === 'live') add('SendMessage', `"${s.name}" messages "${g.byId.get(c.to.step)!.name}" while both run`, O.conn(wf, c.id, 'kind'));

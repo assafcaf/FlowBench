@@ -22,6 +22,8 @@ export interface FbOptions {
   timeoutMs?: number;
   /** Stops the call (and everything it started) when aborted. */
   signal?: AbortSignal;
+  /** Where the call runs, when not the checkout itself (an agent's own worktree: a check reads its files there). */
+  cwd?: string;
 }
 
 /** Runs fb.sh `<args>` for the dressed checkout `folder` (cwd); stdin is written when given. */
@@ -63,7 +65,7 @@ export const shellFb: Fb = (folder, args, stdin, opts = {}) =>
       return;
     }
     const env = { ...process.env, FLOWBENCH_HARNESS: join(folder, '.flowbench') };
-    const p = spawn(bash, [engine, ...args], { cwd: folder, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(bash, [engine, ...args], { cwd: opts.cwd ?? folder, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
     const limit = opts.timeoutMs ?? FB_TIMEOUT_MS;

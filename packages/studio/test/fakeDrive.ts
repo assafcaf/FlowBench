@@ -22,6 +22,8 @@ export interface FakeDrive {
   notices: string[];
   /** Instances that began afresh, in order. */
   begun: string[];
+  /** Where each instance works (its worktree), once made. */
+  cwds: Map<string, string>;
   /** How each instance's lane ended. */
   settled: Map<string, { state: string; result: string }>;
   /** Questions put on a card: key → question. */
@@ -74,6 +76,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     halts: [],
     notices: [],
     begun: [],
+    cwds: new Map(),
     settled: new Map(),
     questions: new Map(),
     abort,
@@ -157,7 +160,10 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
       const t = f.files.get(from);
       if (t !== undefined) f.files.set(to, t);
     },
-    worktree: (key) => ({ dir: `/wt/${key}`, branch: `fb/${key}` }),
+    worktree: (key) => {
+      f.cwds.set(key, `/wt/${key}`);
+      return { dir: `/wt/${key}`, branch: `fb/${key}` };
+    },
     async agent(c) {
       f.calls.push(c);
       sessions.add(c.key);
@@ -182,8 +188,9 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     notice: (t) => void f.notices.push(t),
     branchOf: (key) => branches.get(key),
     setBranch: (key, b) => void branches.set(key, b),
-    runFiles: `.work/runs/${RUN}`,
+    runFiles: `/repo/.work/runs/${RUN}`,
     begin: (key) => void f.begun.push(key),
+    cwdOf: (key) => f.cwds.get(key),
     missing: (key, paths) => (o.missing ? o.missing(key, paths, f) : []),
     commit: (key) => (key.includes('wt') ? undefined : `fb/${key}`),
     settle: (key, st, result) => void f.settled.set(key, { state: st, result }),

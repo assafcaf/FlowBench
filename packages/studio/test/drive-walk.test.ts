@@ -236,3 +236,36 @@ describe('copies of a nested workflow (engine walk)', () => {
     expect(f.fbCalls.some((c) => c.args[0] === 'attempt' && c.args[2] === 'build.2.n7')).toBe(true);
   });
 });
+
+describe('copies with their own item and checks (examples/dogfood/copies.workflow.json)', () => {
+  const r = runPlan(JSON.parse(readFileSync(join(ROOT, 'examples/dogfood/copies.workflow.json'), 'utf8')), { jobRoot: '/repo' });
+  if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+  const TOPICS = `.work/runs/${RUN}/topics.md`;
+  const lister = (c: AgentCall, f: FakeDrive) => {
+    if (c.agent === 'lister') f.files.set(TOPICS, '- sand\n- shells\n- waves\n');
+    return done();
+  };
+
+  it('a copy reads its own list (its item alone), its checks get run files where they are, and a failed check loops that copy at once', async () => {
+    let failed = false;
+    const f = fakeDrive(r.plan, 'main', {
+      agent: lister,
+      script: (args) => (args[2] === 'one.2.check' && !failed ? ((failed = true), false) : true),
+    });
+    expect(await drive(f.io)).toEqual({ k: 'waiting' });
+    // its own list, written by the engine, named in place of the parent's
+    expect(f.files.get(`.work/runs/${RUN}/copies/2/topics.md`)).toBe('- shells\n');
+    const w2 = f.calls.find((c) => c.key === 'one.2.write')!.prompt;
+    expect(w2).toContain(`/repo/.work/runs/${RUN}/copies/2/topics.md`);
+    expect(w2).not.toContain(`/repo/.work/runs/${RUN}/topics.md`);
+    expect(w2).toMatch(/\n\nItem 2: - shells$/);
+    // the check runs in the run's worktree: it gets the note and its report where they are
+    const check = f.fbCalls.find((c) => c.args[0] === 'check' && c.args[2] === 'one.1.check')!;
+    expect(check.args.slice(-2)).toEqual([`/repo/.work/runs/${RUN}/copies/1/note.md`, `/repo/.work/runs/${RUN}/copies/1/reports/check-1.md`]);
+    // copy 2 went round its own loop; the feedback is the script's words, never the engine's lines
+    expect(f.calls.filter((c) => c.key === 'one.2.write')).toHaveLength(2);
+    const attempt = f.fbCalls.find((c) => c.args[0] === 'attempt' && c.args[2] === 'one.2.d4')!;
+    expect(attempt.args.join(' ')).not.toMatch(/VERDICT|one\.2\.check exit/);
+    expect(f.state.steps).toMatchObject({ 'main.each.1': 'done', 'main.each.2': 'done', 'main.each.3': 'done', 'main.each': 'done' });
+  });
+});

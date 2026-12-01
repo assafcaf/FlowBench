@@ -704,7 +704,11 @@ cmd_step() {
     *) die "Unknown status \"$status\": use start, done, failed, rejected, blocked or skip." ;;
   esac
   set_status "$dir" "$key" "$status"
-  [ "$status" = "start" ] && [ -f "$dir/halted" ] && clear_halt_wait "$dir" && rm -f "$dir/halted"
+  # a step starting again lifts its own halt (or its items' or its parent's), never one beside it
+  if [ "$status" = "start" ] && [ -f "$dir/halted" ]; then
+    hk="$(head -n 1 "$dir/halted" | cut -f1)"
+    case "$key" in "$hk" | "$hk".*) clear_halt_wait "$dir"; rm -f "$dir/halted" ;; *) case "$hk" in "$key".*) clear_halt_wait "$dir"; rm -f "$dir/halted" ;; esac ;; esac
+  fi
   append_log "$dir" "STEP $key $status${note:+: $note}"
   printf 'STEP %s %s\n' "$key" "$status"
 }

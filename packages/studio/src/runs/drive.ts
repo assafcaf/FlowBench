@@ -238,7 +238,9 @@ export function itemsIn(text: string, match?: string): string[] {
   return listItems(text, match).map((l) => l.trim());
 }
 
-const lastLines = (t: string, n = 3) => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(-n).join(' ').slice(0, 400);
+/** fb.sh's own lines about a script (`VERDICT FAIL <key> exit=1`, `SCRIPT OK …`): the engine reads them; nobody else is shown them. */
+const ENGINE_LINE = /^(VERDICT (PASS|FAIL)|SCRIPT (OK|FAILED)) \S+|^(CHECK|SCRIPT) \S+ started\b/;
+const lastLines = (t: string, n = 3) => t.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !ENGINE_LINE.test(l)).slice(-n).join(' ').slice(0, 400);
 const lastLine = (t: string) => t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) ?? '';
 
 /** Run the plan from the run's state until it ends, waits on the person, halts or is stopped. */
@@ -296,7 +298,8 @@ async function feedbackOf(io: DriveIO, loop: string | undefined): Promise<string
  */
 export interface Scope {
   copy: string;
-  item?: { list: string; n: number; line: string };
+  /** `list`: the parent's item list; `own`: the copy's own list, holding only its item. */
+  item?: { list: string; own: string; n: number; line: string };
 }
 
 /**
@@ -499,7 +502,8 @@ async function scriptStep(io: DriveIO, s: PlanScript): Promise<Outcome> {
   let passed: boolean;
   if (resumeFail) passed = false;
   else {
-    const args = [s.kind, io.runId, s.key, ...(s.timeout ? ['--timeout', String(s.timeout)] : []), ...(s.stdout ? ['--stdout', at(s.stdout)] : []), s.script, ...s.args.map(at)];
+    // the script runs in the run's worktree; run files are in the main checkout: it gets them where they are
+    const args = [s.kind, io.runId, s.key, ...(s.timeout ? ['--timeout', String(s.timeout)] : []), ...(s.stdout ? ['--stdout', at(s.stdout)] : []), s.script, ...s.args.map((x) => atRunFiles(io, at(x)))];
     // the step's own timeout, not the bookkeeping limit; Stop ends the script and what it started
     const r = await io.fb(args, undefined, { timeoutMs: scriptLimitMs(s.timeout), signal: io.signal });
     if (io.signal.aborted) return { k: 'stopped' };
@@ -559,9 +563,11 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   if (!s.items) {
     const brief = await briefFor(io, s);
     if (typeof brief !== 'string') return halt(io, s.key, brief.missing);
-    // in a copy per item, the item is its agents' input, said the way an item step's is
+    // in a copy per item, the item is its agents' input, said the way an item step's is; where the
+    // brief names the parent's whole list, it names the copy's own (its item alone)
     const it = scope?.item;
-    const o = await instance(io, pause, s, s.key, it ? `${brief}\n\nItem ${it.n}: ${it.line}` : brief, undefined, ownRetry);
+    const text = it ? `${brief.split(atRunFiles(io, it.list)).join(atRunFiles(io, it.own))}\n\nItem ${it.n}: ${it.line}` : brief;
+    const o = await instance(io, pause, s, s.key, text, undefined, ownRetry);
     if (o.k !== 'done') return o;
     if (s.worktree) return integrate(io, s, [s.key]);
     await step(io, s.key, 'done');
@@ -784,7 +790,15 @@ async function copies(io: DriveIO, pause: Pause, s: PlanWorkflow, c: NonNullable
         if (line !== undefined && fill(ci.from, io.runId) === list) io.write(to, `${line}\n`);
         else io.copy(fill(ci.from, io.runId), to);
       }
-      const o = await walk(io, pause, s.workflow, retry, undefined, { copy, ...(line !== undefined && list ? { item: { list, n, line } } : {}) });
+      let item: Scope['item'];
+      if (line !== undefined && list) {
+        const own = `${fill(`.work/runs/{run}/copies/${copy}/`, io.runId)}${list.slice(list.lastIndexOf('/') + 1)}`;
+        io.write(own, `${line}\n`);
+        item = { list, own, n, line };
+      }
+      // a loop inside the copy goes round here, not through the whole run: the other copies go on
+      let o: Outcome = await walk(io, pause, s.workflow, retry, undefined, { copy, ...(item ? { item } : {}) });
+      for (let k = 0; o.k === 'again' && k < 100 && !io.signal.aborted; k++) o = await walk(io, pause, s.workflow, undefined, undefined, { copy, ...(item ? { item } : {}) });
       if (o.k === 'done' || (o.k === 'end' && /^success$/i.test(o.result))) {
         await step(io, key, 'done');
         return DONE;

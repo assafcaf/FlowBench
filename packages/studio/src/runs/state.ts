@@ -276,7 +276,11 @@ function step(c: Ctx, a: string[]): void {
   needKey(key);
   if (!STATUSES.has(status)) die(`Unknown status "${status}": use start, done, failed, rejected, blocked or skip.`);
   writeLine(join(dir, 'steps', `${key}.status`), status);
-  if (status === 'start' && existsSync(join(dir, 'halted'))) {
+  // a step starting again lifts its own halt (or one of its items' or its parent's); never the
+  // halt of a step beside it, which keeps its card and its Retry (two copies run side by side)
+  const h = readOr(join(dir, 'halted'));
+  const hk = h?.split('\n')[0]!.split('\t')[0];
+  if (status === 'start' && hk !== undefined && (hk === key || hk.startsWith(`${key}.`) || key.startsWith(`${hk}.`))) {
     clearHaltWait(dir);
     rm(join(dir, 'halted'));
   }

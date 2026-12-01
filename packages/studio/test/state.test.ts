@@ -184,6 +184,17 @@ describe('the run state in TypeScript answers as fb.sh does', () => {
     ]);
   }, 60_000);
 
+  it('a step starting beside a halted one leaves its halt, card and Retry (copies side by side); its own start lifts it', async () => {
+    await both([
+      S('step', RUN, 'one.1.check', 'start'),
+      S('halt', RUN, 'one.1.check', 'sent back 3 times'),
+      S('step', RUN, 'one.3.check', 'start'),
+      S('state', RUN),
+      S('step', RUN, 'one.1.check', 'start'),
+      S('state', RUN),
+    ]);
+  }, 60_000);
+
   it('attempt counts, clears reset keys (instances, a whole nested workflow, never its own counter), then EXHAUSTED; feedback kept', async () => {
     await both([
       S('step', RUN, 'ship.spec', 'done'),

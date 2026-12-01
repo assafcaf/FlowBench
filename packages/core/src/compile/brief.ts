@@ -36,11 +36,13 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   const prose = (t: string) =>
     m
       .sub(t)
-      .replace(/\{\{\s*([A-Za-z][A-Za-z0-9_-]*)\s*\}\}/g, (whole, name: string) => {
+      .replace(/\{\{\s*([A-Za-z][A-Za-z0-9_-]*)\s*\}\}/g, (whole, name: string, at: number, all: string) => {
         const p = m.targetParams.get(name);
         if (!p) return whole;
         params.set(name, { name, ...(p.optional ? { optional: true } : {}) });
-        return "`{param:" + name + "}`";
+        // already inside a code span: the value joins it as is
+        const inCode = (all.slice(0, at).match(/`/g)?.length ?? 0) % 2 === 1;
+        return inCode ? `{param:${name}}` : "`{param:" + name + "}`";
       })
       .trim();
 

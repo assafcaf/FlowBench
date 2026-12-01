@@ -5,14 +5,14 @@
  * takes its place. The rows themselves live in rungraph/ and read the run's version, the clock and
  * how a file opens from RunGraphContext.
  */
-import type { Slug, Workflow } from '@flowbench/schema';
+import type { Slug, Workflow, WorkflowFile } from '@flowbench/schema';
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { MiniGraph } from '../home/MiniGraph';
 import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { useVersions, versionOf } from '../store/versions';
-import type { RunView, StepRow } from './api';
-import { badgeOf, blockOfKey, blockStates, blockTime, stepTime, blockWord, progressWord, pulseOf, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from './graph';
+import type { Lane, RunView, StepRow } from './api';
+import { askTime, badgeOf, blockLanes, blockOfKey, blockStates, blockTime, stepTime, blockWord, progressWord, pulseOf, workflowOf, type BlockRun, type BlockState, type RowWithOutputs, type RunWithVersion } from './graph';
 import { BLOCK_STATE, stepWord, triesWord } from './words';
 import { openPhases, phaseOfBlock, phasesOf, phaseShare, phaseState, type Phase } from './progress';
 import { activityBadge, lanesOf } from './activity';
@@ -104,11 +104,11 @@ const tileStates = (wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<RunView
   );
 
 /** The phases as one strip: a segment each, as wide as its steps, filled as far as it got. */
-function Strip({ phases, states }: { phases: Phase[]; states: Map<Slug, BlockRun> }) {
+function Strip({ phases, states, asks }: { phases: Phase[]; states: Map<Slug, BlockRun>; asks: (p: Phase) => boolean }) {
   return (
     <div className="x-strip" aria-hidden>
       {phases.map((p) => {
-        const st = phaseState(p, states);
+        const st: BlockState = asks(p) ? 'needs-you' : phaseState(p, states);
         return (
           <span key={p.id} className={`x-seg is-${BLOCK_STATE[st].tone}${st === 'idle' ? '' : ' is-on'}`} style={{ flexGrow: Math.max(1, p.steps.length) }}>
             <i>
@@ -121,6 +121,10 @@ function Strip({ phases, states }: { phases: Phase[]; states: Map<Slug, BlockRun
     </div>
   );
 }
+
+/** A phase's agents: of its steps and the checks that judge them. */
+const phaseLanes = (doc: WorkflowFile, wf: Workflow, p: Phase, run: Pick<RunView, 'lanes'>): Lane[] =>
+  p.steps.flatMap((s) => [s.step.id, ...s.checks.map((c) => c.id)]).flatMap((id) => blockLanes(doc, wf, id, run));
 
 /** A folded phase's one line: the files it wrote and how its gate was decided. */
 function phaseSum(p: Phase, wf: Workflow, states: Map<Slug, BlockRun>): string {
@@ -181,16 +185,28 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   const pulse = pulseOf(wf, states, run);
   return (
     <div className="fb-rgraph fb-rprog" data-run-graph="" ref={box}>
-      {many ? <Strip phases={phases} states={states} /> : null}
+      {many ? (
+        <Strip
+          phases={phases}
+          states={states}
+          asks={(p) => {
+            const a = phaseState(p, states) === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined;
+            return !!a && a !== 'reply sent';
+          }}
+        />
+      ) : null}
       <RunGraphContext.Provider value={{ doc, now, onFile }}>
         <ol className="x-phases">
           {phases.map((p) => {
-            const st = phaseState(p, states);
+            const st0 = phaseState(p, states);
+            // An agent in it asked you something: the heading says so, folded or not.
+            const asks = st0 === 'running' ? askTime(run, phaseLanes(doc, wf, p, run), now) : undefined;
+            const st: BlockState = asks && asks !== 'reply sent' ? 'needs-you' : st0;
             const w = BLOCK_STATE[st];
             const open = isOpen(p);
-            const all: BlockRun = { state: st, rows: p.steps.flatMap((s) => [s.step, ...s.checks]).flatMap((s) => states.get(s.id)?.rows ?? []) };
+            const all: BlockRun = { state: st0, rows: p.steps.flatMap((s) => [s.step, ...s.checks]).flatMap((s) => states.get(s.id)?.rows ?? []) };
             const wb = p.workflow ? states.get(p.steps[0]!.step.id) : undefined;
-            const time = [wb?.progress && st !== 'idle' ? progressWord(wb.progress) : '', blockTime(all, now)].filter(Boolean).join(' · ');
+            const time = [wb?.progress && st !== 'idle' ? progressWord(wb.progress) : '', asks ?? blockTime(all, now)].filter(Boolean).join(' · ');
             const sum = !open && st === 'done' ? phaseSum(p, wf, states) : '';
             return (
               <li key={p.id} className={`x-phase is-${st}${open ? ' is-open' : ''}`}>

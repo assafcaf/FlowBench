@@ -10,7 +10,8 @@
  * The first state that holds wins: needs-you, failed, rejected, blocked, running, done, skipped, idle.
  */
 import type { Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
-import type { NeedsItem, RunView, StepRow } from './api';
+import type { Lane, NeedsItem, RunView, StepRow } from './api';
+import { lanesOf } from './activity';
 import type { StateWord } from './words';
 import { BLOCK_STATE, between } from './words';
 
@@ -55,7 +56,7 @@ const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const workflowOf = (doc: WorkflowFile, id: Slug): Workflow | undefined => doc.workflows.find((w) => w.id === id);
 
 /** A sub-workflow and every workflow nested in it (cycle-safe). */
-function nestedIds(doc: WorkflowFile, id: Slug, seen = new Set<Slug>()): Set<Slug> {
+export function nestedIds(doc: WorkflowFile, id: Slug, seen = new Set<Slug>()): Set<Slug> {
   if (seen.has(id)) return seen;
   seen.add(id);
   for (const s of workflowOf(doc, id)?.steps ?? []) if (s.kind === 'workflow') nestedIds(doc, s.workflow, seen);
@@ -227,4 +228,45 @@ export function blockTime(b: BlockRun, now: number): string {
   }
   const ends = b.rows.filter((r) => r.endedAt).map((r) => Date.parse(r.endedAt!));
   return ends.length ? between(from, Math.max(...ends), now) : '';
+}
+
+/**
+ * Whether these agents wait on you. An open question names its agent; an agent marked waiting counts
+ * only when the app has no record of its question, since once you answered its mark can lag until
+ * its next turn ("reply sent" meanwhile). `live` counts the others still at work.
+ */
+export function waitOf(run: Pick<RunView, 'items'>, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>): { asks: boolean; since?: string; replied: boolean; live: number } {
+  const ids = new Set(lanes.map((l) => l.id));
+  const qs = run.items.filter((i) => i.kind === 'question' && !!i.lane && ids.has(i.lane));
+  const open = qs.filter((i) => !i.answered && !i.expired);
+  const asked = new Set(open.map((i) => i.lane!));
+  const known = new Set(qs.map((i) => i.lane!));
+  const marked = lanes.filter((l) => l.state === 'waiting' && !known.has(l.id));
+  const replied = lanes.some((l) => l.state === 'waiting' && known.has(l.id) && !asked.has(l.id));
+  const since = [...open.map((i) => i.since), ...marked.map((l) => l.seenAt).filter((x): x is string => !!x)].sort()[0];
+  const waiting = new Set([...asked, ...marked.map((l) => l.id)]);
+  const live = lanes.filter((l) => l.state === 'running' && !waiting.has(l.id)).length;
+  return { asks: waiting.size > 0, ...(since ? { since } : {}), replied: replied && !waiting.size, live };
+}
+
+/**
+ * A step whose agent asked you something waits on you, not on its work: "needs you · waiting 7 min",
+ * from the open question (else from when the agent last spoke), with "· 1 live" when another agent
+ * of it still works. "reply sent" once you answered, until the agent picks it up. Undefined otherwise.
+ */
+export function askTime(run: Pick<RunView, 'items'>, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>, now: number): string | undefined {
+  const w = waitOf(run, lanes);
+  if (w.replied) return 'reply sent';
+  if (!w.asks) return undefined;
+  const head = w.since ? `needs you · waiting ${between(w.since, undefined, now)}` : 'needs you';
+  return w.live ? `${head} · ${w.live} live` : head;
+}
+
+/** Every agent of a block, the ones of its nested workflows too. */
+export function blockLanes(doc: WorkflowFile, wf: Workflow, id: Slug, run: Pick<RunView, 'lanes'>): Lane[] {
+  const step = wf.steps.find((s) => s.id === id);
+  const own = lanesOf(run.lanes, `${wf.id}.${id}`);
+  if (step?.kind !== 'workflow') return own;
+  const subs = nestedIds(doc, step.workflow);
+  return [...own, ...(run.lanes ?? []).filter((l) => subs.has(l.key.split('.')[0]!) && !own.includes(l))];
 }

@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import { Icon, TypeIcon } from '../../ui/Icon';
 import { STEP } from '../../ui/types';
 import type { RunView, StepRow } from '../api';
-import { blockStates, blockTime, blockWord, defaultPick, progressWord, pulseOf, stepTime, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from '../graph';
+import { askTime, blockLanes, blockStates, blockTime, blockWord, defaultPick, progressWord, pulseOf, stepTime, workflowOf, type BlockRun, type RowWithOutputs, type RunWithVersion } from '../graph';
 import { BLOCK_STATE, stepWord } from '../words';
 import { judgedBy, phasesOf, retryWord, type ProgressStep } from '../progress';
 import { lanesOf, tallyWords, uncovered } from '../activity';
@@ -103,7 +103,7 @@ function ItemBar({ rows }: { rows: StepRow[] }) {
  * Pressing it opens what runs inside.
  */
 function StepLine({ wf, ps, states, run, depth, open, onToggle, pulse }: { wf: Workflow; ps: ProgressStep; states: Map<Slug, BlockRun>; run: RunView; depth: number; open: boolean; onToggle: () => void; pulse: boolean }) {
-  const { now, onFile } = useRunGraph();
+  const { doc, now, onFile } = useRunGraph();
   const { step } = ps;
   const b = states.get(step.id);
   if (!b) return null;
@@ -117,17 +117,21 @@ function StepLine({ wf, ps, states, run, depth, open, onToggle, pulse }: { wf: W
   const made = outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).filter((o) => o.state === 'made' || o.state === 'missing');
   const marks = ps.checks.map((c) => ({ c, b: states.get(c.id) }));
   const tally = [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))].reverse().find((l) => l.tally && l.state === 'running')?.tally;
-  const facts = [b.progress && b.state !== 'idle' ? progressWord(b.progress) : '', time].filter(Boolean).join(' · ');
   // It opens only when there is more to see: who works in it, its files, its items, its own steps, what was said.
   const lanes = step.kind === 'workflow' ? [] : [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))];
+  // A nested workflow's agents count too: one asking inside it makes this row need you.
+  const asks = askTime(run, step.kind === 'workflow' ? blockLanes(doc, wf, step.id, run) : lanes, now);
+  const facts = [b.progress && b.state !== 'idle' ? progressWord(b.progress) : '', asks ?? time].filter(Boolean).join(' · ');
+  // An agent of it asked you something: the step needs you (its glyph says so too).
+  const sw = asks && asks !== 'reply sent' && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
   const hasMore = b.state !== 'idle' && b.rows.length > 0 && (step.kind === 'workflow' || lanes.length > 0 || items.length > 0 || !!own?.gate?.comment || outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).some((o) => o.state !== 'made'));
   const second = marks.length || retry || own?.gate || made.length || items.length > 1 || tally || b.state === 'stopped';
   return (
     <li className={`x-st is-${b.state}${open ? ' is-open' : ''}`} data-key={key}>
       <button type="button" className="x-row" aria-expanded={hasMore ? open : undefined} disabled={!hasMore} onClick={onToggle}>
-        <span className={`x-g is-${w.tone}${pulse ? ' is-pulse' : ''}`} title={w.word}>
-          <Icon name={w.icon} size={16} />
-          <span className="sr">{w.word}: </span>
+        <span className={`x-g is-${sw.tone}${pulse && sw === w ? ' is-pulse' : ''}`} title={sw.word}>
+          <Icon name={sw.icon} size={16} />
+          <span className="sr">{sw.word}: </span>
         </span>
         <span className="x-n">{step.name}</span>
         <span className={`x-who is-${step.kind}`}>
@@ -158,7 +162,8 @@ function StepLine({ wf, ps, states, run, depth, open, onToggle, pulse }: { wf: W
           ) : null}
           {own?.gate ? <span className="x-dec">{pastOf(own.gate.decision)}</span> : null}
           {b.state === 'stopped' ? <span className="x-stop">{w.word}</span> : null}
-          {made.map((o) =>
+          {/* Open, its files are listed below with the rest: each file once. */}
+          {(open && hasMore ? [] : made).map((o) =>
             o.state === 'made' ? (
               <button key={o.path} type="button" className="fb-link x-file" onClick={() => onFile(o.path)} title={o.path}>
                 <Icon name="file" size={14} /> {o.path.split('/').pop()}

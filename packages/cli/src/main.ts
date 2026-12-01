@@ -4,6 +4,8 @@
  */
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createInterface } from 'node:readline/promises';
+import { fileURLToPath } from 'node:url';
 import { compile, diffTrees, hasErrors, normalizeLock, planDress, planIsNoop, planUndress, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, fbBash, hasLegacyBase, installEngine, readTarget } from '@flowbench/kit/node';
@@ -22,7 +24,7 @@ const stdio: IO = { out: (l) => process.stdout.write(l + '\n'), err: (l) => proc
 
 const json = (io: IO, v: unknown): void => io.out(JSON.stringify(v, null, 2));
 
-export function run(argv: string[], io: IO = stdio): number {
+export function run(argv: string[], io: IO = stdio): number | Promise<number> {
   let c: Command;
   try {
     c = parseCommand(argv);
@@ -82,26 +84,53 @@ function doctor(repo: string, asJson: boolean, io: IO): number {
 }
 
 /**
- * `flowbench run <repo> [<command> [<input>...]]`: a run started in a terminal gets the same engine
- * the app runs with (docs/engine.md): put this FlowBench's engine in the repo's main checkout, then
- * start the workflow's command in Claude Code there. Without a command it only puts the engine in place.
+ * `flowbench run <repo> [<command> [<input>...]]`: a run started in a terminal is walked by the same
+ * engine the app runs (docs/engine.md), in this process: no orchestrator agent, no protocol for the
+ * agents to follow. The terminal shows what they say and asks what the app's cards would ask.
+ * Without a command it only puts the engine in place.
  */
-function runIn(repo: string, command: string | undefined, input: string[], io: IO): number {
+function runIn(repo: string, command: string | undefined, input: string[], io: IO): number | Promise<number> {
   const snap = readTarget(repo);
   if (!snap.lock) throw new InputError(`${repo} is not dressed: there is no .flowbench/lock.json. Dress it first (flowbench dress <harness> ${repo} --apply).`, 1);
   const file = installEngine(repo);
   io.out(`Run engine ${ENGINE.version} is in place: ${file}`);
   if (!command) {
-    io.out(`Start a run there in Claude Code with the workflow's command, or with: flowbench run ${repo} <command> [input]`);
+    io.out(`Start a run with: flowbench run ${repo} <command> [input]`);
     return 0;
   }
-  const slash = command.startsWith('/') ? command : `/${command}`;
-  const r = spawnSync('claude', [[slash, ...input].join(' ')], { cwd: repo, stdio: 'inherit', shell: process.platform === 'win32' });
-  if (r.error || r.status === null) {
-    io.out(`FAIL  Claude Code (claude) could not start: ${r.error?.message ?? 'no exit code'}. Install it, or start ${slash} yourself in that folder.`);
+  return walkInTerminal(repo, command, input.join(' '), io);
+}
+
+/** Where the app keeps its run records (this FlowBench checkout), so a terminal run shows there too. */
+const RECORDS = fileURLToPath(new URL('../../../', import.meta.url));
+
+async function walkInTerminal(repo: string, command: string, words: string, io: IO): Promise<number> {
+  const { runInTerminal } = await import('@flowbench/studio/terminal');
+  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
+  let closed = false;
+  // a question still waiting when the input ends (a pipe, Ctrl-D) gets no answer, never hangs
+  const ended = new Promise<undefined>((done) =>
+    rl.on('close', () => {
+      closed = true;
+      done(undefined);
+    }),
+  );
+  const ask = async (prompt: string): Promise<string | undefined> => {
+    if (closed) return undefined;
+    try {
+      return await Promise.race([rl.question(prompt), ended]);
+    } catch {
+      return undefined;
+    }
+  };
+  try {
+    return await runInTerminal({ root: RECORDS, repo, command, inputs: {}, words, io: { out: io.out, ask } });
+  } catch (e) {
+    io.err(`The run could not start: ${(e as Error).message}`);
     return 1;
+  } finally {
+    rl.close();
   }
-  return r.status;
 }
 
 /** Print the diagnostics that stopped a compile (summary line first) and return 1. */
@@ -111,7 +140,7 @@ function failed(io: IO, asJson: boolean, file: string, diags: Diagnostic[]): num
   return 1;
 }
 
-function exec(c: Command, io: IO): number {
+function exec(c: Command, io: IO): number | Promise<number> {
   switch (c.cmd) {
     case 'help':
       io.out(USAGE);

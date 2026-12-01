@@ -22,7 +22,11 @@ The harness never carries the engine (kit 0.7.0 on). `KIT` holds only the entry 
    agent (which call `bash .flowbench/bin/fb.sh`) get the app's engine. With no engine in place it
    stops and says how to start a run: from the app, or `flowbench run <repo> <command>`.
 3. **A terminal run**: `flowbench run <repo> [<command> [<input>…]]` puts the CLI's engine in
-   place, then starts the command in Claude Code there. `flowbench doctor` puts it in place too.
+   place, then walks the run with the same engine the app runs, in the terminal
+   (`packages/studio/src/runs/terminal.ts`): no orchestrator agent, no protocol for the agents.
+   The terminal prints what the agents say and asks what the app's cards would ask (a gate, an
+   agent's question, a halt, a permission). The record is kept where the app keeps its records, so
+   the app lists the run too. `flowbench doctor` puts the engine in place as well.
 4. **Repos dressed before** carry an older copy of fb.sh. When the app resumes a run whose own
    worktree has one, it writes the entry point over it, marked `skip-worktree` so git never commits
    it (`adoptLegacyCopy`). The person's own checkout is never touched; the next dress replaces it.
@@ -40,17 +44,27 @@ compiler emits as `payload/flowbench/workflow.json`), so the app walks it as wel
 before that file existed has nothing to walk: the start is refused with a plain message, "dress it
 again, then start the run" (`NEEDS_DRESS`), before anything is written. At every drive the app
 compiles that definition with its own compiler (`packages/studio/src/runs/protocol.ts`) and gives
-the run's own worktree the result's orchestration text: `.claude/skills/`, `.claude/agents/`,
-`.flowbench/jobs/` and the other targets' folders. Only files the dressed harness has are written,
-each marked `skip-worktree`, so the run never commits them. Job paths are
-absolute into the run worktree (`CompileOptions.jobRoot`), so an agent in its own worktree reads
-the current text too. The workflow's own files (manifest, scripts, rules) stay as dressed, since
-fb.sh checks them against the lock.
+the run's own worktree the result: the agent files and the workflow's own skills, which carry the
+workflow's words only. A repo dressed by an older FlowBench also holds protocol text the platform no
+longer has (orchestrator skills, job files, launchers, a block in CLAUDE.md or AGENTS.md): it is
+taken out of the run's worktree, so no agent of the run reads it. Only files the dressed harness has
+are touched, each marked `skip-worktree`, so the run never commits the change. The workflow's own
+files (manifest, scripts, rules) stay as dressed, since fb.sh checks them against the lock.
 
-So the protocol (REPORT lines, halts, loops, instance names the app reads) is the app's at every
-drive, whatever day the repo was dressed. No orchestration skill is read at run time (a copy of a
-nested workflow is walked by the engine too). A run started before pinning keeps its
-dressed text; a definition this app cannot compile does too, with a notice in the transcript.
+So how a run is walked (halts, loops, instance names) is the app's at every drive, whatever day the
+repo was dressed, and no agent reads a word of it. A run started before pinning keeps its dressed
+text; a definition this app cannot compile does too, with a notice in the transcript.
+
+### The harness carries the workflow, never a protocol
+
+The compiler emits the workflow and nothing about how it is run: agent files (role, rules, tools),
+library skills, permissions, MCP servers, scripts, rules, artifacts, the manifest and
+`.flowbench/workflow.json`. No orchestrator skill, no job files, no launchers, no "How you are run"
+section, no block in CLAUDE.md or AGENTS.md. Every word an agent reads is the workflow's (its agent
+file and the step's brief, `packages/core/src/compile/brief.ts`) or the person's. Whether a step is
+done, asks or is stuck comes from the session (its stop reason), the files it wrote and the checks
+the engine runs, so this holds for any ACP harness. A run started in a terminal goes through the
+same engine (`flowbench run <repo> <command>`, `packages/studio/src/runs/terminal.ts`).
 
 The End step no longer assumes a hosting tool: it names the run branch, the branch it is meant for
 and the description file, and leaves publishing to the person.
@@ -60,9 +74,9 @@ and the description file, and leaves publishing to the person.
 Every run is walked by the app itself (`packages/studio/src/runs/drive.ts`); the orchestrator agent
 is retired. The record says so with `driver: 'engine'`.
 
-1. **The run plan.** `runPlan(definition, {jobRoot})` (`packages/core/src/compile/plan.ts`,
-   format `flowbench.runplan/v1`) is the orchestration text as data: per workflow its stages in
-   order; per step its kind, job file, instance name, items, worktree, script/check command and
+1. **The run plan.** `runPlan(definition)` (`packages/core/src/compile/plan.ts`,
+   format `flowbench.runplan/v1`) is how the run is walked, as data: per workflow its stages in
+   order; per step its kind, brief, instance name, items, worktree, script/check command and
    verdicts, gate answers and their routes (go, loop with its budget and resets, halt), nested
    workflows and their copies, and the End's result. The app builds it from the pinned definition
    at every drive, so the protocol is the app's, never the repo's.

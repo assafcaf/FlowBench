@@ -358,7 +358,7 @@ describe('read-only tools', () => {
   it('compile_preview lists files with the hash and returns content on request', () => {
     const r = ok('compile_preview', { content: ['payload/claude/agents/coder.md'] });
     expect(r.hash).toMatch(/^[0-9a-f]{64}$/);
-    expect((r.files as Array<{ path: string }>).map((f) => f.path)).toContain('payload/claude/skills/review-loop/SKILL.md');
+    expect((r.files as Array<{ path: string }>).map((f) => f.path)).toContain('payload/claude/agents/coder.md');
     expect((r.content as Record<string, string>)['payload/claude/agents/coder.md']).toContain('name: coder');
     expect(call('compile_preview', { content: ['nope'] }).ok).toBe(false);
     ok('disconnect', { connection: 'c6' });
@@ -375,7 +375,7 @@ describe('read-only tools', () => {
     ok('update_step', { step: 'code', set: { task: 'Something else.' } });
     const r = ok('diff', { against: 'before.json' });
     expect(r.same).toBe(false);
-    expect(r.changes).toContain('~ payload/flowbench/jobs/main/code.md → .flowbench/jobs/main/code.md');
+    expect(r.changes).toContain('~ payload/flowbench/manifest.json → .flowbench/manifest.json');
   });
 });
 

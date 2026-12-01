@@ -339,3 +339,40 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     await runs.idle();
   });
 });
+
+describe('a run started in a terminal (flowbench run)', { timeout: 300_000 }, () => {
+  it('is walked by the same engine: the agent hears only its brief, the terminal asks what a card would ask', async () => {
+    // a dressed, committed repo: the app's launch dresses it; that first run is abandoned
+    const first = fakeAgent();
+    const { runs, rid, folder } = await launch(first);
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    await runs.abandon(rid, 'done with it');
+    await runs.idle();
+
+    const { runInTerminal } = await import('../src/runs/terminal.js');
+    const ag = fakeAgent();
+    const out: string[] = [];
+    const asked: string[] = [];
+    const replies = ['1'];
+    const code = await runInTerminal({
+      root: join(TMP, `root${++n}`),
+      repo: folder,
+      command: 'mini',
+      inputs: {},
+      words: 'A note about coffee.',
+      io: { out: (l) => out.push(l), ask: async (p) => (asked.push(p), replies.shift()) },
+      connect: ag.connect,
+      pollMs: 250,
+    });
+    expect(code).toBe(0);
+    // the gate, as the app's card would ask it
+    expect(out).toContain('Keep this note?');
+    expect(out.some((l) => /^ {2}1\. Approve/.test(l))).toBe(true);
+    expect(asked).toEqual(['Pick 1-2: ']);
+    expect(out.at(-1)).toMatch(/^Done/);
+    // one session, its brief: the workflow's words and the request, none of the platform's
+    expect(ag.prompts).toHaveLength(1);
+    expect(readFileSync(join(runDirOf(ag.prompts[0]!.text)!, 'request.md'), 'utf8')).toContain('A note about coffee.');
+    expect(ag.prompts[0]!.text).not.toMatch(/REPORT|fb\.sh|FlowBench/);
+  });
+});

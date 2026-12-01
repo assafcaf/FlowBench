@@ -1,9 +1,8 @@
 /**
- * The run plan: what each step of a workflow does at run time, as data (docs/engine.md). It says
- * the same as the orchestrator skill's prose (skills.ts), built from the same Model, so the app's
- * engine can walk a run without an LLM following prose: which steps run in which stage, which
- * agent and job an agent step starts, how a script or check is called, what a gate asks and where
- * each answer, verdict or report leads (go on, skip a branch, take a loop, halt).
+ * The run plan: what each step of a workflow does at run time, as data (docs/engine.md), so the
+ * platform's engine walks a run with no orchestrator: which steps run in which stage, which agent
+ * an agent step starts and with what brief, how a script or check is called, what a gate asks and
+ * where each answer, verdict or outcome leads (go on, skip a branch, take a loop, halt).
  *
  * Paths keep the Model's templates: `{run}` (the run id), `{item}` (an item number), `{copy}`,
  * `{attempt}` (a number `fb.sh next-path` gives). The engine fills them in.
@@ -11,7 +10,6 @@
 import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf } from '../graph/index.js';
 import { briefOf, type PlanBrief } from './brief.js';
-import { jobPath } from './jobs.js';
 import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
 import { MERGE_TRIES, keyOf } from './fbsh.js';
 import { COPY_DIR, gathered, relRun } from './paths.js';
@@ -66,9 +64,7 @@ export interface PlanAgent extends PlanBase {
   kind: 'agent';
   /** The emitted agent name (`.claude/agents/<agent>.md`). */
   agent: string;
-  /** The job file, as the prompt names it (absolute under `jobRoot` when the plan was made with one). */
-  job: string;
-  /** The instance name of its REPORT lines: `<id>`, or `<id>-<n>` per item. */
+  /** Its instance name in the run's state: `<id>`, or `<id>-<n>` per item. */
   me: string;
   canAsk: boolean;
   /** Its agent works in its own git worktree and reports `branch=`; the run integrates it. */
@@ -123,7 +119,7 @@ export interface PlanWorkflow extends PlanBase {
   copies?: {
     runner: string;
     me: string;
-    /** The nested workflow's orchestrator skill the runner follows. */
+    /** The nested workflow's name (`<ns><id>-run`), kept for older readers. */
     skill: string;
     items?: PlanItems;
     max: number;
@@ -216,7 +212,6 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
     ...base,
     kind: 'agent',
     agent: m.agentName(s.agent),
-    job: jobPath(wf, s.id, m.jobRoot),
     me: m.instanceName(wf, s.id),
     canAsk: !!s.canAskHuman,
     worktree: m.inWorktree(s),

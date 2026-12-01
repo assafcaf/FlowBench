@@ -33,7 +33,7 @@ describe('install.sh', () => {
     expect(r.lines).toContain('CREATE .flowbench/bin/fb.sh');
     expect(r.lines).toContain('CREATE .claude/agents/planner.md');
     expect(r.lines).toContain('UPDATE .claude/settings.json');
-    expect(r.lines).toContain('UPDATE CLAUDE.md');
+    expect(r.lines).not.toContain('UPDATE CLAUDE.md');
     expect(r.lines).toContain('CREATE .flowbench/config.env');
     expect(r.out).toMatch(/\+\d+ new · ~\d+ changed · -0 removed/);
     expect(r.last).toMatch(/^Dry run: nothing was written/);
@@ -50,7 +50,7 @@ describe('install.sh', () => {
     expect(status(t)).toBe('');
   });
 
-  it('--apply dresses: files, merged settings, CLAUDE.md block, lock; preflight passes; re-dress is a no-op', () => {
+  it('--apply dresses: files, merged settings, lock, CLAUDE.md untouched; preflight passes; re-dress is a no-op', () => {
     const t = target();
     const r = install(h, t, '--apply', '--set', 'test_command=make test');
     expect(r.code, r.out + r.err).toBe(0);
@@ -67,8 +67,7 @@ describe('install.sh', () => {
     expect(settings.permissions.allow).toContain('Bash(bash .flowbench/bin/fb.sh *)');
     expect(settings.permissions.deny).toContain('Bash(git push *)');
     const md = readFileSync(join(t, 'CLAUDE.md'), 'utf8');
-    expect(md.startsWith(USER_CLAUDE_MD)).toBe(true);
-    expect(md).toContain('<!-- flowbench:begin ship -->');
+    expect(md).toBe(USER_CLAUDE_MD);
     expect(readFileSync(join(t, '.gitignore'), 'utf8')).toBe('node_modules/\n.work/\n.claude/worktrees/\n*.flowbench-new\n');
     expect(readFileSync(join(t, '.flowbench/config.env'), 'utf8')).toContain('test_command=make test\n');
     const lock = JSON.parse(readFileSync(join(t, '.flowbench/lock.json'), 'utf8')) as { harness: { name: string; kitVersion: string } };
@@ -121,10 +120,10 @@ describe('install.sh', () => {
 
   it('refuses a dirty target and a non-repo', () => {
     const t = target();
-    writeFile(t, 'CLAUDE.md', USER_CLAUDE_MD + 'uncommitted\n');
+    writeFile(t, '.claude/settings.json', USER_SETTINGS.replace('}', ', "x": 1 }'));
     const r = install(h, t, '--apply');
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/BLOCKED CLAUDE\.md has uncommitted changes/);
+    expect(r.out).toMatch(/BLOCKED \.claude\/settings\.json has uncommitted changes/);
     expect(r.out).toContain('Nothing was written.');
     expect(existsSync(join(t, '.flowbench'))).toBe(false);
     expect(install(h, t, '--apply', '--allow-dirty').code).toBe(0);
@@ -205,7 +204,7 @@ describe('preflight per target', () => {
   const r = compile(src, { kit: KIT, compilerVersion: '0.1.0', targets: ['codex', 'pi'] });
   const h = harnessDir(r.tree!);
 
-  it('checks each exec target\'s launcher and permission file, warns about its CLI and trust, and skips settings.json without Claude', () => {
+  it('checks each exec target\'s permission file, warns about its CLI and trust, and skips settings.json without Claude', () => {
     const t = gitRepo({ 'README.md': '# t\n' });
     const d = install(h, t, '--apply', '--set', 'test_command=npm test');
     expect(d.code, d.out + d.err).toBe(0);
@@ -214,7 +213,8 @@ describe('preflight per target', () => {
     const p = fb(t, 'preflight');
     expect(p.last, p.out).toBe('PREFLIGHT OK');
     expect(p.lines).toContain('ok    targets: codex pi');
-    expect(p.lines).toContain('ok    codex: launcher .flowbench/targets/codex/launch.sh');
+    expect(p.out).not.toMatch(/launch\.sh/);
+    expect(p.lines).toContain('ok    codex: permissions .codex/rules/flowbench.rules');
     expect(p.lines).toContain('ok    pi: permissions .pi/extensions/flowbench-guard.ts');
     expect(p.out).not.toMatch(/settings/);
     expect(p.lines.filter((l) => /^WARN {2}(codex|pi): .* trusted project/.test(l))).toHaveLength(2);
@@ -223,9 +223,9 @@ describe('preflight per target', () => {
       expect(bare.out).toMatch(/WARN {2}codex: the codex CLI is not on PATH/);
       expect(bare.last).toBe('PREFLIGHT OK');
     }
-    rmSync(join(t, '.flowbench/targets/pi/launch.sh'));
+    rmSync(join(t, '.pi/extensions/flowbench-guard.ts'));
     const broken = fb(t, 'preflight');
-    expect(broken.out).toMatch(/FAIL {2}pi: the launcher .flowbench\/targets\/pi\/launch.sh is missing/);
+    expect(broken.out).toMatch(/FAIL {2}pi: .pi\/extensions\/flowbench-guard.ts is missing/);
     expect(broken.last).toMatch(/^PREFLIGHT FAILED/);
   });
 });

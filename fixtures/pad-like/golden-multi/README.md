@@ -2,7 +2,7 @@
 
 From a request to a reviewed, tested change: spec, plan, parallel owners, a test loop and two human gates.
 
-A Claude Code harness compiled by FlowBench. `payload/` is what lands in a repository: `payload/claude/` becomes its `.claude/`. Do not edit the files here; change the workflow (`harness.json`) and compile again.
+A harness compiled by FlowBench: the workflow, its agents, skills, rules and scripts. `payload/` is what lands in a repository: `payload/claude/` becomes its `.claude/`. Do not edit the files here; change the workflow (`harness.json`) and compile again.
 
 ## Install into a repository
 
@@ -15,24 +15,25 @@ Needs Node 20 or later, bash and git. From this folder:
 ./uninstall.sh /path/to/repo --apply   # take it off again
 ```
 
-Then commit the new files in that repository (a run refuses to start while harness files are uncommitted), start Claude Code there and check the harness with `bash .flowbench/bin/fb.sh preflight`.
+Then commit the new files in that repository (a run refuses to start while harness files are uncommitted) and check the harness with `bash .flowbench/bin/fb.sh preflight`.
+A run is started from FlowBench (Run in the app, or `flowbench run <repo> <command>` in a terminal), whose engine walks it step by step: each agent step is its own session, told only what the workflow says.
 Each run works on its own branch `flowbench/<run id>`; nothing is pushed: the run ends by printing the commands to push it and open a pull request.
 Files you edited are merged on upgrade, never silently overwritten.
 
 ## Targets
 
-- Claude Code: `/<command>`; agents run as native subagents (`.claude/agents/`, `.claude/skills/`, `.claude/settings.json`, `CLAUDE.md`).
-- Codex CLI: `$<command>`; each agent step runs headless through `fb.sh dispatch` and `.flowbench/targets/codex/launch.sh` (`codex exec`), with `.agents/skills/`, `.codex/rules/flowbench.rules` and `AGENTS.md`.
-- Pi: `/<command>`; each agent step runs headless through `fb.sh dispatch` and `.flowbench/targets/pi/launch.sh` (`pi -p`), with `.agents/skills/`, `.pi/prompts/`, the `.pi/extensions/flowbench-guard.ts` extension and `AGENTS.md`.
+- Claude Code: each agent step is a Claude Code session as its agent (`.claude/agents/`, `.claude/skills/`, `.claude/settings.json`).
+- Codex CLI: the agents' roles (`.flowbench/agents/`), `.agents/skills/`, `.codex/rules/flowbench.rules` and `.codex/hooks.json`.
+- Pi: the agents' roles (`.flowbench/agents/`), `.agents/skills/` and the `.pi/extensions/flowbench-guard.ts` extension.
 
 ## Commands
 
-- `/ship <request or path to a ticket file>`: runs "Spec to tested change".
+- `ship <request or path to a ticket file>`: runs "Spec to tested change".
 
 ## Workflows
 
-- **Spec to tested change** (`ship-run`): Ship → Write spec → Approve spec → Plan → Build → Summarize change → Approve change → Done.
-- **Build** (`build-run`): Start build → Write tests → Implement → Tests pass? → Build done.
+- **Spec to tested change**: Ship → Write spec → Approve spec → Plan → Build → Summarize change → Approve change → Done.
+- **Build**: Start build → Write tests → Implement → Tests pass? → Build done.
 
 ## Agents
 

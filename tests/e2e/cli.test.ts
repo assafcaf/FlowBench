@@ -2,11 +2,10 @@
  * e2e CLI (01-goal SC5–SC8, 04-architecture §9): the built `flowbench` dresses throwaway git
  * repos that already have their own .claude/settings.json and CLAUDE.md.
  */
-import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { installEngine, readHarness } from '@flowbench/kit/node';
+import { readHarness } from '@flowbench/kit/node';
 import { ENGINE } from '@flowbench/kit';
 import { zipTree } from '../../apps/web/src/export/zip.js';
 import {
@@ -34,7 +33,7 @@ interface Plan {
 }
 
 const SPEC_WRITER = '.claude/agents/spec-writer.md';
-const PLAN_JOB = '.flowbench/jobs/ship/plan.md';
+const DRESSED_WF = '.flowbench/workflow.json';
 const SETTINGS = '.claude/settings.json';
 const LOCK = '.flowbench/lock.json';
 const FB_SH = '.flowbench/bin/fb.sh';
@@ -91,19 +90,20 @@ describe('SC5 dress', () => {
     expect(status(dir)).toBe('');
   });
 
-  it('creates the payload, keeps every pre-existing rule and line, adds one block, writes the lock last; PREFLIGHT OK', () => {
+  it('creates the payload, keeps every pre-existing rule and line, leaves CLAUDE.md alone, writes the lock last; PREFLIGHT OK', () => {
     const { dir } = userRepo();
     const r = dress(v1, dir);
     expect(r.code, JSON.stringify(r.json.blockers)).toBe(0);
     const acts = actionsOf(r.json);
     expect(acts[SETTINGS]).toBe('update');
-    expect(acts['CLAUDE.md']).toBe('update');
+    expect(acts['CLAUDE.md']).toBeUndefined();
 
     // payload: every managed and once file the plan created is there; scripts are executable
     const created = r.json.steps.filter((s) => s.action === 'create').map((s) => s.path);
     for (const p of created) expect(existsSync(join(dir, p)), p).toBe(true);
     expect(created).toContain('.claude/agents/planner.md');
-    expect(created).toContain('.claude/skills/ship/SKILL.md');
+    expect(created).toContain('.claude/skills/write-plan/SKILL.md');
+    expect(created.filter((p) => p.startsWith('.flowbench/jobs/') || p === '.claude/skills/ship/SKILL.md')).toEqual([]);
     if (process.platform !== 'win32') expect(statSync(join(dir, FB_SH)).mode & 0o111).not.toBe(0);
 
     // settings.json: the user's rules first and unchanged, ours added, their scalars kept
@@ -114,11 +114,8 @@ describe('SC5 dress', () => {
     expect(now.model).toBe('sonnet');
     expect(now.permissions.allow.length).toBeGreaterThan(user.permissions.allow.length);
 
-    // CLAUDE.md: the user's text first, untouched, then exactly one marked block
-    const md = read(dir, 'CLAUDE.md');
-    expect(md.startsWith(USER_CLAUDE_MD)).toBe(true);
-    expect(md.match(/<!-- flowbench:begin/g)).toHaveLength(1);
-    expect(md.match(/<!-- flowbench:end/g)).toHaveLength(1);
+    // CLAUDE.md is the person's: the harness adds nothing an agent would read there
+    expect(read(dir, 'CLAUDE.md')).toBe(USER_CLAUDE_MD);
 
     // the lock is written last: no file of the dress is newer than it
     const lockTime = statSync(join(dir, LOCK)).mtimeMs;
@@ -193,8 +190,8 @@ describe('SC7 upgrade v1 → v2', () => {
     const merged = read(dir, SPEC_WRITER);
     expect(merged).toContain('Always link the ticket at the top of the spec.'); // mine
     expect(merged).toContain('Keep a spec under two pages'); // v2's
-    expect(acts[PLAN_JOB]).toBe('update');
-    expect(read(dir, PLAN_JOB)).toBe(read(v2, 'payload/flowbench/jobs/ship/plan.md'));
+    expect(acts[DRESSED_WF]).toBe('update');
+    expect(read(dir, DRESSED_WF)).toBe(read(v2, 'payload/flowbench/workflow.json'));
     expect(acts['.flowbench/scripts/spec-lint.mjs']).toBe('delete');
     expect(existsSync(join(dir, '.flowbench/scripts/spec-lint.mjs'))).toBe(false);
     commit(dir, 'dressed v2');
@@ -205,18 +202,19 @@ describe('SC7 upgrade v1 → v2', () => {
     const { dir } = userRepo();
     dress(v1, dir);
     commit(dir, 'dressed v1');
-    const before = read(dir, PLAN_JOB);
-    const mine = before.replace('Use the write-plan skill.', 'Use the write-plan skill. Keep tasks small.');
+    // v2 adds a line before the spec-writer's rules; mine adds another there
+    const before = read(dir, SPEC_WRITER);
+    const mine = before.replace('\n\n## Rules', '\n\nName the ticket in the first line.\n\n## Rules');
     expect(mine).not.toBe(before);
-    writeFileSync(join(dir, PLAN_JOB), mine);
+    writeFileSync(join(dir, SPEC_WRITER), mine);
     commit(dir, 'my plan tweak');
 
     const r = dress(v2, dir);
     expect(r.code).toBe(1); // conflicts exit 1
     const acts = actionsOf(r.json);
-    expect(acts[PLAN_JOB]).toBe('conflict');
-    expect(read(dir, PLAN_JOB)).toBe(mine);
-    expect(read(dir, PLAN_JOB + '.flowbench-new')).toBe(read(v2, 'payload/flowbench/jobs/ship/plan.md'));
+    expect(acts[SPEC_WRITER]).toBe('conflict');
+    expect(read(dir, SPEC_WRITER)).toBe(mine);
+    expect(read(dir, SPEC_WRITER + '.flowbench-new')).toBe(read(v2, 'payload/claude/agents/spec-writer.md'));
     expect(acts['.claude/agents/test-designer.md'] ?? 'skip').toMatch(/skip|update/);
   });
 });
@@ -313,7 +311,8 @@ describe('kit 0.3 → 0.4: the runtime moves from .claude/flowbench/ to .flowben
     expect(settings.permissions.deny).not.toContain('Edit(.claude/flowbench/**)');
     expect(settings.permissions.allow).toContain('Bash(bash .flowbench/bin/fb.sh *)');
     expect(settings.permissions.allow).not.toContain('Bash(bash .claude/flowbench/bin/fb.sh *)');
-    expect(read(repo, 'CLAUDE.md')).toContain('bash .flowbench/bin/fb.sh preflight');
+    // kit 0.3 put a block in CLAUDE.md; the harness has none now, so the dress takes it out
+    expect(read(repo, 'CLAUDE.md')).not.toContain('flowbench:begin');
     commit(repo, 'upgraded');
     expect(preflight(repo).out.trim().split('\n').at(-1)).toBe('PREFLIGHT OK');
     expect(dress(v1, repo).json.summary.create + dress(v1, repo).json.summary.update).toBe(0);
@@ -354,23 +353,21 @@ describe('dress with several targets', () => {
 
     const both = dress(MULTI, dir, '--target', 'claude,codex');
     expect(both.code, JSON.stringify(both.json.blockers)).toBe(0);
-    expect(read(dir, 'AGENTS.md').startsWith(USER_AGENTS_MD)).toBe(true);
-    expect(read(dir, 'AGENTS.md')).toContain('<!-- flowbench:begin ship -->');
-    expect(read(dir, 'CLAUDE.md').startsWith(USER_CLAUDE_MD)).toBe(true);
-    expect(read(dir, 'CLAUDE.md')).toContain('<!-- flowbench:begin ship -->');
+    expect(read(dir, 'AGENTS.md')).toBe(USER_AGENTS_MD);
+    expect(read(dir, 'CLAUDE.md')).toBe(USER_CLAUDE_MD);
     expect(read(dir, '.codex/config.toml')).toBe(USER_CODEX_TOML);
     expect(JSON.parse(read(dir, '.codex/hooks.json'))).toHaveProperty('hooks.PreToolUse');
     expect(existsSync(join(dir, '.codex/rules/flowbench.rules'))).toBe(true);
-    expect(existsSync(join(dir, '.flowbench/targets/codex/launch.sh'))).toBe(true);
+    expect(existsSync(join(dir, '.flowbench/targets'))).toBe(false);
     const lock = JSON.parse(read(dir, LOCK)) as { targets: string[]; files: Array<{ path: string; owner: string }>; merges: Array<{ path: string; owner: string }> };
     expect(lock.targets).toEqual(['claude', 'codex']);
     const owner = Object.fromEntries(lock.files.map((f) => [f.path, f.owner]));
     expect(owner['.claude/agents/spec-writer.md']).toBe('claude');
     expect(owner['.codex/rules/flowbench.rules']).toBe('codex');
-    expect(owner['.agents/skills/ship/agents/openai.yaml']).toBe('codex');
-    expect(owner['.agents/skills/ship/SKILL.md']).toBe('shared');
+    expect(owner['.agents/skills/write-plan/SKILL.md']).toBe('shared');
+    expect(Object.keys(owner).filter((p) => p.startsWith('.agents/skills/ship') || p.startsWith('.flowbench/jobs/'))).toEqual([]);
     expect(owner[FB_SH]).toBe('shared');
-    expect(lock.merges.map((m) => `${m.path}:${m.owner}`)).toEqual(['.claude/settings.json:claude', '.codex/hooks.json:codex', 'AGENTS.md:shared', 'CLAUDE.md:claude']);
+    expect(lock.merges.map((m) => `${m.path}:${m.owner}`)).toEqual(['.claude/settings.json:claude', '.codex/hooks.json:codex']);
     commit(dir, 'dressed for claude and codex');
     expect(preflight(dir).out.trim().split('\n').at(-1)).toBe('PREFLIGHT OK');
 
@@ -390,42 +387,5 @@ describe('dress with several targets', () => {
     commit(dir, 'undressed');
     expect(git(dir, 'diff', '--stat', pre, 'HEAD')).toBe('');
     expect(strays(dir)).toBe('');
-  });
-
-  it.each([['codex'], ['pi']])('with a stub %s on PATH, fb.sh dispatch takes a run to done', (target) => {
-    // a two-step workflow: an agent step, then the End
-    const wf = JSON.parse(read(ROOT, 'fixtures/invalid/c2-loop-without-max-attempts.json')) as {
-      harness: Record<string, unknown>;
-      workflows: Array<{ steps: Array<{ id: string; doneWhen?: unknown }>; connections: Array<{ id: string; from: { step: string }; to: { step: string; port?: string } }> }>;
-    };
-    const w = wf.workflows[0]!;
-    w.steps = w.steps.filter((s) => s.id !== 'approve');
-    for (const s of w.steps) delete s.doneWhen;
-    w.connections = [w.connections[0]!, { id: 'c2', kind: 'handoff', from: { step: 'plan', port: 'plan' }, to: { step: 'done', port: 'plan' } } as never];
-    wf.harness.targets = [{ id: target, models: { sonnet: target === 'codex' ? 'gpt-5.5' : 'anthropic/claude-sonnet-4-5' } }];
-    const src = join(tmp('wf'), 'workflow.json');
-    writeFileSync(src, JSON.stringify(wf, null, 2));
-    const { dir } = userRepo();
-    const d = dress(src, dir);
-    expect(d.code, JSON.stringify(d.json)).toBe(0);
-    commit(dir, `dressed for ${target}`);
-    const bin = tmp('bin');
-    const stub =
-      target === 'codex'
-        ? '#!/usr/bin/env bash\no=""; prev=""\nfor a in "$@"; do [ "$prev" = -o ] && o="$a"; prev="$a"; done\ncat >/dev/null\necho \'{"type":"thread.started","thread_id":"t1"}\'\ninst="${FLOWBENCH_STEP#*.}"\nprintf \'REPORT %s DONE\\n\' "$inst" >"$o"\n'
-        : '#!/usr/bin/env bash\ninst="${FLOWBENCH_STEP#*.}"\nprintf \'Done.\\nREPORT %s DONE\\n\' "$inst"\n';
-    writeFileSync(join(bin, target), stub, { mode: 0o755 });
-    const env = { ...process.env, PATH: `${bin}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}` };
-    installEngine(dir);
-    const fbsh = (...a: string[]) => spawnSync('bash', [FB_SH, ...a], { cwd: dir, encoding: 'utf8', env });
-    const start = fbsh('run-start', 'start');
-    const id = start.stdout.trim().split('\n').at(-1)!.split(' ')[1]!;
-    expect(start.stdout).toMatch(/RUN \S+/);
-    expect(fbsh('dispatch', id, 'ship.plan', 'planner', '.flowbench/jobs/ship/plan.md').stdout.trim()).toBe('REPORT plan DONE');
-    expect(fbsh('step', id, 'ship.plan', 'done').status).toBe(0);
-    expect(fbsh('step', id, 'ship.done', 'done').status).toBe(0);
-    expect(fbsh('state', id).stdout).toContain('STEP ship.done done');
-    // a finished run is not resumed
-    expect(fbsh('run-start', 'start').stdout.trim().split('\n').at(-1)).toMatch(/^RUN /);
   });
 });

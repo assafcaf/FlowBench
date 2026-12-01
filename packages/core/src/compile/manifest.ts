@@ -7,7 +7,6 @@ import { oneLine } from '../text/prose.js';
 import { pluginEnv } from '../validate/plugins.js';
 import { commandOf, reportLineOf, rootTriggers, triggerWf } from './entry.js';
 import { Tagged, entryOf, tag, writeJson } from './files.js';
-import { jobPath } from './jobs.js';
 import { O, type Model } from './model.js';
 import { scriptFile } from './paths.js';
 import type { Perms } from './perms.js';
@@ -38,7 +37,6 @@ export function buildManifest(m: Model, opts: { sourceHash: string; compilerVers
           name: s.name,
           stage: info.st.stageOf.get(s.id) ?? 0,
           agent: s.kind === 'agent' ? m.agentName(s.agent) : s.kind === 'workflow' && m.dispatchIn(wf, s.id) ? `${m.ns}workflow-runner` : undefined,
-          job: s.kind === 'agent' ? jobPath(wf, s.id) : undefined,
           script: sc ? scriptFile(sc) : undefined,
           workflow: s.kind === 'workflow' ? s.workflow : undefined,
           inputs: io('in'),
@@ -100,7 +98,6 @@ export function buildManifest(m: Model, opts: { sourceHash: string; compilerVers
   const agents = m.usedAgents.map((a) =>
     tag({ name: m.agentName(a.name), file: `.claude/agents/${m.agentName(a.name)}.md`, model: a.model ?? 'inherit', tools: m.toolsOf(a).tools }, O.ent('agent', a.name)),
   );
-  if (m.runner) agents.push(tag({ name: `${m.ns}workflow-runner`, file: `.claude/agents/${m.ns}workflow-runner.md`, model: 'inherit', tools: undefined }, O.compiler('workflow-runner')));
   const artifacts = m.usedArtifacts.map((a) =>
     tag(
       {

@@ -86,7 +86,7 @@ export function createEngineDriver(ctx: RunCtx) {
         }
       }
       const def = pinnedDefinition(r.folder, r.runId);
-      const planned = def === undefined ? undefined : runPlan(def, { jobRoot: co, targets: resolveTargets(def as Parameters<typeof resolveTargets>[0]).map((t) => t.id) });
+      const planned = def === undefined ? undefined : runPlan(def, { targets: resolveTargets(def as Parameters<typeof resolveTargets>[0]).map((t) => t.id) });
       if (!planned?.ok) {
         const x = rec(rid);
         x.note = 'This app cannot walk this run: its workflow definition is missing or does not compile.';

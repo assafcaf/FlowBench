@@ -8,8 +8,8 @@
 #              output/<key>.log, waits/<key>.wait, halted, abandoned, integrated}
 #   The main checkout comes from `git rev-parse --git-common-dir`, so agents working in a
 #   git worktree share one run with the orchestrator.
-#   The run checkout: where the run's branch is checked out and where commit, integrate and
-#   dispatch work. A run started with `run-start --worktree` has its own git worktree
+#   The run checkout: where the run's branch is checked out and where commit and integrate
+#   work. A run started with `run-start --worktree` has its own git worktree
 #   <main checkout>/.work/run-wt/<id> (run.env worktree=), so several runs can go at once in one
 #   repo; any other run's checkout is the main checkout.
 #
@@ -39,7 +39,6 @@
 #   fb.sh gather <run> <out-relpath> <key> <relpath with {n}>
 #   fb.sh commit <run> "<message>"
 #   fb.sh integrate <run> <branch...>
-#   fb.sh dispatch <run> <key> <agent> <job> [--each <relpath> [--match <regex>] [--max <n>] [--first] [--item <n>]] [--line "<text>"]... [--answer "<text>"] [--timeout <s>]
 #   fb.sh post <run> <from> <to> "<line>"
 #   fb.sh inbox <run> <name>
 #   fb.sh config <name>
@@ -141,7 +140,7 @@ run_checkout() {
 ' "$FB_MAIN"; fi
 }
 
-# use_run <dir>: commit, integrate, dispatch and the lock check work in this run's checkout.
+# use_run <dir>: commit, integrate and the lock check work in this run's checkout.
 use_run() {
   FB_CO="$(run_checkout "$1")"
   [ -d "$FB_CO" ] || die "The run's worktree ${FB_CO#"$FB_MAIN/"} is missing. Run: fb.sh run-start <command> --resume $(basename "$1") (it makes it again)."
@@ -1185,217 +1184,6 @@ run_cmd() {
   fi
 }
 
-# ───────────────────────── dispatch (exec targets) ─────────────────────────
-
-# exec_target <dir>: the target whose launcher runs agent steps: the run's (run.env target=),
-# FLOWBENCH_TARGET, Pi when this runs inside Pi (PI_CODING_AGENT=true), else the first
-# dressed launcher (.flowbench/targets/<t>/launch.sh) that is not Pi's, else Pi's.
-exec_target() {
-  local t d first="" pi=""
-  t="$(env_value "$1/run.env" target 2>/dev/null)"
-  [ -n "$t" ] || t="${FLOWBENCH_TARGET:-}"
-  if [ -n "$t" ]; then printf '%s\n' "$t"; return 0; fi
-  for d in "$FB_DIR"/targets/*/launch.sh; do
-    [ -f "$d" ] || continue
-    t="$(basename "$(dirname "$d")")"
-    if [ "$t" = pi ]; then pi=pi; elif [ -z "$first" ]; then first="$t"; fi
-  done
-  if [ "${PI_CODING_AGENT:-}" = true ] && [ -n "$pi" ]; then printf 'pi\n'; return 0; fi
-  [ -n "$first" ] && { printf '%s\n' "$first"; return 0; }
-  [ -n "$pi" ] && { printf 'pi\n'; return 0; }
-  return 1
-}
-
-# items_of <file> [<ERE>]: the item lines of a list (the ERE when given, else "- x", "* x", "1. x").
-items_of() {
-  if [ -n "${2:-}" ]; then grep -E -- "$2" "$1" 2>/dev/null
-  else grep -E '^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]+' "$1" 2>/dev/null
-  fi | sed 's/\r$//'
-}
-
-# report_of <last.md> <instance>: the last REPORT line of the agent's final message, without
-# backticks, quotes or list marks around it.
-report_of() {
-  [ -f "$1" ] || return 1
-  tr -d '\r' <"$1" | sed -e 's/^[[:space:]>*-]*//' -e 's/^`*//' -e 's/`*[[:space:]]*$//' | grep -E "^REPORT $2( |$)" | tail -n 1
-}
-
-# dispatch_one <dir> <run> <key> <inst> <agent> <prompt-file> <sdir> <resume 0|1> <timeout> <target>
-# Runs one instance through the launcher; writes "<sdir>/report" with its REPORT line.
-dispatch_one() {
-  local dir="$1" run="$2" key="$3" inst="$4" agent="$5" pf="$6" sdir="$7" resume="$8" timeout="$9" target="${10}"
-  local launcher="$FB_DIR/targets/$target/launch.sh" ws cwd="$FB_CO" wt br seq rc pid wd="" mark
-  ws="$(bash "$launcher" --info "$agent" 2>/dev/null | awk -F= '$1 == "workspace" { print $2 }')"
-  if [ "$ws" = worktree ] && [ "$resume" -eq 0 ]; then
-    seq=1
-    while [ -e "$FB_MAIN/.work/wt/$run/$key-$seq" ] || git -C "$FB_MAIN" show-ref --verify --quiet "refs/heads/flowbench/$run-$key-$seq"; do seq=$((seq + 1)); done
-    wt="$FB_MAIN/.work/wt/$run/$key-$seq"; br="flowbench/$run-$key-$seq"
-    mkdir -p "$(dirname "$wt")"
-    # from the run branch's HEAD: the run checkout's
-    if ! git -C "$FB_CO" worktree add -q -b "$br" "$wt" HEAD >"$sdir/worktree.log" 2>&1; then
-      printf 'REPORT %s BLOCKED cannot create a git worktree for it (see %s)\n' "$inst" "${sdir#"$FB_MAIN/"}/worktree.log" >"$sdir/report"; return 0
-    fi
-    printf '%s\n' "$wt" >"$sdir/cwd"
-  fi
-  [ -f "$sdir/cwd" ] && cwd="$(first_line "$sdir/cwd")"
-  mark="$sdir/timeout"; rm -f "$mark" "$sdir/last.md"
-  if [ "$resume" -eq 1 ]; then append_log "$dir" "DISPATCH $key $agent on $target (resumed with an answer)"
-  else append_log "$dir" "DISPATCH $key $agent on $target"; fi
-  set -m 2>/dev/null
-  (
-    cd "$cwd" || exit 2
-    caller_locale
-    FLOWBENCH_RUN="$run" FLOWBENCH_STEP="$key" FLOWBENCH_AGENT="$agent" FLOWBENCH_TARGET="$target" FLOWBENCH_RESUME="$resume" \
-      exec bash "$launcher" "$agent" "$pf" "$sdir"
-  ) >"$sdir/launcher.log" 2>&1 </dev/null &
-  pid=$!
-  set +m 2>/dev/null
-  if [ "$timeout" -gt 0 ] 2>/dev/null; then
-    (
-      i=0
-      while [ "$i" -lt "$timeout" ]; do sleep 1; kill -0 "$pid" 2>/dev/null || exit 0; i=$((i + 1)); done
-      : >"$mark"; kill_tree TERM "$pid"; sleep 2; kill_tree KILL "$pid"
-    ) >/dev/null 2>&1 </dev/null &
-    wd=$!
-  fi
-  wait "$pid"; rc=$?
-  trap - TERM INT HUP
-  if [ -n "$wd" ]; then kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null; fi
-  local line=""
-  if [ -f "$mark" ]; then
-    rm -f "$mark"; kill_tree KILL "$pid"
-    line="REPORT $inst BLOCKED timed out after ${timeout}s (exit 124)"
-  else
-    line="$(report_of "$sdir/last.md" "$inst")"
-    if [ -z "$line" ]; then
-      if [ "$rc" -ne 0 ]; then line="REPORT $inst BLOCKED $target exited $rc ($(tail -n 1 "$sdir/launcher.log" 2>/dev/null | tr -d '\r' | cut -c1-160))"
-      else line="REPORT $inst BLOCKED no REPORT line"
-      fi
-    fi
-  fi
-  printf '%s\n' "$line" >"$sdir/report"
-  append_log "$dir" "$line"
-}
-
-cmd_dispatch() {
-  local use="usage: fb.sh dispatch <run> <key> <agent> <job> [--each <relpath> [--match <regex>] [--max <n>] [--first] [--item <n>]] [--line \"<text>\"]... [--answer \"<text>\"] [--timeout <s>]"
-  [ $# -ge 4 ] || die "$use"
-  local run="$1" key="$2" agent="$3" job="$4" dir each="" match="" max=1 first=0 item="" lines="" answer="" has_answer=0 timeout="" rel
-  dir="$(run_dir "$run")" || exit 2
-  use_run "$dir"
-  need_key "$key"; need_key "$agent"
-  shift 4
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --each) [ $# -ge 2 ] || die "--each needs the list file (a path in the run folder)."
-              rel="$(need_rel "$run" "$2")" || exit 2; each="$dir/$rel"; shift 2 ;;
-      --match) [ $# -ge 2 ] || die "--match needs a regular expression."; match="$2"; shift 2 ;;
-      --max) [ $# -ge 2 ] || die "--max needs a number."; max="$2"; shift 2 ;;
-      --first) first=1; shift ;;
-      --item) [ $# -ge 2 ] || die "--item needs an item number."; item="$2"; shift 2 ;;
-      --line) [ $# -ge 2 ] || die "--line needs the text of the line."; lines="$lines$2
-"; shift 2 ;;
-      --answer) [ $# -ge 2 ] || die "--answer needs the answer text."; answer="$2"; has_answer=1; shift 2 ;;
-      --timeout) [ $# -ge 2 ] || die "--timeout needs a number of seconds."; timeout="$2"; shift 2 ;;
-      *) die "Unknown option \"$1\". $use" ;;
-    esac
-  done
-  case "$max" in ''|0|*[!0-9]*) die "--max must be a whole number of 1 or more, got \"$max\"." ;; esac
-  case "$item" in *[!0-9]*) die "--item must be an item number, got \"$item\"." ;; esac
-  [ -n "$timeout" ] || timeout="$(config_or FLOWBENCH_DISPATCH_TIMEOUT 0)"
-  case "$timeout" in *[!0-9]*) die "--timeout must be a whole number of seconds, got \"$timeout\"." ;; esac
-  case "$job" in .flowbench/jobs/*.md) ;; *) die "\"$job\" is not a job file of this harness (.flowbench/jobs/<workflow>/<step>.md)." ;; esac
-  case "/$job/" in */../*) die "\"$job\" is not a job file of this harness." ;; esac
-  [ -f "$FB_TOP/$job" ] || die "The job file $job is missing. Dress the repo again."
-  if [ -n "$item" ] && [ -z "$each" ]; then die "--item needs --each <list file>: the item is read from that list."; fi
-
-  local target launcher
-  target="$(exec_target "$dir")" || die "No exec target is dressed here (.flowbench/targets/<target>/launch.sh), so fb.sh cannot start agents. Dress the repo with --target codex or --target pi."
-  need_key "$target"
-  launcher="$FB_DIR/targets/$target/launch.sh"
-  [ -f "$launcher" ] || die "There is no launcher for \"$target\" (.flowbench/targets/$target/launch.sh). Dress the repo with --target $target, or set FLOWBENCH_TARGET."
-  verify_harness_file ".flowbench/targets/$target/launch.sh" "$launcher" "The $target launcher"
-  verify_harness_file "$job" "$FB_TOP/$job" "The job file"
-  [ ! -f "$FB_DIR/agents/$agent.md" ] || verify_harness_file ".flowbench/agents/$agent.md" "$FB_DIR/agents/$agent.md" "The role of agent \"$agent\""
-  bash "$launcher" --info "$agent" >/dev/null 2>&1 || die "Agent \"$agent\" is not in the $target launcher. Dress the repo again."
-  [ -n "$(env_value "$dir/run.env" target 2>/dev/null)" ] || printf 'target=%s\n' "$target" >>"$dir/run.env"
-
-  local id="${key#*.}" sroot="$dir/sessions"
-  mkdir -p "$sroot"
-
-  # prepare <n or ""> <item text>: the session folder and prompt of one instance → "<sdir>"
-  prepare() {
-    local n="$1" text="$2" k="$key" inst="$id" sdir pf s
-    if [ -n "$n" ]; then k="$key.$n"; inst="$id-$n"; fi
-    sdir="$sroot/$k"
-    if [ "$has_answer" -eq 1 ]; then
-      [ -s "$sdir/session" ] || die "There is no session of $k to give the answer to (it was never dispatched, or its CLI kept no session id). Dispatch it again without --answer."
-      pf="$sdir/answer.md"
-      printf '%s\n\nCarry on with your job and end with your REPORT line.\n' "$answer" >"$pf"
-    else
-      if [ -d "$sdir" ]; then s=2; while [ -e "$sdir.try$s" ]; do s=$((s + 1)); done; mv "$sdir" "$sdir.try$s"; fi
-      mkdir -p "$sdir"
-      pf="$sdir/prompt.md"
-      { printf 'Run %s. Job: %s' "$run" "$job"
-        [ -n "$n" ] && printf '. Item %s: %s' "$n" "$text"
-        printf '\n'
-        [ -n "$lines" ] && printf '%s' "$lines"
-      } >"$pf"
-    fi
-    printf '%s\t%s\t%s\t%s\n' "$sdir" "$pf" "$k" "$inst"
-  }
-
-  local resume="$has_answer"
-  if [ -z "$each" ]; then
-    local p sdir pf k inst
-    p="$(prepare "" "")" || exit 2
-    IFS="$(printf '\t')" read -r sdir pf k inst <<EOF2
-$p
-EOF2
-    set_status "$dir" "$key" start
-    dispatch_one "$dir" "$run" "$key" "$inst" "$agent" "$pf" "$sdir" "$resume" "$timeout" "$target"
-    first_line "$sdir/report"
-    return 0
-  fi
-
-  [ -f "$each" ] || die "The list ${each#"$FB_MAIN/"} does not exist yet. The step before writes it."
-  local list n=0 text running="" order="" started=0 got_done=0 p sdir pf k inst pid
-  list="$(tmpfile)"; items_of "$each" "$match" >"$list"
-  [ -s "$list" ] || { rm -f "$list"; die "The list ${each#"$FB_MAIN/"} has no items$([ -n "$match" ] && printf ' that match %s' "$match")."; }
-  while IFS= read -r text || [ -n "$text" ]; do
-    n=$((n + 1))
-    [ -z "$item" ] || [ "$item" -eq "$n" ] || continue
-    if [ -z "$item" ] && [ "$has_answer" -eq 0 ] && [ "$(first_line "$dir/steps/$key.$n.status")" = "done" ]; then order="$order SKIP:$n"; continue; fi
-    if [ "$first" -eq 1 ] && [ "$got_done" -eq 1 ]; then break; fi
-    # at most --max at once (bash 3.2 has no wait -n: poll)
-    while [ "$(printf '%s' "$running" | wc -w | tr -d ' ')" -ge "$max" ]; do
-      sleep 1
-      local still="" q
-      for q in $running; do if kill -0 "$q" 2>/dev/null; then still="$still $q"; else wait "$q" 2>/dev/null; fi; done
-      running="$still"
-      if [ "$first" -eq 1 ]; then for q in $order; do case "$q" in SKIP:*) ;; *) grep -q ' DONE' "$q/report" 2>/dev/null && got_done=1 ;; esac; done; fi
-    done
-    if [ "$first" -eq 1 ] && [ "$got_done" -eq 1 ]; then break; fi
-    p="$(prepare "$n" "$(printf '%s' "$text" | sed 's/^[[:space:]]*//')")" || { rm -f "$list"; exit 2; }
-    IFS="$(printf '\t')" read -r sdir pf k inst <<EOF2
-$p
-EOF2
-    set_status "$dir" "$k" start
-    dispatch_one "$dir" "$run" "$k" "$inst" "$agent" "$pf" "$sdir" "$resume" "$timeout" "$target" &
-    running="$running $!"; order="$order $sdir"; started=$((started + 1))
-  done <"$list"
-  rm -f "$list"
-  for pid in $running; do wait "$pid" 2>/dev/null; done
-  [ -z "$item" ] || [ "$item" -le "$n" ] || die "There is no item $item: the list has $n."
-  local o
-  for o in $order; do
-    case "$o" in
-      SKIP:*) printf 'SKIPPED %s.%s\n' "$key" "${o#SKIP:}" ;;
-      *) first_line "$o/report" ;;
-    esac
-  done
-}
-
 cmd_post() {
   [ $# -ge 4 ] || die "usage: fb.sh post <run> <from> <to> \"<line>\""
   local dir from="$2" to="$3"
@@ -1502,7 +1290,7 @@ EOF
     done
   fi
 
-  # each exec target: its launcher and permission file, its CLI, the trust it needs
+  # each exec target: its permission file, its CLI, the trust it needs
   for t in $targets; do
     case "$t" in
       claude) continue ;;
@@ -1510,9 +1298,6 @@ EOF
       pi) f=".pi/extensions/flowbench-guard.ts" ;;
       *) bad "target: \"$t\" is not a target this kit knows. Dress the repo again."; continue ;;
     esac
-    if [ -f "$FB_DIR/targets/$t/launch.sh" ]; then ok "$t: launcher .flowbench/targets/$t/launch.sh"
-    else bad "$t: the launcher .flowbench/targets/$t/launch.sh is missing, so fb.sh dispatch cannot start its agents. Dress the repo again."
-    fi
     if [ -f "$FB_TOP/$f" ]; then ok "$t: permissions $f"
     else bad "$t: $f is missing, so the harness's permissions are not enforced on $t. Dress the repo again."
     fi
@@ -1520,7 +1305,7 @@ EOF
     else warn "$t: the $t CLI is not on PATH, so its agent steps cannot run here. Install it ($([ "$t" = codex ] && printf 'npm install -g @openai/codex' || printf 'npm install -g @earendil-works/pi-coding-agent'))."
     fi
     case "$t" in
-      codex) warn "codex: Codex loads .codex/rules and .codex/hooks.json only in a trusted project: trust this folder when Codex asks. fb.sh dispatch starts codex exec, which needs the network: approve it outside the sandbox when Codex asks." ;;
+      codex) warn "codex: Codex loads .codex/rules and .codex/hooks.json only in a trusted project: trust this folder when Codex asks." ;;
       pi) warn "pi: Pi loads .pi/ (the guard extension, the prompts) only in a trusted project: trust this folder when Pi asks. Headless agent steps pass -a themselves." ;;
     esac
   done
@@ -1683,7 +1468,6 @@ case "$sub" in
   path) cmd_path "$@" ;;
   commit) cmd_commit "$@" ;;
   integrate) cmd_integrate "$@" ;;
-  dispatch) cmd_dispatch "$@" ;;
   post) cmd_post "$@" ;;
   inbox) cmd_inbox "$@" ;;
   config) cmd_config "$@" ;;

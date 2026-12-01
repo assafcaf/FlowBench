@@ -55,7 +55,8 @@ describe('compile preview', () => {
     const s = displayTree(t, diffTrees(undefined, t));
     const top = s.repo.dirs.map((d) => d.name);
     expect(top).toContain('.claude');
-    expect(s.repo.files.map((f) => f.name)).toContain('CLAUDE.md');
+    expect(s.repo.files.map((f) => f.name)).toContain('.gitignore');
+    expect(s.repo.files.map((f) => f.name)).not.toContain('CLAUDE.md');
     expect(s.harness.files.map((f) => f.name)).toContain('install.sh');
     expect(s.files.every((f) => f.mark === '+')).toBe(true);
   });
@@ -67,8 +68,9 @@ describe('compile preview', () => {
     const step = wf.steps.find((s) => s.kind === 'agent')!;
     const files = filesOfStep(t, { workflow: wf.id, step: step.id });
     expect(files.size).toBeGreaterThan(0);
-    const job = t.files.find((f) => files.has(f.path) && f.path.includes('/jobs/'))!;
-    const o = job.lines.find((l) => l.origin.kind === 'step')!.origin;
+    const mine = (l: { origin: { kind: string; id: string } }) => l.origin.kind === 'step' && l.origin.id === step.id;
+    const f = t.files.find((x) => files.has(x.path) && x.lines.some(mine))!;
+    const o = f.lines.find(mine)!.origin;
     expect(viewOrigin(o, doc).label).toBe(step.name);
   });
 

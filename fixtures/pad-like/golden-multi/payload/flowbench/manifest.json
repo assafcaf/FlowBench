@@ -70,7 +70,6 @@
           "name": "Write spec",
           "stage": 1,
           "agent": "spec-writer",
-          "job": ".flowbench/jobs/ship/spec.md",
           "inputs": [
             {
               "port": "request",
@@ -121,7 +120,6 @@
           "name": "Plan",
           "stage": 3,
           "agent": "planner",
-          "job": ".flowbench/jobs/ship/plan.md",
           "inputs": [
             {
               "port": "spec",
@@ -544,7 +542,6 @@
           "name": "Write tests",
           "stage": 1,
           "agent": "test-designer",
-          "job": ".flowbench/jobs/build/write-tests.md",
           "inputs": [
             {
               "port": "plan",
@@ -573,7 +570,6 @@
           "name": "Implement",
           "stage": 2,
           "agent": "owner",
-          "job": ".flowbench/jobs/build/implement.md",
           "inputs": [
             {
               "port": "tasks",
@@ -780,8 +776,7 @@
         "Read",
         "Grep",
         "Glob",
-        "Write",
-        "Bash"
+        "Write"
       ]
     },
     {
@@ -792,8 +787,7 @@
         "Read",
         "Grep",
         "Glob",
-        "Write",
-        "Bash"
+        "Write"
       ]
     },
     {

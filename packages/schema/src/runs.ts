@@ -150,14 +150,18 @@ export interface RunView extends RunSummary {
 
 export interface TranscriptLine {
   at: string;
-  kind: 'text' | 'tool' | 'notice' | 'you';
-  text: string;                // text: one merged agent message; tool: its title; you: what was sent
+  kind: 'text' | 'tool' | 'notice' | 'you' | 'milestone';
+  text: string;                // text: one merged agent message; tool: its title; you: what was sent; milestone: its words, plain
   ok?: boolean;                // tool lines
   tool?: string;               // tool lines: the tool's own name (Bash, Read, Edit, Agent…), to fold and word them
   error?: string;              // a failed tool line: why, in its own words (its last output lines)
   lane?: string;               // the lane (Lane.id) of the agent that said or did it; absent = the orchestrator
   opens?: string;              // the orchestrator's Agent call: the lane whose transcript it started
   by?: string;                 // lines of an agent the orchestrator started: "implementer · 2" (its lane's agent and item)
+  /** milestone lines: a move of the run engine on the run's state (`ok`/`error` say whether it went through). */
+  verb?: string;               // step | wait | gate | halt | attempt | reset-loop | commit | integrate | gather | check | script | abandon | …
+  key?: string;                // the state key it moves (`<wf>.<id>[.<n>]`, a loop key); absent for commit, integrate, abandon
+  fields?: string[];           // its other words in order, as the fb.sh contract names them (step: status [note]; gate: decision [comment]; wait: kind question --answers …; attempt: max resets…)
 }
 
 /* ─────────── Talks: a side conversation beside a run (its own session, its own context) ─────────── */

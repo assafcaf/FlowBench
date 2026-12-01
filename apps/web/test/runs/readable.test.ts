@@ -1,7 +1,7 @@
 /** The transcript in a person's words: milestones from the run script, folded tool calls. */
 import { describe, expect, it } from 'vitest';
 import type { TranscriptLine } from '../../src/runs/api';
-import { actionOf, actionsWords, lede, milestonesOf, readable, shellParts, story, taskOf } from '../../src/runs/readable';
+import { actionOf, actionsWords, lede, marksOf, milestonesOf, readable, shellParts, story, taskOf } from '../../src/runs/readable';
 
 const steps = [
   { key: 'ship.spec', name: 'Write spec' },
@@ -23,6 +23,35 @@ describe('the run script reads as milestones', () => {
     expect(milestonesOf('bash .flowbench/bin/fb.sh state R', steps)).toEqual([]);
     expect(milestonesOf('fb.sh step R build.implement.2 start', steps)).toEqual([{ text: 'Implement · 2 started', tone: 'start' }]);
     expect(milestonesOf('fb.sh gate R ship.approve-spec reject "too broad"', steps)).toEqual([{ text: 'Approve spec: reject', tone: 'failed' }]);
+  });
+});
+
+describe("the engine's milestone lines", () => {
+  const ms = (verb: string, key: string | undefined, fields: string[] = [], o: Partial<TranscriptLine> = {}): TranscriptLine => ({ at: '2026-11-30T09:00:00Z', kind: 'milestone', text: [verb, key, ...fields].filter(Boolean).join(' '), verb, ...(key ? { key } : {}), ...(fields.length ? { fields } : {}), ok: true, ...o });
+  it('read as the same milestones as the old fb.sh lines', () => {
+    expect(marksOf(ms('step', 'ship.spec', ['done']), steps)).toEqual([{ text: 'Write spec done', tone: 'done' }]);
+    expect(marksOf(ms('wait', 'ship.approve-spec', ['gate', 'Build this spec?', '--answers', 'approve,reject', '--ask', 'the tech lead']), steps)).toEqual([{ text: 'Asked the tech lead: Build this spec?', tone: 'ask' }]);
+    expect(marksOf(ms('gate', 'ship.approve-spec', ['reject', 'too broad']), steps)).toEqual([{ text: 'Approve spec: reject', tone: 'failed' }]);
+    expect(marksOf(ms('integrate', undefined, ['wt-a', 'wt-b']), steps)).toEqual([{ text: 'Merged wt-a, wt-b', tone: 'done' }]);
+  });
+  it('a move that is no milestone folds with the actions, by what it does', () => {
+    expect(actionOf(ms('script', 'ship.lint', ['--timeout', '600', 'lint']))).toMatchObject({ kind: 'run', text: 'Ran script ship.lint' });
+    expect(actionOf(ms('reset-loop', 'ship.c4'))).toMatchObject({ kind: 'run', text: 'Reset a loop' });
+    const es = readable([ms('step', 'ship.spec', ['start']), ms('gather', 'ship.spec', ['out.md', 'x-{n}.md'])], steps);
+    expect(es.map((e) => e.t)).toEqual(['event', 'actions']);
+  });
+  it('make the same story as the old lines', () => {
+    const S = [
+      { key: 'ship.spec', name: 'Write spec', kind: 'agent' },
+      { key: 'ship.approve-spec', name: 'Approve spec', kind: 'gate' },
+    ];
+    const old = (args: string): TranscriptLine => ({ at: '2026-11-30T09:00:00Z', kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh ${args}`, ok: true, tool: 'Bash' });
+    const you: TranscriptLine = { at: '2026-11-30T09:01:00Z', kind: 'you', text: 'approve' };
+    const a = story([old('step R ship.spec start'), old('step R ship.spec done'), old('wait R ship.approve-spec gate "Build this spec?"'), you, old('gate R ship.approve-spec approve')], S);
+    const b = story([ms('step', 'ship.spec', ['start']), ms('step', 'ship.spec', ['done']), ms('wait', 'ship.approve-spec', ['gate', 'Build this spec?']), you, ms('gate', 'ship.approve-spec', ['approve'])], S);
+    const shape = (x: typeof a) => x.map((s) => ({ key: s.key, entries: s.entries.map((e) => (e.t === 'gate' ? { t: e.t, ask: e.gate.ask, decision: e.gate.decision, answer: e.gate.answer?.text } : { t: e.t })) }));
+    expect(shape(b)).toEqual(shape(a));
+    expect(shape(b)[1]!.entries[0]).toMatchObject({ t: 'gate', decision: 'approve', answer: 'approve' });
   });
 });
 

@@ -227,7 +227,9 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     v = await runs.view(rid);
     // the run speaks for itself: no orchestrator turn ran, every prompt went to the writer
     expect(ag.prompts.every((p) => !/orchestrat/i.test(p.text))).toBe(true);
-    expect(v.lines.some((l) => l.kind === 'tool' && /fb\.sh gate \S+ main\.ok approve/.test(l.text))).toBe(true);
+    // its moves are milestone lines, never shell commands it did not run
+    expect(v.lines.some((l) => l.kind === 'milestone' && l.verb === 'gate' && l.key === 'main.ok' && l.fields?.[0] === 'approve')).toBe(true);
+    expect(v.lines.some((l) => /fb\.sh/.test(l.text))).toBe(false);
     await runs.idle();
   });
 

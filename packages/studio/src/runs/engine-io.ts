@@ -14,7 +14,21 @@ import { parseState, readDisk, runDirOf, type FbOptions } from './fb.js';
 import { dirOf, fbAt } from './files.js';
 import { git } from './git.js';
 import type { Live, RunCtx } from './records.js';
-import type { EngineRecord, NeedsItem, RunRecord } from './types.js';
+import type { EngineRecord, NeedsItem, RunRecord, TranscriptLine } from './types.js';
+
+/** Moves whose first word after the run id is not a state key. */
+const KEYLESS = new Set(['commit', 'integrate', 'abandon']);
+
+/**
+ * A move of the engine on the run's state (`<verb> <run> [<key>] <fields…>`, the fb.sh contract's
+ * words) as a structured transcript line: the run page reads it as a milestone (apps/web readable.ts).
+ */
+export function milestone(args: string[]): Pick<TranscriptLine, 'kind' | 'text' | 'verb' | 'key' | 'fields'> {
+  const [verb = '', , ...rest] = args;
+  const key = KEYLESS.has(verb) ? undefined : rest.shift();
+  const shown = [verb, ...(key ? [key] : []), ...rest].map((a) => (/^[\w./:=,-]+$/.test(a) ? a : `"${a.replace(/"/g, "'")}"`)).join(' ');
+  return { kind: 'milestone', text: shown, verb, ...(key ? { key } : {}), ...(rest.length ? { fields: rest } : {}) };
+}
 
 export const engineOf = (r: RunRecord): EngineRecord => (r.engine ??= { agents: {}, halts: {} });
 export const laneOfKey = (key: string) => `e-${key}`;
@@ -50,10 +64,7 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
   /** The run's own voice: each fb.sh move as a line, the way the run page tells a run's story. */
   const call = async (args: string[], stdin?: string, opts?: FbOptions) => {
     const res = await fb(at, args, stdin, opts);
-    if (!['state', 'log', 'next-path', 'feedback'].includes(args[0]!)) {
-      const shown = args.map((a) => (/^[\w./:=,-]+$/.test(a) ? a : `"${a.replace(/"/g, "'")}"`)).join(' ');
-      line(rid, { kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh ${shown}`, ok: res.code === 0, tool: 'Bash', ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });
-    }
+    if (!['state', 'log', 'next-path', 'feedback'].includes(args[0]!)) line(rid, { ...milestone(args), ok: res.code === 0, ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });
     return res;
   };
   const io: DriveIO = {

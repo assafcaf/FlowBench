@@ -12,7 +12,7 @@ import { fbMessage, NEEDS_CLAUDE, RunError } from './common.js';
 import { isOpen } from './derive.js';
 import { drive } from './drive.js';
 import { adoptLegacyCopy } from './engine.js';
-import { engineIO, engineOf } from './engine-io.js';
+import { engineIO, engineOf, milestone } from './engine-io.js';
 import { dirOf, fbAt } from './files.js';
 import { pinnedDefinition, renderProtocol } from './protocol.js';
 import { newLive, type Live, type RunCtx } from './records.js';
@@ -145,7 +145,7 @@ export function createEngineDriver(ctx: RunCtx) {
     const r = rec(rid);
     const res = await fb(fbAt(r), ['gate', r.runId, key, decision, ...(comment ? [comment] : [])]);
     if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The answer could not be recorded.', res.stderr);
-    line(rid, { kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh gate ${r.runId} ${key} ${decision}${comment ? ` "${comment.replace(/"/g, "'")}"` : ''}`, ok: true, tool: 'Bash' });
+    line(rid, { ...milestone(['gate', r.runId, key, decision, ...(comment ? [comment] : [])]), ok: true });
     const live = lives.get(rid);
     const w = live?.engine?.waits.get(`gate:${key}`);
     if (w) {
@@ -165,7 +165,7 @@ export function createEngineDriver(ctx: RunCtx) {
     if (h?.loop) {
       await fb(at, ['reset-loop', r.runId, h.loop.key]);
       const res = await fb(at, ['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]);
-      line(rid, { kind: 'tool', text: `Ran bash .flowbench/bin/fb.sh attempt ${r.runId} ${h.loop.key} ${h.loop.max} ${h.loop.resets.join(' ')}`, ok: res.code === 0, tool: 'Bash' });
+      line(rid, { ...milestone(['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]), ok: res.code === 0 });
     } else {
       const res = await fb(at, ['step', r.runId, key, 'start']);
       if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The run could not be retried.', res.stderr);

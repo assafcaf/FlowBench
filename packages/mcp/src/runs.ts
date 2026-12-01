@@ -209,7 +209,7 @@ function laneLine(l: Lane): string {
 
 function lineRow(l: TranscriptLine): string {
   const who = l.kind === 'you' ? 'you' : l.kind === 'notice' ? 'notice' : (l.by ?? (l.lane ? `agent ${l.lane}` : 'orchestrator'));
-  const what = l.kind === 'tool' ? `[${l.tool ?? 'tool'}${l.ok === false ? ' failed' : ''}] ${oneLine(l.text)}` : oneLine(l.text);
+  const what = l.kind === 'tool' ? `[${l.tool ?? 'tool'}${l.ok === false ? ' failed' : ''}] ${oneLine(l.text)}` : l.kind === 'milestone' ? `[run${l.ok === false ? ' failed' : ''}] ${oneLine(l.text)}` : oneLine(l.text);
   return `${l.at.slice(11, 19)} ${who}: ${cut(what, 400)}`;
 }
 

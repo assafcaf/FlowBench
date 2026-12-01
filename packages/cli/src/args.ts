@@ -3,11 +3,12 @@
  * turns argv into a Command or a UsageError (exit 2); nothing here reads disk.
  */
 import { parseArgs } from 'node:util';
+import { needKey } from '@flowbench/core';
 
 export const USAGE = `Usage:
   flowbench validate <workflow.json> [--target t,...] [--json]
   flowbench compile  <workflow.json> --out <dir> [--target t,...] [--force] [--json]
-  flowbench dress    <harness-dir|workflow.json> <repo> [--target t,...] [--apply] [--force] [--allow-dirty] [--no-git] [--set name=value]... [--json]
+  flowbench dress    <harness-dir|workflow.json> <repo> [--target t,...] [--apply] [--force] [--allow-dirty] [--no-git] [--set name=value]... [--use need=plugin]... [--json]
   flowbench undress  <repo> [--apply] [--force] [--json]
   flowbench diff     <a> <b> [--target t,...] [--json]   a, b = workflow.json or harness dir
   flowbench diff     <a> --repo <repo>                   same as dress <a> <repo> (a dry run)
@@ -17,6 +18,8 @@ export const USAGE = `Usage:
 
 --target picks the coding agents to compile for: claude, codex, pi (default: the workflow's
 harness.targets, else claude). dress and undress are dry runs unless you pass --apply.
+--use tracker=linear picks the plugin a step's need is filled with in that repo (the same as
+--set use_tracker=linear).
 Exit codes: 0 = ok, 1 = errors, conflicts or differences, 2 = usage error.`;
 
 export interface DressFlags {
@@ -53,6 +56,7 @@ const OPTIONS = {
   'allow-dirty': { type: 'boolean' },
   'no-git': { type: 'boolean' },
   set: { type: 'string', multiple: true },
+  use: { type: 'string', multiple: true },
   harness: { type: 'string' },
   target: { type: 'string' },
   repo: { type: 'string' },
@@ -65,7 +69,7 @@ const ALLOWED: Record<(typeof COMMANDS)[number], ReadonlyArray<keyof typeof OPTI
   compile: ['out', 'force', 'json', 'target'],
   doctor: ['json'],
   run: [],
-  dress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'set', 'harness', 'json', 'target'],
+  dress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'set', 'use', 'harness', 'json', 'target'],
   undress: ['apply', 'dry-run', 'force', 'allow-dirty', 'no-git', 'json'],
   diff: ['target', 'repo', 'json'],
 };
@@ -76,6 +80,17 @@ function parseSet(list: string[] | undefined): Record<string, string> {
     const i = kv.indexOf('=');
     if (i < 1) throw new UsageError(`--set needs name=value, got "${kv}". Example: --set TEST_CMD="npm test".`);
     set[kv.slice(0, i)] = kv.slice(i + 1);
+  }
+  return set;
+}
+
+/** `--use tracker=linear` → `use_tracker=linear` (the need's repo setting). */
+function parseUse(list: string[] | undefined): Record<string, string> {
+  const set: Record<string, string> = {};
+  for (const kv of list ?? []) {
+    const i = kv.indexOf('=');
+    if (i < 1 || i === kv.length - 1) throw new UsageError(`--use needs need=plugin, got "${kv}". Example: --use tracker=linear.`);
+    set[needKey(kv.slice(0, i))] = kv.slice(i + 1);
   }
   return set;
 }
@@ -132,7 +147,7 @@ export function parseCommand(argv: string[]): Command {
         force: !!o.force,
         allowDirty: !!o['allow-dirty'],
         noGit: !!o['no-git'],
-        set: parseSet(o.set),
+        set: { ...parseSet(o.set), ...parseUse(o.use) },
         ...parseTargets(o.target),
       };
     }

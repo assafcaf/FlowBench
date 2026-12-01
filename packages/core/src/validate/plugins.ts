@@ -8,7 +8,8 @@
  */
 import type { McpServerDef, PluginDef } from '@flowbench/schema';
 import { resolveTargets } from '../compile/targets/config.js';
-import type { Ctx } from './context.js';
+import { needKey, needOf, providersOf } from '../needs/index.js';
+import { stepAt, type Ctx } from './context.js';
 
 /** A `${NAME}` or `${NAME:-default}` reference, as Claude Code expands it in `.mcp.json`. */
 const REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
@@ -111,5 +112,52 @@ function checkPluginTargets(ctx: Ctx): void {
     const on = t.id === 'codex' ? 'Codex' : 'Pi';
     for (const { a, i } of agents)
       ctx.report('T8', { entity: { kind: 'agent', name: a.name }, pointer: `/library/agents/${i}/plugins` }, `Agent "${a.name}" uses ${a.plugins!.map((x) => `"${x}"`).join(', ')}, which ${on} does not get in this version: there it runs without those tools. Accept it, or leave ${on} out of the targets.`);
+  }
+}
+
+/**
+ * Needs: F24 (a need some Library plugin fills, its repo setting free), F25 (a station that needs
+ * a kind of tool does not name one vendor of it: that text would be wrong in the other repos).
+ */
+export function checkNeeds(ctx: Ctx): void {
+  const lib = ctx.file.library;
+  const paramNames = new Set(ctx.params.keys());
+  for (const { wf, wi } of ctx.workflows()) {
+    for (const s of wf.steps) {
+      if (s.kind !== 'agent' || !s.needs?.length) continue;
+      s.needs.forEach((raw, j) => {
+        const n = needOf(raw);
+        const at = stepAt(wf, wi, s, `/needs/${j}`);
+        const choices = providersOf(ctx.file, n.capability);
+        if (!choices.length) {
+          const known = [...new Set((lib.plugins ?? []).flatMap((p) => p.provides ?? []))];
+          ctx.report(
+            'F24',
+            at,
+            `"${s.name}" needs a ${n.capability}, but no Library plugin provides one. Add a plugin that provides "${n.capability}" (Library › Plugins)${known.length ? `, or pick a kind the Library has: ${known.join(', ')}` : ''}.`,
+          );
+        }
+        if (paramNames.has(needKey(n.capability)))
+          ctx.report('F24', at, `"${s.name}" needs a ${n.capability}, and its repo setting "${needKey(n.capability)}" is already a param. Rename the param.`);
+        const vendors = choices.flatMap((p) => [p.name, ...p.servers.map((x) => x.name)]);
+        const a = ctx.agents.get(s.agent);
+        const texts: Array<[string, string]> = [[`the task of "${s.name}"`, s.task]];
+        if (a) texts.push([`agent "${a.name}"`, a.system]);
+        for (const k of new Set([...(a?.skills ?? []), ...(s.skills ?? [])])) {
+          const sk = ctx.skills.get(k);
+          if (sk) texts.push([`skill "${sk.name}"`, sk.instructions]);
+        }
+        for (const [where, text] of texts) {
+          const hit = vendors.find((v) => new RegExp(`(^|[^A-Za-z0-9])${v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9]|$)`, 'i').test(text));
+          if (!hit) continue;
+          ctx.report(
+            'F25',
+            at,
+            `"${s.name}" needs a ${n.capability}, which each repo picks, but ${where} names "${hit}". In a repo that picked another one that text is wrong: say "the ${n.capability}" instead.`,
+          );
+          break;
+        }
+      });
+    }
   }
 }

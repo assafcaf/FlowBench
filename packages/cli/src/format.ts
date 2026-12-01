@@ -51,6 +51,10 @@ export function planLines(mode: 'dress' | 'undress', target: string, p: DressPla
     const why = ['conflict', 'orphan', 'keep', 'backup'].includes(st.action) ? `: ${st.reason}` : '';
     lines.push(`${LABEL[st.action]} ${st.path}${why}`);
   }
+  for (const n of p.needs ?? []) {
+    if (n.value) lines.push(`USES ${n.need}: ${n.value}`);
+    else lines.push(`NEEDS ${n.need}: pick one of ${n.choices.join(', ') || '(no plugin provides it)'} with --use ${n.need}=<plugin>${n.optional ? ' (optional: its steps run without it)' : '; a run asks for it otherwise'}`);
+  }
   for (const b of p.blockers) lines.push(`BLOCKED ${b}`);
   return lines;
 }

@@ -89,6 +89,7 @@ export const FIELD_DOCS: Record<string, string> = {
   'agent-step.peers': 'Other agent step ids it may SendMessage with no connection between them.',
   'agent-step.rules': 'Extra Library rules for this station only.',
   'agent-step.skills': 'Extra Library skills for this station only.',
+  'agent-step.needs': 'Kinds of outside tool it needs, never a vendor: ["tracker"] or [{capability, optional}]. Each repo picks the plugin (use_<need> in .flowbench/config.env); the engine gives its servers to this station only. Keep the task and agent text vendor-neutral ("the tracker").',
   'script-step.script': 'Library script name.',
   'script-step.args': 'Arguments; {{in.<port>}} / {{out.<port>}} become paths.',
   'script-step.writes': 'Output port → path the script writes, or "stdout". Default: the port\'s artifact path, passed as {{out.<port>}}.',

@@ -129,6 +129,9 @@ export interface PluginDef {
   servers: McpServerDef[];
   /** Where to read how to set it up (sign-in, tokens). Shown on the plugin page and in the README. */
   docs?: string;
+  /** The kinds of need it can fill, e.g. ["tracker"]: an agent step that `needs` one of them gets
+   *  this plugin in a repo that picks it (`use_<need>` in `.flowbench/config.env`). Free words. */
+  provides?: Slug[];
 }
 
 /** One MCP server, in Claude Code's `.mcp.json` shape. Its tools are `mcp__<name>__<tool>`. */
@@ -353,7 +356,15 @@ export interface AgentStep extends StepBase {
   rules?: Slug[];
   /** Extra library skills for this station only, named in its brief. */
   skills?: Slug[];
+  /** Kinds of outside tool this station needs, never a vendor: "tracker" (or `{capability,
+   *  optional}`). Each repo picks the plugin that fills it (a Library plugin that `provides` it);
+   *  the engine gives that plugin's servers to this station's session only. */
+  needs?: StepNeed[];
 }
+
+/** A need of an agent step: a word (required), or the word and `optional: true` (the station
+ *  runs without it in a repo that picked none). */
+export type StepNeed = Slug | { capability: Slug; optional?: boolean };
 
 /** Runs a library script; no session. Its outputs are files the script writes. */
 export interface ScriptStep extends StepBase {
@@ -588,8 +599,9 @@ export interface Manifest {
   scripts: Array<{ name: Slug; file: string; runtime: ScriptDef['runtime'] }>;
   /** Target-scope params, with defaults; preflight checks each is set in config.env. `workflows`:
    *  the workflows that use it (also through a workflow they call); `preflight --workflow <id>`
-   *  checks only those. Absent in manifests from before 2026-11-30: every workflow uses it. */
-  params: Array<{ name: Slug; default?: string; workflows?: Slug[]; optional?: true }>;
+   *  checks only those. Absent in manifests from before 2026-11-30: every workflow uses it.
+   *  `need`/`choices`: the setting is a need's pick (`use_<need>`), one of these plugin names. */
+  params: Array<{ name: Slug; default?: string; workflows?: Slug[]; optional?: true; need?: Slug; choices?: Slug[] }>;
   /** The settings.json permission rules this harness needs (preflight checks each). */
   permissions: Required<PermissionSet>;
   /** Plugins the agents use: their `.mcp.json` server names and the environment variables they
@@ -699,6 +711,9 @@ export interface DressPlan {
   blockers: string[];
   /** The lock that will be written last if applied. */
   lock: DressLock;
+  /** The steps' needs and what this repo picks for each (config.env after the dress; '' = not
+   *  picked yet). Absent when the harness has none. */
+  needs?: Array<{ need: Slug; key: string; choices: Slug[]; value: string; optional?: true }>;
 }
 
 export const LOCK_FORMAT = 'flowbench.lock/v2' as const;

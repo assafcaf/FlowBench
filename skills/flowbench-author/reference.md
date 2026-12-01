@@ -30,7 +30,7 @@ The contract is `packages/schema/src/types.ts`; the JSON Schema is `get_schema` 
 | rule | **name, text, appliesTo** (`"*"` or agent names), check (script) |
 | artifact | **name, description, format** (markdown, json, code, diff, file, link), path (`.work/runs/{run}/…`, vars {run} {step} {item} {attempt}), template, validator (script), items (regex for list items) |
 | script | **name, description, runtime** (bash, python3, node), **body** (the whole script, never a wrapper around a file in another repository: the harness ships only the body); exit code is the verdict |
-| plugin | **name, description, servers** [{**name, transport** (http, sse, stdio), url, headers (http/sse); command, args, env (stdio)}], docs (setup link). An agent lists it in `plugins`; its tools are `mcp__<server>__*`. **Never put a credential in it**: a token, key or password is written `${NAME}` (e.g. `"Authorization": "Bearer ${GITHUB_TOKEN}"`) and set where Claude Code runs; a remote server with OAuth needs nothing (sign in with `/mcp`). Jira: `{"name":"atlassian","transport":"http","url":"https://mcp.atlassian.com/v2/mcp"}` |
+| plugin | **name, description, servers** [{**name, transport** (http, sse, stdio), url, headers (http/sse); command, args, env (stdio)}], docs (setup link). An agent lists it in `plugins`; its tools are `mcp__<server>__*`. **Never put a credential in it**: a token, key or password is written `${NAME}` (e.g. `"Authorization": "Bearer ${GITHUB_TOKEN}"`) and set where Claude Code runs; a remote server with OAuth needs nothing (sign in with `/mcp`). Jira: `{"name":"atlassian","transport":"http","url":"https://mcp.atlassian.com/v2/mcp"}`. `provides` (e.g. `["tracker"]`): the needs it can fill |
 
 ## Blocks (`steps[]`)
 
@@ -40,7 +40,7 @@ All: **id** (slug, unique in the workflow), **kind**, **name**, description, inp
 | kind | Is | Own fields | Ports |
 |---|---|---|---|
 | trigger | where a flow starts; manual = a slash command people run (any workflow; the main one must be), called = only as a block | **on** (manual, called, schedule, event), command, argumentHint | outputs only |
-| agent | Agent step: a Library agent doing a task | **agent, task**, doneWhen [{text, judgedBy}], limits, canAskHuman, peers, rules, skills | authored |
+| agent | Agent step: a Library agent doing a task | **agent, task**, doneWhen [{text, judgedBy}], limits, canAskHuman, peers, rules, skills, needs (`["tracker"]`: a kind of tool each repo picks a plugin for; keep the task vendor-neutral) | authored |
 | script | runs a Library script, no session | **script**, args (`{{in.p}}` `{{out.p}}`), writes, timeoutSeconds | authored |
 | check | Script · pass/fail: exit 0 → `pass`, else `fail` | **script**, args, timeoutSeconds | fixed: `in` → `pass` (same type), `fail` (`report` if the Library has it) |
 | gate | a human decision in the session | **question**, decisions (default approve, reject), approvers | inputs authored; each decision is an output |

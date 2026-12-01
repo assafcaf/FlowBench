@@ -56,6 +56,8 @@
 
 /* ───── far view: when the flow only fits small, cards keep kind and name only ───── */
 .fb-canvas.is-far .fb-block .x-ref { visibility: hidden; }
+/* a need (a kind of tool each repo fills): hollow, so it reads as a slot, not a vendor */
+.fb-canvas .fb-block .x-need { flex: none; padding: 0 var(--sp-1); border: 1px dashed var(--line-strong); border-radius: 4px; color: var(--fg-2); font-size: var(--fs-sm); line-height: 14px; }
 
 /* ───── wires: red means an error or a reject / fail path out of the loop; a loop and a message
    are neutral (dashed, the loop says its tries). The type is plain text on the wire at rest when

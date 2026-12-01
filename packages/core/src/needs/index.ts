@@ -1,0 +1,154 @@
+/**
+ * Needs: an agent step asks for a kind of outside tool ("tracker"), never a vendor; each repo
+ * picks the Library plugin that fills it. Patterns: Kubernetes storage classes (a claim names a
+ * class, each cluster maps it), Dapr components (an app calls "pubsub", each environment picks
+ * Kafka or Redis), Terraform providers (modules require, the root configures).
+ *
+ * The pick is a repo setting: `use_<need>=<plugin>` in `.flowbench/config.env`, written by
+ * dress like any per-repo value. The engine gives the picked plugin's MCP servers to the
+ * stations that need it, in their own ACP session (`session/new` `mcpServers`): no words of ours
+ * reach the agent, and any ACP agent takes them.
+ */
+import type { AgentStep, McpServerDef, PluginDef, Slug, Step, StepNeed, WorkflowFile } from '@flowbench/schema';
+
+export interface Need {
+  capability: Slug;
+  optional: boolean;
+}
+
+/** A step's needs, normalised (agent steps only; repeats dropped, required wins). */
+export function needsOf(s: Step): Need[] {
+  if (s.kind !== 'agent') return [];
+  const out: Need[] = [];
+  for (const n of (s as AgentStep).needs ?? []) {
+    const x = needOf(n);
+    const had = out.find((o) => o.capability === x.capability);
+    if (had) had.optional &&= x.optional;
+    else out.push(x);
+  }
+  return out;
+}
+
+export function needOf(n: StepNeed): Need {
+  return typeof n === 'string' ? { capability: n, optional: false } : { capability: n.capability, optional: !!n.optional };
+}
+
+/** The repo setting that holds a need's pick: `use_tracker`. */
+export function needKey(capability: string): string {
+  return `use_${capability.replace(/[^A-Za-z0-9_]/g, '_')}`;
+}
+
+/** The Library plugins that can fill a need, in Library order. */
+export function providersOf(file: Pick<WorkflowFile, 'library'>, capability: string): PluginDef[] {
+  return (file.library.plugins ?? []).filter((p) => p.provides?.includes(capability));
+}
+
+/** A need across the file: its setting, the plugins a repo can pick, the stations that need it. */
+export interface NeedInfo {
+  capability: Slug;
+  key: string;
+  choices: Slug[];
+  /** Every station that needs it marks it optional. */
+  optional: boolean;
+  steps: Array<{ workflow: Slug; step: Slug; name: string; optional: boolean }>;
+}
+
+/** Every need in the file, in the order first met. */
+export function needsIn(file: Pick<WorkflowFile, 'library' | 'workflows'>): NeedInfo[] {
+  const by = new Map<string, NeedInfo>();
+  const seen = new Set<string>();
+  for (const wf of file.workflows) {
+    if (seen.has(wf.id)) continue;
+    seen.add(wf.id);
+    for (const s of wf.steps)
+      for (const n of needsOf(s)) {
+        let x = by.get(n.capability);
+        if (!x) {
+          x = { capability: n.capability, key: needKey(n.capability), choices: providersOf(file, n.capability).map((p) => p.name), optional: true, steps: [] };
+          by.set(n.capability, x);
+        }
+        x.optional &&= n.optional;
+        x.steps.push({ workflow: wf.id, step: s.id, name: s.name, optional: n.optional });
+      }
+  }
+  return [...by.values()];
+}
+
+/** What a station gets in a repo: the picked plugins' servers, and the needs left open or picked wrong. */
+export interface StepTools {
+  servers: Array<{ need: Slug; plugin: PluginDef; server: McpServerDef }>;
+  /** Required needs the repo has not picked (the station must not start). */
+  missing: Need[];
+  /** Optional needs the repo has not picked (the station runs without them). */
+  skipped: Need[];
+  /** Picks that name no plugin providing the need. */
+  wrong: Array<{ need: Slug; value: string; choices: Slug[] }>;
+}
+
+/**
+ * The servers a station gets from its needs, given how the repo reads its settings
+ * (`setting(key)`: the config.env value, undefined or '' when unset).
+ */
+export function stepTools(file: Pick<WorkflowFile, 'library'>, step: Step, setting: (key: string) => string | undefined): StepTools {
+  const out: StepTools = { servers: [], missing: [], skipped: [], wrong: [] };
+  for (const n of needsOf(step)) {
+    const v = (setting(needKey(n.capability)) ?? '').trim();
+    const choices = providersOf(file, n.capability);
+    if (!v) {
+      (n.optional ? out.skipped : out.missing).push(n);
+      continue;
+    }
+    const plugin = choices.find((p) => p.name === v);
+    if (!plugin) {
+      out.wrong.push({ need: n.capability, value: v, choices: choices.map((p) => p.name) });
+      continue;
+    }
+    for (const server of plugin.servers) if (!out.servers.some((x) => x.server.name === server.name)) out.servers.push({ need: n.capability, plugin, server });
+  }
+  return out;
+}
+
+/** "jira, linear or github-issues". */
+export function orList(xs: string[]): string {
+  if (xs.length <= 1) return xs.join('');
+  return `${xs.slice(0, -1).join(', ')} or ${xs.at(-1)}`;
+}
+
+/**
+ * A plugin the repo already points at, to preselect (never to apply unasked): a server in the
+ * repo's own `.mcp.json` with the same address, package or name as one choice's, else a git
+ * remote whose host names one choice (github.com → a plugin named or served "github…"). Only when
+ * exactly one choice matches.
+ */
+export function needHint(choices: PluginDef[], repo: { mcpJson?: string; remotes?: string[] }): Slug | undefined {
+  const theirs: Array<{ name: string; url?: string; cmd?: string }> = [];
+  try {
+    const servers = (JSON.parse(repo.mcpJson ?? '{}') as { mcpServers?: Record<string, { url?: unknown; command?: unknown; args?: unknown }> }).mcpServers ?? {};
+    for (const [name, s] of Object.entries(servers))
+      theirs.push({ name, ...(typeof s.url === 'string' ? { url: hostOf(s.url) } : {}), ...(typeof s.command === 'string' ? { cmd: [s.command, ...(Array.isArray(s.args) ? s.args : [])].join(' ') } : {}) });
+  } catch {
+    /* not JSON: no hint from it */
+  }
+  const one = (hit: (p: PluginDef) => boolean) => {
+    const m = choices.filter(hit);
+    return m.length === 1 ? m[0]!.name : undefined;
+  };
+  const byMcp = one((p) =>
+    p.servers.some((s) =>
+      theirs.some((t) => t.name === s.name || (!!s.url && !!t.url && hostOf(s.url) === t.url) || (!!s.command && !!t.cmd && t.cmd === [s.command, ...(s.args ?? [])].join(' '))),
+    ),
+  );
+  if (byMcp) return byMcp;
+  const hosts = (repo.remotes ?? []).map((r) => /^[\w+.-]+:\/\/(?:[^@/]+@)?([^/:]+)|^[^@\s]+@([^:]+):/.exec(r)).flatMap((m) => (m ? [(m[1] ?? m[2])!] : []));
+  const labels = [...new Set(hosts.map((h) => h.toLowerCase().split('.').slice(-2, -1)[0] ?? '').filter((x) => x.length > 2))];
+  if (!labels.length) return undefined;
+  return one((p) => labels.some((l) => [p.name, ...p.servers.map((s) => s.name)].some((n) => n.toLowerCase().includes(l))));
+}
+
+function hostOf(url: string): string | undefined {
+  try {
+    return new URL(url).host.toLowerCase();
+  } catch {
+    return undefined;
+  }
+}

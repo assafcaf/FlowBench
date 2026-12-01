@@ -68,7 +68,7 @@ export function repoNameProblem(name: string, taken: string[] = []): string | un
 
 /** The settings the plan asks for that are still empty. */
 export const settingsMissing = (plan: Pick<LaunchPlan, 'settings'> | undefined, values: Record<string, string>): string[] =>
-  (plan?.settings ?? []).map((x) => x.name).filter((k) => !(values[k] ?? '').trim());
+  (plan?.settings ?? []).filter((x) => !(values[x.name] ?? x.hint ?? '').trim()).map((x) => x.name);
 
 /** This project's recent repos first, then the ones that can be picked, each by name. */
 export const folderOrder = (fs: RunFolder[], ok: (f: RunFolder) => boolean): RunFolder[] =>

@@ -60,6 +60,8 @@ export const RULES: Readonly<Record<RuleId, RuleInfo>> = Object.fromEntries(
     r('F22', 'A plugin server can be reached: a remote one has a url, a local one a command, and no fields of the other kind'),
     r('F23', 'A plugin holds no credential: a token, key or password is only named, as ${NAME}, and set where the agent runs'),
     r('T8', 'Plugins reach agents on each target (Claude Code only for now)', 'warning'),
+    r('F24', 'A step needs a kind of tool some Library plugin provides; its repo setting (use_<need>) is not also a param'),
+    r('F25', 'A step that needs a kind of tool does not name one vendor of it in its task, agent or skills', 'warning'),
   ].map((x) => [x.id, x]),
 );
 

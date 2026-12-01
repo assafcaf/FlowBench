@@ -23,6 +23,7 @@ import { carryLines } from './updateModel';
 import { runName } from './history';
 import { loadRuns, useRuns } from './store';
 import './launch.css';
+import { SettingField, settingValue } from './SettingField';
 
 
 export const FATE: Record<CarryRow['fate'], { icon: IconName; word: string }> = {
@@ -71,7 +72,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
     if (unset.length) return setNote(`Fill in ${unset.join(', ')} first.`);
     setPhase('launching');
     try {
-      const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, (settings[x.name] ?? '').trim()]));
+      const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, settingValue(x, settings)]));
       const a = await launch({ token: plan.token, inputs: {}, ...(plan.settings?.length ? { settings: given } : {}) });
       if (a.ok) {
         void loadRuns();
@@ -174,11 +175,7 @@ export function UpdateDialog({ run, to, onClose }: { run: RunSummary; to: { n: n
         <fieldset className="x-settings" disabled={phase === 'launching'}>
           <legend className="x-l">Repo settings</legend>
           {plan.settings.map((x) => (
-            <label key={x.name} className="x-set">
-              <span className="x-k">{x.name}</span>
-              {x.description ? <span className="x-quiet x-cap">{x.description}</span> : null}
-              <input className="fb-input" spellCheck={false} value={settings[x.name] ?? ''} onChange={(e) => setSettings({ ...settings, [x.name]: e.target.value })} />
-            </label>
+            <SettingField key={x.name} x={x} value={settings} onChange={(v) => setSettings({ ...settings, [x.name]: v })} />
           ))}
         </fieldset>
       ) : null}

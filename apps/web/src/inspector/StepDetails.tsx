@@ -3,7 +3,7 @@
  * "This step adds"), its task, its connections. Every empty or rarely used field sits under one
  * "More" (Figma's properties panel, n8n's Parameters vs Settings). View only renders values as text.
  */
-import { buildGraph, downstreamOf, workflowPorts } from '@flowbench/core';
+import { buildGraph, downstreamOf, needsOf, workflowPorts } from '@flowbench/core';
 import type { AgentStep, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import type { ReactNode } from 'react';
 import { editor } from '../store/editor';
@@ -420,6 +420,7 @@ function AgentMain({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
         </Row>
       ) : null}
 
+      <Needs doc={doc} wf={wf} step={step} />
       {locked ? (
         step.task ? (
           <ReadOnly label="Task">
@@ -435,6 +436,41 @@ function AgentMain({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: Agent
       {step.rules?.length ? <SkillRules wf={wf} step={step} which="rules" /> : null}
       {step.doneWhen?.length ? <DoneWhen wf={wf} step={step} /> : null}
     </>
+  );
+}
+
+/** What kind of outside tool the step needs ("tracker"), never a vendor: each repo picks the plugin (core needs). */
+function Needs({ doc, wf, step }: { doc: WorkflowFile; wf: Slug; step: AgentStep }) {
+  const locked = useLocked();
+  const kinds = [...new Set((doc.library.plugins ?? []).flatMap((p) => p.provides ?? []))];
+  const needs = needsOf(step);
+  if (!needs.length && (locked || !kinds.length)) return null;
+  if (locked)
+    return (
+      <Row label="Needs">
+        {needs.map((n) => (
+          <Token key={n.capability}>{n.optional ? `${n.capability} (optional)` : n.capability}</Token>
+        ))}
+      </Row>
+    );
+  return (
+    <Field label="Needs" hint="A kind of tool, not a vendor. Each repo picks the plugin that fills it.">
+      <TagInput
+        mono
+        values={needs.map((n) => n.capability)}
+        placeholder={kinds[0] ?? 'tracker'}
+        suggestions={kinds}
+        clean={(w) => w.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')}
+        onChange={(v) =>
+          editStep<'agent'>(wf, step.id, (s) => {
+            const keep = new Map(needs.map((n) => [n.capability, n.optional]));
+            const next = v.map((c) => (keep.get(c) ? { capability: c, optional: true } : c));
+            if (next.length) s.needs = next;
+            else delete s.needs;
+          })
+        }
+      />
+    </Field>
   );
 }
 

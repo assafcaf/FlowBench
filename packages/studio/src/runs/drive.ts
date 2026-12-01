@@ -18,7 +18,7 @@
  * step and the checks that prove them pass; a question when it ended with one; otherwise the
  * person decides. The same for any ACP harness.
  */
-import type { PlanAgent, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, RunPlan } from '@flowbench/core';
+import type { Need, PlanAgent, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, RunPlan } from '@flowbench/core';
 import type { FbOptions, FbResult, FbState } from './fb.js';
 import { listItems } from './copies.js';
 
@@ -65,6 +65,8 @@ export interface AgentCall {
   fresh: boolean;
   /** What to tell an existing session: the person's words as typed, or a check's own output. */
   say?: string;
+  /** Kinds of outside tool the step needs: the app gives its session the servers the repo picked. */
+  needs?: Need[];
 }
 
 /** What the engine needs from the app (manager.ts), and nothing else. */
@@ -680,7 +682,7 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
   let checked = 0;
   for (;;) {
     if (io.signal.aborted) return { k: 'stopped' };
-    const end = await io.agent({ key, step: s.name, agent: s.agent, prompt: first, ...(item !== undefined ? { item } : {}), ...(wt ? { cwd: wt.dir } : {}), fresh, ...(say !== undefined && !fresh ? { say } : {}) });
+    const end = await io.agent({ key, step: s.name, agent: s.agent, prompt: first, ...(item !== undefined ? { item } : {}), ...(wt ? { cwd: wt.dir } : {}), fresh, ...(say !== undefined && !fresh ? { say } : {}), ...(s.needs?.length ? { needs: s.needs } : {}) });
     fresh = false;
     say = undefined;
     if (end.stopped) return { k: 'stopped' };

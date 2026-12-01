@@ -38,6 +38,7 @@ export const PLUGIN_CATALOG: CatalogPlugin[] = [
       name: 'jira',
       description: 'Jira and Confluence through Atlassian: find, create, update and move issues; read and write pages',
       docs: ATLASSIAN_DOCS,
+      provides: ['tracker'],
       servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }],
     },
   },
@@ -49,6 +50,7 @@ export const PLUGIN_CATALOG: CatalogPlugin[] = [
       name: 'jira-token',
       description: 'Jira through the mcp-atlassian server, signed in with an API token from the environment',
       docs: 'https://github.com/sooperset/mcp-atlassian',
+      provides: ['tracker'],
       servers: [{ name: 'jira', transport: 'stdio', command: 'uvx', args: ['mcp-atlassian'], env: { JIRA_URL: '${JIRA_URL}', JIRA_USERNAME: '${JIRA_USERNAME}', JIRA_API_TOKEN: '${JIRA_API_TOKEN}' } }],
     },
   },
@@ -60,6 +62,7 @@ export const PLUGIN_CATALOG: CatalogPlugin[] = [
       name: 'github',
       description: 'GitHub: issues, pull requests, reviews and Actions runs',
       docs: 'https://github.com/github/github-mcp-server',
+      provides: ['tracker'],
       servers: [{ name: 'github', transport: 'http', url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}' } }],
     },
   },
@@ -71,6 +74,7 @@ export const PLUGIN_CATALOG: CatalogPlugin[] = [
       name: 'linear',
       description: 'Linear: find, create and update issues and projects',
       docs: 'https://linear.app/docs/mcp',
+      provides: ['tracker'],
       servers: [{ name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp' }],
     },
   },
@@ -82,6 +86,7 @@ export const PLUGIN_CATALOG: CatalogPlugin[] = [
       name: 'sentry',
       description: 'Sentry: read errors, issues and traces',
       docs: 'https://docs.sentry.io/product/sentry-mcp/',
+      provides: ['errors'],
       servers: [{ name: 'sentry', transport: 'http', url: 'https://mcp.sentry.dev/mcp' }],
     },
   },
@@ -392,6 +397,25 @@ export function PluginBody({ p, edit, ed }: { p: PluginDef; edit: boolean; ed: (
         </dl>
       ))}
       <dl className="fb-defs" aria-label="Using it">
+        {edit || p.provides?.length ? (
+          <div>
+            <dt>Fills the need</dt>
+            <dd>
+              {edit ? (
+                <TagInput
+                  mono
+                  values={p.provides ?? []}
+                  placeholder="tracker"
+                  suggestions={['tracker', 'errors', 'docs', 'chat']}
+                  clean={(w) => w.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '')}
+                  onChange={(v) => ed((e) => (v.length ? (e.provides = v) : delete e.provides), 'provides')}
+                />
+              ) : (
+                p.provides!.map((w) => <Token key={w}>{w}</Token>)
+              )}
+            </dd>
+          </div>
+        ) : null}
         <div>
           <dt>Sign-in</dt>
           <dd>

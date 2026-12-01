@@ -10,6 +10,7 @@
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
 import { memo, useEffect, useMemo } from 'react';
 import type { Slug, WorkflowFile } from '@flowbench/schema';
+import { needsOf } from '@flowbench/core';
 import { currentWorkflow, editor, useEditor } from '../store/editor';
 import { trailTo } from '../store/ops';
 import { trailFor } from '../shell/wfTree';
@@ -83,6 +84,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const handles = `${hasIn}|${hasOut}|${inputs.map((p) => `${p.name}@${portY?.in[p.name] ?? ''}`).join(',')}|${outputs.map((p) => `${p.name}@${portY?.out[p.name] ?? ''}`).join(',')}`;
   useEffect(() => updateNodeInternals(id), [id, handles, updateNodeInternals]);
   const extra = refs.length;
+  const needs = needsOf(step);
   const missing = main?.missing || refs.some((r) => r.missing);
   return (
     <div
@@ -115,6 +117,12 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
             <span className={`x-use${missing ? ' is-missing' : ''}`} {...(refHref(main.kind, main.name, step.kind === 'workflow' ? step.workflow : undefined) ? { 'data-href': refHref(main.kind, main.name, step.kind === 'workflow' ? step.workflow : undefined) } : {})}>
               {main.missing ? <Icon name="error" size={14} /> : <TypeIcon kind={{ entity: main.kind === 'step' ? 'agent' : (main.kind as 'agent') }} size={14} />}
               <span className="x-t">{main.name}</span>
+            </span>
+          ) : null}
+          {needs.length ? (
+            <span className="x-need" title={`Needs ${needs.map((n) => `a ${n.capability}`).join(' and ')}: each repo picks the plugin`}>
+              {needs[0]!.capability}
+              {needs.length > 1 ? ` +${needs.length - 1}` : ''}
             </span>
           ) : null}
           {extra ? <span className="x-more">+{extra}</span> : null}

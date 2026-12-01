@@ -244,7 +244,14 @@ export interface LaunchPlan {
   commit?: { message: string; branch: string; paths: string[] };                    // absent: nothing to commit
   /** Repo settings (.flowbench/config.env) the harness checks and this repo leaves empty: the dialog
    *  asks for each, and the launch writes them there and commits them before preflight. */
-  settings?: Array<{ name: string; description?: string }>;
+  settings?: Array<{
+    name: string;
+    description?: string;
+    /** A step's need (`use_<need>`): the person picks one of `choices`; `hint` = the one the repo already points at. */
+    need?: string;
+    choices?: Array<{ name: string; description: string }>;
+    hint?: string;
+  }>;
   steps: LaunchStep[];     // the six, in order; one 'failed' = cannot run
   ok: boolean;             // no failed step
   /** Continue a run on this version (docs/runs-update.md): what carries over. */

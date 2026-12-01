@@ -44,6 +44,8 @@ export interface AcpTurn {
   freshPrompt?: ContentBlock[];
   /** Where the flowbench tools are served for this turn; absent = no MCP servers. */
   mcpUrl?: string;
+  /** More MCP servers for this session (a run step's needs, runs/needs.ts), made once the agent said what it takes; a throw ends the turn with that message. */
+  extraServers?: (init: InitializeResponse) => McpServer[];
   /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
   sessionMeta?: Record<string, unknown>;
   /** panel (default): flowbench tools and reads inside readDirs are answered here, the rest asks.
@@ -418,7 +420,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   try {
     const init = await race(initialize(agentCx));
     const caps = init.agentCapabilities ?? {};
-    const mcpServers = t.mcpUrl ? [mcpServerFor(init, t.mcpUrl)] : [];
+    const mcpServers = [...(t.mcpUrl ? [mcpServerFor(init, t.mcpUrl)] : []), ...(t.extraServers?.(init) ?? [])];
     const meta = t.sessionMeta ?? t.agent.sessionMeta?.({ readDirs: t.readDirs, ...(t.readAsk ? { read: true } : {}) });
     const extraDirs = t.readDirs.filter((d) => d !== t.cwd);
     // no instructions (a run's agent step): the session gets nothing of ours

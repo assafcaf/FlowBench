@@ -21,6 +21,7 @@ import type {
   Workflow,
   WorkflowFile,
 } from '@flowbench/schema';
+import { needKey, needsIn, needsOf, orList, providersOf, type NeedInfo } from '../needs/index.js';
 import {
   CHECK_FAIL,
   CHECK_IN,
@@ -97,6 +98,8 @@ export class Model {
   readonly params: Param[];
   readonly compileValues: Record<string, string> = {};
   readonly targetParams: Map<string, Param> = new Map();
+  /** The target params that are needs' picks (`use_<need>`), by param name. */
+  readonly needParams: Map<string, NeedInfo> = new Map();
   readonly fg: FileGraph;
   readonly wfs: WfInfo[] = [];
   readonly byWf = new Map<Slug, WfInfo>();
@@ -125,6 +128,19 @@ export class Model {
     for (const p of this.params) {
       if (p.scope === 'compile' && p.value !== undefined) this.compileValues[p.name] = p.value;
       if (p.scope === 'target') this.targetParams.set(p.name, p);
+    }
+    // a need is a repo setting too: which plugin fills it here (needs/index.ts)
+    for (const n of needsIn(file)) {
+      if (this.targetParams.has(n.key)) continue;
+      const p: Param = {
+        name: n.key,
+        description: `Which plugin this repository uses as its ${n.capability}: ${orList(n.choices) || 'none in the Library yet'}.`,
+        scope: 'target',
+        ...(n.choices.length === 1 ? { value: n.choices[0]! } : {}),
+        ...(n.optional ? { optional: true } : {}),
+      };
+      this.targetParams.set(n.key, p);
+      this.needParams.set(n.key, n);
     }
     this.fg = fileGraph(file);
     for (const [id, wf] of this.fg.workflows) {
@@ -247,7 +263,8 @@ export class Model {
       const named = parts.join('\n');
       for (const sc of this.scripts.values()) if (named.includes(`"${sc.name}"`)) parts.push(sc.body);
       const text = parts.join('\n');
-      direct.set(wf.id, new Set(names.filter((n) => uses(text, n))));
+      const needed = new Set(wf.steps.flatMap((x) => needsOf(x).map((n) => needKey(n.capability))));
+      direct.set(wf.id, new Set(names.filter((n) => (this.needParams.has(n) ? needed.has(n) : uses(text, n)))));
       calls.set(wf.id, wf.steps.flatMap((x) => (x.kind === 'workflow' ? [x.workflow] : [])));
     }
     // a workflow uses what the workflows it calls use
@@ -545,6 +562,13 @@ export class Model {
       if ((s.skills ?? []).length) add('Skill', `"${s.name}" uses extra skills`, O.step(wf, s.id, 'skills'));
     }
     for (const { plugin, server } of this.serversOf(a)) add(`mcp__${server.name}__*`, `plugin "${plugin.name}" gives you its tools`, O.ent('plugin', plugin.name, 'servers'));
+    // a need's tools: whichever plugin the repo picks, its servers' tools are allowed
+    for (const { info, s } of this.agentSteps()) {
+      if (s.agent !== a.name) continue;
+      for (const n of needsOf(s))
+        for (const plugin of providersOf(this.file, n.capability))
+          for (const server of plugin.servers) add(`mcp__${server.name}__*`, `"${s.name}" needs a ${n.capability}; plugin "${plugin.name}" gives its tools where the repo picks it`, O.step(info.wf.id, s.id, 'needs'));
+    }
     return { tools: [...tools, ...added.map((x) => x.tool)], added };
   }
 

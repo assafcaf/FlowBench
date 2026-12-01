@@ -1,5 +1,6 @@
 /** A "needs you" card's pure parts (design §4.2): its head, buttons and answered line, and the answer check. */
 import type { AnswerOption, NeedsItem, StepRow } from './api';
+import { primaryOption } from '../ui/permission';
 import { clock } from './words';
 
 export const SAY_WHAT = 'Say what must change.';
@@ -64,8 +65,9 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
     const full = a?.comment && a.comment.length > SHORT ? a.comment : undefined;
     return { open: false, head, buttons: [], comment: false, commentLabel, outcome, ...(full ? { full } : {}) };
   }
-  const firstPositive = item.answers.findIndex((a) => !negative(a));
-  const buttons = item.answers.map((a, i) => ({ ...a, primary: primary && i === firstPositive, danger: a.id === 'abandon' }));
+  // A permission's primary is the first option that allows (ui/permission.ts, as in the Assistant); else the first positive answer.
+  const first = item.kind === 'permission' ? primaryOption(item.answers) : item.answers.findIndex((a) => !negative(a));
+  const buttons = item.answers.map((a, i) => ({ ...a, primary: primary && i === first, danger: a.id === 'abandon' }));
   // Abandon asks for its reason in its own confirm (it ends the run), not in the card.
   return { open: true, head, buttons, comment: item.kind === 'halt' || item.answers.some((a) => a.needsComment && a.id !== 'abandon'), commentLabel };
 }

@@ -33,6 +33,18 @@ export function stepTime(s: StepRow, now: number): string {
   return s.endedAt ? between(s.startedAt, s.endedAt, now) : '';
 }
 
+/**
+ * A step whose agent asked you something waits on you, not on its work: "needs you · waiting 7 min",
+ * from the open question (else from when the agent last spoke). Undefined when no agent of it asks.
+ */
+export function askTime(run: Pick<RunView, 'items'>, lanes: Array<Pick<Lane, 'id' | 'state' | 'seenAt'>>, now: number): string | undefined {
+  const asked = run.items.find((i) => i.kind === 'question' && !i.answered && !i.expired && !!i.lane && lanes.some((l) => l.id === i.lane));
+  const lane = lanes.find((l) => l.state === 'waiting');
+  if (!asked && !lane) return undefined;
+  const since = asked?.since ?? lane?.seenAt;
+  return since ? `needs you · waiting ${between(since, undefined, now)}` : 'needs you';
+}
+
 /** A block's time: from its first start to its last end, or "running 3 min" while it goes on. */
 export function blockTime(b: BlockRun, now: number): string {
   const starts = b.rows.filter((r) => r.startedAt).map((r) => Date.parse(r.startedAt!));
@@ -228,17 +240,20 @@ function StepLine({ doc, wf, ps, states, run, now, onFile, depth, open, onToggle
   const made = outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).filter((o) => o.state === 'made' || o.state === 'missing');
   const marks = ps.checks.map((c) => ({ c, b: states.get(c.id) }));
   const tally = [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))].reverse().find((l) => l.tally && l.state === 'running')?.tally;
-  const facts = [b.progress && b.state !== 'idle' ? progressWord(b.progress) : '', time].filter(Boolean).join(' · ');
   // It opens only when there is more to see: who works in it, its files, its items, its own steps, what was said.
   const lanes = step.kind === 'workflow' ? [] : [...lanesOf(run.lanes, key), ...ps.checks.flatMap((c) => lanesOf(run.lanes, `${wf.id}.${c.id}`))];
+  const asks = askTime(run, lanes, now);
+  const facts = [b.progress && b.state !== 'idle' ? progressWord(b.progress) : '', asks ?? time].filter(Boolean).join(' · ');
+  // An agent of it asked you something: the step needs you (its glyph says so too).
+  const sw = asks && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
   const hasMore = b.state !== 'idle' && b.rows.length > 0 && (step.kind === 'workflow' || lanes.length > 0 || items.length > 0 || !!own?.gate?.comment || outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).some((o) => o.state !== 'made'));
   const second = marks.length || retry || own?.gate || made.length || items.length > 1 || tally || b.state === 'stopped';
   return (
     <li className={`x-st is-${b.state}${open ? ' is-open' : ''}`} data-key={key}>
       <button type="button" className="x-row" aria-expanded={hasMore ? open : undefined} disabled={!hasMore} onClick={onToggle}>
-        <span className={`x-g is-${w.tone}${pulse ? ' is-pulse' : ''}`} title={w.word}>
-          <Icon name={w.icon} size={16} />
-          <span className="sr">{w.word}: </span>
+        <span className={`x-g is-${sw.tone}${pulse && sw === w ? ' is-pulse' : ''}`} title={sw.word}>
+          <Icon name={sw.icon} size={16} />
+          <span className="sr">{sw.word}: </span>
         </span>
         <span className="x-n">{step.name}</span>
         <span className={`x-who is-${step.kind}`}>
@@ -269,7 +284,8 @@ function StepLine({ doc, wf, ps, states, run, now, onFile, depth, open, onToggle
           ) : null}
           {own?.gate ? <span className="x-dec">{pastOf(own.gate.decision)}</span> : null}
           {b.state === 'stopped' ? <span className="x-stop">{w.word}</span> : null}
-          {made.map((o) =>
+          {/* Open, its files are listed below with the rest: each file once. */}
+          {(open && hasMore ? [] : made).map((o) =>
             o.state === 'made' ? (
               <button key={o.path} type="button" className="fb-link x-file" onClick={() => onFile(o.path)} title={o.path}>
                 <Icon name="file" size={14} /> {o.path.split('/').pop()}

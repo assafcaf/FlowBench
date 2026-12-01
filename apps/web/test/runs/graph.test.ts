@@ -9,7 +9,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
 import { blockOfKey, blockStates, defaultPick, progressWord, pulseOf, settle, summaryParts, workflowOf, type BlockState } from '../../src/runs/graph';
 import { BLOCK_STATE } from '../../src/runs/words';
-import { blockTime } from '../../src/runs/RunGraph';
+import { askTime, blockTime } from '../../src/runs/RunGraph';
 import type { NeedsItem, StepRow } from '../../src/runs/api';
 
 const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
@@ -173,5 +173,20 @@ describe('a stopped run', () => {
     expect(settle(live)).toBe(live);
     const asking = settle({ state: 'stopped' as const, steps: [row('ship.approve-spec', 'start', { waiting: true, startedAt: T(2) })], lanes: [] });
     expect(asking.steps[0]!.stopped).toBeUndefined();
+  });
+});
+
+describe('askTime: a step whose agent asked you something waits on you', () => {
+  const now = Date.parse('2026-12-01T08:00:00Z');
+  const q = { id: 'q', rid: 'r', kind: 'question' as const, lane: 'a-1', since: '2026-12-01T07:53:00Z', answers: [], show: [] };
+  it('counts from the open question, not from when the step started', () => {
+    expect(askTime({ items: [q] as never }, [{ id: 'a-1', state: 'running' }], now)).toBe('needs you · waiting 7 min');
+  });
+  it('an answered question, or one from another step, says nothing', () => {
+    expect(askTime({ items: [{ ...q, answered: { answer: 'reply', label: 'Send', at: '', by: 'you' } }] as never }, [{ id: 'a-1', state: 'running' }], now)).toBeUndefined();
+    expect(askTime({ items: [q] as never }, [{ id: 'a-2', state: 'running' }], now)).toBeUndefined();
+  });
+  it('an agent waiting without a card counts from when it last spoke', () => {
+    expect(askTime({ items: [] }, [{ id: 'a-1', state: 'waiting', seenAt: '2026-12-01T07:58:00Z' }], now)).toBe('needs you · waiting 2 min');
   });
 });

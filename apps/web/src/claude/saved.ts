@@ -2,7 +2,7 @@
  * Where Claude panel chats are kept: the local server (packages/studio, `.flowbench/chat/`),
  * mirrored to localStorage so a chat survives even when the server is restarted without it.
  */
-import { BASE } from './client';
+import { BASE, call as serverCall, send } from '../server/http';
 
 export interface SavedChat {
   id: string;
@@ -50,13 +50,7 @@ function setMirror(key: string, c: SavedChat | null) {
 
 /** The server, with the localStorage mirror as a fallback. */
 export function chatBackend(fetchFn: typeof fetch = (...a) => fetch(...a)): ChatBackend {
-  const call = async <T>(path: string, init?: RequestInit): Promise<T> => {
-    const r = await fetchFn(`${BASE}${path}`, init);
-    const j = (await r.json()) as T & { ok?: boolean; error?: string };
-    if (!r.ok || j.ok === false) throw new Error(j.error ?? `The Claude server answered ${r.status}.`);
-    return j;
-  };
-  const send = (method: string, body: unknown): RequestInit => ({ method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const call = <T>(path: string, init?: RequestInit): Promise<T> => serverCall<T>(`${BASE}${path}`, init, fetchFn, { failed: (status) => `The Claude server answered ${status}.` });
   return {
     load: async (key) => {
       try {

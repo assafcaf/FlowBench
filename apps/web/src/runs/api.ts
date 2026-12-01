@@ -3,7 +3,7 @@
  * server under /__flowbench/claude). The shapes it answers with are @flowbench/schema's runs types.
  */
 import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
-import { BASE } from '../claude/client';
+import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
@@ -20,38 +20,17 @@ export type RunFolder = FolderInfo;
 
 export const RUNS = `${BASE}/runs`;
 
-/** A failed call, in plain words (the server's own `error` when it sent one). */
-export class RunsError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-    readonly output?: string,
-  ) {
-    super(message);
-  }
-}
+/** A failed call, in plain words (the server's own `error` when it sent one): the app's one ServerError. */
+export { ServerError as RunsError } from '../server/http';
 
-type Fetch = typeof fetch;
+const NO_ANSWER = 'The FlowBench server does not answer. Runs work with npm run dev.';
+const RUNS_CALL: CallOptions = {
+  unreachable: NO_ANSWER,
+  notJson: (status) => (status === 404 || (status >= 200 && status < 300) ? 'This server has no runs. Runs work with npm run dev.' : `The server answered ${status}.`),
+};
+const call = <T>(path: string, init: RequestInit | undefined, fetchFn: Fetch): Promise<T> => serverCall<T>(`${RUNS}${path}`, init, fetchFn, RUNS_CALL);
 
-async function call<T>(path: string, init: RequestInit | undefined, fetchFn: Fetch): Promise<T> {
-  let r: Response;
-  try {
-    r = await fetchFn(`${RUNS}${path}`, init);
-  } catch {
-    throw new RunsError('The FlowBench server does not answer. Runs work with npm run dev.', 0);
-  }
-  let j: ({ ok?: boolean; error?: string; output?: string } & Record<string, unknown>) | undefined;
-  try {
-    j = (await r.json()) as typeof j;
-  } catch {
-    /* not JSON: an older server, or a static build */
-  }
-  if (!j) throw new RunsError(r.status === 404 || r.ok ? 'This server has no runs. Runs work with npm run dev.' : `The server answered ${r.status}.`, r.status);
-  if (!r.ok || j.ok === false) throw new RunsError(j.error ?? `The server answered ${r.status}.`, r.status, j.output);
-  return j as T;
-}
-
-const post = (body?: unknown): RequestInit => ({ method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+const post = (body?: unknown): RequestInit => send('POST', body ?? {});
 const enc = encodeURIComponent;
 
 const inProject = (project?: string) => (project ? `?project=${enc(project)}` : '');
@@ -103,19 +82,14 @@ export const planLaunch = async (body: { project: string; workflow: string; vers
 export type LaunchAnswer = { ok: true; rid: string } | { ok: false; error: string; steps?: LaunchStep[]; plan?: LaunchPlan };
 
 export async function launch(body: { token: string; inputs: Record<string, string>; command?: string; settings?: Record<string, string> }, f: Fetch = fetch): Promise<LaunchAnswer> {
-  let r: Response;
-  try {
-    r = await f(`${RUNS}/launch`, post(body));
-  } catch {
-    throw new RunsError('The FlowBench server does not answer. Runs work with npm run dev.', 0);
-  }
+  const r = await reach(`${RUNS}/launch`, post(body), f, NO_ANSWER);
   let j: { ok?: boolean; rid?: string; error?: string; steps?: LaunchStep[]; plan?: LaunchPlan } | undefined;
   try {
     j = (await r.json()) as typeof j;
   } catch {
     /* not JSON */
   }
-  if (!j) throw new RunsError(`The server answered ${r.status}.`, r.status);
+  if (!j) throw new ServerError(`The server answered ${r.status}.`, r.status);
   if (r.ok && j.ok !== false && j.rid) return { ok: true, rid: j.rid };
   return { ok: false, error: j.error ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
 }
@@ -147,12 +121,7 @@ export type RunFile = { dir: false; text: string } | { dir: true; files: Array<{
 /** One file of the run (at most 256 KB, the server says), or a folder's files. A file comes back
  *  as text/plain; a folder as application/json `{ok, dir: true, files}`. */
 export async function readRunFile(rid: string, path: string, f: Fetch = fetch): Promise<RunFile> {
-  let r: Response;
-  try {
-    r = await f(`${RUNS}/${enc(rid)}/file?path=${enc(path)}`);
-  } catch {
-    throw new RunsError('The FlowBench server does not answer.', 0);
-  }
+  const r = await reach(`${RUNS}/${enc(rid)}/file?path=${enc(path)}`, undefined, f, 'The FlowBench server does not answer.');
   const text = await r.text();
   const isJson = /application\/json/i.test(r.headers.get('content-type') ?? '');
   if (r.ok && !isJson) return { dir: false, text };
@@ -164,7 +133,7 @@ export async function readRunFile(rid: string, path: string, f: Fetch = fetch): 
   }
   if (r.ok && j?.dir && Array.isArray(j.files)) return { dir: true, files: j.files };
   if (r.ok) return { dir: false, text };
-  throw new RunsError(j?.error ?? `The server answered ${r.status}.`, r.status);
+  throw new ServerError(j?.error ?? `The server answered ${r.status}.`, r.status);
 }
 
 export const STREAM = `${RUNS}/stream`;

@@ -9,7 +9,8 @@ import { editor } from '../store/editor';
 import { projectDoc, projects } from '../store/projects';
 import { versionsKey, type SavedVersion } from '../store/persist';
 import { versions } from '../store/versions';
-import { BASE, claudeStatus } from '../claude/client';
+import { claudeStatus } from '../claude/client';
+import { BASE, JSON_HEADERS } from '../server/http';
 
 /** The open project's workflows as search entries (keys `<project>/<workflow>`), as on screen
  *  (a draft included). Find never shows another project's workflows (assaf, 2026-11-30). */
@@ -49,7 +50,7 @@ async function push(): Promise<void> {
   const body = JSON.stringify({ projects: catalogPayload() });
   if (body === last) return;
   try {
-    const r = await fetch(`${BASE}/catalog`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body });
+    const r = await fetch(`${BASE}/catalog`, { method: 'PUT', headers: JSON_HEADERS, body });
     if (r.ok) last = body;
   } catch {
     /* no local server (a static build): nothing to keep in step */

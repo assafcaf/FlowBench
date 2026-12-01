@@ -10,7 +10,7 @@ npm workspaces, TypeScript strict, ESM, Node >= 20.
 
 | Path · package | Depends on | Holds / exposes |
 |---|---|---|
-| `packages/schema` · @flowbench/schema | zod | `types.ts` (frozen), `zod.ts`, generated `workflow.schema.json`; `parseWorkflow(json) → {ok, value} \| {ok:false, diagnostics}` (S0) |
+| `packages/schema` · @flowbench/schema | zod | `types.ts` (frozen), `runs.ts` (the runs API shapes), `zod.ts`, generated `workflow.schema.json`; `parseWorkflow(json) → {ok, value} \| {ok:false, diagnostics}` (S0) |
 | `packages/core` · @flowbench/core | schema, @noble/hashes, node-diff3, yaml | **pure** (no fs, process, Date, randomness): `src/{graph,validate,compile,dress,text}`; `validate`, `compile`, `planDress`, `planUndress`, `diffTrees` |
 | `packages/kit` · @flowbench/kit | core (bundled into dress.mjs only) | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`) |
 | `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; the only package that touches disk |
@@ -405,7 +405,7 @@ No process lives between turns: a run that waits is a file on disk (`waits/<key>
 
 | File | Holds |
 |---|---|
-| `types.ts` | `RunState`, `StepRow`, `NeedsItem`, `RunSummary`, `RunView`, `TranscriptLine`, `RunEvent` (mirrored verbatim in `apps/web/src/runs/api.ts`), plus `RunRecord`, `WaitFile` |
+| `types.ts` | `RunRecord`, `EngineRecord`, `WaitFile` (server-only); it re-exports the runs API shapes (`RunState`, `StepRow`, `NeedsItem`, `RunSummary`, `RunView`, `TranscriptLine`, `RunEvent`, launch and folder rows), which live in `packages/schema/src/runs.ts` so the app and the MCP tools import the same definitions |
 | `fb.ts` | The injectable runner `Fb = (folder, args, stdin?) => {code, stdout, stderr}` (`shellFb`: `bash .flowbench/bin/fb.sh …`, cwd = folder, 60 s); pure parsers of `fb.sh state` (the WAIT line is `/^WAIT (\S+) (gate\|halt) "(.*)"$/`), `log.md` and wait files; `readDisk` (log, waits, `abandoned`, loop targets, the run's files without fb.sh internals) |
 | `derive.ts` | Pure. `stepRows` (stage order, nested workflows and `<key>.<n>` items indented, timings from log.md, tries from RETRY, gate from GATE; a step with an open WAIT reads `start` with `waiting: true`, the root trigger reads `done` once the run exists), `waitItem` (gate answers with consequences from manifest decisions + LOOP counts; halt = Retry / Abandon…), `mergeItems` (one item per open wait: a re-asked wait whose `since` changed keeps the open item of its key; a re-asked wait the person already answered in the app stays answered by you until log.md shows GATE / HALTED / STEP start for the key after the answer (`answeredHere`, `untakenAnswers`); an open wait gone from disk = answered elsewhere), `deriveRun` (abandoned › End done = done / failed › turn in flight = running or needs-you with an open permission › any open item = needs-you › stopped) |
 | `store.ts` | `<repo>/.flowbench/runs/<rid>.json` (the record: session, items and answers, turn flag; never step status; atomic) and `<rid>.ndjson` (transcript, agent text merged per message) |

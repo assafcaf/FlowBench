@@ -235,7 +235,7 @@ describe('store', () => {
     expect(s.view?.lastEventAt).toBe(line.at);
   });
   it('a summary for the open run updates its view; the title follows', () => {
-    const run: RunView = { ...summary(), steps: [], items: [], files: [] };
+    const run: RunView = { ...summary(), steps: [], lanes: [], items: [], files: [] };
     let s: RunsState = { ...initialRuns(), view: { rid: run.rid, run, lines: [] } };
     s = reduceRuns(s, { type: 'summary', run: summary({ state: 'stopped' }) });
     expect(s.view?.run?.state).toBe('stopped');
@@ -551,7 +551,7 @@ describe('Message the run', () => {
     expect(atWork({ lanes: [lane('e-a', 'done'), lane('e-b', 'running')] })).toBe('e-b');
     expect(atWork({ lanes: [lane('e-a', 'waiting')] })).toBe('e-a');
     expect(atWork({ lanes: [lane('e-a', 'running'), lane('e-b', 'running')] })).toBeUndefined();
-    expect(atWork({})).toBeUndefined();
+    expect(atWork({ lanes: [] })).toBeUndefined();
   });
   it('the Talk to picker round-trips its targets', () => {
     expect(parseTarget('talk:new')).toEqual({ k: 'talk' });

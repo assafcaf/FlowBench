@@ -15,38 +15,10 @@
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
-import { parseWorkflow, type WorkflowFile } from '@flowbench/schema';
+import { parseWorkflow, type FolderInfo, type Lane, type LaunchPlan, type LaunchStep, type NeedsItem, type StepRow, type RunState, type RunSummary, type RunView, type TranscriptLine, type WorkflowFile } from '@flowbench/schema';
 import { buildIndex, digestText, entriesOf, type SearchEntry } from '@flowbench/core';
 
-/* ───────── the app's shapes (packages/studio/src/runs/types.ts, the fields used here) ───────── */
-
-type RunState = 'running' | 'needs-you' | 'stopped' | 'done' | 'failed' | 'abandoned';
-interface AnswerOption { id: string; label: string; kind?: string; needsComment?: boolean; consequence?: string }
-interface NeedsItem {
-  id: string; rid: string; kind: 'gate' | 'halt' | 'question' | 'permission'; key?: string; step?: string; asks?: string;
-  question: string; lane?: string; answers: AnswerOption[]; show: Array<{ path: string; name: string }>;
-  tool?: { title: string; kind?: string; detail?: string }; since: string;
-  answered?: { answer: string; label: string; comment?: string; at: string; by: string }; expired?: true;
-}
-interface RunSummary {
-  rid: string; runId: string; folder: string; folderName: string; dir?: string; command: string; workflow: string;
-  branch?: string; state: RunState; current?: string; note?: string; startedAt: string; endedAt?: string; open: number;
-  costUsd?: number; project?: string; workflowId: string; version?: number; title?: string; n?: number;
-  restartOf?: string; restartedAs?: string; continues?: string; continuedAs?: string; match?: { where: string; text: string };
-}
-interface StepRow { key: string; name: string; kind: string; depth: number; status?: string; waiting?: true; startedAt?: string; endedAt?: string; tries?: { k: number; max: number }; gate?: { decision: string; comment?: string }; outputs?: string[]; made?: string[] }
-interface Lane { id: string; key: string; kind: string; who: string; title?: string; now?: string; state: string; result?: string; tally?: { unit: string; done: number; total?: number; failed?: number } }
-interface RunView extends RunSummary { steps: StepRow[]; lanes: Lane[]; items: NeedsItem[]; files: Array<{ path: string; size: number }> }
-interface TranscriptLine { at: string; kind: string; text: string; ok?: boolean; tool?: string; lane?: string; by?: string }
-interface FolderInfo {
-  path: string; name: string; dressed: boolean; git: { repo: boolean; branch?: string; dirty: number; base?: string };
-  harness?: { name: string; version: string }; open?: { rid: string; state: RunState; count: number };
-  commands: Array<{ command: string; workflow: string; workflowName: string; inputs: Array<{ port: string; artifact?: string; path: string; label: string }> }>;
-}
-interface LaunchStep { stage: string; state: string; text: string; fix?: string; output?: string }
-interface CarryRow { key: string; name: string; depth: number; fate: string; why?: string; own?: true; forced?: true }
-interface UpdatePlan { carried: number; startsAt?: string; dirty: number; blocked?: string; rows: CarryRow[] }
-interface LaunchPlan { update?: UpdatePlan; settings?: Array<{ name: string }>; token: string; folder: string; harness: { name: string; version: string; hash: string }; command: string; workflowName: string; inputs: FolderInfo['commands'][number]['inputs']; dress: string; files: Array<{ path: string; action: string }>; commit?: { message: string; branch: string }; steps: LaunchStep[]; ok: boolean }
+/* ───────── the app's shapes: @flowbench/schema's runs types, as the server answers with them ───────── */
 
 /* ───────── the client ───────── */
 

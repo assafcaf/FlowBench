@@ -48,6 +48,27 @@
           "canAsk": true,
           "worktree": false,
           "commit": false,
+          "brief": {
+            "text": "Write the spec for the request. Confirm each behaviour's example with the requester before you finish.\n\nReads:\n- request (request: the request as the person gave it): `.work/runs/{run}/request.md`\n\nWrites:\n- spec (spec: what must change: behaviours, each with a confirmed example): `.work/runs/{run}/spec.md`; template `.flowbench/artifacts/spec.md`\n\nDone when:\n- Every behaviour has an example the requester confirmed",
+            "outputs": [
+              ".work/runs/{run}/spec.md"
+            ],
+            "checks": [
+              {
+                "name": "spec-lint",
+                "script": "spec-lint",
+                "args": [
+                  ".work/runs/{run}/spec.md"
+                ]
+              },
+              {
+                "name": "no-main-push",
+                "script": "no-main-branch",
+                "args": []
+              }
+            ],
+            "params": []
+          },
           "talksTo": []
         },
         "approve-spec": {
@@ -98,6 +119,21 @@
           "canAsk": false,
           "worktree": false,
           "commit": false,
+          "brief": {
+            "text": "Write the plan for the approved spec, then the task list. Use the write-plan skill.\n\nReads:\n- spec (spec: what must change: behaviours, each with a confirmed example): `.work/runs/{run}/spec.md`\n\nWrites:\n- plan (plan: how the spec will be built): `.work/runs/{run}/plan.md`\n- tasks (task-list: one line per task: `- T<n>: <what> (owns: <paths>)`, and no other lines): `.work/runs/{run}/tasks.md`; one item per line matching `^- T[0-9]+:`\n\nDone when:\n- Every behaviour of the spec maps to at least one task",
+            "outputs": [
+              ".work/runs/{run}/plan.md",
+              ".work/runs/{run}/tasks.md"
+            ],
+            "checks": [
+              {
+                "name": "no-main-push",
+                "script": "no-main-branch",
+                "args": []
+              }
+            ],
+            "params": []
+          },
           "talksTo": []
         },
         "build": {
@@ -215,6 +251,20 @@
           "canAsk": false,
           "worktree": false,
           "commit": false,
+          "brief": {
+            "text": "Write failing tests for every behaviour in the plan and list them in the test suite. If the owners need to know something the tests do not say (how to run them, a fixture they share), leave them a note.\n\nReads:\n- plan (plan: how the spec will be built): `.work/runs/{run}/plan.md`\n\nWrites:\n- tests (test-suite: the tests written for the plan, one path per line): `.work/runs/{run}/tests.md`\n- note (note: a question or remark from one agent to another): `.work/runs/{run}/notes/write-tests-1.md`; only when there is something to say\n\nDone when:\n- Each task has at least one test that fails before the change",
+            "outputs": [
+              ".work/runs/{run}/tests.md"
+            ],
+            "checks": [
+              {
+                "name": "no-main-push",
+                "script": "no-main-branch",
+                "args": []
+              }
+            ],
+            "params": []
+          },
           "talksTo": []
         },
         "implement": {
@@ -233,6 +283,24 @@
             "match": "^- T[0-9]+:",
             "max": 3,
             "first": false
+          },
+          "brief": {
+            "text": "Implement the one task you were given. Run the tests (`{param:test_command}`) before you report.\n\nReads:\n- notes (note: a question or remark from one agent to another), if there: `.work/runs/{run}/notes/write-tests-1.md`\n\nWrites:\n- change (diff: the code change of one task): `.work/runs/{run}/changes/{item}.diff`\n\nDone when:\n- The task's tests pass",
+            "outputs": [
+              ".work/runs/{run}/changes/{item}.diff"
+            ],
+            "checks": [
+              {
+                "name": "no-main-push",
+                "script": "no-main-branch",
+                "args": []
+              }
+            ],
+            "params": [
+              {
+                "name": "test_command"
+              }
+            ]
           },
           "talksTo": []
         },

@@ -177,7 +177,7 @@ function repo(): string {
   return d;
 }
 
-/** Remembers each prompt; ends every turn. */
+/** Remembers each prompt; declines every turn (so each agent step halts). */
 function agent(prompts: string[], sessions: string[]) {
   let n = 0;
   const app = agentApp({ name: 'fake-claude' })
@@ -190,7 +190,7 @@ function agent(prompts: string[], sessions: string[]) {
     .onRequest(methods.agent.session.resume, () => ({}))
     .onRequest(methods.agent.session.prompt, async ({ params }) => {
       prompts.push(params.prompt.map((b) => (b.type === 'text' ? b.text : '')).join(''));
-      return { stopReason: 'end_turn' as const };
+      return { stopReason: 'refusal' as const };
     });
   return ((cApp: ClientApp) => {
     const c = cApp.connect(app);
@@ -308,8 +308,8 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     expect(readFileSync(join(nwt, 'tea.ts'), 'utf8')).toBe('export const tea = 1;\n');
     expect(readFileSync(join(nwt, '.claude', 'agents', 'reader.md'), 'utf8')).toContain('You read the note twice.');
     expect(readFileSync(join(oldWt, '.claude', 'agents', 'reader.md'), 'utf8')).not.toContain('twice');
-    // its state: Write note carried done; the engine picked up at Read note (this fake reader never
-    // reports, so it halts there); the old files came along
+    // its state: Write note carried done; the engine picked up at Read note (this fake reader
+    // declines, so it halts there); the old files came along
     const nrun = join(d, '.work', 'runs', n.runId);
     expect(readFileSync(join(nrun, 'steps', 'main.write.status'), 'utf8').trim()).toBe('done');
     expect(readFileSync(join(nrun, 'log.md'), 'utf8')).not.toMatch(/STEP main\.write start/);
@@ -325,7 +325,7 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     expect(() => ref(`refs/pad/spec/${n.runId}-w1-T1`)).toThrow();
     // a fresh session for the step it picks up at, never the carried one
     expect(sessions.length).toBe(2);
-    expect(prompts.filter((p) => p.startsWith(`Run ${n.runId}. Job:`)).map((p) => p.split('\n')[0])).toEqual([expect.stringMatching(/read/)]);
+    expect(prompts.filter((p) => p.includes(n.runId)).map((p) => p.split('\n')[0])).toEqual(['Read the note.']);
     // the summaries link both ways; the view draws the new run with v2's steps
     const v = await runs.view(nrid);
     expect(v.run).toMatchObject({ continues: old, version: 2 });

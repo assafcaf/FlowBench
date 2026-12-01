@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { agent as agentApp, methods, type ClientApp, type ContentBlock } from '@agentclientprotocol/sdk';
 import type { WorkflowFile } from '@flowbench/schema';
 import { afterAll, describe, expect, it } from 'vitest';
-import { agentOf, configStore, createLauncher, createRunManager, realPath, STEER_WORDS, type RunEvent } from '../src/index.js';
+import { agentOf, configStore, createLauncher, createRunManager, realPath, type RunEvent } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-drive-')));
 afterAll(() => {
@@ -90,7 +90,8 @@ function fakeAgent() {
     resumed: [] as string[],
     prompts: [] as Array<{ session: string; text: string }>,
     steered: [] as string[],
-    turns: [] as Array<(t: Turn) => Promise<void>>,
+    /** A scripted turn; it may end with another stop reason than end_turn. */
+    turns: [] as Array<(t: Turn) => Promise<void | 'refusal'>>,
     connect: undefined as never,
   };
   const cwdOf = new Map<string, string>();
@@ -114,6 +115,7 @@ function fakeAgent() {
       return {};
     })
     .onRequest(methods.agent.session.prompt, async ({ params, client }) => {
+      let stop: 'end_turn' | 'refusal' = 'end_turn';
       const text = (params.prompt as ContentBlock[]).map((b) => (b.type === 'text' ? b.text : '')).join('');
       self.prompts.push({ session: params.sessionId, text });
       const sessionId = params.sessionId;
@@ -123,9 +125,8 @@ function fakeAgent() {
         say: (s) => client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: s } } }),
         update: (u) => client.notify(methods.client.session.update, { sessionId, update: u as never }),
         write: (path, body) => {
-          // as an agent reads its prompt: a run file goes to the run folder the prompt names
-          const first = self.prompts.find((p) => p.session === sessionId)!.text;
-          const runDir = first.match(/in the repo's main checkout, at (.+?)\. Use that folder/)?.[1];
+          // as an agent reads its brief: a run file is where the brief names it (absolute)
+          const runDir = runDirOf(self.prompts.find((p) => p.session === sessionId)!.text);
           const m = path.match(/^\.work\/runs\/[^/]+\/(.+)$/);
           const f = runDir && m ? join(runDir, m[1]!) : join(cwdOf.get(sessionId)!, path);
           mkdirSync(join(f, '..'), { recursive: true });
@@ -135,12 +136,20 @@ function fakeAgent() {
       running++;
       try {
         const b = self.turns.shift();
-        if (b) await b(t);
-        else await t.say('Done.\nREPORT writer DONE');
+        if (b) stop = (await b(t)) ?? 'end_turn';
+        else {
+          // does its job: writes every file its brief says it writes
+          const first = self.prompts.find((p) => p.session === sessionId)!.text;
+          for (const f of writesOf(first)) {
+            mkdirSync(join(f, '..'), { recursive: true });
+            writeFileSync(f, 'Done.\n');
+          }
+          await t.say('Done.');
+        }
       } finally {
         running--;
       }
-      return { stopReason: 'end_turn' as const };
+      return { stopReason: stop };
     });
   self.connect = ((cApp: ClientApp) => {
     const c = cApp.connect(app);
@@ -149,7 +158,11 @@ function fakeAgent() {
   return self;
 }
 
-const runIdOf = (prompt: string) => prompt.match(/Run (\S+)\./)![1]!;
+/** The run folder a brief names (absolute), and its run id. */
+const runDirOf = (prompt: string) => prompt.match(/`([^`\n]*[\\/]\.work[\\/]runs[\\/][^\\/`]+)[\\/]/)?.[1];
+const runIdOf = (prompt: string) => runDirOf(prompt)!.split(/[\\/]/).pop()!;
+/** The files a brief says the step writes. */
+const writesOf = (prompt: string) => (prompt.split('Writes:\n')[1] ?? '').split('\n\n')[0]!.split('\n').map((l) => l.match(/`([^`]+)`/)?.[1]).filter((x): x is string => !!x);
 /** Polls until f holds. fb.sh is slow on Windows CI (a bash start per call), so the budget is wide
  *  and polls (and the run's own refresh) are sparse; on a miss it says what the run shows. */
 let shown: () => Promise<unknown> = async () => undefined;
@@ -185,13 +198,13 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     const ag = fakeAgent();
     const writeNote = (body: string) => async (t: Turn) => {
       t.write(`.work/runs/${runIdOf(ag.prompts.find((p) => p.session === t.session)!.text)}/note.md`, body);
-      await t.say('Wrote it.\nREPORT writer DONE');
+      await t.say('Wrote it.');
     };
     ag.turns.push(async (t) => {
       // what its harness sends on its own: a thought and a plan, kept as they came
       await t.update({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'The tone decides the words.' } });
       await t.update({ sessionUpdate: 'plan', entries: [{ content: 'Ask the tone', status: 'in_progress', priority: 'high' }, { content: 'Write the note', status: 'pending', priority: 'high' }] });
-      await t.say('One thing first.\nREPORT writer ASK Warm or formal?');
+      await t.say('One thing first.\n\nWarm or formal?');
     }, writeNote('Tea is warm. Drink it.\n'));
     const { runs, rid, folder } = await launch(ag);
 
@@ -206,10 +219,12 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     // one session per agent step, started as that agent (its own role, tools and model)
     expect(ag.sessions).toHaveLength(1);
     expect(ag.sessions[0]!.meta).toMatchObject({ claudeCode: { options: { agent: expect.stringContaining('writer') } } });
-    expect(ag.prompts[0]!.text).toContain('Job:');
-    // it works in the run's worktree; its run files are in the main checkout, and its prompt says where
+    // its first message is the workflow's words only: the task, the files, nothing about how it runs
+    expect(ag.prompts[0]!.text).toMatch(/^Write a two-sentence note about the request\./);
+    expect(ag.prompts[0]!.text).not.toMatch(/REPORT|fb\.sh|FlowBench|Job:/);
+    // it works in the run's worktree; its run files are in the main checkout, named where they are
     expect(ag.sessions[0]!.cwd).toContain(join('.work', 'run-wt'));
-    expect(ag.prompts[0]!.text).toContain(`in the repo's main checkout, at ${join(folder, '.work', 'runs', runIdOf(ag.prompts[0]!.text))}.`);
+    expect(ag.prompts[0]!.text).toContain(`${join(folder, '.work', 'runs', runIdOf(ag.prompts[0]!.text))}/note.md`);
 
     await runs.answer(rid, q.id, 'reply', 'Warm');
     await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
@@ -227,8 +242,9 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     await until(async () => (await runs.view(rid)).run.items.filter((i) => i.kind === 'gate' && !i.answered).length === 1 && ag.prompts.length === 3);
     // (a gate asked again within the same second is a new card, not the answered one)
     expect(ag.sessions).toHaveLength(2);
-    // the new try is told so; the reviewer's words wait in the loop's feedback, as its job file says
-    expect(ag.prompts[2]!.text).toContain('Retry 1/2 · loop main.c4');
+    // the new try gets its brief and the reviewer's words as written, nothing about loops or tries
+    expect(ag.prompts[2]!.text).toMatch(/\n\nShorter, please$/);
+    expect(ag.prompts[2]!.text).not.toMatch(/Retry|loop/);
     const runId = runIdOf(ag.prompts[2]!.text);
     expect(readFileSync(join(folder, '.work', 'runs', runId, 'loops', 'main.c4.feedback'), 'utf8')).toContain('Shorter, please');
 
@@ -249,7 +265,7 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     const ag = fakeAgent();
     const writeNote = async (t: Turn) => {
       t.write(`.work/runs/${runIdOf(ag.prompts.find((p) => p.session === t.session)!.text)}/note.md`, 'Tea.\n');
-      await t.say('REPORT writer DONE');
+      await t.say('Wrote it.');
     };
     ag.turns.push(writeNote, writeNote);
     const { runs, rid, folder } = await launch(ag);
@@ -275,13 +291,14 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     ag.turns.push(async (t) => {
       await new Promise<void>((r) => (release = r));
       t.write(`.work/runs/${runIdOf(t.text)}/note.md`, 'Tea.\n');
-      await t.say('REPORT writer DONE');
+      await t.say('Wrote it.');
     });
     const { runs, rid } = await launch(ag);
     await until(async () => (await runs.view(rid)).run.answersNow === true);
     // to the run: the one agent that works takes it, at once, while it works
     expect(await runs.message(rid, 'why tea?')).toBe('delivered');
-    expect(ag.steered).toEqual([STEER_WORDS('why tea?')]);
+    // the person's words as typed, nothing around them
+    expect(ag.steered).toEqual(['why tea?']);
     let v = await runs.view(rid);
     expect(v.lines.find((l) => l.kind === 'you' && l.text === 'why tea?')).toMatchObject({ lane: 'e-main.write' });
     release();
@@ -301,22 +318,24 @@ describe('the platform walks the run', { timeout: 300_000 }, () => {
     expect(v.run.state).toBe('needs-you');
   });
 
-  it('an agent that gives up halts the run on its step; Retry runs it again in its session', async () => {
+  it('an agent that declines halts the run on its step; Retry with a note sends the note as typed into its session', async () => {
     const ag = fakeAgent();
-    ag.turns.push(async (t) => t.say('REPORT writer BLOCKED The request is empty'));
+    ag.turns.push(async (t) => {
+      await t.say('The request is empty.');
+      return 'refusal';
+    });
     const { runs, rid } = await launch(ag);
     await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'halt' && !i.answered));
     const h = (await runs.view(rid)).run.items.find((i) => i.kind === 'halt')!;
     expect(h.key).toBe('main.write');
-    expect((await runs.view(rid)).run.note).toContain('The request is empty');
+    expect((await runs.view(rid)).run.note).toContain('writer declined to go on');
     ag.turns.push(async (t) => {
       t.write(`.work/runs/${runIdOf(ag.prompts[0]!.text)}/note.md`, 'Tea.\n');
-      await t.say('REPORT writer DONE');
+      await t.say('Wrote it.');
     });
     await runs.answer(rid, h.id, 'retry', 'It is about tea');
     await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
-    expect(ag.prompts[1]!.session).toBe('s1');
-    expect(ag.prompts[1]!.text).toContain('It is about tea');
+    expect(ag.prompts[1]).toEqual({ session: 's1', text: 'It is about tea' });
     await runs.idle();
   });
 });

@@ -10,7 +10,7 @@
  * - files.ts: a run's files.
  */
 import { createTalks } from './talks.js';
-import { AGENT_INSTRUCTIONS, RUN_FILES, STEER_WORDS, voiceOf } from './agent-turn.js';
+import { voiceOf } from './agent-turn.js';
 import { branchInLog, hash6, INTERRUPTED, lockHarness, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, paramsFor, preflightArgs, ridOf, RunError, type LaunchMeta, type RecentStore, type RepoStore, type RunManagerOptions } from './common.js';
 import { isOpen } from './derive.js';
 import { attemptOf, dirOf, listFolder, listNow, MAX_FILE, MAX_LIST, runFile, runManifest, runWorktree, withMade } from './files.js';
@@ -21,7 +21,7 @@ import { createEngineDriver, keyOfLane } from './walk.js';
 import type { FolderInfo, RunEvent, RunRecord, Talk, TranscriptLine, RunView } from './types.js';
 
 export type { FolderInfo, LaunchMeta, RecentStore, RepoStore, RunManagerOptions };
-export { AGENT_INSTRUCTIONS, attemptOf, branchInLog, dirOf, hash6, INTERRUPTED, listFolder, listNow, lockHarness, MAX_FILE, MAX_LIST, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, paramsFor, preflightArgs, ridOf, RUN_FILES, RunError, runManifest, runWorktree, STEER_WORDS, withMade };
+export { attemptOf, branchInLog, dirOf, hash6, INTERRUPTED, listFolder, listNow, lockHarness, MAX_FILE, MAX_LIST, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, paramsFor, preflightArgs, ridOf, RunError, runManifest, runWorktree, withMade };
 
 export function createRunManager(o: RunManagerOptions) {
   const ctx = createRunCtx(o);

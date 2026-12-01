@@ -19,6 +19,33 @@ const planOf = (src: unknown): RunPlan => {
   return r.plan;
 };
 
+/** Words of the platform's own run protocol: none may reach an agent the engine runs. */
+const PROTOCOL = /REPORT|fb\.sh|\.flowbench\/bin|How you are run|job file|state key|FlowBench/;
+
+describe('no words of our own (docs/engine.md)', () => {
+  it('an agent step\'s brief is the workflow\'s words: task, files, done-when, no protocol', () => {
+    const p = planOf(SRC);
+    const agents = Object.values(p.workflows).flatMap((w) => Object.values(w.steps)).filter((s) => s.kind === 'agent');
+    expect(agents.length).toBeGreaterThan(2);
+    for (const s of agents) {
+      expect(s.brief.text).not.toMatch(PROTOCOL);
+      expect(s.brief.outputs.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('the engine\'s agent files carry the definition only; the dressed ones keep the terminal protocol', () => {
+    const files = (engine: boolean) => {
+      const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(engine ? { engine: true } : {}) });
+      if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+      return r.tree!.files.filter((f) => /^payload\/claude\/agents\/(?!.*workflow-runner)/.test(f.path));
+    };
+    const engine = files(true);
+    expect(engine.length).toBeGreaterThan(2);
+    for (const f of engine) expect(f.content).not.toMatch(PROTOCOL);
+    expect(files(false).some((f) => /How you are run/.test(f.content))).toBe(true);
+  });
+});
+
 describe('runPlan', () => {
   it('matches the golden for the pad-like fixture', () => {
     const text = `${JSON.stringify(planOf(SRC), null, 2)}\n`;

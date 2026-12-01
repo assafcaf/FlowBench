@@ -20,6 +20,10 @@ export interface FakeDrive {
   /** Halts, as the engine records them for Retry. */
   halts: Array<{ key: string; loop?: string; inst?: string }>;
   notices: string[];
+  /** Instances that began afresh, in order. */
+  begun: string[];
+  /** How each instance's lane ended. */
+  settled: Map<string, { state: string; result: string }>;
   /** Questions put on a card: key → question. */
   questions: Map<string, string>;
   /** Answer a gate the way fb.sh gate does. */
@@ -34,6 +38,8 @@ export interface FakeOptions {
   agent?: (c: AgentCall, f: FakeDrive) => AgentEnd | Promise<AgentEnd>;
   /** A script or check: true passes, false fails (default: passes). */
   script?: (args: string[], opts: FbOptions | undefined, f: FakeDrive) => boolean | FbResult | Promise<boolean | FbResult>;
+  /** The outputs an instance has not written (default: none missing). */
+  missing?: (key: string, paths: string[], f: FakeDrive) => string[];
   /** The branch integrate fails on (default: none). */
   integrate?: (branches: string[]) => string | undefined;
   /** State the run already has (a resume). */
@@ -41,7 +47,8 @@ export interface FakeOptions {
 }
 
 export const RUN = 'r1';
-export const done = (rest = ''): AgentEnd => ({ report: { word: 'DONE', rest }, text: `REPORT x DONE ${rest}` });
+/** A turn that ended on its own (end_turn) with these words. */
+export const done = (text = 'Done.'): AgentEnd => ({ text, last: text, stopReason: 'end_turn' });
 
 export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}): FakeDrive {
   const state: FbState = { steps: {}, gates: {}, loops: {}, retries: [], waits: [], ...o.state };
@@ -51,6 +58,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
   const branches = new Map<string, string>();
   const targets = new Map<string, string>();
   const tries = new Map<string, number>();
+  const feedbacks = new Map<string, string>();
   const never = <T>() => new Promise<T>(() => undefined);
   const ok = (stdout = ''): FbResult => ({ code: 0, stdout, stderr: '' });
   const clear = (k: string) => {
@@ -65,6 +73,8 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     fbCalls: [],
     halts: [],
     notices: [],
+    begun: [],
+    settled: new Map(),
     questions: new Map(),
     abort,
     answerGate(key, decision, comment) {
@@ -99,9 +109,15 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
         state.retries = state.retries.filter((r) => r.loop !== key);
         state.retries.push({ loop: key!, k, max });
         if (resets[0]) targets.set(key!, resets[0]);
+        const fi = rest.findIndex((x) => x === '--feedback');
+        if (fi >= 0) feedbacks.set(key!, rest[fi + 1]!);
         for (const r of resets) clear(r);
         return ok(`ATTEMPT ${k}/${max}\n`);
       }
+      case 'config':
+        return ok(`<${args[1]}>\n`);
+      case 'feedback':
+        return ok(feedbacks.get(key!) ?? '');
       case 'wait':
         state.steps[key!] ??= 'start';
         return ok();
@@ -166,6 +182,11 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     notice: (t) => void f.notices.push(t),
     branchOf: (key) => branches.get(key),
     setBranch: (key, b) => void branches.set(key, b),
+    runFiles: `.work/runs/${RUN}`,
+    begin: (key) => void f.begun.push(key),
+    missing: (key, paths) => (o.missing ? o.missing(key, paths, f) : []),
+    commit: (key) => (key.includes('wt') ? undefined : `fb/${key}`),
+    settle: (key, st, result) => void f.settled.set(key, { state: st, result }),
   };
   return f;
 }

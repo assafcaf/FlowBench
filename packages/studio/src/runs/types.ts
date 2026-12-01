@@ -61,8 +61,10 @@ export interface EngineAgent {
   agent: string;
   step: string;
   item?: string;
-  /** The first message of its session (its job), sent again if a lost session must start over. */
+  /** The first message of its session (its brief), sent again if a lost session must start over. */
   prompt?: string;
+  /** When this try began (ISO): an output counts as this step's only when written since. */
+  since?: string;
   sessionId?: string;
   sessionKey?: { agent: string; model?: string; cwd: string; instructions: string };
   cwd?: string;                // its own worktree, when it works in one

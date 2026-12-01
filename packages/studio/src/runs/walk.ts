@@ -7,7 +7,7 @@ import { existsSync } from 'node:fs';
 import { runPlan, resolveTargets } from '@flowbench/core';
 import type { AgentSpec } from '../agents.js';
 import { agentOf } from '../agents.js';
-import { runAgent, STEER_WORDS, voiceOf } from './agent-turn.js';
+import { runAgent, voiceOf } from './agent-turn.js';
 import { fbMessage, NEEDS_CLAUDE, RunError } from './common.js';
 import { isOpen } from './derive.js';
 import { drive } from './drive.js';
@@ -198,7 +198,7 @@ export function createEngineDriver(ctx: RunCtx) {
     if (steer && nowArg !== true) {
       let took: 'injected' | 'idle' | 'unknown';
       try {
-        took = await steer(STEER_WORDS(text));
+        took = await steer(text); // the person's words as typed, nothing around them
       } catch {
         // it may have reached the agent before the error: never send it twice, say so instead
         took = 'unknown';

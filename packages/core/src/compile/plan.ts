@@ -10,6 +10,7 @@
  */
 import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf } from '../graph/index.js';
+import { briefOf, type PlanBrief } from './brief.js';
 import { jobPath } from './jobs.js';
 import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
 import { MERGE_TRIES, keyOf } from './fbsh.js';
@@ -75,7 +76,9 @@ export interface PlanAgent extends PlanBase {
   /** Commit the run checkout before it starts (worktrees start from the last commit). */
   commit: boolean;
   items?: PlanItems;
-  /** Another agent step starts it (its job file says how): the engine never starts it. */
+  /** What the engine sends it and how it knows the step is done: the workflow's own words only (brief.ts). */
+  brief: PlanBrief;
+  /** An agent step that dispatches it (a terminal orchestrator's agent starts it); the engine starts it itself once that step is done. */
   startedBy?: Slug;
   /** Steps it talks to while both run (live messages, peers). */
   talksTo: Slug[];
@@ -219,6 +222,7 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
     worktree: m.inWorktree(s),
     commit: m.startsWorktree(wf, s),
     ...(items ? { items } : {}),
+    brief: briefOf(m, info, s),
     ...(by ? { startedBy: by.id } : {}),
     talksTo: m.liveWith(wf, s.id),
   };

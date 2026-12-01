@@ -13,13 +13,24 @@ export const ORCHESTRATOR = 'the orchestrator';
 const wfOf = (m: Manifest, id: string): ManifestWorkflow | undefined => m.workflows.find((w) => w.id === id);
 
 /** The step a state key names: `<wf>.<id>` or `<wf>.<id>.<n>`. */
-export function stepOf(m: Manifest, key: string): { wf?: ManifestWorkflow; id: string; name: string; item?: number } {
-  const [wfId = '', id = '', n] = key.split('.');
-  const wf = wfOf(m, wfId);
-  const s = wf?.steps.find((x) => x.id === id);
+export function stepOf(m: Manifest, key: string): { wf?: ManifestWorkflow; id: string; name: string; item?: number; copy?: string } {
+  const parts = key.split('.');
+  const wf = wfOf(m, parts[0] ?? '');
+  const find = (id: string | undefined) => (id === undefined ? undefined : wf?.steps.find((x) => x.id === id));
+  // `<workflow>.<step>[.<item>]`, or a copy's `<workflow>.<copy>.<step>[.<item>]` (drive.ts `scoped`)
+  let at = 1;
+  let copy: string | undefined;
+  if (!find(parts[1])) for (let i = 2; i < parts.length; i++) if (find(parts[i])) {
+    copy = parts.slice(1, i).join('.');
+    at = i;
+    break;
+  }
+  const id = parts[at] ?? '';
+  const s = find(id);
+  const n = parts[at + 1];
   const item = n !== undefined && /^\d+$/.test(n) ? Number(n) : undefined;
-  const name = s ? (item !== undefined ? `${s.name} · ${item}` : s.name) : key;
-  return { ...(wf ? { wf } : {}), id, name, ...(item !== undefined ? { item } : {}) };
+  const name = s ? `${s.name}${copy !== undefined ? ` (copy ${copy})` : ''}${item !== undefined ? ` · ${item}` : ''}` : key;
+  return { ...(wf ? { wf } : {}), id, name, ...(item !== undefined ? { item } : {}), ...(copy !== undefined ? { copy } : {}) };
 }
 
 /** One row per step in stage order, nested workflows and dispatched items indented under theirs.

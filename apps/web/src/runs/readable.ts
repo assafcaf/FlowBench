@@ -347,6 +347,8 @@ export function story(lines: TranscriptLine[], steps: Steps): Section[] {
         if (!m) continue;
         if (f.verb === 'step') {
           const k = a === 'start' ? sectionKey(key) : undefined;
+          // a gate's wait opened its section already (the engine marks the start after asking)
+          if (k && k === sec.key && sec.entries.some((e) => e.t === 'gate')) continue;
           if (k) {
             sec = { key: k, at: line.at, entries: [] };
             sections.push(sec);

@@ -97,7 +97,7 @@ describe('engine walk (in-memory fb.sh)', () => {
     // the first run, then three tries
     expect(runs).toBe(4);
     expect(f.calls.filter((c) => c.key === 'build.implement.1')).toHaveLength(4);
-    expect(f.state.halted).toMatchObject({ key: 'build.run-tests', reason: 'sent back 3 times' });
+    expect(f.state.halted).toMatchObject({ key: 'build.run-tests', reason: 'Sent back 3 times; no tries left' });
     expect(f.halts.at(-1)).toMatchObject({ key: 'build.run-tests', loop: 'build.n7' });
     // each try writes its report to a new path
     const paths = f.fbCalls.filter((c) => c.args[0] === 'check').map((c) => c.args.at(-1));
@@ -123,6 +123,29 @@ describe('engine walk (in-memory fb.sh)', () => {
     expect(await drive(f.io)).toEqual({ k: 'waiting' });
     const spec = f.calls.filter((c) => c.key === 'ship.spec');
     expect(spec[1]).toMatchObject({ fresh: false, say: 'Admins only' });
+  });
+
+  it('an agent that wrote its outputs but ends on a question asks the person when its step may ask; otherwise its step is done', async () => {
+    const q = 'I wrote the spec. Should admins see the audit log too?';
+    let asked = 0;
+    const f = make({
+      agent: (c, x) => {
+        if (c.key === 'ship.spec' && !asked++) return done(q);
+        if (c.key === 'ship.plan') return done('Plan written. Want me to split task 2?');
+        return working(c, x);
+      },
+    });
+    expect(await drive(f.io)).toEqual({ k: 'waiting' });
+    expect(f.questions.get('ship.spec')).toBe(q);
+    f.answerAsk('ship.spec', 'Yes, admins too.');
+    await drive(f.io);
+    expect(f.calls.filter((c) => c.key === 'ship.spec')[1]).toMatchObject({ fresh: false, say: 'Yes, admins too.' });
+    // the plan's step may not ask: its question does not stop the run
+    f.answerGate('ship.approve-spec', 'approve');
+    await drive(f.io);
+    expect(f.calls.some((c) => c.key === 'ship.plan')).toBe(true);
+    expect(f.questions.has('ship.plan')).toBe(false);
+    expect(f.calls.some((c) => c.key.startsWith('build.'))).toBe(true);
   });
 
   it('a refusal halts the run on its step, and the halt names the instance for Retry', async () => {

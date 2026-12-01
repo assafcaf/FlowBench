@@ -434,7 +434,7 @@ async function takeLoop(io: DriveIO, loop: PlanLoop, feedback: string[], haltKey
     return { k: 'again' };
   }
   if (/^EXHAUSTED/.test(line)) {
-    if (loop.exhausted === 'halt') return halt(io, haltKey, `sent back ${loop.max} times`, { loop });
+    if (loop.exhausted === 'halt') return halt(io, haltKey, `Sent back ${loop.max === 1 ? 'once' : loop.max === 2 ? 'twice' : `${loop.max} times`}; no tries left`, { loop });
     return { k: 'jump', to: loop.exhausted };
   }
   return halt(io, haltKey, lastLine(r.stderr) || `fb.sh attempt ${loop.key} failed`);
@@ -627,7 +627,8 @@ export const CHECK_TRIES = 2;
  *
  * A turn that ends (`end_turn`) with every output written and every check passed is done. One
  * that ends with outputs missing goes to the person: as its question when it asked one, else as
- * "it ended without writing …"; their reply goes into the same session. A refusal, a turn limit
+ * "it ended without writing …"; their reply goes into the same session. One that wrote them but
+ * ends on a question goes to the person too when its step may ask (`canAsk`). A refusal, a turn limit
  * or a harness error halts the step. A single step's done is recorded by its step; an item's here
  * (with its branch, for integrate).
  */
@@ -638,7 +639,10 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
   if (key !== s.key && status !== 'start') await step(io, key, 'start');
   const who = item !== undefined && key !== s.key ? `${s.agent} · ${key.split('.').pop()}` : s.agent;
   /** Wait for the answer to the question on its card; undefined = the walk ends here. */
-  const answer = async (q: string): Promise<string | undefined> => pause.wait(io.ask(key, who, s.name, q), () => io.unwait(key));
+  // a copy's step says which copy (`<workflow>.<copy>.<step>`), so three copies' questions are told apart
+  const parts = s.key.split('.');
+  const name = parts.length > 2 ? `${s.name} (copy ${parts.slice(1, -1).join('.')})` : s.name;
+  const answer = async (q: string): Promise<string | undefined> => pause.wait(io.ask(key, who, name, q), () => io.unwait(key));
   const outputs = (s.brief?.outputs ?? []).map((p) => fill(p, io.runId, n));
   const checks = s.brief?.checks ?? [];
   const resume = io.hasSession(key);
@@ -687,6 +691,13 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     if (missing.length) {
       const q = asksSomething(last) ? last : `${who} ended without writing ${missing.map((p) => p.split('/').pop()).join(', ')}.${last ? `\n\n${last}` : ''}`;
       const a = await answer(q);
+      if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
+      say = a;
+      continue;
+    }
+    // every output is there, but it asks the person something and its step may ask: their answer first
+    if (s.canAsk && asksSomething(last)) {
+      const a = await answer(last);
       if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
       say = a;
       continue;

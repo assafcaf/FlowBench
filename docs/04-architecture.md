@@ -11,13 +11,14 @@ npm workspaces, TypeScript strict, ESM, Node >= 20.
 | Path · package | Depends on | Holds / exposes |
 |---|---|---|
 | `packages/schema` · @flowbench/schema | zod | `types.ts` (frozen), `runs.ts` (the runs API shapes), `zod.ts`, generated `workflow.schema.json`; `parseWorkflow(json) → {ok, value} \| {ok:false, diagnostics}` (S0) |
-| `packages/core` · @flowbench/core | schema, @noble/hashes, node-diff3, yaml | **pure** (no fs, process, Date, randomness): `src/{graph,validate,compile,dress,text}`; `validate`, `compile`, `planDress`, `planUndress`, `diffTrees` |
-| `packages/kit` · @flowbench/kit | core (bundled into dress.mjs only) | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`) |
-| `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; the only package that touches disk |
-| `packages/mcp` · @flowbench/mcp | schema, core, kit, cli, @modelcontextprotocol/sdk, zod | stdio MCP server (bin `flowbench-mcp`, esbuild → `dist/server.js`): tools that read, edit, validate, compile-preview and diff a workflow file (§11) |
-| `packages/studio` · @flowbench/studio | mcp, schema, @agentclientprotocol/sdk, @agentclientprotocol/claude-agent-acp, @modelcontextprotocol/sdk, zod | the agent panel's server (§11.3): an ACP client, a connect middleware the web app's Vite dev server loads |
+| `packages/core` · @flowbench/core | schema, @noble/hashes, node-diff3, yaml | **pure** (no fs, process, Date, randomness): `src/{graph,validate,compile,dress,edit,search,text}`; `validate`, `compile`, `planDress`, `planUndress`, `diffTrees`, `diagnosticLine` |
+| `packages/kit` · @flowbench/kit | schema, core | `files/**` (fb.sh, install.sh, uninstall.sh, README parts) + esbuild `bin/dress.mjs` → `KIT: KitFiles` (`src/kit.generated.ts`); `@flowbench/kit/node`: the node fs adapter around core's dress planner (also bundled into dress.mjs), the bash finder and the run engine install |
+| `packages/cli` · @flowbench/cli | schema, core, kit | bin `flowbench validate\|compile\|dress\|undress\|diff`; reads and writes workflow files and harness folders (`loadTree`, `writeTree`); core, schema and web stay off disk, kit (`/node`), mcp and studio use node fs for their own jobs |
+| `packages/mcp` · @flowbench/mcp | schema, core, kit, cli (`loadTree` only), @modelcontextprotocol/sdk, zod | stdio MCP server (bin `flowbench-mcp`, esbuild → `dist/server.js`): tools that read, edit, validate, compile-preview and diff a workflow file (§11) |
+| `packages/studio` · @flowbench/studio | schema, core, kit, mcp, @agentclientprotocol/sdk, @agentclientprotocol/claude-agent-acp, @modelcontextprotocol/sdk, zod | the agent panel's server (§11.3): an ACP client, a connect middleware the web app's Vite dev server loads; the runs server (`src/runs`) |
 | `apps/web` · @flowbench/web | schema, core, kit, @xyflow/react, zustand, fflate | the app; core runs in the browser |
-| `fixtures/` | — | `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
+| `examples/` | — | `pad-like/workflow.json`: the example the app opens with and the MCP `example` tool returns (equal to the fixture for now, tested); `demo/`, `dogfood/` |
+| `fixtures/` | — | test inputs only: `pad-like/{workflow.json, workflow.v2.json, golden/}`, `invalid/<rule>-*.json`, `mock/pad-export.json` |
 | `tests/e2e/` | cli, kit | dress e2e on throwaway git repos; Playwright for the web app |
 
 Core takes the kit as an argument (`CompileOptions.kit`), so core never imports kit and the

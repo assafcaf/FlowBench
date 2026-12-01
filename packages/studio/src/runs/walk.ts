@@ -161,7 +161,7 @@ export function createEngineDriver(ctx: RunCtx) {
     const e = engineOf(r);
     const h = e.halts[key];
     if (h?.loop) {
-      await state(r, ['reset-loop', r.runId, h.loop.key]);
+      await state(r, ['reset-loop', r.runId, h.loop.key, key]);
       const res = await state(r, ['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]);
       line(rid, { ...milestone(['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]), ok: res.code === 0 });
     } else {

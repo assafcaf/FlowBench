@@ -23,6 +23,19 @@ export const DEFINITION = 'definition.json';
 /** Dressed paths that are orchestration text, rendered by the app per turn. */
 const PROTOCOL = ['.claude/skills/', '.claude/agents/', '.flowbench/jobs/', '.agents/', '.codex/', '.pi/'];
 export const isProtocol = (path: string): boolean => PROTOCOL.some((p) => path.startsWith(p));
+/** Files the harness puts a block in (between its markers), the rest being the person's. */
+const BLOCKS = new Set(['CLAUDE.md', 'AGENTS.md']);
+/** A file the app renders over at run time (skip-worktree): its committed text is the dressed one. */
+export const isRendered = (path: string): boolean => isProtocol(path) || BLOCKS.has(path);
+const BLOCK = /<!-- flowbench:begin (\S+) -->[\s\S]*?<!-- flowbench:end \1 -->/;
+
+/** `text` with its harness block replaced by `block` (whose markers name the same harness); unchanged when it has none. */
+export function withBlock(text: string, block: string): string {
+  const name = BLOCK.exec(block)?.[1];
+  if (!name) return text;
+  const re = new RegExp(`<!-- flowbench:begin ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} -->[\\s\\S]*?<!-- flowbench:end ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} -->`);
+  return re.test(text) ? text.replace(re, () => block.trim()) : text;
+}
 
 /** Keep the definition a run starts with, so every turn renders from the same workflow. */
 export function pinDefinition(mainCheckout: string, runId: string, definition: unknown): void {
@@ -87,12 +100,15 @@ export function renderProtocol(mainCheckout: string, checkout: string, runId: st
   const written: string[] = [];
   for (const f of res.tree.files) {
     const rel = targetOf(f.path);
-    if (!rel || !isProtocol(rel)) continue;
+    if (!rel || !isRendered(rel)) continue;
     const abs = join(checkout, rel);
     if (!existsSync(abs) || !tracked(checkout, rel)) continue;
-    if (readFileSync(abs, 'utf8') === f.content) continue;
+    const now = readFileSync(abs, 'utf8');
+    // CLAUDE.md, AGENTS.md: only the harness's block changes; the rest is the person's
+    const text = BLOCKS.has(rel) ? withBlock(now, f.content) : f.content;
+    if (now === text) continue;
     mkdirSync(dirname(abs), { recursive: true });
-    writeFileSync(abs, f.content);
+    writeFileSync(abs, text);
     try {
       execFileSync('git', ['update-index', '--skip-worktree', '--', rel], { cwd: checkout, stdio: 'ignore', windowsHide: true });
     } catch {

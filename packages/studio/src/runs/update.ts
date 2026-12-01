@@ -9,7 +9,7 @@ import type { FileTree, Manifest } from '@flowbench/schema';
 import { planCarry, stepKeyOf, type CarryPlan, type Side } from './carry.js';
 import type { FbState } from './fb.js';
 import { git } from './git.js';
-import { isProtocol } from './protocol.js';
+import { isRendered } from './protocol.js';
 import type { StepStatus } from './types.js';
 
 const STATUSES = new Set(['start', 'done', 'failed', 'rejected', 'blocked', 'skip']);
@@ -65,7 +65,7 @@ export function checkoutSide(dir: string): Side | undefined {
       file: (p) => {
         // the app renders its own text over the orchestration files at run time (skip-worktree):
         // the harness the run was dressed with is the committed one
-        if (isProtocol(p)) {
+        if (isRendered(p)) {
           const r = git(dir, ['show', `HEAD:${p}`]);
           if (r.code === 0) return r.stdout;
         }

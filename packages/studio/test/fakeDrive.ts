@@ -156,6 +156,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     state: async () => structuredClone(state),
     loopTarget: (loop) => targets.get(loop),
     read: (p) => f.files.get(p),
+    write: (p, text) => void f.files.set(p, text),
     copy: (from, to) => {
       const t = f.files.get(from);
       if (t !== undefined) f.files.set(to, t);

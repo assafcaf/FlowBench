@@ -46,7 +46,9 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   const at = now();
   if (!lane || c.fresh) {
     if (lane) x.lanes.splice(x.lanes.indexOf(lane), 1);
-    lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(c.item !== undefined ? { title: askedLine(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
+    // an agent of a copy of a nested workflow (`<wf>.<copy>.<step>`): the run page shows it in that copy
+    const copy = /^[\w-]+\.(\d+(?:-\d+)*)\.[\w.-]+$/.exec(c.key)?.[1];
+    lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(copy ? { copy } : {}), ...(c.item !== undefined ? { title: askedLine(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
     x.lanes.push(lane);
     line(rid, { kind: 'tool', text: `${c.agent}: ${c.step}${c.item !== undefined && /\.\d+$/.test(c.key) ? ` · ${c.key.split('.').pop()}` : ''}`, ok: true, tool: 'Agent', opens: a.lane });
   } else {

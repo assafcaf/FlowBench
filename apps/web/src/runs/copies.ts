@@ -59,7 +59,8 @@ export function copyRun<T extends RunView>(run: T, set: CopySet, c: CopyRow): T 
 /** A copy's state, as a block's: what waits on you first, then trouble, then work. */
 export function copyState(c: CopyRow, run: Pick<RunView, 'items' | 'state'>): BlockState {
   const asks = run.items.some((i) => !i.answered && !i.expired && i.key && unscope(i.key, c.id));
-  if (asks || c.steps.some((r) => r.waiting)) return 'needs-you';
+  // a halted step in it (blocked) waits for the person's Retry, whatever the copy's own mark says
+  if (asks || c.steps.some((r) => r.waiting || r.status === 'blocked')) return 'needs-you';
   switch (c.status) {
     case 'done':
       return 'done';

@@ -1,0 +1,52 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": { "name": "copies", "version": "0.1.0", "description": "Exercises copies of a nested workflow: a list fanned out to a nested workflow per item, each with its own check loop, then merged." },
+  "params": [],
+  "library": {
+    "agents": [
+      { "name": "lister", "description": "Lists topics", "system": "You list short topics, one per line.", "model": "haiku", "tools": ["Read", "Write"] },
+      { "name": "writer", "description": "Writes one short note", "system": "You write one short paragraph of plain prose. Nothing else.", "model": "haiku", "tools": ["Read", "Write"] }
+    ],
+    "skills": [], "rules": [],
+    "artifacts": [
+      { "name": "request", "description": "What the person asked for", "format": "markdown", "path": ".work/runs/{run}/request.md" },
+      { "name": "topics", "description": "One line per topic: `- <topic>`", "format": "markdown", "path": ".work/runs/{run}/topics.md", "items": "^- " },
+      { "name": "note", "description": "A short note on one topic", "format": "markdown", "path": ".work/runs/{run}/note.md" },
+      { "name": "report", "description": "Why the note check failed", "format": "markdown", "path": ".work/runs/{run}/reports/{step}-{attempt}.md" }
+    ],
+    "scripts": [
+      { "name": "note-check", "description": "Passes when the note has at least three sentences", "runtime": "bash", "body": "set -euo pipefail\nnote=\"${1:?usage: note-check <note> <report>}\"\nout=\"${2:?usage: note-check <note> <report>}\"\nmkdir -p \"$(dirname \"$out\")\"\nn=\"$(tr -cd '.' <\"$note\" | wc -c)\"\nif [ \"$n\" -ge 3 ]; then exit 0; fi\necho \"$note has $n sentences; it needs at least three\" >\"$out\"\nexit 1\n" }
+    ]
+  },
+  "workflows": [
+    { "id": "main", "name": "Copies", "description": "List topics, write a note per topic in parallel, approve.",
+      "steps": [
+        { "id": "start", "kind": "trigger", "name": "Start", "on": "manual", "command": "copies", "outputs": [ { "name": "request", "artifact": "request" } ] },
+        { "id": "list", "kind": "agent", "name": "List topics", "agent": "lister", "task": "List exactly three short topics for the request.", "inputs": [ { "name": "request", "artifact": "request" } ], "outputs": [ { "name": "topics", "artifact": "topics" } ] },
+        { "id": "each", "kind": "workflow", "name": "Note per topic", "workflow": "one", "inputs": [ { "name": "topics", "artifact": "topics" } ], "outputs": [ { "name": "note", "artifact": "note" } ] },
+        { "id": "ok", "kind": "gate", "name": "Approve notes", "question": "Keep these notes?", "inputs": [ { "name": "note", "artifact": "note" } ] },
+        { "id": "done", "kind": "end", "name": "Done", "result": "success", "inputs": [ { "name": "note", "artifact": "note" } ] }
+      ],
+      "connections": [
+        { "id": "c1", "kind": "handoff", "from": { "step": "start", "port": "request" }, "to": { "step": "list", "port": "request" } },
+        { "id": "c2", "kind": "dispatch", "from": { "step": "list", "port": "topics" }, "to": { "step": "each", "port": "topics" }, "forEach": "topics", "fanOut": 2, "join": "all" },
+        { "id": "c3", "kind": "handoff", "from": { "step": "each", "port": "note" }, "to": { "step": "ok", "port": "note" } },
+        { "id": "c4", "kind": "handoff", "from": { "step": "ok", "port": "approve" }, "to": { "step": "done", "port": "note" } },
+        { "id": "c5", "kind": "loop", "from": { "step": "ok", "port": "reject" }, "to": { "step": "list", "port": "request" }, "maxAttempts": 2 }
+      ] },
+    { "id": "one", "name": "One note", "description": "Write a note on one topic until it has three sentences.",
+      "steps": [
+        { "id": "in", "kind": "trigger", "name": "Topic", "on": "called", "outputs": [ { "name": "topics", "artifact": "topics" } ] },
+        { "id": "write", "kind": "agent", "name": "Write note", "agent": "writer", "task": "Write a short note about your topic.", "inputs": [ { "name": "topics", "artifact": "topics" } ], "outputs": [ { "name": "note", "artifact": "note" } ] },
+        { "id": "check", "kind": "check", "name": "Three sentences?", "script": "note-check", "args": ["{{in.in}}", "{{out.fail}}"] },
+        { "id": "fin", "kind": "end", "name": "Note done", "result": "success", "inputs": [ { "name": "note", "artifact": "note" } ] }
+      ],
+      "connections": [
+        { "id": "d1", "kind": "handoff", "from": { "step": "in", "port": "topics" }, "to": { "step": "write", "port": "topics" } },
+        { "id": "d2", "kind": "handoff", "from": { "step": "write", "port": "note" }, "to": { "step": "check", "port": "in" } },
+        { "id": "d3", "kind": "handoff", "from": { "step": "check", "port": "pass" }, "to": { "step": "fin", "port": "note" } },
+        { "id": "d4", "kind": "loop", "from": { "step": "check", "port": "fail" }, "to": { "step": "write", "port": "topics" }, "maxAttempts": 3 }
+      ] }
+  ],
+  "root": "main"
+}

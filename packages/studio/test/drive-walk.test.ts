@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { RunPlan } from '@flowbench/core';
 import { describe, expect, it } from 'vitest';
+import { runPlan } from '@flowbench/core';
 import { drive, type AgentCall } from '../src/runs/drive.js';
 import { done, fakeDrive, RUN, type FakeDrive, type FakeOptions } from './fakeDrive.js';
 
@@ -182,5 +183,89 @@ describe('engine walk (in-memory fb.sh)', () => {
     expect(await drive(f.io)).toEqual({ k: 'stopped' });
     expect(agentsCalled(f)).toEqual(['ship.spec']);
     expect(f.state.halted).toBeUndefined();
+  });
+});
+
+/* ─────────── copies of a nested workflow: walked by the engine, no runner agent ─────────── */
+
+describe('copies of a nested workflow (engine walk)', () => {
+  // the Build block run once per task: a dispatch connection with forEach
+  const src = JSON.parse(readFileSync(join(ROOT, 'fixtures/pad-like/workflow.json'), 'utf8')) as { workflows: Array<{ id: string; connections: Array<Record<string, unknown>> }> };
+  Object.assign(src.workflows.find((w) => w.id === 'ship')!.connections.find((x) => x.id === 'r6')!, { kind: 'dispatch', forEach: 'tasks', fanOut: 2 });
+  const r = runPlan(src, { jobRoot: '/repo' });
+  if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+  const plan = r.plan;
+  const make2 = (o: FakeOptions = {}) => fakeDrive(plan, 'ship', { agent: working, ...o });
+
+  it('walks each copy itself: keys with the copy id, files in its folder, its item for its agents, then merges', async () => {
+    const f = make2();
+    await drive(f.io);
+    f.answerGate('ship.approve-spec', 'approve');
+    expect(await drive(f.io)).toEqual({ k: 'waiting' });
+    // no runner agent: every session is a step of the workflow, keyed by its copy
+    expect(f.calls.map((c) => c.agent)).not.toContain('workflow-runner');
+    const inCopies = f.calls.filter((c) => c.key.startsWith('build.')).map((c) => c.key).sort();
+    expect(inCopies).toEqual(['build.1.implement.1', 'build.1.write-tests', 'build.2.implement.2', 'build.2.write-tests', 'build.3.implement.3', 'build.3.write-tests']);
+    for (const c of f.calls) expect(c.prompt).not.toMatch(/REPORT|fb\.sh|Skill:|Copy \d|\bRun r1\b/);
+    // a copy's agents are told its item, as an item step is; its files are in its own folder
+    const tests2 = f.calls.find((c) => c.key === 'build.2.write-tests')!.prompt;
+    expect(tests2).toMatch(/\n\nItem 2: - T2: two$/);
+    expect(tests2).toContain(`.work/runs/${RUN}/copies/2/tests.md`);
+    // inside a copy the item list holds only its item: one owner, in its own worktree
+    expect(f.calls.find((c) => c.key === 'build.3.implement.3')!.cwd).toBe('/wt/build.3.implement.3');
+    // each copy marked with its item, done, and the copies' files merged into the block's output
+    expect(f.fbCalls.find((c) => c.args[0] === 'step' && c.args[2] === 'ship.build.2' && c.args[3] === 'start')!.args[4]).toBe('- T2: two');
+    expect(f.state.steps).toMatchObject({ 'ship.build.1': 'done', 'ship.build.2': 'done', 'ship.build.3': 'done', 'build.2.run-tests': 'done', 'ship.build': 'done' });
+    expect(f.fbCalls.find((c) => c.args[0] === 'gather')!.args.slice(2)).toEqual(['tests.md', 'ship.build', 'copies/{n}/tests.md']);
+  });
+
+  it('a copy\'s loop is its own: a failing check sends back that copy only', async () => {
+    let failed = false;
+    const f = make2({
+      script: (args) => {
+        if (args[0] === 'check' && args[2] === 'build.2.run-tests' && !failed) return (failed = true), false;
+        return true;
+      },
+    });
+    await drive(f.io);
+    f.answerGate('ship.approve-spec', 'approve');
+    expect(await drive(f.io)).toEqual({ k: 'waiting' });
+    const owners = f.calls.filter((c) => /^build\.\d\.implement/.test(c.key)).map((c) => c.key);
+    expect(owners.filter((k) => k === 'build.2.implement.2')).toHaveLength(2);
+    expect(owners.filter((k) => k === 'build.1.implement.1')).toHaveLength(1);
+    expect(f.fbCalls.some((c) => c.args[0] === 'attempt' && c.args[2] === 'build.2.n7')).toBe(true);
+  });
+});
+
+describe('copies with their own item and checks (examples/dogfood/copies.workflow.json)', () => {
+  const r = runPlan(JSON.parse(readFileSync(join(ROOT, 'examples/dogfood/copies.workflow.json'), 'utf8')), { jobRoot: '/repo' });
+  if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+  const TOPICS = `.work/runs/${RUN}/topics.md`;
+  const lister = (c: AgentCall, f: FakeDrive) => {
+    if (c.agent === 'lister') f.files.set(TOPICS, '- sand\n- shells\n- waves\n');
+    return done();
+  };
+
+  it('a copy reads its own list (its item alone), its checks get run files where they are, and a failed check loops that copy at once', async () => {
+    let failed = false;
+    const f = fakeDrive(r.plan, 'main', {
+      agent: lister,
+      script: (args) => (args[2] === 'one.2.check' && !failed ? ((failed = true), false) : true),
+    });
+    expect(await drive(f.io)).toEqual({ k: 'waiting' });
+    // its own list, written by the engine, named in place of the parent's
+    expect(f.files.get(`.work/runs/${RUN}/copies/2/topics.md`)).toBe('- shells\n');
+    const w2 = f.calls.find((c) => c.key === 'one.2.write')!.prompt;
+    expect(w2).toContain(`/repo/.work/runs/${RUN}/copies/2/topics.md`);
+    expect(w2).not.toContain(`/repo/.work/runs/${RUN}/topics.md`);
+    expect(w2).toMatch(/\n\nItem 2: - shells$/);
+    // the check runs in the run's worktree: it gets the note and its report where they are
+    const check = f.fbCalls.find((c) => c.args[0] === 'check' && c.args[2] === 'one.1.check')!;
+    expect(check.args.slice(-2)).toEqual([`/repo/.work/runs/${RUN}/copies/1/note.md`, `/repo/.work/runs/${RUN}/copies/1/reports/check-1.md`]);
+    // copy 2 went round its own loop; the feedback is the script's words, never the engine's lines
+    expect(f.calls.filter((c) => c.key === 'one.2.write')).toHaveLength(2);
+    const attempt = f.fbCalls.find((c) => c.args[0] === 'attempt' && c.args[2] === 'one.2.d4')!;
+    expect(attempt.args.join(' ')).not.toMatch(/VERDICT|one\.2\.check exit/);
+    expect(f.state.steps).toMatchObject({ 'main.each.1': 'done', 'main.each.2': 'done', 'main.each.3': 'done', 'main.each': 'done' });
   });
 });

@@ -145,7 +145,9 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
     },
     copy: (from, to) => {
       const text = io.read(from);
-      if (text === undefined) return;
+      if (text !== undefined) io.write(to, text);
+    },
+    write: (to, text) => {
       const base = /^\.work[\\/]runs[\\/]/.test(to) ? r.folder : co;
       mkdirSync(dirname(join(base, to)), { recursive: true });
       writeFileSync(join(base, to), text);

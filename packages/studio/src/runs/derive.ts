@@ -4,6 +4,7 @@
  */
 import { posix } from 'node:path';
 import type { Manifest, ManifestWorkflow } from '@flowbench/schema';
+import { copyKey, wfTree } from './copies.js';
 import { timingOf, type FbState, type LogInfo } from './fb.js';
 import type { AnswerOption, NeedsItem, RunRecord, RunState, StepRow, StepStatus, WaitFile } from './types.js';
 
@@ -80,8 +81,27 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
         .filter((x): x is RegExpMatchArray => !!x)
         .map((x) => Number(x[1]))
         .sort((a, b) => a - b);
-      for (const n of items) out.push(row(`${key}.${n}`, `${s.name} · ${n}`, 'item', depth + 1, outputsOf(s)));
-      if (s.kind === 'workflow' && s.workflow) walk(s.workflow, depth + 1, seen);
+      const copied = wf.connections.some((c) => c.kind === 'dispatch' && c.to.step === s.id);
+      // a copy whose own step halted waits on the person, whatever the copy's own mark says
+      const halted = new Set<string>();
+      if (copied && s.workflow) {
+        const wfs = wfTree(m, s.workflow);
+        for (const [k, v] of Object.entries(fb.steps)) {
+          const c = v === 'blocked' ? copyKey(k, wfs) : undefined;
+          if (c) halted.add(c.copy.split('-')[0]!);
+        }
+      }
+      const parent = out[out.length - 1]!;
+      const rows = items.map((n) => {
+        const r = row(`${key}.${n}`, `${s.name} · ${n}`, 'item', depth + 1, outputsOf(s));
+        return halted.has(String(n)) && r.status !== 'done' ? { ...r, status: 'blocked' as const } : r;
+      });
+      out.push(...rows);
+      // the block itself waits on the person once every copy not done is halted
+      const open = rows.filter((r) => r.status !== 'done');
+      if (open.length && open.every((r) => r.status === 'blocked') && parent.status !== 'done') parent.status = 'blocked';
+      // a block run as copies has no rows of its own inside: each copy's are in its copy (copies.ts)
+      if (s.kind === 'workflow' && s.workflow && !copied) walk(s.workflow, depth + 1, seen);
     }
   };
   walk(workflowId, 0, new Set());

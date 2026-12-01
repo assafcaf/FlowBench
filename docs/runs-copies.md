@@ -1,7 +1,7 @@
 # Copies of a nested workflow on the run page
 
 A workflow block reached by a `dispatch` connection with `forEach` runs its nested workflow once
-per item of a list: one **copy** per item, each followed by its own generated `workflow-runner`
+per item of a list: one **copy** per item. The app's engine walks each copy itself (docs/engine.md); a terminal run still follows each with its own generated `workflow-runner`
 agent. This page says how a run records copies and how the run page and the transcript show them.
 Nothing here names a workflow: the rules hold for any list, any nested shape, any depth and any loop.
 

@@ -704,7 +704,13 @@ cmd_step() {
     *) die "Unknown status \"$status\": use start, done, failed, rejected, blocked or skip." ;;
   esac
   set_status "$dir" "$key" "$status"
-  [ "$status" = "start" ] && [ -f "$dir/halted" ] && clear_halt_wait "$dir" && rm -f "$dir/halted"
+  # a step starting again lifts its own halt (or its items' or its parent's), never one beside it
+  if [ "$status" = "start" ] && [ -f "$dir/halted" ]; then
+    hk="$(head -n 1 "$dir/halted" | cut -f1)"
+    case "$key" in "$hk" | "$hk".*) clear_halt_wait "$dir"; rm -f "$dir/halted" ;; *) case "$hk" in "$key".*) clear_halt_wait "$dir"; rm -f "$dir/halted" ;; esac ;; esac
+  fi
+  # its own halt's card goes too, even when a later halt beside it is the run's latest
+  if [ "$status" = "start" ] && [ "$(env_value "$dir/waits/$key.wait" kind 2>/dev/null)" = halt ]; then rm -f "$dir/waits/$key.wait"; fi
   append_log "$dir" "STEP $key $status${note:+: $note}"
   printf 'STEP %s %s\n' "$key" "$status"
 }
@@ -933,12 +939,18 @@ cmd_next_path() {
 }
 
 cmd_reset_loop() {
-  [ $# -ge 2 ] || die "usage: fb.sh reset-loop <run> <loop>"
-  local dir loop="$2" k
+  [ $# -ge 2 ] || die "usage: fb.sh reset-loop <run> <loop> [<halted key>]"
+  local dir loop="$2" k key="${3:-}"
   dir="$(run_dir "$1")" || exit 2
   need_key "$loop"
+  [ -z "$key" ] || need_key "$key"
   rm -f "$dir/loops/$loop.count"
-  if [ -f "$dir/halted" ]; then
+  if [ -n "$key" ]; then
+    # with the halt it answers: that halt only (others side by side keep theirs)
+    if [ "$(first_line "$dir/steps/$key.status")" = blocked ]; then rm -f "$dir/steps/$key.status"; fi
+    if [ "$(env_value "$dir/waits/$key.wait" kind 2>/dev/null)" = halt ]; then rm -f "$dir/waits/$key.wait"; fi
+    if [ -f "$dir/halted" ] && [ "$(awk -F'\t' 'NR == 1 { print $1 }' "$dir/halted")" = "$key" ]; then rm -f "$dir/halted"; fi
+  elif [ -f "$dir/halted" ]; then
     k="$(awk -F'\t' 'NR == 1 { print $1 }' "$dir/halted")"
     if [ -n "$k" ] && valid_key "$k" && [ "$(first_line "$dir/steps/$k.status")" = blocked ]; then rm -f "$dir/steps/$k.status"; fi
     clear_halt_wait "$dir"

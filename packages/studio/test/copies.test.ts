@@ -137,9 +137,20 @@ describe('copies of a dispatched block', () => {
   it('shows the files each copy wrote in its own folder', () => {
     const [p1] = sets[0]!.passes;
     expect(p1!.copies.map((c) => c.steps.find((r) => r.key === 'one.write')?.outputs)).toEqual([['.work/runs/r1/copies/1/brief.md'], ['.work/runs/r1/copies/2/brief.md']]);
-    // the run's own rows name no copy's file
+    // the run's own rows name no copy's file, and list no row of the copied workflow (it has none of
+    // its own outside its copies: those would read "Not started" though every copy finished)
     const rows = stepRows(M, 'main', stateFromLog(log), log, {}, 'r1');
-    expect(rows.find((r) => r.key === 'one.write')).toBeDefined();
+    expect(rows.find((r) => r.key === 'one.write')).toBeUndefined();
     expect(rows.flatMap((r) => r.outputs ?? []).some((p) => p.includes('copies/'))).toBe(false);
+  });
+  it('shows a copy whose step halted, and the block once every open copy halted, as waiting on you', () => {
+    const halt = { events: [...log.events.slice(0, 14), ev(10, 'HALTED one.2.test: no tries left')] };
+    const rows = stepRows(M, 'main', stateFromLog(halt), halt, {}, 'r1');
+    const st = (key: string) => rows.find((r) => r.key === key)?.status;
+    expect([st('main.build'), st('main.build.1'), st('main.build.2')]).toEqual(['blocked', 'done', 'blocked']);
+    // another copy still works: the block keeps running
+    const busy = { events: [...halt.events, ev(11, 'STEP main.build.3 start'), ev(11, 'STEP one.3.write start')] };
+    const rows2 = stepRows(M, 'main', stateFromLog(busy), busy, {}, 'r1');
+    expect(['main.build', 'main.build.3'].map((k) => rows2.find((r) => r.key === k)?.status)).toEqual(['start', 'start']);
   });
 });

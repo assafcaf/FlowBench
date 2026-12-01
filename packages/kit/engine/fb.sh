@@ -357,14 +357,21 @@ script_names() {
   rm -f "$f"
 }
 
-# A step key is <wf>.<id>, or <wf>.<id>.<n> for an item. A longer key (or one whose third part
-# is not a number) is an agent's own check inside its step, e.g. ship.spec.spec-lint: its status
-# lives under checks/ and `state` prints it as CHECK, so it never reads as a step.
+# A step key is <wf>.<id>, or <wf>.<id>.<n> for an item; in a copy of a nested workflow the copy
+# ids come first (<wf>.<copy>.<id>, <wf>.<copy>.<copy>.<id>…). A key with any other name after the
+# step is an agent's own check inside its step, e.g. ship.spec.spec-lint: its status lives under
+# checks/ and `state` prints it as CHECK, so it never reads as a step.
 is_check_key() {
-  case "$1" in
-    *.*.*.*) return 0 ;;
-    *.*.*) case "${1##*.}" in *[!0-9]*) return 0 ;; esac ;;
-  esac
+  local rest="${1#*.}" tail
+  # a copy of a nested workflow: its copy ids (numbers) come right after the workflow
+  # (<wf>.<copy>[.<copy>].<step>…), so they are not part of the step's own key
+  while [ "$rest" != "${rest#*.}" ]; do
+    case "${rest%%.*}" in ''|*[!0-9]*) break ;; esac
+    rest="${rest#*.}"
+  done
+  case "$rest" in *.*) tail="${rest#*.}" ;; *) return 1 ;; esac
+  # <step>.<n> is an item; any other name after the step is a check of that step
+  case "$tail" in *[!0-9]*) return 0 ;; esac
   return 1
 }
 

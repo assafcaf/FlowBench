@@ -358,7 +358,7 @@ function LaneReport({ lane, lines, now }: { lane: Lane; lines: TranscriptLine[];
           <Markdown text={last} />
         </section>
       ) : (
-        <EmptyState inline icon="chats">{lane.state === 'running' ? 'Nothing said yet.' : 'It said nothing.'}</EmptyState>
+        <EmptyState inline icon="chats">{lane.state === 'running' ? 'Nothing said yet.' : 'No words of its own were recorded for this agent.'}</EmptyState>
       )}
       {did ? (
         <Section title="What it did">

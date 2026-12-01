@@ -17,7 +17,7 @@ import { loadEarlier } from './store';
 import { sendsOnEnter } from './keys';
 import { copyName, defaultVoice, foldDone, holds, kidName, kidsOf, laneCounts, voiceGroups, voiceName, voicesOf, type Voice, type VoiceGroup } from './activity';
 import { cleanText } from './present';
-import { actionsWords, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
+import { actionsWords, errorLine, groupActions, lede, readable, story, taskOf, type Action, type GateRow, type Section, type Tone } from './readable';
 import { agentHint, BLOCK_STATE, between, clock, isFinished, runVoiceName, stepWord } from './words';
 
 type Steps = Array<{ key: string; name: string; kind?: string }>;
@@ -57,6 +57,18 @@ function Ok({ ok }: { ok?: boolean }) {
 /** A line worth reading: an agent's words that are more than the engine's protocol lines. */
 const said = (l: TranscriptLine): boolean => l.kind !== 'text' || !!cleanText(l.text);
 
+/** A failed call's error: the line that says what went wrong; the whole output folded under it. */
+function Err({ text }: { text: string }) {
+  const line = errorLine(text);
+  if (line === text.trim()) return <span className="x-err">{line}</span>;
+  return (
+    <details className="x-err">
+      <summary>{line}</summary>
+      <pre>{text}</pre>
+    </details>
+  );
+}
+
 function Actions({ e }: { e: { at: string; actions: Action[] } }) {
   const [open, setOpen] = useState(false);
   if (e.actions.length === 1) {
@@ -66,7 +78,7 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
         <span className="x-at">{clock(a.line.at)}</span>
         <span className="x-body" title={a.line.text}>
           <Ok ok={a.line.ok} /> {a.text}
-          {a.line.error ? <span className="x-err">{a.line.error}</span> : null}
+          {a.line.error ? <Err text={a.line.error} /> : null}
         </span>
       </li>
     );
@@ -82,10 +94,10 @@ function Actions({ e }: { e: { at: string; actions: Action[] } }) {
         </button>
         {open ? (
           <ol className="x-alist">
-            {e.actions.map((a, i) => (
-              <li key={i} title={a.line.text}>
-                <Ok ok={a.line.ok} /> {a.text}
-                {a.line.error ? <span className="x-err">{a.line.error}</span> : null}
+            {groupActions(e.actions).map((g, i) => (
+              <li key={i} title={g.items.map((a) => a.line.text).join('\n')}>
+                <Ok ok={g.items[0]!.line.ok} /> {g.text}
+                {g.items[0]!.line.error ? <Err text={g.items[0]!.line.error} /> : null}
               </li>
             ))}
           </ol>

@@ -158,6 +158,33 @@ export const marksOf = (line: TranscriptLine, steps: Steps): Milestone[] => call
 /** A path inside an agent's own worktree, from the repo's root: ".claude/worktrees/agent-x/src/a.ts" → "src/a.ts". */
 const unworktree = (s: string) => s.replace(/\\/g, '/').replace(/(?:[A-Za-z]:)?[^\s"']*?\.claude\/worktrees\/[^/\s"']+\/?/g, '').replace(/(^|\s)\.\/(?=\S)/g, '$1');
 
+/** Text saved HTML-escaped by some harnesses ("&amp;&amp;"). */
+const unescape = (s: string): string => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+
+/** A title in words ("Run the unit tests"), not a command: capitalized, no shell marks. */
+const isPhrase = (s: string): boolean => /^[A-Z][a-z]+\s/.test(s) && !/[/\\|&;<>=$`]|\s-{1,2}\w/.test(s);
+
+/** A command's first line, cut at a word near 100 characters; the whole of it stays the line's tooltip. */
+const firstLine = (s: string): string => {
+  const one = s.split(/\r?\n/).find((l) => l.trim())?.trim() ?? s;
+  const more = one !== s.trim();
+  if (one.length <= 100) return more ? `${one} …` : one;
+  const cut = one.slice(0, 99);
+  return `${cut.slice(0, cut.lastIndexOf(' ') > 60 ? cut.lastIndexOf(' ') : 99)}…`;
+};
+
+/** The line of an error that says what went wrong: the last one naming an error, without carets, rules and fences. */
+export function errorLine(err: string): string {
+  const lines = err.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^[~^`\-=_*]+$/.test(l));
+  return lines.filter((l) => /error|exception|failed|fatal|not found|denied|exit \d+/i.test(l)).at(-1) ?? lines.at(-1) ?? err.trim();
+}
+
+/** Titles that name no command ("Terminal", "Bash"): the call reads "Ran a command". */
+const PLAIN = /^(?:terminal|bash|powershell|shell|execute|tool|command)?$/i;
+
+/** A long absolute path to its last two parts ("…/runs/spec.md"); the whole line stays its tooltip. */
+export const shortPaths = (s: string): string => s.replace(/(?:[A-Za-z]:)?\/(?:[^\s"'/]+\/){2,}([^\s"'/]+\/[^\s"'/]+)/g, '…/$1');
+
 /** Words that are not flags or a flag's value: `--timeout 600 lint` → ["lint"]. */
 const plainArgs = (args: string[]) => args.filter((w, i) => !w.startsWith('--') && !(args[i - 1]?.startsWith('--') && /^\d+$/.test(w)));
 
@@ -169,7 +196,9 @@ export function actionOf(line: TranscriptLine): Action {
   // The protocol's own kind of act comes first (any ACP harness sends it); tool names are the fallback.
   const act = line.act ? actOf(line) : undefined;
   if (ran || act === 'run' || tool === 'Bash' || tool === 'PowerShell' || line.kind === 'milestone') {
-    const cmd = ran ? text.slice(ran[0].length) : '';
+    // Harnesses title a shell call with the command itself (in backticks or bare) or with words of their own.
+    const bare = unescape(text.replace(/^`([^`]+)`$/, '$1'));
+    const cmd = ran ? unescape(text.slice(ran[0].length)) : line.kind !== 'milestone' && !PLAIN.test(bare) && !isPhrase(bare) ? bare : '';
     const parts = (line.kind === 'milestone' ? callsOf(line) : shellParts(cmd)).filter((w) => w[0] !== 'cd');
     const fb = parts.map(fbCall).find(Boolean);
     if (fb) {
@@ -177,14 +206,34 @@ export function actionOf(line: TranscriptLine): Action {
       return { line, kind: 'run', text: name };
     }
     const rest = cmd ? unworktree(cmd.replace(/^\s*cd\s+("[^"]*"|'[^']*'|\S+)\s*&&\s*/, '')) : '';
-    return { line, kind: 'run', text: rest ? `Ran ${rest}` : 'Ran a command' };
+    if (rest) return { line, kind: 'run', text: `Ran ${firstLine(shortPaths(rest))}` };
+    const own = line.kind === 'milestone' || PLAIN.test(text) ? '' : shortPaths(unworktree(text));
+    return { line, kind: 'run', text: own || 'Ran a command' };
   }
-  const short = unworktree(text);
+  const short = shortPaths(unworktree(text));
   if (act === 'read' || act === 'edit' || act === 'search') return { line, kind: act, text: short };
   if (/^(Read|View)\b/.test(text) || tool === 'Read') return { line, kind: 'read', text: short };
   if (/^(Edit|Write|Create|Delete|Move)\b/.test(text) || /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool)) return { line, kind: 'edit', text: short };
   if (/^(Grep|Glob|Search|Find|List)\b/.test(text) || /^(Grep|Glob|LS)$/.test(tool)) return { line, kind: 'search', text: short };
   return { line, kind: 'other', text: short };
+}
+
+/**
+ * The calls of a stretch, with neighbours that read or change files and went through merged into one
+ * row ("Read spec.md, tasks.md, plan.md"). Commands and failures keep a row each.
+ */
+export function groupActions(as: Action[]): Array<{ text: string; items: Action[] }> {
+  const out: Array<{ text: string; items: Action[]; kind?: ActionKind }> = [];
+  const target = (a: Action) => a.text.replace(/^\S+\s+/, '').split(/[\\/]/).filter(Boolean).at(-1) ?? a.text;
+  for (const a of as) {
+    const last = out.at(-1);
+    const joins = (a.kind === 'read' || a.kind === 'edit') && a.line.ok !== false && /^\S+\s+\S/.test(a.text);
+    if (joins && last?.kind === a.kind) last.items.push(a);
+    else out.push({ text: a.text, items: [a], ...(joins ? { kind: a.kind } : {}) });
+  }
+  return out.map((g) =>
+    g.items.length < 2 ? { text: g.text, items: g.items } : { text: `${g.kind === 'read' ? 'Read' : 'Changed'} ${g.items.map(target).join(', ')}`, items: g.items },
+  );
 }
 
 /** The lines as a person reads them: words and milestones in view, each stretch of tool calls as one entry. */

@@ -9,7 +9,10 @@ import { LineWriter, yamlField } from '../text/index.js';
 import { nativeDispatcher, type Dispatcher } from './dispatch.js';
 import { entryOf } from './files.js';
 import { itemsText, jobPath } from './jobs.js';
-import { CHECK_FAIL, CHECK_PASS, FB, MERGE_TRIES, O, cell, decap, endDot, escapeRe, forOrchestrator, keyOf, oneLine, paramLine, relRun, COPY_DIR, gathered, type Model, type WfInfo } from './model.js';
+import { CHECK_FAIL, CHECK_PASS, O, type Model, type WfInfo } from './model.js';
+import { FB, MERGE_TRIES, fbc, keyOf, paramLine } from './fbsh.js';
+import { forOrchestrator, relRun, COPY_DIR, gathered } from './paths.js';
+import { cell, code, decap, endDot, escapeRe, oneLine } from '../text/prose.js';
 
 const KIND_WORD: Record<Step['kind'], string> = {
   trigger: 'Trigger',
@@ -52,8 +55,6 @@ export function reportLineOf(m: Model, wf: Slug, s: Step): string {
   }
 }
 
-const code = (s: string) => '`' + s + '`';
-const fbc = (args: string) => code(`fb.sh ${args}`);
 const onePath = (p: string) => code(forOrchestrator(p)) + (p.includes('{item}') ? ' (one per item)' : '');
 const pathsOf = (refs: Array<{ path: string }>) => refs.map((r) => onePath(r.path)).join(', ');
 /** A text inside double quotes on a shell line: `"` and backticks become `'` (a backtick would

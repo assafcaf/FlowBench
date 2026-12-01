@@ -5,7 +5,10 @@ import { MANIFEST_FORMAT } from '@flowbench/schema';
 import { LineWriter, sortKeys, withoutLayout } from '../text/index.js';
 import { Tagged, entryOf, tag, writeJson } from './files.js';
 import { jobPath } from './jobs.js';
-import { BRANCH_ALLOW, FB, FB_ALLOW, HARNESS_DENY, MERGE_ALLOW, O, decap, endDot, oneLine, scriptFile, type Model } from './model.js';
+import { O, type Model } from './model.js';
+import { BRANCH_ALLOW, FB, FB_ALLOW, HARNESS_DENY, MERGE_ALLOW } from './fbsh.js';
+import { scriptFile } from './paths.js';
+import { decap, endDot, oneLine } from '../text/prose.js';
 import { pluginEnv } from '../validate/plugins.js';
 import { commandOf, reportLineOf, rootTriggers, triggerWf } from './skills.js';
 

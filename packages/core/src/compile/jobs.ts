@@ -2,7 +2,10 @@
 import type { AgentStep, Connection, FileEntry, Origin, Param, Slug } from '@flowbench/schema';
 import { LineWriter } from '../text/index.js';
 import { entryOf } from './files.js';
-import { BRANCH_CMD, FB, O, decap, endDot, forAgent, keyOf, oneLine, paramLine, relRun, type Model, type WfInfo } from './model.js';
+import { O, type Model, type WfInfo } from './model.js';
+import { BRANCH_CMD, FB, keyOf, paramLine } from './fbsh.js';
+import { forAgent, relRun } from './paths.js';
+import { decap, endDot, oneLine } from '../text/prose.js';
 
 export const jobPath = (wf: Slug, step: Slug, root = '') => `${root ? root.replace(/\\/g, '/').replace(/\/$/, '') + '/' : ''}.flowbench/jobs/${wf}/${step}.md`;
 

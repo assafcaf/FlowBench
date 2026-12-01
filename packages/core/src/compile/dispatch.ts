@@ -4,8 +4,8 @@
  * SendMessage; `exec` runs `fb.sh dispatch`, which launches the step headless through the
  * target's launcher and prints the step's REPORT line.
  */
-const code = (s: string) => '`' + s + '`';
-const fbc = (args: string) => code(`fb.sh ${args}`);
+import { code } from '../text/prose.js';
+import { fbc } from './fbsh.js';
 
 export interface DispatchOne {
   agent: string;

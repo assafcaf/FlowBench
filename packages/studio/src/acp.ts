@@ -46,6 +46,8 @@ export interface AcpTurn {
   mcpUrl?: string;
   /** More MCP servers for this session (a run step's needs, runs/needs.ts), made once the agent said what it takes; a throw ends the turn with that message. */
   extraServers?: (init: InitializeResponse) => McpServer[];
+  /** Added to the agent process's environment (a run: `agent.runEnv`). */
+  env?: Record<string, string>;
   /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
   sessionMeta?: Record<string, unknown>;
   /** panel (default): flowbench tools and reads inside readDirs are answered here, the rest asks.
@@ -80,9 +82,12 @@ export const STEER_METHOD = '_session/steering';
 /** Whether the agent says it takes a message mid-turn. */
 export const canSteer = (init: InitializeResponse): boolean => (init._meta as { steering?: { supported?: unknown } } | null | undefined)?.steering?.supported === true;
 
+/** The agent process's environment: the server's, with `extra` on top. */
+export const agentEnv = (extra?: Record<string, string>, base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => (extra ? { ...base, ...extra } : base);
+
 /** Start the agent process and wrap its stdio as an ACP stream. */
-export function startAgent(l: AgentLaunch, cwd: string): { proc: ChildProcess; stream: Stream } {
-  const proc = spawn(l.command, l.args, { cwd, shell: l.shell ?? false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: process.env });
+export function startAgent(l: AgentLaunch, cwd: string, env?: Record<string, string>): { proc: ChildProcess; stream: Stream } {
+  const proc = spawn(l.command, l.args, { cwd, shell: l.shell ?? false, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: agentEnv(env) });
   const stream = ndJsonStream(Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(proc.stdout!) as unknown as ReadableStream<Uint8Array>);
   return { proc, stream };
 }
@@ -394,7 +399,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     agentCx = c.agent;
     close = c.close;
   } else {
-    const started = startAgent(launch!, t.cwd);
+    const started = startAgent(launch!, t.cwd, t.env);
     proc = started.proc;
     proc.stderr!.on('data', (d: Buffer) => {
       stderr = (stderr + d.toString('utf8')).slice(-4000);

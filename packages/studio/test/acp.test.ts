@@ -4,7 +4,7 @@
  * by HTTP, and through the stdio bridge for agents that cannot do HTTP.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import example from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
 import { agentOf, BRIDGE, READ_ONLY, claudeMiddleware, configStore, hashOf, mcpServerFor, modelOption, realPath, runTurn, sameKey, savedChats, type StudioEvent } from '../src/index.js';
-import { isHandback, reportInInput } from '../src/acp.js';
+import { agentEnv, isHandback, reportInInput, startAgent } from '../src/acp.js';
 
 const DOC = example as unknown as WorkflowFile;
 const TMP = mkdtempSync(join(tmpdir(), 'fb-acp-'));
@@ -339,5 +339,19 @@ describe('reportInInput', () => {
     expect(isHandback({ title: 'SubagentHandback' })).toBe(true);
     expect(isHandback({ tool: 'Write', title: 'SubagentHandback' })).toBe(false);
     expect(isHandback({ tool: 'Bash' })).toBe(false);
+  });
+});
+
+describe("a run's agent process", () => {
+  it("gets the run's environment on top of the server's, so Claude Code loads none of the account's connectors", async () => {
+    expect(agentOf('claude')!.runEnv).toEqual({ ENABLE_CLAUDEAI_MCP_SERVERS: 'false' });
+    expect(agentEnv(undefined, { A: '1' })).toEqual({ A: '1' });
+    expect(agentEnv({ B: '2' }, { A: '1', B: 'x' })).toEqual({ A: '1', B: '2' });
+    const dir = mkdtempSync(join(tmpdir(), 'fb-env-'));
+    const out = join(dir, 'env.txt');
+    const { proc } = startAgent({ command: process.execPath, args: ['-e', `require('fs').writeFileSync(${JSON.stringify(out)}, String(process.env.ENABLE_CLAUDEAI_MCP_SERVERS))`] }, dir, agentOf('claude')!.runEnv);
+    await new Promise((r) => proc.once('exit', r));
+    expect(readFileSync(out, 'utf8')).toBe('false');
+    rmSync(dir, { recursive: true, force: true });
   });
 });

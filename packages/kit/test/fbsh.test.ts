@@ -843,9 +843,21 @@ describe('review round 2', () => {
     expect(fb(d, 'script', id, 'build.implement.2.no-main-push', 'say', '0', 'ok').last).toBe('SCRIPT OK build.implement.2.no-main-push');
     expect(fb(d, 'check', id, 'build.implement.3', 'say', '0', 'ok').last).toBe('VERDICT PASS build.implement.3');
     fb(d, 'check', id, 'build.run-tests', 'say', '0', 'ok');
+    // a copy's scripts and checks are its steps (copy ids come right after the workflow): a copy that
+    // starts again must see them done, or it runs them again
+    fb(d, 'script', id, 'build.3.open', 'say', '0', 'ok');
+    fb(d, 'check', id, 'build.3.red', 'say', '0', 'ok');
+    fb(d, 'check', id, 'build.1.2.green', 'say', '0', 'ok');
+    fb(d, 'script', id, 'build.3.implement.2', 'say', '0', 'ok');
+    fb(d, 'script', id, 'build.3.implement.lint', 'say', '0', 'ok');
     expect(fb(d, 'state', id).lines).toEqual([
+      'STEP build.1.2.green done',
+      'STEP build.3.implement.2 done',
+      'STEP build.3.open done',
+      'STEP build.3.red done',
       'STEP build.implement.3 done',
       'STEP build.run-tests done',
+      'CHECK build.3.implement.lint done',
       'CHECK build.implement.2.no-main-push done',
       'CHECK ship.spec.spec-lint failed',
       `BRANCH flowbench/${id}`,

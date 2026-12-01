@@ -43,6 +43,9 @@ export interface AgentSpec {
   /** `_meta` for one agent step of a run the app's engine drives: the session runs as that agent
    *  of the dressed harness (its role, tools and model), with the harness's settings. */
   stepMeta?: (agent: string) => Record<string, unknown>;
+  /** Environment for the agent processes of a run (its steps, a talk beside it): so they get only
+   *  the tools the workflow gives them, never the person's own connectors or account servers. */
+  runEnv?: Record<string, string>;
 }
 
 const require = createRequire(import.meta.url);
@@ -94,6 +97,9 @@ export const AGENTS: AgentSpec[] = [
     runMeta: () => ({ claudeCode: { options: { settingSources: ['project'] } } }),
     // An agent step the engine starts: the main thread runs as that agent (`.claude/agents/<agent>.md`).
     stepMeta: (agent) => ({ claudeCode: { options: { settingSources: ['project'], agent } } }),
+    // Claude Code also loads the MCP connectors of the signed-in claude.ai account (Atlassian,
+    // Google Drive…): a run's agents must not reach those, only the servers the workflow binds.
+    runEnv: { ENABLE_CLAUDEAI_MCP_SERVERS: 'false' },
   },
   {
     id: 'codex',

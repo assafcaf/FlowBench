@@ -35,9 +35,9 @@ import '@xyflow/react/dist/base.css';
 import './canvas.css';
 import type { Slug } from '@flowbench/schema';
 import { workflowPorts } from '@flowbench/core';
-import type { WorkflowFile } from '@flowbench/schema';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { currentWorkflow, editor, useEditor, type EditorState } from '../store/editor';
+import { currentWorkflow, editor, useEditor } from '../store/editor';
+import { publishShown } from '../store/watch';
 import { addConnection, inputFor, outputFor, setPosition, wfOf, type WireEnd } from '../store/ops';
 import { editThen } from '../ui/editGate';
 import { useDiagnostics, errorsOf, warningsOf } from '../validate/diagnostics';
@@ -79,93 +79,6 @@ const SIDE = 24;
 /** The tool rail's bottom edge (canvas px): a flow that starts left of it stays under it. */
 const RAIL_BOTTOM = 96;
 
-/** True for the Trigger → End a new workflow starts as (ops.addWorkflow): two blocks, one After. */
-function isBareSeed(doc: WorkflowFile, wfId: string): boolean {
-  const wf = wfOf(doc, wfId);
-  if (!wf || wf.steps.length !== 2 || wf.connections.length !== 1) return false;
-  const [t, e] = wf.steps;
-  const c = wf.connections[0]!;
-  return t?.kind === 'trigger' && t.on !== 'called' && !t.outputs?.length && e?.kind === 'end' && !e.inputs?.length && c.kind === 'after' && c.from.step === t.id && c.to.step === e.id;
-}
-
-/** A new workflow arrives as Trigger → End joined by a hand-off of the request, so a block put
- *  on that wire is wired at once (ux-research F1). Applied in place, in the same undo step as the
- *  edit that made the workflow. */
-function seed(doc: WorkflowFile, wfId: string): WorkflowFile {
-  const d = structuredClone(doc);
-  const wf = wfOf(d, wfId)!;
-  const [t, e] = wf.steps;
-  const art = d.library.artifacts.some((a) => a.name === 'request') ? { artifact: 'request' } : {};
-  if (t?.kind === 'trigger') t.outputs = [{ name: 'request', ...art }];
-  if (e?.kind === 'end') e.inputs = [{ name: 'request', ...art }];
-  const c = wf.connections[0]!;
-  wf.connections = [{ id: c.id, kind: 'handoff', from: { step: t!.id, port: 'request' }, to: { step: e!.id, port: 'request' } }];
-  return d;
-}
-
-/**
- * Watched once for the session (across canvas remounts and on every screen):
- * - a new workflow is seeded joined (Home, the picker), in the same undo step as its creation;
- * - the shown layout is frozen into the draft on the first edit (freezeShown);
- * - an Undo toast acts on the workflow it was raised in: it does not follow you into another.
- */
-let watching = false;
-function watchEdits(): void {
-  if (watching) return;
-  try {
-    editor();
-  } catch {
-    return; // not installed yet: the canvas installs it when it mounts
-  }
-  watching = true;
-  let raisedIn: string | undefined;
-  editor().subscribe((s, prev) => {
-    if (isEdit(s, prev)) {
-      const bare = s.doc.workflows.filter((w) => isBareSeed(s.doc, w.id) && !isBareSeed(prev.doc, w.id) && !wfOf(prev.doc, w.id));
-      if (bare.length) return editor().setState({ doc: bare.reduce((d, w) => seed(d, w.id), s.doc) });
-      freezeShown(s, prev);
-    }
-    // An Undo toast is done once its edit is undone (Ctrl+Z, the header's Undo or the toast's own).
-    if (s.ui.toast?.undo && s.ui.toast === prev.ui.toast && s.future.length > prev.future.length) {
-      raisedIn = undefined;
-      return s.setUi({ toast: null });
-    }
-    if (s.ui.toast !== prev.ui.toast) raisedIn = s.ui.toast?.undo ? currentWorkflow(s) : undefined;
-    else if (raisedIn && s.ui.toast?.undo && currentWorkflow(s) !== raisedIn) {
-      raisedIn = undefined;
-      s.setUi({ toast: null });
-    }
-  });
-}
-
-/** True when an edit (not an undo, a redo or a load) changed the doc. */
-const isEdit = (s: EditorState, prev: EditorState) => !!s.draft && s.draft === prev.draft && s.doc !== prev.doc && s.future.length === 0 && s.doc !== prev.future[0];
-
-/**
- * Freezes what the canvas shows into the draft on the first edit that leaves the layout alone
- * (canvas F1): a tidied-for-display layout would otherwise re-tidy around every add, delete or
- * rewire and move blocks nobody touched. Written in place, in the same undo step as the edit.
- */
-function freezeShown(s: EditorState, prev: EditorState): void {
-  const wfId = view.wf;
-  if (!wfId || !isEdit(s, prev)) return;
-  const wf = wfOf(s.doc, wfId);
-  const was = wfOf(prev.doc, wfId);
-  if (!wf || !was) return;
-  const saved = wf.layout?.positions ?? {};
-  const old = was.layout?.positions ?? {};
-  const same = (a?: { x: number; y: number }, b?: { x: number; y: number }) => a?.x === b?.x && a?.y === b?.y;
-  // The edit placed blocks itself (a drag, Tidy up, a block put on a wire): leave it.
-  if (wf.steps.some((x) => !same(saved[x.id], old[x.id]) && was.steps.some((y) => y.id === x.id))) return;
-  const complete = wf.steps.every((x) => saved[x.id]);
-  if (complete && !layoutOverlaps(wf, saved)) return;
-  const shown = view.positions;
-  const positions = { ...saved };
-  for (const x of wf.steps) if (shown[x.id]) positions[x.id] = shown[x.id]!;
-  const doc = { ...s.doc, workflows: s.doc.workflows.map((w) => (w.id === wfId ? { ...w, layout: { ...(w.layout ?? {}), positions } } : w)) };
-  editor().setState({ doc });
-}
-
 export function CanvasScreen() {
   return (
     <ReactFlowProvider>
@@ -199,7 +112,6 @@ function CanvasInner() {
 
   const derived = useMemo(() => buildFlow(doc, wfId, diags), [doc, wfId, diags]);
 
-  useEffect(watchEdits, []);
   const [nodes, setNodes] = useState<BlockNodeT[]>([]);
   const peek = useCanvasUi((s) => s.peek);
   const measured = useRef(new Map<Slug, Size>());
@@ -245,6 +157,7 @@ function CanvasInner() {
   // What the canvas shows, for actions that place blocks among them.
   view.wf = wfId;
   view.positions = Object.fromEntries(nodes.map((n) => [n.id, n.position]));
+  publishShown(wfId, view.positions, layoutOverlaps);
   view.sizes = new Map(nodes.map((n) => [n.id, { width: n.measured?.width ?? CARD_W, height: n.measured?.height ?? 120 }]));
   view.toScreen = (p) => rf.flowToScreenPosition(p);
   view.centre = () => {
@@ -789,6 +702,3 @@ function CanvasToolbar({ fit, keysOpen, setKeysOpen }: { fit: () => void; keysOp
 }
 
 export { WireGlyph } from './WireGlyph';
-
-// Edits made before the canvas first mounts (a workflow added on Home) are watched too.
-setTimeout(watchEdits, 0);

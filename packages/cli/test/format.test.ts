@@ -47,6 +47,14 @@ describe('planLines', () => {
       'UPDATE CLAUDE.md',
       'BLOCKED Commit first.',
     ]);
+    const needs: DressPlan['needs'] = [
+      { need: 'tracker', key: 'use_tracker', choices: ['jira', 'linear'], value: 'linear' },
+      { need: 'errors', key: 'use_errors', choices: ['sentry'], value: '', optional: true },
+    ];
+    expect(planLines('dress', 'repo', { ...plan([]), needs }).slice(1)).toEqual([
+      'USES tracker: linear',
+      'NEEDS errors: pick one of sentry with --use errors=<plugin> (optional: its steps run without it)',
+    ]);
     expect(planLines('undress', 'repo', plan([]))[0]).toBe('Undress repo (ship 0.1.0): +0 new · ~0 changed · -0 removed · 0 kept · 0 unchanged');
   });
 });

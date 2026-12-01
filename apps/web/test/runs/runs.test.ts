@@ -446,6 +446,8 @@ describe('Run dialog', () => {
     expect(repoNameProblem('x.')).toMatch(/letters, digits/);
     expect(repoNameProblem('Mini-Repo', ['mini-repo'])).toBe('Mini-Repo is already in the list.');
     expect(settingsMissing({ settings: [{ name: 'a' }, { name: 'b' }] }, { a: ' x ', b: '  ' })).toEqual(['b']);
+    // a need with a hint counts as picked until the person changes it
+    expect(settingsMissing({ settings: [{ name: 'use_tracker', need: 'tracker', hint: 'linear' }, { name: 'use_docs', need: 'docs' }] }, {})).toEqual(['use_docs']);
     expect(settingsMissing({}, {})).toEqual([]);
   });
   it('while it runs: the stream replaces the plan’s rows; one row runs at a time', () => {

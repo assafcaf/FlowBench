@@ -39,6 +39,8 @@ describe('parseCommand', () => {
     expect(parseCommand(['dress', 'h', 'repo', '--apply'])).toMatchObject({ apply: true });
     expect(parseCommand(['dress', 'h', 'repo', '--apply', '--dry-run'])).toMatchObject({ apply: false });
     expect(parseCommand(['dress', 'repo', '--harness', 'h'])).toMatchObject({ harness: 'h', target: 'repo' });
+    expect(parseCommand(['dress', 'h', 'repo', '--use', 'tracker=linear', '--set', 'A=1'])).toMatchObject({ set: { A: '1', use_tracker: 'linear' } });
+    expect(usage(['dress', 'h', 'repo', '--use', 'tracker'])).toThrow(/--use needs need=plugin/);
     expect(usage(['dress', 'h'])).toThrow(/a harness .* and a target repo/);
     expect(usage(['dress', 'h', 'r', '--set', 'novalue'])).toThrow(/--set needs name=value/);
     expect(usage(['dress', 'h', 'r', '--set', '=v'])).toThrow(/--set needs name=value/);

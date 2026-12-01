@@ -153,6 +153,7 @@ export const PluginDefSchema = z.strictObject({
   description: z.string(),
   servers: z.array(McpServerDefSchema),
   docs: z.string().optional(),
+  provides: z.array(slug()).optional(),
 }) satisfies z.ZodType<PluginDef>;
 
 export const LibrarySchema = z.strictObject({
@@ -210,6 +211,7 @@ export const AgentStepSchema = z.strictObject({
   peers: z.array(slug()).optional(),
   rules: z.array(slug()).optional(),
   skills: z.array(slug()).optional(),
+  needs: z.array(z.union([slug(), z.strictObject({ capability: slug(), optional: z.boolean().optional() })])).optional(),
 }) satisfies z.ZodType<AgentStep>;
 
 export const ScriptStepSchema = z.strictObject({

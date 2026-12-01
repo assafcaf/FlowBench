@@ -15,8 +15,10 @@ import { adoptLegacyCopy } from './engine.js';
 import { engineIO, engineOf, milestone } from './engine-io.js';
 import { dirOf } from './files.js';
 import { pinnedDefinition, renderProtocol } from './protocol.js';
+import { needsProblem, repoSettings } from './needs.js';
 import { newLive, type Live, type RunCtx } from './records.js';
 import type { RunRecord } from './types.js';
+import type { WorkflowFile } from '@flowbench/schema';
 
 export const keyOfLane = (r: RunRecord, lane: string): string | undefined => Object.entries(r.engine?.agents ?? {}).find(([, a]) => a.lane === lane)?.[0];
 
@@ -92,6 +94,15 @@ export function createEngineDriver(ctx: RunCtx) {
         x.note = 'This app cannot walk this run: its workflow definition is missing or does not compile.';
         save(x);
         line(rid, { kind: 'notice', text: x.note });
+        return;
+      }
+      // a station's need the repo left open or picked wrong: say so before anything runs
+      const problem = needsProblem(def as WorkflowFile, repoSettings([co, r.folder]));
+      if (problem) {
+        const x = rec(rid);
+        x.note = problem;
+        save(x);
+        line(rid, { kind: 'notice', text: problem });
         return;
       }
       const out = await drive(engineIO(ctx, rid, live, planned.plan, (c) => runAgent(ctx, rid, agent, live, c)));

@@ -37,9 +37,11 @@ export function emitConfig(m: Model): FileEntry | undefined {
   w.add(`# Per-repository values for the FlowBench harness "${m.file.harness.name}".`, O.harness('name'));
   w.add(`# This file is yours once written: dressing again never changes it. Read a value with: ${FB} config <name>`, O.compiler('config'));
   for (const p of m.targetParams.values()) {
-    w.blank(O.ent('param', p.name));
-    w.add(`# ${oneLine(p.description)}`, O.ent('param', p.name, 'description'));
-    w.add(`${p.name}=${p.value ?? ''}`, O.ent('param', p.name, 'value'));
+    const need = m.needParams.has(p.name);
+    const o = (field?: string) => (need ? O.compiler('needs') : O.ent('param', p.name, field));
+    w.blank(o());
+    w.add(`# ${oneLine(p.description)}`, o('description'));
+    w.add(`${p.name}=${p.value ?? ''}`, o('value'));
   }
   return entryOf('payload/config.env', w);
 }

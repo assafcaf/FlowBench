@@ -35,6 +35,7 @@ import {
   type FileEntry,
   type FilePolicy,
   type FileTree,
+  type Manifest,
   type TargetSnapshot,
 } from '@flowbench/schema';
 import { canonicalJson } from '../text/canonical.js';
@@ -45,6 +46,7 @@ import {
   addMissingKeys,
   appendLines,
   applySet,
+  envValue,
   blockNameIn,
   findBlock,
   linesOf,
@@ -242,7 +244,25 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
     gitignore,
     ...(gitattributes.added.length || gitattributes.created ? { gitattributes } : {}),
   };
-  return finish({ name: info.name, version: info.version, hash: info.hash }, target.lock, ctx.steps, blockers, lock, target, opts);
+  const plan = finish({ name: info.name, version: info.version, hash: info.hash }, target.lock, ctx.steps, blockers, lock, target, opts);
+  const needs = needsPicked(harness, ctx);
+  return needs.length ? { ...plan, needs } : plan;
+}
+
+/** Each need of the harness (manifest params with `need`) and the value config.env will hold. */
+function needsPicked(harness: FileTree, ctx: DressCtx): NonNullable<DressPlan['needs']> {
+  let params: Manifest['params'] = [];
+  try {
+    const f = harness.files.find((e) => e.path === 'manifest.json');
+    params = f ? ((JSON.parse(f.content) as Manifest).params ?? []) : [];
+  } catch {
+    return [];
+  }
+  const step = ctx.steps.find((x) => x.path === CONFIG_PATH);
+  const text = step?.content ?? ctx.cur(CONFIG_PATH) ?? '';
+  return params
+    .filter((p) => p.need)
+    .map((p) => ({ need: p.need!, key: p.name, choices: p.choices ?? [], value: envValue(text, p.name) ?? '', ...(p.optional ? { optional: true as const } : {}) }));
 }
 
 /** The lock of the last dress, normalised; a lock of another harness blocks the dress and counts
@@ -338,6 +358,11 @@ function planGone(ctx: DressCtx): void {
   }
 }
 
+/** The need picks (`use_<need>`) this dress was given that the repo's config.env holds otherwise. */
+function changedPicks(text: string, set: Record<string, string> | undefined): string[] {
+  return Object.keys(set ?? {}).filter((k) => k.startsWith('use_') && (envValue(text, k) ?? '') !== set![k]);
+}
+
 /** Once files (config.env): written when missing (or moved from the legacy path), then yours;
  *  a key the harness now needs is added to config.env. */
 function planOnce(ctx: DressCtx): void {
@@ -358,8 +383,16 @@ function planOnce(ctx: DressCtx): void {
       // file lacks is added, so preflight does not fail on a key the first dress never wrote.
       const more = p === CONFIG_PATH ? addMissingKeys(now, f.content, opts.set) : undefined;
       if (more) {
-        steps.push({ path: p, action: 'merge', policy: 'once', reason: `yours; adds ${more.added.join(', ')}, which the harness now needs`, content: more.content, executable: f.executable });
-        lockFiles.push({ path: p, sha256: sha256Hex(more.content), policy: 'once', owner: ownerOf(p) });
+        const picks = changedPicks(more.content, opts.set);
+        const content = picks.length ? applySet(more.content, Object.fromEntries(picks.map((k) => [k, opts.set![k]!]))) : more.content;
+        steps.push({ path: p, action: 'merge', policy: 'once', reason: `yours; adds ${more.added.join(', ')}, which the harness now needs`, content, executable: f.executable });
+        lockFiles.push({ path: p, sha256: sha256Hex(content), policy: 'once', owner: ownerOf(p) });
+      } else if (p === CONFIG_PATH && changedPicks(now, opts.set).length) {
+        // a need's pick given on this dress (--use) is the person's own change to their file
+        const keys = changedPicks(now, opts.set);
+        const content = applySet(now, Object.fromEntries(keys.map((k) => [k, opts.set![k]!])));
+        steps.push({ path: p, action: 'merge', policy: 'once', reason: `yours; sets ${keys.join(', ')} as you asked`, content, executable: f.executable });
+        lockFiles.push({ path: p, sha256: sha256Hex(content), policy: 'once', owner: ownerOf(p) });
       } else {
         steps.push({ path: p, action: 'keep', policy: 'once', reason: 'yours once written; never changed by a dress' });
         const old = ctx.prevFiles.get(p);

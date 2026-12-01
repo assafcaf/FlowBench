@@ -24,7 +24,9 @@ return the checks after every edit. Errors are expected while you build; the goa
    Trigger already hands an artifact to the first step. `list_examples` / `get_example` for patterns.
 2. Add the **Library first**: `add_library_entry` for artifact types, scripts, skills, rules,
    plugins (outside tools such as Jira; credentials only as `${NAME}`), then agents (an agent's
-   skills, rules and plugins must exist before it).
+   skills, rules and plugins must exist before it). A step that must reach a tracker, docs or the
+   like but should work with whichever one a repo uses `needs` the kind (`["tracker"]`) instead of
+   its agent naming a plugin; Library plugins say what they `provides`.
 3. Add blocks with `add_step` (`connectFrom: "code.change"` wires it in the same call), wire the
    rest with `connect` (it creates a missing port, named after the artifact it carries, and says
    so in `did`), close retries with `set_loop`. A `doneWhen` judge may be named before you add it.

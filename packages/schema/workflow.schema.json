@@ -554,6 +554,13 @@
               },
               "docs": {
                 "type": "string"
+              },
+              "provides": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,47}$"
+                }
               }
             },
             "required": [
@@ -826,6 +833,33 @@
                       "items": {
                         "type": "string",
                         "pattern": "^[a-z][a-z0-9-]{0,47}$"
+                      }
+                    },
+                    "needs": {
+                      "type": "array",
+                      "items": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9-]{0,47}$"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "capability": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9-]{0,47}$"
+                              },
+                              "optional": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "capability"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
                       }
                     }
                   },

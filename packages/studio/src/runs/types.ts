@@ -75,6 +75,8 @@ export interface EngineAgent {
   asked?: { question: string; item: string };
   /** The person's answer, given while no drive ran: the next drive sends it. */
   answer?: string;
+  /** Kinds of outside tool its step needs: every turn of its session gets the servers the repo picked (never stored here). */
+  needs?: Array<{ capability: string; optional: boolean }>;
 }
 
 export interface EngineRecord {

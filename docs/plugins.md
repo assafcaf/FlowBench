@@ -47,3 +47,30 @@ starts in. Remote servers with OAuth (Atlassian, Linear, Sentry) need nothing at
 - **n8n**: credentials are a separate entity a node references; exported workflows carry no secret.
   **GitHub Actions**: `${{ secrets.X }}` names a secret, never holds it. **Cursor / Claude
   connectors**: integrations are picked from a directory, with "custom server" as the way out.
+
+## Needs: a kind of tool, picked per repo
+
+A workflow stays generic when a step asks for a **kind** of tool instead of a vendor. The ticket
+step `needs: ["tracker"]`; one repo files tickets in Jira, another in Linear, with the same workflow
+version and hash.
+
+| Where | What |
+|---|---|
+| Plugin | `provides: ["tracker"]` (free words; the catalogue fills them: Jira, GitHub, Linear → tracker, Sentry → errors) |
+| Agent step | `needs: ["tracker"]`, or `[{ "capability": "tracker", "optional": true }]`. The canvas shows a hollow `tracker` chip; the inspector's **Needs** field picks it |
+| Repo | `use_tracker=linear` in `.flowbench/config.env` (yours once written). Dress writes it: one choice → picked; several → `flowbench dress … --use tracker=linear`, else left empty |
+| Run dialog | An empty required pick is asked as a choice of the plugins that provide it, with the one the repo already points at preselected (a server in its `.mcp.json`, or a git remote's host). Saved to `config.env` and committed before the run, like any repo setting |
+| Engine | The step's own ACP session gets the picked plugin's servers in `session/new` `mcpServers`: stdio for every agent, http/sse only where the agent says it takes them. `${NAME}` is filled from the app's environment and never written. Only steps that need it get it; nothing is added to the prompt |
+
+The pick is a repo setting, so switching a repo from Jira to Linear is one line and needs no
+re-dress. The repo's `.mcp.json` does not get the picked server (plugins an agent names directly
+still compile there as before). With a tool list, an agent is allowed every choice's tools.
+
+Checks: **F24** a need no Library plugin provides (or whose `use_<need>` clashes with a param);
+**F25** (warning) a step that needs a tracker names one vendor of it in its task, agent or skills,
+which would be wrong in the other repos: say "the tracker".
+
+Patterns behind it: Kubernetes storage classes (a claim names a class, each cluster maps it to a
+provisioner), Dapr components (an app calls "pubsub", each environment picks Kafka or Redis),
+Terraform providers (modules require, the root configures), Backstage annotations (per-repo facts in
+a file in the repo).

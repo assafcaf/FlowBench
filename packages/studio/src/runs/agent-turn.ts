@@ -4,7 +4,12 @@
  */
 import { randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
+import type { InitializeResponse } from '@agentclientprotocol/sdk';
+import { stepTools, type Need } from '@flowbench/core';
+import type { WorkflowFile } from '@flowbench/schema';
 import { runAcpTurn, type PermissionEvent } from '../acp.js';
+import { acpServers, repoSettings } from './needs.js';
+import { pinnedDefinition } from './protocol.js';
 import type { AgentSpec } from '../agents.js';
 import type { StudioEvent } from '../events.js';
 import { askedLine, oneLine } from './activity.js';
@@ -13,7 +18,19 @@ import type { AgentCall, AgentEnd } from './drive.js';
 import { engineOf, laneOfKey } from './engine-io.js';
 import { dirOf } from './files.js';
 import type { Live, RunCtx } from './records.js';
-import type { EngineAgent, NeedsItem } from './types.js';
+import type { EngineAgent, NeedsItem, RunRecord } from './types.js';
+
+/** The servers a run's agent gets for its needs, from the run's pinned workflow and the repo's picks. */
+function toolsFor(x: RunRecord, needs: Need[]) {
+  const def = pinnedDefinition(x.folder, x.runId) as WorkflowFile | undefined;
+  if (!def) throw new Error('This run has no workflow definition, so its plugins cannot be found.');
+  const t = stepTools(def, { kind: 'agent', id: '', name: '', agent: '', task: '', needs: needs.map((n) => ({ capability: n.capability, optional: n.optional })) }, repoSettings([dirOf(x), x.folder]));
+  const w = t.wrong[0];
+  if (w) throw new Error(`This step needs a ${w.need}, and the repo picks "${w.value}" in .flowbench/config.env, which no plugin provides.`);
+  const m = t.missing[0];
+  if (m) throw new Error(`This step needs a ${m.capability}, and the repo has not picked one in .flowbench/config.env.`);
+  return t.servers;
+}
 
 /** "owner · 2" for an item, else the agent's name. */
 export const voiceOf = (key: string, a: EngineAgent) => (a.item !== undefined && /\.\d+$/.test(key) ? `${a.agent} · ${key.split('.').pop()}` : a.agent);
@@ -37,6 +54,7 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
   }
   if (c.cwd) a.cwd = c.cwd;
   if (c.prompt) a.prompt = c.prompt;
+  if (c.needs?.length) a.needs = c.needs;
   delete a.asked;
   const by = voiceOf(c.key, a);
   x.lanes ??= [];
@@ -218,6 +236,8 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
       prompt: [{ type: 'text', text }],
       ...(!c.fresh && a.sessionId && a.sessionKey ? { resume: { sessionId: a.sessionId, key: a.sessionKey }, ...(a.prompt ? { freshPrompt: [{ type: 'text' as const, text: `${a.prompt}\n\n${text}` }] } : {}) } : {}),
       sessionMeta: agent.stepMeta!(c.agent),
+      // its needs: the servers of the plugins this repo picked, in its own session only (runs/needs.ts)
+      ...(a.needs?.length ? { extraServers: (init: InitializeResponse) => acpServers(toolsFor(x, a.needs!), init, agent.name) } : {}),
       permissions: 'ask',
       emit,
       turnId: randomBytes(4).toString('hex'),

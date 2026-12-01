@@ -28,6 +28,7 @@ import { useFolders } from './useFolders';
 import { useLaunchPlan } from './useLaunchPlan';
 import { loadRuns, probeRuns, useRuns } from './store';
 import './launch.css';
+import { SettingField, settingValue } from './SettingField';
 
 /* ───────── the Run button ───────── */
 
@@ -109,7 +110,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
     if (!plan || !plan.ok || phase === 'failed') return void look();
     if (missing.length) return setNote(`Write ${missing.map((m) => m.label).join(', ')} first.`);
     if (unset.length) return setNote(`Fill in ${unset.join(', ')} first.`);
-    const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, (settings[x.name] ?? '').trim()]));
+    const given = Object.fromEntries((plan.settings ?? []).map((x) => [x.name, settingValue(x, settings)]));
     await start(plan, { inputs, ...(command ? { command: command.command } : {}), ...(plan.settings?.length ? { settings: given } : {}) });
   };
 
@@ -297,11 +298,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
             The harness needs {plan.settings.length === 1 ? 'this value' : 'these values'} for {plan.folderName}. Saved in <code>.flowbench/config.env</code> and committed before the run.
           </p>
           {plan.settings.map((x) => (
-            <label key={x.name} className="x-set">
-              <span className="x-k">{x.name}</span>
-              {x.description ? <span className="x-quiet x-cap">{x.description}</span> : null}
-              <input className="fb-input" spellCheck={false} value={settings[x.name] ?? ''} onChange={(e) => setSettings({ ...settings, [x.name]: e.target.value })} />
-            </label>
+            <SettingField key={x.name} x={x} value={settings} onChange={(v) => setSettings({ ...settings, [x.name]: v })} />
           ))}
         </fieldset>
       ) : null}

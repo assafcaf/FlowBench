@@ -9,7 +9,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { CONFIG_PATH, LOCK_PATH, applySet, baseCopies, envValue, basePath, compile, lockChanged, planDress, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
+import { CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, baseCopies, envValue, basePath, compile, lockChanged, planDress, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
@@ -262,6 +262,14 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     out.settings = emptySettings(cfgText, paramsFor(m.params, body.workflow).filter((p) => !p.optional).map((p) => p.name));
     if (out.settings.length) {
       plan.settings = out.settings.map((k) => {
+        const need = m.params.find((p) => p.name === k && p.need);
+        if (need?.need) {
+          // a step's need: pick the plugin, with the one the repo already points at preselected
+          const choices = providersOf(doc as WorkflowFile, need.need).filter((p) => !need.choices || need.choices.includes(p.name));
+          const mcp = join(dir, '.mcp.json');
+          const hint = needHint(choices, { ...(existsSync(mcp) ? { mcpJson: readFileSync(mcp, 'utf8') } : {}), remotes: git(dir, ['remote', '-v']).stdout.split('\n').map((l) => l.split(/\s+/)[1] ?? '').filter(Boolean) });
+          return { name: k, need: need.need, choices: choices.map((p) => ({ name: p.name, description: p.description })), ...(hint ? { hint } : {}) };
+        }
         const d = doc.params?.find((p) => p.name === k)?.description;
         return { name: k, ...(d ? { description: d } : {}) };
       });
@@ -379,7 +387,10 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
     const settings: Record<string, string> = {};
     for (const k of a.settings) {
       const v = typeof given[k] === 'string' ? (given[k] as string).trim() : '';
-      if (!SETTING_VALUE.test(v)) throw new RunError(400, v ? `${k} must be one line.` : `Fill in ${k} first.`);
+      const asked = a.plan.settings?.find((x) => x.name === k);
+      if (asked?.need) {
+        if (!asked.choices?.some((c) => c.name === v)) throw new RunError(400, `Pick the ${asked.need} ${a.plan.folderName} uses${asked.choices?.length ? `: ${asked.choices.map((c) => c.name).join(', ')}` : ''}.`);
+      } else if (!SETTING_VALUE.test(v)) throw new RunError(400, v ? `${k} must be one line.` : `Fill in ${k} first.`);
       settings[k] = v;
     }
 

@@ -10,6 +10,7 @@
  */
 import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf } from '../graph/index.js';
+import { needsOf, type Need } from '../needs/index.js';
 import { briefOf, type PlanBrief } from './brief.js';
 import { jobPath } from './jobs.js';
 import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
@@ -82,6 +83,8 @@ export interface PlanAgent extends PlanBase {
   startedBy?: Slug;
   /** Steps it talks to while both run (live messages, peers). */
   talksTo: Slug[];
+  /** Kinds of outside tool it needs (needs/index.ts): the engine gives it the servers of the plugin the repo picked. */
+  needs?: Need[];
 }
 
 export interface PlanScript extends PlanBase {
@@ -225,6 +228,7 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
     brief: briefOf(m, info, s),
     ...(by ? { startedBy: by.id } : {}),
     talksTo: m.liveWith(wf, s.id),
+    ...(needsOf(s).length ? { needs: needsOf(s) } : {}),
   };
 }
 

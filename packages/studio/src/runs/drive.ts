@@ -629,7 +629,7 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     let failed: string | undefined;
     for (const c of checks) {
       const ck = `${key}.${c.name}`;
-      const r = await io.fb(['script', io.runId, ck, c.script, ...c.args.map((x) => fill(x, io.runId, n))], undefined, { signal: io.signal });
+      const r = await io.fb(['script', io.runId, ck, c.script, ...c.args.map((x) => atRunFiles(io, fill(x, io.runId, n)))], undefined, { signal: io.signal });
       if (io.signal.aborted) return { k: 'stopped' };
       if (new RegExp(`^SCRIPT OK ${ck.replace(/\./g, '\\.')}`, 'm').test(r.stdout)) continue;
       // a check that could not run is the platform's problem, never the agent's to fix

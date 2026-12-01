@@ -182,7 +182,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     notice: (t) => void f.notices.push(t),
     branchOf: (key) => branches.get(key),
     setBranch: (key, b) => void branches.set(key, b),
-    runFiles: `.work/runs/${RUN}`,
+    runFiles: `/repo/.work/runs/${RUN}`,
     begin: (key) => void f.begun.push(key),
     missing: (key, paths) => (o.missing ? o.missing(key, paths, f) : []),
     commit: (key) => (key.includes('wt') ? undefined : `fb/${key}`),

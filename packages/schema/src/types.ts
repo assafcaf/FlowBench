@@ -414,7 +414,10 @@ export interface PortRef {
   port?: PortName;
 }
 
-export type ConnectionKind = 'handoff' | 'dispatch' | 'message' | 'after' | 'loop';
+export const CONNECTION_KINDS = ['handoff', 'dispatch', 'message', 'after', 'loop'] as const;
+export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
+/** The kinds a person picks when connecting two blocks; a loop is inferred, never picked. */
+export const PICKED_KINDS = ['handoff', 'dispatch', 'message', 'after'] as const satisfies readonly ConnectionKind[];
 
 export interface Connection {
   /** Unique inside its workflow; used for loop counters (`fb.sh attempt <run> <id>`). */

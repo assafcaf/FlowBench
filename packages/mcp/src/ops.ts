@@ -30,6 +30,7 @@ import {
   type Workflow,
   type WorkflowFile,
 } from '@flowbench/schema';
+import { CONNECTION_KINDS } from '@flowbench/schema';
 
 /** A refusal: nothing is written. `validNames` lists the names the caller may pick from. */
 export class ToolError extends Error {
@@ -608,7 +609,7 @@ export function removeStep(doc: WorkflowFile, wfId: Slug | undefined, id: Slug):
 
 /* ───────── connections ───────── */
 
-export const CONNECTION_KINDS: readonly ConnectionKind[] = ['handoff', 'dispatch', 'message', 'after', 'loop'];
+export { CONNECTION_KINDS };
 
 /** "step.port" or "step" (or a PortRef) → PortRef. */
 export function parseEnd(end: string | PortRef): PortRef {

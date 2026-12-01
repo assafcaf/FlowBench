@@ -87,6 +87,9 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
 }
 
 export { DRESSED_WORKFLOW } from './meta.js';
+/** The compiler version written into each harness's manifest and lock (= @flowbench/core's package
+ *  version; a test keeps them equal). One value for the CLI, the app and the run engine. */
+export const COMPILER_VERSION = '0.1.0';
 export { RUN_PLAN_FORMAT, PLAN_MERGE_TRIES, runPlanOf, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanTrigger, type PlanRoute, type PlanLoop, type PlanItems } from './plan.js';
 
 /** The run plan of a workflow file (plan.ts), or the diagnostics that stop it compiling. Job paths

@@ -3,12 +3,12 @@
  * emitted once by compile(); each selected target adds only its own thin layer (agent files,
  * entry command, permissions, hooks, instructions block, launcher).
  */
-import type { Diagnostic, FileEntry } from '@flowbench/schema';
+import type { Diagnostic, FileEntry, TargetId } from '@flowbench/schema';
 import type { Perms } from '../meta.js';
 import type { Model } from '../model.js';
 import type { ResolvedTarget } from './config.js';
 
-export type TargetId = 'claude' | 'codex' | 'pi';
+export type { TargetId };
 
 export interface TargetCtx {
   perms: Perms;

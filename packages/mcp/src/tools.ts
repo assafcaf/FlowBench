@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { compile, diffTrees, hasErrors, splitWorkflow, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { COMPILER_VERSION, diagnosticLine, loadTree } from '@flowbench/cli';
-import { parseWorkflow, type Diagnostic, type Step, type WorkflowFile } from '@flowbench/schema';
+import { parseWorkflow, PICKED_KINDS, type Diagnostic, type Step, type WorkflowFile } from '@flowbench/schema';
 import schemaJson from '@flowbench/schema/workflow.schema.json' with { type: 'json' };
 import padLike from '../../../fixtures/pad-like/workflow.json' with { type: 'json' };
 import minimal from '../../../skills/flowbench-author/example.workflow.json' with { type: 'json' };
@@ -412,7 +412,7 @@ export const TOOLS: ToolDef[] = [
       position,
       connectFrom: z.string().optional().describe('Also connect "step.port" → this block, in the same call (port of this block inferred or created).'),
       connectTo: z.string().optional().describe('Also connect this block → "step.port", in the same call.'),
-      connectKind: z.enum(['handoff', 'dispatch', 'message', 'after']).optional().describe('Kind of those connections; default handoff. Loops: use set_loop.'),
+      connectKind: z.enum(PICKED_KINDS).optional().describe('Kind of those connections; default handoff. Loops: use set_loop.'),
     },
     readOnly: false,
     run: (ctx, a) =>
@@ -485,7 +485,7 @@ export const TOOLS: ToolDef[] = [
       workflow,
       from: end,
       to: end,
-      kind: z.enum(CONNECTION_KINDS as [string, ...string[]]).optional(),
+      kind: z.enum(CONNECTION_KINDS).optional(),
       id: z.string().optional(),
       artifact: z.string().optional().describe('Artifact type for a port this call creates when neither end has one.'),
       addPorts: z.boolean().optional().describe('Default true.'),

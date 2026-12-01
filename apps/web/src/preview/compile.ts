@@ -1,14 +1,14 @@
 /** The compile side of the preview, without React: compile cached on the source hash, the
  *  "last compile" baseline for +/~/- markers, the display tree, origin labels and a line diff.
  *  The kit comes from one import (switch it here only). */
-import { compile, diffTrees, originKey, ownerOf, sourceHash, type TreeDiff, type TreeDiffEntry } from '@flowbench/core';
+import { compile, COMPILER_VERSION, diffTrees, originKey, ownerOf, sourceHash, type TreeDiff, type TreeDiffEntry } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import type { CompileResult, FileEntry, FileTree, KitFiles, Origin, Slug, Step, WorkflowFile } from '@flowbench/schema';
 import type { IconName } from '../ui/icons';
 
 export { KIT };
-/** The compiler version the CLI writes (= @flowbench/core's package version; a test keeps them equal). */
-export const COMPILER_VERSION = '0.1.0';
+/** The compiler version the CLI and the app write (core's). */
+export { COMPILER_VERSION };
 
 const cache = new Map<string, CompileResult>();
 

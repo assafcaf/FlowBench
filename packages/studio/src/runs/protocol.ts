@@ -10,12 +10,12 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { compile, DRESSED_WORKFLOW, resolveTargets, targetOf } from '@flowbench/core';
+import { compile, COMPILER_VERSION, DRESSED_WORKFLOW, resolveTargets, targetOf } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { runDirOf } from './fb.js';
 
-/** The compiler version the app compiles with (written into each harness). */
-export const COMPILER_VERSION = '0.1.0';
+/** The compiler version the app compiles with (written into each harness): core's. */
+export { COMPILER_VERSION };
 
 /** The pinned definition, in the run folder. */
 export const DEFINITION = 'definition.json';

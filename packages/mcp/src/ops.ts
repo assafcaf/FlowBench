@@ -13,6 +13,7 @@ import {
   ENTITY_KINDS,
   blankStep,
   libraryUsersOf,
+  newWorkflow,
   portFor,
   removeEntity,
   removeStep as removeBlock,
@@ -104,55 +105,41 @@ function triggerInput(lib: { artifacts: ArtifactType[] }, i: TriggerInput): { po
   return { port, add: { name: artifact, description: i.description ?? '', format: i.format ?? 'markdown' } };
 }
 
-/** A file with an empty Library and a root workflow holding a manual Trigger and an End. */
+/** A file with an empty Library and a root workflow people start: core's new-workflow shape, a
+ *  manual Trigger and an End joined by a hand-off of the input (default "request"). */
 export function blankWorkflow(o: NewWorkflowOpts): WorkflowFile {
   const root = o.rootId ?? 'main';
   const input = o.input ? triggerInput({ artifacts: [] }, o.input) : undefined;
-  return {
+  const doc: WorkflowFile = {
     format: WORKFLOW_FORMAT,
     harness: { name: o.name, version: o.version ?? '0.1.0', description: o.description ?? '' },
     params: [],
     library: { agents: [], skills: [], rules: [], artifacts: input?.add ? [input.add] : [], scripts: [] },
-    workflows: [
-      {
-        id: root,
-        name: o.rootName ?? o.name,
-        description: o.rootDescription ?? o.description ?? '',
-        steps: [
-          {
-            id: 'start',
-            kind: 'trigger',
-            name: 'Start',
-            on: 'manual',
-            command: o.command ?? o.name,
-            ...(o.argumentHint ? { argumentHint: o.argumentHint } : {}),
-            outputs: input ? [input.port] : [],
-          },
-          { id: 'done', kind: 'end', name: 'Done', inputs: [] },
-        ],
-        connections: [],
-      },
-    ],
+    workflows: [],
     root,
   };
+  doc.workflows.push(
+    newWorkflow(doc, {
+      id: root,
+      name: o.rootName ?? o.name,
+      description: o.rootDescription ?? o.description ?? '',
+      started: true,
+      command: o.command ?? o.name,
+      ...(o.argumentHint ? { argumentHint: o.argumentHint } : {}),
+      ...(input ? { input: input.port } : {}),
+    }),
+  );
+  return doc;
 }
 
-/** A nested workflow: a `called` Trigger and an End. Returns its id. */
+/** A nested workflow (core's new-workflow shape): a `called` Trigger and an End, in order.
+ *  Returns its id. */
 export function addWorkflow(doc: WorkflowFile, o: { id?: Slug; name: string; description?: string; input?: TriggerInput }): Slug {
   const id = o.id ?? uniqueName(slugify(o.name, 'flow'), doc.workflows.map((w) => w.id));
   if (doc.workflows.some((w) => w.id === id)) throw new ToolError(`A workflow with the id "${id}" exists. Pick another id.`, doc.workflows.map((w) => w.id));
   const input = o.input ? triggerInput(doc.library, o.input) : undefined;
   if (input?.add) doc.library.artifacts.push(input.add);
-  doc.workflows.push({
-    id,
-    name: o.name,
-    description: o.description ?? '',
-    steps: [
-      { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: input ? [input.port] : [] },
-      { id: 'done', kind: 'end', name: 'Done', inputs: [] },
-    ],
-    connections: [],
-  });
+  doc.workflows.push(newWorkflow(doc, { id, name: o.name, description: o.description ?? '', ...(input ? { input: input.port } : {}) }));
   return id;
 }
 
@@ -549,6 +536,25 @@ export interface ConnectResult {
   notes: string[];
 }
 
+/** A new workflow starts as Trigger → End joined by a hand-off (core newWorkflow), a placeholder
+ *  for the work between them. When another step first connects into that End, the placeholder
+ *  goes: the hand-off, and the End input it fed unless the new connection uses it. Only when it
+ *  is still the End's one incoming connection. */
+function dropStartingHandoff(wf: Workflow, end: Step, port: string | undefined): string | undefined {
+  const into = wf.connections.filter((c) => c.to.step === end.id);
+  const seed = into.length === 1 ? into[0]! : undefined;
+  if (!seed || seed.kind !== 'handoff' || wf.steps.find((s) => s.id === seed.from.step)?.kind !== 'trigger') return undefined;
+  wf.connections = wf.connections.filter((c) => c !== seed);
+  if (seed.to.port && seed.to.port !== port) end.inputs = (end.inputs ?? []).filter((p) => p.name !== seed.to.port);
+  return `Removed the starting hand-off ${endText(seed.from)} → ${endText(seed.to)} (connection "${seed.id}"): "${end.id}" now gets its input from the steps in between.`;
+}
+
+/** The first free id of the form c1, c2… (so a removed or seeded connection never shifts them). */
+function nextConnectionId(wf: Workflow): Slug {
+  const taken = new Set(wf.connections.map((c) => c.id));
+  for (let n = 1; ; n++) if (!taken.has(`c${n}`)) return `c${n}`;
+}
+
 export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: ConnectSpec): ConnectResult {
   const wf = wfOf(doc, wfId);
   const kind = spec.kind ?? 'handoff';
@@ -566,6 +572,7 @@ export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: Connect
   if (kind === 'loop' && spec.maxAttempts === undefined)
     throw new ToolError('A loop needs maxAttempts (1–20): how many times the run may go back before it stops or goes to onExhausted.');
   if (spec.onExhausted !== undefined) stepOf(wf, spec.onExhausted);
+  const dropped = dst.kind === 'end' && src.kind !== 'trigger' ? dropStartingHandoff(wf, dst, to.port) : undefined;
 
   if (kind === 'after') {
     if (from.port || to.port) throw new ToolError('An "after" connection is order only: give two step ids without ports ("plan" → "review").');
@@ -620,7 +627,7 @@ export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: Connect
 
   const dup = wf.connections.find((c) => c.kind === kind && c.from.step === from.step && c.from.port === from.port && c.to.step === to.step && c.to.port === to.port);
   if (dup) throw new ToolError(`That ${kind} exists already: connection "${dup.id}".`);
-  const id = spec.id ?? uniqueName(`c${wf.connections.length + 1}`, wf.connections.map((c) => c.id));
+  const id = spec.id ?? nextConnectionId(wf);
   if (wf.connections.some((c) => c.id === id)) throw new ToolError(`Workflow "${wf.id}" already has a connection "${id}".`, wf.connections.map((c) => c.id));
   const ref = (r: PortRef): PortRef => (r.port ? { step: r.step, port: r.port } : { step: r.step });
   const c: Connection = { id, kind, from: ref(from), to: ref(to) };
@@ -631,6 +638,7 @@ export function connect(doc: WorkflowFile, wfId: Slug | undefined, spec: Connect
   if (spec.fanOut !== undefined) c.fanOut = spec.fanOut;
   if (spec.join !== undefined) c.join = spec.join;
   wf.connections.push(c);
+  if (dropped) notes.push(dropped);
   return { id, notes };
 }
 

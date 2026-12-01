@@ -213,7 +213,7 @@ export const TOOLS: ToolDef[] = [
     name: 'new_workflow',
     title: 'New workflow file',
     description:
-      'Create a workflow file: harness meta, an empty Library, and a root workflow with a manual Trigger "start" (the slash command) and an End "done". ' +
+      'Create a workflow file: harness meta, an empty Library, and a root workflow with a manual Trigger "start" (the slash command) and an End "done", joined by a hand-off of the input (default "request"); the first connection from another step into "done" replaces that hand-off. ' +
       'Give input to have the Trigger hand something to the first step (it adds the artifact type too). Refuses an existing file unless overwrite is true.',
     input: {
       file,
@@ -244,7 +244,7 @@ export const TOOLS: ToolDef[] = [
         ...(a.input ? { input: a.input as TriggerInput } : {}),
       });
       const out = fresh.workflows[0]!.steps[0]!.outputs?.[0];
-      return mutate(ctx, str(a, 'file'), () => ({ did: `Created workflow "${fresh.root}" with steps start (trigger${out ? `, output ${out.name}:${String(out.artifact)}` : ''}) and done (end).` }), { fresh });
+      return mutate(ctx, str(a, 'file'), () => ({ did: `Created workflow "${fresh.root}" with steps start (trigger${out ? `, output ${out.name}${out.artifact ? `:${out.artifact}` : ''}` : ''}) and done (end)${out ? `, joined by a hand-off of ${out.name}` : ''}.` }), { fresh });
     },
   },
   {
@@ -348,7 +348,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: 'add_workflow',
     title: 'Add a nested workflow',
-    description: 'Add a workflow (a called Trigger "start" and an End "done"); use it from a block with add_step kind "workflow", fields {workflow: id}. input gives the Trigger an output (the block\'s input). For another slash command, set its Trigger on "manual" (and command) with update_step: a workflow has one Trigger, so each command is its own workflow.',
+    description: 'Add a workflow (a called Trigger "start" and an End "done", joined by an after); use it from a block with add_step kind "workflow", fields {workflow: id}. input gives the Trigger an output (the block\'s input). For another slash command, set its Trigger on "manual" (and command) with update_step: a workflow has one Trigger, so each command is its own workflow.',
     input: { file, name: z.string(), id: z.string().optional(), description: z.string().optional(), input },
     readOnly: false,
     run: (ctx, a) =>

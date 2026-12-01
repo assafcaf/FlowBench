@@ -12,7 +12,7 @@ import type { Fb, LogInfo } from './fb.js';
 import type { RunEvent } from './types.js';
 
 export const INTERRUPTED = 'Interrupted when the server stopped';
-export const NEEDS_CLAUDE = 'Running workflows needs Claude Code. Choose it on Settings · Agent.';
+export const NEEDS_CLAUDE = 'Running workflows needs Claude Code, Codex or Pi. Choose one on Settings · Agent.';
 /** A repo dressed before its workflow definition was dressed with it: the app cannot walk it. */
 export const NEEDS_DRESS = (name: string): string => `${name} was dressed by an older FlowBench and has no .flowbench/workflow.json, so this app cannot run it. Dress it again (start the run from the editor's Run dialog, or flowbench dress), then start the run.`;
 /** An unfinished run of the old orchestrator with no workflow definition of its own. */

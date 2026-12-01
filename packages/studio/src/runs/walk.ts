@@ -30,7 +30,7 @@ export function createEngineDriver(ctx: RunCtx) {
     const r = rec(rid);
     if (lives.has(rid)) throw new RunError(409, 'This run is working already.');
     const agent = agentOf(r.agent);
-    if (!agent?.stepMeta) throw new RunError(400, NEEDS_CLAUDE);
+    if (!agent?.step) throw new RunError(400, NEEDS_CLAUDE);
     globalThis.__flowbenchBusy = (globalThis.__flowbenchBusy ?? 0) + 1;
     before?.(r);
     r.turn = { startedAt: now() };
@@ -231,7 +231,7 @@ export function createEngineDriver(ctx: RunCtx) {
     if (live?.engine.running.has(key)) throw new RunError(409, `${by} is in the middle of a turn and cannot take a message now. Try again in a moment.`);
     if (!a.sessionId || !a.sessionKey) throw new RunError(409, `${by} has no session yet.`);
     const agent = agentOf(r.agent);
-    if (!agent?.stepMeta) throw new RunError(400, NEEDS_CLAUDE);
+    if (!agent?.step) throw new RunError(400, NEEDS_CLAUDE);
     const k = `${rid}:${key}`;
     if (asides.has(k)) throw new RunError(409, `${by} is answering your last message.`);
     const side: Live = live ?? newLive();

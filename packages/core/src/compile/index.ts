@@ -20,6 +20,7 @@ import { emitExecShared } from './targets/shared.js';
 
 export { Model } from './model.js';
 export { writeJson, tag, Tagged, treeHash } from './files.js';
+export { piTools } from './targets/pi.js';
 export { resolveTargets, targetConfigs, parseTargetList, isTargetId, type ResolvedTarget } from './targets/config.js';
 
 export function compile(input: unknown, opts: CompileOptions): CompileResult {

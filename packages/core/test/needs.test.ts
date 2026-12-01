@@ -53,13 +53,25 @@ describe('needs', () => {
     expect(at(files, 'payload/mcp.json')).toBeUndefined();
   });
 
-  it("allows every choice's tools on an agent with a tool list", () => {
+  it("allows the need's tools on an agent with a tool list, never a vendor's", () => {
     const f = withNeed();
     f.library.agents.find((a) => a.name === 'planner')!.tools = ['Read', 'Write'];
     const r = compile(f, opts);
     const tools = String(front(at(r.tree!.files, 'payload/claude/agents/planner.md')!.content).tools);
-    expect(tools).toContain('mcp__atlassian__*');
-    expect(tools).toContain('mcp__linear__*');
+    expect(tools).toContain('mcp__tracker__*');
+    expect(tools).not.toContain('mcp__atlassian__*');
+    expect(tools).not.toContain('mcp__linear__*');
+  });
+
+  it('names each server of a pick after the need, so a plugin with two servers gets tracker and tracker-2', () => {
+    const TWO: PluginDef = { name: 'two', description: 'Two servers', provides: ['tracker'], servers: [{ name: 'a', transport: 'http', url: 'https://a' }, { name: 'b', transport: 'http', url: 'https://b' }] };
+    const f = withNeed([JIRA, TWO]);
+    f.library.agents.find((a) => a.name === 'planner')!.tools = ['Read'];
+    const tools = String(front(at(compile(f, opts).tree!.files, 'payload/claude/agents/planner.md')!.content).tools);
+    expect(tools).toContain('mcp__tracker__*');
+    expect(tools).toContain('mcp__tracker-2__*');
+    const step = f.workflows.flatMap((w) => w.steps).find((s) => s.kind === 'agent' && s.agent === 'planner')!;
+    expect(stepTools(f, step, () => 'two').servers.map((x) => x.as)).toEqual(['tracker', 'tracker-2']);
   });
 
   it('a single choice is the default; an optional need is not asked for', () => {
@@ -81,8 +93,8 @@ describe('needs', () => {
     const f = withNeed();
     const step = f.workflows.flatMap((w) => w.steps).find((s) => s.kind === 'agent' && s.agent === 'planner')!;
     const picked = (v: string | undefined) => stepTools(f, step, (k) => (k === needKey('tracker') ? v : undefined));
-    expect(picked('linear').servers.map((x) => x.server.name)).toEqual(['linear']);
-    expect(picked('jira').servers.map((x) => x.server.name)).toEqual(['atlassian']);
+    expect(picked('linear').servers.map((x) => [x.server.name, x.as])).toEqual([['linear', 'tracker']]);
+    expect(picked('jira').servers.map((x) => [x.server.name, x.as])).toEqual([['atlassian', 'tracker']]);
     expect(picked('').missing).toEqual([{ capability: 'tracker', optional: false }]);
     expect(picked('trello').wrong).toEqual([{ need: 'tracker', value: 'trello', choices: ['jira', 'linear'] }]);
     const other = base().workflows[0]!.steps.find((s) => s.kind === 'agent' && s.agent !== 'planner')!;

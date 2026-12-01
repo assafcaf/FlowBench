@@ -8,6 +8,6 @@ export * from './needs/index.js';
 export { targetOf, policyOf, ownerOf, PAYLOAD_DIRS, PAYLOAD_FILES } from './dress/layout.js';
 export { runPlan, runPlanOf, RUN_PLAN_FORMAT, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanRoute, type PlanLoop, type PlanItems, type PlanBrief } from './compile/index.js';
 export { COMPILER_VERSION, DRESSED_WORKFLOW } from './compile/index.js';
-export { compile, resolveTargets, targetConfigs, parseTargetList, isTargetId, type ResolvedTarget } from './compile/index.js';
+export { compile, resolveTargets, targetConfigs, parseTargetList, isTargetId, piTools, type ResolvedTarget } from './compile/index.js';
 export { modelFor } from './compile/targets/exec.js';
 export * from './search/index.js';

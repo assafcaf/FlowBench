@@ -251,7 +251,7 @@ describe('settings and agent routes', () => {
 
   it('lists agents, saves the choice, tests one', async () => {
     const a = await call('GET', '/__flowbench/claude/agents');
-    expect((a.json.agents as Array<{ id: string }>).map((x) => x.id)).toEqual(['claude', 'codex', 'gemini']);
+    expect((a.json.agents as Array<{ id: string }>).map((x) => x.id)).toEqual(['claude', 'codex', 'gemini', 'pi']);
     expect(a.json.config).toEqual({ agent: 'claude', models: {} });
     expect((await call('PUT', '/__flowbench/claude/config', { agent: 'gemini', models: { gemini: 'gemini-2.5-pro', claude: 'bad model!' } })).json).toEqual({ ok: true, config: { agent: 'gemini', models: { gemini: 'gemini-2.5-pro' } } });
     expect((await call('GET', '/__flowbench/claude/status')).json).toMatchObject({ agent: 'gemini', agentName: 'Gemini CLI', model: 'gemini-2.5-pro' });

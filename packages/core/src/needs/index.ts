@@ -74,9 +74,25 @@ export function needsIn(file: Pick<WorkflowFile, 'library' | 'workflows'>): Need
   return [...by.values()];
 }
 
+/**
+ * The name a need's server goes by in a station's session: the need itself ("tracker"), then
+ * "tracker-2"… for a plugin with more than one server. So an agent's tools read
+ * `mcp__tracker__…` whichever plugin the repo picks, and its tool list allows exactly the pick.
+ */
+export function needServerName(capability: string, i = 0): string {
+  return i ? `${capability}-${i + 1}` : capability;
+}
+
+/** The tool patterns an agent with a tool list needs for a need: one per server the largest choice has. */
+export function needToolPatterns(file: Pick<WorkflowFile, 'library'>, capability: string): string[] {
+  const n = Math.max(1, ...providersOf(file, capability).map((p) => p.servers.length));
+  return Array.from({ length: n }, (_, i) => `mcp__${needServerName(capability, i)}__*`);
+}
+
 /** What a station gets in a repo: the picked plugins' servers, and the needs left open or picked wrong. */
 export interface StepTools {
-  servers: Array<{ need: Slug; plugin: PluginDef; server: McpServerDef }>;
+  /** `as`: the name the server goes by in the station's session (needServerName). */
+  servers: Array<{ need: Slug; plugin: PluginDef; server: McpServerDef; as: string }>;
   /** Required needs the repo has not picked (the station must not start). */
   missing: Need[];
   /** Optional needs the repo has not picked (the station runs without them). */
@@ -103,7 +119,7 @@ export function stepTools(file: Pick<WorkflowFile, 'library'>, step: Step, setti
       out.wrong.push({ need: n.capability, value: v, choices: choices.map((p) => p.name) });
       continue;
     }
-    for (const server of plugin.servers) if (!out.servers.some((x) => x.server.name === server.name)) out.servers.push({ need: n.capability, plugin, server });
+    plugin.servers.forEach((server, i) => out.servers.push({ need: n.capability, plugin, server, as: needServerName(n.capability, i) }));
   }
   return out;
 }

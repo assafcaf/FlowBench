@@ -1,7 +1,8 @@
 /**
  * A step's needs at run time (core needs/index.ts): the plugin this repo picked
  * (`use_<need>` in `.flowbench/config.env`) becomes MCP servers of that step's own ACP session
- * (`session/new` `mcpServers`). Nothing goes into the prompt; any ACP agent takes them (stdio
+ * (`session/new` `mcpServers`), named after the need (`tracker`, `tracker-2`…), so the agent's
+ * tool list allows the pick and no other plugin. Nothing goes into the prompt; any ACP agent takes them (stdio
  * always, http/sse where it says it can).
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -51,7 +52,7 @@ export function expand(value: string, env: NodeJS.ProcessEnv, plugin: string): s
 /** The servers a station's session gets, in ACP's shape, for an agent that answered `init`. */
 export function acpServers(tools: StepTools['servers'], init: InitializeResponse, agentName: string, env: NodeJS.ProcessEnv = process.env): McpServer[] {
   const caps = init.agentCapabilities?.mcpCapabilities ?? {};
-  return tools.map(({ plugin, server }) => toAcp(server, plugin.name, caps, agentName, env));
+  return tools.map(({ plugin, server, as }) => toAcp({ ...server, name: as }, plugin.name, caps, agentName, env));
 }
 
 function toAcp(s: McpServerDef, plugin: string, caps: { http?: boolean; sse?: boolean }, agentName: string, env: NodeJS.ProcessEnv): McpServer {

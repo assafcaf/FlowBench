@@ -12,7 +12,7 @@ import { acpServers, expand, needsProblem, repoSettings } from '../src/runs/need
 const LINEAR: PluginDef = { name: 'linear', description: 'Linear', provides: ['tracker'], servers: [{ name: 'linear', transport: 'http', url: 'https://mcp.linear.app/mcp', headers: { Authorization: 'Bearer ${LINEAR_KEY}' } }] };
 const LOCAL: PluginDef = { name: 'jira-token', description: 'Jira', provides: ['tracker'], servers: [{ name: 'jira', transport: 'stdio', command: 'uvx', args: ['mcp-atlassian'], env: { JIRA_URL: '${JIRA_URL:-https://acme.atlassian.net}', JIRA_API_TOKEN: '${JIRA_API_TOKEN}' } }] };
 const init = (mcp: { http?: boolean; sse?: boolean } = {}) => ({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: mcp } }) as unknown as InitializeResponse;
-const tools = (p: PluginDef) => p.servers.map((server) => ({ need: 'tracker', plugin: p, server }));
+const tools = (p: PluginDef) => p.servers.map((server, i) => ({ need: 'tracker', plugin: p, server, as: i ? `tracker-${i + 1}` : 'tracker' }));
 
 const def = (): WorkflowFile =>
   ({
@@ -29,10 +29,10 @@ describe('a step’s needs at run time', () => {
 
   it("gives an agent its pick's servers in ACP's shape: stdio always, http only where it says it can", () => {
     expect(acpServers(tools(LOCAL), init(), 'Codex', { JIRA_API_TOKEN: 't' })).toEqual([
-      { name: 'jira', command: 'uvx', args: ['mcp-atlassian'], env: [{ name: 'JIRA_URL', value: 'https://acme.atlassian.net' }, { name: 'JIRA_API_TOKEN', value: 't' }] },
+      { name: 'tracker', command: 'uvx', args: ['mcp-atlassian'], env: [{ name: 'JIRA_URL', value: 'https://acme.atlassian.net' }, { name: 'JIRA_API_TOKEN', value: 't' }] },
     ]);
     expect(acpServers(tools(LINEAR), init({ http: true }), 'Claude Code', { LINEAR_KEY: 'k' })).toEqual([
-      { type: 'http', name: 'linear', url: 'https://mcp.linear.app/mcp', headers: [{ name: 'Authorization', value: 'Bearer k' }] },
+      { type: 'http', name: 'tracker', url: 'https://mcp.linear.app/mcp', headers: [{ name: 'Authorization', value: 'Bearer k' }] },
     ]);
     expect(() => acpServers(tools(LINEAR), init(), 'Gemini CLI', { LINEAR_KEY: 'k' })).toThrow(/Gemini CLI takes only local MCP servers/);
   });
@@ -86,7 +86,7 @@ describe('a step session over ACP', () => {
   it("opens with the pick's servers and nothing else of ours", async () => {
     const seen: unknown[] = [];
     const events = await turn(fake(seen, true), (i) => acpServers(tools(LINEAR), i, 'Claude Code', { LINEAR_KEY: 'k' }));
-    expect(seen).toEqual([[{ type: 'http', name: 'linear', url: 'https://mcp.linear.app/mcp', headers: [{ name: 'Authorization', value: 'Bearer k' }] }]]);
+    expect(seen).toEqual([[{ type: 'http', name: 'tracker', url: 'https://mcp.linear.app/mcp', headers: [{ name: 'Authorization', value: 'Bearer k' }] }]]);
     expect(events.at(-1)).toMatchObject({ type: 'done', ok: true });
   });
 

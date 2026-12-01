@@ -48,6 +48,8 @@ export interface AcpTurn {
   extraServers?: (init: InitializeResponse) => McpServer[];
   /** Added to the agent process's environment (a run: `agent.runEnv`). */
   env?: Record<string, string>;
+  /** Replaces `agent.launch()` (a run's step: `agent.step(...)`); null = it is not installed. */
+  launch?: AgentLaunch | null;
   /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
   sessionMeta?: Record<string, unknown>;
   /** panel (default): flowbench tools and reads inside readDirs are answered here, the rest asks.
@@ -233,7 +235,7 @@ export function errorOf(c: ToolCallUpdate): string | undefined {
 /** Run one turn. Resolves after the `done` event. */
 export async function runAcpTurn(t: AcpTurn): Promise<void> {
   const { emit } = t;
-  const launch = t.connect ? null : t.agent.launch();
+  const launch = t.connect ? null : t.launch !== undefined ? t.launch : t.agent.launch();
   if (!t.connect && !launch) {
     emit({ type: 'done', ok: false, error: `${t.agent.name} is not installed on this machine. Install it with: ${t.agent.install}` });
     return;

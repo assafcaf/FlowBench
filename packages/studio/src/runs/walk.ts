@@ -21,6 +21,15 @@ import { newLive, type Live, type RunCtx } from './records.js';
 import type { RunRecord } from './types.js';
 import type { WorkflowFile } from '@flowbench/schema';
 
+/** Whether a halt at `key` lies in the copy a waiter names (`<copies key>.<n>|<copy>`): the copy's own
+ *  step, or any key of it (`<wf>.<copy>.<step>`, a copy it starts: `<wf>.<copy>-<m>.<step>`). */
+export function inCopy(key: string, waiter: string): boolean {
+  const [own, copy] = waiter.split('|');
+  if (key === own) return true;
+  const seg = key.split('.')[1];
+  return !!copy && !!seg && (seg === copy || seg.startsWith(`${copy}-`));
+}
+
 export const keyOfLane = (r: RunRecord, lane: string): string | undefined => Object.entries(r.engine?.agents ?? {}).find(([, a]) => a.lane === lane)?.[0];
 
 export function createEngineDriver(ctx: RunCtx) {
@@ -191,6 +200,15 @@ export function createEngineDriver(ctx: RunCtx) {
     delete ex.halts[key];
     if (note) (ex.notes ??= {})[h?.inst ?? key] = note;
     save(x);
+    // a copy that halted waits for this while the run's other copies work: it goes on beside them
+    const waits = lives.get(rid)?.engine.waits;
+    const w = [...(waits?.keys() ?? [])].filter((k) => k.startsWith('retry:') && inCopy(key, k.slice(6))).sort((a, b) => b.length - a.length)[0];
+    if (w) {
+      const go = waits!.get(w)!;
+      waits!.delete(w);
+      go(true);
+      return;
+    }
     kick(rid);
   }
 

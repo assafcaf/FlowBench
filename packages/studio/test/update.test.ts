@@ -335,9 +335,14 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     const v3 = edit((d3) => (d3.library.agents[1]!.system = 'You read the note three times.'));
     expect(launcher.plan({ ...body(v3, 3), continues: old }).update?.blocked).toBe('This run was already continued on a newer version.');
 
-    // Restart of the v1 run takes the repo's harness (v2 now): it does not claim v1
+    // Restart of the v1 run runs v1 again, though the repo has v2 installed: the definition it is pinned to
     const again = await runs.restart(old);
     await runs.idle();
-    expect(runs.record(again).version).toBeUndefined();
+    const a = runs.record(again);
+    expect(a.version).toBe(1);
+    expect(readFileSync(join(d, '.work', 'runs', a.runId, 'definition.json'), 'utf8')).toBe(
+      readFileSync(join(d, '.work', 'runs', oldId, 'definition.json'), 'utf8'),
+    );
+    expect(readFileSync(join(a.dir!, '.claude', 'agents', 'reader.md'), 'utf8')).not.toContain('twice');
   });
 });

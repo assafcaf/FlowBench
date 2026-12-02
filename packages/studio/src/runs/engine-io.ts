@@ -217,9 +217,11 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
       return new Promise<string>((resolve) => el.waits.set(`ask:${key}`, resolve as (v: unknown) => void));
     },
     gate: (key) => new Promise<true>((resolve) => el.waits.set(`gate:${key}`, resolve as (v: unknown) => void)),
+    retried: (key) => new Promise<true>((resolve) => el.waits.set(`retry:${key}`, resolve as (v: unknown) => void)),
     unwait: (key) => {
       el.waits.delete(`ask:${key}`);
       el.waits.delete(`gate:${key}`);
+      el.waits.delete(`retry:${key}`);
     },
     halted: (key, why) => {
       const x = rec(rid);

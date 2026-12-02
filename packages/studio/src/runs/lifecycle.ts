@@ -193,14 +193,15 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
     const m = readManifest(old.folder);
     backfill(old, m);
     const inputs = old.inputs && Object.keys(old.inputs).length ? old.inputs : readInputs(m, old);
-    // the new run takes the repo's harness: the old run's version is its version only when that is the same harness
-    // (a record without a hash cannot tell: it keeps its label, as before)
+    // the same workflow again: the definition the old run is pinned to (the engine walks it and renders
+    // its agents from it), whatever the repo has installed since; its version label goes with it
+    const pinned = pinnedDefinition(old.folder, old.runId);
     const same = !old.harnessHash || lockHarness(old.folder)?.hash === old.harnessHash;
     const nrid = await start(old.folder, old.command, inputs, {
       ...(old.project ? { project: old.project } : {}),
-      ...(same && old.version !== undefined ? { version: old.version } : {}),
+      ...(old.version !== undefined && (pinned !== undefined || same) ? { version: old.version } : {}),
       ...(same && old.harnessHash ? { harnessHash: old.harnessHash } : {}),
-      ...(same && pinnedDefinition(old.folder, old.runId) !== undefined ? { definition: pinnedDefinition(old.folder, old.runId) } : {}),
+      ...(pinned !== undefined ? { definition: pinned } : {}),
       restartOf: rid,
     });
     const x = rec(rid);

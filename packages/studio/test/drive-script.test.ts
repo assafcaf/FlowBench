@@ -74,6 +74,7 @@ function fakeIO(plan: RunPlan, run: (args: string[], opts?: FbOptions) => Promis
     asked: () => undefined,
     ask: none,
     gate: none,
+    retried: none,
     unwait: () => undefined,
     halted: () => undefined,
     notice: () => undefined,

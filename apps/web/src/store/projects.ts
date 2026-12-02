@@ -136,6 +136,15 @@ export function openProject(id: string, route: Route = { screen: 'home' }): void
   st.navigate(route);
 }
 
+/** A link into another project: open it there. A run's page draws from the run's own pinned
+ *  definition, so while a draft is open here (a switch is refused) the run opens without the
+ *  switch: its questions and gates stay answerable. */
+export function openProjectAt(id: string, route: Route): void {
+  const st = editor().getState();
+  if (route.screen === 'run' && st.draft) return st.navigate(route);
+  openProject(id, route);
+}
+
 /** Create a project and open it. */
 export function createProject(name: string, doc: WorkflowFile = blankProject(name)): string {
   const r = projects.getState();

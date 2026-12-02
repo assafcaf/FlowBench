@@ -325,6 +325,37 @@ describe('copies of a nested workflow (engine walk)', () => {
     expect(owners.filter((k) => k === 'build.1.implement.1')).toHaveLength(1);
     expect(f.fbCalls.some((c) => c.args[0] === 'attempt' && c.args[2] === 'build.2.n7')).toBe(true);
   });
+
+  it('Retry on a halted copy runs it beside the copies still working, not after them', async () => {
+    let refused = false;
+    let release!: () => void;
+    const slow = new Promise<void>((r) => (release = r));
+    const order: string[] = [];
+    const f = make2({
+      agent: async (c, x) => {
+        if (c.key === 'build.2.implement.2' && !refused) return (refused = true), { text: 'I cannot do that.', stopReason: 'refusal' };
+        if (c.key === 'build.1.implement.1') await slow; // copy 1 is still at work
+        order.push(c.key);
+        return working(c, x);
+      },
+    });
+    await drive(f.io);
+    f.answerGate('ship.approve-spec', 'approve');
+    const d = drive(f.io);
+    for (let i = 0; i < 50 && !f.halts.some((h) => h.key.startsWith('build.2.')); i++) await new Promise((r) => setTimeout(r, 5));
+    const halt = f.halts.find((h) => h.key.startsWith('build.2.'))!;
+    // two at once: the halted copy gives up its place, so copy 3 starts while copy 1 works
+    for (let i = 0; i < 50 && !order.includes('build.3.implement.3'); i++) await new Promise((r) => setTimeout(r, 5));
+    expect(order).toContain('build.3.implement.3');
+    expect(f.retry(halt.key)).toBe(true); // the waiting copy took it: no new walk needed
+    for (let i = 0; i < 50 && !order.includes('build.2.implement.2'); i++) await new Promise((r) => setTimeout(r, 5));
+    // copy 2 went on while copy 1 still worked
+    expect(order).toContain('build.2.implement.2');
+    expect(order).not.toContain('build.1.implement.1');
+    release();
+    expect(await d).toEqual({ k: 'waiting' });
+    expect(f.state.steps).toMatchObject({ 'ship.build.1': 'done', 'ship.build.2': 'done', 'ship.build.3': 'done' });
+  });
 });
 
 describe('copies with their own item and checks (examples/dogfood/copies.workflow.json)', () => {

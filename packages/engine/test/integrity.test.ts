@@ -6,15 +6,15 @@
  * - a write the store refuses lets go of the run; it opens again from its log;
  * - the person's words are recorded before an agent gets them.
  */
-import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, PlanWf, RunPlanContract } from '@flowbench/contracts';
+import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, PlanWf, RunPlanContract, StartRunInput } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { EngineFault, expand, fold, proveEvents, type Workers } from '../src/index.js';
 import { agent, planOf } from './plans.js';
-import { MemLog, plainResult, present, reported, runWith } from './support.js';
+import { MemLog, plainResult, present, reported, runWith, PIN } from './support.js';
 
 const at = '2026-01-01T00:00:00.000Z';
 const plan: RunPlanContract = planOf([agent('a', { brief: { text: 'Do a.', outputs: [], checks: [], params: [] } })], [['a']]);
-const started: EngineEventBody = { type: 'RunStarted', runId: 'r', plan, versionHash: 'h', workflow: 'main', inputs: {}, params: {} };
+const started: EngineEventBody = { type: 'RunStarted', contract: 'engine/1.0', runId: 'r', plan, ...PIN, place: { ...PIN.place }, bindings: [], workflow: 'main', inputs: {}, params: {}, secrets: {} };
 const ready: EngineEventBody = { type: 'InstanceReady', inst: 'main:a', attempt: 1 };
 const turn: EffectInput = { kind: 'turn', inst: 'main:a', agent: 'a-a', step: 'a', fresh: true, prompt: 'Do a.', outputs: [] };
 const asked = (fx = 'fx3'): EngineEventBody => ({ type: 'EffectRequested', id: fx, inst: 'main:a', input: turn });
@@ -97,7 +97,7 @@ describe('what the engine writes is proven by the contract it is read with (F2)'
     const workers: Workers = { perform: (i) => Promise.resolve(plainResult(i)) };
     const run = runWith('f2', { log, workers });
     await run.open();
-    await run.start({ plan: halting, versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: halting, ...PIN, workflow: 'main' });
     await run.settled();
     expect(run.state.insts.get('main:c')?.halt?.why).toBe('Gatekeeper passed, and the workflow stops here');
     const again = runWith('f2', { log, workers });
@@ -120,7 +120,7 @@ describe('a write the store refuses lets go of the run (F11)', () => {
     const workers: Workers = { perform: (i) => Promise.resolve(plainResult(i)) };
     const run = runWith('f11', { log, workers });
     await run.open();
-    await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
     await run.settled();
     const item = present([...run.state.items.values()][0], 'a question');
     log.broken = true;
@@ -149,7 +149,7 @@ describe('a write the store refuses lets go of the run (F11)', () => {
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
     log.broken = true;
     finish({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} });
     await run.settled();
@@ -181,7 +181,7 @@ describe("the person's words are recorded before an agent gets them (F12)", () =
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
     await atWork;
     return { run, log };
   };
@@ -241,7 +241,7 @@ describe('an effect given up because its step was reset is stopped (F10)', () =>
       },
     });
     await run.open();
-    await run.start({ plan: planOf(steps, [['x'], ['a', 'c']]), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf(steps, [['x'], ['a', 'c']]), ...PIN, workflow: 'main' });
     await run.settled();
     expect(aborted).toBe(true);
     const first = present([...run.state.effects.values()].find((e) => e.input.kind === 'turn' && e.inst === 'main:a'), "a's first turn");
@@ -264,7 +264,7 @@ describe('the engine adds no words of its own to a prompt (F1, F13)', () => {
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a', { brief: { text: 'Paint {line} (item {item}, try {attempt}) with {param:brush}{param:extra}.', outputs: [], checks: [], params: [{ name: 'brush' }, { name: 'extra', optional: true }] }, items: { list: 'l.md', max: 2, first: false } })], [['a']]), versionHash: 'h', workflow: 'main', params: { brush: 'a wide brush' } });
+    await run.start({ plan: planOf([agent('a', { brief: { text: 'Paint {line} (item {item}, try {attempt}) with {param:brush}{param:extra}.', outputs: [], checks: [], params: [{ name: 'brush' }, { name: 'extra', optional: true }] }, items: { list: 'l.md', max: 2, first: false } })], [['a']]), ...PIN, workflow: 'main', params: { brush: 'a wide brush' } });
     await run.settled();
     const prompts = seen.flatMap((i) => (i.kind === 'turn' ? [i.prompt] : []));
     expect(prompts.sort()).toEqual(['Paint - Blue (item 2, try 1) with a wide brush.', 'Paint - Red (item 1, try 1) with a wide brush.']);
@@ -294,7 +294,7 @@ describe('the engine adds no words of its own to a prompt (F1, F13)', () => {
       },
     });
     await run.open();
-    await run.start({ plan, versionHash: 'h', workflow: 'main' });
+    await run.start({ plan, ...PIN, workflow: 'main' });
     await run.settled();
     expect(seen.find((i) => i.kind === 'files')).toMatchObject({ write: [{ to: '.work/runs/w2/copies/1/t.md', text: '- Owls\n' }] });
     expect(seen.flatMap((i) => (i.kind === 'turn' ? [i.prompt] : []))).toEqual(['Write about the topic in `.work/runs/w2/copies/1/t.md`.']);
@@ -303,5 +303,71 @@ describe('the engine adds no words of its own to a prompt (F1, F13)', () => {
   it('expand fills each placeholder, leaves {n} to the gather worker, and faults on one with no value here', () => {
     expect(expand('{run}/{copy}/{item}-{attempt}: {line} {n} {param:x}{param:y}', { run: 'r', copy: '2-1', item: 3, attempt: 2, line: '- a', params: { x: 'X' } })).toBe('r/2-1/3-2: - a {n} X');
     expect(() => expand('out/{item}.md', { run: 'r' })).toThrow(/\{item\} has no value where it is filled/);
+  });
+});
+
+describe('a run is pinned to what runs it (F3, F7, F22)', () => {
+  const needing = (optional: boolean, secret = false) =>
+    planOf([agent('a', { brief: { text: 'Use {param:token} on the tracker.', outputs: [], checks: [], params: [{ name: 'token', secret }] }, needs: [{ capability: 'tracker', optional }] })], [['a']]);
+  const tracker = [{ capability: 'tracker', servers: ['mock-tracker'] }];
+
+  it('RunStarted freezes the project, the harness, the place, the bindings and the contract; workers get the pins', async () => {
+    const log = new MemLog();
+    const seen: Array<{ input: EffectInput; pinned: unknown }> = [];
+    const workers: Workers = {
+      perform: (i, ctx) => {
+        seen.push({ input: i, pinned: ctx.pinned });
+        return Promise.resolve(i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {}, tokens: { input: 10, output: 5, cacheRead: 100, cacheWrite: 20 }, model: 'model-x' } : plainResult(i));
+      },
+    };
+    const run = runWith('pin1', { log, workers });
+    await run.open();
+    await run.start({ plan: needing(false), ...PIN, bindings: tracker, workflow: 'main', params: { token: 't' } });
+    await run.settled();
+    expect(log.of('pin1')[0]).toMatchObject({ type: 'RunStarted', contract: 'engine/1.0', project: 'p1', harness: PIN.harness, place: PIN.place, bindings: tracker });
+    expect(seen[0]?.pinned).toEqual({ harness: PIN.harness, place: PIN.place });
+    const turn = present(seen.find((x) => x.input.kind === 'turn'), 'a turn').input;
+    expect(turn).toMatchObject({ bindings: tracker, prompt: 'Use t on the tracker.' });
+    expect(run.events.find((e) => e.type === 'EffectDone' && e.result.kind === 'turn')).toMatchObject({ result: { tokens: { cacheRead: 100, cacheWrite: 20 }, model: 'model-x' } });
+    const again = runWith('pin1', { log, workers });
+    await again.open();
+    expect(again.state).toMatchObject({ project: 'p1', harness: PIN.harness, place: PIN.place, bindings: tracker });
+  });
+
+  const refusedStart = async (cmd: Partial<StartRunInput>, plan = needing(true)) => {
+    const run = runWith('pin2', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
+    await run.open();
+    return run.start({ plan, ...PIN, workflow: 'main', ...cmd }).then(
+      () => '',
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+  };
+  it('refuses a start whose pins do not hold', async () => {
+    expect(await refusedStart({ harness: 'abc' })).toMatch(/a hash is "sha256:"/);
+    expect(await refusedStart({ place: { ...PIN.place, base: 'main' } })).toMatch(/a base is a full commit id/);
+    expect(await refusedStart({ bindings: [...tracker, ...tracker] })).toBe('The capability tracker is bound twice.');
+    expect(await refusedStart({ bindings: [{ capability: 'wiki', servers: ['w'] }] })).toBe('The capability wiki is bound, but no step needs it.');
+    expect(await refusedStart({}, needing(false))).toBe('A step needs tracker, and nothing provides it for this run.');
+    expect(await refusedStart({ params: { token: 't' }, secrets: { token: 'vault/t' } }, needing(true, true))).toBe('token is given both as a plain value and as a secret.');
+    expect(await refusedStart({ secrets: { token: 'vault/t' } })).toBe('token is a secret, and the workflow lets no secret reach a brief as token.');
+  });
+
+  it('a secret reaches the log by name only: the prompt keeps its placeholder and the worker is told which secret fills it', async () => {
+    const log = new MemLog();
+    const seen: EffectInput[] = [];
+    const run = runWith('pin3', {
+      log,
+      workers: {
+        perform: (i) => {
+          seen.push(i);
+          return Promise.resolve(plainResult(i));
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan: needing(true, true), ...PIN, workflow: 'main', secrets: { token: 'vault/tracker-token' } });
+    await run.settled();
+    expect(seen.find((i) => i.kind === 'turn')).toMatchObject({ prompt: 'Use {param:token} on the tracker.', secrets: [{ param: 'token', secret: 'vault/tracker-token' }] });
+    expect(log.of('pin3')[0]).toMatchObject({ secrets: { token: 'vault/tracker-token' }, params: {} });
   });
 });

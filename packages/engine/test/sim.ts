@@ -9,7 +9,7 @@
 import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
-import { MemLog, clock, present } from './support.js';
+import { MemLog, clock, present, PIN } from './support.js';
 import { ACTIVE, TERMINAL, apply, emptyState, inFlight, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
@@ -127,7 +127,7 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
   // every repository value a brief names, as the Repos service would give them
   const params: Record<string, string> = {};
   for (const wf of Object.values(o.plan.workflows)) for (const st of Object.values(wf.steps)) if (st.kind === 'agent') for (const p of st.brief.params) params[p.name] = `<${p.name}>`;
-  await run.start({ plan: o.plan, versionHash: 'h', workflow: o.workflow, params });
+  await run.start({ plan: o.plan, ...PIN, workflow: o.workflow, params });
   let moves = 0;
   let retries = 0;
   const max = o.maxMoves ?? 3000;

@@ -10,6 +10,8 @@ export interface Fill {
   copy?: string;
   attempt?: number;
   params?: Readonly<Record<string, string>>;
+  /** Params left as written (`{param:<name>}`): secrets, which the worker fills (finding F22). */
+  keep?: ReadonlySet<string>;
 }
 
 /**
@@ -21,7 +23,10 @@ export interface Fill {
 export function expand(t: string, v: Fill): string {
   return t.replace(PLACEHOLDER, (whole, name: string) => {
     if (name === 'n') return whole;
-    if (name.startsWith('param:')) return v.params?.[name.slice('param:'.length)] ?? '';
+    if (name.startsWith('param:')) {
+      const p = name.slice('param:'.length);
+      return v.keep?.has(p) ? whole : (v.params?.[p] ?? '');
+    }
     const value = name === 'run' ? v.run : name === 'item' ? v.item : name === 'line' ? v.line : name === 'copy' ? v.copy : v.attempt;
     if (value === undefined) throw new EngineFault(v.run, `${whole} has no value where it is filled ("${t.slice(0, 80)}").`);
     return String(value);

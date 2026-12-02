@@ -212,9 +212,10 @@ function filled(s: RunState, sc: ScopeState, t: string, more: { item?: number; l
  * adds no words of its own (finding F1).
  */
 function brief(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: number, line?: string): string | { missing: string } {
-  for (const x of p.brief.params) if (!x.optional && !s.params[x.name]) return { missing: `${x.name} is not set for this repository.` };
+  for (const x of p.brief.params) if (!x.optional && !s.params[x.name] && s.secrets[x.name] === undefined) return { missing: `${x.name} is not set for this repository.` };
   const ln = line ?? sc.copy?.line;
-  return filled(s, sc, p.brief.text, { ...(n !== undefined ? { item: n } : {}), ...(ln !== undefined ? { line: ln } : {}), attempt: st.attempt });
+  // a secret stays `{param:<name>}`: the worker fills it from the secret store, so its value never enters the log
+  return expand(p.brief.text, { run: s.runId, ...(sc.copy ? { copy: sc.copy.id } : {}), ...(n !== undefined ? { item: n } : {}), ...(ln !== undefined ? { line: ln } : {}), attempt: st.attempt, params: s.params, keep: new Set(Object.keys(s.secrets)) });
 }
 
 /** An item step: its list, then one instance per item, at most `max` at once. */
@@ -321,6 +322,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
     const fresh = session === undefined || say === undefined;
     const feedback = fresh ? (s.feedback.get(instId(sc.id, p.id)) ?? '') : '';
     const prompt = [b, feedback, ...(fresh && st.note ? [st.note] : [])].filter(Boolean).join('\n\n');
+    const needs = p.needs ?? [];
+    const bound = s.bindings.filter((x) => needs.some((nd) => nd.capability === x.capability));
+    const secret = Object.entries(s.secrets).filter(([name]) => b.includes(`{param:${name}}`));
     return [
       effect(st.id, {
         kind: 'turn',
@@ -331,7 +335,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         prompt,
         ...(session !== undefined && say !== undefined ? { say, session } : {}),
         ...(item !== undefined ? { item } : {}),
-        ...(p.needs?.length ? { needs: p.needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
+        ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
+        ...(bound.length ? { bindings: bound } : {}),
+        ...(secret.length ? { secrets: secret.map(([param, name]) => ({ param, secret: name })) } : {}),
         outputs,
         ...cwd,
       }),

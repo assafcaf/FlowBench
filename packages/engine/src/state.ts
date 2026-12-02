@@ -3,7 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
 import { childScope, openerOf, parseInst, scopeChain, within } from './ids.js';
 
@@ -105,11 +105,18 @@ export interface EffectState {
 export interface RunState {
   runId: string;
   plan: RunPlanContract;
+  project: string;
   versionHash: string;
   version?: number;
+  /** What the run is pinned to (finding F3): the harness's content hash, its place, its capability bindings. */
+  harness: string;
+  place?: RunPlace;
+  bindings: Binding[];
   workflow: string;
   inputs: Record<string, string>;
   params: Record<string, string>;
+  /** Secret params by the name of the secret holding each (finding F22); the values never enter the log. */
+  secrets: Record<string, string>;
   seq: number;
   scopes: Map<ScopeId, ScopeState>;
   insts: Map<InstanceId, InstState>;
@@ -147,10 +154,14 @@ export function emptyState(): RunState {
   return {
     runId: '',
     plan: EMPTY_PLAN,
+    project: '',
     versionHash: '',
+    harness: '',
+    bindings: [],
     workflow: '',
     inputs: {},
     params: {},
+    secrets: {},
     seq: 0,
     scopes: new Map(),
     insts: new Map(),
@@ -318,11 +329,16 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (s.runId) broken(s, e, 'starts a run that has started');
       s.runId = b.runId;
       s.plan = b.plan;
+      s.project = b.project;
       s.versionHash = b.versionHash;
       if (b.version !== undefined) s.version = b.version;
+      s.harness = b.harness;
+      s.place = { ...b.place };
+      s.bindings = b.bindings.map((x) => ({ capability: x.capability, servers: [...x.servers] }));
       s.workflow = b.workflow;
       s.inputs = { ...b.inputs };
       s.params = { ...b.params };
+      s.secrets = { ...b.secrets };
       putScope(s, { id: b.workflow, workflow: b.workflow });
       break;
     }

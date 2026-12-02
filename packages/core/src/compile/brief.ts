@@ -20,8 +20,8 @@ export interface PlanBrief {
   outputs: string[];
   /** Scripts that prove the outputs (an artifact's validator, a rule's check), run by the engine after the turn. */
   checks: Array<{ name: string; script: string; args: string[] }>;
-  /** Repository values the text names (`{param:<name>}`). */
-  params: Array<{ name: string; optional?: boolean }>;
+  /** Repository values the text names (`{param:<name>}`); `secret`: a secret value may reach the prompt here (the compiler sets none yet). */
+  params: Array<{ name: string; optional?: boolean; secret?: boolean }>;
 }
 
 const code = (x: string) => '`' + x + '`';

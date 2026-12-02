@@ -47,7 +47,8 @@ const Brief = z.strictObject({
   text,
   outputs: z.array(z.string().min(1)),
   checks: z.array(z.strictObject({ name: z.string().min(1), script: z.string().min(1), args: z.array(text) })),
-  params: z.array(z.strictObject({ name: z.string().min(1), optional: z.boolean().optional() })),
+  /** `secret`: the workflow lets a secret value reach the prompt here (finding F22); any other param must be plain. */
+  params: z.array(z.strictObject({ name: z.string().min(1), optional: z.boolean().optional(), secret: z.boolean().optional() })),
 });
 
 const Agent = z.strictObject({

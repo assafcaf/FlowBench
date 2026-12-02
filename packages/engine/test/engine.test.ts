@@ -3,7 +3,7 @@ import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } fr
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { fold, type Run } from '../src/index.js';
-import { MemLog, plainResult, present, runWith } from './support.js';
+import { MemLog, plainResult, present, runWith, PIN } from './support.js';
 import { agent, planOf } from './plans.js';
 
 /** A run whose workers answer at once, from `answer` (default: every output written, every check and script passes). */
@@ -56,7 +56,7 @@ async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, 
   const log = new MemLog();
   const run = runWith('r1', { log, workers });
   await run.open();
-  await run.start({ plan, versionHash: 'h', workflow: 'main', params });
+  await run.start({ plan, ...PIN, workflow: 'main', params });
   await settle(run);
   return { run, log, seen, most: () => most, settle: () => settle(run) };
 }
@@ -193,7 +193,7 @@ describe('engine', () => {
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a', { brief: { text: 'Do a.', outputs: [], checks: [], params: [] } })], [['a']]), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([agent('a', { brief: { text: 'Do a.', outputs: [], checks: [], params: [] } })], [['a']]), ...PIN, workflow: 'main' });
     await settle(run);
     const perm = present([...run.state.items.values()].find((x) => x.kind === 'permission'), 'a permission item');
     expect(perm).toMatchObject({ question: 'Allow Bash: rm -rf build?', answers: ['allow', 'deny'], inst: 'main:a' });
@@ -221,7 +221,7 @@ describe('engine', () => {
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
     await settle(run);
     await run.stop();
     await settle(run);

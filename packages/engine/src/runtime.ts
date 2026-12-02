@@ -9,9 +9,9 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Answer, ContractError, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { Answer, ContractError, ENGINE_CONTRACT, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
-import { EngineFault } from './fault.js';
+import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
 import { apply, emptyState, inFlight, type RunState } from './state.js';
 
@@ -25,6 +25,8 @@ export interface LogStore {
 export interface WorkerCtx {
   runId: string;
   id: string;
+  /** What the run is pinned to: the worker proves it holds this harness and works in this place before it acts (finding F3). */
+  pinned: { harness: string; place: RunPlace };
   /** Stop, or the engine letting go of the run: end the work. */
   signal: AbortSignal;
   /** Report what happens while it works (recorded in the log, in order). */
@@ -146,7 +148,25 @@ export class Run {
     const c = proven(check(StartRun, { ...cmd, runId: this.runId }));
     // the parsed plan is the run's own copy: a caller that changes its object later changes nothing here
     const plan = proven(checkRunPlan(c.plan, c.workflow));
-    await this.commit([{ type: 'RunStarted', runId: this.runId, plan, versionHash: c.versionHash, ...(c.version !== undefined ? { version: c.version } : {}), workflow: c.workflow, inputs: c.inputs, params: c.params }]);
+    pinsHold(plan, c);
+    await this.commit([
+      {
+        type: 'RunStarted',
+        contract: ENGINE_CONTRACT,
+        runId: this.runId,
+        plan,
+        project: c.project,
+        versionHash: c.versionHash,
+        ...(c.version !== undefined ? { version: c.version } : {}),
+        harness: c.harness,
+        place: c.place,
+        bindings: c.bindings,
+        workflow: c.workflow,
+        inputs: c.inputs,
+        params: c.params,
+        secrets: c.secrets,
+      },
+    ]);
     await this.pumpNow();
   }
 
@@ -372,6 +392,7 @@ export class Run {
     const ctx: WorkerCtx = {
       runId: this.runId,
       id,
+      pinned: { harness: this.state.harness, place: must(this.state.place, this.runId, 'the place of a started run') },
       signal: ctl.signal,
       progress: (p) => {
         // a report that breaks the contract is the worker's bug: it is told at once, and nothing is recorded
@@ -461,6 +482,28 @@ export class Run {
       if (this.closed || [...this.running.keys()].every((id) => this.blocked.has(id))) return;
       await new Promise<void>((r) => this.waiters.push(r));
     }
+  }
+}
+
+/**
+ * What a start pins must fit its plan, or the start is refused: every capability a step needs
+ * (unless optional) is bound, once, and nothing else is; a secret is never also a plain param, and
+ * reaches only a param the plan declares secret (finding F22).
+ */
+function pinsHold(plan: RunPlanContract, c: StartRun): void {
+  const steps = Object.values(plan.workflows).flatMap((w) => Object.values(w.steps));
+  const needs = steps.flatMap((st) => (st.kind === 'agent' ? (st.needs ?? []) : []));
+  const params = steps.flatMap((st) => (st.kind === 'agent' ? st.brief.params : []));
+  const seen = new Set<string>();
+  for (const b of c.bindings) {
+    if (seen.has(b.capability)) refuse('invalid', `The capability ${b.capability} is bound twice.`);
+    seen.add(b.capability);
+    if (!needs.some((n) => n.capability === b.capability)) refuse('invalid', `The capability ${b.capability} is bound, but no step needs it.`);
+  }
+  for (const n of needs) if (!n.optional && !seen.has(n.capability)) refuse('invalid', `A step needs ${n.capability}, and nothing provides it for this run.`);
+  for (const name of Object.keys(c.secrets)) {
+    if (name in c.params) refuse('invalid', `${name} is given both as a plain value and as a secret.`);
+    if (!params.some((p) => p.name === name && p.secret)) refuse('invalid', `${name} is a secret, and the workflow lets no secret reach a brief as ${name}.`);
   }
 }
 

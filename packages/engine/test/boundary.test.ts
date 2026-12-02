@@ -6,7 +6,7 @@ import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } fro
 import { describe, expect, it } from 'vitest';
 import { EngineFault, type Workers } from '../src/index.js';
 import { agent, planOf } from './plans.js';
-import { MemLog, plainResult, reported, runWith } from './support.js';
+import { MemLog, plainResult, reported, runWith, PIN } from './support.js';
 
 /** Workers that answer every effect at once with `answer`, else a plain valid result. */
 function workers(answer: (i: EffectInput) => unknown = () => undefined, seen: EffectInput[] = []): Workers {
@@ -27,7 +27,7 @@ describe('the run plan is proven at the start', () => {
     const bad = structuredClone(plan) as unknown as { workflows: { main: { steps: { a: { canAsk: unknown } } } } };
     bad.workflows.main.steps.a.canAsk = 'yes';
     // what a client could send over the wire: the type says a plan, the bytes say otherwise
-    await expect(run.start({ plan: bad as unknown as typeof plan, versionHash: 'h', workflow: 'main' })).rejects.toThrow(/workflows\.main\.steps\.a\.canAsk/);
+    await expect(run.start({ plan: bad as unknown as typeof plan, ...PIN, workflow: 'main' })).rejects.toThrow(/workflows\.main\.steps\.a\.canAsk/);
     expect(run.events).toEqual([]);
   });
 
@@ -35,20 +35,20 @@ describe('the run plan is proven at the start', () => {
     const plan = planOf([agent('a')], [['a'], ['ghost']]);
     const run = runWith('b2', { log: new MemLog(), workers: workers() });
     await run.open();
-    await expect(run.start({ plan, versionHash: 'h', workflow: 'main' })).rejects.toThrow(/stages name ghost/);
+    await expect(run.start({ plan, ...PIN, workflow: 'main' })).rejects.toThrow(/stages name ghost/);
   });
 
   it('refuses a group of at most 0 at once instead of treating it as 1 (bound B2)', async () => {
     const plan = planOf([agent('a', { items: { list: 'items.md', max: 0, first: false } })], [['a']]);
     const run = runWith('b3', { log: new MemLog(), workers: workers() });
     await run.open();
-    await expect(run.start({ plan, versionHash: 'h', workflow: 'main' })).rejects.toThrow(/max/);
+    await expect(run.start({ plan, ...PIN, workflow: 'main' })).rejects.toThrow(/max/);
   });
 
   it('refuses to start a workflow the plan does not have', async () => {
     const run = runWith('b4', { log: new MemLog(), workers: workers() });
     await run.open();
-    await expect(run.start({ plan: planOf([], []), versionHash: 'h', workflow: 'other' })).rejects.toThrow(/other is not in the plan/);
+    await expect(run.start({ plan: planOf([], []), ...PIN, workflow: 'other' })).rejects.toThrow(/other is not in the plan/);
   });
 
   it('keeps its own copy of the plan: changing the caller\'s object later changes nothing (E12)', async () => {
@@ -57,7 +57,7 @@ describe('the run plan is proven at the start', () => {
     const log = new MemLog();
     const run = runWith('b5', { log, workers: workers(() => undefined, seen) });
     await run.open();
-    await run.start({ plan, versionHash: 'h', workflow: 'main' });
+    await run.start({ plan, ...PIN, workflow: 'main' });
     const a = plan.workflows['main']?.steps['a'];
     if (a?.kind !== 'agent') throw new Error('the test plan has no agent a');
     a.brief.text = 'Something else.';
@@ -72,7 +72,7 @@ describe('the log is proven when it is read back', () => {
     const log = new MemLog();
     const run = runWith('l1', { log, workers: workers() });
     await run.open();
-    await run.start({ plan: planOf([], []), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([], []), ...PIN, workflow: 'main' });
     await run.settled();
     return log;
   }
@@ -108,7 +108,7 @@ describe('a worker\'s answers are proven', () => {
     const plan = planOf([agent('a')], [['a']]);
     const run = runWith('w1', { log: new MemLog(), workers: workers((i) => (i.kind === 'snapshot' ? { kind: 'commit' } : undefined)) });
     await run.open();
-    await run.start({ plan, versionHash: 'h', workflow: 'main' });
+    await run.start({ plan, ...PIN, workflow: 'main' });
     await run.settled();
     const failed = run.events.find((e) => e.type === 'EffectFailed');
     expect(failed?.type === 'EffectFailed' ? failed.error : '').toMatch(/snapshot effect was answered with a commit result/);
@@ -119,7 +119,7 @@ describe('a worker\'s answers are proven', () => {
     const plan = planOf([agent('a', { worktree: true })], [['a']]);
     const run = runWith('w2', { log: new MemLog(), workers: workers((i) => (i.kind === 'worktree' ? { kind: 'worktree', dir: '/wt' } : undefined)) });
     await run.open();
-    await run.start({ plan, versionHash: 'h', workflow: 'main' });
+    await run.start({ plan, ...PIN, workflow: 'main' });
     await run.settled();
     expect(run.events.some((e) => e.type === 'EffectFailed' && /broke its contract/.test(e.error))).toBe(true);
   });
@@ -143,7 +143,7 @@ describe('a worker\'s answers are proven', () => {
       },
     });
     await run.open();
-    await run.start({ plan, versionHash: 'h', workflow: 'main' });
+    await run.start({ plan, ...PIN, workflow: 'main' });
     await run.settled();
     expect(refused).not.toBe('');
     expect(run.events.some((e) => e.type === 'EffectProgress')).toBe(false);
@@ -154,7 +154,7 @@ describe('a worker\'s answers are proven', () => {
     const seen: EffectInput[] = [];
     const run = runWith('w4', { log: new MemLog(), workers: workers(() => undefined, seen) });
     await run.open();
-    await run.start({ plan, versionHash: 'h', workflow: 'main' });
+    await run.start({ plan, ...PIN, workflow: 'main' });
     await run.settled();
     const turn = seen.find((i) => i.kind === 'turn');
     expect(turn?.kind === 'turn' ? turn.needs : undefined).toEqual([{ capability: 'tracker', optional: true }]);
@@ -167,7 +167,7 @@ describe('bounds are faults, never silent stops (R5)', () => {
     const log = new MemLog();
     const run = runWith('f1', { log, workers: workers(), actionBound: { base: 1, perUnit: 0 } });
     await run.open();
-    await expect(run.start({ plan, versionHash: 'h', workflow: 'main' })).rejects.toThrow(EngineFault);
+    await expect(run.start({ plan, ...PIN, workflow: 'main' })).rejects.toThrow(EngineFault);
     expect(run.state.faulted).toMatch(/1 actions without coming to rest/);
     expect(run.events.at(-1)?.type).toBe('RunFaulted');
     // the log ends with the fault, and the run opens again as faulted: nothing moves it on

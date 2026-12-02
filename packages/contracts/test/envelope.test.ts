@@ -33,8 +33,8 @@ describe('errors and checks at the boundary', () => {
   });
 
   it('fills defaults on a valid start', () => {
-    const r = check(EngineCommands.start, { runId: 'r1', plan: EMPTY_PLAN, versionHash: 'h', workflow: 'main' });
-    expect(r.ok && r.value.inputs).toEqual({});
+    const r = check(EngineCommands.start, { runId: 'r1', plan: EMPTY_PLAN, project: 'p1', versionHash: 'h', harness: `sha256:${'0'.repeat(64)}`, place: { repo: 'r', base: 'a'.repeat(40), branch: 'b' }, workflow: 'main' });
+    expect(r.ok && [r.value.inputs, r.value.params, r.value.secrets, r.value.bindings]).toEqual([{}, {}, {}, []]);
   });
 
   it('carries a thrown error out in the one shape', () => {

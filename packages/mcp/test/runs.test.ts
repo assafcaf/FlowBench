@@ -1,0 +1,139 @@
+/**
+ * The run tools on the Gateway (docs/cutover-spec.md §1): runs are read and steered through a
+ * runs source over a fake Gateway holding hand-written engine logs, as the engine writes them.
+ */
+import { describe, expect, it } from 'vitest';
+import { ok, type EngineEvent, type EngineEventBody, type MyRun, type PlanGate, type PlanStep, type Result, type RunPlanContract } from '@flowbench/contracts';
+import type { Gateway } from '@flowbench/runs-client';
+import { callRunTool, createClient, type RunsCtx } from '../src/runs.js';
+
+const AT = '2026-12-02T10:00:00.000Z';
+const design: PlanStep = { id: 'design', key: 'main.design', name: 'Design', kind: 'agent', agent: 'a-design', me: 'design', canAsk: false, worktree: false, commit: false, brief: { text: 'Do design.', outputs: [], checks: [], params: [] }, talksTo: [] };
+const gate: PlanGate = { id: 'ok', key: 'main.ok', name: 'Review', kind: 'gate', question: 'Ship it?', answers: ['approve', 'stop'], commentOn: ['stop'], show: [], routes: { approve: { go: { skip: [] } }, stop: { halt: true } } };
+const plan: RunPlanContract = {
+  format: 'flowbench.runplan/v1',
+  workflows: { main: { id: 'main', name: 'Feature', stages: [['start'], ['design'], ['ok'], ['end']], steps: { start: { id: 'start', key: 'main.start', name: 'Start', kind: 'trigger' }, design, ok: gate, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'success' } }, isRoot: true } },
+  entries: [{ command: 'feature', workflow: 'main', trigger: 'start' }],
+};
+const startedOf = (runId: string): EngineEventBody => ({ type: 'RunStarted', contract: 'engine/1.0', runId, plan, project: 'p1', versionHash: 'h1', harness: `sha256:${'0'.repeat(64)}`, place: { repo: 'shop', base: 'a'.repeat(40), branch: `flowbench/${runId}` }, bindings: [], workflow: 'main', inputs: { request: 'Add CSV export' }, params: {}, secrets: {} });
+const logOf = (bodies: EngineEventBody[]): EngineEvent[] => bodies.map((b, i) => ({ ...b, seq: i + 1, at: new Date(Date.parse(AT) + i * 60_000).toISOString() }));
+
+const asking = (runId: string) => logOf([startedOf(runId), { type: 'InstanceReady', inst: 'main:ok', attempt: 1 }, { type: 'AskedPerson', item: 'ask3', inst: 'main:ok', kind: 'gate', question: 'Ship it?', answers: ['approve', 'stop'], commentOn: ['stop'], show: [] }]);
+const working = (runId: string) =>
+  logOf([startedOf(runId), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'EffectRequested', id: 'e1', inst: 'main:design', input: { kind: 'turn', inst: 'main:design', agent: 'a-design', step: 'main.design', fresh: true, prompt: 'Do design.', outputs: [] } }]);
+
+/** A Gateway holding these logs; `later` is appended to a run's log once its stream is opened. */
+function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, EngineEventBody[]> = {}) {
+  const commands: Array<{ runId: string; type: string; body: unknown }> = [];
+  const starts: unknown[] = [];
+  const mine = (id: string): MyRun => ({ runId: id, project: 'p1', version: 3, createdAt: AT, engine: { runId: id, status: 'running', seq: 1, workflow: 'main', project: 'p1', startedAt: AT } });
+  const gw: Gateway = {
+    me: () => Promise.resolve(ok({ person: 'ana', expiresAt: AT })),
+    runs: () => Promise.resolve(ok({ runs: Object.keys(logs).map(mine) })),
+    events: (id, after) => {
+      const all = logs[id] ?? [];
+      return Promise.resolve(ok({ events: all.filter((e) => e.seq > (after ?? 0)), last: all.length }));
+    },
+    command: (runId, _key, type, body) => {
+      commands.push({ runId, type, body });
+      return Promise.resolve(ok({ runId, seq: 9 }));
+    },
+    start: (_key, body) => {
+      starts.push(body);
+      return Promise.resolve(ok({ runId: 'run-new', seq: 1 }));
+    },
+    async *stream(id, after, signal): AsyncGenerator<EngineEvent, Result<null>> {
+      const log = logs[id] ?? [];
+      for (const b of later[id] ?? []) log.push({ ...b, seq: log.length + 1, at: AT });
+      for (const e of log) if (e.seq > after) yield e;
+      // then it stays open until the reader stops
+      await new Promise<void>((r) => (signal.aborted ? r() : signal.addEventListener('abort', () => r(), { once: true })));
+      return ok(null);
+    },
+  };
+  return { gw, commands, starts };
+}
+
+const ctx = (gateway: Gateway): RunsCtx => ({ cwd: '/', url: 'http://app.test', gateway });
+const tool = (gateway: Gateway, name: string, args: Record<string, unknown> = {}) => {
+  const c = ctx(gateway);
+  return callRunTool(createClient(c), c, name, args);
+};
+
+describe('run tools on the Gateway', () => {
+  it('list_runs and get_run read the fold of each run; search and state filter the list', async () => {
+    const f = fakeGateway({ 'run-a': asking('run-a'), 'run-b': working('run-b') });
+    const c = ctx(f.gw);
+    const client = createClient(c);
+    let r = await callRunTool(client, c, 'list_runs');
+    expect(r).toMatchObject({ ok: true, total: 2 });
+    r = await callRunTool(client, c, 'list_runs', { state: 'needs-you' });
+    expect(r.runs).toEqual([expect.objectContaining({ rid: 'run-a', needsYou: 1 })]);
+    r = await callRunTool(client, c, 'list_runs', { q: 'csv is:running' });
+    expect((r.runs as Array<{ rid: string }>).map((x) => x.rid)).toEqual(['run-b']);
+    r = await callRunTool(client, c, 'get_run', { run: 'run-a' });
+    expect(r).toMatchObject({ ok: true, rid: 'run-a', workflow: 'Feature', needsYou: [{ item: 'run-a:ask3', kind: 'gate' }] });
+    r = await callRunTool(client, c, 'get_run', { run: '#7' });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no run "#7"') });
+  });
+
+  it('list_needs and answer_need: the answer goes to the engine as its command', async () => {
+    const f = fakeGateway({ 'run-a': asking('run-a'), 'run-b': working('run-b') });
+    let r = await tool(f.gw, 'list_needs');
+    expect(r).toMatchObject({ open: 1, items: [{ item: 'run-a:ask3', rid: 'run-a', answers: [{ id: 'approve' }, { id: 'stop', needsComment: true }] }] });
+    r = await tool(f.gw, 'answer_need', { item: 'run-a:ask3', answer: 'stop' });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('needs a comment') });
+    r = await tool(f.gw, 'answer_need', { item: 'run-a:ask9', answer: 'approve' });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no such item') });
+    r = await tool(f.gw, 'answer_need', { item: 'ask3', answer: 'approve' });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('item id') });
+    r = await tool(f.gw, 'answer_need', { item: 'run-a:ask3', answer: 'Approve' });
+    expect(r).toMatchObject({ ok: true, rid: 'run-a' });
+    expect(f.commands).toEqual([{ runId: 'run-a', type: 'answer', body: { item: 'ask3', answer: 'approve' } }]);
+  });
+
+  it('stop, resume, abandon, restart and message are engine commands; files and continue say they are not there yet', async () => {
+    const f = fakeGateway({ 'run-a': asking('run-a'), 'run-b': working('run-b') });
+    expect(await tool(f.gw, 'stop_run', { run: 'run-b' })).toMatchObject({ ok: true });
+    expect(await tool(f.gw, 'resume_run', { run: 'run-b' })).toMatchObject({ ok: true });
+    expect(await tool(f.gw, 'abandon_run', { run: 'run-b', reason: ' ' })).toMatchObject({ ok: false, error: expect.stringContaining('why') });
+    expect(await tool(f.gw, 'abandon_run', { run: 'run-b', reason: 'Only a test.' })).toMatchObject({ ok: true, did: 'Abandoned.' });
+    expect(await tool(f.gw, 'message_run', { run: 'run-b', text: 'Keep it short.' })).toMatchObject({ ok: true, delivery: 'sent' });
+    expect(await tool(f.gw, 'message_run', { run: 'run-a', text: 'Hello' })).toMatchObject({ ok: false, error: expect.stringContaining('No agent is working') });
+    expect(f.commands.map((x) => [x.runId, x.type, x.body])).toEqual([
+      ['run-b', 'stop', {}],
+      ['run-b', 'resume', {}],
+      ['run-b', 'abandon', { why: 'Only a test.' }],
+      ['run-b', 'message', { inst: 'main:design', text: 'Keep it short.' }],
+    ]);
+    expect(await tool(f.gw, 'restart_run', { run: 'run-a' })).toMatchObject({ ok: true, rid: 'run-new', restartOf: 'run-a' });
+    expect(f.starts).toEqual([expect.objectContaining({ project: 'p1', version: 3, restartOf: 'run-a', inputs: { request: 'Add CSV export' } })]);
+    expect(await tool(f.gw, 'read_run_file', { run: 'run-a', path: 'x.md' })).toMatchObject({ ok: false, error: expect.stringContaining('not served yet') });
+    expect(await tool(f.gw, 'continue_run', { run: 'run-a' })).toMatchObject({ ok: false, error: expect.stringContaining('not available') });
+  });
+
+  it('wait_for_run answers at once when the run already needs someone, else follows its stream', async () => {
+    const f = fakeGateway({ 'run-a': asking('run-a'), 'run-b': working('run-b') }, { 'run-b': [{ type: 'Stopped' }] });
+    let r = await tool(f.gw, 'wait_for_run', { run: 'run-a', timeoutSec: 5 });
+    expect(r).toMatchObject({ ok: true, returned: 'already', rid: 'run-a', needsYou: [{ item: 'run-a:ask3' }] });
+    r = await tool(f.gw, 'wait_for_run', { run: 'run-b', until: 'change', timeoutSec: 5 });
+    expect(r).toMatchObject({ ok: true, returned: expect.any(String), rid: 'run-b' });
+  });
+
+  it('wait_for_run without a run answers the one that needs someone, or nothing running', async () => {
+    const f = fakeGateway({ 'run-a': asking('run-a') });
+    expect(await tool(f.gw, 'wait_for_run', { timeoutSec: 5 })).toMatchObject({ ok: true, returned: 'already', rid: 'run-a' });
+    expect(await tool(fakeGateway({}).gw, 'wait_for_run', { timeoutSec: 5 })).toMatchObject({ ok: true, returned: 'nothing running' });
+  });
+
+  it('start_run from a dressed repo alone is refused: runs start from a saved project version', async () => {
+    const c: RunsCtx = {
+      cwd: '/',
+      url: 'http://app.test',
+      gateway: fakeGateway({}).gw,
+      fetch: (() => Promise.resolve(new Response(JSON.stringify({ ok: true, folders: [{ name: 'shop', path: '/r/shop', dressed: true, git: { repo: true }, commands: [{ command: '/feature', workflowName: 'Feature', inputs: [] }] }] }), { headers: { 'content-type': 'application/json' } }))) as typeof fetch,
+    };
+    const r = await callRunTool(createClient(c), c, 'start_run', { repo: 'shop' });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('saved version of a project') });
+  });
+});

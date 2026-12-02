@@ -491,7 +491,7 @@ describe('the launch routes', { timeout: 60_000 }, () => {
 describe('the MCP run tools', { timeout: 60_000 }, () => {
   let server: Server | undefined;
   afterAll(() => server?.close());
-  it('list_repos, start_run from a file (dry, then real), list_runs, get_run, wait_for_run, answer_need, message_run', async () => {
+  it('list_repos and start_run from a file (dry): the app\'s own routes', async () => {
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
     const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
     const { createServer: mcpServer, createClient } = await import('@flowbench/mcp');
@@ -520,8 +520,10 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
 
     let r = await tool('list_repos');
     expect(r).toMatchObject({ ok: true, app: url, repos: [{ repo: basename(d), dressed: false, workflows: [] }] });
-    r = await tool('start_run', { repo: basename(d), input: 'tea' });
+    r = await tool('start_run', { repo: basename(d), input: 'tea', dryRun: true });
     expect(r).toMatchObject({ ok: false, error: expect.stringContaining('not dressed') });
+    r = await tool('start_run', { repo: basename(d), input: 'tea' });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('saved version of a project') });
 
     // dry run: the six stages, nothing written
     const before = status(d);
@@ -530,55 +532,7 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     expect(r.stages).toHaveLength(6);
     expect(status(d)).toBe(before);
 
-    r = await tool('start_run', { repo: d, file: 'mini.workflow.json', input: 'A note about tea.' });
-    expect(r).toMatchObject({ ok: true, rid: expect.any(String), dress: 'new' });
-    const rid = r.rid as string;
-    await s.runs.idle();
-
-    // the run is the app's run: no project, so it shows in every project
-    r = await tool('list_runs', { state: 'unfinished' });
-    expect(r.runs.map((x: { rid: string }) => x.rid)).toEqual([rid]);
-    expect((await s.runs.list('p1')).map((x) => x.rid)).toEqual([rid]);
-
-    // now dressed: list_repos names the workflow and its input
-    r = await tool('list_repos');
-    expect(r.repos[0]).toMatchObject({ dressed: true, workflows: [{ command: '/mini', inputs: [{ port: 'request' }] }] });
-
-    // the writer ended its turn without writing its note: the person decides, never a nudge; wait
-    // returns at once
-    r = await tool('wait_for_run', { run: rid, timeoutSec: 10 });
-    expect(r).toMatchObject({ ok: true, returned: 'already', rid, state: 'needs-you' });
-    const item = r.needsYou[0];
-    expect(item).toMatchObject({ kind: 'question', answers: [{ id: 'reply' }] });
-
-    r = await tool('list_needs');
-    expect(r).toMatchObject({ open: 1, items: [{ item: item.item, rid }] });
-    r = await tool('get_run', { run: rid });
-    expect(r).toMatchObject({ ok: true, rid, workflow: 'Mini', needsYou: [{ item: item.item }] });
-    expect(r.transcript.some((l: string) => l.includes('Ok.'))).toBe(true);
-
-    // a reply goes through
-    r = await tool('answer_need', { item: item.item, answer: 'reply', comment: 'Carry on with the note.' });
-    expect(r).toMatchObject({ ok: true, rid });
-    await s.runs.idle();
-    const v = await s.runs.view(rid);
-    expect(v.run.items.find((i) => i.id === item.item)?.answered).toMatchObject({ answer: 'reply', comment: 'Carry on with the note.' });
-
-    // it still wrote nothing and waits on the person again: a message to "the run" goes to it, the
-    // one agent waiting; so does one to the writer by name
-    r = await tool('message_run', { run: rid, text: 'Keep it short.' });
-    expect(r).toMatchObject({ ok: true, delivery: 'sent' });
-    await s.runs.idle();
-    r = await tool('message_run', { run: rid, text: 'Keep it short.', agent: 'e-main.write' });
-    expect(r).toMatchObject({ ok: true, delivery: 'sent' });
-    await s.runs.idle();
-
-    r = await tool('abandon_run', { run: rid, reason: ' ' });
-    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('why') });
-    r = await tool('abandon_run', { run: rid, reason: 'Only a test.' });
-    expect(r).toMatchObject({ ok: true, did: 'Abandoned.' });
-    r = await tool('wait_for_run', { run: rid, timeoutSec: 5 });
-    expect(r).toMatchObject({ returned: 'already', state: 'abandoned' });
+    // a real start, the run's steps and answers go through the Gateway: packages/mcp/test/runs.test.ts
     await client.close();
   });
 
@@ -622,7 +576,7 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
   it('says plainly when the app is not running', async () => {
     const { createClient, callRunTool } = await import('@flowbench/mcp');
     const r = await callRunTool(createClient({ cwd: TMP, url: 'http://127.0.0.1:9' }), { cwd: TMP }, 'list_runs');
-    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('FlowBench is not running') });
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining('Is FlowBench running?') });
   });
 });
 

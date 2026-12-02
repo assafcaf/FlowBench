@@ -59,6 +59,17 @@ Each is kept working through studio until its service lands, or is named here as
 | Delete a run | engine retention (not specified) | the delete action is hidden |
 | Talks beside a run, Review | Assistant service | Ask and Review say they are not connected yet |
 | Search runs by words | Insights | search over the runs the page holds |
+| Continue a run on a newer version | the engine (carry finished steps into a new run) | the app and `continue_run` say it is not available yet; Restart starts the run over |
+| Start from a dressed repository alone, or from a workflow file | the Registry (publish first) | runs start from a saved project version; the MCP `start_run` says so |
+
+### MCP run tools
+
+The MCP server (packages/mcp `runs.ts`) reads and steers runs the way the web app does: a
+`RunsSource` (packages/runs-client) over a `GatewayClient` pointed at the app's door
+(`<app>/__flowbench/gateway`, client `mcp`), so it holds no credential and a run's page is the same
+fold. An item to answer is named `<runId>:<item>` (run ids hold no ":"). `wait_for_run` follows the
+run's own stream; without a run it looks at the list every 3 s (the Gateway has no stream of every
+run). Repositories, the catalogue and starting a run stay on the app's own routes.
 
 ## 6. Retiring the old engine
 

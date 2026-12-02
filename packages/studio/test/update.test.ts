@@ -278,19 +278,6 @@ describe('continue a run on a new version', { timeout: 60_000 }, () => {
     expect(p2.steps.find((s) => s.stage === 'dress')!.state).toBe('todo');
     const oldHead = sh(oldWt, 'rev-parse', 'HEAD').trim();
 
-    // the same plan over MCP (continue_run, dry run), through the app's HTTP API
-    const { callRunTool, createClient } = await import('@flowbench/mcp');
-    const server = createServer((req, res) => void claudeMiddleware({ readDirs: [d], config: configStore(root), runs, launcher })(req, res, () => res.end('next')));
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-    try {
-      writeFileSync(join(TMP, 'v2.workflow.json'), JSON.stringify(v2));
-      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-      const dry = await callRunTool(createClient({ cwd: TMP, url }), { cwd: TMP }, 'continue_run', { run: old, file: 'v2.workflow.json', dryRun: true });
-      expect(dry).toMatchObject({ ok: true, carried: 1, picksUpAt: 'Read note' });
-      expect(dry.steps).toEqual(['keep main.write (Write note)', "again main.read (Read note) · its agent's definition · keepable"]);
-    } finally {
-      server.close();
-    }
     expect(sh(oldWt, 'rev-parse', 'HEAD').trim()).toBe(oldHead);
 
     const r2 = await launcher.launch({ token: p2.token });

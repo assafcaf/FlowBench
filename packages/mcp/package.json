@@ -23,7 +23,9 @@
   "dependencies": {
     "@flowbench/cli": "*",
     "@flowbench/core": "*",
+    "@flowbench/gateway-client": "0.1.0",
     "@flowbench/kit": "*",
+    "@flowbench/runs-client": "0.1.0",
     "@flowbench/schema": "*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"

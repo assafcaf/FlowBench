@@ -107,8 +107,8 @@ export type Need = z.infer<typeof Need>;
 export const EffectInput = z.discriminatedUnion('kind', [
   /** Commit the run checkout (before a step that works in its own worktree). */
   z.strictObject({ kind: z.literal('commit'), message: nonEmpty }),
-  /** A git worktree for an instance; answers its folder and branch. */
-  z.strictObject({ kind: z.literal('worktree'), inst }),
+  /** A git worktree for one attempt of an instance; answers its folder and branch. Asked again for the same attempt, it answers the same worktree. */
+  z.strictObject({ kind: z.literal('worktree'), inst, attempt: z.number().int().nonnegative() }),
   /** The outputs as they are now (content hashes, null = missing), where the instance works. */
   z.strictObject({ kind: z.literal('snapshot'), inst, paths: z.array(nonEmpty), cwd: nonEmpty.optional() }),
   /** One agent turn: a new session from `prompt`, or the session `session` told `say`. */

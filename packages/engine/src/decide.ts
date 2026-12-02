@@ -303,7 +303,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   const b = brief(s, sc, p, st, n, line);
   if (typeof b !== 'string') return [{ type: 'Halted', inst: st.id, why: b.missing }];
   if (single && p.commit && !st.committed) return [effect(st.id, { kind: 'commit', message: `${sc.workflow}: before ${p.name}` })];
-  if (p.worktree && !st.cwd) return [effect(st.id, { kind: 'worktree', inst: st.id })];
+  if (p.worktree && !st.cwd) return [effect(st.id, { kind: 'worktree', inst: st.id, attempt: st.attempt })];
   // after the worktree: what a checkout holds is not this try's work
   const baseline = st.baseline;
   if (!baseline) return [effect(st.id, { kind: 'snapshot', inst: st.id, paths: outputs, ...cwd })];

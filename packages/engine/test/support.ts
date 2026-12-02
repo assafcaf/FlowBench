@@ -11,7 +11,7 @@ export class MemLog implements LogStore {
   load(id: string): Promise<EngineEvent[]> {
     return Promise.resolve(structuredClone(this.runs.get(id) ?? []));
   }
-  append(id: string, evs: EngineEvent[]): Promise<void> {
+  append(id: string, evs: readonly EngineEvent[]): Promise<void> {
     let l = this.runs.get(id);
     if (!l) this.runs.set(id, (l = []));
     for (const [i, e] of evs.entries()) if (e.seq !== l.length + i + 1) return Promise.reject(new Error(`seq ${String(e.seq)} after ${String(l.length + i)}`));

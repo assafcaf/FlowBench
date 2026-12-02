@@ -17,8 +17,10 @@ import { apply, emptyState, inFlight, type RunState } from './state.js';
 
 /** Where a run's events are kept: append-only, in order. */
 export interface LogStore {
-  load(runId: string): Promise<EngineEvent[]>;
-  append(runId: string, events: EngineEvent[]): Promise<void>;
+  /** The run's lines as stored, in order. They are data from storage: the engine proves each one (`checkEvent`) before it folds it. */
+  load(runId: string): Promise<readonly unknown[]>;
+  /** Append the next lines, all or none. A store refuses a line that is not the next seq of its run. */
+  append(runId: string, events: readonly EngineEvent[]): Promise<void>;
 }
 
 /** What a worker gets with an effect. */
@@ -119,15 +121,16 @@ export class Run {
     for (const [i, line] of lines.entries()) {
       const r = checkEvent(line);
       if (!r.ok) throw new EngineFault(this.runId, `line ${String(i + 1)} of the log is not a valid event: ${r.error.message}`);
-      if (line.seq !== i + 1) throw new EngineFault(this.runId, `line ${String(i + 1)} of the log has seq ${String(line.seq)}.`);
-      if (i === 0 && line.type !== 'RunStarted') throw new EngineFault(this.runId, `the log starts with ${line.type}, not RunStarted.`);
-      if (line.type === 'RunStarted') {
+      const ev = r.value;
+      if (ev.seq !== i + 1) throw new EngineFault(this.runId, `line ${String(i + 1)} of the log has seq ${String(ev.seq)}.`);
+      if (i === 0 && ev.type !== 'RunStarted') throw new EngineFault(this.runId, `the log starts with ${ev.type}, not RunStarted.`);
+      if (ev.type === 'RunStarted') {
         if (i !== 0) throw new EngineFault(this.runId, `line ${String(i + 1)} starts the run a second time.`);
-        const plan = checkRunPlan(line.plan, line.workflow);
+        const plan = checkRunPlan(ev.plan, ev.workflow);
         if (!plan.ok) throw new EngineFault(this.runId, `the plan in its log does not hold: ${plan.error.message}`);
       }
-      apply(this.state, line);
-      this.log.push(line);
+      apply(this.state, ev);
+      this.log.push(ev);
     }
     if (this.state.runId && !this.state.ended && !this.state.stopped && !this.state.faulted && inFlight(this.state).length) await this.commit([{ type: 'Resumed' }]);
     await this.pumpNow();

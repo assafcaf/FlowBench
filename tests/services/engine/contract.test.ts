@@ -3,28 +3,30 @@
  * adds, and the code of each refusal. Black box: only commands in, events out.
  */
 import { describe, expect, it } from 'vitest';
-import { makeRun, missing } from '../sut.js';
-import { hold, refusal, untilPerson } from '../support/harness.js';
+import { makeRun, missing, runOf } from '../sut.js';
+import { first, hold, refusal, untilPerson } from '../support/harness.js';
 import { holds, ofType, scenario } from '../support/plans.js';
 
 const mini = scenario('mini');
 
 describe.skipIf(!makeRun)(`engine/1 commands${makeRun ? '' : ` (${missing('@flowbench/engine')})`}`, () => {
-  const M = makeRun!;
+  const M = runOf;
 
   it('start: writes RunStarted first, with the plan, hash, version, inputs and params frozen in it', async () => {
     const h = await hold(M, mini);
-    const [first] = h.events();
+    const first = ofType(h.events(), 'RunStarted')[0];
     expect(first).toMatchObject({ type: 'RunStarted', seq: 1, runId: 'r1', versionHash: 'hash-1', version: 1, workflow: mini.workflow, inputs: { request: 'Do the thing.' } });
-    expect(JSON.stringify(first!.plan)).toBe(JSON.stringify(mini.plan));
+    expect(JSON.stringify(first?.plan)).toBe(JSON.stringify(mini.plan));
   });
 
   it('start: the run keeps its own copy of the plan; changing the caller’s object later changes nothing', async () => {
     const plan = structuredClone(mini.plan);
     const h = await hold(M, mini, { plan });
-    (plan.workflows[mini.workflow]!.steps as Record<string, unknown>).write = { kind: 'end', id: 'write', key: 'x', name: 'Hijacked', result: 'failure' };
+    const wf = plan.workflows[mini.workflow];
+    if (!wf) throw new Error('the plan has no root workflow');
+    wf.steps['write'] = { kind: 'end', id: 'write', key: 'x', name: 'Hijacked', result: 'failure' };
     await h.work(untilPerson);
-    expect(ofType(h.events(), 'EffectRequested').some((e) => (e.input as { kind: string }).kind === 'turn')).toBe(true);
+    expect(ofType(h.events(), 'EffectRequested').some((e) => e.input.kind === 'turn')).toBe(true);
   });
 
   it('start: refused when the run has started (conflict) or the workflow is not in the plan (invalid)', async () => {
@@ -38,33 +40,33 @@ describe.skipIf(!makeRun)(`engine/1 commands${makeRun ? '' : ` (${missing('@flow
   it('answer: allowed once for an open item; a gate answer must be one of its answers; a comment where required', async () => {
     const h = await hold(M, mini);
     await h.work(untilPerson);
-    const [gate] = h.open().items;
+    const gate = first(h.open().items, 'an open question');
     expect(gate).toMatchObject({ kind: 'gate' });
     expect(await refusal(h.run.answer({ item: 'no-such-item', answer: 'approve' }))).toBe('not_found');
-    expect(await refusal(h.run.answer({ item: gate!.item, answer: 'perhaps' }))).toBe('invalid');
-    const needsComment = gate!.commentOn[0];
-    if (needsComment) expect(await refusal(h.run.answer({ item: gate!.item, answer: needsComment }))).toBe('invalid');
+    expect(await refusal(h.run.answer({ item: gate.item, answer: 'perhaps' }))).toBe('invalid');
+    const needsComment = gate.commentOn[0];
+    if (needsComment) expect(await refusal(h.run.answer({ item: gate.item, answer: needsComment }))).toBe('invalid');
     const before = h.events().length;
-    await h.run.answer({ item: gate!.item, answer: 'approve', by: 'web' });
+    await h.run.answer({ item: gate.item, answer: 'approve', by: 'web' });
     await h.settle();
-    expect(h.events()[before]).toMatchObject({ type: 'Answered', item: gate!.item, answer: 'approve', by: 'web' });
+    expect(h.events()[before]).toMatchObject({ type: 'Answered', item: gate.item, answer: 'approve', by: 'web' });
     // the same answer again, from another client: refused, and nothing is written
     const n = h.events().length;
-    expect(await refusal(h.run.answer({ item: gate!.item, answer: 'approve', by: 'cli' }))).toBe('conflict');
+    expect(await refusal(h.run.answer({ item: gate.item, answer: 'approve', by: 'cli' }))).toBe('conflict');
     expect(h.events().length).toBe(n);
   });
 
   it('retry: only a halted step; it writes RetryPressed', async () => {
     const h = await hold(M, mini, { override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'refusal', last: '', hashes: {} } : undefined) });
     await h.work(untilPerson);
-    const [halt] = h.open().halted;
+    const halt = first(h.open().halted, 'a halted step');
     expect(halt).toBeDefined();
     expect(await refusal(h.run.retry({ inst: 'main:nowhere' }))).toBe('not_found');
     expect(await refusal(h.run.retry({ inst: `${mini.workflow}:start` }))).toMatch(/conflict|not_found/);
-    await h.run.retry({ inst: halt!, note: 'Try once more.' });
+    await h.run.retry({ inst: halt, note: 'Try once more.' });
     await h.settle();
     expect(ofType(h.events(), 'RetryPressed').at(-1)).toMatchObject({ inst: halt, note: 'Try once more.' });
-    expect(await refusal(h.run.retry({ inst: halt! }))).toBe('conflict');
+    expect(await refusal(h.run.retry({ inst: halt }))).toBe('conflict');
   });
 
   it('stop and resume: only when running, and only when stopped; nothing new starts while stopped', async () => {
@@ -103,10 +105,10 @@ describe.skipIf(!makeRun)(`engine/1 commands${makeRun ? '' : ` (${missing('@flow
         await p;
         expect.unreachable('should be refused');
       } catch (e) {
-        const err = e as { code?: string; message?: string };
-        expect(['conflict', 'not_found', 'refused', 'invalid', 'incompatible', 'unavailable']).toContain(err.code);
-        expect(err.message).toMatch(/^[A-Z"“]/);
-        expect(err.message).not.toMatch(/undefined|\[object|at .*\.ts:\d+/);
+        if (!(e instanceof Error) || !('code' in e)) throw new Error(`refused without a coded error: ${String(e)}`);
+        expect(['conflict', 'not_found', 'refused', 'invalid', 'incompatible', 'unavailable']).toContain(e.code);
+        expect(e.message).toMatch(/^[A-Z"“]/);
+        expect(e.message).not.toMatch(/undefined|\[object|at .*\.ts:\d+/);
       }
     }
     expect(h.events().length).toBe(n);

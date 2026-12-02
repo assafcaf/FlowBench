@@ -47,5 +47,7 @@ export function holds(c: Compiled, events: readonly LogEvent[], extra = ''): Ora
   return r;
 }
 
-/** The events of one type, typed loosely. */
-export const ofType = (events: readonly LogEvent[], type: string) => events.filter((e) => e.type === type);
+/** The events of one type, narrowed to that type. */
+export function ofType<T extends LogEvent['type']>(events: readonly LogEvent[], type: T): Array<Extract<LogEvent, { type: T }>> {
+  return events.filter((e): e is Extract<LogEvent, { type: T }> => e.type === type);
+}

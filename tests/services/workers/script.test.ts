@@ -16,12 +16,13 @@
  * Open with the engine thread, so not tested yet: the unit of `timeout`, and the lock check
  * (fb-sh-contract.md line 43), whose file format belongs to the dress.
  */
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { missing, scriptWorker } from '../sut.js';
-import { makeRepo, until, type Repo } from '../support/repo.js';
-import { recorder } from './ctx.js';
+import type { EffectInput } from '@flowbench/contracts';
+import { holders, makeRepo, type Repo } from '../support/repo.js';
+import { perform, recorder, type Worker } from './ctx.js';
 
 const repos: Repo[] = [];
 afterEach(() => {
@@ -37,21 +38,28 @@ function checkout(scripts: Record<string, string>): Repo {
   return r;
 }
 
-const script = (name: string, args: string[] = [], extra: Record<string, unknown> = {}) => ({ kind: 'script' as const, inst: 'main:s', script: name, args, check: false, try: 1, ...extra });
+type Script = Extract<EffectInput, { kind: 'script' }>;
+const script = (name: string, args: string[] = [], extra: Partial<Script> = {}): Script => ({ kind: 'script', inst: 'main:s', script: name, args, check: false, try: 1, ...extra });
+
+/** A script that holds the pipe named by its first argument, starts a child that holds it too, and runs on. */
+const LINGERS = 'exec 3>"$1"; (sleep 60) & sleep 60';
 
 describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing('@flowbench/engine/workers scriptWorker')})`}`, () => {
-  const W = scriptWorker!;
+  const W = async (o: { root: string }): Promise<Worker> => {
+    if (!scriptWorker) throw new Error('no script worker bound');
+    return scriptWorker(o);
+  };
 
   it('exit 0 passes and returns what it printed', async () => {
     const r = checkout({ ok: 'echo "all good"' });
-    const res = await (await W({ root: r.root })).perform(script('ok'), recorder().ctx);
+    const res = await perform(await W({ root: r.root }), script('ok'), recorder().ctx);
     expect(res).toMatchObject({ kind: 'script', passed: true });
-    expect((res as unknown as { output: string }).output).toContain('all good');
+    expect(res.output).toContain('all good');
   });
 
   it('a non-zero exit fails, with its output (stderr too) for the person', async () => {
     const r = checkout({ bad: 'echo "step one"; echo "it broke" >&2; exit 3' });
-    const res = (await (await W({ root: r.root })).perform(script('bad'), recorder().ctx)) as unknown as { passed: boolean; output: string };
+    const res = await perform(await W({ root: r.root }), script('bad'), recorder().ctx);
     expect(res.passed).toBe(false);
     expect(res.output).toContain('it broke');
   });
@@ -59,7 +67,7 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
   it('passes the arguments through exactly: spaces, quotes and braces reach the script unchanged', async () => {
     const r = checkout({ args: 'for a in "$@"; do printf "<%s>\\n" "$a"; done' });
     const args = ['two words', `it's "quoted"`, '{run}', '$HOME', ''];
-    const res = (await (await W({ root: r.root })).perform(script('args', args), recorder().ctx)) as unknown as { output: string };
+    const res = await perform(await W({ root: r.root }), script('args', args), recorder().ctx);
     for (const a of args) expect(res.output).toContain(`<${a}>`);
   });
 
@@ -69,53 +77,53 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
     r.commit('evil');
     const w = await W({ root: r.root });
     for (const name of ['../../evil.sh', join(r.root, 'evil.sh'), '/bin/sh', 'missing-script']) {
-      const res = await w.perform(script(name), recorder().ctx).then(
-        (x) => x as { passed?: boolean },
-        () => undefined,
+      const passed = await perform(w, script(name), recorder().ctx).then(
+        (x) => x.passed,
+        () => false,
       );
-      expect(res?.passed, name).not.toBe(true);
+      expect(passed, name).toBe(false);
     }
     expect(existsSync(join(r.root, 'RAN')), 'a script outside .flowbench/scripts/ ran').toBe(false);
   });
 
+  // No time limits in these two (R8): a process that outlives its kill holds the pipe open, and the
+  // test fails by its own timeout on the `gone` line.
   it('a script past its time limit is killed with everything it started, and does not pass', async () => {
-    const r = checkout({ slow: `(sleep 3; touch "$PWD/LATE") & sleep 30` });
-    const t0 = Date.now();
-    const res = await (await W({ root: r.root })).perform(script('slow', [], { timeout: 1 }), recorder().ctx).then(
-      (x) => x as { passed?: boolean },
-      () => undefined,
+    const r = checkout({ slow: LINGERS });
+    const alive = holders(join(r.root, '.work-alive'));
+    const passed = perform(await W({ root: r.root }), script('slow', [join(r.root, '.work-alive')], { timeout: 1 }), recorder().ctx).then(
+      (x) => x.passed,
+      () => false,
     );
-    expect(Date.now() - t0, 'it was not stopped at its limit').toBeLessThan(20_000);
-    expect(res?.passed).not.toBe(true);
-    // what it started in the background dies with it (its own process group)
-    expect(await until(() => existsSync(join(r.root, 'LATE')), 4500)).toBe(false);
+    await alive.opened;
+    expect(await passed).toBe(false);
+    await alive.gone; // the script and the child it started both exited: its own process group was killed
   });
 
   it('Stop kills a running script and everything it started; the effect settles', async () => {
-    const r = checkout({ long: `(sleep 3; touch "$PWD/LATE") & sleep 60` });
+    const r = checkout({ long: LINGERS });
+    const alive = holders(join(r.root, '.work-alive'));
     const rec = recorder();
-    const p = (await W({ root: r.root })).perform(script('long'), rec.ctx).then(
-      () => 'settled',
-      () => 'settled',
+    const settled = perform(await W({ root: r.root }), script('long', [join(r.root, '.work-alive')]), rec.ctx).then(
+      (x) => (x.passed ? 'passed' : 'failed'),
+      () => 'failed',
     );
-    await new Promise((x) => setTimeout(x, 300));
+    await alive.opened; // it is running
     rec.abort();
-    const t0 = Date.now();
-    expect(await p).toBe('settled');
-    expect(Date.now() - t0).toBeLessThan(5000);
-    expect(await until(() => existsSync(join(r.root, 'LATE')), 4500)).toBe(false);
+    expect(await settled, 'a stopped script never reads as passed').toBe('failed');
+    await alive.gone;
   });
 
   it('keeps the report the script wrote', async () => {
     const r = checkout({ rep: 'mkdir -p .work && printf "3 tests failed:\\n- cart total\\n" > .work/report.md; exit 1' });
-    const res = (await (await W({ root: r.root })).perform(script('rep', [], { check: true, report: '.work/report.md' }), recorder().ctx)) as unknown as { passed: boolean; report?: string };
+    const res = await perform(await W({ root: r.root }), script('rep', [], { check: true, report: '.work/report.md' }), recorder().ctx);
     expect(res.passed).toBe(false);
     expect(res.report).toBe('3 tests failed:\n- cart total\n');
   });
 
   it('saves what it printed to `stdout` when asked', async () => {
     const r = checkout({ out: 'echo "line A"; echo "line B"' });
-    await (await W({ root: r.root })).perform(script('out', [], { stdout: '.work/out.txt' }), recorder().ctx);
+    await perform(await W({ root: r.root }), script('out', [], { stdout: '.work/out.txt' }), recorder().ctx);
     expect(r.read('.work/out.txt')).toContain('line A\nline B');
   });
 
@@ -124,17 +132,16 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
     const wt = join(r.root, '.work', 'wt-1');
     r.git('worktree', 'add', '-q', '-b', 'fb/wt-1', wt);
     const w = await W({ root: r.root });
-    const fail = (await w.perform({ kind: 'check', inst: 'main:a', name: 'proof', script: 'where', args: [], cwd: wt }, recorder().ctx)) as unknown as { passed: boolean; output: string };
+    const fail = await perform(w, { kind: 'check', inst: 'main:a', name: 'proof', script: 'where', args: [], cwd: wt }, recorder().ctx);
     expect(fail).toMatchObject({ kind: 'check', passed: false });
     expect(fail.output).toContain(wt);
-    const { writeFileSync } = await import('node:fs');
     writeFileSync(join(wt, 'proof.txt'), 'x');
-    expect(await w.perform({ kind: 'check', inst: 'main:a', name: 'proof', script: 'where', args: [], cwd: wt }, recorder().ctx)).toMatchObject({ kind: 'check', passed: true });
+    expect(await perform(w, { kind: 'check', inst: 'main:a', name: 'proof', script: 'where', args: [], cwd: wt }, recorder().ctx)).toMatchObject({ kind: 'check', passed: true });
   });
 
   it('does one kind of work: an effect that is not a script or a check is refused', async () => {
     const r = checkout({});
     const w = await W({ root: r.root });
-    await expect(w.perform({ kind: 'integrate', inst: 'main:x', branches: [] } as never, recorder().ctx)).rejects.toThrow();
+    await expect(w.perform({ kind: 'integrate', inst: 'main:x', branches: ['fb/x'] }, recorder().ctx)).rejects.toThrow();
   });
 });

@@ -9,10 +9,11 @@
  */
 import { describe, expect, it } from 'vitest';
 import { checkRun, drive, explain, genWorkflow, profiles, rng, seeds, trouble } from '@flowbench/testkit';
-import { makeRun, missing } from '../sut.js';
+import { makeRun, missing, runOf } from '../sut.js';
 import { SCENARIO_WORKFLOWS, compile, example, scenario } from '../support/plans.js';
+import { nth } from '../support/harness.js';
 
-const EVERY = Number(process.env.FB_CHECK_EVERY ?? 10);
+const EVERY = Number(process.env['FB_CHECK_EVERY'] ?? 10);
 
 describe.skipIf(!makeRun)(`simulation against the invariants${makeRun ? '' : ` (${missing('@flowbench/engine')})`}`, () => {
   for (const p of profiles())
@@ -27,7 +28,7 @@ describe.skipIf(!makeRun)(`simulation against the invariants${makeRun ? '' : ` (
           seed: s,
           plan: c.plan,
           workflow: c.workflow,
-          makeRun: makeRun!,
+          makeRun: runOf,
           trouble: trouble(p.trouble),
           items: p.items,
           chaos: s % 2 === 0,
@@ -54,7 +55,7 @@ describe.skipIf(!makeRun)(`simulation against the invariants${makeRun ? '' : ` (
     for (const name of SCENARIO_WORKFLOWS) {
       const c = scenario(name);
       for (const s of seeds(12)) {
-        const res = await drive({ seed: s, plan: c.plan, workflow: c.workflow, makeRun: makeRun!, trouble: trouble(0.15), items: [1, 4], chaos: s % 3 === 0, maxMoves: 6000 });
+        const res = await drive({ seed: s, plan: c.plan, workflow: c.workflow, makeRun: runOf, trouble: trouble(0.15), items: [1, 4], chaos: s % 3 === 0, maxMoves: 6000 });
         const r = checkRun({ events: res.events, plan: c.plan, definition: c.file });
         expect(r.violations, `${name} seed ${s}:\n${explain(r.violations)}`).toEqual([]);
         expect(res.left, `${name} seed ${s}`).not.toBe('stuck');
@@ -65,7 +66,7 @@ describe.skipIf(!makeRun)(`simulation against the invariants${makeRun ? '' : ` (
   it('runs the repo’s fixtures and examples cleanly to their end with no trouble at all', async () => {
     for (const path of ['fixtures/pad-like/workflow.json', 'examples/dogfood/stress.workflow.json', 'examples/dogfood/copies.workflow.json', 'examples/dogfood/feature.workflow.json', 'examples/dogfood/mini.workflow.json']) {
       const c = example(path);
-      const res = await drive({ seed: 7, plan: c.plan, workflow: c.workflow, makeRun: makeRun!, person: { gate: (q) => ({ answer: q.answers.includes('approve') ? 'approve' : q.answers[0]! }) } });
+      const res = await drive({ seed: 7, plan: c.plan, workflow: c.workflow, makeRun: runOf, person: { gate: (q) => ({ answer: q.answers.includes('approve') ? 'approve' : nth(q.answers, 0, 'one') }) } });
       expect(res.ended, path).toBe('success');
       expect(checkRun({ events: res.events, plan: c.plan, definition: c.file }).violations).toEqual([]);
     }

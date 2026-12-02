@@ -1,41 +1,88 @@
-/** A worker context as the engine's runtime gives it (runtime.ts `WorkerCtx`), recording what the worker reports. */
+/**
+ * A worker context as the engine's runtime gives it (runtime.ts `WorkerCtx`, typed by the contract's
+ * Progress), recording what the worker reports; and `perform`, which hands a worker an effect and
+ * proves its answer against the contract (checkResult: right shape, same kind) before a test reads it.
+ */
+import { checkResult, type EffectInput, type EffectResult, type Progress } from '@flowbench/contracts';
+
+type PermissionAsk = Omit<Extract<Progress, { kind: 'permission' }>, 'kind' | 'item'>;
+
+export interface Ctx {
+  runId: string;
+  id: string;
+  signal: AbortSignal;
+  progress(p: Exclude<Progress, { kind: 'permission' }>): void;
+  permission(p: PermissionAsk): Promise<string | undefined>;
+  onMessage(take: (text: string) => boolean): void;
+}
+
 export interface Recorded {
-  ctx: {
-    runId: string;
-    id: string;
-    signal: AbortSignal;
-    progress(p: Record<string, unknown>): void;
-    permission(p: { title: string; detail?: string; options: Array<{ id: string; label: string; kind?: string }> }): Promise<string | undefined>;
-    onMessage(take: (text: string) => boolean): void;
-  };
+  ctx: Ctx;
   abort(): void;
-  progress: Array<Record<string, unknown>>;
-  permissions: Array<{ title: string; options: Array<{ id: string }> }>;
+  progress: Array<Exclude<Progress, { kind: 'permission' }>>;
+  permissions: PermissionAsk[];
   /** Send words to the work in flight, as the person would; false when not taken. */
   say(text: string): boolean;
+  /** Resolves with the first progress report that `match` accepts: a signal to act on, never a delay (R8). */
+  when(match: (p: Exclude<Progress, { kind: 'permission' }>) => boolean): Promise<void>;
+}
+
+export interface Worker {
+  perform(effect: EffectInput, ctx: Ctx): Promise<EffectResult>;
 }
 
 let n = 0;
-export function recorder(o: { choose?: (options: Array<{ id: string; kind?: string }>) => string | undefined } = {}): Recorded {
+export function recorder(o: { choose?: (options: PermissionAsk['options']) => string | undefined } = {}): Recorded {
   const ac = new AbortController();
   const progress: Recorded['progress'] = [];
   const permissions: Recorded['permissions'] = [];
+  const waiting: Array<{ match: (p: Recorded['progress'][number]) => boolean; resolve: () => void }> = [];
   let take: ((t: string) => boolean) | undefined;
+  const choose = o.choose ?? ((opts: PermissionAsk['options']) => opts.find((x) => x.kind?.startsWith('allow') === true)?.id ?? opts[0]?.id);
   return {
     ctx: {
       runId: 'run-w',
-      id: `e${++n}`,
+      id: `e${String(++n)}`,
       signal: ac.signal,
-      progress: (p) => void progress.push(p),
-      permission: async (p) => {
-        permissions.push(p);
-        return (o.choose ?? ((opts) => opts.find((x) => x.kind?.startsWith('allow'))?.id ?? opts[0]?.id))(p.options);
+      progress: (p) => {
+        progress.push(p);
+        for (const w of waiting.splice(0)) if (w.match(p)) w.resolve();
+        else waiting.push(w);
       },
-      onMessage: (t) => void (take = t),
+      permission: (p) => {
+        permissions.push(p);
+        return Promise.resolve(choose(p.options));
+      },
+      onMessage: (t) => {
+        take = t;
+      },
     },
-    abort: () => ac.abort(),
+    abort: () => {
+      ac.abort();
+    },
     progress,
     permissions,
     say: (t) => take?.(t) ?? false,
+    when: (match) =>
+      progress.some(match)
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => {
+            waiting.push({ match, resolve });
+          }),
   };
+}
+
+/** Hand a worker one effect and return its answer, proven against the contract and narrowed to that kind. */
+export async function perform<E extends EffectInput>(w: Worker, effect: E, ctx: Ctx): Promise<Extract<EffectResult, { kind: E['kind'] }>> {
+  const raw: unknown = await w.perform(effect, ctx);
+  const r = checkResult(effect, raw);
+  if (!r.ok) throw new Error(`the worker answered a ${effect.kind} effect outside the contract: ${r.error.message}`);
+  const v = r.value;
+  if (!isKindOf(v, effect)) throw new Error(`the worker answered a ${effect.kind} effect with a ${v.kind} result`);
+  return v;
+}
+
+/** checkResult already refused a result of another kind; this guard says so to the type checker. */
+function isKindOf<E extends EffectInput>(v: EffectResult, e: E): v is Extract<EffectResult, { kind: E['kind'] }> {
+  return v.kind === e.kind;
 }

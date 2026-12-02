@@ -7,14 +7,16 @@
  *
  * Switches on when @flowbench/gateway exports `startApp` (sut.ts).
  */
+import { checkEvent } from '@flowbench/contracts';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { mockLaunch, mockScript, openOf, type LogEvent, type MockScript } from '@flowbench/testkit';
-import { missing, startApp, type AppHandle, type ServiceClient } from '../sut.js';
+import { missing, needed, startApp, type AppHandle, type ServiceClient } from '../sut.js';
 import { holds, paramsOf, scenario, type Compiled } from '../support/plans.js';
 import { makeRepo, type Repo } from '../support/repo.js';
+import { first, nth } from '../support/harness.js';
 
 const SECRET = 'sk-test-FB-SENTINEL-7f3a9c';
 const live: Array<{ app: AppHandle; repo: Repo; dir: string }> = [];
@@ -31,7 +33,7 @@ async function boot(s: MockScript = {}, o: { dirName?: string } = {}) {
   const repo = makeRepo();
   const m = mockScript(s);
   const launch = mockLaunch(m.path);
-  const app = await startApp!({ dataDir: dir, env: { FLOWBENCH_DATA_DIR: dir }, repo: repo.root, agent: { ...launch, env: { ...launch.env, ANTHROPIC_API_KEY: SECRET } } });
+  const app = await needed(startApp, '@flowbench/gateway startApp')({ dataDir: dir, env: { FLOWBENCH_DATA_DIR: dir }, repo: repo.root, agent: { ...launch, env: { ...launch.env, ANTHROPIC_API_KEY: SECRET } } });
   live.push({ app, repo, dir });
   const web = await app.client({ client: 'web', person: 'tester' });
   const hi = await web.hello({ service: 'engine', contract: 'engine/1', client: 'web', capabilities: [] });
@@ -49,24 +51,33 @@ async function start(c: ServiceClient, x: Compiled, runId: string) {
   expect(r.ok, JSON.stringify(r)).toBe(true);
 }
 
-/** Read the run's events through the gateway, answering what is asked, until it ends or time runs out. */
-async function follow(c: ServiceClient, runId: string, o: { answer?: boolean; until?: (ev: LogEvent[]) => boolean; ms?: number } = {}): Promise<LogEvent[]> {
+/**
+ * Read the run's events through the gateway, answering what is asked, until it ends or `until`
+ * holds. Each read waits on the gateway for new events (a long poll), so nothing here sleeps; a run
+ * that never ends fails by the test's own timeout. Every line is proven against engine/1 first.
+ */
+/** Events read back through the gateway, each proven against engine/1. */
+async function proven(c: ServiceClient, stream: string, since: number, o: { wait?: boolean } = {}): Promise<LogEvent[]> {
+  return (await c.events(stream, since, o)).map((raw) => {
+    const e = checkEvent(raw);
+    if (!e.ok) throw new Error(`the gateway served an event outside engine/1: ${e.error.message}`);
+    return e.value;
+  });
+}
+
+async function follow(c: ServiceClient, runId: string, o: { answer?: boolean; until?: (ev: LogEvent[]) => boolean } = {}): Promise<LogEvent[]> {
   const evs: LogEvent[] = [];
-  const end = Date.now() + (o.ms ?? 60_000);
   const answered = new Set<string>();
-  while (Date.now() < end) {
-    const more = (await c.events(runId, evs.length)) as unknown as LogEvent[];
-    evs.push(...more);
-    if (o.until?.(evs) || openOf(evs).ended !== undefined) return evs;
+  for (;;) {
+    evs.push(...(await proven(c, runId, evs.length, { wait: true })));
+    if (o.until?.(evs) === true || openOf(evs).ended !== undefined) return evs;
     if (o.answer !== false)
       for (const q of openOf(evs).items)
         if (!answered.has(q.item)) {
           answered.add(q.item);
-          await cmd(c, 'answer', { item: q.item, answer: q.kind === 'gate' ? (q.answers.includes('approve') ? 'approve' : q.answers[0]!) : 'Yes, go on.' });
+          await cmd(c, 'answer', { item: q.item, answer: q.kind === 'gate' ? (q.answers.includes('approve') ? 'approve' : nth(q.answers, 0, 'one')) : 'Yes, go on.' });
         }
-    if (!more.length) await new Promise((r) => setTimeout(r, 50));
   }
-  return evs;
 }
 
 describe.skipIf(!startApp)(`the app end to end${startApp ? '' : ` (${missing('@flowbench/gateway startApp')})`}`, () => {
@@ -87,7 +98,7 @@ describe.skipIf(!startApp)(`the app end to end${startApp ? '' : ` (${missing('@f
     const cli = await app.client({ client: 'cli' });
     await cli.hello({ service: 'engine', contract: 'engine/1', client: 'cli', capabilities: [] });
     for (const n of [0, 1, Math.floor(all.length / 2), all.length - 1, all.length]) {
-      const tail = (await cli.events('e2e-2', n)) as unknown as LogEvent[];
+      const tail = await proven(cli, 'e2e-2', n);
       expect(tail.map((e) => e.seq)).toEqual(all.slice(n).map((e) => e.seq));
     }
   });
@@ -97,14 +108,14 @@ describe.skipIf(!startApp)(`the app end to end${startApp ? '' : ` (${missing('@f
     const x = scenario('mini');
     await start(web, x, 'e2e-3');
     const evs = await follow(web, 'e2e-3', { answer: false, until: (e) => openOf(e).items.length > 0 });
-    const [q] = openOf(evs).items;
+    const q = first(openOf(evs).items, 'an open question');
     expect(q, 'the run asks the person something').toBeDefined();
     const k = key();
-    const body = { item: q!.item, answer: q!.kind === 'gate' ? 'approve' : 'Yes.' };
+    const body = { item: q.item, answer: q.kind === 'gate' ? 'approve' : 'Yes.' };
     const [a, b] = await Promise.all([cmd(web, 'answer', body, k), cmd(web, 'answer', body, k)]);
     expect(a.ok && b.ok, 'both callers hear it was done').toBe(true);
     const after = await follow(web, 'e2e-3');
-    expect(after.filter((e) => e.type === 'Answered' && e.item === q!.item)).toHaveLength(1);
+    expect(after.filter((e) => e.type === 'Answered' && e.item === q.item)).toHaveLength(1);
   });
 
   it('S04: two people answer the same question at once from two clients: one answer counts, the other hears conflict', async () => {
@@ -112,16 +123,16 @@ describe.skipIf(!startApp)(`the app end to end${startApp ? '' : ` (${missing('@f
     const x = scenario('mini');
     await start(web, x, 'e2e-4');
     const evs = await follow(web, 'e2e-4', { answer: false, until: (e) => openOf(e).items.length > 0 });
-    const [q] = openOf(evs).items;
+    const q = first(openOf(evs).items, 'an open question');
     const cli = await app.client({ client: 'cli', person: 'other' });
     await cli.hello({ service: 'engine', contract: 'engine/1', client: 'cli', capabilities: [] });
-    const answer = q!.kind === 'gate' ? 'approve' : 'Yes.';
-    const rs = await Promise.all([cmd(web, 'answer', { item: q!.item, answer }), cmd(cli, 'answer', { item: q!.item, answer })]);
+    const answer = q.kind === 'gate' ? 'approve' : 'Yes.';
+    const rs = await Promise.all([cmd(web, 'answer', { item: q.item, answer }), cmd(cli, 'answer', { item: q.item, answer })]);
     expect(rs.filter((r) => r.ok)).toHaveLength(1);
     const lost = rs.find((r) => !r.ok) as { ok: false; error: { code: string } };
     expect(lost.error.code).toBe('conflict');
     const all = await follow(web, 'e2e-4');
-    expect(all.filter((e) => e.type === 'Answered' && e.item === q!.item)).toHaveLength(1);
+    expect(all.filter((e) => e.type === 'Answered' && e.item === q.item)).toHaveLength(1);
   });
 
   it('the engine restarting mid-run (a crash or an update) loses nothing, and the run goes on to its end', async () => {
@@ -143,7 +154,7 @@ describe.skipIf(!startApp)(`the app end to end${startApp ? '' : ` (${missing('@f
     await app.restartGateway();
     const again = await app.client({ client: 'web', person: 'tester' });
     await again.hello({ service: 'engine', contract: 'engine/1', client: 'web', capabilities: [] });
-    const rest = (await again.events('e2e-6', before.length)) as unknown as LogEvent[];
+    const rest = await proven(again, 'e2e-6', before.length);
     expect(rest[0]?.seq ?? before.length + 1).toBe(before.length + 1);
     const evs = await follow(again, 'e2e-6');
     expect(openOf(evs).ended).toBe('success');

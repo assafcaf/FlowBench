@@ -11,10 +11,11 @@
  */
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { EffectInput } from '@flowbench/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { missing, workspaceWorker } from '../sut.js';
 import { makeRepo, type Repo } from '../support/repo.js';
-import { recorder } from './ctx.js';
+import { perform, recorder, type Worker } from './ctx.js';
 
 const repos: Repo[] = [];
 afterEach(() => {
@@ -29,26 +30,29 @@ function runCheckout(files?: Record<string, string>): Repo {
 const head = (r: Repo, ref = 'HEAD') => r.git('rev-parse', ref);
 
 describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` (${missing('@flowbench/engine/workers workspaceWorker')})`}`, () => {
-  const W = workspaceWorker!;
-  const go = async (r: Repo, e: Record<string, unknown>) => (await W({ root: r.root })).perform(e as never, recorder().ctx) as Promise<Record<string, unknown>>;
+  const W = async (o: { root: string }): Promise<Worker> => {
+    if (!workspaceWorker) throw new Error('no workspace worker bound');
+    return workspaceWorker(o);
+  };
+  const go = async <E extends EffectInput>(r: Repo, e: E) => perform(await W({ root: r.root }), e, recorder().ctx);
 
   describe('snapshot: "the outputs as they are now (content hashes, null = missing)"', () => {
     it('a missing file is null; a file is a hash that follows its content, not its time', async () => {
       const r = runCheckout({ 'a.md': 'one' });
-      const s1 = (await go(r, { kind: 'snapshot', inst: 'main:x', paths: ['a.md', 'b.md'] })).hashes as Record<string, string | null>;
+      const s1 = (await go(r, { kind: 'snapshot', inst: 'main:x', paths: ['a.md', 'b.md'] })).hashes;
       expect(s1['b.md']).toBeNull();
       expect(typeof s1['a.md']).toBe('string');
       writeFileSync(join(r.root, 'a.md'), 'one'); // same content, new mtime
-      expect(((await go(r, { kind: 'snapshot', inst: 'main:x', paths: ['a.md'] })).hashes as Record<string, string>)['a.md']).toBe(s1['a.md']);
+      expect((await go(r, { kind: 'snapshot', inst: 'main:x', paths: ['a.md'] })).hashes['a.md']).toBe(s1['a.md']);
       writeFileSync(join(r.root, 'a.md'), 'two');
-      expect(((await go(r, { kind: 'snapshot', inst: 'main:x', paths: ['a.md'] })).hashes as Record<string, string>)['a.md']).not.toBe(s1['a.md']);
+      expect((await go(r, { kind: 'snapshot', inst: 'main:x', paths: ['a.md'] })).hashes['a.md']).not.toBe(s1['a.md']);
     });
 
     it('reads where the instance works (cwd), and answers every path asked, nothing else', async () => {
       const r = runCheckout();
       r.git('worktree', 'add', '-q', '-b', 'fb/w', join(r.root, '.work/w'));
       writeFileSync(join(r.root, '.work/w/only-here.md'), 'x');
-      const s = (await go(r, { kind: 'snapshot', inst: 'main:x', paths: ['only-here.md'], cwd: join(r.root, '.work/w') })).hashes as Record<string, string | null>;
+      const s = (await go(r, { kind: 'snapshot', inst: 'main:x', paths: ['only-here.md'], cwd: join(r.root, '.work/w') })).hashes;
       expect(Object.keys(s)).toEqual(['only-here.md']);
       expect(s['only-here.md']).not.toBeNull();
     });
@@ -59,8 +63,8 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
       const r = runCheckout();
       r.write('base.md', 'run work');
       r.commit('run work');
-      const a = (await go(r, { kind: 'worktree', inst: 'main:build#1' })) as unknown as { dir: string; branch: string };
-      const b = (await go(r, { kind: 'worktree', inst: 'main:build#2' })) as unknown as { dir: string; branch: string };
+      const a = await go(r, { kind: 'worktree', inst: 'main:build#1' });
+      const b = await go(r, { kind: 'worktree', inst: 'main:build#2' });
       expect(a.dir).not.toBe(b.dir);
       expect(a.branch).not.toBe(b.branch);
       for (const x of [a, b]) {
@@ -71,8 +75,8 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
 
     it('asked again for the same instance (after a crash), it answers a usable worktree instead of failing', async () => {
       const r = runCheckout();
-      const a = (await go(r, { kind: 'worktree', inst: 'main:build#1' })) as unknown as { dir: string; branch: string };
-      const again = (await go(r, { kind: 'worktree', inst: 'main:build#1' })) as unknown as { dir: string; branch: string };
+      const a = await go(r, { kind: 'worktree', inst: 'main:build#1' });
+      const again = await go(r, { kind: 'worktree', inst: 'main:build#1' });
       expect(existsSync(again.dir)).toBe(true);
       expect(r.git('-C', again.dir, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(again.branch);
       expect(a.dir.length).toBeGreaterThan(0);
@@ -98,16 +102,16 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
   describe('save: "commit an instance\'s work in its worktree; answers its branch"', () => {
     it('commits the worktree and answers the branch that holds the work', async () => {
       const r = runCheckout();
-      const wt = (await go(r, { kind: 'worktree', inst: 'main:build#1' })) as unknown as { dir: string; branch: string };
+      const wt = await go(r, { kind: 'worktree', inst: 'main:build#1' });
       writeFileSync(join(wt.dir, 'feature.ts'), 'export const x = 1;\n');
-      const s = (await go(r, { kind: 'save', inst: 'main:build#1', message: 'build · 1', cwd: wt.dir })) as unknown as { branch: string | null };
+      const s = await go(r, { kind: 'save', inst: 'main:build#1', message: 'build · 1', cwd: wt.dir });
       expect(s.branch).toBe(wt.branch);
       expect(r.git('show', `${wt.branch}:feature.ts`)).toBe('export const x = 1;');
       expect(r.git('-C', wt.dir, 'status', '--porcelain')).toBe('');
     });
     it('saving twice (a crash after the commit) adds no second commit', async () => {
       const r = runCheckout();
-      const wt = (await go(r, { kind: 'worktree', inst: 'main:build#1' })) as unknown as { dir: string; branch: string };
+      const wt = await go(r, { kind: 'worktree', inst: 'main:build#1' });
       writeFileSync(join(wt.dir, 'f.md'), 'x');
       await go(r, { kind: 'save', inst: 'main:build#1', message: 'm', cwd: wt.dir });
       const after = head(r, wt.branch);
@@ -120,7 +124,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     async function twoBranches(r: Repo, a: Record<string, string>, b: Record<string, string>) {
       const out: string[] = [];
       for (const [i, files] of [a, b].entries()) {
-        const wt = (await go(r, { kind: 'worktree', inst: `main:build#${i + 1}` })) as unknown as { dir: string; branch: string };
+        const wt = await go(r, { kind: 'worktree', inst: `main:build#${i + 1}` });
         for (const [p, t] of Object.entries(files)) writeFileSync(join(wt.dir, p), t);
         await go(r, { kind: 'save', inst: `main:build#${i + 1}`, message: `build · ${i + 1}`, cwd: wt.dir });
         out.push(wt.branch);
@@ -141,8 +145,8 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
       const r = runCheckout({ 'cart.ts': 'base\n' });
       const before = head(r);
       const branches = await twoBranches(r, { 'cart.ts': 'from one\n' }, { 'cart.ts': 'from two\n' });
-      const res = (await go(r, { kind: 'integrate', inst: 'main:build', branches })) as unknown as { ok: boolean; branch?: string; files?: string[] };
-      expect(res.ok).toBe(false);
+      const res = await go(r, { kind: 'integrate', inst: 'main:build', branches });
+      if (res.ok) throw new Error('two branches that change the same line merged cleanly');
       // the two branches touch the same line: whichever merges second is the one that conflicts
       expect(branches).toContain(res.branch);
       expect(res.files).toEqual(['cart.ts']);
@@ -166,7 +170,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
   describe('list: "an item list, one line per item"', () => {
     it('`match` (a regular expression) keeps only the lines it matches, in file order', async () => {
       const r = runCheckout({ 'plan.md': '# Plan\n\n- item one\n- item two\n\nNotes\n- item three\n' });
-      const all = (await go(r, { kind: 'list', inst: 'main:each', list: 'plan.md', match: '^- item t' })) as unknown as { lines: string[] | null };
+      const all = await go(r, { kind: 'list', inst: 'main:each', list: 'plan.md', match: '^- item t' });
       expect(all.lines).toEqual(['- item two', '- item three']);
     });
     it('without `match`, every list line is an item and nothing else is (schema: ArtifactType.items)', async () => {
@@ -182,7 +186,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
   describe('files: "files a nested workflow or copy starts from"', () => {
     it('copies and writes what it is told, making folders as needed; doing it twice gives the same files', async () => {
       const r = runCheckout({ 'brief.md': 'the brief' });
-      const e = { kind: 'files', inst: 'main:sub#1', copy: [{ from: 'brief.md', to: '.work/copies/1/brief.md' }], write: [{ to: '.work/copies/1/item.md', text: '- item 1\n' }] };
+      const e: EffectInput = { kind: 'files', inst: 'main:sub#1', copy: [{ from: 'brief.md', to: '.work/copies/1/brief.md' }], write: [{ to: '.work/copies/1/item.md', text: '- item 1\n' }] };
       await go(r, e);
       await go(r, e);
       expect(r.read('.work/copies/1/brief.md')).toBe('the brief');
@@ -207,7 +211,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     it('gathering twice gives the same file, not the copies twice', async () => {
       const r = runCheckout();
       r.write('.work/copies/1/out.md', 'only\n');
-      const e = { kind: 'gather', inst: 'main:sub', out: 'all.md', tpl: '.work/copies/{n}/out.md', copies: [{ n: 1, line: '- one' }] };
+      const e: EffectInput = { kind: 'gather', inst: 'main:sub', out: 'all.md', tpl: '.work/copies/{n}/out.md', copies: [{ n: 1, line: '- one' }] };
       await go(r, e);
       const once = r.read('all.md');
       await go(r, e);
@@ -225,7 +229,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
       r.write('two.md', '2');
       r.commit('two');
       for (const f of ['x.md', 'y.md', 'z.md']) r.write(f, 'dirty');
-      const res = (await w.perform({ kind: 'work' }, recorder().ctx)) as unknown as { branch?: string; commits?: number; dirty: number };
+      const res = await perform(w, { kind: 'work' }, recorder().ctx);
       expect(res.branch).toBe('fb/run-1');
       expect(res.commits).toBe(2);
       expect(res.dirty).toBe(3);

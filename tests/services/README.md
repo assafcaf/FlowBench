@@ -45,15 +45,28 @@ about 38 broken logs, and it must catch each one under the right invariant.
 | `FB_SEED`, `FB_PROFILE` | – | replay one failure exactly (the failure message prints both) |
 | `FB_CHECK_EVERY` | 10 | run the oracle every n moves of a simulation |
 | `FB_CRASH_POINTS` | 25 | how many crash points the durability suite tries per workflow |
-| `FB_STRESS_MS`, `FB_FOLD_MS` | 120 000, 3 000 | time budgets of the stress suite |
 | `FB_PG_URL` | – | run the LogStore suite on Postgres too |
 | `FB_SUT_WORKERS` | `@flowbench/engine/workers` | point the worker suites at another implementation |
+
+## The engineering standard here
+
+`packages/testkit` and `tests/services` are held to docs/engineering-standard.md, in `npm run typecheck` and `npm run lint`:
+
+- Strict types and type-aware lint with zero findings. No `!`, and no cast that narrows: what a
+  worker, a service or the compiler answers is proven against its contract first (`perform` in
+  `workers/ctx.ts`, `proven` in the end-to-end suite, `compiler()` in the test kit).
+- No timing (R8). Engine tests settle with `settle()`, which is a language guarantee. Worker tests
+  wait on the worker's own progress, or on a named pipe whose end means every holder has exited
+  (`holders()` in `support/repo.ts`). The end-to-end suite long-polls the gateway. Nothing measures
+  speed; a hang fails by the test's timeout.
+- No engine error is dropped: `setup.ts` fails any test that leaves one in `engineErrors`.
+- Every choice the tests make that no contract decides is a row in docs/assumptions.md (T1 to T8).
 
 ## How the suites were proven
 
 - The oracle catches about 38 deliberately broken logs (`packages/testkit/test/oracle.test.ts`).
 - The worker suites pass a small reference implementation and fail on deliberate bugs in it: a
-  prompt with one added word, a script killed without its process group, a merge left half done,
+  prompt with one added word, a script killed without its process group (the rewritten tests still catch it, without timers), a merge left half done,
   a script run outside `.flowbench/scripts/`, tokens reported as zero, a permission answered for
   the person, no ACP cancel on Stop, a snapshot that ignores where the agent worked.
 - The engine suites ran against the engine branch; every failure they report is either fixed
@@ -61,9 +74,8 @@ about 38 broken logs, and it must catch each one under the right invariant.
 
 ## Open questions (not tested until answered)
 
-- The unit of a script's `timeout` (the old fb.sh used seconds). The tests only require that the
-  script is stopped well before it would end on its own.
+- The unit of a script's `timeout` (assumption T6: seconds).
 - The lock check before a script runs (fb-sh-contract.md 2-2): its file format belongs to the dress.
 - How steering words reach a working agent over ACP, and how `agent` picks a launch.
-- Structured log fields: the tests propose `time` (ISO-8601) and `level`.
+- Structured log fields (assumption T4) and the gateway's long poll (T5).
 - Each service's command bodies: `services/per-service.test.ts` becomes tests as contracts land.

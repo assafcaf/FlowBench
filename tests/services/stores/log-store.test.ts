@@ -9,14 +9,25 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { checkEvent } from '@flowbench/contracts';
 import { MemLog, type LogEvent } from '@flowbench/testkit';
 import { logStores, type LogStoreBackend } from '../sut.js';
 
-const ev = (seq: number, type = 'Note', extra: Record<string, unknown> = {}): LogEvent => ({ seq, at: new Date(Date.UTC(2026, 11, 2, 9, 0, seq)).toISOString(), type, ...extra }) as LogEvent;
+/** A real engine/1 event (an instance getting ready), proven by the contract; `line` tells two apart. */
+function ev(seq: number, line = `line ${String(seq)}`): LogEvent {
+  const e = checkEvent({ type: 'InstanceReady', inst: `main:s${String(seq)}`, attempt: 1, line, seq, at: new Date(Date.UTC(2026, 11, 2, 9, 0, seq)).toISOString() });
+  if (!e.ok) throw new Error(`the fixture event is not engine/1: ${e.error.message}`);
+  return e.value;
+}
+/** The line of an InstanceReady, or a failure: the copies test reads nothing else. */
+function lineOf(e: LogEvent | undefined): string | undefined {
+  if (e?.type !== 'InstanceReady') throw new Error(`expected an InstanceReady, found ${e?.type ?? 'nothing'}`);
+  return e.line;
+}
 const evs = (from: number, n: number) => Array.from({ length: n }, (_, i) => ev(from + i));
 
 /** The reference backend: in memory, never persistent. */
-const reference: LogStoreBackend = { name: 'in-memory reference', persistent: false, open: async () => new MemLog() };
+const reference: LogStoreBackend = { name: 'in-memory reference', persistent: false, open: () => Promise.resolve(new MemLog()) };
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -37,7 +48,7 @@ for (const b of [reference, ...logStores])
 
     it('keeps events in the order appended, across appends, exactly as given', async () => {
       const s = await b.open(freshDir());
-      const first = [ev(1, 'RunStarted', { plan: { nested: { a: [1, 2] } } }), ev(2)];
+      const first = [ev(1, 'a line with “quotes”, 日本, emoji 🙂 and {braces}'), ev(2)];
       await s.append('r', first);
       await s.append('r', evs(3, 3));
       const got = await s.load('r');
@@ -65,12 +76,12 @@ for (const b of [reference, ...logStores])
 
     it('hands out copies: changing what was loaded or appended changes nothing stored', async () => {
       const s = await b.open(freshDir());
-      const mine = [ev(1, 'RunStarted', { plan: { x: 1 } })];
-      await s.append('r', mine);
-      (mine[0] as unknown as { plan: { x: number } }).plan.x = 2;
-      const loaded = await s.load('r');
-      (loaded[0] as unknown as { plan: { x: number } }).plan.x = 3;
-      expect(((await s.load('r'))[0] as unknown as { plan: { x: number } }).plan.x).toBe(1);
+      const mine = ev(1, 'one');
+      await s.append('r', [mine]);
+      if (mine.type === 'InstanceReady') mine.line = 'two';
+      const loaded = (await s.load('r'))[0];
+      if (loaded?.type === 'InstanceReady') loaded.line = 'three';
+      expect(lineOf((await s.load('r'))[0])).toBe('one');
     });
 
     it('two appends racing on the same run: exactly one wins, and the log stays gap-free', async () => {
@@ -87,7 +98,7 @@ for (const b of [reference, ...logStores])
       for (let i = 0; i < 200; i++) await s.append('r', evs(i * 10 + 1, 10));
       const got = await s.load('r');
       expect(got).toHaveLength(2000);
-      got.forEach((e, i) => expect(e.seq).toBe(i + 1));
+      got.forEach((e, i) => { expect(e.seq).toBe(i + 1); });
     });
 
     it.skipIf(!b.persistent)('what was appended survives closing and opening the store again (a restart)', async () => {

@@ -4,16 +4,33 @@
  * file and is skipped, with the reason, until that implementation exists. When a service lands,
  * add one line to BINDINGS and its suites switch on.
  */
-import type { LogStore, MakeRun, Workers } from '@flowbench/testkit';
+import type { LogStore, MakeRun } from '@flowbench/testkit';
+import type { Worker } from './workers/ctx.js';
 
-/** Import a module by name without making TypeScript or Vite require it to exist. */
-async function optional<T>(spec: string): Promise<T | undefined> {
+/**
+ * Import a module by name without making TypeScript or Vite require it to exist, and check it offers
+ * what the suites call (`needs`: export name → 'function' or 'object'). A module that is missing is
+ * undefined (its suites skip, saying why); a module that exists but lacks a named export fails here,
+ * loudly, rather than as an obscure error deep inside a test. The signatures behind those names are
+ * what the suites themselves prove; the type below is the suites' reading of the contract (R4).
+ */
+async function optional<T extends object>(spec: string, needs: Needs<T>): Promise<T | undefined> {
+  let m: unknown;
   try {
-    return (await import(/* @vite-ignore */ spec)) as T;
+    m = await import(/* @vite-ignore */ spec);
   } catch (e) {
-    if (process.env.FB_SUT_STRICT) throw e;
+    if (process.env['FB_SUT_STRICT'] !== undefined) throw e;
     return undefined;
   }
+  if (!offers<T>(m, needs)) throw new Error(`${spec} loaded, but it does not offer ${JSON.stringify(needs)}`);
+  return m;
+}
+
+/** The module has every named export, each of the kind named. Exports a suite treats as optional are left out of `needs`. */
+type Needs<T> = { [K in keyof T & string]?: 'function' | 'object' };
+function offers<T extends object>(m: unknown, needs: Needs<T>): m is T {
+  if (typeof m !== 'object' || m === null) return false;
+  return Object.entries(needs).every(([k, kind]) => typeof Reflect.get(m, k) === kind);
 }
 
 /* ─────────── what each implementation must offer (structural) ─────────── */
@@ -47,18 +64,23 @@ export interface ContractsModule {
   ContractError: new (code: string, message: string, details?: Record<string, unknown>) => Error & { code: string; toJSON(): { code: string; message: string; retryable: boolean } };
   ERROR_CODES: readonly string[];
   ENGINE_CONTRACT: string;
-  EngineCommands: Record<string, unknown>;
+  EngineCommands: { answer: unknown; retry: unknown; [command: string]: unknown };
   Hello: { safeParse(v: unknown): { success: boolean } };
 }
 
 /** A worker as the engine's runtime takes it: one kind of effect, answered once. */
-export type WorkerFactory = (o: { root: string; agent?: { command: string; args: string[]; env?: Record<string, string> } }) => Promise<Workers> | Workers;
+export type WorkerFactory = (o: { root: string; agent?: { command: string; args: string[]; env?: Record<string, string> } }) => Promise<Worker> | Worker;
 
 /** One service behind the envelope (see envelope/conformance.ts). */
 export interface ServiceClient {
   hello(h: { service: string; contract: string; client: string; capabilities?: string[] }): Promise<{ ok: boolean; contract?: string; supported?: string[]; error?: { code: string } }>;
   call(req: { type: string; body: unknown; idempotencyKey?: string; by?: { client: string; person?: string } }): Promise<{ ok: true; value: unknown } | { ok: false; error: { code: string; message: string; retryable: boolean } }>;
-  events(stream: string, since: number): Promise<Array<{ seq: number; type: string; stream: string }>>;
+  /**
+   * The stream's events after `since`. With `wait`, it answers only when there is at least one (a
+   * long poll: the gateway's live stream seen as a request), so a reader waits on the service's own
+   * signal, never on a timer (R8). Assumption T5 in docs/assumptions.md.
+   */
+  events(stream: string, since: number, o?: { wait?: boolean }): Promise<unknown[]>;
   close(): Promise<void>;
 }
 
@@ -121,36 +143,36 @@ export type ServiceName = (typeof SERVICES)[number];
 /* ─────────── bindings: one line per implementation ─────────── */
 
 /** The workers module; FB_SUT_WORKERS=<path or package> points the worker suites at another implementation. */
-const WORKERS = process.env.FB_SUT_WORKERS ?? '@flowbench/engine/workers';
+const WORKERS = process.env['FB_SUT_WORKERS'] ?? '@flowbench/engine/workers';
 
 const BINDINGS = {
-  engine: () => optional<EngineModule>('@flowbench/engine'),
-  contracts: () => optional<ContractsModule>('@flowbench/contracts'),
+  engine: () => optional<EngineModule>('@flowbench/engine', { Run: 'function', fold: 'function', instId: 'function', parseInst: 'function', childScope: 'function', openerOf: 'function' }),
+  contracts: () => optional<ContractsModule>('@flowbench/contracts', { welcome: 'function', parseVersion: 'function', check: 'function', ContractError: 'function', ERROR_CODES: 'object', EngineCommands: 'object', Hello: 'object' }),
   /** Real LogStore backends: SQLite (local), Postgres (server; FB_PG_URL). */
   logStores: async (): Promise<LogStoreBackend[]> => {
-    const m = await optional<{ sqliteLogStore?: (o: { file: string }) => Promise<LogStore & { close?(): Promise<void> }> | (LogStore & { close?(): Promise<void> }); postgresLogStore?: (o: { url: string; schema: string }) => Promise<LogStore & { close?(): Promise<void> }> }>('@flowbench/engine/stores');
+    const m = await optional<{ sqliteLogStore?: (o: { file: string }) => Promise<LogStore & { close?(): Promise<void> }> | (LogStore & { close?(): Promise<void> }); postgresLogStore?: (o: { url: string; schema: string }) => Promise<LogStore & { close?(): Promise<void> }> }>('@flowbench/engine/stores', {});
     const out: LogStoreBackend[] = [];
     if (m?.sqliteLogStore) {
       const f = m.sqliteLogStore;
       out.push({ name: 'SQLite', persistent: true, open: async (dir) => f({ file: `${dir}/engine.sqlite` }) });
     }
-    if (m?.postgresLogStore && process.env.FB_PG_URL) {
+    if (m?.postgresLogStore && process.env['FB_PG_URL']) {
       const f = m.postgresLogStore;
       // one schema per test folder, so tests never share data
-      out.push({ name: 'Postgres', persistent: true, open: async (dir) => f({ url: process.env.FB_PG_URL!, schema: `t_${dir.replace(/[^a-z0-9]/gi, '').slice(-24).toLowerCase()}` }) });
+      out.push({ name: 'Postgres', persistent: true, open: async (dir) => f({ url: needed(process.env['FB_PG_URL'], 'FB_PG_URL'), schema: `t_${dir.replace(/[^a-z0-9]/gi, '').slice(-24).toLowerCase()}` }) });
     }
     return out;
   },
   /** Agent worker over ACP (engine build step 3). */
-  agentWorker: async () => (await optional<{ agentWorker?: WorkerFactory }>(WORKERS))?.agentWorker,
-  scriptWorker: async () => (await optional<{ scriptWorker?: WorkerFactory }>(WORKERS))?.scriptWorker,
-  workspaceWorker: async () => (await optional<{ workspaceWorker?: WorkerFactory }>(WORKERS))?.workspaceWorker,
+  agentWorker: async () => (await optional<{ agentWorker?: WorkerFactory }>(WORKERS, {}))?.agentWorker,
+  scriptWorker: async () => (await optional<{ scriptWorker?: WorkerFactory }>(WORKERS, {}))?.scriptWorker,
+  workspaceWorker: async () => (await optional<{ workspaceWorker?: WorkerFactory }>(WORKERS, {}))?.workspaceWorker,
   /** A started service, reached through the envelope: gateway, registry, repos, inbox, assistant, insights (build steps 4-6). */
-  service: async (name: string) => (await optional<{ connect?: (o: { root: string }) => Promise<ServiceClient> }>(`@flowbench/${name}`))?.connect,
+  service: async (name: string) => (await optional<{ connect?: (o: { root: string }) => Promise<ServiceClient> }>(`@flowbench/${name}`, {}))?.connect,
   /** A service started on its own, as on a server. Each package exports `start` (see StartService). */
-  start: async (name: ServiceName) => (await optional<{ start?: StartService }>(name === 'engine' ? '@flowbench/engine/service' : `@flowbench/${name}`))?.start,
+  start: async (name: ServiceName) => (await optional<{ start?: StartService }>(name === 'engine' ? '@flowbench/engine/service' : `@flowbench/${name}`, {}))?.start,
   /** The whole app (engine process + gateway), for end-to-end tests. */
-  app: async () => (await optional<{ startApp?: StartApp }>('@flowbench/gateway'))?.startApp,
+  app: async () => (await optional<{ startApp?: StartApp }>('@flowbench/gateway', {}))?.startApp,
 };
 
 export const engine = await BINDINGS.engine();
@@ -176,4 +198,13 @@ export const makeRun: MakeRun | undefined = engine
   : undefined;
 
 /** Why a suite is skipped, for the report. */
-export const missing = (what: string) => `not built yet: ${what} (bind it in tests/services/sut.ts)`;
+export const missing = (what: string): string => `not built yet: ${what} (bind it in tests/services/sut.ts)`;
+
+/** A bound implementation, or a failure that names what is missing. Called inside a test, never at collection. */
+export function needed<T>(v: T | undefined, what: string): T {
+  if (v === undefined) throw new Error(`${what} is not bound (see sut.ts)`);
+  return v;
+}
+
+/** The engine's Run, reached lazily: a suite skipped for a missing engine still collects. */
+export const runOf: MakeRun = (runId, d) => needed(makeRun, '@flowbench/engine')(runId, d);

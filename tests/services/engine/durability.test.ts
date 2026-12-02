@@ -5,9 +5,9 @@
  */
 import { describe, expect, it } from 'vitest';
 import { checkRun, explain, outcomeOf, type Effect, type EffectResult, type LogEvent } from '@flowbench/testkit';
-import { makeRun, missing } from '../sut.js';
-import { hold, type Held } from '../support/harness.js';
-import { scenario, type Compiled } from '../support/plans.js';
+import { makeRun, missing, runOf } from '../sut.js';
+import { first, hold, nth, type Held } from '../support/harness.js';
+import { ofType, scenario, type Compiled } from '../support/plans.js';
 
 /** A world that answers by what is asked, never by chance or order: the same run every time. */
 function same(e: Effect): EffectResult | undefined {
@@ -15,23 +15,28 @@ function same(e: Effect): EffectResult | undefined {
     case 'list':
       return { kind: 'list', lines: ['- one', '- two', '- three'] };
     case 'turn':
-      return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries((e.outputs ?? []).map((p) => [p, `h:${p}`])), tokens: { input: 10, output: 2 } };
+      return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(e.outputs.map((p) => [p, `h:${p}`])), tokens: { input: 10, output: 2 } };
     case 'snapshot':
-      return { kind: 'snapshot', hashes: Object.fromEntries((e.paths ?? []).map((p) => [p, null])) };
+      return { kind: 'snapshot', hashes: Object.fromEntries(e.paths.map((p) => [p, null])) };
     case 'check':
       return { kind: 'check', passed: true, output: 'ok' };
     case 'script':
       return { kind: 'script', passed: true, output: 'ok' };
     case 'integrate':
       return { kind: 'integrate', ok: true };
-    default:
-      return undefined;
+    case 'commit':
+    case 'worktree':
+    case 'files':
+    case 'save':
+    case 'gather':
+    case 'work':
+      return undefined; // the fake world's fixed answer: in a calm world none of these fails or varies
   }
 }
 
 /** Run to the end, approving every gate; crash when the log reaches `crashAt` events. */
 async function toEnd(c: Compiled, crashAt?: number): Promise<{ h: Held; crashed: boolean }> {
-  const h = await hold(makeRun!, c, { override: same });
+  const h = await hold(runOf, c, { override: same });
   let crashed = false;
   for (let i = 0; i < 2000 && h.open().ended === undefined; i++) {
     if (crashAt !== undefined && !crashed && h.events().length >= crashAt) {
@@ -41,7 +46,7 @@ async function toEnd(c: Compiled, crashAt?: number): Promise<{ h: Held; crashed:
     }
     const o = h.open();
     if (o.items.length) {
-      const q = o.items[0]!;
+      const q = nth(o.items, 0, 'one');
       await h.run.answer({ item: q.item, answer: q.kind === 'gate' ? 'approve' : 'Yes.' });
       await h.settle();
       continue;
@@ -52,9 +57,12 @@ async function toEnd(c: Compiled, crashAt?: number): Promise<{ h: Held; crashed:
   return { h, crashed };
 }
 
-const effectsDone = (events: readonly LogEvent[], kind: string) => {
-  const asked = new Map(events.filter((e) => e.type === 'EffectRequested').map((e) => [e.id as string, e.input as Effect]));
-  return events.filter((e) => e.type === 'EffectDone' && asked.get(e.id as string)?.kind === kind).map((e) => asked.get(e.id as string)!);
+const effectsDone = (events: readonly LogEvent[], kind: Effect['kind']): Effect[] => {
+  const asked = new Map(ofType(events, 'EffectRequested').map((e) => [e.id, e.input]));
+  return ofType(events, 'EffectDone').flatMap((e) => {
+    const input = asked.get(e.id);
+    return input?.kind === kind ? [input] : [];
+  });
 };
 
 describe.skipIf(!makeRun)(`durability${makeRun ? '' : ` (${missing('@flowbench/engine')})`}`, () => {
@@ -65,7 +73,7 @@ describe.skipIf(!makeRun)(`durability${makeRun ? '' : ` (${missing('@flowbench/e
       expect(plain.h.open().ended, 'the plain run ends').toBe('success');
       const want = outcomeOf(plain.h.events());
       const n = plain.h.events().length;
-      const step = Math.max(1, Math.floor(n / Number(process.env.FB_CRASH_POINTS ?? 25)));
+      const step = Math.max(1, Math.floor(n / Number(process.env['FB_CRASH_POINTS'] ?? 25)));
       for (let at = 2; at < n; at += step) {
         const { h, crashed } = await toEnd(c, at);
         const where = `${name}, crash at event ${at}`;
@@ -75,7 +83,7 @@ describe.skipIf(!makeRun)(`durability${makeRun ? '' : ` (${missing('@flowbench/e
         expect(outcomeOf(h.events()), where).toEqual(want);
         // a merge or a save that finished is never done again after the crash
         for (const kind of ['integrate', 'save', 'gather'] as const) {
-          const done = effectsDone(h.events(), kind).map((e) => `${e.inst}|${JSON.stringify(e)}`);
+          const done = effectsDone(h.events(), kind).map((e) => JSON.stringify(e));
           expect(new Set(done).size, `${where}: ${kind} done twice`).toBe(done.length);
         }
       }
@@ -83,31 +91,31 @@ describe.skipIf(!makeRun)(`durability${makeRun ? '' : ` (${missing('@flowbench/e
 
   it('a crash while a person’s answer is being written keeps the answer, or none, never half', async () => {
     const c = scenario('mini');
-    const h = await hold(makeRun!, c, { override: same });
+    const h = await hold(runOf, c, { override: same });
     await h.work((x) => x.open().items.length > 0);
-    const [q] = h.open().items;
+    const q = first(h.open().items, 'an open question');
     h.log.failAt = h.events().length + 1;
-    await h.run.answer({ item: q!.item, answer: 'approve' }).catch(() => undefined);
-    h.log.failAt = undefined;
+    await h.run.answer({ item: q.item, answer: 'approve' }).catch(() => undefined);
+    delete h.log.failAt;
     await h.crash();
     const answered = h.events().filter((e) => e.type === 'Answered');
     // the write failed: the question is still open and can be answered again
     expect(answered).toHaveLength(0);
-    expect(h.open().items.map((x) => x.item)).toContain(q!.item);
-    await h.run.answer({ item: q!.item, answer: 'approve' });
+    expect(h.open().items.map((x) => x.item)).toContain(q.item);
+    await h.run.answer({ item: q.item, answer: 'approve' });
     await h.settle();
     expect(h.events().filter((e) => e.type === 'Answered')).toHaveLength(1);
   });
 
   it('a Stop during work keeps finished work and redoes only what was interrupted (S05)', async () => {
     const c = scenario('copies');
-    const h = await hold(makeRun!, c, { override: same });
+    const h = await hold(runOf, c, { override: same });
     // let some work finish, then stop while more is in flight
     for (let i = 0; i < 12; i++) {
       h.world.step();
       await h.settle();
     }
-    const doneBefore = new Set(h.events().filter((e) => e.type === 'InstanceDone').map((e) => e.inst as string));
+    const doneBefore = new Set(h.events().filter((e) => e.type === 'InstanceDone').map((e) => e.inst));
     await h.run.stop();
     await h.settle();
     const n = h.events().length;
@@ -118,7 +126,7 @@ describe.skipIf(!makeRun)(`durability${makeRun ? '' : ` (${missing('@flowbench/e
     await h.settle();
     for (let i = 0; i < 2000 && !h.open().ended; i++) {
       const o = h.open();
-      if (o.items.length) await h.run.answer({ item: o.items[0]!.item, answer: o.items[0]!.kind === 'gate' ? 'approve' : 'Yes.' });
+      if (o.items.length) await h.run.answer({ item: nth(o.items, 0, 'one').item, answer: nth(o.items, 0, 'one').kind === 'gate' ? 'approve' : 'Yes.' });
       else if (!h.world.step()) break;
       await h.settle();
     }

@@ -4,7 +4,7 @@
  * own repositories, settings or global git config.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -14,7 +14,7 @@ export function git(cwd: string, ...args: string[]): string {
     cwd,
     encoding: 'utf8',
     env: {
-      PATH: process.env.PATH ?? '',
+      PATH: process.env['PATH'] ?? '',
       HOME: cwd,
       GIT_CONFIG_NOSYSTEM: '1',
       GIT_CONFIG_GLOBAL: '/dev/null',
@@ -59,7 +59,7 @@ export function makeRepo(files: Record<string, string | { text: string; mode: nu
     },
     git: (...args) => git(root, ...args),
     dirty: () => git(root, 'status', '--porcelain').split('\n').filter(Boolean),
-    dispose: () => rmSync(root, { recursive: true, force: true }),
+    dispose: () => { rmSync(root, { recursive: true, force: true }); },
   };
   git(root, 'init', '-q', '-b', 'main');
   for (const [p, f] of Object.entries(files)) {
@@ -70,12 +70,31 @@ export function makeRepo(files: Record<string, string | { text: string; mode: nu
   return r;
 }
 
-/** Wait until `cond` holds or `ms` pass; true when it held. */
-export async function until(cond: () => boolean, ms: number): Promise<boolean> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (cond()) return true;
-    await new Promise((r) => setTimeout(r, 25));
-  }
-  return cond();
+/**
+ * Whether processes are still alive, known without waiting on time (R8). A named pipe is made at
+ * `path`; a process proves it is alive by holding its write end open (`exec 3>"$path"` in a script,
+ * which children inherit). The kernel closes a process's files when it exits, so the reader sees the
+ * end of the pipe exactly when the last holder is gone: a signal, not a guess.
+ *   - `opened` resolves when the first holder opened the pipe (the work has started);
+ *   - `gone` resolves when every holder has exited. If one outlives what should have killed it,
+ *     `gone` never resolves and the test fails by its own timeout, naming the line it waited on.
+ * Opening a pipe's read end blocks until a writer comes, so the read side is opened at once, here.
+ */
+export function holders(path: string): { opened: Promise<void>; gone: Promise<void> } {
+  execFileSync('mkfifo', [path]);
+  const s = createReadStream(path);
+  const opened = new Promise<void>((resolve, reject) => {
+    s.once('open', () => {
+      resolve();
+    });
+    s.once('error', reject);
+  });
+  const gone = new Promise<void>((resolve, reject) => {
+    s.on('data', () => undefined); // a holder may write; only the end matters
+    s.once('end', () => {
+      resolve();
+    });
+    s.once('error', reject);
+  });
+  return { opened, gone };
 }

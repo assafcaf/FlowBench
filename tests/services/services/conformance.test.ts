@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ROOT } from '../support/plans.js';
-import { SERVICES, contracts, missing, starters, type ServiceHandle } from '../sut.js';
+import { SERVICES, contracts, missing, needed, starters, type ServiceHandle } from '../sut.js';
 
 const ERROR_CODES = contracts?.ERROR_CODES ?? ['conflict', 'not_found', 'refused', 'invalid', 'incompatible', 'unavailable'];
 const running: ServiceHandle[] = [];
@@ -30,7 +30,7 @@ for (const name of SERVICES) {
   const start = starters[name];
   describe.skipIf(!start)(`service ${name}${start ? '' : ` (${missing(`@flowbench/${name} start`)})`}`, () => {
     const up = async (dir = dataDir()) => {
-      const h = await start!({ env: { FLOWBENCH_DATA_DIR: dir }, dataDir: dir });
+      const h = await needed(start, `${name} start`)({ env: { FLOWBENCH_DATA_DIR: dir }, dataDir: dir });
       running.push(h);
       return h;
     };
@@ -58,7 +58,7 @@ for (const name of SERVICES) {
     });
 
     it('hello meant for another service is not welcomed', async () => {
-      const other = SERVICES.find((s) => s !== name)!;
+      const other = needed(SERVICES.find((s) => s !== name), 'another service');
       const c = await (await up()).client({ client: 'test' });
       expect((await c.hello({ service: other, contract: `${other}/1`, client: 'test', capabilities: [] })).ok).toBe(false);
     });
@@ -117,8 +117,8 @@ for (const name of SERVICES) {
       for (const l of logs) {
         expect(typeof l).toBe('object');
         // field names proposed to the engine thread (the doc names no fields): `time` ISO-8601, `level`
-        expect(Date.parse(String(l.time)), JSON.stringify(l)).not.toBeNaN();
-        expect(['debug', 'info', 'warn', 'error'], JSON.stringify(l)).toContain(l.level);
+        expect(Date.parse(String(l['time'])), JSON.stringify(l)).not.toBeNaN();
+        expect(['debug', 'info', 'warn', 'error'], JSON.stringify(l)).toContain(l['level']);
       }
     });
   });

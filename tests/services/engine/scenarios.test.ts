@@ -8,13 +8,20 @@
  * App, CLI and reporting cases live in e2e/scenarios.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import type { WorkflowFile } from '@flowbench/schema';
 import { checkRun, explain, type Effect, type EffectResult, type LogEvent } from '@flowbench/testkit';
-import { makeRun, missing } from '../sut.js';
-import { hold, requested, untilPerson, type Held } from '../support/harness.js';
+import { makeRun, missing, runOf } from '../sut.js';
+import { hold, requested, untilPerson, type Held, first, last, nth } from '../support/harness.js';
 import { compile, holds, ofType, scenario, type Compiled } from '../support/plans.js';
 
-const turnDone = (e: Effect, extra: Partial<EffectResult> = {}): EffectResult => ({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries((e.outputs ?? []).map((p) => [p, `v1:${p}`])), ...extra });
+type TurnResult = Extract<EffectResult, { kind: 'turn' }>;
+type TurnAsked = Extract<LogEvent, { type: 'EffectRequested' }> & { input: Extract<Effect, { kind: 'turn' }> };
+
+/** The outputs a turn effect names (none for any other kind). */
+const outputsOf = (e: Effect): string[] => (e.kind === 'turn' ? e.outputs : []);
+/** A turn that wrote every output it was asked for. */
+const turnDone = (e: Effect, extra: Partial<TurnResult> = {}): TurnResult => ({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(outputsOf(e).map((p) => [p, `v1:${p}`])), ...extra });
+/** The instance an effect is for, when it names one. */
+const instOf = (e: Effect): string | undefined => ('inst' in e ? e.inst : undefined);
 
 /** Answer whatever asks, with this policy, until the run ends or `stop` holds. */
 async function play(h: Held, o: { gate?: (inst: string, n: number) => { answer: string; comment?: string }; question?: string; retry?: boolean; stop?: (h: Held) => boolean; limit?: number } = {}) {
@@ -23,7 +30,7 @@ async function play(h: Held, o: { gate?: (inst: string, n: number) => { answer: 
     if (o.stop?.(h) || h.open().ended !== undefined) return;
     const op = h.open();
     if (op.items.length) {
-      const q = op.items[0]!;
+      const q = nth(op.items, 0, 'one');
       const n = (asked.get(q.inst) ?? 0) + 1;
       asked.set(q.inst, n);
       if (q.kind === 'gate') await h.run.answer({ item: q.item, ...(o.gate?.(q.inst, n) ?? { answer: 'approve' }) });
@@ -32,7 +39,7 @@ async function play(h: Held, o: { gate?: (inst: string, n: number) => { answer: 
       continue;
     }
     if (op.halted.length && o.retry) {
-      await h.run.retry({ inst: op.halted[0]!, note: 'Try again.' });
+      await h.run.retry({ inst: nth(op.halted, 0, 'one'), note: 'Try again.' });
       await h.settle();
       continue;
     }
@@ -49,22 +56,20 @@ async function play(h: Held, o: { gate?: (inst: string, n: number) => { answer: 
 function sameCauseCount(h: Held, inst: string, limit: number) {
   const ev = h.events();
   const asks = ofType(ev, 'AskedPerson').filter((q) => q.inst === inst && q.kind === 'question');
-  const ended = ofType(ev, 'EffectDone').filter((d) => {
-    const req = ev.find((r) => r.type === 'EffectRequested' && r.id === d.id);
-    return req !== undefined && (req.input as Effect).kind === 'turn' && (req.input as Effect).inst === inst;
-  });
+  const turnIds = new Set(ofType(ev, 'EffectRequested').filter((r) => r.input.kind === 'turn' && instOf(r.input) === inst).map((r) => r.id));
+  const ended = ofType(ev, 'EffectDone').filter((d) => turnIds.has(d.id));
   expect(asks.length, `${inst}: questions to the person`).toBe(limit - 1);
   expect(ended.length, `${inst}: turns that ended without the output`).toBe(limit);
   const halt = ofType(ev, 'Halted').filter((x) => x.inst === inst);
   expect(halt, `${inst}: one halt`).toHaveLength(1);
-  expect(halt[0]!.seq).toBeGreaterThan(asks.at(-1)!.seq);
+  expect(first(halt, 'a halt').seq).toBeGreaterThan(last(asks, 'a question').seq);
 }
 
-const turns = (events: readonly LogEvent[], inst: RegExp) => ofType(events, 'EffectRequested').filter((e) => (e.input as Effect).kind === 'turn' && inst.test(String((e.input as Effect).inst)));
-const promptOf = (e: LogEvent) => `${(e.input as Effect).prompt ?? ''}\n${(e.input as Effect).say ?? ''}`;
+const turns = (events: readonly LogEvent[], inst: RegExp): TurnAsked[] => ofType(events, 'EffectRequested').filter((e): e is TurnAsked => e.input.kind === 'turn' && inst.test(e.input.inst));
+const promptOf = (e: TurnAsked): string => `${e.input.prompt}\n${e.input.say ?? ''}`;
 
 describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${missing('@flowbench/engine')})`}`, () => {
-  const M = makeRun!;
+  const M = runOf;
   const mini = scenario('mini');
 
   it('S01 (RC1): a gate’s reject comment reaches the looped-back agent word for word', async () => {
@@ -74,22 +79,22 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     expect(h.open().ended).toBe('success');
     const ts = turns(h.events(), /:write$/);
     expect(ts.length).toBe(2);
-    expect(promptOf(ts[1]!)).toContain(comment);
-    expect(promptOf(ts[0]!)).not.toContain(comment);
+    expect(promptOf(nth(ts, 1, 'one'))).toContain(comment);
+    expect(promptOf(nth(ts, 0, 'one'))).not.toContain(comment);
     holds(mini, h.events());
   });
 
   it('S02 (P): Retry on an exhausted gate loop gives exactly one more try, and carries its note', async () => {
     const h = await hold(M, mini, { override: (e) => (e.kind === 'turn' ? turnDone(e) : undefined) });
     await play(h, { gate: () => ({ answer: 'reject', comment: 'Still wrong.' }), stop: (x) => x.open().halted.length > 0 });
-    const [halt] = h.open().halted;
+    const halt = first(h.open().halted, 'a halted step');
     expect(halt, 'the loop runs out of tries and halts').toBeDefined();
     const back = ofType(h.events(), 'LoopWentBack');
-    expect(back.length).toBe(back[0]!.max as number);
-    expect(ofType(h.events(), 'Halted').at(-1)!.loop).toBeDefined();
-    await h.run.retry({ inst: halt!, note: 'Last chance: keep it short.' });
+    expect(back.length).toBe(nth(back, 0, 'one').max);
+    expect(last(ofType(h.events(), 'Halted'), 'one').loop).toBeDefined();
+    await h.run.retry({ inst: halt, note: 'Last chance: keep it short.' });
     await h.settle();
-    const after = ofType(h.events(), 'LoopWentBack').at(-1)!;
+    const after = last(ofType(h.events(), 'LoopWentBack'), 'one');
     expect(after).toMatchObject({ count: 1 });
     await play(h, { gate: () => ({ answer: 'reject', comment: 'No.' }), stop: (x) => x.open().halted.length > 0 });
     expect(turns(h.events(), /:write$/).some((t) => promptOf(t).includes('Last chance: keep it short.'))).toBe(true);
@@ -104,17 +109,17 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
       override: (e, w) => {
         if (e.kind === 'turn') {
           // every writer writes on its first try; on the loop's try it finds nothing to change
-          const again = (e.outputs ?? []).every((p) => w.files.has(p));
-          for (const p of e.outputs ?? []) if (!again) w.files.set(p, 1);
-          return { kind: 'turn', stopReason: 'end_turn', last: again ? 'Nothing to change.' : 'Done.', hashes: Object.fromEntries((e.outputs ?? []).map((p) => [p, w.files.has(p) ? '1' : null])) };
+          const again = e.outputs.every((p) => w.files.has(p));
+          for (const p of e.outputs) if (!again) w.files.set(p, 1);
+          return { kind: 'turn', stopReason: 'end_turn', last: again ? 'Nothing to change.' : 'Done.', hashes: Object.fromEntries(e.outputs.map((p) => [p, w.files.has(p) ? '1' : null])) };
         }
-        if (e.kind === 'snapshot') return { kind: 'snapshot', hashes: Object.fromEntries((e.paths ?? []).map((p) => [p, w.files.has(p) ? '1' : null])) };
+        if (e.kind === 'snapshot') return { kind: 'snapshot', hashes: Object.fromEntries(e.paths.map((p) => [p, w.files.has(p) ? '1' : null])) };
         if (e.kind === 'script' && e.check) return { kind: 'script', passed: ++checks > 1, output: 'note 1 is too short', report: 'note 1 is too short' };
         return undefined;
       },
     });
     await play(h);
-    const questions = ofType(h.events(), 'AskedPerson').filter((q) => q.kind === 'question' && /:write#/.test(String(q.inst)));
+    const questions = ofType(h.events(), 'AskedPerson').filter((q) => q.kind === 'question' && /:write#/.test(q.inst));
     expect(questions.map((q) => q.question), 'no writer item is asked "ended without writing" on the loop').toEqual([]);
     expect(ofType(h.events(), 'LoopWentBack').length).toBeGreaterThan(0);
     holds(c, h.events());
@@ -122,50 +127,52 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
 
   it('S07 (P): an agent that ends without writing its output, asking in new words each time, halts at the plan\u2019s limit', async () => {
     // the cause is the instance and the output it left unwritten, never the agent's words
+    // the limit is set in the plan here, so the test reads no default of the engine's own
+    const limit = 3;
+    const plan = { ...structuredClone(mini.plan), policy: { sameAsks: limit, checkTries: 2 } };
     let n = 0;
-    const h = await hold(M, mini, { override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: `I could not write it (${++n}). Which file did you mean?`, hashes: Object.fromEntries((e.outputs ?? []).map((p) => [p, null])) } : undefined) });
+    const h = await hold(M, mini, { plan, override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: `I could not write it (${String(++n)}). Which file did you mean?`, hashes: Object.fromEntries(e.outputs.map((p) => [p, null])) } : undefined) });
     await play(h, { question: '?', stop: (x) => x.open().halted.length > 0, limit: 200 });
-    const limit = (mini.plan as { policy?: { sameAsks?: number } }).policy?.sameAsks ?? 3;
     expect(h.open().halted, 'it halts').toHaveLength(1);
-    sameCauseCount(h, h.open().halted[0]!, limit);
+    sameCauseCount(h, nth(h.open().halted, 0, 'one'), limit);
   });
 
   it('S07 (P): the limit is the plan\u2019s, never the engine\u2019s: sameAsks 5', async () => {
     const plan = { ...structuredClone(mini.plan), policy: { sameAsks: 5, checkTries: 2 } };
-    const h = await hold(M, mini, { plan, override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', hashes: Object.fromEntries((e.outputs ?? []).map((p) => [p, null])) } : undefined) });
+    const h = await hold(M, mini, { plan, override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', hashes: Object.fromEntries(e.outputs.map((p) => [p, null])) } : undefined) });
     await play(h, { question: '?', stop: (x) => x.open().halted.length > 0, limit: 300 });
     expect(h.open().halted, 'it halts').toHaveLength(1);
-    sameCauseCount(h, h.open().halted[0]!, 5);
+    sameCauseCount(h, nth(h.open().halted, 0, 'one'), 5);
   });
 
   it('S09 (P, RC5): a merge conflict halts naming the files; nothing is redone until Retry; Retry redoes it on the run branch', async () => {
     const c = scenario('feature-lab-v8');
     let conflicts = 0;
-    const h = await hold(M, c, { items: [2, 2], override: (e) => (e.kind === 'integrate' && conflicts++ === 0 ? { kind: 'integrate', ok: false, branch: e.branches?.[0] ?? 'fb/x', files: ['src/cart.ts', 'src/cart.test.ts'] } : e.kind === 'turn' ? turnDone(e) : undefined) });
+    const h = await hold(M, c, { items: [2, 2], override: (e) => (e.kind === 'integrate' && conflicts++ === 0 ? { kind: 'integrate', ok: false, branch: e.branches[0] ?? 'fb/x', files: ['src/cart.ts', 'src/cart.test.ts'] } : e.kind === 'turn' ? turnDone(e) : undefined) });
     await play(h, { stop: (x) => x.open().halted.length > 0 });
-    const halt = ofType(h.events(), 'Halted').at(-1)!;
+    const halt = last(ofType(h.events(), 'Halted'), 'one');
     expect(halt.why).toContain('src/cart.ts');
     const n = h.events().length;
     await h.work();
-    expect(turns(h.events().slice(n), new RegExp(String(halt.inst).replace(/[#/]/g, '.'))), 'no automatic redo').toEqual([]);
-    await h.run.retry({ inst: halt.inst as string });
+    expect(turns(h.events().slice(n), new RegExp(halt.inst.replace(/[#/]/g, '.'))), 'no automatic redo').toEqual([]);
+    await h.run.retry({ inst: halt.inst });
     await h.settle();
     await play(h);
     expect(h.open().ended).toBe('success');
     const redo = turns(h.events().slice(n), /implement/);
     expect(redo.length, 'Retry redoes the conflicting work').toBeGreaterThan(0);
-    expect((redo[0]!.input as Effect).fresh).toBe(true);
+    expect(first(redo, 'a redo').input.fresh).toBe(true);
     holds(c, h.events());
   });
 
   it('S10 (RC3): a halt inside a copy is reached by its own id and Retry works there', async () => {
     const c = scenario('copies');
     let refused = false;
-    const h = await hold(M, c, { items: [3, 3], override: (e) => (e.kind === 'turn' && /\/each#2:write$/.test(String(e.inst)) && !refused ? ((refused = true), { kind: 'turn', stopReason: 'refusal', last: '', hashes: {} }) : e.kind === 'turn' ? turnDone(e) : undefined) });
+    const h = await hold(M, c, { items: [3, 3], override: (e) => (e.kind === 'turn' && /\/each#2:write$/.test(e.inst) && !refused ? ((refused = true), { kind: 'turn', stopReason: 'refusal', last: '', hashes: {} }) : e.kind === 'turn' ? turnDone(e) : undefined) });
     await play(h, { stop: (x) => x.open().halted.length > 0 });
-    const [halt] = h.open().halted;
+    const halt = first(h.open().halted, 'a halted step');
     expect(halt).toMatch(/^main\/each#2:write$/);
-    await h.run.retry({ inst: halt! });
+    await h.run.retry({ inst: halt });
     await h.settle();
     await play(h, { retry: true });
     expect(h.open().ended).toBe('success');
@@ -174,18 +181,18 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
 
   it('S12 (RC2): a halted copy gives up its place; a Retry with no place free waits for one, visibly; the limit holds', async () => {
     const c = scenario('feature-lab-v8');
-    let first = true;
-    const h = await hold(M, c, { items: [4, 4], override: (e) => (e.kind === 'turn' && /implement-task#1:implement$/.test(String(e.inst)) && first ? ((first = false), { kind: 'turn', stopReason: 'max_tokens', last: '', hashes: {} }) : e.kind === 'turn' ? turnDone(e) : undefined) });
+    let firstTry = true;
+    const h = await hold(M, c, { items: [4, 4], override: (e) => (e.kind === 'turn' && /implement-task#1:implement$/.test(e.inst) && firstTry ? ((firstTry = false), { kind: 'turn', stopReason: 'max_tokens', last: '', hashes: {} }) : e.kind === 'turn' ? turnDone(e) : undefined) });
     // copy 1 halts; let copy 3 take its place
     await h.work((x) => x.open().halted.length > 0);
-    const [halt] = h.open().halted;
+    const halt = first(h.open().halted, 'a halted step');
     expect(halt).toMatch(/implement-task#1:implement$/);
     await h.settle();
-    const took = ofType(h.events(), 'SlotTaken').map((e) => e.inst as string);
+    const took = ofType(h.events(), 'SlotTaken').map((e) => e.inst);
     expect(took.some((i) => /implement-task#3$/.test(i)), 'the next copy takes the freed place').toBe(true);
-    await h.run.retry({ inst: halt! });
+    await h.run.retry({ inst: halt });
     await h.settle();
-    const sinceRetry = h.events().slice(ofType(h.events(), 'RetryPressed').at(-1)!.seq as number);
+    const sinceRetry = h.events().slice(last(ofType(h.events(), 'RetryPressed'), 'one').seq);
     const wait = sinceRetry.find((e) => e.type === 'WaitingForSlot');
     expect(wait, 'the retried copy waits for a place while two work').toBeDefined();
     await play(h, { retry: true });
@@ -201,30 +208,29 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     await play(h);
     const started = ofType(h.events(), 'RunStarted');
     expect(started).toHaveLength(1);
-    expect(started[0]!.versionHash).toBe('hash-1');
+    expect(nth(started, 0, 'one').versionHash).toBe('hash-1');
     holds(mini, h.events());
   });
 
   it('S17 (RC5): the end notice says what the repository holds, never a guess', async () => {
     const h = await hold(M, mini, { override: (e) => (e.kind === 'work' ? { kind: 'work', branch: 'fb/run-1', commits: 0, dirty: 3 } : e.kind === 'turn' ? turnDone(e) : undefined) });
     await play(h);
-    const end = ofType(h.events(), 'RunEnded')[0]!;
+    const end = first(ofType(h.events(), 'RunEnded'), 'one');
     expect(requested(h, 'work')).toHaveLength(1);
     // it never claims commits the repository does not hold
-    expect(String(end.notice)).not.toMatch(/work is on the branch|[1-9]\d* commits?/i);
-    expect(String(end.notice)).toMatch(/3/);
+    expect(end.notice).not.toMatch(/work is on the branch|[1-9]\d* commits?/i);
+    expect(end.notice).toMatch(/3/);
   });
 
   it('S24 (RC3): items and copies carry their own line, so they can be told apart', async () => {
     const c = scenario('copies');
     const h = await hold(M, c, { items: [3, 3] });
     await play(h);
-    const copies = ofType(h.events(), 'ScopeOpened').filter((e) => e.copy);
     // copies may open in any order; each carries the line of the item it stands for
-    const byN = copies.map((e) => e.copy as { n: number; line?: string }).sort((a, b) => a.n - b.n);
+    const byN = ofType(h.events(), 'ScopeOpened').flatMap((e) => (e.copy ? [e.copy] : [])).sort((a, b) => a.n - b.n);
     expect(byN.map((x) => x.n)).toEqual([1, 2, 3]);
     for (const x of byN) expect(x.line, `copy ${x.n}`).toBe(`- item ${x.n}`);
-    const lines = ofType(h.events(), 'InstanceReady').filter((e) => /#\d+$/.test(String(e.inst))).map((e) => e.line);
+    const lines = ofType(h.events(), 'InstanceReady').filter((e) => /#\d+$/.test(e.inst)).map((e) => e.line);
     expect(lines.every((l) => typeof l === 'string' && l.length > 0)).toBe(true);
   });
 
@@ -243,17 +249,17 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     const h = await hold(M, c, { items: [1, 1], override: (e) => (e.kind === 'script' ? { kind: 'script', passed: false, output: 'only 2 sentences', report: 'only 2 sentences' } : e.kind === 'turn' ? turnDone(e) : undefined) });
     await play(h, { stop: (x) => x.open().halted.length > 0 });
     const loops = ofType(h.events(), 'LoopWentBack');
-    expect(loops.length).toBe(loops[0]!.max as number);
+    expect(loops.length).toBe(nth(loops, 0, 'one').max);
     const writes = turns(h.events(), /each#1:write$/);
-    expect(writes.length).toBe((loops[0]!.max as number) + 1);
-    const [halt] = h.open().halted;
-    await h.run.retry({ inst: halt! });
+    expect(writes.length).toBe((nth(loops, 0, 'one').max) + 1);
+    const halt = first(h.open().halted, 'a halted step');
+    await h.run.retry({ inst: halt });
     await h.settle();
     await play(h, { stop: (x) => x.open().halted.length > 0 });
     // a fresh budget: from the Retry to the next halt, the loop goes back exactly max times again
-    const retrySeq = ofType(h.events(), 'RetryPressed').at(-1)!.seq;
+    const retrySeq = last(ofType(h.events(), 'RetryPressed'), 'one').seq;
     const again = ofType(h.events(), 'LoopWentBack').filter((e) => e.seq > retrySeq);
-    expect(again.length).toBe(loops[0]!.max as number);
+    expect(again.length).toBe(nth(loops, 0, 'one').max);
     expect(h.open().halted).toEqual([halt]);
     holds(c, h.events());
   });
@@ -262,10 +268,10 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     const wf = copyThenAsk();
     const c = compile(wf, 'copy-then-ask');
     let asked = false;
-    const h = await hold(M, c, { items: [2, 2], override: (e) => (e.kind === 'turn' && /:explain$/.test(String(e.inst)) && !asked ? ((asked = true), { kind: 'turn', stopReason: 'end_turn', last: 'Which tone: formal or casual?', hashes: Object.fromEntries((e.outputs ?? []).map((p) => [p, null])) }) : e.kind === 'turn' ? turnDone(e) : undefined) });
+    const h = await hold(M, c, { items: [2, 2], override: (e) => (e.kind === 'turn' && /:explain$/.test(e.inst) && !asked ? ((asked = true), { kind: 'turn', stopReason: 'end_turn', last: 'Which tone: formal or casual?', hashes: Object.fromEntries(e.outputs.map((p) => [p, null])) }) : e.kind === 'turn' ? turnDone(e) : undefined) });
     await play(h);
     expect(h.open().ended).toBe('success');
-    const checks = ofType(h.events(), 'EffectRequested').filter((e) => (e.input as Effect).kind === 'script').map((e) => (e.input as Effect).inst);
+    const checks = ofType(h.events(), 'EffectRequested').flatMap((e) => (e.input.kind === 'script' ? [e.input.inst] : []));
     expect(new Set(checks).size, `each copy's check ran once: ${checks.join(', ')}`).toBe(checks.length);
     holds(c, h.events());
   });
@@ -280,7 +286,7 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
 });
 
 /** main: list → copies (fanOut 2) of [write → check → explain (may ask) → end] → end. */
-function copyThenAsk(): WorkflowFile {
+function copyThenAsk(): unknown {
   const art = (name: string, path: string, items?: string) => ({ name, description: name, format: 'markdown', path, ...(items ? { items } : {}) });
   return {
     format: 'flowbench.workflow/v1',
@@ -327,7 +333,7 @@ function copyThenAsk(): WorkflowFile {
       },
     ],
     root: 'main',
-  } as unknown as WorkflowFile;
+  };
 }
 
 export type { Compiled };

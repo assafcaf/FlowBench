@@ -17,7 +17,7 @@ test has a reason in the last column; most wait on a contract or on a service th
 | S08 | Gap | — | Needs a timing budget, which R8 keeps out of tests: it belongs in a benchmark (G3). |
 | S09 | Covered | `engine/scenarios` › S09 | — |
 | S10 | Elsewhere | `engine/scenarios` › S10 (the engine part) | The card is the app's (P5). |
-| S11 | Partly | `workers/workspace` (one move at a time per checkout) | Runs on one repository across processes (D, F5). |
+| S11 | Partly | — | Runs on one repository across processes (D, F5). |
 | S12 | Covered | `engine/scenarios` › S12; `engine/stress` › 200 items | Queue order (F20) is not specified. |
 | S13 | Gap | `engine/scenarios` › S13 (the plan is frozen) | The harness hash (F3): no field to test. |
 | S14 | Gap | — | Continue and carried instances (F6): no contract. |
@@ -25,10 +25,10 @@ test has a reason in the last column; most wait on a contract or on a service th
 | S16 | Elsewhere | `services/per-service` (todo: Registry drafts) | P5, P6. |
 | S17 | Covered | `engine/scenarios` › S17 | — |
 | S18 | Gap | — | Messages between agents (F9): no contract. |
-| S19 | Partly | `engine/simulation` (tokens in every turn result) | Cache tokens (F7). |
+| S19 | Partly | — | Tokens summed across tries: a test to write; cache tokens (F7). |
 | S20 | Partly | `workers/agent` › "reports its live story…" (usage) | Cache tokens (F7). |
 | S21 | Gap | — | Model and cache tokens per turn (F7). |
-| S22 | Partly | `engine/simulation` (fidelity: outputs per item) | Placeholders (F13). |
+| S22 | Partly | — | Placeholders (F13). |
 | S23 | Partly | `workers/workspace` › integrate | "Nothing to merge" (F6). |
 | S24 | Covered | `engine/scenarios` › S24 | — |
 | S25 | Partly | — | Choices as buttons are the app's (P5); E3 (F14) is assaf's. |

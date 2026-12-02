@@ -26,6 +26,14 @@ export const HALT_RETRY = 'retry';
 export const HALT_ABANDON = 'abandon';
 /** A question's one answer: the person's words. */
 export const REPLY = 'reply';
+/** The result a run given up ends with (the engine's `abandon` command). */
+const ABANDONED = 'abandoned';
+
+/** The engine command a person's answer on the run page becomes (`commandFor`). */
+export type EngineCommandFor =
+  | { type: 'answer'; body: { item: string; answer: string; comment?: string } }
+  | { type: 'retry'; body: { inst: InstanceId; note?: string } }
+  | { type: 'abandon'; body: { why: string } };
 
 /** A halt item's id: `halt:<seq>:<instance>`; the instance is what the engine's `retry` command names. */
 export const haltItemId = (seq: number, inst: InstanceId): string => `halt:${String(seq)}:${inst}`;
@@ -214,6 +222,22 @@ export class RunFold {
         this.ended(e.inst, e.at);
         this.milestone(e.at, 'step', e.inst, ['skip']);
         break;
+      case 'Cancelled':
+        this.ended(e.inst, e.at);
+        this.milestone(e.at, 'step', e.inst, ['skip', e.why]);
+        break;
+      case 'InstanceCarried':
+        this.putInst(e.inst, { startedAt: e.at, endedAt: e.at });
+        this.milestone(e.at, 'step', e.inst, ['done', `carried from run ${e.run} at ${e.commit.slice(0, 7)}`]);
+        break;
+      case 'MessageDelivered':
+      case 'MessageDropped': {
+        const lane = this.currentLane(e.to)?.id;
+        const from = this.stepName(e.inst);
+        const text = e.type === 'MessageDelivered' ? `A message from ${from} arrived: ${e.file}` : `A message from ${from} did not arrive (${e.file}): ${e.why}`;
+        this.push({ at: e.at, kind: 'notice', text, ...(lane !== undefined ? { lane } : {}) });
+        break;
+      }
       case 'Jumped':
         for (const k of e.skipped) {
           this.ended(k, e.at);
@@ -301,16 +325,18 @@ export class RunFold {
         this.push({ at: e.at, kind: 'notice', text: 'The run was stopped.' });
         break;
       case 'Resumed':
-        this.push({ at: e.at, kind: 'notice', text: 'The run goes on.' });
+        this.push({ at: e.at, kind: 'notice', text: e.crash === true ? 'The engine restarted; the run goes on.' : 'The run goes on.' });
         break;
       case 'RunEnded':
         this.endedAt = e.at;
+        if (e.result === ABANDONED) this.abandoned(e);
         this.push({ at: e.at, kind: 'notice', text: e.notice });
         break;
       case 'RunFaulted':
         this.endedAt ??= e.at;
         this.push({ at: e.at, kind: 'notice', text: `The engine stopped the run on a fault: ${e.why}` });
         break;
+      case 'EffectStarted':
       case 'WaitingForSlot':
       case 'SlotTaken':
       case 'SlotGiven':
@@ -552,7 +578,7 @@ export class RunFold {
 
   private answered(e: Extract<EngineEvent, { type: 'Answered' }>): void {
     const it = need(this.items.get(e.item), `The item ${e.item}`);
-    const by = e.by !== undefined && e.by === this.o.viewer ? 'you' : 'elsewhere';
+    const by = this.byOf(e.by);
     if (it.item.kind === 'question') {
       it.answered = { answer: REPLY, label: 'Send', comment: e.comment ?? e.answer, at: e.at, by };
       return;
@@ -560,6 +586,17 @@ export class RunFold {
     const label = it.item.answers.find((a) => a.id === e.answer)?.label ?? answerLabel(e.answer);
     it.answered = { answer: e.answer, label, ...(e.comment !== undefined ? { comment: e.comment } : {}), at: e.at, by };
     if (it.item.kind === 'gate') this.milestone(e.at, 'gate', it.inst, [e.answer, ...(e.comment !== undefined ? [e.comment] : [])]);
+  }
+
+  /** Who answered, as the viewer reads it. */
+  private byOf(by: string | undefined): 'you' | 'elsewhere' {
+    return by !== undefined && by === this.o.viewer ? 'you' : 'elsewhere';
+  }
+
+  /** The run given up: what still waited on the person was answered by giving it up. */
+  private abandoned(e: Extract<EngineEvent, { type: 'RunEnded' }>): void {
+    for (const [id, it] of this.items)
+      if (this.itemState(id, it) === 'open') it.answered = { answer: HALT_ABANDON, label: 'Abandon', ...(e.why !== undefined ? { comment: e.why } : {}), at: e.at, by: this.byOf(e.by) };
   }
 
   private putItem(id: string, at: { seq: number; inst: InstanceId }, item: ItemRec['item']): void {
@@ -644,6 +681,45 @@ export class RunFold {
     return this.summaryOf(this.stepRows().steps, this.itemList());
   }
 
+  /** The engine instance a lane works for (where the `message` command goes); undefined for no such lane. */
+  instOfLane(laneId: string): InstanceId | undefined {
+    return this.lanes.get(laneId)?.inst;
+  }
+
+  /** The instances whose turn is in flight now, in the order their turns were asked for: a message with no lane goes to the first. */
+  working(): InstanceId[] {
+    this.check();
+    const out: InstanceId[] = [];
+    // a stopped or finished run takes no words
+    if (this.core.stopped || this.core.ended || this.core.faulted !== undefined) return out;
+    for (const ef of inFlight(this.core)) if (ef.input.kind === 'turn' && ef.inst !== undefined && !out.includes(ef.inst)) out.push(ef.inst);
+    return out;
+  }
+
+  /**
+   * The engine command a person's answer on an item becomes: a gate's, question's or permission's
+   * answer is `answer`; a halt's Retry is `retry` (the comment as its note), its Abandon is
+   * `abandon` (the comment as why). Undefined for an item the run never had, an answer the item
+   * does not offer, or an Abandon with no reason.
+   */
+  commandFor(itemId: string, answerId: string, comment?: string): EngineCommandFor | undefined {
+    this.check();
+    const it = this.items.get(itemId);
+    if (!it) return undefined;
+    const said = comment !== undefined ? { comment } : {};
+    switch (it.item.kind) {
+      case 'halt':
+        if (answerId === HALT_RETRY) return { type: 'retry', body: { inst: it.inst, ...(comment !== undefined ? { note: comment } : {}) } };
+        if (answerId === HALT_ABANDON && comment !== undefined && comment.trim() !== '') return { type: 'abandon', body: { why: comment } };
+        return undefined;
+      case 'question':
+        return { type: 'answer', body: { item: itemId, answer: answerId, ...said } };
+      case 'gate':
+      case 'permission':
+        return it.item.answers.some((a) => a.id === answerId) ? { type: 'answer', body: { item: itemId, answer: answerId, ...said } } : undefined;
+    }
+  }
+
   /** The run page: the run with its steps, lanes and items, and its transcript. */
   view(): { run: RunView; lines: TranscriptLine[] } {
     this.check();
@@ -678,12 +754,13 @@ export class RunFold {
     const halt = open.find((x) => x.item.kind === 'halt');
     let state: RunState;
     if (this.core.faulted !== undefined) state = 'failed';
+    else if (this.core.ended?.result === ABANDONED) state = 'abandoned';
     else if (this.core.ended) state = /failure|cancel/i.test(this.core.ended.result) ? 'failed' : 'done';
     else if (this.core.stopped) state = 'stopped';
     else if (open.length) state = 'needs-you';
     else state = 'running';
-    const finished = state === 'done' || state === 'failed';
-    const note = this.core.faulted ?? (finished ? undefined : halt?.item.question);
+    const finished = state === 'done' || state === 'failed' || state === 'abandoned';
+    const note = this.core.faulted ?? (state === 'abandoned' ? this.core.ended?.why : undefined) ?? (finished ? undefined : halt?.item.question);
     const current = finished ? undefined : steps.find((s) => s.status === 'start')?.name;
     const entry = this.plan().entries.find((x) => x.workflow === this.core.workflow);
     const request = this.request();
@@ -710,6 +787,8 @@ export class RunFold {
       ...(this.core.version !== undefined ? { version: this.core.version } : {}),
       harnessHash: this.core.harness,
       ...(title !== undefined ? { title } : {}),
+      ...(this.core.restartOf !== undefined ? { restartOf: this.core.restartOf } : {}),
+      ...(this.core.continues !== undefined ? { continues: this.core.continues.run } : {}),
       driver: 'engine',
     };
   }
@@ -913,7 +992,9 @@ export function statusOf(st: InstState | undefined, scriptFailed: boolean): Step
       return 'start';
     case 'halted':
       return 'blocked';
+    // cancelled: join: first stopped it after it began; it ran, but its result is not wanted (V13)
     case 'skipped':
+    case 'cancelled':
       return 'skip';
     case 'done':
       return scriptFailed ? 'failed' : 'done';

@@ -4,7 +4,7 @@ import type { EngineEvent, PlanGate, PlanRoute, PlanScript, PlanStep, PlanWf, Ru
 import type { NeedsItem, RunView } from '@flowbench/schema/runs';
 import type { RunFold} from '../src/index.js';
 import { haltInstOf } from '../src/index.js';
-import { agent, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
+import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
 
 const go: PlanRoute = { go: { skip: [] } };
 const loop = (to: string, max: number, resets: string[], exhausted = 'halt'): PlanRoute => ({ loop: { key: 'main.c1', max, resets, to, exhausted } });
@@ -387,17 +387,10 @@ describe('RV19 a gate asks the person with its answers and what each does', () =
 
 describe('RV20 an agent that asks gets a question item', () => {
   it('RV20: its words as the question, its lane, one Send answer; the reply is recorded', async () => {
-    let first = true;
-    const d = await drive(planOf([agent('design')], [['design']]), {
-      answer: (i) => {
-        if (i.kind !== 'turn' || !first) return undefined;
-        first = false;
-        return { kind: 'turn', stopReason: 'end_turn', last: 'Which colour?', session: 's1', hashes: Object.fromEntries(i.outputs.map((o) => [o, null])) };
-      },
-    });
+    const d = await drive(planOf([askingAgent('design')], [['design']]), { answer: askOnce() });
     const v = viewOf(d).run;
     const q = openItem(v, 'question');
-    expect(q).toMatchObject({ asks: 'a-design', lane: v.lanes[0]?.id, answers: [{ id: 'reply', label: 'Send', needsComment: true }] });
+    expect(q).toMatchObject({ asks: 'a-design', question: 'Which colour?', show: [{ path: '.work/runs/r1/design-q.md', name: 'design-q.md' }], lane: v.lanes[0]?.id, answers: [{ id: 'reply', label: 'Send', needsComment: true }] });
     expect(row(v, 'main.design')).toMatchObject({ status: 'start', waiting: true });
     expect(v.lanes[0]?.state).toBe('waiting');
     await d.run.answer({ item: q.id, answer: 'Blue' });

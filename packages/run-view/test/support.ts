@@ -63,11 +63,12 @@ export function story(ctx: WorkerCtx): void {
 }
 
 /** The default answer to an effect: every output written, every check, script and merge passes. */
-export function plain(i: EffectInput, files: Map<string, number>): EffectResult {
+export function plain(i: EffectInput, files: Map<string, number>, asks: (path: string) => boolean = () => false): EffectResult {
   const hashes = (ps: string[]) => Object.fromEntries(ps.map((p) => [p, files.has(p) ? String(files.get(p)) : null]));
   switch (i.kind) {
     case 'turn':
-      for (const p of i.outputs) files.set(p, files.size + 1);
+      // it writes its work, never its question file: it asks nothing unless a test says so
+      for (const p of i.outputs) if (!asks(p)) files.set(p, files.size + 1);
       return { kind: 'turn', stopReason: 'end_turn', last: '\nDone: wrote it.\nMore.', session: i.session ?? `s-${i.inst}`, hashes: hashes(i.outputs), tokens: { input: 10, output: 5, cacheRead: 2 } };
     case 'snapshot':
       return { kind: 'snapshot', hashes: hashes(i.paths) };
@@ -91,7 +92,16 @@ export function plain(i: EffectInput, files: Map<string, number>): EffectResult 
       return { kind: 'commit' };
     case 'files':
       return { kind: 'files' };
+    case 'deliver':
+      return { kind: 'deliver', delivered: true };
   }
+}
+
+/** Whether a path is one of the plan's question files (its placeholders match any one folder name). */
+export function questionFiles(plan: RunPlanContract): (path: string) => boolean {
+  const pats = Object.values(plan.workflows).flatMap((w) => Object.values(w.steps).flatMap((st) => (st.kind === 'agent' && st.brief.question !== undefined ? [st.brief.question] : [])));
+  const res = pats.map((q) => new RegExp(`^${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\{[^}]*\\\}/g, '[^/]*')}$`));
+  return (path) => res.some((r) => r.test(path));
 }
 
 export interface Driven {
@@ -101,8 +111,12 @@ export interface Driven {
 }
 
 /** Start a run of `plan` on the real engine; `answer` overrides the default worker answers (undefined = the default). */
-export async function drive(plan: RunPlanContract, o: { workflow?: string; answer?: Answer; inputs?: Record<string, string>; quiet?: boolean } = {}): Promise<Driven> {
+export async function drive(
+  plan: RunPlanContract,
+  o: { workflow?: string; answer?: Answer; inputs?: Record<string, string>; quiet?: boolean; start?: { restartOf?: string; continues?: { run: string; commit: string; carry: string[] } } } = {},
+): Promise<Driven> {
   const files = new Map<string, number>();
+  const asks = questionFiles(plan);
   const log = new MemLog();
   const errors: unknown[] = [];
   const run = new Run('r1', {
@@ -112,14 +126,14 @@ export async function drive(plan: RunPlanContract, o: { workflow?: string; answe
     workers: {
       perform: async (i, ctx) => {
         if (i.kind === 'turn' && o.quiet !== true) story(ctx);
-        return (await o.answer?.(i, ctx, files)) ?? plain(i, files);
+        return (await o.answer?.(i, ctx, files)) ?? plain(i, files, asks);
       },
     },
   });
   await run.open();
   // every repository value a brief names is set, so no step halts for a missing one
   const params = Object.fromEntries(Object.values(plan.workflows).flatMap((w) => Object.values(w.steps).flatMap((st) => (st.kind === 'agent' ? st.brief.params.map((x) => [x.name, 'value']) : []))));
-  await run.start({ plan, ...PIN, workflow: o.workflow ?? 'main', params, inputs: o.inputs ?? { request: '\n  Add CSV export\nto the reports page' } });
+  await run.start({ plan, ...PIN, ...o.start, workflow: o.workflow ?? 'main', params, inputs: o.inputs ?? { request: '\n  Add CSV export\nto the reports page' } });
   const settle = async () => {
     await run.settled();
     if (errors.length) throw new Error(`the engine reported: ${errors.map(String).join('; ')}`);
@@ -179,4 +193,20 @@ export function started(plan: RunPlanContract, inputs: Record<string, string> = 
 export function present<T>(v: T | undefined | null, what: string): T {
   if (v === undefined || v === null) throw new Error(`expected ${what}, found none`);
   return v;
+}
+
+/** An agent step that may ask the person, through its question file `<id>-q.md`. */
+export const askingAgent = (id: string): PlanAgent =>
+  agent(id, { canAsk: true, brief: { text: `Do ${id}.`, outputs: [`.work/runs/{run}/${id}.md`], checks: [], params: [], question: `.work/runs/{run}/${id}-q.md` } });
+
+/** Its first turn writes only its question file (and says `words`); later turns write its work and leave the question as it was. */
+export function askOnce(words = 'Which colour?'): Answer {
+  let first = true;
+  return (i) => {
+    if (i.kind !== 'turn') return undefined;
+    const q = (p: string) => p.endsWith('-q.md');
+    const was = first;
+    first = false;
+    return { kind: 'turn', stopReason: 'end_turn', last: was ? words : 'Done.', session: 's1', hashes: Object.fromEntries(i.outputs.map((o) => [o, q(o) ? 'q1' : was ? null : 'd1'])), tokens: { input: 1, output: 1 } };
+  };
 }

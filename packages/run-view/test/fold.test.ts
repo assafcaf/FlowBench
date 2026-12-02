@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '@flowbench/contracts';
 import { RunFold, RunViewFault, VIEW_LIMITS, haltInstOf, haltItemId } from '../src/index.js';
-import { agent, drive, golden, logOf, planOf, started } from './support.js';
+import { agent, askingAgent, askOnce, drive, golden, logOf, planOf, started } from './support.js';
 
 const plan = planOf([agent('design')], [['design']]);
 
@@ -122,7 +122,7 @@ describe('RV4 every list the view keeps is bounded, and reaching a bound is a na
     await d.settle();
     expect(reach(d.log, { limits: { passes: 1 } }).message).toContain('The passes of copies blocks');
     expect(reach(d.log, { limits: { items: 1 } }).message).toContain('The items of the run');
-    const two = await drive(plan, { answer: (i, _c, files) => (i.kind === 'turn' && !files.size ? (files.set('x', 1), { kind: 'turn', stopReason: 'end_turn', last: 'Which?', session: 's1', hashes: {}, tokens: { input: 1, output: 1 } }) : undefined) });
+    const two = await drive(planOf([askingAgent('design')], [['design']]), { answer: askOnce() });
     const q = two.log.find((e) => e.type === 'AskedPerson');
     if (q?.type !== 'AskedPerson') throw new Error('nothing asked');
     await two.run.answer({ item: q.item, answer: 'Go on' });

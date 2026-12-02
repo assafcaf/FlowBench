@@ -7,7 +7,7 @@ import { MemLog, plainResult, present, runWith } from './support.js';
 import { agent, planOf } from './plans.js';
 
 /** A run whose workers answer at once, from `answer` (default: every output written, every check and script passes). */
-async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, number>) => EffectResult | undefined = () => undefined) {
+async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, number>) => EffectResult | undefined = () => undefined, params: Record<string, string> = {}) {
   const files = new Map<string, number>();
   let v = 0;
   const seen: EffectInput[] = [];
@@ -56,7 +56,7 @@ async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, 
   const log = new MemLog();
   const run = runWith('r1', { log, workers });
   await run.open();
-  await run.start({ plan, versionHash: 'h', workflow: 'main' });
+  await run.start({ plan, versionHash: 'h', workflow: 'main', params });
   await settle(run);
   return { run, log, seen, most: () => most, settle: () => settle(run) };
 }
@@ -294,5 +294,175 @@ describe('engine', () => {
     expect(turns.map((t) => t.item).sort()).toEqual(['- a', '- b', '- c', '- d', '- e']);
     const taken = d.run.events.filter((e) => e.type === 'SlotTaken' && e.group === 'main:c');
     expect(taken).toHaveLength(5);
+  });
+});
+
+/* ─────────── each outcome a step can have, one test each (R9) ─────────── */
+
+const script = (id: string, extra: Partial<Extract<PlanWf['steps'][string], { kind: 'script' | 'check' }>> = {}): PlanWf['steps'][string] => ({
+  id,
+  key: `main.${id}`,
+  name: id,
+  kind: 'script',
+  script: `${id}.sh`,
+  args: ['{run}'],
+  tries: [],
+  pass: { go: { skip: [] } },
+  fail: { halt: true },
+  ...extra,
+});
+const noOutputs = { text: 'Do it.', outputs: [], checks: [], params: [] };
+const why = (d: { run: Run }, inst: string) => d.run.state.insts.get(inst)?.halt?.why;
+
+describe('how a run ends, said from what the repository holds', () => {
+  const ending = async (work: EffectResult) => {
+    const plan = planOf([], []);
+    const end = plan.workflows['main']?.steps['end'];
+    if (end?.kind === 'end') end.deliver = 'Open a pull request.';
+    const d = await drive(plan, (i) => (i.kind === 'work' ? work : undefined));
+    return present(d.run.state.ended, 'the end').notice;
+  };
+  it('names the branch and its commits, and what the workflow asks to deliver', async () => {
+    expect(await ending({ kind: 'work', branch: 'run/1', commits: 2, dirty: 0 })).toBe('End: the run is finished (success). Its work is on the branch run/1 (2 commits). The workflow asks: "Open a pull request." Publishing it is yours, with whatever tool your repository uses.');
+  });
+  it('says one commit, and files left uncommitted', async () => {
+    expect(await ending({ kind: 'work', branch: 'run/1', commits: 1, dirty: 1 })).toMatch(/\(1 commit\); 1 changed file is left uncommitted/);
+  });
+  it('says when nothing was committed', async () => {
+    expect(await ending({ kind: 'work', branch: 'run/1', commits: 0, dirty: 2 })).toMatch(/Nothing was committed on the branch run\/1; 2 changed files are left uncommitted/);
+  });
+  it('names the branch when the count is unknown', async () => {
+    expect(await ending({ kind: 'work', branch: 'run/1', dirty: 0 })).toMatch(/Its branch is run\/1\./);
+  });
+  it('says what is uncommitted when there is no branch', async () => {
+    expect(await ending({ kind: 'work', dirty: 3 })).toMatch(/\(success\)\. 3 changed files are left uncommitted in the run's checkout\./);
+  });
+  it('says only that it finished when the workflow reached no End', async () => {
+    const plan = planOf([], []);
+    const main = plan.workflows['main'];
+    if (main) {
+      main.stages = [['start']];
+      delete main.steps['end'];
+    }
+    const d = await drive(plan);
+    expect(d.run.state.ended).toEqual({ result: 'done', notice: 'The run is finished.' });
+  });
+});
+
+describe('an agent step halts, naming why', () => {
+  it('when its turn stops for a reason other than ending its turn', async () => {
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'max_tokens', last: '', hashes: {} } : undefined));
+    expect(why(d, 'main:a')).toBe('a-a ran out of room for its answer');
+  });
+  it('when the stop reason is one ACP does not name', async () => {
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'cancelled', last: '', hashes: {} } : undefined));
+    expect(why(d, 'main:a')).toBe('a-a stopped (cancelled)');
+  });
+  it('when its turn ended with an error', async () => {
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: '', error: 'The model is not available.', hashes: {} } : undefined));
+    expect(why(d, 'main:a')).toBe('The model is not available.');
+  });
+  it('before any work, when a repository value its brief needs is not set', async () => {
+    const d = await drive(planOf([agent('a', { brief: { ...noOutputs, text: 'Use {param:jira}.', params: [{ name: 'jira' }] } })], [['a']]));
+    expect(why(d, 'main:a')).toBe('jira is not set for this repository.');
+    expect(d.seen.some((i) => i.kind === 'snapshot')).toBe(false);
+  });
+  it('fills a set repository value, and drops an optional one nobody set (E17)', async () => {
+    const d = await drive(planOf([agent('a', { brief: { ...noOutputs, text: 'Use {param:jira} {param:extra}.', params: [{ name: 'jira' }, { name: 'extra', optional: true }] } })], [['a']]), undefined, { jira: 'PROJ' });
+    const turn = d.seen.find((i) => i.kind === 'turn');
+    expect(turn?.kind === 'turn' ? turn.prompt : '').toBe('Use PROJ .');
+  });
+  it('when a worker could not do its part', async () => {
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => {
+      if (i.kind === 'snapshot') throw new Error('The disk is full.');
+      return undefined;
+    });
+    expect(why(d, 'main:a')).toBe('The disk is full.');
+  });
+  it('when its check still fails after the tries the policy gives, with a check that printed nothing', async () => {
+    const plan = planOf([agent('a', { brief: { text: 'Do a.', outputs: ['out/a.md'], checks: [{ name: 'lint', script: 'lint.sh', args: [] }], params: [] } })], [['a']]);
+    plan.policy = { checkTries: 1 };
+    const d = await drive(plan, (i) => (i.kind === 'check' ? { kind: 'check', passed: false, output: '' } : undefined));
+    expect(why(d, 'main:a')).toBe('Its check failed.');
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(2);
+  });
+});
+
+describe('item steps', () => {
+  it('halt when the list is not there', async () => {
+    const d = await drive(planOf([agent('a', { items: { list: 'l.md', max: 1, first: false } })], [['a']]), (i) => (i.kind === 'list' ? { kind: 'list', lines: null } : undefined));
+    expect(why(d, 'main:a')).toBe('The list l.md is not there.');
+  });
+  it('halt when the list has no items', async () => {
+    const d = await drive(planOf([agent('a', { items: { list: 'l.md', max: 1, first: false } })], [['a']]), (i) => (i.kind === 'list' ? { kind: 'list', lines: [] } : undefined));
+    expect(why(d, 'main:a')).toBe('The list l.md has no items.');
+  });
+  it('in worktrees, merge every item\'s branch when all are done', async () => {
+    const d = await drive(planOf([agent('a', { worktree: true, items: { list: 'l.md', max: 2, first: false } })], [['a']]));
+    const merge = d.seen.find((i) => i.kind === 'integrate' && i.inst === 'main:a');
+    expect(merge?.kind === 'integrate' ? merge.branches.length : 0).toBe(5);
+    expect(d.run.state.ended?.result).toBe('success');
+  });
+  it('name at most three conflicting files and count the rest', async () => {
+    const d = await drive(planOf([agent('a', { worktree: true })], [['a']]), (i) => (i.kind === 'integrate' ? { kind: 'integrate', ok: false, branch: 'b/a', files: ['1.ts', '2.ts', '3.ts', '4.ts', '5.ts'] } : undefined));
+    expect(why(d, 'main:a')).toMatch(/^a conflicts with work merged since it began in 1\.ts, 2\.ts, 3\.ts and 2 more\./);
+  });
+});
+
+describe('script and check steps', () => {
+  it('a script that fails halts with the last lines it printed', async () => {
+    const d = await drive(planOf([script('s', { stdout: 'out/{run}.log' })], [['s']]), (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'one\ntwo\n\nthree\nfour' } : undefined));
+    expect(why(d, 'main:s')).toBe('two three four');
+    const ran = d.seen.find((i) => i.kind === 'script');
+    expect(ran?.kind === 'script' ? [ran.stdout, ran.args] : []).toEqual(['out/r1.log', ['r1']]);
+  });
+  it('a script that fails and prints nothing halts naming the script', async () => {
+    const d = await drive(planOf([script('s')], [['s']]), (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: '' } : undefined));
+    expect(why(d, 'main:s')).toBe('s.sh failed');
+  });
+  it('a check that passes skips the branches its route names, and a bare workflow key names nothing', async () => {
+    const d = await drive(planOf([script('c', { kind: 'check', pass: { go: { skip: ['main.x', 'main'] } } }), agent('x', { brief: noOutputs })], [['c'], ['x']]));
+    expect(d.run.state.insts.get('main:x')?.status).toBe('skipped');
+    expect(d.run.state.ended?.result).toBe('success');
+  });
+  it('a check that fails with no route but halt halts', async () => {
+    const d = await drive(planOf([script('c', { kind: 'check' })], [['c']]), (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'bad' } : undefined));
+    expect(why(d, 'main:c')).toBe('bad');
+  });
+});
+
+describe('nested workflows', () => {
+  const sub = (result: string): PlanWf => ({
+    id: 'sub',
+    name: 'Sub',
+    stages: [['start'], ['end']],
+    steps: { start: { id: 'start', key: 'sub.start', name: 'Start', kind: 'trigger' }, end: { id: 'end', key: 'sub.end', name: 'End', kind: 'end', result } },
+    isRoot: false,
+  });
+  it('run in place copy their inputs first, and halt their block when they end in failure', async () => {
+    const plan = planOf([{ id: 'n', key: 'main.n', name: 'Nested', kind: 'workflow', workflow: 'sub', copyIn: [{ from: 'a.md', to: '.work/runs/{run}/in.md' }] }], [['n']], { sub: sub('failure') });
+    const d = await drive(plan);
+    const files = d.seen.find((i) => i.kind === 'files');
+    expect(files?.kind === 'files' ? files.copy : []).toEqual([{ from: 'a.md', to: '.work/runs/r1/in.md' }]);
+    expect(why(d, 'main:n')).toBe('Nested ended: failure');
+  });
+  it('as copies halt the copy that ends in failure', async () => {
+    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [{ from: 'l.md', to: '.work/runs/{run}/copies/{copy}/l.md' }, { from: 'spec.md', to: '.work/runs/{run}/copies/{copy}/spec.md' }], copies: { runner: 'r', me: 'c', skill: 'sub', max: 1, first: false, gather: [], items: { list: 'l.md', max: 1, first: false } } }], [['c']], { sub: sub('cancelled') });
+    const d = await drive(plan);
+    expect(why(d, 'main:c#1')).toBe('Copies 1 ended: cancelled');
+    const files = d.seen.find((i) => i.kind === 'files');
+    // the copy's input is its item alone; other inputs are copied as they are
+    expect(files?.kind === 'files' ? [files.write.map((w) => w.text), files.copy] : []).toEqual([['- a\n', '- a\n'], [{ from: 'spec.md', to: '.work/runs/r1/copies/1/spec.md' }]]);
+  });
+  it('under join: first, a copy not yet started is skipped once one is done', async () => {
+    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 1, first: true, gather: [], items: { list: 'l.md', max: 1, first: true } } }], [['c']], { sub: sub('success') });
+    const d = await drive(plan);
+    expect([...d.run.state.insts.values()].filter((x) => x.id.startsWith('main:c#') && x.status === 'skipped')).toHaveLength(4);
+    expect(d.run.state.ended?.result).toBe('success');
+  });
+  it('halt when what the copies wrote cannot be merged', async () => {
+    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 2, first: false, gather: [{ out: 'all.md', tpl: 'part-{n}.md' }] } }], [['c']], { sub: sub('success') });
+    const d = await drive(plan, (i) => (i.kind === 'gather' ? { kind: 'gather', ok: false } : undefined));
+    expect(why(d, 'main:c')).toBe('Could not merge what the copies wrote.');
   });
 });

@@ -10,7 +10,7 @@
  * The engine runs the workflow as defined: it never retries, redoes or reorders what the workflow
  * did not ask for. When an agent falls short it follows the run plan's policy (defaults below).
  */
-import type { EffectInput, EngineEventBody, InstanceId, PlanAgent, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, ScopeId } from '@flowbench/contracts';
+import type { EffectInput, EngineEventBody, InstanceId, PlanAgent, PlanEnd, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, ScopeId } from '@flowbench/contracts';
 import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { ACTIVE, TERMINAL, type InstState, type RunState, type ScopeState } from './state.js';
@@ -29,8 +29,8 @@ const NEW = '\u0000new';
 
 export function decide(s: RunState): Ev[] {
   if (!s.runId || s.stopped || s.ended || s.faulted !== undefined) return [];
-  const root = s.scopes.get(s.workflow);
-  if (!root) return [];
+  // RunStarted opens the root scope: a started run without one is a fault
+  const root = must(s.scopes.get(s.workflow), s.runId, `the root scope ${s.workflow}`);
   if (root.ended !== undefined) return name(s, endRun(s, root));
   return name(s, scope(s, root) ?? []);
 }
@@ -48,9 +48,8 @@ function name(s: RunState, evs: Ev[]): Ev[] {
 /* ─────────── the run's end ─────────── */
 
 function endRun(s: RunState, root: ScopeState): Ev[] {
-  const wf = s.plan.workflows[root.workflow];
-  const endId = wf ? Object.values(wf.steps).find((x) => x.kind === 'end' && s.insts.get(instId(root.id, x.id))?.status === 'done')?.id : undefined;
-  const end = endId && wf ? (wf.steps[endId] as Extract<PlanStep, { kind: 'end' }>) : undefined;
+  const wf = must(s.plan.workflows[root.workflow], s.runId, `the workflow ${root.workflow}`);
+  const end = Object.values(wf.steps).find((x): x is PlanEnd => x.kind === 'end' && s.insts.get(instId(root.id, x.id))?.status === 'done');
   // what the repository really holds now, never a guess
   const work = [...s.effects.values()].reverse().find((e) => e.input.kind === 'work');
   if (!work) return [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }];
@@ -77,15 +76,13 @@ function endRun(s: RunState, root: ScopeState): Ev[] {
 
 /** The next action inside one running workflow, or undefined. */
 function scope(s: RunState, sc: ScopeState): Ev[] | undefined {
-  if (sc.ended !== undefined) return undefined;
-  const wf = s.plan.workflows[sc.workflow];
-  if (!wf) return sc.opener ? [{ type: 'Halted', inst: sc.opener, why: `The workflow ${sc.workflow} is not in this run's plan.` }] : [{ type: 'ScopeEnded', scope: sc.id, result: 'halted' }];
+  // the plan is proven: every nested block names a workflow of the plan
+  const wf = must(s.plan.workflows[sc.workflow], s.runId, `the workflow ${sc.workflow}`);
   // a step an exhausted loop sent the run to runs first, wherever its stage is
   for (const id of s.forced) {
     const p = parseInst(id);
     if (p.scope !== sc.id) continue;
-    const st = wf.steps[p.step];
-    if (!st) continue;
+    const st = must(wf.steps[p.step], s.runId, `the step ${p.step} a loop jumped to`);
     if (!TERMINAL.has(s.insts.get(id)?.status ?? 'pending')) return step(s, sc, wf, st) ?? [];
   }
   for (const stage of wf.stages.slice(1)) {
@@ -145,8 +142,7 @@ function keyInst(sc: ScopeState, key: string): InstanceId | undefined {
   return step && /^[A-Za-z0-9_-]+$/.test(step) ? instId(sc.id, step) : undefined;
 }
 
-function route(s: RunState, sc: ScopeState, wf: PlanWf, r: PlanRoute | undefined, inst: InstanceId, feedback: string | undefined, why: string): Ev[] {
-  if (!r) return [{ type: 'Halted', inst, why }];
+function route(s: RunState, sc: ScopeState, wf: PlanWf, r: PlanRoute, inst: InstanceId, feedback: string | undefined, why: string): Ev[] {
   if ('halt' in r) return [{ type: 'Halted', inst, why }];
   if ('go' in r) {
     const skips: Ev[] = [];
@@ -428,8 +424,8 @@ function gate(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanGate, st: InstStat
       },
     ];
   const a = st.answer;
-  const r = p.routes[a.answer];
-  if (!r) return [{ type: 'Halted', inst: st.id, why: `"${a.answer}" is not an answer of this gate` }];
+  // the plan is proven (a route for every answer) and the answer was checked when it was given
+  const r = must(p.routes[a.answer], s.runId, `the route of the answer "${a.answer}" at ${st.id}`);
   return route(s, sc, wf, r, st.id, a.comment, `${p.name}: ${a.answer}`);
 }
 

@@ -2,7 +2,19 @@
 
 The engine runs a workflow exactly as its run plan defines it. It does not retry, redo, reorder or skip anything the workflow did not ask for. The design is explained in the engine and services docs. This file is the contract the code and its tests hold to.
 
-Code: `packages/contracts` (the API) and `packages/engine` (the engine).
+Code: `packages/contracts` (the API) and `packages/engine` (the engine). The engine meets `docs/engineering-standard.md`. Every choice it makes that the workflow doesn't decide is listed in `docs/assumptions.md`.
+
+## 0. What the engine proves before it acts
+
+| Input | Proven by | When it doesn't hold |
+|---|---|---|
+| The run plan | `checkRunPlan`: its shape, every reference, and every bound (`PLAN_LIMITS`) | `start` is refused as `invalid` |
+| A command | Its contract schema (`StartRun`, `Answer`, `Retry`, `Message`) | Refused as `invalid` |
+| Each log line read back | `checkEvent`, plus seq numbers 1, 2, 3 with no gaps, `RunStarted` first and only once, and its plan proven again | `EngineFault` on `open`, and nothing is folded |
+| A worker's result | `checkResult`: the right shape, and the kind of the effect it answers | Recorded as `EffectFailed` ("broke its contract") |
+| A worker's progress report | The `Progress` schema | Thrown back to the worker, and nothing is recorded |
+
+The run keeps its own copy of the plan (E12). The engine reads no clock of its own, because time comes from `EngineOptions.now`. Every error outside a command goes to `EngineOptions.onError`, which is required.
 
 ## 1. One truth: the log
 
@@ -64,7 +76,9 @@ any (reset by a loop) ──LoopWentBack──▶ pending
 
 ### Policy (from the plan, never the engine's)
 
-The plan's `policy` field sets how often a failed check goes back to the agent (`checkTries`, default 2). It also sets how often the same question may be asked in a row before the step halts (`sameAsks`, default 3).
+The plan's `policy` field sets two numbers. The defaults are assumptions E1 and E2 in `docs/assumptions.md`.
+- **`checkTries`** (default 2): how often a failed output check goes back to the agent. The failure after that halts the step.
+- **`sameAsks`** (default 3): how many times in a row the agent may end the same way before the step halts. "The same way" means the same missing outputs, however the agent words its question (E6), or the same question when every output is there. With N, the person is asked N − 1 times, and the Nth ending halts the step.
 
 ## 5. Effects
 
@@ -89,6 +103,10 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 | `message` | the instance is working and its worker takes words now (steering) | `Messaged` |
 | `stop` | the run is running | `Stopped` (open permissions expire) |
 | `resume` | the run is stopped | `Resumed` |
+
+Each command that acts on the run's work (`answer`, `retry`, `message`) also needs a run that has started, and that hasn't ended or faulted.
+
+**Faults.** One pump takes at most `MAX_ACTIONS` actions (bound B1). If the scheduler hasn't come to rest by then, the engine records `RunFaulted` with the last action and throws an `EngineFault`. Nothing moves a faulted run on. A value that the proven plan or the fold guarantees, but is missing, is also an `EngineFault` (`must()`), never a guess.
 
 A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`, `invalid`, `refused`, `incompatible`, `unavailable`.
 

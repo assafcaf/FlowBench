@@ -308,8 +308,8 @@ export class Run {
         if (live()) this.serial(() => this.record(id, p)).catch(fault);
       },
       permission: (p) => {
-        const body = proven(check(Progress, { kind: 'permission', item: 'pending', ...p }));
-        if (body.kind !== 'permission') throw new EngineFault(this.runId, 'a permission was checked as another kind of report.');
+        const body = { kind: 'permission' as const, item: 'pending', ...p };
+        proven(check(Progress, body));
         return new Promise<string | undefined>((done) => {
           const resolve = (v: string | undefined) => {
             this.blocked.delete(id);

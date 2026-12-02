@@ -34,12 +34,6 @@ export function parseInst(id: InstanceId): Inst {
   return { scope, step, ...(n !== undefined ? { n: Number(n) } : {}) };
 }
 
-/** The instance a step's items or copies belong to (`…:step#3` → `…:step`). */
-export function ownerOf(id: InstanceId): InstanceId {
-  const p = parseInst(id);
-  return instId(p.scope, p.step);
-}
-
 /** The scope a nested block opens: in place, or as copy n. */
 export function childScope(inst: InstanceId, n?: number): ScopeId {
   const p = parseInst(inst);

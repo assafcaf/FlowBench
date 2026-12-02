@@ -41,7 +41,8 @@ export function RestartDialog({ run, onClose }: { run: RunSummary; onClose: () =
       }
     >
       <p className="x-quiet">
-        A new run of {run.workflow} in {run.folderName}, with the same input, on a new branch from the base.
+        A new run of {run.workflow}
+        {run.version !== undefined ? ` v${run.version}` : ''} in {run.folderName}, the same workflow this run used, with the same input, on a new branch from the base.
         {isFinished(run.state) ? '' : ' This run stops and is marked abandoned.'} It stays in history, linked to the new one.
       </p>
       {err ? (

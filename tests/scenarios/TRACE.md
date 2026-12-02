@@ -56,14 +56,8 @@ test has a reason in the last column; most wait on a contract or on a service th
 ## Findings the tests hold open
 
 F2 (a pass route that halts) and F8 (bounds on lists and self-nesting) were held open here until
-the engine fixes (#87) landed; their tests now pass unmarked.
-
-These tests fail today on purpose (`it.fails`). Each one turns red when the bug is fixed, and that
-is the signal to take its mark off:
-
-- **Windows script arguments.** `workers/script` › "passes the arguments through exactly…" fails on
-  Windows only: Git Bash expands `{run}` to `run` before the script sees it. engine-node should turn
-  that off for the scripts it starts (`MSYS=noglob`).
+the engine fixes (#87) landed, and Windows script arguments until engine-node passed them through
+the environment (#88); their tests now pass unmarked. No test is marked `it.fails` today.
 
 **Done again after a crash.** `engine/durability` shows that a turn or a script can be carried out
 twice when the engine dies between the work and its record. The spec allows that today

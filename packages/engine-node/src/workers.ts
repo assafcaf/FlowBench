@@ -2,14 +2,14 @@
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import type { WorkerCtx, Workers } from '@flowbench/engine';
 import { runTurn, type TurnRunner } from './agent.js';
-import { runScript, scriptEnv } from './script.js';
+import { runScript, scriptEnv, type MachineTools } from './script.js';
 import { Workspace, type RunPlace } from './workspace.js';
 
 export interface NodeWorkersOptions {
   place: RunPlace;
   runner: TurnRunner;
-  /** The bash that runs `.sh` scripts: `bash` on PATH, or on Windows Git Bash (never WSL's). Found by whoever starts the engine. */
-  bash: string;
+  /** The programs that run scripts (bash, Python), found by whoever starts the engine. */
+  tools: MachineTools;
   /** Variables the run's project gives its scripts, on top of the few passed from the machine (W17). */
   env?: Readonly<Record<string, string>>;
   /** The machine's environment to pass from (default: this process's). */
@@ -27,7 +27,7 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
           return runTurn(ws, o.runner, e, ctx);
         case 'script':
         case 'check':
-          return runScript(ws, e, ctx.signal, { env, bash: o.bash });
+          return runScript(ws, e, ctx.signal, { env, tools: o.tools });
         case 'commit':
         case 'worktree':
         case 'snapshot':

@@ -4,12 +4,9 @@ import { join } from 'node:path';
 import type { Run } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
 import { SqliteLogStore, nodeWorkers, type RunPlace, type TurnRunner } from '../src/index.js';
-import { agent, checkStep, plan, present, repo, runWith, sh } from './support.js';
+import { TOOLS, agent, checkStep, plan, present, repo, runWith, sh } from './support.js';
 
-/** The machine's bash, as the engine process would pass it (CI on Windows sets Git Bash here). */
-export const BASH = process.env['FLOWBENCH_BASH'] ?? 'bash';
-
-const workers = (place: RunPlace, runner: TurnRunner) => nodeWorkers({ place, runner, bash: BASH });
+const workers = (place: RunPlace, runner: TurnRunner) => nodeWorkers({ place, runner, tools: TOOLS });
 const halted = (run: Run) => [...run.state.insts.values()].filter((i) => i.status === 'halted');
 const idle: TurnRunner = () => Promise.resolve({ stopReason: 'end_turn', last: '' });
 

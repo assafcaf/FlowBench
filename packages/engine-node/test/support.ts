@@ -11,7 +11,13 @@ import { join } from 'node:path';
 import type { PlanAgent, PlanStep, RunPlanContract } from '@flowbench/contracts';
 import { Run, type LogStore, type Workers } from '@flowbench/engine';
 import { afterEach, expect } from 'vitest';
-import type { RunPlace } from '../src/index.js';
+import { findPython, type MachineTools, type RunPlace } from '../src/index.js';
+
+/** The machine's bash, as the engine process would pass it (CI on Windows sets Git Bash here). */
+export const BASH = process.env['FLOWBENCH_BASH'] ?? 'bash';
+
+/** The programs that run scripts here, found as the engine process finds them. */
+export const TOOLS: MachineTools = { bash: BASH, python: findPython() };
 
 /** Git in `cwd`, which must succeed: its output. */
 export const sh = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });

@@ -19,10 +19,13 @@
   "dependencies": {
     "@flowbench/contracts": "*",
     "@flowbench/engine": "*",
+    "better-sqlite3": "13.2.0",
     "zod": "^4.6.7"
   },
   "engines": {
     "node": ">=22.13"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0"
+  }
 }

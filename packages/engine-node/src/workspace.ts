@@ -9,11 +9,12 @@
  * Nothing here guesses: a git command that fails, a file that cannot be read for any reason but
  * its absence, or a folder that is not there, is an error naming what failed (standard R6).
  */
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
+import { asError, settle, unlessAbsent } from './fail.js';
+import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
 
 export interface RunPlace {
   runId: string;
@@ -24,35 +25,6 @@ export interface RunPlace {
   /** The commit the run branch started from: what the run committed is counted from here. */
   base: string;
 }
-
-/** The longest one git command may take (bound, docs/assumptions.md W9). */
-export const GIT_TIMEOUT_MS = 120_000;
-
-export interface GitResult {
-  code: number;
-  stdout: string;
-  stderr: string;
-}
-
-/** Run git; its exit code and output. A git that cannot start, or runs past its time, is an error. */
-export function git(cwd: string, args: readonly string[]): GitResult {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: GIT_TIMEOUT_MS });
-  if (r.error) throw new Error(`git ${args[0] ?? ''} could not run in ${cwd}: ${r.error.message}`);
-  if (r.status === null) throw new Error(`git ${args[0] ?? ''} in ${cwd} was ended by ${r.signal ?? 'a signal'} (it may have run past ${String(GIT_TIMEOUT_MS / 1000)} s).`);
-  return { code: r.status, stdout: r.stdout, stderr: r.stderr };
-}
-
-const lastLine = (t: string) => t.trim().split(/\r?\n/).at(-1) ?? '';
-
-/** Git, which must succeed: its output, or an error with what git said. */
-function gitOk(cwd: string, args: readonly string[], what: string): string {
-  const r = git(cwd, args);
-  if (r.code !== 0) throw new Error(`${what}: ${lastLine(r.stderr) || lastLine(r.stdout) || `git exited ${String(r.code)}`}`);
-  return r.stdout;
-}
-
-/** Whether a file-system error means only "not there" (the one error that is an answer, not a failure). */
-const absent = (e: unknown): boolean => e instanceof Error && 'code' in e && (e.code === 'ENOENT' || e.code === 'ENOTDIR');
 
 /**
  * The items of a list file (assumption W6): a JSON array when the file is one, else the lines
@@ -75,7 +47,7 @@ export function itemsIn(text: string, match?: string): string[] {
     try {
       rx = new RegExp(match);
     } catch (e) {
-      throw new Error(`The item pattern ${match} is not a valid regular expression: ${e instanceof Error ? e.message : String(e)}`);
+      throw new Error(`The item pattern ${match} is not a valid regular expression: ${asError(e).message}`);
     }
   }
   return text
@@ -86,33 +58,36 @@ export function itemsIn(text: string, match?: string): string[] {
 
 /** A file's content hash; null when it is not there or empty (assumption E4: an empty file is not written work). */
 export function hashOf(abs: string): string | null {
-  try {
-    const st = statSync(abs);
-    if (!st.isFile() || st.size === 0) return null;
-    return createHash('sha256').update(readFileSync(abs)).digest('hex');
-  } catch (e) {
-    if (absent(e)) return null;
-    throw e;
-  }
+  return (
+    unlessAbsent(() => {
+      const st = statSync(abs);
+      return st.isFile() && st.size > 0 ? createHash('sha256').update(readFileSync(abs)).digest('hex') : null;
+    }) ?? null
+  );
 }
 
 /**
  * Commit everything in a folder (the engine never asks an agent to commit) and say its branch.
- * Commits are the repository's own: its configured identity. With none, git's error is the answer.
+ * Commits are the repository's own: its configured identity. With none, git's error is the answer (W3).
  */
-export function commitAll(dir: string, message: string): string | null {
-  gitOk(dir, ['add', '-A'], `Could not stage the work in ${dir}`);
+export function commitAll(dir: string, message: string, git: Git = machineGit): string | null {
+  gitOk(git, dir, ['add', '-A'], `Could not stage the work in ${dir}`);
+  // `diff --quiet` answers by its exit code: 0 nothing staged, 1 something staged; anything else is a failure
   const staged = git(dir, ['diff', '--cached', '--quiet']);
-  if (staged.code === 1) gitOk(dir, ['commit', '-q', '-m', message], `Could not commit in ${dir}`);
-  else if (staged.code !== 0) throw new Error(`Could not read what is staged in ${dir}: ${lastLine(staged.stderr)}`);
-  const b = gitOk(dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`).trim();
+  if (staged.code === 1) gitOk(git, dir, ['commit', '-q', '-m', message], `Could not commit in ${dir}`);
+  else if (staged.code !== 0) throw new Error(`Could not read what is staged in ${dir}: ${gitSaid(staged)}`);
+  const b = gitOk(git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`).trim();
   return b && b !== 'HEAD' ? b : null;
 }
 
 export class Workspace {
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(readonly place: RunPlace) {
+  /** `git`: what runs git (this machine's, bounded by GIT_TIMEOUT_MS, unless a test stands in for it). */
+  constructor(
+    readonly place: RunPlace,
+    private readonly git: Git = machineGit,
+  ) {
     for (const [what, dir] of [
       ['main checkout', place.folder],
       ['run checkout', place.checkout],
@@ -129,7 +104,7 @@ export class Workspace {
     return join(this.place.folder, '.work', 'runs', this.place.runId);
   }
 
-  /** Where a plan path is: a run file in the main checkout, anything else where the work happens. Never outside them. */
+  /** Where a plan path is: a run file in the main checkout, anything else where the work happens. Never outside them (W1). */
   where(p: string, cwd?: string): string {
     if (cwd !== undefined && !existsSync(cwd)) throw new Error(`The folder ${cwd} is not there.`);
     const base = /^\.work[\\/]runs[\\/]/.test(p) ? this.place.folder : (cwd ?? this.place.checkout);
@@ -146,12 +121,8 @@ export class Workspace {
 
   /** A file's text, or undefined when it is not there. Any other failure to read it is an error. */
   read(p: string, cwd?: string): string | undefined {
-    try {
-      return readFileSync(this.where(p, cwd), 'utf8');
-    } catch (e) {
-      if (absent(e)) return undefined;
-      throw e;
-    }
+    const abs = this.where(p, cwd);
+    return unlessAbsent(() => readFileSync(abs, 'utf8'));
   }
 
   write(p: string, text: string, cwd?: string): void {
@@ -175,23 +146,23 @@ export class Workspace {
     switch (e.kind) {
       case 'commit':
         return this.one(() => {
-          commitAll(this.place.checkout, e.message);
+          commitAll(this.place.checkout, e.message, this.git);
           return { kind: 'commit' } as const;
         });
       case 'worktree':
         return this.one(() => this.worktree(e.inst));
       case 'snapshot':
-        return this.now(() => ({ kind: 'snapshot', hashes: this.hashes(e.paths, e.cwd) }));
+        return settle(() => ({ kind: 'snapshot', hashes: this.hashes(e.paths, e.cwd) }));
       case 'files':
-        return this.now(() => this.files(e.copy, e.write));
+        return settle(() => this.files(e.copy, e.write));
       case 'save':
-        return this.one(() => ({ kind: 'save', branch: commitAll(e.cwd, e.message) }) as const);
+        return this.one(() => ({ kind: 'save', branch: commitAll(e.cwd, e.message, this.git) }) as const);
       case 'integrate':
         return this.one(() => this.integrate(e.branches));
       case 'gather':
-        return this.now(() => this.gather(e.out, e.tpl, e.copies));
+        return settle(() => this.gather(e.out, e.tpl, e.copies));
       case 'list':
-        return this.now(() => {
+        return settle(() => {
           const text = this.read(e.list);
           return { kind: 'list', lines: text === undefined ? null : itemsIn(text, e.match) };
         });
@@ -200,20 +171,11 @@ export class Workspace {
     }
   }
 
-  /** A move that needs no git queue, as a promise: its result or its error. */
-  private now(f: () => EffectResult): Promise<EffectResult> {
-    try {
-      return Promise.resolve(f());
-    } catch (e) {
-      return Promise.reject(e instanceof Error ? e : new Error(String(e)));
-    }
-  }
-
   hashes(paths: readonly string[], cwd?: string): Record<string, string | null> {
     return Object.fromEntries(paths.map((p) => [p, hashOf(this.where(p, cwd))]));
   }
 
-  /** A git worktree for an instance, on its own branch from the run checkout's HEAD. */
+  /** A git worktree for an instance, on its own branch from the run checkout's HEAD (W2). */
   worktree(inst: string): EffectResult {
     const base = join(this.place.folder, '.work', 'wt', this.place.runId);
     mkdirSync(base, { recursive: true });
@@ -223,7 +185,7 @@ export class Workspace {
     while (existsSync(join(base, `${slug}-${String(n)}`))) n++;
     const dir = join(base, `${slug}-${String(n)}`);
     const branch = `flowbench/${this.place.runId}-${slug}-${String(n)}`;
-    gitOk(this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
+    gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
     return { kind: 'worktree', dir, branch };
   }
 
@@ -238,20 +200,30 @@ export class Workspace {
     return { kind: 'files' };
   }
 
-  /** Merge each branch into the run branch; a conflict is aborted and named, never resolved for anyone. */
+  /** Merge each branch into the run branch; a conflict is aborted and named, never resolved for anyone (W4, E10). */
   integrate(branches: readonly string[]): EffectResult {
     const co = this.place.checkout;
+    const git = this.git;
     if (git(co, ['symbolic-ref', '-q', 'HEAD']).code !== 0) throw new Error(`The run checkout ${co} is not on a branch. Check out the run branch first.`);
     for (const b of branches) {
       if (git(co, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`]).code !== 0) throw new Error(`There is no branch "${b}" to integrate.`);
       const m = git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', `flowbench ${this.place.runId}: integrate ${b}`, b]);
       if (m.code === 0) continue;
-      const files = gitOk(co, ['diff', '--name-only', '--diff-filter=U'], `Could not list the conflicts of ${b}`).split(/\r?\n/).filter(Boolean);
-      gitOk(co, ['merge', '--abort'], `Could not undo the merge of ${b}`);
-      if (!files.length) throw new Error(`Could not merge ${b}: ${lastLine(m.stderr) || lastLine(m.stdout)}`);
+      const files = gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list the conflicts of ${b}`).split(/\r?\n/).filter(Boolean);
+      // git may refuse a merge before it starts one (an untracked file in the way, say): then there is nothing to undo
+      if (this.merging()) gitOk(git, co, ['merge', '--abort'], `Could not undo the merge of ${b}`);
+      if (!files.length) throw new Error(`Could not merge ${b}: ${gitSaid(m)}`);
       return { kind: 'integrate', ok: false, branch: b, files };
     }
     return { kind: 'integrate', ok: true };
+  }
+
+  /** Whether the run checkout is in the middle of a merge: `MERGE_HEAD` is there (exit 0) or not (exit 1). */
+  private merging(): boolean {
+    const r = this.git(this.place.checkout, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+    if (r.code === 0) return true;
+    if (r.code === 1) return false;
+    throw new Error(`Could not tell whether ${this.place.checkout} is merging: ${gitSaid(r)}`);
   }
 
   /**
@@ -279,15 +251,15 @@ export class Workspace {
     return { kind: 'gather', ok: true };
   }
 
-  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files. */
+  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8). */
   work(): EffectResult {
     const co = this.place.checkout;
-    const dirty = gitOk(co, ['status', '--porcelain', '--untracked-files=all'], `Could not read the state of ${co}`)
+    const dirty = gitOk(this.git, co, ['status', '--porcelain', '--untracked-files=all'], `Could not read the state of ${co}`)
       .split(/\r?\n/)
       .filter((l) => l.trim() && !/ \.work\//.test(l)).length;
-    const b = gitOk(co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`).trim();
+    const b = gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`).trim();
     if (!b || b === 'HEAD') return { kind: 'work', dirty };
-    const commits = Number(gitOk(co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`).trim());
+    const commits = Number(gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`).trim());
     return { kind: 'work', branch: b, dirty, commits };
   }
 }

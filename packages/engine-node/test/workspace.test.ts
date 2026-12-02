@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Workspace, commitAll, git, hashOf, itemsIn } from '../src/index.js';
+import { Workspace, commitAll, hashOf, itemsIn } from '../src/index.js';
 import { repo, sh, tmp } from './support.js';
 
 describe('items of a list (W6)', () => {
@@ -43,9 +43,6 @@ describe('content hashes (E4)', () => {
 });
 
 describe('git', () => {
-  it('a git that cannot run in a folder that is not there is an error', () => {
-    expect(() => git(join(tmp(), 'gone'), ['status'])).toThrow(/git status could not run/);
-  });
   it('commits everything, and says the branch; nothing staged commits nothing', () => {
     const { dir } = repo();
     writeFileSync(join(dir, 'a.md'), 'a\n');

@@ -43,9 +43,9 @@ export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
 export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx): Promise<EffectResult> {
   const cwd = e.cwd ?? ws.place.checkout;
   const brief = ws.atRunFiles(e.prompt);
-  // a session goes on only when the effect names one and words to tell it (the engine's rule)
-  const goOn = !e.fresh && e.session !== undefined && e.say !== undefined;
-  const text = goOn ? ws.atRunFiles(e.say ?? '') : brief;
+  // a session goes on only when the effect names one and words to tell it (the engine's rule, W12)
+  const goOn = !e.fresh && e.session !== undefined && e.say !== undefined ? { session: e.session, say: e.say } : undefined;
+  const text = goOn === undefined ? brief : ws.atRunFiles(goOn.say);
   const end = await runner({
     runId: ws.place.runId,
     inst: e.inst,
@@ -53,11 +53,11 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     step: e.step,
     cwd,
     text,
-    ...(goOn && e.session !== undefined ? { session: e.session } : {}),
+    ...(goOn === undefined ? {} : { session: goOn.session }),
     brief,
     ...(e.item !== undefined ? { item: e.item } : {}),
     ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
-    readDirs: [...new Set([cwd, ws.place.checkout, ws.place.folder])],
+    readDirs: [...new Set([cwd, ws.place.checkout, ws.place.folder])], // W13
     ctx,
   });
   if (ctx.signal.aborted) throw new Error('Stopped.');

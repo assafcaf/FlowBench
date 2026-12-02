@@ -2,9 +2,8 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { OUTPUT_LIMIT, PASSED_ENV, Workspace, interpreter, run, runScript, scriptEnv, scriptFile } from '../src/index.js';
-import { dress, repo, tmp } from './support.js';
-import { BASH } from './workers.test.js';
+import { OUTPUT_LIMIT, PASSED_ENV, PYTHON_NAMES, Workspace, findPython, interpreter, run, runScript, scriptEnv, scriptFile } from '../src/index.js';
+import { BASH, TOOLS, dress, repo, tmp } from './support.js';
 
 const never = new AbortController().signal;
 const env = scriptEnv(process.env);
@@ -73,12 +72,25 @@ describe('which script runs', () => {
   });
 
   it('chooses what runs it by the extension (W19)', () => {
-    expect(interpreter('/x/a.sh', '/bin/bash')).toEqual(['/bin/bash', '/x/a.sh']);
-    expect(interpreter('/x/a.bash', 'b')).toEqual(['b', '/x/a.bash']);
-    expect(interpreter('/x/a.mjs', 'b')).toEqual([process.execPath, '/x/a.mjs']);
-    expect(interpreter('/x/a', 'b')).toEqual(['/x/a']);
-    const py = interpreter('/x/a.py', 'b');
-    expect(Array.isArray(py) ? py[1] : py.why).toMatch(Array.isArray(py) ? /a\.py$/ : /needs Python/);
+    const tools = { bash: '/bin/bash', python: 'py' };
+    expect(interpreter('/x/a.sh', tools)).toEqual(['/bin/bash', '/x/a.sh']);
+    expect(interpreter('/x/a.bash', tools)).toEqual(['/bin/bash', '/x/a.bash']);
+    expect(interpreter('/x/a.mjs', tools)).toEqual([process.execPath, '/x/a.mjs']);
+    expect(interpreter('/x/a.cjs', tools)).toEqual([process.execPath, '/x/a.cjs']);
+    expect(interpreter('/x/a.js', tools)).toEqual([process.execPath, '/x/a.js']);
+    expect(interpreter('/x/a.py', tools)).toEqual(['py', '/x/a.py']);
+    expect(interpreter('/x/a', tools)).toEqual(['/x/a']);
+    expect(interpreter('/x/a.sh.txt', tools)).toEqual(['/x/a.sh.txt']);
+  });
+
+  it('a Python script on a machine with no Python is refused, saying what to install', () => {
+    expect(interpreter('/x/a.py', { bash: 'b', python: null })).toEqual({ why: 'This script needs Python, and this machine has none: install python3 and start the engine again.' });
+  });
+
+  it('finds Python under the first name that runs it, or says there is none', () => {
+    expect(findPython(['no-such-python-fb'])).toBeNull();
+    // the CI machines (Ubuntu, Windows) and the dev containers have Python; a machine without it fails here, by design
+    expect(findPython(['no-such-python-fb', ...PYTHON_NAMES])).toMatch(/^python3?$/);
   });
 });
 
@@ -128,8 +140,8 @@ describe('a script step', () => {
     const ws = new Workspace(p);
     const step = (code: string) => ({ kind: 'script' as const, inst: 'main:s', script: 'rep', args: ['hello', '.work/runs/r1/report.md', code], check: false, report: '.work/runs/r1/report.md', try: 1 });
     mkdirSync(ws.runDir, { recursive: true });
-    expect(await runScript(ws, step('0'), never, { env, bash: BASH })).toEqual({ kind: 'script', passed: true, output: 'done\n', report: 'hello\n' });
-    expect(await runScript(ws, step('1'), never, { env, bash: BASH })).toMatchObject({ kind: 'script', passed: false });
+    expect(await runScript(ws, step('0'), never, { env, tools: TOOLS })).toEqual({ kind: 'script', passed: true, output: 'done\n', report: 'hello\n' });
+    expect(await runScript(ws, step('1'), never, { env, tools: TOOLS })).toMatchObject({ kind: 'script', passed: false });
   });
 
   it('a check runs where the agent worked', async () => {
@@ -137,14 +149,14 @@ describe('a script step', () => {
     mkdirSync(join(p.dir, 'sub', 'notes'), { recursive: true });
     writeFileSync(join(p.dir, 'sub', 'notes', 'a.md'), 'a');
     const ws = new Workspace(p);
-    expect(await runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'check-notes', args: ['1'], cwd: join(p.dir, 'sub') }, never, { env, bash: BASH })).toEqual({ kind: 'check', passed: true, output: 'ok\n' });
+    expect(await runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'check-notes', args: ['1'], cwd: join(p.dir, 'sub') }, never, { env, tools: TOOLS })).toEqual({ kind: 'check', passed: true, output: 'ok\n' });
   });
 
   it('a script the harness does not hold, or that cannot run, is the platform failure', async () => {
     const p = repo();
     const ws = new Workspace(p);
-    await expect(runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'gone', args: [] }, never, { env, bash: BASH })).rejects.toThrow(/"gone" is not a script/);
-    await expect(runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'check-notes', args: [] }, never, { env, bash: '/no/bash' })).rejects.toThrow(/could not start/);
+    await expect(runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'gone', args: [] }, never, { env, tools: TOOLS })).rejects.toThrow(/"gone" is not a script/);
+    await expect(runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'check-notes', args: [] }, never, { env, tools: { ...TOOLS, bash: '/no/bash' } })).rejects.toThrow(/could not start/);
   });
 
   it('a stopped script is never reported as passed or failed', async () => {
@@ -152,7 +164,7 @@ describe('a script step', () => {
     dress(p.dir, { slow: { file: '.flowbench/scripts/slow.sh', body: 'sleep 30\n' } });
     const ws = new Workspace(p);
     const stop = new AbortController();
-    const r = runScript(ws, { kind: 'script', inst: 'main:s', script: 'slow', args: [], check: false, try: 1, timeout: 60, stdout: '.work/runs/r1/o.txt' }, stop.signal, { env, bash: BASH });
+    const r = runScript(ws, { kind: 'script', inst: 'main:s', script: 'slow', args: [], check: false, try: 1, timeout: 60, stdout: '.work/runs/r1/o.txt' }, stop.signal, { env, tools: TOOLS });
     stop.abort();
     await expect(r).rejects.toThrow('Stopped.');
   });
@@ -162,6 +174,6 @@ describe('a script step', () => {
     dress(p.dir, { bin: { file: '.flowbench/scripts/bin', body: '#!/bin/sh\necho self\n' } });
     chmodSync(join(p.dir, '.flowbench', 'scripts', 'bin'), 0o755);
     const ws = new Workspace(p);
-    expect(await runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'bin', args: [] }, never, { env, bash: BASH })).toEqual({ kind: 'check', passed: true, output: 'self\n' });
+    expect(await runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'bin', args: [] }, never, { env, tools: TOOLS })).toEqual({ kind: 'check', passed: true, output: 'self\n' });
   });
 });

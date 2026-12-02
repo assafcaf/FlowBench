@@ -12,12 +12,17 @@ import { createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { z } from 'zod';
+import { asError, unlessAbsent } from './fail.js';
 import type { Workspace } from './workspace.js';
 
 /** The most of a script's output kept for the run (its end): 1 MiB of text. */
 export const OUTPUT_LIMIT = 1 << 20;
-/** How long a stopped script has to end before it is killed. */
+/** How long a stopped script has to end before it is killed (W18). */
 export const KILL_GRACE_MS = 2_000;
+/** The exit code a script that ran past its time limit is given, as `timeout(1)` does (W15). */
+export const TIMED_OUT_CODE = 124;
+/** The exit code a script ended by a signal it did not send itself is given (W15). */
+export const SIGNALLED_CODE = 1;
 
 /** The variables a script gets from the machine (W17); the rest it gets only when the run's project sets them. */
 export const PASSED_ENV = ['PATH', 'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'PATHEXT', 'WINDIR', 'TERM'] as const;
@@ -37,18 +42,18 @@ const Lock = z.object({ files: z.array(z.object({ path: z.string(), sha256: z.st
 
 /** A harness file as JSON, proven; undefined when it is not there. Unreadable or malformed is an answer that says so. */
 function harnessJson<S extends z.ZodType>(path: string, schema: S, name: string): z.infer<S> | undefined | { why: string } {
-  let text: string;
+  let text: string | undefined;
   try {
-    text = readFileSync(path, 'utf8');
+    text = unlessAbsent(() => readFileSync(path, 'utf8'));
   } catch (e) {
-    if (e instanceof Error && 'code' in e && e.code === 'ENOENT') return undefined;
-    return { why: `${name} could not be read: ${e instanceof Error ? e.message : String(e)}` };
+    return { why: `${name} could not be read: ${asError(e).message}` };
   }
+  if (text === undefined) return undefined;
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch (e) {
-    return { why: `${name} is not valid JSON (${e instanceof Error ? e.message : String(e)}). Dress the repo again.` };
+    return { why: `${name} is not valid JSON (${asError(e).message}). Dress the repo again.` };
   }
   const r = schema.safeParse(raw);
   return r.success ? r.data : { why: `${name} is not in the harness's format. Dress the repo again.` };
@@ -56,7 +61,7 @@ function harnessJson<S extends z.ZodType>(path: string, schema: S, name: string)
 
 const isWhy = (x: unknown): x is { why: string } => typeof x === 'object' && x !== null && 'why' in x;
 
-/** The file of script `name`, checked against the dressed harness; a `why` says why it cannot run. */
+/** The file of script `name`, checked against the dressed harness (W10); a `why` says why it cannot run. */
 export function scriptFile(checkout: string, name: string): string | { why: string } {
   const m = harnessJson(join(checkout, '.flowbench', 'manifest.json'), Manifest, '.flowbench/manifest.json');
   if (m === undefined) return { why: 'This repo has no .flowbench/manifest.json: dress it with the workflow first.' };
@@ -75,41 +80,88 @@ export function scriptFile(checkout: string, name: string): string | { why: stri
   return abs;
 }
 
+/** The programs on this machine that run scripts, found once by whoever starts the engine. */
+export interface MachineTools {
+  /** The bash that runs `.sh` scripts: `bash` on PATH, or on Windows Git Bash (never WSL's). */
+  bash: string;
+  /** The Python that runs `.py` scripts, or null when the machine has none (a `.py` script then cannot run). */
+  python: string | null;
+}
+
+/** The names a Python is looked for under, in order (W19). */
+export const PYTHON_NAMES = ['python3', 'python'] as const;
+
 /**
- * What runs a script, by its extension (assumption W19); a file with no known extension runs as
- * itself. `bash` is the machine's bash, found by whoever starts the engine (on Windows, Git Bash).
+ * The first of `names` that runs Python, or null. A name is a Python when `-c "import sys"` exits 0:
+ * on Windows, `python3` can be a store stub that only prints where to get Python.
  */
-export function interpreter(abs: string, bash: string): [string, ...string[]] | { why: string } {
-  if (/\.(sh|bash)$/.test(abs)) return [bash, abs];
+export function findPython(names: readonly string[] = PYTHON_NAMES): string | null {
+  return names.find((c) => spawnSync(c, ['-c', 'import sys'], { windowsHide: true }).status === 0) ?? null;
+}
+
+/** What runs a script, by its extension (W19); a file with no known extension runs as itself. */
+export function interpreter(abs: string, tools: MachineTools): [string, ...string[]] | { why: string } {
+  if (/\.(sh|bash)$/.test(abs)) return [tools.bash, abs];
   if (/\.(mjs|cjs|js)$/.test(abs)) return [process.execPath, abs];
-  if (/\.py$/.test(abs)) {
-    for (const c of ['python3', 'python']) if (spawnSync(c, ['-c', 'import sys'], { windowsHide: true }).status === 0) return [c, abs];
-    return { why: 'This script needs Python: install python3 and run it again.' };
-  }
+  if (/\.py$/.test(abs)) return tools.python === null ? { why: 'This script needs Python, and this machine has none: install python3 and start the engine again.' } : [tools.python, abs];
   return [abs];
 }
 
-/** A process that is already gone is the one failure of a kill that is not a failure. */
-const gone = (e: unknown) => e instanceof Error && 'code' in e && e.code === 'ESRCH';
+/** How the workers end a process and what it started. The machine's own, or a test's stand-in. */
+export interface ProcessControl {
+  platform: NodeJS.Platform;
+  /** Send a signal to the process group led by `pid` (POSIX). */
+  signalGroup(pid: number, signal: NodeJS.Signals): void;
+  /** Call `f` once after `ms`, without keeping the engine alive for it. */
+  later(ms: number, f: () => void): void;
+  /** End the process tree of `pid` (Windows); a failure goes to `onError`. */
+  taskkill(pid: number, onError: (e: Error) => void): void;
+}
 
-/** End a process and what it started: asked first, then killed after the grace time. */
-function killTree(pid: number | undefined, onError: (e: unknown) => void): void {
-  if (pid === undefined) return;
-  if (process.platform === 'win32') {
+export const machineControl: ProcessControl = {
+  platform: process.platform,
+  signalGroup: (pid, signal) => {
+    process.kill(-pid, signal);
+  },
+  later: (ms, f) => {
+    setTimeout(f, ms).unref();
+  },
+  taskkill: (pid, onError) => {
     spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', onError);
+  },
+};
+
+/** A process that is already gone is the one failure of a kill that is not a failure. */
+const gone = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'ESRCH';
+
+/**
+ * End a process and what it started: on POSIX its group is asked (SIGTERM), then killed (SIGKILL)
+ * after KILL_GRACE_MS; on Windows its tree is ended at once. A process that never started (no pid)
+ * has nothing to end. Any failure but "already gone" goes to `onError`.
+ */
+export function killTree(pid: number | undefined, onError: (e: Error) => void, ctl: ProcessControl = machineControl): void {
+  if (pid === undefined) return;
+  if (ctl.platform === 'win32') {
+    ctl.taskkill(pid, onError);
     return;
   }
   const signal = (s: NodeJS.Signals) => {
     try {
-      process.kill(-pid, s);
+      ctl.signalGroup(pid, s);
     } catch (e) {
-      if (!gone(e)) onError(e);
+      if (!gone(e)) onError(asError(e));
     }
   };
   signal('SIGTERM');
-  setTimeout(() => {
+  ctl.later(KILL_GRACE_MS, () => {
     signal('SIGKILL');
-  }, KILL_GRACE_MS).unref();
+  });
+}
+
+/** A process's end as an exit code, and a note for its output when a signal ended it (W15). */
+export function endOf(code: number | null, signal: NodeJS.Signals | null): { code: number; note: string } {
+  if (code !== null) return { code, note: '' };
+  return { code: SIGNALLED_CODE, note: `\nEnded by ${signal ?? 'a signal Node did not name'}.\n` };
 }
 
 export interface Ran {
@@ -135,8 +187,20 @@ class Tail {
   }
 }
 
+export interface RunOptions {
+  /** Seconds the command may run; past it, it is ended and gets TIMED_OUT_CODE. */
+  timeout?: number;
+  /** Where its stdout goes; then its output is only its stderr. */
+  toFile?: string;
+  signal: AbortSignal;
+  env: Readonly<Record<string, string>>;
+  /** How it is ended when stopped or timed out: the machine's, unless a test stands in for it. */
+  control?: ProcessControl;
+}
+
 /** Run a command in `cwd`: its exit code and output (only stderr when stdout goes to `toFile`). */
-export function run(argv: readonly [string, ...string[]], cwd: string, o: { timeout?: number; toFile?: string; signal: AbortSignal; env: Readonly<Record<string, string>> }): Promise<Ran> {
+export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOptions): Promise<Ran> {
+  const ctl = o.control ?? machineControl;
   return new Promise((done, fail) => {
     const [cmd, ...args] = argv;
     const p = spawn(cmd, args, { cwd, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...o.env } });
@@ -147,8 +211,9 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: { time
       file = createWriteStream(o.toFile);
     }
     let timedOut = false;
-    let failed: unknown;
-    const onKillError = (e: unknown) => {
+    // the first failure of the platform (cannot start, cannot write the output file, cannot kill) wins
+    let failed: Error | undefined;
+    const onKillError = (e: Error) => {
       failed ??= e;
     };
     p.stdout.on('data', (d: Buffer) => {
@@ -162,13 +227,15 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: { time
       o.timeout !== undefined
         ? setTimeout(() => {
             timedOut = true;
-            killTree(p.pid, onKillError);
+            killTree(p.pid, onKillError, ctl);
           }, o.timeout * 1000)
         : undefined;
     const stop = () => {
-      killTree(p.pid, onKillError);
+      killTree(p.pid, onKillError, ctl);
     };
     o.signal.addEventListener('abort', stop);
+    // a signal that was already stopped fires no event: end the command now
+    if (o.signal.aborted) stop();
     let ended = false;
     const end = (code: number) => {
       if (ended) return;
@@ -177,8 +244,8 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: { time
       o.signal.removeEventListener('abort', stop);
       if (timedOut) out.add(`\nTimed out after ${String(o.timeout)}s.\n`);
       const finish = () => {
-        if (failed !== undefined) fail(failed instanceof Error ? failed : new Error('The command failed with a value that is not an Error.'));
-        else done({ code: timedOut ? 124 : code, output: out.value(), timedOut });
+        if (failed !== undefined) fail(failed);
+        else done({ code: timedOut ? TIMED_OUT_CODE : code, output: out.value(), timedOut });
       };
       if (file) file.end(finish);
       else finish();
@@ -192,17 +259,18 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: { time
       end(127);
     });
     p.on('close', (code, signal) => {
-      if (code === null) out.add(`\nEnded by ${signal ?? 'a signal'}.\n`);
-      end(code ?? 1);
+      const e = endOf(code, signal);
+      out.add(e.note);
+      end(e.code);
     });
   });
 }
 
-/** A script step or an output check. A script that cannot start is the platform's failure (thrown), never the step's. */
-export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: 'script' | 'check' }>, signal: AbortSignal, o: { env: Readonly<Record<string, string>>; bash: string }): Promise<EffectResult> {
+/** A script step or an output check. A script that cannot start is the platform's failure (thrown), never the step's (W11). */
+export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: 'script' | 'check' }>, signal: AbortSignal, o: { env: Readonly<Record<string, string>>; tools: MachineTools }): Promise<EffectResult> {
   const abs = scriptFile(ws.place.checkout, e.script);
   if (typeof abs !== 'string') throw new Error(abs.why);
-  const argv = interpreter(abs, o.bash);
+  const argv = interpreter(abs, o.tools);
   if (!Array.isArray(argv)) throw new Error(argv.why);
   const cwd = e.kind === 'check' && e.cwd !== undefined ? e.cwd : ws.place.checkout;
   const args = e.args.map((a) => ws.atRunFiles(a));

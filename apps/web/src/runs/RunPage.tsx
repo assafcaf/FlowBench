@@ -31,7 +31,7 @@ import { OUT_WORD, pendingOf } from './outputs';
 import { settle, workflowOf, type RunWithVersion } from './graph';
 import { useNow } from './useNow';
 import { closeView, loadView, useRuns } from './store';
-import { RUN_STATE, agoWord, between, clock, runEnd, isFinished, size } from './words';
+import { RUN_STATE, COST_TITLE, agoWord, between, clock, runEnd, isFinished, size, usd } from './words';
 
 import './runs.css';
 
@@ -290,6 +290,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
             ) : null}
             <span>Started {clock(run.startedAt, now)}</span>
             <span>{between(run.startedAt, runEnd(run), now)}</span>
+            {run.costUsd !== undefined ? <span title={COST_TITLE}>{usd(run.costUsd)}</span> : null}
             {live === 'lost' ? <span className="x-live">Reconnecting…</span> : run.state === 'running' && lastEvent ? <span className="x-live">{agoWord(lastEvent, now)}</span> : null}
           </span>
         }

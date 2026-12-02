@@ -12,7 +12,7 @@ import { fbMessage, NEEDS_CLAUDE, RunError } from './common.js';
 import { isOpen } from './derive.js';
 import { drive } from './drive.js';
 import { adoptLegacyCopy } from './engine.js';
-import { engineIO, engineOf, milestone } from './engine-io.js';
+import { engineIO, engineOf, forgetKeys, milestone } from './engine-io.js';
 import { dirOf } from './files.js';
 import { pinnedDefinition, renderProtocol } from './protocol.js';
 import { needsProblem, repoSettings } from './needs.js';
@@ -33,7 +33,7 @@ export function createEngineDriver(ctx: RunCtx) {
     if (!agent?.step) throw new RunError(400, NEEDS_CLAUDE);
     globalThis.__flowbenchBusy = (globalThis.__flowbenchBusy ?? 0) + 1;
     before?.(r);
-    r.turn = { startedAt: now() };
+    r.turn = { startedAt: now(), pid: process.pid };
     delete r.note;
     save(r);
     const live: Live = newLive();
@@ -175,6 +175,8 @@ export function createEngineDriver(ctx: RunCtx) {
       await state(r, ['reset-loop', r.runId, h.loop.key, key]);
       const res = await state(r, ['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]);
       line(rid, { ...milestone(['attempt', r.runId, h.loop.key, String(h.loop.max), ...h.loop.resets]), ok: res.code === 0 });
+      // one more try from the loop's target, as a send-back starts it: new sessions, the loop's feedback
+      if (res.code === 0) forgetKeys(rec(rid), h.loop.resets);
     } else {
       const res = await state(r, ['step', r.runId, key, 'start']);
       if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The run could not be retried.', res.stderr);

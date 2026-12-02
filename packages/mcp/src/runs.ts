@@ -169,7 +169,7 @@ function runRow(s: RunSummary): Record<string, unknown> {
     ...(s.branch ? { branch: s.branch } : {}),
     startedAt: s.startedAt,
     ...(s.endedAt ? { endedAt: s.endedAt } : {}),
-    ...(s.costUsd !== undefined ? { costUsd: Math.round(s.costUsd * 100) / 100 } : {}),
+    ...(s.costUsd !== undefined ? { costUsd: Math.round(s.costUsd * 10000) / 10000 } : {}),
     ...(s.version !== undefined ? { version: s.version } : {}),
     ...(s.restartedAs ? { restartedAs: s.restartedAs } : {}),
     ...(s.match ? { match: s.match } : {}),

@@ -28,7 +28,8 @@ export interface RunRecord {
   endedAt?: string;
   note?: string;
   items: NeedsItem[];
-  turn?: { startedAt: string };
+  /** A drive walks the run now; `pid` = the process it runs in (the app, or a terminal's `flowbench run`). */
+  turn?: { startedAt: string; pid?: number };
   /** An answer given in the app that no turn has carried yet: the next turn's line 2 (Resume sends it). */
   pending?: string;
   costUsd?: number;

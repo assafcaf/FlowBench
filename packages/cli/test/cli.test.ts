@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { run } from '../src/main.js';
+import { commandOf, run } from '../src/main.js';
 import { ENGINE } from '@flowbench/kit';
 
 const ROOT = fileURLToPath(new URL('../../..', import.meta.url));
@@ -189,5 +189,13 @@ describe('run (docs/engine.md)', () => {
     expect(readFileSync(join(repo, '.work/engine/fb.sh'), 'utf8')).toBe(ENGINE.content);
     // the repo carries only the entry point, never the engine
     expect(readFileSync(join(repo, '.flowbench/bin/fb.sh'), 'utf8')).not.toContain('FB_KIT_VERSION');
+  });
+});
+
+describe('flowbench run: the command as typed', () => {
+  it('a command Git Bash turned into a Windows path is the command meant', () => {
+    expect(commandOf('/mini')).toBe('/mini');
+    expect(commandOf('mini')).toBe('mini');
+    expect(commandOf('C:/Program Files/Git/mini')).toBe('/mini');
   });
 });

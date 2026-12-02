@@ -2,7 +2,7 @@
  * The server's run records: `<root>/.flowbench/runs/<rid>.json` (written atomically) and the
  * transcript `<rid>.ndjson` (one TranscriptLine per line, appended). Gitignored, this machine only.
  */
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunRecord, TalkLine, TranscriptLine } from './types.js';
 
@@ -55,6 +55,14 @@ export function runStore(root: string) {
         return r?.v === 1 && r.rid === rid ? r : undefined;
       } catch {
         return undefined;
+      }
+    },
+    /** When the record was last written (any process), 0 when it is not there. */
+    stamp(rid: string): number {
+      try {
+        return statSync(file(rid, 'json')).mtimeMs;
+      } catch {
+        return 0;
       }
     },
     save(r: RunRecord): void {

@@ -24,6 +24,12 @@ const MAX_NOW = 160;
 /** What an agent was asked, on one line and whole (up to 2,000 characters): the page folds it, never the record. */
 export const askedLine = (s: string): string => s.replace(ANSI, '').replace(/\s+/g, ' ').trim().slice(0, 2000);
 
+/** A command line as a person reads it: an absolute path reads as its file name (`D:\\…\\runs\\x\\notes.md` → `notes.md`). */
+export const shortPaths = (s: string): string => s.replace(/(?<=^|[\s"'=])(?:[A-Za-z]:[\\/]|\/)[^\s"']*[\\/]([^\s"'\\/]+)/g, '$1');
+
+/** An item of a list as a title: its words without the list's own marker (`- `, `* `, `1. `, `[ ] `). */
+export const itemTitle = (s: string): string => askedLine(s).replace(/^(?:[-*+]\s+|\d+[.)]\s+)?(?:\[[ xX]\]\s+)?/, '');
+
 export function oneLine(s: string): string {
   const t = s.replace(ANSI, '').split('\r').pop()!.replace(/\s+/g, ' ').trim();
   return t.length > MAX_NOW ? `${t.slice(0, MAX_NOW - 1)}…` : t;
@@ -170,7 +176,7 @@ export function diskLanes(log: LogInfo, o: Outputs, live = true): Lane[] {
     let m: RegExpMatchArray | null;
     if ((m = e.text.match(/^(CHECK|SCRIPT) (\S+) started: (\S+)(?: (.*))?$/))) {
       const key = m[2]!;
-      const lane: Lane = { id: `s-${key}`, key, kind: 'script', who: m[3]!, ...(m[4] ? { title: m[4] } : {}), state: 'running', startedAt: e.at };
+      const lane: Lane = { id: `s-${key}`, key, kind: 'script', who: m[3]!, ...(m[4] ? { title: shortPaths(m[4]) } : {}), state: 'running', startedAt: e.at };
       replace(lanes, open, lane);
     } else if ((m = e.text.match(/^(?:VERDICT (PASS|FAIL)|SCRIPT (OK|FAILED)) (\S+)(?: (.*))?$/))) {
       const lane = open.get(`s-${m[3]}`);
@@ -180,10 +186,20 @@ export function diskLanes(log: LogInfo, o: Outputs, live = true): Lane[] {
       lane.endedAt = e.at;
       lane.result = ok ? (m[1] ? 'Passed' : 'Finished') : `Failed${m[4] ? ` · ${m[4]}` : ''}`;
       open.delete(lane.id);
+    } else if ((m = e.text.match(/^ATTEMPT \S+ \d+\/\d+ \(re-runs: (.*)\)$/))) {
+      // a loop sent these keys back: what they did on the earlier try is not this try's
+      const resets = m[1]!.split(' ').filter(Boolean);
+      for (let i = lanes.length - 1; i >= 0; i--) {
+        const k = lanes[i]!.key;
+        if (resets.some((r) => k === r || k.startsWith(`${r}.`))) {
+          open.delete(lanes[i]!.id);
+          lanes.splice(i, 1);
+        }
+      }
     } else if ((m = e.text.match(/^DISPATCH (\S+) (\S+) on (\S+)/))) {
       const key = m[1]!;
       const title = o.prompt[key]?.match(/Item \d+: (.*)$/)?.[1];
-      replace(lanes, open, { id: `d-${key}`, key, kind: 'agent', who: m[2]!, ...(title ? { title: askedLine(title) } : {}), state: 'running', startedAt: e.at });
+      replace(lanes, open, { id: `d-${key}`, key, kind: 'agent', who: m[2]!, ...(title ? { title: itemTitle(title) } : {}), state: 'running', startedAt: e.at });
     } else if ((m = e.text.match(/^REPORT (\S+) (\S+)(?: (.*))?$/))) {
       const lane = [...open.values()].find((l) => l.id.startsWith('d-') && instOf(l.key) === m![1]);
       if (!lane) continue;

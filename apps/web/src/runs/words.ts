@@ -86,6 +86,10 @@ export function clock(iso: string, now: number = Date.now()): string {
 }
 
 /** "Last update 4 s ago" (the run page while it runs: no spinner without a last-event time). */
+/** What a run's model use cost, as its coding agent reports it: cents, or tenths of a cent below 10¢. */
+export const usd = (c: number): string => (c >= 0.1 ? `$${c.toFixed(2)}` : c >= 0.0005 ? `$${c.toFixed(3)}` : 'under $0.001');
+export const COST_TITLE = "What this run's agents cost so far, as the coding agent reports it";
+
 export const agoWord = (iso: string, now: number): string => `Last update ${duration(now - Date.parse(iso))} ago`;
 
 /** File sizes: "820 B", "12 KB", "1.4 MB". */

@@ -157,21 +157,7 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
     hasSession: (key) => !!rec(rid).engine?.agents[key]?.sessionId,
     forget: (key) => {
       const x = rec(rid);
-      const e = x.engine;
-      if (!e) return;
-      let changed = false;
-      for (const k of Object.keys(e.agents)) {
-        if (k !== key && !k.startsWith(`${key}.`)) continue;
-        const a = e.agents[k]!;
-        delete a.sessionId;
-        delete a.sessionKey;
-        delete a.asked;
-        delete a.answer;
-        delete a.branch;
-        delete a.cwd;
-        changed = true;
-      }
-      if (changed) save(x);
+      if (forgetKeys(x, [key])) save(x);
     },
     takeAnswer: (key) => {
       const x = rec(rid);
@@ -270,4 +256,23 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
     },
   };
   return io;
+}
+
+/** A loop sends these keys back: their agents start a new session, from their brief, next time. */
+export function forgetKeys(x: RunRecord, keys: string[]): boolean {
+  const e = x.engine;
+  if (!e) return false;
+  let changed = false;
+  for (const k of Object.keys(e.agents)) {
+    if (!keys.some((key) => k === key || k.startsWith(`${key}.`))) continue;
+    const a = e.agents[k]!;
+    delete a.sessionId;
+    delete a.sessionKey;
+    delete a.asked;
+    delete a.answer;
+    delete a.branch;
+    delete a.cwd;
+    changed = true;
+  }
+  return changed;
 }

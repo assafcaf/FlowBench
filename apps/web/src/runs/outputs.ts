@@ -30,6 +30,8 @@ export function outputsOf(rows: StepRow[]): Output[] {
   const rank: Record<OutState, number> = { made: 3, missing: 2, writing: 1, 'to-come': 0 };
   for (const r of rows)
     for (const path of r.outputs ?? []) {
+      // a check writes its report when it fails: a check that passed owes nothing
+      if (r.kind === 'check' && r.status === 'done' && !r.made?.includes(path)) continue;
       const o = { path, state: stateOf(r, path), step: r.name };
       const had = out.get(path);
       if (!had || rank[o.state] > rank[had.state]) out.set(path, o);

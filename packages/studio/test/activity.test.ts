@@ -69,6 +69,21 @@ describe('lanes from log.md', () => {
     const l3 = diskLanes(parseLog('- 2026-11-30T09:01:00Z DISPATCH main.plan planner on codex'), { out: {}, prompt: {}, seen: { 'main.plan': '2026-11-30T09:03:00Z' } });
     expect(l3[0]).toMatchObject({ state: 'running', seenAt: '2026-11-30T09:03:00Z' });
   });
+  it('a loop that sends keys back drops what they did on the earlier try, a whole nested workflow too', () => {
+    const l = diskLanes(
+      parseLog(
+        [
+          '- 2026-11-30T09:05:00Z CHECK one.3.check started: note-check',
+          '- 2026-11-30T09:05:10Z VERDICT PASS one.3.check',
+          '- 2026-11-30T09:05:20Z CHECK main.lint started: lint',
+          '- 2026-11-30T09:05:30Z VERDICT PASS main.lint',
+          '- 2026-11-30T09:06:00Z ATTEMPT main.c5 1/2 (re-runs: main.list main.each one main.ok)',
+        ].join('\n'),
+      ),
+      { out: {}, prompt: {} },
+    );
+    expect(l.map((x) => x.key)).toEqual(['main.lint']);
+  });
   it('with no turn working, a lane with no end line was stopped', () => {
     const l = diskLanes(parseLog('- 2026-11-30T09:05:00Z CHECK main.test.unit started: run-tests'), { out: {}, prompt: {} }, false);
     expect(l[0]).toMatchObject({ state: 'failed', result: 'Stopped before it ended', endedAt: '2026-11-30T09:05:00Z' });

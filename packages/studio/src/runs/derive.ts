@@ -5,6 +5,7 @@
 import { posix } from 'node:path';
 import type { Manifest, ManifestWorkflow } from '@flowbench/schema';
 import { copyKey, wfTree } from './copies.js';
+import { itemTitle } from './activity.js';
 import { timingOf, type FbState, type LogInfo } from './fb.js';
 import type { AnswerOption, NeedsItem, RunRecord, RunState, StepRow, StepStatus, WaitFile } from './types.js';
 
@@ -45,6 +46,13 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
     return l ? `${wfId}.${l.to}` : undefined;
   };
   const waiting = new Set(fb.waits.map((w) => w.key));
+  // an item or a copy says which item it works on (`STEP <key>.<n> start: <item line>`)
+  const itemOf = new Map<string, string>();
+  for (const e of log.events) {
+    const im = e.text.match(/^STEP (\S+\.\d+) start: (.+)$/);
+    if (im) itemOf.set(im[1]!, im[2]!);
+  }
+  const short = (t: string): string => (t.length > 60 ? `${t.slice(0, 59)}…` : t);
   const row = (key: string, name: string, kind: string, depth: number, outs: string[] = []): StepRow => {
     // An item writes its own file of a {item} path; the step itself lists only the paths all items share.
     const n = kind === 'item' ? key.split('.').pop()! : undefined;
@@ -72,12 +80,16 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
       ...(outs.length ? { outputs: outs } : {}),
     };
   };
-  const outputsOf = (s: Manifest['workflows'][number]['steps'][number]): string[] =>
-    s.outputs
-      .map((p) => p.path)
-      .filter((p): p is string => !!p && !p.includes('*') && (copy !== undefined || !p.includes('{copy}')))
-      .map((p) => (runId ? p.replaceAll('{run}', runId) : p))
-      .map((p) => (copy !== undefined ? p.replaceAll('{copy}', copy) : p));
+  // a gate passes one file on by each of its answers: listed once
+  const outputsOf = (s: Manifest['workflows'][number]['steps'][number]): string[] => [
+    ...new Set(
+      s.outputs
+        .map((p) => p.path)
+        .filter((p): p is string => !!p && !p.includes('*') && (copy !== undefined || !p.includes('{copy}')))
+        .map((p) => (runId ? p.replaceAll('{run}', runId) : p))
+        .map((p) => (copy !== undefined ? p.replaceAll('{copy}', copy) : p)),
+    ),
+  ];
   const walk = (wfId: string, depth: number, seen: Set<string>) => {
     const wf = wfOf(m, wfId);
     if (!wf || seen.has(wfId)) return;
@@ -104,7 +116,8 @@ export function stepRows(m: Manifest, workflowId: string, fb: FbState, log: LogI
       }
       const parent = out[out.length - 1]!;
       const rows = items.map((n) => {
-        const r = row(`${key}.${n}`, `${s.name} · ${n}`, 'item', depth + 1, outputsOf(s));
+        const label = itemOf.get(`${key}.${n}`);
+        const r = row(`${key}.${n}`, `${s.name} · ${label ? short(itemTitle(label)) : n}`, 'item', depth + 1, outputsOf(s));
         return halted.has(String(n)) && r.status !== 'done' ? { ...r, status: 'blocked' as const } : r;
       });
       out.push(...rows);
@@ -149,7 +162,17 @@ export function gateAnswers(m: Manifest, w: WaitFile, fb: FbState): AnswerOption
 /** A needs-you item for one wait file. */
 export function waitItem(rid: string, m: Manifest, w: WaitFile, fb: FbState): NeedsItem {
   const step = stepOf(m, w.key).name;
-  const show = w.show.map((p) => ({ path: p, name: posix.basename(p) }));
+  const paths = [...new Set(w.show)];
+  // files of the same name (one per copy) are told apart by as much of their folder as it takes
+  const nameOf = (p: string): string => {
+    const parts = p.split(/[\\/]/);
+    for (let k = 1; k <= parts.length; k++) {
+      const n = parts.slice(-k).join('/');
+      if (paths.filter((q) => q.split(/[\\/]/).slice(-k).join('/') === n).length === 1) return n;
+    }
+    return posix.basename(p);
+  };
+  const show = paths.map((p) => ({ path: p, name: nameOf(p) }));
   if (w.kind === 'halt') {
     return {
       id: itemId(rid, 'halt', w.key, w.since),
@@ -213,6 +236,9 @@ export function mergeItems(record: RunRecord, m: Manifest, fb: FbState, waits: W
   for (const w of waits) {
     const it = waitItem(record.rid, m, w, fb);
     if (record.driver === 'engine' && it.asks === ORCHESTRATOR) it.asks = 'the run'; // no orchestrator: the app halted it
+    // an exhausted loop's Retry gives it one more try from its target, not the halted step again
+    const back = w.kind === 'halt' ? record.engine?.halts[w.key]?.loop?.resets[0] : undefined;
+    if (back) it.answers = it.answers.map((a) => (a.id === 'retry' ? { ...a, consequence: `Back to ${stepOf(m, back).name} for one more try` } : a));
     // an answered item with this id is the same wait only while the run has not taken the answer:
     // a gate asked again within the same second (a fast loop) gets an id of its own
     const byId = items.find((i) => i.id === it.id);

@@ -48,12 +48,13 @@
           "worktree": false,
           "commit": false,
           "brief": {
-            "text": "Ask the person which fruit the notes should be about: apple, banana or cherry. Wait for the answer, then write it down with one sentence on why it suits the request.\n\nReads:\n- request (request: what the person asked for): `.work/runs/{run}/request.md`\n\nWrites:\n- choice (choice: the fruit the person chose and why): `.work/runs/{run}/choice.md`",
+            "text": "Ask the person which fruit the notes should be about: apple, banana or cherry. Wait for the answer, then write it down with one sentence on why it suits the request.\n\nReads:\n- request (request: what the person asked for): `.work/runs/{run}/request.md`\n\nWrites:\n- choice (choice: the fruit the person chose and why): `.work/runs/{run}/choice.md`\n\nAsking: when you need the person to decide something before you can finish, write your question to `.work/runs/{run}/questions/ask.md` and end your turn. Their answer comes back to you here.",
             "outputs": [
               ".work/runs/{run}/choice.md"
             ],
             "checks": [],
-            "params": []
+            "params": [],
+            "question": ".work/runs/{run}/questions/ask.md"
           },
           "talksTo": []
         },

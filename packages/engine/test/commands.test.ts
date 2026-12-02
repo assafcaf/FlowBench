@@ -1,7 +1,7 @@
 /** Every command, refused where its rule says so (docs/engine-spec.md §6), and the small pure helpers. */
 import { describe, expect, it } from 'vitest';
-import { EngineFault, asksSomething, childScope, endsWithQuestion, instId, must, parseInst, type Run } from '../src/index.js';
-import { agent, planOf } from './plans.js';
+import { EngineFault, childScope, instId, must, parseInst, type Run } from '../src/index.js';
+import { agent, asking, planOf } from './plans.js';
 import { MemLog, plainResult, present, runWith, PIN } from './support.js';
 
 const noOutputs = { text: 'Do it.', outputs: [], checks: [], params: [] };
@@ -10,7 +10,7 @@ const noOutputs = { text: 'Do it.', outputs: [], checks: [], params: [] };
 async function waiting(): Promise<Run> {
   const run = runWith('c1', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
   await run.open();
-  await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
+  await run.start({ plan: planOf([asking('a')], [['a']]), ...PIN, workflow: 'main' });
   await run.settled();
   return run;
 }
@@ -151,15 +151,5 @@ describe('helpers', () => {
   it('must: the value, or a fault naming what is missing', () => {
     expect(must(0, 'r', 'zero')).toBe(0);
     expect(() => must<string>(undefined, '', 'the thing')).toThrow('Engine fault in run (not started): the thing is missing.');
-  });
-  it('reads a question at the end, after a list of choices, or among the last paragraphs (E3)', () => {
-    expect(endsWithQuestion(undefined)).toBe(false);
-    expect(endsWithQuestion('Done.')).toBe(false);
-    expect(endsWithQuestion('Which one do you want?')).toBe(true);
-    expect(endsWithQuestion('Which one?\n\n- A\n- B')).toBe(true);
-    expect(endsWithQuestion('Done.\n\n- A\n- B')).toBe(false);
-    expect(endsWithQuestion('Pick one?\n1. A\n2. B\n   more about B')).toBe(true);
-    expect(asksSomething('Is this right? I went on anyway.\n\nAll done.')).toBe(true);
-    expect(asksSomething(undefined)).toBe(false);
   });
 });

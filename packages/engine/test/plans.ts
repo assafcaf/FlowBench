@@ -17,6 +17,9 @@ export const agent = (id: string, extra: Partial<PlanAgent> = {}): PlanAgent => 
   ...extra,
 });
 
+/** An agent step that may ask the person: it asks only by writing its question file, `out/<id>.q.md` (decision E3). */
+export const asking = (id: string, extra: Partial<PlanAgent> = {}): PlanAgent => agent(id, { canAsk: true, brief: { text: `Do ${id}.`, outputs: [`out/${id}.md`], checks: [], params: [], question: `out/${id}.q.md` }, ...extra });
+
 export function planOf(steps: PlanStep[], stages: string[][], more: Record<string, PlanWf> = {}): RunPlan {
   const all: Record<string, PlanStep> = { start: { id: 'start', key: 'main.start', name: 'Start', kind: 'trigger' }, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'success' } };
   for (const s of steps) all[s.id] = s;

@@ -78,17 +78,22 @@ export function workspaceDirs(root: string, globs: readonly string[]): string[] 
 }
 
 /** Every code file of a package with what it imports, read by the TypeScript scanner (imports, re-exports, `import()` and `require`). */
-export function sourceFiles(root: string, dir: string): SourceFile[] {
+export interface WalkLimits {
+  depth: number;
+  files: number;
+}
+
+export function sourceFiles(root: string, dir: string, limits: WalkLimits = WALK_LIMITS): SourceFile[] {
   const base = join(root, dir);
   const out: SourceFile[] = [];
   const walk = (at: string, depth: number): void => {
-    if (depth > WALK_LIMITS.depth) throw new CheckFault(`${relative(root, at)} is nested deeper than ${String(WALK_LIMITS.depth)} folders (bound R5).`);
+    if (depth > limits.depth) throw new CheckFault(`${relative(root, at)} is nested deeper than ${String(limits.depth)} folders (bound R5).`);
     for (const e of readdirSync(at, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
       if (SKIP.has(e.name) || e.name.startsWith('.')) continue;
       const full = join(at, e.name);
       if (e.isDirectory()) walk(full, depth + 1);
       else if (e.isFile() && CODE.test(e.name)) {
-        if (out.length >= WALK_LIMITS.files) throw new CheckFault(`${dir} holds more than ${String(WALK_LIMITS.files)} code files (bound R5).`);
+        if (out.length >= limits.files) throw new CheckFault(`${dir} holds more than ${String(limits.files)} code files (bound R5).`);
         const text = readFileSync(full, 'utf8');
         const imports = ts.preProcessFile(text, true, true).importedFiles.map((f) => f.fileName);
         out.push({ path: relative(base, full).split(sep).join('/'), imports });

@@ -1,12 +1,12 @@
-/** The list of kept versions for the UI (localStorage holds the truth, see persist.ts), and the
+/** The open project's published versions for the UI (the Registry holds the truth: projects.ts), and the
  *  one way to open an earlier version as a draft (the header menu and the Versions pages share it). */
 import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import { editor } from './editor';
-import { loadVersions, type SavedVersion } from './persist';
+import type { SavedVersion } from './persist';
 
 export const versions = createStore<{ list: SavedVersion[]; set: (list: SavedVersion[]) => void }>()((set) => ({
-  list: loadVersions(),
+  list: [],
   set: (list) => set({ list }),
 }));
 

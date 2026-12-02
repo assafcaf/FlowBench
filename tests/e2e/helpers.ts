@@ -1,6 +1,6 @@
 /** Shared bits for the e2e tests: the built CLI, throwaway git repos, tree hashes. */
 import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -99,3 +99,30 @@ export const dirHash = (dir: string): string => {
 /** Plan step actions by path, from a `dress --json` / `undress --json` plan. */
 export const actionsOf = (plan: { steps: Array<{ path: string; action: string }> }): Record<string, string> =>
   Object.fromEntries(plan.steps.map((s) => [s.path, s.action]));
+
+/**
+ * The Gateway's Registry door (`POST /__flowbench/gateway/v1/registry`) for a browser context: a
+ * static `vite preview` has none, so each context gets a fresh Registry in this process. It builds
+ * the envelope the Gateway would (id, time, actor, key from the `idempotency-key` header).
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function registryDoor(ctx: any): Promise<void> {
+  const { Registry, SqliteRegistryStore } = await import('@flowbench/registry');
+  const registry = new Registry({
+    store: new SqliteRegistryStore(':memory:'),
+    definitions: { compiler: 'e2e (never compiles)', compile: () => Promise.resolve({ runnable: false, problems: [{ message: 'Not compiled in the e2e tests.' }] }) },
+    now: () => new Date().toISOString(),
+    newId: () => randomUUID(),
+    onError: () => {},
+    version: '0.0.0',
+  });
+  const status: Record<string, number> = { invalid: 400, not_found: 404, conflict: 409, refused: 422, incompatible: 426, unavailable: 503 };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  await ctx.route('**/__flowbench/gateway/v1/registry', async (route: any) => {
+    const req = route.request();
+    const sent = JSON.parse(req.postData() ?? '{}') as { type: string; v: number; body: unknown };
+    const key = (await req.allHeaders())['idempotency-key'] as string | undefined;
+    const r = await registry.handle({ id: randomUUID(), type: sent.type, v: sent.v, at: new Date().toISOString(), by: { client: 'web', person: 'e2e' }, ...(key ? { idempotencyKey: key } : {}), body: sent.body });
+    await route.fulfill({ status: r.ok ? 200 : (status[r.error.code] ?? 500), contentType: 'application/json', body: JSON.stringify(r.ok ? r.value : r.error) });
+  });
+}

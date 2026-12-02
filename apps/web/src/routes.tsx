@@ -39,7 +39,7 @@ function followLocation() {
   if (!project && route.screen === 'run') void openRunProject(route.rid);
   if (project && project !== projects.getState().current) {
     if (!projects.getState().items.some((p) => p.id === project)) st.toast(`No project "${project}" here: showing ${projects.getState().current}.`);
-    else openProjectAt(project, route);
+    else void openProjectAt(project, route);
   } else if (href(route) !== href(st.route)) st.navigate(route);
   // A block or connection in the hash (`…/step/<id>`, `…/wire/<id>`) opens selected.
   selectFromHash(editor(), location.hash);
@@ -61,7 +61,7 @@ async function openRunProject(rid: string) {
   const r = projects.getState();
   if (!p || p === r.current || !r.items.some((x) => x.id === p)) return;
   const at = editor().getState().route;
-  if (at.screen === 'run' && at.rid === rid) openProjectAt(p, at);
+  if (at.screen === 'run' && at.rid === rid) void openProjectAt(p, at);
 }
 
 // Registered when this module loads, so it runs before main.tsx's own hashchange listener (which

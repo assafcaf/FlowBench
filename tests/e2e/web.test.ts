@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { unzipSync } from 'fflate';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { FIXTURE, ROOT, fbJson, tmp, treeHashOf, walk } from './helpers.js';
+import { FIXTURE, ROOT, fbJson, registryDoor, tmp, treeHashOf, walk } from './helpers.js';
 
 // Playwright is not a dependency (its types are not either), so the handle is untyped.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -94,6 +94,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
       const errors: string[] = [];
       try {
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1, acceptDownloads: true });
+        await registryDoor(ctx);
         await ctx.addInitScript(() => {
           if (!sessionStorage.getItem('e2e')) {
             localStorage.clear();
@@ -232,6 +233,7 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
     try {
       // the sidebar folds to a rail on the canvas below 1280 px
       const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await registryDoor(ctx);
       await ctx.addInitScript((doc: string) => {
         localStorage.clear();
         localStorage.setItem('flowbench.doc.v1', doc);
@@ -306,6 +308,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
       const errors: string[] = [];
       try {
         const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+        await registryDoor(ctx);
         await ctx.addInitScript(() => {
           if (!sessionStorage.getItem('e2e')) {
             localStorage.clear();
@@ -320,6 +323,7 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
         await p.goto(base);
         await p.click('.fb-psw .x-cur'); // the project switcher holds the File actions
         await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
+        await p.waitForSelector('.fb-toast:has-text("Opened the example")'); // the Registry made it and it is open
         // the targets are the project's settings (Project page), behind ✎ Edit
         await p.goto(base + '#/project');
         await p.click('.fb-head .x-edit');
@@ -662,6 +666,7 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   let project = '';
   const stub = runsStub({ rid: 'a1b2c3-feature-20261130-072230', project: () => project, dir: '.work/runs/feature-20261130-072230', ago: (min) => new Date(now - min * 60000).toISOString() });
   const ctx = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: scheme, deviceScaleFactor: 1 });
+  await registryDoor(ctx);
   await ctx.addInitScript(() => {
     if (!sessionStorage.getItem('e2e')) {
       localStorage.clear();
@@ -685,8 +690,9 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
   await p.goto(base);
   await p.click('.fb-psw .x-cur');
   await p.click('button[title="Open the PAD-like example as a new project"], button[aria-label="Open the PAD-like example as a new project"]');
+  await p.waitForSelector('.fb-toast:has-text("Opened the example")'); // the Registry made it and it is open
   await p.waitForSelector('.fb-block');
-  project = await p.evaluate(() => JSON.parse(localStorage.getItem('flowbench.projects.v1') ?? '{}').current as string);
+  project = await p.evaluate(() => localStorage.getItem('flowbench.openProject') ?? '');
   await p.locator('.fb-toast button[aria-label="Dismiss"]').click();
   return { browser, p, stub, project: () => project };
 }

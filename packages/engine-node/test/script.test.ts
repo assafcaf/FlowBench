@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { OUTPUT_LIMIT, PASSED_ENV, PYTHON_NAMES, Workspace, findPython, interpreter, run, runScript, scriptEnv, scriptFile } from '../src/index.js';
+import { EXACT_ARGS_SH, OUTPUT_LIMIT, exactCommand, type MachineTools, PASSED_ENV, PYTHON_NAMES, Workspace, findPython, interpreter, run, runScript, scriptEnv, scriptFile } from '../src/index.js';
 import { BASH, TOOLS, dress, repo, tmp } from './support.js';
 
 const never = new AbortController().signal;
@@ -23,6 +23,45 @@ describe('the environment a script gets (W17)', () => {
     } finally {
       delete process.env['FB_TEST_SECRET'];
     }
+  });
+});
+
+describe('arguments reach a script exactly', () => {
+  const win: MachineTools = { platform: 'win32', bash: 'C:/bash.exe', python: 'py' };
+  const odd = ['{run}', '*.md', 'a b', '"q"', "it's", '{a,b}', '', 'back\\slash', 'line\nbreak', '$HOME'];
+
+  it('elsewhere, and for any interpreter but bash, the arguments go on the command line as they are', () => {
+    expect(exactCommand(['/bin/bash', '/s.sh'], ['a'], { PATH: '/b' }, { ...win, platform: 'linux', bash: '/bin/bash' })).toEqual({ argv: ['/bin/bash', '/s.sh', 'a'], env: { PATH: '/b' } });
+    expect(exactCommand(['node', '/s.mjs'], ['a'], { PATH: '/b' }, win)).toEqual({ argv: ['node', '/s.mjs', 'a'], env: { PATH: '/b' } });
+  });
+
+  it('on Windows, a bash script gets its arguments through the environment, and Git Bash globs nothing', () => {
+    expect(exactCommand(['C:/bash.exe', 'C:/s.sh'], ['{run}', "it's"], { PATH: '/b' }, win)).toEqual({
+      argv: ['C:/bash.exe', EXACT_ARGS_SH, 'C:/s.sh'],
+      env: { PATH: '/b', FLOWBENCH_ARGC: '2', FLOWBENCH_ARG_1: 'x{run}', FLOWBENCH_ARG_2: "xit's", MSYS: 'noglob' },
+    });
+    expect(exactCommand(['C:/bash.exe', 'C:/s.sh'], [], { MSYS: '' }, win).env).toEqual({ FLOWBENCH_ARGC: '0', MSYS: 'noglob' });
+    expect(exactCommand(['C:/bash.exe', 'C:/s.sh'], [], { MSYS: 'winsymlinks:nativestrict' }, win).env['MSYS']).toBe('winsymlinks:nativestrict noglob');
+  });
+
+  it('the hand-off script gives every argument exactly, and nothing of its own to the script', async () => {
+    // the same bash script runs on every platform, so this proves it on Linux and Windows alike
+    const d = tmp();
+    const show = join(d, 'show.sh');
+    writeFileSync(show, 'for a in "$@"; do printf \'[%s]\\n\' "$a"; done; env | grep -c "^FLOWBENCH_" || true\n');
+    const c = exactCommand([BASH, show], odd, env, { ...win, bash: BASH });
+    const r = await run(c.argv, d, { signal: never, env: c.env });
+    expect(r.output).toBe(`${odd.map((a) => `[${a}]\n`).join('')}0\n`);
+    const bad = await run(c.argv, d, { signal: never, env: { ...c.env, FLOWBENCH_ARGC: '1; rm' } });
+    expect(bad).toMatchObject({ code: 127, output: 'exact-args.sh: FLOWBENCH_ARGC is not a whole number: 1; rm\n' });
+  });
+
+  it('braces, globs, spaces and quotes reach a bash script unchanged, on every platform', async () => {
+    const p = repo();
+    dress(p.dir, { args: { file: '.flowbench/scripts/args.sh', body: 'for a in "$@"; do printf \'[%s]\\n\' "$a"; done\n' } });
+    const ws = new Workspace(p);
+    const r = await runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'args', args: odd }, never, { env, tools: TOOLS });
+    expect(r).toEqual({ kind: 'check', passed: true, output: odd.map((a) => `[${a}]\n`).join('') });
   });
 });
 

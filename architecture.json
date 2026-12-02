@@ -67,6 +67,34 @@
         ]
       }
     },
+    "packages/registry": {
+      "name": "@flowbench/registry",
+      "role": "The Registry service: projects, their draft and their published versions with run plans, in its own database. It reaches the compiler only through the Definitions port its composition root passes in.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:buffer",
+          "node:crypto",
+          "node:fs",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
     "packages/checks": {
       "name": "@flowbench/checks",
       "role": "The tools that check this standard over the whole tree. They read files and write nothing.",

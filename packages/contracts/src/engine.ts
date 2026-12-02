@@ -67,25 +67,42 @@ export const StartRun = z.object({
    * secret. A name is never also a plain param.
    */
   secrets: z.record(z.string(), z.string().min(1)).default({}),
+  /** A run started again from the start: the run it restarts (F6). Nothing of it is carried. */
+  restartOf: z.string().min(1).optional(),
+  /** A run that goes on from another on a newer version (F6): its steps in `carry` are not run again; each is recorded as carried from `run` at `commit`. */
+  continues: z.strictObject({ run: z.string().min(1), commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(z.string().min(1)).min(1) }).optional(),
+  key: z.string().min(1).max(200).optional(),
 });
 export type StartRun = z.infer<typeof StartRun>;
 /** A start command as a caller writes it: inputs and params may be left out (they default to none). */
 export type StartRunInput = z.input<typeof StartRun>;
 
-export const Answer = z.object({ item: z.string().min(1), answer: z.string().min(1), comment: z.string().optional() });
+/**
+ * `key` (every command, optional): the caller's idempotency key. It is recorded on the event the
+ * command writes; the same command with a key already in the log is answered ok and writes nothing,
+ * and a key already used by another command is refused as a conflict.
+ */
+const key = z.string().min(1).max(200).optional();
+
+export const Answer = z.object({ item: z.string().min(1), answer: z.string().min(1), comment: z.string().optional(), key });
 export type Answer = z.infer<typeof Answer>;
 
-export const Retry = z.object({ inst: z.string().min(1), note: z.string().optional() });
+export const Retry = z.object({ inst: z.string().min(1), note: z.string().optional(), key });
 export type Retry = z.infer<typeof Retry>;
 
 /** Words for an agent while it works (steering); refused when it is not working. */
-export const Message = z.object({ inst: z.string().min(1), text: z.string().min(1) });
+export const Message = z.object({ inst: z.string().min(1), text: z.string().min(1), key });
 export type Message = z.infer<typeof Message>;
 
-export const Stop = z.object({});
-export const Resume = z.object({});
+export const Stop = z.object({ key });
+export type Stop = z.infer<typeof Stop>;
+export const Resume = z.object({ key });
+export type Resume = z.infer<typeof Resume>;
+/** The person gives the run up (F6): it ends `abandoned`, saying why; what is in flight is told to stop. */
+export const Abandon = z.object({ why: z.string().min(1), key });
+export type Abandon = z.infer<typeof Abandon>;
 
-export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, message: Message, stop: Stop, resume: Resume } as const;
+export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, message: Message, stop: Stop, resume: Resume, abandon: Abandon } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -229,9 +246,14 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     inputs: params,
     params,
     secrets: params,
+    restartOf: nonEmpty.optional(),
+    continues: z.strictObject({ run: nonEmpty, commit: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/), carry: z.array(inst).min(1) }).optional(),
+    key: nonEmpty.optional(),
   }),
   z.strictObject({ type: z.literal('ScopeOpened'), scope: nonEmpty, workflow: nonEmpty, parent: inst.optional(), copy: Copy.optional() }),
   z.strictObject({ type: z.literal('StepSkipped'), inst }),
+  /** A step of the run this one continues (`RunStarted.continues`): done there, so not run again here; its work is in `commit`. */
+  z.strictObject({ type: z.literal('InstanceCarried'), inst, run: nonEmpty, commit: nonEmpty }),
   /**
    * `join: first` was met by another item or copy: this one, already begun, is stopped at once, with
    * everything inside it. What it wrote stays on its branch. An outcome of its own: not skipped (it
@@ -254,7 +276,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('EffectStarted'), id: nonEmpty }),
   z.strictObject({ type: z.literal('EffectProgress'), id: nonEmpty, progress: Progress }),
   /** The person's words for a working agent, recorded before they are handed to it. */
-  z.strictObject({ type: z.literal('Messaged'), inst, text: nonEmpty, by: nonEmpty.optional() }),
+  z.strictObject({ type: z.literal('Messaged'), inst, text: nonEmpty, by: nonEmpty.optional(), key: nonEmpty.optional() }),
   /** The agent could not take the words just recorded (its turn ended as they arrived): they never reached it. */
   z.strictObject({ type: z.literal('MessageNotTaken'), inst, why: nonEmpty }),
   /** `cause`: what the question is about (its text unless given); the same cause again and again halts. */
@@ -269,7 +291,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
     show: z.array(nonEmpty),
     cause: str.optional(),
   }),
-  z.strictObject({ type: z.literal('Answered'), item: nonEmpty, answer: nonEmpty, comment: str.optional(), by: nonEmpty.optional() }),
+  z.strictObject({ type: z.literal('Answered'), item: nonEmpty, answer: nonEmpty, comment: str.optional(), by: nonEmpty.optional(), key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('InstanceDone'), inst, branch: nonEmpty.optional() }),
   /** `from`: the step that sent it back. Every loop sent from a step it resets starts its count again. */
   z.strictObject({
@@ -284,12 +306,13 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('Jumped'), from: inst, to: inst, skipped: z.array(inst) }),
   z.strictObject({ type: z.literal('Halted'), inst, why: nonEmpty, loop: nonEmpty.optional(), redo: inst.optional() }),
-  z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional() }),
+  z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional(), key: nonEmpty.optional() }),
   z.strictObject({ type: z.literal('ScopeEnded'), scope: nonEmpty, result: nonEmpty }),
-  z.strictObject({ type: z.literal('Stopped') }),
+  z.strictObject({ type: z.literal('Stopped'), key: nonEmpty.optional() }),
   /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */
-  z.strictObject({ type: z.literal('Resumed'), crash: z.literal(true).optional() }),
-  z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty }),
+  z.strictObject({ type: z.literal('Resumed'), crash: z.literal(true).optional(), key: nonEmpty.optional() }),
+  /** `abandoned`: the person gave the run up (`by`, `why`, F6); any other result is the workflow's end. */
+  z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty, by: nonEmpty.optional(), why: nonEmpty.optional(), key: nonEmpty.optional() }),
   /** The engine broke one of its own rules (a bug): the run stops here and says what was found. Nothing moves it on. */
   z.strictObject({ type: z.literal('RunFaulted'), why: nonEmpty }),
 ]);

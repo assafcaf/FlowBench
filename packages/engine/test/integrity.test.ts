@@ -530,3 +530,115 @@ describe('join: first stops what began at once (assaf, 2026-12-02)', () => {
     expect(() => fold(logOf(...head, { type: 'Cancelled', inst: 'main:c#1', why: 'again' }))).toThrow(/cancels main:c#1, which is cancelled/);
   });
 });
+
+describe('Abandon, Restart and Continue are engine commands (F6)', () => {
+  const twoSteps = planOf([agent('a'), agent('b')], [['a'], ['b']]);
+  const seenBy = (seen: EffectInput[]): Workers => ({
+    perform: (i) => {
+      seen.push(i);
+      return Promise.resolve(i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, 'h'])) } : plainResult(i));
+    },
+  });
+
+  it('Abandon ends the run abandoned, says who and why, and tells the work in flight to stop', async () => {
+    const aborted: string[] = [];
+    const run = runWith('ab1', {
+      log: new MemLog(),
+      workers: {
+        perform: (i, ctx) =>
+          i.kind === 'turn'
+            ? new Promise<EffectResult>((_r, reject) => {
+                ctx.signal.addEventListener('abort', () => {
+                  aborted.push(i.inst);
+                  reject(new Error('Stopped.'));
+                });
+              })
+            : Promise.resolve(plainResult(i)),
+      },
+    });
+    await expect(run.abandon({ why: 'Wrong ticket.' })).rejects.toThrow(/has not started/);
+    await run.open();
+    await run.start({ plan, ...PIN, workflow: 'main' });
+    await run.abandon({ why: 'Wrong ticket.', by: 'assaf' });
+    await run.settled();
+    expect(run.state.ended).toEqual({ result: 'abandoned', notice: 'The run was given up: Wrong ticket.', why: 'Wrong ticket.', by: 'assaf' });
+    expect(aborted).toEqual(['main:a']);
+    expect(run.events.filter((e) => e.type === 'EffectFailed' || (e.type === 'EffectDone' && e.result.kind === 'turn'))).toEqual([]);
+    await expect(run.abandon({ why: 'Again.' })).rejects.toThrow(/has ended/);
+  });
+
+  it('Restart records the run it restarts; Continue carries the steps it names and runs the rest', async () => {
+    const seen: EffectInput[] = [];
+    const commit = 'c'.repeat(40);
+    const run = runWith('ct1', { log: new MemLog(), workers: seenBy(seen) });
+    await run.open();
+    await run.start({ plan: twoSteps, ...PIN, workflow: 'main', continues: { run: 'ct0', commit, carry: ['main:a'] } });
+    await run.settled();
+    expect(run.events.find((e) => e.type === 'InstanceCarried')).toMatchObject({ inst: 'main:a', run: 'ct0', commit });
+    expect(run.state.insts.get('main:a')).toMatchObject({ status: 'done', carried: { run: 'ct0', commit } });
+    expect(seen.filter((i) => i.kind === 'turn').map((i) => i.inst)).toEqual(['main:b']);
+    expect(run.state.ended?.result).toBe('success');
+    const again = runWith('rs1', { log: new MemLog(), workers: seenBy([]) });
+    await again.open();
+    await again.start({ plan: twoSteps, ...PIN, workflow: 'main', restartOf: 'ct1' });
+    expect(again.events[0]).toMatchObject({ restartOf: 'ct1' });
+  });
+
+  it('refuses a start that links itself, links twice, or carries a step the plan lacks', async () => {
+    const commit = 'c'.repeat(40);
+    const cases: Array<[Partial<StartRunInput>, RegExp]> = [
+      [{ restartOf: 'x', continues: { run: 'y', commit, carry: ['main:a'] } }, /either restarts another or continues one, not both/],
+      [{ restartOf: 'l1' }, /cannot restart or continue itself/],
+      [{ continues: { run: 'y', commit, carry: ['main:ghost'] } }, /main:ghost is not a step of this run's plan/],
+      [{ continues: { run: 'y', commit, carry: ['other:a'] } }, /other:a is not a step/],
+      [{ continues: { run: 'y', commit, carry: ['main/a:x'] } }, /main\/a:x is not a step/],
+      [{ continues: { run: 'y', commit, carry: ['nonsense'] } }, /nonsense is not a step/],
+    ];
+    for (const [extra, why] of cases) {
+      const run = runWith('l1', { log: new MemLog(), workers: seenBy([]) });
+      await run.open();
+      await expect(run.start({ plan: twoSteps, ...PIN, workflow: 'main', ...extra })).rejects.toThrow(why);
+    }
+  });
+
+  it('the fold faults on a carry the start did not name, and on one carried twice', () => {
+    const commit = 'c'.repeat(40);
+    const go: EngineEventBody = { ...started, continues: { run: 'r0', commit, carry: ['main:a'] } } as EngineEventBody;
+    expect(() => fold(logOf(started, { type: 'InstanceCarried', inst: 'main:a', run: 'r0', commit }))).toThrow(/carries main:a, which the run was not started to carry/);
+    expect(() => fold(logOf(go, { type: 'InstanceCarried', inst: 'main:a', run: 'r9', commit }))).toThrow(/not started to carry from r9/);
+    expect(() => fold(logOf(go, { type: 'InstanceCarried', inst: 'main:a', run: 'r0', commit }, { type: 'InstanceCarried', inst: 'main:a', run: 'r0', commit }))).toThrow(/carries main:a a second time/);
+    expect(() => fold(logOf(go, ready, { type: 'InstanceCarried', inst: 'main:a', run: 'r0', commit }))).toThrow(/carries main:a, which is in the run already/);
+  });
+});
+
+describe('a command with a key is written once (idempotency, P4)', () => {
+  it('the same command again is answered ok and writes nothing; a key another command used is refused', async () => {
+    const run = runWith('k1', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
+    await run.open();
+    const go = { plan: planOf([asking('a')], [['a']]), ...PIN, workflow: 'main', key: 'k-start' };
+    await run.start(go);
+    await run.settled();
+    await run.start(go);
+    expect(run.events.filter((e) => e.type === 'RunStarted')).toHaveLength(1);
+    const item = present([...run.state.items.values()][0], 'a question');
+    await run.answer({ item: item.id, answer: 'Go on.', key: 'k-1' });
+    await run.answer({ item: item.id, answer: 'Go on.', key: 'k-1' });
+    expect(run.events.filter((e) => e.type === 'Answered')).toHaveLength(1);
+    await expect(run.retry({ inst: 'main:a', key: 'k-1' })).rejects.toThrow('The key k-1 was used for Answered, not RetryPressed.');
+    await run.settled();
+    await run.retry({ inst: 'main:a', note: 'Again.', key: 'k-2' });
+    await run.retry({ inst: 'main:a', note: 'Again.', key: 'k-2' });
+    expect(run.events.filter((e) => e.type === 'RetryPressed')).toHaveLength(1);
+    await run.settled();
+    await run.stop({ key: 'k-3' });
+    await run.stop({ key: 'k-3' });
+    await run.resume({ key: 'k-4' });
+    await run.resume({ key: 'k-4' });
+    expect(run.events.filter((e) => e.type === 'Stopped' || e.type === 'Resumed')).toHaveLength(2);
+    await run.settled();
+    await run.abandon({ why: 'Done with it.', key: 'k-5' });
+    await run.abandon({ why: 'Done with it.', key: 'k-5' });
+    expect(run.events.filter((e) => e.type === 'RunEnded')).toHaveLength(1);
+    expect(() => fold(logOf(started, { type: 'Stopped', key: 'x' }, { type: 'Resumed', key: 'x' }))).toThrow(/uses the key x, which was used already/);
+  });
+});

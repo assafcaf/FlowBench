@@ -100,6 +100,9 @@ function scope(s: RunState, sc: ScopeState): Ev[] | undefined {
 }
 
 function ready(s: RunState, id: InstanceId, line?: string): Ev {
+  // a step done in the run this one continues is carried, once (a loop that resets it runs it for real)
+  const c = s.continues;
+  if (c?.carry.has(id) && !s.carried.has(id)) return { type: 'InstanceCarried', inst: id, run: c.run, commit: c.commit };
   return { type: 'InstanceReady', inst: id, attempt: (s.attempts.get(id) ?? 0) + 1, ...(line !== undefined ? { line } : {}) };
 }
 

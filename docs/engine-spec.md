@@ -106,14 +106,17 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 
 | Command | Allowed when | Events |
 |---|---|---|
-| `start` | the run has not started | `RunStarted` |
+| `start` | the run has not started; a restart (`restartOf`) or a continuation (`continues`), not both, never of itself, carrying only steps the plan has | `RunStarted`; later `InstanceCarried` for each carried step the scheduler reaches |
 | `answer` | the item is open; a gate's answer is one of its answers; a comment is given where required | `Answered` |
 | `retry` | the instance is halted | `RetryPressed` (+ `LoopWentBack` count 1 for a loop out of tries) |
 | `message` | the instance is working and has a worker that takes words | `Messaged`, written **before** the worker gets the words; `MessageNotTaken` when it could not take them (then refused) |
 | `stop` | the run is running | `Stopped` (open permissions expire) |
 | `resume` | the run is stopped | `Resumed` |
+| `abandon` | the run has started and not ended | `RunEnded` result `abandoned`, with `why` and `by`; work in flight is told to stop |
 
 Each command that acts on the run's work (`answer`, `retry`, `message`) also needs a run that has started, and that hasn't ended or faulted.
+
+**Keys.** Every command takes an optional idempotency `key`, recorded on the event it writes. The same command again with a key already in the log is answered ok and writes nothing; a key another command used is refused as a `conflict` (ADR-0014).
 
 **Faults.** One pump takes at most `MAX_ACTIONS` actions plus `ACTIONS_PER_UNIT` per instance and scope the run holds (bound B1): the bound grows with the run, so it measures the scheduler, not the size of the input. If the scheduler hasn't come to rest by then, the engine records `RunFaulted` with the last action, closes the run and throws an `EngineFault`. Nothing moves a faulted run on; opened again, it refuses every command. A value that the proven plan or the fold guarantees, but is missing, is also an `EngineFault` (`must()`), never a guess.
 

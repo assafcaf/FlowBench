@@ -20,16 +20,16 @@ Each file here records one decision: its context, what was decided, what follows
 | [0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md](0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md) | The engine's local log store is SQLite through better-sqlite3, behind the LogStore contract | Accepted |
 | [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
 | [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
+| [0013-an-agent-asks-only-through-a-declared-question-file.md](0013-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
+| [0014-abandon-restart-and-continue-are-engine-commands.md](0014-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
+| [0015-join-first-cancels-what-began.md](0015-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
 
 ## Decisions to write next
 
 The independent design review (PR #85, gap G7) found decisions the code already makes that have no ADR yet. Each one is written by the piece that owns it:
 
-- How the engine reads that an agent asks the person (assumption E3).
 - Where a run's files live, and how a nested workflow's item reaches its agent.
-- Abandon, Restart and Continue: what each does to a run and its log.
 - Messages to an agent while it works.
 - The worker contract: what a worker may do, and how it answers.
 - Identity: run, step, copy and attempt ids.
 - How the Registry handles two writers of one workflow.
-- What `join: first` does to the work still running.

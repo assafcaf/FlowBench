@@ -36,6 +36,8 @@ export interface InstState {
   id: InstanceId;
   status: Status;
   attempt: number;
+  /** Done in the run this one continues, not here (F6): where its work is. */
+  carried?: { run: string; commit: string };
   /** The item or copy line it runs for. */
   line?: string;
   /** Holds a place in its group (items of a step, copies of a block). */
@@ -152,7 +154,15 @@ export interface RunState {
   stopped: boolean;
   /** The engine broke one of its own rules: what it found. The run moves no further. */
   faulted?: string;
-  ended?: { result: string; notice: string };
+  ended?: { result: string; notice: string; by?: string; why?: string };
+  /** The run this one restarts, if any (F6). */
+  restartOf?: string;
+  /** The run this one goes on from (F6): its steps in `carry` are recorded as carried, not run. */
+  continues?: { run: string; commit: string; carry: ReadonlySet<InstanceId> };
+  /** Steps carried so far: one carried and then reset by a loop runs for real. */
+  carried: Set<InstanceId>;
+  /** Idempotency keys of the commands in the log, with the event each wrote. */
+  keys: Map<string, EngineEventBody['type']>;
   /** The root's end, waiting for what the repository holds (the `work` effect). */
   rootEnd?: string;
 }
@@ -185,6 +195,8 @@ export function emptyState(): RunState {
     inScope: new Map(),
     kids: new Map(),
     stopped: false,
+    carried: new Set(),
+    keys: new Map(),
   };
 }
 
@@ -331,6 +343,11 @@ export function apply(s: RunState, e: EngineEvent): RunState {
   if (b.type !== 'RunStarted' && !s.runId) broken(s, e, 'comes before the run started');
   if (e.seq !== s.seq + 1) broken(s, e, `follows seq ${String(s.seq)}`);
   s.seq = e.seq;
+  // a command's idempotency key is used once (the runtime answers a repeat without writing)
+  if ('key' in b && b.key !== undefined) {
+    if (s.keys.has(b.key)) broken(s, e, `uses the key ${b.key}, which was used already`);
+    s.keys.set(b.key, b.type);
+  }
   switch (b.type) {
     case 'RunStarted': {
       if (s.runId) broken(s, e, 'starts a run that has started');
@@ -346,7 +363,19 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       s.inputs = { ...b.inputs };
       s.params = { ...b.params };
       s.secrets = { ...b.secrets };
+      if (b.restartOf !== undefined) s.restartOf = b.restartOf;
+      if (b.continues) s.continues = { run: b.continues.run, commit: b.continues.commit, carry: new Set(b.continues.carry) };
       putScope(s, { id: b.workflow, workflow: b.workflow });
+      break;
+    }
+    case 'InstanceCarried': {
+      scopeOpen(s, e, b.inst);
+      const c = s.continues;
+      if (!c || !c.carry.has(b.inst) || c.run !== b.run || c.commit !== b.commit) broken(s, e, `carries ${b.inst}, which the run was not started to carry from ${b.run}`);
+      if (s.carried.has(b.inst)) broken(s, e, `carries ${b.inst} a second time`);
+      if (s.insts.has(b.inst)) broken(s, e, `carries ${b.inst}, which is in the run already`);
+      s.carried.add(b.inst);
+      putInst(s, { ...fresh(b.inst, s.attempts.get(b.inst) ?? 0, 'done'), carried: { run: b.run, commit: b.commit } });
       break;
     }
     case 'ScopeOpened':
@@ -666,7 +695,15 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     }
     case 'RunEnded':
       if (s.ended) broken(s, e, 'ends a run that has ended');
-      s.ended = { result: b.result, notice: b.notice };
+      s.ended = { result: b.result, notice: b.notice, ...(b.by !== undefined ? { by: b.by } : {}), ...(b.why !== undefined ? { why: b.why } : {}) };
+      // a run given up gives up what is in flight: the runtime tells each worker to stop (F6)
+      for (const ef of s.effects.values()) {
+        if (ef.result || ef.error || ef.abandoned) continue;
+        ef.abandoned = true;
+        expire(s, ef.id);
+        const st = ef.inst ? s.insts.get(ef.inst) : undefined;
+        if (st?.effect === ef.id) delete st.effect;
+      }
       break;
     case 'RunFaulted':
       s.faulted = b.why;

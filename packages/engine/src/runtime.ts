@@ -9,7 +9,7 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Answer, ContractError, ENGINE_CONTRACT, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { Abandon, Answer, ContractError, Resume, Stop, ENGINE_CONTRACT, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
 import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
@@ -147,11 +147,15 @@ export class Run {
   }
 
   private async startNow(cmd: Omit<StartRunInput, 'runId'>): Promise<void> {
-    if (this.state.runId) refuse('conflict', `Run ${this.runId} has already started.`);
+    if (this.state.runId) {
+      if (this.repeat(cmd.key, 'RunStarted')) return;
+      refuse('conflict', `Run ${this.runId} has already started.`);
+    }
     const c = proven(check(StartRun, { ...cmd, runId: this.runId }));
     // the parsed plan is the run's own copy: a caller that changes its object later changes nothing here
     const plan = proven(checkRunPlan(c.plan, c.workflow));
     pinsHold(plan, c);
+    linksHold(plan, c, this.runId);
     await this.commit([
       {
         type: 'RunStarted',
@@ -168,6 +172,9 @@ export class Run {
         inputs: c.inputs,
         params: c.params,
         secrets: c.secrets,
+        ...(c.restartOf !== undefined ? { restartOf: c.restartOf } : {}),
+        ...(c.continues ? { continues: { run: c.continues.run, commit: c.continues.commit, carry: [...c.continues.carry] } } : {}),
+        ...(c.key !== undefined ? { key: c.key } : {}),
       },
     ]);
     await this.pumpNow();
@@ -178,14 +185,15 @@ export class Run {
   }
 
   private async answerNow(cmd: Answer & { by?: string }): Promise<void> {
-    const c = proven(check(Answer, { item: cmd.item, answer: cmd.answer, ...(cmd.comment !== undefined ? { comment: cmd.comment } : {}) }));
+    const c = proven(check(Answer, { item: cmd.item, answer: cmd.answer, ...(cmd.comment !== undefined ? { comment: cmd.comment } : {}), ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
+    if (this.repeat(c.key, 'Answered')) return;
     this.running_();
     const it = this.state.items.get(c.item);
     if (!it) return refuse('not_found', `Nothing asks ${c.item}.`);
     if (it.answered) refuse('conflict', 'This was answered already.');
     if (it.kind !== 'question' && !it.answers.includes(c.answer)) refuse('invalid', `"${c.answer}" is not an answer here: ${it.answers.join(', ')}.`);
     if (it.commentOn.includes(c.answer) && !c.comment?.trim()) refuse('invalid', `"${c.answer}" needs a comment.`);
-    await this.commit([{ type: 'Answered', item: c.item, answer: c.answer, ...(c.comment !== undefined ? { comment: c.comment } : {}), ...(cmd.by ? { by: cmd.by } : {}) }]);
+    await this.commit([{ type: 'Answered', item: c.item, answer: c.answer, ...(c.comment !== undefined ? { comment: c.comment } : {}), ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
     const back = this.asks.get(c.item);
     this.asks.delete(c.item);
     back?.(c.answer);
@@ -199,11 +207,12 @@ export class Run {
 
   private async retryNow(cmd: Retry): Promise<void> {
     const c = proven(check(Retry, cmd));
+    if (this.repeat(c.key, 'RetryPressed')) return;
     this.running_();
     const st = this.state.insts.get(c.inst);
     if (!st) return refuse('not_found', `No step ${c.inst} in this run.`);
     if (st.status !== 'halted') refuse('conflict', 'Only a halted step can be retried.');
-    const evs: EngineEventBody[] = [{ type: 'RetryPressed', inst: c.inst, ...(c.note !== undefined ? { note: c.note } : {}) }];
+    const evs: EngineEventBody[] = [{ type: 'RetryPressed', inst: c.inst, ...(c.note !== undefined ? { note: c.note } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }];
     const lk = st.halt?.loop;
     if (lk !== undefined) {
       const p = parseInst(c.inst);
@@ -221,13 +230,14 @@ export class Run {
   /** The person's words to an agent while it works. */
   message(cmd: Message & { by?: string }): Promise<void> {
     return this.serial(async () => {
-      const c = proven(check(Message, { inst: cmd.inst, text: cmd.text }));
+      const c = proven(check(Message, { inst: cmd.inst, text: cmd.text, ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
+      if (this.repeat(c.key, 'Messaged')) return;
       this.running_();
       const take = this.steer.get(c.inst);
       const notNow = 'It is not working now; your words can go with an answer or a Retry.';
       if (!take || this.state.insts.get(c.inst)?.status !== 'working') return refuse('conflict', notNow);
       // recorded first, then handed over (finding F12): the agent never acts on words the log lacks
-      await this.commit([{ type: 'Messaged', inst: c.inst, text: c.text, ...(cmd.by ? { by: cmd.by } : {}) }]);
+      await this.commit([{ type: 'Messaged', inst: c.inst, text: c.text, ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
       let taken: boolean;
       try {
         taken = take(c.text);
@@ -242,26 +252,56 @@ export class Run {
     });
   }
 
-  stop(): Promise<void> {
-    return this.serial(() => this.stopNow());
+  stop(cmd: Stop = {}): Promise<void> {
+    return this.serial(() => this.stopNow(cmd));
   }
 
-  private async stopNow(): Promise<void> {
+  private async stopNow(cmd: Stop): Promise<void> {
+    const c = proven(check(Stop, cmd));
+    if (this.repeat(c.key, 'Stopped')) return;
     if (!this.state.runId || this.state.ended || this.state.faulted) refuse('conflict', 'The run is not running.');
     if (this.state.stopped) return;
-    await this.commit([{ type: 'Stopped' }]);
+    await this.commit([{ type: 'Stopped', ...(c.key !== undefined ? { key: c.key } : {}) }]);
     for (const c of this.running.values()) c.abort();
     this.dropAsks();
   }
 
-  resume(): Promise<void> {
-    return this.serial(() => this.resumeNow());
+  resume(cmd: Resume = {}): Promise<void> {
+    return this.serial(() => this.resumeNow(cmd));
   }
 
-  private async resumeNow(): Promise<void> {
+  private async resumeNow(cmd: Resume): Promise<void> {
+    const c = proven(check(Resume, cmd));
+    if (this.repeat(c.key, 'Resumed')) return;
     if (!this.state.stopped) refuse('conflict', 'The run is not stopped.');
-    await this.commit([{ type: 'Resumed' }]);
+    await this.commit([{ type: 'Resumed', ...(c.key !== undefined ? { key: c.key } : {}) }]);
     await this.pumpNow();
+  }
+
+  /** The person gives the run up (F6): it ends `abandoned`, saying why and who; what is in flight is told to stop. */
+  abandon(cmd: Abandon & { by?: string }): Promise<void> {
+    return this.serial(async () => {
+      const c = proven(check(Abandon, { why: cmd.why, ...(cmd.key !== undefined ? { key: cmd.key } : {}) }));
+      if (this.repeat(c.key, 'RunEnded')) return;
+      if (!this.state.runId) refuse('conflict', 'The run has not started.');
+      if (this.state.ended) refuse('conflict', 'The run has ended.');
+      await this.commit([{ type: 'RunEnded', result: 'abandoned', notice: `The run was given up: ${c.why}`, why: c.why, ...(cmd.by ? { by: cmd.by } : {}), ...(c.key !== undefined ? { key: c.key } : {}) }]);
+      for (const ctl of this.running.values()) ctl.abort();
+      this.dropAsks();
+    });
+  }
+
+  /**
+   * A command whose idempotency key is in the log already: the same command again is answered ok
+   * and writes nothing; a key another command used is refused (P4: a client retrying after a lost
+   * answer gets the first answer, never a second write).
+   */
+  private repeat(key: string | undefined, type: EngineEventBody['type']): boolean {
+    if (key === undefined) return false;
+    const was = this.state.keys.get(key);
+    if (was === undefined) return false;
+    if (was !== type) refuse('conflict', `The key ${key} was used for ${was}, not ${type}.`);
+    return true;
   }
 
   /** A command that acts on the run's work needs a run that has started and not ended or faulted. */
@@ -513,6 +553,31 @@ function pinsHold(plan: RunPlanContract, c: StartRun): void {
     if (name in c.params) refuse('invalid', `${name} is given both as a plain value and as a secret.`);
     if (!params.some((p) => p.name === name && p.secret)) refuse('invalid', `${name} is a secret, and the workflow lets no secret reach a brief as ${name}.`);
   }
+}
+
+/** A restart or a continuation names another run; a continuation carries only steps the plan has (F6). */
+function linksHold(plan: RunPlanContract, c: StartRun, runId: string): void {
+  if (c.restartOf !== undefined && c.continues) refuse('invalid', 'A run either restarts another or continues one, not both.');
+  if (c.restartOf === runId || c.continues?.run === runId) refuse('invalid', 'A run cannot restart or continue itself.');
+  for (const id of c.continues?.carry ?? []) if (!stepOfInst(plan, c.workflow, id)) refuse('invalid', `${id} is not a step of this run's plan, so it cannot be carried.`);
+}
+
+/** Whether an instance id names a step of the plan, through the nested blocks its scope runs in. */
+function stepOfInst(plan: RunPlanContract, root: string, id: string): boolean {
+  let p;
+  try {
+    p = parseInst(id);
+  } catch {
+    return false;
+  }
+  const [head, ...path] = p.scope.split('/');
+  if (head !== root) return false;
+  let wf = plan.workflows[root];
+  for (const seg of path) {
+    const step = wf?.steps[seg.replace(/#\d+$/, '')];
+    wf = step?.kind === 'workflow' ? plan.workflows[step.workflow] : undefined;
+  }
+  return wf?.steps[p.step] !== undefined;
 }
 
 function loopsOf(step: PlanStep): Array<Extract<PlanRoute, { loop: unknown }>['loop']> {

@@ -96,6 +96,7 @@ A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`,
 | I7 | The run's state equals the fold of its log, so a crash and a replay agree. |
 | I8 | Every effect in flight has a worker, so nothing waits silently. |
 | I9 | What waits on the person, or is halted, moves only when the person acts, or when a loop or jump resets it. |
+| I10 | A turn that continues a session names it (the session id comes from the log, never from memory). |
 | Termination | With nothing in flight, nothing asked and nothing halted, the run has ended. Anything else is "stuck" and fails. |
 
 The simulator drives real fixtures (`fixtures/pad-like`, `examples/dogfood/*`) and generated plans (`test/gen.ts`). Generated plans cover agents per item and in worktrees, checks and gates with loops that halt or jump, scripts, and nested workflows in place or as copies (with `join: first` and gather). The fake workers and the fake person answer in a random order. The simulator also presses Stop, Resume and Retry, and crashes the engine. Every choice comes from one seed, so a failure replays exactly.

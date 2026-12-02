@@ -48,7 +48,7 @@ async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, 
       switch (i.kind) {
         case 'turn':
           for (const p of i.outputs) files.set(p, ++v);
-          return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: hashes(i.outputs) };
+          return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: i.session ?? `s-${i.inst}`, hashes: hashes(i.outputs) };
         case 'snapshot':
           return { kind: 'snapshot', hashes: hashes(i.paths) };
         case 'list':
@@ -120,7 +120,7 @@ describe('engine', () => {
     const d = await drive(planOf([agent('a')], [['a']]), (i) => {
       if (i.kind === 'turn' && first) {
         first = false;
-        return { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', hashes: { 'out/a-1.md': null } };
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', session: 's1', hashes: { 'out/a-1.md': null } };
       }
       return undefined;
     });
@@ -130,7 +130,7 @@ describe('engine', () => {
     await d.settle();
     const turns = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
     if (!turns[1]) throw new Error(d.run.events.map((e) => JSON.stringify(e).slice(0, 160)).join('\n'));
-    expect(turns[1]).toMatchObject({ fresh: false, say: 'The first one.' });
+    expect(turns[1]).toMatchObject({ fresh: false, say: 'The first one.', session: 's1' });
     expect(d.run.state.ended).toBeDefined();
   });
 

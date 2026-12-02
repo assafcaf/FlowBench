@@ -93,10 +93,10 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
       case 'turn': {
         const x = r();
         if (x < trouble * 0.1) return { kind: 'turn', stopReason: 'max_tokens', last: '', hashes: hashes(input.outputs) };
-        if (x < trouble * 0.5) return { kind: 'turn', stopReason: 'end_turn', last: 'Which way should I go?', hashes: hashes(input.outputs) };
-        if (x < trouble) return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: hashes(input.outputs) };
+        if (x < trouble * 0.5) return { kind: 'turn', stopReason: 'end_turn', last: 'Which way should I go?', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
+        if (x < trouble) return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
         for (const p of input.outputs) files.set(p, ++version);
-        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: hashes(input.outputs), tokens: { input: 10, output: 5 } };
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: input.session ?? `s-${input.inst}-${version}`, hashes: hashes(input.outputs), tokens: { input: 10, output: 5 } };
       }
       case 'check':
         return { kind: 'check', passed: r() > trouble, output: 'check output' };
@@ -231,6 +231,8 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
           }
     }
     if (e.type === 'EffectRequested') {
+      // a turn told something goes into the session it was in
+      if (e.input.kind === 'turn' && !e.input.fresh && !e.input.session) fail(`I10: ${e.inst} continued with no session`);
       if (asked.has(e.id)) fail(`I4: effect ${e.id} asked twice`);
       asked.add(e.id);
     }

@@ -43,7 +43,8 @@ export interface InstState {
   last?: EffectResult;
   error?: string;
   // agent steps
-  session?: boolean;
+  /** The agent session it works in (from its last turn); absent: the next turn starts a new one. */
+  session?: string;
   cwd?: string;
   branch?: string;
   committed?: boolean;
@@ -254,7 +255,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (b.input.kind === 'script') st.tries = b.input.try;
         if (b.input.kind === 'turn') {
           // what the turn answers is judged afresh: its outputs, then each check
-          if (b.input.fresh) st.session = false;
+          if (b.input.fresh) delete st.session;
           delete st.say;
           delete st.note;
           delete st.turn;
@@ -282,7 +283,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       }
       if (r.kind === 'snapshot') st.baseline = { ...r.hashes };
       if (r.kind === 'turn') {
-        st.session = true;
+        if (r.session) st.session = r.session;
+        else delete st.session;
         st.turn = r;
       }
       if (r.kind === 'list') st.lines = r.lines;
@@ -393,7 +395,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (b.note !== undefined) st.note = b.note;
       // continued in its session when there is something to tell it; otherwise it starts afresh
       if (!(st.session && b.note)) {
-        st.session = false;
+        delete st.session;
         delete st.cwd;
         delete st.baseline;
         delete st.turn;
@@ -430,7 +432,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         if (!st || st.effect !== ef.id) continue;
         delete st.effect;
         st.phase = ef.input.kind === 'turn' ? 'resumed' : `${ef.input.kind}:again`;
-        if (ef.input.kind === 'turn') st.session = false;
+        if (ef.input.kind === 'turn') delete st.session;
       }
       break;
     }

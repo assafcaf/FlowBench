@@ -52,8 +52,8 @@ export type EffectInput =
   | { kind: 'worktree'; inst: InstanceId }
   /** The outputs as they are now (content hashes, null = missing), where the instance works. */
   | { kind: 'snapshot'; inst: InstanceId; paths: string[]; cwd?: string }
-  /** One agent turn: a new session from `prompt`, or the same session told `say`. */
-  | { kind: 'turn'; inst: InstanceId; agent: string; step: string; fresh: boolean; prompt: string; say?: string; item?: string; needs?: string[]; outputs: string[]; cwd?: string }
+  /** One agent turn: a new session from `prompt`, or the session `session` told `say`. */
+  | { kind: 'turn'; inst: InstanceId; agent: string; step: string; fresh: boolean; prompt: string; say?: string; session?: string; item?: string; needs?: string[]; outputs: string[]; cwd?: string }
   /** A check that proves an agent's outputs, run where it worked. */
   | { kind: 'check'; inst: InstanceId; name: string; script: string; args: string[]; cwd?: string }
   /** A script or check step. */
@@ -77,7 +77,7 @@ export type EffectResult =
   | { kind: 'commit' }
   | { kind: 'worktree'; dir: string; branch: string }
   | { kind: 'snapshot'; hashes: Record<string, string | null> }
-  | { kind: 'turn'; stopReason: string; last: string; error?: string; hashes: Record<string, string | null>; tokens?: { input: number; output: number } }
+  | { kind: 'turn'; stopReason: string; last: string; session?: string; error?: string; hashes: Record<string, string | null>; tokens?: { input: number; output: number } }
   | { kind: 'check'; passed: boolean; output: string }
   | { kind: 'script'; passed: boolean; output: string; report?: string }
   | { kind: 'list'; lines: string[] | null }

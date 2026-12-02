@@ -316,7 +316,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         step: p.name,
         fresh,
         prompt,
-        ...(!fresh && say !== undefined ? { say } : {}),
+        ...(!fresh && say !== undefined ? { say, session: st.session! } : {}),
         ...(item !== undefined ? { item } : {}),
         ...(p.needs?.length ? { needs: p.needs.map(String) } : {}),
         outputs,

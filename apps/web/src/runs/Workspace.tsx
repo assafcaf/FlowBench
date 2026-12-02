@@ -616,7 +616,9 @@ function ScriptView({ scope, step, now }: { scope: Scope; step: Step; now: numbe
   const lane = [...(scope.run.lanes ?? [])].reverse().find((l) => l.kind === 'script' && l.key === own);
   const [text, setText] = useState<string | undefined>();
   const running = lane?.state === 'running';
-  const path = `.work/runs/${scope.run.runId}/output/${lane?.key ?? own}.log`;
+  // a copy's files are in its own folder (docs/runs-copies.md), never the run's
+  const copy = scope.copies ? `copies/${scope.copies.copy.id}/` : '';
+  const path = `.work/runs/${scope.run.runId}/${copy}output/${lane?.key ?? own}.log`;
   useEffect(() => {
     let live = true;
     const read = () =>

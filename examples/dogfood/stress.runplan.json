@@ -1,0 +1,234 @@
+{
+  "format": "flowbench.runplan/v1",
+  "workflows": {
+    "main": {
+      "id": "main",
+      "name": "Stress",
+      "stages": [
+        [
+          "start"
+        ],
+        [
+          "ask"
+        ],
+        [
+          "plan"
+        ],
+        [
+          "write"
+        ],
+        [
+          "check-notes"
+        ],
+        [
+          "review"
+        ],
+        [
+          "ok"
+        ],
+        [
+          "done"
+        ]
+      ],
+      "steps": {
+        "start": {
+          "id": "start",
+          "key": "main.start",
+          "name": "Start",
+          "kind": "trigger"
+        },
+        "ask": {
+          "id": "ask",
+          "key": "main.ask",
+          "name": "Ask which fruit",
+          "kind": "agent",
+          "agent": "asker",
+          "me": "ask",
+          "canAsk": true,
+          "worktree": false,
+          "commit": false,
+          "brief": {
+            "text": "Ask the person which fruit the notes should be about: apple, banana or cherry. Wait for the answer, then write it down with one sentence on why it suits the request.\n\nReads:\n- request (request: what the person asked for): `.work/runs/{run}/request.md`\n\nWrites:\n- choice (choice: the fruit the person chose and why): `.work/runs/{run}/choice.md`",
+            "outputs": [
+              ".work/runs/{run}/choice.md"
+            ],
+            "checks": [],
+            "params": []
+          },
+          "talksTo": []
+        },
+        "plan": {
+          "id": "plan",
+          "key": "main.plan",
+          "name": "Plan notes",
+          "kind": "agent",
+          "agent": "planner",
+          "me": "plan",
+          "canAsk": false,
+          "worktree": false,
+          "commit": true,
+          "brief": {
+            "text": "Write two tasks, each one note about a different side of the chosen fruit, each in its own file under `{param:fruit_dir}/`. If the writers should know something the tasks do not say, leave them a note.\n\nReads:\n- choice (choice: the fruit the person chose and why): `.work/runs/{run}/choice.md`\n\nWrites:\n- tasks (task-list: one line per note: `- T<n>: <topic> (file: <path>)`): `.work/runs/{run}/tasks.md`; one item per line matching `^- T[0-9]+:`\n- note (note: a remark from the planner to the writers): `.work/runs/{run}/notes/plan.md`; only when there is something to say",
+            "outputs": [
+              ".work/runs/{run}/tasks.md"
+            ],
+            "checks": [
+              {
+                "name": "list-lint",
+                "script": "list-lint",
+                "args": [
+                  ".work/runs/{run}/tasks.md"
+                ]
+              }
+            ],
+            "params": [
+              {
+                "name": "fruit_dir"
+              }
+            ]
+          },
+          "talksTo": []
+        },
+        "write": {
+          "id": "write",
+          "key": "main.write",
+          "name": "Write note",
+          "kind": "agent",
+          "agent": "writer",
+          "me": "write-<n>",
+          "canAsk": false,
+          "worktree": true,
+          "commit": true,
+          "items": {
+            "list": ".work/runs/{run}/tasks.md",
+            "match": "^- T[0-9]+:",
+            "max": 2,
+            "first": false
+          },
+          "brief": {
+            "text": "Write the one note your task names, three sentences, in the file it names. Then write the diff of what you added as your change.\n\nReads:\n- notes (note: a remark from the planner to the writers), if there: `.work/runs/{run}/notes/plan.md`\n\nWrites:\n- change (diff: the note one writer added): `.work/runs/{run}/changes/{item}.diff`\n\nDone when:\n- The note exists and is not empty",
+            "outputs": [
+              ".work/runs/{run}/changes/{item}.diff"
+            ],
+            "checks": [
+              {
+                "name": "no-todo",
+                "script": "no-todo",
+                "args": []
+              }
+            ],
+            "params": []
+          },
+          "startedBy": "plan",
+          "talksTo": []
+        },
+        "check-notes": {
+          "id": "check-notes",
+          "key": "main.check-notes",
+          "name": "Notes there?",
+          "kind": "check",
+          "script": "notes-check",
+          "args": [
+            ".work/runs/{run}/reports/check-notes-{attempt}.md"
+          ],
+          "tries": [
+            "reports/check-notes-{attempt}.md"
+          ],
+          "pass": {
+            "go": {
+              "skip": []
+            }
+          },
+          "fail": {
+            "loop": {
+              "key": "main.c7",
+              "max": 2,
+              "resets": [
+                "main.write",
+                "main.check-notes"
+              ],
+              "to": "write",
+              "exhausted": "halt"
+            }
+          },
+          "failReport": "reports/check-notes-{attempt}.md"
+        },
+        "review": {
+          "id": "review",
+          "key": "main.review",
+          "name": "Review notes",
+          "kind": "agent",
+          "agent": "reviewer",
+          "me": "review",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "brief": {
+            "text": "Read every note under `{param:fruit_dir}/` and write a short review: one line per note, good or not and why.\n\nReads:\n- change (diff: the note one writer added): `.work/runs/{run}/changes/*.diff` (one per item)\n\nWrites:\n- review (review: the review of all notes): `.work/runs/{run}/review.md`",
+            "outputs": [
+              ".work/runs/{run}/review.md"
+            ],
+            "checks": [],
+            "params": [
+              {
+                "name": "fruit_dir"
+              }
+            ]
+          },
+          "talksTo": []
+        },
+        "ok": {
+          "id": "ok",
+          "key": "main.ok",
+          "name": "Approve review",
+          "kind": "gate",
+          "question": "Is this review good enough?",
+          "answers": [
+            "approve",
+            "reject"
+          ],
+          "commentOn": [
+            "reject"
+          ],
+          "show": [
+            ".work/runs/{run}/review.md"
+          ],
+          "routes": {
+            "approve": {
+              "go": {
+                "skip": []
+              }
+            },
+            "reject": {
+              "loop": {
+                "key": "main.c10",
+                "max": 2,
+                "resets": [
+                  "main.review",
+                  "main.ok"
+                ],
+                "to": "review",
+                "exhausted": "halt"
+              }
+            }
+          }
+        },
+        "done": {
+          "id": "done",
+          "key": "main.done",
+          "name": "Done",
+          "kind": "end",
+          "result": "success"
+        }
+      },
+      "isRoot": true
+    }
+  },
+  "entries": [
+    {
+      "command": "stress",
+      "workflow": "main",
+      "trigger": "start"
+    }
+  ]
+}

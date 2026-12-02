@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ContractError, ENGINE_CONTRACT, EngineCommands, check, parseVersion, welcome } from '../src/index.js';
+import { EMPTY_PLAN, ContractError, ENGINE_CONTRACT, EngineCommands, check, parseVersion, welcome } from '../src/index.js';
 
 describe('handshake', () => {
   const hello = (contract: string, service = 'engine') => ({ service, contract, client: 'web', capabilities: [] });
@@ -33,11 +33,12 @@ describe('errors and checks at the boundary', () => {
   });
 
   it('fills defaults on a valid start', () => {
-    const r = check(EngineCommands.start, { runId: 'r1', plan: {}, versionHash: 'h', workflow: 'main' });
+    const r = check(EngineCommands.start, { runId: 'r1', plan: EMPTY_PLAN, versionHash: 'h', workflow: 'main' });
     expect(r.ok && r.value.inputs).toEqual({});
   });
 
   it('carries a thrown error out in the one shape', () => {
     expect(JSON.parse(JSON.stringify(new ContractError('conflict', 'Answered already.')))).toEqual({ code: 'conflict', message: 'Answered already.', retryable: true });
+    expect(new ContractError('invalid', 'Bad.', { field: 'x' }).toJSON()).toEqual({ code: 'invalid', message: 'Bad.', retryable: false, details: { field: 'x' } });
   });
 });

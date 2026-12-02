@@ -1,30 +1,10 @@
 /** What the engine does, case by case: each test names the rule it holds (docs/engine-spec.md). */
 import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
-import type { PlanAgent, PlanStep, PlanWf, RunPlan } from '@flowbench/core';
+import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { Run, fold } from '../src/index.js';
-import { MemLog } from './sim.js';
-
-const agent = (id: string, extra: Partial<PlanAgent> = {}): PlanAgent => ({
-  id,
-  key: `main.${id}`,
-  name: id,
-  kind: 'agent',
-  agent: `a-${id}`,
-  me: id,
-  canAsk: false,
-  worktree: false,
-  commit: false,
-  brief: { text: `Do ${id}.`, outputs: [`out/${id}-{item}.md`], checks: [], params: [] },
-  talksTo: [],
-  ...extra,
-});
-
-function planOf(steps: PlanStep[], stages: string[][], more: Record<string, PlanWf> = {}): RunPlan {
-  const all: Record<string, PlanStep> = { start: { id: 'start', key: 'main.start', name: 'Start', kind: 'trigger' }, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'success' } };
-  for (const s of steps) all[s.id] = s;
-  return { format: 'flowbench.runplan/v1', workflows: { main: { id: 'main', name: 'Main', stages: [['start'], ...stages, ['end']], steps: all, isRoot: true }, ...more }, entries: [{ command: 'go', workflow: 'main', trigger: 'start' }] };
-}
+import { fold, type Run } from '../src/index.js';
+import { MemLog, plainResult, present, runWith } from './support.js';
+import { agent, planOf } from './plans.js';
 
 /** A run whose workers answer at once, from `answer` (default: every output written, every check and script passes). */
 async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, number>) => EffectResult | undefined = () => undefined) {
@@ -67,30 +47,22 @@ async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, 
           return { kind: 'gather', ok: true };
         case 'work':
           return { kind: 'work', dirty: 0 };
-        default:
-          return { kind: i.kind } as EffectResult;
+        case 'commit':
+        case 'files':
+          return plainResult(i);
       }
     },
   };
   const log = new MemLog();
-  const run = new Run('r1', { log, workers });
+  const run = runWith('r1', { log, workers });
   await run.open();
   await run.start({ plan, versionHash: 'h', workflow: 'main' });
   await settle(run);
   return { run, log, seen, most: () => most, settle: () => settle(run) };
 }
 
-async function settle(run: Run) {
-  // until nothing changes for a while (a worker may wait on the person meanwhile)
-  let seen = -1;
-  for (let quiet = 0; quiet < 5; ) {
-    // mostly setImmediate: Windows timers tick every 15 ms; a real wait only once things look quiet
-    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
-    if (quiet) await new Promise((r) => setTimeout(r, 8));
-    await run.pump().catch(() => undefined);
-    quiet = run.state.seq === seen ? quiet + 1 : 0;
-    seen = run.state.seq;
-  }
+async function settle(run: Run): Promise<void> {
+  await run.settled();
 }
 
 const types = (evs: readonly EngineEvent[]) => evs.map((e) => e.type);
@@ -117,7 +89,7 @@ describe('engine', () => {
     );
     const turns = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
     expect(turns).toHaveLength(3);
-    expect(turns[1]!.say).toBe('line 3 is wrong');
+    expect(present(turns[1], 'a second turn').say).toBe('line 3 is wrong');
     expect(d.run.state.insts.get('main:a')?.status).toBe('halted');
   });
 
@@ -130,7 +102,7 @@ describe('engine', () => {
       }
       return undefined;
     });
-    const item = [...d.run.state.items.values()][0]!;
+    const item = present([...d.run.state.items.values()][0], 'a question');
     expect(item.question).toBe('Which file?');
     await d.run.answer({ item: item.id, answer: 'reply', comment: 'The first one.' });
     await d.settle();
@@ -138,6 +110,27 @@ describe('engine', () => {
     if (!turns[1]) throw new Error(d.run.events.map((e) => JSON.stringify(e).slice(0, 160)).join('\n'));
     expect(turns[1]).toMatchObject({ fresh: false, say: 'The first one.', session: 's1' });
     expect(d.run.state.ended).toBeDefined();
+  });
+
+  it('counts a missing output as the same cause however the agent words its question, and halts on the policy (E2, E6; test suite S07)', async () => {
+    let n = 0;
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => {
+      if (i.kind !== 'turn') return undefined;
+      n++;
+      return { kind: 'turn', stopReason: 'end_turn', last: `I could not write it (${String(n)}). Which file did you mean?`, session: 's1', hashes: { 'out/a-1.md': null } };
+    });
+    for (let asked = 0; asked < 10; asked++) {
+      const open = [...d.run.state.items.values()].find((x) => !x.answered);
+      if (!open) break;
+      await d.run.answer({ item: open.id, answer: 'reply', comment: 'The one in out/.' });
+      await d.settle();
+    }
+    // sameAsks 3: the person is asked twice; the third ending the same way halts
+    expect(d.run.state.items.size).toBe(2);
+    expect(n).toBe(3);
+    const a = d.run.state.insts.get('main:a');
+    expect(a?.status).toBe('halted');
+    expect(a?.halt?.why).toMatch(/ended 3 times without writing a-1\.md/);
   });
 
   it('a gate that rejects goes back through its loop with the comment, then halts when out of tries; Retry gives one more', async () => {
@@ -149,12 +142,12 @@ describe('engine', () => {
       [['a'], ['g']],
     );
     const d = await drive(plan);
-    const ask = () => [...d.run.state.items.values()].find((x) => !x.answered)!;
+    const ask = () => present([...d.run.state.items.values()].find((x) => !x.answered), 'an open question');
     await expect(d.run.answer({ item: ask().id, answer: 'reject' })).rejects.toThrow(/needs a comment/);
     await d.run.answer({ item: ask().id, answer: 'reject', comment: 'Shorter, please.' });
     await d.settle();
     const turns = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
-    expect(turns[1]!.prompt).toContain('Shorter, please.');
+    expect(present(turns[1], 'a second turn').prompt).toContain('Shorter, please.');
     await d.run.answer({ item: ask().id, answer: 'reject', comment: 'Still long.' });
     await d.settle();
     expect(d.run.state.insts.get('main:g')).toMatchObject({ status: 'halted', halt: { why: 'Sent back once; no tries left' } });
@@ -167,7 +160,7 @@ describe('engine', () => {
 
   it('Stop gives up what is in flight; Resume asks for it again from the brief', async () => {
     let block = true;
-    const d = await drive(planOf([agent('a')], [['a']]), (i) => (i.kind === 'turn' && block ? ({ kind: 'turn', stopReason: 'end_turn', last: '', hashes: {} } as EffectResult) : undefined));
+    const d = await drive(planOf([agent('a')], [['a']]), (i) => (i.kind === 'turn' && block ? ({ kind: 'turn', stopReason: 'end_turn', last: '', hashes: {} } satisfies EffectResult) : undefined));
     // the first turn answered with nothing written: the person is asked; stop meanwhile
     await d.run.stop();
     expect(d.run.state.stopped).toBe(true);
@@ -179,7 +172,7 @@ describe('engine', () => {
 
   it('after a crash the log alone brings the run back, and it ends the same way', async () => {
     const d = await drive(planOf([agent('a'), agent('b')], [['a'], ['b']]));
-    const again = fold(d.log.runs.get('r1')!);
+    const again = fold(d.log.of('r1'));
     expect(again.ended).toEqual(d.run.state.ended);
     expect([...again.insts.values()].map((i) => [i.id, i.status])).toEqual([...d.run.state.insts.values()].map((i) => [i.id, i.status]));
   });
@@ -187,15 +180,14 @@ describe('engine', () => {
   it('a permission inside a turn is an item for the person; the answer goes back into the turn; Stop expires it', async () => {
     const got: Array<string | undefined> = [];
     const log = new MemLog();
-    const run = new Run('p1', {
+    const run = runWith('p1', {
       log,
       workers: {
         perform: async (i, ctx) => {
-          if (i.kind !== 'turn') return i.kind === 'snapshot' ? { kind: 'snapshot', hashes: {} } : ({ kind: i.kind } as EffectResult);
+          if (i.kind !== 'turn') return i.kind === 'snapshot' ? { kind: 'snapshot', hashes: {} } : plainResult(i);
           ctx.progress({ kind: 'session', session: 'sess-1' });
           ctx.onMessage(() => true);
           got.push(await ctx.permission({ title: 'Bash: rm -rf build', options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }] }));
-          await new Promise((r) => setTimeout(r, 5));
           return { kind: 'turn', stopReason: 'end_turn', last: '', session: 'sess-1', hashes: {} };
         },
       },
@@ -203,7 +195,7 @@ describe('engine', () => {
     await run.open();
     await run.start({ plan: planOf([agent('a', { brief: { text: 'Do a.', outputs: [], checks: [], params: [] } })], [['a']]), versionHash: 'h', workflow: 'main' });
     await settle(run);
-    const perm = [...run.state.items.values()].find((x) => x.kind === 'permission')!;
+    const perm = present([...run.state.items.values()].find((x) => x.kind === 'permission'), 'a permission item');
     expect(perm).toMatchObject({ question: 'Allow Bash: rm -rf build?', answers: ['allow', 'deny'], inst: 'main:a' });
     expect(run.state.insts.get('main:a')?.session).toBe('sess-1');
     await expect(run.answer({ item: perm.id, answer: 'maybe' })).rejects.toThrow(/not an answer/);
@@ -213,16 +205,16 @@ describe('engine', () => {
     expect(got).toEqual(['allow']);
     expect(types(run.events)).toContain('Messaged');
     expect(run.state.ended).toBeDefined();
-    await expect(run.message({ inst: 'main:a', text: 'late' })).rejects.toThrow(/not working now/);
+    await expect(run.message({ inst: 'main:a', text: 'late' })).rejects.toThrow(/has ended/);
   });
 
   it('Stop answers an open permission "no" to its worker and expires the item', async () => {
     const got: Array<string | undefined> = [];
-    const run = new Run('p2', {
+    const run = runWith('p2', {
       log: new MemLog(),
       workers: {
         perform: async (i, ctx) => {
-          if (i.kind !== 'turn') return i.kind === 'snapshot' ? { kind: 'snapshot', hashes: {} } : ({ kind: i.kind } as EffectResult);
+          if (i.kind !== 'turn') return i.kind === 'snapshot' ? { kind: 'snapshot', hashes: {} } : plainResult(i);
           got.push(await ctx.permission({ title: 'Write', options: [{ id: 'allow', label: 'Allow' }] }));
           throw new Error('stopped');
         },
@@ -250,13 +242,13 @@ describe('engine', () => {
     let conflicts = 1;
     const d = await drive(planOf([agent('a', { worktree: true, items: { list: 'l.md', max: 5, first: true } })], [['a']]), (i) => {
       if (i.kind === 'list') return { kind: 'list', lines: ['- a', '- b'] };
-      if (i.kind === 'integrate' && conflicts-- > 0) return { kind: 'integrate', ok: false, branch: i.branches[0]!, files: ['x.ts'] };
+      if (i.kind === 'integrate' && conflicts-- > 0) return { kind: 'integrate', ok: false, branch: present(i.branches[0], 'a branch'), files: ['x.ts'] };
       return undefined;
     });
-    const owner = d.run.state.insts.get('main:a')!;
+    const owner = present(d.run.state.insts.get('main:a'), 'step a');
     expect(owner.status).toBe('halted');
-    const redo = owner.halt!.redo!;
-    const before = d.run.state.attempts.get(redo)!;
+    const redo = present(owner.halt?.redo, 'the item to redo');
+    const before = present(d.run.state.attempts.get(redo), 'its attempts');
     await d.run.retry({ inst: 'main:a' });
     await d.settle();
     expect(d.run.state.attempts.get(redo)).toBe(before + 1);
@@ -277,7 +269,7 @@ describe('engine', () => {
     let fails = 0;
     // the check fails once on each pass, then passes
     const d = await drive(plan, (i) => (i.kind === 'script' ? { kind: 'script', passed: fails++ % 2 === 1, output: 'no' } : undefined));
-    const ask = () => [...d.run.state.items.values()].find((x) => !x.answered)!;
+    const ask = () => present([...d.run.state.items.values()].find((x) => !x.answered), 'an open question');
     expect(d.run.state.loops.get('main|main.inner')).toBe(1);
     await d.run.answer({ item: ask().id, answer: 'reject' });
     await d.settle();

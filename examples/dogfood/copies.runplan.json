@@ -1,0 +1,220 @@
+{
+  "format": "flowbench.runplan/v1",
+  "workflows": {
+    "main": {
+      "id": "main",
+      "name": "Copies",
+      "stages": [
+        [
+          "start"
+        ],
+        [
+          "list"
+        ],
+        [
+          "each"
+        ],
+        [
+          "ok"
+        ],
+        [
+          "done"
+        ]
+      ],
+      "steps": {
+        "start": {
+          "id": "start",
+          "key": "main.start",
+          "name": "Start",
+          "kind": "trigger"
+        },
+        "list": {
+          "id": "list",
+          "key": "main.list",
+          "name": "List topics",
+          "kind": "agent",
+          "agent": "lister",
+          "me": "list",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "brief": {
+            "text": "List exactly three short topics for the request.\n\nReads:\n- request (request: what the person asked for): `.work/runs/{run}/request.md`\n\nWrites:\n- topics (topics: one line per topic: `- <topic>`): `.work/runs/{run}/topics.md`; one item per line matching `^- `",
+            "outputs": [
+              ".work/runs/{run}/topics.md"
+            ],
+            "checks": [],
+            "params": []
+          },
+          "talksTo": []
+        },
+        "each": {
+          "id": "each",
+          "key": "main.each",
+          "name": "Note per topic",
+          "kind": "workflow",
+          "workflow": "one",
+          "copyIn": [],
+          "copies": {
+            "runner": "workflow-runner",
+            "me": "each-<n>",
+            "skill": "one-run",
+            "items": {
+              "list": ".work/runs/{run}/topics.md",
+              "match": "^- ",
+              "max": 2,
+              "first": false
+            },
+            "max": 2,
+            "first": false,
+            "gather": [
+              {
+                "out": "note.md",
+                "tpl": "copies/{n}/note.md"
+              }
+            ]
+          }
+        },
+        "ok": {
+          "id": "ok",
+          "key": "main.ok",
+          "name": "Approve notes",
+          "kind": "gate",
+          "question": "Keep these notes?",
+          "answers": [
+            "approve",
+            "reject"
+          ],
+          "commentOn": [
+            "reject"
+          ],
+          "show": [
+            ".work/runs/{run}/note.md"
+          ],
+          "routes": {
+            "approve": {
+              "go": {
+                "skip": []
+              }
+            },
+            "reject": {
+              "loop": {
+                "key": "main.c5",
+                "max": 2,
+                "resets": [
+                  "main.list",
+                  "main.each",
+                  "one",
+                  "main.ok"
+                ],
+                "to": "list",
+                "exhausted": "halt"
+              }
+            }
+          }
+        },
+        "done": {
+          "id": "done",
+          "key": "main.done",
+          "name": "Done",
+          "kind": "end",
+          "result": "success"
+        }
+      },
+      "isRoot": true
+    },
+    "one": {
+      "id": "one",
+      "name": "One note",
+      "stages": [
+        [
+          "in"
+        ],
+        [
+          "write"
+        ],
+        [
+          "check"
+        ],
+        [
+          "fin"
+        ]
+      ],
+      "steps": {
+        "in": {
+          "id": "in",
+          "key": "one.in",
+          "name": "Topic",
+          "kind": "trigger"
+        },
+        "write": {
+          "id": "write",
+          "key": "one.write",
+          "name": "Write note",
+          "kind": "agent",
+          "agent": "writer",
+          "me": "write",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "brief": {
+            "text": "Write a short note about your topic.\n\nReads:\n- topics (topics: one line per topic: `- <topic>`): `.work/runs/{run}/topics.md`\n\nWrites:\n- note (note: a short note on one topic): `.work/runs/{run}/copies/{copy}/note.md`",
+            "outputs": [
+              ".work/runs/{run}/copies/{copy}/note.md"
+            ],
+            "checks": [],
+            "params": []
+          },
+          "talksTo": []
+        },
+        "check": {
+          "id": "check",
+          "key": "one.check",
+          "name": "Three sentences?",
+          "kind": "check",
+          "script": "note-check",
+          "args": [
+            ".work/runs/{run}/copies/{copy}/note.md",
+            ".work/runs/{run}/copies/{copy}/reports/check-{attempt}.md"
+          ],
+          "tries": [
+            "copies/{copy}/reports/check-{attempt}.md"
+          ],
+          "pass": {
+            "go": {
+              "skip": []
+            }
+          },
+          "fail": {
+            "loop": {
+              "key": "one.d4",
+              "max": 3,
+              "resets": [
+                "one.write",
+                "one.check"
+              ],
+              "to": "write",
+              "exhausted": "halt"
+            }
+          },
+          "failReport": "copies/{copy}/reports/check-{attempt}.md"
+        },
+        "fin": {
+          "id": "fin",
+          "key": "one.fin",
+          "name": "Note done",
+          "kind": "end",
+          "result": "success"
+        }
+      },
+      "isRoot": false
+    }
+  },
+  "entries": [
+    {
+      "command": "copies",
+      "workflow": "main",
+      "trigger": "start"
+    }
+  ]
+}

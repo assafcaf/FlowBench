@@ -7,8 +7,9 @@
  * engine (a new Run from the same log). After each move it checks the invariants.
  */
 import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
-import type { PlanWf, RunPlan } from '@flowbench/core';
-import { Run, fold, instId, parseInst, type LogStore, type WorkerCtx } from '../src/index.js';
+import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
+import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
+import { MemLog, clock, present } from './support.js';
 import { ACTIVE, TERMINAL, apply, emptyState, inFlight, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
@@ -22,19 +23,7 @@ export function rng(seed: number): () => number {
   };
 }
 
-export class MemLog implements LogStore {
-  runs = new Map<string, EngineEvent[]>();
-  async load(id: string): Promise<EngineEvent[]> {
-    return [...(this.runs.get(id) ?? [])];
-  }
-  async append(id: string, evs: EngineEvent[]): Promise<void> {
-    const l = this.runs.get(id) ?? [];
-    evs.forEach((e, i) => {
-      if (e.seq !== l.length + i + 1) throw new Error(`seq ${e.seq} after ${l.length + i}`);
-    });
-    this.runs.set(id, [...l, ...evs]);
-  }
-}
+export { MemLog } from './support.js';
 
 interface Pending {
   input: EffectInput;
@@ -67,9 +56,15 @@ export class InvariantError extends Error {}
 
 export async function simulate(o: SimOptions): Promise<SimResult> {
   const r = rng(o.seed);
-  const pick = <T>(xs: T[]): T => xs[Math.floor(r() * xs.length)]!;
+  const pick = <T>(xs: T[]): T => present(xs[Math.floor(r() * xs.length)], 'something to pick');
   const trouble = o.trouble ?? 0.15;
   const log = new MemLog();
+  const now = clock();
+  // an error the engine reports outside a command fails the simulation (R6: nothing is dropped)
+  const faults: unknown[] = [];
+  const onError = (_run: string, e: unknown) => {
+    faults.push(e);
+  };
   const files = new Map<string, number>();
   const pending: Pending[] = [];
   let version = 0;
@@ -86,7 +81,9 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
       }
       return new Promise<EffectResult>((resolve, reject) => {
         pending.push({ input, id: ctx.id, signal: ctx.signal, resolve, reject });
-        ctx.signal.addEventListener('abort', () => reject(new Error('stopped')));
+        ctx.signal.addEventListener('abort', () => {
+          reject(new Error('stopped'));
+        });
       });
     },
   };
@@ -125,7 +122,7 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
     }
   };
 
-  let run = new Run('sim', { log, workers });
+  let run = new Run('sim', { log, workers, now, onError });
   await run.open();
   // every repository value a brief names, as the Repos service would give them
   const params: Record<string, string> = {};
@@ -136,9 +133,10 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
   const max = o.maxMoves ?? 3000;
   for (; moves < max; moves++) {
     await idle(run);
+    if (faults.length) throw new InvariantError(`the engine reported: ${String(faults[0])}`);
     const s = run.state;
     if (moves % 25 === 0 || s.ended) check(run, log, pending);
-    if (s.ended) return { events: log.runs.get('sim')!, ended: s.ended.result, moves };
+    if (s.ended) return { events: log.of('sim'), ended: s.ended.result, moves };
     const live = pending.filter((p) => !p.signal.aborted);
     const open = [...s.items.values()].filter((i) => !i.answered);
     const halted = [...s.insts.values()].filter((i) => i.status === 'halted');
@@ -155,17 +153,18 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
       // the engine goes down: what was in flight is lost with it
       run.close();
       pending.splice(0);
-      run = new Run('sim', { log, workers });
+      run = new Run('sim', { log, workers, now, onError });
       await run.open();
       continue;
     }
     const can: Array<() => Promise<void>> = [];
     if (live.length)
-      can.push(async () => {
+      can.push(() => {
         const p = pick(live);
         pending.splice(pending.indexOf(p), 1);
         if (r() < trouble * 0.05) p.reject(new Error('the worker could not do it'));
         else p.resolve(answer(p.input));
+        return Promise.resolve();
       });
     if (open.length)
       can.push(async () => {
@@ -180,7 +179,7 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
       });
     if (!can.length) {
       check(run, log, pending);
-      if (halted.length) return { events: log.runs.get('sim')!, left: `halted: ${halted.map((h) => `${h.id} (${h.halt?.why})`).join('; ')}`, moves };
+      if (halted.length) return { events: log.of('sim'), left: `halted: ${halted.map((h) => `${h.id} (${h.halt?.why})`).join('; ')}`, moves };
       (globalThis as { simStuck?: RunState }).simStuck = s;
       throw new InvariantError(`Stuck: nothing to do, nobody asked, nothing halted.\n${dump(s)}`);
     }
@@ -189,10 +188,14 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
   throw new InvariantError(`No end after ${max} moves.\n${dump(run.state)}`);
 }
 
+/**
+ * Let every answer a fake worker gave reach the run. Promise callbacks are microtasks, and the
+ * event loop runs all of them before the next macrotask (setImmediate): a guarantee of the
+ * language, not a wait on time. Then the run's queue is drained.
+ */
 async function idle(run: Run): Promise<void> {
-  // what workers answered reaches the run's queue in microtasks: let them all through
   await new Promise((r) => setImmediate(r));
-  await run.pump().catch(() => undefined);
+  await run.pump();
 }
 
 function dump(s: RunState): string {
@@ -220,9 +223,9 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
   const s = emptyState();
   const done = new Set<string>();
   const asked = new Set<string>();
-  const fail = (m: string) => {
+  function fail(m: string): never {
     throw new InvariantError(m);
-  };
+  }
   for (const e of evs) {
     // I5 stage order: a step is made ready only when every earlier stage of its scope is through
     if (e.type === 'InstanceReady') {
@@ -231,14 +234,16 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
       const wf = sc ? s.plan.workflows[sc.workflow] : undefined;
       // I2 only steps of the plan run
       if (!wf?.steps[p.step]) fail(`I2: ${e.inst} is not a step of its workflow`);
-      const at = stageOf(wf!, p.step);
+      const at = stageOf(wf, p.step);
       const owner = instId(p.scope, p.step);
       if (p.n === undefined && !s.forced.has(owner) && at > 0)
-        for (let i = 1; i < at; i++)
-          for (const id of wf!.stages[i]!) {
+        for (const [i, stage] of wf.stages.slice(0, at).entries()) {
+          if (i === 0) continue;
+          for (const id of stage) {
             const st = s.insts.get(instId(p.scope, id))?.status ?? 'pending';
-            if (!TERMINAL.has(st)) fail(`I5: ${e.inst} started while ${id} (stage ${i}) is ${st}`);
+            if (!TERMINAL.has(st)) fail(`I5: ${e.inst} started while ${id} (stage ${String(i)}) is ${st}`);
           }
+        }
     }
     if (e.type === 'EffectRequested') {
       // a turn told something goes into the session it was in

@@ -1,0 +1,54 @@
+/** The engine contract's checks: worker results against their effect, and log lines read back. */
+import { describe, expect, it } from 'vitest';
+import { EMPTY_PLAN, checkEvent, checkResult, fail, issuesText, welcome, type EffectInput } from '../src/index.js';
+
+const snapshot: EffectInput = { kind: 'snapshot', inst: 'main:a', paths: ['out.md'] };
+
+describe('checkResult', () => {
+  it('passes a result of the effect\'s kind and shape', () => {
+    expect(checkResult(snapshot, { kind: 'snapshot', hashes: { 'out.md': null } })).toEqual({ ok: true, value: { kind: 'snapshot', hashes: { 'out.md': null } } });
+  });
+  it('refuses a result of another kind, naming both', () => {
+    const r = checkResult(snapshot, { kind: 'commit' });
+    expect(r.ok ? '' : r.error.message).toBe('A snapshot effect was answered with a commit result.');
+  });
+  it('refuses a result that is no result at all', () => {
+    const r = checkResult(snapshot, { kind: 'snapshot', hashes: { 'out.md': 3 } });
+    expect(r.ok ? '' : r.error.code).toBe('invalid');
+  });
+});
+
+describe('checkEvent', () => {
+  const started = { type: 'RunStarted', runId: 'r1', plan: EMPTY_PLAN, versionHash: 'h', workflow: 'main', inputs: {}, params: {}, seq: 1, at: '2026-01-01T00:00:01.000Z' };
+  it('passes a valid line, keeping its place', () => {
+    const r = checkEvent(started);
+    expect(r.ok && r.value.seq).toBe(1);
+  });
+  it('refuses what is not an object', () => {
+    expect(checkEvent('RunStarted')).toMatchObject({ ok: false, error: { message: 'A log line is not an object.' } });
+    expect(checkEvent(null)).toMatchObject({ ok: false });
+  });
+  it('refuses a line without a place in the log', () => {
+    expect(checkEvent({ ...started, seq: 0 })).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    expect(checkEvent({ ...started, at: 'yesterday' })).toMatchObject({ ok: false });
+  });
+  it('refuses a body that is no event', () => {
+    const r = checkEvent({ ...started, type: 'Nonsense' });
+    expect(r.ok ? '' : r.error.message).toMatch(/^type:/);
+  });
+});
+
+describe('envelope details', () => {
+  it('names the service a hello asked for when the service\'s own version cannot be read', () => {
+    const r = welcome({ service: 'engine', contract: 'engine/1.0', client: 'web', capabilities: [] }, 'not a version');
+    expect(r.ok ? '' : r.error.message).toBe('web speaks engine/1.0; engine speaks not a version. Update the older one.');
+  });
+  it('carries details when given', () => {
+    expect(fail('invalid', 'x', { n: 1 }).error.details).toEqual({ n: 1 });
+  });
+  it('says how many more issues there are past the first three', () => {
+    const issues = [1, 2, 3, 4, 5].map((n) => ({ path: [`f${String(n)}`], message: 'bad' }));
+    expect(issuesText(issues)).toBe('f1: bad; f2: bad; f3: bad; and 2 more');
+    expect(issuesText([{ path: [], message: 'bad' }])).toBe('the request: bad');
+  });
+});

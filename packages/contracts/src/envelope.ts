@@ -17,8 +17,11 @@ export interface Version {
 }
 
 export function parseVersion(v: string): Version | undefined {
-  const m = /^([a-z][a-z0-9-]*)\/(\d+)(?:\.(\d+))?$/.exec(v);
-  return m ? { service: m[1]!, major: Number(m[2]), minor: Number(m[3] ?? 0) } : undefined;
+  const g = /^(?<service>[a-z][a-z0-9-]*)\/(?<major>\d+)(?:\.(?<minor>\d+))?$/.exec(v)?.groups;
+  const service = g?.['service'];
+  const major = g?.['major'];
+  if (service === undefined || major === undefined) return undefined;
+  return { service, major: Number(major), minor: Number(g?.['minor'] ?? 0) };
 }
 
 /** Who sends: the client (web, cli, mcp, a service) and, when a person acted, who. */
@@ -116,7 +119,11 @@ export class ContractError extends Error {
 export function check<S extends z.ZodType>(schema: S, body: unknown): Result<z.infer<S>> {
   const r = schema.safeParse(body);
   if (r.success) return ok(r.data);
-  const i = r.error.issues[0];
-  const where = i?.path.length ? i.path.join('.') : 'the request';
-  return fail('invalid', `${where}: ${i?.message ?? 'not valid'}.`, { issues: r.error.issues.map((x) => ({ path: x.path.map(String), message: x.message })) });
+  return fail('invalid', `${issuesText(r.error.issues)}.`, { issues: r.error.issues.map((x) => ({ path: x.path.map(String), message: x.message })) });
+}
+
+/** What is wrong, field by field: the first three issues, each as `<where>: <what>` (a schema failure has at least one). */
+export function issuesText(issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }>): string {
+  const shown = issues.slice(0, 3).map((x) => `${x.path.length ? x.path.map(String).join('.') : 'the request'}: ${x.message}`);
+  return `${shown.join('; ')}${issues.length > 3 ? `; and ${String(issues.length - 3)} more` : ''}`;
 }

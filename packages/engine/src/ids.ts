@@ -27,9 +27,11 @@ export function parseInst(id: InstanceId): Inst {
   const at = id.lastIndexOf(':');
   if (at <= 0) throw new Error(`Not an instance id: ${id}`);
   const scope = id.slice(0, at);
-  const m = /^([A-Za-z0-9_-]+)(?:#(\d+))?$/.exec(id.slice(at + 1));
-  if (!m) throw new Error(`Not an instance id: ${id}`);
-  return { scope, step: m[1]!, ...(m[2] !== undefined ? { n: Number(m[2]) } : {}) };
+  const m = /^(?<step>[A-Za-z0-9_-]+)(?:#(?<n>\d+))?$/.exec(id.slice(at + 1));
+  const step = m?.groups?.['step'];
+  if (step === undefined) throw new Error(`Not an instance id: ${id}`);
+  const n = m?.groups?.['n'];
+  return { scope, step, ...(n !== undefined ? { n: Number(n) } : {}) };
 }
 
 /** The instance a step's items or copies belong to (`…:step#3` → `…:step`). */
@@ -48,9 +50,11 @@ export function childScope(inst: InstanceId, n?: number): ScopeId {
 export function openerOf(scope: ScopeId): InstanceId | undefined {
   const at = scope.lastIndexOf('/');
   if (at < 0) return undefined;
-  const m = /^([A-Za-z0-9_-]+)(?:#(\d+))?$/.exec(scope.slice(at + 1));
-  if (!m) throw new Error(`Not a scope id: ${scope}`);
-  return instId(scope.slice(0, at), m[1]!, m[2] !== undefined ? Number(m[2]) : undefined);
+  const m = /^(?<step>[A-Za-z0-9_-]+)(?:#(?<n>\d+))?$/.exec(scope.slice(at + 1));
+  const step = m?.groups?.['step'];
+  if (step === undefined) throw new Error(`Not a scope id: ${scope}`);
+  const n = m?.groups?.['n'];
+  return instId(scope.slice(0, at), step, n !== undefined ? Number(n) : undefined);
 }
 
 /** Every scope from the root down to this one. */

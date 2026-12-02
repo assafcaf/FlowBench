@@ -1,11 +1,12 @@
-// The engine tests wait on timers between moves; Windows timers tick about every 15 ms, so a test
-// that settles a run many times takes several times longer there than the default 5 s allows.
-import { defineProject } from 'vitest/config';
+// Engineering standard R9: coverage holds at 95% of lines and 90% of branches, or the run fails.
+// The simulator drives thousands of runs, which takes several times longer on Windows CI runners.
+import { defineConfig } from 'vitest/config';
 
 const slow = process.platform === 'win32';
 
-export default defineProject({
+export default defineConfig({
   test: {
     testTimeout: slow ? 60_000 : 20_000,
+    coverage: { provider: 'v8', include: ['src/**/*.ts'], thresholds: { lines: 95, branches: 90, functions: 95, statements: 95 } },
   },
 });

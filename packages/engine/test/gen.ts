@@ -1,4 +1,4 @@
-import type { PlanStep, PlanWf, RunPlan } from '@flowbench/core';
+import type { PlanStep, PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { rng } from './sim.js';
 
 /** A random plan: stages of agents (some per item, some in worktrees), checks and gates that loop back, nested workflows in place or as copies. */
@@ -9,18 +9,18 @@ export function generate(seed: number): RunPlan {
   const make = (id: string, depth: number): void => {
     const steps: Record<string, PlanStep> = {};
     const stages: string[][] = [['start']];
-    steps.start = { id: 'start', key: `${id}.start`, name: 'Start', kind: 'trigger' };
+    steps['start'] = { id: 'start', key: `${id}.start`, name: 'Start', kind: 'trigger' };
     const order: string[] = [];
     const count = n(2, depth ? 3 : 5);
     for (let i = 0; i < count; i++) {
       const sid = `s${i}`;
       const key = `${id}.${sid}`;
       const x = r();
-      const earlier = order.filter((o) => steps[o]!.kind === 'agent');
-      const loopTo = earlier.length ? earlier[Math.floor(r() * earlier.length)]! : undefined;
+      const earlier = order.filter((o) => steps[o]?.kind === 'agent');
+      const loopTo = earlier.length ? earlier[Math.floor(r() * earlier.length)] : undefined;
       const resets = loopTo ? order.slice(order.indexOf(loopTo)).map((o) => `${id}.${o}`) : [];
       // out of tries: halt, or go on at a step the workflow names (an earlier one, or the end)
-      const exhausted = r() < 0.6 ? ('halt' as const) : r() < 0.5 && earlier.length ? earlier[0]! : 'end';
+      const exhausted = r() < 0.6 ? ('halt' as const) : r() < 0.5 ? (earlier[0] ?? 'end') : 'end';
       const lp = loopTo ? { loop: { key: `${id}.l${i}`, max: n(1, 2), resets, to: loopTo, exhausted } } : { go: { skip: [] } };
       if (x < 0.45 || !order.length) {
         const items = r() < 0.3 ? { list: `.work/runs/{run}/${sid}.list`, max: n(1, 3), first: r() < 0.2 } : undefined;
@@ -54,10 +54,11 @@ export function generate(seed: number): RunPlan {
       }
       order.push(sid);
       // sometimes two steps share a stage (they work side by side)
-      if (stages.length > 1 && r() < 0.25 && steps[sid]!.kind === 'agent') stages.at(-1)!.push(sid);
+      const last = stages.at(-1);
+      if (stages.length > 1 && r() < 0.25 && steps[sid].kind === 'agent' && last) last.push(sid);
       else stages.push([sid]);
     }
-    steps.end = { id: 'end', key: `${id}.end`, name: 'End', kind: 'end', result: 'success' };
+    steps['end'] = { id: 'end', key: `${id}.end`, name: 'End', kind: 'end', result: 'success' };
     stages.push(['end']);
     workflows[id] = { id, name: id, stages, steps, isRoot: depth === 0 };
   };

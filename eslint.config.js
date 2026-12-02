@@ -22,6 +22,46 @@ const SIZE_RULES = [
   },
 ];
 
+// Engineering standard R2, R3, R6, R7, R8 (docs/engineering-standard.md): type-aware, strictest
+// rules, zero findings, for every package under the standard. A package joins by adding its globs.
+const STANDARD_FILES = ['packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts'];
+const STANDARD = [
+  ...tseslint.configs.strictTypeChecked.map((c) => ({ ...c, files: STANDARD_FILES })),
+  {
+    files: STANDARD_FILES,
+    languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
+    linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: 'error' },
+    rules: {
+      '@typescript-eslint/switch-exhaustiveness-check': ['error', { considerDefaultExhaustiveForUnions: false, requireDefaultForNonUnion: true }],
+      '@typescript-eslint/no-non-null-assertion': 'error',
+      '@typescript-eslint/no-floating-promises': 'error',
+      '@typescript-eslint/explicit-module-boundary-types': 'error',
+      'no-empty': ['error', { allowEmptyCatch: false }],
+      eqeqeq: 'error',
+      // a number reads the same in any template; undefined, objects and the like never do
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+    },
+  },
+  {
+    // R7: the scheduler and the fold are pure; time and randomness come in from outside
+    files: ['packages/engine/src/**/*.ts'],
+    rules: {
+      'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R7: the engine core reads no clock.' }, { name: 'setInterval', message: 'R7: the engine core reads no clock.' }],
+      'no-restricted-syntax': [
+        'error',
+        { selector: "NewExpression[callee.name='Date']", message: 'R7: the engine core reads no clock; time comes from EngineOptions.now.' },
+        { selector: "CallExpression[callee.object.name='Date'][callee.property.name='now']", message: 'R7: the engine core reads no clock.' },
+        { selector: "CallExpression[callee.object.name='Math'][callee.property.name='random']", message: 'R7: the engine core uses no randomness.' },
+      ],
+    },
+  },
+  {
+    // R8: a test waits on a condition the code signals, never on time
+    files: ['packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts'],
+    rules: { 'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R8: wait on a condition the code signals, never on time.' }, { name: 'setInterval', message: 'R8: wait on a condition, never on time.' }] },
+  },
+];
+
 export default tseslint.config(
   {
     ignores: [
@@ -56,6 +96,7 @@ export default tseslint.config(
       '@typescript-eslint/consistent-type-imports': 'error',
     },
   },
+  ...STANDARD,
   {
     // Round 3 (design-system F1): every web folder sees the icon rules as warnings, a to-do list for
     // folders that still print glyph text or odd icon sizes. The blocks below make them errors

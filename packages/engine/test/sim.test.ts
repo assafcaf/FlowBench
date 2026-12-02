@@ -2,28 +2,32 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { runPlan, type RunPlan } from '@flowbench/core';
+import { checkRunPlan, type RunPlanContract } from '@flowbench/contracts';
 import { generate } from './gen.js';
 import { simulate } from './sim.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 
-function planOf(path: string): { plan: RunPlan; workflow: string } {
-  const r = runPlan(JSON.parse(readFileSync(join(ROOT, path), 'utf8')));
-  if (!r.ok) throw new Error(`${path}: ${JSON.stringify(r.diagnostics.slice(0, 2))}`);
-  const root = r.plan.entries[0]?.workflow ?? Object.values(r.plan.workflows).find((w) => w.isRoot)!.id;
-  return { plan: r.plan, workflow: root };
+/** A compiled plan, from its golden file (@flowbench/core keeps each equal to what the compiler makes), proven by the contract. */
+function planOf(path: string): { plan: RunPlanContract; workflow: string } {
+  const raw: unknown = JSON.parse(readFileSync(join(ROOT, path), 'utf8'));
+  const entries = (raw as { entries?: Array<{ workflow?: unknown }> }).entries;
+  const workflow = entries?.[0]?.workflow;
+  if (typeof workflow !== 'string') throw new Error(`${path} names no workflow to start`);
+  const c = checkRunPlan(raw, workflow);
+  if (!c.ok) throw new Error(`${path}: ${c.error.message}`);
+  return { plan: c.value, workflow };
 }
 
-const FIXTURES = ['fixtures/pad-like/workflow.json', 'examples/dogfood/stress.workflow.json', 'examples/dogfood/copies.workflow.json', 'examples/dogfood/feature.workflow.json', 'examples/dogfood/mini.workflow.json'];
+const FIXTURES = ['fixtures/pad-like/runplan.json', 'examples/dogfood/stress.runplan.json', 'examples/dogfood/copies.runplan.json', 'examples/dogfood/feature.runplan.json', 'examples/dogfood/mini.runplan.json'];
 
 describe('the engine against its invariants (simulator)', () => {
   for (const f of FIXTURES)
     it(`runs ${f} to an end or a halt, under every interleaving tried`, async () => {
       const { plan, workflow } = planOf(f);
       for (let seed = 1; seed <= 60; seed++) {
-        const res = await simulate({ seed, plan, workflow, chaos: seed % 2 === 0 }).catch((e: Error) => {
-          throw new Error(`${f} seed ${seed}: ${e.message}`);
+        const res = await simulate({ seed, plan, workflow, chaos: seed % 2 === 0 }).catch((e: unknown) => {
+          throw new Error(`${f} seed ${String(seed)}: ${e instanceof Error ? e.message : String(e)}`);
         });
         expect(res.ended ?? res.left).toBeTruthy();
       }
@@ -41,8 +45,8 @@ describe('the engine against its invariants (simulator)', () => {
     let ended = 0;
     for (let seed = 1; seed <= 500; seed++) {
       const plan = generate(seed);
-      const res = await simulate({ seed, plan, workflow: 'main', chaos: seed % 2 === 0 }).catch((e: Error) => {
-        throw new Error(`generated seed ${seed}: ${e.message}`);
+      const res = await simulate({ seed, plan, workflow: 'main', chaos: seed % 2 === 0 }).catch((e: unknown) => {
+        throw new Error(`generated seed ${String(seed)}: ${e instanceof Error ? e.message : String(e)}`);
       });
       if (res.ended) ended++;
     }

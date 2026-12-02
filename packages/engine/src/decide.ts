@@ -10,8 +10,8 @@
  * The engine runs the workflow as defined: it never retries, redoes or reorders what the workflow
  * did not ask for. When an agent falls short it follows the run plan's policy (defaults below).
  */
-import type { EffectInput, EngineEventBody, InstanceId, ScopeId } from '@flowbench/contracts';
-import type { PlanAgent, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow } from '@flowbench/core';
+import type { EffectInput, EngineEventBody, InstanceId, PlanAgent, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, ScopeId } from '@flowbench/contracts';
+import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { ACTIVE, TERMINAL, type InstState, type RunState, type ScopeState } from './state.js';
 import { STOP_WORDS, asksSomething, fill, lastLines, times } from './text.js';
@@ -28,7 +28,7 @@ type Ev = EngineEventBody;
 const NEW = '\u0000new';
 
 export function decide(s: RunState): Ev[] {
-  if (!s.runId || s.stopped || s.ended) return [];
+  if (!s.runId || s.stopped || s.ended || s.faulted !== undefined) return [];
   const root = s.scopes.get(s.workflow);
   if (!root) return [];
   if (root.ended !== undefined) return name(s, endRun(s, root));
@@ -88,13 +88,14 @@ function scope(s: RunState, sc: ScopeState): Ev[] | undefined {
     if (!st) continue;
     if (!TERMINAL.has(s.insts.get(id)?.status ?? 'pending')) return step(s, sc, wf, st) ?? [];
   }
-  for (let i = 1; i < wf.stages.length; i++) {
-    const ids = wf.stages[i]!.filter((id) => wf.steps[id] && wf.steps[id]!.kind !== 'trigger');
-    const open = ids.filter((id) => !TERMINAL.has(s.insts.get(instId(sc.id, id))?.status ?? 'pending'));
+  for (const stage of wf.stages.slice(1)) {
+    // the plan is proven: every id in a stage is a step of its workflow
+    const steps = stage.map((id) => must(wf.steps[id], s.runId, `step ${id} of ${wf.id}`)).filter((p) => p.kind !== 'trigger');
+    const open = steps.filter((p) => !TERMINAL.has(s.insts.get(instId(sc.id, p.id))?.status ?? 'pending'));
     if (!open.length) continue;
     // the stage's steps work side by side; the next stage waits for every one of them
-    for (const id of open) {
-      const evs = step(s, sc, wf, wf.steps[id]!);
+    for (const p of open) {
+      const evs = step(s, sc, wf, p);
       if (evs?.length) return evs;
     }
     return undefined;
@@ -123,7 +124,7 @@ function step(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanStep): Ev[] | unde
     case 'trigger':
       return [{ type: 'InstanceDone', inst: id }];
     case 'agent':
-      return p.items ? itemStep(s, sc, p, st) : agent(s, sc, p, st);
+      return p.items ? itemStep(s, sc, p, p.items, st) : agent(s, sc, p, st);
     case 'script':
     case 'check':
       return script(s, sc, wf, p, st);
@@ -168,8 +169,8 @@ function loop(s: RunState, sc: ScopeState, wf: PlanWf, l: PlanLoop, from: Instan
   const at = (id: string) => wf.stages.findIndex((x) => x.includes(id));
   const upTo = Math.max(at(l.exhausted), at(parseInst(from).step));
   const skipped: InstanceId[] = [];
-  for (let i = 1; i <= upTo && i < wf.stages.length; i++)
-    for (const id of wf.stages[i]!) {
+  for (const stage of wf.stages.slice(1, upTo + 1))
+    for (const id of stage) {
       const x = instId(sc.id, id);
       if (x !== to && !TERMINAL.has(s.insts.get(x)?.status ?? 'pending')) skipped.push(x);
     }
@@ -195,7 +196,7 @@ export function wentBack(sc: ScopeState, l: PlanLoop, key: string, count: number
 function place(s: RunState, st: InstState, group: InstanceId, max: number): Ev[] | undefined | null {
   if (st.holds) return undefined;
   if (st.status !== 'ready' && st.status !== 'waiting-slot') return null;
-  if ((s.slots.get(group)?.size ?? 0) < Math.max(1, max)) return [{ type: 'SlotTaken', inst: st.id, group }];
+  if ((s.slots.get(group)?.size ?? 0) < max) return [{ type: 'SlotTaken', inst: st.id, group }];
   if (st.status === 'ready') return [{ type: 'WaitingForSlot', inst: st.id, group, max }];
   return null;
 }
@@ -225,25 +226,25 @@ function brief(s: RunState, sc: ScopeState, p: PlanAgent, n?: number, line?: str
 }
 
 /** An item step: its list, then one instance per item, at most `max` at once. */
-function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState): Ev[] | undefined {
+function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st: InstState): Ev[] | undefined {
   if (st.effect) return undefined;
-  if (st.phase === 'integrate:done' && st.last?.kind === 'integrate') return integrated(s, p, st);
+  if (st.phase === 'integrate:done' && st.last?.kind === 'integrate') return integrated(s, p, st, st.last);
   if (p.commit && !st.committed) return [effect(st.id, { kind: 'commit', message: `${sc.workflow}: before ${p.name}` })];
-  const items = itemsOf(s, sc, p.items!, st);
-  if (items === 'ask') return [effect(st.id, { kind: 'list', inst: st.id, list: filled(s, sc, p.items!.list), ...(p.items!.match ? { match: p.items!.match } : {}) })];
+  const items = itemsOf(s, sc, plan, st);
+  if (items === 'ask') return [listOf(s, sc, st, plan)];
   if (!Array.isArray(items)) return [{ type: 'Halted', inst: st.id, why: items.why }];
   const done: InstState[] = [];
   for (const { n, line } of items) {
     const id = instId(sc.id, p.id, n);
     const it = s.insts.get(id);
     if (!it) {
-      if (p.items!.first && done.length && !s.redo.has(id)) continue;
+      if (plan.first && done.length && !s.redo.has(id)) continue;
       return [ready(s, id, line)];
     }
     if (it.status === 'done') done.push(it);
   }
   // `join: first`: the first done item is enough; what has not started yet is not started
-  if (p.items!.first && done.length) {
+  if (plan.first && done.length) {
     const rest = items.map(({ n }) => instId(sc.id, p.id, n)).filter((x) => {
       const it = s.insts.get(x);
       // work Retry sends to be done again is done again
@@ -254,9 +255,10 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState): Ev[
     // what is already at work finishes its work
   }
   for (const { n, line } of items) {
-    const it = s.insts.get(instId(sc.id, p.id, n))!;
+    // each item was made ready above, or skipped by `join: first`
+    const it = must(s.insts.get(instId(sc.id, p.id, n)), s.runId, `item ${String(n)} of ${st.id}`);
     if (TERMINAL.has(it.status) || it.status === 'halted' || it.status === 'waiting-person') continue;
-    const pl = place(s, it, st.id, p.items!.max);
+    const pl = place(s, it, st.id, plan.max);
     if (pl === null) continue;
     if (pl) return pl;
     const evs = agent(s, sc, p, it, n, line);
@@ -269,6 +271,11 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState): Ev[
   if (!all || !done.length) return undefined;
   if (p.worktree) return [effect(st.id, { kind: 'integrate', inst: st.id, branches: done.map((x) => x.branch ?? '') })];
   return [{ type: 'InstanceDone', inst: st.id }];
+}
+
+/** Read an item list (one line per item). */
+function listOf(s: RunState, sc: ScopeState, st: InstState, plan: PlanItems): Ev {
+  return effect(st.id, { kind: 'list', inst: st.id, list: filled(s, sc, plan.list), ...(plan.match !== undefined ? { match: plan.match } : {}) });
 }
 
 /** The items a step runs over: from its list (`'ask'`: read it first), or, in a copy per item over the same list, its item alone. */
@@ -294,20 +301,23 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   const who = label(st.id, p.agent);
   const outputs = p.brief.outputs.map((o) => filled(s, sc, o, n));
   const cwd = st.cwd ? { cwd: st.cwd } : {};
-  if (single && st.phase === 'integrate:done' && st.last?.kind === 'integrate') return integrated(s, p, st);
+  if (single && st.phase === 'integrate:done' && st.last?.kind === 'integrate') return integrated(s, p, st, st.last);
   // a repository value the brief needs and nobody set: said before any work starts
   const b = brief(s, sc, p, n, line);
   if (typeof b !== 'string') return [{ type: 'Halted', inst: st.id, why: b.missing }];
   if (single && p.commit && !st.committed) return [effect(st.id, { kind: 'commit', message: `${sc.workflow}: before ${p.name}` })];
   if (p.worktree && !st.cwd) return [effect(st.id, { kind: 'worktree', inst: st.id })];
   // after the worktree: what a checkout holds is not this try's work
-  if (!st.baseline) return [effect(st.id, { kind: 'snapshot', inst: st.id, paths: outputs, ...cwd })];
+  const baseline = st.baseline;
+  if (!baseline) return [effect(st.id, { kind: 'snapshot', inst: st.id, paths: outputs, ...cwd })];
   if (st.checkTries > policy(s).checkTries && st.last?.kind === 'check' && !st.last.passed) return [{ type: 'Halted', inst: st.id, why: lastLines(st.last.output) || 'Its check failed.' }];
   const t = st.turn;
   if (!t || st.say !== undefined || st.note !== undefined) {
     const say = st.say ?? st.note;
     const item = line ?? sc.copy?.line;
-    const fresh = !st.session || say === undefined;
+    const session = st.session;
+    // a session goes on only when there is one and words to tell it; else a fresh one starts from the brief
+    const fresh = session === undefined || say === undefined;
     const feedback = fresh ? (s.feedback.get(instId(sc.id, p.id)) ?? '') : '';
     const prompt = [b, feedback, ...(fresh && st.note ? [st.note] : [])].filter(Boolean).join('\n\n');
     return [
@@ -318,9 +328,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         step: p.name,
         fresh,
         prompt,
-        ...(!fresh && say !== undefined ? { say, session: st.session! } : {}),
+        ...(session !== undefined && say !== undefined ? { say, session } : {}),
         ...(item !== undefined ? { item } : {}),
-        ...(p.needs?.length ? { needs: p.needs.map(String) } : {}),
+        ...(p.needs?.length ? { needs: p.needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
         outputs,
         ...cwd,
       }),
@@ -334,7 +344,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   const keep = (s.rerun.has(st.id) || s.rerun.has(instId(sc.id, p.id))) && !asks;
   const missing = outputs.filter((o) => {
     const now = t.hashes[o] ?? null;
-    return now === null || (!keep && now === (st.baseline![o] ?? null));
+    return now === null || (!keep && now === (baseline[o] ?? null));
   });
   const ask = (question: string, cause: string, why: string): Ev[] => {
     const same = cause === st.lastCause ? st.sameAsks + 1 : 0;
@@ -342,19 +352,19 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
     return [{ type: 'AskedPerson', item: NEW, inst: st.id, kind: 'question', question, answers: [], commentOn: [], show: [], cause }];
   };
   if (missing.length) {
-    const names = missing.map((x) => x.split('/').pop()).join(', ');
-    // it asks: the question is the cause; it did not: what it left unwritten is
-    return asks
-      ? ask(last, last, `${who} asked the same thing ${policy(s).sameAsks} times`)
-      : ask(`${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}`, `missing:${missing.join('\0')}`, `${who} ended ${policy(s).sameAsks} times without writing ${names}`);
+    const names = missing.map((x) => x.split('/').pop() ?? x).join(', ');
+    // the cause is what it left unwritten, however it words its question (assumption E6):
+    // rewording must never start the count again
+    const question = asks ? last : `${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}`;
+    return ask(question, `missing:${missing.join('\0')}`, `${who} ended ${times(policy(s).sameAsks)} without writing ${names}`);
   }
   // every output is there, but it asks the person something and its step may ask: their answer first
-  if (p.canAsk && asks) return ask(last, last, `${who} asked the same thing ${policy(s).sameAsks} times`);
+  if (p.canAsk && asks) return ask(last, last, `${who} asked the same thing ${times(policy(s).sameAsks)}`);
   // the checks that prove the outputs, run where it worked, by the engine
   const ci = st.check ?? 0;
   const c = p.brief.checks[ci];
   if (c) return [effect(st.id, { kind: 'check', inst: st.id, name: c.name, script: c.script, args: c.args.map((x) => filled(s, sc, x, n)), ...cwd })];
-  if (p.worktree && !st.saved) return [effect(st.id, { kind: 'save', inst: st.id, message: `${p.name}${n !== undefined ? ` · ${n}` : ''}`, cwd: st.cwd! })];
+  if (p.worktree && !st.saved) return [effect(st.id, { kind: 'save', inst: st.id, message: `${p.name}${n !== undefined ? ` · ${String(n)}` : ''}`, cwd: must(st.cwd, s.runId, `the worktree of ${st.id}`) })];
   if (single && p.worktree) return [effect(st.id, { kind: 'integrate', inst: st.id, branches: [st.branch ?? ''] })];
   return [{ type: 'InstanceDone', inst: st.id, ...(st.branch ? { branch: st.branch } : {}) }];
 }
@@ -363,14 +373,13 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
  * A conflict is the workflow's to avoid (work that touches the same lines): it halts, naming the
  * files, and the person decides; the engine never redoes work the workflow did not ask for.
  */
-function integrated(s: RunState, p: PlanAgent, st: InstState): Ev[] {
-  const r = st.last as Extract<NonNullable<InstState['last']>, { kind: 'integrate' }>;
+function integrated(s: RunState, p: PlanAgent, st: InstState, r: Extract<NonNullable<InstState['last']>, { kind: 'integrate' }>): Ev[] {
   if (r.ok) return [{ type: 'InstanceDone', inst: st.id, ...(st.branch ? { branch: st.branch } : {}) }];
   const where = r.files.length ? ` in ${r.files.slice(0, 3).join(', ')}${r.files.length > 3 ? ` and ${r.files.length - 3} more` : ''}` : '';
   // Retry does that work again from the run branch as it is now (a person's own merge is kept):
   // the item whose branch conflicts, or the step itself
   const item = p.items ? [...s.insts.values()].find((x) => x.id.startsWith(`${st.id}#`) && x.branch === r.branch) : undefined;
-  const who = item ? `${p.name} · ${parseInst(item.id).n}` : p.name;
+  const who = item ? `${p.name} · ${String(must(parseInst(item.id).n, s.runId, `the item number of ${item.id}`))}` : p.name;
   return [{ type: 'Halted', inst: st.id, why: `${who} conflicts with work merged since it began${where}. Retry does it again on the run branch as it is now; or merge ${r.branch} into the run branch yourself, then Retry.`, ...(item ? { redo: item.id } : {}) }];
 }
 
@@ -451,8 +460,9 @@ function nested(s: RunState, sc: ScopeState, p: PlanWorkflow, st: InstState): Ev
  */
 function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<PlanWorkflow['copies']>, st: InstState): Ev[] | undefined {
   if (st.effect) return undefined;
-  const items: Array<{ n: number; line?: string }> | 'ask' | { why: string } = c.items ? itemsOf(s, sc, c.items, st) : [{ n: 1 }];
-  if (items === 'ask') return [effect(st.id, { kind: 'list', inst: st.id, list: filled(s, sc, c.items!.list), ...(c.items!.match ? { match: c.items!.match } : {}) })];
+  const plan = c.items;
+  const items: Array<{ n: number; line?: string }> | 'ask' | { why: string } = plan ? itemsOf(s, sc, plan, st) : [{ n: 1 }];
+  if (items === 'ask') return plan ? [listOf(s, sc, st, plan)] : undefined;
   if (!Array.isArray(items)) return [{ type: 'Halted', inst: st.id, why: items.why }];
   const list = c.items ? filled(s, sc, c.items.list) : undefined;
   const done = () => items.filter(({ n }) => s.insts.get(instId(sc.id, p.id, n))?.status === 'done');
@@ -497,7 +507,8 @@ function copy(s: RunState, sc: ScopeState, p: PlanWorkflow, owner: InstState, m:
   const scopeId: ScopeId = childScope(owner.id, n);
   const open = s.scopes.get(scopeId);
   const id = sc.copy ? `${sc.copy.id}-${n}` : String(n);
-  const own = line !== undefined && list ? `${fill(`.work/runs/{run}/copies/${id}/`, s.runId)}${list.slice(list.lastIndexOf('/') + 1)}` : undefined;
+  // the copy's own item list (assumption E14): the item alone, where the copy's steps read their list
+  const own = line !== undefined && list ? { to: `${fill(`.work/runs/{run}/copies/${id}/`, s.runId)}${list.slice(list.lastIndexOf('/') + 1)}`, text: `${line}\n` } : undefined;
   if (!open) {
     if (m.phase !== 'files:done' && (p.copyIn.length || own)) {
       const copyIn: Array<{ from: string; to: string }> = [];
@@ -509,10 +520,10 @@ function copy(s: RunState, sc: ScopeState, p: PlanWorkflow, owner: InstState, m:
         if (line !== undefined && from === list) write.push({ to, text: `${line}\n` });
         else copyIn.push({ from, to });
       }
-      if (own) write.push({ to: own, text: `${line}\n` });
+      if (own) write.push(own);
       return [effect(m.id, { kind: 'files', inst: m.id, copy: copyIn, write })];
     }
-    return [{ type: 'ScopeOpened', scope: scopeId, workflow: p.workflow, parent: m.id, copy: { id, n, ...(line !== undefined ? { line } : {}), ...(list ? { list } : {}), ...(own ? { own } : {}) } }];
+    return [{ type: 'ScopeOpened', scope: scopeId, workflow: p.workflow, parent: m.id, copy: { id, n, ...(line !== undefined ? { line } : {}), ...(list ? { list } : {}), ...(own ? { own: own.to } : {}) } }];
   }
   if (open.ended !== undefined) {
     if (succeeded(open.ended)) return [{ type: 'InstanceDone', inst: m.id }];

@@ -3,8 +3,7 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, InstanceId, ScopeId } from '@flowbench/contracts';
-import type { RunPlan } from '@flowbench/core';
+import { EMPTY_PLAN, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { childScope, openerOf, parseInst, scopeChain, within } from './ids.js';
 
 /** Where one instance is. Exactly one at a time. */
@@ -74,7 +73,7 @@ export interface ScopeState {
   id: ScopeId;
   workflow: string;
   opener?: InstanceId;
-  copy?: { id: string; n: number; line?: string; list?: string; own?: string };
+  copy?: NonNullable<Extract<EngineEventBody, { type: 'ScopeOpened' }>['copy']>;
   ended?: string;
 }
 
@@ -104,7 +103,7 @@ export interface EffectState {
 
 export interface RunState {
   runId: string;
-  plan: RunPlan;
+  plan: RunPlanContract;
   versionHash: string;
   version?: number;
   workflow: string;
@@ -132,6 +131,8 @@ export interface RunState {
   /** Instances a loop sent back: a try that finds nothing to change keeps what it wrote before. */
   rerun: Set<InstanceId>;
   stopped: boolean;
+  /** The engine broke one of its own rules: what it found. The run moves no further. */
+  faulted?: string;
   ended?: { result: string; notice: string };
   /** The root's end, waiting for what the repository holds (the `work` effect). */
   rootEnd?: string;
@@ -140,7 +141,7 @@ export interface RunState {
 export function emptyState(): RunState {
   return {
     runId: '',
-    plan: { format: 'flowbench.runplan/v1', workflows: {}, entries: [] } as unknown as RunPlan,
+    plan: EMPTY_PLAN,
     versionHash: '',
     workflow: '',
     inputs: {},
@@ -185,9 +186,8 @@ function release(s: RunState, st: InstState): void {
 function forget(s: RunState, id: InstanceId): void {
   const child = childScope(id);
   const gone = (k: string) => k === id || k.startsWith(`${id}#`) || within(k, child) || k.startsWith(`${child}#`);
-  for (const k of [...s.insts.keys()]) {
+  for (const [k, st] of [...s.insts.entries()]) {
     if (!gone(k)) continue;
-    const st = s.insts.get(k)!;
     release(s, st);
     s.insts.delete(k);
     s.forced.delete(k);
@@ -222,7 +222,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
   switch (b.type) {
     case 'RunStarted': {
       s.runId = b.runId;
-      s.plan = b.plan as RunPlan;
+      s.plan = b.plan;
       s.versionHash = b.versionHash;
       if (b.version !== undefined) s.version = b.version;
       s.workflow = b.workflow;
@@ -484,6 +484,9 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     }
     case 'RunEnded':
       s.ended = { result: b.result, notice: b.notice };
+      break;
+    case 'RunFaulted':
+      s.faulted = b.why;
       break;
   }
   return s;

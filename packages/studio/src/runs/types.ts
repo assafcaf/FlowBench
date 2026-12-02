@@ -84,7 +84,7 @@ export interface EngineAgent {
 export interface EngineRecord {
   agents: Record<string, EngineAgent>;
   /** Why the run halted at a key: an exhausted loop (Retry resets it), or the instance that stopped. */
-  halts: Record<string, { loop?: { key: string; max: number; resets: string[] }; inst?: string }>;
+  halts: Record<string, { loop?: { key: string; max: number; resets: string[] }; inst?: string; redo?: string[] }>;
   /** The note given with Retry, by instance key (taken once). */
   notes?: Record<string, string>;
 }

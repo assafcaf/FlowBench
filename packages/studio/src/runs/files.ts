@@ -49,10 +49,10 @@ export function listNow(r: Pick<RunRecord, 'folder' | 'dir' | 'runId'>, m: Manif
  * Which of a step's outputs the run has written: a file in the run folder that exists, or a file
  * elsewhere changed since the run began (one that was there before is not this run's yet).
  */
-export function withMade(r: Pick<RunRecord, 'folder' | 'dir' | 'startedAt'>, steps: StepRow[]): StepRow[] {
+export function withMade(r: Pick<RunRecord, 'folder' | 'dir' | 'startedAt'>, steps: StepRow[], cwdOf?: (key: string) => string | undefined): StepRow[] {
   const since = Date.parse(r.startedAt) - 1000;
-  const written = (p: string): boolean => {
-    for (const base of new Set([dirOf(r), r.folder])) {
+  const written = (p: string, own?: string): boolean => {
+    for (const base of new Set([...(own ? [own] : []), dirOf(r), r.folder])) {
       try {
         const st = statSync(join(base, p));
         if (st.isFile() && (/^\.work[\\/]/.test(p) || st.mtimeMs >= since)) return true;
@@ -64,8 +64,10 @@ export function withMade(r: Pick<RunRecord, 'folder' | 'dir' | 'startedAt'>, ste
   };
   return steps.map((s) => {
     if (!s.outputs?.length) return s;
-    const all = s.outputs.map((p) => attemptOf([dirOf(r), r.folder], p));
-    const made = all.filter(written);
+    // where its agent worked (its own worktree) first: work not merged yet is there
+    const own = cwdOf?.(s.key);
+    const all = s.outputs.map((p) => attemptOf([...(own ? [own] : []), dirOf(r), r.folder], p));
+    const made = all.filter((p) => written(p, own));
     // a check writes its report when it fails: one that passed owes nothing
     const outputs = s.kind === 'check' && s.status === 'done' ? made : all;
     return { ...s, outputs, made };

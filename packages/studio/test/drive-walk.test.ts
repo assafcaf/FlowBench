@@ -233,7 +233,9 @@ describe('engine walk (in-memory fb.sh)', () => {
     await drive(f.io);
     f.answerGate('ship.approve-spec', 'approve');
     expect(await drive(f.io)).toEqual({ k: 'halted' });
-    expect(f.state.halted?.reason).toMatch(/^fb\/build\.implement\.2 conflicts with the run branch/);
+    expect(f.state.halted?.reason).toBe('Implement · 2 conflicts with work merged since it began in src/math.js. Retry does it again on the run branch as it is now; or merge fb/build.implement.2 into the run branch yourself, then Retry.');
+    // Retry knows which work to do again
+    expect(f.halts.at(-1)).toMatchObject({ key: 'build.implement', redo: ['build.implement.2'] });
     expect(f.calls.filter((c) => c.key === 'build.implement.2')).toHaveLength(1);
   });
 

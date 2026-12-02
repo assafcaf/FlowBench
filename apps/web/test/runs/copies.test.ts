@@ -87,3 +87,17 @@ describe('the transcript as a tree', () => {
     expect(stepKeyOf('build.2.implement.3')).toBe('build.implement');
   });
 });
+
+describe('where a request inside a copy is answered', () => {
+  it('a halt of a copy step (no agent) opens that copy, at that step; a run-level one stays at the top', async () => {
+    const { placeOf } = await import('../../src/runs/workspaceModel');
+    const { workflowOf } = await import('../../src/runs/graph');
+    const ship = workflowOf(doc, 'ship')!;
+    const halt = { id: 'h1', kind: 'halt', key: 'build.2.implement', step: 'Implement', question: 'build-2 conflicts with the run branch', answers: [{ id: 'retry', label: 'Retry' }], show: [] };
+    const gate = { id: 'g1', kind: 'gate', key: 'ship.approve-spec', step: 'Approve spec', question: 'Build this?', answers: [], show: [] };
+    const v = { ...run, items: [halt, gate] } as unknown as RunView;
+    expect(placeOf(doc, ship, v, 'h1')).toEqual({ path: [{ block: 'build', copy: '2' }], step: 'implement' });
+    expect(placeOf(doc, ship, v, 'g1')).toEqual({ path: [], step: 'approve-spec' });
+    expect(placeOf(doc, ship, v, 'nope')).toBeUndefined();
+  });
+});

@@ -108,7 +108,8 @@ export interface DriveIO {
   /** Stop waiting for an answer at this key (the walk ends; the card stays open). */
   unwait(key: string): void;
   /** Remember why a halt happened, for Retry. */
-  halted(key: string, why: { loop?: PlanLoop; inst?: string }): void;
+  /** `redo`: instances whose work Retry does again from the run branch as it is then (a merge conflict). */
+  halted(key: string, why: { loop?: PlanLoop; inst?: string; redo?: string[] }): void;
   /** A line in the run's own voice. */
   notice(text: string): void;
   /** The branch an instance worked on (its worktree's, else the log's). */
@@ -403,7 +404,7 @@ async function step(io: DriveIO, key: string, status: string, note?: string): Pr
   if (r.code !== 0) throw new Error(lastLine(r.stderr) || `fb.sh step ${key} ${status} failed`);
 }
 
-async function halt(io: DriveIO, key: string, reason: string, why: { loop?: PlanLoop; inst?: string } = {}): Promise<Outcome> {
+async function halt(io: DriveIO, key: string, reason: string, why: { loop?: PlanLoop; inst?: string; redo?: string[] } = {}): Promise<Outcome> {
   await io.fb(['halt', io.runId, key, reason.replace(/\s+/g, ' ').slice(0, 500)]);
   io.halted(key, why);
   return { k: 'halted' };
@@ -764,8 +765,12 @@ async function integrate(io: DriveIO, s: PlanAgent, keys: string[]): Promise<Out
   }
   const bad = line.match(/^INTEGRATE FAILED (\S+)/)?.[1];
   if (!bad) return halt(io, s.key, lastLine(r.stderr) || line || 'Integrate failed.');
-  // the engine tells no agent how to merge: the person merges the branch, then Retry merges the rest
-  return halt(io, s.key, `${bad} conflicts with the run branch: merge it into the run branch, then Retry`);
+  // work merged since it began touches the same lines. The engine tells no agent how to merge:
+  // Retry does that work again from the run branch as it is now (a person's own merge is kept)
+  const k = branches.find((b) => b.branch === bad)?.key;
+  const files = r.stdout.split('\n').flatMap((l) => (l.startsWith('conflict in ') ? [l.slice(12)] : []));
+  const where = files.length ? ` in ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}` : '';
+  return halt(io, s.key, `${s.name}${k && k !== s.key ? ` · ${k.split('.').pop()}` : ''} conflicts with work merged since it began${where}. Retry does it again on the run branch as it is now; or merge ${bad} into the run branch yourself, then Retry.`, k ? { redo: [k] } : {});
 }
 
 /* ─────────── nested workflows ─────────── */

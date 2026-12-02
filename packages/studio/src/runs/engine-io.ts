@@ -223,7 +223,7 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
     },
     halted: (key, why) => {
       const x = rec(rid);
-      engineOf(x).halts[key] = { ...(why.loop ? { loop: { key: why.loop.key, max: why.loop.max, resets: why.loop.resets } } : {}), ...(why.inst ? { inst: why.inst } : {}) };
+      engineOf(x).halts[key] = { ...(why.loop ? { loop: { key: why.loop.key, max: why.loop.max, resets: why.loop.resets } } : {}), ...(why.inst ? { inst: why.inst } : {}), ...(why.redo?.length ? { redo: why.redo } : {}) };
       save(x);
     },
     notice: (text) => line(rid, { kind: 'notice', text }),

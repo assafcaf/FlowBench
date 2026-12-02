@@ -3,6 +3,7 @@
  * lines, the SSE streams, and the view of each run that a refresh derives from the run folder.
  * Every other part of the runs server works through the `RunCtx` made here.
  */
+import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { Steer } from '../acp.js';
 import { allLanes, diskLanes, endLanes, readOutputs } from './activity.js';
@@ -15,7 +16,7 @@ import { isEmptyQuery, matchRun, number, parseQuery, readInputs, requestOf, runT
 import { stateCall, whereOf } from './state.js';
 import { runStore, type RunStore } from './store.js';
 import type { Manifest } from '@flowbench/schema';
-import type { RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
+import type { CopySet, RunEvent, RunRecord, RunState, RunSummary, RunView, TranscriptLine } from './types.js';
 
 declare global {
   /** Turns in flight; above 0 the dev server does not reload the studio module (vite.config.ts). */
@@ -229,7 +230,18 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
     const lanes = allLanes(diskLanes(disk.log, readOutputs(runDirOf(r.folder, r.runId), disk.log), working), r.lanes);
     const le = lastEvent.get(rid);
     const steps = withMade(r, d.steps);
-    const copies = copiesOf(m, r.workflowId, disk.log, { runId: r.runId, items: (k) => listNow(r, m, k) });
+    const agents = r.engine?.agents ?? {};
+    const cwd = (k: string) => (agents[k]?.cwd && existsSync(agents[k]!.cwd!) ? agents[k]!.cwd : undefined);
+    // each copy's rows say which of their outputs are written, where that copy's agents worked
+    const made = (sets: CopySet[]): CopySet[] =>
+      sets.map((set) => ({
+        ...set,
+        passes: set.passes.map((p) => ({
+          ...p,
+          copies: p.copies.map((c) => ({ ...c, steps: withMade(r, c.steps, (k) => cwd(k.replace(/^([^.]+)\./, `$1.${c.id}.`))), ...(c.copies ? { copies: made(c.copies) } : {}) })),
+        })),
+      }));
+    const copies = made(copiesOf(m, r.workflowId, disk.log, { runId: r.runId, items: (k) => listNow(r, m, k) }));
     const request = requestOf(r.inputs);
     const view: RunView = { ...summary, ...(request ? { request } : {}), steps, lanes, items: d.items, files: disk.files, ...(le ? { lastEventAt: le } : {}), ...(copies.length ? { copies } : {}), ...(lives.get(rid)?.engine.steers.size ? { answersNow: true } : {}) };
     views.set(rid, view);

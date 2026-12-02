@@ -18,7 +18,7 @@ export interface FakeDrive {
   /** Every fb.sh call, in order. */
   fbCalls: Array<{ args: string[]; opts?: FbOptions }>;
   /** Halts, as the engine records them for Retry. */
-  halts: Array<{ key: string; loop?: string; inst?: string }>;
+  halts: Array<{ key: string; loop?: string; inst?: string; redo?: string[] }>;
   notices: string[];
   /** Instances that began afresh, in order. */
   begun: string[];
@@ -140,7 +140,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
       }
       case 'integrate': {
         const bad = o.integrate?.(args.slice(2));
-        return ok(bad ? `INTEGRATE FAILED ${bad}\n` : 'INTEGRATE OK\n');
+        return ok(bad ? `conflict in src/math.js\nCONFLICT ${bad}\nINTEGRATE FAILED ${bad}\n` : 'INTEGRATE OK\n');
       }
       default:
         return ok(); // log, commit, gather
@@ -185,7 +185,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     },
     gate: () => never(),
     unwait: () => undefined,
-    halted: (key, why) => void f.halts.push({ key, ...(why.loop ? { loop: why.loop.key } : {}), ...(why.inst ? { inst: why.inst } : {}) }),
+    halted: (key, why) => void f.halts.push({ key, ...(why.loop ? { loop: why.loop.key } : {}), ...(why.inst ? { inst: why.inst } : {}), ...(why.redo ? { redo: why.redo } : {}) }),
     notice: (t) => void f.notices.push(t),
     branchOf: (key) => branches.get(key),
     setBranch: (key, b) => void branches.set(key, b),

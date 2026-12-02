@@ -153,7 +153,12 @@ export function callsOf(line: TranscriptLine): string[][] {
 }
 
 /** The milestones a line stands for. */
-export const marksOf = (line: TranscriptLine, steps: Steps): Milestone[] => callsOf(line).flatMap((w) => milestoneOf(w, steps) ?? []);
+export const marksOf = (line: TranscriptLine, steps: Steps): Milestone[] => callsOf(line).flatMap((w) => (milestoneOf(w, steps) ? [asRan(line, w[1], milestoneOf(w, steps)!)] : []));
+
+/** A merge the engine could not make says so, never "Merged". */
+function asRan(line: TranscriptLine, verb: string | undefined, m: Milestone): Milestone {
+  return line.kind === 'milestone' && line.ok === false && verb === 'integrate' ? { ...m, text: m.text.replace(/^Merged/, 'Could not merge'), tone: 'failed' } : m;
+}
 
 /** A path inside an agent's own worktree, from the repo's root: ".claude/worktrees/agent-x/src/a.ts" → "src/a.ts". */
 const unworktree = (s: string) => s.replace(/\\/g, '/').replace(/(?:[A-Za-z]:)?[^\s"']*?\.claude\/worktrees\/[^/\s"']+\/?/g, '').replace(/(^|\s)\.\/(?=\S)/g, '$1');
@@ -375,7 +380,7 @@ export function story(lines: TranscriptLine[], steps: Steps): Section[] {
           continue;
         }
         if (f.verb === 'commit' || f.verb === 'dispatch') continue; // the run's own bookkeeping; Activity shows the agents
-        push({ t: 'event', at: line.at, mark: f.verb === 'integrate' ? merged(m) : m });
+        push({ t: 'event', at: line.at, mark: asRan(line, f.verb, f.verb === 'integrate' ? merged(m) : m) });
       }
       continue;
     }

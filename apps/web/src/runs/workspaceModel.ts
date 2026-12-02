@@ -322,3 +322,40 @@ export function nameOf(l: Lane, lanes: Lane[] | undefined): string {
   const n = l.key.match(/\.(\d+)$/)?.[1];
   return n ? `${l.who} · ${n}` : l.who;
 }
+
+/* ─────────── where a request is answered ─────────── */
+
+/**
+ * The level and step where a request shows (and its agent, when it has one): down through nested
+ * workflows and into the copy that holds it, so an Inbox link or "Open" lands on its card.
+ */
+export function placeOf(doc: WorkflowFile, root: Workflow, run: RunView, id: string): { path: Level[]; step: Slug; lane?: string } | undefined {
+  const here = (s: Scope) => {
+    const it = s.run.items.find((i) => i.id === id);
+    if (!it) return undefined;
+    const lane = it.lane ? (s.run.lanes ?? []).find((l) => l.id === it.lane) : undefined;
+    const key = lane?.key ?? it.key;
+    const [wf, st] = key?.split('.') ?? [];
+    if (wf !== s.wf.id || !st || !s.wf.steps.some((x) => x.id === st)) return undefined;
+    return { path: s.path, step: st, ...(lane ? { lane: lane.id } : {}) };
+  };
+  const walk = (path: Level[], depth: number): ReturnType<typeof placeOf> => {
+    const s = scopeAt(doc, root, run, path);
+    const hit = here(s);
+    if (hit || depth > 5) return hit;
+    for (const b of s.wf.steps) {
+      if (b.kind !== 'workflow') continue;
+      const set = copySetOf(s.run, `${s.wf.id}.${b.id}`);
+      const tries: Level[] = set ? lastPass(set).copies.map((c) => ({ block: b.id, copy: c.id })) : [{ block: b.id }];
+      for (const lv of tries) {
+        const next = [...s.path, lv];
+        // only a level that still holds the request is worth going into
+        if (!scopeAt(doc, root, run, next).run.items.some((i) => i.id === id)) continue;
+        const got = walk(next, depth + 1);
+        if (got) return got;
+      }
+    }
+    return undefined;
+  };
+  return walk([], 0);
+}

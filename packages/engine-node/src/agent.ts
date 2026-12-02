@@ -6,7 +6,7 @@
  * How a turn is run is the runner's: the app's ACP client, or a fake in tests. The worker keeps no
  * state between turns: the session to continue comes in the effect, from the run's log.
  */
-import type { EffectInput, EffectResult } from '@flowbench/contracts';
+import type { EffectInput, EffectResult, Need } from '@flowbench/contracts';
 import type { WorkerCtx } from '@flowbench/engine';
 import type { Workspace } from './workspace.js';
 
@@ -23,7 +23,8 @@ export interface TurnCall {
   session?: string;
   brief: string;
   item?: string;
-  needs?: string[];
+  /** Kinds of outside tool it needs; the runner gives it the servers its repository picked. */
+  needs?: Need[];
   /** Folders the agent may read besides its own (the run's files live in the main checkout). */
   readDirs: string[];
   ctx: WorkerCtx;
@@ -42,7 +43,9 @@ export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
 export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx): Promise<EffectResult> {
   const cwd = e.cwd ?? ws.place.checkout;
   const brief = ws.atRunFiles(e.prompt);
-  const text = e.fresh || !e.session ? brief : ws.atRunFiles(e.say ?? '');
+  // a session goes on only when the effect names one and words to tell it (the engine's rule)
+  const goOn = !e.fresh && e.session !== undefined && e.say !== undefined;
+  const text = goOn ? ws.atRunFiles(e.say ?? '') : brief;
   const end = await runner({
     runId: ws.place.runId,
     inst: e.inst,
@@ -50,10 +53,10 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     step: e.step,
     cwd,
     text,
-    ...(!e.fresh && e.session ? { session: e.session } : {}),
+    ...(goOn && e.session !== undefined ? { session: e.session } : {}),
     brief,
     ...(e.item !== undefined ? { item: e.item } : {}),
-    ...(e.needs?.length ? { needs: e.needs } : {}),
+    ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
     readDirs: [...new Set([cwd, ws.place.checkout, ws.place.folder])],
     ctx,
   });
@@ -62,9 +65,9 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     kind: 'turn',
     stopReason: end.stopReason,
     last: end.last,
-    ...(end.session ? { session: end.session } : {}),
-    ...(end.error ? { error: end.error } : {}),
-    ...(end.tokens ? { tokens: end.tokens } : {}),
+    ...(end.session !== undefined ? { session: end.session } : {}),
+    ...(end.error !== undefined ? { error: end.error } : {}),
+    ...(end.tokens !== undefined ? { tokens: end.tokens } : {}),
     // what its outputs hold now, where it worked
     hashes: ws.hashes(e.outputs, e.cwd),
   };

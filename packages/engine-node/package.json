@@ -8,14 +8,21 @@
   "exports": {
     ".": "./src/index.ts"
   },
-  "files": ["src"],
+  "files": [
+    "src"
+  ],
   "scripts": {
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@flowbench/contracts": "*",
     "@flowbench/engine": "*",
-    "@flowbench/kit": "*"
-  }
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "devDependencies": {}
 }

@@ -1,8 +1,8 @@
 # ADR-0013: The Registry keeps projects, one shared draft each, and frozen versions, in its own database
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** waiting for assaf. One part is decided: assaf, 2026-12-02 (decision card), a version is kept even when it does not compile, marked not runnable.
+- **Decided by:** the coordinator, on assaf's standing delegation, 2026-12-02. It meets the core principles: the Registry owns its data (ADR-0008), reaches the compiler only through a port, and never merges or rewrites a person's workflow. One part was assaf's own decision (2026-12-02, decision card): a version is kept even when it does not compile, marked not runnable.
 
 ## Context
 

@@ -24,7 +24,7 @@ const SIZE_RULES = [
 
 // Engineering standard R2, R3, R6, R7, R8 (docs/engineering-standard.md): type-aware, strictest
 // rules, zero findings, for every package under the standard. A package joins by adding its globs.
-const STANDARD_FILES = ['packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/checks/**/*.ts'];
+const STANDARD_FILES = ['packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/registry/**/*.ts', 'packages/checks/**/*.ts'];
 const STANDARD = [
   ...tseslint.configs.strictTypeChecked.map((c) => ({ ...c, files: STANDARD_FILES })),
   {
@@ -69,7 +69,7 @@ const STANDARD = [
   },
   {
     // R8: a test waits on a condition the code signals, never on time
-    files: ['packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/checks/test/**/*.ts'],
+    files: ['packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/registry/test/**/*.ts', 'packages/checks/test/**/*.ts'],
     rules: { 'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R8: wait on a condition the code signals, never on time.' }, { name: 'setInterval', message: 'R8: wait on a condition, never on time.' }] },
   },
 ];

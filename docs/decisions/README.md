@@ -20,6 +20,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md](0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md) | The engine's local log store is SQLite through better-sqlite3, behind the LogStore contract | Accepted |
 | [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Proposed |
 | [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Proposed |
+| [0013-the-registry-keeps-projects-drafts-and-versions.md](0013-the-registry-keeps-projects-drafts-and-versions.md) | The Registry keeps projects, one shared draft each, and frozen versions, in its own database; two writers meet by optimistic concurrency | Proposed |
 
 ## Decisions to write next
 
@@ -31,5 +32,4 @@ The independent design review (PR #85, gap G7) found decisions the code already 
 - Messages to an agent while it works.
 - The worker contract: what a worker may do, and how it answers.
 - Identity: run, step, copy and attempt ids.
-- How the Registry handles two writers of one workflow.
 - What `join: first` does to the work still running.

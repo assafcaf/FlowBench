@@ -1,0 +1,462 @@
+/**
+ * The Registry service (docs/registry-spec.md): projects, their one shared draft, and their
+ * published versions, kept in the Registry's own store. Clients reach it only through the
+ * `registry/1.0` contract (ADR-0003), here as one call, `handle(request)`, that the Gateway mounts.
+ *
+ * Every request is proven before anything reads it (R4): the envelope, then the body by the schema
+ * of its type. A command needs an idempotency key, and changes a project only from the revision
+ * its caller read (G12). Time and ids come from outside (`now`, `newId`), so tests decide them.
+ */
+import {
+  CreateProject,
+  DeleteProject,
+  ImportProject,
+  PublishVersion,
+  REGISTRY_CONTRACT,
+  REGISTRY_LIMITS,
+  REGISTRY_SERVICE,
+  REGISTRY_STREAM,
+  RegistryCommands,
+  RegistryQueries,
+  RenameProject,
+  RequestEnvelope,
+  ResetDraft,
+  SaveDraft,
+  checkRunPlan,
+  fail,
+  isRegistryCommand,
+  isRegistryQuery,
+  issuesText,
+  ok,
+  readiness,
+  welcome,
+  type CatalogEntry,
+  type Hello,
+  type HelloAnswer,
+  type Probe,
+  type ProjectSummary,
+  type Readiness,
+  type RegistryAnswer,
+  type RegistryCommandType,
+  type RegistryQueryType,
+  type Result,
+  type VersionSummary,
+  type WorkflowDocument,
+} from '@flowbench/contracts';
+import type { z } from 'zod';
+import { REQUEST_BOUNDS, canonicalOf, hashText, type Canonical } from './canonical.js';
+import { compileProven, DefinitionsFault, type Definitions } from './definitions.js';
+import type { ProjectRow, RegistryStore, VersionHead, VersionRow, Write } from './store.js';
+
+export interface RegistryOptions {
+  store: RegistryStore;
+  definitions: Definitions;
+  /** The time now, as ISO 8601 in UTC with milliseconds (`new Date().toISOString()`). */
+  now: () => string;
+  /** A new unique id for an event. */
+  newId: () => string;
+  /** Every failure that is not the caller's: a store that does not answer, a compiler that broke its contract. Required, so none is lost. */
+  onError: (error: Error) => void;
+  /** The Registry's own version, for readiness (the package version). */
+  version: string;
+}
+
+type Failure = { ok: false; error: ReturnType<typeof fail>['error'] };
+type Body<S extends z.ZodType> = z.infer<S>;
+
+/** Something the Registry relies on did not hold (its own store's rows, a hash): loud and named (R6). */
+export class RegistryFault extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RegistryFault';
+  }
+}
+
+/** A command's context: who acted and the key it is kept under. */
+interface Act {
+  type: RegistryCommandType;
+  key: string;
+  requestHash: string;
+  by: string;
+  at: string;
+}
+
+const summaryOf = (p: ProjectRow): ProjectSummary => ({
+  project: p.project,
+  name: p.name,
+  revision: p.revision,
+  latest: p.latest,
+  basedOn: p.basedOn,
+  draftChanged: p.draftHash !== p.latestHash,
+  createdAt: p.createdAt,
+  updatedAt: p.updatedAt,
+});
+
+const headOf = (v: VersionHead): VersionSummary => ({ project: v.project, version: v.version, hash: v.hash, note: v.note, publishedAt: v.publishedAt, by: v.by, runnable: v.runnable, compiler: v.compiler });
+
+export class Registry {
+  constructor(private readonly o: RegistryOptions) {}
+
+  /** The hello every client sends first: the same major is accepted (ADR-0003). */
+  hello(h: Hello): HelloAnswer {
+    return welcome(h, REGISTRY_CONTRACT);
+  }
+
+  /** `/readyz`: ready when the store answers. */
+  async ready(): Promise<Result<Readiness>> {
+    let probe: Probe;
+    try {
+      probe = await this.o.store.check();
+    } catch (e) {
+      probe = { name: 'database', ok: false, reason: `The Registry database does not answer: ${errorOf(e).message}` };
+    }
+    return readiness(REGISTRY_SERVICE, this.o.version, [probe]);
+  }
+
+  /**
+   * One request, command or query. The answer is the contract's answer for its type
+   * (`RegistryAnswers`), or a ServiceError that says what is wrong and how to fix it.
+   */
+  async handle(raw: unknown): Promise<Result<unknown>> {
+    try {
+      return await this.dispatch(raw);
+    } catch (e) {
+      const error = errorOf(e);
+      this.o.onError(error);
+      if (e instanceof DefinitionsFault) return fail('unavailable', `The compiler could not judge this workflow: ${error.message} Nothing was changed.`);
+      return fail('unavailable', 'The Registry could not reach its database. Nothing was changed. Try again; if it keeps failing, the Registry is not ready (see /readyz).');
+    }
+  }
+
+  private async dispatch(raw: unknown): Promise<Result<unknown>> {
+    const env = RequestEnvelope.safeParse(raw);
+    if (!env.success) return fail('invalid', `The request is not a FlowBench request: ${issuesText(env.error.issues)}.`);
+    const r = env.data;
+    if (r.v !== 1) return fail('incompatible', `"${r.type}" is version 1 in ${REGISTRY_CONTRACT}; this request is version ${String(r.v)}. Update the older one.`);
+    if (isRegistryQuery(r.type)) return this.query(r.type, r.body);
+    if (!isRegistryCommand(r.type)) return fail('invalid', `The Registry does not know the request "${r.type}". It knows ${[...Object.keys(RegistryCommands), ...Object.keys(RegistryQueries)].join(', ')}.`);
+    switch (r.type) {
+      case 'project.create':
+        return this.command(r, r.type, CreateProject, (act, b) => this.create(act, b));
+      case 'project.import':
+        return this.command(r, r.type, ImportProject, (act, b) => this.import(act, b));
+      case 'draft.save':
+        return this.command(r, r.type, SaveDraft, (act, b) => this.saveDraft(act, b));
+      case 'version.publish':
+        return this.command(r, r.type, PublishVersion, (act, b) => this.publish(act, b));
+      case 'draft.reset':
+        return this.command(r, r.type, ResetDraft, (act, b) => this.reset(act, b));
+      case 'project.rename':
+        return this.command(r, r.type, RenameProject, (act, b) => this.rename(act, b));
+      case 'project.delete':
+        return this.command(r, r.type, DeleteProject, (act, b) => this.remove(act, b));
+    }
+  }
+
+  /**
+   * Prove a command, then do it once: the body by its schema, the key present, and a key used
+   * before answered from what it answered then (G7).
+   */
+  private async command<S extends z.ZodType>(r: RequestEnvelope, type: RegistryCommandType, schema: S, then: (act: Act, body: z.infer<S>) => Promise<Result<unknown>>): Promise<Result<unknown>> {
+    const body = schema.safeParse(r.body);
+    if (!body.success) return fail('invalid', `${type}: ${issuesText(body.error.issues)}.`);
+    if (r.idempotencyKey === undefined) return fail('invalid', `${type} changes state, so it needs an idempotencyKey: the same key twice does it once.`);
+    // Every document a command carries is in its body, so this proves them all (G1, G10) before any work.
+    const request = canonicalOf(body.data, '', REQUEST_BOUNDS);
+    if (!request.ok) return fail('invalid', `${type}: ${request.where} ${request.problem}.`);
+    const act: Act = { type, key: r.idempotencyKey, requestHash: hashText(`${type}\n${request.value.hash}`), by: r.by.person ?? r.by.client, at: this.o.now() };
+    const kept = await this.o.store.recall(act.key);
+    if (kept !== undefined) return this.replayed(act, kept.requestHash, kept.answer);
+    return then(act, body.data);
+  }
+
+  /* ─────────── commands ─────────── */
+
+  private async create(act: Act, b: Body<typeof CreateProject>): Promise<Result<unknown>> {
+    const checked = docOf(act.type, b.doc, 'doc');
+    if (!checked.ok) return checked;
+    const doc = checked.value;
+    if ((await this.o.store.project(b.project)) !== undefined) return taken(b.project);
+    const version = await this.versionRow(b.project, 1, b.doc, doc, b.note, act.by, act.at);
+    const project: ProjectRow = { project: b.project, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
+    const answer = summaryOf(project);
+    return this.write(act, answer, {
+      expected: 'new',
+      project,
+      draft: { doc: b.doc, text: doc.text },
+      versions: [{ row: version, text: doc.text }],
+      event: { ...this.eventBase(act), type: 'ProjectCreated', body: { project: b.project, revision: 1, name: b.name, version: 1, hash: doc.hash } },
+    });
+  }
+
+  private async import(act: Act, b: Body<typeof ImportProject>): Promise<Result<unknown>> {
+    for (const [i, v] of b.versions.entries()) {
+      const before = b.versions[i - 1];
+      if (before !== undefined && v.version <= before.version) return fail('invalid', `project.import: versions must rise strictly; v${String(v.version)} comes after v${String(before.version)}.`);
+    }
+    const checkedDraft = docOf(act.type, b.draft, 'draft');
+    if (!checkedDraft.ok) return checkedDraft;
+    const draft = checkedDraft.value;
+    if ((await this.o.store.project(b.project)) !== undefined) return taken(b.project);
+    const versions: Array<{ row: VersionRow; text: string }> = [];
+    for (const v of b.versions) {
+      const checked = docOf(act.type, v.doc, `v${String(v.version)} doc`);
+      if (!checked.ok) return checked;
+      const doc = checked.value;
+      versions.push({ row: await this.versionRow(b.project, v.version, v.doc, doc, v.note, act.by, v.at), text: doc.text });
+    }
+    const newest = versions.at(-1);
+    if (newest === undefined) throw new RegistryFault('project.import came with no versions, which its schema refuses.');
+    const project: ProjectRow = {
+      project: b.project,
+      name: b.name,
+      revision: 1,
+      latest: newest.row.version,
+      latestHash: newest.row.hash,
+      basedOn: newest.row.version,
+      draftHash: draft.hash,
+      savedAt: act.at,
+      createdAt: act.at,
+      updatedAt: act.at,
+      deletedAt: null,
+    };
+    return this.write(act, summaryOf(project), {
+      expected: 'new',
+      project,
+      draft: { doc: b.draft, text: draft.text },
+      versions,
+      event: { ...this.eventBase(act), type: 'ProjectImported', body: { project: b.project, revision: 1, name: b.name, versions: versions.length, latest: newest.row.version, hash: newest.row.hash } },
+    });
+  }
+
+  private async saveDraft(act: Act, b: Body<typeof SaveDraft>): Promise<Result<unknown>> {
+    const checked = docOf(act.type, b.doc, 'doc');
+    if (!checked.ok) return checked;
+    const doc = checked.value;
+    const p = await this.live(b.project, b.expectedRevision);
+    if (!p.ok) return p;
+    // A save that changes nothing writes nothing (G14): autosave never adds an empty change.
+    if (doc.hash === p.value.draftHash) return ok(summaryOf(p.value));
+    const project: ProjectRow = { ...p.value, revision: p.value.revision + 1, draftHash: doc.hash, savedAt: act.at, updatedAt: act.at };
+    return this.write(act, summaryOf(project), {
+      expected: p.value.revision,
+      project,
+      draft: { doc: b.doc, text: doc.text },
+      versions: [],
+      event: { ...this.eventBase(act), type: 'DraftSaved', body: { project: b.project, revision: project.revision, hash: doc.hash } },
+    });
+  }
+
+  private async publish(act: Act, b: Body<typeof PublishVersion>): Promise<Result<unknown>> {
+    const p = await this.live(b.project, b.expectedRevision);
+    if (!p.ok) return p;
+    const was = p.value;
+    if (was.draftHash === was.latestHash) return fail('refused', `v${String(was.latest)} of ${was.project} already holds this draft. Change something in the draft first.`);
+    const n = was.latest + 1;
+    if (n > REGISTRY_LIMITS.versions) return fail('refused', `${was.project} holds ${String(REGISTRY_LIMITS.versions)} versions, the most a project may hold. Make a new project from this draft.`);
+    const draft = await this.o.store.draft(was.project);
+    if (draft === undefined) return fail('not_found', `The draft of ${was.project} is not in the Registry.`);
+    const doc = proven(draft);
+    if (doc.hash !== was.draftHash) throw new RegistryFault(`The draft of ${was.project} hashes to ${doc.hash}, but its project row says ${was.draftHash}.`);
+    const version = await this.versionRow(was.project, n, draft, doc, b.note, act.by, act.at);
+    const project: ProjectRow = { ...was, revision: was.revision + 1, latest: n, latestHash: doc.hash, basedOn: n, updatedAt: act.at };
+    return this.write(act, headOf(version), {
+      expected: was.revision,
+      project,
+      versions: [{ row: version, text: doc.text }],
+      event: { ...this.eventBase(act), type: 'VersionPublished', body: { project: was.project, revision: project.revision, version: n, hash: doc.hash, runnable: version.runnable } },
+    });
+  }
+
+  private async reset(act: Act, b: Body<typeof ResetDraft>): Promise<Result<unknown>> {
+    const p = await this.live(b.project, b.expectedRevision);
+    if (!p.ok) return p;
+    const v = await this.o.store.version(b.project, b.version);
+    if (v === undefined) return noVersion(b.project, b.version, p.value.latest);
+    const doc = proven(v.doc);
+    const project: ProjectRow = { ...p.value, revision: p.value.revision + 1, basedOn: v.version, draftHash: v.hash, savedAt: act.at, updatedAt: act.at };
+    return this.write(act, summaryOf(project), {
+      expected: p.value.revision,
+      project,
+      draft: { doc: v.doc, text: doc.text },
+      versions: [],
+      event: { ...this.eventBase(act), type: 'DraftReset', body: { project: b.project, revision: project.revision, version: v.version, hash: v.hash } },
+    });
+  }
+
+  private async rename(act: Act, b: Body<typeof RenameProject>): Promise<Result<unknown>> {
+    const p = await this.live(b.project, b.expectedRevision);
+    if (!p.ok) return p;
+    const project: ProjectRow = { ...p.value, name: b.name, revision: p.value.revision + 1, updatedAt: act.at };
+    return this.write(act, summaryOf(project), { expected: p.value.revision, project, versions: [], event: { ...this.eventBase(act), type: 'ProjectRenamed', body: { project: b.project, revision: project.revision, name: b.name } } });
+  }
+
+  private async remove(act: Act, b: Body<typeof DeleteProject>): Promise<Result<unknown>> {
+    const p = await this.live(b.project, b.expectedRevision);
+    if (!p.ok) return p;
+    const project: ProjectRow = { ...p.value, revision: p.value.revision + 1, updatedAt: act.at, deletedAt: act.at };
+    const answer: RegistryAnswer<'project.delete'> = { project: b.project, revision: project.revision };
+    return this.write(act, answer, { expected: p.value.revision, project, versions: [], event: { ...this.eventBase(act), type: 'ProjectDeleted', body: { project: b.project, revision: project.revision } } });
+  }
+
+  /* ─────────── queries ─────────── */
+
+  private async query(type: RegistryQueryType, raw: unknown): Promise<Result<unknown>> {
+    const s = this.o.store;
+    switch (type) {
+      case 'project.list': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const rows = await s.projects(b.data.after, b.data.limit + 1);
+        return ok(page(rows.map(summaryOf), b.data.limit, (x) => x.project));
+      }
+      case 'project.get': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        return p.ok ? ok(summaryOf(p.value)) : p;
+      }
+      case 'draft.get': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        if (!p.ok) return p;
+        const doc = await s.draft(b.data.project);
+        if (doc === undefined) return fail('not_found', `The draft of ${b.data.project} is not in the Registry.`);
+        const answer: RegistryAnswer<'draft.get'> = { project: p.value.project, revision: p.value.revision, basedOn: p.value.basedOn, hash: p.value.draftHash, doc, savedAt: p.value.savedAt };
+        return ok(answer);
+      }
+      case 'version.list': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        if (!p.ok) return p;
+        const rows = await s.versions(b.data.project, b.data.before, b.data.limit + 1);
+        return ok(page(rows.map(headOf), b.data.limit, (x) => x.version));
+      }
+      case 'version.get': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        if (!p.ok) return p;
+        const v = await s.version(b.data.project, b.data.version);
+        if (v === undefined) return noVersion(b.data.project, b.data.version, p.value.latest);
+        const answer: RegistryAnswer<'version.get'> = { ...headOf(v), doc: v.doc, problems: v.compiled.runnable ? [] : v.compiled.problems };
+        return ok(answer);
+      }
+      case 'version.plan': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const p = await this.live(b.data.project);
+        if (!p.ok) return p;
+        const v = await s.version(b.data.project, b.data.version);
+        if (v === undefined) return noVersion(b.data.project, b.data.version, p.value.latest);
+        if (!v.compiled.runnable) {
+          return fail('refused', `v${String(v.version)} of ${v.project} does not compile, so it cannot run. The first problem: ${v.compiled.problems[0].message} Fix the draft and publish a new version.`, { problems: v.compiled.problems });
+        }
+        // What the store gives back is proven again (R4): a run starts only from a plan that holds.
+        const plan = checkRunPlan(v.compiled.plan, v.doc.root);
+        if (!plan.ok) throw new RegistryFault(`The Registry keeps a run plan for v${String(v.version)} of ${v.project} that no longer holds: ${plan.error.message}`);
+        const answer: RegistryAnswer<'version.plan'> = { project: v.project, version: v.version, hash: v.hash, root: v.doc.root, plan: plan.value };
+        return ok(answer);
+      }
+      case 'catalog.list': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const rows = await s.catalog(b.data.after, b.data.limit + 1);
+        const entries = rows.map((r): CatalogEntry => ({ project: r.project.project, name: r.project.name, version: r.project.latest, hash: r.project.latestHash, runnable: r.runnable, doc: r.doc }));
+        return ok(page(entries, b.data.limit, (x) => x.project));
+      }
+      case 'events.read': {
+        const b = RegistryQueries[type].safeParse(raw);
+        if (!b.success) return badQuery(type, b.error);
+        const items = await s.events(b.data.after, b.data.limit);
+        const answer: RegistryAnswer<'events.read'> = { items, last: items.at(-1)?.seq ?? b.data.after };
+        return ok(answer);
+      }
+    }
+  }
+
+  /* ─────────── parts ─────────── */
+
+  /** A live project; with `expected`, also at that revision. */
+  private async live(id: string, expected?: number): Promise<Result<ProjectRow>> {
+    const p = await this.o.store.project(id);
+    if (p === undefined) return fail('not_found', `There is no project ${id} in the Registry.`);
+    if (p.deletedAt !== null) return fail('not_found', `Project ${id} was deleted on ${p.deletedAt}.`);
+    if (expected !== undefined && expected !== p.revision) return stale(id, expected, p.revision);
+    return ok(p);
+  }
+
+  private async versionRow(project: string, version: number, doc: WorkflowDocument, c: Canonical, note: string, by: string, at: string): Promise<VersionRow> {
+    const compiled = await compileProven(this.o.definitions, doc);
+    return { project, version, hash: c.hash, note, publishedAt: at, by, compiler: this.o.definitions.compiler, runnable: compiled.runnable, doc, compiled };
+  }
+
+  /** What every event this command writes starts with. */
+  private eventBase(act: Act): { id: string; v: 1; at: string; stream: typeof REGISTRY_STREAM } {
+    return { id: this.o.newId(), v: 1, at: act.at, stream: REGISTRY_STREAM };
+  }
+
+  private async write(act: Act, answer: unknown, change: Omit<Write, 'key' | 'requestHash' | 'answer'>): Promise<Result<unknown>> {
+    const out = await this.o.store.write({ ...change, key: act.key, requestHash: act.requestHash, answer });
+    switch (out.kind) {
+      case 'written':
+        return ok(answer);
+      case 'replay':
+        return this.replayed(act, out.recalled.requestHash, out.recalled.answer);
+      case 'taken':
+        return taken(change.project.project);
+      case 'stale':
+        return stale(change.project.project, change.expected === 'new' ? 0 : change.expected, out.revision);
+    }
+  }
+
+  /** The same key again: the first answer when it is the same request, else a refusal (G7). */
+  private replayed(act: Act, requestHash: string, answer: unknown): Result<unknown> {
+    if (requestHash !== act.requestHash) return fail('refused', `The idempotency key "${act.key}" was used for a different request. Use a new key for a new request.`);
+    return ok(answer);
+  }
+}
+
+/* ─────────── refusals, said plainly ─────────── */
+
+/** A document a command carries, within the document bounds (G1); the request's own bounds are wider. */
+function docOf(type: RegistryCommandType, doc: unknown, where: string): Result<Canonical> {
+  const c = canonicalOf(doc, where);
+  return c.ok ? ok(c.value) : fail('invalid', `${type}: ${c.where} ${c.problem}.`);
+}
+
+/** A document read back from the store: its hash and text. That it does not hold is a fault, never a refusal of the caller. */
+function proven(doc: unknown): Canonical {
+  const c = canonicalOf(doc);
+  if (!c.ok) throw new RegistryFault(`A document the Registry had proven does not hold: ${c.where} ${c.problem}.`);
+  return c.value;
+}
+
+function badQuery(type: string, e: z.ZodError): Failure {
+  return fail('invalid', `${type}: ${issuesText(e.issues)}.`);
+}
+
+function taken(project: string): Failure {
+  return fail('refused', `The project id ${project} is taken (ids are never reused, even after a delete). Pick another id.`);
+}
+
+function stale(project: string, expected: number, now: number): Failure {
+  return fail('conflict', `${project} changed since you read it: you read revision ${String(expected)}, it is now at ${String(now)}. Read it again, then make your change.`, { revision: now });
+}
+
+function noVersion(project: string, version: number, latest: number): Failure {
+  return fail('not_found', `${project} has no v${String(version)}; its newest is v${String(latest)}.`);
+}
+
+/** A page: at most `limit` items, and `next` when the store gave one more (it is asked for limit + 1). */
+function page<T, C>(rows: T[], limit: number, cursor: (x: T) => C): { items: T[]; next?: C } {
+  const items = rows.slice(0, limit);
+  const last = items.at(-1);
+  return rows.length > limit && last !== undefined ? { items, next: cursor(last) } : { items };
+}
+
+function errorOf(e: unknown): Error {
+  return e instanceof Error ? e : new Error(`A value that is not an Error was thrown: ${String(e)}`);
+}

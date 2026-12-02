@@ -1,3 +1,4 @@
+import { must } from '../fault.js';
 /**
  * A script body that only hands off to a file somewhere in the repository (`exec .pad/x.sh "$@"`)
  * carries none of the real logic: the harness ships the wrapper, not the file it calls. F19
@@ -25,7 +26,7 @@ export function delegatedPaths(body: string): string[] | undefined {
   for (const line of lines) {
     const m = CALL.exec(line);
     if (!m) return undefined;
-    const path = m[2]!.replace(/^\.\//, '');
+    const path = must(m[2], 'm[2]').replace(/^\.\//, '');
     if (path.startsWith('.flowbench/') || path.startsWith('/')) return undefined;
     paths.push(path);
   }

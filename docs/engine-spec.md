@@ -100,7 +100,7 @@ While it works, a worker reports progress (`EffectProgress`): the session id, te
 - **Session:** recorded on the instance at once, so a crash mid-turn still knows which session to continue.
 - **Permission:** an item for the person inside a turn. The effect stays in flight, the person's choice goes back to the worker, and the item expires when the turn ends, fails, is stopped or is given up. On expiry the worker is answered "no".
 
-- **Messages (ADR-0017):** after a turn, each note the step sends (`sends`) that its turn wrote anew goes to its receiver: a `deliver` effect when the receiver is working on a turn, then `MessageDelivered` or `MessageDropped`; `MessageDropped` at once when it is not working. A message never starts a step, and each version of a note is sent once.
+- **Messages (ADR-0018):** after a turn, each note the step sends (`sends`) that its turn wrote anew goes to its receiver: a `deliver` effect when the receiver is working on a turn, then `MessageDelivered` or `MessageDropped`; `MessageDropped` at once when it is not working. A message never starts a step, and each version of a note is sent once.
 
 The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `script`, `list`, `files`, `save`, `integrate`, `gather`, `work` and `deliver`. Workers do them: the agent worker over ACP, the script worker, and the git workspace worker.
 
@@ -118,7 +118,7 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 
 Each command that acts on the run's work (`answer`, `retry`, `message`) also needs a run that has started, and that hasn't ended or faulted.
 
-**Keys.** Every command takes an optional idempotency `key`, recorded on the event it writes. The same command again with a key already in the log is answered ok and writes nothing; a key another command used is refused as a `conflict` (ADR-0015).
+**Keys.** Every command takes an optional idempotency `key`, recorded on the event it writes. The same command again with a key already in the log is answered ok and writes nothing; a key another command used is refused as a `conflict` (ADR-0016).
 
 **Faults.** One pump takes at most `MAX_ACTIONS` actions plus `ACTIONS_PER_UNIT` per instance and scope the run holds (bound B1): the bound grows with the run, so it measures the scheduler, not the size of the input. If the scheduler hasn't come to rest by then, the engine records `RunFaulted` with the last action, closes the run and throws an `EngineFault`. Nothing moves a faulted run on; opened again, it refuses every command. A value that the proven plan or the fold guarantees, but is missing, is also an `EngineFault` (`must()`), never a guess.
 

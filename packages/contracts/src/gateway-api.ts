@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.1` (docs/engine-service-spec.md §6, ADR-0022): how a person's
+ * The Gateway's API, `gateway/1.1` (docs/engine-service-spec.md §6, ADR-0023): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,

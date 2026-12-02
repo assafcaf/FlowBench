@@ -245,7 +245,7 @@ describe('the workspace', () => {
   });
 });
 
-describe("the run's own folder (ADR-0020)", () => {
+describe("the run's own folder (ADR-0021)", () => {
   /** A clone on `main` with one commit; the run's folder somewhere else, as the engine's data dir would hold it. */
   function clone(): { clone: string; base: string; dir: string } {
     const p = repo();

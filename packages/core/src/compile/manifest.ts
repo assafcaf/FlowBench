@@ -10,6 +10,7 @@ import { Tagged, entryOf, tag, writeJson } from './files.js';
 import { O, type Model } from './model.js';
 import { scriptFile } from './paths.js';
 import type { Perms } from './perms.js';
+import { must } from '../fault.js';
 
 /* ──────────────── manifest ──────────────── */
 
@@ -23,7 +24,7 @@ export function buildManifest(m: Model, opts: { sourceHash: string; compilerVers
   const workflows = m.wfs.map((info) => {
     const wf = info.wf.id;
     const steps = info.g.steps.map((s) => {
-      const ports = info.ports.get(s.id)!;
+      const ports = must(info.ports.get(s.id), 'info.ports.get(s.id)');
       const io = (dir: 'in' | 'out') =>
         (dir === 'in' ? ports.inputs : ports.outputs).map((x) => {
           const refs = dir === 'in' ? m.inPaths(wf, s.id, x.name) : m.outPaths(wf, s.id, x.name);

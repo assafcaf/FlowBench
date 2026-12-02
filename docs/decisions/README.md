@@ -21,22 +21,23 @@ Each file here records one decision: its context, what was decided, what follows
 | [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
 | [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
 | [0013-the-registry-keeps-projects-drafts-and-versions.md](0013-the-registry-keeps-projects-drafts-and-versions.md) | The Registry keeps projects, one shared draft each, and frozen versions, in its own database; two writers meet by optimistic concurrency | Accepted |
-| [0014-an-agent-asks-only-through-a-declared-question-file.md](0014-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
-| [0015-abandon-restart-and-continue-are-engine-commands.md](0015-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
-| [0016-join-first-cancels-what-began.md](0016-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
-| [0017-messages-between-agents-go-through-the-engine.md](0017-messages-between-agents-go-through-the-engine.md) | Messages between agents go through the engine | Accepted |
-| [0018-the-engine-process-is-plain-node-http.md](0018-the-engine-process-is-plain-node-http.md) | The engine process serves plain `node:http`, holds its runs under leases, and owns one data folder | Proposed |
-| [0019-one-writer-per-run-by-fenced-leases.md](0019-one-writer-per-run-by-fenced-leases.md) | One writer per run, by fenced leases checked in the append's own transaction | Proposed |
-| [0020-run-files-live-in-a-platform-workspace.md](0020-run-files-live-in-a-platform-workspace.md) | A run works in a folder the engine owns, never in the person's checkout | Proposed |
-| [0021-secrets-are-files-read-on-use.md](0021-secrets-are-files-read-on-use.md) | Secrets are files the engine reads on use, and their values never reach the log | Proposed |
-| [0022-the-engine-answers-only-the-gateway.md](0022-the-engine-answers-only-the-gateway.md) | The engine answers only the Gateway, which signs people in and fills who acts | Proposed |
-| [0023-workers-speak-a-versioned-message-contract.md](0023-workers-speak-a-versioned-message-contract.md) | Workers speak `worker/1`, a versioned message contract any channel can carry | Proposed |
-| [0024-agents-are-configured-acp-programs.md](0024-agents-are-configured-acp-programs.md) | The engine reaches every agent through ACP, as a program named in configuration | Proposed |
-| [0025-the-web-app-reaches-the-gateway-through-a-same-origin-door.md](0025-the-web-app-reaches-the-gateway-through-a-same-origin-door.md) | The web app reaches the Gateway through a door on its own origin, and holds no credential | Proposed |
+| [0014-the-compiler-is-a-stateless-service.md](0014-the-compiler-is-a-stateless-service.md) | The Compiler is a stateless service with a versioned contract, and dressing is a plan of effects | Proposed |
+| [0015-an-agent-asks-only-through-a-declared-question-file.md](0015-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
+| [0016-abandon-restart-and-continue-are-engine-commands.md](0016-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
+| [0017-join-first-cancels-what-began.md](0017-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
+| [0018-messages-between-agents-go-through-the-engine.md](0018-messages-between-agents-go-through-the-engine.md) | Messages between agents go through the engine | Accepted |
+| [0019-the-engine-process-is-plain-node-http.md](0019-the-engine-process-is-plain-node-http.md) | The engine process serves plain `node:http`, holds its runs under leases, and owns one data folder | Proposed |
+| [0020-one-writer-per-run-by-fenced-leases.md](0020-one-writer-per-run-by-fenced-leases.md) | One writer per run, by fenced leases checked in the append's own transaction | Proposed |
+| [0021-run-files-live-in-a-platform-workspace.md](0021-run-files-live-in-a-platform-workspace.md) | A run works in a folder the engine owns, never in the person's checkout | Proposed |
+| [0022-secrets-are-files-read-on-use.md](0022-secrets-are-files-read-on-use.md) | Secrets are files the engine reads on use, and their values never reach the log | Proposed |
+| [0023-the-engine-answers-only-the-gateway.md](0023-the-engine-answers-only-the-gateway.md) | The engine answers only the Gateway, which signs people in and fills who acts | Proposed |
+| [0024-workers-speak-a-versioned-message-contract.md](0024-workers-speak-a-versioned-message-contract.md) | Workers speak `worker/1`, a versioned message contract any channel can carry | Proposed |
+| [0025-agents-are-configured-acp-programs.md](0025-agents-are-configured-acp-programs.md) | The engine reaches every agent through ACP, as a program named in configuration | Proposed |
+| [0026-the-web-app-reaches-the-gateway-through-a-same-origin-door.md](0026-the-web-app-reaches-the-gateway-through-a-same-origin-door.md) | The web app reaches the Gateway through a door on its own origin, and holds no credential | Proposed |
 
 ## Decisions to write next
 
 The independent design review (PR #85, gap G7) found decisions the code already makes that have no ADR yet. Each one is written by the piece that owns it:
 
-- How a nested workflow's item reaches its agent. (Where a run's files live: ADR-0020. The worker contract: ADR-0023.)
+- How a nested workflow's item reaches its agent. (Where a run's files live: ADR-0021. The worker contract: ADR-0024.)
 - Identity: run, step, copy and attempt ids.

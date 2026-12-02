@@ -1,6 +1,7 @@
 /** Graph facts across the workflows of one file: nesting and absolute dispatch depth. */
-import type { Slug, Workflow, WorkflowFile, WorkflowStep } from '@flowbench/schema';
+import type { Slug, Workflow, WorkflowFile } from '@flowbench/schema';
 import { buildGraph, localDepths, type WorkflowGraph } from './graph.js';
+import { must } from '../fault.js';
 
 export interface FileGraph {
   workflows: Map<Slug, Workflow>;
@@ -27,8 +28,8 @@ export function fileGraph(file: WorkflowFile): FileGraph {
     path.add(id);
     for (const s of g.steps) {
       if (s.kind !== 'workflow') continue;
-      const d = local.get(id)!.get(s.id) ?? 0;
-      visit((s as WorkflowStep).workflow, off + d, path);
+      const d = must(local.get(id), 'local.get(id)').get(s.id) ?? 0;
+      visit(s.workflow, off + d, path);
     }
     path.delete(id);
   };

@@ -1,0 +1,1196 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "gen-1",
+    "version": "0.1.0",
+    "description": "Generated from seed 1"
+  },
+  "params": [],
+  "library": {
+    "agents": [
+      {
+        "name": "agent4",
+        "description": "Generated agent agent4",
+        "system": "You are agent4. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent7",
+        "description": "Generated agent agent7",
+        "system": "You are agent7. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent12",
+        "description": "Generated agent agent12",
+        "system": "You are agent12. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent16",
+        "description": "Generated agent agent16",
+        "system": "You are agent16. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent19",
+        "description": "Generated agent agent19",
+        "system": "You are agent19. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent24",
+        "description": "Generated agent agent24",
+        "system": "You are agent24. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent27",
+        "description": "Generated agent agent27",
+        "system": "You are agent27. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent32",
+        "description": "Generated agent agent32",
+        "system": "You are agent32. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent37",
+        "description": "Generated agent agent37",
+        "system": "You are agent37. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent42",
+        "description": "Generated agent agent42",
+        "system": "You are agent42. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ],
+        "workspace": "worktree"
+      },
+      {
+        "name": "agent45",
+        "description": "Generated agent agent45",
+        "system": "You are agent45. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent49",
+        "description": "Generated agent agent49",
+        "system": "You are agent49. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "report",
+        "description": "Why a check failed",
+        "format": "markdown",
+        "path": ".work/runs/{run}/reports/{step}-{attempt}.md"
+      },
+      {
+        "name": "art1",
+        "description": "Artifact art1",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art1/{step}.md"
+      },
+      {
+        "name": "art2",
+        "description": "Artifact art2",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art2/{step}.md"
+      },
+      {
+        "name": "art5",
+        "description": "A list, one item per line: `- <item>`",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art5.md",
+        "items": "^- "
+      },
+      {
+        "name": "art8",
+        "description": "Artifact art8",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art8/{step}.md"
+      },
+      {
+        "name": "art10",
+        "description": "Artifact art10",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art10/{step}.md"
+      },
+      {
+        "name": "art14",
+        "description": "Artifact art14",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art14/{step}.md"
+      },
+      {
+        "name": "art17",
+        "description": "Artifact art17",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art17/{step}.md"
+      },
+      {
+        "name": "art22",
+        "description": "Artifact art22",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art22/{step}.md"
+      },
+      {
+        "name": "art30",
+        "description": "A list, one item per line: `- <item>`",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art30.md",
+        "items": "^- "
+      },
+      {
+        "name": "art33",
+        "description": "Artifact art33",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art33/{step}.md"
+      },
+      {
+        "name": "art35",
+        "description": "Artifact art35",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art35/{step}.md"
+      },
+      {
+        "name": "art40",
+        "description": "Artifact art40",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art40/{step}.md"
+      },
+      {
+        "name": "art47",
+        "description": "Artifact art47",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art47/{step}.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "gen-check",
+        "description": "Passes when its input exists",
+        "runtime": "bash",
+        "body": "set -eu\ntest -e \"${1:?input}\" || { mkdir -p \"$(dirname \"${2:?report}\")\"; echo \"missing $1\" > \"$2\"; exit 1; }\n"
+      },
+      {
+        "name": "gen-script",
+        "description": "Copies its input to its output",
+        "runtime": "bash",
+        "body": "set -eu\nmkdir -p \"$(dirname \"${2:?out}\")\"\ncp \"${1:?in}\" \"$2\"\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Generated",
+      "description": "Generated workflow main",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "go",
+          "outputs": [
+            {
+              "name": "art1",
+              "artifact": "art1"
+            }
+          ]
+        },
+        {
+          "id": "a3",
+          "kind": "agent",
+          "name": "Agent a3",
+          "agent": "agent4",
+          "task": "Read art1 and write art2.",
+          "inputs": [
+            {
+              "name": "art1",
+              "artifact": "art1"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art2",
+              "artifact": "art2"
+            }
+          ]
+        },
+        {
+          "id": "a6",
+          "kind": "agent",
+          "name": "Agent a6",
+          "agent": "agent7",
+          "task": "Read art2 and write art5.",
+          "inputs": [
+            {
+              "name": "art2",
+              "artifact": "art2"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art5",
+              "artifact": "art5"
+            }
+          ]
+        },
+        {
+          "id": "w28",
+          "kind": "workflow",
+          "name": "Nested w28",
+          "workflow": "wf9",
+          "inputs": [
+            {
+              "name": "art5",
+              "artifact": "art5"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art8",
+              "artifact": "art8"
+            }
+          ]
+        },
+        {
+          "id": "g29",
+          "kind": "gate",
+          "name": "Gate g29",
+          "question": "Keep art8?",
+          "decisions": [
+            "approve",
+            "reject"
+          ],
+          "inputs": [
+            {
+              "name": "art8",
+              "artifact": "art8"
+            }
+          ]
+        },
+        {
+          "id": "a31",
+          "kind": "agent",
+          "name": "Agent a31",
+          "agent": "agent32",
+          "task": "Read art8 and write art30.",
+          "inputs": [
+            {
+              "name": "art8",
+              "artifact": "art8"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art30",
+              "artifact": "art30"
+            }
+          ]
+        },
+        {
+          "id": "w46",
+          "kind": "workflow",
+          "name": "Nested w46",
+          "workflow": "wf34",
+          "inputs": [
+            {
+              "name": "art30",
+              "artifact": "art30"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art33",
+              "artifact": "art33"
+            }
+          ]
+        },
+        {
+          "id": "a48",
+          "kind": "agent",
+          "name": "Agent a48",
+          "agent": "agent49",
+          "task": "Read art33 and write art47.",
+          "inputs": [
+            {
+              "name": "art33",
+              "artifact": "art33"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art47",
+              "artifact": "art47"
+            }
+          ]
+        },
+        {
+          "id": "k50",
+          "kind": "check",
+          "name": "Check k50",
+          "script": "gen-check",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "g51",
+          "kind": "gate",
+          "name": "Gate g51",
+          "question": "Keep art47?",
+          "decisions": [
+            "approve",
+            "reject"
+          ],
+          "inputs": [
+            {
+              "name": "art47",
+              "artifact": "art47"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "art47",
+              "artifact": "art47"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "art1"
+          },
+          "to": {
+            "step": "a3",
+            "port": "art1"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "a3",
+            "port": "art2"
+          },
+          "to": {
+            "step": "a6",
+            "port": "art2"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "dispatch",
+          "from": {
+            "step": "a6",
+            "port": "art5"
+          },
+          "to": {
+            "step": "w28",
+            "port": "art5"
+          },
+          "forEach": "art5",
+          "fanOut": 3,
+          "join": "all"
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "w28",
+            "port": "art8"
+          },
+          "to": {
+            "step": "g29",
+            "port": "art8"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "loop",
+          "from": {
+            "step": "g29",
+            "port": "reject"
+          },
+          "to": {
+            "step": "a3",
+            "port": "art1"
+          },
+          "maxAttempts": 7
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "g29",
+            "port": "approve"
+          },
+          "to": {
+            "step": "a31",
+            "port": "art8"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "dispatch",
+          "from": {
+            "step": "a31",
+            "port": "art30"
+          },
+          "to": {
+            "step": "w46",
+            "port": "art30"
+          },
+          "forEach": "art30",
+          "fanOut": 3,
+          "join": "all"
+        },
+        {
+          "id": "c8",
+          "kind": "handoff",
+          "from": {
+            "step": "w46",
+            "port": "art33"
+          },
+          "to": {
+            "step": "a48",
+            "port": "art33"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "handoff",
+          "from": {
+            "step": "a48",
+            "port": "art47"
+          },
+          "to": {
+            "step": "k50",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c10",
+          "kind": "loop",
+          "from": {
+            "step": "k50",
+            "port": "fail"
+          },
+          "to": {
+            "step": "a48",
+            "port": "art33"
+          },
+          "maxAttempts": 8
+        },
+        {
+          "id": "c11",
+          "kind": "handoff",
+          "from": {
+            "step": "k50",
+            "port": "pass"
+          },
+          "to": {
+            "step": "g51",
+            "port": "art47"
+          }
+        },
+        {
+          "id": "c12",
+          "kind": "loop",
+          "from": {
+            "step": "g51",
+            "port": "reject"
+          },
+          "to": {
+            "step": "a48",
+            "port": "art33"
+          },
+          "maxAttempts": 7
+        },
+        {
+          "id": "c13",
+          "kind": "handoff",
+          "from": {
+            "step": "g51",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "art47"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wf9",
+      "name": "Nested wf9",
+      "description": "Generated workflow wf9",
+      "steps": [
+        {
+          "id": "in",
+          "kind": "trigger",
+          "name": "Called",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "art5",
+              "artifact": "art5"
+            }
+          ]
+        },
+        {
+          "id": "a11",
+          "kind": "agent",
+          "name": "Agent a11",
+          "agent": "agent12",
+          "task": "Read art5 and write art10.",
+          "inputs": [
+            {
+              "name": "art5",
+              "artifact": "art5"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art10",
+              "artifact": "art10"
+            }
+          ]
+        },
+        {
+          "id": "k13",
+          "kind": "check",
+          "name": "Check k13",
+          "script": "gen-check",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "a15",
+          "kind": "agent",
+          "name": "Agent a15",
+          "agent": "agent16",
+          "task": "Read art10 and write art14.",
+          "inputs": [
+            {
+              "name": "art10",
+              "artifact": "art10"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art14",
+              "artifact": "art14"
+            }
+          ]
+        },
+        {
+          "id": "a18",
+          "kind": "agent",
+          "name": "Agent a18",
+          "agent": "agent19",
+          "task": "Read art14 and write art17.",
+          "inputs": [
+            {
+              "name": "art14",
+              "artifact": "art14"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art17",
+              "artifact": "art17"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "k20",
+          "kind": "check",
+          "name": "Check k20",
+          "script": "gen-check",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "g21",
+          "kind": "gate",
+          "name": "Gate g21",
+          "question": "Keep art17?",
+          "decisions": [
+            "approve",
+            "reject"
+          ],
+          "inputs": [
+            {
+              "name": "art17",
+              "artifact": "art17"
+            }
+          ]
+        },
+        {
+          "id": "a23",
+          "kind": "agent",
+          "name": "Agent a23",
+          "agent": "agent24",
+          "task": "Read art17 and write art22.",
+          "inputs": [
+            {
+              "name": "art17",
+              "artifact": "art17"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art22",
+              "artifact": "art22"
+            }
+          ]
+        },
+        {
+          "id": "g25",
+          "kind": "gate",
+          "name": "Gate g25",
+          "question": "Keep art22?",
+          "decisions": [
+            "approve",
+            "reject"
+          ],
+          "inputs": [
+            {
+              "name": "art22",
+              "artifact": "art22"
+            }
+          ]
+        },
+        {
+          "id": "a26",
+          "kind": "agent",
+          "name": "Agent a26",
+          "agent": "agent27",
+          "task": "Read art22 and write art8.",
+          "inputs": [
+            {
+              "name": "art22",
+              "artifact": "art22"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art8",
+              "artifact": "art8"
+            }
+          ]
+        },
+        {
+          "id": "fin",
+          "kind": "end",
+          "name": "Done",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "art8",
+              "artifact": "art8"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "in",
+            "port": "art5"
+          },
+          "to": {
+            "step": "a11",
+            "port": "art5"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "a11",
+            "port": "art10"
+          },
+          "to": {
+            "step": "k13",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "loop",
+          "from": {
+            "step": "k13",
+            "port": "fail"
+          },
+          "to": {
+            "step": "a11",
+            "port": "art5"
+          },
+          "maxAttempts": 4
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "k13",
+            "port": "pass"
+          },
+          "to": {
+            "step": "a15",
+            "port": "art10"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "a15",
+            "port": "art14"
+          },
+          "to": {
+            "step": "a18",
+            "port": "art14"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "a18",
+            "port": "art17"
+          },
+          "to": {
+            "step": "k20",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "loop",
+          "from": {
+            "step": "k20",
+            "port": "fail"
+          },
+          "to": {
+            "step": "a18",
+            "port": "art14"
+          },
+          "maxAttempts": 4
+        },
+        {
+          "id": "c8",
+          "kind": "handoff",
+          "from": {
+            "step": "k20",
+            "port": "pass"
+          },
+          "to": {
+            "step": "g21",
+            "port": "art17"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "loop",
+          "from": {
+            "step": "g21",
+            "port": "reject"
+          },
+          "to": {
+            "step": "a11",
+            "port": "art5"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c10",
+          "kind": "handoff",
+          "from": {
+            "step": "g21",
+            "port": "approve"
+          },
+          "to": {
+            "step": "a23",
+            "port": "art17"
+          }
+        },
+        {
+          "id": "c11",
+          "kind": "handoff",
+          "from": {
+            "step": "a23",
+            "port": "art22"
+          },
+          "to": {
+            "step": "g25",
+            "port": "art22"
+          }
+        },
+        {
+          "id": "c12",
+          "kind": "loop",
+          "from": {
+            "step": "g25",
+            "port": "reject"
+          },
+          "to": {
+            "step": "a15",
+            "port": "art10"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c13",
+          "kind": "handoff",
+          "from": {
+            "step": "g25",
+            "port": "approve"
+          },
+          "to": {
+            "step": "a26",
+            "port": "art22"
+          }
+        },
+        {
+          "id": "c14",
+          "kind": "handoff",
+          "from": {
+            "step": "a26",
+            "port": "art8"
+          },
+          "to": {
+            "step": "fin",
+            "port": "art8"
+          }
+        }
+      ]
+    },
+    {
+      "id": "wf34",
+      "name": "Nested wf34",
+      "description": "Generated workflow wf34",
+      "steps": [
+        {
+          "id": "in",
+          "kind": "trigger",
+          "name": "Called",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "art30",
+              "artifact": "art30"
+            }
+          ]
+        },
+        {
+          "id": "a36",
+          "kind": "agent",
+          "name": "Agent a36",
+          "agent": "agent37",
+          "task": "Read art30 and write art35.",
+          "inputs": [
+            {
+              "name": "art30",
+              "artifact": "art30"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art35",
+              "artifact": "art35"
+            }
+          ]
+        },
+        {
+          "id": "k38",
+          "kind": "check",
+          "name": "Check k38",
+          "script": "gen-check",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "g39",
+          "kind": "gate",
+          "name": "Gate g39",
+          "question": "Keep art35?",
+          "decisions": [
+            "approve",
+            "reject"
+          ],
+          "inputs": [
+            {
+              "name": "art35",
+              "artifact": "art35"
+            }
+          ]
+        },
+        {
+          "id": "a41",
+          "kind": "agent",
+          "name": "Agent a41",
+          "agent": "agent42",
+          "task": "Read art35 and write art40.",
+          "inputs": [
+            {
+              "name": "art35",
+              "artifact": "art35"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art40",
+              "artifact": "art40"
+            }
+          ]
+        },
+        {
+          "id": "k43",
+          "kind": "check",
+          "name": "Check k43",
+          "script": "gen-check",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "a44",
+          "kind": "agent",
+          "name": "Agent a44",
+          "agent": "agent45",
+          "task": "Read art40 and write art33.",
+          "inputs": [
+            {
+              "name": "art40",
+              "artifact": "art40"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art33",
+              "artifact": "art33"
+            }
+          ]
+        },
+        {
+          "id": "fin",
+          "kind": "end",
+          "name": "Done",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "art33",
+              "artifact": "art33"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "in",
+            "port": "art30"
+          },
+          "to": {
+            "step": "a36",
+            "port": "art30"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "a36",
+            "port": "art35"
+          },
+          "to": {
+            "step": "k38",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "loop",
+          "from": {
+            "step": "k38",
+            "port": "fail"
+          },
+          "to": {
+            "step": "a36",
+            "port": "art30"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "k38",
+            "port": "pass"
+          },
+          "to": {
+            "step": "g39",
+            "port": "art35"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "loop",
+          "from": {
+            "step": "g39",
+            "port": "reject"
+          },
+          "to": {
+            "step": "a36",
+            "port": "art30"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "g39",
+            "port": "approve"
+          },
+          "to": {
+            "step": "a41",
+            "port": "art35"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "a41",
+            "port": "art40"
+          },
+          "to": {
+            "step": "k43",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "loop",
+          "from": {
+            "step": "k43",
+            "port": "fail"
+          },
+          "to": {
+            "step": "a41",
+            "port": "art35"
+          },
+          "maxAttempts": 7
+        },
+        {
+          "id": "c9",
+          "kind": "handoff",
+          "from": {
+            "step": "k43",
+            "port": "pass"
+          },
+          "to": {
+            "step": "a44",
+            "port": "art40"
+          }
+        },
+        {
+          "id": "c10",
+          "kind": "handoff",
+          "from": {
+            "step": "a44",
+            "port": "art33"
+          },
+          "to": {
+            "step": "fin",
+            "port": "art33"
+          }
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

@@ -58,8 +58,27 @@ function messageOf(issue: z.core.$ZodIssue): string {
   return `The file is not a FlowBench workflow: ${toDotted(issue.path)} ${msg}.`;
 }
 
+/** How deep `withoutUndefined` copies: deeper than any part of a workflow file (records of
+ *  objects are the deepest, at 6), so below it the value is left as it is for the schema to judge. */
+const COPY_DEPTH = 32;
+
+/**
+ * A copy of `v` without object keys whose value is `undefined`. A JSON value never has one, but
+ * an object built in memory may (`{...step, agent: undefined}`); the schema's optional fields are
+ * exact (an absent key, never `undefined`), so such a key reads as absent, as it always has.
+ */
+function withoutUndefined(v: unknown, depth = 0): unknown {
+  if (depth >= COPY_DEPTH || v === null || typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map((x: unknown) => withoutUndefined(x, depth + 1));
+  const proto: unknown = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return v;
+  const out: Record<string, unknown> = {};
+  for (const [k, x] of Object.entries(v)) if (x !== undefined) out[k] = withoutUndefined(x, depth + 1);
+  return out;
+}
+
 export function parseWorkflow(json: unknown): ParseResult {
-  const res = WorkflowFileSchema.safeParse(json);
+  const res = WorkflowFileSchema.safeParse(withoutUndefined(json));
   if (res.success) return { ok: true, value: res.data };
   const diagnostics: Diagnostic[] = res.error.issues.map((issue) => ({
     rule: 'S0',

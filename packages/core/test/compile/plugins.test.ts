@@ -5,6 +5,7 @@ import { parse as parseYaml } from 'yaml';
 import type { FileEntry, PluginDef, WorkflowFile } from '@flowbench/schema';
 import { compile, pluginAuth, pluginEnv, sourceHash, validate } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
+import { must } from '../../src/fault.js';
 
 const FIXTURES = fileURLToPath(new URL('../../../../fixtures/', import.meta.url));
 const base = (): WorkflowFile => JSON.parse(readFileSync(FIXTURES + 'pad-like/workflow.json', 'utf8')) as WorkflowFile;
@@ -21,11 +22,11 @@ const JIRA: PluginDef = {
 function withPlugin(plugin: PluginDef = JIRA): WorkflowFile {
   const f = base();
   f.library.plugins = [plugin];
-  f.library.agents.find((a) => a.name === 'planner')!.plugins = [plugin.name];
+  must(f.library.agents.find((a) => a.name === 'planner'), 'f.library.agents.find((a) => a.name === \'planner\')').plugins = [plugin.name];
   return f;
 }
 const at = (files: FileEntry[], path: string) => files.find((x) => x.path === path);
-const front = (content: string) => parseYaml(/^---\n([\s\S]*?)\n---\n/.exec(content)![1]!) as Record<string, unknown>;
+const front = (content: string) => parseYaml(must(must(/^---\n([\s\S]*?)\n---\n/.exec(content), '/^---\\n([\\s\\S]*?)\\n---\\n/.exec(content)')[1], '/^---\\n([\\s\\S]*?)\\n---\\n/.exec(content)[1]')) as Record<string, unknown>;
 const rules = (f: unknown) => validate(f).map((d) => d.rule);
 
 describe('plugins', () => {
@@ -33,25 +34,25 @@ describe('plugins', () => {
     const f = base();
     const r = compile(f, opts);
     expect(r.ok).toBe(true);
-    expect(at(r.tree!.files, 'payload/mcp.json')).toBeUndefined();
+    expect(at(must(r.tree, 'r.tree').files, 'payload/mcp.json')).toBeUndefined();
     expect(sourceHash(f)).toBe(sourceHash(base()));
   });
 
   it('emits the server to .mcp.json, approves it, and gives it to the agent that lists it', () => {
     const r = compile(withPlugin(), opts);
     expect(r.diagnostics).toEqual([]);
-    const files = r.tree!.files;
-    const mcp = JSON.parse(at(files, 'payload/mcp.json')!.content);
+    const files = must(r.tree, 'r.tree').files;
+    const mcp: unknown = JSON.parse(must(at(files, 'payload/mcp.json'), 'at(files, \'payload/mcp.json\')').content);
     expect(mcp).toEqual({ mcpServers: { atlassian: { type: 'http', url: 'https://mcp.atlassian.com/v2/mcp' } } });
-    expect(at(files, 'payload/mcp.json')!.target).toBe('.mcp.json');
-    expect(JSON.parse(at(files, 'payload/settings.json')!.content).enabledMcpjsonServers).toEqual(['atlassian']);
-    const planner = front(at(files, 'payload/claude/agents/planner.md')!.content);
-    expect(planner.mcpServers).toEqual(['atlassian']);
-    expect(String(planner.tools)).toContain('mcp__atlassian__*');
-    const owner = front(at(files, 'payload/claude/agents/owner.md')!.content);
-    expect(owner.mcpServers).toBeUndefined();
-    expect(String(owner.tools)).not.toContain('mcp__');
-    expect(at(files, 'README.md')!.content).toContain('sign in once with `/mcp`');
+    expect(must(at(files, 'payload/mcp.json'), 'at(files, \'payload/mcp.json\')').target).toBe('.mcp.json');
+    expect((JSON.parse(must(at(files, 'payload/settings.json'), 'at(files, \'payload/settings.json\')').content) as { enabledMcpjsonServers?: unknown }).enabledMcpjsonServers).toEqual(['atlassian']);
+    const planner = front(must(at(files, 'payload/claude/agents/planner.md'), 'at(files, \'payload/claude/agents/planner.md\')').content);
+    expect(planner['mcpServers']).toEqual(['atlassian']);
+    expect(String(planner['tools'])).toContain('mcp__atlassian__*');
+    const owner = front(must(at(files, 'payload/claude/agents/owner.md'), 'at(files, \'payload/claude/agents/owner.md\')').content);
+    expect(owner['mcpServers']).toBeUndefined();
+    expect(String(owner['tools'])).not.toContain('mcp__');
+    expect(must(at(files, 'README.md'), 'at(files, \'README.md\')').content).toContain('sign in once with `/mcp`');
   });
 
   it('a plugin no used agent lists is not emitted', () => {
@@ -59,7 +60,7 @@ describe('plugins', () => {
     f.library.plugins = [JIRA];
     const r = compile(f, opts);
     expect(r.ok).toBe(true);
-    expect(at(r.tree!.files, 'payload/mcp.json')).toBeUndefined();
+    expect(at(must(r.tree, 'r.tree').files, 'payload/mcp.json')).toBeUndefined();
   });
 
   it('a local server keeps its env as ${NAME} references', () => {
@@ -70,7 +71,7 @@ describe('plugins', () => {
     };
     const r = compile(withPlugin(p), opts);
     expect(r.diagnostics).toEqual([]);
-    expect(JSON.parse(at(r.tree!.files, 'payload/mcp.json')!.content).mcpServers.jira).toEqual({ type: 'stdio', command: 'uvx', args: ['mcp-atlassian'], env: p.servers[0]!.env });
+    expect((JSON.parse(must(at(must(r.tree, 'r.tree').files, 'payload/mcp.json'), 'at(r.tree.files, \'payload/mcp.json\')').content) as { mcpServers: Record<string, unknown> }).mcpServers['jira']).toEqual({ type: 'stdio', command: 'uvx', args: ['mcp-atlassian'], env: must(p.servers[0], 'p.servers[0]').env });
     expect(pluginEnv(p)).toEqual(['JIRA_URL', 'JIRA_USERNAME', 'JIRA_API_TOKEN']);
     expect(pluginAuth(p)).toBe('env');
     expect(pluginAuth(JIRA)).toBe('oauth');
@@ -85,7 +86,7 @@ describe('plugins', () => {
     const env = withPlugin({ name: 'x', description: '', servers: [{ name: 'x', transport: 'stdio', command: 'npx', env: { API_KEY: 'hunter2', REGION: 'eu' } }] });
     const ds = validate(env).filter((d) => d.rule === 'F23');
     expect(ds).toHaveLength(1);
-    expect(ds[0]!.message).toContain('${API_KEY}');
+    expect(must(ds[0], 'ds[0]').message).toContain('${API_KEY}');
     const url = withPlugin({ ...JIRA, servers: [{ name: 'x', transport: 'http', url: 'https://me:pw@mcp.example.com/mcp' }] });
     expect(rules(url)).toContain('F23');
   });
@@ -95,10 +96,10 @@ describe('plugins', () => {
     expect(rules(withPlugin({ ...JIRA, servers: [{ name: 'a', transport: 'stdio', url: 'https://x' }] }))).toContain('F22');
     expect(rules(withPlugin({ ...JIRA, servers: [] }))).toContain('F22');
     const missing = base();
-    missing.library.agents[0]!.plugins = ['nope'];
+    must(missing.library.agents[0], 'missing.library.agents[0]').plugins = ['nope'];
     expect(rules(missing)).toContain('F1');
     const dup = withPlugin();
-    dup.library.plugins!.push({ ...JIRA, name: 'jira-2' });
+    must(dup.library.plugins, 'dup.library.plugins').push({ ...JIRA, name: 'jira-2' });
     expect(rules(dup)).toContain('F2');
     const codex = withPlugin();
     codex.harness.targets = [{ id: 'claude' }, { id: 'codex' }];

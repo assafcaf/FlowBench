@@ -66,21 +66,21 @@ const portName = () =>
 export const BundledFileSchema = z.strictObject({
   path: z.string().min(1),
   content: z.string(),
-  executable: z.boolean().optional(),
+  executable: z.boolean().exactOptional(),
 }) satisfies z.ZodType<BundledFile>;
 
 /** Any string; the known aliases are documented in types.ts, F14 judges the rest. */
-export const ModelRefSchema = z.string() as unknown as z.ZodType<ModelRef, ModelRef>;
+export const ModelRefSchema: z.ZodType<ModelRef, ModelRef> = z.string();
 
 export const PermissionSetSchema = z.strictObject({
-  allow: z.array(z.string()).optional(),
-  ask: z.array(z.string()).optional(),
-  deny: z.array(z.string()).optional(),
+  allow: z.array(z.string()).exactOptional(),
+  ask: z.array(z.string()).exactOptional(),
+  deny: z.array(z.string()).exactOptional(),
 }) satisfies z.ZodType<PermissionSet>;
 
 export const HookDefSchema = z.strictObject({
   event: z.string().min(1),
-  matcher: z.string().optional(),
+  matcher: z.string().exactOptional(),
   script: slug(),
 }) satisfies z.ZodType<HookDef>;
 
@@ -88,47 +88,47 @@ export const AgentDefSchema = z.strictObject({
   name: slug(),
   description: z.string(),
   system: z.string(),
-  model: ModelRefSchema.optional(),
-  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).optional(),
-  tools: z.array(z.string()).optional(),
-  disallowedTools: z.array(z.string()).optional(),
-  permissions: PermissionSetSchema.optional(),
-  skills: z.array(slug()).optional(),
-  rules: z.array(slug()).optional(),
-  plugins: z.array(slug()).optional(),
-  hooks: z.array(HookDefSchema).optional(),
-  limits: z.strictObject({ maxTurns: z.number().int().positive().optional() }).optional(),
-  workspace: z.enum(['shared', 'worktree', 'readonly']).optional(),
-  memory: z.enum(['none', 'project', 'user', 'local']).optional(),
-  files: z.array(BundledFileSchema).optional(),
-  models: z.record(z.string(), z.string()).optional(),
+  model: ModelRefSchema.exactOptional(),
+  effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).exactOptional(),
+  tools: z.array(z.string()).exactOptional(),
+  disallowedTools: z.array(z.string()).exactOptional(),
+  permissions: PermissionSetSchema.exactOptional(),
+  skills: z.array(slug()).exactOptional(),
+  rules: z.array(slug()).exactOptional(),
+  plugins: z.array(slug()).exactOptional(),
+  hooks: z.array(HookDefSchema).exactOptional(),
+  limits: z.strictObject({ maxTurns: z.number().int().positive().exactOptional() }).exactOptional(),
+  workspace: z.enum(['shared', 'worktree', 'readonly']).exactOptional(),
+  memory: z.enum(['none', 'project', 'user', 'local']).exactOptional(),
+  files: z.array(BundledFileSchema).exactOptional(),
+  models: z.record(z.string(), z.string()).exactOptional(),
 }) satisfies z.ZodType<AgentDef>;
 
 export const SkillDefSchema = z.strictObject({
   name: slug(),
   description: z.string(),
   instructions: z.string(),
-  invocation: z.enum(['auto', 'manual', 'both']).optional(),
-  allowedTools: z.array(z.string()).optional(),
-  context: z.enum(['inline', 'fork']).optional(),
-  files: z.array(BundledFileSchema).optional(),
+  invocation: z.enum(['auto', 'manual', 'both']).exactOptional(),
+  allowedTools: z.array(z.string()).exactOptional(),
+  context: z.enum(['inline', 'fork']).exactOptional(),
+  files: z.array(BundledFileSchema).exactOptional(),
 }) satisfies z.ZodType<SkillDef>;
 
 export const RuleDefSchema = z.strictObject({
   name: slug(),
   text: z.string(),
   appliesTo: z.union([z.array(slug()), z.literal('*')]),
-  check: slug().optional(),
+  check: slug().exactOptional(),
 }) satisfies z.ZodType<RuleDef>;
 
 export const ArtifactTypeSchema = z.strictObject({
   name: slug(),
   description: z.string(),
   format: z.enum(['markdown', 'json', 'code', 'diff', 'file', 'link']),
-  path: z.string().optional(),
-  template: z.string().optional(),
-  validator: slug().optional(),
-  items: z.string().min(1).optional(),
+  path: z.string().exactOptional(),
+  template: z.string().exactOptional(),
+  validator: slug().exactOptional(),
+  items: z.string().min(1).exactOptional(),
 }) satisfies z.ZodType<ArtifactType>;
 
 export const ScriptDefSchema = z.strictObject({
@@ -141,19 +141,19 @@ export const ScriptDefSchema = z.strictObject({
 export const McpServerDefSchema = z.strictObject({
   name: slug(),
   transport: z.enum(['http', 'sse', 'stdio']),
-  url: z.string().min(1).optional(),
-  headers: z.record(z.string(), z.string()).optional(),
-  command: z.string().min(1).optional(),
-  args: z.array(z.string()).optional(),
-  env: z.record(z.string(), z.string()).optional(),
+  url: z.string().min(1).exactOptional(),
+  headers: z.record(z.string(), z.string()).exactOptional(),
+  command: z.string().min(1).exactOptional(),
+  args: z.array(z.string()).exactOptional(),
+  env: z.record(z.string(), z.string()).exactOptional(),
 }) satisfies z.ZodType<McpServerDef>;
 
 export const PluginDefSchema = z.strictObject({
   name: slug(),
   description: z.string(),
   servers: z.array(McpServerDefSchema),
-  docs: z.string().optional(),
-  provides: z.array(slug()).optional(),
+  docs: z.string().exactOptional(),
+  provides: z.array(slug()).exactOptional(),
 }) satisfies z.ZodType<PluginDef>;
 
 export const LibrarySchema = z.strictObject({
@@ -162,42 +162,42 @@ export const LibrarySchema = z.strictObject({
   rules: z.array(RuleDefSchema),
   artifacts: z.array(ArtifactTypeSchema),
   scripts: z.array(ScriptDefSchema),
-  plugins: z.array(PluginDefSchema).optional(),
+  plugins: z.array(PluginDefSchema).exactOptional(),
 }) satisfies z.ZodType<Library>;
 
 export const LayoutSchema = z.strictObject({
   positions: z.record(z.string(), z.strictObject({ x: z.number(), y: z.number() })),
-  collapsed: z.array(slug()).optional(),
+  collapsed: z.array(slug()).exactOptional(),
 }) satisfies z.ZodType<Layout>;
 
 export const PortSchema = z.strictObject({
   name: portName(),
-  artifact: slug().optional(),
-  required: z.boolean().optional(),
+  artifact: slug().exactOptional(),
+  required: z.boolean().exactOptional(),
 }) satisfies z.ZodType<Port>;
 
 const stepBase = {
   id: slug(),
   name: z.string().min(1),
-  description: z.string().optional(),
-  inputs: z.array(PortSchema).optional(),
-  outputs: z.array(PortSchema).optional(),
-  reads: z.array(slug()).optional(),
+  description: z.string().exactOptional(),
+  inputs: z.array(PortSchema).exactOptional(),
+  outputs: z.array(PortSchema).exactOptional(),
+  reads: z.array(slug()).exactOptional(),
 };
 
 export const TriggerStepSchema = z.strictObject({
   ...stepBase,
   kind: z.literal('trigger'),
   on: z.enum(['manual', 'called', 'schedule', 'event']),
-  command: slug().optional(),
-  argumentHint: z.string().optional(),
-  schedule: z.string().optional(),
-  event: z.string().optional(),
+  command: slug().exactOptional(),
+  argumentHint: z.string().exactOptional(),
+  schedule: z.string().exactOptional(),
+  event: z.string().exactOptional(),
 }) satisfies z.ZodType<TriggerStep>;
 
 export const DoneWhenSchema = z.strictObject({
   text: z.string(),
-  judgedBy: slug().optional(),
+  judgedBy: slug().exactOptional(),
 }) satisfies z.ZodType<DoneWhen>;
 
 export const AgentStepSchema = z.strictObject({
@@ -205,38 +205,38 @@ export const AgentStepSchema = z.strictObject({
   kind: z.literal('agent'),
   agent: slug(),
   task: z.string(),
-  doneWhen: z.array(DoneWhenSchema).optional(),
-  limits: z.strictObject({ maxTurns: z.number().int().positive().optional() }).optional(),
-  canAskHuman: z.boolean().optional(),
-  peers: z.array(slug()).optional(),
-  rules: z.array(slug()).optional(),
-  skills: z.array(slug()).optional(),
-  needs: z.array(z.union([slug(), z.strictObject({ capability: slug(), optional: z.boolean().optional() })])).optional(),
+  doneWhen: z.array(DoneWhenSchema).exactOptional(),
+  limits: z.strictObject({ maxTurns: z.number().int().positive().exactOptional() }).exactOptional(),
+  canAskHuman: z.boolean().exactOptional(),
+  peers: z.array(slug()).exactOptional(),
+  rules: z.array(slug()).exactOptional(),
+  skills: z.array(slug()).exactOptional(),
+  needs: z.array(z.union([slug(), z.strictObject({ capability: slug(), optional: z.boolean().exactOptional() })])).exactOptional(),
 }) satisfies z.ZodType<AgentStep>;
 
 export const ScriptStepSchema = z.strictObject({
   ...stepBase,
   kind: z.literal('script'),
   script: slug(),
-  args: z.array(z.string()).optional(),
-  writes: z.record(z.string(), z.string()).optional(),
-  timeoutSeconds: z.number().positive().optional(),
+  args: z.array(z.string()).exactOptional(),
+  writes: z.record(z.string(), z.string()).exactOptional(),
+  timeoutSeconds: z.number().positive().exactOptional(),
 }) satisfies z.ZodType<ScriptStep>;
 
 export const CheckStepSchema = z.strictObject({
   ...stepBase,
   kind: z.literal('check'),
   script: slug(),
-  args: z.array(z.string()).optional(),
-  timeoutSeconds: z.number().positive().optional(),
+  args: z.array(z.string()).exactOptional(),
+  timeoutSeconds: z.number().positive().exactOptional(),
 }) satisfies z.ZodType<CheckStep>;
 
 export const GateStepSchema = z.strictObject({
   ...stepBase,
   kind: z.literal('gate'),
   question: z.string(),
-  decisions: z.array(z.string().regex(DECISION_RE, 'must be a decision name: lower-case letters, digits, dashes and underscores, starting with a letter')).optional(),
-  approvers: z.array(z.string()).optional(),
+  decisions: z.array(z.string().regex(DECISION_RE, 'must be a decision name: lower-case letters, digits, dashes and underscores, starting with a letter')).exactOptional(),
+  approvers: z.array(z.string()).exactOptional(),
 }) satisfies z.ZodType<GateStep>;
 
 export const WorkflowStepSchema = z.strictObject({
@@ -248,8 +248,8 @@ export const WorkflowStepSchema = z.strictObject({
 export const EndStepSchema = z.strictObject({
   ...stepBase,
   kind: z.literal('end'),
-  result: z.enum(['success', 'failure', 'cancelled']).optional(),
-  deliver: z.string().optional(),
+  result: z.enum(['success', 'failure', 'cancelled']).exactOptional(),
+  deliver: z.string().exactOptional(),
 }) satisfies z.ZodType<EndStep>;
 
 export const StepSchema = z.discriminatedUnion('kind', [
@@ -264,7 +264,7 @@ export const StepSchema = z.discriminatedUnion('kind', [
 
 export const PortRefSchema = z.strictObject({
   step: slug(),
-  port: portName().optional(),
+  port: portName().exactOptional(),
 }) satisfies z.ZodType<PortRef>;
 
 export const ConnectionSchema = z.strictObject({
@@ -272,12 +272,12 @@ export const ConnectionSchema = z.strictObject({
   kind: z.enum(CONNECTION_KINDS),
   from: PortRefSchema,
   to: PortRefSchema,
-  when: z.string().optional(),
-  maxAttempts: z.number().optional(),
-  onExhausted: slug().optional(),
-  forEach: portName().optional(),
-  fanOut: z.number().optional(),
-  join: z.enum(['all', 'first']).optional(),
+  when: z.string().exactOptional(),
+  maxAttempts: z.number().exactOptional(),
+  onExhausted: slug().exactOptional(),
+  forEach: portName().exactOptional(),
+  fanOut: z.number().exactOptional(),
+  join: z.enum(['all', 'first']).exactOptional(),
 }) satisfies z.ZodType<Connection>;
 
 export const WorkflowSchema = z.strictObject({
@@ -286,36 +286,36 @@ export const WorkflowSchema = z.strictObject({
   description: z.string(),
   steps: z.array(StepSchema),
   connections: z.array(ConnectionSchema),
-  layout: LayoutSchema.optional(),
+  layout: LayoutSchema.exactOptional(),
 }) satisfies z.ZodType<Workflow>;
 
 export const TargetConfigSchema = z.strictObject({
   id: z.string().min(1),
-  orchestration: z.enum(['native', 'exec']).optional(),
-  models: z.record(z.string(), z.string()).optional(),
-  effort: z.partialRecord(z.enum(['low', 'medium', 'high', 'xhigh', 'max']), z.string()).optional(),
+  orchestration: z.enum(['native', 'exec']).exactOptional(),
+  models: z.record(z.string(), z.string()).exactOptional(),
+  effort: z.partialRecord(z.enum(['low', 'medium', 'high', 'xhigh', 'max']), z.string()).exactOptional(),
 }) satisfies z.ZodType<TargetConfig>;
 
 export const HarnessMetaSchema = z.strictObject({
   name: slug(),
   version: z.string().regex(SEMVER_RE, 'must be a semver version such as 0.1.0'),
   description: z.string(),
-  namespace: z.string().regex(NAMESPACE_RE, 'must be empty or a short prefix such as "fb-"').optional(),
-  targets: z.array(TargetConfigSchema).optional(),
+  namespace: z.string().regex(NAMESPACE_RE, 'must be empty or a short prefix such as "fb-"').exactOptional(),
+  targets: z.array(TargetConfigSchema).exactOptional(),
 }) satisfies z.ZodType<HarnessMeta>;
 
 export const ParamSchema = z.strictObject({
   name: z.string().regex(PARAM_RE, 'must be a param name: lower-case letters, digits, dashes and underscores, starting with a letter'),
   description: z.string(),
   scope: z.enum(['compile', 'target']),
-  value: z.string().optional(),
-  optional: z.boolean().optional(),
+  value: z.string().exactOptional(),
+  optional: z.boolean().exactOptional(),
 }) satisfies z.ZodType<Param>;
 
 export const WorkflowFileSchema = z.strictObject({
   format: z.literal(WORKFLOW_FORMAT),
   harness: HarnessMetaSchema,
-  params: z.array(ParamSchema).optional(),
+  params: z.array(ParamSchema).exactOptional(),
   library: LibrarySchema,
   workflows: z.array(WorkflowSchema),
   root: slug(),

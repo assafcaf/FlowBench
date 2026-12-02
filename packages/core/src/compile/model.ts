@@ -42,6 +42,7 @@ import { substituteParams } from '../text/index.js';
 import { escapeRe } from '../text/prose.js';
 import { keyOf } from './fbsh.js';
 import { copiesOut, inCopyDir, ownList } from './paths.js';
+import { must } from '../fault.js';
 
 const firstBy = <T extends { name: string }>(xs: T[]) => {
   const m = new Map<string, T>();
@@ -136,7 +137,7 @@ export class Model {
         name: n.key,
         description: `Which plugin this repository uses as its ${n.capability}: ${orList(n.choices) || 'none in the Library yet'}.`,
         scope: 'target',
-        ...(n.choices.length === 1 ? { value: n.choices[0]! } : {}),
+        ...(n.choices.length === 1 ? { value: must(n.choices[0], 'n.choices[0]') } : {}),
         ...(n.optional ? { optional: true } : {}),
       };
       this.targetParams.set(n.key, p);
@@ -144,13 +145,13 @@ export class Model {
     }
     this.fg = fileGraph(file);
     for (const [id, wf] of this.fg.workflows) {
-      const g = this.fg.graphs.get(id)!;
+      const g = must(this.fg.graphs.get(id), 'this.fg.graphs.get(id)');
       const info: WfInfo = {
         wf,
         g,
         st: stagesOf(g),
         ports: workflowPorts(wf, lib),
-        depth: this.fg.depth.get(id)!,
+        depth: must(this.fg.depth.get(id), 'this.fg.depth.get(id)'),
         skill: `${this.ns}${id}-run`,
         isRoot: g.steps.some((s) => s.kind === 'trigger' && s.on !== 'called'),
         isCalled: file.workflows.some((w) => w.steps.some((s) => s.kind === 'workflow' && s.workflow === id)),
@@ -186,8 +187,8 @@ export class Model {
       this.copyWfs.add(id);
       for (const x of this.wfs.find((w) => w.wf.id === id)?.g.steps ?? []) if (x.kind === 'workflow') mark(x.workflow);
     };
-    for (const { g } of this.wfs) for (const s of g.steps) if (s.kind === 'workflow' && g.pred.get(s.id)!.some((c) => c.kind === 'dispatch')) mark(s.workflow);
-    this.usedAgents = lib.agents.filter((a, i) => agentNames.has(a.name) && lib.agents.indexOf(this.agents.get(a.name)!) === i);
+    for (const { g } of this.wfs) for (const s of g.steps) if (s.kind === 'workflow' && must(g.pred.get(s.id), 'g.pred.get(s.id)').some((c) => c.kind === 'dispatch')) mark(s.workflow);
+    this.usedAgents = lib.agents.filter((a, i) => agentNames.has(a.name) && lib.agents.indexOf(must(this.agents.get(a.name), 'this.agents.get(a.name)')) === i);
     for (const a of this.usedAgents) {
       for (const k of a.skills ?? []) skillNames.add(k);
       for (const h of a.hooks ?? []) scriptNames.add(h.script);
@@ -276,7 +277,7 @@ export class Model {
       return out;
     };
     const by = new Map<string, Slug[]>(names.map((n) => [n, []]));
-    for (const info of this.wfs) for (const n of all(info.wf.id)) by.get(n)!.push(info.wf.id);
+    for (const info of this.wfs) for (const n of all(info.wf.id)) must(by.get(n), 'by.get(n)').push(info.wf.id);
     return by;
   }
 
@@ -303,22 +304,22 @@ export class Model {
   }
 
   info(wf: Slug): WfInfo {
-    return this.byWf.get(wf)!;
+    return must(this.byWf.get(wf), 'this.byWf.get(wf)');
   }
 
   step(wf: Slug, id: Slug): Step {
-    return this.info(wf).g.byId.get(id)!;
+    return must(this.info(wf).g.byId.get(id), 'this.info(wf).g.byId.get(id)');
   }
 
   /* ──────────────── dispatch ──────────────── */
 
   dispatchIn(wf: Slug, id: Slug): Connection | undefined {
-    return this.info(wf).g.pred.get(id)!.find((c) => c.kind === 'dispatch');
+    return must(this.info(wf).g.pred.get(id), 'this.info(wf).g.pred.get(id)').find((c) => c.kind === 'dispatch');
   }
 
   /** The step runs once per item of a list. */
   itemized(wf: Slug, id: Slug): boolean {
-    return this.info(wf).g.pred.get(id)!.some((c) => c.kind === 'dispatch' && c.forEach !== undefined);
+    return must(this.info(wf).g.pred.get(id), 'this.info(wf).g.pred.get(id)').some((c) => c.kind === 'dispatch' && c.forEach !== undefined);
   }
 
   /** Who starts this step: the orchestrator, or the agent of an agent step that dispatches it. */
@@ -394,7 +395,7 @@ export class Model {
       return own();
     }
     if (s.kind === 'script' && s.writes?.[port] && s.writes[port] !== 'stdout') {
-      const w = this.sub(s.writes[port]!);
+      const w = this.sub(must(s.writes[port], 's.writes[port]'));
       return [{ path: this.copyWfs.has(wf) ? inCopyDir(w) : w, wf, step: id }];
     }
     return own();
@@ -419,7 +420,7 @@ export class Model {
       const port = info.ports.get(s.id)?.outputs.find((p) => p.artifact === art && !p.fixed);
       if (port) {
         const got = this.outPaths(wf, s.id, port.name);
-        if (got.length) return got[0]!.path;
+        if (got.length) return must(got[0], 'got[0]').path;
       }
     }
     const def = this.artifacts.get(art);
@@ -464,7 +465,7 @@ export class Model {
   skipsFor(wf: Slug, id: Slug, port: string, ports: string[]): Slug[] {
     const { g } = this.info(wf);
     const reach = (p: string) => {
-      const targets = g.succ.get(id)!.filter((c) => c.from.port === p).map((c) => c.to.step);
+      const targets = must(g.succ.get(id), 'g.succ.get(id)').filter((c) => c.from.port === p).map((c) => c.to.step);
       return targets.length ? reachable(g, targets, STARTING_KINDS) : new Set<Slug>();
     };
     const mine = reach(port);
@@ -516,7 +517,7 @@ export class Model {
   startsWorktree(wf: Slug, s: Step): boolean {
     if (this.inWorktree(s)) return true;
     const g = this.info(wf).g;
-    return g.succ.get(s.id)!.some((c) => c.kind === 'dispatch' && this.inWorktree(g.byId.get(c.to.step)!));
+    return must(g.succ.get(s.id), 'g.succ.get(s.id)').some((c) => c.kind === 'dispatch' && this.inWorktree(must(g.byId.get(c.to.step), 'g.byId.get(c.to.step)')));
   }
 
   /** The item line pattern of the list a dispatch runs over (artifact `items`), if declared. */
@@ -563,9 +564,9 @@ export class Model {
       const wf = info.wf.id;
       const g = info.g;
       for (const c of this.messagesFrom(wf, s.id))
-        if (this.messageMode(wf, c) === 'live') add('SendMessage', `"${s.name}" messages "${g.byId.get(c.to.step)!.name}" while both run`, O.conn(wf, c.id, 'kind'));
+        if (this.messageMode(wf, c) === 'live') add('SendMessage', `"${s.name}" messages "${must(g.byId.get(c.to.step), 'g.byId.get(c.to.step)').name}" while both run`, O.conn(wf, c.id, 'kind'));
       for (const c of this.messagesTo(wf, s.id))
-        if (this.messageMode(wf, c) === 'live') add('SendMessage', `"${g.byId.get(c.from.step)!.name}" messages "${s.name}" and you answer`, O.conn(wf, c.id, 'kind'));
+        if (this.messageMode(wf, c) === 'live') add('SendMessage', `"${must(g.byId.get(c.from.step), 'g.byId.get(c.from.step)').name}" messages "${s.name}" and you answer`, O.conn(wf, c.id, 'kind'));
       if (this.peersOf(wf, s.id).some((p) => this.info(wf).st.stageOf.get(p) === this.info(wf).st.stageOf.get(s.id)))
         add('SendMessage', `"${s.name}" has peers`, O.step(wf, s.id, 'peers'));
       if ((s.skills ?? []).length) add('Skill', `"${s.name}" uses extra skills`, O.step(wf, s.id, 'skills'));

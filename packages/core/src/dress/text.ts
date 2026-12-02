@@ -4,6 +4,7 @@
  * All pure string → string.
  */
 import { diff3Merge } from 'node-diff3';
+import { must } from '../fault.js';
 
 /* ──────────────── md-block ──────────────── */
 
@@ -97,9 +98,9 @@ export function applySet(content: string, set: Record<string, string> | undefine
   const used = new Set<string>();
   const lines = content.split('\n').map((l) => {
     const m = ENV_RE.exec(l);
-    if (!m || !Object.hasOwn(set, m[2]!)) return l;
-    used.add(m[2]!);
-    return `${m[1]}${m[2]}=${set[m[2]!]}`;
+    if (!m || !Object.hasOwn(set, must(m[2], 'm[2]'))) return l;
+    used.add(must(m[2], 'm[2]'));
+    return `${m[1]}${m[2]}=${set[must(m[2], 'm[2]')]}`;
   });
   const extra = Object.keys(set)
     .sort()
@@ -112,7 +113,7 @@ export function applySet(content: string, set: Record<string, string> | undefine
 export function envKeys(content: string): string[] {
   return content.split('\n').flatMap((l) => {
     const m = ENV_RE.exec(l);
-    return m ? [m[2]!] : [];
+    return m ? [must(m[2], 'm[2]')] : [];
   });
 }
 
@@ -141,13 +142,13 @@ export function addMissingKeys(yours: string, harness: string, set?: Record<stri
   const added: string[] = [];
   lines.forEach((l, i) => {
     const m = ENV_RE.exec(l);
-    if (!m || have.has(m[2]!) || added.includes(m[2]!)) return;
+    if (!m || have.has(must(m[2], 'm[2]')) || added.includes(must(m[2], 'm[2]'))) return;
     const notes: string[] = [];
-    for (let j = i - 1; j >= 0 && /^\s*#/.test(lines[j]!) && !ENV_RE.test(lines[j]!); j--) notes.unshift(lines[j]!);
+    for (let j = i - 1; j >= 0 && /^\s*#/.test(must(lines[j], 'lines[j]')) && !ENV_RE.test(must(lines[j], 'lines[j]')); j--) notes.unshift(must(lines[j], 'lines[j]'));
     // the file's own header is not a key's note
     if (notes.length && notes.length === i) notes.length = 0;
-    out.push('', ...notes, set && Object.hasOwn(set, m[2]!) ? `${m[1]}${m[2]}=${set[m[2]!]}` : l);
-    added.push(m[2]!);
+    out.push('', ...notes, set && Object.hasOwn(set, must(m[2], 'm[2]')) ? `${m[1]}${m[2]}=${set[must(m[2], 'm[2]')]}` : l);
+    added.push(must(m[2], 'm[2]'));
   });
   if (!added.length) return undefined;
   return { content: withNl(yours) + out.slice(yours.trim() === '' ? 1 : 0).join('\n') + '\n', added };

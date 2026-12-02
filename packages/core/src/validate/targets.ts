@@ -6,6 +6,7 @@ import { bashPrefix, modelFor } from '../compile/targets/exec.js';
 import { stagesOf } from '../graph/index.js';
 import type { Ctx } from './context.js';
 import { emittedNames } from './references.js';
+import { must } from '../fault.js';
 
 const NAME = { claude: 'Claude Code', codex: 'Codex', pi: 'Pi' } as const;
 
@@ -66,14 +67,14 @@ function checkExec(ctx: Ctx, t: ResolvedTarget): void {
   for (const { wf, g } of ctx.workflows()) {
     for (const s of g.steps) {
       const at = { workflow: wf.id, step: s.id };
-      if (s.kind === 'workflow' && g.pred.get(s.id)!.some((c) => c.kind === 'dispatch'))
+      if (s.kind === 'workflow' && must(g.pred.get(s.id), 'g.pred.get(s.id)').some((c) => c.kind === 'dispatch'))
         ctx.report('T6', at, `"${s.name}" is a workflow dispatched once per item, which exec mode cannot run yet (on ${on} the orchestrator would have to run each copy itself). Connect it with a handoff, or leave ${on} out of the targets.`);
       if (s.kind === 'agent' && (s.peers ?? []).length)
         ctx.report('T5', at, `"${s.name}" has peers, but on ${on} agent steps run one at a time and cannot talk while they work: they only leave notes in the run channel. Accept it, or remove the peers.`);
     }
     for (const c of wf.connections) {
       if (c.kind === 'message' && g.byId.get(c.from.step)?.kind === 'agent' && g.byId.get(c.to.step)?.kind === 'agent' && sameStage(ctx, wf.id, c.from.step, c.to.step))
-        ctx.report('T5', { workflow: wf.id, connection: c.id }, `On ${on} agent steps run one at a time, so the message from "${g.byId.get(c.from.step)!.name}" reaches "${g.byId.get(c.to.step)!.name}" only through the run channel, not while both work. Accept it, or make it a handoff.`);
+        ctx.report('T5', { workflow: wf.id, connection: c.id }, `On ${on} agent steps run one at a time, so the message from "${must(g.byId.get(c.from.step), 'g.byId.get(c.from.step)').name}" reaches "${must(g.byId.get(c.to.step), 'g.byId.get(c.to.step)').name}" only through the run channel, not while both work. Accept it, or make it a handoff.`);
       if (c.kind === 'dispatch' && c.forEach) {
         const art = ctx.ports.get(wf.id)?.get(c.from.step)?.outputs.find((p) => p.name === c.forEach)?.artifact;
         const type = art ? ctx.artifacts.get(art) : undefined;
@@ -86,20 +87,20 @@ function checkExec(ctx: Ctx, t: ResolvedTarget): void {
   for (const e of emittedNames(ctx)) {
     if (e.type !== 'skill' || (t.id === 'pi' && !e.label.startsWith('the command'))) continue;
     if (builtins.includes(e.name.toLowerCase()))
-      ctx.report('T7', e.at, `${e.label[0]!.toUpperCase()}${e.label.slice(1)} has the name of a ${t.id === 'codex' ? 'skill Codex bundles' : 'built-in Pi command'} (${t.id === 'codex' ? '$' : '/'}${e.name}); set a name prefix or rename it.`);
+      ctx.report('T7', e.at, `${must(e.label[0], 'e.label[0]').toUpperCase()}${e.label.slice(1)} has the name of a ${t.id === 'codex' ? 'skill Codex bundles' : 'built-in Pi command'} (${t.id === 'codex' ? '$' : '/'}${e.name}); set a name prefix or rename it.`);
   }
 }
 
 /** Both steps in one stage: a "live" message, sent while both run (Model.messageMode). */
 function sameStage(ctx: Ctx, wf: string, a: string, b: string): boolean {
-  const st = stagesOf(ctx.fg.graphs.get(wf)!).stageOf;
+  const st = stagesOf(must(ctx.fg.graphs.get(wf), 'ctx.fg.graphs.get(wf)')).stageOf;
   return (st.get(a) ?? 0) === (st.get(b) ?? 0);
 }
 
 function checkTools(ctx: Ctx, t: ResolvedTarget, a: AgentDef, at: { entity: { kind: 'agent'; name: string }; pointer: string }): void {
   if (!a.tools) return;
   if (t.id === 'codex') {
-    const missing = ['Edit', 'Write', 'Bash'].filter((x) => !a.tools!.includes(x));
+    const missing = ['Edit', 'Write', 'Bash'].filter((x) => !must(a.tools, 'a.tools').includes(x));
     if (missing.length)
       ctx.report('T3', at, `Codex has no tool list per agent, so agent "${a.name}" can also use ${missing.join(', ')} there. Accept it, or leave Codex out of the targets.`);
     return;

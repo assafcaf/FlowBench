@@ -12,6 +12,7 @@
  * else) to an agent, and `parseRerank` keeps only picks that name a candidate.
  */
 import type { AgentStep, GateStep, Slug, Step, TriggerStep, Workflow, WorkflowFile } from '@flowbench/schema';
+import { must } from '../fault.js';
 
 /* ───────── what is searched ───────── */
 
@@ -70,7 +71,7 @@ function ordered(wf: Workflow): Step[] {
   const pos = wf.layout?.positions ?? {};
   const has = wf.steps.every((s) => pos[s.id]);
   if (!has) return wf.steps;
-  return [...wf.steps].sort((a, b) => pos[a.id]!.x - pos[b.id]!.x || pos[a.id]!.y - pos[b.id]!.y);
+  return [...wf.steps].sort((a, b) => must(pos[a.id], 'pos[a.id]').x - must(pos[b.id], 'pos[b.id]').x || must(pos[a.id], 'pos[a.id]').y - must(pos[b.id], 'pos[b.id]').y);
 }
 
 /** True when people start it (a Trigger that is not `called`). */
@@ -118,7 +119,7 @@ export function digestOf(e: SearchEntry): Digest {
 
 /** The searchable items of a workflow. */
 function itemsOf(e: SearchEntry, d: Digest): Item[] {
-  const wf = e.doc.workflows.find((w) => w.id === e.workflow)!;
+  const wf = must(e.doc.workflows.find((w) => w.id === e.workflow), 'e.doc.workflows.find((w) => w.id === e.workflow)');
   const L = e.doc.library;
   const out: Item[] = [];
   const add = (field: SearchField, label: string, text: string, quote: boolean, extra = '') => {
@@ -398,7 +399,7 @@ function reasonsOf(items: Item[], matched: Map<string, number>): Reason[] {
   const scored = items
     .map((it) => {
       const has = [...new Set(it.stems.filter((s) => matched.has(s)))];
-      return { it, has, v: has.reduce((n, s) => n + matched.get(s)!, 0) * WEIGHT[it.field] };
+      return { it, has, v: has.reduce((n, s) => n + must(matched.get(s), 'matched.get(s)'), 0) * WEIGHT[it.field] };
     })
     .filter((x) => x.has.length)
     .sort((a, b) => b.v - a.v || b.has.length - a.has.length);

@@ -39,7 +39,7 @@ export function removeStep(wf: Workflow, id: Slug): Slug[] {
     if (s.peers) s.peers = s.peers.filter((p) => p !== id);
     for (const d of s.doneWhen ?? []) if (d.judgedBy === id) delete d.judgedBy;
   }
-  if (wf.layout) delete wf.layout.positions[id];
+  if (wf.layout) Reflect.deleteProperty(wf.layout.positions, id);
   return gone;
 }
 

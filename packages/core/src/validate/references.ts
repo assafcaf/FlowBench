@@ -1,8 +1,9 @@
 /** F1 references, C16/F2 uniqueness, F3 emitted path clashes, F4 built-in names. */
-import type { AgentStep, Step } from '@flowbench/schema';
+import type { Step } from '@flowbench/schema';
 import { portRefs } from '../text/params.js';
 import { BUILTIN_AGENTS, BUILTIN_COMMANDS } from './rules.js';
 import { cap, connAt, list, pickOr, stepAt, type Ctx } from './context.js';
+import { must } from '../fault.js';
 
 export function checkReferences(ctx: Ctx): void {
   const { file } = ctx;
@@ -70,7 +71,7 @@ export function checkReferences(ctx: Ctx): void {
           continue;
         }
         if (ref.port === undefined || c.kind === 'after') continue;
-        const ports = ctx.portsOf(wf, step.id)!;
+        const ports = must(ctx.portsOf(wf, step.id), 'ctx.portsOf(wf, step.id)');
         const side = end === 'from' ? ports.outputs : ports.inputs;
         if (!side.some((p) => p.name === ref.port)) {
           const what = end === 'from' ? 'output' : 'input';
@@ -88,7 +89,7 @@ export function checkReferences(ctx: Ctx): void {
 function checkStepRefs(ctx: Ctx, step: Step, name: string, at: (tail?: string) => ReturnType<typeof stepAt>, byId: Map<string, Step>): void {
   switch (step.kind) {
     case 'agent': {
-      const s = step as AgentStep;
+      const s = step;
       if (!ctx.agents.has(s.agent)) ctx.report('F1', at('/agent'), `Step ${name} uses agent "${s.agent}", which is not in the Library. ${pickOr(ctx.agents.keys(), 'add the agent to the Library')}`, { action: 'pick-agent' });
       (s.skills ?? []).forEach((k, j) => {
         if (!ctx.skills.has(k)) ctx.report('F1', at(`/skills/${j}`), `Step ${name} uses skill "${k}", which is not in the Library. ${pickOr(ctx.skills.keys(), 'add the skill to the Library')}`);
@@ -121,7 +122,10 @@ function checkStepRefs(ctx: Ctx, step: Step, name: string, at: (tail?: string) =
     case 'workflow':
       if (!ctx.fg.workflows.has(step.workflow)) ctx.report('F1', at('/workflow'), `Block ${name} uses workflow "${step.workflow}", which is not in the file. ${pickOr(ctx.fg.workflows.keys(), 'add the workflow')}`);
       break;
-    default:
+    case 'trigger':
+    case 'gate':
+    case 'end':
+      // they name no Library entity or workflow
       break;
   }
 }
@@ -194,11 +198,11 @@ export function emittedNames(ctx: Ctx): Emitted[] {
         usedAgents.add(s.agent);
         for (const k of s.skills ?? []) if (ctx.skills.has(k)) usedSkills.add(k);
       }
-      if (s.kind === 'workflow' && g.pred.get(s.id)!.some((c) => c.kind === 'dispatch')) runner = true;
+      if (s.kind === 'workflow' && must(g.pred.get(s.id), 'g.pred.get(s.id)').some((c) => c.kind === 'dispatch')) runner = true;
     }
 
   }
-  for (const a of usedAgents) for (const k of ctx.agents.get(a)!.skills ?? []) if (ctx.skills.has(k)) usedSkills.add(k);
+  for (const a of usedAgents) for (const k of must(ctx.agents.get(a), 'ctx.agents.get(a)').skills ?? []) if (ctx.skills.has(k)) usedSkills.add(k);
 
   for (const k of file.library.skills.map((s) => s.name)) {
     if (usedSkills.delete(k)) out.push({ path: `.claude/skills/${ns}${k}/`, label: `skill "${k}"`, name: ns + k, type: 'skill', at: { entity: { kind: 'skill', name: k } } });
@@ -227,7 +231,7 @@ export function checkEmitted(ctx: Ctx): void {
   for (const e of emitted) byPath.set(e.path, [...(byPath.get(e.path) ?? []), e]);
   for (const [path, es] of byPath) {
     if (es.length < 2) continue;
-    ctx.report('F3', es[0]!.at, `${cap(es[0]!.label)} and ${es[1]!.label} both become ${path}. Rename one, or set a name prefix.`);
+    ctx.report('F3', must(es[0], 'es[0]').at, `${cap(must(es[0], 'es[0]').label)} and ${must(es[1], 'es[1]').label} both become ${path}. Rename one, or set a name prefix.`);
   }
   // F4 is Claude Code's own names; the exec targets have T7
   for (const e of ctx.targetIds.includes('claude') ? emitted : []) {

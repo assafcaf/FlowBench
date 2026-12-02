@@ -2,28 +2,29 @@
 import type { Port, WorkflowStep } from '@flowbench/schema';
 import { nestingCycles } from '../graph/index.js';
 import { a, list, stepAt, type Ctx } from './context.js';
+import { must } from '../fault.js';
 
 export function checkNesting(ctx: Ctx): void {
   for (const cycle of nestingCycles(ctx.file)) {
-    const first = cycle[0]!;
-    const last = cycle[cycle.length - 1]!;
-    const wf = ctx.fg.workflows.get(first.workflow)!;
-    const owner = ctx.fg.workflows.get(last.workflow)!;
-    const block = ctx.fg.graphs.get(owner.id)!.byId.get(last.block)!;
-    const via = cycle.length > 1 ? ` (via ${cycle.slice(1).map((h) => `"${ctx.fg.workflows.get(h.workflow)!.name}"`).join(', ')})` : '';
-    ctx.report('C29', stepAt(owner, ctx.wfIndex.get(owner.id)!, block), `Workflow "${wf.name}" contains itself through "${block.name}"${via}. Remove that block.`, { action: 'remove' });
+    const first = must(cycle[0], 'cycle[0]');
+    const last = must(cycle[cycle.length - 1], 'cycle[cycle.length - 1]');
+    const wf = must(ctx.fg.workflows.get(first.workflow), 'ctx.fg.workflows.get(first.workflow)');
+    const owner = must(ctx.fg.workflows.get(last.workflow), 'ctx.fg.workflows.get(last.workflow)');
+    const block = must(must(ctx.fg.graphs.get(owner.id), 'ctx.fg.graphs.get(owner.id)').byId.get(last.block), 'ctx.fg.graphs.get(owner.id).byId.get(last.block)');
+    const via = cycle.length > 1 ? ` (via ${cycle.slice(1).map((h) => `"${must(ctx.fg.workflows.get(h.workflow), 'ctx.fg.workflows.get(h.workflow)').name}"`).join(', ')})` : '';
+    ctx.report('C29', stepAt(owner, must(ctx.wfIndex.get(owner.id), 'ctx.wfIndex.get(owner.id)'), block), `Workflow "${wf.name}" contains itself through "${block.name}"${via}. Remove that block.`, { action: 'remove' });
   }
 
   for (const { wf, wi, g } of ctx.workflows()) {
     for (const s of g.steps) {
       if (s.kind !== 'workflow') continue;
-      const block = s as WorkflowStep;
+      const block = s;
       const nested = ctx.fg.workflows.get(block.workflow);
       if (!nested) continue; // F1
-      const ng = ctx.fg.graphs.get(nested.id)!;
+      const ng = must(ctx.fg.graphs.get(nested.id), 'ctx.fg.graphs.get(nested.id)');
       const triggers = ng.steps.filter((x) => x.kind === 'trigger');
       if (triggers.length !== 1) continue; // C26
-      const starts = triggers[0]!.outputs ?? [];
+      const starts = must(triggers[0], 'triggers[0]').outputs ?? [];
       const endInputs: Port[] = [];
       for (const e of ng.steps) if (e.kind === 'end') for (const p of e.inputs ?? []) if (!endInputs.some((x) => x.name === p.name)) endInputs.push(p);
       compare(ctx, stepAt(wf, wi, s, '/inputs'), block, nested.name, block.inputs ?? [], starts, 'input', 'starts with');

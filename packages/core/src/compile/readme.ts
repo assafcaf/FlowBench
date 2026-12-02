@@ -9,6 +9,7 @@ import { FB } from './fbsh.js';
 import { entryOf } from './files.js';
 import { O, type Model } from './model.js';
 import type { Perms } from './perms.js';
+import { must } from '../fault.js';
 
 /** One line per used plugin for CLAUDE.md and the README: how it signs in, never a secret. */
 export function pluginLines(m: Model): Array<{ text: string; o: ReturnType<typeof O.compiler> }> {
@@ -70,7 +71,7 @@ export function emitReadme(m: Model, p: Perms, targets: Array<{ id: string; read
   w.add('## Workflows', c);
   w.blank(c);
   for (const info of m.wfs) {
-    const steps = info.st.stages.flat().map((id) => info.g.byId.get(id)!.name);
+    const steps = info.st.stages.flat().map((id) => must(info.g.byId.get(id), 'info.g.byId.get(id)').name);
     w.add(`- **${info.wf.name}**: ${steps.join(' → ')}.`, O.wf(info.wf.id, 'steps'));
   }
   w.blank(c);

@@ -2,22 +2,23 @@ import { describe, expect, it } from 'vitest';
 import type { AgentStep, Connection, WorkflowFile } from '@flowbench/schema';
 import { validate } from '../../src/index.js';
 import { load, mini, padLike } from './helpers.js';
+import { must } from '../../src/fault.js';
 
 const rules = (f: unknown) => validate(f).map((d) => d.rule);
 const base = () => {
   const f = mini();
-  f.workflows[0]!.connections.find((c) => c.id === 'c4')!.maxAttempts = 3;
+  must(must(f.workflows[0], 'f.workflows[0]').connections.find((c) => c.id === 'c4'), 'f.workflows[0].connections.find((c) => c.id === \'c4\')').maxAttempts = 3;
   return f;
 };
-const conn = (f: WorkflowFile, id: string, wi = 0) => f.workflows[wi]!.connections.find((c) => c.id === id) as Connection;
+const conn = (f: WorkflowFile, id: string, wi = 0) => must(f.workflows[wi], 'f.workflows[wi]').connections.find((c) => c.id === id) as Connection;
 
 describe('rule edges beyond the fixtures', () => {
-  it('the base is valid', () => expect(validate(base())).toEqual([]));
+  it('the base is valid', () => { expect(validate(base())).toEqual([]); });
 
   it('C2: out of range', () => {
     const f = base();
     conn(f, 'c4').maxAttempts = 25;
-    expect(validate(f)[0]!.message).toBe('The loop from "Approve plan" back to "Plan" allows 25 tries. Set a whole number from 1 to 20.');
+    expect(must(validate(f)[0], 'validate(f)[0]').message).toBe('The loop from "Approve plan" back to "Plan" allows 25 tries. Set a whole number from 1 to 20.');
   });
 
   it('F9: fanOut out of range; C21: attempts on a handoff', () => {
@@ -31,13 +32,13 @@ describe('rule edges beyond the fixtures', () => {
 
   it('C22: two connections on one decision', () => {
     const f = base();
-    f.workflows[0]!.connections.push({ id: 'c9', kind: 'handoff', from: { step: 'approve', port: 'approve' }, to: { step: 'done', port: 'plan' } });
+    must(f.workflows[0], 'f.workflows[0]').connections.push({ id: 'c9', kind: 'handoff', from: { step: 'approve', port: 'approve' }, to: { step: 'done', port: 'plan' } });
     expect(validate(f).map((d) => d.message)).toEqual(['Decision "approve" of "Approve plan" has 2 connections. Keep one.']);
   });
 
   it('C13: an after with ports, a handoff without one', () => {
     const f = base();
-    f.workflows[0]!.connections.push({ id: 'c9', kind: 'after', from: { step: 'start', port: 'ticket' }, to: { step: 'plan' } });
+    must(f.workflows[0], 'f.workflows[0]').connections.push({ id: 'c9', kind: 'after', from: { step: 'start', port: 'ticket' }, to: { step: 'plan' } });
     expect(rules(f)).toEqual(['C13']);
     const g = base();
     delete conn(g, 'c2').to.port;
@@ -46,37 +47,37 @@ describe('rule edges beyond the fixtures', () => {
 
   it('C26: no End, a nested workflow with two Triggers', () => {
     const f = base();
-    const wf = f.workflows[0]!;
+    const wf = must(f.workflows[0], 'f.workflows[0]');
     wf.steps = wf.steps.filter((s) => s.id !== 'done');
     wf.connections = wf.connections.filter((c) => c.id !== 'c3');
     expect(rules(f)).toContain('C26');
-    expect(validate(f).find((d) => d.rule === 'C26')!.message).toBe('Workflow "Ship a ticket" has no End. Add an End block and connect it.');
+    expect(must(validate(f).find((d) => d.rule === 'C26'), 'validate(f).find((d) => d.rule === \'C26\')').message).toBe('Workflow "Ship a ticket" has no End. Add an End block and connect it.');
     const p = padLike();
-    const t = p.workflows[1]!.steps[0]!;
-    p.workflows[1]!.steps.push({ ...structuredClone(t), id: 'again' } as typeof t);
+    const t = must(must(p.workflows[1], 'p.workflows[1]').steps[0], 'p.workflows[1].steps[0]');
+    must(p.workflows[1], 'p.workflows[1]').steps.push({ ...structuredClone(t), id: 'again' });
     expect(rules(p)).toContain('C26');
   });
 
   it('F3/F4: a namespace clears the clash', () => {
     const f = base();
     f.library.skills.push({ name: 'start', description: 'x', instructions: 'y' });
-    f.library.agents[0]!.skills = ['start'];
+    must(f.library.agents[0], 'f.library.agents[0]').skills = ['start'];
     expect(rules(f)).toEqual(['F3']);
     f.harness.namespace = 'fb-';
     // namespaced skill and command still collide (both get the prefix)
     expect(rules(f)).toEqual(['F3']);
-    (f.workflows[0]!.steps[0] as { command?: string }).command = 'ship';
+    (must(f.workflows[0], 'f.workflows[0]').steps[0] as { command?: string }).command = 'ship';
     expect(rules(f)).toEqual([]);
     const g = base();
-    (g.workflows[0]!.steps[0] as { command?: string }).command = 'review';
+    (must(g.workflows[0], 'g.workflows[0]').steps[0] as { command?: string }).command = 'review';
     expect(rules(g)).toEqual(['F4']);
   });
 
   it('F10: a dispatched agent that dispatches keeps the Agent tool', () => {
     const p = padLike();
-    const build = p.workflows[1]!;
+    const build = must(p.workflows[1], 'p.workflows[1]');
     build.steps.push({ id: 'helper', kind: 'agent', name: 'Helper', agent: 'planner', task: 'Help.', inputs: [{ name: 'change', artifact: 'diff' }] });
-    p.library.agents.find((a) => a.name === 'owner')!.disallowedTools = ['Agent'];
+    must(p.library.agents.find((a) => a.name === 'owner'), 'p.library.agents.find((a) => a.name === \'owner\')').disallowedTools = ['Agent'];
     build.connections.push({ id: 'n9', kind: 'dispatch', from: { step: 'implement', port: 'change' }, to: { step: 'helper', port: 'change' } });
     build.connections.push({ id: 'n10', kind: 'after', from: { step: 'helper' }, to: { step: 'finish' } });
     expect(validate(p).map((d) => d.message)).toEqual(['"Implement" dispatches "Helper", but agent "owner" disallows the Agent tool. Remove Agent from its disallowed tools.']);
@@ -84,13 +85,13 @@ describe('rule edges beyond the fixtures', () => {
 
   it('F12: a judge that runs before the step', () => {
     const p = padLike();
-    (p.workflows[0]!.steps.find((s) => s.id === 'plan') as AgentStep).doneWhen![0]!.judgedBy = 'approve-spec';
+    must(must((must(p.workflows[0], 'p.workflows[0]').steps.find((s) => s.id === 'plan') as AgentStep).doneWhen, '(p.workflows[0].steps.find((s) => s.id === \'plan\') as AgentStep).doneWhen')[0], '(p.workflows[0].steps.find((s) => s.id === \'plan\') as AgentStep).doneWhen[0]').judgedBy = 'approve-spec';
     expect(validate(p).map((d) => d.message)).toEqual(['"Plan" is judged by "Approve spec", which runs before it. Pick a check or gate that comes after.']);
   });
 
   it('F12: a judge not wired yet is "not connected after it yet", not "before"', () => {
     const f = base();
-    const wf = f.workflows[0]!;
+    const wf = must(f.workflows[0], 'f.workflows[0]');
     wf.connections = wf.connections.filter((c) => c.id !== 'c2'); // plan → approve
     const f12 = validate(f).filter((d) => d.rule === 'F12');
     expect(f12.map((d) => d.message)).toEqual(['"Plan" is judged by "Approve plan", which is not connected after it yet. Connect "Plan" (or a step after it) to "Approve plan".']);
@@ -98,13 +99,13 @@ describe('rule edges beyond the fixtures', () => {
 
   it('F1: a judge named before it is added says so', () => {
     const f = base();
-    (f.workflows[0]!.steps.find((s) => s.id === 'plan') as AgentStep).doneWhen![0]!.judgedBy = 'review';
+    must(must((must(f.workflows[0], 'f.workflows[0]').steps.find((s) => s.id === 'plan') as AgentStep).doneWhen, '(f.workflows[0].steps.find((s) => s.id === \'plan\') as AgentStep).doneWhen')[0], '(f.workflows[0].steps.find((s) => s.id === \'plan\') as AgentStep).doneWhen[0]').judgedBy = 'review';
     expect(validate(f).map((d) => d.message)).toEqual(['"Plan" is judged by "review", which is not a step of this workflow yet. Add that check or gate (a judge may be named before it is added), or pick one that comes after: "approve".']);
   });
 
   it('C22: the first decision goes on, the others loop back', () => {
     const f = base();
-    f.workflows[0]!.connections = f.workflows[0]!.connections.filter((c) => c.from.step !== 'approve');
+    must(f.workflows[0], 'f.workflows[0]').connections = must(f.workflows[0], 'f.workflows[0]').connections.filter((c) => c.from.step !== 'approve');
     const c22 = validate(f).filter((d) => d.rule === 'C22').map((d) => d.message);
     expect(c22).toEqual([
       'Decision "approve" of "Approve plan" is not connected. Connect it (usually a handoff to the next step or an End).',
@@ -118,7 +119,7 @@ describe('rule edges beyond the fixtures', () => {
     c.kind = 'dispatch';
     c.forEach = 'ticket';
     expect(rules(f)).toEqual(['F18']);
-    f.library.artifacts.find((a) => a.name === 'plan')!.path = '.work/runs/{run}/plan-{item}.md';
+    must(f.library.artifacts.find((a) => a.name === 'plan'), 'f.library.artifacts.find((a) => a.name === \'plan\')').path = '.work/runs/{run}/plan-{item}.md';
     expect(rules(f)).toEqual([]);
   });
 
@@ -129,33 +130,33 @@ describe('rule edges beyond the fixtures', () => {
     expect(d.map((x) => [x.level, x.message])).toEqual([
       ['warning', 'Script "profile-proof" only runs .pad/scripts/profile-proof.sh, a file the harness does not carry, so it fails in every repository that lacks it. Put that file\'s content in the script body (in the Library: Edit, then Import a file).'],
     ]);
-    f.library.scripts.at(-1)!.body = 'set -euo pipefail\nfor f in .pad/*; do test -s "$f"; done\n';
+    must(f.library.scripts.at(-1), 'f.library.scripts.at(-1)').body = 'set -euo pipefail\nfor f in .pad/*; do test -s "$f"; done\n';
     expect(rules(f)).not.toContain('F19');
   });
 
   it('C4: compile param without value, target param in a script body', () => {
     const p = padLike();
-    delete p.params![1]!.value;
+    delete must(must(p.params, 'p.params')[1], 'p.params[1]').value;
     expect(rules(p)).toEqual(['C4']);
     const q = padLike();
-    q.library.scripts[0]!.body += 'echo {{test_command}}\n';
+    must(q.library.scripts[0], 'q.library.scripts[0]').body += 'echo {{test_command}}\n';
     expect(validate(q).map((d) => d.rule)).toEqual(['C4']);
   });
 
   it('F13: "..", .claude/, .work/runs without {run}', () => {
     for (const path of ['../plan.md', '.claude/plan.md', '.work/runs/plan.md']) {
       const f = base();
-      f.library.artifacts[1]!.path = path;
+      must(f.library.artifacts[1], 'f.library.artifacts[1]').path = path;
       expect(rules(f), path).toEqual(['F13']);
     }
   });
 
   it('F15: hook events; MCP tools and Agent(...) forms are fine', () => {
     const p = padLike();
-    const owner = p.library.agents.find((a) => a.name === 'owner')!;
-    owner.tools = [...owner.tools!, 'mcp__github__create_pull_request', 'Agent(helper)'];
+    const owner = must(p.library.agents.find((a) => a.name === 'owner'), 'p.library.agents.find((a) => a.name === \'owner\')');
+    owner.tools = [...must(owner.tools, 'owner.tools'), 'mcp__github__create_pull_request', 'Agent(helper)'];
     expect(validate(p)).toEqual([]);
-    owner.hooks![0]!.event = 'BeforeTool';
+    must(must(owner.hooks, 'owner.hooks')[0], 'owner.hooks[0]').event = 'BeforeTool';
     expect(rules(p)).toEqual(['F15']);
   });
 
@@ -175,9 +176,9 @@ describe('rule edges beyond the fixtures', () => {
 
   it('sorts errors first, then by workflow and step order', () => {
     const f = base();
-    f.library.agents[0]!.tools = ['Grepp'];
+    must(f.library.agents[0], 'f.library.agents[0]').tools = ['Grepp'];
     conn(f, 'c4').maxAttempts = 0;
-    (f.workflows[0]!.steps[1] as AgentStep).agent = 'nobody';
+    (must(f.workflows[0], 'f.workflows[0]').steps[1] as AgentStep).agent = 'nobody';
     const d = validate(f);
     expect(d.map((x) => [x.rule, x.level])).toEqual([['F1', 'error'], ['C2', 'error'], ['F15', 'warning']]);
   });
@@ -186,7 +187,7 @@ describe('rule edges beyond the fixtures', () => {
 describe('started workflows and sub-workflows', () => {
   it('a workflow people start on its own can also run as a block', () => {
     const p = padLike();
-    const t = p.workflows[1]!.steps.find((s) => s.kind === 'trigger') as { on: string; command?: string };
+    const t = must(p.workflows[1], 'p.workflows[1]').steps.find((s) => s.kind === 'trigger') as { on: string; command?: string };
     t.on = 'manual';
     t.command = 'build';
     expect(rules(p)).toEqual([]);
@@ -196,7 +197,7 @@ describe('started workflows and sub-workflows', () => {
   });
   it('a sub-workflow nothing uses is a warning', () => {
     const p = padLike();
-    const sub = p.workflows[1]!;
+    const sub = must(p.workflows[1], 'p.workflows[1]');
     for (const w of p.workflows) w.steps = w.steps.filter((s) => !(s.kind === 'workflow' && s.workflow === sub.id));
     expect(validate(p).some((d) => d.rule === 'F20')).toBe(true);
   });
@@ -205,7 +206,7 @@ describe('started workflows and sub-workflows', () => {
 describe('F21: nothing goes around a gate or a check', () => {
   const bypassed = () => load('invalid/f21-gate-bypassed.json');
   const drop = (f: WorkflowFile, id: string) => {
-    const wf = f.workflows[0]!;
+    const wf = must(f.workflows[0], 'f.workflows[0]');
     wf.connections = wf.connections.filter((c) => c.id !== id);
   };
   const messages = (f: WorkflowFile) => validate(f).filter((d) => d.rule === 'F21').map((d) => d.message);
@@ -215,14 +216,14 @@ describe('F21: nothing goes around a gate or a check', () => {
     expect(d.map((x) => [x.rule, x.level, x.at.connection])).toEqual([['F21', 'error', 'c5']]);
     const f = bypassed();
     drop(f, 'c5');
-    const build = f.workflows[0]!.steps.find((s) => s.id === 'build') as AgentStep;
-    build.inputs = build.inputs!.filter((p) => p.name !== 'draft');
+    const build = must(f.workflows[0], 'f.workflows[0]').steps.find((s) => s.id === 'build') as AgentStep;
+    build.inputs = must(build.inputs, 'build.inputs').filter((p) => p.name !== 'draft');
     expect(validate(f)).toEqual([]);
   });
 
   it('names the steps on a longer way around', () => {
     const f = bypassed();
-    const wf = f.workflows[0]!;
+    const wf = must(f.workflows[0], 'f.workflows[0]');
     wf.steps.splice(3, 0, {
       id: 'sketch', kind: 'agent', name: 'Sketch', agent: 'planner', task: 'Sketch it.',
       inputs: [{ name: 'plan', artifact: 'plan' }], outputs: [{ name: 'plan', artifact: 'plan' }],
@@ -235,16 +236,16 @@ describe('F21: nothing goes around a gate or a check', () => {
 
   it('an after connection goes around too (it starts the step)', () => {
     const f = bypassed();
-    const wf = f.workflows[0]!;
+    const wf = must(f.workflows[0], 'f.workflows[0]');
     drop(f, 'c5');
-    (wf.steps.find((s) => s.id === 'build') as AgentStep).inputs!.pop();
+    must((wf.steps.find((s) => s.id === 'build') as AgentStep).inputs, '(wf.steps.find((s) => s.id === \'build\') as AgentStep).inputs').pop();
     wf.connections.push({ id: 'c5', kind: 'after', from: { step: 'plan' }, to: { step: 'build' } });
     expect(messages(f)).toHaveLength(1);
   });
 
   it('a Script · pass/fail is a guard like a gate', () => {
     const f = bypassed();
-    const wf = f.workflows[0]!;
+    const wf = must(f.workflows[0], 'f.workflows[0]');
     const gate = wf.steps.findIndex((s) => s.id === 'approve');
     f.library.scripts.push({ name: 'lint', description: 'Lints the plan', runtime: 'bash', body: 'test -s "$1"\n' });
     wf.steps[gate] = { id: 'approve', kind: 'check', name: 'Plan ok?', script: 'lint', args: ['{{in.in}}'] };

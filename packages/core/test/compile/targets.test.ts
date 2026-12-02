@@ -9,17 +9,18 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { compile } from '../../src/index.js';
 import { bashPrefix, modelFor } from '../../src/compile/targets/exec.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
+import { must } from '../../src/fault.js';
 
 const SRC = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../fixtures/pad-like/workflow.targets.json', import.meta.url)), 'utf8')) as unknown;
 const tree = (targets: string[]) => {
   const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets });
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-  return r.tree!;
+  return must(r.tree, 'r.tree');
 };
-const fileOf = (targets: string[], path: string) => tree(targets).files.find((f) => f.path === path)!.content;
+const fileOf = (targets: string[], path: string) => must(tree(targets).files.find((f) => f.path === path), 'tree(targets).files.find((f) => f.path === path)').content;
 const has = (bin: string) => spawnSync(bin, ['--version'], { encoding: 'utf8' }).status === 0;
 const tmp = mkdtempSync(join(tmpdir(), 'fb-targets-'));
-afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+afterAll(() => { rmSync(tmp, { recursive: true, force: true }); });
 
 describe('models per target', () => {
   const t = (id: 'codex' | 'pi', models: Record<string, string> = {}) => ({ id, models });
@@ -73,21 +74,22 @@ describe('pi guard extension', () => {
   const piDir = (() => {
     // npm is npm.cmd on Windows: run it through the shell there
     const r = spawnSync('npm', ['root', '-g'], { encoding: 'utf8', shell: process.platform === 'win32' });
-    const root = r.stdout?.trim();
+    const out = r.stdout as string | null; // null when npm is not there
+    const root = out?.trim();
     const d = root ? join(root, '@earendil-works/pi-coding-agent') : '';
     return d && existsSync(d) ? d : existsSync(PI) ? PI : undefined;
   })();
 
   it('embeds pi-guard.runtime.ts below its GUARD BODY line, and its head matches the emitted one', () => {
     const dir = fileURLToPath(new URL('../../src/compile/targets/', import.meta.url));
-    const runtime = readFileSync(join(dir, 'pi-guard.runtime.ts'), 'utf8').replace(/\r\n/g, '\n');
+    const runtime = readFileSync(fileURLToPath(new URL('../../pi-guard/pi-guard.runtime.ts', import.meta.url)), 'utf8').replace(/\r\n/g, '\n');
     const marker = runtime.indexOf('\n', runtime.indexOf('// ──────────────── GUARD BODY'));
     const body = runtime.slice(marker + 1).trim();
     const gen = join(dir, 'pi-guard.generated.ts');
     const text =
       '// Generated from pi-guard.runtime.ts (the lines below its GUARD BODY line) by test/compile/targets.test.ts\n' +
       `// with UPDATE_GOLDEN=1. Do not edit.\nexport const GUARD_BODY: string = ${JSON.stringify(body)};\n`;
-    if (process.env.UPDATE_GOLDEN === '1') writeFileSync(gen, text);
+    if (process.env['UPDATE_GOLDEN'] === '1') writeFileSync(gen, text);
     expect(readFileSync(gen, 'utf8'), 'pi-guard.generated.ts is out of date: run UPDATE_GOLDEN=1 npx vitest run test/compile/targets.test.ts').toBe(text);
     expect(src.endsWith(body + '\n')).toBe(true);
     // the stand-ins above the marker are the types emitGuard writes
@@ -97,7 +99,7 @@ describe('pi guard extension', () => {
   it.skipIf(!piDir)('type-checks against the installed pi package', () => {
     const d = mkdtempSync(join(tmpdir(), 'fb-guard-'));
     mkdirSync(join(d, 'node_modules/@earendil-works'), { recursive: true });
-    symlinkSync(piDir!, join(d, 'node_modules/@earendil-works/pi-coding-agent'), process.platform === 'win32' ? 'junction' : 'dir');
+    symlinkSync(must(piDir, 'piDir'), join(d, 'node_modules/@earendil-works/pi-coding-agent'), process.platform === 'win32' ? 'junction' : 'dir');
     symlinkSync(fileURLToPath(new URL('../../../../node_modules/@types', import.meta.url)), join(d, 'node_modules/@types'), process.platform === 'win32' ? 'junction' : 'dir');
     writeFileSync(join(d, 'guard.ts'), src);
     writeFileSync(join(d, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, noEmit: true, module: 'nodenext', moduleResolution: 'nodenext', target: 'es2022', skipLibCheck: true, types: ['node'] }, files: ['guard.ts'] }));
@@ -118,14 +120,17 @@ describe('pi guard extension', () => {
     const handlers: Record<string, (e: unknown, c: unknown) => Promise<{ block?: boolean; reason?: string } | undefined>> = {};
     mod.default({ on: (ev: string, h: (typeof handlers)[string]) => (handlers[ev] = h) });
     const asked: string[] = [];
-    const ctx = (hasUI: boolean, yes = true) => ({ cwd: tmp, hasUI, ui: { confirm: async (_t: string, m: string) => (asked.push(m), yes) } });
-    const call = (toolName: string, input: Record<string, unknown>, c = ctx(false)) => handlers.tool_call!({ toolName, input }, c);
-    expect(await call('bash', { command: 'git status && git push origin main' })).toMatchObject({ block: true, reason: expect.stringContaining('Bash(git push *)') });
-    expect(await call('edit', { path: '.flowbench/manifest.json' })).toMatchObject({ block: true, reason: expect.stringContaining('Edit(.flowbench/**)') });
+    const ctx = (hasUI: boolean, yes = true) => ({ cwd: tmp, hasUI, ui: { confirm: (_t: string, m: string) => {
+      asked.push(m);
+      return Promise.resolve(yes);
+    } } });
+    const call = (toolName: string, input: Record<string, unknown>, c = ctx(false)) => must(handlers['tool_call'], 'handlers[\'tool_call\']')({ toolName, input }, c);
+    expect(await call('bash', { command: 'git status && git push origin main' })).toMatchObject({ block: true, reason: expect.stringContaining('Bash(git push *)') as unknown });
+    expect(await call('edit', { path: '.flowbench/manifest.json' })).toMatchObject({ block: true, reason: expect.stringContaining('Edit(.flowbench/**)') as unknown });
     expect(await call('write', { path: join(tmp, '.flowbench/x.md') })).toMatchObject({ block: true });
     expect(await call('edit', { path: 'src/app.ts' })).toBeUndefined();
     expect(await call('bash', { command: 'npm test' })).toBeUndefined();
-    expect(await call('bash', { command: 'npm publish --dry-run' })).toMatchObject({ block: true, reason: expect.stringContaining('nobody can be asked') });
+    expect(await call('bash', { command: 'npm publish --dry-run' })).toMatchObject({ block: true, reason: expect.stringContaining('nobody can be asked') as unknown });
     expect(await call('bash', { command: 'npm publish' }, ctx(true, true))).toBeUndefined();
     expect(await call('bash', { command: 'npm publish' }, ctx(true, false))).toMatchObject({ block: true });
     expect(asked).toEqual(['Allow Bash(npm publish *)?', 'Allow Bash(npm publish *)?']);

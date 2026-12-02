@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import type { ServerResponse } from 'node:http';
+import { request, type ClientRequest, type ServerResponse } from 'node:http';
 import { ENGINE_API_LIMITS, type EngineEvent } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { StreamHub } from '../src/index.js';
@@ -139,19 +139,24 @@ describe('the run event stream (ES10)', () => {
 
   it('over HTTP: at most so many streams per run', async () => {
     const e = await engine();
+    const open: ClientRequest[] = [];
     try {
       await e.send(command('start', 'run1', startBody(e.clone.base)));
       await settled(e, 'run1');
-      const ctls: AbortController[] = [];
-      for (let i = 0; i < ENGINE_API_LIMITS.streamsPerRun; i++) {
-        const ctl = new AbortController();
-        ctls.push(ctl);
-        const r = await fetch(`${e.url}/v1/runs/run1/stream`, { headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': 'engine-api/1.0' }, signal: ctl.signal });
-        expect(r.status).toBe(200);
-      }
+      // each stream on its own connection, held open until the test lets it go
+      const follow = (): Promise<number> =>
+        new Promise((resolve, reject) => {
+          const req = request(`${e.url}/v1/runs/run1/stream`, { agent: false, headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': 'engine-api/1.0' } }, (res) => {
+            resolve(res.statusCode ?? 0);
+          });
+          req.on('error', reject);
+          open.push(req);
+          req.end();
+        });
+      for (let i = 0; i < ENGINE_API_LIMITS.streamsPerRun; i++) expect(await follow()).toBe(200);
       expect((await e.get('/v1/runs/run1/stream')).status).toBe(503);
-      for (const c of ctls) c.abort();
     } finally {
+      for (const r of open) r.destroy();
       await e.close();
     }
   });

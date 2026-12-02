@@ -49,7 +49,7 @@ describe('secrets as files (ES18)', () => {
   it('names a file it cannot read for another reason', async () => {
     const d = tmp();
     secret(d, 'f', 'v');
-    await expect(readSecretFile(join(d, 'f', 'under'), posix)).rejects.toThrow(/cannot be read \(ENOTDIR\)/);
+    await expect(readSecretFile(join(d, 'f', 'under'), posix)).rejects.toThrow(posix ? /cannot be read \(ENOTDIR\)/ : /does not exist/);
   });
 
   it('replaces every value read, the longest first, in text and in any JSON value', () => {

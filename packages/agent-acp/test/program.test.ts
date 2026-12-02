@@ -15,7 +15,8 @@ describe('finding the agent program', () => {
   writeFileSync(join(dir, 'win.CMD'), 'x');
   mkdirSync(join(dir, 'folder'));
 
-  it('finds an absolute path or a name on PATH, and only an executable file', async () => {
+  // POSIX rules on a POSIX host: Windows has no execute bit to test, and its paths are not POSIX paths
+  it.skipIf(process.platform === 'win32')('finds an absolute path or a name on PATH, and only an executable file', async () => {
     expect(await findProgram(tool, {}, 'linux')).toBe(tool);
     expect(await findProgram('tool', { PATH: `/nowhere:${dir}` }, 'linux')).toBe(tool);
     expect(await findProgram(plain, {}, 'linux')).toBeUndefined();

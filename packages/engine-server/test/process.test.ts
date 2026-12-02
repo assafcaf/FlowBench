@@ -52,6 +52,9 @@ function start(env: Record<string, string>): Proc {
   return p;
 }
 
+/** On Windows the engine needs Git Bash named; elsewhere bash on PATH will do. */
+const bash: Record<string, string> = process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {};
+
 describe('the engine process', () => {
   it('refuses to start without a valid configuration, naming the variables, with exit code 78', async () => {
     const p = start({ FLOWBENCH_ENGINE_PORT: 'many' });
@@ -59,7 +62,7 @@ describe('the engine process', () => {
     expect(p.err).toContain('FLOWBENCH_ENGINE_DATA_DIR');
     expect(p.err).toContain('FLOWBENCH_ENGINE_PORT');
     const data = tmp();
-    const noToken = start({ FLOWBENCH_ENGINE_DATA_DIR: data, FLOWBENCH_ENGINE_TOKEN_FILE: join(data, 'none'), FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath }) });
+    const noToken = start({ FLOWBENCH_ENGINE_DATA_DIR: data, FLOWBENCH_ENGINE_TOKEN_FILE: join(data, 'none'), FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath }), ...bash });
     expect(await noToken.ended).toBe(78);
     expect(noToken.err).toContain('FLOWBENCH_ENGINE_TOKEN_FILE');
   });
@@ -77,7 +80,7 @@ describe('the engine process', () => {
       FLOWBENCH_ENGINE_TOKEN_FILE: tokenFile,
       FLOWBENCH_ENGINE_REPOS: JSON.stringify({ demo: c.dir }),
       FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath, args: [AGENT, '{agent}'] }),
-      ...(process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {}),
+      ...bash,
     });
     try {
       await p.says('"listening"');

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { methods } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
@@ -39,7 +40,7 @@ describe('one agent turn over ACP', () => {
       cwd: '/runs/r1/checkout',
       additionalDirectories: ['/runs/r1/files'],
       mcpServers: [{ name: 'tracker', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] }],
-      _meta: { harness: { options: { agent: 'writer', role: '/runs/r1/checkout/.flowbench/agents/writer.md', at: '/runs/r1/checkout' } } },
+      _meta: { harness: { options: { agent: 'writer', role: join('/runs/r1/checkout', '.flowbench', 'agents', 'writer.md'), at: '/runs/r1/checkout' } } },
     });
     expect(f.log.prompts).toEqual(['Write s3cr3t into the notes.']);
     expect(c.reports).toEqual([

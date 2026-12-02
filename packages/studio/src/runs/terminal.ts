@@ -15,8 +15,9 @@ import { readManifest } from './common.js';
 
 export interface TerminalIO {
   out: (line: string) => void;
-  /** Ask the person one line; undefined when there is no one to ask (input closed). */
-  ask: (prompt: string) => Promise<string | undefined>;
+  /** Ask the person one line; undefined when there is no one to ask (input closed) or `signal`
+   *  aborted the question (it was answered elsewhere meanwhile). */
+  ask: (prompt: string, signal?: AbortSignal) => Promise<string | undefined>;
 }
 
 export interface TerminalRun {
@@ -51,7 +52,7 @@ export function terminalLine(l: TranscriptLine): string | undefined {
 }
 
 /** What the person is asked for one open item, and how their reply becomes an answer. */
-async function answerItem(it: NeedsItem, io: TerminalIO): Promise<{ answer: string; comment?: string } | undefined> {
+async function answerItem(it: NeedsItem, io: TerminalIO, signal?: AbortSignal): Promise<{ answer: string; comment?: string } | undefined> {
   io.out('');
   const head = it.kind === 'gate' ? `${it.step ?? 'A gate'} asks` : it.kind === 'halt' ? `${it.step ?? 'A step'} halted` : it.kind === 'permission' ? `${it.asks ?? 'An agent'} asks to use a tool` : `${it.asks ?? 'An agent'} asks (${it.step ?? 'its step'})`;
   io.out(`── ${head} ──`);
@@ -59,18 +60,18 @@ async function answerItem(it: NeedsItem, io: TerminalIO): Promise<{ answer: stri
   if (it.tool) io.out(`${it.tool.title}${it.tool.detail ? `\n  ${it.tool.detail}` : ''}`);
   if (it.show.length) io.out(`Files: ${it.show.map((f) => f.path).join(', ')}`);
   if (it.kind === 'question') {
-    const text = (await io.ask('Your answer: '))?.trim();
+    const text = (await io.ask('Your answer: ', signal))?.trim();
     if (text === undefined) return undefined;
-    return text ? { answer: it.answers[0]?.id ?? 'reply', comment: text } : answerItem(it, io);
+    return text ? { answer: it.answers[0]?.id ?? 'reply', comment: text } : answerItem(it, io, signal);
   }
   it.answers.forEach((a, i) => io.out(`  ${i + 1}. ${a.label}${a.consequence ? ` · ${a.consequence}` : ''}`));
   for (;;) {
-    const got = (await io.ask(`Pick 1-${it.answers.length}: `))?.trim();
+    const got = (await io.ask(`Pick 1-${it.answers.length}: `, signal))?.trim();
     if (got === undefined) return undefined;
     const a = it.answers[Number(got) - 1] ?? it.answers.find((x) => x.id === got || x.label.toLowerCase() === got.toLowerCase());
     if (!a) continue;
     if (!a.needsComment) return { answer: a.id };
-    const comment = (await io.ask(a.id === 'abandon' ? 'Why? ' : 'Say what must change: '))?.trim();
+    const comment = (await io.ask(a.id === 'abandon' ? 'Why? ' : 'Say what must change: ', signal))?.trim();
     if (comment === undefined) return undefined;
     if (comment) return { answer: a.id, comment };
   }
@@ -154,7 +155,28 @@ export async function runInTerminal(o: TerminalRun): Promise<number> {
       if (FINISHED.has(v.state)) break;
       const open = v.items.find(isOpen);
       if (open) {
-        const a = await answerItem(open, o.io);
+        // the item may be answered in the app while this terminal waits: say so at once, ask no more
+        const gone = new AbortController();
+        const watch = setInterval(() => {
+          void runs.refresh(rid).then(
+            (x) => {
+              const it = x.items.find((i) => i.id === open.id);
+              if (!it || !isOpen(it)) gone.abort();
+            },
+            () => undefined,
+          );
+        }, o.pollMs ?? 1000);
+        let a: Awaited<ReturnType<typeof answerItem>>;
+        try {
+          a = await answerItem(open, o.io, gone.signal);
+        } finally {
+          clearInterval(watch);
+        }
+        if (gone.signal.aborted) {
+          o.io.out('');
+          o.io.out(`· Answered in the app${answeredWord(await runs.refresh(rid), open.id)}; the run goes on.`);
+          continue;
+        }
         if (!a) {
           o.io.out(`The run waits for an answer. Answer it in the app (Runs), or run this again.`);
           return 2;
@@ -179,4 +201,10 @@ export async function runInTerminal(o: TerminalRun): Promise<number> {
     o.io.out(v.state === 'done' ? `Done${v.note ? `: ${v.note}` : ''}.${v.branch ? ` The work is on ${v.branch}.` : ''}` : `The run ${v.state === 'failed' ? 'failed' : 'was abandoned'}${v.note ? `: ${v.note}` : ''}.`);
     return v.state === 'done' ? 0 : 1;
   }
+}
+
+/** ": Approve" when the run says which answer an item got, else nothing. */
+function answeredWord(v: RunView, id: string): string {
+  const label = v.items.find((i) => i.id === id)?.answered?.label;
+  return label ? `: ${label}` : '';
 }

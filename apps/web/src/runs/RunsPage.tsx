@@ -5,8 +5,9 @@
  * Run in the header starts one: pick the workflow (the last one run first), then the repo in the
  * dialog, which starts on the repo it last ran in. The page never lists workflow × repo pairs, so it
  * keeps its size however many there are (GitHub Actions, CircleCI, Buildkite: one launch action,
- * the target picked inside it). Runs from
- * before runs belonged to a project show in every project, folded apart.
+ * the target picked inside it). Runs no project owns (started from a workflow file in the terminal
+ * or from Claude, or before runs belonged to a project) show in every project, folded apart under
+ * "Not in a project", open while one of them is unfinished.
  *
  * History (docs/runs-history.md): a run is named by its title (its input's first line) and
  * "Feature #12"; the list is grouped by day; one search box (words, `is:` `workflow:` `repo:`
@@ -30,7 +31,7 @@ import { runBlocker } from './dialogModel';
 import { useVersions } from '../store/versions';
 import { askPermission, notificationPermission } from './notify';
 import { listOrder, loadRuns, projectRuns, useRuns } from './store';
-import { RUN_STATE, between, clock } from './words';
+import { RUN_STATE, between, clock, isFinished } from './words';
 import './runs.css';
 
 type RowAct = { kind: 'restart' | 'delete'; run: RunSummary };
@@ -251,8 +252,8 @@ export function RunsPage() {
         </>
       )}
       {loaded && before.length && !q ? (
-        <Fold title="Started before runs belonged to a project" meta={String(before.length)}>
-          <RunList rows={listOrder(before)} items={items} now={now} label="Runs started before runs belonged to a project" byRid={byRid} onAct={setAct} />
+        <Fold title="Not in a project" meta={String(before.length)} open={before.some((r) => !isFinished(r.state))}>
+          <RunList rows={listOrder(before)} items={items} now={now} label="Runs not in a project: started from a workflow file, or before runs belonged to a project" byRid={byRid} onAct={setAct} />
         </Fold>
       ) : null}
       {act?.kind === 'restart' ? <RestartDialog run={act.run} onClose={() => setAct(undefined)} /> : null}

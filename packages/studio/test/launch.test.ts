@@ -268,7 +268,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     cfg.save({ agent: 'claude', models: {} });
     expect(cfg.recent('p1')).toEqual([d]);
     expect(JSON.parse(readFileSync(cfg.file, 'utf8')).runs.recent.p1).toEqual([d]);
-    const folders = runs.folders('p1');
+    const folders = await runs.folders('p1');
     expect(folders[0]).toMatchObject({ path: d, recent: true, dressed: true, git: { repo: true, branch: 'main' }, harness: { name: 'mini', hash: p.harness.hash }, open: { rid, count: 1 } });
     // the run works in its own worktree; the record keeps the repo as its folder
     expect(view.run).toMatchObject({ folder: d, dir: join(d, '.work', 'run-wt', 'mini-20261130-080000') });
@@ -279,14 +279,14 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(beside.ok).toBe(true);
     expect(stage(beside, 'check')).toMatchObject({ state: 'done', text: expect.stringContaining('1 run open, this one gets its own worktree') });
     await runs.abandon(rid, 'done looking');
-    expect(runs.folders('p1')[0]!.open).toBeUndefined();
+    expect((await runs.folders('p1'))[0]!.open).toBeUndefined();
     // after a restart, a finished run whose record has no endedAt is not "open" once settled
     const file = join(root, '.flowbench', 'runs', `${rid}.json`);
     const { endedAt: _e, ...noEnd } = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(file, JSON.stringify(noEnd));
     const fresh = setup([d], root).runs;
     await fresh.settle();
-    expect(fresh.folders('p1')[0]!.open).toBeUndefined();
+    expect((await fresh.folders('p1'))[0]!.open).toBeUndefined();
 
     // the same version again: nothing to dress or commit
     const again = launcher.plan(body(d));
@@ -317,7 +317,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(ids.map((id) => readFileSync(join(d, '.work', 'runs', id, 'request.md'), 'utf8'))).toEqual(['one', 'two']);
     const resumes = calls.map((c, i) => [c, cwds[i]] as const).filter(([c]) => c[0] === 'run-start' && c.includes('--resume'));
     expect(resumes.map(([c, at]) => [c.at(-1), at]).sort()).toEqual(ids.map((id) => [id, d]));
-    expect(runs.folders('p1')[0]!.open).toMatchObject({ count: 2 });
+    expect((await runs.folders('p1'))[0]!.open).toMatchObject({ count: 2 });
     expect(sh(d, 'symbolic-ref', '--short', 'HEAD').trim()).toBe('main');
   });
 
@@ -356,11 +356,11 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(stage(p, 'commit').state).toBe('todo');
   });
 
-  it('the dialog\'s fix switches a clean checkout off a run branch; the run branch stays', () => {
+  it('the dialog\'s fix switches a clean checkout off a run branch; the run branch stays', async () => {
     const d = repo();
     sh(d, 'checkout', '-q', '-b', 'flowbench/feature-20261101-090000');
     const { launcher, runs } = setup([d]);
-    expect(runs.folders('p1')[0]!.git).toMatchObject({ branch: 'flowbench/feature-20261101-090000', base: 'main' });
+    expect((await runs.folders('p1'))[0]!.git).toMatchObject({ branch: 'flowbench/feature-20261101-090000', base: 'main' });
     writeFileSync(join(d, 'b.ts'), 'y\n');
     expect(() => launcher.fixFolder({ folder: d, action: 'switch' })).toThrow(/b\.ts has changes not committed/);
     rmSync(join(d, 'b.ts'));

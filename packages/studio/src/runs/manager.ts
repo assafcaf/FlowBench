@@ -26,7 +26,7 @@ export { attemptOf, branchInLog, dirOf, hash6, INTERRUPTED, listFolder, listNow,
 export function createRunManager(o: RunManagerOptions) {
   const ctx = createRunCtx(o);
   const { fb, lives, now, init, rec, save, line, refresh, send, store, streams, asides, busy, chains } = ctx;
-  const { known, folders } = createFolders(ctx);
+  const { known, paths, folders } = createFolders(ctx);
   const { startDrive, answerAgent, answerGate, retryHalt, messageAgent } = createEngineDriver(ctx);
   const { hold, start, stop, resume, abandon, restart, planDelete, remove, adopt } = createLifecycle(ctx, {
     known,
@@ -140,6 +140,7 @@ export function createRunManager(o: RunManagerOptions) {
     repos: o.repos,
     agent: o.agent,
     fb,
+    paths,
     folders,
     list: (project?: string, q?: string) => listRuns(ctx, project, q),
     start,

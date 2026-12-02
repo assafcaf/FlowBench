@@ -177,7 +177,34 @@ describe('engine walk (in-memory fb.sh)', () => {
     };
     expect(await drive(f.io)).toEqual({ k: 'halted' });
     expect(asked).toBe(2);
-    expect(f.state.halted).toMatchObject({ key: 'ship.spec', reason: 'spec-writer asked the same thing 3 times; it stops here so it does not go round in circles' });
+    expect(f.state.halted).toMatchObject({ key: 'ship.spec', reason: 'spec-writer ended 3 times without writing spec.md; it stops here so it does not go round in circles' });
+  });
+
+  it('ending without the same output three times halts however the agent words it', async () => {
+    let n = 0;
+    const f = make({ agent: () => done(`Not done yet, take ${++n}.`), missing: (_k, paths) => paths });
+    let asked = 0;
+    f.io.ask = async () => {
+      asked++;
+      return 'Write it.';
+    };
+    expect(await drive(f.io)).toEqual({ k: 'halted' });
+    expect(asked).toBe(2);
+    expect(f.state.halted?.reason).toMatch(/^spec-writer ended 3 times without writing spec\.md/);
+  });
+
+  it('the very same question three times halts; different questions go on', async () => {
+    const qs = ['Which fruit?', 'Which fruit?', 'Which colour?', 'Which fruit?', 'Which fruit?', 'Which fruit?'];
+    let n = 0;
+    const f = make({ agent: () => done(qs[n++] ?? 'Which fruit?'), missing: (_k, paths) => paths });
+    let asked = 0;
+    f.io.ask = async () => {
+      asked++;
+      return 'Apple';
+    };
+    expect(await drive(f.io)).toEqual({ k: 'halted' });
+    expect(asked).toBe(5);
+    expect(f.state.halted?.reason).toMatch(/^spec-writer asked the same thing 3 times/);
   });
 
   it('a try a loop sent back keeps what it wrote before when it finds nothing to change', async () => {

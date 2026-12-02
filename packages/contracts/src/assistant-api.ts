@@ -131,8 +131,8 @@ export const TurnAnswer = z.strictObject({ conversation: ConversationId, turn: T
 export type TurnAnswer = z.infer<typeof TurnAnswer>;
 
 /** `POST /v1/conversations/<id>/answers`: the person's answer to a question (`option: null` declines it). */
-export const Answer = z.strictObject({ question: QuestionId, option: z.string().min(1).max(ASSISTANT_LIMITS.idChars).nullable() });
-export type Answer = z.infer<typeof Answer>;
+export const QuestionAnswer = z.strictObject({ question: QuestionId, option: z.string().min(1).max(ASSISTANT_LIMITS.idChars).nullable() });
+export type QuestionAnswer = z.infer<typeof QuestionAnswer>;
 
 /** A profile as a client may list it (`GET /v1/profiles`): its name and what it is for. Never its configuration. */
 export const ProfileView = z.strictObject({ name: ProfileName, description: z.string().min(1).max(500) });

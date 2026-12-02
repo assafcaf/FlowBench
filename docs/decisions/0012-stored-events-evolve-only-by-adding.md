@@ -12,6 +12,7 @@ Run logs are kept for as long as their runs matter, and the engine reads them ba
 
 - Within a contract major, an event type only gains optional fields. Nothing is renamed, removed or given a new meaning.
 - `RunStarted` records the engine contract version the log was written with.
+- Readers stay strict (R4): an event with a field the reader does not know is refused, never skipped. So a reader opens a log only when its own contract minor is at least the minor in `RunStarted`; an older reader refuses a newer log as `incompatible`, naming both versions, instead of faulting on its first unknown field.
 - A breaking change is a new major, with an upcaster that turns each older event into the new shape when it is read. The stored log is never rewritten.
 - Golden logs from every released major are kept as fixtures, and the engine must open each of them.
 

@@ -11,6 +11,7 @@ import type { Finding } from './findings.js';
 import { checkJoined } from './joined.js';
 import type { StandardPackage } from './policy.js';
 import { checkNpmrc, checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
+import { checkTrace } from './trace.js';
 import { asManifest, decisionFiles, readManifest, readPolicy, readText, sourceFiles, workspaceDirs } from './tree.js';
 
 export const CHECKS = ['architecture', 'decisions', 'stack'] as const;
@@ -43,8 +44,16 @@ export function architecture(root: string): Finding[] {
   return out;
 }
 
+/** The trace tables the gate checks, when they exist. */
+export const TRACE_TABLES = ['tests/scenarios/TRACE.md'] as const;
+
 export function decisions(root: string): Finding[] {
-  return checkDecisions(decisionFiles(root), readText(root, 'docs/decisions/README.md'));
+  const out = checkDecisions(decisionFiles(root), readText(root, 'docs/decisions/README.md'));
+  for (const t of TRACE_TABLES) {
+    const table = readText(root, t);
+    if (table !== undefined) out.push(...checkTrace(t, table, (p) => readText(root, p)));
+  }
+  return out;
 }
 
 export function stack(root: string): Finding[] {

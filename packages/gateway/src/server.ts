@@ -2,7 +2,7 @@
  * The Gateway as a process (GW1): it opens its own database, says hello to the engine, then
  * listens. Shutdown stops listening, ends every stream, then closes the database. Nothing here
  * reads `process`: the composition root (`main.ts`) passes in the configuration, the engine's
- * token, the plans, the clock and the randomness, so all of it is tested in one process.
+ * token, the Registry, the clock and the randomness, so all of it is tested in one process.
  */
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -12,7 +12,7 @@ import type { GatewayConfig } from './config.js';
 import { EngineClient } from './engine.js';
 import { Gateway } from './gateway.js';
 import { gatewayApi } from './http.js';
-import type { Plans } from './plans.js';
+import { registryPlans, type RegistryPort } from './registry.js';
 import { GatewayStore } from './store.js';
 
 /** The file of the Gateway's database inside its data folder. */
@@ -23,7 +23,8 @@ export const SWEEP_MS = 60 * 60 * 1000;
 export interface GatewayDeps {
   /** The engine's service token (read from its file by the composition root). */
   engineToken: string;
-  plans: Plans;
+  /** The Registry: runs start from its published versions (GW5), and people reach it as themselves (GW9). */
+  registry: RegistryPort;
   now: () => number;
   /** 256 random bits, URL-safe. */
   secret: () => string;
@@ -49,7 +50,8 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
     const hello = await engine.hello();
     if (!hello.ok && hello.error.code !== 'unavailable') throw new Error(`The engine at ${cfg.engineUrl} cannot be used: ${hello.error.message}`);
     if (!hello.ok) d.report('The engine does not answer yet; the Gateway starts and reports it on /readyz', new Error(hello.error.message));
-    const gateway = new Gateway({ store, engine, plans: d.plans, now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
+    const plans = registryPlans(d.registry, { now: d.now, requestId: d.uuid });
+    const gateway = new Gateway({ store, engine, plans, registry: d.registry, now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
     const storeProbe = (): Probe => {
       try {
         gateway.sweep();
@@ -59,7 +61,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
       }
     };
     const streams = new Set<AbortController>();
-    const server = createServer(gatewayApi({ gateway, streams, report: d.report, probes: async () => [storeProbe(), await engine.ready(), await d.plans.ready()] }));
+    const server = createServer(gatewayApi({ gateway, streams, report: d.report, probes: async () => [storeProbe(), await engine.ready(), await plans.ready()] }));
     const stopSweep = d.every(SWEEP_MS, () => {
       try {
         gateway.sweep();

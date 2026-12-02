@@ -7,10 +7,10 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, fail, ok, type PlanAgent, type PlanStep, type Probe, type Result, type RunPlanContract } from '@flowbench/contracts';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
 import { startEngine, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
 import { afterEach, expect } from 'vitest';
-import { startGateway, type GatewayConfig, type Plans, type RunnableVersion, type RunningGateway } from '../src/index.js';
+import { startGateway, type GatewayConfig, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
 
 export const tmp = (prefix = 'fb-gw-'): string => mkdtempSync(join(tmpdir(), prefix));
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -41,19 +41,35 @@ export function plan(steps: readonly PlanStep[] = [agent('write')]): RunPlanCont
 /** A version of project `p1` that runs. */
 export const V1: RunnableVersion = { project: 'p1', version: 1, hash: `sha256:${'1'.repeat(64)}`, harness: `sha256:${'0'.repeat(64)}`, root: 'main', plan: plan() };
 
-/** The Registry's `version.plan`, from a table; a version it lacks is refused as the Registry refuses it. */
-export class TablePlans implements Plans {
-  asked: Array<[string, number]> = [];
-  readiness: Probe = { name: 'registry', ok: true };
+/**
+ * A Registry stand-in: `version.plan` from a table (a version it lacks is refused as the Registry
+ * refuses it); any other request is answered by `answer`, which a test sets. Every request it is
+ * handed is kept, to see what the Gateway sent.
+ */
+export class TableRegistry implements RegistryPort {
+  requests: RequestEnvelope[] = [];
+  readiness: Result<Readiness> = ok({ service: 'registry', version: '0.1.0', ready: true, checks: [{ name: 'store', ok: true }] });
+  answer: (r: RequestEnvelope) => Result<unknown> = (r) => fail('invalid', `The stand-in has no answer for ${r.type}.`);
   constructor(readonly table: RunnableVersion[] = [V1]) {}
-  plan(project: string, version: number): Promise<Result<RunnableVersion>> {
-    this.asked.push([project, version]);
-    const v = this.table.find((x) => x.project === project && x.version === version);
-    return Promise.resolve(v === undefined ? fail('not_found', `Project ${project} has no version ${String(version)}.`) : ok(v));
+  /** The (project, version) pairs asked for a plan. */
+  get asked(): Array<[string, number]> {
+    return this.requests.filter((r) => r.type === 'version.plan').map((r) => [(r.body as PlanAsk).project, (r.body as PlanAsk).version]);
   }
-  ready(): Promise<Probe> {
+  handle(r: RequestEnvelope): Promise<Result<unknown>> {
+    this.requests.push(r);
+    if (r.type !== 'version.plan') return Promise.resolve(this.answer(r));
+    const b = r.body as PlanAsk;
+    const v = this.table.find((x) => x.project === b.project && x.version === b.version);
+    return Promise.resolve(v === undefined ? fail('not_found', `Project ${b.project} has no version ${String(b.version)}.`) : ok(v));
+  }
+  ready(): Promise<Result<Readiness>> {
     return Promise.resolve(this.readiness);
   }
+}
+
+interface PlanAsk {
+  project: string;
+  version: number;
 }
 
 /** The engine's agent runner, as engine-server takes it. */
@@ -92,7 +108,7 @@ export function runner(o: { hold?: boolean; calls?: TurnCall[] } = {}): TurnRunn
 export interface World {
   engine: RunningEngine;
   gw: RunningGateway;
-  plans: TablePlans;
+  registry: TableRegistry;
   clock: TestClock;
   base: string;
   /** Sign `person` in; their session. */
@@ -106,7 +122,7 @@ let keys = 0;
 /** A fresh idempotency key. */
 export const newKey = (): string => `key-${String((keys += 1))}`;
 
-export async function world(o: { hold?: boolean; plans?: TablePlans; gateway?: Partial<GatewayConfig>; timers?: Array<() => void> } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; gateway?: Partial<GatewayConfig>; timers?: Array<() => void> } = {}): Promise<World> {
   const c = clone();
   const data = tmp();
   const engine = await startEngine(
@@ -138,14 +154,14 @@ export async function world(o: { hold?: boolean; plans?: TablePlans; gateway?: P
       report: (what, error) => reported.push({ what, error }),
     },
   );
-  const plans = o.plans ?? new TablePlans();
+  const registry = o.registry ?? new TableRegistry();
   const clock = new TestClock();
   let ids = 0;
   const gw = await startGateway(
     { dataDir: join(data, 'gateway'), host: '127.0.0.1', port: 0, engineUrl: engine.url, engineTokenFile: join(data, 'token'), sessionMs: 60 * 60 * 1000, shutdownMs: 10_000, ...o.gateway },
     {
       engineToken: ENGINE_TOKEN,
-      plans,
+      registry,
       now: () => clock.t,
       secret: () => `secret-${String((ids += 1))}-${'s'.repeat(40)}`,
       uuid: () => `00000000-0000-4000-8000-${String((ids += 1)).padStart(12, '0')}`,
@@ -168,7 +184,7 @@ export async function world(o: { hold?: boolean; plans?: TablePlans; gateway?: P
   return {
     engine,
     gw,
-    plans,
+    registry,
     clock,
     base: c.base,
     async signIn(person) {

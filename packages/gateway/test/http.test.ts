@@ -1,9 +1,9 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS } from '@flowbench/contracts';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS, fail, ok } from '@flowbench/contracts';
 import { urlOf } from '@flowbench/service-node';
 import { describe, expect, it } from 'vitest';
 import { EngineClient, startGateway } from '../src/index.js';
-import { ENGINE_TOKEN, TablePlans, reported, tmp, world } from './support.js';
+import { ENGINE_TOKEN, TableRegistry, reported, tmp, world } from './support.js';
 
 /** A stand-in engine that answers every request with `answer`. */
 async function fakeEngine(answer: (req: IncomingMessage, res: ServerResponse) => void): Promise<{ url: string; close: () => Promise<void> }> {
@@ -23,17 +23,19 @@ async function fakeEngine(answer: (req: IncomingMessage, res: ServerResponse) =>
 
 describe('the Gateway over HTTP (GW1)', () => {
   it('answers the probes without a session, naming a dependency that is not ready', async () => {
-    const plans = new TablePlans();
-    const w = await world({ plans });
+    const registry = new TableRegistry();
+    const w = await world({ registry });
     try {
       expect(await fetch(`${w.gw.url}/livez`).then((r) => r.status)).toBe(200);
       expect(await (await fetch(`${w.gw.url}/readyz`)).json()).toEqual({ service: 'gateway', version: '0.1.0', ready: true, checks: [{ name: 'store', ok: true }, { name: 'engine', ok: true }, { name: 'registry', ok: true }] });
-      plans.readiness = { name: 'registry', ok: false, reason: 'The Registry database is locked.' };
+      registry.readiness = ok({ service: 'registry', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: false, reason: 'The Registry database is locked.' }] });
       const r = await fetch(`${w.gw.url}/readyz`);
       expect(r.status).toBe(503);
-      expect(await r.json()).toMatchObject({ ready: false, checks: [{ name: 'store' }, { name: 'engine' }, { name: 'registry', ok: false, reason: 'The Registry database is locked.' }] });
-      plans.readiness = { name: 'store', ok: true };
-      // two checks of one name is the Gateway's own bug: a 500, reported
+      expect(await r.json()).toMatchObject({ ready: false, checks: [{ name: 'store' }, { name: 'engine' }, { name: 'registry', ok: false, reason: 'The Registry is not ready: The Registry database is locked.' }] });
+      registry.readiness = fail('unavailable', 'The Registry could not reach its database.');
+      expect(await (await fetch(`${w.gw.url}/readyz`)).json()).toMatchObject({ checks: [{ name: 'store' }, { name: 'engine' }, { name: 'registry', ok: false, reason: 'The Registry could not reach its database.' }] });
+      // a probe that throws is the Gateway's own bug: a 500, reported
+      registry.ready = () => Promise.reject(new Error('boom'));
       expect((await fetch(`${w.gw.url}/readyz`)).status).toBe(500);
       expect(reported.splice(0).map((x) => x.what)).toEqual(['GET /readyz']);
     } finally {
@@ -79,9 +81,9 @@ describe('the Gateway over HTTP (GW1)', () => {
       res.destroy();
     });
     await down.close();
-    const plans = new TablePlans();
+    const registry = new TableRegistry();
     const cfg = (url: string) => ({ dataDir: tmp(), host: '127.0.0.1', port: 0, engineUrl: url, engineTokenFile: '/t', sessionMs: 60_000, shutdownMs: 1000 });
-    const deps = { engineToken: ENGINE_TOKEN, plans, now: () => 0, secret: () => 's', uuid: () => 'u', every: () => () => undefined, report: (what: string, error: unknown) => reported.push({ what, error }) };
+    const deps = { engineToken: ENGINE_TOKEN, registry, now: () => 0, secret: () => 's', uuid: () => 'u', every: () => () => undefined, report: (what: string, error: unknown) => reported.push({ what, error }) };
     const gw = await startGateway(cfg(down.url), deps);
     try {
       expect(reported.splice(0).map((r) => r.what)).toEqual(['The engine does not answer yet; the Gateway starts and reports it on /readyz']);

@@ -1,5 +1,5 @@
 /**
- * The Gateway's HTTP API (`gateway/1.0`, docs/engine-service-spec.md §6): `node:http`, no
+ * The Gateway's HTTP API (`gateway/1.1`, docs/engine-service-spec.md §6): `node:http`, no
  * framework (ADR-0018). Every request is proven at the door: its contract, its session, its key,
  * its size, its body, its query. What a request may do is the `Gateway`'s to decide.
  */
@@ -18,6 +18,7 @@ import {
   Hello,
   IDEMPOTENCY_HEADER,
   MyRunPageQuery,
+  RegistryCall,
   RunCommand,
   RunId,
   SignIn,
@@ -116,6 +117,19 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     if (method !== 'POST') return wrongMethod(res, 'POST');
     o.gateway.signOut(session);
     return send(res, 200, { signedOut: true });
+  }
+
+  // GW9: the Registry, as the person
+  if (path === '/v1/registry') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const named = header(req, IDEMPOTENCY_HEADER);
+    const key = named === undefined ? ok(undefined) : check(ClientKey, named);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const call = check(RegistryCall, body.json);
+    if (!call.ok) return error(res, call.error);
+    return reply(res, await o.gateway.registry(by, key.value, call.value));
   }
 
   if (path === '/v1/runs') {

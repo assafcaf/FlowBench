@@ -22,6 +22,24 @@ import type { EngineRecord, NeedsItem, RunRecord, TranscriptLine } from './types
 /** Moves whose first word after the run id is not a state key. */
 const KEYLESS = new Set(['commit', 'integrate', 'abandon']);
 
+/** fb.sh moves that write the run checkout's git (its index, its branch): one at a time per repo,
+ *  or parallel copies (a Retry of several halts at once) collide on git's lock. */
+const GIT_MOVES = new Set(['commit', 'integrate', 'gather']);
+const gitQueue = new Map<string, Promise<unknown>>();
+export function oneAtATime<T>(where: string, f: () => Promise<T>): Promise<T> {
+  const before = gitQueue.get(where) ?? Promise.resolve();
+  const mine = before.then(f, f);
+  const tail = mine.then(
+    () => undefined,
+    () => undefined,
+  );
+  gitQueue.set(where, tail);
+  void tail.then(() => {
+    if (gitQueue.get(where) === tail) gitQueue.delete(where);
+  });
+  return mine;
+}
+
 /**
  * A move of the engine on the run's state (`<verb> <run> [<key>] <fields…>`, the fb.sh contract's
  * words) as a structured transcript line: the run page reads it as a milestone (apps/web readable.ts).
@@ -111,7 +129,7 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
   /** One move: a state command in-process (state.ts), anything else through fb.sh; each move but
    *  the housekeeping ones is a milestone line, the way the run page tells a run's story. */
   const call = async (args: string[], stdin?: string, opts?: FbOptions) => {
-    const res = STATE_VERBS.has(args[0]!) ? await state(r, args, stdin) : await fb(at, args, stdin, opts);
+    const res = STATE_VERBS.has(args[0]!) ? await state(r, args, stdin) : GIT_MOVES.has(args[0]!) ? await oneAtATime(r.folder, () => fb(at, args, stdin, opts)) : await fb(at, args, stdin, opts);
     if (!['state', 'log', 'next-path', 'feedback', 'config'].includes(args[0]!)) line(rid, { ...milestone(args), ok: res.code === 0, ...(res.code !== 0 ? { error: lastLine(res.stderr) || `exit ${res.code}` } : {}) });
     return res;
   };

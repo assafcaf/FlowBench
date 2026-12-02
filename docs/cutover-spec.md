@@ -73,4 +73,18 @@ run). Repositories, the catalogue and starting a run stay on the app's own route
 
 ## 6. Retiring the old engine
 
-After the cut-over: studio's `runs/drive.ts`, `engine-io.ts`, `records.ts`, `state.ts`, `walk.ts`, `agent-turn.ts`, the run SSE and `fb.sh` as a state store are removed. Old runs under `.work/runs` are converted once into engine logs (`flowbench runs import`), so their history stays readable.
+The studio's in-process run engine is removed: `runs/drive.ts`, `walk.ts`, `engine-io.ts`, `agent-turn.ts`, `records.ts`, `state.ts`, `lifecycle.ts`, `derive.ts`, `activity.ts`, `copies.ts`, `history.ts`, `talks.ts`, `carry.ts`, `update.ts`, `files.ts`, `store.ts`, `needs.ts`, `protocol.ts` and the terminal walker (`terminal.ts`), with their tests, and the run routes (list, view, file, lines, answer, message, stop, resume, abandon, restart, delete, talks). `fb.sh` is no longer a state store.
+
+What stays in the studio, and why:
+
+| Kept | Why |
+|---|---|
+| `runs/folders.ts`, `repos.ts`, `git.ts` and `/runs/folders…` | The Run dialog's repositories (list, add, create, init, remove, fix) until a Repos service exists (§5). |
+| `runs/launch.ts` and `/runs/launch/plan`, `/runs/launch` | The Run dialog's compile, check, dress, commit and preflight on this machine; the start goes only through `EngineStart` (the Gateway). Without it the plan's start stage says the engine service is not connected; a continue says it is not available yet; a version that is not a project's published one cannot start. |
+| `/runs/stream` | Only the launch's progress (`launch` events), which the Run dialog draws live. |
+| `runs/fb.ts` (`shellFb`), `engine.ts` | The harness's preflight runs this FlowBench's `fb.sh`. |
+| `/catalog` | Find reads it until the Library service serves Find. |
+
+`flowbench run <repo> <command>` no longer walks a run in the terminal: it says to start the run from the app or with MCP `start_run`. `flowbench run <repo>` still puts `fb.sh` in place.
+
+Still to do: old runs under `.work/runs` and the old records in `.flowbench/runs/` stay on disk, unread. A one-time conversion into engine logs (`flowbench runs import`) is not written yet.

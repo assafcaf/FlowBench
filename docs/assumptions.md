@@ -59,21 +59,6 @@ This page lists every choice the code makes that neither the workflow nor a cont
 | B3 | One item list holds at most **1,000** items (`PLAN_LIMITS.items`). | A longer list halts its step, naming the limit; Retry reads it again. The worker reads at most 1,001 lines. | Proposed |
 | B4 | Workflows nest at most **8** deep, the root included (`PLAN_LIMITS.depth`), and never run themselves. | `checkRunPlan` refuses a deeper plan or a cycle. | Proposed |
 
-## The service runtime contract (`packages/contracts/src/service.ts`)
-
-| # | What the code does | Why | Status |
-|---|---|---|---|
-| C1 | A Node version that is not a plain release (a nightly, a release candidate, or one written with a leading "v") is refused at startup, even when its number is above the minimum. | Pre-releases are not supported by Node for production, and we test only releases. | Proposed |
-| C2 | A variable under the service's own prefix that the service does not define is refused at startup. | A misspelt setting that is silently ignored runs the service with a default nobody chose. | Proposed |
-| C3 | A service that declares no readiness checks is ready as soon as it answers. | Readiness is "every declared check passes". A service's failure model (A6) must declare the checks it needs; a service with no dependency has none. | Proposed |
-
-## The standard's checks (`packages/checks`)
-
-| # | Bound | What happens at it | Status |
-|---|---|---|---|
-| C4 | A package is read at most 16 folders deep and 5,000 code files wide. | Reaching it is a `CheckFault` (exit 2), never a partial answer. Today's largest standard package has under 40 files. | Proposed |
-| C5 | Only workspace globs of the form `<dir>/*` are understood. | Any other form is a `CheckFault`, so a new form is never misread as "no packages". | Proposed |
-
 ## The workers on one machine (`packages/engine-node`)
 
 Each number is cited in the code and tests, so it never changes. They are grouped by what they are about, not by number.
@@ -113,3 +98,18 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | W14 | The engine's log on one machine is one SQLite file that belongs to the engine alone, written with `journal_mode = WAL` and `synchronous = FULL`. An append is one transaction that writes only the next sequence numbers of its run, so a gap or a second writer is refused. | An event the engine was told is written survives a power cut. A run never has two writers. The library is `better-sqlite3` 13.2.0, pinned exactly (assaf's choice, 2026-12-02; the decision record holds the alternatives). | Proposed |
 | W20 | A database written with another schema version is refused at start, with both versions named. It is never read or upgraded silently. | Reading a log in a format the engine doesn't know could change a run's history. An upgrade is a deliberate step. | Proposed |
 | W21 | No dependency runs an install script: the repo's `.npmrc` sets `ignore-scripts=true`. better-sqlite3 loads its prebuilt binary for the platform. Without this, `npm ci` builds it from source with node-gyp, which needs a C++ compiler: the lockfile drops the package's `gypfile: false`, so npm treats it as a node-gyp package. That broke the Windows gate, and it would break any machine without Visual Studio. The other packages with install scripts are esbuild, whose script only checks its binary, and fsevents, which is used only on macOS. | Least privilege: code from the registry never runs at install time. The engine runs the same prebuilt binary on every machine, never one compiled differently. | Proposed |
+
+## The service runtime contract (`packages/contracts/src/service.ts`)
+
+| # | What the code does | Why | Status |
+|---|---|---|---|
+| C1 | A Node version that is not a plain release (a nightly, a release candidate, or one written with a leading "v") is refused at startup, even when its number is above the minimum. | Pre-releases are not supported by Node for production, and we test only releases. | Approved (on assaf's standing delegation, 2026-12-02) |
+| C2 | A variable under the service's own prefix that the service does not define is refused at startup. | A misspelt setting that is silently ignored runs the service with a default nobody chose. | Approved (on assaf's standing delegation, 2026-12-02) |
+| C3 | A service that declares no readiness checks is ready as soon as it answers. | Readiness is "every declared check passes". A service's failure model (A6) must declare the checks it needs; a service with no dependency has none. | Approved (on assaf's standing delegation, 2026-12-02) |
+
+## The standard's checks (`packages/checks`)
+
+| # | Bound | What happens at it | Status |
+|---|---|---|---|
+| C4 | A package is read at most 16 folders deep and 5,000 code files wide. | Reaching it is a `CheckFault` (exit 2), never a partial answer. Today's largest standard package has under 40 files. | Approved (on assaf's standing delegation, 2026-12-02) |
+| C5 | Only workspace globs of the form `<dir>/*` are understood. | Any other form is a `CheckFault`, so a new form is never misread as "no packages". | Approved (on assaf's standing delegation, 2026-12-02) |

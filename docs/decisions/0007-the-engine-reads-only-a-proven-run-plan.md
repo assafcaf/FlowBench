@@ -1,8 +1,8 @@
 # ADR-0007: The engine reads only a proven run plan, and does not depend on the compiler
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** waiting for assaf
+- **Decided by:** the coordinator, on assaf's standing delegation of 2026-12-02 ("one session which has my approval to do whatever he see fit"); the independent review (PR #85) raised no objection
 
 ## Context
 

@@ -4,3 +4,4 @@ export * from './engine.js';
 export * from './runplan.js';
 export * from './registry.js';
 export * from './service.js';
+export * from './library.js';

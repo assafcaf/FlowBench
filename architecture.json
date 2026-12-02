@@ -95,6 +95,34 @@
         ]
       }
     },
+    "packages/library": {
+      "name": "@flowbench/library",
+      "role": "The Library service: shared agents, skills, plugins, rules, artifact types and scripts, each with frozen versions, and Find, in its own database. It reaches the Registry's catalog, the judge and the ranker only through the ports its composition root passes in.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:buffer",
+          "node:crypto",
+          "node:fs",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
     "packages/checks": {
       "name": "@flowbench/checks",
       "role": "The tools that check this standard over the whole tree. They read files and write nothing.",

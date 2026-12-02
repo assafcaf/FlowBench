@@ -21,6 +21,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
 | [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
 | [0013-the-registry-keeps-projects-drafts-and-versions.md](0013-the-registry-keeps-projects-drafts-and-versions.md) | The Registry keeps projects, one shared draft each, and frozen versions, in its own database; two writers meet by optimistic concurrency | Accepted |
+| [0014-the-library-keeps-shared-entities-projects-keep-copies.md](0014-the-library-keeps-shared-entities-projects-keep-copies.md) | The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses | Proposed |
 
 ## Decisions to write next
 

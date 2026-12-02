@@ -1,0 +1,158 @@
+/**
+ * The web app's door to the Gateway (docs/cutover-spec.md §2). The browser keeps nothing that must
+ * persist and holds no credential: it asks `<prefix>/v1/…` on its own origin, and the door signs
+ * the person in with their access token (read from its file on use, ADR-0020), keeps the session
+ * in memory only, and passes each request on with it. A session the Gateway no longer knows is
+ * replaced once, by signing in again.
+ *
+ * What it passes: the method, the path under the prefix, the query, the body (bounded) and the
+ * headers the Gateway's contract names; and back, the status, the content type and the body as it
+ * streams (run streams too), at the browser's pace. It never reads or changes what it carries.
+ *
+ * Only the page's own scripts may use it (DOOR3): a request must name its client in the
+ * `flowbench-client` header, which a cross-site page cannot send without a preflight the door never
+ * allows, and a request whose Origin is another site is refused.
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { once } from 'node:events';
+import { CLIENT_HEADER, CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS, IDEMPOTENCY_HEADER, SessionAnswer, check } from '@flowbench/contracts';
+
+/** The request headers the Gateway's contract names, passed on as sent. */
+const PASSED = ['content-type', 'accept', 'last-event-id', IDEMPOTENCY_HEADER, CLIENT_HEADER] as const;
+
+export interface DoorOptions {
+  /** Where the browser asks: `/__flowbench/gateway`. */
+  prefix: string;
+  /** The Gateway, without a trailing slash. */
+  gateway: string;
+  /** The person's access token, read when the door signs in (never kept). */
+  token: () => Promise<string>;
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
+  report: (what: string, error: unknown) => void;
+}
+
+type Next = (e?: unknown) => void;
+
+function refuse(res: ServerResponse, status: number, code: string, message: string): void {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify({ code, message, retryable: code === 'unavailable' }));
+}
+
+/** DOOR2: the body, at most the Gateway's own bound; undefined when it is larger. */
+async function body(req: IncomingMessage): Promise<Buffer | undefined> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    size += b.length;
+    if (size > GATEWAY_LIMITS.bodyBytes) return undefined;
+    chunks.push(b);
+  }
+  return Buffer.concat(chunks);
+}
+
+const sameSite = (req: IncomingMessage): boolean => {
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+};
+
+/** The door as Connect-style middleware (Vite's dev server, or any `node:http` server). */
+export function gatewayDoor(o: DoorOptions): (req: IncomingMessage, res: ServerResponse, next: Next) => void {
+  const fetchFn = o.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
+  let session: Promise<string> | undefined;
+
+  const signIn = async (): Promise<string> => {
+    const r = await fetchFn(`${o.gateway}/v1/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json', [CONTRACT_HEADER]: GATEWAY_CONTRACT }, body: JSON.stringify({ token: await o.token() }) });
+    if (!r.ok) throw new Error(`The Gateway refused the access token (${String(r.status)}). Issue a new one: npm run token -w @flowbench/gateway -- create <person>.`);
+    const s = check(SessionAnswer, await r.json());
+    if (!s.ok) throw new Error(`The Gateway answered sign-in outside ${GATEWAY_CONTRACT}: ${s.error.message}`);
+    return s.value.session;
+  };
+  const sessionOf = (fresh: boolean): Promise<string> => {
+    if (fresh || session === undefined) {
+      const s = signIn();
+      session = s;
+      // a failed sign-in is not kept: the next request tries again
+      s.catch(() => {
+        if (session === s) session = undefined;
+      });
+    }
+    return session;
+  };
+
+  return (req, res, next) => {
+    const url = req.url ?? '';
+    if (url !== o.prefix && !url.startsWith(`${o.prefix}/`)) {
+      next();
+      return;
+    }
+    pass(req, res, url.slice(o.prefix.length)).catch((e: unknown) => {
+      o.report(`door ${req.method ?? '?'} ${url}`, e);
+      if (!res.headersSent) refuse(res, 503, 'unavailable', `FlowBench's Gateway cannot be reached: ${e instanceof Error ? e.message : String(e)}`);
+      else res.destroy();
+    });
+  };
+
+  async function pass(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+    // DOOR3: only the page's own scripts
+    if (req.headers[CLIENT_HEADER] === undefined || !sameSite(req)) {
+      req.resume();
+      refuse(res, 403, 'invalid', `Only FlowBench's own pages may use this door (name the client in ${CLIENT_HEADER}).`);
+      return;
+    }
+    const method = req.method ?? 'GET';
+    const sent = method === 'GET' || method === 'HEAD' ? undefined : await body(req);
+    if (method !== 'GET' && method !== 'HEAD' && sent === undefined) {
+      refuse(res, 413, 'invalid', `The body is larger than ${String(GATEWAY_LIMITS.bodyBytes)} bytes.`);
+      return;
+    }
+    const ctl = new AbortController();
+    res.on('close', () => {
+      ctl.abort();
+    });
+    const headers = (s: string): Record<string, string> => {
+      const h: Record<string, string> = { [CONTRACT_HEADER]: GATEWAY_CONTRACT, authorization: `Bearer ${s}` };
+      for (const name of PASSED) {
+        const v = req.headers[name];
+        if (typeof v === 'string') h[name] = v;
+      }
+      return h;
+    };
+    const ask = async (fresh: boolean): Promise<Response> =>
+      fetchFn(`${o.gateway}${path}`, { method, headers: headers(await sessionOf(fresh)), ...(sent !== undefined ? { body: new Uint8Array(sent) } : {}), signal: ctl.signal });
+    let up = await ask(false);
+    // DOOR1: a session the Gateway no longer knows (it ended, the Gateway restarted) is replaced once
+    if (up.status === 401) {
+      await up.body?.cancel();
+      up = await ask(true);
+    }
+    res.writeHead(up.status, { 'content-type': up.headers.get('content-type') ?? 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(up.headers.get('content-type')?.startsWith('text/event-stream') === true ? { 'x-accel-buffering': 'no' } : {}) });
+    if (up.body === null) {
+      res.end();
+      return;
+    }
+    const reader = up.body.getReader();
+    try {
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        const bytes: unknown = chunk.value;
+        if (!(bytes instanceof Uint8Array)) throw new Error('The Gateway sent something that is not bytes.');
+        // the browser's pace sets the Gateway's
+        if (!res.write(bytes)) await once(res, 'drain', { signal: ctl.signal });
+      }
+      res.end();
+    } catch (e) {
+      if (ctl.signal.aborted) {
+        res.destroy();
+        return;
+      }
+      throw e;
+    }
+  }
+}

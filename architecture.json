@@ -275,6 +275,28 @@
         ],
         "builtins": []
       }
+    },
+    "packages/stack": {
+      "name": "@flowbench/stack",
+      "role": "FlowBench on one machine: the same-origin door the web app reaches the Gateway through (it holds the session, the browser holds nothing), and the command that starts the engine, the Gateway and the Registry together. Wiring only.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts"
+        ],
+        "builtins": [
+          "node:events",
+          "node:http"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:http",
+          "node:net"
+        ]
+      }
     }
   },
   "rootTooling": [

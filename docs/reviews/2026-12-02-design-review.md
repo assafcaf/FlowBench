@@ -429,3 +429,16 @@ Totals:
 | F17, F18, F19, F21, G1–G9 | P2 (standard) |
 | Generator gaps (all Route variants), world-model fakes, scenario → test map | Test-suite thread |
 | S40–S44 (concurrent saves, queries never write, project id on runs) | P6 (Registry) |
+
+## For the P4 thread: findings with no owner yet
+
+When the engine process and Gateway thread (P4) starts, it picks these up. None of them has a thread today.
+
+| Finding | What P4 needs to build |
+|---|---|
+| F3 (Blocker) | `RunStarted` freezes the harness hash, the run's place (repository, base commit, run branch), the capability bindings, and the project and workflow ids. Workers check the harness before they act. The contract part goes with the compiler, which must write the hash. |
+| F16 | A `worker/1` contract in `@flowbench/contracts` (perform, progress, permission, steering, abort, hello) so a worker can live in another process or language. |
+| F22 | Params typed as plain or secret. A secret is kept by name in the log and resolved by the worker when it is used, from a secret store P4 owns. |
+| Leases (F11) | One engine process per run. A second process can't take a run without a lease, and the process that loses one closes its `Run`. |
+| Idempotency keys | `idempotencyKey` is required on every command at the Gateway. A repeated key gets the first answer back, not a refusal. |
+| Identity (S29, S45) | Every request is tied to a signed-in user. `Answered.by`, `Messaged.by`, Abandon and Retry record who acted. One user's runs aren't visible to another. Needs an ADR. |

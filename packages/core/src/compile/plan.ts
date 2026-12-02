@@ -13,7 +13,7 @@ import { needsOf, type Need } from '../needs/index.js';
 import { briefOf, type PlanBrief } from './brief.js';
 import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
 import { MERGE_TRIES, keyOf } from './fbsh.js';
-import { COPY_DIR, gathered, relRun } from './paths.js';
+import { COPY_DIR, gathered, ownList, relRun } from './paths.js';
 
 export const RUN_PLAN_FORMAT = 'flowbench.runplan/v1' as const;
 
@@ -129,6 +129,8 @@ export interface PlanWorkflow extends PlanBase {
     first: boolean;
     /** After the copies: `fb.sh gather <out> <key> <tpl>` for each merged output. */
     gather: Array<{ out: string; tpl: string }>;
+    /** Per item: where each copy's own item list (its one line) is written; its steps read it there. */
+    own?: string;
   };
 }
 
@@ -354,7 +356,7 @@ function workflowPlan(m: Model, info: WfInfo, s: WorkflowStep, base: PlanBase): 
     kind: 'workflow',
     workflow: s.workflow,
     copyIn,
-    copies: { runner: `${m.ns}workflow-runner`, me: m.instanceName(wf, s.id), skill: inner.skill, ...(items ? { items } : {}), max: disp.fanOut ?? 1, first: disp.join === 'first', gather },
+    copies: { runner: `${m.ns}workflow-runner`, me: m.instanceName(wf, s.id), skill: inner.skill, ...(items ? { items, own: ownList(items.list) } : {}), max: disp.fanOut ?? 1, first: disp.join === 'first', gather },
   };
 }
 

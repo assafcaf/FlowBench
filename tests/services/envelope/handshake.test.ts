@@ -9,9 +9,15 @@ describe.skipIf(!contracts)(`the handshake${contracts ? '' : ` (${missing('@flow
   const C = (): ContractsModule => needed(contracts, '@flowbench/contracts');
   const hello = (contract: string, service = 'engine') => ({ service, contract, client: 'web', capabilities: [] });
 
-  it('welcomes the same major, whatever minor either side has (a minor only adds)', () => {
+  it('welcomes the same major at a minor at least the client’s (a newer minor only adds, so it has all the client needs)', () => {
     expect(C().welcome(hello('engine/1'), 'engine/1.3')).toMatchObject({ ok: true, contract: 'engine/1.3' });
-    expect(C().welcome(hello('engine/1.7'), 'engine/1.0')).toMatchObject({ ok: true });
+    expect(C().welcome(hello('engine/1.3'), 'engine/1.3')).toMatchObject({ ok: true });
+  });
+
+  it('refuses a client that needs a newer minor than the service speaks: it may use what the service lacks (F18)', () => {
+    const r = C().welcome(hello('engine/1.7'), 'engine/1.0');
+    expect(r).toMatchObject({ ok: false, error: { code: 'incompatible', retryable: false }, supported: ['engine/1.0'] });
+    expect(r.error?.message).toMatch(/engine\/1\.7/);
   });
 
   it('refuses another major, naming what it speaks, and how to fix it', () => {
@@ -42,9 +48,9 @@ describe.skipIf(!contracts)(`the handshake${contracts ? '' : ` (${missing('@flow
     expect(C().parseVersion(C().ENGINE_CONTRACT)).toMatchObject({ service: 'engine', major: 1 });
   });
 
-  it('has one closed set of error codes, and only conflict and unavailable are worth retrying', () => {
+  it('has one closed set of error codes, and only unavailable is worth retrying (a conflict is about the state: asking again changes nothing, F19)', () => {
     expect([...C().ERROR_CODES].sort()).toEqual(['conflict', 'incompatible', 'invalid', 'not_found', 'refused', 'unavailable']);
-    for (const code of C().ERROR_CODES) expect(new (C().ContractError)(code, 'Plain words.').toJSON().retryable, code).toBe(code === 'conflict' || code === 'unavailable');
+    for (const code of C().ERROR_CODES) expect(new (C().ContractError)(code, 'Plain words.').toJSON().retryable, code).toBe(code === 'unavailable');
     expect(JSON.parse(JSON.stringify(new (C().ContractError)('refused', 'Not here.', { rule: 'x' })))).toEqual({ code: 'refused', message: 'Not here.', retryable: false, details: { rule: 'x' } });
   });
 

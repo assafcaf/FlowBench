@@ -73,7 +73,7 @@ export function createLifecycle(ctx: RunCtx, d: LifecycleDeps) {
       busy.set(dir, '');
     }
     let runId: string;
-    let runDir = dir;
+    let runDir: string;
     try {
       const pre = launch.preflighted ? undefined : await fb(dir, preflightArgs(m, entry.workflow));
       if (pre && /^PREFLIGHT FAILED/.test(lastLine(pre.stdout))) throw new RunError(409, 'The harness check failed. Fix what it names, then start again.', pre.stdout + pre.stderr);

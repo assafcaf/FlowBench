@@ -3,6 +3,7 @@
  * adds, and the code of each refusal. Black box: only commands in, events out.
  */
 import { describe, expect, it } from 'vitest';
+import { pinFor } from '@flowbench/testkit';
 import { makeRun, missing, runOf } from '../sut.js';
 import { first, hold, refusal, untilPerson } from '../support/harness.js';
 import { holds, ofType, scenario } from '../support/plans.js';
@@ -31,9 +32,9 @@ describe.skipIf(!makeRun)(`engine/1 commands${makeRun ? '' : ` (${missing('@flow
 
   it('start: refused when the run has started (conflict) or the workflow is not in the plan (invalid)', async () => {
     const h = await hold(M, mini);
-    expect(await refusal(h.run.start({ plan: mini.plan, versionHash: 'hash-1', workflow: mini.workflow }))).toBe('conflict');
+    expect(await refusal(h.run.start({ plan: mini.plan, ...pinFor(mini.plan), versionHash: 'hash-1', workflow: mini.workflow }))).toBe('conflict');
     const fresh = await hold(M, mini, { start: false, runId: 'r2' });
-    expect(await refusal(fresh.run.start({ plan: mini.plan, versionHash: 'h', workflow: 'no-such-workflow' }))).toBe('invalid');
+    expect(await refusal(fresh.run.start({ plan: mini.plan, ...pinFor(mini.plan), versionHash: 'h', workflow: 'no-such-workflow' }))).toBe('invalid');
     expect(fresh.events()).toEqual([]);
   });
 
@@ -105,7 +106,7 @@ describe.skipIf(!makeRun)(`engine/1 commands${makeRun ? '' : ` (${missing('@flow
         await p;
         expect.unreachable('should be refused');
       } catch (e) {
-        if (!(e instanceof Error) || !('code' in e)) throw new Error(`refused without a coded error: ${String(e)}`);
+        if (!(e instanceof Error) || !('code' in e)) throw new Error(`refused without a coded error: ${String(e)}`, { cause: e });
         expect(['conflict', 'not_found', 'refused', 'invalid', 'incompatible', 'unavailable']).toContain(e.code);
         expect(e.message).toMatch(/^[A-Z"“]/);
         expect(e.message).not.toMatch(/undefined|\[object|at .*\.ts:\d+/);

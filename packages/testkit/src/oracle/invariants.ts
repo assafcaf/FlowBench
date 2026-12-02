@@ -115,6 +115,8 @@ export function checkRun(input: OracleInput): OracleReport {
   let started = false;
   let ended: string | undefined;
   let stopped = false;
+  /** Messages sent to each instance that no MessageNotTaken has answered yet. */
+  const unanswered = new Map<string, number>();
   let lastAt = -Infinity;
   let rootScope: string | undefined;
 
@@ -463,7 +465,22 @@ export function checkRun(input: OracleInput): OracleReport {
         ended = 'faulted';
         break;
       case 'EffectProgress':
+        break;
       case 'Messaged':
+        // words go only to work in flight (engine-spec §5 `message`), and none is in flight while stopped
+        if (inst) {
+          if (stopped) bad('honest-status', seq, `words were sent to ${inst} while the run is stopped`);
+          else if (statuses.get(inst) !== 'working') bad('honest-status', seq, `words were sent to ${inst}, which is ${statuses.get(inst) ?? 'pending'}, not working`);
+          unanswered.set(inst, (unanswered.get(inst) ?? 0) + 1);
+        }
+        break;
+      case 'MessageNotTaken':
+        // says one message was not taken: there must be one, and it is said once
+        if (inst) {
+          const open = unanswered.get(inst) ?? 0;
+          if (open === 0) bad('exactly-once', seq, `${inst}: a message was "not taken", but none was sent to it`);
+          else unanswered.set(inst, open - 1);
+        }
         break;
     }
 
@@ -598,6 +615,7 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'EffectFailed':
       case 'EffectProgress':
       case 'Messaged':
+      case 'MessageNotTaken':
       case 'Jumped':
       case 'Halted':
       case 'RetryPressed':

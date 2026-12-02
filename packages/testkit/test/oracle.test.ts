@@ -9,6 +9,7 @@ import { compiler } from '../src/compile.js';
 import { checkRun, explain, outcomeOf, type Invariant } from '../src/oracle/invariants.js';
 import { shapeProblems } from '../src/oracle/events.js';
 import { INST_RE, SCOPE_RE, openerId, ownerId, parseInstId } from '../src/oracle/ids.js';
+import { pinFor } from '../src/fakes/pin.js';
 
 /** Start → write (agent) → many (agent per item, 2 at once) → ok (gate: approve ends, reject loops to write, 1 try) → done. */
 const WF = {
@@ -101,13 +102,13 @@ const turn = (id: string, inst: string, agent: string, step: string, extra: Reco
 /** A clean run: write, two items at once, a rejected gate, one loop back, approved, done. */
 function clean(): B[] {
   return [
-    { type: 'RunStarted', runId: 'r1', plan: PLAN, versionHash: 'h1', version: 1, workflow: 'main', inputs: {}, params: {} },
+    { type: 'RunStarted', contract: 'engine/1.0', runId: 'r1', plan: PLAN, ...pinFor(PLAN), versionHash: 'h1', version: 1, workflow: 'main', inputs: {}, params: {}, secrets: {} },
     { type: 'ScopeOpened', scope: 'main', workflow: 'main' },
     { type: 'InstanceReady', inst: 'main:write', attempt: 1 },
     ...turn('e1', 'main:write', 'writer', 'write'),
     { type: 'InstanceDone', inst: 'main:write' },
     { type: 'InstanceReady', inst: 'main:many', attempt: 1 },
-    { type: 'EffectRequested', id: 'e2', inst: 'main:many', input: { kind: 'list', inst: 'main:many', list: '.work/runs/r1/list.md', match: '^- ' } },
+    { type: 'EffectRequested', id: 'e2', inst: 'main:many', input: { kind: 'list', inst: 'main:many', list: '.work/runs/r1/list.md', match: '^- ', max: 1000 } },
     { type: 'EffectDone', id: 'e2', result: { kind: 'list', lines: ['- a', '- b', '- c'] } },
     { type: 'InstanceReady', inst: 'main:many#1', attempt: 1, line: '- a' },
     { type: 'InstanceReady', inst: 'main:many#2', attempt: 1, line: '- b' },
@@ -240,6 +241,16 @@ describe('oracle', () => {
       const i = at(b, (x) => x.type === 'InstanceDone' && x.inst === 'main:write');
       return [...b.slice(0, i), { type: 'AskedPerson', item: 'qx', inst: 'main:write', kind: 'question', question: 'Which?', answers: [], commentOn: [], show: [] }, nth(b, i), { type: 'Answered', item: 'qx', answer: 'Late.' }, ...b.slice(i + 1)];
     }],
+    ['words sent to a step that is not working', 'honest-status', (b) => [...b.slice(0, 3), { type: 'Messaged', inst: 'main:ok', text: 'Hurry up.' }, ...b.slice(3)]],
+    ['a message "not taken" that was never sent', 'exactly-once', (b) => {
+      const i = at(b, (x) => x.id === 'e1' && x.type === 'EffectRequested');
+      return [...b.slice(0, i + 1), { type: 'MessageNotTaken', inst: 'main:write', why: 'Its turn ended as they arrived.' }, ...b.slice(i + 1)];
+    }],
+    ['one message "not taken" twice', 'exactly-once', (b) => {
+      const i = at(b, (x) => x.id === 'e1' && x.type === 'EffectRequested');
+      const not: B = { type: 'MessageNotTaken', inst: 'main:write', why: 'Its turn ended as they arrived.' };
+      return [...b.slice(0, i + 1), { type: 'Messaged', inst: 'main:write', text: 'Also the footer.' }, not, not, ...b.slice(i + 1)];
+    }],
     ['done from pending (a step that never started)', 'honest-status', (b) => [...b.slice(0, 3), { type: 'InstanceDone', inst: 'main:ok' }, ...b.slice(3)]],
     ['Retry on a step that is not halted', 'honest-status', (b) => [...b.slice(0, 5), { type: 'RetryPressed', inst: 'main:write' }, ...b.slice(5)]],
     ['an answer to something nobody asked', 'honest-status', (b) => [...b.slice(0, 5), { type: 'Answered', item: 'nope', answer: 'yes' }, ...b.slice(5)]],
@@ -252,14 +263,20 @@ describe('oracle', () => {
 
   for (const [name, inv, mutate] of mutations)
     it(`catches ${name} (${inv})`, () => {
-      let bodies = mutate(clean());
-      let events = log(bodies);
+      let events = log(mutate(clean()));
       if (name === 'a gap in seq') events = events.map((e, i) => (i > 5 ? { ...e, seq: e.seq + 1 } : e));
       const r = checkRun({ events, plan: PLAN, definition: WF });
       const got = [...new Set(r.violations.map((v) => v.invariant))];
       expect(got, `expected ${inv}, got:\n${explain(r.violations)}`).toContain(inv);
-      bodies = [];
     });
+
+  it('takes words sent to working steps, and one "not taken" for each that was not', () => {
+    const b = clean();
+    const i = at(b, (x) => x.id === 'e1' && x.type === 'EffectRequested');
+    const bodies: B[] = [...b.slice(0, i + 1), { type: 'Messaged', inst: 'main:write', text: 'Also the footer.', by: 'assaf' }, { type: 'Messaged', inst: 'main:write', text: 'And the header.' }, { type: 'MessageNotTaken', inst: 'main:write', why: 'Its turn ended as they arrived.' }, ...b.slice(i + 1)];
+    const r = check(bodies);
+    expect(r.violations, explain(r.violations)).toEqual([]);
+  });
 
   it('does not take a workflow’s own words for platform words', () => {
     const wf: unknown = JSON.parse(JSON.stringify(WF).replace('Write the list for the request.', 'Write the list. Mention FlowBench, the engine we are building.'));

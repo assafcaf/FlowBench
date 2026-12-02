@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { EngineFault, asksSomething, childScope, endsWithQuestion, instId, must, parseInst, type Run } from '../src/index.js';
 import { agent, planOf } from './plans.js';
-import { MemLog, plainResult, present, runWith } from './support.js';
+import { MemLog, plainResult, present, runWith, PIN } from './support.js';
 
 const noOutputs = { text: 'Do it.', outputs: [], checks: [], params: [] };
 
@@ -10,7 +10,7 @@ const noOutputs = { text: 'Do it.', outputs: [], checks: [], params: [] };
 async function waiting(): Promise<Run> {
   const run = runWith('c1', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
   await run.open();
-  await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+  await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
   await run.settled();
   return run;
 }
@@ -26,7 +26,7 @@ describe('commands', () => {
 
   it('refuse a second start, and a second open', async () => {
     const run = await waiting();
-    await expect(run.start({ plan: planOf([], []), versionHash: 'h', workflow: 'main' })).rejects.toThrow(/already started/);
+    await expect(run.start({ plan: planOf([], []), ...PIN, workflow: 'main' })).rejects.toThrow(/already started/);
     await expect(run.open()).rejects.toThrow(EngineFault);
   });
 
@@ -66,7 +66,7 @@ describe('commands', () => {
     await expect(run.resume()).rejects.toThrow(/not stopped/);
     const done = runWith('c2', { log: new MemLog(), workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
     await done.open();
-    await done.start({ plan: planOf([agent('a', { brief: noOutputs })], [['a']]), versionHash: 'h', workflow: 'main' });
+    await done.start({ plan: planOf([agent('a', { brief: noOutputs })], [['a']]), ...PIN, workflow: 'main' });
     await done.settled();
     expect(done.state.ended).toBeDefined();
     await expect(done.retry({ inst: 'main:a' })).rejects.toThrow(/has ended/);
@@ -95,7 +95,7 @@ describe('commands', () => {
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a', { brief: noOutputs })], [['a']]), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([agent('a', { brief: noOutputs })], [['a']]), ...PIN, workflow: 'main' });
     await atWork;
     run.close();
     await run.settled();
@@ -111,7 +111,7 @@ describe('commands', () => {
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a', { brief: noOutputs })], [['a']]), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([agent('a', { brief: noOutputs })], [['a']]), ...PIN, workflow: 'main' });
     await run.settled();
     expect(run.state.insts.get('main:a')?.halt?.why).toBe('The worker failed: Error');
   });
@@ -120,7 +120,7 @@ describe('commands', () => {
     const log = new MemLog();
     const run = runWith('c5', { log, workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
     await run.open();
-    await run.start({ plan: planOf([], []), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([], []), ...PIN, workflow: 'main' });
     await run.settled();
     const first = present(log.of('c5')[0], 'the first line');
     if (first.type === 'RunStarted') first.plan.workflows['main']?.stages.push(['ghost']);
@@ -131,7 +131,7 @@ describe('commands', () => {
     const log = new MemLog();
     const run = runWith('c6', { log, workers: { perform: (i) => Promise.resolve(plainResult(i)) } });
     await run.open();
-    await run.start({ plan: planOf([], []), versionHash: 'h', workflow: 'main' });
+    await run.start({ plan: planOf([], []), ...PIN, workflow: 'main' });
     await run.settled();
     const lines = log.of('c6');
     const first = present(lines[0], 'the first line');

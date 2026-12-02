@@ -1,0 +1,107 @@
+{
+  "$comment": "Engineering standard A2/A3 (docs/engineering-standard.md), checked by `npm run check:standard`. A change here is an architecture change: it needs a reviewed PR, and a new dependency also needs a row in docs/stack.md.",
+  "standard": {
+    "packages/contracts": {
+      "name": "@flowbench/contracts",
+      "role": "The only thing services share: envelopes, versions, errors, run plans, the service runtime contract. Pure: no I/O, no Node built-ins.",
+      "src": {
+        "packages": [
+          "zod"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": []
+      }
+    },
+    "packages/engine": {
+      "name": "@flowbench/engine",
+      "role": "The run engine core: fold, scheduler, runtime. Pure (R7): it reads no clock, file or network; effects go to workers through contracts.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/engine-node": {
+      "name": "@flowbench/engine-node",
+      "role": "The engine's workers on one machine: the log store, git workspace, scripts, agent turns. The only engine package that touches the machine.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/engine",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:crypto",
+          "node:fs",
+          "node:os",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/checks": {
+      "name": "@flowbench/checks",
+      "role": "The tools that check this standard over the whole tree. They read files and write nothing.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "typescript",
+          "zod"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:module",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path"
+        ]
+      }
+    }
+  },
+  "rootTooling": [
+    "vitest"
+  ],
+  "legacyCycles": [
+    [
+      "@flowbench/cli",
+      "@flowbench/mcp",
+      "@flowbench/studio"
+    ]
+  ]
+}

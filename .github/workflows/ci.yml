@@ -7,13 +7,20 @@ on:
 permissions:
   contents: read
 
+# Engineering standard TS3 and TS4 (docs/engineering-standard.md):
+# - the gate runs on Linux and Windows, at the minimum Node and at the current LTS;
+# - every Node version and every action is pinned exactly (actions by commit, with the tag in a comment);
+# - dependencies are audited, and their registry signatures verified, on every push.
+# `npm run check:standard` keeps the node list below equal to engines.node and NODE_MINIMUM.
+
 jobs:
   gate:
-    name: gate (${{ matrix.os }})
+    name: gate (${{ matrix.os }}, node ${{ matrix.node }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
+        node: ['24.11.0', '26.14.0']
     runs-on: ${{ matrix.os }}
     env:
       # The e2e suite (CLI on built dist, web flow with Playwright) runs on Ubuntu only.
@@ -23,11 +30,13 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
 
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
           cache: npm
 
       - name: npm scripts run in Git Bash (they use sh syntax)
@@ -49,3 +58,18 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run gate
+
+  audit:
+    name: dependency audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Known vulnerabilities (moderate and above fail) and registry signatures
+        run: npm run audit:deps

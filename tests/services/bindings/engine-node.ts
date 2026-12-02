@@ -4,6 +4,7 @@
  * places a run, written down so no suite depends on it silently:
  *   - the run's folder and its checkout are the test's repository, and its base is that
  *     repository's HEAD when the worker is made (the work test commits after that, and counts);
+ *     work is pinned to that base unless the test pins another (F3);
  *   - no agent runs here: a turn is refused with a named error (the agent suite needs the ACP turn
  *     runner, which is P4's, and binds it when it lands);
  *   - scripts get no project variables, only what engine-node passes from the machine (W17);
@@ -13,6 +14,7 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { checkEvent, type EngineEvent } from '@flowbench/contracts';
+import { TEST_HARNESS, TEST_PLACE } from '@flowbench/testkit';
 import { SqliteLogStore, findPython, nodeWorkers } from '@flowbench/engine-node';
 import type { LogStoreBackend, WorkerFactory } from '../sut.js';
 
@@ -21,12 +23,15 @@ const tools = { platform: process.platform, bash: process.env['FLOWBENCH_BASH'] 
 /** The one factory engine-node offers: every effect kind but `turn`, in a place made from `root`. */
 export const engineNodeWorkers: WorkerFactory = (o) => {
   const base = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: o.root, encoding: 'utf8' }).trim();
-  return nodeWorkers({
+  const w = nodeWorkers({
     place: { runId: 'run-w', folder: o.root, checkout: o.root, base },
     runner: () => Promise.reject(new Error('no agent turn runner is bound in these tests (it is P4’s)')),
     tools,
     env: {},
   });
+  // the run these workers serve began from `base`; a test that pins another place passes its own
+  const pinned = { harness: TEST_HARNESS, place: { ...TEST_PLACE, base } };
+  return { perform: (e, ctx) => w.perform(e, { ...ctx, pinned: ctx.pinned ?? pinned }) };
 };
 
 /** engine-node's SQLite log store, one database per test folder. */

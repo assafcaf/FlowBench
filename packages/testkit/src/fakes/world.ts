@@ -167,7 +167,8 @@ export class World {
       case 'script':
         return e.check ? { kind: 'script', passed: !r.chance(this.t.checkFails), output: 'line 1\nline 2', report: 'what failed' } : { kind: 'script', passed: !r.chance(this.t.scriptFails), output: 'ok' };
       case 'list':
-        return { kind: 'list', lines: r.chance(this.t.noList) ? null : Array.from({ length: r.int(this.items[0], this.items[1]) }, (_, i) => `- item ${i + 1}`) };
+        // as a worker reads it: at most max + 1 lines, enough to say the list is too long (B3)
+        return { kind: 'list', lines: r.chance(this.t.noList) ? null : Array.from({ length: Math.min(r.int(this.items[0], this.items[1]), e.max + 1) }, (_, i) => `- item ${String(i + 1)}`) };
       case 'save':
         return { kind: 'save', branch: `fb/${e.inst}` };
       case 'integrate':

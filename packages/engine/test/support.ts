@@ -27,6 +27,14 @@ export class MemLog implements LogStore {
   }
 }
 
+/** What a test run is pinned to (finding F3): a project, a harness, a place. */
+export const PIN = {
+  project: 'p1',
+  versionHash: 'h',
+  harness: `sha256:${'0'.repeat(64)}`,
+  place: { repo: 'repo', base: 'a'.repeat(40), branch: 'flowbench/run' },
+} as const;
+
 /** A clock that moves one second each time it is read: deterministic, and ISO 8601 as the contract asks. */
 export function clock(): () => string {
   let t = Date.UTC(2026, 0, 1);
@@ -40,7 +48,7 @@ afterEach(() => {
   expect(got).toEqual([]);
 });
 
-export function runWith(id: string, o: { log: LogStore; workers: Workers; maxActions?: number }): Run {
+export function runWith(id: string, o: { log: LogStore; workers: Workers; actionBound?: { base: number; perUnit: number } }): Run {
   return new Run(id, { ...o, now: clock(), onError: (_run, e) => reported.push(e) });
 }
 

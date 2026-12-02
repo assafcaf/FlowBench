@@ -6,7 +6,7 @@
  * How a turn is run is the runner's: the app's ACP client, or a fake in tests. The worker keeps no
  * state between turns: the session to continue comes in the effect, from the run's log.
  */
-import type { EffectInput, EffectResult, Need } from '@flowbench/contracts';
+import type { Binding, EffectInput, EffectResult, Need } from '@flowbench/contracts';
 import type { WorkerCtx } from '@flowbench/engine';
 import type { Workspace } from './workspace.js';
 
@@ -25,6 +25,10 @@ export interface TurnCall {
   item?: string;
   /** Kinds of outside tool it needs; the runner gives it the servers its repository picked. */
   needs?: Need[];
+  /** The servers the run bound to those needs (RunStarted): the runner gives the agent exactly these. */
+  bindings?: Binding[];
+  /** `{param:<name>}` left in the text and brief, to fill from the secret store under `secret`; never logged. */
+  secrets?: Array<{ param: string; secret: string }>;
   /** Folders the agent may read besides its own (the run's files live in the main checkout). */
   readDirs: string[];
   ctx: WorkerCtx;
@@ -35,7 +39,9 @@ export interface TurnEnd {
   last: string;
   session?: string;
   error?: string;
-  tokens?: { input: number; output: number };
+  tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
+  /** The model that answered, as the harness reports it. */
+  model?: string;
 }
 
 export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
@@ -57,6 +63,8 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     brief,
     ...(e.item !== undefined ? { item: e.item } : {}),
     ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
+    ...(e.bindings !== undefined && e.bindings.length > 0 ? { bindings: e.bindings } : {}),
+    ...(e.secrets !== undefined && e.secrets.length > 0 ? { secrets: e.secrets } : {}),
     readDirs: [...new Set([cwd, ws.place.checkout, ws.place.folder])], // W13
     ctx,
   });
@@ -68,6 +76,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ...(end.session !== undefined ? { session: end.session } : {}),
     ...(end.error !== undefined ? { error: end.error } : {}),
     ...(end.tokens !== undefined ? { tokens: end.tokens } : {}),
+    ...(end.model !== undefined ? { model: end.model } : {}),
     // what its outputs hold now, where it worked
     hashes: ws.hashes(e.outputs, e.cwd),
   };

@@ -55,12 +55,9 @@ test has a reason in the last column; most wait on a contract or on a service th
 
 ## Findings the tests hold open
 
-These tests fail today on purpose (`it.fails`). Each one turns red when the bug is fixed, and that
-is the signal to take its mark off:
-
-- **F2.** `engine/routes` › "F2: a check whose pass route halts…". The route sweeps leave out that
-  one shape until then (`KNOWN_F2`).
-- **F8.** `engine/stress` › "F8: a list of 6,000 items…" and "F8: a plan whose nested workflow runs itself…".
+F2 (a pass route that halts) and F8 (bounds on lists and self-nesting) were held open here until
+the engine fixes (#87) landed, and Windows script arguments until engine-node passed them through
+the environment (#88); their tests now pass unmarked. No test is marked `it.fails` today.
 
 **Done again after a crash.** `engine/durability` shows that a turn or a script can be carried out
 twice when the engine dies between the work and its record. The spec allows that today

@@ -31,7 +31,9 @@ export interface RunPlace {
  * that match `match`, else markdown list lines. A `match` that is not a valid regular expression
  * is an error, never ignored.
  */
-export function itemsIn(text: string, match?: string): string[] {
+export function itemsIn(text: string, match?: string, max = Number.POSITIVE_INFINITY): string[] {
+  // one more than the most is enough for the engine to say the list is too long (B3); reading stops there
+  const room = max + 1;
   const t = text.trim();
   if (match === undefined && t.startsWith('[')) {
     let a: unknown;
@@ -40,20 +42,22 @@ export function itemsIn(text: string, match?: string): string[] {
     } catch {
       a = undefined; // a list that starts with "[" but is not JSON is read as lines
     }
-    if (Array.isArray(a)) return a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x)));
+    if (Array.isArray(a)) return a.slice(0, room).map((x) => (typeof x === 'string' ? x : JSON.stringify(x)));
   }
   let rx = /^\s*(?:[-*+]|\d+[.)])\s+\S/;
   if (match !== undefined) {
     try {
       rx = new RegExp(match);
     } catch (e) {
-      throw new Error(`The item pattern ${match} is not a valid regular expression: ${asError(e).message}`);
+      throw new Error(`The item pattern ${match} is not a valid regular expression: ${asError(e).message}`, { cause: e });
     }
   }
-  return text
-    .split(/\r?\n/)
-    .filter((l) => rx.test(l))
-    .map((l) => l.trim());
+  const items: string[] = [];
+  for (const l of text.split(/\r?\n/)) {
+    if (items.length >= room) break;
+    if (rx.test(l)) items.push(l.trim());
+  }
+  return items;
 }
 
 /** A file's content hash; null when it is not there or empty (assumption E4: an empty file is not written work). */
@@ -164,7 +168,7 @@ export class Workspace {
       case 'list':
         return settle(() => {
           const text = this.read(e.list);
-          return { kind: 'list', lines: text === undefined ? null : itemsIn(text, e.match) };
+          return { kind: 'list', lines: text === undefined ? null : itemsIn(text, e.match, e.max) };
         });
       case 'work':
         return this.one(() => this.work());

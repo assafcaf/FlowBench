@@ -238,11 +238,13 @@ describe('engine', () => {
     expect([...run.state.items.values()][0]?.answered?.answer).toBe('expired');
   });
 
-  it('join: first skips an item that waits on the person once another is done, and its question expires', async () => {
-    const d = await drive(planOf([agent('a', { items: { list: 'l.md', max: 2, first: true } })], [['a']]), (i) =>
-      i.kind === 'turn' && i.item === '- a' ? { kind: 'turn', stopReason: 'end_turn', last: 'Which one?', session: 's', hashes: Object.fromEntries(i.outputs.map((o) => [o, null])) } : undefined,
+  it('join: first cancels an item that began and waits on the person once another is done, and its question expires', async () => {
+    const d = await drive(planOf([asking('a', { items: { list: 'l.md', max: 2, first: true }, brief: { text: 'Do {line}.', outputs: ['out/a-{item}.md'], checks: [], params: [], question: 'out/a-{item}.q.md' } })], [['a']]), (i) =>
+      i.kind === 'turn' && i.item === '- a' ? { kind: 'turn', stopReason: 'end_turn', last: 'Which one?', session: 's', hashes: Object.fromEntries(i.outputs.map((o) => [o, o.endsWith('.q.md') ? 'q' : null])) } : undefined,
     );
-    expect(d.run.state.insts.get('main:a#1')?.status).toBe('skipped');
+    expect(d.run.state.items.size).toBe(1);
+    expect(d.run.state.insts.get('main:a#1')?.status).toBe('cancelled');
+    expect(d.run.events.find((e) => e.type === 'Cancelled')).toMatchObject({ inst: 'main:a#1', why: 'a · 2 finished first, and the step needs only one.' });
     expect([...d.run.state.items.values()].every((x) => x.answered)).toBe(true);
     expect(d.run.state.ended?.result).toBe('success');
   });

@@ -5,7 +5,7 @@
  */
 import { EMPTY_PLAN, type Binding, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
-import { childScope, openerOf, parseInst, scopeChain, within } from './ids.js';
+import { childScope, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
 /** Where one instance is. Exactly one at a time. */
 export type Status =
@@ -24,9 +24,11 @@ export type Status =
   | 'halted'
   | 'done'
   /** A branch not taken. */
-  | 'skipped';
+  | 'skipped'
+  /** Begun, then stopped because `join: first` was met by another item or copy. */
+  | 'cancelled';
 
-export const TERMINAL: ReadonlySet<Status> = new Set(['done', 'skipped']);
+export const TERMINAL: ReadonlySet<Status> = new Set(['done', 'skipped', 'cancelled']);
 /** Statuses that want the machine: ready to start, waiting for a place, or at work. */
 export const ACTIVE: ReadonlySet<Status> = new Set(['ready', 'waiting-slot', 'working']);
 
@@ -320,7 +322,7 @@ function wake(s: RunState, id: InstanceId): void {
   for (const sc of scopeChain(parseInst(id).scope)) {
     const op = openerOf(sc);
     const m = op ? s.insts.get(op) : undefined;
-    if (m && parseInst(m.id).n !== undefined && !m.holds && m.status !== 'done' && m.status !== 'skipped') m.status = 'ready';
+    if (m && parseInst(m.id).n !== undefined && !m.holds && !TERMINAL.has(m.status)) m.status = 'ready';
   }
 }
 
@@ -362,6 +364,30 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       // what it asked is no longer needed (`join: first` was met without it)
       for (const it of s.items.values()) if (!it.answered && (it.inst === b.inst || within(it.inst, childScope(b.inst)))) it.answered = { answer: 'expired', by: 'engine' };
       delete st.asked;
+      break;
+    }
+    case 'Cancelled': {
+      const st = instOf(s, e, b.inst);
+      if (TERMINAL.has(st.status)) broken(s, e, `cancels ${b.inst}, which is ${st.status}`);
+      // it, and everything inside it (a copy's whole scope), stops at once: its effects are given up
+      // (the runtime tells their workers to stop) and what it asked is no longer needed
+      const todo = [opened(b.inst)];
+      const all = [st];
+      for (let sc = todo.pop(); sc !== undefined; sc = todo.pop()) {
+        for (const id of s.inScope.get(sc) ?? []) {
+          const x = s.insts.get(id);
+          if (x && !TERMINAL.has(x.status)) all.push(x);
+        }
+        for (const k of s.kids.get(sc) ?? []) todo.push(k);
+      }
+      for (const x of all) {
+        release(s, x);
+        giveUp(s, x);
+        x.status = 'cancelled';
+        delete x.halt;
+        delete x.asked;
+      }
+      for (const it of s.items.values()) if (!it.answered && (it.inst === b.inst || within(it.inst, opened(b.inst)))) it.answered = { answer: 'expired', by: 'engine' };
       break;
     }
     case 'InstanceReady': {

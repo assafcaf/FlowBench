@@ -270,10 +270,10 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
       // I15 a turn or a script is answered only after it was recorded as started (decision D6)
       if (e.type === 'EffectDone' && STARTED_KINDS.has(kinds.get(e.id) ?? 'work') && !startedFx.has(e.id)) fail(`I15: ${e.id} answered but never recorded as started`);
     }
-    // I9 what waits on the person or is halted moves only when the person acts (or a loop or jump takes it back)
+    // I9 what waits on the person or is halted moves only when the person acts (or a loop or jump takes it back, or `join: first` is met without it)
     if ('inst' in e && e.inst && e.type !== 'RetryPressed') {
       const st = s.insts.get(e.inst)?.status;
-      if ((st === 'waiting-person' || st === 'halted') && e.type !== 'StepSkipped') fail(`I9: ${e.type} on ${e.inst} while it is ${st}`);
+      if ((st === 'waiting-person' || st === 'halted') && e.type !== 'StepSkipped' && e.type !== 'Cancelled') fail(`I9: ${e.type} on ${e.inst} while it is ${st}`);
     }
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);

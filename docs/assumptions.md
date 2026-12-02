@@ -45,7 +45,7 @@ This page lists every choice the code makes that neither the workflow nor a cont
 | E20 | A merge conflict's halt names the first **3** files, then "and n more". | The card stays one line; the result in the log has every file. | Proposed |
 | E21 | A copies block's gather headings strip list markers from item lines. (In the gather worker, P3.) | A heading reads "Owls", not "- Owls". | Proposed |
 | E22 | A steering message is written to the log before the worker gets it; words the worker could not take are recorded as `MessageNotTaken`. | The agent never acts on words the log lacks (finding F12). | Changed |
-| E23 | An effect whose step a loop resets, or a jump or `join: first` skips, is given up and its worker told to stop. | Its work can no longer count; an agent kept working on it would spend tokens for nothing. | Proposed |
+| E23 | An effect whose step a loop resets, or a jump or `join: first` skips or cancels, is given up and its worker told to stop. | Its work can no longer count; an agent kept working on it would spend tokens for nothing. | Proposed |
 | E15 | The commit made before a step is named `<workflow>: before <step>`. | It tells a reader of the history where each step began. | Proposed |
 | E16 | A required repository value that is missing or empty halts the step before any work starts. | Working without it would act on a brief with a hole in it. | Proposed |
 | E17 | A `{param:x}` placeholder whose value nobody set, and which the brief marks optional, is removed. A required one is E16. | The brief marks the value optional, so leaving it out is what the workflow said. | Proposed |

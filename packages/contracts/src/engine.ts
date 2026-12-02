@@ -232,6 +232,12 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('ScopeOpened'), scope: nonEmpty, workflow: nonEmpty, parent: inst.optional(), copy: Copy.optional() }),
   z.strictObject({ type: z.literal('StepSkipped'), inst }),
+  /**
+   * `join: first` was met by another item or copy: this one, already begun, is stopped at once, with
+   * everything inside it. What it wrote stays on its branch. An outcome of its own: not skipped (it
+   * ran), not failed (nothing went wrong).
+   */
+  z.strictObject({ type: z.literal('Cancelled'), inst, why: nonEmpty }),
   z.strictObject({ type: z.literal('InstanceReady'), inst, attempt: z.number().int().positive(), line: str.optional() }),
   z.strictObject({ type: z.literal('WaitingForSlot'), inst, group: nonEmpty, max: z.number().int().positive() }),
   z.strictObject({ type: z.literal('SlotTaken'), inst, group: nonEmpty }),

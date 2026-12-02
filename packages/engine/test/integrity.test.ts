@@ -483,3 +483,50 @@ describe('a turn or a script that may have half-run is never redone on its own (
     expect(s.insts.get('main:a')).toMatchObject({ phase: 'resumed', status: 'working' });
   });
 });
+
+describe('join: first stops what began at once (assaf, 2026-12-02)', () => {
+  it('an item at work is cancelled and its worker told to stop; what it answers then is not recorded', async () => {
+    const aborted: string[] = [];
+    const workers: Workers = {
+      perform: (i, ctx) => {
+        if (i.kind === 'list') return Promise.resolve({ kind: 'list', lines: ['- a', '- b'] });
+        if (i.kind === 'turn' && i.item === '- b')
+          return new Promise<EffectResult>((_r, reject) => {
+            ctx.signal.addEventListener('abort', () => {
+              aborted.push(i.inst);
+              reject(new Error('Stopped.'));
+            });
+          });
+        if (i.kind === 'turn') return Promise.resolve({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, 'h'])) });
+        return Promise.resolve(plainResult(i));
+      },
+    };
+    const run = runWith('j1', { log: new MemLog(), workers });
+    await run.open();
+    await run.start({ plan: planOf([agent('a', { items: { list: 'l.md', max: 2, first: true } })], [['a']]), ...PIN, workflow: 'main' });
+    await run.settled();
+    expect(run.state.insts.get('main:a#2')?.status).toBe('cancelled');
+    expect(aborted).toEqual(['main:a#2']);
+    expect(run.events.filter((e) => e.type === 'EffectFailed')).toEqual([]);
+    expect(run.state.ended?.result).toBe('success');
+  });
+
+  it('cancelling a copy cancels everything inside it; a cancel of what has ended faults', () => {
+    const sub: PlanWf = { id: 'sub', name: 'Sub', isRoot: false, stages: [['start'], ['w'], ['end']], steps: { start: { id: 'start', key: 'sub.start', name: 'Start', kind: 'trigger' }, w: agent('w', { key: 'sub.w' }), end: { id: 'end', key: 'sub.end', name: 'End', kind: 'end', result: 'success' } } };
+    const p = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 2, first: true, gather: [] } }], [['c']], { sub });
+    const head: EngineEventBody[] = [
+      { ...started, plan: p } as EngineEventBody,
+      { type: 'InstanceReady', inst: 'main:c', attempt: 1 },
+      { type: 'InstanceReady', inst: 'main:c#1', attempt: 1 },
+      { type: 'ScopeOpened', scope: 'main/c#1', workflow: 'sub', parent: 'main:c#1', copy: { id: '1', n: 1 } },
+      { type: 'InstanceReady', inst: 'main/c#1:w', attempt: 1 },
+      { type: 'EffectRequested', id: 'fx7', inst: 'main/c#1:w', input: { ...turn, inst: 'main/c#1:w' } },
+      { type: 'Cancelled', inst: 'main:c#1', why: 'Copies · 2 finished first, and the step needs only one.' },
+    ];
+    const s = fold(logOf(...head));
+    expect(s.insts.get('main:c#1')?.status).toBe('cancelled');
+    expect(s.insts.get('main/c#1:w')?.status).toBe('cancelled');
+    expect(s.effects.get('fx7')).toMatchObject({ abandoned: true });
+    expect(() => fold(logOf(...head, { type: 'Cancelled', inst: 'main:c#1', why: 'again' }))).toThrow(/cancels main:c#1, which is cancelled/);
+  });
+});

@@ -49,14 +49,15 @@ working ──Halted──▶ halted ──RetryPressed──▶ ready
 working ──InstanceDone──▶ done
 working ──Stopped──▶ stopped ──Resumed──▶ working
 pending ──StepSkipped / Jumped──▶ skipped
-any not done (join: first met, not holding a place to work) ──StepSkipped──▶ skipped
+ready / waiting-slot (join: first met, never begun) ──StepSkipped──▶ skipped
+working / waiting-person / halted / stopped (join: first met, begun) ──Cancelled──▶ cancelled
 any (reset by a loop) ──LoopWentBack──▶ pending
 ```
 
 - Only the person moves an instance out of `waiting-person` or `halted`. A loop or a jump that resets it also counts.
 - Asking the person or halting gives up the instance's place, so the next item or copy can start.
 - **Places:** a place is given back implicitly when its instance is done, skipped, asks the person, halts, or is reset. Those events imply the release. `SlotGiven` is only for a copy that gives up its place while everything inside it waits on the person.
-- **`join: first`:** once one item or copy is done, every one not yet at work is skipped. That includes one that waits on the person, is halted, is ready, or waits for a place. Its open question expires, because the block no longer needs it. What is at work finishes. An item that Retry sends to be redone after a merge conflict runs even then.
+- **`join: first`:** once one item or copy is done, the others stop at once (assaf, 2026-12-02). One that never began (ready, or waiting for a place) is skipped. One that began (at work, waiting on the person, halted) is **cancelled**, its own outcome: not skipped, because it ran, and not failed, because nothing went wrong. Cancelling a copy cancels everything inside it. Its effects in flight are given up and their workers told to stop, so no new turn starts; its open questions expire; what it wrote stays on its branch. Only the done ones are merged or gathered. An item that Retry sends to be redone after a merge conflict runs even then.
 
 ## 4. The scheduler (`decide.ts`)
 

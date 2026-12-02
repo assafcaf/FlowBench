@@ -216,6 +216,9 @@ function brief(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   return expand(p.brief.text, { run: s.runId, ...(sc.copy ? { copy: sc.copy.id } : {}), ...(n !== undefined ? { item: n } : {}), ...(ln !== undefined ? { line: ln } : {}), attempt: st.attempt, params: s.params, keep: new Set(Object.keys(s.secrets)) });
 }
 
+/** Whether an item or copy has begun its work: past waiting to start (`join: first` cancels it; one not begun is skipped). */
+const begun = (it: InstState): boolean => it.status !== 'ready' && it.status !== 'waiting-slot';
+
 /** An item step: its list, then one instance per item, at most `max` at once. */
 function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st: InstState): Ev[] | undefined {
   if (st.effect) return undefined;
@@ -234,16 +237,19 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st
     }
     if (it.status === 'done') done.push(it);
   }
-  // `join: first`: the first done item is enough; what has not started yet is not started
+  // `join: first`: the first done item is enough. What has not started is not started; what has
+  // begun is stopped at once and cancelled (assaf, 2026-12-02); work Retry sends to be done again is done again
   if (plan.first && done.length) {
-    const rest = items.map(({ n }) => instId(sc.id, p.id, n)).filter((x) => {
+    const first = must(done[0], s.runId, `the first done item of ${st.id}`);
+    const why = `${p.name} · ${String(parseInst(first.id).n)} finished first, and the step needs only one.`;
+    const rest: Ev[] = [];
+    for (const { n } of items) {
+      const x = instId(sc.id, p.id, n);
       const it = s.insts.get(x);
-      // work Retry sends to be done again is done again
-      if (s.redo.has(x)) return false;
-      return !it || (!TERMINAL.has(it.status) && !(it.holds && it.status === 'working'));
-    });
-    if (rest.length) return rest.map((inst) => ({ type: 'StepSkipped', inst }));
-    // what is already at work finishes its work
+      if (s.redo.has(x) || (it && TERMINAL.has(it.status))) continue;
+      rest.push(it && begun(it) ? { type: 'Cancelled', inst: x, why } : { type: 'StepSkipped', inst: x });
+    }
+    if (rest.length) return rest;
   }
   for (const { n, line } of items) {
     // each item was made ready above, or skipped by `join: first`
@@ -255,10 +261,7 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st
     const evs = agent(s, sc, p, it, n, line);
     if (evs?.length) return evs;
   }
-  const all = items.every(({ n }) => {
-    const x = s.insts.get(instId(sc.id, p.id, n))?.status;
-    return x === 'done' || x === 'skipped';
-  });
+  const all = items.every(({ n }) => TERMINAL.has(s.insts.get(instId(sc.id, p.id, n))?.status ?? 'pending'));
   if (!all || !done.length) return undefined;
   if (p.worktree) return [effect(st.id, { kind: 'integrate', inst: st.id, branches: done.map((x) => x.branch ?? '') })];
   return [{ type: 'InstanceDone', inst: st.id }];
@@ -485,10 +488,14 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
       if (c.first && anyDone) return [{ type: 'StepSkipped', inst: id }];
       return [ready(s, id, line)];
     }
-    if (TERMINAL.has(m.status) || m.status === 'halted') continue;
-    if (c.first && anyDone && !m.holds) {
-      if (!s.scopes.has(childScope(st.id, n))) return [{ type: 'StepSkipped', inst: id }];
+    if (TERMINAL.has(m.status)) continue;
+    // `join: first`: a copy begun is stopped at once, with all inside it (assaf, 2026-12-02)
+    if (c.first && anyDone && !s.redo.has(id)) {
+      if (!begun(m) && !s.scopes.has(childScope(st.id, n))) return [{ type: 'StepSkipped', inst: id }];
+      const first = must(done()[0], s.runId, `the first done copy of ${st.id}`);
+      return [{ type: 'Cancelled', inst: id, why: `${p.name} · ${String(first.n)} finished first, and the step needs only one.` }];
     }
+    if (m.status === 'halted') continue;
     const pl = place(s, m, st.id, c.max);
     if (pl === null) continue;
     if (pl) return pl;

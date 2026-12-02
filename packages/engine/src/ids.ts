@@ -40,6 +40,11 @@ export function childScope(inst: InstanceId, n?: number): ScopeId {
   return `${p.scope}/${p.step}${n !== undefined ? `#${n}` : ''}`;
 }
 
+/** The scope an instance opens, when it opens one: a block run in place, or a copy's own (`main:c#2` → `main/c#2`). */
+export function opened(inst: InstanceId): ScopeId {
+  return childScope(inst, parseInst(inst).n);
+}
+
 /** The instance that opened a scope (its block, or the copy's own place); undefined for the root. */
 export function openerOf(scope: ScopeId): InstanceId | undefined {
   const at = scope.lastIndexOf('/');

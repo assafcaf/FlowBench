@@ -16,9 +16,9 @@ function fakeGateway(logs: Record<string, { mine: Partial<MyRun>; events: Engine
     me: () => Promise.resolve(ok({ person: 'ana', expiresAt: AT })),
     runs: (before) => Promise.resolve(ok({ runs: before === undefined ? Object.keys(logs).map(mine) : [], ...(next !== undefined && before === undefined ? { next } : {}) })),
     events: (id, after) => {
-      pages.push(after);
+      pages.push(after ?? 0);
       const all = logs[id]?.events ?? [];
-      return Promise.resolve(ok({ events: all.filter((e) => e.seq > after).slice(0, page), last: all.length }));
+      return Promise.resolve(ok({ events: all.filter((e) => e.seq > (after ?? 0)).slice(0, page), last: all.length }));
     },
     command: (runId, _key, type, body) => {
       commands.push({ runId, type, body });

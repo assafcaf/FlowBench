@@ -41,7 +41,7 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
         case 'gather':
         case 'list':
         case 'work':
-          return ws.perform(e);
+          return ws.perform(e, ctx.signal);
       }
     },
   };

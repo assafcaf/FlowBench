@@ -55,7 +55,8 @@ describe('engine with its node workers', () => {
   });
 
   it('a conflict halts and names the file; Retry redoes the work on the run branch as it is now', async () => {
-    const place = { ...repo(), runId: 'r2' };
+    const base = repo();
+    const place = { ...base, runId: 'r2', files: join(base.dir, '.work', 'runs', 'r2'), worktrees: join(base.dir, '.work', 'wt', 'r2') };
     const { dir } = place;
     let tries = 0;
     const runner: TurnRunner = (c) => {

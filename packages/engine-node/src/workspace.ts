@@ -1,10 +1,12 @@
 /**
  * The workspace worker: files and git for one run, one git move at a time (docs/engine-spec.md §5).
  *
- * A run has two places: the repo's main checkout (`folder`), which holds the run's own files under
- * `.work/runs/<run>/`, and the run checkout (`checkout`) on the run branch, where its work lands.
- * An agent in a worktree works in its own folder; a run file is always read and written in
- * `folder`, wherever the agent works.
+ * A run works only in a folder the engine owns (ADR-0019, docs/engine-service-spec.md ES16): its
+ * run files (what a plan names `.work/runs/<run>/…`) in `files`, its checkout on the run branch in
+ * `checkout`, and one worktree per instance attempt under `worktrees`. Nothing is written into the
+ * person's own working folder. A plan path that names the run's files means `files`, wherever the
+ * agent works; a prompt reaches them by a path relative to where the agent works, never an
+ * absolute one (W16).
  *
  * Nothing here guesses: a git command that fails, a file that cannot be read for any reason but
  * its absence, or a folder that is not there, is an error naming what failed (standard R6).
@@ -18,12 +20,48 @@ import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
 
 export interface RunPlace {
   runId: string;
-  /** The repo's main checkout: run files live in `.work/runs/<run>/` here. */
-  folder: string;
+  /** The run's own files: what the plan names `.work/runs/<run>/…`. */
+  files: string;
   /** The run checkout, on the run branch. */
   checkout: string;
+  /** Where each instance attempt's worktree is made. */
+  worktrees: string;
   /** The commit the run branch started from: what the run committed is counted from here. */
   base: string;
+}
+
+/** The layout of a run's own folder (ADR-0019): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
+export function runPlaceIn(dir: string, runId: string, base: string): RunPlace {
+  return { runId, files: join(dir, 'files'), checkout: join(dir, 'checkout'), worktrees: join(dir, 'wt'), base };
+}
+
+/**
+ * Make the run's own folder from the repository's clone (ADR-0019): the checkout is a git
+ * worktree of `clone` on `branch`, started at `base`. Asked again (a restart), it answers the
+ * folder already made after proving it is on `branch`. A `branch` that already exists in the clone
+ * is taken only when it still points at `base` (a start cut off by a crash); any other is refused,
+ * so a run never takes over someone's branch.
+ */
+export async function makeRunPlace(clone: string, dir: string, runId: string, pin: { base: string; branch: string }, git: Git = machineGit): Promise<RunPlace> {
+  const place = runPlaceIn(dir, runId, pin.base);
+  if (existsSync(place.checkout)) {
+    const on = (await gitOk(git, place.checkout, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${place.checkout}`)).trim();
+    if (on !== pin.branch) throw new Error(`${place.checkout} is there but is on ${on}, not the run branch ${pin.branch}.`);
+    return place;
+  }
+  if (!existsSync(clone)) throw new Error(`The repository clone ${clone} is not there.`);
+  const base = (await gitOk(git, clone, ['rev-parse', '--verify', '--quiet', `${pin.base}^{commit}`], `The clone ${clone} has no commit ${pin.base}`)).trim();
+  if (base !== pin.base) throw new Error(`The clone ${clone} names ${pin.base} as ${base}; a run starts only from a full commit id.`);
+  mkdirSync(dir, { recursive: true });
+  const had = await git(clone, ['rev-parse', '--verify', '--quiet', `refs/heads/${pin.branch}`]);
+  if (had.code === 0) {
+    if (had.stdout.trim() !== pin.base) throw new Error(`The branch ${pin.branch} already exists in ${clone} and has moved from ${pin.base}. Pick another run branch.`);
+    await gitOk(git, clone, ['worktree', 'add', place.checkout, pin.branch], `Could not check out ${pin.branch} for run ${runId}`);
+  } else if (had.code === 1) {
+    await gitOk(git, clone, ['worktree', 'add', '-b', pin.branch, place.checkout, pin.base], `Could not make the run branch ${pin.branch} for run ${runId}`);
+  } else throw new Error(`Could not tell whether ${clone} has a branch ${pin.branch}: ${gitSaid(had)}`);
+  mkdirSync(place.files, { recursive: true });
+  return place;
 }
 
 /**
@@ -86,17 +124,19 @@ export async function commitAll(dir: string, message: string, git: Git = machine
 
 export class Workspace {
   private queue: Promise<unknown> = Promise.resolve();
+  /** The signal of the git move under way (moves are one at a time, see `one`). */
+  private current: AbortSignal | undefined;
+  /** Git as the moves run it: ended when the move's effect is given up. */
+  private readonly git: Git;
 
   /** `git`: what runs git (this machine's, bounded by GIT_TIMEOUT_MS, unless a test stands in for it). */
   constructor(
     readonly place: RunPlace,
-    private readonly git: Git = machineGit,
+    git: Git = machineGit,
   ) {
-    for (const [what, dir] of [
-      ['main checkout', place.folder],
-      ['run checkout', place.checkout],
-    ] as const)
-      if (!existsSync(dir)) throw new Error(`The run's ${what} ${dir} is not there.`);
+    this.git = (cwd, args) => git(cwd, args, this.current);
+    if (!existsSync(place.checkout)) throw new Error(`The run checkout ${place.checkout} is not there.`);
+    mkdirSync(place.files, { recursive: true });
   }
 
   /** The run's own files, as a path prefix in plans and briefs. */
@@ -104,23 +144,30 @@ export class Workspace {
     return `.work/runs/${this.place.runId}/`;
   }
 
-  get runDir(): string {
-    return join(this.place.folder, '.work', 'runs', this.place.runId);
-  }
-
-  /** Where a plan path is: a run file in the main checkout, anything else where the work happens. Never outside them (W1). */
+  /**
+   * Where a plan path is: the run's own files when it names them (`.work/runs/<run>/…`), anything
+   * else where the work happens. Never outside them, and never another run's files (W1).
+   */
   where(p: string, cwd?: string): string {
     if (cwd !== undefined && !existsSync(cwd)) throw new Error(`The folder ${cwd} is not there.`);
-    const base = /^\.work[\\/]runs[\\/]/.test(p) ? this.place.folder : (cwd ?? this.place.checkout);
-    const abs = resolve(base, p);
+    const norm = p.replace(/\\/g, '/').replace(/^\.\//, '');
+    const own = norm.startsWith(this.runRel);
+    if (!own && /^\.work\/runs\//.test(norm)) throw new Error(`${p} names another run's files.`);
+    const base = own ? this.place.files : (cwd ?? this.place.checkout);
+    const abs = resolve(base, own ? norm.slice(this.runRel.length) : p);
     const rel = relative(base, abs);
     if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${p} is outside the run's folders.`);
     return abs;
   }
 
-  /** Run file paths in a text, as an agent or a script in another folder reaches them (assumption W16). */
-  atRunFiles(text: string): string {
-    return text.split(this.runRel).join(`${this.runDir.replace(/\\/g, '/')}/`);
+  /**
+   * The run's file paths in a text (a brief, a script's arguments), as an agent or a script working
+   * in `cwd` reaches them: relative to `cwd`, so no absolute path of this machine is ever put in
+   * a prompt (W16).
+   */
+  atRunFiles(text: string, cwd: string): string {
+    const rel = relative(cwd, this.place.files).replace(/\\/g, '/');
+    return text.split(this.runRel).join(rel === '' ? './' : `${rel}/`);
   }
 
   /** A file's text, or undefined when it is not there. Any other failure to read it is an error. */
@@ -135,9 +182,21 @@ export class Workspace {
     writeFileSync(abs, text);
   }
 
-  /** One git move at a time in this repo. The caller gets each move's error; the queue goes on. */
-  private one<T>(f: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(f);
+  /**
+   * One git move at a time in this repo. The caller gets each move's error; the queue goes on. A
+   * move whose effect was given up while it waited does not start; one under way has its git ended
+   * (`signal`, read by `this.git` through `current`).
+   */
+  private one<T>(f: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const next = this.queue.then(async () => {
+      if (signal?.aborted === true) throw new Error('Stopped.');
+      this.current = signal;
+      try {
+        return await f();
+      } finally {
+        this.current = undefined;
+      }
+    });
     this.queue = next.then(
       () => undefined,
       () => undefined,
@@ -146,23 +205,23 @@ export class Workspace {
   }
 
   /** The effects this worker does; a turn, a script and a check belong to the other workers. */
-  perform(e: Exclude<EffectInput, { kind: 'turn' | 'script' | 'check' }>): Promise<EffectResult> {
+  perform(e: Exclude<EffectInput, { kind: 'turn' | 'script' | 'check' }>, signal?: AbortSignal): Promise<EffectResult> {
     switch (e.kind) {
       case 'commit':
         return this.one(async () => {
           await commitAll(this.place.checkout, e.message, this.git);
           return { kind: 'commit' } as const;
-        });
+        }, signal);
       case 'worktree':
-        return this.one(() => this.worktree(e.inst, e.attempt));
+        return this.one(() => this.worktree(e.inst, e.attempt), signal);
       case 'snapshot':
         return settle(() => ({ kind: 'snapshot', hashes: this.hashes(e.paths, e.cwd) }));
       case 'files':
         return settle(() => this.files(e.copy, e.write));
       case 'save':
-        return this.one(async () => ({ kind: 'save', branch: await commitAll(e.cwd, e.message, this.git) }) as const);
+        return this.one(async () => ({ kind: 'save', branch: await commitAll(e.cwd, e.message, this.git) }) as const, signal);
       case 'integrate':
-        return this.one(() => this.integrate(e.branches));
+        return this.one(() => this.integrate(e.branches), signal);
       case 'gather':
         return settle(() => this.gather(e.out, e.tpl, e.copies));
       case 'list':
@@ -171,7 +230,7 @@ export class Workspace {
           return { kind: 'list', lines: text === undefined ? null : itemsIn(text, e.match, e.max) };
         });
       case 'work':
-        return this.one(() => this.work());
+        return this.one(() => this.work(), signal);
     }
   }
 
@@ -180,14 +239,14 @@ export class Workspace {
   }
 
   /**
-   * The git worktree of one attempt of an instance (W2): `.work/wt/<run>/<instance>-a<attempt>` on
+   * The git worktree of one attempt of an instance (W2): `<run folder>/wt/<instance>-a<attempt>` on
    * branch `flowbench/<run>-<instance>-a<attempt>`, from the run checkout's HEAD. Asked again for
    * the same attempt (after a crash or a Resume), it answers the worktree already made, never a
    * second one (review F4). A folder there that is not that worktree is an error naming it.
    */
   async worktree(inst: string, attempt: number): Promise<EffectResult> {
     const slug = `${inst.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')}-a${String(attempt)}`;
-    const dir = join(this.place.folder, '.work', 'wt', this.place.runId, slug);
+    const dir = join(this.place.worktrees, slug);
     const branch = `flowbench/${this.place.runId}-${slug}`;
     if (existsSync(dir)) {
       const on = (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();

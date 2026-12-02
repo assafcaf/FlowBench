@@ -67,6 +67,41 @@
         ]
       }
     },
+    "packages/engine-server": {
+      "name": "@flowbench/engine-server",
+      "role": "The engine as its own process (ADR-0017): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/engine",
+          "@flowbench/engine-node",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs",
+          "node:fs/promises",
+          "node:http",
+          "node:net",
+          "node:os",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:events",
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path"
+        ]
+      }
+    },
     "packages/checks": {
       "name": "@flowbench/checks",
       "role": "The tools that check this standard over the whole tree. They read files and write nothing.",

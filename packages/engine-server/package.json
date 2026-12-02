@@ -1,0 +1,29 @@
+{
+  "name": "@flowbench/engine-server",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "The engine as its own process: holds the runs it leases, answers commands over HTTP with idempotency keys, streams each run's events, and reports its health",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/engine": "0.1.0",
+    "@flowbench/engine-node": "0.1.0",
+    "better-sqlite3": "13.2.0",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

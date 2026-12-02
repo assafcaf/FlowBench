@@ -1,0 +1,127 @@
+import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, checkEvent, type EngineEvent } from '@flowbench/contracts';
+import { describe, expect, it } from 'vitest';
+import { TOKEN, command, engine, settled, startBody } from './support.js';
+
+const types = (events: unknown): string[] =>
+  (events as unknown[]).map((l) => {
+    const e = checkEvent(l);
+    if (!e.ok) throw new Error(e.error.message);
+    return e.value.type;
+  });
+
+describe('the engine over HTTP', () => {
+  it('starts a run, runs it to its end in its own folder, and serves its events and its summary', async () => {
+    const e = await engine();
+    try {
+      const r = await e.send(command('start', 'run1', startBody(e.clone.base)));
+      expect(r).toEqual({ status: 200, body: { runId: 'run1', seq: expect.any(Number) as number } });
+      await settled(e, 'run1');
+      const page = await e.get('/v1/runs/run1/events');
+      expect(page.status).toBe(200);
+      const evs = (page.body as { events: EngineEvent[] }).events;
+      expect(types(evs)[0]).toBe('RunStarted');
+      expect(types(evs).at(-1)).toBe('RunEnded');
+      expect((page.body as { last: number }).last).toBe(evs.at(-1)?.seq);
+      const list = await e.get('/v1/runs');
+      expect(list.body).toEqual({ runs: [{ runId: 'run1', status: 'ended', seq: evs.length, workflow: 'main', project: 'p1', startedAt: evs[0]?.at }] });
+      // a page after the end is empty, and its last is where the client already is
+      expect((await e.get(`/v1/runs/run1/events?after=${String(evs.length)}`)).body).toEqual({ runId: 'run1', events: [], last: evs.length });
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('answers the probes without a token, and names a failing readiness check', async () => {
+    const e = await engine({ ready: { name: 'runner', ok: false, reason: 'No agent is installed.' } });
+    try {
+      expect(await fetch(`${e.url}/livez`).then((r) => r.status)).toBe(200);
+      const r = await fetch(`${e.url}/readyz`);
+      expect(r.status).toBe(503);
+      expect(await r.json()).toEqual({ service: 'engine', version: '0.1.0', ready: false, checks: [{ name: 'store', ok: true }, { name: 'runs', ok: true }, { name: 'runner', ok: false, reason: 'No agent is installed.' }] });
+    } finally {
+      await e.close();
+    }
+    const ok = await engine();
+    try {
+      expect(await fetch(`${ok.url}/readyz`).then((r) => r.status)).toBe(200);
+    } finally {
+      await ok.close();
+    }
+  });
+
+  it('refuses a wrong token, a missing or foreign contract, and says hello only to its own major', async () => {
+    const e = await engine();
+    try {
+      expect((await e.get('/v1/runs', { authorization: 'Bearer nope' })).status).toBe(401);
+      expect((await e.get('/v1/runs', { authorization: TOKEN })).status).toBe(401);
+      const none = await fetch(`${e.url}/v1/runs`, { headers: { authorization: `Bearer ${TOKEN}` } });
+      expect(none.status).toBe(400);
+      expect(await none.json()).toMatchObject({ code: 'incompatible' });
+      expect(await e.get('/v1/runs', { 'flowbench-contract': 'engine-api/2.0' })).toMatchObject({ status: 400, body: { code: 'incompatible' } });
+      const hi = (body: unknown) => fetch(`${e.url}/v1/hello`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: JSON.stringify(body) });
+      expect(await (await hi({ service: 'engine-api', contract: 'engine-api/1.0', client: 'gateway' })).json()).toEqual({ ok: true, contract: ENGINE_API_CONTRACT, capabilities: [] });
+      const far = await hi({ service: 'engine-api', contract: 'engine-api/2.0', client: 'gateway' });
+      expect(far.status).toBe(400);
+      expect(await far.json()).toMatchObject({ ok: false, supported: [ENGINE_API_CONTRACT] });
+      expect((await hi({ service: 'engine-api' })).status).toBe(400);
+      expect((await fetch(`${e.url}/v1/hello`, { headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT } })).status).toBe(405);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('proves every command at the door: shape, key, body, size, JSON', async () => {
+    const e = await engine();
+    try {
+      const noKey = { ...command('stop', 'run1', {}), idempotencyKey: undefined };
+      expect(await e.send(noKey as never)).toMatchObject({ status: 400, body: { code: 'invalid' } });
+      expect(await e.send({ ...command('stop', 'run1', {}), type: 'explode' } as never)).toMatchObject({ status: 400, body: { code: 'invalid', message: expect.stringContaining('a command type is one of') as string } });
+      expect(await e.send(command('answer', 'run1', { item: 1 }))).toMatchObject({ status: 400, body: { code: 'invalid' } });
+      expect(await e.send(command('start', 'run1', 'nope'))).toMatchObject({ status: 400, body: { code: 'invalid', message: 'A start command body is an object.' } });
+      expect(await e.send(command('start', 'run1', { ...startBody(e.clone.base), runId: 'other' }))).toMatchObject({ status: 400, body: { message: 'The body names run other, the command run run1.' } });
+      expect(await e.send(command('start', 'bad id', {}))).toMatchObject({ status: 400 });
+      const big = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: 'x'.repeat(ENGINE_API_LIMITS.bodyBytes + 1) });
+      expect(big.status).toBe(413);
+      const bad = await fetch(`${e.url}/v1/commands`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: '{nope' });
+      expect(await bad.json()).toMatchObject({ code: 'invalid', message: 'The body is not JSON.' });
+      expect((await e.get('/v1/commands')).status).toBe(405);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('maps each error code to its status, and a start for a repository it lacks is refused', async () => {
+    const e = await engine();
+    try {
+      expect(await e.send(command('stop', 'nobody', {}))).toMatchObject({ status: 409, body: { code: 'conflict' } });
+      expect(await e.send(command('start', 'r2', { ...startBody(e.clone.base), place: { repo: 'other', base: e.clone.base, branch: 'b' } }))).toMatchObject({ status: 422, body: { code: 'refused' } });
+      await e.send(command('start', 'r3', startBody(e.clone.base)));
+      await settled(e, 'r3');
+      expect(await e.send(command('retry', 'r3', { inst: 'main:nope' }))).toMatchObject({ status: 409, body: { code: 'conflict' } });
+      expect((await e.get('/v1/nothing')).status).toBe(404);
+      expect((await e.get('/v1/runs/r3/stream', { 'last-event-id': 'x' })).status).toBe(400);
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('bounds every page: a limit over the bound is refused, never clamped (ES9), and pages go on with next', async () => {
+    const e = await engine();
+    try {
+      expect((await e.get(`/v1/runs?limit=${String(ENGINE_API_LIMITS.page + 1)}`)).status).toBe(400);
+      expect((await e.get('/v1/runs/r1/events?limit=0')).status).toBe(400);
+      for (const id of ['a1', 'a2', 'a3']) {
+        await e.send(command('start', id, startBody(e.clone.base, undefined, { place: { repo: 'demo', base: e.clone.base, branch: `b-${id}` } })));
+        await settled(e, id);
+      }
+      const first = await e.get('/v1/runs?limit=2');
+      expect((first.body as { runs: Array<{ runId: string }>; next: string }).runs.map((r) => r.runId)).toEqual(['a1', 'a2']);
+      expect((first.body as { next: string }).next).toBe('a2');
+      const second = await e.get('/v1/runs?limit=2&after=a2');
+      expect(second.body).toMatchObject({ runs: [{ runId: 'a3' }] });
+      expect((second.body as { next?: string }).next).toBeUndefined();
+    } finally {
+      await e.close();
+    }
+  });
+});

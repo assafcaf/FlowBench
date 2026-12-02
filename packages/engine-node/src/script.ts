@@ -236,7 +236,7 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
   const argv = interpreter(abs, o.tools);
   if (!Array.isArray(argv)) throw new Error(argv.why);
   const cwd = e.kind === 'check' && e.cwd !== undefined ? e.cwd : ws.place.checkout;
-  const args = e.args.map((a) => ws.atRunFiles(a));
+  const args = e.args.map((a) => ws.atRunFiles(a, cwd));
   const r = await run([...argv, ...args], cwd, { signal, env: o.env, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
   if (signal.aborted) throw new Error('Stopped.');
   if (e.kind === 'check') return { kind: 'check', passed: r.code === 0, output: r.output };

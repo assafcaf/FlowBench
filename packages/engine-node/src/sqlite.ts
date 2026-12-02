@@ -16,8 +16,23 @@ import type { LogStore } from '@flowbench/engine';
 import { z } from 'zod';
 import { settle } from './fail.js';
 
-/** The schema this code writes; a database of another version is refused, never guessed at (W20). */
-export const SCHEMA_VERSION = '1';
+/**
+ * The schema this code writes; a database of another version is refused, never guessed at (W20).
+ * Version 2 adds the `leases` table (ES11); a version-1 database is brought to 2 when it opens, by
+ * adding that table and nothing else (ADR-0012: stored data evolves only by adding).
+ */
+export const SCHEMA_VERSION = '2';
+
+/** A run's lease: who may write it, until when (ms since the epoch, by the holder's clock), and how many times it changed hands. */
+export interface Lease {
+  run: string;
+  owner: string;
+  until: number;
+  fence: number;
+}
+
+/** The answer to taking or renewing a lease: held by this store's owner, or not (with the lease as it stands, if there is one). */
+export type LeaseAnswer = { held: true; lease: Lease } | { held: false; lease: Lease | undefined };
 
 /** A store refused an append, or holds what it cannot read: the reason, said plainly. */
 export class StoreError extends Error {
@@ -32,11 +47,45 @@ const SchemaRow = z.object({ v: z.string() });
 const BodyRow = z.object({ body: z.string() });
 const SeqRow = z.object({ seq: z.number().int().nonnegative() });
 const RunRow = z.object({ run: z.string() });
+const LeaseRow = z.object({ run: z.string().min(1), owner: z.string().min(1), until: z.number().int(), fence: z.number().int().positive() });
+
+const HeadRow = z.object({ run: z.string().min(1), first: z.string(), lastType: z.string().min(1), seq: z.number().int().positive() });
+
+/** A run as a list shows it, from the store alone. */
+export interface RunHead {
+  run: string;
+  first: unknown;
+  lastType: string;
+  seq: number;
+}
+
+/** The event types after which a run does nothing more: it is no one's to hold (engine core). */
+const FINAL = ['RunEnded', 'RunFaulted'] as const;
+
+export interface SqliteLogStoreOptions {
+  /**
+   * This process's name in leases. With it, every append proves, in its own transaction, that
+   * this owner holds the run's lease (ES12), so a process that lost a run can never write to it.
+   * Without it there is no fencing: only for a store one process uses alone (tests, tools).
+   */
+  owner?: string;
+}
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
   const r = schema.safeParse(row);
   if (!r.success) throw new StoreError(`The engine database gave back ${what} in a shape this engine does not write: ${r.error.message}`);
   return r.data;
+}
+
+/** An append by a process that does not hold the run's lease (ES12): it must let go of the run. */
+export class LeaseLost extends StoreError {
+  constructor(
+    readonly runId: string,
+    readonly holder: string | undefined,
+  ) {
+    super(holder === undefined ? `Run ${runId} has no lease, so this engine may not write it.` : `Run ${runId} is held by ${holder}, so this engine may not write it.`);
+    this.name = 'LeaseLost';
+  }
 }
 
 export class SqliteLogStore implements LogStore {
@@ -46,8 +95,13 @@ export class SqliteLogStore implements LogStore {
   private readonly last: Database.Statement;
   private readonly appendAll: (runId: string, events: readonly EngineEvent[]) => void;
 
+  private readonly owner: string | undefined;
+  private readonly leaseOf: Database.Statement;
+
   /** `path`: the engine's database file, or `:memory:` (tests). */
-  constructor(path: string) {
+  constructor(path: string, o: SqliteLogStoreOptions = {}) {
+    this.owner = o.owner;
+    if (this.owner?.length === 0) throw new StoreError('A lease owner is a non-empty name.');
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path);
     try {
@@ -65,6 +119,19 @@ export class SqliteLogStore implements LogStore {
           PRIMARY KEY (run, seq)
         ) WITHOUT ROWID;
       `);
+      this.db.transaction(() => {
+        const { v } = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version');
+        if (v !== '1' && v !== SCHEMA_VERSION) return;
+        this.db.exec(`
+          CREATE TABLE IF NOT EXISTS leases (
+            run   TEXT    PRIMARY KEY,
+            owner TEXT    NOT NULL,
+            until INTEGER NOT NULL,
+            fence INTEGER NOT NULL CHECK (fence > 0)
+          ) WITHOUT ROWID;
+          UPDATE meta SET v = '${SCHEMA_VERSION}' WHERE k = 'schema';
+        `);
+      }).immediate();
       const { v } = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version');
       if (v !== SCHEMA_VERSION) throw new StoreError(`The engine database ${path} has schema ${v}; this engine reads schema ${SCHEMA_VERSION}.`);
     } catch (e) {
@@ -74,8 +141,13 @@ export class SqliteLogStore implements LogStore {
     this.insert = this.db.prepare('INSERT INTO events (run, seq, type, at, body) VALUES (?, ?, ?, ?, ?)');
     this.select = this.db.prepare('SELECT body FROM events WHERE run = ? ORDER BY seq');
     this.last = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events WHERE run = ?');
+    this.leaseOf = this.db.prepare('SELECT run, owner, until, fence FROM leases WHERE run = ?');
     // IMMEDIATE takes the write lock before reading the last seq, so no other writer slips in between
     const tx = this.db.transaction((runId: string, events: readonly EngineEvent[]) => {
+      if (this.owner !== undefined) {
+        const held = this.leaseRow(runId);
+        if (held?.owner !== this.owner) throw new LeaseLost(runId, held?.owner);
+      }
       const { seq: last } = proven(SeqRow, this.last.get(runId), `the last seq of run ${runId}`);
       for (const [i, e] of events.entries())
         if (e.seq !== last + i + 1) throw new StoreError(`Run ${runId}: the next line is seq ${String(last + i + 1)}, not ${String(e.seq)}. Another engine may be writing this run.`);
@@ -96,6 +168,96 @@ export class SqliteLogStore implements LogStore {
     return settle(() => {
       if (events.length) this.appendAll(runId, events);
     });
+  }
+
+  /**
+   * Take the run's lease for `ms` from `now`: when no one holds it, this owner does, or it ran out.
+   * Taking it from another owner raises its fence. One IMMEDIATE transaction, so two processes
+   * that ask at once never both get it.
+   */
+  acquire(runId: string, now: number, ms: number): Promise<LeaseAnswer> {
+    return settle(() => this.leaseTx(runId, now, ms, true));
+  }
+
+  /** Keep the lease for `ms` more, only while this owner still holds it. */
+  renew(runId: string, now: number, ms: number): Promise<LeaseAnswer> {
+    return settle(() => this.leaseTx(runId, now, ms, false));
+  }
+
+  /** Give the lease back (shutdown): it runs out at once, so another process may take it. Only the holder can. */
+  release(runId: string): Promise<boolean> {
+    return settle(() => this.db.prepare('UPDATE leases SET until = 0 WHERE run = ? AND owner = ?').run(runId, this.mustOwn()).changes === 1);
+  }
+
+  /** Who holds the run's lease, if anyone ever did. */
+  holder(runId: string): Promise<Lease | undefined> {
+    return settle(() => this.leaseRow(runId));
+  }
+
+  /** At most `limit` of the run's lines with seq above `after`, in order. Each is parsed JSON, not yet proven. */
+  page(runId: string, after: number, limit: number): Promise<unknown[]> {
+    return settle(() =>
+      this.db
+        .prepare('SELECT body FROM events WHERE run = ? AND seq > ? ORDER BY seq LIMIT ?')
+        .all(runId, after, limit)
+        .map((row): unknown => JSON.parse(proven(BodyRow, row, `a line of run ${runId}`).body)),
+    );
+  }
+
+  /**
+   * One line per run, by id after `after`, at most `limit`: its first line (parsed JSON, not yet
+   * proven: the reader proves it), the type of its last line and its last seq.
+   */
+  heads(after: string, limit: number): Promise<RunHead[]> {
+    return settle(() =>
+      this.db
+        .prepare(
+          `SELECT f.run AS run, f.body AS first, l.type AS lastType, l.seq AS seq
+             FROM events f JOIN events l ON l.run = f.run AND l.seq = (SELECT MAX(seq) FROM events WHERE run = f.run)
+            WHERE f.seq = 1 AND f.run > ? ORDER BY f.run LIMIT ?`,
+        )
+        .all(after, limit)
+        .map((row) => {
+          const h = proven(HeadRow, row, 'a run head');
+          return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, seq: h.seq };
+        }),
+    );
+  }
+
+  /** Runs that have not ended or faulted: the ones some engine must hold. */
+  unfinished(): Promise<string[]> {
+    return settle(() =>
+      this.db
+        .prepare(`SELECT e.run AS run FROM events e WHERE e.seq = (SELECT MAX(seq) FROM events WHERE run = e.run) AND e.type NOT IN (${FINAL.map(() => '?').join(', ')}) ORDER BY e.run`)
+        .all(...FINAL)
+        .map((r) => proven(RunRow, r, 'a run id').run),
+    );
+  }
+
+  private mustOwn(): string {
+    if (this.owner === undefined) throw new StoreError('This store has no lease owner, so it cannot hold leases. Open it with an owner.');
+    return this.owner;
+  }
+
+  private leaseRow(runId: string): Lease | undefined {
+    const row: unknown = this.leaseOf.get(runId);
+    return row === undefined ? undefined : proven(LeaseRow, row, `the lease of run ${runId}`);
+  }
+
+  private leaseTx(runId: string, now: number, ms: number, take: boolean): LeaseAnswer {
+    const owner = this.mustOwn();
+    if (!Number.isSafeInteger(now) || !Number.isSafeInteger(ms) || ms <= 0) throw new StoreError(`A lease needs a whole time and a positive length; got ${String(now)} and ${String(ms)}.`);
+    return this.db
+      .transaction((): LeaseAnswer => {
+        const cur = this.leaseRow(runId);
+        const mine = cur?.owner === owner;
+        const free = cur === undefined || cur.until <= now;
+        if (!mine && !(take && free)) return { held: false, lease: cur };
+        const lease: Lease = { run: runId, owner, until: now + ms, fence: cur === undefined ? 1 : mine ? cur.fence : cur.fence + 1 };
+        this.db.prepare('INSERT INTO leases (run, owner, until, fence) VALUES (?, ?, ?, ?) ON CONFLICT (run) DO UPDATE SET owner = excluded.owner, until = excluded.until, fence = excluded.fence').run(lease.run, lease.owner, lease.until, lease.fence);
+        return { held: true, lease };
+      })
+      .immediate();
   }
 
   /** The runs it holds, by id. */

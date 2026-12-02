@@ -1,0 +1,142 @@
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { TurnCall, TurnEnd } from '@flowbench/engine-node';
+import { SqliteLogStore } from '@flowbench/engine-node';
+import { describe, expect, it } from 'vitest';
+import { REOPEN_LIMIT } from '../src/index.js';
+import { TestClock, agent, clone, command, engine, reported, settled, sh, startBody, tmp, writingRunner } from './support.js';
+
+/** A runner whose turns wait until the test lets them go. */
+function heldRunner(): { runner: (c: TurnCall) => Promise<TurnEnd>; started: Promise<void>; go: () => void } {
+  let started: () => void = () => undefined;
+  let go: () => void = () => undefined;
+  const s = new Promise<void>((r) => (started = r));
+  const g = new Promise<void>((r) => (go = r));
+  const inner = writingRunner();
+  return {
+    runner: async (c) => {
+      started();
+      await g;
+      return inner(c);
+    },
+    started: s,
+    go,
+  };
+}
+
+describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
+  it('a run works only in its own folder: the person\'s clone keeps its branch and has nothing new in it', async () => {
+    const calls: TurnCall[] = [];
+    const e = await engine({ runner: writingRunner(calls) });
+    try {
+      await e.send(command('start', 'run1', startBody(e.clone.base, [agent('write', { brief: { text: 'Read .work/runs/run1/plan.md.', outputs: ['write.md'], checks: [], params: [] } })])));
+      await settled(e, 'run1');
+      const dir = join(e.cfg.dataDir, 'runs', 'run1');
+      expect(readdirSync(dir).sort()).toEqual(['checkout', 'files']);
+      expect(calls[0]?.cwd).toBe(join(dir, 'checkout'));
+      // no absolute path of this machine in the prompt: run files are named from where the agent works
+      expect(calls[0]?.text).toBe('Read ../files/plan.md.');
+      expect(existsSync(join(dir, 'checkout', 'write.md'))).toBe(true);
+      expect(sh(e.clone.dir, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+      expect(sh(e.clone.dir, 'status', '--porcelain').trim()).toBe('');
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('a second engine on the same store cannot act on a run the first holds, and names the holder', async () => {
+    const held = heldRunner();
+    const data = tmp('fb-data-');
+    const c = clone();
+    const clock = new TestClock();
+    const a = await engine({ runner: held.runner, dataDir: data, clone: c, clock });
+    const b = await engine({ dataDir: data, clone: c, clock, cfg: { instance: 'engine-B' } });
+    try {
+      await a.send(command('start', 'run1', startBody(c.base)));
+      await held.started;
+      expect(await b.send(command('stop', 'run1', {}))).toEqual({ status: 503, body: { code: 'unavailable', message: expect.stringContaining('held by another engine (engine-A)') as string, retryable: true, details: { holder: 'engine-A' } } });
+      // a start of a run held elsewhere is refused the same way, never a second RunStarted
+      expect((await b.send(command('start', 'run1', startBody(c.base)))).status).toBe(503);
+      expect((await b.get('/v1/runs/run1/stream')).status).toBe(503);
+      held.go();
+      await settled(a, 'run1');
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+
+  it('an engine that stops gives its runs back, and another takes them over and finishes them (ES3, ES14)', async () => {
+    const held = heldRunner();
+    const data = tmp('fb-data-');
+    const c = clone();
+    const clock = new TestClock();
+    const a = await engine({ runner: held.runner, dataDir: data, clone: c, clock });
+    await a.send(command('start', 'run1', startBody(c.base)));
+    await held.started;
+    await a.close();
+    held.go();
+    const b = await engine({ dataDir: data, clone: c, clock, cfg: { instance: 'engine-B' } });
+    try {
+      await settled(b, 'run1');
+      const list = await b.get('/v1/runs');
+      expect(list.body).toMatchObject({ runs: [{ runId: 'run1', status: 'ended' }] });
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('a crashed engine\'s runs are taken over once its lease runs out, and the old engine can no longer write (ES12–ES14)', async () => {
+    const held = heldRunner();
+    const data = tmp('fb-data-');
+    const c = clone();
+    const clock = new TestClock();
+    const a = await engine({ runner: held.runner, dataDir: data, clone: c, clock });
+    const b = await engine({ dataDir: data, clone: c, clock, cfg: { instance: 'engine-B' } });
+    try {
+      await a.send(command('start', 'run1', startBody(c.base)));
+      await held.started;
+      await b.host.sweep();
+      expect(b.host.holds('run1')).toBe(false);
+      // A goes quiet (no renewals); its lease runs out; B takes the run over
+      clock.t += a.cfg.leaseMs + 1;
+      await b.host.sweep();
+      expect(b.host.holds('run1')).toBe(true);
+      await settled(b, 'run1');
+      // A's turn ends late: its answer cannot be written, and A lets go of the run
+      held.go();
+      await a.host.get('run1')?.settled();
+      await a.host.renew();
+      expect(a.host.holds('run1')).toBe(false);
+      const taken = reported.splice(0).map((r) => r.what);
+      expect(taken).toContain('Run run1 was taken over by engine-B; this engine let go of it');
+      const log = new SqliteLogStore(join(data, 'engine.db'));
+      const types = (await log.load('run1')).map((l) => (l as { type: string }).type);
+      log.close();
+      expect(types.filter((t) => t === 'RunStarted')).toHaveLength(1);
+      expect(types.at(-1)).toBe('RunEnded');
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  });
+
+  it('a start that is refused gives its lease back, so the run can be started again', async () => {
+    const e = await engine();
+    try {
+      expect((await e.send(command('start', 'run1', { ...startBody(e.clone.base), plan: { format: 'nope' } }))).status).toBe(400);
+      expect(e.host.holds('run1')).toBe(false);
+      expect((await e.send(command('start', 'run1', startBody(e.clone.base)))).status).toBe(200);
+      await settled(e, 'run1');
+    } finally {
+      await e.close();
+    }
+  });
+
+  it('refuses commands while it shuts down', async () => {
+    const e = await engine();
+    await e.close();
+    expect(await e.host.command(command('stop', 'run1', {}))).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+    expect(REOPEN_LIMIT.count).toBe(3);
+  });
+});

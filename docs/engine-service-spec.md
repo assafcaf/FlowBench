@@ -1,0 +1,95 @@
+# The engine service (`engine-api/1`) and the Gateway (`gateway/1`)
+
+The engine core (`docs/engine-spec.md`) runs one run in memory against a `LogStore` and `Workers`. This page specifies the **process** that hosts it (`packages/engine-server`) and the **Gateway** in front of it (`packages/gateway`). Rules are numbered `ES…` (engine service) and `GW…` (Gateway); each names the test that proves it (rule R9, D1), as `file` › "test name". A rule marked **Open** is not built yet and names the piece that builds it. Choices nobody else decides are in `docs/assumptions.md` under **P** (process) and **GA** (Gateway). Decisions are ADR-0017 to ADR-0022.
+
+```
+web ─┐                       ┌──────────── engine process (one per data dir) ─────────────┐
+cli ─┼─▶ Gateway ──HTTP────▶ │ HTTP API ─▶ RunHost ─▶ Run (core) ─▶ Workers (engine-node)  │
+mcp ─┘   sign-in, Registry   │   ▲ SSE        │ leases          │ turns ─▶ ACP runner      │
+         module, run owners  │   └────────────┴─ engine.db (events, leases) · commands.db  │
+                             └───────────── <dataDir>/runs/<run>/{files,checkout,wt} ─────┘
+```
+
+## 1. Startup and shutdown (ADR-0017)
+
+| # | Rule | Proven by |
+|---|---|---|
+| ES1 | The process proves its runtime (`checkRuntime`) and its configuration (`engineConfig`, prefix `FLOWBENCH_ENGINE_`) before it opens anything. Any problem is named by variable, never by value. **Open (next PR, with `main.ts`):** printing it and exiting with code 78 (`EX_CONFIG`). | `config.test.ts` › "refuses what is missing, misspelt, out of range or not absolute, by name and never by value" |
+| ES2 | It opens its stores, then takes a lease on every run that has not ended or faulted and that no other live process holds, opens each, and only then listens (`startEngine`). | `host.test.ts` › "an engine that stops gives its runs back, and another takes them over and finishes them" |
+| ES3 | Shutdown stops taking requests, ends every stream, closes every `Run` (workers are told to stop), gives its leases back and closes its stores, in that order (`RunningEngine.close`). Commands that arrive meanwhile are `unavailable`. **Open (next PR, with `main.ts`):** doing it on SIGTERM or SIGINT within `SHUTDOWN_MS` (P5), else exiting with code 70. | `host.test.ts` › "refuses commands while it shuts down", "an engine that stops gives its runs back…" |
+| ES4 | `/livez` answers 200 while the event loop answers. `/readyz` answers 200 only when every check passes: `store` (the last list, renewal or sweep reached the store), `runs` (no run is left closed after REOPEN_LIMIT, ES15), `runner` (the agent runner says it can start an agent). It answers 503 naming the failing checks otherwise. Neither needs a token. | `http.test.ts` › "answers the probes without a token, and names a failing readiness check"; `reopen.test.ts` › "reports a store that fails while listing or renewing…" |
+
+## 2. Configuration
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `FLOWBENCH_ENGINE_DATA_DIR` | Absolute folder the engine owns alone. | required |
+| `FLOWBENCH_ENGINE_HOST` / `_PORT` | Where it listens. | `127.0.0.1` (P1) / `7431` |
+| `FLOWBENCH_ENGINE_TOKEN_FILE` | File holding the service token the Gateway presents (ADR-0021). | required |
+| `FLOWBENCH_ENGINE_SECRETS_DIR` | Folder of secret files, one per secret name (ADR-0020). | `<DATA_DIR>/secrets` |
+| `FLOWBENCH_ENGINE_REPOS` | JSON map, repository name → absolute path of its clone on this machine, until a Repos service exists (P6). | `{}` |
+| `FLOWBENCH_ENGINE_LEASE_MS` | Lease length (ADR-0018). | `30000` (P2) |
+| `FLOWBENCH_ENGINE_TURN_DEADLINE_MS` | Longest an agent turn may take before it is a named failure. | `14400000` (4 h, P3) |
+| `FLOWBENCH_ENGINE_EFFECT_DEADLINE_MS` | Longest any other effect (a script, a git move) may take. | `7200000` (2 h, P12) |
+| `FLOWBENCH_ENGINE_SHUTDOWN_MS` | Time shutdown has before the process exits anyway. | `10000` (P5) |
+| `FLOWBENCH_ENGINE_BASH` / `_PYTHON` | The shell and Python scripts run with. On Windows the shell must be named (Git Bash, P13). | `bash` / found on `PATH` |
+| `FLOWBENCH_ENGINE_INSTANCE` | This process's name in leases. | host name + pid + a random suffix |
+
+## 3. The HTTP API (`engine-api/1.0`, `packages/contracts/src/engine-api.ts`)
+
+Every request except the probes carries `Authorization: Bearer <service token>` and `FlowBench-Contract: engine-api/1.<n>`. A wrong token is 401 with no detail; a contract of another major is 400 `incompatible`, naming what the engine speaks (`welcome`). Bodies are JSON, at most 1 MiB (P4); larger is 413.
+
+| Method and path | Body / answer |
+|---|---|
+| `POST /v1/hello` | `Hello` → `HelloAnswer` |
+| `POST /v1/commands` | `CommandRequest` → `CommandAnswer` (`{runId, seq}`) or a `ServiceError` |
+| `GET /v1/runs?after=&limit=` | `RunPage`: runs by id, each with its status, seq, project, workflow |
+| `GET /v1/runs/<id>/events?after=&limit=` | `EventPage`: events after `after`, at most `limit` (≤ 1000) |
+| `GET /v1/runs/<id>/stream` | Server-sent events, `event: engine`, `id:` its seq, `data:` the stored event as the log holds it, from `Last-Event-ID` (or `?after=`) on |
+
+| # | Rule | Proven by |
+|---|---|---|
+| ES5 | A command names its type from `EngineCommands` (the engine's own list), its run, its actor and an **idempotency key** (required). The body is proven against that command's schema before anything else. | `http.test.ts` › "proves every command at the door: shape, key, body, size, JSON"; `host-commands.test.ts` › "proves each body against its own command, and names what is wrong" |
+| ES6 | Error codes map to HTTP: `invalid` 400, `incompatible` 400, `not_found` 404, `conflict` 409, `refused` 422, `unavailable` 503. The body is always the `ServiceError`. | `http.test.ts` › "maps each error code to its status…"; `contracts/test/engine-api.test.ts` |
+| ES7 | **Idempotency.** The same key with the same request (type, run and body hash) gets the first answer back, whether it was an answer or a refusal, without doing anything again. The same key with a different request is `conflict`. Two identical requests at once share one execution. Keys are kept 7 days (P11). An answer that only says the engine could not do it now (`unavailable`) is not kept, so the same key may try again. **Open (needs the core to record the key on command events):** after a crash between the log append and the answer, the retried key is found in the run's log and answers ok; until then such a retry may be refused by the run's state. | `idempotency.test.ts` |
+| ES8 | A command for a run this process does not hold is `unavailable` (retryable), naming the holder when another process holds it. A run it does not hold yet but may lease is leased and opened for the command; two commands at once share one opening. | `host.test.ts` › "a second engine on the same store cannot act on a run the first holds, and names the holder"; `host-commands.test.ts` › "two commands for a run it does not hold yet share one opening" |
+| ES9 | Every page is bounded: `limit` defaults to 100 and is at most 1000; a larger one is `invalid`, never clamped silently. | `http.test.ts` › "bounds every page…" |
+| ES10 | **The stream** sends every event of the run after the client's last seq, in order, with no gaps, then each new one as it is appended. `id:` is the seq. A comment line every 15 s keeps idle links open (P7). A client that falls more than 1000 events behind is cut off and resumes with `Last-Event-ID`; at most 64 streams per run (P8), the 65th is `unavailable`. Only the process that holds the run serves its stream. | `stream.test.ts` |
+
+## 4. Leases: one writer per run (ADR-0018, finding F11)
+
+| # | Rule | Proven by |
+|---|---|---|
+| ES11 | A process acts on a run only while it holds that run's lease in the store. A lease is taken when no one holds it, when its holder is this process, or when it has expired; taking it from another holder raises its **fence** number. | `engine-node/test/lease.test.ts` › "gives a free run to the first that asks…", "lets another take a lease that ran out, raising the fence…" |
+| ES12 | Every append checks, in the same transaction, that the lease is held by this process. An append without it fails, so a process that lost its lease can never write, even once. | `lease.test.ts` › "refuses an append without the lease, and after losing it, even once"; `host.test.ts` › "a crashed engine's runs are taken over…" |
+| ES13 | The process renews its leases every third of `LEASE_MS`. A renewal that finds another holder closes that `Run` at once and drops it; so does a command whose append finds the lease gone. | `host-commands.test.ts` › "lets go of a run another engine took over when its renewal finds out", "a command after another engine took the run over…" |
+| ES14 | Every `LEASE_MS` the process looks for unfinished runs whose lease has expired and takes them over (a crashed peer). | `host.test.ts` › "a crashed engine's runs are taken over once its lease runs out…" |
+| ES15 | A `Run` that closed itself after a failed append (core, F11) is reopened from its log: lease again, fold, go on. A run that fails to open counts too. At most 3 reopens in 10 minutes (P9); past that the run is left closed and `/readyz` names it. | `reopen.test.ts`; `host-commands.test.ts` › "a write that fails after a worker answered closes the run…" |
+
+## 5. Workers in the process
+
+| # | Rule | Proven by |
+|---|---|---|
+| ES16 | **Run workspace (ADR-0019).** The engine owns `<DATA_DIR>/runs/<run>/`: `files/` holds what the plan calls run files (lists, copies, reports, gathered outputs); `checkout/` is a git worktree of the run's repository on `place.branch`, made from `place.base` before the run starts; `wt/` holds per-instance worktrees. Nothing is written into the person's own working folder, and no absolute path is put into a prompt: a run path is rewritten relative to where the agent works. A run whose repository the engine no longer has fails its next effect, naming the setting. | `engine-node/test/workspace.test.ts`; `host.test.ts` › "a run works only in its own folder…"; `edges.test.ts` › "a run whose repository the engine no longer has…" |
+| ES17 | **Deadlines.** Every effect has one: agent turns `TURN_DEADLINE_MS`, every other effect `EFFECT_DEADLINE_MS` (inside which scripts keep their own timeout and git its own, W9). Reaching it aborts the work and fails the effect naming the deadline, whether or not the worker ever answers. | `guard.test.ts` › "stops a worker that does not answer by its deadline…" |
+| ES18 | **Secrets (ADR-0020, F22).** A secret is read from `SECRETS_DIR/<name>` when a worker uses it, never before, never kept. The file must be a regular file of at most 64 KiB, and on POSIX not readable by group or others; otherwise the effect fails naming the file and the reason. A turn gets the values of the secret params it names for its call only; they are forgotten when it ends. Every value read is replaced by `[secret <name>]` in every progress report, permission, result and error before the engine sees it. | `secrets.test.ts`; `guard.test.ts` |
+| ES19 | **The worker contract (`worker/1.0`, F16).** Everything between the engine and a worker is a message in `packages/contracts/src/worker.ts`: `hello` and `welcome` or `refused`, `perform`, `progress`, `permission` and its `answer`, `steerable` and `steer`, `abort`, `done`, `failed`. `serveWorkers` and `remoteWorkers` carry `Workers` over any message channel, proving every message on arrival. A message that breaks the contract fails the call it names (either side), or is reported when it names none. | `contracts/test/worker.test.ts`; `channel.test.ts` |
+
+## 6. The Gateway (`gateway/1.0`, ADR-0021 and ADR-0022)
+
+**Open: every GW rule is built by the Gateway PR that follows the engine service.**
+
+
+| # | Rule | Proven by |
+|---|---|---|
+| GW1 | Every client (web, CLI, MCP) reaches the services only through the Gateway. The Gateway proves its runtime and configuration (prefix `FLOWBENCH_GATEWAY_`) like the engine, and answers `/livez` and `/readyz` (checks: its store, the engine's `/readyz`, the Registry). | `gateway/test/config.test.ts`, `gateway/test/http.test.ts` |
+| GW2 | **Sign-in.** Every request but the probes and `POST /v1/sign-in` carries a session token. A person signs in with an access token issued to them (`flowbench-gateway token create <person>`); the Gateway keeps only its SHA-256, and answers with a session (random 256-bit id, kept as a hash, expiring after `SESSION_MS`). | `gateway/test/identity.test.ts` |
+| GW3 | The Gateway fills `by` on every command with the signed-in person; a client cannot set it. | `identity.test.ts` › "a client cannot act as someone else" |
+| GW4 | A run belongs to the person who started it. A person sees and acts only on their own runs; another's run is `not_found` (GA1: no project membership exists yet to share by). | `gateway/test/runs.test.ts` |
+| GW5 | **Starting a run** takes the project, version, workflow, place and inputs. The Gateway asks the Registry for `version.plan`; a version that does not compile is refused there. It names the run (a random id), records its owner, and sends `start` to the engine with the client's idempotency key, scoped to the person. | `runs.test.ts` › "start asks the Registry, then the engine" |
+| GW6 | Client idempotency keys are required on every command and scoped by person (`<person>:<key>`), so two people's keys never meet. | `runs.test.ts` › "keys are scoped by person" |
+| GW7 | The run stream is passed through from the engine with the client's `Last-Event-ID`, for runs the person may see. | `gateway/test/stream.test.ts` |
+
+## 7. Failure model
+
+See `docs/failure-modes/engine.md` (process rows) and `docs/failure-modes/gateway.md`.

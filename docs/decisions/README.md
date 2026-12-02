@@ -20,16 +20,21 @@ Each file here records one decision: its context, what was decided, what follows
 | [0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md](0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md) | The engine's local log store is SQLite through better-sqlite3, behind the LogStore contract | Accepted |
 | [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
 | [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
+| [0017-the-engine-process-is-plain-node-http.md](0017-the-engine-process-is-plain-node-http.md) | The engine process serves plain `node:http`, holds its runs under leases, and owns one data folder | Proposed |
+| [0018-one-writer-per-run-by-fenced-leases.md](0018-one-writer-per-run-by-fenced-leases.md) | One writer per run, by fenced leases checked in the append's own transaction | Proposed |
+| [0019-run-files-live-in-a-platform-workspace.md](0019-run-files-live-in-a-platform-workspace.md) | A run works in a folder the engine owns, never in the person's checkout | Proposed |
+| [0020-secrets-are-files-read-on-use.md](0020-secrets-are-files-read-on-use.md) | Secrets are files the engine reads on use, and their values never reach the log | Proposed |
+| [0021-the-engine-answers-only-the-gateway.md](0021-the-engine-answers-only-the-gateway.md) | The engine answers only the Gateway, which signs people in and fills who acts | Proposed |
+| [0022-workers-speak-a-versioned-message-contract.md](0022-workers-speak-a-versioned-message-contract.md) | Workers speak `worker/1`, a versioned message contract any channel can carry | Proposed |
 
 ## Decisions to write next
 
 The independent design review (PR #85, gap G7) found decisions the code already makes that have no ADR yet. Each one is written by the piece that owns it:
 
 - How the engine reads that an agent asks the person (assumption E3).
-- Where a run's files live, and how a nested workflow's item reaches its agent.
+- How a nested workflow's item reaches its agent. (Where a run's files live: ADR-0019.)
 - Abandon, Restart and Continue: what each does to a run and its log.
 - Messages to an agent while it works.
-- The worker contract: what a worker may do, and how it answers.
 - Identity: run, step, copy and attempt ids.
 - How the Registry handles two writers of one workflow.
 - What `join: first` does to the work still running.

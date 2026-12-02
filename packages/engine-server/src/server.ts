@@ -1,0 +1,150 @@
+/**
+ * The engine process, put together (docs/engine-service-spec.md §1): its stores in its own data
+ * folder, the runs it leases, its workers, its HTTP API and stream, its timers. `main.ts` calls
+ * this with the real machine; tests call it with stand-ins for the agent runner and the clock.
+ *
+ * Order at start (ES2): stores open, unfinished runs are leased and opened, and only then does it
+ * listen. Order at shutdown (ES3): stop listening, end streams, close runs, give back leases,
+ * close stores.
+ */
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { fail, ok, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
+import type { Workers } from '@flowbench/engine';
+import { SqliteLogStore, makeRunPlace, nodeWorkers, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
+import type { EngineConfig } from './config.js';
+import { CallSecrets, guarded } from './guard.js';
+import { RunHost, type Clock } from './host.js';
+import { engineApi } from './http.js';
+import { secretsIn } from './secrets.js';
+import { StreamHub } from './stream.js';
+
+export interface EngineDeps {
+  /** Runs agent turns. It reads the secret values of its call from `calls`. */
+  runner: (calls: CallSecrets) => TurnRunner;
+  /** Whether the runner can start an agent now (the `runner` readiness check). */
+  runnerReady: () => Promise<Probe>;
+  /** The service token the Gateway presents, already read from its file. */
+  token: string;
+  tools: MachineTools;
+  clock: Clock;
+  /** Runs `f` every `ms` until the returned stop is called: `setInterval` in `main.ts`, by hand in tests (R7, R8). */
+  every: Every;
+  /** Whether file permission bits protect secrets here (not on Windows). */
+  posix: boolean;
+  report: (what: string, error: unknown) => void;
+}
+
+/** A repeating timer: runs `f` every `ms`; the answer stops it. */
+export type Every = (ms: number, f: () => void) => () => void;
+
+export interface RunningEngine {
+  /** Where it listens, `http://host:port`. */
+  url: string;
+  host: RunHost;
+  /** ES3: shut down in order; resolves when everything is closed. */
+  close(): Promise<void>;
+}
+
+const HOUR = 60 * 60 * 1000;
+
+export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
+  const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance });
+  const commands = new CommandStore(join(cfg.dataDir, 'commands.db'));
+  const calls = new CallSecrets();
+  const runner = d.runner(calls);
+  const secrets = secretsIn(cfg.secretsDir, d.posix);
+
+  /** The workers of one run: its own folder is made (or found again) before its first effect, in the place the run is pinned to. */
+  const workersFor = (runId: string): Workers => {
+    let ready: Promise<Workers> | undefined;
+    const get = (pin: RunPin): Promise<Workers> =>
+      (ready ??= (async () => {
+        const clone = cfg.repos[pin.repo];
+        if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". Add it to FLOWBENCH_ENGINE_REPOS.`);
+        const place = await makeRunPlace(clone, join(cfg.dataDir, 'runs', runId), runId, { base: pin.base, branch: pin.branch });
+        return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
+      })());
+    return {
+      perform: async (e, ctx) => {
+        let w: Workers;
+        try {
+          w = await get(ctx.pinned.place);
+        } catch (err) {
+          // a place that could not be made is tried again by the next effect, never kept as a failure
+          ready = undefined;
+          throw err;
+        }
+        return w.perform(e, ctx);
+      },
+    };
+  };
+
+  const hub = new StreamHub((id, after, limit) => store.page(id, after, limit), d.report);
+  const host = new RunHost({
+    store,
+    workers: workersFor,
+    clock: d.clock,
+    leaseMs: cfg.leaseMs,
+    report: d.report,
+    onEvents: (id, evs) => {
+      hub.publish(id, evs);
+    },
+    admit: (start) => (cfg.repos[start.place.repo] === undefined ? fail('refused', `This engine has no clone of the repository "${start.place.repo}". Add it to FLOWBENCH_ENGINE_REPOS, then start the run again.`) : ok(undefined)),
+  });
+  const idempotent = new Idempotent(commands, () => d.clock.ms());
+  commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
+  await host.sweep();
+
+  const server: Server = createServer(engineApi({ host, hub, idempotent, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(cfg.port, cfg.host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const url = urlOf(server.address());
+
+  const tick = (f: () => Promise<void>, ms: number): (() => void) =>
+    d.every(ms, () => {
+      f().catch((e: unknown) => {
+        d.report('A timer of the engine failed', e);
+      });
+    });
+  const timers = [
+    tick(() => host.renew(), Math.max(1, Math.floor(cfg.leaseMs / 3))),
+    tick(() => host.sweep(), cfg.leaseMs),
+    tick(() => {
+      commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
+      return Promise.resolve();
+    }, HOUR),
+  ];
+
+  let closing: Promise<void> | undefined;
+  return {
+    url,
+    host,
+    close: () =>
+      (closing ??= (async () => {
+        for (const stop of timers) stop();
+        const stopped = new Promise<void>((resolve) => server.close(() => {
+          resolve();
+        }));
+        hub.close();
+        server.closeAllConnections();
+        await stopped;
+        await host.close();
+        commands.close();
+        store.close();
+      })()),
+  };
+}
+
+/** Where a server listens, as a URL; a server bound to a pipe or not listening has none. */
+export function urlOf(address: AddressInfo | string | null): string {
+  if (address === null || typeof address === 'string') throw new Error('The engine is not listening on a TCP port.');
+  return `http://${address.family === 'IPv6' ? `[${address.address}]` : address.address}:${String(address.port)}`;
+}

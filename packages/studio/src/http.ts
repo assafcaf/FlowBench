@@ -11,7 +11,7 @@
  *   POST /__flowbench/claude/permission  body {id, optionId | null}  answers a `permission` event
  *   *    /__flowbench/claude/mcp/<token>  the flowbench tools for the running turn (MCP over HTTP)
  *   GET/PUT/POST /__flowbench/claude/chats…  saved chats (chats.ts)
- *   GET/POST /__flowbench/claude/runs…  workflow runs from the app (runs/routes.ts)
+ *   GET/POST /__flowbench/claude/runs…  repositories and the Run dialog's launch (runs/routes.ts)
  *   GET/PUT  /__flowbench/claude/catalog  every project's workflows, for MCP search (find.ts)
  *   POST     /__flowbench/claude/find     the agent's rerank of a workflow search (find.ts)
  *
@@ -58,11 +58,11 @@ export interface HandlerOptions {
   /** For tests: replaces runTurn / probeAgent. */
   run?: (req: TurnRequest, o: TurnOptions) => Promise<void>;
   probe?: typeof probeAgent;
-  /** Workflow runs; default records in the repository's .flowbench/runs, fb.sh through bash. */
+  /** The folders runs start in and the launch's preflight; default FLOWBENCH_READ_DIRS, fb.sh through bash. */
   runs?: RunManager;
   /** "Run this workflow" (design-2 §1.3); default one over `runs`. */
   launcher?: Launcher;
-  /** The new engine's start through the Gateway (docs/cutover-spec.md); unset: the old orchestrator starts runs. */
+  /** The engine's start through the Gateway (docs/cutover-spec.md); unset: no run can start, and the Run dialog says so. */
   start?: EngineStart;
   /** Add a repo from the Run dialog; default the computer's folder picker and config.json. */
   repos?: Repos;
@@ -161,7 +161,6 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
   const runs =
     opts.runs ??
     createRunManager({
-      root: REPO_DIR,
       readDirs,
       recents: config,
       repos: config,

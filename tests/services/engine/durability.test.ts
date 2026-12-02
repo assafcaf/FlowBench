@@ -1,0 +1,130 @@
+/**
+ * Durability and exactly-once (guarantees 4 and 5): a crash at any event, or a failing log write,
+ * loses nothing that happened and repeats no effect that finished. A crashed run that resumes must
+ * reach the same outcome as the run without the crash, when the world answers the same way.
+ */
+import { describe, expect, it } from 'vitest';
+import { checkRun, explain, outcomeOf, type Effect, type EffectResult, type LogEvent } from '@flowbench/testkit';
+import { makeRun, missing } from '../sut.js';
+import { hold, type Held } from '../support/harness.js';
+import { scenario, type Compiled } from '../support/plans.js';
+
+/** A world that answers by what is asked, never by chance or order: the same run every time. */
+function same(e: Effect): EffectResult | undefined {
+  switch (e.kind) {
+    case 'list':
+      return { kind: 'list', lines: ['- one', '- two', '- three'] };
+    case 'turn':
+      return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries((e.outputs ?? []).map((p) => [p, `h:${p}`])), tokens: { input: 10, output: 2 } };
+    case 'snapshot':
+      return { kind: 'snapshot', hashes: Object.fromEntries((e.paths ?? []).map((p) => [p, null])) };
+    case 'check':
+      return { kind: 'check', passed: true, output: 'ok' };
+    case 'script':
+      return { kind: 'script', passed: true, output: 'ok' };
+    case 'integrate':
+      return { kind: 'integrate', ok: true };
+    default:
+      return undefined;
+  }
+}
+
+/** Run to the end, approving every gate; crash when the log reaches `crashAt` events. */
+async function toEnd(c: Compiled, crashAt?: number): Promise<{ h: Held; crashed: boolean }> {
+  const h = await hold(makeRun!, c, { override: same });
+  let crashed = false;
+  for (let i = 0; i < 2000 && h.open().ended === undefined; i++) {
+    if (crashAt !== undefined && !crashed && h.events().length >= crashAt) {
+      crashed = true;
+      await h.crash();
+      continue;
+    }
+    const o = h.open();
+    if (o.items.length) {
+      const q = o.items[0]!;
+      await h.run.answer({ item: q.item, answer: q.kind === 'gate' ? 'approve' : 'Yes.' });
+      await h.settle();
+      continue;
+    }
+    if (!h.world.step(([...p]) => p.sort((a, b) => a.id.localeCompare(b.id))[0])) break;
+    await h.settle();
+  }
+  return { h, crashed };
+}
+
+const effectsDone = (events: readonly LogEvent[], kind: string) => {
+  const asked = new Map(events.filter((e) => e.type === 'EffectRequested').map((e) => [e.id as string, e.input as Effect]));
+  return events.filter((e) => e.type === 'EffectDone' && asked.get(e.id as string)?.kind === kind).map((e) => asked.get(e.id as string)!);
+};
+
+describe.skipIf(!makeRun)(`durability${makeRun ? '' : ` (${missing('@flowbench/engine')})`}`, () => {
+  for (const name of ['mini', 'copies', 'feature-lab-v8'] as const)
+    it(`${name}: a crash at any event reaches the same outcome, with no finished effect done twice`, async () => {
+      const c = scenario(name);
+      const plain = await toEnd(c);
+      expect(plain.h.open().ended, 'the plain run ends').toBe('success');
+      const want = outcomeOf(plain.h.events());
+      const n = plain.h.events().length;
+      const step = Math.max(1, Math.floor(n / Number(process.env.FB_CRASH_POINTS ?? 25)));
+      for (let at = 2; at < n; at += step) {
+        const { h, crashed } = await toEnd(c, at);
+        const where = `${name}, crash at event ${at}`;
+        if (!crashed) continue; // the run ended before the log reached this point
+        const r = checkRun({ events: h.events(), plan: c.plan, definition: c.file });
+        expect(r.violations, `${where}:\n${explain(r.violations)}`).toEqual([]);
+        expect(outcomeOf(h.events()), where).toEqual(want);
+        // a merge or a save that finished is never done again after the crash
+        for (const kind of ['integrate', 'save', 'gather'] as const) {
+          const done = effectsDone(h.events(), kind).map((e) => `${e.inst}|${JSON.stringify(e)}`);
+          expect(new Set(done).size, `${where}: ${kind} done twice`).toBe(done.length);
+        }
+      }
+    });
+
+  it('a crash while a person’s answer is being written keeps the answer, or none, never half', async () => {
+    const c = scenario('mini');
+    const h = await hold(makeRun!, c, { override: same });
+    await h.work((x) => x.open().items.length > 0);
+    const [q] = h.open().items;
+    h.log.failAt = h.events().length + 1;
+    await h.run.answer({ item: q!.item, answer: 'approve' }).catch(() => undefined);
+    h.log.failAt = undefined;
+    await h.crash();
+    const answered = h.events().filter((e) => e.type === 'Answered');
+    // the write failed: the question is still open and can be answered again
+    expect(answered).toHaveLength(0);
+    expect(h.open().items.map((x) => x.item)).toContain(q!.item);
+    await h.run.answer({ item: q!.item, answer: 'approve' });
+    await h.settle();
+    expect(h.events().filter((e) => e.type === 'Answered')).toHaveLength(1);
+  });
+
+  it('a Stop during work keeps finished work and redoes only what was interrupted (S05)', async () => {
+    const c = scenario('copies');
+    const h = await hold(makeRun!, c, { override: same });
+    // let some work finish, then stop while more is in flight
+    for (let i = 0; i < 12; i++) {
+      h.world.step();
+      await h.settle();
+    }
+    const doneBefore = new Set(h.events().filter((e) => e.type === 'InstanceDone').map((e) => e.inst as string));
+    await h.run.stop();
+    await h.settle();
+    const n = h.events().length;
+    // what was in flight answers late: nothing is recorded
+    while (h.world.step()) await h.settle();
+    expect(h.events().slice(n).filter((e) => e.type === 'EffectDone')).toEqual([]);
+    await h.run.resume();
+    await h.settle();
+    for (let i = 0; i < 2000 && !h.open().ended; i++) {
+      const o = h.open();
+      if (o.items.length) await h.run.answer({ item: o.items[0]!.item, answer: o.items[0]!.kind === 'gate' ? 'approve' : 'Yes.' });
+      else if (!h.world.step()) break;
+      await h.settle();
+    }
+    expect(h.open().ended).toBe('success');
+    const afterResume = h.events().slice(n);
+    for (const inst of doneBefore) expect(afterResume.some((e) => e.type === 'InstanceReady' && e.inst === inst), `${inst} was done before Stop and ran again`).toBe(false);
+    expect(checkRun({ events: h.events(), plan: c.plan, definition: c.file }).violations).toEqual([]);
+  });
+});

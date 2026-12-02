@@ -73,7 +73,7 @@ export function checkRun(input: OracleInput): OracleReport {
   const scopeWf = new Map<string, string>();
   const effects = new Map<string, { input: Record<string, unknown>; inst?: string; done?: boolean; abandoned?: boolean; seq: number }>();
   const inFlight = new Set<string>();
-  const items = new Map<string, { inst: string; kind: string; answers: string[]; commentOn: string[]; answered?: string }>();
+  const items = new Map<string, { inst: string; kind: string; answers: string[]; commentOn: string[]; answered?: string; expired?: boolean }>();
   /** Port each gate/check instance took last: an answer, or a check's verdict. */
   const taken = new Map<string, string>();
   /** What may explain the next new attempt / a resumed session / work after a halt, per instance. */
@@ -84,6 +84,22 @@ export function checkRun(input: OracleInput): OracleReport {
   const jumpedTo = new Set<string>();
   /** Bumps when an instance does new work, so saving or merging it again is not a repeat. */
   const epoch = new Map<string, number>();
+  const loopFrom = new Map<string, string>();
+  const expire = (inst: string) => {
+    for (const it of items.values()) if (it.inst === inst && it.answered === undefined) it.expired = true;
+  };
+  /** Whether an item or copy belongs to a `join: first` group. */
+  const joinFirst = (inst: string): boolean => {
+    const p = parseInstId(inst);
+    const owner = p?.n !== undefined ? ownerId(inst) : (() => {
+      // an instance inside a copy: the copy's block
+      const segs = p?.scope.split('/') ?? [];
+      const last = segs.length > 1 ? /^(.+)#[0-9]+$/.exec(segs[segs.length - 1]!) : null;
+      return last ? `${segs.slice(0, -1).join('/')}:${last[1]}` : undefined;
+    })();
+    const st = owner ? stepOf(owner) : undefined;
+    return (st?.kind === 'agent' && !!st.items?.first) || (st?.kind === 'workflow' && !!st.copies?.first);
+  };
   const release = (inst: string) => {
     for (const g of holders.values()) g.delete(inst);
   };
@@ -176,6 +192,8 @@ export function checkRun(input: OracleInput): OracleReport {
             if (st && st.kind === 'workflow' && st.workflow !== wf) bad('fidelity', seq, `scope ${scope} runs ${wf}; its block names ${st.workflow}`);
           }
         } else if (scope !== rootScope) bad('identity', seq, `a second root scope ${scope}`);
+        // a scope that runs again starts its loops' counts again
+        if (scopeWf.has(scope)) for (const k of [...loops.keys()]) if (k.startsWith(`${scope}|`)) loops.delete(k);
         scopeWf.set(scope, wf);
         break;
       }
@@ -247,9 +265,10 @@ export function checkRun(input: OracleInput): OracleReport {
           const s = statuses.get(target) ?? 'pending';
           if (s === 'halted') bad('no-invention', seq, `${target} is halted, yet ${kind} was started for it without Retry`);
           if (s === 'done' || s === 'skipped' || s === 'pending') bad('honest-status', seq, `${kind} started for ${target} while it is ${s}`);
-          if (s === 'ready' || s === 'waiting-person') setStatus(target, 'working', seq, 'any');
           if (s === 'waiting-slot') bad('limits', seq, `${target} works while it waits for a slot`);
         }
+        // any effect for a ready instance puts it to work (spec §3: ready ──EffectRequested──▶ working)
+        if (target && (statuses.get(target) === 'ready' || (statuses.get(target) === 'waiting-person' && WORKING_KINDS.has(kind)))) statuses.set(target, 'working');
         if (target && kind === 'turn') {
           const step = stepOf(target);
           if (step && step.kind !== 'agent' && step.kind !== 'workflow') bad('fidelity', seq, `an agent turn for ${target}, a ${step.kind} step`);
@@ -334,7 +353,8 @@ export function checkRun(input: OracleInput): OracleReport {
           bad('honest-status', seq, `an answer to ${item}, which nobody asked`);
           break;
         }
-        if (it.answered !== undefined) bad('exactly-once', seq, `${item} answered twice`);
+        if (it.expired) bad('honest-status', seq, `${item} was answered after its step no longer needed it (it should have been refused)`);
+        else if (it.answered !== undefined) bad('exactly-once', seq, `${item} answered twice`);
         if (it.kind === 'gate' && !it.answers.includes(e.answer as string)) bad('fidelity', seq, `"${String(e.answer)}" is not an answer of gate ${it.inst}`);
         if (it.commentOn.includes(e.answer as string) && !(typeof e.comment === 'string' && e.comment.trim())) bad('fidelity', seq, `"${String(e.answer)}" needs a comment, none given`);
         it.answered = e.answer as string;
@@ -347,24 +367,32 @@ export function checkRun(input: OracleInput): OracleReport {
         if (inst) {
           setStatus(inst, 'done', seq, ['ready', 'working', 'waiting-person', 'waiting-slot']);
           release(inst);
+          expire(inst);
           epoch.set(inst, (epoch.get(inst) ?? 0) + 1);
         }
         break;
       case 'StepSkipped':
         if (inst) {
-          // only the person moves what waits on them (I9); join-first may drop what never started
-          if (statuses.get(inst) === 'waiting-person' || statuses.get(inst) === 'halted') bad('no-invention', seq, `${inst} waited on the person (${statuses.get(inst)}) and was skipped without them`);
+          // only the person moves what waits on them (I9), except a join-first block that no longer
+          // needs it; its questions then expire (I11)
+          const was = statuses.get(inst);
+          if ((was === 'waiting-person' || was === 'halted') && !joinFirst(inst)) bad('no-invention', seq, `${inst} waited on the person (${was}) and was skipped without them`);
           setStatus(inst, 'skipped', seq, ['pending', 'skipped', 'ready', 'waiting-slot', 'waiting-person', 'halted']);
           release(inst);
+          expire(inst);
         }
         break;
       case 'LoopWentBack': {
         const key = e.loop as string;
         const l = loops.get(key) ?? { count: 0, granted: 0 };
+        if (typeof e.from === 'string') loopFrom.set(key, e.from);
         l.count++;
         if ((e.count as number) !== l.count) bad('honest-status', seq, `loop ${key} says try ${String(e.count)}, it is the ${l.count}th time back`);
         if (l.count > (e.max as number)) bad('fidelity', seq, `loop ${key} went back ${l.count} times; it may go ${String(e.max)}`);
         loops.set(key, l);
+        // every other loop sent from a step this one resets starts its count again
+        const reset = new Set([...(e.resets as string[]), e.to as string]);
+        for (const [k, from] of loopFrom) if (k !== key && reset.has(from)) loops.delete(k);
         for (const r of [...(e.resets as string[]), e.to as string]) {
           if (!INST_RE.test(r)) {
             bad('identity', seq, `loop ${key} resets "${r}", not an instance id`);
@@ -383,9 +411,6 @@ export function checkRun(input: OracleInput): OracleReport {
         }
         break;
       }
-      case 'LoopReset':
-        loops.delete(e.loop as string);
-        break;
       case 'Jumped':
         for (const s of e.skipped as string[]) statuses.set(s, 'skipped');
         jumpedTo.add(e.to as string);
@@ -469,7 +494,7 @@ export function checkRun(input: OracleInput): OracleReport {
     }
   }
 
-  const open = { inFlight: inFlight.size, asked: [...items.values()].filter((x) => x.answered === undefined).length, halted: [...statuses.values()].filter((x) => x === 'halted').length };
+  const open = { inFlight: inFlight.size, asked: [...items.values()].filter((x) => x.answered === undefined && !x.expired).length, halted: [...statuses.values()].filter((x) => x === 'halted').length };
   return { violations: v, statuses, attempts, open, ...(ended !== undefined ? { ended } : {}) };
 }
 
@@ -504,12 +529,21 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
   const loops: Record<string, number> = {};
   const answers: Record<string, string> = {};
   let ended: string | undefined;
+  // item ids are positions in the log, so a crashed twin names them differently: key by instance
+  const itemInst = new Map<string, string>();
+  const nth = new Map<string, number>();
   for (const raw of events) {
     const e = raw as Ev;
+    if (e.type === 'AskedPerson') itemInst.set(e.item as string, e.inst as string);
     if (e.type === 'InstanceDone') done.add(e.inst as string);
     if (e.type === 'StepSkipped') skipped.add(e.inst as string);
     if (e.type === 'LoopWentBack') loops[e.loop as string] = (loops[e.loop as string] ?? 0) + 1;
-    if (e.type === 'Answered') answers[e.item as string] = e.answer as string;
+    if (e.type === 'Answered') {
+      const inst = itemInst.get(e.item as string) ?? (e.item as string);
+      const k = (nth.get(inst) ?? 0) + 1;
+      nth.set(inst, k);
+      answers[`${inst} #${k}`] = e.answer as string;
+    }
     if (e.type === 'RunEnded') ended = e.result as string;
   }
   return { ...(ended !== undefined ? { ended } : {}), done: [...done].sort(), skipped: [...skipped].sort(), loops, answers };

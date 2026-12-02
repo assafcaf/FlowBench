@@ -22,11 +22,12 @@ export const EVENT_SHAPES: Record<string, Record<string, Field>> = {
   EffectRequested: { id: 'string', inst: 'string?', input: 'object' },
   EffectDone: { id: 'string', result: 'object' },
   EffectFailed: { id: 'string', error: 'string' },
+  EffectProgress: { id: 'string', progress: 'object' },
+  Messaged: { inst: 'string', text: 'string', by: 'string?' },
   AskedPerson: { item: 'string', inst: 'string', kind: 'string', question: 'string', answers: 'array', commentOn: 'array', show: 'array', cause: 'string?' },
   Answered: { item: 'string', answer: 'string', comment: 'string?', by: 'string?' },
   InstanceDone: { inst: 'string', branch: 'string?' },
-  LoopWentBack: { loop: 'string', count: 'number', max: 'number', to: 'string', resets: 'array', feedback: 'string?' },
-  LoopReset: { loop: 'string' },
+  LoopWentBack: { loop: 'string', count: 'number', max: 'number', from: 'string', to: 'string', resets: 'array', feedback: 'string?' },
   Jumped: { from: 'string', to: 'string', skipped: 'array' },
   Halted: { inst: 'string', why: 'string', loop: 'string?', redo: 'string?' },
   RetryPressed: { inst: 'string', note: 'string?' },
@@ -66,6 +67,12 @@ export function shapeProblems(e: unknown): string[] {
     const kind = (ev.result as { kind?: unknown })?.kind;
     if (!EFFECT_KINDS.includes(kind as never)) out.push(`EffectDone #${ev.seq}: unknown result kind ${String(kind)}`);
   }
-  if (ev.type === 'AskedPerson' && ev.kind !== 'gate' && ev.kind !== 'question') out.push(`AskedPerson #${ev.seq}: kind is ${String(ev.kind)}`);
+  if (ev.type === 'AskedPerson' && ev.kind !== 'gate' && ev.kind !== 'question' && ev.kind !== 'permission') out.push(`AskedPerson #${ev.seq}: kind is ${String(ev.kind)}`);
+  if (ev.type === 'EffectProgress') {
+    const kind = (ev.progress as { kind?: unknown })?.kind;
+    if (!PROGRESS_KINDS.includes(kind as never)) out.push(`EffectProgress #${ev.seq}: unknown progress kind ${String(kind)}`);
+  }
   return out;
 }
+
+export const PROGRESS_KINDS = ['session', 'text', 'tool', 'usage', 'plan', 'permission', 'notice'] as const;

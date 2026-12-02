@@ -98,7 +98,7 @@ function clean(): B[] {
     { type: 'InstanceReady', inst: 'main:ok', attempt: 1 },
     { type: 'AskedPerson', item: 'q1', inst: 'main:ok', kind: 'gate', question: 'Keep it?', answers: ['approve', 'reject'], commentOn: ['reject'], show: [] },
     { type: 'Answered', item: 'q1', answer: 'reject', comment: 'Shorter, please.', by: 'web' },
-    { type: 'LoopWentBack', loop: 'main|main.c5', count: 1, max: 1, to: 'main:write', resets: ['main:write', 'main:many', 'main:ok'], feedback: 'Shorter, please.' },
+    { type: 'LoopWentBack', loop: 'main|main.c5', count: 1, max: 1, from: 'main:ok', to: 'main:write', resets: ['main:write', 'main:many', 'main:ok'], feedback: 'Shorter, please.' },
     { type: 'InstanceReady', inst: 'main:write', attempt: 2 },
     ...turn('e6', 'main:write', 'writer', 'write'),
     { type: 'InstanceDone', inst: 'main:write' },
@@ -205,6 +205,10 @@ describe('oracle', () => {
       const i = at(b, (x) => x.type === 'Answered' && x.item === 'q2');
       return [...b.slice(0, i + 1), b[i]!, ...b.slice(i + 1)];
     }],
+    ['an answer taken for a question its step no longer needs', 'honest-status', (b) => {
+      const i = at(b, (x) => x.type === 'InstanceDone' && x.inst === 'main:write');
+      return [...b.slice(0, i), { type: 'AskedPerson', item: 'qx', inst: 'main:write', kind: 'question', question: 'Which?', answers: [], commentOn: [], show: [] }, b[i]!, { type: 'Answered', item: 'qx', answer: 'Late.' }, ...b.slice(i + 1)];
+    }],
     ['done from pending (a step that never started)', 'honest-status', (b) => [...b.slice(0, 3), { type: 'InstanceDone', inst: 'main:ok' }, ...b.slice(3)]],
     ['Retry on a step that is not halted', 'honest-status', (b) => [...b.slice(0, 5), { type: 'RetryPressed', inst: 'main:write' }, ...b.slice(5)]],
     ['an answer to something nobody asked', 'honest-status', (b) => [...b.slice(0, 5), { type: 'Answered', item: 'nope', answer: 'yes' }, ...b.slice(5)]],
@@ -251,7 +255,7 @@ describe('oracle', () => {
       { type: 'Answered', item: 'q2', answer: 'reject', comment: 'Still too long.' },
       { type: 'Halted', inst: 'main:ok', why: 'Sent back once; no tries left.', loop: 'main|main.c5' },
       { type: 'RetryPressed', inst: 'main:ok', note: 'One more.' },
-      { type: 'LoopWentBack', loop: 'main|main.c5', count: 1, max: 1, to: 'main:write', resets: ['main:write', 'main:many', 'main:ok'], feedback: 'One more.' },
+      { type: 'LoopWentBack', loop: 'main|main.c5', count: 1, max: 1, from: 'main:ok', to: 'main:write', resets: ['main:write', 'main:many', 'main:ok'], feedback: 'One more.' },
     ];
     const r = check([...b.slice(0, i), ...more]);
     expect(r.violations, explain(r.violations)).toEqual([]);

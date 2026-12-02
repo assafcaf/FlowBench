@@ -1,0 +1,15 @@
+# Engineering standard TS4: updates come as reviewed PRs, one dependency at a time, never as a
+# silent range. A PR that bumps a pinned dependency also updates its row in docs/stack.md (TS2);
+# `npm run check:standard` fails until it does.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    versioning-strategy: increase
+    open-pull-requests-limit: 5
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

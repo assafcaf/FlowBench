@@ -65,6 +65,7 @@
               "max": 2,
               "first": false
             },
+            "own": ".work/runs/{run}/copies/{copy}/topics.md",
             "max": 2,
             "first": false,
             "gather": [
@@ -158,7 +159,7 @@
           "worktree": false,
           "commit": false,
           "brief": {
-            "text": "Write a short note about your topic.\n\nReads:\n- topics (topics: one line per topic: `- <topic>`): `.work/runs/{run}/topics.md`\n\nWrites:\n- note (note: a short note on one topic): `.work/runs/{run}/copies/{copy}/note.md`",
+            "text": "Write a short note about your topic.\n\nReads:\n- topics (topics: one line per topic: `- <topic>`): `.work/runs/{run}/copies/{copy}/topics.md`\n\nWrites:\n- note (note: a short note on one topic): `.work/runs/{run}/copies/{copy}/note.md`",
             "outputs": [
               ".work/runs/{run}/copies/{copy}/note.md"
             ],

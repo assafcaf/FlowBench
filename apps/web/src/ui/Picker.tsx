@@ -54,7 +54,7 @@ const fitRank = (o: PickOption) => (o.current ? 0 : o.fits === true ? 1 : o.fits
 /** Options for a request, grouped by scope, filtered by `q` (prefix matches first). */
 export function pickOptions(doc: WorkflowFile, wfId: string, req: Pick<PickerRequest, 'kind' | 'exclude' | 'steps'>, q = '', at?: Slug): PickOption[] {
   const ex = new Set(req.exclude ?? []);
-  let opts: PickOption[] = [];
+  let opts: PickOption[];
   if (isEntityKind(req.kind)) {
     const icon = { entity: req.kind };
     opts = entitiesOf(doc, req.kind).map((e) => ({ value: e.name, label: e.name, blurb: entityBlurb(e), group: 'Library', icon, chosen: ex.has(e.name) }));

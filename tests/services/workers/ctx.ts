@@ -3,13 +3,21 @@
  * Progress), recording what the worker reports; and `perform`, which hands a worker an effect and
  * proves its answer against the contract (checkResult: right shape, same kind) before a test reads it.
  */
-import { checkResult, type EffectInput, type EffectResult, type Progress } from '@flowbench/contracts';
+import { checkResult, type EffectInput, type EffectResult, type Progress, type RunPlace } from '@flowbench/contracts';
 
 type PermissionAsk = Omit<Extract<Progress, { kind: 'permission' }>, 'kind' | 'item'>;
+
+/** What a run is pinned to (RunStarted, finding F3): the worker proves it serves this before it acts. */
+export interface Pinned {
+  harness: string;
+  place: RunPlace;
+}
 
 export interface Ctx {
   runId: string;
   id: string;
+  /** Absent: the binding pins the work to the place it made the worker for (the usual case). */
+  pinned?: Pinned;
   signal: AbortSignal;
   progress(p: Exclude<Progress, { kind: 'permission' }>): void;
   permission(p: PermissionAsk): Promise<string | undefined>;
@@ -32,7 +40,7 @@ export interface Worker {
 }
 
 let n = 0;
-export function recorder(o: { choose?: (options: PermissionAsk['options']) => string | undefined } = {}): Recorded {
+export function recorder(o: { choose?: (options: PermissionAsk['options']) => string | undefined; pinned?: Pinned } = {}): Recorded {
   const ac = new AbortController();
   const progress: Recorded['progress'] = [];
   const permissions: Recorded['permissions'] = [];
@@ -43,6 +51,7 @@ export function recorder(o: { choose?: (options: PermissionAsk['options']) => st
     ctx: {
       runId: 'run-w',
       id: `e${String(++n)}`,
+      ...(o.pinned ? { pinned: o.pinned } : {}),
       signal: ac.signal,
       progress: (p) => {
         progress.push(p);

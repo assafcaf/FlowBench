@@ -1,5 +1,5 @@
 /** Hold one engine run in a test: start it, answer its effects one by one, look at its log. */
-import { CALM, MemLog, World, openOf, rng, settle as settleRun, type Effect, type EffectResult, type EngineRun, type LogEvent, type MakeRun, type Trouble } from '@flowbench/testkit';
+import { CALM, MemLog, World, openOf, pinFor, rng, settle as settleRun, type Effect, type EffectResult, type EngineRun, type LogEvent, type MakeRun, type Trouble } from '@flowbench/testkit';
 import type { RunPlanContract } from '@flowbench/contracts';
 import { ofType, paramsOf, type Compiled } from './plans.js';
 
@@ -49,7 +49,8 @@ export async function hold(makeRun: MakeRun, c: Compiled, o: { seed?: number; tr
   };
   await h.run.open();
   if (o.start !== false) {
-    await h.run.start({ plan: o.plan ?? c.plan, versionHash: 'hash-1', version: 1, workflow: c.workflow, inputs: { request: 'Do the thing.' }, params: paramsOf(c.plan) });
+    const plan = o.plan ?? c.plan;
+    await h.run.start({ plan, ...pinFor(plan), versionHash: 'hash-1', version: 1, workflow: c.workflow, inputs: { request: 'Do the thing.' }, params: paramsOf(c.plan) });
     await h.settle();
   }
   return h;

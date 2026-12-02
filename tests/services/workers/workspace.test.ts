@@ -12,6 +12,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { EffectInput } from '@flowbench/contracts';
+import { TEST_HARNESS, TEST_PLACE } from '@flowbench/testkit';
 import { afterEach, describe, expect, it } from 'vitest';
 import { missing, workspaceWorker } from '../sut.js';
 import { dress, makeRepo, type Repo } from '../support/repo.js';
@@ -36,6 +37,15 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     return workspaceWorker(o);
   };
   const go = async <E extends EffectInput>(r: Repo, e: E) => perform(await W({ root: r.root }), e, recorder().ctx);
+
+  it('serves only the run it was made for: work pinned to another starting commit is refused, and nothing is done (F3)', async () => {
+    const r = runCheckout();
+    r.write('draft.md', 'not yet');
+    const w = await W({ root: r.root });
+    const other = recorder({ pinned: { harness: TEST_HARNESS, place: { ...TEST_PLACE, base: 'f'.repeat(40) } } });
+    await expect(w.perform({ kind: 'commit', message: 'from elsewhere' }, other.ctx)).rejects.toThrow();
+    expect(r.dirty()).toContain('?? draft.md');
+  });
 
   describe('snapshot: "the outputs as they are now (content hashes, null = missing)"', () => {
     it('a missing file is null; a file is a hash that follows its content, not its time', async () => {
@@ -193,16 +203,21 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
   describe('list: "an item list, one line per item"', () => {
     it('`match` (a regular expression) keeps only the lines it matches, in file order', async () => {
       const r = runCheckout({ 'plan.md': '# Plan\n\n- item one\n- item two\n\nNotes\n- item three\n' });
-      const all = await go(r, { kind: 'list', inst: 'main:each', list: 'plan.md', match: '^- item t' });
+      const all = await go(r, { kind: 'list', inst: 'main:each', list: 'plan.md', match: '^- item t', max: 100 });
       expect(all.lines).toEqual(['- item two', '- item three']);
     });
     it('without `match`, every list line is an item and nothing else is (schema: ArtifactType.items)', async () => {
       const r = runCheckout({ 'plan.md': '# Plan\n\nSome words first.\n\n- first\n- second\n' });
-      expect(await go(r, { kind: 'list', inst: 'main:each', list: 'plan.md' })).toEqual({ kind: 'list', lines: ['- first', '- second'] });
+      expect(await go(r, { kind: 'list', inst: 'main:each', list: 'plan.md', max: 100 })).toEqual({ kind: 'list', lines: ['- first', '- second'] });
+    });
+    it('a list longer than `max` answers max + 1 lines: enough for the engine to say it is too long, never the whole file (B3)', async () => {
+      const r = runCheckout({ 'plan.md': Array.from({ length: 50 }, (_, i) => `- item ${String(i + 1)}`).join('\n') + '\n' });
+      const got = await go(r, { kind: 'list', inst: 'main:each', list: 'plan.md', max: 3 });
+      expect(got.lines).toEqual(['- item 1', '- item 2', '- item 3', '- item 4']);
     });
     it('a list file that is not there answers null, so the engine can ask the person', async () => {
       const r = runCheckout();
-      expect(await go(r, { kind: 'list', inst: 'main:each', list: 'nope.md' })).toEqual({ kind: 'list', lines: null });
+      expect(await go(r, { kind: 'list', inst: 'main:each', list: 'nope.md', max: 100 })).toEqual({ kind: 'list', lines: null });
     });
   });
 

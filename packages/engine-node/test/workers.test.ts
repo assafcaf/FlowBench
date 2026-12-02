@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { Run } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
 import { SqliteLogStore, nodeWorkers, type RunPlace, type TurnRunner } from '../src/index.js';
-import { TOOLS, agent, checkStep, plan, present, repo, runWith, sh } from './support.js';
+import { TOOLS, agent, checkStep, pinOf, plan, present, repo, runWith, sh } from './support.js';
 
 const workers = (place: RunPlace, runner: TurnRunner) => nodeWorkers({ place, runner, tools: TOOLS });
 const halted = (run: Run) => [...run.state.insts.values()].filter((i) => i.status === 'halted');
@@ -21,7 +21,7 @@ describe('engine with its node workers', () => {
         mkdirSync(join(dir, '.work', 'runs', 'r1'), { recursive: true });
         writeFileSync(join(dir, '.work', 'runs', 'r1', 'tasks.md'), '- one\n- two\n- three\n');
       } else {
-        const n = present(/Item (\d+)/.exec(c.text)?.[1], 'the item number in the brief');
+        const n = present(/#(\d+)$/.exec(c.inst)?.[1], 'the item number of the instance');
         mkdirSync(join(c.cwd, 'notes'), { recursive: true });
         writeFileSync(join(c.cwd, 'notes', `${n}.md`), `note ${n}\n`);
       }
@@ -30,7 +30,7 @@ describe('engine with its node workers', () => {
     const p = plan(
       [
         agent('plan', { brief: { text: 'Plan.', outputs: ['.work/runs/{run}/tasks.md'], checks: [], params: [] } }),
-        agent('write', { worktree: true, commit: true, items: { list: '.work/runs/{run}/tasks.md', max: 2, first: false }, brief: { text: 'Write a note.', outputs: ['notes/{item}.md'], checks: [], params: [] } }),
+        agent('write', { worktree: true, commit: true, items: { list: '.work/runs/{run}/tasks.md', max: 2, first: false }, brief: { text: 'Write a note on {line}.', outputs: ['notes/{item}.md'], checks: [], params: [] } }),
         checkStep('chk', ['3']),
       ],
       [['plan'], ['write'], ['chk']],
@@ -38,7 +38,7 @@ describe('engine with its node workers', () => {
     const log = new SqliteLogStore(join(dir, '.work', 'engine', 'engine.db'));
     const run = runWith('r1', { log, workers: workers(place, runner) });
     await run.open();
-    await run.start({ plan: p, versionHash: 'h', workflow: 'main', inputs: {} });
+    await run.start({ plan: p, ...pinOf(place), versionHash: 'h', workflow: 'main', inputs: {} });
     await run.settled();
     expect(halted(run).map((i) => i.halt?.why)).toEqual([]);
     const ended = present(run.state.ended, 'the run to end');
@@ -66,10 +66,10 @@ describe('engine with its node workers', () => {
     };
     mkdirSync(join(dir, '.work', 'runs', 'r2'), { recursive: true });
     writeFileSync(join(dir, '.work', 'runs', 'r2', 'l.md'), '- a\n- b\n');
-    const p = plan([agent('w', { worktree: true, items: { list: '.work/runs/{run}/l.md', max: 2, first: false }, brief: { text: 'Edit.', outputs: ['shared.md'], checks: [], params: [] } })], [['w']]);
+    const p = plan([agent('w', { worktree: true, items: { list: '.work/runs/{run}/l.md', max: 2, first: false }, brief: { text: 'Edit for {line}.', outputs: ['shared.md'], checks: [], params: [] } })], [['w']]);
     const run = runWith('r2', { log: new SqliteLogStore(':memory:'), workers: workers(place, runner) });
     await run.open();
-    await run.start({ plan: p, versionHash: 'h', workflow: 'main', inputs: {} });
+    await run.start({ plan: p, ...pinOf(place), versionHash: 'h', workflow: 'main', inputs: {} });
     await run.settled();
     const h = present(run.state.insts.get('main:w')?.halt, 'the step to halt');
     expect(h.why).toMatch(/conflicts with work merged since it began in shared\.md/);
@@ -85,7 +85,7 @@ describe('engine with its node workers', () => {
     const { dir } = place;
     const run = runWith('r3', { log: new SqliteLogStore(':memory:'), workers: workers(place, idle) });
     await run.open();
-    await run.start({ plan: plan([checkStep('chk', ['5'])], [['chk']]), versionHash: 'h', workflow: 'main', inputs: {} });
+    await run.start({ plan: plan([checkStep('chk', ['5'])], [['chk']]), ...pinOf(place), versionHash: 'h', workflow: 'main', inputs: {} });
     await run.settled();
     expect(run.state.insts.get('main:chk')?.halt?.why).toBe('only 0 notes');
     // an edited script is no longer the dressed harness's
@@ -93,5 +93,22 @@ describe('engine with its node workers', () => {
     await run.retry({ inst: 'main:chk' });
     await run.settled();
     expect(run.state.insts.get('main:chk')?.halt?.why).toMatch(/differs from the dressed harness/);
+  });
+});
+
+describe('the place a run is pinned to', () => {
+  it('is the only place these workers serve: a run that began elsewhere is refused before any work', async () => {
+    const place = repo();
+    const ran: string[] = [];
+    const w = workers(place, (c) => {
+      ran.push(c.inst);
+      return Promise.resolve({ stopReason: 'end_turn', last: '' });
+    });
+    const ctx = { runId: 'r1', id: 'e1', signal: new AbortController().signal, progress: () => undefined, permission: () => Promise.resolve(undefined), onMessage: () => undefined };
+    const elsewhere = { harness: pinOf(place).harness, place: { ...pinOf(place).place, base: 'b'.repeat(40) } };
+    await expect(w.perform({ kind: 'turn', inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'x', outputs: [] }, { ...ctx, pinned: elsewhere })).rejects.toThrow(
+      `This run began from ${'b'.repeat(40)}, and the workers here were given a checkout that began from ${place.base}.`,
+    );
+    expect(ran).toEqual([]);
   });
 });

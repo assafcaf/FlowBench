@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import { check, fail, ok, type Result } from './envelope.js';
-import { RunPlanSchema } from './runplan.js';
+import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
 export const ENGINE_CONTRACT = 'engine/1.0';
 
@@ -19,18 +19,54 @@ export type InstanceId = string;
 
 /* ─────────── commands ─────────── */
 
+/** A content hash: `sha256:` and 64 lowercase hex digits. */
+const sha256 = z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lowercase hex digits');
+
+/**
+ * Where a run works, frozen when it starts (finding F3): the repository, the commit its work
+ * starts from, and the branch its work goes on. A restarted engine reads it from the log, never
+ * from its own configuration.
+ */
+export const RunPlace = z.strictObject({
+  /** The repository as the Repos service names it. */
+  repo: z.string().min(1),
+  /** The full commit id the run starts from (40 hex digits for SHA-1 repositories, 64 for SHA-256). */
+  base: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'a base is a full commit id'),
+  branch: z.string().min(1),
+});
+export type RunPlace = z.infer<typeof RunPlace>;
+
+/** A capability the plan's steps need, bound to the servers that provide it for this run (resolved before the start, frozen). */
+export const Binding = z.strictObject({ capability: z.string().min(1), servers: z.array(z.string().min(1)).min(1) });
+export type Binding = z.infer<typeof Binding>;
+
 export const StartRun = z.object({
   runId: z.string().min(1),
   /** The compiled run plan the run is pinned to (flowbench.runplan/v1), frozen into the log. Its references are proven by `checkRunPlan`. */
   plan: RunPlanSchema,
-  /** The hash of the definition the plan was compiled from, and its version label when it has one. */
+  /** The project and the version the plan is, as the Registry names them (registry/1.0 `version.plan`). */
+  project: z.string().min(1),
   versionHash: z.string().min(1),
   version: z.number().int().positive().optional(),
+  /**
+   * The content hash of the compiled harness the plan runs with (agent definitions, skills,
+   * scripts, settings). Every worker proves it holds this harness before it acts (finding F3).
+   */
+  harness: sha256,
+  place: RunPlace,
+  /** One binding per capability a step needs; a required need with no binding is refused. */
+  bindings: z.array(Binding).default([]),
   /** The root workflow it runs. */
   workflow: z.string().min(1),
   inputs: z.record(z.string(), z.string()).default({}),
-  /** Repository values a brief names (`{param:<name>}`), resolved by Repos before the start. */
+  /** Plain repository values a brief names (`{param:<name>}`), resolved by Repos before the start. Kept in the log. */
   params: z.record(z.string(), z.string()).default({}),
+  /**
+   * Secret repository values, by the name of the secret that holds each (finding F22): only the
+   * name is kept. The worker resolves it when it uses it, and only for a param the plan declares
+   * secret. A name is never also a plain param.
+   */
+  secrets: z.record(z.string(), z.string().min(1)).default({}),
 });
 export type StartRun = z.infer<typeof StartRun>;
 /** A start command as a caller writes it: inputs and params may be left out (they default to none). */
@@ -57,7 +93,12 @@ const str = z.string();
 const nonEmpty = z.string().min(1);
 const inst = nonEmpty;
 const hashes = z.record(z.string(), z.string().nullable());
-const tokens = z.strictObject({ input: z.number().int().nonnegative(), output: z.number().int().nonnegative() });
+const tokenCount = z.number().int().nonnegative();
+/**
+ * Tokens as the harness counts them (finding F7). Cache reads and writes are priced apart, so
+ * they are counted apart; each is absent when the harness does not report it (never a guessed 0).
+ */
+const tokens = z.strictObject({ input: tokenCount, output: tokenCount, cacheRead: tokenCount.optional(), cacheWrite: tokenCount.optional() });
 
 /** A capability a step needs (a tracker, …): the engine gives the agent the servers its repository picked. */
 export const Need = z.strictObject({ capability: nonEmpty, optional: z.boolean() });
@@ -82,6 +123,10 @@ export const EffectInput = z.discriminatedUnion('kind', [
     session: nonEmpty.optional(),
     item: str.optional(),
     needs: z.array(Need).optional(),
+    /** The servers bound to the needs, from RunStarted: the worker gives the agent exactly these. */
+    bindings: z.array(Binding).optional(),
+    /** Secret params the prompt names as `{param:<name>}`, left for the worker to fill from the secret store. */
+    secrets: z.array(z.strictObject({ param: nonEmpty, secret: nonEmpty })).optional(),
     outputs: z.array(nonEmpty),
     cwd: nonEmpty.optional(),
   }),
@@ -99,8 +144,8 @@ export const EffectInput = z.discriminatedUnion('kind', [
     report: nonEmpty.optional(),
     try: z.number().int().positive(),
   }),
-  /** An item list, one line per item. */
-  z.strictObject({ kind: z.literal('list'), inst, list: nonEmpty, match: nonEmpty.optional() }),
+  /** An item list, one line per item: the worker reads at most `max` + 1 lines, so a list over the limit is seen as one. */
+  z.strictObject({ kind: z.literal('list'), inst, list: nonEmpty, match: nonEmpty.optional(), max: z.number().int().positive().max(PLAN_LIMITS.items) }),
   /** Files a nested workflow or copy starts from. */
   z.strictObject({ kind: z.literal('files'), inst, copy: z.array(z.strictObject({ from: nonEmpty, to: nonEmpty })), write: z.array(z.strictObject({ to: nonEmpty, text: str })) }),
   /** Commit an instance's work in its worktree; answers its branch. */
@@ -119,10 +164,11 @@ export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('commit') }),
   z.strictObject({ kind: z.literal('worktree'), dir: nonEmpty, branch: nonEmpty }),
   z.strictObject({ kind: z.literal('snapshot'), hashes }),
-  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional() }),
+  /** `model`: the model the turn ran on, as the harness names it (absent when it does not say). */
+  z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional(), model: nonEmpty.optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
-  z.strictObject({ kind: z.literal('list'), lines: z.array(str).nullable() }),
+  z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
   z.strictObject({ kind: z.literal('files') }),
   z.strictObject({ kind: z.literal('save'), branch: nonEmpty.nullable() }),
   z.strictObject({ kind: z.literal('integrate'), ok: z.literal(true) }),
@@ -167,7 +213,23 @@ const Copy = z.strictObject({ id: nonEmpty, n: z.number().int().positive(), line
 const params = z.record(z.string(), z.string());
 
 export const EngineEventBody = z.discriminatedUnion('type', [
-  z.strictObject({ type: z.literal('RunStarted'), runId: nonEmpty, plan: RunPlanSchema, versionHash: nonEmpty, version: z.number().int().positive().optional(), workflow: nonEmpty, inputs: params, params }),
+  /** Everything the run is pinned to (finding F3), and the contract that wrote the log (F17). */
+  z.strictObject({
+    type: z.literal('RunStarted'),
+    contract: z.literal(ENGINE_CONTRACT),
+    runId: nonEmpty,
+    plan: RunPlanSchema,
+    project: nonEmpty,
+    versionHash: nonEmpty,
+    version: z.number().int().positive().optional(),
+    harness: sha256,
+    place: RunPlace,
+    bindings: z.array(Binding),
+    workflow: nonEmpty,
+    inputs: params,
+    params,
+    secrets: params,
+  }),
   z.strictObject({ type: z.literal('ScopeOpened'), scope: nonEmpty, workflow: nonEmpty, parent: inst.optional(), copy: Copy.optional() }),
   z.strictObject({ type: z.literal('StepSkipped'), inst }),
   z.strictObject({ type: z.literal('InstanceReady'), inst, attempt: z.number().int().positive(), line: str.optional() }),
@@ -179,8 +241,10 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** The worker could not do it (not the step's failure: the platform's). */
   z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty }),
   z.strictObject({ type: z.literal('EffectProgress'), id: nonEmpty, progress: Progress }),
-  /** The person's words reached a working agent. */
+  /** The person's words for a working agent, recorded before they are handed to it. */
   z.strictObject({ type: z.literal('Messaged'), inst, text: nonEmpty, by: nonEmpty.optional() }),
+  /** The agent could not take the words just recorded (its turn ended as they arrived): they never reached it. */
+  z.strictObject({ type: z.literal('MessageNotTaken'), inst, why: nonEmpty }),
   /** `cause`: what the question is about (its text unless given); the same cause again and again halts. */
   z.strictObject({
     type: z.literal('AskedPerson'),

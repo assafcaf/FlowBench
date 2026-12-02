@@ -24,7 +24,7 @@ const SIZE_RULES = [
 
 // Engineering standard R2, R3, R6, R7, R8 (docs/engineering-standard.md): type-aware, strictest
 // rules, zero findings, for every package under the standard. A package joins by adding its globs.
-const STANDARD_FILES = ['packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'];
+const STANDARD_FILES = ['packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'];
 const STANDARD = [
   ...tseslint.configs.strictTypeChecked.map((c) => ({ ...c, files: STANDARD_FILES })),
   {
@@ -40,6 +40,18 @@ const STANDARD = [
       eqeqeq: 'error',
       // a number reads the same in any template; undefined, objects and the like never do
       '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
+      // SE3: no code built from text at run time, and no command line built from a string for a shell
+      'no-eval': 'error',
+      'no-new-func': 'error',
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            { name: 'node:child_process', importNames: ['exec', 'execSync'], message: 'SE3: a shell string can be injected. Use execFile or spawn with an argument list.' },
+            { name: 'child_process', message: 'A3: name a built-in with node:. SE3: use execFile or spawn with an argument list.' },
+          ],
+        },
+      ],
     },
   },
   {
@@ -57,7 +69,7 @@ const STANDARD = [
   },
   {
     // R8: a test waits on a condition the code signals, never on time
-    files: ['packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'],
+    files: ['packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/checks/test/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'],
     rules: { 'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R8: wait on a condition the code signals, never on time.' }, { name: 'setInterval', message: 'R8: wait on a condition, never on time.' }] },
   },
 ];

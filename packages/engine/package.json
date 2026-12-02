@@ -17,9 +17,9 @@
     "coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "@flowbench/contracts": "*"
+    "@flowbench/contracts": "0.1.0"
   },
-  "devDependencies": {
-    "@flowbench/core": "*"
+  "engines": {
+    "node": ">=24.11.0"
   }
 }

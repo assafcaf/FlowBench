@@ -55,12 +55,12 @@ test has a reason in the last column; most wait on a contract or on a service th
 
 ## Findings the tests hold open
 
+F2 (a pass route that halts) and F8 (bounds on lists and self-nesting) were held open here until
+the engine fixes (#87) landed; their tests now pass unmarked.
+
 These tests fail today on purpose (`it.fails`). Each one turns red when the bug is fixed, and that
 is the signal to take its mark off:
 
-- **F2.** `engine/routes` › "F2: a check whose pass route halts…". The route sweeps leave out that
-  one shape until then (`KNOWN_F2`).
-- **F8.** `engine/stress` › "F8: a list of 6,000 items…" and "F8: a plan whose nested workflow runs itself…".
 - **Windows script arguments.** `workers/script` › "passes the arguments through exactly…" fails on
   Windows only: Git Bash expands `{run}` to `run` before the script sees it. engine-node should turn
   that off for the scripts it starts (`MSYS=noglob`).

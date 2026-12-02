@@ -281,7 +281,7 @@
             "first": false
           },
           "brief": {
-            "text": "Implement the one task you were given. Run the tests (`{param:test_command}`) before you report.\n\nReads:\n- notes (note: a question or remark from one agent to another), if there: `.work/runs/{run}/notes/write-tests-1.md`\n\nWrites:\n- change (diff: the code change of one task): `.work/runs/{run}/changes/{item}.diff`\n\nDone when:\n- The task's tests pass",
+            "text": "Implement the one task you were given. Run the tests (`{param:test_command}`) before you report.\n\nReads:\n- tasks (task-list: one line per task: `- T<n>: <what> (owns: <paths>)`, and no other lines), your one item: {line}\n- notes (note: a question or remark from one agent to another), if there: `.work/runs/{run}/notes/write-tests-1.md`\n\nWrites:\n- change (diff: the code change of one task): `.work/runs/{run}/changes/{item}.diff`\n\nDone when:\n- The task's tests pass",
             "outputs": [
               ".work/runs/{run}/changes/{item}.diff"
             ],

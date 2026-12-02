@@ -84,18 +84,17 @@ describe.skipIf(!makeRun)(`the engine at scale${makeRun ? '' : ` (${missing('@fl
 
 /**
  * Bounds on what comes from outside (design review F8, 2026-12-02; owners: contracts and engine
- * core). Both fail today and are marked so: when the bound lands they pass, `it.fails` turns red,
- * and the mark comes off.
+ * core). Both held open as known failures until the bounds landed (#87).
  */
 describe.skipIf(!makeRun)(`bounds on outside input${makeRun ? '' : ` (${missing('@flowbench/engine')})`}`, () => {
-  it.fails('F8: a list of 6,000 items is a legitimate input: the run never faults on it (it works, or halts naming a limit)', async () => {
+  it('F8: a list of 6,000 items is a legitimate input: the run never faults on it (it works, or halts naming a limit)', async () => {
     const c = scenario('copies');
     const res = await drive({ seed: 6000, plan: c.plan, workflow: c.workflow, makeRun: runOf, items: [6000, 6000], maxMoves: 300 });
     expect(engineErrors.splice(0), 'the engine reported a fault').toEqual([]);
     expect(ofType(res.events, 'RunFaulted'), 'faulted on a long list').toEqual([]);
   }, NET);
 
-  it.fails('F8: a plan whose nested workflow runs itself is refused before it starts', () => {
+  it('F8: a plan whose nested workflow runs itself is refused before it starts', () => {
     const c = scenario('copies');
     const plan = structuredClone(c.plan);
     for (const wf of Object.values(plan.workflows)) for (const s of Object.values(wf.steps)) if (s.kind === 'workflow') s.workflow = wf.id;

@@ -1,0 +1,68 @@
+# Failure modes: the engine
+
+Rules D3 and A6 of `docs/engineering-standard.md`. For each input the engine takes, this page says what happens when it is missing, malformed, duplicated, late or out of order. Then it gives the service's failure model: crash, restart, duplicate process, and partition.
+
+What is written here is what the code does today (`packages/engine`, PR #81), checked against `src/runtime.ts` and `docs/engine-spec.md`. A row marked **Open** is not built yet; the piece that builds it is named. A row marked **No test yet** is a finding: the behaviour is in the code, but no test proves it (rule R9).
+
+## Inputs
+
+### The run plan (in `start`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Missing | `StartRun` requires it: refused as `invalid`. | `commands.test.ts` ("a body that breaks the contract") |
+| Malformed | `checkRunPlan` proves its shape, every reference and every bound (`PLAN_LIMITS`): refused as `invalid`, naming the field. | `boundary.test.ts` (shape, references, bound B2), `runplan.test.ts` |
+| Duplicated (a second `start`) | Refused as `conflict`: "Run … has already started." | `commands.test.ts` |
+| Late | Not applicable: a run has no plan until `start`, and every other command before it is refused (`conflict`, "The run has not started."). | `commands.test.ts` |
+| Changed by the caller after `start` | Has no effect: the run keeps its own parsed copy (E12). | `boundary.test.ts` |
+
+### Commands: `answer`, `retry`, `message`, `stop`, `resume`
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Missing field | Refused as `invalid` by the command's schema, naming the field. | `commands.test.ts` |
+| Malformed | The same: refused as `invalid`. A gate answer that is not one of its answers, or a missing required comment, is refused as `invalid`. | `commands.test.ts`; the missing comment in `engine.test.ts`. **No test yet** for an answer outside the gate's answers. |
+| Duplicated | Refused by the state, not done twice: a second `answer` is `conflict` ("answered already"); `retry` on an instance that is no longer halted is `conflict`; a second `stop` does nothing. | `commands.test.ts` |
+| Duplicated with an idempotency key | **Open (P4).** The envelope carries `idempotencyKey`, and the engine process must answer a repeated key with the first answer, not a refusal. | — |
+| Late (the item expired, the run ended or faulted) | Refused as `not_found` or `conflict`, naming why. | `commands.test.ts` |
+| Out of order (`resume` on a running run, `message` to a step not working) | Refused as `conflict`. | `commands.test.ts` |
+
+### Log lines read back (`open`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Missing (an empty log) | The run is not started; only `start` is allowed. | `commands.test.ts` |
+| Malformed line | `EngineFault` on `open`, naming the line; nothing is folded. | `boundary.test.ts` |
+| Duplicated or skipped `seq` | `EngineFault`: seq must be 1, 2, 3 … with no gaps. | `boundary.test.ts` |
+| `RunStarted` not first, or twice | `EngineFault`. Its plan is proven again; a plan that does not hold is an `EngineFault`. | `boundary.test.ts` (not first), `commands.test.ts` (twice, plan no longer holds) |
+| Effects in flight when the engine went down | `Resumed` is recorded; the scheduler asks for them again (E11). | Simulator crash and replay (I7) |
+
+### A worker's result
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Missing (the worker never answers) | The effect stays in flight and is visible as such (I8). Stop aborts it. **Open (P4):** a deadline per effect kind, reaching which is a named failure, not a silent wait. | Simulator (I8) |
+| Malformed | `checkResult` against the effect it answers: recorded as `EffectFailed` ("broke its contract"). | `boundary.test.ts` |
+| Duplicated | Recorded at most once: an effect already answered ignores a second answer (I4). | Simulator (I4) |
+| Late (after Stop, or after a restart gave it up) | Not recorded. | `engine.test.ts` ("Stop gives up what is in flight"), simulator |
+| Out of order (answers in any order) | Each answer is matched to its effect by id; the fake workers in the simulator answer in a random order. | Simulator |
+| The worker throws | Recorded as `EffectFailed` with its message, or "The worker failed" when it has none. | `commands.test.ts` |
+
+### A worker's progress report
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Malformed | Thrown back to the worker; nothing is recorded. | `boundary.test.ts` |
+| Late (its effect is answered, given up or the run is stopped) | Not recorded (`record` answers false). | **No test yet.** |
+| Duplicated | Recorded again, in order: progress is a story, and two equal reports are two reports. | **No test yet.** |
+
+## The service's failure model
+
+| Failure | What happens | State |
+|---|---|---|
+| **Crash** | The log is the only truth. On `open`, the run is folded from the log and what was in flight is given up and asked again (E11). | Built (core). The process (P4) must open every unfinished run at startup. |
+| **Restart** | The same as a crash. | Built (core) |
+| **Two engine processes on one store** | **Open (P4).** The store must refuse a second writer for a run (a lock or a lease), so two schedulers never act on one log. | Open |
+| **Partition from a worker or the agent runner** | The effect stays in flight (I8); `/readyz` must report the runner as not ready. | Open (P4: readiness checks) |
+| **Store full or unwritable** | An append fails, and the commit fails with it; nothing is folded that was not written. **Open (P4):** report it on `/readyz` and as a named fault. | Partly built |
+| **Clock jumps** | The engine reads no clock (R7); times come from `EngineOptions.now`. Order comes from `seq`, never from time. | Built |

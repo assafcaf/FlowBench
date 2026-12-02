@@ -6,10 +6,10 @@
  * of parallel work), answers questions and gates, presses Retry, Stop and Resume, and crashes the
  * engine (a new Run from the same log). After each move it checks the invariants.
  */
-import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
+import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
-import { MemLog, clock, present } from './support.js';
+import { MemLog, clock, present, PIN } from './support.js';
 import { ACTIVE, TERMINAL, apply, emptyState, inFlight, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
@@ -127,7 +127,7 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
   // every repository value a brief names, as the Repos service would give them
   const params: Record<string, string> = {};
   for (const wf of Object.values(o.plan.workflows)) for (const st of Object.values(wf.steps)) if (st.kind === 'agent') for (const p of st.brief.params) params[p.name] = `<${p.name}>`;
-  await run.start({ plan: o.plan, versionHash: 'h', workflow: o.workflow, params });
+  await run.start({ plan: o.plan, ...PIN, workflow: o.workflow, params });
   let moves = 0;
   let retries = 0;
   const max = o.maxMoves ?? 3000;
@@ -227,6 +227,9 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
     throw new InvariantError(m);
   }
   for (const e of evs) {
+    // I13 every line the engine wrote is one the contract reads back (finding F2)
+    const proven = checkEvent(e);
+    if (!proven.ok) fail(`I13: seq ${String(e.seq)} (${e.type}) breaks the event contract: ${proven.error.message}`);
     // I5 stage order: a step is made ready only when every earlier stage of its scope is through
     if (e.type === 'InstanceReady') {
       const p = parseInst(e.inst);
@@ -265,12 +268,15 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);
     apply(s, e);
+    // I14 while the run is stopped no instance is working, and while it runs none is stopped (G8: one status, no flag beside it)
+    for (const i of s.insts.values()) if ((s.stopped && i.status === 'working') || (!s.stopped && i.status === 'stopped')) fail(`I14: ${i.id} is ${i.status} while the run is ${s.stopped ? 'stopped' : 'running'}`);
     // I11 nothing stays asked of the person for an instance that is done or skipped
     for (const it of s.items.values()) if (!it.answered && TERMINAL.has(s.insts.get(it.inst)?.status ?? 'pending')) fail(`I11: ${it.id} is still open on ${it.inst}, which is ${s.insts.get(it.inst)?.status}`);
     // I1 never more at once than the workflow allows
     for (const [g, set] of s.slots) if (set.size > maxOf(s, g)) fail(`I1: ${g} has ${set.size} at once, max ${maxOf(s, g)}`);
     // I6 a holder is a live instance
-    for (const set of s.slots.values()) for (const id of set) if (!ACTIVE.has(s.insts.get(id)?.status ?? 'pending')) fail(`I6: ${id} holds a place while ${s.insts.get(id)?.status}`);
+    // (a stopped instance keeps its place: it works again on Resume)
+    for (const set of s.slots.values()) for (const id of set) if (!ACTIVE.has(s.insts.get(id)?.status ?? 'pending') && s.insts.get(id)?.status !== 'stopped') fail(`I6: ${id} holds a place while ${s.insts.get(id)?.status}`);
   }
   // I7 the state is the fold of the log, nothing else
   const again = fold(evs);

@@ -22,6 +22,10 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
   return {
     workspace: ws,
     perform(e: EffectInput, ctx: WorkerCtx): Promise<EffectResult> {
+      // the run was pinned to where it began (RunStarted, finding F3): these workers serve that place only
+      if (ctx.pinned.place.base !== o.place.base) {
+        return Promise.reject(new Error(`This run began from ${ctx.pinned.place.base}, and the workers here were given a checkout that began from ${o.place.base}.`));
+      }
       switch (e.kind) {
         case 'turn':
           return runTurn(ws, o.runner, e, ctx);

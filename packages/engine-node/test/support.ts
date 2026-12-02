@@ -53,6 +53,13 @@ export function repo(): RunPlace & { dir: string } {
   return { dir, runId: 'r1', folder: dir, checkout: dir, base };
 }
 
+/** What a run in `p` is pinned to (RunStarted, finding F3): the repo, the commit it began from, its branch. */
+export const pinOf = (p: RunPlace): { project: string; harness: string; place: { repo: string; base: string; branch: string } } => ({
+  project: 'p1',
+  harness: `sha256:${'0'.repeat(64)}`,
+  place: { repo: p.folder, base: p.base, branch: 'run-1' },
+});
+
 /** A clock that moves one second each time it is read: deterministic, ISO 8601. */
 export function clock(): () => string {
   let t = Date.UTC(2026, 0, 1);

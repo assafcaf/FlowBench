@@ -1,0 +1,251 @@
+/**
+ * The log stays readable, and the fold places every event (findings F2, F10, F11, F12 of the
+ * 2026-12-02 design review):
+ * - what the engine writes is proven by the contract it is read back with;
+ * - an event the fold cannot place is a fault, never skipped, except an answer to an effect given up;
+ * - a write the store refuses lets go of the run; it opens again from its log;
+ * - the person's words are recorded before an agent gets them.
+ */
+import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, RunPlanContract } from '@flowbench/contracts';
+import { describe, expect, it } from 'vitest';
+import { EngineFault, fold, proveEvents, type Workers } from '../src/index.js';
+import { agent, planOf } from './plans.js';
+import { MemLog, plainResult, present, reported, runWith } from './support.js';
+
+const at = '2026-01-01T00:00:00.000Z';
+const plan: RunPlanContract = planOf([agent('a', { brief: { text: 'Do a.', outputs: [], checks: [], params: [] } })], [['a']]);
+const started: EngineEventBody = { type: 'RunStarted', runId: 'r', plan, versionHash: 'h', workflow: 'main', inputs: {}, params: {} };
+const ready: EngineEventBody = { type: 'InstanceReady', inst: 'main:a', attempt: 1 };
+const turn: EffectInput = { kind: 'turn', inst: 'main:a', agent: 'a-a', step: 'a', fresh: true, prompt: 'Do a.', outputs: [] };
+const asked = (fx = 'fx3'): EngineEventBody => ({ type: 'EffectRequested', id: fx, inst: 'main:a', input: turn });
+const done = (fx = 'fx3'): EngineEventBody => ({ type: 'EffectDone', id: fx, result: { kind: 'turn', stopReason: 'end_turn', last: '', hashes: {} } });
+const question = (item: string): EngineEventBody => ({ type: 'AskedPerson', item, inst: 'main:a', kind: 'question', question: 'Which?', answers: [], commentOn: [], show: [] });
+
+/** A log of these bodies, in order, as a store holds it. */
+const logOf = (...bodies: EngineEventBody[]): EngineEvent[] => bodies.map((b, i) => ({ ...b, seq: i + 1, at }));
+
+describe('the fold places every event, or faults (F10)', () => {
+  const cases: Array<[string, EngineEventBody[], RegExp]> = [
+    ['an event before the run started', [ready], /comes before the run started/],
+    ['a second start', [started, started], /starts a run that has started/],
+    ['a scope opened twice', [started, { type: 'ScopeOpened', scope: 'main', workflow: 'main' }], /opens main, which is open/],
+    ['a scope opened by an unknown step', [started, { type: 'ScopeOpened', scope: 'main/x', workflow: 'main', parent: 'main:x' }], /names main:x, which is not in the run/],
+    ['a step made ready in a scope that is not open', [started, { type: 'InstanceReady', inst: 'main/x:a', attempt: 1 }], /whose scope main\/x is not open/],
+    ['a step skipped in a scope that is not open', [started, { type: 'StepSkipped', inst: 'main/x:a' }], /whose scope main\/x is not open/],
+    ['a step made ready twice', [started, ready, ready], /makes main:a ready, which is in the run already/],
+    ['a wait for a place by an unknown step', [started, { type: 'WaitingForSlot', inst: 'main:a', group: 'g', max: 1 }], /names main:a, which is not in the run/],
+    ['a place taken by an unknown step', [started, { type: 'SlotTaken', inst: 'main:a', group: 'g' }], /not in the run/],
+    ['a place given by an unknown step', [started, { type: 'SlotGiven', inst: 'main:a', group: 'g' }], /not in the run/],
+    ['an effect asked twice', [started, ready, asked(), { type: 'EffectRequested', id: 'fx3', input: { kind: 'work' } }], /asks for the effect fx3 a second time/],
+    ['an effect for an unknown step', [started, asked()], /names main:a, which is not in the run/],
+    ['a second effect while one is in flight', [started, ready, asked(), asked('fx4')], /asks for a second effect for main:a while fx3 is in flight/],
+    ['an answer to an effect never asked', [started, done()], /answers the effect fx3, which was never asked for/],
+    ['an effect answered twice', [started, ready, asked(), done(), done()], /answers the effect fx3, which was answered already/],
+    ['a failure of an effect answered already', [started, ready, asked(), done(), { type: 'EffectFailed', id: 'fx3', error: 'no' }], /answered already/],
+    ['a report on an effect answered already', [started, ready, asked(), done(), { type: 'EffectProgress', id: 'fx3', progress: { kind: 'notice', text: 'x' } }], /answered already/],
+    ['a permission asked inside an effect of no step', [started, { type: 'EffectRequested', id: 'fx2', input: { kind: 'work' } }, { type: 'EffectProgress', id: 'fx2', progress: { kind: 'permission', item: 'p', title: 'x', options: [{ id: 'y', label: 'Y' }] } }], /asks a permission inside fx2, which no step does/],
+    [
+      'a permission asked twice',
+      [started, ready, asked(), ...[1, 2].map((): EngineEventBody => ({ type: 'EffectProgress', id: 'fx3', progress: { kind: 'permission', item: 'p', title: 'x', options: [{ id: 'y', label: 'Y' }] } }))],
+      /asks p, which was asked already/,
+    ],
+    ['words for an unknown step', [started, { type: 'Messaged', inst: 'main:a', text: 'hi' }], /names main:a, which is not in the run/],
+    ['words not taken by an unknown step', [started, { type: 'MessageNotTaken', inst: 'main:a', why: 'gone' }], /not in the run/],
+    ['a question asked twice', [started, ready, question('q'), question('q')], /asks q, which was asked already/],
+    ['a question of an unknown step', [started, question('q')], /names main:a, which is not in the run/],
+    ['an answer to nothing asked', [started, { type: 'Answered', item: 'q', answer: 'x' }], /answers q, which nothing asked/],
+    ['a question answered twice', [started, ready, question('q'), { type: 'Answered', item: 'q', answer: 'x' }, { type: 'Answered', item: 'q', answer: 'y' }], /answered already/],
+    ['an answer to a question its step no longer waits on', [started, ready, question('q'), question('q2'), { type: 'Answered', item: 'q', answer: 'x' }], /answers q, which main:a no longer waits on/],
+    ['a step done while its effect is in flight', [started, ready, asked(), { type: 'InstanceDone', inst: 'main:a' }], /ends main:a while its effect fx3 is in flight/],
+    ['a step halted while its effect is in flight', [started, ready, asked(), { type: 'Halted', inst: 'main:a', why: 'x' }], /halts main:a while its effect fx3 is in flight/],
+    ['a Retry on a step that is not halted', [started, ready, { type: 'RetryPressed', inst: 'main:a' }], /retries main:a, which is ready, not halted/],
+    ['an end of a scope that is not open', [started, { type: 'ScopeEnded', scope: 'main/x', result: 'done' }], /ends main\/x, which is not open/],
+    ['a scope ended twice', [started, { type: 'ScopeEnded', scope: 'main', result: 'done' }, { type: 'ScopeEnded', scope: 'main', result: 'done' }], /ends main, which ended already/],
+    ['a Stop of a stopped run', [started, { type: 'Stopped' }, { type: 'Stopped' }], /stops a run that is stopped/],
+    ['a run ended twice', [started, { type: 'RunEnded', result: 'done', notice: 'x' }, { type: 'RunEnded', result: 'done', notice: 'x' }], /ends a run that has ended/],
+  ];
+  for (const [what, bodies, why] of cases)
+    it(`faults on ${what}`, () => {
+      expect(() => fold(logOf(...bodies))).toThrow(why);
+      expect(() => fold(logOf(...bodies))).toThrow(EngineFault);
+    });
+
+  it('faults on a gap in the sequence', () => {
+    const [a, b] = logOf(started, ready);
+    expect(() => fold([present(a, 'line 1'), { ...present(b, 'line 2'), seq: 3 }])).toThrow(/at seq 3 follows seq 1/);
+  });
+
+  it('skips only the answer to an effect given up (Resumed, or its step reset)', () => {
+    const s = fold(logOf(started, ready, asked(), { type: 'Resumed' }, done(), { type: 'EffectProgress', id: 'fx3', progress: { kind: 'notice', text: 'late' } }, { type: 'EffectFailed', id: 'fx3', error: 'late' }));
+    expect(s.effects.get('fx3')).toMatchObject({ abandoned: true });
+    expect(s.effects.get('fx3')?.result).toBeUndefined();
+    const skipped = fold(logOf(started, ready, asked(), { type: 'StepSkipped', inst: 'main:a' }, done()));
+    expect(skipped.effects.get('fx3')).toMatchObject({ abandoned: true });
+    expect(skipped.insts.get('main:a')?.status).toBe('skipped');
+  });
+});
+
+describe('what the engine writes is proven by the contract it is read with (F2)', () => {
+  it('proveEvents refuses a body that breaks the event contract, before anything is written', () => {
+    expect(() => proveEvents('r', [{ type: 'Halted', inst: 'main:a', why: '' }], 4, at)).toThrow(/made Halted at seq 5, which breaks the event contract/);
+    expect(proveEvents('r', [{ type: 'Stopped' }], 4, at)).toEqual([{ type: 'Stopped', seq: 5, at }]);
+  });
+
+  it('a check whose pass route halts writes a reason, and the run opens again', async () => {
+    const halting = planOf([{ id: 'c', key: 'main.c', name: 'Gatekeeper', kind: 'check', script: 'ok.sh', args: [], tries: [], pass: { halt: true }, fail: { halt: true } }], [['c']]);
+    const log = new MemLog();
+    const workers: Workers = { perform: (i) => Promise.resolve(plainResult(i)) };
+    const run = runWith('f2', { log, workers });
+    await run.open();
+    await run.start({ plan: halting, versionHash: 'h', workflow: 'main' });
+    await run.settled();
+    expect(run.state.insts.get('main:c')?.halt?.why).toBe('Gatekeeper passed, and the workflow stops here');
+    const again = runWith('f2', { log, workers });
+    await again.open();
+    expect(again.state.insts.get('main:c')?.status).toBe('halted');
+  });
+});
+
+/** A store that refuses writes while `broken` is set. */
+class FlakyLog extends MemLog {
+  broken = false;
+  override append(id: string, evs: EngineEvent[]): Promise<void> {
+    return this.broken ? Promise.reject(new Error('the disk is full')) : super.append(id, evs);
+  }
+}
+
+describe('a write the store refuses lets go of the run (F11)', () => {
+  it('a command that cannot be written closes the run; it opens again from its log', async () => {
+    const log = new FlakyLog();
+    const workers: Workers = { perform: (i) => Promise.resolve(plainResult(i)) };
+    const run = runWith('f11', { log, workers });
+    await run.open();
+    await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+    await run.settled();
+    const item = present([...run.state.items.values()][0], 'a question');
+    log.broken = true;
+    await expect(run.answer({ item: item.id, answer: 'Go on.' })).rejects.toThrow(/disk is full/);
+    expect(run.live).toBe(false);
+    await expect(run.stop()).rejects.toThrow(/no longer runs/);
+    log.broken = false;
+    const again = runWith('f11', { log, workers });
+    await again.open();
+    // the answer was never written: it is still asked
+    expect(again.state.items.get(item.id)?.answered).toBeUndefined();
+  });
+
+  it("a worker's answer that cannot be written closes the run and is reported", async () => {
+    const log = new FlakyLog();
+    let finish: (r: EffectResult) => void = () => undefined;
+    const run = runWith('f11b', {
+      log,
+      workers: {
+        perform: (i) =>
+          i.kind === 'turn'
+            ? new Promise<EffectResult>((r) => {
+                finish = r;
+              })
+            : Promise.resolve(plainResult(i)),
+      },
+    });
+    await run.open();
+    await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+    log.broken = true;
+    finish({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} });
+    await run.settled();
+    expect(run.live).toBe(false);
+    expect(reported.splice(0).map(String)).toEqual(['Error: the disk is full']);
+  });
+});
+
+describe("the person's words are recorded before an agent gets them (F12)", () => {
+  const working = async (take: (text: string, log: MemLog) => boolean) => {
+    const log = new MemLog();
+    let started: () => void = () => undefined;
+    const atWork = new Promise<void>((r) => {
+      started = r;
+    });
+    const run = runWith('f12', {
+      log,
+      workers: {
+        perform: (i, ctx) => {
+          if (i.kind !== 'turn') return Promise.resolve(plainResult(i));
+          ctx.onMessage((text) => take(text, log));
+          started();
+          return new Promise<EffectResult>((_, reject) => {
+            ctx.signal.addEventListener('abort', () => {
+              reject(new Error('stopped'));
+            });
+          });
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+    await atWork;
+    return { run, log };
+  };
+  const types = (log: MemLog) => log.of('f12').map((e) => e.type);
+
+  it('the words are in the log when the worker takes them', async () => {
+    const seenFirst: string[] = [];
+    const { run } = await working((text, log) => {
+      seenFirst.push(log.of('f12').at(-1)?.type === 'Messaged' ? text : 'not recorded');
+      return true;
+    });
+    await run.message({ inst: 'main:a', text: 'Use the build folder.', by: 'assaf' });
+    expect(seenFirst).toEqual(['Use the build folder.']);
+    await run.stop();
+  });
+
+  it('words the agent could not take are recorded as not taken, and refused', async () => {
+    const { run, log } = await working(() => false);
+    await expect(run.message({ inst: 'main:a', text: 'Too late.' })).rejects.toThrow(/not working now/);
+    expect(types(log).slice(-2)).toEqual(['Messaged', 'MessageNotTaken']);
+    await run.stop();
+  });
+
+  it('a worker that throws on the words: recorded as not taken, and its error is the answer', async () => {
+    const { run, log } = await working(() => {
+      throw new Error('the pipe is closed');
+    });
+    await expect(run.message({ inst: 'main:a', text: 'Hello.' })).rejects.toThrow(/pipe is closed/);
+    expect(log.of('f12').at(-1)).toMatchObject({ type: 'MessageNotTaken', why: "The agent's worker could not take them: the pipe is closed" });
+    await run.stop();
+  });
+});
+
+describe('an effect given up because its step was reset is stopped (F10)', () => {
+  it('a loop that resets a working step tells its worker to stop, and its late answer is not recorded', async () => {
+    let aborted = false;
+    const steps = [
+      agent('x', { brief: { text: 'Do x.', outputs: [], checks: [], params: [] } }),
+      agent('a', { brief: { text: 'Do a.', outputs: [], checks: [], params: [] } }),
+      { id: 'c', key: 'main.c', name: 'Check', kind: 'check' as const, script: 'c.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { loop: { key: 'main.l', max: 1, resets: ['main.a'], to: 'x', exhausted: 'halt' as const } } },
+    ];
+    let turnsOfA = 0;
+    const run = runWith('g1', {
+      log: new MemLog(),
+      workers: {
+        perform: (i, ctx) => {
+          if (i.kind === 'turn' && i.inst === 'main:a' && ++turnsOfA === 1)
+            return new Promise<EffectResult>((_, reject) => {
+              ctx.signal.addEventListener('abort', () => {
+                aborted = true;
+                reject(new Error('stopped'));
+              });
+            });
+          if (i.kind === 'script') return Promise.resolve({ kind: 'script', passed: turnsOfA > 1, output: 'it failed' });
+          return Promise.resolve(plainResult(i));
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan: planOf(steps, [['x'], ['a', 'c']]), versionHash: 'h', workflow: 'main' });
+    await run.settled();
+    expect(aborted).toBe(true);
+    const first = present([...run.state.effects.values()].find((e) => e.input.kind === 'turn' && e.inst === 'main:a'), "a's first turn");
+    expect(first.abandoned).toBe(true);
+    expect(run.events.some((e) => e.type === 'EffectFailed' && e.id === first.id)).toBe(false);
+  });
+});

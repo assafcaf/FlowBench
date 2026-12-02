@@ -1,4 +1,4 @@
-import type { PlanStep, PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
+import type { PlanRoute, PlanStep, PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { rng } from './sim.js';
 
 /** A random plan: stages of agents (some per item, some in worktrees), checks and gates that loop back, nested workflows in place or as copies. */
@@ -22,6 +22,11 @@ export function generate(seed: number): RunPlan {
       // out of tries: halt, or go on at a step the workflow names (an earlier one, or the end)
       const exhausted = r() < 0.6 ? ('halt' as const) : r() < 0.5 ? (earlier[0] ?? 'end') : 'end';
       const lp = loopTo ? { loop: { key: `${id}.l${i}`, max: n(1, 2), resets, to: loopTo, exhausted } } : { go: { skip: [] } };
+      // every Route variant on every branch (finding F2: a pass route that halts was never made)
+      const any = (): PlanRoute => {
+        const y = r();
+        return y < 0.5 ? { go: { skip: [] } } : y < 0.75 ? { halt: true } : lp;
+      };
       if (x < 0.45 || !order.length) {
         const items = r() < 0.3 ? { list: `.work/runs/{run}/${sid}.list`, max: n(1, 3), first: r() < 0.2 } : undefined;
         steps[sid] = {
@@ -39,11 +44,11 @@ export function generate(seed: number): RunPlan {
           talksTo: [],
         };
       } else if (x < 0.6) {
-        steps[sid] = { id: sid, key, name: `Check ${sid}`, kind: 'check', script: 'verify', args: [], tries: [], pass: { go: { skip: [] } }, fail: lp };
+        steps[sid] = { id: sid, key, name: `Check ${sid}`, kind: 'check', script: 'verify', args: [], tries: [], pass: r() < 0.8 ? { go: { skip: [] } } : any(), fail: r() < 0.7 ? lp : any() };
       } else if (x < 0.75) {
-        steps[sid] = { id: sid, key, name: `Gate ${sid}`, kind: 'gate', question: 'Good?', answers: ['approve', 'reject'], commentOn: ['reject'], show: [], routes: { approve: { go: { skip: [] } }, reject: lp } };
+        steps[sid] = { id: sid, key, name: `Gate ${sid}`, kind: 'gate', question: 'Good?', answers: ['approve', 'reject'], commentOn: ['reject'], show: [], routes: { approve: r() < 0.8 ? { go: { skip: [] } } : any(), reject: r() < 0.7 ? lp : any() } };
       } else if (x < 0.85) {
-        steps[sid] = { id: sid, key, name: `Script ${sid}`, kind: 'script', script: 'build', args: [], tries: [], pass: { go: { skip: [] } }, fail: { halt: true } };
+        steps[sid] = { id: sid, key, name: `Script ${sid}`, kind: 'script', script: 'build', args: [], tries: [], pass: r() < 0.8 ? { go: { skip: [] } } : any(), fail: { halt: true } };
       } else if (depth < 2) {
         const child = `${id}-w${i}`;
         make(child, depth + 1);

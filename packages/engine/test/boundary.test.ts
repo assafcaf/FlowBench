@@ -2,7 +2,7 @@
  * The engine's edges (engineering standard R4, R5, R6): every input from outside is proven before
  * it is used, every bound is a fault when reached, and nothing is shared with a caller.
  */
-import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
+import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { EngineFault, type Workers } from '../src/index.js';
 import { agent, planOf } from './plans.js';
@@ -164,12 +164,20 @@ describe('a worker\'s answers are proven', () => {
 describe('bounds are faults, never silent stops (R5)', () => {
   it('a pump that reaches its bound records RunFaulted and reports it', async () => {
     const plan = planOf([agent('a')], [['a']]);
-    const run = runWith('f1', { log: new MemLog(), workers: workers(), maxActions: 1 });
+    const log = new MemLog();
+    const run = runWith('f1', { log, workers: workers(), actionBound: { base: 1, perUnit: 0 } });
     await run.open();
     await expect(run.start({ plan, versionHash: 'h', workflow: 'main' })).rejects.toThrow(EngineFault);
     expect(run.state.faulted).toMatch(/1 actions without coming to rest/);
     expect(run.events.at(-1)?.type).toBe('RunFaulted');
-    await expect(run.stop()).rejects.toThrow(/not running/);
+    // the log ends with the fault, and the run opens again as faulted: nothing moves it on
+    expect(checkEvent(log.of('f1').at(-1)).ok).toBe(true);
+    await expect(run.stop()).rejects.toThrow(/engine fault/);
+    expect(run.live).toBe(false);
+    const again = runWith('f1', { log, workers: workers() });
+    await again.open();
+    expect(again.state.faulted).toMatch(/without coming to rest/);
+    await expect(again.answer({ item: 'x', answer: 'y' })).rejects.toThrow(/engine fault/);
     expect(reported).toEqual([]);
   });
 });

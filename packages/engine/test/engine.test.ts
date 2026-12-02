@@ -379,12 +379,12 @@ describe('an agent step halts, naming why', () => {
     });
     expect(why(d, 'main:a')).toBe('The disk is full.');
   });
-  it('when its check still fails after the tries the policy gives, with a check that printed nothing', async () => {
+  it('at once when its check fails and prints nothing: the engine has no words of its own to send back (F1)', async () => {
     const plan = planOf([agent('a', { brief: { text: 'Do a.', outputs: ['out/a.md'], checks: [{ name: 'lint', script: 'lint.sh', args: [] }], params: [] } })], [['a']]);
     plan.policy = { checkTries: 1 };
-    const d = await drive(plan, (i) => (i.kind === 'check' ? { kind: 'check', passed: false, output: '' } : undefined));
-    expect(why(d, 'main:a')).toBe('Its check failed.');
-    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(2);
+    const d = await drive(plan, (i) => (i.kind === 'check' ? { kind: 'check', passed: false, output: ' \n' } : undefined));
+    expect(why(d, 'main:a')).toBe('The check lint failed and printed nothing, so there is nothing to send back to a-a.');
+    expect(d.seen.filter((i) => i.kind === 'turn')).toHaveLength(1);
   });
 });
 

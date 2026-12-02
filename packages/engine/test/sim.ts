@@ -6,7 +6,7 @@
  * of parallel work), answers questions and gates, presses Retry, Stop and Resume, and crashes the
  * engine (a new Run from the same log). After each move it checks the invariants.
  */
-import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
+import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
 import { MemLog, clock, present } from './support.js';
@@ -227,6 +227,9 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
     throw new InvariantError(m);
   }
   for (const e of evs) {
+    // I13 every line the engine wrote is one the contract reads back (finding F2)
+    const proven = checkEvent(e);
+    if (!proven.ok) fail(`I13: seq ${String(e.seq)} (${e.type}) breaks the event contract: ${proven.error.message}`);
     // I5 stage order: a step is made ready only when every earlier stage of its scope is through
     if (e.type === 'InstanceReady') {
       const p = parseInst(e.inst);

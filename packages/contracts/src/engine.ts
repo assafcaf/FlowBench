@@ -179,8 +179,10 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   /** The worker could not do it (not the step's failure: the platform's). */
   z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty }),
   z.strictObject({ type: z.literal('EffectProgress'), id: nonEmpty, progress: Progress }),
-  /** The person's words reached a working agent. */
+  /** The person's words for a working agent, recorded before they are handed to it. */
   z.strictObject({ type: z.literal('Messaged'), inst, text: nonEmpty, by: nonEmpty.optional() }),
+  /** The agent could not take the words just recorded (its turn ended as they arrived): they never reached it. */
+  z.strictObject({ type: z.literal('MessageNotTaken'), inst, why: nonEmpty }),
   /** `cause`: what the question is about (its text unless given); the same cause again and again halts. */
   z.strictObject({
     type: z.literal('AskedPerson'),

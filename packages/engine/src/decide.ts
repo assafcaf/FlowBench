@@ -306,7 +306,12 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // after the worktree: what a checkout holds is not this try's work
   const baseline = st.baseline;
   if (!baseline) return [effect(st.id, { kind: 'snapshot', inst: st.id, paths: outputs, ...cwd })];
-  if (st.checkTries > policy(s).checkTries && st.last?.kind === 'check' && !st.last.passed) return [{ type: 'Halted', inst: st.id, why: lastLines(st.last.output) || 'Its check failed.' }];
+  const lastCheck = st.last?.kind === 'check' && !st.last.passed ? st.last : undefined;
+  // a failed check that printed nothing has nothing to tell the agent: the engine adds no words of its own (finding F1)
+  if (lastCheck && (st.checkTries > policy(s).checkTries || st.say === undefined)) {
+    const c = must(p.brief.checks[st.check ?? 0], s.runId, `the check that failed at ${st.id}`);
+    return [{ type: 'Halted', inst: st.id, why: lastLines(lastCheck.output) || `The check ${c.name} failed and printed nothing, so there is nothing to send back to ${who}.` }];
+  }
   const t = st.turn;
   if (!t || st.say !== undefined || st.note !== undefined) {
     const say = st.say ?? st.note;
@@ -400,7 +405,8 @@ function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: Inst
     ];
   }
   const r = st.last;
-  if (r.passed) return route(s, sc, wf, p.pass, st.id, undefined, '');
+  // a pass route that halts is the workflow's own stop (finding F2: a halt always says why)
+  if (r.passed) return route(s, sc, wf, p.pass, st.id, undefined, `${p.name} passed, and the workflow stops here`);
   const why = lastLines(r.output) || `${p.script} failed`;
   if (p.kind === 'script') return [{ type: 'Halted', inst: st.id, why }];
   return route(s, sc, wf, p.fail, st.id, r.report ?? why, why);

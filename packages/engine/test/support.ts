@@ -40,7 +40,7 @@ afterEach(() => {
   expect(got).toEqual([]);
 });
 
-export function runWith(id: string, o: { log: LogStore; workers: Workers; maxActions?: number }): Run {
+export function runWith(id: string, o: { log: LogStore; workers: Workers; actionBound?: { base: number; perUnit: number } }): Run {
   return new Run(id, { ...o, now: clock(), onError: (_run, e) => reported.push(e) });
 }
 

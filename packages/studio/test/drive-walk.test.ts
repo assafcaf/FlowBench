@@ -227,20 +227,7 @@ describe('engine walk (in-memory fb.sh)', () => {
     expect(f.state.halted).toMatchObject({ key: 'ship.spec', reason: 'spec.md: behaviour 2 has no example' });
   });
 
-  it('work that conflicts at merge is done once more from the run branch as it is now, its brief as before', async () => {
-    let conflicts = 1;
-    const f = make({ integrate: (b) => (conflicts-- > 0 ? b[1] : undefined) });
-    await drive(f.io);
-    f.answerGate('ship.approve-spec', 'approve');
-    await drive(f.io);
-    const again = f.calls.filter((c) => c.key === 'build.implement.2');
-    expect(again).toHaveLength(2);
-    expect(again[1]).toMatchObject({ fresh: true, prompt: again[0]!.prompt });
-    expect(again[1]!.say).toBeUndefined();
-    expect(f.state.halted).toBeUndefined();
-  });
-
-  it('a second conflict halts for the person; no agent is told how to merge', async () => {
+  it('a merge conflict halts for the person, naming the files; nothing is redone on its own; no agent is told how to merge', async () => {
     const f = make({ integrate: (b) => (b.includes('fb/build.implement.2') ? 'fb/build.implement.2' : undefined) });
     await drive(f.io);
     f.answerGate('ship.approve-spec', 'approve');
@@ -248,7 +235,7 @@ describe('engine walk (in-memory fb.sh)', () => {
     expect(f.state.halted?.reason).toBe('Implement · 2 conflicts with work merged since it began in src/math.js. Retry does it again on the run branch as it is now; or merge fb/build.implement.2 into the run branch yourself, then Retry.');
     // Retry knows which work to do again
     expect(f.halts.at(-1)).toMatchObject({ key: 'build.implement', redo: ['build.implement.2'] });
-    expect(f.calls.filter((c) => c.key === 'build.implement.2')).toHaveLength(2);
+    expect(f.calls.filter((c) => c.key === 'build.implement.2')).toHaveLength(1);
     expect(f.calls.map((c) => c.prompt).join('\n')).not.toMatch(/conflict|merge/i);
   });
 

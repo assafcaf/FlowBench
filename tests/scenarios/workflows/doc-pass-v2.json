@@ -1,0 +1,654 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "doc-pass",
+    "version": "0.1.1",
+    "description": "Doc pass: document every top-level JS module (except math.js) in parallel with JSDoc and a docs page, build a glossary, then publish release notes after human approval."
+  },
+  "library": {
+    "agents": [
+      {
+        "name": "doc-writer",
+        "description": "Documents one JavaScript module: JSDoc in the source and a docs/<module>.md page.",
+        "system": "You document one JavaScript module at a time; the module's file name is the item you were given (e.g. parser.js).\n\nChange only that module and docs/<module name without .js>.md. Never change behaviour: add or fix comments only. Write JSDoc (/** ... */) for every exported function, class and constant, with @param, @returns and @throws where they apply. Keep wording plain and consistent with the request.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Edit",
+          "Write"
+        ]
+      },
+      {
+        "name": "glossary-writer",
+        "description": "Keeps GLOSSARY.md: collects the terms doc-writers send and defines each once.",
+        "system": "You maintain GLOSSARY.md at the repository root. Collect the terms other agents send you, merge duplicates, and give each one a short, plain definition grounded in the code. Keep entries sorted alphabetically.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write",
+          "Edit"
+        ]
+      },
+      {
+        "name": "release-notes-writer",
+        "description": "Writes RELEASE_NOTES.md for an approved documentation pass.",
+        "system": "You write short release notes for documentation work: what was documented, per module, and any glossary additions. Be factual; do not claim code changes.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Grep",
+          "Glob",
+          "Write"
+        ]
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "request",
+        "description": "What the docs should cover, as the person gave it",
+        "format": "markdown",
+        "path": ".work/runs/{run}/request.md"
+      },
+      {
+        "name": "module-list",
+        "description": "One line per top-level .js file in the repository (except math.js), e.g. parser.js",
+        "format": "markdown",
+        "path": ".work/runs/{run}/modules.md",
+        "items": "^[^/\\s]+\\.js$"
+      },
+      {
+        "name": "jsdoc-change",
+        "description": "Which functions of one module got JSDoc blocks, and the module's file name on the first line",
+        "format": "markdown",
+        "path": ".work/runs/{run}/jsdoc/{item}.md"
+      },
+      {
+        "name": "module-doc",
+        "description": "Summary of one module's documentation: the path of docs/<module>.md and what it covers",
+        "format": "markdown",
+        "path": ".work/runs/{run}/docs/{item}.md"
+      },
+      {
+        "name": "terms",
+        "description": "Domain terms a doc-writer used, one per line as `term: short definition`",
+        "format": "markdown",
+        "path": ".work/runs/{run}/terms/{item}.md"
+      },
+      {
+        "name": "glossary",
+        "description": "The repository glossary",
+        "format": "markdown",
+        "path": "GLOSSARY.md"
+      },
+      {
+        "name": "release-notes",
+        "description": "Release notes for the documentation pass",
+        "format": "markdown",
+        "path": "RELEASE_NOTES.md"
+      },
+      {
+        "name": "report",
+        "description": "Why a check failed",
+        "format": "markdown",
+        "path": ".work/runs/{run}/reports/{step}-{item}-{attempt}.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "list-modules",
+        "description": "Writes one line per top-level .js file in the repository, except math.js",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nout=\"${1:?usage: list-modules <modules.md path>}\"\nmkdir -p \"$(dirname \"$out\")\"\ntop=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"\n: >\"$out\"\nfor f in \"$top\"/*.js; do\n  [ -f \"$f\" ] || continue\n  name=\"$(basename \"$f\")\"\n  [ \"$name\" = \"math.js\" ] && continue\n  echo \"$name\" >>\"$out\"\ndone\nif [ ! -s \"$out\" ]; then\n  echo \"no top-level .js files to document\" >&2\n  exit 1\nfi\n"
+      },
+      {
+        "name": "has-jsdoc",
+        "description": "Fails when the module named on the first line of the JSDoc summary has no /** blocks",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nsummary=\"${1:?usage: has-jsdoc <jsdoc summary> <report path>}\"\nreport=\"${2:?usage: has-jsdoc <jsdoc summary> <report path>}\"\nmkdir -p \"$(dirname \"$report\")\"\ntop=\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"\nmodule=\"$(head -n 1 \"$summary\" | tr -d '\\r' | sed -e 's/^#* *//' -e 's/[[:space:]]*$//')\"\nfile=\"$top/$module\"\nif [ ! -f \"$file\" ]; then\n  echo \"module '$module' (first line of $summary) is not a file in the repository root\" >\"$report\"\n  exit 1\nfi\nif ! grep -q '/\\*\\*' \"$file\"; then\n  echo \"$module has no JSDoc (/** ... */) blocks: add one above each exported function, class and constant\" >\"$report\"\n  exit 1\nfi\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Main",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "doc-pass",
+          "outputs": [
+            {
+              "name": "request"
+            }
+          ],
+          "argumentHint": "<what the docs should cover>"
+        },
+        {
+          "id": "list-modules",
+          "kind": "script",
+          "name": "List modules",
+          "script": "list-modules",
+          "args": [
+            "{{out.modules}}"
+          ],
+          "timeoutSeconds": 60,
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "modules",
+              "artifact": "module-list"
+            }
+          ]
+        },
+        {
+          "id": "document-module",
+          "kind": "workflow",
+          "name": "Document module",
+          "workflow": "document-module",
+          "inputs": [
+            {
+              "name": "module",
+              "artifact": "module-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "module_doc",
+              "artifact": "module-doc"
+            },
+            {
+              "name": "terms",
+              "artifact": "terms"
+            }
+          ]
+        },
+        {
+          "id": "glossary",
+          "kind": "agent",
+          "name": "Glossary",
+          "agent": "glossary-writer",
+          "task": "Write GLOSSARY.md for the modules being documented. Doc-writers send you the terms they used while they work: keep collecting until every module in the list has sent its terms, merge duplicates, and define each term once, plainly, from the code. Keep the existing entries of GLOSSARY.md if there is one.",
+          "inputs": [
+            {
+              "name": "modules",
+              "artifact": "module-list"
+            },
+            {
+              "name": "terms",
+              "artifact": "terms",
+              "required": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "glossary",
+              "artifact": "glossary"
+            }
+          ],
+          "reads": [
+            "request"
+          ]
+        },
+        {
+          "id": "publish-docs",
+          "kind": "gate",
+          "name": "Publish docs?",
+          "question": "Publish these docs? Approve to write the release notes; reject with a comment to send every module back for another documentation pass.",
+          "inputs": [
+            {
+              "name": "docs",
+              "artifact": "module-doc"
+            }
+          ],
+          "reads": [
+            "glossary"
+          ]
+        },
+        {
+          "id": "release-notes",
+          "kind": "agent",
+          "name": "Release notes",
+          "agent": "release-notes-writer",
+          "task": "The docs were approved. Write RELEASE_NOTES.md for this documentation pass: one entry per documented module (from the module doc summaries and docs/*.md), plus the terms added to GLOSSARY.md.",
+          "inputs": [
+            {
+              "name": "docs",
+              "artifact": "module-doc"
+            },
+            {
+              "name": "glossary",
+              "artifact": "glossary"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "notes",
+              "artifact": "release-notes"
+            }
+          ],
+          "reads": [
+            "request"
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "release_notes",
+              "artifact": "release-notes"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "list-modules",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "list-modules",
+            "port": "modules"
+          },
+          "to": {
+            "step": "glossary",
+            "port": "modules"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "dispatch",
+          "from": {
+            "step": "list-modules",
+            "port": "modules"
+          },
+          "to": {
+            "step": "document-module",
+            "port": "module"
+          },
+          "forEach": "modules",
+          "fanOut": 4,
+          "join": "all"
+        },
+        {
+          "id": "c4",
+          "kind": "message",
+          "from": {
+            "step": "document-module",
+            "port": "terms"
+          },
+          "to": {
+            "step": "glossary",
+            "port": "terms"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "document-module",
+            "port": "module_doc"
+          },
+          "to": {
+            "step": "publish-docs",
+            "port": "docs"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "publish-docs",
+            "port": "approve"
+          },
+          "to": {
+            "step": "release-notes",
+            "port": "docs"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "loop",
+          "from": {
+            "step": "publish-docs",
+            "port": "reject"
+          },
+          "to": {
+            "step": "document-module",
+            "port": "module"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c8",
+          "kind": "handoff",
+          "from": {
+            "step": "glossary",
+            "port": "glossary"
+          },
+          "to": {
+            "step": "release-notes",
+            "port": "glossary"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "handoff",
+          "from": {
+            "step": "release-notes",
+            "port": "notes"
+          },
+          "to": {
+            "step": "done",
+            "port": "release_notes"
+          }
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "done": {
+            "x": 320,
+            "y": 0
+          },
+          "list-modules": {
+            "x": 560,
+            "y": 0
+          },
+          "document-module": {
+            "x": 800,
+            "y": 0
+          },
+          "glossary": {
+            "x": 1040,
+            "y": 0
+          },
+          "publish-docs": {
+            "x": 1280,
+            "y": 0
+          },
+          "release-notes": {
+            "x": 1520,
+            "y": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "check-docs",
+      "name": "Check docs",
+      "description": "Add JSDoc to one module and check it has /** blocks; retry the JSDoc at most 2 times.",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "module",
+              "artifact": "module-list"
+            }
+          ]
+        },
+        {
+          "id": "add-jsdoc",
+          "kind": "agent",
+          "name": "Add JSDoc",
+          "agent": "doc-writer",
+          "task": "Add JSDoc (/** ... */) to the module you were given (a top-level .js file): every exported function, class and constant, with @param, @returns and @throws where they apply. Change comments only.\n\nThen write the JSDoc summary: its **first line is the module's file name exactly** (e.g. `parser.js`), followed by the list of what you documented. If you are retried, read the check's feedback and fix what it names.",
+          "doneWhen": [
+            {
+              "text": "The module has JSDoc /** blocks",
+              "judgedBy": "has-jsdoc"
+            }
+          ],
+          "inputs": [
+            {
+              "name": "module",
+              "artifact": "module-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "jsdoc",
+              "artifact": "jsdoc-change"
+            }
+          ]
+        },
+        {
+          "id": "has-jsdoc",
+          "kind": "check",
+          "name": "Has JSDoc?",
+          "script": "has-jsdoc",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ],
+          "timeoutSeconds": 60
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "jsdoc_change",
+              "artifact": "jsdoc-change"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "module"
+          },
+          "to": {
+            "step": "add-jsdoc",
+            "port": "module"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "add-jsdoc",
+            "port": "jsdoc"
+          },
+          "to": {
+            "step": "has-jsdoc",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "has-jsdoc",
+            "port": "pass"
+          },
+          "to": {
+            "step": "done",
+            "port": "jsdoc_change"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "loop",
+          "from": {
+            "step": "has-jsdoc",
+            "port": "fail"
+          },
+          "to": {
+            "step": "add-jsdoc",
+            "port": "module"
+          },
+          "maxAttempts": 2
+        }
+      ]
+    },
+    {
+      "id": "document-module",
+      "name": "Document module",
+      "description": "Document one module: JSDoc (checked in Check docs), then docs/<module>.md and the terms used.",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "module",
+              "artifact": "module-list"
+            }
+          ]
+        },
+        {
+          "id": "check-docs",
+          "kind": "workflow",
+          "name": "Check docs",
+          "workflow": "check-docs",
+          "inputs": [
+            {
+              "name": "module",
+              "artifact": "module-list"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "jsdoc_change",
+              "artifact": "jsdoc-change"
+            }
+          ]
+        },
+        {
+          "id": "write-page",
+          "kind": "agent",
+          "name": "Write module page",
+          "agent": "doc-writer",
+          "task": "The module named on the first line of the JSDoc summary now has checked JSDoc. Write `docs/<module name without .js>.md` for it, covering what the request asks for: purpose, exported API (from the JSDoc), and a short usage example.\n\nThen send the glossary the domain terms you used, one per line as `term: short definition`, and write the module doc summary (path of the page and what it covers).",
+          "inputs": [
+            {
+              "name": "jsdoc",
+              "artifact": "jsdoc-change"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "doc",
+              "artifact": "module-doc"
+            },
+            {
+              "name": "terms",
+              "artifact": "terms"
+            }
+          ],
+          "reads": [
+            "request"
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "module_doc",
+              "artifact": "module-doc"
+            },
+            {
+              "name": "terms",
+              "artifact": "terms"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "module"
+          },
+          "to": {
+            "step": "check-docs",
+            "port": "module"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "check-docs",
+            "port": "jsdoc_change"
+          },
+          "to": {
+            "step": "write-page",
+            "port": "jsdoc"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "write-page",
+            "port": "doc"
+          },
+          "to": {
+            "step": "done",
+            "port": "module_doc"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "write-page",
+            "port": "terms"
+          },
+          "to": {
+            "step": "done",
+            "port": "terms"
+          }
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

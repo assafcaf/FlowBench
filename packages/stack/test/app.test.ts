@@ -22,7 +22,10 @@ const mini = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/do
 const plan = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/dogfood/mini.runplan.json', import.meta.url)), 'utf8')) as unknown;
 const definitions = { compiler: 'test (golden mini plan)', compile: () => Promise.resolve({ runnable: true, plan, harness: `sha256:${'1'.repeat(64)}` }) };
 
+// on Windows the engine must be told which bash is Git Bash (the one on PATH may be WSL's)
+const bash: Record<string, string> = process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {};
 const envOf = (name: string): Record<string, string> => ({
+  ...bash,
   FLOWBENCH_ENGINE_DATA_DIR: join(TMP, name, 'engine'),
   FLOWBENCH_GATEWAY_DATA_DIR: join(TMP, name, 'gateway'),
   FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, name, 'registry'),
@@ -64,9 +67,10 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
         if (!types.includes('EffectDone')) await new Promise((r) => setImmediate(r));
       }
       expect(types).toContain('RunStarted');
-      // the tokens are files only their owner reads
-      expect(statSync(join(TMP, 'one', 'gateway', 'engine.token')).mode & 0o077).toBe(0);
-      expect(statSync(join(TMP, 'one', 'gateway', 'web.token')).mode & 0o077).toBe(0);
+      // the tokens are files only their owner reads (POSIX modes; Windows has none to check)
+      const closed = process.platform === 'win32' ? 0 : 0o077;
+      expect(statSync(join(TMP, 'one', 'gateway', 'engine.token')).mode & closed).toBe(0);
+      expect(statSync(join(TMP, 'one', 'gateway', 'web.token')).mode & closed).toBe(0);
     } finally {
       await app.close();
     }

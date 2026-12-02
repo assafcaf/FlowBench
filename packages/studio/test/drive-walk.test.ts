@@ -74,7 +74,9 @@ describe('engine walk (in-memory fb.sh)', () => {
     const spec = f.calls[0]!.prompt;
     expect(spec).toMatch(/^Write the spec for the request\./);
     expect(spec).toContain(`.work/runs/${RUN}/spec.md`);
-    expect(f.calls.find((c) => c.key === 'build.implement.2')!.prompt).toMatch(/Item 2: - T2: two$/);
+    // the item reaches the agent where its brief names it, and nowhere else (no words of the engine's own)
+    expect(f.calls.find((c) => c.key === 'build.implement.2')!.prompt).toContain('your one item: - T2: two\n');
+    expect(f.calls.find((c) => c.key === 'build.implement.2')!.prompt).not.toMatch(/Item 2:/);
     // a value that differs per repository is filled in, never looked up by the agent
     expect(f.calls.find((c) => c.key === 'build.implement.2')!.prompt).toContain('Run the tests (`<test_command>`)');
     // the checks that prove the outputs ran in the engine, per instance
@@ -297,9 +299,11 @@ describe('copies of a nested workflow (engine walk)', () => {
     const inCopies = f.calls.filter((c) => c.key.startsWith('build.')).map((c) => c.key).sort();
     expect(inCopies).toEqual(['build.1.implement.1', 'build.1.write-tests', 'build.2.implement.2', 'build.2.write-tests', 'build.3.implement.3', 'build.3.write-tests']);
     for (const c of f.calls) expect(c.prompt).not.toMatch(/REPORT|fb\.sh|Skill:|Copy \d|\bRun r1\b/);
-    // a copy's agents are told its item, as an item step is; its files are in its own folder
+    // a copy's agents get its item only where their brief names it (finding F1): the per-item step does,
+    // the test writer reads no item; its files are in its own folder
+    expect(f.calls.find((c) => c.key === 'build.2.implement.2')!.prompt).toContain('your one item: - T2: two\n');
     const tests2 = f.calls.find((c) => c.key === 'build.2.write-tests')!.prompt;
-    expect(tests2).toMatch(/\n\nItem 2: - T2: two$/);
+    expect(tests2).not.toMatch(/Item 2:|T2: two/);
     expect(tests2).toContain(`.work/runs/${RUN}/copies/2/tests.md`);
     // inside a copy the item list holds only its item: one owner, in its own worktree
     expect(f.calls.find((c) => c.key === 'build.3.implement.3')!.cwd).toBe('/wt/build.3.implement.3');
@@ -379,7 +383,7 @@ describe('copies with their own item and checks (examples/dogfood/copies.workflo
     const w2 = f.calls.find((c) => c.key === 'one.2.write')!.prompt;
     expect(w2).toContain(`/repo/.work/runs/${RUN}/copies/2/topics.md`);
     expect(w2).not.toContain(`/repo/.work/runs/${RUN}/topics.md`);
-    expect(w2).toMatch(/\n\nItem 2: - shells$/);
+    expect(w2).not.toMatch(/Item 2:/);
     // the check runs in the run's worktree: it gets the note and its report where they are
     const check = f.fbCalls.find((c) => c.args[0] === 'check' && c.args[2] === 'one.1.check')!;
     expect(check.args.slice(-2)).toEqual([`/repo/.work/runs/${RUN}/copies/1/note.md`, `/repo/.work/runs/${RUN}/copies/1/reports/check-1.md`]);

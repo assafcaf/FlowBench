@@ -11,8 +11,12 @@ import { fail, issuesText, ok, type Result } from './envelope.js';
 
 export const RUN_PLAN_FORMAT = 'flowbench.runplan/v1';
 
-/** Upper bounds the engine is proven against (the compiler's own limits are lower or equal). */
-export const PLAN_LIMITS = { loopMax: 100, groupMax: 100, policyMax: 100 } as const;
+/**
+ * Upper bounds the engine is proven against (the compiler's own limits are lower or equal).
+ * - `items`: the most items one list may hold (assumption B3). A longer list halts its step, naming the limit.
+ * - `depth`: the most workflows nested one in another, the root included (assumption B4).
+ */
+export const PLAN_LIMITS = { loopMax: 100, groupMax: 100, policyMax: 100, items: 1000, depth: 8 } as const;
 
 const id = z.string().regex(/^[A-Za-z0-9_-]+$/, 'an id is letters, digits, "-" or "_"');
 const text = z.string();
@@ -43,7 +47,8 @@ const Brief = z.strictObject({
   text,
   outputs: z.array(z.string().min(1)),
   checks: z.array(z.strictObject({ name: z.string().min(1), script: z.string().min(1), args: z.array(text) })),
-  params: z.array(z.strictObject({ name: z.string().min(1), optional: z.boolean().optional() })),
+  /** `secret`: the workflow lets a secret value reach the prompt here (finding F22); any other param must be plain. */
+  params: z.array(z.strictObject({ name: z.string().min(1), optional: z.boolean().optional(), secret: z.boolean().optional() })),
 });
 
 const Agent = z.strictObject({
@@ -99,6 +104,8 @@ const Nested = z.strictObject({
       max: count(PLAN_LIMITS.groupMax),
       first: z.boolean(),
       gather: z.array(z.strictObject({ out: z.string().min(1), tpl: z.string().min(1) })),
+      /** Per item: where each copy's own item list (its one line) is written; its steps read their item there. */
+      own: z.string().min(1).optional(),
     })
     .optional(),
 });
@@ -184,8 +191,119 @@ export function checkRunPlan(input: unknown, root: string): Result<RunPlanContra
       if (s.kind === 'agent' && s.startedBy !== undefined) step(s.startedBy, `${where} startedBy`);
     }
   }
+  problems.push(...nesting(plan, root));
+  problems.push(...placeholders(plan));
   if (problems.length) return fail('invalid', `The run plan is not valid: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? `; and ${problems.length - 5} more` : ''}.`, { problems: problems.length });
   return ok(plan);
+}
+
+/**
+ * Nested workflows form no cycle (a workflow that runs itself, directly or through others, would
+ * open scopes without end), and no chain from the root is deeper than PLAN_LIMITS.depth.
+ */
+function nesting(plan: RunPlanContract, root: string): string[] {
+  const kids = (wf: string): string[] => Object.values(plan.workflows[wf]?.steps ?? {}).flatMap((s) => (s.kind === 'workflow' && s.workflow in plan.workflows ? [s.workflow] : []));
+  const problems: string[] = [];
+  // depth-first from every workflow, so a cycle the root never reaches is refused too
+  const done = new Set<string>();
+  const walk = (wf: string, path: string[]): void => {
+    if (path.includes(wf)) {
+      problems.push(`the workflow ${wf} runs itself (${[...path.slice(path.indexOf(wf)), wf].join(' → ')})`);
+      return;
+    }
+    if (done.has(wf)) return;
+    for (const k of kids(wf)) walk(k, [...path, wf]);
+    done.add(wf);
+  };
+  for (const wf of Object.keys(plan.workflows)) walk(wf, []);
+  if (problems.length) return problems;
+  // no cycle: the longest chain from the root is finite, and is measured
+  const depth = (wf: string): number => 1 + Math.max(0, ...kids(wf).map(depth));
+  if (root in plan.workflows && depth(root) > PLAN_LIMITS.depth) problems.push(`workflows are nested ${String(depth(root))} deep from ${root}; the most is ${String(PLAN_LIMITS.depth)}`);
+  return problems;
+}
+
+/**
+ * Placeholders (finding F13): the text the engine fills in, one list per field, refused anywhere
+ * else, so nothing reaches a worker half filled.
+ *
+ * - `{run}`: the run id. Everywhere a field is filled.
+ * - `{item}`: the item's number; `{line}`: the item's line. Only in an agent step run per item
+ *   (and `{line}` also in an agent step of a workflow that only ever runs as copies per item).
+ * - `{copy}`: the copy's id (`2`, `2-1`). Only in a workflow that only ever runs as copies (or in
+ *   place inside one), and in a copies block's `own` and `copyIn.to`, where it names the new copy.
+ * - `{attempt}`: the instance's try. In script and check fields and in an agent step's brief.
+ * - `{param:<name>}`: a repository value. Only in an agent brief's text, naming a declared param.
+ * - `{n}`: a copy's number in a gather template, filled by the worker that merges.
+ *
+ * A path field (everything but the brief's text) holds no other `{…}`. The brief's text is prose
+ * written by people, so only the names above are placeholders there.
+ */
+export const PLACEHOLDER = /\{(run|item|line|copy|attempt|n|param:[A-Za-z0-9_-]+)\}/g;
+const ANY_BRACES = /\{[^{}\s]*\}/g;
+
+function placeholders(plan: RunPlanContract): string[] {
+  const problems: string[] = [];
+  // which workflows always run as copies (per item, or at all), seen through every block that runs them
+  const runners = new Map<string, Array<{ wf: string; copies?: { items: boolean } }>>();
+  for (const [wfKey, wf] of Object.entries(plan.workflows))
+    for (const st of Object.values(wf.steps))
+      if (st.kind === 'workflow') runners.set(st.workflow, [...(runners.get(st.workflow) ?? []), { wf: wfKey, ...(st.copies ? { copies: { items: !!st.copies.items } } : {}) }]);
+  const always = (wf: string, perItem: boolean, seen: string[] = []): boolean => {
+    const rs = runners.get(wf) ?? [];
+    if (!rs.length || seen.includes(wf)) return false;
+    return rs.every((r) => (r.copies ? !perItem || r.copies.items : always(r.wf, perItem, [...seen, wf])));
+  };
+  for (const [wfKey, wf] of Object.entries(plan.workflows)) {
+    const inCopy = always(wfKey, false);
+    const inItemCopy = always(wfKey, true);
+    for (const [sKey, st] of Object.entries(wf.steps)) {
+      const where = `${wfKey}.${sKey}`;
+      const field = (text: string, what: string, allowed: readonly string[], prose = false) => {
+        for (const m of text.matchAll(prose ? PLACEHOLDER : ANY_BRACES)) {
+          const name = m[0].slice(1, -1);
+          const key = name.startsWith('param:') ? 'param' : name;
+          if (!allowed.includes(key)) problems.push(`${where} ${what} has ${m[0]}, which is not filled there`);
+          else if (key === 'param' && st.kind === 'agent' && !st.brief.params.some((x) => `param:${x.name}` === name)) problems.push(`${where} ${what} has ${m[0]}, which its brief does not declare`);
+        }
+      };
+      const copy = inCopy ? ['copy'] : [];
+      if (st.kind === 'agent') {
+        const perItem = st.items ? ['item', 'line'] : inItemCopy ? ['line'] : [];
+        const base = ['run', 'attempt', ...copy, ...(st.items ? ['item'] : [])];
+        field(st.brief.text, 'brief', ['run', 'attempt', 'param', ...copy, ...perItem], true);
+        for (const o of st.brief.outputs) field(o, 'output', base);
+        for (const c of st.brief.checks) for (const a of c.args) field(a, `check ${c.name}`, base);
+        if (st.items) field(st.items.list, 'item list', ['run', ...copy]);
+        // a brief run per item names its item, or the agent could not tell which one is its own
+        if (st.items && !/\{(item|line)\}/.test(st.brief.text)) problems.push(`${where} runs per item, but its brief names neither {item} nor {line}`);
+      }
+      if (st.kind === 'script' || st.kind === 'check') {
+        const allowed = ['run', 'attempt', ...copy];
+        for (const a of st.args) field(a, 'argument', allowed);
+        for (const t of st.tries) field(t, 'tries', allowed);
+        if (st.stdout !== undefined) field(st.stdout, 'stdout', allowed);
+        if (st.failReport !== undefined) field(st.failReport, 'report', allowed);
+      }
+      if (st.kind === 'gate') for (const x of st.show) field(x, 'show', ['run', ...copy]);
+      if (st.kind === 'workflow') {
+        for (const c of st.copyIn) {
+          field(c.from, 'copy-in source', ['run', ...copy]);
+          field(c.to, 'copy-in target', ['run', ...(st.copies ? ['copy'] : copy)]);
+        }
+        if (st.copies) {
+          if (st.copies.items) field(st.copies.items.list, 'item list', ['run', ...copy]);
+          if (st.copies.items && st.copies.own === undefined) problems.push(`${where} runs a copy per item, but names no file for each copy's own item`);
+          if (st.copies.own !== undefined) field(st.copies.own, 'own item file', ['run', 'copy']);
+          for (const g of st.copies.gather) {
+            field(g.out, 'gather output', ['run', ...copy]);
+            field(g.tpl, 'gather template', ['run', 'n', ...copy]);
+          }
+        }
+      }
+    }
+  }
+  return problems;
 }
 
 /* The plan's parts, as the engine reads them (equal to @flowbench/core's compiler types). */

@@ -1,6 +1,6 @@
 /** The run plan contract: each kind of broken plan is refused by name (the compiler's own plans: @flowbench/engine test/runplan.test.ts). */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, checkRunPlan, type RunPlanContract } from '../src/index.js';
+import { EMPTY_PLAN, PLAN_LIMITS, checkRunPlan, type RunPlanContract } from '../src/index.js';
 
 /** A small valid plan to break, one way per test. */
 function base(): RunPlanContract {
@@ -78,4 +78,147 @@ describe('checkRunPlan', () => {
       breakIt(p);
       expect(refused(p)).toMatch(why);
     });
+});
+
+describe('checkRunPlan: nesting (finding F8, bound B4)', () => {
+  const nest = (p: RunPlanContract, from: string, to: string) => {
+    const wf = p.workflows[from];
+    if (!wf) throw new Error(`no ${from}`);
+    wf.steps['n'] = { id: 'n', key: `${from}.n`, name: 'Nested', kind: 'workflow', workflow: to, copyIn: [] };
+    wf.stages.push(['n']);
+  };
+  const flow = (id: string): RunPlanContract['workflows'][string] => ({ id, name: id, isRoot: false, stages: [['start']], steps: { start: { id: 'start', key: `${id}.start`, name: 'Start', kind: 'trigger' } } });
+
+  it('refuses a workflow that runs itself', () => {
+    const p = base();
+    nest(p, 'main', 'main');
+    expect(refused(p)).toMatch(/the workflow main runs itself \(main → main\)/);
+  });
+  it('refuses a cycle through other workflows, even one the root never reaches', () => {
+    const p = base();
+    p.workflows['a'] = flow('a');
+    p.workflows['b'] = flow('b');
+    nest(p, 'a', 'b');
+    nest(p, 'b', 'a');
+    expect(refused(p)).toMatch(/runs itself \(a → b → a\)/);
+  });
+  it(`passes nesting ${String(PLAN_LIMITS.depth)} deep and refuses one deeper`, () => {
+    const chain = (n: number) => {
+      const p = base();
+      let prev = 'main';
+      for (let i = 1; i < n; i++) {
+        p.workflows[`w${String(i)}`] = flow(`w${String(i)}`);
+        nest(p, prev, `w${String(i)}`);
+        prev = `w${String(i)}`;
+      }
+      return p;
+    };
+    expect(refused(chain(PLAN_LIMITS.depth))).toBe('');
+    expect(refused(chain(PLAN_LIMITS.depth + 1))).toMatch(new RegExp(`nested ${String(PLAN_LIMITS.depth + 1)} deep from main; the most is ${String(PLAN_LIMITS.depth)}`));
+  });
+  it('a shared nested workflow is not a cycle', () => {
+    const p = base();
+    p.workflows['a'] = flow('a');
+    p.workflows['b'] = flow('b');
+    nest(p, 'main', 'a');
+    nest(p, 'b', 'a');
+    const m = p.workflows['main'];
+    if (m) {
+      m.steps['n2'] = { id: 'n2', key: 'main.n2', name: 'Nested 2', kind: 'workflow', workflow: 'b', copyIn: [] };
+      m.stages.push(['n2']);
+    }
+    expect(refused(p)).toBe('');
+  });
+});
+
+describe('checkRunPlan: placeholders (finding F13)', () => {
+  const withAgent = (extra: Record<string, unknown>, brief: Record<string, unknown> = {}) => {
+    const p = base();
+    const m = p.workflows['main'];
+    if (!m) throw new Error('no main');
+    m.steps['a'] = { id: 'a', key: 'main.a', name: 'A', kind: 'agent', agent: 'x', me: 'a', canAsk: false, worktree: false, commit: false, talksTo: [], brief: { text: 'Do it.', outputs: [], checks: [], params: [], ...brief }, ...extra } as never;
+    m.stages.push(['a']);
+    return p;
+  };
+  const items = { items: { list: '.work/runs/{run}/t.md', max: 1, first: false } };
+
+  it('passes each placeholder where it is filled', () => {
+    expect(refused(withAgent(items, { text: 'Do {line} (item {item}, try {attempt}) with `{param:cmd}` in {run}.', outputs: ['out/{run}/{item}-{attempt}.md'], params: [{ name: 'cmd' }] }))).toBe('');
+    // braces in prose that name no placeholder are the author's text
+    expect(refused(withAgent({}, { text: 'Write JSON like {"a": 1} and {name}.' }))).toBe('');
+  });
+  const broken: Array<[string, () => RunPlanContract, RegExp]> = [
+    ['{item} outside a step run per item', () => withAgent({}, { outputs: ['out/{item}.md'] }), /main\.a output has \{item\}, which is not filled there/],
+    ['{line} outside a step run per item', () => withAgent({}, { text: 'Do {line}.' }), /brief has \{line\}, which is not filled there/],
+    ['{copy} outside a copy', () => withAgent({}, { outputs: ['out/{copy}.md'] }), /output has \{copy\}/],
+    ['an unknown placeholder in a path', () => withAgent({}, { outputs: ['out/{atempt}.md'] }), /output has \{atempt\}/],
+    ['a param the brief does not declare', () => withAgent({}, { text: 'Run {param:cmd}.' }), /has \{param:cmd\}, which its brief does not declare/],
+    ['a param in a path', () => withAgent({}, { outputs: ['{param:dir}/x.md'], params: [{ name: 'dir' }] }), /output has \{param:dir\}/],
+    ['a per-item brief that names no item', () => withAgent(items, { text: 'Do it.' }), /runs per item, but its brief names neither \{item\} nor \{line\}/],
+    [
+      'an unknown placeholder in a script argument',
+      () => {
+        const p = base();
+        const c = p.workflows['main']?.steps['check'];
+        if (c?.kind === 'check') c.args.push('{item}');
+        return p;
+      },
+      /main\.check argument has \{item\}/,
+    ],
+    [
+      'a gate showing a copy outside a copy',
+      () => {
+        const p = base();
+        const g = p.workflows['main']?.steps['gate'];
+        if (g?.kind === 'gate') g.show.push('copies/{copy}/x.md');
+        return p;
+      },
+      /main\.gate show has \{copy\}/,
+    ],
+  ];
+  for (const [what, make, why] of broken) it(`refuses ${what}`, () => {
+    expect(refused(make())).toMatch(why);
+  });
+
+  describe('in copies', () => {
+    const copies = (perItem: boolean, inner: Record<string, unknown>, own?: string) => {
+      const p = base();
+      const m = p.workflows['main'];
+      if (!m) throw new Error('no main');
+      m.steps['c'] = {
+        id: 'c',
+        key: 'main.c',
+        name: 'C',
+        kind: 'workflow',
+        workflow: 'sub',
+        copyIn: [{ from: '.work/runs/{run}/spec.md', to: '.work/runs/{run}/copies/{copy}/spec.md' }],
+        copies: { runner: 'r', me: 'c', skill: 's', max: 1, first: false, gather: [{ out: '.work/runs/{run}/all.md', tpl: 'copies/{n}/x.md' }], ...(perItem ? { items: { list: '.work/runs/{run}/t.md', max: 1, first: false } } : {}), ...(own ? { own } : {}) },
+      };
+      m.stages.push(['c']);
+      p.workflows['sub'] = {
+        id: 'sub',
+        name: 'Sub',
+        isRoot: false,
+        stages: [['start'], ['w']],
+        steps: { start: { id: 'start', key: 'sub.start', name: 'Start', kind: 'trigger' }, w: { id: 'w', key: 'sub.w', name: 'W', kind: 'agent', agent: 'x', me: 'w', canAsk: false, worktree: false, commit: false, talksTo: [], brief: { text: 'Do it.', outputs: [], checks: [], params: [], ...inner } } },
+      };
+      return p;
+    };
+    it('passes {copy} and {line} in a workflow that only runs as copies per item', () => {
+      expect(refused(copies(true, { text: 'Do {line}.', outputs: ['.work/runs/{run}/copies/{copy}/x.md'] }, '.work/runs/{run}/copies/{copy}/t.md'))).toBe('');
+    });
+    it('refuses {line} in copies that are not per item, and a copy per item with no file for its item', () => {
+      expect(refused(copies(false, { text: 'Do {line}.' }))).toMatch(/sub\.w brief has \{line\}/);
+      expect(refused(copies(true, {}))).toMatch(/main\.c runs a copy per item, but names no file for each copy's own item/);
+    });
+    it('refuses {copy} in a workflow that also runs in place', () => {
+      const p = copies(false, { outputs: ['copies/{copy}/x.md'] });
+      const m = p.workflows['main'];
+      if (m) {
+        m.steps['n'] = { id: 'n', key: 'main.n', name: 'N', kind: 'workflow', workflow: 'sub', copyIn: [] };
+        m.stages.push(['n']);
+      }
+      expect(refused(p)).toMatch(/sub\.w output has \{copy\}/);
+    });
+  });
 });

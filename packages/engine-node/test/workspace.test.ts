@@ -21,6 +21,9 @@ describe('items of a list (W6)', () => {
     expect(itemsIn('["a"]', '^\\[')).toEqual(['["a"]']);
   });
   it('refuses a pattern that is not a regular expression', () => {
+    // reading stops one past the most a step runs, so the engine can say the list is too long (B3)
+    expect(itemsIn('- a\n- b\n- c\n- d\n', undefined, 2)).toEqual(['- a', '- b', '- c']);
+    expect(itemsIn('["a", "b", "c", "d"]', undefined, 1)).toEqual(['a', 'b']);
     expect(() => itemsIn('x', '(')).toThrow(/The item pattern \( is not a valid regular expression/);
   });
 });
@@ -101,9 +104,9 @@ describe('the workspace', () => {
   it('lists items, or null when the list is not there', async () => {
     const p = repo();
     const ws = new Workspace(p);
-    expect(await ws.perform({ kind: 'list', inst: 'main:w', list: '.work/runs/r1/l.md' })).toEqual({ kind: 'list', lines: null });
+    expect(await ws.perform({ kind: 'list', inst: 'main:w', list: '.work/runs/r1/l.md', max: 1000 })).toEqual({ kind: 'list', lines: null });
     ws.write('.work/runs/r1/l.md', 'A1\nB2\nA3\n');
-    expect(await ws.perform({ kind: 'list', inst: 'main:w', list: '.work/runs/r1/l.md', match: '^A' })).toEqual({ kind: 'list', lines: ['A1', 'A3'] });
+    expect(await ws.perform({ kind: 'list', inst: 'main:w', list: '.work/runs/r1/l.md', max: 1000, match: '^A' })).toEqual({ kind: 'list', lines: ['A1', 'A3'] });
   });
 
   it('snapshots outputs where the instance works', async () => {

@@ -3,7 +3,8 @@
  * it is pure: the same events always give the same state. Every reader (the scheduler, the run
  * page, the terminal, MCP) reads this, so none can disagree (docs/engine-spec.md §State).
  */
-import { EMPTY_PLAN, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EMPTY_PLAN, type Binding, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EngineFault, must } from './fault.js';
 import { childScope, openerOf, parseInst, scopeChain, within } from './ids.js';
 
 /** Where one instance is. Exactly one at a time. */
@@ -15,6 +16,8 @@ export type Status =
   /** Its group is full: it starts when a place frees. */
   | 'waiting-slot'
   | 'working'
+  /** It was working when the person pressed Stop: its work was told to end; Resume sets it working again (finding G8: no status implied by a run flag). */
+  | 'stopped'
   /** A question or a gate is on the person. */
   | 'waiting-person'
   /** It cannot go on; the person decides (Retry). */
@@ -104,11 +107,18 @@ export interface EffectState {
 export interface RunState {
   runId: string;
   plan: RunPlanContract;
+  project: string;
   versionHash: string;
   version?: number;
+  /** What the run is pinned to (finding F3): the harness's content hash, its place, its capability bindings. */
+  harness: string;
+  place?: RunPlace;
+  bindings: Binding[];
   workflow: string;
   inputs: Record<string, string>;
   params: Record<string, string>;
+  /** Secret params by the name of the secret holding each (finding F22); the values never enter the log. */
+  secrets: Record<string, string>;
   seq: number;
   scopes: Map<ScopeId, ScopeState>;
   insts: Map<InstanceId, InstState>;
@@ -146,10 +156,14 @@ export function emptyState(): RunState {
   return {
     runId: '',
     plan: EMPTY_PLAN,
+    project: '',
     versionHash: '',
+    harness: '',
+    bindings: [],
     workflow: '',
     inputs: {},
     params: {},
+    secrets: {},
     seq: 0,
     scopes: new Map(),
     insts: new Map(),
@@ -181,6 +195,8 @@ function putInst(s: RunState, st: InstState): void {
   indexOf(s.inScope, parseInst(st.id).scope).add(st.id);
 }
 function dropInst(s: RunState, id: InstanceId): void {
+  const st = s.insts.get(id);
+  if (st) giveUp(s, st);
   s.insts.delete(id);
   s.inScope.get(parseInst(id).scope)?.delete(id);
 }
@@ -207,6 +223,48 @@ export function idleScope(s: RunState, root: ScopeId): boolean {
   return true;
 }
 
+/**
+ * An instance that is forgotten or skipped while an effect of its own is in flight no longer waits
+ * for it: the effect is given up (the runtime tells its worker to stop), and its late answer is
+ * not recorded.
+ */
+function giveUp(s: RunState, st: InstState): void {
+  if (st.effect === undefined) return;
+  const ef = s.effects.get(st.effect);
+  if (ef && !ef.result && ef.error === undefined) {
+    ef.abandoned = true;
+    expire(s, ef.id);
+  }
+  delete st.effect;
+}
+
+/** Engineering standard R6: an event the fold cannot place is corruption or an engine bug, never skipped. */
+function broken(s: RunState, e: EngineEvent, what: string): never {
+  throw new EngineFault(s.runId, `${e.type} at seq ${String(e.seq)} ${what}.`);
+}
+
+/** The instance an event names: there, or a fault. */
+function instOf(s: RunState, e: EngineEvent, id: InstanceId): InstState {
+  const st = s.insts.get(id);
+  if (!st) broken(s, e, `names ${id}, which is not in the run`);
+  return st;
+}
+
+/** The scope an instance belongs to must be open before anything happens to it there. */
+function scopeOpen(s: RunState, e: EngineEvent, id: InstanceId): void {
+  const sc = parseInst(id).scope;
+  if (!s.scopes.has(sc)) broken(s, e, `names ${id}, whose scope ${sc} is not open`);
+}
+
+/** The effect an answer or report names: one that was asked for and not answered yet; undefined when it was given up. */
+function liveEffect(s: RunState, e: EngineEvent, id: string): EffectState | undefined {
+  const ef = s.effects.get(id);
+  if (!ef) broken(s, e, `answers the effect ${id}, which was never asked for`);
+  if (ef.abandoned) return undefined;
+  if (ef.result || ef.error !== undefined) broken(s, e, `answers the effect ${id}, which was answered already`);
+  return ef;
+}
+
 /** A permission asked inside an effect that ended, failed or was given up: nobody can answer it now. */
 function expire(s: RunState, effect: string): void {
   for (const it of s.items.values()) if (it.effect === effect && !it.answered) it.answered = { answer: 'expired', by: 'engine' };
@@ -217,6 +275,9 @@ export function fold(events: Iterable<EngineEvent>): RunState {
   for (const e of events) apply(s, e);
   return s;
 }
+
+/** A failed check's output goes back to the agent as written, up to its last this many characters (assumption F21a). */
+export const CHECK_SAY = 4000;
 
 const fresh = (id: InstanceId, attempt: number, status: Status = 'ready'): InstState => ({ id, status, attempt, checkTries: 0, sameAsks: 0, tries: 0 });
 
@@ -261,26 +322,38 @@ function wake(s: RunState, id: InstanceId): void {
 }
 
 export function apply(s: RunState, e: EngineEvent): RunState {
-  s.seq = e.seq;
   const b: EngineEventBody = e;
+  if (b.type !== 'RunStarted' && !s.runId) broken(s, e, 'comes before the run started');
+  if (e.seq !== s.seq + 1) broken(s, e, `follows seq ${String(s.seq)}`);
+  s.seq = e.seq;
   switch (b.type) {
     case 'RunStarted': {
+      if (s.runId) broken(s, e, 'starts a run that has started');
       s.runId = b.runId;
       s.plan = b.plan;
+      s.project = b.project;
       s.versionHash = b.versionHash;
       if (b.version !== undefined) s.version = b.version;
+      s.harness = b.harness;
+      s.place = { ...b.place };
+      s.bindings = b.bindings.map((x) => ({ capability: x.capability, servers: [...x.servers] }));
       s.workflow = b.workflow;
       s.inputs = { ...b.inputs };
       s.params = { ...b.params };
+      s.secrets = { ...b.secrets };
       putScope(s, { id: b.workflow, workflow: b.workflow });
       break;
     }
     case 'ScopeOpened':
+      if (s.scopes.has(b.scope)) broken(s, e, `opens ${b.scope}, which is open`);
+      if (b.parent !== undefined) instOf(s, e, b.parent);
       putScope(s, { id: b.scope, workflow: b.workflow, ...(b.parent ? { opener: b.parent } : {}), ...(b.copy ? { copy: { ...b.copy } } : {}) });
       break;
     case 'StepSkipped': {
+      scopeOpen(s, e, b.inst);
       const st = s.insts.get(b.inst) ?? fresh(b.inst, s.attempts.get(b.inst) ?? 0, 'skipped');
       release(s, st);
+      giveUp(s, st);
       st.status = 'skipped';
       putInst(s, st);
       // what it asked is no longer needed (`join: first` was met without it)
@@ -289,18 +362,17 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'InstanceReady': {
+      scopeOpen(s, e, b.inst);
+      if (s.insts.has(b.inst)) broken(s, e, `makes ${b.inst} ready, which is in the run already`);
       s.attempts.set(b.inst, b.attempt);
       putInst(s, { ...fresh(b.inst, b.attempt), ...(b.line !== undefined ? { line: b.line } : {}) });
       break;
     }
-    case 'WaitingForSlot': {
-      const st = s.insts.get(b.inst);
-      if (st) st.status = 'waiting-slot';
+    case 'WaitingForSlot':
+      instOf(s, e, b.inst).status = 'waiting-slot';
       break;
-    }
     case 'SlotTaken': {
-      const st = s.insts.get(b.inst);
-      if (!st) break;
+      const st = instOf(s, e, b.inst);
       st.holds = true;
       st.status = 'working';
       let set = s.slots.get(b.group);
@@ -309,17 +381,18 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'SlotGiven': {
-      const st = s.insts.get(b.inst);
-      if (!st) break;
+      const st = instOf(s, e, b.inst);
       release(s, st);
       // a copy whose work all waits on the person
       st.status = 'waiting-person';
       break;
     }
     case 'EffectRequested': {
+      if (s.effects.has(b.id)) broken(s, e, `asks for the effect ${b.id} a second time`);
+      const st = b.inst !== undefined ? instOf(s, e, b.inst) : undefined;
       s.effects.set(b.id, { id: b.id, ...(b.inst ? { inst: b.inst } : {}), input: b.input });
-      const st = b.inst ? s.insts.get(b.inst) : undefined;
       if (st) {
+        if (st.effect !== undefined) broken(s, e, `asks for a second effect for ${st.id} while ${st.effect} is in flight`);
         st.effect = b.id;
         st.phase = b.input.kind;
         if (st.status === 'ready') st.status = 'working';
@@ -337,13 +410,12 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'EffectDone': {
-      const ef = s.effects.get(b.id);
-      if (!ef || ef.result || ef.abandoned) break;
+      const ef = liveEffect(s, e, b.id);
+      if (!ef) break;
       ef.result = b.result;
       expire(s, b.id);
-      if (ef.input.kind === 'work' && s.rootEnd === undefined) break;
-      const st = ef.inst ? s.insts.get(ef.inst) : undefined;
-      if (!st || st.effect !== b.id) break;
+      const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
+      if (!st) break;
       delete st.effect;
       st.last = b.result;
       st.phase = `${b.result.kind}:done`;
@@ -368,41 +440,48 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (r.kind === 'check') {
         if (r.passed) st.check = (st.check ?? 0) + 1;
         else {
-          // a failed check goes back to the agent, its output as written
           st.checkTries++;
-          st.say = r.output.trim().slice(-4000) || 'The check failed.';
+          // a failed check goes back to the agent, its output as written (assumption F21a: its last
+          // CHECK_SAY characters); a check that printed nothing has nothing to tell it (decide halts)
+          const said = r.output.trim().slice(-CHECK_SAY);
+          if (said) st.say = said;
         }
       }
       break;
     }
     case 'EffectFailed': {
-      const ef = s.effects.get(b.id);
-      if (!ef || ef.result || ef.abandoned) break;
+      const ef = liveEffect(s, e, b.id);
+      if (!ef) break;
       ef.error = b.error;
       expire(s, b.id);
-      const st = ef.inst ? s.insts.get(ef.inst) : undefined;
-      if (!st || st.effect !== b.id) break;
+      const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
+      if (!st) break;
       delete st.effect;
       st.phase = 'failed';
       st.error = b.error;
       break;
     }
     case 'EffectProgress': {
-      const ef = s.effects.get(b.id);
-      if (!ef || ef.result || ef.error || ef.abandoned) break;
+      const ef = liveEffect(s, e, b.id);
+      if (!ef) break;
       const pr = b.progress;
-      const st = ef.inst ? s.insts.get(ef.inst) : undefined;
+      const st = ef.inst !== undefined ? waiter(s, e, ef) : undefined;
       if (pr.kind === 'session' && st) st.session = pr.session;
-      if (pr.kind === 'permission' && ef.inst)
-        s.items.set(pr.item, { id: pr.item, inst: ef.inst, kind: 'permission', effect: b.id, question: `Allow ${pr.title}?`, answers: pr.options.map((o) => o.id), commentOn: [], show: [] });
+      if (pr.kind === 'permission') {
+        if (!st) broken(s, e, `asks a permission inside ${ef.id}, which no step does`);
+        if (s.items.has(pr.item)) broken(s, e, `asks ${pr.item}, which was asked already`);
+        s.items.set(pr.item, { id: pr.item, inst: st.id, kind: 'permission', effect: b.id, question: `Allow ${pr.title}?`, answers: pr.options.map((o) => o.id), commentOn: [], show: [] });
+      }
       break;
     }
     case 'Messaged':
+    case 'MessageNotTaken':
+      instOf(s, e, b.inst);
       break;
     case 'AskedPerson': {
+      if (s.items.has(b.item)) broken(s, e, `asks ${b.item}, which was asked already`);
+      const st = instOf(s, e, b.inst);
       s.items.set(b.item, { id: b.item, inst: b.inst, kind: b.kind, question: b.question, answers: [...b.answers], commentOn: [...b.commentOn], show: [...b.show] });
-      const st = s.insts.get(b.inst);
-      if (!st) break;
       release(s, st);
       st.status = 'waiting-person';
       st.asked = b.item;
@@ -413,10 +492,13 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     }
     case 'Answered': {
       const it = s.items.get(b.item);
-      if (!it || it.answered) break;
+      if (!it) broken(s, e, `answers ${b.item}, which nothing asked`);
+      if (it.answered) broken(s, e, `answers ${b.item}, which was answered already`);
       it.answered = { answer: b.answer, ...(b.comment !== undefined ? { comment: b.comment } : {}), ...(b.by ? { by: b.by } : {}) };
-      const st = s.insts.get(it.inst);
-      if (!st || st.asked !== b.item) break;
+      // a permission's answer goes back into its turn: the step itself waits on nothing
+      if (it.kind === 'permission') break;
+      const st = instOf(s, e, it.inst);
+      if (st.asked !== b.item) broken(s, e, `answers ${b.item}, which ${st.id} no longer waits on`);
       delete st.asked;
       st.status = 'ready';
       st.phase = 'answered';
@@ -426,8 +508,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'InstanceDone': {
+      scopeOpen(s, e, b.inst);
       s.redo.delete(b.inst);
       const st = s.insts.get(b.inst) ?? fresh(b.inst, s.attempts.get(b.inst) ?? 0);
+      if (st.effect !== undefined) broken(s, e, `ends ${b.inst} while its effect ${st.effect} is in flight`);
       release(s, st);
       st.status = 'done';
       if (b.branch) st.branch = b.branch;
@@ -447,8 +531,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     }
     case 'Jumped': {
       for (const k of b.skipped) {
+        scopeOpen(s, e, k);
         const st = s.insts.get(k) ?? fresh(k, s.attempts.get(k) ?? 0);
         release(s, st);
+        giveUp(s, st);
         st.status = 'skipped';
         putInst(s, st);
       }
@@ -457,7 +543,9 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'Halted': {
+      scopeOpen(s, e, b.inst);
       const st = s.insts.get(b.inst) ?? fresh(b.inst, s.attempts.get(b.inst) ?? 0);
+      if (st.effect !== undefined) broken(s, e, `halts ${b.inst} while its effect ${st.effect} is in flight`);
       release(s, st);
       st.status = 'halted';
       st.halt = { why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}) };
@@ -465,8 +553,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'RetryPressed': {
-      const st = s.insts.get(b.inst);
-      if (!st || st.status !== 'halted') break;
+      const st = instOf(s, e, b.inst);
+      if (st.status !== 'halted') broken(s, e, `retries ${b.inst}, which is ${st.status}, not halted`);
       // work that conflicts with what was merged since it began is done again
       if (st.halt?.redo) {
         forget(s, st.halt.redo);
@@ -502,17 +590,23 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     }
     case 'ScopeEnded': {
       const sc = s.scopes.get(b.scope);
-      if (sc) sc.ended = b.result;
+      if (!sc) broken(s, e, `ends ${b.scope}, which is not open`);
+      if (sc.ended !== undefined) broken(s, e, `ends ${b.scope}, which ended already`);
+      sc.ended = b.result;
       if (b.scope === s.workflow) s.rootEnd = b.result;
       break;
     }
     case 'Stopped':
+      if (s.stopped) broken(s, e, 'stops a run that is stopped');
       s.stopped = true;
+      for (const st of s.insts.values()) if (st.status === 'working') st.status = 'stopped';
       // what was asked inside a turn cannot be answered once the turn is stopped
       for (const ef of s.effects.values()) if (!ef.result && !ef.error && !ef.abandoned) expire(s, ef.id);
       break;
     case 'Resumed': {
       s.stopped = false;
+      // what Stop ended works again: the scheduler asks for its work again below
+      for (const st of s.insts.values()) if (st.status === 'stopped') st.status = 'working';
       // what was in flight is given up: the scheduler asks again (a turn starts afresh from its brief)
       for (const ef of s.effects.values()) {
         if (ef.result || ef.error || ef.abandoned) continue;
@@ -527,6 +621,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'RunEnded':
+      if (s.ended) broken(s, e, 'ends a run that has ended');
       s.ended = { result: b.result, notice: b.notice };
       break;
     case 'RunFaulted':
@@ -534,6 +629,13 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
   }
   return s;
+}
+
+/** The instance an effect's answer is for: it must still be waiting for exactly that effect. */
+function waiter(s: RunState, e: EngineEvent, ef: EffectState): InstState {
+  const st = instOf(s, e, must(ef.inst, s.runId, `the instance of ${ef.id}`));
+  if (st.effect !== ef.id) broken(s, e, `answers ${ef.id}, which ${st.id} no longer waits for`);
+  return st;
 }
 
 /** Effects asked for and not answered yet (what the runtime must have a worker doing). */

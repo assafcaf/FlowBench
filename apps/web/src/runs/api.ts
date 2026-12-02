@@ -4,6 +4,7 @@
  */
 import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
+import { runsSource } from './source';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
@@ -34,11 +35,15 @@ const post = (body?: unknown): RequestInit => send('POST', body ?? {});
 const enc = encodeURIComponent;
 
 const inProject = (project?: string) => (project ? `?project=${enc(project)}` : '');
-/** Every run (`project`: that project's runs plus the runs from before projects). */
-export const listRuns = async (project?: string, f: Fetch = fetch): Promise<RunSummary[]> => (await call<{ runs: RunSummary[] }>(inProject(project), undefined, f)).runs;
-/** The runs a search finds (`is:failed workflow:… repo:… branch:…` and words), each with where it matched. */
-export const searchRuns = async (project: string | undefined, q: string, f: Fetch = fetch): Promise<RunSummary[]> =>
-  (await call<{ runs: RunSummary[] }>(`${inProject(project)}${project ? '&' : '?'}q=${enc(q)}`, undefined, f)).runs;
+/* Runs come from the Gateway, folded in the browser (source.ts). `f` is kept for callers' tests. */
+/** Every run of yours (`project`: that project's). */
+export const listRuns = (project?: string, _f: Fetch = fetch): Promise<RunSummary[]> => runsSource().list(project);
+/** The runs whose title, workflow, repository, branch or state has every word of `q` (`is:failed` names a state). */
+export const searchRuns = async (project: string | undefined, q: string, _f: Fetch = fetch): Promise<RunSummary[]> => {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (r: RunSummary) => [r.title, r.workflow, r.folderName, r.branch, `is:${r.state}`, r.command].filter(Boolean).join(' ').toLowerCase();
+  return (await runsSource().list(project)).filter((r) => words.every((w) => text(r).includes(w)));
+};
 /** The folders the server may use, this project's recent ones first. */
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;
 /** The rows, whether repos can be added here, and where a new one goes by default. */
@@ -50,27 +55,18 @@ export const addFolder = (f: Fetch = fetch): Promise<Picked> => call('/folders/a
 export const pickPlace = (f: Fetch = fetch): Promise<Picked> => call('/folders/place', post({}), f);
 export const newRepo = (name: string, place: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => call('/folders/new', post({ name, place }), f);
 export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await call<{ text: string }>('/folders/remove', post({ folder }), f)).text;
-export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
-/** One voice's lines before the `have` latest the page holds ('' = the orchestrator), and how many are earlier still. */
-export const getEarlier = (rid: string, lane: string, have: number, f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> =>
-  call(`/${enc(rid)}/lines?lane=${enc(lane)}&have=${have}`, undefined, f);
+export const getRun = async (rid: string, _f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => runsSource().get(rid);
+/** Every line is held from the log, so there are never earlier ones to read. */
+export const getEarlier = (_rid: string, _lane: string, _have: number, _f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> => Promise.resolve({ lines: [], earlier: 0 });
 
-/** Starts a talk beside the run, or (with `about`) continues the one about that item. */
-export const openTalk = async (rid: string, text: string, about?: string, f: Fetch = fetch): Promise<string> =>
-  (await call<{ tid: string }>(`/${enc(rid)}/talks`, post({ text, ...(about ? { about } : {}) }), f)).tid;
-export const getTalk = (rid: string, tid: string, f: Fetch = fetch): Promise<{ talk: Talk; lines: TalkLine[] }> => call(`/${enc(rid)}/talks/${enc(tid)}`, undefined, f);
-export const sayInTalk = async (rid: string, tid: string, text: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/talks/${enc(tid)}`, post({ text }), f);
-};
-export const answerTalkPermission = async (rid: string, tid: string, option: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/talks/${enc(tid)}/permission`, post({ option }), f);
-};
-export const applyTalkAction = async (rid: string, tid: string, action: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/talks/${enc(tid)}/apply`, post({ action }), f);
-};
-export const stopTalk = async (rid: string, tid: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/talks/${enc(tid)}/stop`, post(), f);
-};
+/* Ask (talks beside a run) moves to the Assistant service (docs/cutover-spec.md §5). */
+const NO_ASK = 'Ask is not connected to the new services yet.';
+export const openTalk = (_rid: string, _text: string, _about?: string, _f: Fetch = fetch): Promise<string> => Promise.reject(new ServerError(NO_ASK, 501));
+export const getTalk = (_rid: string, _tid: string, _f: Fetch = fetch): Promise<{ talk: Talk; lines: TalkLine[] }> => Promise.reject(new ServerError(NO_ASK, 501));
+export const sayInTalk = (_rid: string, _tid: string, _text: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError(NO_ASK, 501));
+export const answerTalkPermission = (_rid: string, _tid: string, _option: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError(NO_ASK, 501));
+export const applyTalkAction = (_rid: string, _tid: string, _action: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError(NO_ASK, 501));
+export const stopTalk = (_rid: string, _tid: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError(NO_ASK, 501));
 /** A repo row's fix in the Run dialog: `switch` checks out the default branch, `undress` removes the other harness and commits that. */
 export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init' | 'commit' | 'stash', f: Fetch = fetch, paths?: string[]): Promise<string> =>
   (await call<{ text: string }>('/folders/fix', post({ folder, action, ...(paths ? { paths } : {}) }), f)).text;
@@ -94,63 +90,41 @@ export async function launch(body: { token: string; inputs: Record<string, strin
   return { ok: false, error: j.error ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
 }
 
-export const answerItem = async (rid: string, body: { item: string; answer: string; comment?: string }, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/answer`, post(body), f);
+/** The answer to an item, as the engine command it is (the fold knows each item's kind). */
+export const answerItem = async (rid: string, body: { item: string; answer: string; comment?: string }, _f: Fetch = fetch): Promise<void> => {
+  const src = runsSource();
+  if (!src.foldOf(rid)) await src.get(rid);
+  const c = src.foldOf(rid)?.commandFor(body.item, body.answer, body.comment);
+  if (!c) throw new ServerError('That question is no longer open. Look again.', 409);
+  await src.command(rid, c.type, c.body);
 };
-/** A message to the run at any time: idle → a turn starts now; working → next turn, or `now` cuts the turn short. */
-export const messageRun = async (rid: string, text: string, now = false, lane?: string, f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> =>
-  (await call<{ sent: 'sent' | 'delivered' | 'queued' | 'interrupted' }>(`/${enc(rid)}/message`, post({ text, ...(now ? { now: true } : {}), ...(lane ? { lane } : {}) }), f)).sent;
-export const stopRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/stop`, post(), f);
+/** Words for a working agent (the lane's, else the first that works now). The engine takes them only while it works. */
+export const messageRun = async (rid: string, text: string, _now = false, lane?: string, _f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> => {
+  const src = runsSource();
+  if (!src.foldOf(rid)) await src.get(rid);
+  const fold = src.foldOf(rid);
+  const inst = (lane !== undefined ? fold?.instOfLane(lane) : undefined) ?? fold?.working()[0];
+  if (inst === undefined) throw new ServerError('No agent is working now, so there is no one to tell.', 409);
+  await src.command(rid, 'message', { inst, text });
+  return 'sent';
 };
-export const resumeRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/resume`, post(), f);
-};
-/** A new run of the same workflow with the same inputs; the old one stays in history, linked. */
-export const restartRun = async (rid: string, f: Fetch = fetch): Promise<string> => (await call<{ rid: string }>(`/${enc(rid)}/restart`, post(), f)).rid;
-export const planDelete = async (rid: string, f: Fetch = fetch): Promise<DeletePlan> => (await call<{ plan: DeletePlan }>(`/${enc(rid)}/delete`, undefined, f)).plan;
-export const deleteRun = async (rid: string, branches: boolean, f: Fetch = fetch): Promise<{ removed: string[]; kept: string[]; errors: string[] }> =>
-  call(`/${enc(rid)}/delete`, post({ branches }), f);
-export const abandonRun = async (rid: string, reason: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/abandon`, post({ reason }), f);
-};
+export const stopRun = (rid: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'stop', {});
+export const resumeRun = (rid: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'resume', {});
+/** The same version and place, from the start; the old run stays, linked. */
+export const restartRun = async (rid: string, _f: Fetch = fetch): Promise<string> => runsSource().restart(rid);
+const NO_DELETE = 'Runs are kept by the engine; deleting one is not available yet.';
+export const planDelete = (_rid: string, _f: Fetch = fetch): Promise<DeletePlan> => Promise.reject(new ServerError(NO_DELETE, 501));
+export const deleteRun = (_rid: string, _branches: boolean, _f: Fetch = fetch): Promise<{ removed: string[]; kept: string[]; errors: string[] }> => Promise.reject(new ServerError(NO_DELETE, 501));
+export const abandonRun = (rid: string, reason: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'abandon', { why: reason });
 
 /** A run file as text, or a folder (the server lists its files as JSON). */
 export type RunFile = { dir: false; text: string } | { dir: true; files: Array<{ path: string; size: number; mtime: string }> };
 
 /** One file of the run (at most 256 KB, the server says), or a folder's files. A file comes back
  *  as text/plain; a folder as application/json `{ok, dir: true, files}`. */
-export async function readRunFile(rid: string, path: string, f: Fetch = fetch): Promise<RunFile> {
-  const r = await reach(`${RUNS}/${enc(rid)}/file?path=${enc(path)}`, undefined, f, 'The FlowBench server does not answer.');
-  const text = await r.text();
-  const isJson = /application\/json/i.test(r.headers.get('content-type') ?? '');
-  if (r.ok && !isJson) return { dir: false, text };
-  let j: { ok?: boolean; error?: string; dir?: boolean; files?: Array<{ path: string; size: number; mtime: string }> } | undefined;
-  try {
-    j = JSON.parse(text) as typeof j;
-  } catch {
-    /* plain text */
-  }
-  if (r.ok && j?.dir && Array.isArray(j.files)) return { dir: true, files: j.files };
-  if (r.ok) return { dir: false, text };
-  throw new ServerError(j?.error ?? `The server answered ${r.status}.`, r.status);
+/** Run files move to the engine's run folder; the Gateway does not serve them yet (docs/cutover-spec.md §5). */
+export function readRunFile(_rid: string, _path: string, _f: Fetch = fetch): Promise<RunFile> {
+  return Promise.reject(new ServerError('Run files are not served by the new engine yet.', 501));
 }
 
-export const STREAM = `${RUNS}/stream`;
 
-/** One SSE `data:` payload as a RunEvent, or undefined when it is not one. */
-export function parseEvent(data: string): RunEvent | undefined {
-  try {
-    const e = JSON.parse(data) as RunEvent;
-    if (e && e.type === 'summary' && e.run?.rid) return e;
-    if (e && e.type === 'line' && e.rid && e.line) return e;
-    if (e && e.type === 'activity' && e.rid && Array.isArray(e.steps) && Array.isArray(e.lanes)) return e;
-    if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
-    if (e && e.type === 'removed' && e.rid) return e;
-    if (e && e.type === 'talk' && e.rid && e.talk?.id) return e;
-    if (e && e.type === 'talkline' && e.rid && e.tid && e.line) return e;
-  } catch {
-    /* a comment or a partial line */
-  }
-  return undefined;
-}

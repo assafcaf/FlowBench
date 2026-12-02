@@ -61,11 +61,18 @@ const sameSite = (req: IncomingMessage): boolean => {
   }
 };
 
-/** The door as Connect-style middleware (Vite's dev server, or any `node:http` server). */
-export function gatewayDoor(o: DoorOptions): (req: IncomingMessage, res: ServerResponse, next: Next) => void {
+/**
+ * The person's session, signed in on first use and kept in memory only (DOOR1). One per dev
+ * server: the door and the studio's run start share it.
+ */
+export interface SessionKeeper {
+  /** The session; `fresh` signs in again (the Gateway no longer knew the old one). */
+  session(fresh: boolean): Promise<string>;
+}
+
+export function sessionKeeper(o: Pick<DoorOptions, 'gateway' | 'token' | 'fetch'>): SessionKeeper {
   const fetchFn = o.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
   let session: Promise<string> | undefined;
-
   const signIn = async (): Promise<string> => {
     const r = await fetchFn(`${o.gateway}/v1/sign-in`, { method: 'POST', headers: { 'content-type': 'application/json', [CONTRACT_HEADER]: GATEWAY_CONTRACT }, body: JSON.stringify({ token: await o.token() }) });
     if (!r.ok) throw new Error(`The Gateway refused the access token (${String(r.status)}). Issue a new one: npm run token -w @flowbench/gateway -- create <person>.`);
@@ -73,17 +80,26 @@ export function gatewayDoor(o: DoorOptions): (req: IncomingMessage, res: ServerR
     if (!s.ok) throw new Error(`The Gateway answered sign-in outside ${GATEWAY_CONTRACT}: ${s.error.message}`);
     return s.value.session;
   };
-  const sessionOf = (fresh: boolean): Promise<string> => {
-    if (fresh || session === undefined) {
-      const s = signIn();
-      session = s;
-      // a failed sign-in is not kept: the next request tries again
-      s.catch(() => {
-        if (session === s) session = undefined;
-      });
-    }
-    return session;
+  return {
+    session(fresh) {
+      if (fresh || session === undefined) {
+        const s = signIn();
+        session = s;
+        // a failed sign-in is not kept: the next request tries again
+        s.catch(() => {
+          if (session === s) session = undefined;
+        });
+      }
+      return session;
+    },
   };
+}
+
+/** The door as Connect-style middleware (Vite's dev server, or any `node:http` server). */
+export function gatewayDoor(o: DoorOptions & { keeper?: SessionKeeper }): (req: IncomingMessage, res: ServerResponse, next: Next) => void {
+  const fetchFn = o.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
+  const keeper = o.keeper ?? sessionKeeper(o);
+  const sessionOf = (fresh: boolean): Promise<string> => keeper.session(fresh);
 
   return (req, res, next) => {
     const url = req.url ?? '';

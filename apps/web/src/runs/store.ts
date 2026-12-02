@@ -6,7 +6,8 @@
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { STREAM, getEarlier, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { getEarlier, getRun, getTalk, listRuns, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { runsSource } from './source';
 import { createNotifier, notificationPermission, systemNotify, type Notifier } from './notify';
 
 export interface RunPageView {
@@ -198,6 +199,7 @@ export async function loadView(rid: string): Promise<void> {
       items,
     });
     notifier?.seen(run.items);
+    followView(rid);
   } catch (e) {
     if (n !== viewing || st.getState().view?.rid !== rid) return;
     st.setState({ view: { ...st.getState().view!, error: (e as Error).message } });
@@ -217,6 +219,8 @@ export async function loadEarlier(rid: string, lane: string): Promise<void> {
 }
 
 export function closeView(): void {
+  following?.stop.abort();
+  following = undefined;
   runsStore().setState({ view: null });
 }
 
@@ -242,11 +246,66 @@ export interface StreamDeps {
   currentRid: () => string | undefined;
 }
 
-/** Opens the one EventSource (once). Reconnects after a lost stream and refetches what it shows. */
-export function startRuns(deps: StreamDeps): void {
-  if (started || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
-  started = true;
+/** How often the list catches its live runs up (the run page follows its own run's stream). */
+export const LIST_EVERY_MS = 4000;
+
+/** The list read again: each run whose summary moved is a `summary` event, as one stream would give. */
+async function refreshList(): Promise<void> {
   const st = runsStore();
+  const before = st.getState().runs;
+  let runs: RunSummary[];
+  try {
+    runs = await listRuns();
+  } catch (e) {
+    st.setState({ live: 'lost', ...(st.getState().loaded ? {} : { loaded: true, error: (e as Error).message, offline: true }) });
+    return;
+  }
+  if (!st.getState().loaded) {
+    st.setState({ runs: runs.sort(newestFirst), loaded: true, error: undefined, offline: false, live: 'open' });
+    await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
+    return;
+  }
+  if (st.getState().live !== 'open') st.setState({ live: 'open' });
+  for (const run of runs) {
+    const prev = before.find((r) => r.rid === run.rid);
+    if (prev && JSON.stringify(prev) === JSON.stringify(run)) continue;
+    const now = st.getState();
+    st.setState(reduceRuns(now, { type: 'summary', run }));
+    if (now.view?.rid !== run.rid && prev && run.open > 0 && run.open < prev.open) void loadItems(run.rid).catch(() => []);
+    void notifier?.summary(prev, run);
+  }
+}
+
+let following: { rid: string; stop: AbortController } | undefined;
+/** The run page follows its run's stream: every event folds into the view at once. */
+export function followView(rid: string): void {
+  if (following?.rid === rid) return;
+  following?.stop.abort();
+  const stop = new AbortController();
+  following = { rid, stop };
+  const st = runsStore();
+  const src = runsSource();
+  const draw = () => {
+    const fold = src.foldOf(rid);
+    const v = st.getState().view;
+    if (!fold || v?.rid !== rid) return;
+    const { run, lines } = fold.view();
+    st.setState({ view: { ...v, run, lines, lastEventAt: run.lastEventAt ?? v.lastEventAt } });
+  };
+  src
+    .follow(rid, stop.signal, draw, (link) => {
+      if (following?.rid === rid) st.setState({ live: link });
+    })
+    .catch((e: unknown) => {
+      const v = st.getState().view;
+      if (v?.rid === rid && !stop.signal.aborted) st.setState({ view: { ...v, error: (e as Error).message } });
+    });
+}
+
+/** Starts reading runs (once): the list now and every LIST_EVERY_MS; the open run's page follows its stream. */
+export function startRuns(deps: StreamDeps): void {
+  if (started || typeof window === 'undefined') return;
+  started = true;
   notifier = createNotifier({
     where: (rid) => ({ visible: document.visibilityState === 'visible', onThatRun: deps.currentRid() === rid, permission: notificationPermission() }),
     toast: deps.toast,
@@ -255,43 +314,8 @@ export function startRuns(deps: StreamDeps): void {
     system: systemNotify,
   });
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && notifier?.visible());
-  void loadRuns();
-  let wait = 2000;
-  const connect = () => {
-    const es = new EventSource(STREAM);
-    es.onopen = () => {
-      wait = 2000;
-      const was = st.getState().live;
-      st.setState({ live: 'open' });
-      if (was === 'lost') {
-        void loadRuns();
-        const rid = st.getState().view?.rid;
-        if (rid) void loadView(rid);
-      }
-    };
-    es.onmessage = (m) => {
-      const e = parseEvent(String(m.data));
-      if (!e) return;
-      const before = st.getState();
-      const prev = e.type === 'summary' ? before.runs.find((r) => r.rid === e.run.rid) : undefined;
-      st.setState(reduceRuns(before, e));
-      if (e.type !== 'summary') return;
-      if (before.view?.rid === e.run.rid) void loadView(e.run.rid);
-      // The Inbox lists each open item: a count that moved without the notifier reading (an
-      // answer given elsewhere) is read here.
-      else if (prev && e.run.open > 0 && e.run.open < prev.open) void loadItems(e.run.rid).catch(() => []);
-      void notifier?.summary(prev, e.run);
-    };
-    es.onerror = () => {
-      st.setState({ live: 'lost' });
-      // The browser retries an open stream by itself; a refused one (no server, 404) is closed.
-      if (es.readyState === EventSource.CLOSED) {
-        setTimeout(connect, wait);
-        wait = Math.min(wait * 2, 60000);
-      }
-    };
-  };
-  connect();
+  void refreshList();
+  setInterval(() => void refreshList(), LIST_EVERY_MS);
 }
 
 /** The run page's title: its own title ("Add CSV export"), else "Feature · flowbench" (the run id until it is known). */

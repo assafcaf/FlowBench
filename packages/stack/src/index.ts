@@ -1,1 +1,2 @@
-export { gatewayDoor, type DoorOptions } from './door.js';
+export { gatewayDoor, sessionKeeper, type DoorOptions, type SessionKeeper } from './door.js';
+export { engineStart, readRepos, type StartOptions, type StartSpec } from './start.js';

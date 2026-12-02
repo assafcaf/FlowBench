@@ -1,5 +1,5 @@
 /// <reference types="vitest/config" />
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
 
 /**
@@ -50,7 +50,10 @@ function claudePanel(): Plugin {
             if (res.writableEnded) end();
           });
         }
-        handler ??= server.ssrLoadModule('@flowbench/studio').then((m) => m.claudeMiddleware(model ? { model } : {}));
+        handler ??= server.ssrLoadModule('@flowbench/studio').then(async (m) => {
+          const start = servicesOn() ? (await services(server)).start : undefined;
+          return m.claudeMiddleware({ ...(model ? { model } : {}), ...(start ? { start } : {}) });
+        });
         handler.then((h) => h(req, res, next)).catch(next);
       });
     },
@@ -58,30 +61,38 @@ function claudePanel(): Plugin {
 }
 
 /**
- * The web app's door to the Gateway (docs/cutover-spec.md §2): with FLOWBENCH_GATEWAY_URL and
+ * The web app on the services (docs/cutover-spec.md): with FLOWBENCH_GATEWAY_URL and
  * FLOWBENCH_WEB_TOKEN_FILE set, `/__flowbench/gateway/*` is passed to the Gateway with the person's
- * session, which only this server holds. Loaded through Vite like the panel (workspace TS sources).
+ * session, which only this server holds, and the Run dialog's start goes to the engine through the
+ * Gateway (FLOWBENCH_ENGINE_REPOS names the repositories). Loaded through Vite like the panel.
  */
+type Middleware = (req: unknown, res: unknown, next: (e?: unknown) => void) => void;
+type Wired = { door: Middleware; start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string> }) => Promise<string> };
+const servicesOn = (): boolean => !!process.env.FLOWBENCH_GATEWAY_URL && !!process.env.FLOWBENCH_WEB_TOKEN_FILE;
+let wired: Promise<Wired> | undefined;
+function services(server: ViteDevServer): Promise<Wired> {
+  return (wired ??= Promise.all([server.ssrLoadModule('@flowbench/stack'), server.ssrLoadModule('@flowbench/service-node'), import('node:crypto')]).then(([stack, node, crypto]) => {
+    const gateway = String(process.env.FLOWBENCH_GATEWAY_URL).replace(/\/$/, '');
+    const tokenFile = String(process.env.FLOWBENCH_WEB_TOKEN_FILE);
+    const token = () => node.readSecretFile(tokenFile, process.platform !== 'win32');
+    const keeper = stack.sessionKeeper({ gateway, token });
+    const report = (what: string, e: unknown) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`);
+    return {
+      door: stack.gatewayDoor({ prefix: '/__flowbench/gateway', gateway, token, keeper, report }),
+      start: stack.engineStart({ gateway, keeper, repos: stack.readRepos(process.env.FLOWBENCH_ENGINE_REPOS), random: () => crypto.randomBytes(6).toString('hex'), key: () => crypto.randomUUID() }),
+    };
+  }));
+}
+
 function gatewayDoor(): Plugin {
   return {
     name: 'flowbench-gateway-door',
     apply: 'serve',
     configureServer(server) {
-      const gateway = process.env.FLOWBENCH_GATEWAY_URL;
-      const tokenFile = process.env.FLOWBENCH_WEB_TOKEN_FILE;
-      if (!gateway || !tokenFile) return;
-      let door: Promise<(req: unknown, res: unknown, next: (e?: unknown) => void) => void> | undefined;
+      if (!servicesOn()) return;
       server.middlewares.use((req, res, next) => {
         if (!req.url?.startsWith('/__flowbench/gateway')) return next();
-        door ??= Promise.all([server.ssrLoadModule('@flowbench/stack'), server.ssrLoadModule('@flowbench/service-node')]).then(([stack, node]) =>
-          stack.gatewayDoor({
-            prefix: '/__flowbench/gateway',
-            gateway: gateway.replace(/\/$/, ''),
-            token: () => node.readSecretFile(tokenFile, process.platform !== 'win32'),
-            report: (what: string, e: unknown) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`),
-          }),
-        );
-        door.then((d) => d(req, res, next)).catch(next);
+        services(server).then((w) => w.door(req, res, next)).catch(next);
       });
     },
   };

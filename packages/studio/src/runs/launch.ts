@@ -112,7 +112,14 @@ export function emptySettings(text: string | undefined, want: string[]): string[
   return want.filter((k) => !(envValue(text ?? '', k) ?? ''));
 }
 
-export function createLauncher(runs: RunManager, o: { now?: () => number } = {}) {
+/**
+ * The new engine's start (docs/cutover-spec.md §1): after the repository is dressed, committed and
+ * preflighted here, the run is started by the engine through the Gateway, pinned to the published
+ * version. Answers the run id. Without it the old orchestrator starts the run (until it is retired).
+ */
+export type EngineStart = (o: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string> }) => Promise<string>;
+
+export function createLauncher(runs: RunManager, o: { now?: () => number; start?: EngineStart } = {}) {
   const now = o.now ?? Date.now;
   const plans = new Map<string, { body: LaunchBody; at: number }>();
   const prune = () => {
@@ -288,7 +295,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
 
     /* 5 · Preflight, 6 · Start */
     Object.assign(at('preflight'), { text: `Checks the harness for ${plan.workflowName} (PREFLIGHT OK)` });
-    if (!runs.agent().agent.step) fail('start', NEEDS_CLAUDE, 'Choose Claude Code, Codex or Pi on Settings · Agent.');
+    if (!o.start && !runs.agent().agent.step) fail('start', NEEDS_CLAUDE, 'Choose Claude Code, Codex or Pi on Settings · Agent.');
     else Object.assign(at('start'), { text: `Starts ${plan.command}` });
     return finish(g, dp);
   }
@@ -454,6 +461,19 @@ export function createLauncher(runs: RunManager, o: { now?: () => number } = {})
       /* Start */
       set('start', { state: 'running' });
       let rid: string;
+      if (o.start) {
+        if (old) return stop('start', 'Continuing a run on a newer version is not available on the new engine yet.', 'Restart it from scratch instead.');
+        if (!kept.body.project || kept.body.version === undefined) return stop('start', 'Only a published version of a project can run.', 'Save a version, then Run again.');
+        try {
+          rid = await o.start({ dir, project: kept.body.project, version: kept.body.version, inputs: Object.fromEntries(Object.entries(inputs).filter((e): e is [string, string] => typeof e[1] === 'string')), params: settings });
+        } catch (e) {
+          return stop('start', (e as Error).message);
+        }
+        set('start', { state: 'done', text: `Run ${rid.slice(4, 10)} started` });
+        plans.delete(token);
+        runs.recents?.addRecent(kept.body.project, dir);
+        return { ok: true, rid };
+      }
       try {
         const carry = a.carry;
         const continues =

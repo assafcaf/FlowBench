@@ -42,13 +42,14 @@ export type HelloAnswer =
   | { ok: false; error: ServiceError & { code: 'incompatible' }; supported: string[] };
 
 /**
- * The answer to a hello: the same major is accepted (the service may be a newer minor: it only
- * adds), anything else is refused, naming what the service speaks.
+ * The answer to a hello: the same service and major, at a minor at least the client's, is
+ * accepted (a newer minor only adds, so it has all the client needs; an older one lacks what the
+ * client may use: finding F18). Anything else is refused, naming what the service speaks.
  */
 export function welcome(hello: Hello, speaks: string, capabilities: string[] = []): HelloAnswer {
   const want = parseVersion(hello.contract);
   const have = parseVersion(speaks);
-  if (want && have && want.service === have.service && want.major === have.major && hello.service === have.service) return { ok: true, contract: speaks, capabilities };
+  if (want && have && want.service === have.service && want.major === have.major && want.minor <= have.minor && hello.service === have.service) return { ok: true, contract: speaks, capabilities };
   return {
     ok: false,
     error: { code: 'incompatible', message: `${hello.client} speaks ${hello.contract}; ${have?.service ?? hello.service} speaks ${speaks}. Update the older one.`, retryable: false },
@@ -85,6 +86,14 @@ export interface Event<T extends string = string, B = unknown> {
 export const ERROR_CODES = ['conflict', 'not_found', 'refused', 'invalid', 'incompatible', 'unavailable'] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
+/**
+ * Whether the same request may succeed when sent again unchanged. Only `unavailable` (the service
+ * or a store it needs is down for now) may. A `conflict` is about the state ("answered already",
+ * "has already started"): the same request meets the same state again, so a client that retried
+ * it would loop (finding F19). It reads the state again and decides anew.
+ */
+export const retryable = (code: ErrorCode): boolean => code === 'unavailable';
+
 /** One shape everywhere. `message` is plain words and says how to fix it. */
 export interface ServiceError {
   code: ErrorCode;
@@ -98,7 +107,7 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: ServiceErro
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });
 export const fail = (code: ErrorCode, message: string, details?: Record<string, unknown>): { ok: false; error: ServiceError } => ({
   ok: false,
-  error: { code, message, retryable: code === 'unavailable' || code === 'conflict', ...(details ? { details } : {}) },
+  error: { code, message, retryable: retryable(code), ...(details ? { details } : {}) },
 });
 
 /** An error a service throws inside its own code, carried out as a ServiceError. */
@@ -111,7 +120,7 @@ export class ContractError extends Error {
     super(message);
   }
   toJSON(): ServiceError {
-    return { code: this.code, message: this.message, retryable: this.code === 'unavailable' || this.code === 'conflict', ...(this.details ? { details: this.details } : {}) };
+    return { code: this.code, message: this.message, retryable: retryable(this.code), ...(this.details ? { details: this.details } : {}) };
   }
 }
 

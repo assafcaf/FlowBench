@@ -371,3 +371,33 @@ describe('a run is pinned to what runs it (F3, F7, F22)', () => {
     expect(log.of('pin3')[0]).toMatchObject({ secrets: { token: 'vault/tracker-token' }, params: {} });
   });
 });
+
+describe('Stop is a status, not a flag beside one (G8)', () => {
+  it('a working step is stopped while the run is stopped, and works again on Resume', async () => {
+    let turns = 0;
+    const run = runWith('g8', {
+      log: new MemLog(),
+      workers: {
+        perform: (i, ctx) =>
+          i.kind === 'turn' && ++turns === 1
+            ? new Promise<EffectResult>((_, reject) => {
+                ctx.signal.addEventListener('abort', () => {
+                  reject(new Error('stopped'));
+                });
+              })
+            : Promise.resolve(plainResult(i)),
+      },
+    });
+    await run.open();
+    await run.start({ plan, ...PIN, workflow: 'main' });
+    expect(run.state.insts.get('main:a')?.status).toBe('working');
+    await run.stop();
+    await run.settled();
+    expect(run.state.insts.get('main:a')?.status).toBe('stopped');
+    await expect(run.message({ inst: 'main:a', text: 'Hello.' })).rejects.toThrow(/not working now/);
+    await run.resume();
+    await run.settled();
+    expect(turns).toBe(2);
+    expect(run.state.ended).toBeDefined();
+  });
+});

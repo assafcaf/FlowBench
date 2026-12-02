@@ -8,6 +8,12 @@ describe('handshake', () => {
     expect(welcome(hello('engine/1.0'), 'engine/1.3', ['stream'])).toEqual({ ok: true, contract: 'engine/1.3', capabilities: ['stream'] });
   });
 
+  it('refuses a client that needs a newer minor than the service speaks (F18)', () => {
+    const a = welcome(hello('engine/1.3'), 'engine/1.1');
+    expect(a.ok ? '' : a.error.message).toBe('web speaks engine/1.3; engine speaks engine/1.1. Update the older one.');
+    expect(welcome(hello('engine/1.1'), 'engine/1.1').ok).toBe(true);
+  });
+
   it('refuses another major or another service, naming what it speaks', () => {
     const a = welcome(hello('engine/2.0'), ENGINE_CONTRACT);
     expect(a.ok).toBe(false);
@@ -38,7 +44,9 @@ describe('errors and checks at the boundary', () => {
   });
 
   it('carries a thrown error out in the one shape', () => {
-    expect(JSON.parse(JSON.stringify(new ContractError('conflict', 'Answered already.')))).toEqual({ code: 'conflict', message: 'Answered already.', retryable: true });
+    // a conflict meets the same state when sent again: never retryable (F19); only unavailable is
+    expect(JSON.parse(JSON.stringify(new ContractError('conflict', 'Answered already.')))).toEqual({ code: 'conflict', message: 'Answered already.', retryable: false });
+    expect(new ContractError('unavailable', 'Down.').toJSON().retryable).toBe(true);
     expect(new ContractError('invalid', 'Bad.', { field: 'x' }).toJSON()).toEqual({ code: 'invalid', message: 'Bad.', retryable: false, details: { field: 'x' } });
   });
 });

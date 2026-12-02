@@ -16,6 +16,8 @@ export type Status =
   /** Its group is full: it starts when a place frees. */
   | 'waiting-slot'
   | 'working'
+  /** It was working when the person pressed Stop: its work was told to end; Resume sets it working again (finding G8: no status implied by a run flag). */
+  | 'stopped'
   /** A question or a gate is on the person. */
   | 'waiting-person'
   /** It cannot go on; the person decides (Retry). */
@@ -597,11 +599,14 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     case 'Stopped':
       if (s.stopped) broken(s, e, 'stops a run that is stopped');
       s.stopped = true;
+      for (const st of s.insts.values()) if (st.status === 'working') st.status = 'stopped';
       // what was asked inside a turn cannot be answered once the turn is stopped
       for (const ef of s.effects.values()) if (!ef.result && !ef.error && !ef.abandoned) expire(s, ef.id);
       break;
     case 'Resumed': {
       s.stopped = false;
+      // what Stop ended works again: the scheduler asks for its work again below
+      for (const st of s.insts.values()) if (st.status === 'stopped') st.status = 'working';
       // what was in flight is given up: the scheduler asks again (a turn starts afresh from its brief)
       for (const ef of s.effects.values()) {
         if (ef.result || ef.error || ef.abandoned) continue;

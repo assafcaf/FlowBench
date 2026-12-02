@@ -268,12 +268,15 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);
     apply(s, e);
+    // I14 while the run is stopped no instance is working, and while it runs none is stopped (G8: one status, no flag beside it)
+    for (const i of s.insts.values()) if ((s.stopped && i.status === 'working') || (!s.stopped && i.status === 'stopped')) fail(`I14: ${i.id} is ${i.status} while the run is ${s.stopped ? 'stopped' : 'running'}`);
     // I11 nothing stays asked of the person for an instance that is done or skipped
     for (const it of s.items.values()) if (!it.answered && TERMINAL.has(s.insts.get(it.inst)?.status ?? 'pending')) fail(`I11: ${it.id} is still open on ${it.inst}, which is ${s.insts.get(it.inst)?.status}`);
     // I1 never more at once than the workflow allows
     for (const [g, set] of s.slots) if (set.size > maxOf(s, g)) fail(`I1: ${g} has ${set.size} at once, max ${maxOf(s, g)}`);
     // I6 a holder is a live instance
-    for (const set of s.slots.values()) for (const id of set) if (!ACTIVE.has(s.insts.get(id)?.status ?? 'pending')) fail(`I6: ${id} holds a place while ${s.insts.get(id)?.status}`);
+    // (a stopped instance keeps its place: it works again on Resume)
+    for (const set of s.slots.values()) for (const id of set) if (!ACTIVE.has(s.insts.get(id)?.status ?? 'pending') && s.insts.get(id)?.status !== 'stopped') fail(`I6: ${id} holds a place while ${s.insts.get(id)?.status}`);
   }
   // I7 the state is the fold of the log, nothing else
   const again = fold(evs);

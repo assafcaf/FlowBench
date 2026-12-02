@@ -303,7 +303,8 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   const outputs = p.brief.outputs.map((o) => filled(s, sc, o, at));
   // the file the agent asks through (decision E3): watched like an output, never required
   const qfile = p.brief.question !== undefined ? filled(s, sc, p.brief.question, at) : undefined;
-  const watched = qfile !== undefined ? [...outputs, qfile] : outputs;
+  const notes = (p.sends ?? []).map((m) => ({ to: instId(sc.id, m.to), file: filled(s, sc, m.file, at) }));
+  const watched = [...outputs, ...(qfile !== undefined ? [qfile] : []), ...notes.map((m) => m.file)];
   const cwd = st.cwd ? { cwd: st.cwd } : {};
   if (single && st.phase === 'integrate:done' && st.last?.kind === 'integrate') return integrated(s, p, st, st.last);
   // a repository value the brief needs and nobody set: said before any work starts
@@ -352,6 +353,20 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   }
   if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
   if (t.error) return [{ type: 'Halted', inst: st.id, why: t.error }];
+  // its messages first (ADR-0016): each note it wrote anew goes to its receiver if that one works now
+  const sent = st.sending;
+  if (sent && st.last?.kind === 'deliver') {
+    const r = st.last;
+    return [r.delivered ? { type: 'MessageDelivered', inst: st.id, ...sent } : { type: 'MessageDropped', inst: st.id, ...sent, why: r.why }];
+  }
+  for (const m of notes) {
+    const hash = t.hashes[m.file] ?? null;
+    if (hash === null || hash === (baseline[m.file] ?? null) || st.sent?.has(`${m.to}|${hash}`)) continue;
+    const rx = s.insts.get(m.to);
+    const live = rx?.status === 'working' && rx.effect !== undefined && s.effects.get(rx.effect)?.input.kind === 'turn';
+    if (!live) return [{ type: 'MessageDropped', inst: st.id, to: m.to, file: m.file, hash, why: `${parseInst(m.to).step} was not working when the message was written; a message never starts a step.` }];
+    return [effect(st.id, { kind: 'deliver', inst: st.id, to: m.to, file: m.file, ...cwd })];
+  }
   const last = t.last.trim();
   // it asks only by writing its question file anew (decision E3): never by how its reply reads.
   // "Anew" is against what the file held before the step began, and against the question it last

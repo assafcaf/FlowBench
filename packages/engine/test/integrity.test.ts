@@ -603,7 +603,7 @@ describe('Abandon, Restart and Continue are engine commands (F6)', () => {
 
   it('the fold faults on a carry the start did not name, and on one carried twice', () => {
     const commit = 'c'.repeat(40);
-    const go: EngineEventBody = { ...started, continues: { run: 'r0', commit, carry: ['main:a'] } } as EngineEventBody;
+    const go: EngineEventBody = { ...started, continues: { run: 'r0', commit, carry: ['main:a'] } };
     expect(() => fold(logOf(started, { type: 'InstanceCarried', inst: 'main:a', run: 'r0', commit }))).toThrow(/carries main:a, which the run was not started to carry/);
     expect(() => fold(logOf(go, { type: 'InstanceCarried', inst: 'main:a', run: 'r9', commit }))).toThrow(/not started to carry from r9/);
     expect(() => fold(logOf(go, { type: 'InstanceCarried', inst: 'main:a', run: 'r0', commit }, { type: 'InstanceCarried', inst: 'main:a', run: 'r0', commit }))).toThrow(/carries main:a a second time/);
@@ -640,5 +640,76 @@ describe('a command with a key is written once (idempotency, P4)', () => {
     await run.abandon({ why: 'Done with it.', key: 'k-5' });
     expect(run.events.filter((e) => e.type === 'RunEnded')).toHaveLength(1);
     expect(() => fold(logOf(started, { type: 'Stopped', key: 'x' }, { type: 'Resumed', key: 'x' }))).toThrow(/uses the key x, which was used already/);
+  });
+});
+
+describe('messages between agents go through the engine (ADR-0016)', () => {
+  const note = '.work/runs/{run}/a-to-b.md';
+  const filledNote = '.work/runs/m1/a-to-b.md';
+  const pair = (stages: string[][]) => planOf([agent('a', { sends: [{ to: 'b', file: note }] }), agent('b')], stages);
+  /** a writes its work and its note; b works until a's note reaches it (or forever when it never comes). */
+  const workers = (delivered: EffectResult = { kind: 'deliver', delivered: true }) => {
+    const seen: EffectInput[] = [];
+    let release: () => void = () => undefined;
+    const bWorks = new Promise<void>((r) => {
+      release = r;
+    });
+    const w: Workers = {
+      perform: async (i) => {
+        seen.push(i);
+        if (i.kind === 'turn' && i.inst === 'main:b') await bWorks;
+        if (i.kind === 'turn') return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, 'n1'])) };
+        if (i.kind === 'deliver') {
+          release();
+          return delivered;
+        }
+        return plainResult(i);
+      },
+    };
+    return {
+      w,
+      seen,
+      release: () => {
+        release();
+      },
+    };
+  };
+
+  it('a note written while its receiver works is delivered into its session, once', async () => {
+    const { w, seen } = workers();
+    const run = runWith('m1', { log: new MemLog(), workers: w });
+    await run.open();
+    await run.start({ plan: pair([['a', 'b']]), ...PIN, workflow: 'main' });
+    await run.settled();
+    expect(seen.filter((i) => i.kind === 'deliver')).toEqual([{ kind: 'deliver', inst: 'main:a', to: 'main:b', file: filledNote }]);
+    expect(run.events.find((e) => e.type === 'MessageDelivered')).toMatchObject({ inst: 'main:a', to: 'main:b', file: filledNote, hash: 'n1' });
+    expect(run.state.ended?.result).toBe('success');
+  });
+
+  it('a note whose receiver is not working is dropped, saying so: a message never starts a step', async () => {
+    const { w, seen, release } = workers();
+    release();
+    const run = runWith('m1', { log: new MemLog(), workers: w });
+    await run.open();
+    await run.start({ plan: pair([['a'], ['b']]), ...PIN, workflow: 'main' });
+    await run.settled();
+    expect(seen.some((i) => i.kind === 'deliver')).toBe(false);
+    expect(run.events.find((e) => e.type === 'MessageDropped')).toMatchObject({ to: 'main:b', why: 'b was not working when the message was written; a message never starts a step.' });
+    expect(run.state.ended?.result).toBe('success');
+  });
+
+  it("a note its receiver's session could not take is dropped with the worker's reason", async () => {
+    const { w } = workers({ kind: 'deliver', delivered: false, why: 'Its session had ended.' });
+    const run = runWith('m1', { log: new MemLog(), workers: w });
+    await run.open();
+    await run.start({ plan: pair([['a', 'b']]), ...PIN, workflow: 'main' });
+    await run.settled();
+    expect(run.events.find((e) => e.type === 'MessageDropped')).toMatchObject({ why: 'Its session had ended.' });
+  });
+
+  it('the fold faults on a note sent twice, and on a delivery of what the turn did not write', () => {
+    const sentOnce: EngineEventBody = { type: 'MessageDelivered', inst: 'main:a', to: 'main:b', file: 'n.md', hash: 'h' };
+    expect(() => fold(logOf(started, ready, sentOnce, sentOnce))).toThrow(/sends n\.md to main:b a second time/);
+    expect(() => fold(logOf(started, ready, { type: 'EffectRequested', id: 'fx3', inst: 'main:a', input: { kind: 'deliver', inst: 'main:a', to: 'main:b', file: 'n.md' } }))).toThrow(/delivers n\.md, which the turn of main:a did not write/);
   });
 });

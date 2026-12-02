@@ -48,6 +48,8 @@ async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, 
           return { kind: 'gather', ok: true };
         case 'work':
           return { kind: 'work', dirty: 0 };
+        case 'deliver':
+          return { kind: 'deliver', delivered: true };
         case 'commit':
         case 'files':
           return plainResult(i);

@@ -38,6 +38,10 @@ export interface InstState {
   attempt: number;
   /** Done in the run this one continues, not here (F6): where its work is. */
   carried?: { run: string; commit: string };
+  /** Messages it sent or dropped, as `<to>|<hash>` (ADR-0016): one note is delivered once. */
+  sent?: Set<string>;
+  /** The message its deliver effect carries. */
+  sending?: { to: InstanceId; file: string; hash: string };
   /** The item or copy line it runs for. */
   line?: string;
   /** Holds a place in its group (items of a step, copies of a block). */
@@ -455,6 +459,11 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         st.phase = b.input.kind;
         if (st.status === 'ready') st.status = 'working';
         if (b.input.kind === 'script') st.tries = b.input.try;
+        if (b.input.kind === 'deliver') {
+          const hash = st.turn?.hashes[b.input.file];
+          if (!hash) broken(s, e, `delivers ${b.input.file}, which the turn of ${st.id} did not write`);
+          st.sending = { to: b.input.to, file: b.input.file, hash };
+        }
         if (b.input.kind === 'turn') {
           // what the turn answers is judged afresh: its outputs, then each check
           if (b.input.fresh) delete st.session;
@@ -517,6 +526,15 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       delete st.effect;
       st.phase = 'failed';
       st.error = b.error;
+      break;
+    }
+    case 'MessageDelivered':
+    case 'MessageDropped': {
+      const st = instOf(s, e, b.inst);
+      const k = `${b.to}|${b.hash}`;
+      if (st.sent?.has(k)) broken(s, e, `sends ${b.file} to ${b.to} a second time`);
+      (st.sent ??= new Set()).add(k);
+      delete st.sending;
       break;
     }
     case 'EffectStarted': {

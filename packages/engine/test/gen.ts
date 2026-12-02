@@ -76,6 +76,16 @@ export function generate(seed: number): RunPlan {
       if (stages.length > 1 && r() < 0.25 && steps[sid].kind === 'agent' && last) last.push(sid);
       else stages.push([sid]);
     }
+    // message connections between agent steps run once (ADR-0016): most often within a stage, where both may be working
+    const once = order.filter((o) => { const st = steps[o]; return st?.kind === 'agent' && !st.items; });
+    for (const from of once) {
+      const st = steps[from];
+      const to = once.filter((o) => o !== from);
+      if (st?.kind === 'agent' && to.length && r() < 0.4) {
+        const target = to[Math.floor(r() * to.length)] ?? from;
+        st.sends = [{ to: target, file: `.work/runs/{run}/${id}-${inCopy ? '{copy}-' : ''}${from}-to-${target}.md` }];
+      }
+    }
     steps['end'] = { id: 'end', key: `${id}.end`, name: 'End', kind: 'end', result: 'success' };
     stages.push(['end']);
     workflows[id] = { id, name: id, stages, steps, isRoot: depth === 0 };

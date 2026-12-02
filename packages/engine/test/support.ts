@@ -80,6 +80,8 @@ export function plainResult(i: EffectInput): EffectResult {
       return { kind: 'gather', ok: true };
     case 'work':
       return { kind: 'work', dirty: 0 };
+    case 'deliver':
+      return { kind: 'deliver', delivered: true };
   }
 }
 

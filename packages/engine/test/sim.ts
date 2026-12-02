@@ -106,7 +106,8 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
           return { kind: 'turn', stopReason: 'end_turn', last: 'Which way should I go?', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
         }
         if (x < trouble) return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
-        for (const p of input.outputs) if (!p.includes('/questions/')) files.set(p, ++version);
+        // its work, and now and then a note to another agent (a message connection's file, `-to-`)
+        for (const p of input.outputs) if (!p.includes('/questions/') && (!p.includes('-to-') || r() < 0.5)) files.set(p, ++version);
         return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: input.session ?? `s-${input.inst}-${version}`, hashes: hashes(input.outputs), tokens: { input: 10, output: 5 } };
       }
       case 'check':
@@ -123,6 +124,8 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
         return { kind: 'gather', ok: true };
       case 'work':
         return { kind: 'work', branch: 'run', commits: 3, dirty: 0 };
+      case 'deliver':
+        return r() < trouble ? { kind: 'deliver', delivered: false, why: 'Its session had ended.' } : { kind: 'deliver', delivered: true };
     }
   };
 

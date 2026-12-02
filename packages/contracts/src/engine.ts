@@ -173,6 +173,11 @@ export const EffectInput = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('gather'), inst, out: nonEmpty, tpl: nonEmpty, copies: z.array(z.strictObject({ n: z.number().int().positive(), line: str.optional() })).min(1) }),
   /** What the repository holds as the run ends. */
   z.strictObject({ kind: z.literal('work') }),
+  /**
+   * A message connection (ADR-0016): the note at `file`, written by `inst`, into the live session of
+   * `to`'s turn now in flight. The worker delivers it as written, or says it could not.
+   */
+  z.strictObject({ kind: z.literal('deliver'), inst, to: inst, file: nonEmpty, cwd: nonEmpty.optional() }),
 ]);
 export type EffectInput = z.infer<typeof EffectInput>;
 export type EffectKind = EffectInput['kind'];
@@ -192,6 +197,8 @@ export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('integrate'), ok: z.literal(false), branch: nonEmpty, files: z.array(nonEmpty) }),
   z.strictObject({ kind: z.literal('gather'), ok: z.boolean(), error: nonEmpty.optional() }),
   z.strictObject({ kind: z.literal('work'), branch: nonEmpty.optional(), commits: z.number().int().nonnegative().optional(), dirty: z.number().int().nonnegative() }),
+  z.strictObject({ kind: z.literal('deliver'), delivered: z.literal(true) }),
+  z.strictObject({ kind: z.literal('deliver'), delivered: z.literal(false), why: nonEmpty }),
 ]);
 export type EffectResult = z.infer<typeof EffectResult>;
 
@@ -279,6 +286,10 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('Messaged'), inst, text: nonEmpty, by: nonEmpty.optional(), key: nonEmpty.optional() }),
   /** The agent could not take the words just recorded (its turn ended as they arrived): they never reached it. */
   z.strictObject({ type: z.literal('MessageNotTaken'), inst, why: nonEmpty }),
+  /** A message connection's note (`hash`: what the file held) reached `to`'s live session (ADR-0016). */
+  z.strictObject({ type: z.literal('MessageDelivered'), inst, to: inst, file: nonEmpty, hash: nonEmpty }),
+  /** It did not: `to` was not working then, or its session could not take it. A message never starts a step. */
+  z.strictObject({ type: z.literal('MessageDropped'), inst, to: inst, file: nonEmpty, hash: nonEmpty, why: nonEmpty }),
   /** `cause`: what the question is about (its text unless given); the same cause again and again halts. */
   z.strictObject({
     type: z.literal('AskedPerson'),

@@ -100,7 +100,9 @@ While it works, a worker reports progress (`EffectProgress`): the session id, te
 - **Session:** recorded on the instance at once, so a crash mid-turn still knows which session to continue.
 - **Permission:** an item for the person inside a turn. The effect stays in flight, the person's choice goes back to the worker, and the item expires when the turn ends, fails, is stopped or is given up. On expiry the worker is answered "no".
 
-The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `script`, `list`, `files`, `save`, `integrate`, `gather` and `work`. Workers do them: the agent worker over ACP, the script worker, and the git workspace worker.
+- **Messages (ADR-0016):** after a turn, each note the step sends (`sends`) that its turn wrote anew goes to its receiver: a `deliver` effect when the receiver is working on a turn, then `MessageDelivered` or `MessageDropped`; `MessageDropped` at once when it is not working. A message never starts a step, and each version of a note is sent once.
+
+The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `script`, `list`, `files`, `save`, `integrate`, `gather`, `work` and `deliver`. Workers do them: the agent worker over ACP, the script worker, and the git workspace worker.
 
 ## 6. Commands
 

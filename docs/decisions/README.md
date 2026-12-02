@@ -23,13 +23,13 @@ Each file here records one decision: its context, what was decided, what follows
 | [0013-an-agent-asks-only-through-a-declared-question-file.md](0013-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
 | [0014-abandon-restart-and-continue-are-engine-commands.md](0014-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
 | [0015-join-first-cancels-what-began.md](0015-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
+| [0016-messages-between-agents-go-through-the-engine.md](0016-messages-between-agents-go-through-the-engine.md) | Messages between agents go through the engine | Accepted |
 
 ## Decisions to write next
 
 The independent design review (PR #85, gap G7) found decisions the code already makes that have no ADR yet. Each one is written by the piece that owns it:
 
 - Where a run's files live, and how a nested workflow's item reaches its agent.
-- Messages to an agent while it works.
 - The worker contract: what a worker may do, and how it answers.
 - Identity: run, step, copy and attempt ids.
 - How the Registry handles two writers of one workflow.

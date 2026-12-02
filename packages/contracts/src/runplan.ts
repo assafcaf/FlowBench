@@ -70,6 +70,12 @@ const Agent = z.strictObject({
   startedBy: id.optional(),
   talksTo: z.array(id),
   needs: z.array(z.strictObject({ capability: z.string().min(1), optional: z.boolean() })).optional(),
+  /**
+   * Its message connections (ADR-0016): when its turn wrote `file` anew, the engine delivers it to
+   * `to` (an agent step of the same workflow) if that step is working then; else it is dropped. A
+   * message never starts a step.
+   */
+  sends: z.array(z.strictObject({ to: id, file: z.string().min(1) })).optional(),
 });
 
 const Script = z.strictObject({
@@ -195,6 +201,10 @@ export function checkRunPlan(input: unknown, root: string): Result<RunPlanContra
       }
       if (s.kind === 'workflow' && !(s.workflow in plan.workflows)) problems.push(`${where} runs the workflow ${s.workflow}, which is not in the plan`);
       if (s.kind === 'agent' && s.startedBy !== undefined) step(s.startedBy, `${where} startedBy`);
+      for (const m of s.kind === 'agent' ? (s.sends ?? []) : []) {
+        const to = wf.steps[m.to];
+        if (to?.kind !== 'agent' || to.items !== undefined || m.to === sKey) problems.push(`${where} sends a message to ${m.to}, which is not another agent step of its workflow run once`);
+      }
     }
   }
   problems.push(...nesting(plan, root));
@@ -280,6 +290,7 @@ function placeholders(plan: RunPlanContract): string[] {
         field(st.brief.text, 'brief', ['run', 'attempt', 'param', ...copy, ...perItem], true);
         for (const o of st.brief.outputs) field(o, 'output', base);
         if (st.brief.question !== undefined) field(st.brief.question, 'question file', base);
+        for (const m of st.sends ?? []) field(m.file, `message to ${m.to}`, base);
         // asking is declared once: a step that may ask names its question file, and only such a step has one
         if (st.canAsk !== (st.brief.question !== undefined)) problems.push(st.canAsk ? `${where} may ask the person, but names no question file to ask through` : `${where} names a question file, but may not ask the person`);
         if (st.brief.question !== undefined && st.brief.outputs.includes(st.brief.question)) problems.push(`${where} names ${st.brief.question} as both an output and its question file`);

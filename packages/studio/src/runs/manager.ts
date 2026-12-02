@@ -9,7 +9,11 @@
  * - state.ts: the run's state (the run folder fb.sh keeps), in-process;
  * - files.ts: a run's files.
  */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createTalks } from './talks.js';
+import { readDisk, runDirOf } from './fb.js';
+import { reviewRun } from './review.js';
 import { voiceOf } from './agent-turn.js';
 import { branchInLog, hash6, INTERRUPTED, lockHarness, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, paramsFor, preflightArgs, ridOf, RunError, type LaunchMeta, type RecentStore, type RepoStore, type RunManagerOptions } from './common.js';
 import { isOpen } from './derive.js';
@@ -18,7 +22,7 @@ import { createFolders } from './folders.js';
 import { createLifecycle } from './lifecycle.js';
 import { createRunCtx, listRuns, openIn, settle } from './records.js';
 import { createEngineDriver, keyOfLane } from './walk.js';
-import type { FolderInfo, RunEvent, RunRecord, Talk, TranscriptLine, RunView } from './types.js';
+import type { FolderInfo, RunEvent, RunRecord, RunReview, Talk, TranscriptLine, RunView } from './types.js';
 
 export type { FolderInfo, LaunchMeta, RecentStore, RepoStore, RunManagerOptions };
 export { attemptOf, branchInLog, dirOf, hash6, INTERRUPTED, listFolder, listNow, lockHarness, MAX_FILE, MAX_LIST, NEEDS_CLAUDE, NEEDS_DRESS, OLD_RUN, paramsFor, preflightArgs, ridOf, RunError, runManifest, runWorktree, withMade };
@@ -38,6 +42,26 @@ export function createRunManager(o: RunManagerOptions) {
     rec(rid);
     const { lines, earlier } = store.voices(rid);
     return { run: await refresh(rid), lines, ...(Object.keys(earlier).length ? { earlier } : {}), talks: talks.list(rid) };
+  }
+
+  /**
+   * A look back at the run (review.ts, docs/runs-review.md): what the platform ran against the
+   * definition it is pinned to, each step as it ran, and what is worth a look. Read-only.
+   */
+  async function review(rid: string): Promise<RunReview> {
+    const v = await refresh(rid);
+    const r = rec(rid);
+    const m = runManifest(r);
+    if (!m) throw new RunError(409, 'The run’s workflow manifest is not there, so it cannot be reviewed.');
+    const disk = readDisk(r.folder, r.runId);
+    const feedback: Record<string, string> = {};
+    const ldir = join(runDirOf(r.folder, r.runId), 'loops');
+    if (existsSync(ldir)) for (const f of readdirSync(ldir)) if (f.endsWith('.feedback')) try {
+      feedback[f.slice(0, -'.feedback'.length)] = readFileSync(join(ldir, f), 'utf8').slice(0, 4000);
+    } catch {
+      /* gone meanwhile */
+    }
+    return reviewRun({ rid, manifest: m, view: v, log: disk.log, lines: store.all(rid), ...(r.model ? { model: r.model } : {}), feedback, now: now() });
   }
 
   async function answer(rid: string, itemIdArg: string, ans: string, comment?: string): Promise<void> {
@@ -145,6 +169,7 @@ export function createRunManager(o: RunManagerOptions) {
     list: (project?: string, q?: string) => listRuns(ctx, project, q),
     start,
     view,
+    review,
     /** One voice's earlier lines, before the `have` latest the reader holds. */
     earlier: (rid: string, lane: string, have: number) => {
       rec(rid);

@@ -43,6 +43,7 @@ import {
   levelWords,
   nextOf,
   placeOf,
+  placeOfLane,
   scopeAt,
   settlePath,
   stepOfLane,
@@ -71,21 +72,35 @@ export interface WorkspaceProps {
   onTalk?: (o: { tid?: string; item?: NeedsItem }) => void;
   /** A request linked from the Inbox: its step is selected first. */
   item?: string | undefined;
+  /** A place a review pointed at: an agent (its lane), else one of the run's own steps (its id). */
+  focus?: { lane?: string; step?: Slug } | undefined;
+  /** A talk to open in the middle first (a review's "Talk it through"). */
+  talk?: string | undefined;
 }
 
 const isOpen = (i: NeedsItem) => !i.answered && !i.expired;
+
+/** Where a review's link lands: the agent where it worked, else the step (inside a nested workflow, its level). */
+function focusOf(doc: WorkflowFile, root: Workflow, run: RunView, f: WorkspaceProps['focus']): { path: Level[]; step?: Slug; lane?: string } | undefined {
+  if (!f) return undefined;
+  const at = f.lane ? placeOfLane(doc, root, run, f.lane) : undefined;
+  if (at) return at;
+  const s = f.step ? root.steps.find((x) => x.id === f.step) : undefined;
+  if (!s) return undefined;
+  return s.kind === 'workflow' ? { path: settlePath(doc, root, run, [{ block: s.id }]) } : { path: [], step: s.id };
+}
 const engineOf = (run: RunView) => run.driver === 'engine';
 
 export function Workspace(p: WorkspaceProps) {
   const { doc, root, run, now } = p;
   // Until you move, the page follows the work down into the nested workflow at work.
   // A request linked from the Inbox: the page opens where it is answered, a copy's own too.
-  const [linked] = useState(() => (p.item ? placeOf(doc, root, run, p.item) : undefined));
+  const [linked] = useState(() => (p.item ? placeOf(doc, root, run, p.item) : focusOf(doc, root, run, p.focus)));
   const [chosen, setPath] = useState<Level[] | undefined>(() => (linked?.path.length ? linked.path : undefined));
   const auto = useMemo(() => (chosen ? undefined : activePath(doc, root, run)), [chosen, doc, root, run]);
   const path = chosen ?? auto ?? [];
   const scope = useMemo(() => scopeAt(doc, root, run, path), [doc, root, run, path]);
-  const [picked, setPicked] = useState<Sel | undefined>(() => (linked ? { step: linked.step, ...(linked.lane ? { lane: linked.lane } : {}) } : undefined));
+  const [picked, setPicked] = useState<Sel | undefined>(() => (p.talk ? { talk: p.talk } : linked?.step ? { step: linked.step, ...(linked.lane ? { lane: linked.lane } : {}) } : undefined));
   // A selection that no longer exists at this level falls back to what needs you or works; never
   // to a nested workflow itself (its steps are in the list, under it).
   const valid = picked && ('voice' in picked || 'talk' in picked || scope.wf.steps.some((s) => s.id === picked.step && s.kind !== 'workflow'));

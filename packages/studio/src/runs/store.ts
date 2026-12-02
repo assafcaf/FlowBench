@@ -76,6 +76,10 @@ export function runStore(root: string) {
       mkdirSync(dir, { recursive: true });
       appendFileSync(file(rid, 'ndjson'), JSON.stringify(line) + '\n');
     },
+    /** Every line of the transcript, every voice (a review reads them all). */
+    all(rid: string): TranscriptLine[] {
+      return readLines<TranscriptLine>(file(rid, 'ndjson'), Number.MAX_SAFE_INTEGER);
+    },
     /** The last `limit` lines of the transcript. */
     lines(rid: string, limit = MAX_LINES): TranscriptLine[] {
       return readLines<TranscriptLine>(file(rid, 'ndjson'), limit);

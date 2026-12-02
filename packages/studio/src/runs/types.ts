@@ -5,7 +5,7 @@
  */
 import type { Lane, NeedsItem, Talk, Tokens } from '@flowbench/schema';
 
-export type { Tokens, RunState, StepStatus, StepRow, CopyRow, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, RunView, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FileListing, DeletePlan } from '@flowbench/schema';
+export type { Tokens, RunState, StepStatus, StepRow, CopyRow, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, RunView, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FileListing, DeletePlan, ReviewRef, ReviewCheck, ReviewStep, ReviewNote, RunReview } from '@flowbench/schema';
 
 /** What the server keeps about a run that fb.sh cannot know (design §3.6). Never step status. */
 export interface RunRecord {

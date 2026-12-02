@@ -343,3 +343,64 @@ export interface DeletePlan {
   switchTo?: string;           // a branch is checked out: Delete checks this one out first
   keepBranches?: string;       // why the branches cannot go now (they stay)
 }
+
+/* ─────────── Review: a look back at what a run did (docs/runs-review.md) ─────────── */
+
+/** A place in the run a review line points at: a step (its key), an agent (its lane), a file. */
+export interface ReviewRef {
+  text: string;                // "Build · 3: conflicts in api.ts" in plain words
+  key?: string;                // a step key
+  lane?: string;               // an agent's Lane.id
+  top?: string;                // the run's own step it is part of ("main.build" for a copy's agent), to open it there
+  path?: string;               // a repo-relative file
+  at?: string;                 // ISO, when it happened
+}
+
+/** One way the run is held to its pinned definition. `ok: false` = the platform did not run it as defined. */
+export interface ReviewCheck {
+  id: 'order' | 'agents' | 'loops' | 'gates' | 'outputs';
+  ok: boolean;
+  text: string;                // what was checked, as a statement: "Every step started after the steps it waits on"
+  checked: number;             // how many things it looked at (0 = nothing of that kind ran)
+  issues?: ReviewRef[];        // each place it did not hold
+}
+
+/** A step as it actually ran: times, tries, tokens, waits. */
+export interface ReviewStep {
+  key: string;
+  name: string;
+  kind: string;
+  depth: number;
+  status?: StepStatus;
+  runs: number;                // times it started (a loop or a Retry starts it again)
+  ms?: number;                 // working time, every start to its end added up
+  waitedMs?: number;           // time its requests waited on a person
+  tokens?: number;             // its agents' tokens (copies and items inside it included)
+  agents: number;              // agent sessions that worked in it
+  halts: number;
+  asked: number;               // requests it put to a person (questions, gates, halts)
+}
+
+/** Something in the run worth a look, with the evidence. Observations, never a verdict on the workflow. */
+export interface ReviewNote {
+  id: string;
+  kind: 'loop' | 'conflict' | 'repeat' | 'tool-errors' | 'tokens' | 'model' | 'waits' | 'halt' | 'ended';
+  title: string;               // one sentence: "Check sent Implement back 3 times; no tries were left"
+  refs: ReviewRef[];           // where to look
+}
+
+export interface RunReview {
+  rid: string;
+  at: string;                  // when this review was worked out
+  state: RunState;
+  workflow: string;
+  version?: number;
+  ms?: number;                 // start to end (or to now)
+  waitedMs: number;            // time anything waited on a person
+  tokens?: number;
+  /** log.md has step lines: without them (a run from before the log, or a broken one) checks are not possible. */
+  recorded: boolean;
+  checks: ReviewCheck[];
+  steps: ReviewStep[];
+  notes: ReviewNote[];
+}

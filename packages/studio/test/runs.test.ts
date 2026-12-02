@@ -562,6 +562,23 @@ describe('runs walked by the engine', () => {
     expect(s.ag.newSessions.map((x) => x._meta)).toEqual([claude.step!({ name: 'designer', cwd: '' }).meta, claude.step!({ name: 'designer', cwd: '' }).meta, claude.step!({ name: 'builder', cwd: '' }).meta]);
   });
 
+  it('review: a finished run is held to its definition, with each step as it ran', async () => {
+    await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await s.runs.idle();
+    let gate = (await s.runs.view(s.rid)).run.items[0]!;
+    await s.runs.answer(s.rid, gate.id, 'reject', 'More contrast');
+    await s.runs.idle();
+    gate = (await s.runs.view(s.rid)).run.items.find((i) => isOpen(i))!;
+    await s.runs.answer(s.rid, gate.id, 'approve');
+    await s.runs.idle();
+    const r = await s.runs.review(s.rid);
+    expect(r).toMatchObject({ rid: s.rid, state: 'done', recorded: true });
+    expect(r.checks.filter((c) => !c.ok)).toEqual([]);
+    expect(r.checks.find((c) => c.id === 'gates')!.checked).toBe(2);
+    expect(r.steps.find((x) => x.key === 'main.design')).toMatchObject({ runs: 2, status: 'done' });
+    expect(r.steps.find((x) => x.key === 'main.approve')).toMatchObject({ runs: 2, asked: 2 });
+  });
+
   it('Retry on a halt of an exhausted loop: one more try from the loop target, with the last comment', async () => {
     await s.runs.start(s.folder, '/feature', { request: 'x' });
     await s.runs.idle();

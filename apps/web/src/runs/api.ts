@@ -2,12 +2,12 @@
  * Talks to the studio server's runs routes (packages/studio/src/runs, mounted on the Vite dev
  * server under /__flowbench/claude). The shapes it answers with are @flowbench/schema's runs types.
  */
-import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
+import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunReview, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
-export type { Tokens, RunState, StepStatus, CopyRow, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan } from '@flowbench/schema';
+export type { Tokens, RunState, StepStatus, CopyRow, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan, ReviewRef, ReviewCheck, ReviewStep, ReviewNote, RunReview } from '@flowbench/schema';
 
 /** A step row as the page holds it: the server's, plus what the page works out itself. */
 export type StepRow = WireStepRow & {
@@ -55,6 +55,8 @@ export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; l
 export const getEarlier = (rid: string, lane: string, have: number, f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> =>
   call(`/${enc(rid)}/lines?lane=${enc(lane)}&have=${have}`, undefined, f);
 
+/** A look back at the run: ran as defined, each step as it ran, what is worth a look (docs/runs-review.md). */
+export const getReview = async (rid: string, f: Fetch = fetch): Promise<RunReview> => (await call<{ review: RunReview }>(`/${enc(rid)}/review`, undefined, f)).review;
 /** Starts a talk beside the run, or (with `about`) continues the one about that item. */
 export const openTalk = async (rid: string, text: string, about?: string, f: Fetch = fetch): Promise<string> =>
   (await call<{ tid: string }>(`/${enc(rid)}/talks`, post({ text, ...(about ? { about } : {}) }), f)).tid;

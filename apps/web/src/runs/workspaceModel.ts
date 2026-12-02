@@ -330,11 +330,21 @@ export function nameOf(l: Lane, lanes: Lane[] | undefined): string {
  * workflows and into the copy that holds it, so an Inbox link or "Open" lands on its card.
  */
 export function placeOf(doc: WorkflowFile, root: Workflow, run: RunView, id: string): { path: Level[]; step: Slug; lane?: string } | undefined {
+  return findPlace(doc, root, run, (r) => r.items.find((i) => i.id === id)?.lane, (r) => r.items.find((i) => i.id === id)?.key, (r) => r.items.some((i) => i.id === id));
+}
+
+/** Where an agent (its lane id) works, at any depth, copies too: a review's "Show" opens it there. */
+export function placeOfLane(doc: WorkflowFile, root: Workflow, run: RunView, lane: string): { path: Level[]; step: Slug; lane?: string } | undefined {
+  return findPlace(doc, root, run, () => lane, () => undefined, (r) => (r.lanes ?? []).some((l) => l.id === lane));
+}
+
+/** The first level (depth first, the last pass of copies) whose own run holds something: its step, and the agent there. */
+function findPlace(doc: WorkflowFile, root: Workflow, run: RunView, laneOf: (r: RunView) => string | undefined, keyOf: (r: RunView) => string | undefined, holds: (r: RunView) => boolean): { path: Level[]; step: Slug; lane?: string } | undefined {
   const here = (s: Scope) => {
-    const it = s.run.items.find((i) => i.id === id);
-    if (!it) return undefined;
-    const lane = it.lane ? (s.run.lanes ?? []).find((l) => l.id === it.lane) : undefined;
-    const key = lane?.key ?? it.key;
+    if (!holds(s.run)) return undefined;
+    const l = laneOf(s.run);
+    const lane = l ? (s.run.lanes ?? []).find((x) => x.id === l) : undefined;
+    const key = lane?.key ?? keyOf(s.run);
     const [wf, st] = key?.split('.') ?? [];
     if (wf !== s.wf.id || !st || !s.wf.steps.some((x) => x.id === st)) return undefined;
     return { path: s.path, step: st, ...(lane ? { lane: lane.id } : {}) };
@@ -349,8 +359,8 @@ export function placeOf(doc: WorkflowFile, root: Workflow, run: RunView, id: str
       const tries: Level[] = set ? lastPass(set).copies.map((c) => ({ block: b.id, copy: c.id })) : [{ block: b.id }];
       for (const lv of tries) {
         const next = [...s.path, lv];
-        // only a level that still holds the request is worth going into
-        if (!scopeAt(doc, root, run, next).run.items.some((i) => i.id === id)) continue;
+        // only a level that still holds it is worth going into
+        if (!holds(scopeAt(doc, root, run, next).run)) continue;
         const got = walk(next, depth + 1);
         if (got) return got;
       }

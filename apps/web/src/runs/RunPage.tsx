@@ -14,7 +14,8 @@ import { editor } from '../store/editor';
 import { href, projectScope, runHref, runsHref } from '../store/route';
 import { errorText } from '../server/http';
 import { useServerAction } from '../server/useServerAction';
-import { abandonRun, answerItem, resumeRun, stopRun, type NeedsItem, type RunView } from './api';
+import { abandonRun, answerItem, readRunFile, resumeRun, stopRun, type NeedsItem, type RunView } from './api';
+import type { WorkflowFile } from '@flowbench/schema';
 import { Dialog, FileViewer } from './FileViewer';
 import { NeedsCard } from './NeedsCard';
 import { needDomId } from './needsModel';
@@ -163,6 +164,9 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   const [abandon, setAbandon] = useState<{ item?: NeedsItem } | null>(null);
   const [hist, setHist] = useState<'restart' | 'delete' | 'update' | undefined>();
   const versions = useVersions();
+  // a run with no saved version kept here (started from a workflow file, or its version is gone)
+  const vrun = view?.run;
+  const pinnedDoc = usePinned(rid, vrun?.runId, !!vrun && (vrun.version === undefined || !versionOf(versions, vrun.version)));
   const latest = versions[0];
   const all = useRuns((s) => s.runs);
   const numOf = (r: string): string | undefined => {
@@ -228,8 +232,10 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       ]}
     />
   );
-  // The workspace needs the run's version (its graph); without it the page keeps the step list.
-  const doc = run.version !== undefined ? versionOf(versions, run.version)?.doc : undefined;
+  // The workspace needs the run's workflow (its graph): its saved version, else the definition the
+  // run is pinned to (a run started from a workflow file has no saved version); without either the
+  // page keeps the step list.
+  const doc = (run.version !== undefined ? versionOf(versions, run.version)?.doc : undefined) ?? pinnedDoc;
   const root = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const open = run.items.filter((i) => !i.answered && !i.expired);
   const last = !open.length ? run.items[0] : undefined;
@@ -389,4 +395,29 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       {talk ? <TalkPanel run={run} open={talk} onClose={() => setTalk(null)} /> : null}
     </div>
   );
+}
+
+/** The workflow a run is pinned to (`definition.json` in its run folder), read once when `want`. */
+function usePinned(rid: string, runId: string | undefined, want: boolean): WorkflowFile | undefined {
+  const [doc, setDoc] = useState<WorkflowFile | undefined>();
+  useEffect(() => {
+    if (!want || !runId) return;
+    let live = true;
+    readRunFile(rid, `.work/runs/${runId}/definition.json`).then(
+      (f) => {
+        if (!live || f.dir) return;
+        try {
+          const d = JSON.parse(f.text) as WorkflowFile;
+          if (Array.isArray(d.workflows) && d.workflows.length) setDoc(d);
+        } catch {
+          /* not a definition: the page keeps the step list */
+        }
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [rid, runId, want]);
+  return doc;
 }

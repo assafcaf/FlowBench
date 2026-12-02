@@ -256,9 +256,9 @@ describe('store', () => {
     expect(mergeStep(undefined, { stage: 'start', state: 'todo', text: '' }).length).toBe(1);
     expect(parseEvent(JSON.stringify({ type: 'launch', token: 't', step: { stage: 'check', state: 'done', text: 'clean' } }))?.type).toBe('launch');
   });
-  it('parses stream data and ignores anything else', () => {
-    expect(parseEvent(JSON.stringify({ type: 'summary', run: summary() }))?.type).toBe('summary');
-    expect(parseEvent(JSON.stringify({ type: 'line', rid: 'r', line: { at: 'x', kind: 'text', text: 't' } }))?.type).toBe('line');
+  it('the studio stream carries launch progress only: anything else is ignored', () => {
+    expect(parseEvent(JSON.stringify({ type: 'summary', run: summary() }))).toBeUndefined();
+    expect(parseEvent(JSON.stringify({ type: 'line', rid: 'r', line: { at: 'x', kind: 'text', text: 't' } }))).toBeUndefined();
     expect(parseEvent('not json')).toBeUndefined();
     expect(parseEvent('{"type":"other"}')).toBeUndefined();
   });
@@ -460,7 +460,6 @@ describe('Run dialog', () => {
 });
 
 describe('run files', () => {
-  const res = (body: string, type: string, status = 200) => async () => new Response(body, { status, headers: { 'content-type': type } });
   it('run files are not served by the new engine yet, and say so', async () => {
     await expect(readRunFile('r', 'a.json')).rejects.toThrow(/not served/);
   });
@@ -577,7 +576,7 @@ describe('Talk beside a run', () => {
     s = reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line });
     s = reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line });
     expect(s.view!.talkLines!.b).toHaveLength(1);
-    expect(parseEvent(JSON.stringify({ type: 'talk', rid: 'r1', talk: talk() }))?.type).toBe('talk');
+    expect(parseEvent(JSON.stringify({ type: 'talk', rid: 'r1', talk: talk() }))).toBeUndefined();
   });
 });
 

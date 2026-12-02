@@ -41,7 +41,7 @@ export interface FakeOptions {
   /** A script or check: true passes, false fails (default: passes). */
   script?: (args: string[], opts: FbOptions | undefined, f: FakeDrive) => boolean | FbResult | Promise<boolean | FbResult>;
   /** The outputs an instance has not written (default: none missing). */
-  missing?: (key: string, paths: string[], f: FakeDrive) => string[];
+  missing?: (key: string, paths: string[], f: FakeDrive, kept?: boolean) => string[];
   /** The branch integrate fails on (default: none). */
   integrate?: (branches: string[]) => string | undefined;
   /** State the run already has (a resume). */
@@ -192,7 +192,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     runFiles: `/repo/.work/runs/${RUN}`,
     begin: (key) => void f.begun.push(key),
     cwdOf: (key) => f.cwds.get(key),
-    missing: (key, paths) => (o.missing ? o.missing(key, paths, f) : []),
+    missing: (key, paths, kept) => (o.missing ? o.missing(key, paths, f, kept) : []),
     commit: (key) => (key.includes('wt') ? undefined : `fb/${key}`),
     settle: (key, st, result) => void f.settled.set(key, { state: st, result }),
   };

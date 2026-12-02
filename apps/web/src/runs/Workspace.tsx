@@ -28,7 +28,7 @@ import { sendsOnEnter } from './keys';
 import { baseName, changedFiles, doingNow, lastMessage } from './present';
 import { actionOf, actionsWords } from './readable';
 import { Markdown } from '../ui/Markdown';
-import { agentHint, BLOCK_STATE, between, clock, COST_TITLE, runEnd, isFinished, runVoiceName, triesWord, usd } from './words';
+import { agentHint, BLOCK_STATE, between, clock, runEnd, isFinished, runVoiceName, tokensTitle, tokensWord, triesWord } from './words';
 import {
   activePath,
   ancestors,
@@ -412,6 +412,7 @@ function LaneFoot({ lane, lines, now }: { lane: Lane; lines: TranscriptLine[]; n
         <Icon name={lane.state === 'done' ? 'check' : 'error'} size={14} className="x-g" />
         {lane.state === 'done' ? 'Finished' : 'Ended without finishing'}
         {took ? <span className="x-t"> · {took}</span> : null}
+        {lane.tokens ? <span className="x-t" title={tokensTitle(lane.tokens)}> · {tokensWord(lane.tokens)}</span> : null}
       </p>
       {files.length ? (
         <ul className="x-files" aria-label="Files it changed">
@@ -1015,6 +1016,7 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
               <li key={n.lane.id}>
                 <span className="x-an">{nameOf(n.lane, scope.run.lanes)}</span>
                 {n.lane.tools ? ` · ${n.lane.tools} tools` : ''}
+                {n.lane.tokens ? <span title={tokensTitle(n.lane.tokens)}>{` · ${tokensWord(n.lane.tokens)}`}</span> : null}
                 {n.kids.length ? ` · started ${n.kids.length}` : ''}
               </li>
             ))}
@@ -1052,7 +1054,7 @@ function RunStatus({ run, now }: { run: RunView; now: number }) {
       <h2 className="x-name">{run.title ?? run.workflow}</h2>
       <p className="x-quiet">
         {`Started ${clock(run.startedAt, now)} · ${between(run.startedAt, runEnd(run), now)}`}
-        {run.costUsd !== undefined ? <span title={COST_TITLE}>{` · ${usd(run.costUsd)}`}</span> : null}
+        {run.tokens ? <span title={tokensTitle(run.tokens, run.costUsd)}>{` · ${tokensWord(run.tokens)}`}</span> : null}
       </p>
       {run.files.length ? (
         <Section title="Files">

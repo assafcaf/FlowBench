@@ -292,7 +292,7 @@ function fakeAgent(): FakeAgent {
       } finally {
         running = false;
       }
-      return { stopReason: cancel.cancelled ? ('cancelled' as const) : (stop ?? ('end_turn' as const)) };
+      return { stopReason: cancel.cancelled ? ('cancelled' as const) : (stop ?? ('end_turn' as const)), usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 1000, cachedWriteTokens: 50, totalTokens: 1170 } };
     });
   self.connect = ((cApp: ClientApp) => {
     const c = cApp.connect(app);
@@ -530,6 +530,9 @@ describe('runs walked by the engine', () => {
       ['step', 'main.approve', 'start'],
     ]);
     expect(lines.find((l) => l.kind === 'text')).toMatchObject({ text: 'Done.', lane: 'e-main.design', by: 'designer' });
+    // each agent's tokens as its harness reports them, and the run's together
+    expect(run.lanes.find((l) => l.id === 'e-main.design')!.tokens).toEqual({ input: 100, output: 20, cacheRead: 1000, cacheWrite: 50, total: 1170 });
+    expect(run.tokens).toEqual({ input: 100, output: 20, cacheRead: 1000, cacheWrite: 50, total: 1170 });
     expect(globalThis.__flowbenchBusy).toBe(0);
   });
 
@@ -566,7 +569,7 @@ describe('runs walked by the engine', () => {
     }
     const h = (await s.runs.view(s.rid)).run.items.find((i) => isOpen(i))!;
     expect(h).toMatchObject({ kind: 'halt', key: 'main.approve' });
-    expect(h.answers[0]).toMatchObject({ id: 'retry', consequence: 'Back to Design for one more try' });
+    expect(h.answers[0]).toMatchObject({ id: 'retry', consequence: 'Back to Design · 3 more tries' });
     const n = s.ag.newSessions.length;
     await s.runs.answer(s.rid, h.id, 'retry');
     await s.runs.idle();

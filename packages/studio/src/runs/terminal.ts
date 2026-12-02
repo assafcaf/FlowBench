@@ -126,6 +126,17 @@ export async function runInTerminal(o: TerminalRun): Promise<number> {
     const inputs = await inputsOf(o);
     if (!inputs) return 2;
     rid = await runs.start(o.repo, o.command, inputs);
+    return await follow();
+  } catch (e) {
+    // once started, the run is in the app whatever happens to this terminal
+    if (!rid) throw e;
+    o.io.out(`This terminal stops following the run: ${(e as Error).message} The run is still in the app (Runs).`);
+    return 1;
+  } finally {
+    off();
+  }
+
+  async function follow(): Promise<number> {
     for (const l of early) {
       const s = terminalLine(l);
       if (s) o.io.out(s);
@@ -148,7 +159,14 @@ export async function runInTerminal(o: TerminalRun): Promise<number> {
           o.io.out(`The run waits for an answer. Answer it in the app (Runs), or run this again.`);
           return 2;
         }
-        await runs.answer(rid, open.id, a.answer, a.comment);
+        try {
+          await runs.answer(rid, open.id, a.answer, a.comment);
+        } catch (e) {
+          // answered in the app (or by another terminal) while this one waited for the person
+          const still = (await runs.refresh(rid)).items.find((i) => i.id === open.id);
+          if (still && isOpen(still)) throw e;
+          o.io.out('· That was answered elsewhere already; the run goes on.');
+        }
         continue;
       }
       if (v.state === 'stopped' && !runs.working(rid)) {
@@ -160,7 +178,5 @@ export async function runInTerminal(o: TerminalRun): Promise<number> {
     await runs.idle();
     o.io.out(v.state === 'done' ? `Done${v.note ? `: ${v.note}` : ''}.${v.branch ? ` The work is on ${v.branch}.` : ''}` : `The run ${v.state === 'failed' ? 'failed' : 'was abandoned'}${v.note ? `: ${v.note}` : ''}.`);
     return v.state === 'done' ? 0 : 1;
-  } finally {
-    off();
   }
 }

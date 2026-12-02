@@ -64,8 +64,11 @@ export function withMade(r: Pick<RunRecord, 'folder' | 'dir' | 'startedAt'>, ste
   };
   return steps.map((s) => {
     if (!s.outputs?.length) return s;
-    const outputs = s.outputs.map((p) => attemptOf([dirOf(r), r.folder], p));
-    return { ...s, outputs, made: outputs.filter(written) };
+    const all = s.outputs.map((p) => attemptOf([dirOf(r), r.folder], p));
+    const made = all.filter(written);
+    // a check writes its report when it fails: one that passed owes nothing
+    const outputs = s.kind === 'check' && s.status === 'done' ? made : all;
+    return { ...s, outputs, made };
   });
 }
 

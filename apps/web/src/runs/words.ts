@@ -4,7 +4,7 @@
  */
 import type { BadgeTone } from '../ui/Chip';
 import type { IconName } from '../ui/icons';
-import type { RunState, StepRow, StepStatus } from './api';
+import type { RunState, StepRow, StepStatus, Tokens } from './api';
 import type { BlockState } from './graph';
 
 export interface StateWord {
@@ -86,9 +86,26 @@ export function clock(iso: string, now: number = Date.now()): string {
 }
 
 /** "Last update 4 s ago" (the run page while it runs: no spinner without a last-event time). */
-/** What a run's model use cost, as its coding agent reports it: cents, or tenths of a cent below 10¢. */
-export const usd = (c: number): string => (c >= 0.1 ? `$${c.toFixed(2)}` : c >= 0.0005 ? `$${c.toFixed(3)}` : 'under $0.001');
-export const COST_TITLE = "What this run's agents cost so far, as the coding agent reports it";
+/** A token count as a person reads it: 940, 12.4k, 1.3M. */
+export function count(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 1e6) return `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0).replace(/\.0$/, '')}k`;
+  return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+}
+
+/**
+ * "4.8k tokens in · 2.3k out", as the agent's harness reported them. Reads from the cache are left to the
+ * tooltip: they are most of the count and little of the cost, so one total would mislead.
+ */
+export const tokensWord = (t: Tokens): string => `${count(t.input + (t.cacheWrite ?? 0))} tokens in · ${count(t.output)} out`;
+
+/** The breakdown, for a tooltip: what was new input, written, read from the cache. */
+export function tokensTitle(t: Tokens, costUsd?: number): string {
+  const parts = [`${count(t.input)} new in`, `${count(t.output)} out`];
+  if (t.cacheRead) parts.push(`${count(t.cacheRead)} read from cache`);
+  if (t.cacheWrite) parts.push(`${count(t.cacheWrite)} written to cache`);
+  return `Tokens as the agent's harness reports them: ${parts.join(', ')}${costUsd !== undefined ? ` · about $${costUsd.toFixed(costUsd < 0.1 ? 3 : 2)}` : ''}`;
+}
 
 export const agoWord = (iso: string, now: number): string => `Last update ${duration(now - Date.parse(iso))} ago`;
 

@@ -3,9 +3,9 @@
  * @flowbench/schema (runs.ts), shared with the app and the MCP tools; what only the server keeps
  * (the run record) is here.
  */
-import type { Lane, NeedsItem, Talk } from '@flowbench/schema';
+import type { Lane, NeedsItem, Talk, Tokens } from '@flowbench/schema';
 
-export type { RunState, StepStatus, StepRow, CopyRow, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, RunView, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FileListing, DeletePlan } from '@flowbench/schema';
+export type { Tokens, RunState, StepStatus, StepRow, CopyRow, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, RunView, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FileListing, DeletePlan } from '@flowbench/schema';
 
 /** What the server keeps about a run that fb.sh cannot know (design §3.6). Never step status. */
 export interface RunRecord {
@@ -33,6 +33,7 @@ export interface RunRecord {
   /** An answer given in the app that no turn has carried yet: the next turn's line 2 (Resume sends it). */
   pending?: string;
   costUsd?: number;
+  tokens?: Tokens;
   /** Set by launch (design-2 §1.3): the app's project, the saved version n, the harness hash. */
   project?: string;
   version?: number;

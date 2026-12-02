@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { InitializeResponse } from '@agentclientprotocol/sdk';
 import { stepTools, type Need } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
-import { runAcpTurn, type PermissionEvent } from '../acp.js';
+import { addTokens, runAcpTurn, type PermissionEvent } from '../acp.js';
 import { acpServers, repoSettings } from './needs.js';
 import { pinnedDefinition } from './protocol.js';
 import type { AgentSpec, StepStart } from '../agents.js';
@@ -238,6 +238,11 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
         done = ev;
         const y = rec(rid);
         if (ev.costUsd !== undefined) y.costUsd = (y.costUsd ?? 0) + ev.costUsd;
+        if (ev.tokens) {
+          y.tokens = addTokens(y.tokens, ev.tokens);
+          const l = y.lanes?.find((x) => x.id === a.lane);
+          if (l) l.tokens = addTokens(l.tokens, ev.tokens);
+        }
         save(y);
         if (ev.error && ev.error !== 'Stopped.') line(rid, { kind: 'notice', text: ev.error, lane: a.lane, by });
         return;

@@ -1,5 +1,5 @@
 /** What the local server streams to the panel for one turn (NDJSON, one event per line). */
-import type { WorkflowFile } from '@flowbench/schema';
+import type { Tokens, WorkflowFile } from '@flowbench/schema';
 
 export interface PermissionOptionView {
   optionId: string;
@@ -25,4 +25,4 @@ export type StudioEvent =
   | { type: 'notice'; text: string }
   /** Every tool call as it goes (runs read it for who works inside a step; the panel ignores it). `parent`: the Agent call whose subagent made it. */
   | { type: 'call'; id: string; parent?: string; title: string; status: 'running' | 'completed' | 'failed'; agent?: { type?: string; name?: string; description?: string; prompt?: string; background?: boolean }; output?: string; report?: string }
-  | { type: 'done'; ok: boolean; error?: string; costUsd?: number; stopReason?: string };
+  | { type: 'done'; ok: boolean; error?: string; costUsd?: number; stopReason?: string; tokens?: Tokens };

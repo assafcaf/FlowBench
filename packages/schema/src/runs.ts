@@ -138,6 +138,7 @@ export interface Lane {
   copy?: string;               // the copy it works in ("3"), when it works inside a copy of a nested workflow
   plan?: PlanEntry[];          // its own plan as the agent last sent it (ACP plan updates), when its harness sends one
   tokens?: Tokens;             // what its turns used so far, when its harness reports usage
+  context?: { used: number; size: number }; // tokens in its context now, of what its model holds; live during a turn (ACP usage_update)
 }
 
 /** One entry of an agent's plan, in its words, as its harness sent it (nothing is asked of the agent for it). */

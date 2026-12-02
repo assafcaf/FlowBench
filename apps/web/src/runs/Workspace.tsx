@@ -28,7 +28,7 @@ import { sendsOnEnter } from './keys';
 import { baseName, changedFiles, doingNow, lastMessage } from './present';
 import { actionOf, actionsWords } from './readable';
 import { Markdown } from '../ui/Markdown';
-import { agentHint, BLOCK_STATE, between, clock, runEnd, isFinished, runVoiceName, tokensTitle, tokensWord, triesWord } from './words';
+import { agentHint, BLOCK_STATE, between, clock, runEnd, isFinished, runVoiceName, tokensTitle, tokensWord, triesWord, contextWord, CONTEXT_TITLE, liveContext } from './words';
 import {
   activePath,
   ancestors,
@@ -401,6 +401,8 @@ function LaneFoot({ lane, lines, now }: { lane: Lane; lines: TranscriptLine[]; n
     return (
       <p className="fb-lnow">
         <Icon name="running" size={14} className="x-g is-pulse" /> {doing.now}
+        {liveContext(lane) ? <span className="x-t" title={CONTEXT_TITLE}> · {contextWord(liveContext(lane)!)}</span> : null}
+        {lane.tokens ? <span className="x-t" title={tokensTitle(lane.tokens)}> · {tokensWord(lane.tokens)} so far</span> : null}
       </p>
     );
   if (lane.state !== 'done' && lane.state !== 'failed') return null;
@@ -1016,6 +1018,7 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
               <li key={n.lane.id}>
                 <span className="x-an">{nameOf(n.lane, scope.run.lanes)}</span>
                 {n.lane.tools ? ` · ${n.lane.tools} tools` : ''}
+                {liveContext(n.lane) ? <span title={CONTEXT_TITLE}>{` · ${contextWord(liveContext(n.lane)!)}`}</span> : null}
                 {n.lane.tokens ? <span title={tokensTitle(n.lane.tokens)}>{` · ${tokensWord(n.lane.tokens)}`}</span> : null}
                 {n.kids.length ? ` · started ${n.kids.length}` : ''}
               </li>

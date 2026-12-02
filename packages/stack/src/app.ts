@@ -18,10 +18,9 @@ import { acpRunner, findProgram } from '@flowbench/agent-acp';
 import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig, startEngine, type RunningEngine } from '@flowbench/engine-server';
-import { gatewayConfig, startGateway, type RunningGateway } from '@flowbench/gateway';
+import { gatewayConfig, issueToken, startGateway, type RunningGateway } from '@flowbench/gateway';
 import { openRegistry, type Definitions } from '@flowbench/registry';
 import { readRepos } from './start.js';
-import { registryPlans } from './plans.js';
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
@@ -174,7 +173,7 @@ export async function startApp(env: Env, deps: AppDeps): Promise<RunningApp> {
     if (!gc.ok) throw new Error(gc.error.message);
     const gateway: RunningGateway = await startGateway(gc.value, {
       engineToken,
-      plans: registryPlans({ registry: registry.registry, newId: randomUUID, now }),
+      registry: registry.registry,
       now: () => Date.now(),
       secret,
       uuid: randomUUID,
@@ -185,8 +184,9 @@ export async function startApp(env: Env, deps: AppDeps): Promise<RunningApp> {
 
     // APP2: one person's access token for the web door, issued afresh each start
     const webTokenFile = join(gatewayDir, 'web.token');
-    const webToken = `fbt_${secret()}`;
-    gateway.store.issue(person, webToken, Date.now());
+    const issued = issueToken(gateway.store, person, secret, Date.now());
+    if (!issued.ok) throw new Error(issued.error.message);
+    const webToken = issued.value;
     await writeFile(webTokenFile, `${webToken}\n`, { mode: 0o600 });
 
     const asked = Number(env['FLOWBENCH_WEB_PORT'] ?? '5173');

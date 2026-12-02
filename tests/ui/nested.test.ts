@@ -16,7 +16,7 @@ const s = useSuite('nested', {
       { match: 'List exactly three', turns: [{ write: 'outputs', text: '- red\n- blue\n' }] },
       { match: 'Write a short note', turns: [{ write: 'outputs', text: 'Draft\n', usage: { inputTokens: 100, outputTokens: 10 } }] },
       // the polish loop: the check's report comes back on the second try
-      { match: 'needs at least three', turns: [{ write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 200, outputTokens: 20 } }] },
+      { match: 'needs at least three|note-check failed', turns: [{ write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 200, outputTokens: 20 } }] },
       { match: 'Edit the draft note', turns: [{ write: 'outputs', text: 'Still a draft\n', usage: { inputTokens: 150, outputTokens: 15 } }] },
     ],
   },
@@ -37,8 +37,9 @@ describe.skipIf(skip !== undefined)(`nested in nested, in copies, on ${STACK}`, 
     const p = s.mock.prompts().map((x) => x.prompt);
     expect(p.filter((x) => x.includes('Write a short note'))).toHaveLength(2);
     // each copy: a failing edit, then a passing one
-    expect(p.filter((x) => x.includes('Edit the draft note') && !x.includes('needs at least three'))).toHaveLength(2);
-    expect(p.filter((x) => x.includes('needs at least three'))).toHaveLength(2);
+    const retry = /needs at least three|note-check failed/;
+    expect(p.filter((x) => x.includes('Edit the draft note') && !retry.test(x))).toHaveLength(2);
+    expect(p.filter((x) => retry.test(x))).toHaveLength(2);
 
     await run.decide('main.ok', 'Approve');
     await run.waitForStatus(/done/i);

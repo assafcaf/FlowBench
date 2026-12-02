@@ -1,10 +1,11 @@
 /**
- * An agent asks the person a question mid-step: the card shows the question, the answer typed on
- * the run page reaches the same agent, and it finishes its work (S25 for the card, S07's cap aside).
+ * An agent asks the person a question mid-step (ask.json: its step may ask the person, so its brief
+ * names a question file): the card shows the question, the answer typed on the run page reaches the
+ * same agent session, and it finishes its work (S25 for the card, S07's cap aside).
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { skipReason, STACK, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
+import { skipReason, STACK, UI_WORKFLOWS, useSuite, unexpected } from './support/suite.js';
 
 const QUESTION = 'Should the note be formal or casual?';
 const ANSWER = 'Casual, please: two short sentences.';
@@ -17,7 +18,7 @@ const s = useSuite('question', {
 describe.skipIf(skip !== undefined)(`agent question on ${STACK}`, () => {
   it('the question shows as a card; the answer reaches the agent; the step finishes', async () => {
     const ui = await s.person();
-    const project = await ui.importWorkflow(join(WORKFLOWS, 'mini.json'));
+    const project = await ui.importWorkflow(join(UI_WORKFLOWS, 'ask.json'));
     await ui.openWorkflow(project, 'main');
     const run = await ui.startRun({ repo: s.repos['notes'] ?? '', inputs: ['A note'] });
 

@@ -23,7 +23,8 @@
  *   say        text it streams as agent_message_chunk (default "Done.")
  *   write      "outputs" = every path in the brief's "Writes:" list; or [{ "path", "text" }]
  *   text       what "outputs" writes in each file (default: a line naming the turn, then a two-item list)
- *   ask        a question: streams it and ends the turn without writing anything
+ *   ask        a question: streams it, writes it to the brief's "Asking:" file when there is one, and
+ *              ends the turn without writing its outputs
  *   stop       stop reason: end_turn (default), max_tokens, max_turn_requests, refusal, cancelled
  *   usage      { inputTokens, outputTokens, … } on the prompt response, plus a usage_update
  *   context    { used, size } sent as usage_update mid-turn
@@ -79,6 +80,12 @@ const request = (method, params) =>
   });
 const update = (sessionId, u) => send({ method: 'session/update', params: { sessionId, update: u } });
 const text = (prompt) => (Array.isArray(prompt) ? prompt.map((b) => (b?.type === 'text' ? b.text : '')).join('\n') : String(prompt ?? ''));
+
+/** Where a brief says the agent writes a question for the person ("Asking: … write your question to `path` …"), or undefined. */
+export function questionPathOf(brief) {
+  const line = brief.split('\n').find((l) => /^\s*Asking:/.test(l));
+  return line ? /`([^`]+)`/.exec(line)?.[1] : undefined;
+}
 
 /** Paths a brief asks to be written: the code spans on the lines under "Writes:". */
 export function outputsOf(brief) {
@@ -182,6 +189,14 @@ async function prompt(id, params) {
 
   const words = t.ask ?? t.say ?? 'Done.';
   update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: words } });
+  // a question goes where the brief says, when it names a place, as a real agent following it does
+  const asking = t.ask ? questionPathOf(s.first ?? '') : undefined;
+  if (asking) {
+    const q = isAbsolute(asking) ? asking : join(s.cwd ?? process.cwd(), asking);
+    mkdirSync(dirname(q), { recursive: true });
+    writeFileSync(q, `${t.ask}\n`);
+    record({ kind: 'wrote', sessionId: params.sessionId, files: [asking] });
+  }
   if (!t.ask) {
     const files = t.write === 'outputs' || t.write === undefined ? outputsOf(s.first).map((p) => ({ path: p, text: t.text ?? `written by the mock agent, turn ${s.n}\n- item one\n- item two\n` })) : t.write === false ? [] : t.write;
     for (const f of files) {

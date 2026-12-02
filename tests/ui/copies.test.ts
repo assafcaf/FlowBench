@@ -16,7 +16,7 @@ const s = useSuite('copies', {
     rules: [
       { match: 'List exactly three', turns: [{ write: 'outputs', text: '- alpha\n- beta\n- gamma\n', usage: { inputTokens: 300, outputTokens: 30 } }] },
       // a try after a failed check: the check's report says what is missing
-      { match: 'needs at least three', turns: [{ delayMs: 600, write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 400, outputTokens: 60 } }] },
+      { match: 'needs at least three|note-check failed', turns: [{ delayMs: 600, write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 400, outputTokens: 60 } }] },
       { match: 'Write a short note', turns: [{ delayMs: 600, write: 'outputs', text: 'Too short\n', usage: { inputTokens: 400, outputTokens: 50 } }, { delayMs: 600, write: 'outputs', text: 'One. Two. Three.\n', usage: { inputTokens: 400, outputTokens: 60 } }] },
     ],
   },
@@ -31,10 +31,10 @@ describe.skipIf(skip !== undefined)(`parallel copies with a check loop on ${STAC
 
     await run.waitForStep('main.ok', 'needs-you');
     await ui.shot('gate');
-    const writes = s.mock.prompts().filter((p) => /Write a short note|needs at least three/.test(p.prompt));
+    const writes = s.mock.prompts().filter((p) => /Write a short note/.test(p.prompt));
     // 3 copies × (a failing try + a passing one)
     expect(writes.length).toBe(6);
-    expect(maxConcurrentTurns(s.mock.records(), /Write a short note|needs at least three/)).toBeLessThanOrEqual(2);
+    expect(maxConcurrentTurns(s.mock.records(), /Write a short note/)).toBeLessThanOrEqual(2);
     // each copy is told apart by its item somewhere on the page (S24)
     const copies = await run.copies('main.each');
     expect(copies.map((c) => c.state)).toEqual(['done', 'done', 'done']);

@@ -27,7 +27,8 @@ export interface ProjectRow {
 }
 
 /** What a version compiled to: a run plan, or the problems that stop it. */
-export type Compiled = { runnable: true; plan: RunPlanContract } | { runnable: false; problems: [Problem, ...Problem[]] };
+/** `harness` is the compiled harness's content hash, `sha256:<hex>`, as the compiler gives it. */
+export type Compiled = { runnable: true; plan: RunPlanContract; harness: string } | { runnable: false; problems: [Problem, ...Problem[]] };
 
 /** A version without its document: what a list shows. */
 export interface VersionHead {

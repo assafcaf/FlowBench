@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { RegistryAnswers, WorkflowDocument, type RegistryRequestType, type Result } from '@flowbench/contracts';
 import { expect } from 'vitest';
 import type { z } from 'zod';
-import { Registry, SqliteRegistryStore, canonicalOf, type Definitions, type RegistryStore } from '../src/index.js';
+import { Registry, SqliteRegistryStore, canonicalOf, hashText, type Definitions, type RegistryStore } from '../src/index.js';
 
 const example = (name: string, ext: string): unknown => JSON.parse(readFileSync(fileURLToPath(new URL(`../../../examples/dogfood/${name}.${ext}.json`, import.meta.url)), 'utf8'));
 
@@ -40,7 +40,7 @@ export function goldenDefinitions(): Definitions & { calls: number } {
       if (typeof description === 'string' && description.startsWith('broken')) return Promise.resolve({ runnable: false, problems: [{ message: 'Block Plan has no agent.', where: 'main.plan' }] });
       const plan = plans.get(w.harness.name);
       if (plan === undefined) return Promise.resolve({ runnable: false, problems: [{ message: `No golden plan for ${w.harness.name}.` }] });
-      return Promise.resolve({ runnable: true, plan });
+      return Promise.resolve({ runnable: true, plan, harness: hashText(`harness of ${w.harness.name}`) });
     },
   };
   return d;

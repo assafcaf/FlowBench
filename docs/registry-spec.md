@@ -1,6 +1,6 @@
 # The Registry (`registry/1`)
 
-The Registry keeps what people design: projects, the one shared draft of each, and the versions they publish. It keeps them in its own database, and nothing else reads that database (ADR-0008). Every client reaches it only through the `registry/1.0` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
+The Registry keeps what people design: projects, the one shared draft of each, and the versions they publish. It keeps them in its own database, and nothing else reads that database (ADR-0008). Every client reaches it only through the `registry/1.1` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
 
 - **Contract:** `packages/contracts/src/registry.ts`.
 - **Service:** `packages/registry` (`Registry.handle`, `SqliteRegistryStore`, `openRegistry`).

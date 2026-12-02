@@ -237,7 +237,8 @@ describe('idempotency (G7)', () => {
 
 describe('failures that are not the caller\'s', () => {
   it('a compiler that breaks its contract fails the command loudly and changes nothing (REG30)', async () => {
-    const answers: unknown[] = [{ runnable: 'yes' }, { runnable: false, problems: [] }, { runnable: true, plan: { format: 'flowbench.runplan/v1', workflows: {}, entries: [] } }];
+    const harness = `sha256:${'0'.repeat(64)}`;
+    const answers: unknown[] = [{ runnable: 'yes' }, { runnable: false, problems: [] }, { runnable: true, plan: { format: 'flowbench.runplan/v1', workflows: {}, entries: [] }, harness }, { runnable: true, plan: {}, harness: 'md5:abc' }, { runnable: true, plan: {} }];
     for (const answer of answers) {
       const r = rig({ definitions: { compiler: 'bad 1.0', calls: 0, compile: () => Promise.resolve(answer) } });
       const e = await refused(r.send('project.create', { project: 'x', name: 'X', doc: doc(), note: '' }));
@@ -307,7 +308,7 @@ describe('failures that are not the caller\'s', () => {
     const v1 = await base.version('mini', 1);
     if (v1 === undefined || !v1.compiled.runnable) throw new Error('v1 should be runnable');
     const unproven = { ...v1.compiled.plan, entries: [], workflows: {} };
-    const badPlan = over({ version: () => Promise.resolve({ ...v1, compiled: { runnable: true, plan: unproven } }) });
+    const badPlan = over({ version: () => Promise.resolve({ ...v1, compiled: { ...v1.compiled, plan: unproven } }) });
     expect((await refused(badPlan.send('version.plan', { project: 'mini', version: 1 }))).code).toBe('unavailable');
     expect(badPlan.errors[0]?.message).toContain('that no longer holds');
 
@@ -321,6 +322,7 @@ describe('failures that are not the caller\'s', () => {
   it('a hello of the same major is welcomed; another is refused (ADR-0003)', () => {
     const { registry } = rig();
     expect(registry.hello({ service: 'registry', contract: 'registry/1.0', client: 'web', capabilities: [] }).ok).toBe(true);
+    expect(registry.hello({ service: 'registry', contract: 'registry/1.1', client: 'web', capabilities: [] }).ok).toBe(true);
     expect(registry.hello({ service: 'registry', contract: 'registry/2.0', client: 'web', capabilities: [] }).ok).toBe(false);
   });
 });

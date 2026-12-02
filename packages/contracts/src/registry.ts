@@ -1,5 +1,5 @@
 /**
- * The Registry contract, `registry/1.0` (docs/registry-spec.md): what every client and service
+ * The Registry contract, `registry/1.1` (docs/registry-spec.md): what every client and service
  * may ask the Registry, and what it answers. The Registry keeps projects, their one shared draft,
  * and their published versions (frozen, with the run plan they compile to, or the problems that
  * stop them compiling). The catalog is a read of the newest version of every project: nobody
@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { RunPlanSchema } from './runplan.js';
 
 /** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
-export const REGISTRY_CONTRACT = 'registry/1.0';
+export const REGISTRY_CONTRACT = 'registry/1.1';
 /** The service name in a hello. */
 export const REGISTRY_SERVICE = 'registry';
 /** The one event stream the Registry writes: every change of every project, in one order (G13). */
@@ -183,8 +183,12 @@ export type VersionSummary = z.infer<typeof VersionSummary>;
 export const PublishedVersion = z.strictObject({ ...VersionSummary.shape, doc: WorkflowDocument, problems: z.array(Problem).max(REGISTRY_LIMITS.problems) });
 export type PublishedVersion = z.infer<typeof PublishedVersion>;
 
-/** What a run starts from: the version's plan, proven again on the way out, and the hash it pins. */
-export const VersionPlan = z.strictObject({ project: ProjectId, version: VersionNumber, hash: DocHash, root: z.string().min(1), plan: RunPlanSchema });
+/**
+ * What a run starts from: the version's plan, proven again on the way out, the hash of the document
+ * it pins, and (1.1) the hash of the compiled harness the plan runs with, as the compiler gave it when
+ * the version was published (`StartRun.harness`, finding F3).
+ */
+export const VersionPlan = z.strictObject({ project: ProjectId, version: VersionNumber, hash: DocHash, harness: DocHash, root: z.string().min(1), plan: RunPlanSchema });
 export type VersionPlan = z.infer<typeof VersionPlan>;
 
 export const CatalogEntry = z.strictObject({ project: ProjectId, name: Name, version: VersionNumber, hash: DocHash, runnable: z.boolean(), doc: WorkflowDocument });

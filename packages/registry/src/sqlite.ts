@@ -65,7 +65,7 @@ const TextSql = z.strictObject({ text: z.string() });
 const RecallSql = z.strictObject({ request_hash: z.string(), answer: z.string() });
 const SeqSql = z.strictObject({ seq: z.number().int().min(0) });
 const RevisionSql = z.strictObject({ revision: z.number().int().min(1) });
-const Kept = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: RunPlanSchema }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
+const Kept = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: RunPlanSchema, harness: z.string().regex(/^sha256:[0-9a-f]{64}$/) }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
   const r = schema.safeParse(row);

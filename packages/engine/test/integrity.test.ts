@@ -515,7 +515,7 @@ describe('join: first stops what began at once (assaf, 2026-12-02)', () => {
     const sub: PlanWf = { id: 'sub', name: 'Sub', isRoot: false, stages: [['start'], ['w'], ['end']], steps: { start: { id: 'start', key: 'sub.start', name: 'Start', kind: 'trigger' }, w: agent('w', { key: 'sub.w' }), end: { id: 'end', key: 'sub.end', name: 'End', kind: 'end', result: 'success' } } };
     const p = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 2, first: true, gather: [] } }], [['c']], { sub });
     const head: EngineEventBody[] = [
-      { ...started, plan: p } as EngineEventBody,
+      { ...started, plan: p },
       { type: 'InstanceReady', inst: 'main:c', attempt: 1 },
       { type: 'InstanceReady', inst: 'main:c#1', attempt: 1 },
       { type: 'ScopeOpened', scope: 'main/c#1', workflow: 'sub', parent: 'main:c#1', copy: { id: '1', n: 1 } },

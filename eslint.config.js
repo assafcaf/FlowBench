@@ -24,11 +24,14 @@ const SIZE_RULES = [
 
 // Engineering standard R2, R3, R6, R7, R8 (docs/engineering-standard.md): type-aware, strictest
 // rules, zero findings, for every package under the standard. A package joins by adding its globs.
-const STANDARD_FILES = ['packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/registry/**/*.ts', 'packages/compiler/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'];
+const STANDARD_FILES = ['packages/schema/**/*.ts', 'packages/core/**/*.ts', 'packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/registry/**/*.ts', 'packages/compiler/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'];
+// Pi's guard extension is a separate program core ships as text, pinned byte for byte by the goldens.
+const STANDARD_IGNORES = ['packages/core/pi-guard/**'];
 const STANDARD = [
-  ...tseslint.configs.strictTypeChecked.map((c) => ({ ...c, files: STANDARD_FILES })),
+  ...tseslint.configs.strictTypeChecked.map((c) => ({ ...c, files: STANDARD_FILES, ignores: STANDARD_IGNORES })),
   {
     files: STANDARD_FILES,
+    ignores: STANDARD_IGNORES,
     languageOptions: { parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname } },
     linterOptions: { noInlineConfig: true, reportUnusedDisableDirectives: 'error' },
     rules: {
@@ -68,8 +71,26 @@ const STANDARD = [
     },
   },
   {
+    // R7: the compiler is pure: the same workflow and kit always give the same bytes, so it reads no clock, randomness or process
+    files: ['packages/schema/src/**/*.ts', 'packages/core/src/**/*.ts'],
+    rules: {
+      'no-restricted-globals': [
+        'error',
+        { name: 'setTimeout', message: 'R7: the compiler reads no clock.' },
+        { name: 'setInterval', message: 'R7: the compiler reads no clock.' },
+        { name: 'process', message: 'R7: the compiler reads no process state; the caller passes what it needs.' },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        { selector: "NewExpression[callee.name='Date']", message: 'R7: the compiler reads no clock.' },
+        { selector: "CallExpression[callee.object.name='Date'][callee.property.name='now']", message: 'R7: the compiler reads no clock.' },
+        { selector: "CallExpression[callee.object.name='Math'][callee.property.name='random']", message: 'R7: the compiler uses no randomness.' },
+      ],
+    },
+  },
+  {
     // R8: a test waits on a condition the code signals, never on time
-    files: ['packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/registry/test/**/*.ts', 'packages/checks/test/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'],
+    files: ['packages/schema/test/**/*.ts', 'packages/core/test/**/*.ts', 'packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/registry/test/**/*.ts', 'packages/checks/test/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'],
     rules: { 'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R8: wait on a condition the code signals, never on time.' }, { name: 'setInterval', message: 'R8: wait on a condition, never on time.' }] },
   },
 ];

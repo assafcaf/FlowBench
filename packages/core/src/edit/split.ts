@@ -19,6 +19,7 @@
 import type { Connection, EndStep, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import { STARTING_KINDS, buildGraph, reachable } from '../graph/index.js';
 import { uniqueName } from './names.js';
+import { must } from '../fault.js';
 
 export interface SplitResult {
   file: WorkflowFile;
@@ -59,7 +60,7 @@ export function splitWorkflow(file: WorkflowFile, workflowId: Slug, triggerId: S
   const byId = new Map(wf.steps.map((s) => [s.id, s] as const));
   const movedSet = new Set([...mine].filter((id) => !theirs.has(id)));
   const sharedReached = [...mine].filter((id) => theirs.has(id));
-  const copiedEnds = sharedReached.filter((id) => byId.get(id)!.kind === 'end');
+  const copiedEnds = sharedReached.filter((id) => must(byId.get(id), 'byId.get(id)').kind === 'end');
   const endCopy = new Set(copiedEnds);
   const inNew = (id: Slug) => movedSet.has(id) || endCopy.has(id);
 

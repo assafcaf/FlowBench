@@ -9,7 +9,7 @@ describe('workflow.schema.json', () => {
   });
   it('is draft 2020-12 and closed', () => {
     const s = workflowJsonSchema();
-    expect(s.$schema).toBe('https://json-schema.org/draft/2020-12/schema');
-    expect(s.additionalProperties).toBe(false);
+    expect(s['$schema']).toBe('https://json-schema.org/draft/2020-12/schema');
+    expect(s['additionalProperties']).toBe(false);
   });
 });

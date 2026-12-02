@@ -8,7 +8,8 @@
  */
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { AgentStep, Connection, Step, WorkflowFile } from '../src/types.js';
+import type { AgentStep, Connection, Step, TriggerStep, Workflow, WorkflowFile } from '../src/types.js';
+import { must } from '../test/must.js';
 
 const dir = fileURLToPath(new URL('../../../fixtures/invalid/', import.meta.url));
 
@@ -68,9 +69,19 @@ function base(): WorkflowFile {
   };
 }
 
-const wf = (f: WorkflowFile, i = 0) => f.workflows[i]!;
-const step = <T extends Step = Step>(f: WorkflowFile, id: string, i = 0) => wf(f, i).steps.find((s) => s.id === id) as T;
-const conn = (f: WorkflowFile, id: string, i = 0) => wf(f, i).connections.find((c) => c.id === id) as Connection;
+const wf = (f: WorkflowFile, i = 0): Workflow => must(f.workflows[i], `workflow ${String(i)}`);
+const step = (f: WorkflowFile, id: string, i = 0): Step => must(wf(f, i).steps.find((s) => s.id === id), `step ${id}`);
+const agent = (f: WorkflowFile, id: string, i = 0): AgentStep => {
+  const s = step(f, id, i);
+  if (s.kind !== 'agent') throw new Error(`step ${id} is not an agent step`);
+  return s;
+};
+const trigger = (f: WorkflowFile, id: string, i = 0): TriggerStep => {
+  const s = step(f, id, i);
+  if (s.kind !== 'trigger') throw new Error(`step ${id} is not a trigger`);
+  return s;
+};
+const conn = (f: WorkflowFile, id: string, i = 0): Connection => must(wf(f, i).connections.find((c) => c.id === id), `connection ${id}`);
 const h = (id: string, from: [string, string?], to: [string, string?], kind: Connection['kind'] = 'handoff'): Connection => ({
   id,
   kind,
@@ -117,22 +128,22 @@ type Case = { file: string; warning?: boolean; make: (f: WorkflowFile) => unknow
 
 const cases: Case[] = [
   { file: 's0-wrong-format', make: (f) => ({ ...f, format: 'flowbench.workflow/v0' }) },
-  { file: 'f1-unknown-agent', make: (f) => void (step<AgentStep>(f, 'plan').agent = 'planer') },
+  { file: 'f1-unknown-agent', make: (f) => void (agent(f, 'plan').agent = 'planer') },
   { file: 'c16-duplicate-connection-id', make: (f) => void (conn(f, 'c4').id = 'c3') },
   { file: 'f2-duplicate-artifact-name', make: (f) => void f.library.artifacts.push({ name: 'plan', format: 'json', description: 'Another plan' }) },
   {
     file: 'f3-skill-clashes-with-command',
     make: (f) => {
       f.library.skills.push({ name: 'ship', description: 'How we ship', instructions: 'Ship carefully.' });
-      f.library.agents[0]!.skills = ['ship'];
-      (step(f, 'start') as { command?: string }).command = 'ship';
+      must(f.library.agents[0], 'f.library.agents[0]').skills = ['ship'];
+      trigger(f, 'start').command = 'ship';
     },
   },
   { file: 'f4-agent-named-like-builtin', warning: true, make: (f) => {
-      f.library.agents[0]!.name = 'explore';
-      step<AgentStep>(f, 'plan').agent = 'explore';
+      must(f.library.agents[0], 'f.library.agents[0]').name = 'explore';
+      agent(f, 'plan').agent = 'explore';
     } },
-  { file: 'c26-root-trigger-called', make: (f) => void ((step(f, 'start') as { on: string }).on = 'called') },
+  { file: 'c26-root-trigger-called', make: (f) => void (trigger(f, 'start').on = 'called') },
   {
     file: 'c26-two-triggers',
     make: (f) => {
@@ -143,9 +154,9 @@ const cases: Case[] = [
     },
   },
   { file: 'c25-trigger-with-input', make: (f) => void (step(f, 'start').inputs = [{ name: 'seed', artifact: 'ticket', required: false }]) },
-  { file: 'c12-input-not-connected', make: (f) => void step(f, 'plan').inputs!.push({ name: 'notes', artifact: 'plan' }) },
-  { file: 'c13-artifact-type-mismatch', make: (f) => void (step(f, 'plan').inputs![0]!.artifact = 'plan') },
-  { file: 'c14-output-goes-nowhere', warning: true, make: (f) => void step(f, 'plan').outputs!.push({ name: 'notes', artifact: 'plan' }) },
+  { file: 'c12-input-not-connected', make: (f) => void must(step(f, 'plan').inputs, 'step(f, \'plan\').inputs').push({ name: 'notes', artifact: 'plan' }) },
+  { file: 'c13-artifact-type-mismatch', make: (f) => void (must(must(step(f, 'plan').inputs, 'step(f, \'plan\').inputs')[0], 'step(f, \'plan\').inputs[0]').artifact = 'plan') },
+  { file: 'c14-output-goes-nowhere', warning: true, make: (f) => void must(step(f, 'plan').outputs, 'step(f, \'plan\').outputs').push({ name: 'notes', artifact: 'plan' }) },
   {
     file: 'c27-step-never-starts',
     make: (f) => {
@@ -162,7 +173,9 @@ const cases: Case[] = [
     },
   },
   { file: 'f6-cycle-without-loop', make: (f) => void wf(f).connections.push(h('c5', ['approve'], ['plan'], 'after')) },
-  { file: 'c2-loop-without-max-attempts', make: (f) => void delete conn(f, 'c4').maxAttempts },
+  { file: 'c2-loop-without-max-attempts', make: (f) => {
+      delete conn(f, 'c4').maxAttempts;
+    } },
   { file: 'c1-loop-from-agent-step', make: (f) => void wf(f).connections.push({ ...h('c5', ['plan', 'plan'], ['plan', 'ticket'], 'loop'), maxAttempts: 2 }) },
   {
     file: 'f7-loop-from-check-pass',
@@ -190,18 +203,18 @@ const cases: Case[] = [
       const c1 = conn(f, 'c1');
       c1.kind = 'dispatch';
       c1.to = { step: 'd1', port: 'ticket' };
-      chain.slice(1).forEach((id, i) => wf(f).connections.push({ ...h(`c${5 + i}`, [chain[i]!, 'ticket'], [id, 'ticket'], 'dispatch') }));
+      chain.slice(1).forEach((id, i) => wf(f).connections.push({ ...h(`c${5 + i}`, [must(chain[i], 'chain[i]'), 'ticket'], [id, 'ticket'], 'dispatch') }));
       wf(f).connections.push(h('c8', ['d4', 'ticket'], ['plan', 'ticket']));
     },
   },
-  { file: 'c18-peer-not-agent-step', make: (f) => void (step<AgentStep>(f, 'plan').peers = ['approve']) },
+  { file: 'c18-peer-not-agent-step', make: (f) => void (agent(f, 'plan').peers = ['approve']) },
   {
     file: 'c19-peers-also-connected',
     make: (f) => {
       wf(f).steps.splice(2, 0, agentStep('review', 'Review', 'plan', 'plan', 'plan', 'plan'));
       conn(f, 'c2').to = { step: 'review', port: 'plan' };
       wf(f).connections.push(h('c5', ['review', 'plan'], ['approve', 'plan']));
-      step<AgentStep>(f, 'plan').peers = ['review'];
+      agent(f, 'plan').peers = ['review'];
     },
   },
   {
@@ -255,16 +268,16 @@ const cases: Case[] = [
       wf(f).connections.push(h('c5', ['stamp', 'plan'], ['approve', 'plan']));
     },
   },
-  { file: 'f12-judged-by-earlier-step', make: (f) => void (step<AgentStep>(f, 'plan').doneWhen![0]!.judgedBy = 'start') },
-  { file: 'c4-unknown-param', make: (f) => void (step<AgentStep>(f, 'plan').task = 'Write the plan and link it in {{tracker}}.') },
-  { file: 'f13-absolute-artifact-path', make: (f) => void (f.library.artifacts[1]!.path = '/tmp/plan.md') },
-  { file: 'f14-unknown-model', make: (f) => void (f.library.agents[0]!.model = 'gpt-5') },
-  { file: 'f15-unknown-tool', warning: true, make: (f) => void (f.library.agents[0]!.tools = ['Read', 'Grepp', 'Glob', 'Write']) },
+  { file: 'f12-judged-by-earlier-step', make: (f) => void (must(must(agent(f, 'plan').doneWhen, 'agent(f, \'plan\').doneWhen')[0], 'agent(f, \'plan\').doneWhen[0]').judgedBy = 'start') },
+  { file: 'c4-unknown-param', make: (f) => void (agent(f, 'plan').task = 'Write the plan and link it in {{tracker}}.') },
+  { file: 'f13-absolute-artifact-path', make: (f) => void (must(f.library.artifacts[1], 'f.library.artifacts[1]').path = '/tmp/plan.md') },
+  { file: 'f14-unknown-model', make: (f) => void (must(f.library.agents[0], 'f.library.agents[0]').model = 'gpt-5') },
+  { file: 'f15-unknown-tool', warning: true, make: (f) => void (must(f.library.agents[0], 'f.library.agents[0]').tools = ['Read', 'Grepp', 'Glob', 'Write']) },
   {
     file: 'f16-schedule-trigger',
     warning: true,
     make: (f) => {
-      const t = step(f, 'start') as { on: string; schedule?: string; name: string };
+      const t = trigger(f, 'start');
       t.on = 'schedule';
       t.schedule = '0 3 * * *';
       t.name = 'Nightly';
@@ -274,7 +287,7 @@ const cases: Case[] = [
     file: 'f17-message-to-finished-step',
     warning: true,
     make: (f) => {
-      step(f, 'plan').inputs!.push({ name: 'feedback', artifact: 'plan', required: false });
+      must(step(f, 'plan').inputs, 'step(f, \'plan\').inputs').push({ name: 'feedback', artifact: 'plan', required: false });
       wf(f).steps.splice(3, 0, agentStep('notes', 'Notes', 'plan', 'plan', 'plan', 'plan'));
       conn(f, 'c3').to = { step: 'notes', port: 'plan' };
       wf(f).connections.push(h('c5', ['notes', 'plan'], ['done', 'plan']), h('c6', ['notes', 'plan'], ['plan', 'feedback'], 'message'));

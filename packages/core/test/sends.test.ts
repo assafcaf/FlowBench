@@ -10,8 +10,9 @@ const MINI = fileURLToPath(new URL('../../../examples/dogfood/mini.workflow.json
 /** The mini workflow with a second agent beside the writer, and a note from the writer to it. */
 function withNote(): WorkflowFile {
   const f = JSON.parse(readFileSync(MINI, 'utf8')) as WorkflowFile;
-  const w = f.workflows[0]!;
-  const write = w.steps.find((s) => s.id === 'write')!;
+  const w = f.workflows[0];
+  const write = w?.steps.find((s) => s.id === 'write');
+  if (!w || !write) throw new Error(`${MINI} has no first workflow with a "write" step; this test edits that step`);
   if (write.kind === 'agent') write.outputs = [...(write.outputs ?? []), { name: 'tip', artifact: 'note' }];
   w.steps.splice(2, 0, { id: 'review', kind: 'agent', name: 'Review', agent: 'writer', task: 'Review the request.', inputs: [{ name: 'request', artifact: 'request' }, { name: 'tips', artifact: 'note', required: false }], outputs: [{ name: 'review', artifact: 'note' }] } as never);
   w.connections.push(

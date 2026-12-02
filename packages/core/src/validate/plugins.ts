@@ -10,6 +10,7 @@ import type { McpServerDef, PluginDef } from '@flowbench/schema';
 import { resolveTargets } from '../compile/targets/config.js';
 import { needKey, needOf, providersOf } from '../needs/index.js';
 import { stepAt, type Ctx } from './context.js';
+import { must } from '../fault.js';
 
 /** A `${NAME}` or `${NAME:-default}` reference, as Claude Code expands it in `.mcp.json`. */
 const REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
@@ -35,7 +36,7 @@ const TOKEN_SHAPES: RegExp[] = [
 /** Environment variables a plugin reads (the `${NAME}`s in its servers), in order of use. */
 export function pluginEnv(p: PluginDef): string[] {
   const out: string[] = [];
-  for (const v of serverValues(p.servers)) for (const m of v.value.matchAll(REF)) if (m[1] !== 'CLAUDE_PROJECT_DIR' && !out.includes(m[1]!)) out.push(m[1]!);
+  for (const v of serverValues(p.servers)) for (const m of v.value.matchAll(REF)) if (m[1] !== 'CLAUDE_PROJECT_DIR' && !out.includes(must(m[1], 'm[1]'))) out.push(must(m[1], 'm[1]'));
   return out;
 }
 
@@ -56,7 +57,7 @@ interface Val {
 function serverValues(servers: McpServerDef[]): Val[] {
   const out: Val[] = [];
   servers.forEach((server, si) => {
-    const v = (field: string, value: string | undefined, key?: string) => value !== undefined && out.push({ server, si, field, key, value });
+    const v = (field: string, value: string | undefined, key?: string) => value !== undefined && out.push({ server, si, field, ...(key === undefined ? {} : { key }), value });
     v('url', server.url);
     v('command', server.command);
     (server.args ?? []).forEach((a, j) => v(`args/${j}`, a));
@@ -94,7 +95,7 @@ export function checkPlugins(ctx: Ctx): void {
       ctx.report(
         'F23',
         at(`/servers/${v.si}/${v.field}`),
-        `Plugin "${p.name}" holds a credential in its ${where}. Workflows never store credentials: write \`${scheme ? scheme + ' ' : ''}\${${name}}\` instead and set ${name} where the agent runs${p.servers[v.si]!.transport === 'stdio' ? '' : ', or remove it to sign in with OAuth'}.`,
+        `Plugin "${p.name}" holds a credential in its ${where}. Workflows never store credentials: write \`${scheme ? scheme + ' ' : ''}\${${name}}\` instead and set ${name} where the agent runs${must(p.servers[v.si], 'p.servers[v.si]').transport === 'stdio' ? '' : ', or remove it to sign in with OAuth'}.`,
       );
     }
   });
@@ -111,7 +112,7 @@ function checkPluginTargets(ctx: Ctx): void {
     if (t.id === 'claude') continue;
     const on = t.id === 'codex' ? 'Codex' : 'Pi';
     for (const { a, i } of agents)
-      ctx.report('T8', { entity: { kind: 'agent', name: a.name }, pointer: `/library/agents/${i}/plugins` }, `Agent "${a.name}" uses ${a.plugins!.map((x) => `"${x}"`).join(', ')}, which ${on} does not get in this version: there it runs without those tools. Accept it, or leave ${on} out of the targets.`);
+      ctx.report('T8', { entity: { kind: 'agent', name: a.name }, pointer: `/library/agents/${i}/plugins` }, `Agent "${a.name}" uses ${must(a.plugins, 'a.plugins').map((x) => `"${x}"`).join(', ')}, which ${on} does not get in this version: there it runs without those tools. Accept it, or leave ${on} out of the targets.`);
   }
 }
 

@@ -57,6 +57,7 @@ import {
   removeLines,
   upsertBlock,
 } from './text.js';
+import { must } from '../fault.js';
 
 export const LOCK_PATH = '.flowbench/lock.json';
 export const BASE_DIR = '.flowbench/base/';
@@ -111,13 +112,13 @@ export function harnessInfo(tree: FileTree): HarnessInfo {
     }
   };
   const lock = read('harness.lock.json');
-  const nested = (lock.harness && typeof lock.harness === 'object' ? lock.harness : {}) as Record<string, unknown>;
-  const src = (read('harness.json').harness ?? {}) as Record<string, unknown>;
+  const nested = (lock['harness'] && typeof lock['harness'] === 'object' ? lock['harness'] : {}) as Record<string, unknown>;
+  const src = (read('harness.json')['harness'] ?? {}) as Record<string, unknown>;
   const pick = (k: string) => str(nested[k]) ?? str(lock[k]);
-  const sub = (k: string) => str((lock[k] as Record<string, unknown> | undefined)?.version);
+  const sub = (k: string) => str((lock[k] as Record<string, unknown> | undefined)?.['version']);
   return {
-    name: pick('name') ?? str(src.name) ?? '',
-    version: pick('version') ?? str(src.version) ?? '',
+    name: pick('name') ?? str(src['name']) ?? '',
+    version: pick('version') ?? str(src['version']) ?? '',
     hash: tree.hash,
     sourceHash: tree.sourceHash,
     compilerVersion: pick('compilerVersion') ?? sub('compiler') ?? '',
@@ -140,8 +141,6 @@ export function normalizeLock(l: DressLock): DressLock & { merges: DressMerge[];
     merges.push({ path: l.settings.path, policy: 'json-merge', owner: ownerOf(l.settings.path), added: l.settings.added, created: l.settings.created });
   if (l.claudeMd?.block) merges.push({ path: l.claudeMd.path, policy: 'md-block', owner: ownerOf(l.claudeMd.path), block: l.claudeMd.block, sha256: l.claudeMd.sha256, created: l.claudeMd.created });
   const { settings: _s, claudeMd: _c, ...rest } = l;
-  void _s;
-  void _c;
   return { ...rest, format: LOCK_FORMAT, targets: l.targets ?? ['claude'], files: l.files.map((f) => ({ ...f, owner: f.owner ?? ownerOf(f.path) })), merges };
 }
 
@@ -153,7 +152,7 @@ export function harnessTargets(tree: FileTree): string[] {
   const f = tree.files.find((e) => e.path === 'harness.lock.json');
   try {
     const v = f ? (JSON.parse(f.content) as { targets?: unknown }) : {};
-    return Array.isArray(v.targets) && v.targets.every((t) => typeof t === 'string') ? (v.targets as string[]) : ['claude'];
+    return Array.isArray(v.targets) && v.targets.every((t) => typeof t === 'string') ? v.targets : ['claude'];
   } catch {
     return ['claude'];
   }
@@ -254,7 +253,7 @@ function needsPicked(harness: FileTree, ctx: DressCtx): NonNullable<DressPlan['n
   let params: Manifest['params'];
   try {
     const f = harness.files.find((e) => e.path === 'manifest.json');
-    params = f ? ((JSON.parse(f.content) as Manifest).params ?? []) : [];
+    params = f ? ((JSON.parse(f.content) as Partial<Manifest>).params ?? []) : [];
   } catch {
     return [];
   }
@@ -262,7 +261,7 @@ function needsPicked(harness: FileTree, ctx: DressCtx): NonNullable<DressPlan['n
   const text = step?.content ?? ctx.cur(CONFIG_PATH) ?? '';
   return params
     .filter((p) => p.need)
-    .map((p) => ({ need: p.need!, key: p.name, choices: p.choices ?? [], value: envValue(text, p.name) ?? '', ...(p.optional ? { optional: true as const } : {}) }));
+    .map((p) => ({ need: must(p.need, 'p.need'), key: p.name, choices: p.choices ?? [], value: envValue(text, p.name) ?? '', ...(p.optional ? { optional: true as const } : {}) }));
 }
 
 /** The lock of the last dress, normalised; a lock of another harness blocks the dress and counts
@@ -360,7 +359,7 @@ function planGone(ctx: DressCtx): void {
 
 /** The need picks (`use_<need>`) this dress was given that the repo's config.env holds otherwise. */
 function changedPicks(text: string, set: Record<string, string> | undefined): string[] {
-  return Object.keys(set ?? {}).filter((k) => k.startsWith('use_') && (envValue(text, k) ?? '') !== set![k]);
+  return Object.keys(set ?? {}).filter((k) => k.startsWith('use_') && (envValue(text, k) ?? '') !== must(set, 'set')[k]);
 }
 
 /** Once files (config.env): written when missing (or moved from the legacy path), then yours;
@@ -384,13 +383,13 @@ function planOnce(ctx: DressCtx): void {
       const more = p === CONFIG_PATH ? addMissingKeys(now, f.content, opts.set) : undefined;
       if (more) {
         const picks = changedPicks(more.content, opts.set);
-        const content = picks.length ? applySet(more.content, Object.fromEntries(picks.map((k) => [k, opts.set![k]!]))) : more.content;
+        const content = picks.length ? applySet(more.content, Object.fromEntries(picks.map((k) => [k, must(must(opts.set, 'opts.set')[k], 'opts.set[k]')]))) : more.content;
         steps.push({ path: p, action: 'merge', policy: 'once', reason: `yours; adds ${more.added.join(', ')}, which the harness now needs`, content, executable: f.executable });
         lockFiles.push({ path: p, sha256: sha256Hex(content), policy: 'once', owner: ownerOf(p) });
       } else if (p === CONFIG_PATH && changedPicks(now, opts.set).length) {
         // a need's pick given on this dress (--use) is the person's own change to their file
         const keys = changedPicks(now, opts.set);
-        const content = applySet(now, Object.fromEntries(keys.map((k) => [k, opts.set![k]!])));
+        const content = applySet(now, Object.fromEntries(keys.map((k) => [k, must(must(opts.set, 'opts.set')[k], 'opts.set[k]')])));
         steps.push({ path: p, action: 'merge', policy: 'once', reason: `yours; sets ${keys.join(', ')} as you asked`, content, executable: f.executable });
         lockFiles.push({ path: p, sha256: sha256Hex(content), policy: 'once', owner: ownerOf(p) });
       } else {
@@ -482,7 +481,7 @@ function planJson(
   } else {
     // taking a dropped target's entries out: the user's pre-dress bytes when nothing else changed
     const o = !f && before !== undefined ? parseObject(before) : undefined;
-    const content = o?.ok && deepEqual(o.value, user) ? before! : stringifyLike(user, now);
+    const content = o?.ok && deepEqual(o.value, user) ? must(before, 'before') : stringifyLike(user, now);
     const what = `${added.length} entr${added.length === 1 ? 'y' : 'ies'} added${removed ? `, ${removed} old one${removed === 1 ? '' : 's'} removed` : ''}; your entries are kept`;
     steps.push({ path, action: now === undefined ? 'create' : 'update', policy: 'json-merge', reason: what, content });
   }
@@ -606,7 +605,7 @@ export function planUndress(target: TargetSnapshot, opts: DressOptions = {}): Dr
       // the user's original bytes when nothing else changed, so the format comes back too
       const orig = Object.hasOwn(target.base, mg.path) ? target.base[mg.path] : undefined;
       const o = orig === undefined ? undefined : parseObject(orig);
-      const content = o?.ok && deepEqual(o.value, v) ? orig! : stringifyLike(v, s);
+      const content = o?.ok && deepEqual(o.value, v) ? must(orig, 'orig') : stringifyLike(v, s);
       steps.push({ path: mg.path, action: 'update', policy: 'json-merge', reason: `${n} harness entr${n === 1 ? 'y' : 'ies'} removed; yours are kept`, content });
     }
   }
@@ -643,7 +642,7 @@ export function baseCopies(
   const write: Record<string, string> = {};
   const keep = new Set<string>();
   if (harness) {
-    const byTarget = new Map(harness.files.filter((f) => f.policy === 'managed' && f.target).map((f) => [f.target!, f]));
+    const byTarget = new Map(harness.files.filter((f) => f.policy === 'managed' && f.target).map((f) => [must(f.target, 'f.target'), f]));
     for (const l of plan.lock.files) {
       if (l.policy !== 'managed') continue;
       keep.add(l.path);

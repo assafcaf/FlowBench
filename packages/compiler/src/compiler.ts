@@ -1,0 +1,263 @@
+/**
+ * The Compiler service (docs/compiler-spec.md): a workflow document to the run plan the engine runs
+ * and the harness a repository is dressed with, and the plan to dress or undress a repository. It
+ * keeps nothing, reads no clock and draws no randomness: the same request, compiler and kit always
+ * give the same answer (K7). Clients reach it only through the `compiler/1.0` contract (ADR-0003),
+ * here as one call, `handle(request)`, that the Gateway mounts.
+ *
+ * Every request is proven before anything reads it (R4): the envelope, then the body by the schema of
+ * its type, then its bounds. Every answer is proven by the contract it will be read with before it
+ * leaves, so a client never gets one it would refuse.
+ */
+import {
+  COMPILER_CONTRACT,
+  COMPILER_SERVICE,
+  DRESS_BASE_DIRS,
+  DRESS_STATE_PATHS,
+  CompilerAnswers,
+  CompilerQueries,
+  RequestEnvelope,
+  check,
+  checkRunPlan,
+  fail,
+  isCompilerQuery,
+  issuesText,
+  ok,
+  readiness,
+  welcome,
+  type CompilerAnswer,
+  type CompilerQueryType,
+  type Effect,
+  type Hello,
+  type HelloAnswer,
+  type NotCompiled,
+  type PlanCompiled,
+  type Readiness,
+  type RepoSnapshot,
+  type Result,
+  type DressOptions as DressOptionsBody,
+  type WorkflowDocument,
+} from '@flowbench/contracts';
+import { COMPILER_VERSION, compile, harnessTargets, planDress, planUndress, runPlan } from '@flowbench/core';
+import type { DressPlan, FileTree, KitFiles, TargetSnapshot } from '@flowbench/schema';
+import type { z } from 'zod';
+import { docBeyondBounds, snapshotBeyondBounds } from './bounds.js';
+import { effectsOf, readsOf, recoverLock, stateOf, targetOf } from './dress.js';
+import { problemsOf } from './problems.js';
+
+/** The compiler core's functions the service calls: `@flowbench/core`'s own, unless a test passes others to prove the service's faults. */
+export interface Core {
+  compile: typeof compile;
+  runPlan: typeof runPlan;
+  planDress: typeof planDress;
+  planUndress: typeof planUndress;
+}
+
+const CORE: Core = { compile, runPlan, planDress, planUndress };
+
+export interface CompilerOptions {
+  /** The runtime kit every harness carries (`@flowbench/kit`'s `KIT`), proven by `openCompiler`. */
+  kit: KitFiles;
+  /** Every failure that is not the caller's: the compiler broke its own contract. Required, so none is lost. */
+  onError: (error: Error) => void;
+  /** The service's own version, for readiness (the package version). */
+  version: string;
+  /** The core to call; `@flowbench/core` when left out. */
+  core?: Core;
+}
+
+/** Something the compiler relies on did not hold (an answer its own contract refuses): loud and named (R6). */
+export class CompilerFault extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CompilerFault';
+  }
+}
+
+type Body<T extends CompilerQueryType> = z.infer<(typeof CompilerQueries)[T]>;
+
+/** A dress or undress planned, before the contract proves it. */
+type Planned = Omit<CompilerAnswer<'undress.plan'>, 'lock'> & { lock: DressPlan['lock'] };
+
+/** A document compiled to its harness, or why it does not compile. */
+type Built = { ok: true; tree: FileTree; source: string; targets: string[]; warnings: ReturnType<typeof problemsOf> } | { ok: false; not: NotCompiled };
+
+const sha = (hex: string): string => `sha256:${hex}`;
+
+export class Compiler {
+  /** The compiler and kit that judge every request, as answers name them. */
+  readonly name: string;
+
+  private readonly core: Core;
+
+  constructor(private readonly o: CompilerOptions) {
+    this.core = o.core ?? CORE;
+    this.name = `@flowbench/core ${COMPILER_VERSION} · kit ${o.kit.version}`;
+  }
+
+  /** The hello every client sends first: the same major is accepted (ADR-0003). */
+  hello(h: Hello): HelloAnswer {
+    return welcome(h, COMPILER_CONTRACT);
+  }
+
+  /** `/readyz`: the Compiler keeps nothing and calls nothing, so it is ready once it has started with a proven kit. */
+  ready(): Result<Readiness> {
+    return readiness(COMPILER_SERVICE, this.o.version, [{ name: 'kit', ok: true }]);
+  }
+
+  /** One request. The answer is the contract's answer for its type (`CompilerAnswers`), or a ServiceError that says what is wrong. */
+  handle(raw: unknown): Result<unknown> {
+    try {
+      return this.dispatch(raw);
+    } catch (e) {
+      const error = e instanceof Error ? e : new Error(String(e));
+      this.o.onError(error);
+      return fail('unavailable', `The compiler failed on this request: ${error.message} This is a fault in the compiler, not in the request; it has been reported.`);
+    }
+  }
+
+  /**
+   * The run plan of `doc` and the hash of the harness it runs with: what the Registry keeps with a
+   * version (its Definitions port, `definitionsOf`). Proven by the contract before it is answered.
+   */
+  plan(doc: WorkflowDocument, targets?: readonly string[]): CompilerAnswer<'plan.compile'> {
+    const built = this.build(doc, targets);
+    if (!built.ok) return built.not;
+    const planned = this.core.runPlan(doc, targets === undefined ? {} : { targets: [...targets] });
+    if (!planned.ok) throw new CompilerFault(`${doc.root}: the harness compiled but the run plan did not (${String(planned.diagnostics.length)} findings).`);
+    const proven = checkRunPlan(planned.plan, doc.root);
+    if (!proven.ok) throw new CompilerFault(`the run plan it made does not hold: ${proven.error.message}`);
+    const answer: PlanCompiled = { runnable: true, compiler: this.name, source: sha(built.source), harness: sha(built.tree.hash), root: doc.root, plan: proven.value, warnings: built.warnings };
+    return answer;
+  }
+
+  private dispatch(raw: unknown): Result<unknown> {
+    const env = RequestEnvelope.safeParse(raw);
+    if (!env.success) return fail('invalid', `The request is not a FlowBench request: ${issuesText(env.error.issues)}.`);
+    const r = env.data;
+    if (!isCompilerQuery(r.type)) return fail('invalid', `The Compiler does not know the request "${r.type}". It knows ${Object.keys(CompilerQueries).join(', ')}.`);
+    if (r.v !== 1) return fail('incompatible', `"${r.type}" is version 1 in ${COMPILER_CONTRACT}; this request is version ${String(r.v)}. Update the older one.`);
+    const Q = CompilerQueries;
+    const doc = (b: { doc: WorkflowDocument }): string | undefined => docBeyondBounds(b.doc);
+    const repo = (b: { repo: RepoSnapshot }): string | undefined => snapshotBeyondBounds(b.repo);
+    switch (r.type) {
+      case 'plan.compile':
+        return this.query(r.type, Q[r.type], r.body, doc, (b) => ok(this.plan(b.doc, b.targets)));
+      case 'harness.compile':
+        return this.query(r.type, Q[r.type], r.body, doc, (b) => ok(this.harness(b)));
+      case 'dress.reads':
+        return this.query(r.type, Q[r.type], r.body, doc, (b) => this.reads(b));
+      case 'dress.plan':
+        return this.query(r.type, Q[r.type], r.body, (b) => doc(b) ?? repo(b), (b) => this.dress(b));
+      case 'undress.plan':
+        return this.query(r.type, Q[r.type], r.body, repo, (b) => this.undress(b.repo, b.options));
+    }
+  }
+
+  /**
+   * Prove the body by its schema, then its bounds (K1, K4); answer; and prove the answer by the
+   * contract it will be read with (R4). An answer the contract refuses is the compiler's fault.
+   */
+  private query<S extends z.ZodType>(type: CompilerQueryType, schema: S, body: unknown, beyond: (b: z.infer<S>) => string | undefined, answer: (b: z.infer<S>) => Result<unknown>): Result<unknown> {
+    const parsed = check(schema, body);
+    if (!parsed.ok) return parsed;
+    const why = beyond(parsed.value);
+    if (why !== undefined) return fail('invalid', `${why} Make it smaller.`);
+    const out = answer(parsed.value);
+    if (!out.ok) return out;
+    const proven = CompilerAnswers[type].safeParse(out.value);
+    if (!proven.success) throw new CompilerFault(`its answer to ${type} breaks ${COMPILER_CONTRACT}: ${issuesText(proven.error.issues)}`);
+    return ok(proven.data);
+  }
+
+  /** Compile `doc` to its harness, or say why it does not compile. */
+  private build(doc: WorkflowDocument, targets: readonly string[] | undefined): Built {
+    const r = this.core.compile(doc, { kit: this.o.kit, compilerVersion: COMPILER_VERSION, ...(targets === undefined ? {} : { targets: [...targets] }) });
+    const problems = problemsOf(r.diagnostics);
+    if (!r.ok || r.tree === undefined) {
+      const [first, ...rest] = problems;
+      if (first === undefined) throw new CompilerFault(`${doc.root}: it refused the document with no finding to say why.`);
+      return { ok: false, not: { runnable: false, compiler: this.name, problems: [first, ...rest] } };
+    }
+    return { ok: true, tree: r.tree, source: r.tree.sourceHash, targets: harnessTargets(r.tree), warnings: problems };
+  }
+
+  private harness(b: Body<'harness.compile'>): CompilerAnswer<'harness.compile'> {
+    const built = this.build(b.doc, b.targets);
+    if (!built.ok) return built.not;
+    const files = built.tree.files.map((f) => ({ path: f.path, ...(f.target === undefined ? {} : { target: f.target }), policy: f.policy, executable: f.executable, sha256: f.sha256, content: f.content }));
+    return { runnable: true, compiler: this.name, source: sha(built.source), harness: sha(built.tree.hash), targets: built.targets, files, warnings: built.warnings };
+  }
+
+  /**
+   * The harness of `doc` (`tree`); or the answer when it does not compile (`not`); or a refusal when
+   * it is not the harness the caller pinned.
+   */
+  private pinned(b: { doc: WorkflowDocument; targets?: string[] | undefined; harness: string }): Result<{ tree: FileTree } | { not: NotCompiled }> {
+    const built = this.build(b.doc, b.targets);
+    if (!built.ok) return ok({ not: built.not });
+    const made = sha(built.tree.hash);
+    if (made !== b.harness)
+      return fail('refused', `The harness this compiler makes for the document (${made}) is not the one pinned (${b.harness}): the compiler or its kit changed since that version was published. Publish the version again, or dress with the compiler it was published with.`, { expected: b.harness, actual: made, compiler: this.name });
+    return ok({ tree: built.tree });
+  }
+
+  private reads(b: Body<'dress.reads'>): Result<unknown> {
+    const tree = this.pinned(b);
+    if (!tree.ok) return tree;
+    if ('not' in tree.value) return ok(tree.value.not);
+    const state = stateOf(b.locks);
+    if (!state.ok) return state;
+    return ok({ runnable: true, compiler: this.name, files: readsOf(tree.value.tree, recoverLock(state.value)), locks: [...DRESS_STATE_PATHS], baseDirs: [...DRESS_BASE_DIRS] });
+  }
+
+  private dress(b: Body<'dress.plan'>): Result<unknown> {
+    const tree = this.pinned(b);
+    if (!tree.ok) return tree;
+    if ('not' in tree.value) return ok(tree.value.not);
+    const harness = tree.value.tree;
+    const planned = this.planned(b.repo, (target) => this.core.planDress(harness, target, optionsOf(b.options)), harness);
+    if (!planned.ok) return planned;
+    return ok({ runnable: true, ...planned.value });
+  }
+
+  private undress(repo: RepoSnapshot, options: DressOptionsBody): Result<unknown> {
+    return this.planned(repo, (target) => this.core.planUndress(target, optionsOf(options)), undefined);
+  }
+
+  /**
+   * Plan from the lock the repository holds plus what a stopped dress meant to record; write from the
+   * repository as it is (its real lock decides whether the lock is written, and which bytes a base
+   * copy keeps). `previous` is the harness the real lock names.
+   */
+  private planned(repo: RepoSnapshot, plan: (target: TargetSnapshot) => DressPlan, harness: FileTree | undefined): Result<Planned> {
+    const state = stateOf(repo.locks);
+    if (!state.ok) return state;
+    const found = state.value.found;
+    const real = targetOf(repo, found?.lock, found?.path);
+    const p = plan(targetOf(repo, recoverLock(state.value), found?.path));
+    const answer = this.answerOf(p, effectsOf(p, repo, real, harness));
+    const previous = found === undefined ? undefined : { name: found.lock.harness.name, version: found.lock.harness.version, hash: found.lock.harness.hash };
+    const { previous: _planned, ...rest } = answer;
+    return ok({ ...rest, ...(previous === undefined ? {} : { previous }) });
+  }
+
+  private answerOf(plan: DressPlan, effects: Effect[]): Planned {
+    return {
+      compiler: this.name,
+      harness: plan.harness,
+      ...(plan.previous === undefined ? {} : { previous: plan.previous }),
+      steps: plan.steps,
+      summary: plan.summary,
+      blockers: plan.blockers,
+      lock: plan.lock,
+      ...(plan.needs === undefined ? {} : { needs: plan.needs }),
+      effects,
+      noop: plan.blockers.length === 0 && effects.length === 0,
+    };
+  }
+}
+
+function optionsOf(o: DressOptionsBody): { force?: boolean; allowDirty?: boolean; noGit?: boolean; set?: Record<string, string> } {
+  return { ...(o.force === undefined ? {} : { force: o.force }), ...(o.allowDirty === undefined ? {} : { allowDirty: o.allowDirty }), ...(o.noGit === undefined ? {} : { noGit: o.noGit }), ...(o.set === undefined ? {} : { set: { ...o.set } }) };
+}

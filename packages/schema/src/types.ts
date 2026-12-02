@@ -662,7 +662,7 @@ export interface ManifestLoop {
   /** Counter file under the run dir, incremented by `fb.sh attempt`. */
   counter: string; // "loops/<connection>.count"
   /** Step id, or "halt" (stop and ask the human). */
-  onExhausted: Slug | 'halt';
+  onExhausted: Slug; // or 'halt'
 }
 
 export interface ManifestGate {

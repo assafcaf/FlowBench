@@ -24,6 +24,7 @@ const firstBy = <T extends { name: string }>(xs: T[]) => {
 
 /** Everything a check needs, computed once. */
 import { targetConfigs } from '../compile/targets/config.js';
+import { must } from '../fault.js';
 
 export class Ctx {
   readonly diags: Diagnostic[] = [];
@@ -65,7 +66,7 @@ export class Ctx {
 
   /** The distinct workflows (first of each id) with their index in the file. */
   *workflows(): Generator<{ wf: Workflow; wi: number; g: WorkflowGraph }> {
-    for (const [id, wi] of this.wfIndex) yield { wf: this.file.workflows[wi]!, wi, g: this.fg.graphs.get(id)! };
+    for (const [id, wi] of this.wfIndex) yield { wf: must(this.file.workflows[wi], 'this.file.workflows[wi]'), wi, g: must(this.fg.graphs.get(id), 'this.fg.graphs.get(id)') };
   }
 
   portsOf(wf: Workflow, stepId: string): StepPorts | undefined {
@@ -97,7 +98,7 @@ export function stepAt(wf: Workflow, wi: number, step: Step, tail = ''): Diagnos
 }
 
 export function connAt(wf: Workflow, wi: number, ci: number, tail = ''): DiagnosticTarget {
-  const c = wf.connections[ci]!;
+  const c = must(wf.connections[ci], 'wf.connections[ci]');
   return { workflow: wf.id, connection: c.id, pointer: `/workflows/${wi}/connections/${ci}${tail}` };
 }
 
@@ -106,14 +107,14 @@ export function q(g: WorkflowGraph, id: string): string {
   return `"${g.byId.get(id)?.name ?? id}"`;
 }
 
-export const quote = (s: string) => `"${s}"`;
+export const quote = (s: string): string => `"${s}"`;
 
 /** "a plan" / "an artifact": the article for an artifact type name. */
-export const a = (word: string) => (/^[aeiou]/i.test(word) ? `an ${word}` : `a ${word}`);
+export const a = (word: string): string => (/^[aeiou]/i.test(word) ? `an ${word}` : `a ${word}`);
 
-export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
-export const list = (xs: string[]) => xs.map(quote).join(', ');
+export const list = (xs: string[]): string => xs.map(quote).join(', ');
 
 /** The end of an F1 message: the names to pick from (or that there are none yet), then how to add one. */
 export const pickOr = (names: Iterable<string>, add: string): string => {

@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { addWorkflow, newWorkflow, validate } from '../../src/index.js';
 import { mini, padLike } from '../validate/helpers.js';
+import { must } from '../../src/fault.js';
 
 describe('newWorkflow', () => {
   it('a started one: Trigger → End joined by a hand-off of the request', () => {
@@ -21,7 +22,7 @@ describe('newWorkflow', () => {
   it('the request is untyped when the Library has no such artifact type; the command is made unique', () => {
     const d = mini();
     d.library.artifacts = d.library.artifacts.filter((a) => a.name !== 'request');
-    const taken = d.workflows[0]!.steps.find((s) => s.kind === 'trigger');
+    const taken = must(d.workflows[0], 'd.workflows[0]').steps.find((s) => s.kind === 'trigger');
     const cmd = taken?.kind === 'trigger' ? (taken.command ?? taken.id) : 'x';
     const w = newWorkflow(d, { id: cmd, name: 'Again', started: true });
     expect(w.steps[0]).toMatchObject({ command: `${cmd}-2`, outputs: [{ name: 'request' }] });

@@ -1,3 +1,4 @@
+import { must } from '../fault.js';
 /**
  * json-merge (settings.json): our fragment is merged into the user's file. Missing keys are
  * added, arrays are unioned (the user's order, then ours), existing scalars are never changed.
@@ -46,13 +47,13 @@ export function mergeJson(user: JsonObject, ours: JsonObject, pointer = ''): Add
   const added: Addition[] = [];
   for (const k of Object.keys(ours)) {
     const p = `${pointer}/${esc(k)}`;
-    const o = ours[k]!;
+    const o = must(ours[k], 'ours[k]');
     if (!Object.hasOwn(user, k)) {
       user[k] = clone(o);
       added.push({ pointer: p, value: clone(o) });
       continue;
     }
-    const u = user[k]!;
+    const u = must(user[k], 'user[k]');
     if (isObject(u) && isObject(o)) added.push(...mergeJson(u, o, p));
     else if (Array.isArray(u) && Array.isArray(o)) {
       for (const v of o) {
@@ -93,7 +94,7 @@ export function removeAddition(root: Json, a: Addition): boolean {
     return false;
   }
   if (!isObject(parent) || !Object.hasOwn(parent, key) || !deepEqual(parent[key], a.value)) return false;
-  delete parent[key];
+  Reflect.deleteProperty(parent, key);
   return true;
 }
 
@@ -101,7 +102,7 @@ export function removeAddition(root: Json, a: Addition): boolean {
 export function detectIndent(text: string): string | number {
   const m = /\n([ \t]+)\S/.exec(text);
   if (!m) return 2;
-  return m[1]!.startsWith('\t') ? '\t' : m[1]!.length;
+  return must(m[1], 'm[1]').startsWith('\t') ? '\t' : must(m[1], 'm[1]').length;
 }
 
 export function parseObject(text: string): { ok: true; value: JsonObject } | { ok: false; error: string } {

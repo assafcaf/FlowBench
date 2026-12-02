@@ -1,4 +1,4 @@
-/** The Registry contract, registry/1.0 (docs/registry-spec.md §2): what it accepts and what it answers. */
+/** The Registry contract, registry/1.1 (docs/registry-spec.md §2): what it accepts and what it answers. */
 import { describe, expect, it } from 'vitest';
 import {
   CreateProject,
@@ -18,7 +18,7 @@ import {
 const doc = { format: 'flowbench.workflow/v1', harness: { name: 'x', version: '0.1.0' }, library: {}, workflows: [], root: 'main', extra: { kept: true } };
 const hash = `sha256:${'a'.repeat(64)}`;
 
-describe('registry/1.0', () => {
+describe('registry/1.1', () => {
   it('every request type is a command or a query, never both, and each has an answer (REG52)', () => {
     const commands = Object.keys(RegistryCommands);
     const queries = Object.keys(RegistryQueries);

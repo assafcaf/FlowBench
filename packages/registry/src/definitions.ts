@@ -7,18 +7,21 @@
  * proven by `checkRunPlan` before the Registry keeps it. A compiler that breaks this contract is a
  * fault, never a version kept with a plan nobody proved.
  */
-import { Problem, REGISTRY_LIMITS, checkRunPlan, type WorkflowDocument } from '@flowbench/contracts';
+import { DocHash, Problem, REGISTRY_LIMITS, checkRunPlan, type WorkflowDocument } from '@flowbench/contracts';
 import { z } from 'zod';
 import type { Compiled } from './store.js';
 
 export interface Definitions {
   /** The compiler's name and version, kept with every version it judges (`@flowbench/core 0.1.0`). */
   readonly compiler: string;
-  /** `{runnable: true, plan}` when `doc` compiles, else `{runnable: false, problems}` (at least one). */
+  /**
+   * `{runnable: true, plan, harness}` when `doc` compiles, where `harness` is the content hash of the
+   * compiled harness (`sha256:<hex>`) the plan runs with; else `{runnable: false, problems}` (at least one).
+   */
   compile(doc: WorkflowDocument): Promise<unknown>;
 }
 
-const Answer = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: z.unknown() }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
+const Answer = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: z.unknown(), harness: DocHash }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
 
 /** A compiler broke the Definitions contract: what it gave, said plainly. */
 export class DefinitionsFault extends Error {
@@ -45,5 +48,5 @@ export async function compileProven(definitions: Definitions, doc: WorkflowDocum
   }
   const plan = checkRunPlan(a.plan, doc.root);
   if (!plan.ok) throw new DefinitionsFault(`The compiler ${definitions.compiler} gave a run plan that does not hold: ${plan.error.message}`);
-  return { runnable: true, plan: plan.value };
+  return { runnable: true, plan: plan.value, harness: a.harness };
 }

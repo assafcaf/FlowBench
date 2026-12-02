@@ -1,7 +1,7 @@
 /**
  * The Registry service (docs/registry-spec.md): projects, their one shared draft, and their
  * published versions, kept in the Registry's own store. Clients reach it only through the
- * `registry/1.0` contract (ADR-0003), here as one call, `handle(request)`, that the Gateway mounts.
+ * `registry/1.1` contract (ADR-0003), here as one call, `handle(request)`, that the Gateway mounts.
  *
  * Every request is proven before anything reads it (R4): the envelope, then the body by the schema
  * of its type. A command needs an idempotency key, and changes a project only from the revision
@@ -357,7 +357,7 @@ export class Registry {
         // What the store gives back is proven again (R4): a run starts only from a plan that holds.
         const plan = checkRunPlan(v.compiled.plan, v.doc.root);
         if (!plan.ok) throw new RegistryFault(`The Registry keeps a run plan for v${String(v.version)} of ${v.project} that no longer holds: ${plan.error.message}`);
-        const answer: RegistryAnswer<'version.plan'> = { project: v.project, version: v.version, hash: v.hash, root: v.doc.root, plan: plan.value };
+        const answer: RegistryAnswer<'version.plan'> = { project: v.project, version: v.version, hash: v.hash, harness: v.compiled.harness, root: v.doc.root, plan: plan.value };
         return ok(answer);
       }
       case 'catalog.list': {

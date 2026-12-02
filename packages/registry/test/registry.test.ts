@@ -1,6 +1,7 @@
 /** The Registry's commands and queries, end to end over its SQLite store (docs/registry-spec.md §3, §4). */
 import { RegistryEvent, checkRunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
+import { hashText } from '../src/index.js';
 import { changed, doc, hashOf, rig } from './support.js';
 
 const create = (r: ReturnType<typeof rig>, project = 'mini', d = doc()) => r.must('project.create', { project, name: 'Mini', doc: d, note: 'Starting point' }, { person: 'assaf' });
@@ -144,7 +145,7 @@ describe('a version', () => {
     const r = rig();
     await create(r, 'f', doc('feature'));
     const p = await r.must('version.plan', { project: 'f', version: 1 });
-    expect(p).toMatchObject({ project: 'f', version: 1, hash: hashOf(doc('feature')), root: doc('feature').root });
+    expect(p).toMatchObject({ project: 'f', version: 1, hash: hashOf(doc('feature')), harness: hashText('harness of feature'), root: doc('feature').root });
     expect(checkRunPlan(p.plan, p.root).ok).toBe(true);
   });
 

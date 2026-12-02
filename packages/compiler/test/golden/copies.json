@@ -1,0 +1,140 @@
+{
+  "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
+  "harness": "sha256:fe3f5b834c8df3e7ab35597997d572138eacc280992fe3972b311a09cda29992",
+  "source": "sha256:f9ef396b7ddb337eb65b02eaf55e6d51794e19da372a77604b115678a398767d",
+  "targets": [
+    "claude"
+  ],
+  "files": [
+    {
+      "path": ".gitattributes",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "cde071587581f41a16790c6e5e99425f0b3a6dc4034f6e1d14ce5a73d77a61bd"
+    },
+    {
+      "path": "README.md",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "ebe42d97d6731963a6d09355c1a2af3a493aed85183bb27d977877dc7db0e4d9"
+    },
+    {
+      "path": "VERSION",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67"
+    },
+    {
+      "path": "bin/dress.mjs",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "55723afb55b5a6f3be48d67d689e9597a7dc58ac22b078d54736e76c49b46176"
+    },
+    {
+      "path": "harness.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "921908d850859db85122ab92c042bc4343222c2dafbda3122ba9db73da3041e6"
+    },
+    {
+      "path": "harness.lock.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "8d86d7addf6aa372d150ec29d30c3a529121fab507717686c94e11a2ceef3a5d"
+    },
+    {
+      "path": "install.sh",
+      "policy": "harness-only",
+      "mode": "755",
+      "sha256": "c20763b43884d6dbfb7ca2a6df604bd883579aafaa3c216af86818b680f3748f"
+    },
+    {
+      "path": "manifest.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "aa3663521ffebc42eadc0714f9799418070ee3a54572306f41410f70f85c3919"
+    },
+    {
+      "path": "origins.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "567059ed9b4e9752dc897fc2a889e144e8b563c5d37e139d301fcc9a2a870ecc"
+    },
+    {
+      "path": "payload/claude/agents/lister.md",
+      "target": ".claude/agents/lister.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "44ee917a6f5137ba73eb4c955e4de6f3d0cc17f7304921738c249acdd425e3de"
+    },
+    {
+      "path": "payload/claude/agents/writer.md",
+      "target": ".claude/agents/writer.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "9cabcfb2326416814d971c9df9a40f026dc723bcdb755aee67127966c69f1ce7"
+    },
+    {
+      "path": "payload/flowbench/VERSION",
+      "target": ".flowbench/VERSION",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67"
+    },
+    {
+      "path": "payload/flowbench/bin/fb.sh",
+      "target": ".flowbench/bin/fb.sh",
+      "policy": "managed",
+      "mode": "755",
+      "sha256": "d1dba037ddf4b7a95e0e6f1d96d7b7133691d6abc1708c403f5c0836ff010f07"
+    },
+    {
+      "path": "payload/flowbench/manifest.json",
+      "target": ".flowbench/manifest.json",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "aa3663521ffebc42eadc0714f9799418070ee3a54572306f41410f70f85c3919"
+    },
+    {
+      "path": "payload/flowbench/scripts/note-check.sh",
+      "target": ".flowbench/scripts/note-check.sh",
+      "policy": "managed",
+      "mode": "755",
+      "sha256": "a68d1b891559c3ebf1755a3464996d13b202a9167a9716cd2e91f67c29aaadac"
+    },
+    {
+      "path": "payload/flowbench/workflow.json",
+      "target": ".flowbench/workflow.json",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "921908d850859db85122ab92c042bc4343222c2dafbda3122ba9db73da3041e6"
+    },
+    {
+      "path": "payload/gitattributes.lines",
+      "target": ".gitattributes",
+      "policy": "lines",
+      "mode": "644",
+      "sha256": "989530f63cae410e917c5684a4d799ff9d252d74862d2ebc34268d8a8425d02b"
+    },
+    {
+      "path": "payload/gitignore.lines",
+      "target": ".gitignore",
+      "policy": "lines",
+      "mode": "644",
+      "sha256": "5db8f2e86a6511ccc07d75deb43a7541be1a3eff47437474d20cfad06b69d8b1"
+    },
+    {
+      "path": "payload/settings.json",
+      "target": ".claude/settings.json",
+      "policy": "json-merge",
+      "mode": "644",
+      "sha256": "df25d992b4d96eb4d64be84db474232503d1f6f082d7d9e83dfc267cc206cf53"
+    },
+    {
+      "path": "uninstall.sh",
+      "policy": "harness-only",
+      "mode": "755",
+      "sha256": "175efe506183c12aa41ffc201c63edfc6c23e824097b998ac3c0e547a791df87"
+    }
+  ]
+}

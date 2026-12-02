@@ -95,6 +95,31 @@
         ]
       }
     },
+    "packages/compiler": {
+      "name": "@flowbench/compiler",
+      "role": "The Compiler service: a workflow document to its run plan and harness, and the plan to dress or undress a repository from a snapshot of it. It keeps nothing and reads no clock: the same request, compiler and kit give the same answer. It calls the compiler core (@flowbench/core) and is reached only through the compiler/1.0 contract; the Registry reaches it through its Definitions port.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/core",
+          "@flowbench/schema",
+          "zod"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
     "packages/checks": {
       "name": "@flowbench/checks",
       "role": "The tools that check this standard over the whole tree. They read files and write nothing.",

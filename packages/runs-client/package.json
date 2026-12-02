@@ -20,7 +20,7 @@
     "@flowbench/contracts": "0.1.0",
     "@flowbench/gateway-client": "0.1.0",
     "@flowbench/run-view": "0.1.0",
-    "@flowbench/schema": "*"
+    "@flowbench/schema": "0.1.0"
   },
   "engines": {
     "node": ">=24.11.0"

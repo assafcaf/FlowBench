@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ok, fail, type EngineEvent, type MyRun, type Result } from '@flowbench/contracts';
 import { RunsSource, backoff, backoffMs, type Gateway } from '../src/source.js';
-import { agent, askOnce, askingAgent, drive, logOf, planOf, started } from '../../run-view/test/support.js';
+import { agent, logOf, planOf, started } from './support.js';
 
 const plan = planOf([agent('design')], [['design']]);
 const AT = '2026-12-02T10:00:00.000Z';
@@ -114,9 +114,8 @@ describe('runs from the Gateway (source.ts)', () => {
   });
 
   it('an answer becomes the command its item takes; one it does not take is refused', async () => {
-    const plan2 = planOf([askingAgent('design')], [['design']]);
-    const d = await drive(plan2, { answer: askOnce() });
-    const f = fakeGateway({ 'run-1': { mine: {}, events: d.log } }, 1000);
+    const asked = { type: 'AskedPerson' as const, item: 'q1', inst: 'main:design', kind: 'question' as const, question: 'Which colour?', answers: ['reply'], commentOn: ['reply'], show: [] };
+    const f = fakeGateway({ 'run-1': { mine: {}, events: logOf([...log.map(({ seq: _s, at: _a, ...b }) => b), asked]) } }, 1000);
     const s = new RunsSource(f.gw);
     const { run } = await s.get('run-1');
     const item = run.items.find((i) => !i.answered);

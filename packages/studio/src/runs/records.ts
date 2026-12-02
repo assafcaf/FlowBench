@@ -212,6 +212,7 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
       ...(d.endedAt ? { endedAt: d.endedAt } : {}),
       open: d.open,
       ...(r.costUsd !== undefined ? { costUsd: r.costUsd } : {}),
+      ...(r.tokens ? { tokens: r.tokens } : {}),
       ...(r.project ? { project: r.project } : {}),
       workflowId: r.workflowId,
       ...(r.version !== undefined ? { version: r.version } : {}),

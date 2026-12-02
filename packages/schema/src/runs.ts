@@ -89,6 +89,7 @@ export interface RunSummary {
   endedAt?: string;
   open: number;                // open NeedsItems (not answered, not expired)
   costUsd?: number;
+  tokens?: Tokens;             // every agent's turns together, when their harness reports usage
   // set by launch; absent on older records:
   project?: string;            // the app's project id
   workflowId: string;          // manifest = doc workflow id
@@ -110,6 +111,15 @@ export interface RunSummary {
  * generic shape for every step kind: an agent the orchestrator started (live, from its tool
  * calls), an item of a fan-out run headless, a script or check (from its output).
  */
+/** Tokens an agent's turns used, as its harness reports them (ACP prompt usage). `input` excludes the cache counts. */
+export interface Tokens {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  total: number;
+}
+
 export interface Lane {
   id: string;                  // unique in the run: "a-<toolCallId>" (native agent), "d-<key>" (dispatch), "s-<key>" (script)
   key: string;                 // the step key it works for: "main.implement" or an item "main.implement.2"
@@ -127,6 +137,7 @@ export interface Lane {
   parent?: string;             // the lane (id) of the agent that started this one: a copy's agents sit under its runner
   copy?: string;               // the copy it works in ("3"), when it works inside a copy of a nested workflow
   plan?: PlanEntry[];          // its own plan as the agent last sent it (ACP plan updates), when its harness sends one
+  tokens?: Tokens;             // what its turns used so far, when its harness reports usage
 }
 
 /** One entry of an agent's plan, in its words, as its harness sent it (nothing is asked of the agent for it). */

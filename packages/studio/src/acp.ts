@@ -12,6 +12,7 @@ import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type C
 import type { AgentLaunch, AgentSpec } from './agents.js';
 import type { StudioEvent } from './events.js';
 import { folderOf, readGuard } from './paths.js';
+import type { Tokens } from '@flowbench/schema';
 
 export const BRIDGE = fileURLToPath(new URL('../bin/mcp-bridge.mjs', import.meta.url));
 
@@ -487,6 +488,7 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
       ok: ok && !cancelled,
       stopReason: done.stopReason,
       ...(turnCost !== undefined ? { costUsd: turnCost } : {}),
+      ...(tokensOf((done as { usage?: unknown }).usage) ? { tokens: tokensOf((done as { usage?: unknown }).usage)! } : {}),
       ...(cancelled || done.stopReason === 'cancelled' ? { error: 'Stopped.' } : done.stopReason === 'refusal' ? { error: 'The agent declined this request.' } : {}),
     });
   } catch (e) {
@@ -532,4 +534,26 @@ export async function probeAgent(agent: AgentSpec, cwd: string, connect?: AcpTur
   } finally {
     close();
   }
+}
+
+/** A turn's token usage as ACP reports it on the prompt response (`usage`), in the app's shape. */
+export function tokensOf(u: unknown): Tokens | undefined {
+  if (!u || typeof u !== 'object') return undefined;
+  const o = u as Record<string, unknown>;
+  const n = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+  const input = n(o.inputTokens);
+  const output = n(o.outputTokens);
+  if (input === undefined || output === undefined) return undefined;
+  const cacheRead = n(o.cachedReadTokens);
+  const cacheWrite = n(o.cachedWriteTokens);
+  const total = n(o.totalTokens) ?? input + output + (cacheRead ?? 0) + (cacheWrite ?? 0);
+  return { input, output, ...(cacheRead ? { cacheRead } : {}), ...(cacheWrite ? { cacheWrite } : {}), total };
+}
+
+/** Two usages added up. */
+export function addTokens(a: Tokens | undefined, b: Tokens): Tokens {
+  if (!a) return { ...b };
+  const cacheRead = (a.cacheRead ?? 0) + (b.cacheRead ?? 0);
+  const cacheWrite = (a.cacheWrite ?? 0) + (b.cacheWrite ?? 0);
+  return { input: a.input + b.input, output: a.output + b.output, ...(cacheRead ? { cacheRead } : {}), ...(cacheWrite ? { cacheWrite } : {}), total: a.total + b.total };
 }

@@ -24,7 +24,7 @@ const SIZE_RULES = [
 
 // Engineering standard R2, R3, R6, R7, R8 (docs/engineering-standard.md): type-aware, strictest
 // rules, zero findings, for every package under the standard. A package joins by adding its globs.
-const STANDARD_FILES = ['packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/registry/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'];
+const STANDARD_FILES = ['packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/registry/**/*.ts', 'packages/run-view/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'];
 const STANDARD = [
   ...tseslint.configs.strictTypeChecked.map((c) => ({ ...c, files: STANDARD_FILES })),
   {
@@ -56,7 +56,7 @@ const STANDARD = [
   },
   {
     // R7: the scheduler and the fold are pure; time and randomness come in from outside
-    files: ['packages/engine/src/**/*.ts'],
+    files: ['packages/engine/src/**/*.ts', 'packages/run-view/src/**/*.ts'],
     rules: {
       'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R7: the engine core reads no clock.' }, { name: 'setInterval', message: 'R7: the engine core reads no clock.' }],
       'no-restricted-syntax': [
@@ -69,7 +69,7 @@ const STANDARD = [
   },
   {
     // R8: a test waits on a condition the code signals, never on time
-    files: ['packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/registry/test/**/*.ts', 'packages/checks/test/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'],
+    files: ['packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/registry/test/**/*.ts', 'packages/run-view/test/**/*.ts', 'packages/checks/test/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts'],
     rules: { 'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R8: wait on a condition the code signals, never on time.' }, { name: 'setInterval', message: 'R8: wait on a condition, never on time.' }] },
   },
 ];

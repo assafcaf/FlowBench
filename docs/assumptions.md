@@ -150,3 +150,20 @@ These are choices the tests make where no contract decides yet. A service that a
 | G14 | **A draft save that changes nothing writes nothing:** no event and no new revision. | Autosave sends the same draft often; only real changes are history. | Proposed |
 | G15 | **Event ids come from the composition root** (`crypto.randomUUID()`), never a counter, so two processes on one store can't make the same id. | The events table refuses a repeated id, which would fail the write. | Proposed |
 | G16 | **A draft is proven only in its outer shape** (`WorkflowDocument`); the full workflow schema and the compile rules are the compiler's to judge, when a version is published. | A draft is work in progress and may be unfinished; the editor shows its problems. A version records them (assaf, 2026-12-02: a version that doesn't compile is kept, not runnable). | Proposed |
+
+## The run view (`packages/run-view`, `docs/run-view-spec.md`)
+
+| # | What the run view does | Why | Status |
+|---|---|---|---|
+| V1 | **One view folds at most 500,000 events** (`VIEW_LIMITS.events`). Past it, a `bound` fault. | A long run with streamed text has tens of thousands of events; the bound keeps one page from holding a run without end. | Proposed |
+| V2 | **At most 50,000 transcript lines**, after consecutive text of one turn is merged into one line. | The old page kept every line; a bound keeps one browser tab from filling its memory. | Proposed |
+| V3 | **At most 5,000 lanes** (one per try of a step that runs an agent or a script). | Items (B3: 1,000 per list) and loops (100 tries) make large runs; 5,000 is above any example run. | Proposed |
+| V4 | **At most 5,000 needs items**, open and answered. | Each is a person's decision; a run asking more than that has a problem the person must see as a fault. | Proposed |
+| V5 | **At most 100,000 scopes, instances, loops and effects remembered by id** (each list apart). | They follow from B3 and B4; the bound turns a runaway into a named fault. | Proposed |
+| V6 | **At most 10,000 passes** of copies blocks in one run. | A pass is a loop's run of the block, at most 100 per loop (`PLAN_LIMITS.loopMax`). | Proposed |
+| V7 | **At most 1,000 turns** counted per lane. | A turn is the agent's answer to the brief or to the person; the same-asks policy (E2) halts a step long before. | Proposed |
+| V8 | A run that ended is `failed` when its result matches `/failure\|cancel/i`, else `done`. | The old page's rule; the plan's results are `success`, `failure`, `cancelled` and `done` (E8). | Proposed |
+| V9 | A nested workflow run in place is drawn once, under the first block that runs it. | The schema keys a nested step `<workflow>.<step>`, so a second block would draw the same keys; the old page drew it once too. | Proposed |
+| V10 | A lane is one try of a step (`e-<key>#<attempt>`), not one turn: the answers to its questions continue in its lane. A loop back or a new attempt starts a new lane. | The run page shows one agent per lane and its conversation in it, as it did when one orchestrator call was one lane. | Proposed |
+| V11 | The run's `command` is `/` and the plan entry's command for the root workflow; `folder` and `folderName` are the repository's name. | The old page showed the slash command; the engine names a repository, not a folder. | Proposed |
+| V12 | A gate's answer whose route is a loop shows the gate as `rejected`, with its decision, until the gate is reached again; a `go` route has no consequence text. | The loop forgets the gate; without this, the row would look as if nobody had answered. A `go` route names no step to go to. | Proposed |

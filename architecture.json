@@ -95,6 +95,28 @@
         ]
       }
     },
+    "packages/run-view": {
+      "name": "@flowbench/run-view",
+      "role": "A run's page from its engine events: a pure fold of the event log into the run shapes the app draws. It runs the engine's own fold (pure, R7) underneath, so it never works out a step's state twice, and takes only the run shapes (types) from schema. No I/O, no clock.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/engine",
+          "@flowbench/schema"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
     "packages/checks": {
       "name": "@flowbench/checks",
       "role": "The tools that check this standard over the whole tree. They read files and write nothing.",

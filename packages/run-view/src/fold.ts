@@ -1,0 +1,921 @@
+/**
+ * A run's page from its engine log (docs/run-view-spec.md): `RunFold` takes the run's events one at
+ * a time, in seq order, and answers the shapes the app draws (`RunView`, `RunSummary`,
+ * `TranscriptLine`). Pure (R7): no clock, no randomness, no I/O; the same events give the same view.
+ *
+ * The engine's own fold (`@flowbench/engine` `apply`) is run underneath, so where a step is, what is
+ * asked and what has expired is decided by the code that decides it for the engine, never worked
+ * out twice. What the engine's state does not keep (when things happened, what agents said, the
+ * tries a loop has gone back) is kept here, every list bounded (R5).
+ */
+import { checkEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
+import { EngineFault, apply as applyCore, childScope, emptyState, inFlight, instId, label, parseInst, type InstState, type RunState as CoreState } from '@flowbench/engine';
+import type { AnswerOption, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
+import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
+import { answerLabel, copyLabel, firstLine, itemTitle, outputPaths, short, shown, sumTokens, type RawTokens } from './words.js';
+
+/** Who reads the view: their answers say "you", everyone else's "elsewhere". */
+export interface RunFoldOptions {
+  viewer?: string;
+  /** Lower bounds than `VIEW_LIMITS` (tests prove each bound with these); a bound above its limit is refused. */
+  limits?: Partial<ViewLimits>;
+}
+
+/** The halt item's answers (as the earlier run pages had them): Retry, and Abandon… with a reason. */
+export const HALT_RETRY = 'retry';
+export const HALT_ABANDON = 'abandon';
+/** A question's one answer: the person's words. */
+export const REPLY = 'reply';
+
+/** A halt item's id: `halt:<seq>:<instance>`; the instance is what the engine's `retry` command names. */
+export const haltItemId = (seq: number, inst: InstanceId): string => `halt:${String(seq)}:${inst}`;
+/** The instance a halt item stands for, or undefined when the id is not a halt item's. */
+export function haltInstOf(id: string): InstanceId | undefined {
+  const m = /^halt:\d+:(.+)$/.exec(id);
+  return m?.[1];
+}
+
+interface ScopeRec {
+  workflow: string;
+  /** When it opened: its trigger fired then. */
+  at: string;
+  /** The copy's full id (`2`, `2-1`) when the scope is a copy or lies inside one. */
+  copy?: string;
+}
+
+interface InstRec {
+  startedAt?: string;
+  endedAt?: string;
+  line?: string;
+}
+
+interface LaneRec {
+  id: string;
+  inst: InstanceId;
+  attempt: number;
+  key: string;
+  kind: 'agent' | 'script';
+  who: string;
+  title?: string;
+  copy?: string;
+  startedAt: string;
+  lastAt: string;
+  seenAt?: string;
+  tools: number;
+  now?: string;
+  result?: string;
+  failed: boolean;
+  plan?: PlanEntry[];
+  turns: Map<string, RawTokens>;
+  context?: { used: number; size: number };
+}
+
+interface ItemRec {
+  seq: number;
+  inst: InstanceId;
+  /** Gate, question and permission items are the engine's own (same id); a halt is the view's. */
+  item: Omit<NeedsItem, 'answered' | 'expired'>;
+  answered?: NonNullable<NeedsItem['answered']>;
+}
+
+interface PassRec {
+  block: InstanceId;
+  attempt: number;
+  n: number;
+  startedAt: string;
+  copies: number[];
+  /** The copies as they were when the block was last reset (a later pass started or will start). */
+  frozen?: CopyRow[];
+}
+
+const PLAN_STATE: Record<string, PlanEntry['state'] | undefined> = { completed: 'done', in_progress: 'running', pending: 'pending' };
+
+export class RunFold {
+  private readonly core: CoreState = emptyState();
+  private broken?: RunViewFault;
+  private started?: { at: string; plan: RunPlanContract };
+  private lastAt?: string;
+  private endedAt?: string;
+  private readonly scopes = new Map<ScopeId, ScopeRec>();
+  private readonly insts = new Map<InstanceId, InstRec>();
+  private readonly lanes = new Map<string, LaneRec>();
+  /** The lane of each instance's current try. */
+  private readonly laneOf = new Map<InstanceId, string>();
+  /** Which lane each effect works for, and its turn's tokens so far. */
+  private readonly effectLane = new Map<string, string>();
+  private readonly items = new Map<string, ItemRec>();
+  /** The latest halt item of each instance. */
+  private readonly haltOf = new Map<InstanceId, string>();
+  /** What a loop sent back to each step (shown until that step is done again). */
+  private readonly tries = new Map<InstanceId, { k: number; max: number; loop: string }>();
+  private readonly passes = new Map<InstanceId, PassRec[]>();
+  private passCount = 0;
+  private readonly lines: TranscriptLine[] = [];
+  /** The text or thought line the last progress chunk went to: the next chunk of the same turn joins it. */
+  private merge: { effect: string; kind: 'text' | 'thought' } | undefined;
+
+  /** Gates whose answer sent the run back (the loop forgot them): shown as rejected until they are reached again. */
+  private readonly rejected = new Map<InstanceId, { decision: string; comment?: string; at: string }>();
+  private readonly limits: ViewLimits;
+
+  constructor(private readonly o: RunFoldOptions = {}) {
+    const limits: ViewLimits = { ...VIEW_LIMITS };
+    for (const name of LIMIT_NAMES) {
+      const v = o.limits?.[name];
+      if (v === undefined) continue;
+      if (!Number.isInteger(v) || v < 1 || v > VIEW_LIMITS[name]) throw new RunViewFault('bound', `the bound ${name} must be a whole number from 1 to ${String(VIEW_LIMITS[name])}.`);
+      limits[name] = v;
+    }
+    this.limits = limits;
+  }
+
+  /** The events folded so far. */
+  get seq(): number {
+    return this.core.seq;
+  }
+
+  /**
+   * Fold the next line of the run's log. It is proven by the event contract first (R4); it must be
+   * the next seq; the engine's fold must be able to place it. Anything else is a `RunViewFault`,
+   * and the fold refuses everything after it.
+   */
+  apply(line: unknown): void {
+    if (this.broken) throw new RunViewFault('broken', `an earlier event broke this view (${this.broken.message})`);
+    try {
+      this.applyNow(line);
+    } catch (e) {
+      const f = e instanceof RunViewFault ? e : e instanceof EngineFault ? new RunViewFault('unplaceable', e.message) : new RunViewFault('unplaceable', String(e));
+      // a refusal before anything changed leaves the view as it was; anything later leaves it half folded
+      if (f.code !== 'invalid' && f.code !== 'gap' && f.code !== 'repeat') this.broken = f;
+      throw f;
+    }
+  }
+
+  private applyNow(line: unknown): void {
+    const r = checkEvent(line);
+    if (!r.ok) throw new RunViewFault('invalid', `a line is not a valid engine event: ${r.error.message}`);
+    const e = r.value;
+    const next = this.core.seq + 1;
+    if (e.seq < next) throw new RunViewFault('repeat', `seq ${String(e.seq)} came again after seq ${String(this.core.seq)}.`);
+    if (e.seq > next) throw new RunViewFault('gap', `seq ${String(e.seq)} came after seq ${String(this.core.seq)}; seq ${String(next)} is missing.`);
+    room(this.core.seq, this.limits.events, 'The events of the run');
+    if (e.type === 'RunStarted') {
+      const plan = checkRunPlan(e.plan, e.workflow);
+      if (!plan.ok) throw new RunViewFault('invalid', `the plan in RunStarted does not hold: ${plan.error.message}`);
+    }
+    // what an effect's answer finds before the engine folds it: a given-up effect's late answer is not recorded
+    const live = 'id' in e && e.type !== 'EffectRequested' ? this.liveEffect(e.id) : false;
+    if (e.type === 'LoopWentBack' || e.type === 'Jumped' || e.type === 'RetryPressed') this.freezePasses();
+    // a gate whose answer sends the run back is forgotten by the loop: what it answered is kept first
+    const sentBack = e.type === 'LoopWentBack' ? this.core.insts.get(e.from)?.answer : undefined;
+    applyCore(this.core, e);
+    this.lastAt = e.at;
+    this.after(e, live);
+    if (e.type === 'LoopWentBack' && sentBack && this.stepOf(e.from).kind === 'gate') {
+      this.rejected.set(e.from, { decision: sentBack.answer, ...(sentBack.comment !== undefined ? { comment: sentBack.comment } : {}), at: e.at });
+      this.milestone(e.at, 'step', e.from, ['rejected']);
+    }
+  }
+
+  private liveEffect(id: string): boolean {
+    const ef = this.core.effects.get(id);
+    return ef !== undefined && !ef.abandoned && ef.result === undefined && ef.error === undefined;
+  }
+
+  /* ─────────── what the engine's state does not keep ─────────── */
+
+  private after(e: EngineEvent, live: boolean): void {
+    switch (e.type) {
+      case 'RunStarted':
+        this.started = { at: e.at, plan: e.plan };
+        this.putScope(e.workflow, { workflow: e.workflow, at: e.at });
+        break;
+      case 'ScopeOpened': {
+        const parent = e.parent !== undefined ? this.scopes.get(parseInst(e.parent).scope)?.copy : undefined;
+        const copy = e.copy?.id ?? parent;
+        this.putScope(e.scope, { workflow: e.workflow, at: e.at, ...(copy !== undefined ? { copy } : {}) });
+        break;
+      }
+      case 'InstanceReady': {
+        this.putInst(e.inst, { startedAt: e.at, ...(e.line !== undefined ? { line: e.line } : {}) });
+        this.rejected.delete(e.inst);
+        const p = parseInst(e.inst);
+        const st = this.stepOf(e.inst);
+        if (st.kind === 'workflow' && st.copies && p.n === undefined) this.newPass(e.inst, e.attempt, e.at);
+        if (st.kind === 'workflow' && st.copies && p.n !== undefined) this.passes.get(instId(p.scope, p.step))?.at(-1)?.copies.push(p.n);
+        this.milestone(e.at, 'step', e.inst, ['start', ...(e.line !== undefined ? [e.line] : [])]);
+        break;
+      }
+      case 'InstanceDone':
+        this.ended(e.inst, e.at);
+        this.milestone(e.at, 'step', e.inst, [this.failedScript(e.inst) ? 'failed' : 'done']);
+        break;
+      case 'StepSkipped':
+        this.ended(e.inst, e.at);
+        this.milestone(e.at, 'step', e.inst, ['skip']);
+        break;
+      case 'Jumped':
+        for (const k of e.skipped) {
+          this.ended(k, e.at);
+          this.milestone(e.at, 'step', k, ['skip']);
+        }
+        break;
+      case 'Halted': {
+        this.ended(e.inst, e.at);
+        const lane = this.currentLane(e.inst);
+        if (lane) lane.lastAt = e.at;
+        const id = haltItemId(e.seq, e.inst);
+        const step = this.stepName(e.inst);
+        const loop = e.loop !== undefined ? this.loopOf(e.inst, e.loop) : undefined;
+        const back = loop ? this.stepName(instId(parseInst(e.inst).scope, loop.to)) : undefined;
+        const retry: AnswerOption = {
+          id: HALT_RETRY,
+          label: 'Retry',
+          consequence: loop && back !== undefined ? `Back to ${back} · ${loop.max === 1 ? 'one more try' : `${String(loop.max)} more tries`}` : `Runs ${step} again`,
+        };
+        this.putItem(id, e, {
+          id,
+          rid: this.runId(),
+          kind: 'halt',
+          key: this.keyOf(e.inst),
+          step,
+          asks: 'the run',
+          question: e.why,
+          answers: [retry, { id: HALT_ABANDON, label: 'Abandon…', needsComment: true, consequence: 'Ends the run for good' }],
+          show: [],
+          since: e.at,
+        });
+        this.haltOf.set(e.inst, id);
+        this.milestone(e.at, 'halt', e.inst, [e.why]);
+        break;
+      }
+      case 'RetryPressed': {
+        const h = this.haltOf.get(e.inst);
+        const it = h !== undefined ? this.items.get(h) : undefined;
+        if (it && !it.answered) it.answered = { answer: HALT_RETRY, label: 'Retry', ...(e.note !== undefined ? { comment: e.note } : {}), at: e.at, by: 'elsewhere' };
+        this.milestone(e.at, 'retry', e.inst, e.note !== undefined ? [e.note] : []);
+        break;
+      }
+      case 'LoopWentBack': {
+        for (const r of e.resets) this.tries.delete(r);
+        const key = e.loop.slice(e.loop.indexOf('|') + 1);
+        this.putTries(e.to, { k: e.count, max: e.max, loop: key });
+        this.milestone(e.at, 'attempt', e.to, [String(e.max), ...e.resets.map((r) => this.keyOf(r))]);
+        break;
+      }
+      case 'AskedPerson':
+        this.asked(e);
+        break;
+      case 'Answered':
+        this.answered(e);
+        break;
+      case 'EffectRequested':
+        this.requested(e.id, e.input, e.inst, e.at);
+        break;
+      case 'EffectDone':
+        if (live) this.effectDone(e);
+        break;
+      case 'EffectFailed':
+        if (live) {
+          const lane = this.laneOfEffect(e.id);
+          if (lane) {
+            lane.failed = true;
+            lane.lastAt = e.at;
+          }
+        }
+        break;
+      case 'EffectProgress':
+        if (live) this.progress(e);
+        break;
+      case 'Messaged': {
+        const lane = this.currentLane(e.inst)?.id;
+        this.push({ at: e.at, kind: 'you', text: e.text, ...(lane !== undefined ? { lane } : {}) });
+        break;
+      }
+      case 'MessageNotTaken': {
+        const lane = this.currentLane(e.inst)?.id;
+        this.push({ at: e.at, kind: 'notice', text: `Your words did not reach the agent: ${e.why}`, ...(lane !== undefined ? { lane } : {}) });
+        break;
+      }
+      case 'Stopped':
+        this.push({ at: e.at, kind: 'notice', text: 'The run was stopped.' });
+        break;
+      case 'Resumed':
+        this.push({ at: e.at, kind: 'notice', text: 'The run goes on.' });
+        break;
+      case 'RunEnded':
+        this.endedAt = e.at;
+        this.push({ at: e.at, kind: 'notice', text: e.notice });
+        break;
+      case 'RunFaulted':
+        this.endedAt ??= e.at;
+        this.push({ at: e.at, kind: 'notice', text: `The engine stopped the run on a fault: ${e.why}` });
+        break;
+      case 'WaitingForSlot':
+      case 'SlotTaken':
+      case 'SlotGiven':
+      case 'ScopeEnded':
+        break;
+    }
+  }
+
+  private putScope(id: ScopeId, rec: ScopeRec): void {
+    if (!this.scopes.has(id)) room(this.scopes.size, this.limits.places, 'The scopes of the run');
+    this.scopes.set(id, rec);
+  }
+
+  private putInst(id: InstanceId, rec: InstRec): void {
+    if (!this.insts.has(id)) room(this.insts.size, this.limits.places, 'The instances of the run');
+    this.insts.set(id, rec);
+  }
+
+  private putTries(id: InstanceId, t: { k: number; max: number; loop: string }): void {
+    if (!this.tries.has(id)) room(this.tries.size, this.limits.places, 'The loops of the run');
+    this.tries.set(id, t);
+  }
+
+  /** An instance stops working: done, skipped or halted. */
+  private ended(id: InstanceId, at: string): void {
+    const rec = this.insts.get(id);
+    if (rec) rec.endedAt = at;
+    else this.putInst(id, { startedAt: at, endedAt: at });
+  }
+
+  private newPass(block: InstanceId, attempt: number, at: string): void {
+    room(this.passCount, this.limits.passes, 'The passes of copies blocks');
+    this.passCount++;
+    const list = this.passes.get(block) ?? [];
+    list.push({ block, attempt, n: list.length + 1, startedAt: at, copies: [] });
+    this.passes.set(block, list);
+  }
+
+  /** Before a loop, a jump or a Retry forgets what ran, the copies of every live pass are kept as they are. */
+  private freezePasses(): void {
+    for (const list of this.passes.values()) {
+      const pass = list.at(-1);
+      if (pass && this.passLive(pass)) pass.frozen = this.copyRows(pass);
+    }
+  }
+
+  private passLive(pass: PassRec): boolean {
+    return this.core.insts.get(pass.block)?.attempt === pass.attempt && this.passes.get(pass.block)?.at(-1) === pass;
+  }
+
+  /* ─────────── effects: lanes and the transcript ─────────── */
+
+  private requested(id: string, input: EffectInput, inst: InstanceId | undefined, at: string): void {
+    if (inst === undefined) return;
+    let lane = this.currentLane(inst);
+    if (!lane && (input.kind === 'turn' || input.kind === 'script')) lane = this.newLane(inst, input, at);
+    if (!lane) return;
+    room(this.effectLane.size, this.limits.places, 'The effects of the run');
+    this.effectLane.set(id, lane.id);
+    lane.lastAt = at;
+    if (input.kind === 'turn' || input.kind === 'script') {
+      lane.failed = false;
+      delete lane.result;
+    }
+  }
+
+  /** The lane of an instance's current try, if one was made for it. */
+  private currentLane(inst: InstanceId): LaneRec | undefined {
+    const id = this.laneOf.get(inst);
+    const lane = id !== undefined ? this.lanes.get(id) : undefined;
+    return lane && lane.attempt === this.core.insts.get(inst)?.attempt ? lane : undefined;
+  }
+
+  private newLane(inst: InstanceId, input: Extract<EffectInput, { kind: 'turn' | 'script' }>, at: string): LaneRec {
+    room(this.lanes.size, this.limits.lanes, 'The lanes of the run');
+    const st = need(this.core.insts.get(inst), `The instance ${inst}`);
+    const key = this.keyOf(inst);
+    const copy = this.scopes.get(parseInst(inst).scope)?.copy;
+    const line = this.insts.get(inst)?.line;
+    const title = input.kind === 'turn' ? (line !== undefined ? itemTitle(line) : undefined) : [input.script, ...input.args].join(' ');
+    const lane: LaneRec = {
+      id: `e-${key}#${String(st.attempt)}`,
+      inst,
+      attempt: st.attempt,
+      key,
+      kind: input.kind === 'turn' ? 'agent' : 'script',
+      who: input.kind === 'turn' ? input.agent : input.script,
+      ...(title ? { title } : {}),
+      ...(copy !== undefined ? { copy } : {}),
+      startedAt: at,
+      lastAt: at,
+      tools: 0,
+      failed: false,
+      turns: new Map(),
+    };
+    this.lanes.set(lane.id, lane);
+    this.laneOf.set(inst, lane.id);
+    return lane;
+  }
+
+  private laneOfEffect(effect: string): LaneRec | undefined {
+    const id = this.effectLane.get(effect);
+    return id !== undefined ? this.lanes.get(id) : undefined;
+  }
+
+  private effectDone(e: Extract<EngineEvent, { type: 'EffectDone' }>): void {
+    const r = e.result;
+    if (r.kind === 'commit') {
+      const ef = this.core.effects.get(e.id);
+      if (ef?.input.kind === 'commit') this.push({ at: e.at, kind: 'milestone', text: `commit "${ef.input.message}"`, verb: 'commit', fields: [ef.input.message], ok: true });
+    }
+    if (r.kind === 'integrate') {
+      const ef = this.core.effects.get(e.id);
+      const branches = ef?.input.kind === 'integrate' ? ef.input.branches : [];
+      this.push({ at: e.at, kind: 'milestone', text: `integrate ${branches.join(' ')}`, verb: 'integrate', fields: branches, ok: r.ok, ...(r.ok ? {} : { error: `Conflicts in ${r.files.join(', ')}` }) });
+    }
+    const lane = this.laneOfEffect(e.id);
+    if (!lane) return;
+    lane.lastAt = e.at;
+    lane.seenAt = e.at;
+    if (r.kind === 'turn') {
+      if (r.tokens) this.putTurn(lane, e.id, r.tokens);
+      const said = r.error ?? firstLine(r.last);
+      if (said !== undefined) lane.result = said;
+      else delete lane.result;
+    }
+    if (r.kind === 'script') {
+      lane.result = r.passed ? 'passed' : 'failed';
+      lane.failed = !r.passed;
+    }
+  }
+
+  private putTurn(lane: LaneRec, effect: string, t: RawTokens): void {
+    if (!lane.turns.has(effect)) room(lane.turns.size, this.limits.turns, `The turns of lane ${lane.id}`);
+    lane.turns.set(effect, t);
+  }
+
+  private progress(e: Extract<EngineEvent, { type: 'EffectProgress' }>): void {
+    const lane = this.laneOfEffect(e.id);
+    const p = e.progress;
+    const by = lane ? { lane: lane.id } : {};
+    if (lane) {
+      lane.seenAt = e.at;
+      lane.lastAt = e.at;
+    }
+    switch (p.kind) {
+      case 'text': {
+        const kind = p.thought === true ? 'thought' : 'text';
+        const last = this.lines.at(-1);
+        if (last && this.merge?.effect === e.id && this.merge.kind === kind) {
+          last.text += p.text;
+          return;
+        }
+        this.push({ at: e.at, kind, text: p.text, ...by });
+        this.merge = { effect: e.id, kind };
+        return;
+      }
+      case 'tool':
+        if (lane) {
+          lane.tools++;
+          lane.now = p.name;
+        }
+        this.push({
+          at: e.at,
+          kind: 'tool',
+          text: p.name,
+          ...(p.ok !== undefined ? { ok: p.ok } : {}),
+          ...(p.tool !== undefined ? { tool: p.tool } : {}),
+          ...(p.act !== undefined ? { act: p.act } : {}),
+          ...(p.paths !== undefined ? { paths: [...p.paths] } : {}),
+          ...(p.error !== undefined ? { error: p.error } : {}),
+          ...by,
+        });
+        return;
+      case 'notice':
+        this.push({ at: e.at, kind: 'notice', text: p.text, ...by });
+        return;
+      case 'usage':
+        if (lane && p.tokens) this.putTurn(lane, e.id, p.tokens);
+        if (lane && p.used !== undefined && p.size !== undefined) lane.context = { used: p.used, size: p.size };
+        return;
+      case 'plan':
+        if (lane) lane.plan = p.entries.map((x) => ({ text: x.content, state: PLAN_STATE[x.status] ?? 'pending' }));
+        return;
+      case 'permission': {
+        const ef = this.core.effects.get(e.id);
+        const inst = need(ef?.inst, `The step of the effect ${e.id}`);
+        this.putItem(p.item, { seq: e.seq, inst }, {
+          id: p.item,
+          rid: this.runId(),
+          kind: 'permission',
+          key: this.keyOf(inst),
+          step: this.stepName(inst),
+          asks: ef?.input.kind === 'turn' ? ef.input.agent : this.stepName(inst),
+          question: `Allow ${p.title}?`,
+          ...(lane ? { lane: lane.id } : {}),
+          answers: p.options.map((x) => ({ id: x.id, label: x.label, ...(x.kind !== undefined ? { kind: x.kind } : {}) })),
+          show: [],
+          tool: { title: p.title, ...(p.detail !== undefined ? { detail: p.detail } : {}) },
+          since: e.at,
+        });
+        return;
+      }
+      case 'session':
+        return;
+    }
+  }
+
+  /* ─────────── what is asked of the person ─────────── */
+
+  private asked(e: Extract<EngineEvent, { type: 'AskedPerson' }>): void {
+    const step = this.stepOf(e.inst);
+    const lane = this.currentLane(e.inst)?.id;
+    const base = { id: e.item, rid: this.runId(), key: this.keyOf(e.inst), step: this.stepName(e.inst), question: e.question, show: shown(e.show), since: e.at };
+    if (e.kind === 'question') {
+      this.putItem(e.item, e, { ...base, kind: 'question', asks: step.kind === 'agent' ? step.agent : base.step, ...(lane !== undefined ? { lane } : {}), answers: [{ id: REPLY, label: 'Send', needsComment: true }] });
+    } else {
+      const answers = e.answers.map((a): AnswerOption => {
+        const c = step.kind === 'gate' ? this.consequence(e.inst, step.routes[a]) : undefined;
+        return { id: a, label: answerLabel(a), ...(e.commentOn.includes(a) ? { needsComment: true } : {}), ...(c !== undefined ? { consequence: c } : {}) };
+      });
+      const ask = step.kind === 'gate' && step.ask !== undefined && step.ask.trim() !== '' ? step.ask : undefined;
+      this.putItem(e.item, e, { ...base, kind: 'gate', ...(ask !== undefined ? { asks: ask } : {}), answers });
+    }
+    this.milestone(e.at, 'wait', e.inst, [e.kind, e.question]);
+  }
+
+  /** What a gate answer does next, from its route and how often its loop went back. */
+  private consequence(inst: InstanceId, route: Extract<PlanStep, { kind: 'gate' }>['routes'][string] | undefined): string | undefined {
+    if (!route || 'go' in route) return undefined;
+    if ('halt' in route) return 'The run halts here';
+    const scope = parseInst(inst).scope;
+    const l = route.loop;
+    const to = this.stepName(instId(scope, l.to));
+    const count = this.core.loops.get(`${scope}|${l.key}`) ?? 0;
+    if (count < l.max) return `Back to ${to} · try ${String(count + 1)} of ${String(l.max)}`;
+    return l.exhausted === 'halt' ? `Back to ${to} · no tries left: the run halts` : `No tries left: on to ${this.stepName(instId(scope, l.exhausted))}`;
+  }
+
+  private answered(e: Extract<EngineEvent, { type: 'Answered' }>): void {
+    const it = need(this.items.get(e.item), `The item ${e.item}`);
+    const by = e.by !== undefined && e.by === this.o.viewer ? 'you' : 'elsewhere';
+    if (it.item.kind === 'question') {
+      it.answered = { answer: REPLY, label: 'Send', comment: e.comment ?? e.answer, at: e.at, by };
+      return;
+    }
+    const label = it.item.answers.find((a) => a.id === e.answer)?.label ?? answerLabel(e.answer);
+    it.answered = { answer: e.answer, label, ...(e.comment !== undefined ? { comment: e.comment } : {}), at: e.at, by };
+    if (it.item.kind === 'gate') this.milestone(e.at, 'gate', it.inst, [e.answer, ...(e.comment !== undefined ? [e.comment] : [])]);
+  }
+
+  private putItem(id: string, at: { seq: number; inst: InstanceId }, item: ItemRec['item']): void {
+    room(this.items.size, this.limits.items, 'The items of the run');
+    this.items.set(id, { seq: at.seq, inst: at.inst, item });
+  }
+
+  /** Open: not answered, and the engine still waits on it. Expired: neither answered nor waited on. */
+  private itemState(id: string, it: ItemRec): 'open' | 'answered' | 'expired' {
+    if (it.answered) return 'answered';
+    if (it.item.kind === 'halt') return this.haltOf.get(it.inst) === id && this.core.insts.get(it.inst)?.status === 'halted' ? 'open' : 'expired';
+    // the engine marks what nobody can answer any more as answered by itself
+    return this.core.items.get(id)?.answered ? 'expired' : 'open';
+  }
+
+  /* ─────────── names and keys ─────────── */
+
+  private runId(): string {
+    return this.core.runId;
+  }
+
+  private plan(): RunPlanContract {
+    return need(this.started, 'RunStarted').plan;
+  }
+
+  private wf(id: string): PlanWf {
+    return need(this.plan().workflows[id], `The workflow ${id} of the plan`);
+  }
+
+  private stepOf(inst: InstanceId): PlanStep {
+    const p = parseInst(inst);
+    const sc = need(this.scopes.get(p.scope), `The scope ${p.scope}`);
+    return need(this.wf(sc.workflow).steps[p.step], `The step ${p.step} of ${sc.workflow}`);
+  }
+
+  private stepName(inst: InstanceId): string {
+    return label(inst, this.stepOf(inst).name);
+  }
+
+  /** The schema's key of an instance: `<wf>.<step>[.<n>]`, with the copy's id after the workflow inside a copy (`<wf>.<copy>.<step>`). */
+  private keyOf(inst: InstanceId): string {
+    const p = parseInst(inst);
+    const sc = need(this.scopes.get(p.scope), `The scope ${p.scope}`);
+    return `${sc.workflow}${sc.copy !== undefined ? `.${sc.copy}` : ''}.${p.step}${p.n !== undefined ? `.${String(p.n)}` : ''}`;
+  }
+
+  private loopOf(inst: InstanceId, scopedKey: string): { to: string; max: number } | undefined {
+    const key = scopedKey.slice(scopedKey.indexOf('|') + 1);
+    const st = this.stepOf(inst);
+    const routes = st.kind === 'gate' ? Object.values(st.routes) : st.kind === 'script' || st.kind === 'check' ? [st.pass, st.fail] : [];
+    for (const r of routes) if ('loop' in r && r.loop.key === key) return { to: r.loop.to, max: r.loop.max };
+    return undefined;
+  }
+
+  private failedScript(inst: InstanceId): boolean {
+    const st = this.core.insts.get(inst);
+    return st?.last?.kind === 'script' && !st.last.passed;
+  }
+
+  private milestone(at: string, verb: string, inst: InstanceId, fields: string[]): void {
+    const key = this.keyOf(inst);
+    const words = [verb, key, ...fields].map((a) => (/^[\w./:=,#-]+$/.test(a) ? a : `"${a.replace(/"/g, "'")}"`)).join(' ');
+    this.push({ at, kind: 'milestone', text: words, verb, key, ...(fields.length ? { fields } : {}), ok: true });
+  }
+
+  private push(line: TranscriptLine): void {
+    room(this.lines.length, this.limits.lines, 'The transcript of the run');
+    this.lines.push(line);
+    this.merge = undefined;
+  }
+
+  /* ─────────── the view ─────────── */
+
+  private check(): void {
+    if (this.broken) throw new RunViewFault('broken', `an earlier event broke this view (${this.broken.message})`);
+    if (!this.started) throw new RunViewFault('unplaceable', 'The run has not started: no RunStarted was folded.');
+  }
+
+  /** The run as the run list shows it. */
+  summary(): RunSummary {
+    this.check();
+    return this.summaryOf(this.stepRows().steps, this.itemList());
+  }
+
+  /** The run page: the run with its steps, lanes and items, and its transcript. */
+  view(): { run: RunView; lines: TranscriptLine[] } {
+    this.check();
+    const { steps, copies } = this.stepRows();
+    const items = this.itemList();
+    const summary = this.summaryOf(steps, items);
+    const finished = summary.state === 'done' || summary.state === 'failed' || summary.state === 'abandoned';
+    const turning = !finished && !this.core.stopped && inFlight(this.core).some((ef) => ef.input.kind === 'turn');
+    const request = this.request();
+    const run: RunView = {
+      ...summary,
+      steps,
+      lanes: this.laneList(),
+      items: items.map((x) => x.item),
+      ...(request !== undefined ? { request } : {}),
+      files: [],
+      ...(this.lastAt !== undefined ? { lastEventAt: this.lastAt } : {}),
+      ...(turning ? { answersNow: true } : {}),
+      ...(copies.length ? { copies } : {}),
+    };
+    return { run, lines: this.lines.map((l) => ({ ...l, ...(l.paths ? { paths: [...l.paths] } : {}), ...(l.fields ? { fields: [...l.fields] } : {}) })) };
+  }
+
+  private request(): string | undefined {
+    return Object.values(this.core.inputs).find((v) => v.trim() !== '');
+  }
+
+  private summaryOf(steps: StepRow[], items: Array<{ item: NeedsItem; open: boolean }>): RunSummary {
+    const started = need(this.started, 'RunStarted');
+    const root = this.wf(this.core.workflow);
+    const open = items.filter((x) => x.open);
+    const halt = open.find((x) => x.item.kind === 'halt');
+    let state: RunState;
+    if (this.core.faulted !== undefined) state = 'failed';
+    else if (this.core.ended) state = /failure|cancel/i.test(this.core.ended.result) ? 'failed' : 'done';
+    else if (this.core.stopped) state = 'stopped';
+    else if (open.length) state = 'needs-you';
+    else state = 'running';
+    const finished = state === 'done' || state === 'failed';
+    const note = this.core.faulted ?? (finished ? undefined : halt?.item.question);
+    const current = finished ? undefined : steps.find((s) => s.status === 'start')?.name;
+    const entry = this.plan().entries.find((x) => x.workflow === this.core.workflow);
+    const request = this.request();
+    const title = request !== undefined ? firstLine(request) : undefined;
+    const tokens = sumTokens([...this.lanes.values()].flatMap((l) => [...l.turns.values()]));
+    const place = this.core.place;
+    return {
+      rid: this.core.runId,
+      runId: this.core.runId,
+      folder: place?.repo ?? '',
+      folderName: place?.repo ?? '',
+      command: entry ? `/${entry.command}` : '',
+      workflow: root.name,
+      ...(place ? { branch: place.branch } : {}),
+      state,
+      ...(current !== undefined ? { current } : {}),
+      ...(note !== undefined ? { note } : {}),
+      startedAt: started.at,
+      ...(finished && this.endedAt !== undefined ? { endedAt: this.endedAt } : {}),
+      open: finished ? 0 : open.length,
+      ...(tokens ? { tokens } : {}),
+      project: this.core.project,
+      workflowId: this.core.workflow,
+      ...(this.core.version !== undefined ? { version: this.core.version } : {}),
+      harnessHash: this.core.harness,
+      ...(title !== undefined ? { title } : {}),
+      driver: 'engine',
+    };
+  }
+
+  /** Newest first, open ones first. */
+  private itemList(): Array<{ item: NeedsItem; open: boolean }> {
+    const out: Array<{ item: NeedsItem; open: boolean; seq: number }> = [];
+    for (const [id, it] of this.items) {
+      const s = this.itemState(id, it);
+      out.push({ item: { ...it.item, answers: it.item.answers.map((a) => ({ ...a })), show: it.item.show.map((x) => ({ ...x })), ...(it.answered ? { answered: { ...it.answered } } : {}), ...(s === 'expired' ? { expired: true as const } : {}) }, open: s === 'open', seq: it.seq });
+    }
+    out.sort((a, b) => Number(b.open) - Number(a.open) || b.item.since.localeCompare(a.item.since) || b.seq - a.seq);
+    return out.map(({ item, open }) => ({ item, open }));
+  }
+
+  /** Oldest first. */
+  private laneList(): Lane[] {
+    // the steps an open question or permission waits on, found once for every lane
+    const asking = new Set<InstanceId>();
+    for (const [id, it] of this.items) if (it.item.kind !== 'halt' && this.itemState(id, it) === 'open') asking.add(it.inst);
+    return [...this.lanes.values()].map((l) => this.lane(l, asking));
+  }
+
+  private lane(l: LaneRec, asking: ReadonlySet<InstanceId>): Lane {
+    const st = this.core.insts.get(l.inst);
+    const current = st?.attempt === l.attempt;
+    const asks = current && asking.has(l.inst);
+    let state: Lane['state'];
+    if (asks) state = 'waiting';
+    else if (current && (st.status === 'ready' || st.status === 'waiting-slot' || st.status === 'working' || st.status === 'stopped')) state = 'running';
+    else if ((current && st.status === 'halted') || l.failed) state = 'failed';
+    else state = 'done';
+    const tokens = sumTokens(l.turns.values());
+    return {
+      id: l.id,
+      key: l.key,
+      kind: l.kind,
+      who: l.who,
+      ...(l.title !== undefined ? { title: l.title } : {}),
+      ...(l.now !== undefined ? { now: l.now } : {}),
+      state,
+      startedAt: l.startedAt,
+      ...(state === 'done' || state === 'failed' ? { endedAt: l.lastAt } : {}),
+      ...(l.seenAt !== undefined ? { seenAt: l.seenAt } : {}),
+      ...(l.kind === 'agent' ? { tools: l.tools } : {}),
+      ...(l.result !== undefined ? { result: l.result } : {}),
+      ...(l.copy !== undefined ? { copy: l.copy } : {}),
+      ...(l.plan ? { plan: l.plan.map((x) => ({ ...x })) } : {}),
+      ...(tokens ? { tokens } : {}),
+      ...(l.context ? { context: { ...l.context } } : {}),
+    };
+  }
+
+  /* ─────────── steps and copies ─────────── */
+
+  private stepRows(): { steps: StepRow[]; copies: CopySet[] } {
+    const steps: StepRow[] = [];
+    const copies: CopySet[] = [];
+    this.walk(this.core.workflow, this.core.workflow, 0, steps, copies, new Set());
+    return { steps, copies };
+  }
+
+  /**
+   * One row per step of a workflow in stage order, items and copies under theirs, a nested workflow
+   * run in place indented under its block (each workflow once, as the earlier pages drew it).
+   */
+  private walk(wfId: string, scope: ScopeId, depth: number, out: StepRow[], copies: CopySet[], seen: Set<string>): void {
+    if (seen.has(wfId)) return;
+    seen.add(wfId);
+    const wf = this.wf(wfId);
+    const copy = this.scopes.get(scope)?.copy;
+    for (const id of wf.stages.flat()) {
+      const p = need(wf.steps[id], `The step ${id} of ${wfId}`);
+      const inst = instId(scope, id);
+      const key = `${wfId}.${id}`;
+      const row = this.row(p, inst, key, depth, outputsOf(p), copy);
+      out.push(row);
+      const numbered = (p.kind === 'agent' && p.items !== undefined) || (p.kind === 'workflow' && p.copies !== undefined);
+      if (numbered) {
+        const rows = this.numbered(scope, id).map((n) => {
+          const sub = instId(scope, id, n);
+          const line = this.insts.get(sub)?.line;
+          const r = this.row({ ...p, name: `${p.name} · ${line !== undefined && itemTitle(line) ? short(itemTitle(line)) : String(n)}` }, sub, `${key}.${String(n)}`, depth + 1, p.kind === 'agent' ? outputsOf(p) : [], copy, n, 'item');
+          // a copy whose own step halted waits on the person, whatever the copy's own mark says
+          return p.kind === 'workflow' && r.status !== 'done' && this.haltedWithin(childScope(inst, n)) ? { ...r, status: 'blocked' as const } : r;
+        });
+        out.push(...rows);
+        const open = rows.filter((r) => r.status !== 'done');
+        if (p.kind === 'workflow' && open.length && open.every((r) => r.status === 'blocked') && row.status !== 'done') row.status = 'blocked';
+      }
+      if (p.kind === 'workflow' && p.copies !== undefined) copies.push({ key, workflow: p.workflow, passes: this.passesOf(inst) });
+      else if (p.kind === 'workflow') this.walk(p.workflow, childScope(inst), depth + 1, out, copies, seen);
+    }
+  }
+
+  private row(p: PlanStep, inst: InstanceId, key: string, depth: number, outputs: string[], copy: string | undefined, n?: number, kind?: string): StepRow {
+    const st = this.core.insts.get(inst);
+    const back = st ? undefined : this.rejected.get(inst);
+    if (back) {
+      const rec = this.insts.get(inst);
+      return { key, name: p.name, kind: kind ?? p.kind, depth, status: 'rejected', ...(rec?.startedAt !== undefined ? { startedAt: rec.startedAt } : {}), endedAt: back.at, gate: { decision: back.decision, ...(back.comment !== undefined ? { comment: back.comment } : {}) } };
+    }
+    // a trigger fired when its scope opened: the engine records nothing more for it
+    const opened = !st && p.kind === 'trigger' && this.core.scopes.has(parseInst(inst).scope) ? this.scopes.get(parseInst(inst).scope)?.at : undefined;
+    if (opened !== undefined) return { key, name: p.name, kind: kind ?? p.kind, depth, status: 'done', startedAt: opened, endedAt: opened };
+    const status = statusOf(st, this.failedScript(inst));
+    const waiting = st?.status === 'waiting-person' || st?.status === 'halted';
+    const rec = this.insts.get(inst);
+    const tries = this.tries.get(inst);
+    const outs = outputPaths(outputs, { run: this.core.runId, ...(n !== undefined ? { item: n } : {}), ...(copy !== undefined ? { copy } : {}) });
+    return {
+      key,
+      name: p.name,
+      kind: kind ?? p.kind,
+      depth,
+      ...(status !== undefined ? { status } : {}),
+      ...(waiting ? { waiting: true as const } : {}),
+      ...(status !== undefined && rec?.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),
+      ...(status !== undefined && status !== 'start' && rec?.endedAt !== undefined ? { endedAt: rec.endedAt } : {}),
+      ...(tries && status !== 'done' ? { tries: { ...tries } } : {}),
+      ...(st?.answer ? { gate: { decision: st.answer.answer, ...(st.answer.comment !== undefined ? { comment: st.answer.comment } : {}) } } : {}),
+      ...(outs.length ? { outputs: outs } : {}),
+    };
+  }
+
+  /** The item or copy numbers of a step in a scope, as the engine holds them now. */
+  private numbered(scope: ScopeId, step: string): number[] {
+    const ns: number[] = [];
+    for (const id of this.core.inScope.get(scope) ?? []) {
+      const p = parseInst(id);
+      if (p.step === step && p.n !== undefined) ns.push(p.n);
+    }
+    return ns.sort((a, b) => a - b);
+  }
+
+  /** Whether anything in a scope, or a scope under it, is halted. */
+  private haltedWithin(root: ScopeId): boolean {
+    const todo = [root];
+    for (let sc = todo.pop(); sc !== undefined; sc = todo.pop()) {
+      for (const id of this.core.inScope.get(sc) ?? []) if (this.core.insts.get(id)?.status === 'halted') return true;
+      for (const k of this.core.kids.get(sc) ?? []) todo.push(k);
+    }
+    return false;
+  }
+
+  private passesOf(block: InstanceId): CopyPass[] {
+    return (this.passes.get(block) ?? []).map((pass) => ({ n: pass.n, startedAt: pass.startedAt, copies: this.passLive(pass) ? this.copyRows(pass) : (pass.frozen ?? []) }));
+  }
+
+  /** The copies of a live pass, each with the nested workflow's rows as the copy sees them. */
+  private copyRows(pass: PassRec): CopyRow[] {
+    const p = parseInst(pass.block);
+    const step = this.stepOf(pass.block);
+    const wfId = step.kind === 'workflow' ? step.workflow : '';
+    return [...new Set(pass.copies)]
+      .sort((a, b) => a - b)
+      .map((n) => {
+        const place = instId(p.scope, p.step, n);
+        const rec = this.insts.get(place);
+        const scope = childScope(pass.block, n);
+        const steps: StepRow[] = [];
+        const inner: CopySet[] = [];
+        this.walk(wfId, scope, 0, steps, inner, new Set());
+        const st = this.core.insts.get(place);
+        let status = statusOf(st, false);
+        if (status !== 'done' && status !== undefined && this.haltedWithin(scope)) status = 'blocked';
+        const { label: lbl, title } = copyLabel(rec?.line, String(n));
+        return {
+          id: String(n),
+          label: lbl,
+          ...(title !== undefined ? { title } : {}),
+          ...(rec?.line !== undefined ? { item: rec.line } : {}),
+          ...(status !== undefined ? { status } : {}),
+          ...(rec?.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),
+          ...(status !== undefined && status !== 'start' && rec?.endedAt !== undefined ? { endedAt: rec.endedAt } : {}),
+          steps,
+          ...(inner.length ? { copies: inner } : {}),
+        };
+      });
+  }
+}
+
+/** A step's own output paths as the plan names them: an agent's brief outputs, a script's stdout file. */
+function outputsOf(p: PlanStep): string[] {
+  if (p.kind === 'agent') return p.brief.outputs;
+  if ((p.kind === 'script' || p.kind === 'check') && p.stdout !== undefined) return [p.stdout];
+  return [];
+}
+
+/** The row status of an instance (RV table in docs/run-view-spec.md). */
+export function statusOf(st: InstState | undefined, scriptFailed: boolean): StepStatus | undefined {
+  if (!st) return undefined;
+  switch (st.status) {
+    case 'pending':
+      return undefined;
+    case 'ready':
+    case 'waiting-slot':
+    case 'working':
+    case 'stopped':
+    case 'waiting-person':
+      return 'start';
+    case 'halted':
+      return 'blocked';
+    case 'skipped':
+      return 'skip';
+    case 'done':
+      return scriptFailed ? 'failed' : 'done';
+  }
+}

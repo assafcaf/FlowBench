@@ -6,7 +6,7 @@
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { getEarlier, getRun, getTalk, listRuns, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { STREAM, getEarlier, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
 import { runsSource } from './source';
 import { createNotifier, notificationPermission, systemNotify, type Notifier } from './notify';
 
@@ -316,6 +316,14 @@ export function startRuns(deps: StreamDeps): void {
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && notifier?.visible());
   void refreshList();
   setInterval(() => void refreshList(), LIST_EVERY_MS);
+  // the Run dialog's launch progress (dress, commit, preflight) comes from the studio, which prepares the repository
+  if (typeof EventSource !== 'undefined') {
+    const es = new EventSource(STREAM);
+    es.onmessage = (m) => {
+      const e = parseEvent(String(m.data));
+      if (e?.type === 'launch') runsStore().setState(reduceRuns(runsStore().getState(), e));
+    };
+  }
 }
 
 /** The run page's title: its own title ("Add CSV export"), else "Feature · flowbench" (the run id until it is known). */

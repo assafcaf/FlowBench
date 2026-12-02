@@ -127,4 +127,20 @@ export function readRunFile(_rid: string, _path: string, _f: Fetch = fetch): Pro
   return Promise.reject(new ServerError('Run files are not served by the new engine yet.', 501));
 }
 
+/** The studio's stream: it now carries only the Run dialog's launch progress (runs come from the Gateway). */
+export const STREAM = `${RUNS}/stream`;
 
+/** One SSE `data:` payload as a RunEvent, or undefined when it is not one. */
+export function parseEvent(data: string): RunEvent | undefined {
+  try {
+    const e = JSON.parse(data) as RunEvent;
+    if (e && e.type === 'summary' && e.run?.rid) return e;
+    if (e && e.type === 'line' && e.rid && e.line) return e;
+    if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
+    if (e && e.type === 'talk' && e.rid && e.talk?.id) return e;
+    if (e && e.type === 'talkline' && e.rid && e.tid && e.line) return e;
+  } catch {
+    /* a comment or a partial line */
+  }
+  return undefined;
+}

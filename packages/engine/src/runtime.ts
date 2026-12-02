@@ -572,9 +572,9 @@ function stepOfInst(plan: RunPlanContract, root: string, id: string): boolean {
   }
   const [head, ...path] = p.scope.split('/');
   if (head !== root) return false;
-  let wf = plan.workflows[root];
+  let wf: RunPlanContract['workflows'][string] | undefined = plan.workflows[root];
   for (const seg of path) {
-    const step = wf?.steps[seg.replace(/#\d+$/, '')];
+    const step: PlanStep | undefined = wf?.steps[seg.replace(/#\d+$/, '')];
     wf = step?.kind === 'workflow' ? plan.workflows[step.workflow] : undefined;
   }
   return wf?.steps[p.step] !== undefined;

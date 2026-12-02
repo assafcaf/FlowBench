@@ -1,0 +1,154 @@
+/** What engine/1 added: abandon, cancel, carry, messages, restart and continue, and where the page's commands go (RV5, RV18, RV27–RV31). */
+import { describe, expect, it } from 'vitest';
+import type { PlanGate, PlanRoute, RunPlanContract } from '@flowbench/contracts';
+import type { NeedsItem, RunView } from '@flowbench/schema/runs';
+import { haltInstOf, type RunFold } from '../src/index.js';
+import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
+
+const go: PlanRoute = { go: { skip: [] } };
+const gate: PlanGate = { id: 'ok', key: 'main.ok', name: 'Review', kind: 'gate', question: 'Ship it?', answers: ['approve', 'stop'], commentOn: [], show: [], routes: { approve: go, stop: { halt: true } } };
+const reviewPlan: RunPlanContract = planOf([agent('design'), gate, agent('build')], [['design'], ['ok'], ['build']]);
+
+const fold = (d: Driven, viewer?: string): RunFold => foldAll(d.log, viewer !== undefined ? { viewer } : {});
+const run = (d: Driven, viewer?: string): RunView => fold(d, viewer).view().run;
+const row = (v: RunView, key: string) => present(v.steps.find((s) => s.key === key), `the row ${key}`);
+const open = (v: RunView, kind: NeedsItem['kind']): NeedsItem => present(v.items.find((i) => i.kind === kind && !i.answered && !i.expired), `an open ${kind}`);
+
+/** A turn that waits on the person's leave; `reached` hears when it asks. */
+function waitsForLeave(insts: string[], reached?: () => void): Answer {
+  return async (i, ctx) => {
+    if (i.kind !== 'turn' || !insts.includes(i.inst)) return undefined;
+    ctx.onMessage(() => true);
+    const asked = ctx.permission({ title: 'Bash: npm test', options: [{ id: 'allow', label: 'Allow' }] });
+    reached?.();
+    await asked;
+    return undefined;
+  };
+}
+
+describe('RV27 a run given up is abandoned', () => {
+  it('RV27: the abandon command ends it abandoned, with its why as the note; what waited is answered by giving up', async () => {
+    const d = await drive(reviewPlan);
+    await d.run.abandon({ why: 'Not needed any more', by: 'ana' });
+    const v = run(d, 'ana');
+    expect(v).toMatchObject({ state: 'abandoned', note: 'Not needed any more', open: 0 });
+    expect(v.endedAt).toBe(d.log.at(-1)?.at);
+    expect(v.current).toBeUndefined();
+    expect(v.items[0]?.answered).toMatchObject({ answer: 'abandon', label: 'Abandon', comment: 'Not needed any more', by: 'you' });
+    expect(run(d, 'bo').items[0]?.answered?.by).toBe('elsewhere');
+  });
+});
+
+describe('RV28 an item join: first no longer needs is cancelled', () => {
+  it('RV28: the cancelled item reads skip, with the why on its milestone', async () => {
+    const p = planOf([agent('write', { items: { list: '.work/runs/{run}/topics.md', max: 2, first: true } })], [['write']]);
+    const d = await drive(p, { answer: waitsForLeave(['main:write#2']) });
+    const v = fold(d).view();
+    expect(row(v.run, 'main.write.1').status).toBe('done');
+    expect(row(v.run, 'main.write.2').status).toBe('skip');
+    expect(row(v.run, 'main.write.2').endedAt).toBeDefined();
+    const line = present(v.lines.find((l) => l.verb === 'step' && l.key === 'main.write.2' && l.fields?.[0] === 'skip'), 'the cancel line');
+    expect(line.fields?.[1]).toBeTruthy();
+  });
+});
+
+describe('RV29 a run that continues another carries its finished steps', () => {
+  it('RV29: restartOf and continues are on the summary; a carried step is done, with a milestone naming the earlier run', async () => {
+    const commit = 'c'.repeat(40);
+    const d = await drive(planOf([agent('design'), agent('build')], [['design'], ['build']]), { start: { continues: { run: 'r0', commit, carry: ['main:design'] } } });
+    const v = fold(d).view();
+    expect(v.run.continues).toBe('r0');
+    expect(row(v.run, 'main.design').status).toBe('done');
+    expect(v.run.lanes.map((l) => l.key)).toEqual(['main.build']);
+    expect(v.lines.find((l) => l.key === 'main.design')?.fields).toEqual(['done', 'carried from run r0 at ccccccc']);
+    const again = await drive(planOf([agent('design')], [['design']]), { start: { restartOf: 'r0' } });
+    expect(run(again).restartOf).toBe('r0');
+    expect(run(again).continues).toBeUndefined();
+  });
+});
+
+describe('RV30 a message between agents is a notice in the receiver lane', () => {
+  const plan = (stages: string[][]): RunPlanContract => planOf([agent('a', { sends: [{ to: 'b', file: '.work/runs/{run}/note.md' }] }), agent('b')], stages);
+
+  it('RV30: delivered to a working receiver', async () => {
+    let reached = (): void => undefined;
+    const ready = new Promise<void>((r) => (reached = r));
+    const inB = waitsForLeave(['main:b'], () => {
+      reached();
+    });
+    const d = await drive(plan([['a', 'b']]), {
+      answer: async (i, ctx, files) => {
+        if (i.kind === 'turn' && i.inst === 'main:a') await ready;
+        return inB(i, ctx, files);
+      },
+    });
+    const v = fold(d).view();
+    const b = present(v.run.lanes.find((l) => l.key === 'main.b'), 'the lane of b');
+    expect(v.lines.find((l) => l.text.startsWith('A message from A arrived'))).toMatchObject({ kind: 'notice', lane: b.id });
+  });
+
+  it('RV30: dropped when the receiver is not working, saying why', async () => {
+    const d = await drive(plan([['a'], ['b']]));
+    const line = present(fold(d).view().lines.find((l) => l.text.startsWith('A message from A did not arrive')), 'the dropped line');
+    expect(line.kind).toBe('notice');
+    expect(line.lane).toBeUndefined();
+  });
+});
+
+describe('RV18 a restart after a crash says so', () => {
+  it('RV18: a Resumed after a crash is its own notice', () => {
+    const v = foldAll(logOf([started(reviewPlan), { type: 'Resumed', crash: true }])).view();
+    expect(v.lines.at(-1)?.text).toBe('The engine restarted; the run goes on.');
+  });
+});
+
+describe('RV31 where the page commands go', () => {
+  it('RV31: a gate answer and a permission answer are answer commands, only with an answer they offer', async () => {
+    const d = await drive(reviewPlan);
+    const f = fold(d);
+    const g = open(f.view().run, 'gate');
+    expect(f.commandFor(g.id, 'approve', 'Fine')).toEqual({ type: 'answer', body: { item: g.id, answer: 'approve', comment: 'Fine' } });
+    expect(f.commandFor(g.id, 'approve')).toEqual({ type: 'answer', body: { item: g.id, answer: 'approve' } });
+    expect(f.commandFor(g.id, 'maybe')).toBeUndefined();
+    expect(f.commandFor('ask999', 'approve')).toBeUndefined();
+    const p = await drive(planOf([agent('design')], [['design']]), { answer: waitsForLeave(['main:design']) });
+    const pf = fold(p);
+    const it = open(pf.view().run, 'permission');
+    expect(pf.commandFor(it.id, 'allow')).toEqual({ type: 'answer', body: { item: it.id, answer: 'allow' } });
+  });
+
+  it('RV31: a question reply is an answer with the words as comment', async () => {
+    const d = await drive(planOf([askingAgent('design')], [['design']]), { answer: askOnce() });
+    const f = fold(d);
+    const q = open(f.view().run, 'question');
+    expect(f.commandFor(q.id, 'reply', 'Blue')).toEqual({ type: 'answer', body: { item: q.id, answer: 'reply', comment: 'Blue' } });
+  });
+
+  it('RV31: a halt Retry is retry with the comment as note; Abandon is abandon with the comment as why, and needs one', async () => {
+    const d = await drive(reviewPlan);
+    await d.run.answer({ item: open(run(d), 'gate').id, answer: 'stop' });
+    await d.settle();
+    const f = fold(d);
+    const h = open(f.view().run, 'halt');
+    const inst = present(haltInstOf(h.id), 'the halted step');
+    expect(f.commandFor(h.id, 'retry', 'Again')).toEqual({ type: 'retry', body: { inst, note: 'Again' } });
+    expect(f.commandFor(h.id, 'retry')).toEqual({ type: 'retry', body: { inst } });
+    expect(f.commandFor(h.id, 'abandon', 'Wrong idea')).toEqual({ type: 'abandon', body: { why: 'Wrong idea' } });
+    expect(f.commandFor(h.id, 'abandon', '  ')).toBeUndefined();
+    expect(f.commandFor(h.id, 'abandon')).toBeUndefined();
+    expect(f.commandFor(h.id, 'other')).toBeUndefined();
+  });
+
+  it('RV31: a lane names its instance; working() lists the instances whose turn is in flight, in order', async () => {
+    const d = await drive(planOf([agent('a'), agent('b')], [['a', 'b']]), {
+      answer: waitsForLeave(['main:a', 'main:b']),
+    });
+    const f = fold(d);
+    const lanes = f.view().run.lanes;
+    expect(lanes.map((l) => f.instOfLane(l.id))).toEqual(['main:a', 'main:b']);
+    expect(f.instOfLane('e-nowhere#1')).toBeUndefined();
+    expect(f.working()).toEqual(['main:a', 'main:b']);
+    await d.run.stop();
+    expect(fold(d).working()).toEqual([]);
+  });
+});

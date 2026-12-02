@@ -1,0 +1,492 @@
+/** The run, its steps, lanes, transcript and needs, from real engine logs (docs/run-view-spec.md RV5–RV24). */
+import { describe, expect, it } from 'vitest';
+import type { EngineEvent, PlanGate, PlanRoute, PlanScript, PlanStep, PlanWf, RunPlanContract } from '@flowbench/contracts';
+import type { NeedsItem, RunView } from '@flowbench/schema/runs';
+import type { RunFold} from '../src/index.js';
+import { haltInstOf } from '../src/index.js';
+import { agent, askingAgent, askOnce, drive, foldAll, logOf, planOf, present, started, type Answer, type Driven } from './support.js';
+
+const go: PlanRoute = { go: { skip: [] } };
+const loop = (to: string, max: number, resets: string[], exhausted = 'halt'): PlanRoute => ({ loop: { key: 'main.c1', max, resets, to, exhausted } });
+
+const gate = (routes: Record<string, PlanRoute>, extra: Partial<PlanGate> = {}): PlanGate => ({
+  id: 'ok',
+  key: 'main.ok',
+  name: 'Review',
+  kind: 'gate',
+  question: 'Ship it?',
+  answers: Object.keys(routes),
+  commentOn: ['needs-work'],
+  show: ['.work/runs/{run}/design.md', 'docs/a/design.md', 'docs/b/design.md'],
+  routes,
+  ...extra,
+});
+
+const script = (id: string, kind: 'script' | 'check', pass: PlanRoute, fail: PlanRoute, extra: Partial<PlanScript> = {}): PlanScript => ({
+  id,
+  key: `main.${id}`,
+  name: id === 'tests' ? 'Tests' : 'Lint',
+  kind,
+  script: 'run-tests',
+  args: ['--all'],
+  tries: [],
+  pass,
+  fail,
+  ...extra,
+});
+
+/** The view after the events up to and including the first that matches. */
+function viewAt(log: readonly EngineEvent[], match: (e: EngineEvent) => boolean, o: ConstructorParameters<typeof RunFold>[0] = {}): RunView {
+  const at = log.findIndex(match);
+  if (at < 0) throw new Error('no such event');
+  return foldAll(log.slice(0, at + 1), o).view().run;
+}
+
+const viewOf = (d: Driven, viewer?: string): { run: RunView; lines: ReturnType<RunFold['view']>['lines'] } => foldAll(d.log, viewer !== undefined ? { viewer } : {}).view();
+const row = (v: RunView, key: string) => present(v.steps.find((s) => s.key === key), `the row ${key}`);
+const openItem = (v: RunView, kind: NeedsItem['kind']): NeedsItem => present(v.items.find((i) => i.kind === kind && !i.answered && !i.expired), `an open ${kind}`);
+
+const reviewPlan = (max = 2): RunPlanContract => planOf([agent('design'), gate({ approve: go, 'needs-work': loop('design', max, ['main.design']) }, { ask: 'the lead' }), agent('build')], [['design'], ['ok'], ['build']]);
+
+describe('RV5 the run summary names what RunStarted pinned', () => {
+  it('RV5: ids, project, version, workflow, harness, place, command and title come from RunStarted', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]));
+    const s = foldAll(d.log).summary();
+    expect(s).toMatchObject({
+      rid: 'r1',
+      runId: 'r1',
+      project: 'p1',
+      version: 3,
+      workflowId: 'main',
+      workflow: 'Feature',
+      harnessHash: `sha256:${'0'.repeat(64)}`,
+      branch: 'flowbench/r1',
+      folder: 'shop',
+      folderName: 'shop',
+      command: '/feature',
+      title: 'Add CSV export',
+      startedAt: d.log[0]?.at,
+      driver: 'engine',
+    });
+    expect(viewOf(d).run.request).toBe('\n  Add CSV export\nto the reports page');
+  });
+
+  it('RV5: a plan with no entry for its workflow has no command, and a run with no words in its inputs no title', () => {
+    const p = { ...planOf([agent('design')], [['design']]), entries: [] };
+    const f = foldAll(logOf([started(p, { request: '  ' })]));
+    expect(f.summary().command).toBe('');
+    expect(f.summary().title).toBeUndefined();
+    expect(f.view().run.request).toBeUndefined();
+    expect(f.summary().version).toBeUndefined();
+  });
+});
+
+describe('RV6 the run state is worked out from its events', () => {
+  it('RV6: done when the run ended well: endedAt, no current step, nothing open', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]));
+    const v = viewOf(d).run;
+    expect(v.state).toBe('done');
+    expect(v.endedAt).toBe(d.log.at(-1)?.at);
+    expect(v.current).toBeUndefined();
+    expect(v.open).toBe(0);
+  });
+
+  it('RV6: failed when the root ended with a failure result', async () => {
+    const p = planOf([agent('design')], [['design']]);
+    const main = present(p.workflows['main'], 'main');
+    const failed: PlanWf = { ...main, steps: { ...main.steps, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'failure' } } };
+    const d = await drive({ ...p, workflows: { main: failed } });
+    expect(viewOf(d).run.state).toBe('failed');
+  });
+
+  it('RV6: a fault fails the run, with the fault as its note', () => {
+    const f = foldAll(logOf([started(planOf([agent('design')], [['design']])), { type: 'RunFaulted', why: 'the scheduler did not come to rest' }]));
+    expect(f.summary()).toMatchObject({ state: 'failed', note: 'the scheduler did not come to rest', open: 0, endedAt: '2026-01-01T09:01:00.000Z' });
+  });
+
+  it('RV6: running while it works, needs-you while something waits on the person, stopped after Stop', async () => {
+    const p = reviewPlan();
+    const d = await drive(p);
+    expect(viewAt(d.log, (e) => e.type === 'InstanceReady').state).toBe('running');
+    const v = viewOf(d).run;
+    expect(v.state).toBe('needs-you');
+    expect(v.open).toBe(1);
+    expect(v.current).toBe('Review');
+    await d.run.stop();
+    expect(viewOf(d).run.state).toBe('stopped');
+  });
+});
+
+describe('RV7 a halt is the run note while it waits', () => {
+  it('RV7: a failed script halts its step: blocked, a halt item, the why as the note, its lane failed', async () => {
+    let fail = true;
+    const p = planOf([script('tests', 'script', go, { halt: true })], [['tests']]);
+    const d = await drive(p, { answer: (i) => (i.kind === 'script' ? { kind: 'script', passed: !fail, output: 'boom' } : undefined) });
+    const v = viewOf(d).run;
+    expect(v.state).toBe('needs-you');
+    expect(row(v, 'main.tests')).toMatchObject({ status: 'blocked', waiting: true });
+    expect(row(v, 'main.tests').endedAt).toBeDefined();
+    const halt = openItem(v, 'halt');
+    expect(halt).toMatchObject({ kind: 'halt', key: 'main.tests', step: 'Tests', asks: 'the run', show: [] });
+    expect(halt.answers.map((a) => [a.id, a.label, a.consequence])).toEqual([
+      ['retry', 'Retry', 'Runs Tests again'],
+      ['abandon', 'Abandon…', 'Ends the run for good'],
+    ]);
+    expect(v.note).toBe(halt.question);
+    expect(v.lanes[0]).toMatchObject({ kind: 'script', who: 'run-tests', title: 'run-tests --all', state: 'failed', result: 'failed' });
+    fail = false;
+    await d.run.retry({ inst: present(haltInstOf(halt.id), 'the halted step'), note: 'Flaky' });
+    await d.settle();
+    const after = viewOf(d).run;
+    expect(after.state).toBe('done');
+    expect(after.items[0]?.answered).toMatchObject({ answer: 'retry', label: 'Retry', comment: 'Flaky', by: 'elsewhere' });
+    expect(after.lanes).toHaveLength(1);
+    expect(after.lanes[0]).toMatchObject({ state: 'done', result: 'passed' });
+  });
+});
+
+describe('RV8 tokens are summed from every turn', () => {
+  it('RV8: finished turns count their result, a turn under way its usage so far', async () => {
+    const d = await drive(planOf([agent('design'), agent('build')], [['design'], ['build']]));
+    expect(viewOf(d).run.tokens).toEqual({ input: 20, output: 10, cacheRead: 4, total: 34 });
+    const live = viewAt(d.log, (e) => e.type === 'EffectProgress' && e.progress.kind === 'usage');
+    expect(live.tokens).toEqual({ input: 7, output: 3, total: 10 });
+    expect(live.lanes[0]?.context).toEqual({ used: 120, size: 1000 });
+  });
+
+  it('RV8: a run whose harness reports no tokens has none', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]), { quiet: true, answer: (i) => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: '', hashes: Object.fromEntries(i.outputs.map((o) => [o, 'h'])) } : undefined) });
+    const v = viewOf(d).run;
+    expect(v.tokens).toBeUndefined();
+    expect(v.lanes[0]?.result).toBeUndefined();
+  });
+});
+
+describe('RV9 one row per step in stage order, keyed <workflow>.<step>', () => {
+  it('RV9: rows follow the stages; a nested workflow run in place is indented under its block', async () => {
+    const inner: PlanWf = {
+      id: 'inner',
+      name: 'Inner',
+      stages: [['in'], ['spec'], ['fin']],
+      steps: { in: { id: 'in', key: 'inner.in', name: 'In', kind: 'trigger' }, spec: { ...agent('spec'), key: 'inner.spec' }, fin: { id: 'fin', key: 'inner.fin', name: 'Fin', kind: 'end', result: 'done' } },
+      isRoot: false,
+    };
+    const block: PlanStep = { id: 'sub', key: 'main.sub', name: 'Sub', kind: 'workflow', workflow: 'inner', copyIn: [] };
+    const d = await drive(planOf([agent('design'), block], [['design'], ['sub']], { inner }));
+    const v = viewOf(d).run;
+    expect(v.steps.map((s) => [s.key, s.kind, s.depth, s.status])).toEqual([
+      ['main.start', 'trigger', 0, 'done'],
+      ['main.design', 'agent', 0, 'done'],
+      ['main.sub', 'workflow', 0, 'done'],
+      ['inner.in', 'trigger', 1, 'done'],
+      ['inner.spec', 'agent', 1, 'done'],
+      ['inner.fin', 'end', 1, 'done'],
+      ['main.end', 'end', 0, 'done'],
+    ]);
+    expect(row(v, 'main.start').startedAt).toBe(d.log[0]?.at);
+    expect(row(v, 'inner.spec').outputs).toEqual(['.work/runs/r1/spec.md']);
+    expect(v.lanes.map((l) => l.key)).toEqual(['main.design', 'inner.spec']);
+  });
+
+  it('RV9: before a step is reached its row has no status', () => {
+    const v = foldAll(logOf([started(planOf([agent('design')], [['design']]))])).view().run;
+    expect(row(v, 'main.design').status).toBeUndefined();
+    expect(row(v, 'main.design').startedAt).toBeUndefined();
+  });
+});
+
+describe('RV10 a row status says where its step is', () => {
+  it('RV10: start while it works, done, skip for a branch not taken, failed for a check that failed and went on', async () => {
+    const p = planOf([script('tests', 'check', { go: { skip: ['main.lint'] } }, go), script('lint', 'check', go, go), agent('design')], [['tests'], ['lint'], ['design']]);
+    const d = await drive(p, { answer: (i) => (i.kind === 'script' ? { kind: 'script', passed: i.inst !== 'main:lint', output: '' } : undefined) });
+    const v = viewOf(d).run;
+    expect(row(v, 'main.tests').status).toBe('done');
+    expect(row(v, 'main.lint').status).toBe('skip');
+    expect(viewAt(d.log, (e) => e.type === 'InstanceReady' && e.inst === 'main:design').steps.find((s) => s.key === 'main.design')?.status).toBe('start');
+    const failing = await drive(planOf([script('lint', 'check', go, go)], [['lint']]), { answer: (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'x' } : undefined) });
+    const f = viewOf(failing);
+    expect(row(f.run, 'main.lint').status).toBe('failed');
+    expect(f.lines.some((l) => l.verb === 'step' && l.key === 'main.lint' && l.fields?.[0] === 'failed')).toBe(true);
+  });
+
+  it('RV10: a gate whose answer sent the run back is rejected, with its decision, until it is reached again', async () => {
+    const d = await drive(reviewPlan());
+    const ask = openItem(viewOf(d).run, 'gate');
+    await d.run.answer({ item: ask.id, answer: 'needs-work', comment: 'Bigger buttons' });
+    await d.settle();
+    const back = viewAt(d.log, (e) => e.type === 'LoopWentBack');
+    expect(row(back, 'main.ok')).toMatchObject({ status: 'rejected', gate: { decision: 'needs-work', comment: 'Bigger buttons' } });
+    expect(row(back, 'main.ok').endedAt).toBeDefined();
+    const v = viewOf(d);
+    expect(row(v.run, 'main.ok')).toMatchObject({ status: 'start', waiting: true });
+    expect(row(v.run, 'main.ok').gate).toBeUndefined();
+    expect(v.lines.some((l) => l.verb === 'step' && l.key === 'main.ok' && l.fields?.[0] === 'rejected')).toBe(true);
+  });
+});
+
+describe('RV12 a loop that went back shows its tries on the step it went back to', () => {
+  it('RV12: tries {k, max, loop} on the target until it is done again; a reset clears them', async () => {
+    const d = await drive(reviewPlan());
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'More' });
+    await d.settle();
+    const back = viewAt(d.log, (e) => e.type === 'LoopWentBack');
+    expect(row(back, 'main.design').tries).toEqual({ k: 1, max: 2, loop: 'main.c1' });
+    expect(row(viewOf(d).run, 'main.design').tries).toBeUndefined();
+    const line = present(viewOf(d).lines.find((l) => l.verb === 'attempt'), 'the attempt line');
+    expect(line).toMatchObject({ key: 'main.design', fields: ['2', 'main.design', 'main.ok'] });
+  });
+});
+
+describe('RV13 a gate row carries its decision', () => {
+  it('RV13: decision and comment from the answer', async () => {
+    const d = await drive(reviewPlan());
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'approve', comment: 'Fine' });
+    await d.settle();
+    const v = viewOf(d);
+    expect(row(v.run, 'main.ok')).toMatchObject({ status: 'done', gate: { decision: 'approve', comment: 'Fine' } });
+    expect(v.lines.find((l) => l.verb === 'gate')).toMatchObject({ key: 'main.ok', fields: ['approve', 'Fine'], text: 'gate main.ok approve Fine' });
+  });
+});
+
+describe('RV15 items of a step run per item are rows of their own', () => {
+  it('RV15: <key>.<n> rows of kind item, named by their item, each with its own outputs', async () => {
+    const p = planOf([agent('write', { items: { list: '.work/runs/{run}/topics.md', max: 2, first: false } })], [['write']]);
+    const d = await drive(p, { answer: (i) => (i.kind === 'list' ? { kind: 'list', lines: ['- T1: Owls', `- ${'A very long topic about many things '.repeat(3)}`] } : undefined) });
+    const v = viewOf(d).run;
+    expect(row(v, 'main.write').outputs).toEqual(['.work/runs/r1/write.md']);
+    expect(row(v, 'main.write.1')).toMatchObject({ name: 'Write · T1: Owls', kind: 'item', depth: 1, status: 'done', outputs: ['.work/runs/r1/write-1.md'] });
+    expect(row(v, 'main.write.2').name).toHaveLength('Write · '.length + 60);
+    expect(v.lanes.map((l) => [l.key, l.title])).toEqual([
+      ['main.write.1', 'T1: Owls'],
+      ['main.write.2', 'A very long topic about many things A very long topic about many things A very long topic about many things'],
+    ]);
+  });
+});
+
+describe('RV17 a lane per try of a step that runs an agent or a script', () => {
+  it('RV17: who, state, tools, now, result, plan, tokens and context of an agent lane', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]));
+    const l = present(viewOf(d).run.lanes[0], 'a lane');
+    expect(l).toMatchObject({ id: 'e-main.design#1', key: 'main.design', kind: 'agent', who: 'a-design', state: 'done', tools: 1, now: 'Read brief.md', result: 'Done: wrote it.' });
+    expect(l.plan).toEqual([
+      { text: 'Read', state: 'done' },
+      { text: 'Write', state: 'running' },
+      { text: 'Check', state: 'pending' },
+    ]);
+    expect(l.tokens).toEqual({ input: 10, output: 5, cacheRead: 2, total: 17 });
+    expect(l.endedAt).toBeDefined();
+    const running = viewAt(d.log, (e) => e.type === 'EffectProgress' && e.progress.kind === 'tool');
+    expect(running.lanes[0]).toMatchObject({ state: 'running' });
+    expect(running.lanes[0]?.endedAt).toBeUndefined();
+  });
+
+  it('RV17: a loop back gives the step a new lane; a failed effect fails its lane', async () => {
+    const d = await drive(reviewPlan());
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'More' });
+    await d.settle();
+    expect(viewOf(d).run.lanes.map((l) => l.id)).toEqual(['e-main.design#1', 'e-main.design#2']);
+    const broke = await drive(planOf([agent('design')], [['design']]), { answer: (i) => (i.kind === 'turn' ? Promise.reject(new Error('The agent could not start.')) : undefined) });
+    expect(viewOf(broke).run.lanes[0]?.state).toBe('failed');
+  });
+});
+
+describe('RV18 the transcript', () => {
+  it('RV18: chunks of one message merge into one line; thoughts, tools and notices are lines of their own lane', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]));
+    const lines = viewOf(d).lines.filter((l) => l.lane !== undefined);
+    expect(lines.map((l) => [l.kind, l.text])).toEqual([
+      ['text', 'Reading the brief.'],
+      ['thought', 'Plan first.'],
+      ['tool', 'Read brief.md'],
+    ]);
+    expect(lines[2]).toMatchObject({ ok: true, tool: 'Read', act: 'read', paths: ['brief.md'] });
+    expect(viewOf(d).lines.at(-1)).toMatchObject({ kind: 'notice' });
+    expect(viewOf(d).lines.at(-1)?.text).toContain('the run is finished');
+  });
+
+  it('RV18: what the person sends is a you line in the lane of the agent it went to; words not taken are a notice', async () => {
+    let take = true;
+    const p = planOf([agent('design')], [['design']]);
+    const d = await drive(p, {
+      answer: async (i, ctx) => {
+        if (i.kind !== 'turn') return undefined;
+        ctx.onMessage(() => take);
+        ctx.progress({ kind: 'notice', text: 'Compacting.' });
+        await ctx.permission({ title: 'Bash: npm test', options: [{ id: 'allow', label: 'Allow' }] });
+        return undefined;
+      },
+    });
+    await d.run.message({ inst: 'main:design', text: 'Use tabs' });
+    take = false;
+    await expect(d.run.message({ inst: 'main:design', text: 'And spaces' })).rejects.toThrow();
+    const v = viewOf(d);
+    const lane = v.run.lanes[0]?.id;
+    expect(v.lines.find((l) => l.kind === 'you')).toMatchObject({ text: 'Use tabs', lane });
+    expect(v.lines.find((l) => l.kind === 'notice' && l.text.startsWith('Your words'))).toMatchObject({ lane });
+    expect(v.lines.find((l) => l.text === 'Compacting.')).toMatchObject({ kind: 'notice', lane });
+    expect(v.run.answersNow).toBe(true);
+    expect(v.run.lanes[0]?.state).toBe('waiting');
+  });
+
+  it('RV18: commits and merges are milestones; a merge that conflicts says so', async () => {
+    const p = planOf([agent('design', { worktree: true, commit: true })], [['design']]);
+    const d = await drive(p, { answer: (i) => (i.kind === 'integrate' ? { kind: 'integrate', ok: false, branch: 'b/x', files: ['src/a.ts'] } : undefined) });
+    const lines = viewOf(d).lines.filter((l) => l.verb === 'commit' || l.verb === 'integrate');
+    expect(lines.map((l) => [l.verb, l.ok])).toEqual([
+      ['commit', true],
+      ['integrate', false],
+    ]);
+    expect(lines[1]?.error).toContain('src/a.ts');
+    expect(viewOf(d).lines.some((l) => l.verb === 'halt')).toBe(true);
+  });
+});
+
+describe('RV19 a gate asks the person with its answers and what each does', () => {
+  it('RV19: labels, comments, consequences from the loop count, evidence files named apart, who asks', async () => {
+    const d = await drive(reviewPlan());
+    const first = openItem(viewOf(d).run, 'gate');
+    expect(first).toMatchObject({ kind: 'gate', key: 'main.ok', step: 'Review', asks: 'the lead', question: 'Ship it?' });
+    expect(first.show).toEqual([
+      { path: '.work/runs/r1/design.md', name: 'r1/design.md' },
+      { path: 'docs/a/design.md', name: 'a/design.md' },
+      { path: 'docs/b/design.md', name: 'b/design.md' },
+    ]);
+    expect(first.answers).toEqual([
+      { id: 'approve', label: 'Approve' },
+      { id: 'needs-work', label: 'Needs work', needsComment: true, consequence: 'Back to Design · try 1 of 2' },
+    ]);
+    await d.run.answer({ item: first.id, answer: 'needs-work', comment: 'a', by: 'ana' });
+    await d.settle();
+    const v = viewOf(d, 'ana').run;
+    expect(v.items.find((i) => i.id === first.id)?.answered).toMatchObject({ answer: 'needs-work', label: 'Needs work', comment: 'a', by: 'you' });
+    expect(viewOf(d, 'bo').run.items.find((i) => i.id === first.id)?.answered?.by).toBe('elsewhere');
+    const second = openItem(v, 'gate');
+    expect(second.answers[1]?.consequence).toBe('Back to Design · try 2 of 2');
+    await d.run.answer({ item: second.id, answer: 'needs-work', comment: 'b' });
+    await d.settle();
+    expect(openItem(viewOf(d).run, 'gate').answers[1]?.consequence).toBe('Back to Design · no tries left: the run halts');
+  });
+
+  it('RV19: a loop out of tries that jumps on says where; a halt route says the run halts; no ask leaves asks out', async () => {
+    const p = planOf([agent('design'), gate({ approve: go, 'needs-work': loop('design', 1, ['main.design'], 'build'), stop: { halt: true } }, { ask: ' ' }), agent('build')], [['design'], ['ok'], ['build']]);
+    const d = await drive(p);
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'x' });
+    await d.settle();
+    const it = openItem(viewOf(d).run, 'gate');
+    expect(it.asks).toBeUndefined();
+    expect(it.answers.map((a) => a.consequence)).toEqual([undefined, 'No tries left: on to Build', 'The run halts here']);
+    // out of tries, the loop jumps on: the gate is skipped, and the run goes on to Build
+    await d.run.answer({ item: it.id, answer: 'needs-work', comment: 'y' });
+    await d.settle();
+    const v = viewOf(d);
+    expect(row(v.run, 'main.ok').status).toBe('skip');
+    expect(row(v.run, 'main.build').status).toBe('done');
+    expect(v.lines.some((l) => l.verb === 'step' && l.key === 'main.ok' && l.fields?.[0] === 'skip')).toBe(true);
+  });
+});
+
+describe('RV20 an agent that asks gets a question item', () => {
+  it('RV20: its words as the question, its lane, one Send answer; the reply is recorded', async () => {
+    const d = await drive(planOf([askingAgent('design')], [['design']]), { answer: askOnce() });
+    const v = viewOf(d).run;
+    const q = openItem(v, 'question');
+    expect(q).toMatchObject({ asks: 'a-design', question: 'Which colour?', show: [{ path: '.work/runs/r1/design-q.md', name: 'design-q.md' }], lane: v.lanes[0]?.id, answers: [{ id: 'reply', label: 'Send', needsComment: true }] });
+    expect(row(v, 'main.design')).toMatchObject({ status: 'start', waiting: true });
+    expect(v.lanes[0]?.state).toBe('waiting');
+    await d.run.answer({ item: q.id, answer: 'Blue' });
+    await d.settle();
+    const after = viewOf(d).run;
+    expect(after.items[0]?.answered).toMatchObject({ answer: 'reply', label: 'Send', comment: 'Blue' });
+    expect(after.lanes).toHaveLength(1);
+  });
+});
+
+describe('RV21 a halt asks the person to Retry or Abandon', () => {
+  it('RV21: a loop out of tries halts; Retry gives it its tries again; the item answered by Retry', async () => {
+    const d = await drive(reviewPlan(1));
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'a' });
+    await d.settle();
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'b' });
+    await d.settle();
+    const halt = openItem(viewOf(d).run, 'halt');
+    expect(halt.answers[0]?.consequence).toBe('Back to Design · one more try');
+    expect(row(viewOf(d).run, 'main.ok').status).toBe('blocked');
+    await d.run.retry({ inst: present(haltInstOf(halt.id), 'inst') });
+    await d.settle();
+    const v = viewOf(d).run;
+    expect(v.items.find((i) => i.id === halt.id)?.answered).toMatchObject({ answer: 'retry' });
+    expect(row(v, 'main.ok').status).toBe('start');
+  });
+
+  it('RV21: a halt whose step a loop reset expires', () => {
+    const p = reviewPlan();
+    const log = logOf([
+      started(p),
+      { type: 'InstanceReady', inst: 'main:design', attempt: 1 },
+      { type: 'Halted', inst: 'main:design', why: 'No brief' },
+      { type: 'InstanceReady', inst: 'main:ok', attempt: 1 },
+      { type: 'AskedPerson', item: 'ask5', inst: 'main:ok', kind: 'gate', question: 'Ship it?', answers: ['approve', 'needs-work'], commentOn: [], show: [] },
+      { type: 'Answered', item: 'ask5', answer: 'needs-work' },
+      { type: 'LoopWentBack', loop: 'main|main.c1', count: 2, max: 2, from: 'main:ok', to: 'main:design', resets: ['main:design', 'main:ok'] },
+    ]);
+    const v = foldAll(log).view().run;
+    expect(v.items.find((i) => i.kind === 'halt')).toMatchObject({ expired: true });
+    expect(v.items.find((i) => i.kind === 'gate')?.answered?.by).toBe('elsewhere');
+    expect(row(v, 'main.design').tries).toEqual({ k: 2, max: 2, loop: 'main.c1' });
+  });
+});
+
+describe('RV22 a permission inside a turn is an item for the person', () => {
+  const asking =
+    (allow: { got?: string | undefined }): Answer =>
+    async (i, ctx) => {
+    if (i.kind !== 'turn') return undefined;
+    ctx.onMessage(() => true);
+    allow.got = await ctx.permission({ title: 'Bash: rm -rf dist', detail: 'rm -rf dist', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Deny' }] });
+    return undefined;
+  };
+
+  it('RV22: its options, the tool, its lane; the answer goes back and is recorded', async () => {
+    const got: { got?: string | undefined } = {};
+    const d = await drive(planOf([agent('design')], [['design']]), { answer: asking(got) });
+    const v = viewOf(d).run;
+    const it = openItem(v, 'permission');
+    expect(it).toMatchObject({ key: 'main.design', step: 'Design', asks: 'a-design', question: 'Allow Bash: rm -rf dist?', lane: v.lanes[0]?.id, tool: { title: 'Bash: rm -rf dist', detail: 'rm -rf dist' } });
+    expect(it.answers).toEqual([
+      { id: 'allow', label: 'Allow', kind: 'allow_once' },
+      { id: 'deny', label: 'Deny' },
+    ]);
+    expect(v.state).toBe('needs-you');
+    await d.run.answer({ item: it.id, answer: 'allow' });
+    await d.settle();
+    expect(got.got).toBe('allow');
+    expect(viewOf(d).run.items[0]?.answered).toMatchObject({ answer: 'allow', label: 'Allow' });
+  });
+
+  it('RV22: unanswered when its turn ends (here: Stop), it expires; the run is stopped, not waiting', async () => {
+    const d = await drive(planOf([agent('design')], [['design']]), { answer: asking({}) });
+    await d.run.stop();
+    const v = viewOf(d);
+    expect(v.run.items[0]).toMatchObject({ kind: 'permission', expired: true });
+    expect(v.run.state).toBe('stopped');
+    expect(v.run.open).toBe(0);
+    expect(v.run.answersNow).toBeUndefined();
+    expect(v.lines.at(-1)).toMatchObject({ kind: 'notice', text: 'The run was stopped.' });
+    await d.run.resume();
+    await d.settle();
+    const r = viewOf(d);
+    expect(r.lines.some((l) => l.text === 'The run goes on.')).toBe(true);
+    expect(r.run.items.filter((i) => !i.expired && !i.answered)).toHaveLength(1);
+  });
+});
+
+describe('RV23 items: open ones first, newest first', () => {
+  it('RV23: the open item comes before answered and expired ones, whatever their age', async () => {
+    const d = await drive(reviewPlan());
+    await d.run.answer({ item: openItem(viewOf(d).run, 'gate').id, answer: 'needs-work', comment: 'a' });
+    await d.settle();
+    const v = viewOf(d).run;
+    expect(v.items.map((i) => (i.answered ? 'answered' : 'open'))).toEqual(['open', 'answered']);
+    expect(v.open).toBe(1);
+  });
+});

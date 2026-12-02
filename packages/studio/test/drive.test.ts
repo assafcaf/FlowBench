@@ -375,4 +375,35 @@ describe('a run started in a terminal (flowbench run)', { timeout: 300_000 }, ()
     expect(readFileSync(join(runDirOf(ag.prompts[0]!.text)!, 'request.md'), 'utf8')).toContain('A note about coffee.');
     expect(ag.prompts[0]!.text).not.toMatch(/REPORT|fb\.sh|FlowBench/);
   });
+
+  it('an answer given in the app while the terminal waits is said at once; the terminal asks no more', async () => {
+    const first = fakeAgent();
+    const { runs, rid, folder } = await launch(first);
+    await until(async () => (await runs.view(rid)).run.items.some((i) => i.kind === 'gate' && !i.answered));
+    await runs.abandon(rid, 'done with it');
+    await runs.idle();
+
+    const { runInTerminal } = await import('../src/runs/terminal.js');
+    const root = join(TMP, `root${++n}`);
+    // the app: another process over the same records
+    const app = createRunManager({ root, readDirs: [folder], agent: () => ({ agent: agentOf('claude')! }), streams: new Set() });
+    app.init();
+    const ag = fakeAgent();
+    const out: string[] = [];
+    const asked: string[] = [];
+    const ask = async (p: string, signal?: AbortSignal): Promise<string | undefined> => {
+      asked.push(p);
+      const run = (await app.list()).find((r) => r.state === 'needs-you');
+      const v = run ? await app.refresh(run.rid) : undefined;
+      const gate = v?.items.find((i) => i.kind === 'gate' && !i.answered);
+      if (run && gate) await app.answer(run.rid, gate.id, 'approve');
+      // the person never types: only the answer elsewhere ends this question
+      return new Promise((done) => signal?.addEventListener('abort', () => done(undefined)));
+    };
+    const code = await runInTerminal({ root, repo: folder, command: 'mini', inputs: {}, words: 'A note about tea.', io: { out: (l) => out.push(l), ask }, connect: ag.connect, pollMs: 250 });
+    expect(code).toBe(0);
+    expect(asked).toEqual(['Pick 1-2: ']);
+    expect(out).toContain('· Answered in the app: Approve; the run goes on.');
+    expect(out.at(-1)).toMatch(/^Done/);
+  });
 });

@@ -2,7 +2,7 @@
  * The few git facts a run launch needs (design-2 §1.3, §1.4): is the folder a repo, which branch
  * is checked out, its HEAD, what is uncommitted; and the one commit a launch makes.
  */
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 
 export interface GitResult {
   code: number;
@@ -25,27 +25,69 @@ export interface GitInfo {
   dirty: string[];
 }
 
-export function gitInfo(dir: string): GitInfo {
-  if (git(dir, ['rev-parse', '--is-inside-work-tree']).stdout.trim() !== 'true') return { repo: false, dirty: [] };
-  const b = git(dir, ['symbolic-ref', '-q', '--short', 'HEAD']);
-  const h = git(dir, ['rev-parse', '-q', '--verify', 'HEAD']);
-  const prefix = git(dir, ['rev-parse', '--show-prefix']).stdout.trim();
-  const parts = git(dir, ['status', '--porcelain=v1', '-z', '--untracked-files=all']).stdout.split('\0');
+/** The two git calls `gitInfo` makes: where the folder is in its repo, then its status with the branch. */
+const INFO_ARGS = [
+  ['rev-parse', '--is-inside-work-tree', '--show-prefix'],
+  ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
+];
+
+/** The folder's git facts from those two calls' output (status v2: `# branch.*` headers, then entries). */
+function infoOf(where: GitResult, status: GitResult): GitInfo {
+  const [inside, prefix = ''] = where.stdout.split('\n').map((l) => l.trim());
+  if (where.code !== 0 || inside !== 'true') return { repo: false, dirty: [] };
+  let branch: string | undefined;
+  let head: string | undefined;
   const dirty: string[] = [];
+  const parts = status.stdout.split('\0');
   for (let i = 0; i < parts.length; i++) {
     const e = parts[i]!;
-    if (e.length < 4) continue;
-    if (e[0] === 'R' || e[0] === 'C') i++; // the next part is the old path
-    const p = e.slice(3);
+    if (!e) continue;
+    if (e.startsWith('# ')) {
+      const [, k, v = ''] = e.split(' ');
+      if (k === 'branch.oid' && /^[0-9a-f]{7,}$/.test(v)) head = v;
+      if (k === 'branch.head' && v !== '(detached)') branch = e.slice('# branch.head '.length);
+      continue;
+    }
+    // "1 XY … path", "2 XY … score path" + the old path next, "u XY … path", "? path"
+    const f = e.split(' ');
+    const p = e[0] === '1' ? f.slice(8).join(' ') : e[0] === '2' ? f.slice(9).join(' ') : e[0] === 'u' ? f.slice(10).join(' ') : e[0] === '?' ? e.slice(2) : '';
+    if (e[0] === '2') i++;
+    if (!p) continue;
     if (!prefix) dirty.push(p);
     else if (p.startsWith(prefix)) dirty.push(p.slice(prefix.length));
   }
-  return {
-    repo: true,
-    ...(b.code === 0 && b.stdout.trim() ? { branch: b.stdout.trim() } : {}),
-    ...(h.code === 0 && h.stdout.trim() ? { head: h.stdout.trim() } : {}),
-    dirty: dirty.sort(),
-  };
+  return { repo: true, ...(branch ? { branch } : {}), ...(head ? { head } : {}), dirty: dirty.sort() };
+}
+
+export function gitInfo(dir: string): GitInfo {
+  const where = git(dir, INFO_ARGS[0]!);
+  if (where.stdout.split('\n')[0]?.trim() !== 'true') return { repo: false, dirty: [] };
+  return infoOf(where, git(dir, INFO_ARGS[1]!));
+}
+
+/** `git` without blocking the server: for lists of folders that each ask git. */
+export function gitAsync(cwd: string, args: string[]): Promise<GitResult> {
+  return new Promise((resolve) => {
+    execFile('git', args, { cwd, encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      const code = err ? (typeof (err as { code?: unknown }).code === 'number' ? ((err as { code: number }).code) : 1) : 0;
+      resolve({ code, stdout: stdout ?? '', stderr: stderr || (err && !stdout ? err.message : '') });
+    });
+  });
+}
+
+/** `gitInfo` without blocking the server. */
+export async function gitInfoAsync(dir: string): Promise<GitInfo> {
+  const where = await gitAsync(dir, INFO_ARGS[0]!);
+  if (where.stdout.split('\n')[0]?.trim() !== 'true') return { repo: false, dirty: [] };
+  return infoOf(where, await gitAsync(dir, INFO_ARGS[1]!));
+}
+
+/** `defaultBranch` without blocking the server. */
+export async function defaultBranchAsync(dir: string): Promise<string | undefined> {
+  const o = await gitAsync(dir, ['symbolic-ref', '-q', 'refs/remotes/origin/HEAD']);
+  if (o.code === 0 && o.stdout.trim()) return o.stdout.trim().replace(/^refs\/remotes\/origin\//, '');
+  for (const b of ['main', 'master']) if ((await gitAsync(dir, ['show-ref', '--verify', '--quiet', `refs/heads/${b}`])).code === 0) return b;
+  return undefined;
 }
 
 /** `git add -A -- <paths>` then `git commit -m <message> -- <paths>`: nothing else is staged. */

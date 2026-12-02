@@ -100,11 +100,13 @@ export function count(n: number): string {
 export const tokensWord = (t: Tokens): string => `${count(t.input + (t.cacheWrite ?? 0))} tokens in · ${count(t.output)} out`;
 
 /** The breakdown, for a tooltip: what was new input, written, read from the cache. */
-export function tokensTitle(t: Tokens, costUsd?: number): string {
+export function tokensTitle(t: Tokens, costUsd?: number, run = false): string {
   const parts = [`${count(t.input)} new in`, `${count(t.output)} out`];
   if (t.cacheRead) parts.push(`${count(t.cacheRead)} read from cache`);
   if (t.cacheWrite) parts.push(`${count(t.cacheWrite)} written to cache`);
-  return `Tokens as the agent's harness reports them: ${parts.join(', ')}${costUsd !== undefined ? ` · about $${costUsd.toFixed(costUsd < 0.1 ? 3 : 2)}` : ''}`;
+  // a run's total keeps the tries a loop sent back; an agent's row shows its latest try
+  const whose = run ? "Every agent's turns in this run, earlier tries included" : "Tokens as the agent's harness reports them";
+  return `${whose}: ${parts.join(', ')}${costUsd !== undefined ? ` · about $${costUsd.toFixed(costUsd < 0.1 ? 3 : 2)}` : ''}`;
 }
 
 export const agoWord = (iso: string, now: number): string => `Last update ${duration(now - Date.parse(iso))} ago`;

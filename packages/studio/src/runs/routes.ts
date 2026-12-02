@@ -79,8 +79,8 @@ export async function runsRoute(
     }
     if (rest === '/folders' && method === 'GET') {
       await runs.settle();
-      const place = repos?.suggestedPlace();
-      json(res, 200, { ok: true, folders: runs.folders(project), ...(repos ? { canAdd: true } : {}), ...(place ? { place } : {}) });
+      const place = repos?.suggestedPlace(project);
+      json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos ? { canAdd: true } : {}), ...(place ? { place } : {}) });
       return true;
     }
     // Add a repo (repos.ts): the computer's own folder picker says where; the browser never does.

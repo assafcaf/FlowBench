@@ -127,17 +127,17 @@ export function createRepos(runs: RunManager, o: { pick?: PickFolder } = {}) {
   }
 
   /** Where a new repo goes by default: beside the newest repo in the list. */
-  function suggestedPlace(): string | undefined {
-    const fs = runs.folders();
-    const f = fs.find((x) => x.recent) ?? fs.at(-1);
-    return f ? dirname(f.path) : undefined;
+  function suggestedPlace(project?: string): string | undefined {
+    const { ordered, recent } = runs.paths(project);
+    const f = recent[0] ?? ordered.at(-1);
+    return f ? dirname(f) : undefined;
   }
 
   /** The parents the browser may name: beside a repo in the list, or a place picked this session. */
   function placeOk(p: string): boolean {
     const real = realPath(p);
     const eq = (a: string, b: string) => inside(a, b) && inside(b, a);
-    return [...places].some((x) => eq(x, real)) || runs.folders().some((f) => eq(dirname(f.path), real));
+    return [...places].some((x) => eq(x, real)) || runs.paths().ordered.some((f) => eq(dirname(f), real));
   }
 
   return {

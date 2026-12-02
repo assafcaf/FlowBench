@@ -1054,7 +1054,7 @@ function RunStatus({ run, now }: { run: RunView; now: number }) {
       <h2 className="x-name">{run.title ?? run.workflow}</h2>
       <p className="x-quiet">
         {`Started ${clock(run.startedAt, now)} · ${between(run.startedAt, runEnd(run), now)}`}
-        {run.tokens ? <span title={tokensTitle(run.tokens, run.costUsd)}>{` · ${tokensWord(run.tokens)}`}</span> : null}
+        {run.tokens ? <span title={tokensTitle(run.tokens, run.costUsd, true)}>{` · ${tokensWord(run.tokens)}`}</span> : null}
       </p>
       {run.files.length ? (
         <Section title="Files">

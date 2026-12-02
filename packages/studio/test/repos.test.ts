@@ -44,7 +44,7 @@ describe('add a repo from the Run dialog', { timeout: 60_000 }, () => {
     expect(await repos.addExisting()).toMatchObject({ ok: true, path: d, text: 'Added picked. It is not a git repository yet.' });
     expect(asked[0]).toMatch(/Choose a repository folder/);
     expect(runs.known(d)).toBe(d);
-    expect(runs.folders().find((f) => f.path === d)).toMatchObject({ added: true, git: { repo: false } });
+    expect((await runs.folders()).find((f) => f.path === d)).toMatchObject({ added: true, git: { repo: false } });
     expect(cfg.repos()).toEqual([d]);
     // a restart reads it back from config.json, with no env
     expect(mk().known(d)).toBe(d);

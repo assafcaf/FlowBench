@@ -684,13 +684,14 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     return halt(io, s.key, why, { inst: key });
   };
   let checked = 0;
-  /** The person's answers that changed nothing: the same question back, again and again, halts. */
+  /** The person's answers that changed nothing: the same question back (`cause`: what it is
+   *  about, its text unless given), again and again, halts. */
   let asked = '';
   let same = 0;
-  const ask = async (q: string): Promise<Outcome | undefined> => {
-    same = q === asked ? same + 1 : 0;
-    asked = q;
-    if (same >= SAME_ASKS - 1) return stop(`${who} asked the same thing ${SAME_ASKS} times; it stops here so it does not go round in circles`);
+  const ask = async (q: string, cause = q, why = `${who} asked the same thing ${SAME_ASKS} times`): Promise<Outcome | undefined> => {
+    same = cause === asked ? same + 1 : 0;
+    asked = cause;
+    if (same >= SAME_ASKS - 1) return stop(`${why}; it stops here so it does not go round in circles`);
     const a = await answer(q);
     if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
     say = a;
@@ -708,8 +709,9 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     // a try a loop sent back keeps what it wrote before when it finds nothing to change
     const missing = io.missing(key, outputs, loop !== undefined && !asksSomething(last));
     if (missing.length) {
-      const q = asksSomething(last) ? last : `${who} ended without writing ${missing.map((p) => p.split('/').pop()).join(', ')}.${last ? `\n\n${last}` : ''}`;
-      const o = await ask(q);
+      const names = missing.map((p) => p.split('/').pop()).join(', ');
+      // it asks: the question is the cause; it did not: what it left unwritten is, however it words the rest
+      const o = asksSomething(last) ? await ask(last) : await ask(`${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}`, `missing:${missing.join('\0')}`, `${who} ended ${SAME_ASKS} times without writing ${names}`);
       if (o) return o;
       continue;
     }

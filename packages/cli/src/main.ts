@@ -124,10 +124,10 @@ async function walkInTerminal(repo: string, command: string, words: string, io: 
       done(undefined);
     }),
   );
-  const ask = async (prompt: string): Promise<string | undefined> => {
-    if (closed) return undefined;
+  const ask = async (prompt: string, signal?: AbortSignal): Promise<string | undefined> => {
+    if (closed || signal?.aborted) return undefined;
     try {
-      return await Promise.race([rl.question(prompt), ended]);
+      return await Promise.race([signal ? rl.question(prompt, { signal }) : rl.question(prompt), ended]);
     } catch {
       return undefined;
     }

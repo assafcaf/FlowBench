@@ -296,7 +296,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
             ) : null}
             <span>Started {clock(run.startedAt, now)}</span>
             <span>{between(run.startedAt, runEnd(run), now)}</span>
-            {run.tokens ? <span title={tokensTitle(run.tokens, run.costUsd)}>{tokensWord(run.tokens)}</span> : null}
+            {run.tokens ? <span title={tokensTitle(run.tokens, run.costUsd, true)}>{tokensWord(run.tokens)}</span> : null}
             {live === 'lost' ? <span className="x-live">Reconnecting…</span> : run.state === 'running' && lastEvent ? <span className="x-live">{agoWord(lastEvent, now)}</span> : null}
           </span>
         }

@@ -196,4 +196,26 @@ describe('the web door (DOOR1–DOOR4)', () => {
     expect((await fetch(`${f.url}/__flowbench/gateway/v1/me`, { headers: web })).status).toBe(503);
     expect((await fetch(`${f.url}/__flowbench/gateway/v1/me`, { headers: web })).status).toBe(200);
   });
+
+  it('DOOR4: a body that is not bytes cuts the browser’s answer', async () => {
+    const signIn = (url: string): Promise<Response> | undefined => (url.endsWith('/v1/sign-in') ? Promise.resolve(Response.json({ session: 's1', person: 'ana', expiresAt: AT })) : undefined);
+    const text = await door('http://gw', {
+      fetch: (url) =>
+        signIn(url) ??
+        Promise.resolve(
+          new Response(
+            new ReadableStream<unknown>({
+              start(c) {
+                c.enqueue('not bytes');
+                c.close();
+              },
+            }) as ReadableStream<Uint8Array>,
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          ),
+        ),
+    });
+    // the head may not have left yet: either the answer or its body fails
+    await expect(fetch(`${text.url}/__flowbench/gateway/v1/runs/r/stream`, { headers: web }).then((s) => s.text())).rejects.toThrow();
+    expect(text.reports).toHaveLength(1);
+  });
 });

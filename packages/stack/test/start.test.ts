@@ -1,0 +1,107 @@
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { engineStart, readRepos } from '../src/start.js';
+import { sessionKeeper } from '../src/door.js';
+
+const AT = '2026-12-02T10:00:00.000Z';
+const TMP = mkdtempSync(join(tmpdir(), 'fb-start-'));
+afterAll(() => {
+  rmSync(TMP, { recursive: true, force: true });
+});
+
+const git = (dir: string, ...args: string[]): string => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+
+function repo(name: string): { dir: string; head: string } {
+  const dir = join(TMP, name);
+  execFileSync('git', ['init', '-q', dir]);
+  writeFileSync(join(dir, 'a.txt'), 'a\n');
+  git(dir, 'add', '.');
+  git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one');
+  return { dir, head: git(dir, 'rev-parse', 'HEAD') };
+}
+
+interface Call {
+  url: string;
+  headers: Record<string, string>;
+  body: unknown;
+}
+
+/** A Gateway as a fetch: sign-in gives s1, s2…; starts answer what `starts` says, in order. */
+function gateway(starts: Array<{ status: number; json: unknown }>) {
+  const calls: Call[] = [];
+  let n = 0;
+  const fetch = (url: string, init: RequestInit): Promise<Response> => {
+    const body: unknown = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
+    calls.push({ url, headers: init.headers as Record<string, string>, body });
+    if (url.endsWith('/v1/sign-in')) {
+      n++;
+      return Promise.resolve(Response.json({ session: `s${String(n)}`, person: 'ana', expiresAt: AT }));
+    }
+    const a = starts.shift() ?? { status: 500, json: { code: 'unavailable', message: 'no more', retryable: true } };
+    return Promise.resolve(Response.json(a.json, { status: a.status }));
+  };
+  return { fetch, calls };
+}
+
+const spec = (dir: string) => ({ dir, project: 'p1', version: 3, inputs: { request: 'tea' }, params: { lang: 'ts' } });
+
+describe('FLOWBENCH_ENGINE_REPOS (readRepos)', () => {
+  it('reads names to paths; nothing set is no repositories', () => {
+    expect(readRepos(undefined)).toEqual({});
+    expect(readRepos('  ')).toEqual({});
+    expect(readRepos('{"shop":"/r/shop"}')).toEqual({ shop: '/r/shop' });
+  });
+
+  it('says what is wrong with it', () => {
+    expect(() => readRepos('{shop')).toThrow(/not JSON/);
+    expect(() => readRepos('["/r"]')).toThrow(/object of repository names/);
+    expect(() => readRepos('null')).toThrow(/object of repository names/);
+    expect(() => readRepos('{"shop":3}')).toThrow(/path of shop is not text/);
+  });
+});
+
+describe('starting a run through the Gateway (engineStart)', () => {
+  it('START1–3: names the repository as the engine knows it, its commit as base, a new run branch', async () => {
+    const { dir, head } = repo('shop');
+    const link = join(TMP, 'shop-link');
+    symlinkSync(dir, link);
+    const g = gateway([{ status: 200, json: { runId: 'run-1', seq: 1 } }]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    const start = engineStart({ gateway: 'http://gw', keeper, repos: { other: TMP, shop: link }, random: () => 'abcdef012345', key: () => 'k1', fetch: g.fetch });
+    expect(await start(spec(dir))).toBe('run-1');
+    const call = g.calls.find((c) => c.url === 'http://gw/v1/runs');
+    expect(call?.body).toEqual({ project: 'p1', version: 3, place: { repo: 'shop', base: head, branch: 'flowbench/run-abcdef012345' }, inputs: { request: 'tea' }, params: { lang: 'ts' } });
+    expect(call?.headers).toMatchObject({ authorization: 'Bearer s1', 'idempotency-key': 'k1' });
+  });
+
+  it('a session the Gateway forgot: signs in again once and sends the same start', async () => {
+    const { dir } = repo('forgot');
+    const g = gateway([
+      { status: 401, json: { code: 'refused', message: 'Sign in again: no such session.', retryable: false } },
+      { status: 200, json: { runId: 'run-2', seq: 1 } },
+    ]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    const start = engineStart({ gateway: 'http://gw', keeper, repos: { forgot: dir }, random: () => '0'.repeat(12), key: () => 'k2', fetch: g.fetch });
+    expect(await start(spec(dir))).toBe('run-2');
+    const runs = g.calls.filter((c) => c.url === 'http://gw/v1/runs');
+    expect(runs.map((c) => [c.headers['authorization'], c.headers['idempotency-key']])).toEqual([
+      ['Bearer s1', 'k2'],
+      ['Bearer s2', 'k2'],
+    ]);
+  });
+
+  it('a refusal is thrown in the Gateway’s words; a folder the engine does not know, or without a commit, says so', async () => {
+    const { dir } = repo('refused');
+    const g = gateway([{ status: 409, json: { code: 'conflict', message: 'That version is not runnable.', retryable: false } }]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    const empty = join(TMP, 'empty');
+    execFileSync('git', ['init', '-q', empty]);
+    const start = engineStart({ gateway: 'http://gw', keeper, repos: { refused: dir, empty, gone: join(TMP, 'nowhere') }, random: () => '1'.repeat(12), key: () => 'k3', fetch: g.fetch });
+    await expect(start(spec(dir))).rejects.toThrow('That version is not runnable.');
+    await expect(start(spec(join(TMP, 'unknown')))).rejects.toThrow(/does not know .*FLOWBENCH_ENGINE_REPOS/);
+    await expect(start(spec(empty))).rejects.toThrow(/has no commit to start from/);
+  });
+});

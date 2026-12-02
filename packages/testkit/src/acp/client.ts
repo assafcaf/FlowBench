@@ -17,6 +17,8 @@ export const MOCK_AGENT = fileURLToPath(new URL('./mock-agent.mjs', import.meta.
 export interface MockTurn {
   say?: string;
   write?: 'outputs' | false | Array<{ path: string; text?: string }>;
+  /** What `write: "outputs"` puts in each file. */
+  text?: string;
   ask?: string;
   stop?: 'end_turn' | 'max_tokens' | 'max_turn_requests' | 'refusal' | 'cancelled';
   usage?: { inputTokens: number; outputTokens: number; cachedReadTokens?: number; cachedWriteTokens?: number };
@@ -31,7 +33,8 @@ export interface MockTurn {
 
 export interface MockScript {
   record?: string;
-  rules?: Array<{ match: string; turns: MockTurn[] }>;
+  /** `times`: how many sessions the rule may serve, counted across agent processes; then later rules match. */
+  rules?: Array<{ match: string; times?: number; turns: MockTurn[] }>;
   default?: MockTurn[];
 }
 

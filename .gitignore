@@ -12,3 +12,5 @@ test-results/
 .flowbench/config.json
 .flowbench/runs/
 .flowbench/catalog.json
+.flowbench/.ui-tests
+tests/ui/screenshots/

@@ -57,6 +57,40 @@ describe('mock ACP agent', () => {
     b.c.close();
   });
 
+  it('writes the text a turn gives in every output', async () => {
+    const { c, cwd, prompt } = await session({ default: [{ write: 'outputs', text: 'One. Two. Three.\n' }] });
+    await prompt(BRIEF);
+    expect(readFileSync(join(cwd, '.work/runs/r1/note.md'), 'utf8')).toBe('One. Two. Three.\n');
+    c.close();
+  });
+
+  it('serves a rule with `times` to that many sessions, then the next rule (across processes)', async () => {
+    const script = { rules: [{ match: 'Write the note', times: 1, turns: [{ stop: 'refusal' as const, write: false as const }] }, { match: 'Write the note', turns: [{ stop: 'max_tokens' as const, write: false as const }] }] };
+    const a = await session(script);
+    expect((await a.prompt(BRIEF)).stopReason).toBe('refusal');
+    expect((await a.prompt('again')).stopReason).toBe('refusal'); // the session keeps its rule
+    a.c.close();
+    // a new process, sharing the record: the first rule is used up
+    const b = mockLaunch(a.s.path);
+    const c = connect(b, a.cwd);
+    await c.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    const { sessionId } = await c.request<{ sessionId: string }>('session/new', { cwd: a.cwd, mcpServers: [] });
+    expect((await c.request<{ stopReason: string }>('session/prompt', { sessionId, prompt: [{ type: 'text', text: BRIEF }] })).stopReason).toBe('max_tokens');
+    c.close();
+  });
+
+  it('resumes a session in a new process where the last one left it, as a real agent does', async () => {
+    const { c, s, cwd, prompt, sessionId } = await session({ default: [{ ask: 'Apple or pear?' }, { write: 'outputs', text: 'Pear.\n' }] });
+    await prompt(BRIEF);
+    c.close();
+    const d = connect(mockLaunch(s.path), cwd);
+    await d.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await d.request('session/load', { sessionId, cwd, mcpServers: [] });
+    await d.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Pear.' }] });
+    expect(readFileSync(join(cwd, '.work/runs/r1/note.md'), 'utf8')).toBe('Pear.\n');
+    d.close();
+  });
+
   it('hangs until cancelled, then answers cancelled', async () => {
     // the tool call is sent just before the turn starts to hang: cancel on that signal, not after a delay
     const { c, prompt, sessionId } = await session({ default: [{ tool: 'Read', hang: true }] });

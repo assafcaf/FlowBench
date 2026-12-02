@@ -10,7 +10,6 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createWriteStream, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { z } from 'zod';
 import { asError, unlessAbsent } from './fail.js';
@@ -28,7 +27,7 @@ export const SIGNALLED_CODE = 1;
 export const PASSED_ENV = ['PATH', 'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'PATHEXT', 'WINDIR', 'TERM'] as const;
 
 /** The bash script that hands a script its arguments through the environment (see exactCommand). */
-export const EXACT_ARGS_SH = fileURLToPath(new URL('./exact-args.sh', import.meta.url));
+export const EXACT_ARGS_SH = join(import.meta.dirname, 'exact-args.sh');
 
 /**
  * The command and environment with which a script gets its arguments exactly as given (W17).

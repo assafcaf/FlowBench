@@ -114,6 +114,8 @@ export interface DriveIO {
   notice(text: string): void;
   /** The branch an instance worked on (its worktree's, else the log's). */
   branchOf(key: string): string | undefined;
+  /** The run checkout as the run ends: commits on its branch since the run began, files left uncommitted. */
+  workState(): { commits?: number; dirty: number };
   /** Record the branch an instance worked on. */
   setBranch(key: string, branch: string): void;
   /** The run folder, as an agent reaches it (absolute in the app): `.work/runs/<run>` in a brief becomes this. */
@@ -391,7 +393,16 @@ async function runStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanStep, retry
       if (has(st, s.key) === 'skip') return DONE;
       if (has(st, s.key) !== 'done') await step(io, s.key, 'done');
       if (wf.id === io.workflow) {
-        const br = st.branch ? ` Its work is on the branch ${st.branch}.` : '';
+        // what the repository really holds now, never a guess
+        const w = io.workState();
+        const left = w.dirty ? `${w.dirty} changed file${w.dirty === 1 ? ' is' : 's are'} left uncommitted in the run's checkout` : '';
+        const br = !st.branch
+          ? left ? ` ${left}.` : ''
+          : w.commits
+            ? ` Its work is on the branch ${st.branch} (${w.commits} commit${w.commits === 1 ? '' : 's'})${left ? `; ${left}` : ''}.`
+            : w.commits === 0
+              ? ` Nothing was committed on the branch ${st.branch}${left ? `; ${left}` : ''}.`
+              : ` Its branch is ${st.branch}${left ? `; ${left}` : ''}.`;
         io.notice(`${s.name}: the run is finished (${s.result}).${br}${s.deliver ? ` The workflow asks: "${s.deliver}" Publishing it is yours, with whatever tool your repository uses.` : ''}`);
       }
       return { k: 'end', result: s.result };

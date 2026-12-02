@@ -11,6 +11,7 @@ import { MiniGraph } from '../home/MiniGraph';
 import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { useVersions, versionOf } from '../store/versions';
+import { projectScope } from '../store/route';
 import type { Lane, RunView, StepRow } from './api';
 import { askTime, asksYou, badgeOf, blockLanes, blockOfKey, blockStates, blockTime, stepTime, blockWord, progressWord, pulseOf, workflowOf, type BlockRun, type BlockState, type RowWithOutputs, type RunWithVersion } from './graph';
 import { BLOCK_STATE, stepWord, triesWord } from './words';
@@ -143,7 +144,8 @@ function phaseSum(p: Phase, wf: Workflow, states: Map<Slug, BlockRun>): string {
  */
 export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: number; onFile: (path: string) => void }) {
   const versions = useVersions();
-  const kept = run.version !== undefined ? versionOf(versions, run.version) : undefined;
+  // the versions kept here are the open project's: another project's vN is another workflow
+  const kept = run.version !== undefined && run.project && run.project === projectScope() ? versionOf(versions, run.version) : undefined;
   const doc = kept?.doc;
   const wf = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const states = useMemo(() => (doc && wf ? blockStates(doc, wf.id, run) : undefined), [doc, wf, run]);
@@ -175,7 +177,7 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   if (!doc || !wf || !states) {
     return (
       <div className="fb-rgraph is-list">
-        {run.version !== undefined ? <p className="x-quiet x-note">{`v${run.version} is no longer kept here, so its steps show as a list.`}</p> : null}
+        <p className="x-quiet x-note">This run's workflow can't be read here, so its steps show as a list.</p>
         <Steps steps={run.steps} now={now} />
       </div>
     );

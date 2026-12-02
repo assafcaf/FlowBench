@@ -555,6 +555,9 @@ describe('runs walked by the engine', () => {
     expect(v.items.find((i) => i.id === gate.id)!.answered).toMatchObject({ answer: 'reject', comment: 'More contrast', by: 'you' });
     gate = v.items.find((i) => isOpen(i))!;
     expect(gate).toMatchObject({ kind: 'gate', key: 'main.approve' });
+    // the designer's row counts both its tries, as the run's total does
+    expect(v.lanes.find((l) => l.key === 'main.design')!.tokens!.total).toBe(2340);
+    expect(v.tokens!.total).toBe(2340);
     await s.runs.answer(s.rid, gate.id, 'approve');
     await s.runs.idle();
     v = (await s.runs.view(s.rid)).run;

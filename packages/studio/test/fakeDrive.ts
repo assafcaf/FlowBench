@@ -44,6 +44,8 @@ export interface FakeOptions {
   missing?: (key: string, paths: string[], f: FakeDrive, kept?: boolean) => string[];
   /** The branch integrate fails on (default: none). */
   integrate?: (branches: string[]) => string | undefined;
+  /** The run checkout as the run ends (commits since it began, files left uncommitted). */
+  work?: { commits?: number; dirty: number };
   /** State the run already has (a resume). */
   state?: Partial<FbState>;
 }
@@ -188,6 +190,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     halted: (key, why) => void f.halts.push({ key, ...(why.loop ? { loop: why.loop.key } : {}), ...(why.inst ? { inst: why.inst } : {}), ...(why.redo ? { redo: why.redo } : {}) }),
     notice: (t) => void f.notices.push(t),
     branchOf: (key) => branches.get(key),
+    workState: () => o.work ?? { dirty: 0 },
     setBranch: (key, b) => void branches.set(key, b),
     runFiles: `/repo/.work/runs/${RUN}`,
     begin: (key) => void f.begun.push(key),

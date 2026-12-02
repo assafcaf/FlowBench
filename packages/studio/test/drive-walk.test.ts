@@ -47,6 +47,20 @@ describe('engine walk (in-memory fb.sh)', () => {
     expect(f.notices.at(-1)).toMatch(/the run is finished \(success\)/);
   });
 
+  it('the end says what the repository really holds: commits on the run branch, or nothing committed', async () => {
+    const end = async (work: { commits?: number; dirty: number }) => {
+      const f = make({ state: { branch: 'flowbench/r1' } as never, work });
+      await drive(f.io);
+      f.answerGate('ship.approve-spec', 'approve');
+      await drive(f.io);
+      f.answerGate('ship.approve-change', 'approve');
+      await drive(f.io);
+      return f.notices.at(-1)!;
+    };
+    expect(await end({ commits: 3, dirty: 0 })).toMatch(/Its work is on the branch flowbench\/r1 \(3 commits\)\. /);
+    expect(await end({ commits: 0, dirty: 2 })).toMatch(/Nothing was committed on the branch flowbench\/r1; 2 changed files are left uncommitted in the run's checkout\. /);
+  });
+
   it('an agent is sent the workflow\'s words only: its brief, never the engine\'s protocol', async () => {
     const f = make();
     await drive(f.io);

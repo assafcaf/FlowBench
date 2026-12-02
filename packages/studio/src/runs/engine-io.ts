@@ -13,7 +13,7 @@ import { isOpen, itemId, sortItems } from './derive.js';
 import type { AgentCall, AgentEnd, DriveIO } from './drive.js';
 import { parseState, readDisk, runDirOf, type FbOptions } from './fb.js';
 import { dirOf, fbAt } from './files.js';
-import { git } from './git.js';
+import { git, gitInfo } from './git.js';
 import { renderProtocol } from './protocol.js';
 import { STATE_VERBS } from './state.js';
 import type { Live, RunCtx } from './records.js';
@@ -227,6 +227,18 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
       save(x);
     },
     notice: (text) => line(rid, { kind: 'notice', text }),
+    workState: () => {
+      const x = rec(rid);
+      const dir = dirOf(x);
+      if (!existsSync(dir)) return { dirty: 0 };
+      const dirty = gitInfo(dir).dirty.length;
+      // the branch's first reflog entry is where the run began
+      const b = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+      const from = b && b !== 'HEAD' ? git(dir, ['reflog', 'show', '--format=%H', b, '--']).stdout.trim().split('\n').filter(Boolean).at(-1) : undefined;
+      if (!from) return { dirty };
+      const n = Number(git(dir, ['rev-list', '--count', `${from}..HEAD`]).stdout.trim());
+      return Number.isFinite(n) ? { commits: n, dirty } : { dirty };
+    },
     branchOf: (key) => rec(rid).engine?.agents[key]?.branch ?? branchInLog(readDisk(r.folder, r.runId).log, key),
     setBranch: (key, branch) => {
       const x = rec(rid);

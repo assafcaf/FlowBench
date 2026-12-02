@@ -6,8 +6,9 @@
  */
 import type { RunPlanContract } from '@flowbench/contracts';
 import { rng, type Rng } from '../rng.js';
-import { CALM, MemLog, World, settle as settleRun, type LogEvent, type MakeRun, type EngineRun, type Trouble } from './world.js';
+import { CALM, MemLog, World, settle as settleRun, watchOf, type LogEvent, type MakeRun, type EngineRun, type Trouble } from './world.js';
 import { pinFor } from './pin.js';
+import { inside, parseInstId } from '../oracle/ids.js';
 
 export interface PersonPolicy {
   /** Pick a gate's answer (default: a random one, approve twice as often). */
@@ -98,6 +99,15 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
         for (const [k, it] of items) if (it.inst === e.inst) items.delete(k);
         halted.delete(e.inst);
         break;
+      case 'Cancelled': {
+        // join: first stops it and everything inside it: nothing there waits on the person any more
+        const p = parseInstId(e.inst);
+        const opened = p ? `${p.scope}/${p.step}${p.n !== undefined ? `#${String(p.n)}` : ''}` : e.inst;
+        const gone = (x: string) => x === e.inst || inside(x, opened);
+        for (const [k, it] of items) if (gone(it.inst)) items.delete(k);
+        for (const h of [...halted]) if (gone(h)) halted.delete(h);
+        break;
+      }
       case 'LoopWentBack':
         for (const r of [...e.resets, e.to]) {
           halted.delete(r);
@@ -126,6 +136,10 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
       case 'EffectRequested':
       case 'Messaged':
       case 'MessageNotTaken':
+      case 'EffectStarted':
+      case 'InstanceCarried':
+      case 'MessageDelivered':
+      case 'MessageDropped':
       case 'Jumped':
         break;
     }
@@ -138,6 +152,7 @@ export async function drive(o: DriveOptions): Promise<DriveResult> {
   const runId = o.runId ?? `run-${o.seed}`;
   const log = new MemLog();
   const world = new World(rng(o.seed * 7919 + 1), o.trouble ?? CALM, o.items, o.override);
+  world.watch = watchOf(o.plan);
   let clock = Date.parse('2026-12-02T09:00:00Z');
   const now = () => new Date((clock += 1000)).toISOString();
   const chaos = o.chaos === true ? { stop: 0.02, crash: 0.02 } : o.chaos || { stop: 0, crash: 0 };

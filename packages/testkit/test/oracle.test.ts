@@ -96,6 +96,7 @@ const log = (bodies: B[]) => bodies.map((b, i) => ({ ...b, seq: i + 1, at: new D
 
 const turn = (id: string, inst: string, agent: string, step: string, extra: Record<string, unknown> = {}): B[] => [
   { type: 'EffectRequested', id, inst, input: { kind: 'turn', inst, agent, step, fresh: true, prompt: brief(step), outputs: [], ...extra } },
+  { type: 'EffectStarted', id },
   { type: 'EffectDone', id, result: { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} } },
 ];
 
@@ -117,11 +118,14 @@ function clean(): B[] {
     { type: 'SlotTaken', inst: 'main:many#2', group: 'main:many' },
     { type: 'WaitingForSlot', inst: 'main:many#3', group: 'main:many', max: 2 },
     { type: 'EffectRequested', id: 'e3', inst: 'main:many#1', input: { kind: 'turn', inst: 'main:many#1', agent: 'doer', step: 'many', fresh: true, prompt: brief('many').replaceAll('{item}', '1'), outputs: [] } },
+    { type: 'EffectStarted', id: 'e3' },
     { type: 'EffectRequested', id: 'e4', inst: 'main:many#2', input: { kind: 'turn', inst: 'main:many#2', agent: 'doer', step: 'many', fresh: true, prompt: brief('many').replaceAll('{item}', '2'), outputs: [] } },
+    { type: 'EffectStarted', id: 'e4' },
     { type: 'EffectDone', id: 'e3', result: { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} } },
     { type: 'InstanceDone', inst: 'main:many#1' },
     { type: 'SlotTaken', inst: 'main:many#3', group: 'main:many' },
     { type: 'EffectRequested', id: 'e5', inst: 'main:many#3', input: { kind: 'turn', inst: 'main:many#3', agent: 'doer', step: 'many', fresh: true, prompt: brief('many').replaceAll('{item}', '3'), outputs: [] } },
+    { type: 'EffectStarted', id: 'e5' },
     { type: 'EffectDone', id: 'e4', result: { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} } },
     { type: 'InstanceDone', inst: 'main:many#2' },
     { type: 'EffectDone', id: 'e5', result: { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} } },
@@ -251,6 +255,20 @@ describe('oracle', () => {
       const not: B = { type: 'MessageNotTaken', inst: 'main:write', why: 'Its turn ended as they arrived.' };
       return [...b.slice(0, i + 1), { type: 'Messaged', inst: 'main:write', text: 'Also the footer.' }, not, not, ...b.slice(i + 1)];
     }],
+    ['a turn answered that was never recorded as started', 'exactly-once', (b) => b.filter((x) => !(x.type === 'EffectStarted' && x.id === 'e1'))],
+    ['a list recorded as started (only turns and scripts are)', 'honest-status', (b) => {
+      const i = at(b, (x) => x.id === 'e2' && x.type === 'EffectRequested');
+      return [...b.slice(0, i + 1), { type: 'EffectStarted', id: 'e2' }, ...b.slice(i + 1)];
+    }],
+    ['a step cancelled where no join: first applies', 'no-invention', (b) => {
+      const i = at(b, (x) => x.id === 'e1' && x.type === 'EffectStarted');
+      return [...b.slice(0, i + 1), { type: 'Cancelled', inst: 'main:write', why: 'Another was done first.' }, ...b.slice(i + 1)];
+    }],
+    ['a step carried that the start did not name', 'fidelity', (b) => [...b.slice(0, 2), { type: 'InstanceCarried', inst: 'main:write', run: 'r0', commit: 'a'.repeat(40) }, ...b.slice(2)]],
+    ['a note reported delivered that no worker delivered', 'honest-status', (b) => {
+      const i = at(b, (x) => x.id === 'e1' && x.type === 'EffectDone');
+      return [...b.slice(0, i + 1), { type: 'MessageDelivered', inst: 'main:write', to: 'main:ok', file: 'note.md', hash: 'h1' }, ...b.slice(i + 1)];
+    }],
     ['done from pending (a step that never started)', 'honest-status', (b) => [...b.slice(0, 3), { type: 'InstanceDone', inst: 'main:ok' }, ...b.slice(3)]],
     ['Retry on a step that is not halted', 'honest-status', (b) => [...b.slice(0, 5), { type: 'RetryPressed', inst: 'main:write' }, ...b.slice(5)]],
     ['an answer to something nobody asked', 'honest-status', (b) => [...b.slice(0, 5), { type: 'Answered', item: 'nope', answer: 'yes' }, ...b.slice(5)]],
@@ -287,12 +305,28 @@ describe('oracle', () => {
     expect(r.violations.filter((v) => v.invariant === 'generic')).toEqual([]);
   });
 
-  it('gives the same outcome for a run and its crashed-and-resumed twin', () => {
+  const e1b: B[] = [
+    { type: 'EffectRequested', id: 'e1b', inst: 'main:write', input: { kind: 'turn', inst: 'main:write', agent: 'writer', step: 'write', fresh: true, prompt: brief('write'), outputs: [] } },
+    { type: 'EffectStarted', id: 'e1b' },
+    { type: 'EffectDone', id: 'e1b', result: { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} } },
+  ];
+
+  it('gives the same outcome for a run and its crashed-and-resumed twin (a turn not yet started is simply asked again)', () => {
     const plain = clean();
-    const i = at(plain, (x) => x.id === 'e1' && x.type === 'EffectDone');
-    const crashed: B[] = [...plain.slice(0, i), { type: 'Resumed' }, { type: 'EffectRequested', id: 'e1b', inst: 'main:write', input: { kind: 'turn', inst: 'main:write', agent: 'writer', step: 'write', fresh: true, prompt: brief('write'), outputs: [] } }, { type: 'EffectDone', id: 'e1b', result: { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} } }, ...plain.slice(i + 1)];
+    const i = at(plain, (x) => x.id === 'e1' && x.type === 'EffectStarted');
+    const crashed: B[] = [...plain.slice(0, i), { type: 'Resumed', crash: true }, ...e1b, ...plain.slice(i + 2)];
     expect(check(crashed).violations, explain(check(crashed).violations)).toEqual([]);
     expect(outcomeOf(log(crashed))).toEqual(outcomeOf(log(plain)));
+  });
+
+  it('a turn that had started when the engine went down halts; only Retry runs it again (D6)', () => {
+    const plain = clean();
+    const i = at(plain, (x) => x.id === 'e1' && x.type === 'EffectDone');
+    const halted: B[] = [...plain.slice(0, i), { type: 'Resumed', crash: true }, { type: 'Halted', inst: 'main:write', why: 'It may have done part of its work when the engine went down.' }, { type: 'RetryPressed', inst: 'main:write' }, ...e1b, ...plain.slice(i + 1)];
+    expect(check(halted).violations, explain(check(halted).violations)).toEqual([]);
+    expect(outcomeOf(log(halted))).toEqual(outcomeOf(log(plain)));
+    const redone: B[] = [...plain.slice(0, i), { type: 'Resumed', crash: true }, ...e1b, ...plain.slice(i + 1)];
+    expect(check(redone).violations.map((v) => v.invariant)).toContain('no-invention');
   });
 
   it('counts a Retry on an exhausted loop as one more try, not a broken budget', () => {

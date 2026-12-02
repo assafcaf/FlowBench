@@ -67,7 +67,7 @@ Each is kept working through studio until its service lands, or is named here as
 The Registry, the engine and the Gateway in one process, and the web app's dev server beside them.
 It reads the services' own variables (`FLOWBENCH_ENGINE_*`, `FLOWBENCH_GATEWAY_*`,
 `FLOWBENCH_REGISTRY_*`), plus `FLOWBENCH_WEB_PORT` (0: a free port) and `FLOWBENCH_PERSON`
-(default `me`). It opens the Compiler on this repository's kit for the Registry (a caller may pass other `definitions`), and the Gateway serves the Registry at `/v1/registry`.
+(default `me`); `FLOWBENCH_WEB_WAIT_MS` (default 120 s) bounds the wait for the web server, and each stack keeps its own Vite cache. It opens the Compiler on this repository's kit for the Registry (a caller may pass other `definitions`), and the Gateway serves the Registry at `/v1/registry`.
 
 | # | Rule | Tests |
 |---|---|---|

@@ -83,7 +83,7 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     await expect(startApp({ ...env, FLOWBENCH_ENGINE_AGENT: '{' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_ENGINE_AGENT/);
     await expect(startApp({ ...env, FLOWBENCH_GATEWAY_SESSION_MS: '1' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_GATEWAY_SESSION_MS/);
     await expect(startApp({ ...env, FLOWBENCH_REGISTRY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_REGISTRY_DATA_DIR/);
-    await expect(startApp(env, { definitions, webDir: join(TMP, 'no-web'), webWaitMs: 500, report: () => undefined })).rejects.toThrow(/did not answer/);
+    await expect(startApp({ ...env, FLOWBENCH_WEB_WAIT_MS: '500' }, { definitions, webDir: join(TMP, 'no-web'), report: () => undefined })).rejects.toThrow(/did not answer/);
   });
 
   it('APP3: one service that fails to stop is reported, and the others still stop; reports go to stderr by default', async () => {

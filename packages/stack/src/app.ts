@@ -33,8 +33,6 @@ export interface AppDeps {
   webDir?: string;
   /** Lines the services log, and failures; default stderr. */
   report?: (what: string, error?: unknown) => void;
-  /** How long to wait for the web server to answer; default 60 s. */
-  webWaitMs?: number;
 }
 
 export interface RunningApp {
@@ -46,7 +44,8 @@ export interface RunningApp {
 
 /** APP1: the variables startApp reads itself; the rest are the services' own. */
 const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
-const WEB_WAIT_MS = 60_000;
+/** How long the web dev server may take to answer; `FLOWBENCH_WEB_WAIT_MS` changes it. */
+const WEB_WAIT_MS = 120_000;
 /** This repository: packages/stack/src → its root. */
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 
@@ -210,6 +209,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
         ...env,
         FLOWBENCH_GATEWAY_URL: gateway.url,
         FLOWBENCH_WEB_TOKEN_FILE: webTokenFile,
+        FLOWBENCH_VITE_CACHE_DIR: join(gatewayDir, 'vite-cache'),
         FLOWBENCH_ENGINE_REPOS: JSON.stringify(repos),
         FLOWBENCH_READ_DIRS: Object.values(repos).join(delimiter),
       },
@@ -219,7 +219,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     });
     closers.push(() => stopChild(web));
     const url = `http://127.0.0.1:${String(port)}`;
-    await answers(url, Date.now() + (deps.webWaitMs ?? WEB_WAIT_MS));
+    await answers(url, Date.now() + (Number(env['FLOWBENCH_WEB_WAIT_MS'] ?? WEB_WAIT_MS)));
 
     return { urls: { web: url, gateway: gateway.url, engine: engine.url }, person, close: closeAll };
   } catch (e) {

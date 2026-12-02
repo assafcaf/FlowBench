@@ -103,6 +103,8 @@ function gatewayDoor(): Plugin {
 export default defineConfig({
   plugins: [react(), gatewayDoor(), claudePanel()],
   base: './',
+  // several dev servers on one machine (the UI tests start one per stack) each keep their own dependency cache
+  ...(process.env.FLOWBENCH_VITE_CACHE_DIR ? { cacheDir: process.env.FLOWBENCH_VITE_CACHE_DIR } : {}),
   build: { outDir: 'dist', chunkSizeWarningLimit: 1500 },
   // Saved Claude panel chats are data, not source: writing them must never reload the page.
   server: { watch: { ignored: ['**/.flowbench/**', '**/.work/**'] } },

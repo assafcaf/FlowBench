@@ -26,6 +26,18 @@ export const SIGNALLED_CODE = 1;
 /** The variables a script gets from the machine (W17); the rest it gets only when the run's project sets them. */
 export const PASSED_ENV = ['PATH', 'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'PATHEXT', 'WINDIR', 'TERM'] as const;
 
+/**
+ * The environment with which a script gets its arguments exactly as given (W17). On Windows, Git
+ * Bash's runtime (MSYS) expands globs and braces in the command line a Windows process gives it,
+ * so `{run}` would reach the script as `run`; `MSYS=noglob` turns that off. A project's own MSYS
+ * settings are kept, with noglob added.
+ */
+export function exactArgs(env: Readonly<Record<string, string>>, platform: NodeJS.Platform): Record<string, string> {
+  if (platform !== 'win32') return { ...env };
+  const msys = env['MSYS'];
+  return { ...env, MSYS: msys === undefined || msys === '' ? 'noglob' : `${msys} noglob` };
+}
+
 /** The environment a script runs with: the passed variables of `machine`, then the project's own. */
 export function scriptEnv(machine: NodeJS.ProcessEnv, project: Readonly<Record<string, string>> = {}): Record<string, string> {
   const env: Record<string, string> = {};
@@ -237,7 +249,7 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
   if (!Array.isArray(argv)) throw new Error(argv.why);
   const cwd = e.kind === 'check' && e.cwd !== undefined ? e.cwd : ws.place.checkout;
   const args = e.args.map((a) => ws.atRunFiles(a));
-  const r = await run([...argv, ...args], cwd, { signal, env: o.env, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
+  const r = await run([...argv, ...args], cwd, { signal, env: exactArgs(o.env, o.tools.platform), ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
   if (signal.aborted) throw new Error('Stopped.');
   if (e.kind === 'check') return { kind: 'check', passed: r.code === 0, output: r.output };
   const report = e.report !== undefined ? ws.read(e.report) : undefined;

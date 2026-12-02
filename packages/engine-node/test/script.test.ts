@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { OUTPUT_LIMIT, PASSED_ENV, PYTHON_NAMES, Workspace, findPython, interpreter, run, runScript, scriptEnv, scriptFile } from '../src/index.js';
+import { OUTPUT_LIMIT, exactArgs, PASSED_ENV, PYTHON_NAMES, Workspace, findPython, interpreter, run, runScript, scriptEnv, scriptFile } from '../src/index.js';
 import { BASH, TOOLS, dress, repo, tmp } from './support.js';
 
 const never = new AbortController().signal;
@@ -23,6 +23,24 @@ describe('the environment a script gets (W17)', () => {
     } finally {
       delete process.env['FB_TEST_SECRET'];
     }
+  });
+});
+
+describe('arguments reach a script exactly', () => {
+  it('on Windows, Git Bash is told not to expand globs and braces; elsewhere nothing changes', () => {
+    expect(exactArgs({ PATH: '/b' }, 'linux')).toEqual({ PATH: '/b' });
+    expect(exactArgs({ PATH: '/b' }, 'win32')).toEqual({ PATH: '/b', MSYS: 'noglob' });
+    expect(exactArgs({ MSYS: '' }, 'win32')).toEqual({ MSYS: 'noglob' });
+    expect(exactArgs({ MSYS: 'winsymlinks:nativestrict' }, 'win32')).toEqual({ MSYS: 'winsymlinks:nativestrict noglob' });
+  });
+
+  it('braces, globs, spaces and quotes reach a bash script unchanged, on every platform', async () => {
+    const p = repo();
+    dress(p.dir, { args: { file: '.flowbench/scripts/args.sh', body: 'for a in "$@"; do printf \'[%s]\\n\' "$a"; done\n' } });
+    const ws = new Workspace(p);
+    const args = ['{run}', '*.md', 'a b', '"q"', "it's", '{a,b}'];
+    const r = await runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'args', args }, never, { env, tools: TOOLS });
+    expect(r).toEqual({ kind: 'check', passed: true, output: args.map((a) => `[${a}]\n`).join('') });
   });
 });
 

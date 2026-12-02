@@ -31,6 +31,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0021-the-engine-answers-only-the-gateway.md](0021-the-engine-answers-only-the-gateway.md) | The engine answers only the Gateway, which signs people in and fills who acts | Proposed |
 | [0022-workers-speak-a-versioned-message-contract.md](0022-workers-speak-a-versioned-message-contract.md) | Workers speak `worker/1`, a versioned message contract any channel can carry | Proposed |
 | [0023-agents-are-configured-acp-programs.md](0023-agents-are-configured-acp-programs.md) | The engine reaches every agent through ACP, as a program named in configuration | Proposed |
+| [0024-agent-tools-edit-the-shared-draft-through-the-gateway.md](0024-agent-tools-edit-the-shared-draft-through-the-gateway.md) | An agent's workflow tools edit the project's shared draft through the Gateway, as one person | Proposed |
 
 ## Decisions to write next
 

@@ -1,6 +1,6 @@
 # Assumptions register
 
-This page lists every choice the code makes that neither the workflow nor a contract decides. Each one has a reason and an owner who approves it, as rule R10 of the engineering standard requires. It covers the engine (`packages/engine`, rows E and B), its workers on one machine (`packages/engine-node`, rows W) the engine process (`packages/engine-server`, rows P), its agent runner (`packages/agent-acp`, rows AC) and the Gateway (`packages/gateway`, rows GA).
+This page lists every choice the code makes that neither the workflow nor a contract decides. Each one has a reason and an owner who approves it, as rule R10 of the engineering standard requires. It covers the engine (`packages/engine`, rows E and B), its workers on one machine (`packages/engine-node`, rows W) the engine process (`packages/engine-server`, rows P), its agent runner (`packages/agent-acp`, rows AC) the Gateway (`packages/gateway`, rows GA) and the workflow tools (`packages/workflow-tools`, rows WTA).
 
 **Status:**
 - **Proposed** is waiting for assaf.
@@ -149,6 +149,19 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | GA8 | No one shares a run yet: a run is its starter's alone, and another's run answers as one that does not exist. | There are no projects with members yet to share by (handoff GA1); answering alike teaches nothing to someone guessing ids. | Proposed |
 | GA9 | A start is recorded as the person's before the engine answers, so a start the engine refused still lists, with no engine record. | The same key must name the same run on a retry; forgetting it would let a retry start a second run. | Proposed |
 | GA10 | People are names (`assaf`), created by issuing them a token; there is no other list of people. | Enough for one team on one Gateway; single sign-on (OIDC) replaces it later without changing the engine (ADR-0021). | Proposed |
+
+## The workflow tools (`packages/workflow-tools`)
+
+| # | What the tool server does | Why | Status |
+|---|---|---|---|
+| WTA1 | Every tool call that names the draft reads it fresh from the Gateway: one `GET` per call, no cache. | The server keeps no state across calls (R11), and the agent sees what others saved at once. One local request per tool call is small next to an agent's turn. | Proposed |
+| WTA2 | An answer from the Gateway is at most **5 MiB**, declared or streamed; a longer one is refused, never cut. | The Registry's largest document is 4 MiB (its G1); the rest is room for the draft's envelope. | Proposed |
+| WTA3 | One Gateway request has **30 s** (`FLOWBENCH_TOOLS_TIMEOUT_MS`, 1 s to 10 min). | A draft read or save is one local database call behind the Gateway; 30 s is far past any we expect, and an agent's tool call must never hang. | Proposed |
+| WTA4 | A save that meets `conflict` is never retried or merged by the server; the agent is told the draft changed and to run `describe` again. | The agent decides whether its edit still applies to the newer draft; a silent merge of a graph can join valid edits into an invalid one (ADR-0024). | Proposed |
+| WTA5 | A draft that fails the workflow shape check (S0) is refused for every tool that names it, read tools included, naming at most **5** findings. | The tools assume the S0 shape; the editor is where a broken draft is fixed, and five findings say enough to start. | Proposed |
+| WTA6 | Each save carries a new random idempotency key (a UUID). An agent that repeats a tool call makes a new save, which meets `conflict` if the first one landed. | The key protects one save sent twice over the network; a repeated tool call is a new edit, and the revision check keeps it from applying twice. | Proposed |
+| WTA7 | "The edit changed nothing" is judged by the document's JSON text before and after; only then is no save sent. | An edit that changes only key order still saves, which is harmless; comparing by meaning would need the Registry's canonical hash here. | Proposed |
+| WTA8 | The server names itself `assistant-tools` to the Gateway (`flowbench-client`). | The Gateway records the client of every action; the Assistant's tools are told apart from the web app and the CLI. | Proposed |
 
 ## The service runtime contract (`packages/contracts/src/service.ts`)
 

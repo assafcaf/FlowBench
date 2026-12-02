@@ -205,6 +205,36 @@
         ]
       }
     },
+    "packages/workflow-tools": {
+      "name": "@flowbench/workflow-tools",
+      "role": "The workflow-editing tools for any ACP agent, as an MCP server: each call reads the project's shared draft through the Gateway as one person, runs the tool, and saves from the revision it read; a draft that moved is never merged or overwritten. The tools come in through its ToolSet port (ADR-0024); it never imports the Registry.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/service-node",
+          "@modelcontextprotocol/sdk",
+          "zod"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/contracts",
+          "@modelcontextprotocol/sdk",
+          "vitest",
+          "zod"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path"
+        ]
+      }
+    },
     "packages/checks": {
       "name": "@flowbench/checks",
       "role": "The tools that check this standard over the whole tree. They read files and write nothing.",

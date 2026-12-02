@@ -21,7 +21,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { missing, scriptWorker } from '../sut.js';
 import type { EffectInput } from '@flowbench/contracts';
-import { holders, makeRepo, type Repo } from '../support/repo.js';
+import { dress, holders, makeRepo, type Repo } from '../support/repo.js';
 import { perform, recorder, type Worker } from './ctx.js';
 
 const repos: Repo[] = [];
@@ -32,8 +32,7 @@ afterEach(() => {
 /** A run checkout holding these scripts under .flowbench/scripts/. */
 function checkout(scripts: Record<string, string>): Repo {
   const r = makeRepo();
-  for (const [name, body] of Object.entries(scripts)) r.write(`.flowbench/scripts/${name}`, `#!/usr/bin/env bash\n${body}\n`, 0o755);
-  r.commit('scripts');
+  dress(r, scripts);
   repos.push(r);
   return r;
 }
@@ -84,6 +83,21 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
       expect(passed, name).toBe(false);
     }
     expect(existsSync(join(r.root, 'RAN')), 'a script outside .flowbench/scripts/ ran').toBe(false);
+  });
+
+  it('runs only the script as dressed: one edited after the lock, or one the manifest does not name, is never run (W10)', async () => {
+    const r = checkout({ ok: 'touch "$PWD/RAN-OK"' });
+    const w = await W({ root: r.root });
+    r.write('.flowbench/scripts/ok', `#!/usr/bin/env bash\ntouch "$PWD/RAN-EDITED"\n`, 0o755);
+    r.write('.flowbench/scripts/extra', `#!/usr/bin/env bash\ntouch "$PWD/RAN-EXTRA"\n`, 0o755);
+    for (const name of ['ok', 'extra']) {
+      const passed = await perform(w, script(name), recorder().ctx).then(
+        (x) => x.passed,
+        () => false,
+      );
+      expect(passed, name).toBe(false);
+    }
+    for (const f of ['RAN-OK', 'RAN-EDITED', 'RAN-EXTRA']) expect(r.has(f), f).toBe(false);
   });
 
   // No time limits in these two (R8): a process that outlives its kill holds the pipe open, and the

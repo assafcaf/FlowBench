@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import type { EffectInput } from '@flowbench/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { missing, workspaceWorker } from '../sut.js';
-import { makeRepo, type Repo } from '../support/repo.js';
+import { dress, makeRepo, type Repo } from '../support/repo.js';
 import { perform, recorder, type Worker } from './ctx.js';
 
 const repos: Repo[] = [];
@@ -23,6 +23,7 @@ afterEach(() => {
 });
 function runCheckout(files?: Record<string, string>): Repo {
   const r = makeRepo(files);
+  dress(r); // a run checkout is dressed: .work/ is ignored (W2)
   r.git('checkout', '-q', '-b', 'fb/run-1');
   repos.push(r);
   return r;
@@ -194,13 +195,14 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     });
   });
 
+  // outputs under .work/: a path outside it is read differently by implementations (assumption W7, open)
   describe('gather: "merge what each copy wrote (tpl with {n}) into the block\'s output, in copy order, each under its item"', () => {
     it('puts every copy’s output in copy order, each after its own item line', async () => {
       const r = runCheckout();
       for (const n of [3, 1, 2]) r.write(`.work/copies/${n}/out.md`, `result of ${n}\n`);
-      const res = await go(r, { kind: 'gather', inst: 'main:sub', out: 'all.md', tpl: '.work/copies/{n}/out.md', copies: [{ n: 1, line: '- one' }, { n: 2, line: '- two' }, { n: 3, line: '- three' }] });
+      const res = await go(r, { kind: 'gather', inst: 'main:sub', out: '.work/all.md', tpl: '.work/copies/{n}/out.md', copies: [{ n: 1, line: '- one' }, { n: 2, line: '- two' }, { n: 3, line: '- three' }] });
       expect(res).toMatchObject({ kind: 'gather', ok: true });
-      const text = r.read('all.md');
+      const text = r.read('.work/all.md');
       const at = (s: string) => text.indexOf(s);
       for (const s of ['- one', 'result of 1', '- two', 'result of 2', '- three', 'result of 3']) expect(at(s), s).toBeGreaterThanOrEqual(0);
       expect(at('- one')).toBeLessThan(at('result of 1'));
@@ -211,11 +213,11 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     it('gathering twice gives the same file, not the copies twice', async () => {
       const r = runCheckout();
       r.write('.work/copies/1/out.md', 'only\n');
-      const e: EffectInput = { kind: 'gather', inst: 'main:sub', out: 'all.md', tpl: '.work/copies/{n}/out.md', copies: [{ n: 1, line: '- one' }] };
+      const e: EffectInput = { kind: 'gather', inst: 'main:sub', out: '.work/all.md', tpl: '.work/copies/{n}/out.md', copies: [{ n: 1, line: '- one' }] };
       await go(r, e);
-      const once = r.read('all.md');
+      const once = r.read('.work/all.md');
       await go(r, e);
-      expect(r.read('all.md')).toBe(once);
+      expect(r.read('.work/all.md')).toBe(once);
     });
   });
 

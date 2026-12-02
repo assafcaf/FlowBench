@@ -4,6 +4,7 @@
  * own repositories, settings or global git config.
  */
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -97,4 +98,18 @@ export function holders(path: string): { opened: Promise<void>; gone: Promise<vo
     s.once('error', reject);
   });
   return { opened, gone };
+}
+
+/**
+ * Dress a repository as publishing a workflow does (fb-sh-contract.md 2-2; assumptions W2, W10):
+ * `.work/` is ignored, each script is a file under `.flowbench/scripts/`, named in
+ * `.flowbench/manifest.json` and locked by its SHA-256 in `.flowbench/lock.json`. Then commit.
+ */
+export function dress(r: Repo, scripts: Readonly<Record<string, string>> = {}): void {
+  r.write('.gitignore', '.work/\n');
+  const files = Object.entries(scripts).map(([name, body]) => ({ name, file: `.flowbench/scripts/${name}`, text: `#!/usr/bin/env bash\n${body}\n` }));
+  for (const f of files) r.write(f.file, f.text, 0o755);
+  r.write('.flowbench/manifest.json', JSON.stringify({ scripts: files.map((f) => ({ name: f.name, file: f.file })) }));
+  r.write('.flowbench/lock.json', JSON.stringify({ files: files.map((f) => ({ path: f.file, sha256: createHash('sha256').update(f.text).digest('hex') })) }));
+  r.commit('dress');
 }

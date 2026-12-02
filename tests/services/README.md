@@ -75,7 +75,7 @@ about 38 broken logs, and it must catch each one under the right invariant.
 ## Open questions (not tested until answered)
 
 - The unit of a script's `timeout` (assumption T6: seconds).
-- The lock check before a script runs (fb-sh-contract.md 2-2): its file format belongs to the dress.
+- The lock check before a script runs is now tested as P3 wrote it (W10): manifest + SHA-256 lock.
 - How steering words reach a working agent over ACP, and how `agent` picks a launch.
 - Structured log fields (assumption T4) and the gateway's long poll (T5).
 - Each service's command bodies: `services/per-service.test.ts` becomes tests as contracts land.

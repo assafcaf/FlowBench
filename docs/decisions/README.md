@@ -32,6 +32,9 @@ Each file here records one decision: its context, what was decided, what follows
 | [0022-workers-speak-a-versioned-message-contract.md](0022-workers-speak-a-versioned-message-contract.md) | Workers speak `worker/1`, a versioned message contract any channel can carry | Proposed |
 | [0023-agents-are-configured-acp-programs.md](0023-agents-are-configured-acp-programs.md) | The engine reaches every agent through ACP, as a program named in configuration | Proposed |
 | [0024-agent-tools-edit-the-shared-draft-through-the-gateway.md](0024-agent-tools-edit-the-shared-draft-through-the-gateway.md) | An agent's workflow tools edit the project's shared draft through the Gateway, as one person | Proposed |
+| [0025-the-assistant-is-its-own-service.md](0025-the-assistant-is-its-own-service.md) | The Assistant is its own service, with its own database, reached through the Gateway | Proposed |
+| [0026-the-gateway-names-the-person-to-the-assistant.md](0026-the-gateway-names-the-person-to-the-assistant.md) | The Gateway names the person to the Assistant, under the service token | Proposed |
+| [0027-assistant-profiles-are-configuration.md](0027-assistant-profiles-are-configuration.md) | What a conversation gets is a profile in configuration | Proposed |
 
 ## Decisions to write next
 

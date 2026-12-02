@@ -1,6 +1,6 @@
 # Assumptions register
 
-This page lists every choice the code makes that neither the workflow nor a contract decides. Each one has a reason and an owner who approves it, as rule R10 of the engineering standard requires. It covers the engine (`packages/engine`, rows E and B), its workers on one machine (`packages/engine-node`, rows W) the engine process (`packages/engine-server`, rows P), its agent runner (`packages/agent-acp`, rows AC) the Gateway (`packages/gateway`, rows GA) and the workflow tools (`packages/workflow-tools`, rows WTA).
+This page lists every choice the code makes that neither the workflow nor a contract decides. Each one has a reason and an owner who approves it, as rule R10 of the engineering standard requires. It covers the engine (`packages/engine`, rows E and B), its workers on one machine (`packages/engine-node`, rows W) the engine process (`packages/engine-server`, rows P), its agent runner (`packages/agent-acp`, rows AC) the Gateway (`packages/gateway`, rows GA), the workflow tools (`packages/workflow-tools`, rows WTA) and the Assistant (`packages/assistant`, rows AA).
 
 **Status:**
 - **Proposed** is waiting for assaf.
@@ -162,6 +162,23 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | WTA6 | Each save carries a new random idempotency key (a UUID). An agent that repeats a tool call makes a new save, which meets `conflict` if the first one landed. | The key protects one save sent twice over the network; a repeated tool call is a new edit, and the revision check keeps it from applying twice. | Proposed |
 | WTA7 | "The edit changed nothing" is judged by the document's JSON text before and after; only then is no save sent. | An edit that changes only key order still saves, which is harmless; comparing by meaning would need the Registry's canonical hash here. | Proposed |
 | WTA8 | The server names itself `assistant-tools` to the Gateway (`flowbench-client`). | The Gateway records the client of every action; the Assistant's tools are told apart from the web app and the CLI. | Proposed |
+
+## The Assistant (`packages/assistant`)
+
+| # | What the Assistant does | Why | Status |
+|---|---|---|---|
+| AA1 | Listens on `127.0.0.1:7432` unless told otherwise. | It trusts the Gateway's word for who the person is (ADR-0026), so it must not be reachable from the network by default. | Proposed |
+| AA2 | At most **8** turns at once across the service (`MAX_TURNS`, 1–256); a ninth is `unavailable`, not kept, so a retry can pass. | Each turn is an agent process; eight fit a laptop and a small server. | Proposed |
+| AA3 | A turn has **1 hour** (`TURN_DEADLINE_MS`), then it is stopped and fails saying so. | Long editing sessions fit; an agent that never ends its turn cannot hold the conversation forever. | Proposed |
+| AA4 | A question has **30 minutes** (`QUESTION_DEADLINE_MS`), then it closes with no option and the agent is told it was cancelled. | Long enough for a person to come back from a meeting; the turn's own deadline bounds it anyway. | Proposed |
+| AA5 | Shutdown has **10 s** (`SHUTDOWN_MS`) to stop turns, end streams and close the store. | Turns end `interrupted` either way; a container's default stop grace is 10 s. | Proposed |
+| AA6 | Every stream gets a comment line every **15 s**. | Proxies close idle connections after 30–60 s. | Proposed |
+| AA7 | A profile's instructions file is at most **256 KiB**, read for each new session. | Instructions are prose; a larger file is a mistake, and reading on use lets them change without a restart. | Proposed |
+| AA8 | A conversation's title is the first **80** characters of its first message, on one line, until one is given. | Fits a list row; the person can rename it. | Proposed |
+| AA9 | A grant from the Gateway is **1–4096** printable characters, kept for one turn in an owner-only file. | Any token format we expect fits; the file never outlives the turn (ADR-0020). | Proposed |
+| AA10 | A session the agent cannot resume or load (including the SDK's "Internal error" for a plain error) starts a new session, with a notice saying why. | The conversation goes on; the person sees the agent lost its memory instead of a dead conversation. | Proposed |
+| AA11 | One Assistant process per data folder. | SQLite has one writer; recovery marks every running turn interrupted, so two processes would end each other's turns. | Proposed |
+| AA12 | Bounds of `assistant-api/1.0`: a message 100k characters; up to 20 attachments (text 256 KiB, image 7 MiB, file 28 MiB, 40 MiB together, body 48 MiB); pages of 1000 events (100 default) and 100 conversations (50 default); 20000 events per turn; text events of 16 KiB; 16 streams per conversation; a client cut when 1000 events' worth is unsent. | Each bound keeps one request, one turn or one client from exhausting memory or the log (R5); the sizes fit images and files a person pastes into a chat. | Proposed |
 
 ## The service runtime contract (`packages/contracts/src/service.ts`)
 

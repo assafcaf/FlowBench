@@ -105,6 +105,8 @@ export interface DriveIO {
   ask(key: string, who: string, step: string, question: string): Promise<string>;
   /** Resolves once the gate is answered (its wait file is written). */
   gate(key: string): Promise<true>;
+  /** `<copies key>.<n>|<copy>`: resolves once the person presses Retry on a halt of that copy (its state is reset by then). */
+  retried(key: string): Promise<true>;
   /** Stop waiting for an answer at this key (the walk ends; the card stays open). */
   unwait(key: string): void;
   /** Remember why a halt happened, for Retry. */
@@ -114,6 +116,8 @@ export interface DriveIO {
   notice(text: string): void;
   /** The branch an instance worked on (its worktree's, else the log's). */
   branchOf(key: string): string | undefined;
+  /** The run checkout as the run ends: commits on its branch since the run began, files left uncommitted. */
+  workState(): { commits?: number; dirty: number };
   /** Record the branch an instance worked on. */
   setBranch(key: string, branch: string): void;
   /** The run folder, as an agent reaches it (absolute in the app): `.work/runs/<run>` in a brief becomes this. */
@@ -391,7 +395,16 @@ async function runStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanStep, retry
       if (has(st, s.key) === 'skip') return DONE;
       if (has(st, s.key) !== 'done') await step(io, s.key, 'done');
       if (wf.id === io.workflow) {
-        const br = st.branch ? ` Its work is on the branch ${st.branch}.` : '';
+        // what the repository really holds now, never a guess
+        const w = io.workState();
+        const left = w.dirty ? `${w.dirty} changed file${w.dirty === 1 ? ' is' : 's are'} left uncommitted in the run's checkout` : '';
+        const br = !st.branch
+          ? left ? ` ${left}.` : ''
+          : w.commits
+            ? ` Its work is on the branch ${st.branch} (${w.commits} commit${w.commits === 1 ? '' : 's'})${left ? `; ${left}` : ''}.`
+            : w.commits === 0
+              ? ` Nothing was committed on the branch ${st.branch}${left ? `; ${left}` : ''}.`
+              : ` Its branch is ${st.branch}${left ? `; ${left}` : ''}.`;
         io.notice(`${s.name}: the run is finished (${s.result}).${br}${s.deliver ? ` The workflow asks: "${s.deliver}" Publishing it is yours, with whatever tool your repository uses.` : ''}`);
       }
       return { k: 'end', result: s.result };
@@ -525,21 +538,57 @@ async function scriptStep(io: DriveIO, s: PlanScript): Promise<Outcome> {
 
 /* ─────────── agent steps ─────────── */
 
-/** Run instances with at most `max` at once; `first`: start no more after the first DONE. */
-async function pool<T>(pause: Pause, n: number, max: number, run: (i: number) => Promise<T>, stopAfter?: (t: T) => boolean): Promise<T[]> {
+/** An instance's place among the `max` that may work at once: given up while it waits on the person (a halt's Retry), taken again after. */
+export interface Slot {
+  give(): void;
+  /** False when the walk ends meanwhile (everything else waits too). */
+  take(): Promise<boolean>;
+}
+
+/** Run instances with at most `max` at once, in order; `first`: start no more after the first DONE. */
+async function pool<T>(pause: Pause, n: number, max: number, run: (i: number, slot: Slot) => Promise<T>, stopAfter?: (t: T) => boolean): Promise<T[]> {
   const out: T[] = [];
-  let next = 0;
+  if (!n) return out;
+  let free = Math.max(1, Math.min(max, n));
   let stop = false;
-  const worker = async () => {
-    while (!stop && next < n) {
-      const i = next++;
-      const t = await run(i);
+  const queue: Array<() => void> = [];
+  // waiting for a place counts as idle: when every instance waits, the walk ends
+  const acquire = async (): Promise<boolean> => {
+    if (free > 0) return free--, true;
+    let go!: () => void;
+    const p = new Promise<true>((r) => queue.push((go = () => r(true))));
+    const got = await pause.wait(p, () => {
+      const i = queue.indexOf(go);
+      if (i >= 0) queue.splice(i, 1);
+    });
+    return got === true;
+  };
+  const release = () => {
+    const q = queue.shift();
+    if (q) q();
+    else free++;
+  };
+  const task = (i: number) => async () => {
+    let held = false;
+    const slot: Slot = {
+      give: () => {
+        if (!held) return;
+        held = false;
+        release();
+      },
+      take: async () => held || (held = await acquire()),
+    };
+    if (!(await slot.take())) return;
+    try {
+      if (stop) return;
+      const t = await run(i, slot);
       out[i] = t;
       if (stopAfter?.(t)) stop = true;
+    } finally {
+      slot.give();
     }
   };
-  if (!n) return out;
-  await fork(pause, Array.from({ length: Math.max(1, Math.min(max, n)) }, () => worker));
+  await fork(pause, Array.from({ length: n }, (_, i) => task(i)));
   return out;
 }
 
@@ -816,7 +865,7 @@ async function copies(io: DriveIO, pause: Pause, s: PlanWorkflow, c: NonNullable
     pause,
     todo.length,
     c.max,
-    async (i): Promise<Outcome> => {
+    async (i, slot): Promise<Outcome> => {
       const { n, line } = todo[i]!;
       const key = `${s.key}.${n}`;
       const now = await io.state();
@@ -836,9 +885,17 @@ async function copies(io: DriveIO, pause: Pause, s: PlanWorkflow, c: NonNullable
         io.write(own, `${line}\n`);
         item = { list, own, n, line };
       }
-      // a loop inside the copy goes round here, not through the whole run: the other copies go on
+      // a loop inside the copy goes round here, not through the whole run: the other copies go on.
+      // A halt inside it waits for Retry while the others work, so the retried copy runs beside them.
       let o: Outcome = await walk(io, pause, s.workflow, retry, undefined, { copy, ...(item ? { item } : {}) });
-      for (let k = 0; o.k === 'again' && k < 100 && !io.signal.aborted; k++) o = await walk(io, pause, s.workflow, undefined, undefined, { copy, ...(item ? { item } : {}) });
+      for (let k = 0; k < 100 && !io.signal.aborted; k++) {
+        if (o.k === 'halted') {
+          const at = `${key}|${copy}`;
+          slot.give(); // a halted copy does not work: the next copy may start in its place
+          if ((await pause.wait(io.retried(at), () => io.unwait(at))) === undefined || !(await slot.take())) break;
+        } else if (o.k !== 'again') break;
+        o = await walk(io, pause, s.workflow, undefined, undefined, { copy, ...(item ? { item } : {}) });
+      }
       if (o.k === 'done' || (o.k === 'end' && /^success$/i.test(o.result))) {
         await step(io, key, 'done');
         return DONE;

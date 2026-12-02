@@ -7,6 +7,7 @@
 import type { RunPlan } from '@flowbench/core';
 import type { AgentCall, AgentEnd, DriveIO } from '../src/runs/drive.js';
 import type { FbOptions, FbResult, FbState } from '../src/runs/fb.js';
+import { inCopy } from '../src/runs/walk.js';
 
 export interface FakeDrive {
   io: DriveIO;
@@ -32,6 +33,8 @@ export interface FakeDrive {
   answerGate(key: string, decision: string, comment?: string): void;
   /** Answer an agent's question (the next drive gives it to the same session). */
   answerAsk(key: string, text: string): void;
+  /** Retry on a halt the way the app does (`fb.sh step <key> start`); true when a copy waiting on it took it. */
+  retry(key: string): boolean;
   abort: AbortController;
 }
 
@@ -44,6 +47,8 @@ export interface FakeOptions {
   missing?: (key: string, paths: string[], f: FakeDrive, kept?: boolean) => string[];
   /** The branch integrate fails on (default: none). */
   integrate?: (branches: string[]) => string | undefined;
+  /** The run checkout as the run ends (commits since it began, files left uncommitted). */
+  work?: { commits?: number; dirty: number };
   /** State the run already has (a resume). */
   state?: Partial<FbState>;
 }
@@ -62,6 +67,7 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
   const tries = new Map<string, number>();
   const feedbacks = new Map<string, string>();
   const never = <T>() => new Promise<T>(() => undefined);
+  const retries = new Map<string, (v: true) => void>();
   const ok = (stdout = ''): FbResult => ({ code: 0, stdout, stderr: '' });
   const clear = (k: string) => {
     for (const s of Object.keys(state.steps)) if (s === k || s.startsWith(`${k}.`)) delete state.steps[s];
@@ -87,6 +93,16 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
     answerAsk(key, text) {
       answers.set(key, text);
       f.questions.delete(key);
+    },
+    retry(key) {
+      state.steps[key] = 'start';
+      if (state.halted?.key === key) delete state.halted;
+      const w = [...retries.keys()].find((k) => inCopy(key, k));
+      if (!w) return false;
+      const go = retries.get(w)!;
+      retries.delete(w);
+      go(true);
+      return true;
     },
     io: undefined as never,
   };
@@ -184,10 +200,12 @@ export function fakeDrive(plan: RunPlan, workflow: string, o: FakeOptions = {}):
       return never();
     },
     gate: () => never(),
+    retried: (key) => new Promise<true>((resolve) => retries.set(key, resolve)),
     unwait: () => undefined,
     halted: (key, why) => void f.halts.push({ key, ...(why.loop ? { loop: why.loop.key } : {}), ...(why.inst ? { inst: why.inst } : {}), ...(why.redo ? { redo: why.redo } : {}) }),
     notice: (t) => void f.notices.push(t),
     branchOf: (key) => branches.get(key),
+    workState: () => o.work ?? { dirty: 0 },
     setBranch: (key, b) => void branches.set(key, b),
     runFiles: `/repo/.work/runs/${RUN}`,
     begin: (key) => void f.begun.push(key),

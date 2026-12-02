@@ -166,7 +166,9 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   const versions = useVersions();
   // a run with no saved version kept here (started from a workflow file, or its version is gone)
   const vrun = view?.run;
-  const pinnedDoc = usePinned(rid, vrun?.runId, !!vrun && (vrun.version === undefined || !versionOf(versions, vrun.version)));
+  // the versions kept here are the open project's: another project's run (or one with no project) draws from its own pinned definition
+  const ownVersion = (r: { project?: string; version?: number } | undefined) => (r?.version !== undefined && r.project && r.project === projectScope() ? versionOf(versions, r.version) : undefined);
+  const pinnedDoc = usePinned(rid, vrun?.runId, !!vrun && !ownVersion(vrun));
   const latest = versions[0];
   const all = useRuns((s) => s.runs);
   const numOf = (r: string): string | undefined => {
@@ -235,7 +237,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   // The workspace needs the run's workflow (its graph): its saved version, else the definition the
   // run is pinned to (a run started from a workflow file has no saved version); without either the
   // page keeps the step list.
-  const doc = (run.version !== undefined ? versionOf(versions, run.version)?.doc : undefined) ?? pinnedDoc;
+  const doc = ownVersion(run)?.doc ?? pinnedDoc;
   const root = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const open = run.items.filter((i) => !i.answered && !i.expired);
   const last = !open.length ? run.items[0] : undefined;

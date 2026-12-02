@@ -59,6 +59,19 @@ describe('projects', () => {
     store.getState().discardDraft();
   });
 
+  it('opens another project\'s run while a draft is open, without switching', () => {
+    const other = P.projects.getState().items.find((p) => p.id !== 'p1')!.id;
+    store.getState().startDraft();
+    P.openProjectAt(other, { screen: 'run', rid: 'r-1' });
+    expect(P.projects.getState().current).toBe('p1');
+    expect(store.getState().route).toMatchObject({ screen: 'run', rid: 'r-1' });
+    expect(store.getState().draft).toBeTruthy();
+    store.getState().discardDraft();
+    P.openProjectAt(other, { screen: 'run', rid: 'r-1' });
+    expect(P.projects.getState().current).toBe(other);
+    P.openProject('p1');
+  });
+
   it('deletes only a project that is not open', () => {
     const other = P.projects.getState().items.find((p) => p.id !== 'p1')!.id;
     P.deleteProject('p1');

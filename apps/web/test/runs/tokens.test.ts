@@ -8,7 +8,7 @@ describe('tokens', () => {
     expect(count(1450)).toBe('1.4k');
     const t = { input: 100, output: 2400, cacheRead: 40_000, cacheWrite: 3000, total: 45_500 };
     expect(tokensWord(t)).toBe('3.1k tokens in · 2.4k out');
-    expect(tokensTitle(t, 0.0131)).toBe("Tokens as the agent's harness reports them: 100 new in, 2.4k out, 40k read from cache, 3k written to cache · about $0.013");
+    expect(tokensTitle(t, 0.0131)).toBe("This agent's turns, earlier tries included, as its harness reports them: 100 new in, 2.4k out, 40k read from cache, 3k written to cache · about $0.013");
   });
 });
 

@@ -3,7 +3,17 @@ import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import type { WorkerCtx, Workers } from '@flowbench/engine';
 import { runTurn, type TurnRunner } from './agent.js';
 import { runScript, scriptEnv, type MachineTools } from './script.js';
+import { settle } from './fail.js';
 import { Workspace, type RunPlace } from './workspace.js';
+
+/** A note, as its sender wrote it, into the live session of the turn `to` is taking now (ADR-0016). */
+function deliver(ws: Workspace, takes: ReadonlyMap<string, (text: string) => boolean>, e: Extract<EffectInput, { kind: 'deliver' }>): EffectResult {
+  const text = ws.read(e.file, e.cwd);
+  if (text === undefined || !text.trim()) return { kind: 'deliver', delivered: false, why: `The note ${e.file} is not there.` };
+  const take = takes.get(e.to);
+  if (!take) return { kind: 'deliver', delivered: false, why: `${e.to} is not taking words now.` };
+  return take(text) ? { kind: 'deliver', delivered: true } : { kind: 'deliver', delivered: false, why: `${e.to}'s turn ended as the note arrived.` };
+}
 
 export interface NodeWorkersOptions {
   place: RunPlace;
@@ -19,6 +29,8 @@ export interface NodeWorkersOptions {
 export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Workspace } {
   const ws = new Workspace(o.place);
   const env = scriptEnv(o.machine ?? process.env, o.env);
+  // the live sessions that take words now: each turn's own, while it runs (ADR-0016)
+  const takes = new Map<string, (text: string) => boolean>();
   return {
     workspace: ws,
     perform(e: EffectInput, ctx: WorkerCtx): Promise<EffectResult> {
@@ -27,8 +39,18 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
         return Promise.reject(new Error(`This run began from ${ctx.pinned.place.base}, and the workers here were given a checkout that began from ${o.place.base}.`));
       }
       switch (e.kind) {
-        case 'turn':
-          return runTurn(ws, o.runner, e, ctx);
+        case 'turn': {
+          const own: WorkerCtx = {
+            ...ctx,
+            onMessage: (take) => {
+              takes.set(e.inst, take);
+              ctx.onMessage(take);
+            },
+          };
+          return runTurn(ws, o.runner, e, own).finally(() => takes.delete(e.inst));
+        }
+        case 'deliver':
+          return settle(() => deliver(ws, takes, e));
         case 'script':
         case 'check':
           return runScript(ws, e, ctx.signal, { env, tools: o.tools });
@@ -41,7 +63,7 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
         case 'gather':
         case 'list':
         case 'work':
-          return ws.perform(e);
+          return ws.perform(e, ctx.signal);
       }
     },
   };

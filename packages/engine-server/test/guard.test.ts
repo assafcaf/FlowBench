@@ -1,0 +1,93 @@
+import type { EffectInput, EffectResult, Progress, RunPlace } from '@flowbench/contracts';
+import type { WorkerCtx, Workers } from '@flowbench/engine';
+import { describe, expect, it } from 'vitest';
+import { CallSecrets, DeadlineError, guarded, type SecretSource } from '../src/index.js';
+
+const pinned: { harness: string; place: RunPlace } = { harness: `sha256:${'0'.repeat(64)}`, place: { repo: 'demo', base: 'a'.repeat(40), branch: 'b' } };
+
+function ctx(id = 'e1'): WorkerCtx & { reports: Progress[]; asked: unknown[] } {
+  const reports: Progress[] = [];
+  const asked: unknown[] = [];
+  return {
+    runId: 'r1',
+    id,
+    pinned,
+    signal: new AbortController().signal,
+    progress: (p) => reports.push(p),
+    permission: (p) => {
+      asked.push(p);
+      return Promise.resolve('allow');
+    },
+    onMessage: () => undefined,
+    reports,
+    asked,
+  };
+}
+
+const turn = (secrets?: Array<{ param: string; secret: string }>): EffectInput => ({ kind: 'turn', inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'Use {param:token}.', outputs: [], ...(secrets !== undefined ? { secrets } : {}) });
+const source = (values: Record<string, string>): SecretSource => ({ read: (n) => (n in values ? Promise.resolve(values[n] ?? '') : Promise.reject(new Error(`no secret ${n}`))) });
+
+/** What a careless worker may reject with: not an Error. */
+const justWords: unknown = 'just words';
+
+describe('what the engine puts around every worker (ES17, ES18)', () => {
+  it('gives a turn its secrets by param for its call only, and no value reaches a report, a question or the answer', async () => {
+    const calls = new CallSecrets();
+    let seen: ReadonlyMap<string, string> | undefined;
+    const inner: Workers = {
+      async perform(_e, c) {
+        seen = calls.of(c.id);
+        c.progress({ kind: 'text', text: 'the token is s3cr3t-value' });
+        await c.permission({ title: 'Run curl -H s3cr3t-value', options: [{ id: 'ok', label: 'Allow' }] });
+        return { kind: 'turn', stopReason: 'end_turn', last: 'used s3cr3t-value', hashes: {} };
+      },
+    };
+    const g = guarded(inner, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({ TRACKER: 's3cr3t-value' }), calls });
+    const c = ctx();
+    const r = await g.perform(turn([{ param: 'token', secret: 'TRACKER' }]), c);
+    expect(seen).toEqual(new Map([['token', 's3cr3t-value']]));
+    expect(c.reports).toEqual([{ kind: 'text', text: 'the token is [secret TRACKER]' }]);
+    expect(c.asked).toEqual([{ title: 'Run curl -H [secret TRACKER]', options: [{ id: 'ok', label: 'Allow' }] }]);
+    expect(r).toMatchObject({ last: 'used [secret TRACKER]' });
+    expect(calls.size).toBe(0);
+    expect(calls.of('e1').size).toBe(0);
+  });
+
+  it('a secret it cannot read fails the effect, naming the secret, before the worker starts', async () => {
+    let started = false;
+    const g = guarded({ perform: () => ((started = true), Promise.resolve({ kind: 'commit' })) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({}), calls: new CallSecrets() });
+    await expect(g.perform(turn([{ param: 'token', secret: 'GONE' }]), ctx())).rejects.toThrow('no secret GONE');
+    expect(started).toBe(false);
+  });
+
+  it('a worker that fails with a secret in its words fails with the value hidden', async () => {
+    const g = guarded({ perform: () => Promise.reject(new Error('auth failed for s3cr3t')) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({ T: 's3cr3t' }), calls: new CallSecrets() });
+    await expect(g.perform(turn([{ param: 'token', secret: 'T' }]), ctx())).rejects.toThrow('auth failed for [secret T]');
+    const plain = guarded({ perform: () => Promise.resolve().then((): never => {
+                  throw justWords;
+                }) }, { turnDeadlineMs: 10_000, effectDeadlineMs: 10_000, secrets: source({}), calls: new CallSecrets() });
+    await expect(plain.perform({ kind: 'commit', message: 'm' }, ctx())).rejects.toThrow('just words');
+  });
+
+  it('stops a worker that does not answer by its deadline, and fails the effect naming it, whether or not the worker listens', async () => {
+    let stoppedSeen = false;
+    const deaf: Workers = { perform: () => new Promise<EffectResult>(() => undefined) };
+    const listening: Workers = {
+      perform: (_e, c) =>
+        new Promise<EffectResult>((_r, reject) => {
+          c.signal.addEventListener('abort', () => {
+            stoppedSeen = true;
+            reject(new Error('Stopped.'));
+          });
+        }),
+    };
+    const o = { turnDeadlineMs: 5, effectDeadlineMs: 60_000, secrets: source({}), calls: new CallSecrets() };
+    await expect(guarded(deaf, o).perform(turn(), ctx())).rejects.toThrow(new DeadlineError('agent turn', 5).message);
+    await expect(guarded(listening, o).perform(turn(), ctx())).rejects.toThrow(/did not answer within/);
+    expect(stoppedSeen).toBe(true);
+    const e = { ...o, turnDeadlineMs: 60_000, effectDeadlineMs: 2 };
+    await expect(guarded(deaf, e).perform({ kind: 'commit', message: 'm' }, ctx())).rejects.toThrow('The commit step did not answer within 0.002 s, so it was stopped.');
+    expect(new DeadlineError('x', 7_200_000).message).toContain('2 h');
+    expect(new DeadlineError('x', 120_000).message).toContain('2 min');
+  });
+});

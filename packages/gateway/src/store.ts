@@ -1,0 +1,171 @@
+/**
+ * The Gateway's own database (`gateway.db`, its data folder only): who may sign in, who is signed
+ * in, and which runs each person started. Secrets are kept only as SHA-256 digests (GW2): an access
+ * token and a session id are 256 random bits each, so a digest of one cannot be guessed back.
+ *
+ * Times are ms since the epoch, by the clock the composition root passes in (R7).
+ */
+import { createHash } from 'node:crypto';
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import Database from 'better-sqlite3';
+import { z } from 'zod';
+
+const SCHEMA_VERSION = '1';
+
+/** The SHA-256 hex digest a secret is kept and looked up by. */
+export const keep = (secret: string): string => createHash('sha256').update(secret).digest('hex');
+
+const PersonRow = z.object({ person: z.string().min(1) });
+const SessionRow = z.object({ person: z.string().min(1), expires_at: z.number().int() });
+const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1), version: z.number().int(), created_at: z.number().int() });
+const NRow = z.object({ n: z.number().int() });
+
+/** A run as the Gateway recorded its start. */
+export interface RunRecord {
+  run: string;
+  person: string;
+  fingerprint: string;
+  project: string;
+  version: number;
+  createdAt: number;
+}
+
+function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
+  const r = schema.safeParse(row);
+  if (!r.success) throw new Error(`The Gateway database holds ${what} it cannot read: ${r.error.message}`);
+  return r.data;
+}
+
+const record = (r: z.infer<typeof RunRow>): RunRecord => ({ run: r.run, person: r.person, fingerprint: r.fingerprint, project: r.project, version: r.version, createdAt: r.created_at });
+
+export class GatewayStore {
+  private readonly db: Database.Database;
+
+  constructor(path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.db = new Database(path);
+    try {
+      this.db.pragma('journal_mode = WAL');
+      this.db.pragma('synchronous = FULL');
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
+        CREATE TABLE IF NOT EXISTS tokens (
+          digest     TEXT    PRIMARY KEY,
+          person     TEXT    NOT NULL,
+          created_at INTEGER NOT NULL,
+          revoked_at INTEGER
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS tokens_person ON tokens (person);
+        CREATE TABLE IF NOT EXISTS sessions (
+          digest     TEXT    PRIMARY KEY,
+          person     TEXT    NOT NULL,
+          expires_at INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions (expires_at);
+        CREATE TABLE IF NOT EXISTS runs (
+          n           INTEGER PRIMARY KEY AUTOINCREMENT,
+          run         TEXT    NOT NULL UNIQUE,
+          person      TEXT    NOT NULL,
+          key         TEXT    NOT NULL UNIQUE,
+          fingerprint TEXT    NOT NULL,
+          project     TEXT    NOT NULL,
+          version     INTEGER NOT NULL,
+          created_at  INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
+      `);
+      const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
+      if (v !== SCHEMA_VERSION) throw new Error(`The Gateway database ${path} has schema ${v}; this Gateway reads schema ${SCHEMA_VERSION}.`);
+    } catch (e) {
+      this.db.close();
+      throw e;
+    }
+  }
+
+  /* ─────────── access tokens ─────────── */
+
+  /** Keep a new access token for `person` (its digest only). */
+  issue(person: string, token: string, at: number): void {
+    this.db.prepare('INSERT INTO tokens (digest, person, created_at) VALUES (?, ?, ?)').run(keep(token), person, at);
+  }
+
+  /** Revoke every token of `person`, and end their sessions. Answers how many tokens. */
+  revoke(person: string, at: number): number {
+    return this.db.transaction(() => {
+      const n = this.db.prepare('UPDATE tokens SET revoked_at = ? WHERE person = ? AND revoked_at IS NULL').run(at, person).changes;
+      this.db.prepare('DELETE FROM sessions WHERE person = ?').run(person);
+      return n;
+    })();
+  }
+
+  /** Whose live token this is, if anyone's. */
+  tokenOwner(token: string): string | undefined {
+    const row: unknown = this.db.prepare('SELECT person FROM tokens WHERE digest = ? AND revoked_at IS NULL').get(keep(token));
+    return row === undefined ? undefined : proven(PersonRow, row, 'a token').person;
+  }
+
+  /* ─────────── sessions ─────────── */
+
+  openSession(session: string, person: string, expiresAt: number): void {
+    this.db.prepare('INSERT INTO sessions (digest, person, expires_at) VALUES (?, ?, ?)').run(keep(session), person, expiresAt);
+  }
+
+  /** The person of a session that has not expired at `now`. */
+  session(session: string, now: number): { person: string; expiresAt: number } | undefined {
+    const row: unknown = this.db.prepare('SELECT person, expires_at FROM sessions WHERE digest = ? AND expires_at > ?').get(keep(session), now);
+    if (row === undefined) return undefined;
+    const s = proven(SessionRow, row, 'a session');
+    return { person: s.person, expiresAt: s.expires_at };
+  }
+
+  closeSession(session: string): void {
+    this.db.prepare('DELETE FROM sessions WHERE digest = ?').run(keep(session));
+  }
+
+  /** Forget sessions that expired by `now`. Answers how many. */
+  forgetSessions(now: number): number {
+    return this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
+  }
+
+  /* ─────────── runs ─────────── */
+
+  /**
+   * The run a start with this (person-scoped) key names: the one recorded before, or `fresh`,
+   * recorded now. Two starts with one key at once get the same run.
+   */
+  claim(key: string, fresh: RunRecord): RunRecord {
+    return this.db.transaction(() => {
+      this.db
+        .prepare('INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING')
+        .run(fresh.run, fresh.person, key, fresh.fingerprint, fresh.project, fresh.version, fresh.createdAt);
+      return record(proven(RunRow, this.db.prepare('SELECT * FROM runs WHERE key = ?').get(key), 'a run'));
+    })();
+  }
+
+  /** The run, if the Gateway started it. */
+  run(run: string): RunRecord | undefined {
+    const row: unknown = this.db.prepare('SELECT * FROM runs WHERE run = ?').get(run);
+    return row === undefined ? undefined : record(proven(RunRow, row, 'a run'));
+  }
+
+  /** The person's runs, newest first, older than `before` (a run of theirs), at most `limit`. */
+  runsOf(person: string, before: string | undefined, limit: number): RunRecord[] {
+    let below = Number.MAX_SAFE_INTEGER;
+    if (before !== undefined) {
+      const row: unknown = this.db.prepare('SELECT n FROM runs WHERE run = ? AND person = ?').get(before, person);
+      // a cursor that is not one of the person's runs starts nowhere: the page is empty
+      if (row === undefined) return [];
+      below = proven(NRow, row, 'a run number').n;
+    }
+    return this.db
+      .prepare('SELECT * FROM runs WHERE person = ? AND n < ? ORDER BY n DESC LIMIT ?')
+      .all(person, below, limit)
+      .map((r) => record(proven(RunRow, r, 'a run')));
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

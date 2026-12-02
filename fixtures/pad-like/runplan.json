@@ -48,7 +48,7 @@
           "worktree": false,
           "commit": false,
           "brief": {
-            "text": "Write the spec for the request. Confirm each behaviour's example with the requester before you finish.\n\nReads:\n- request (request: the request as the person gave it): `.work/runs/{run}/request.md`\n\nWrites:\n- spec (spec: what must change: behaviours, each with a confirmed example): `.work/runs/{run}/spec.md`; template `.flowbench/artifacts/spec.md`\n\nDone when:\n- Every behaviour has an example the requester confirmed",
+            "text": "Write the spec for the request. Confirm each behaviour's example with the requester before you finish.\n\nReads:\n- request (request: the request as the person gave it): `.work/runs/{run}/request.md`\n\nWrites:\n- spec (spec: what must change: behaviours, each with a confirmed example): `.work/runs/{run}/spec.md`; template `.flowbench/artifacts/spec.md`\n\nAsking: when you need the person to decide something before you can finish, write your question to `.work/runs/{run}/questions/spec.md` and end your turn. Their answer comes back to you here.\n\nDone when:\n- Every behaviour has an example the requester confirmed",
             "outputs": [
               ".work/runs/{run}/spec.md"
             ],
@@ -66,7 +66,8 @@
                 "args": []
               }
             ],
-            "params": []
+            "params": [],
+            "question": ".work/runs/{run}/questions/spec.md"
           },
           "talksTo": []
         },

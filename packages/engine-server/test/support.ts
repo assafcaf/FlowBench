@@ -1,0 +1,191 @@
+/**
+ * What the engine service tests share: a real git clone to run in, a plan built from the
+ * contract's own types, a clock tests move by hand, an agent runner that writes the step's
+ * outputs, and an engine started on a free port with all of it.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ENGINE_API_CONTRACT, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
+import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
+import { afterEach, expect } from 'vitest';
+import { startEngine, type CallSecrets, type EngineConfig, type RunningEngine } from '../src/index.js';
+
+export const tmp = (prefix = 'fb-srv-'): string => mkdtempSync(join(tmpdir(), prefix));
+export const sh = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
+
+export const TOKEN = 'a-service-token-of-thirty-two-chars-or-more';
+
+/** A clone with one commit on main; its base. */
+export function clone(): { dir: string; base: string } {
+  const dir = tmp('fb-clone-');
+  sh(dir, 'init', '-q', '-b', 'main');
+  sh(dir, 'config', 'user.email', 't@t');
+  sh(dir, 'config', 'user.name', 't');
+  writeFileSync(join(dir, 'README.md'), 'hello\n');
+  sh(dir, 'add', '-A');
+  sh(dir, 'commit', '-qm', 'base');
+  return { dir, base: sh(dir, 'rev-parse', 'HEAD').trim() };
+}
+
+export const agent = (id: string, extra: Partial<PlanAgent> = {}): PlanAgent => ({
+  id,
+  key: `main.${id}`,
+  name: id,
+  kind: 'agent',
+  agent: `a-${id}`,
+  me: id,
+  canAsk: false,
+  worktree: false,
+  commit: false,
+  brief: { text: `Do ${id}.`, outputs: [`${id}.md`], checks: [], params: [] },
+  talksTo: [],
+  ...extra,
+});
+
+/** A one-workflow plan: start, the steps one stage each, end. */
+export function plan(steps: readonly PlanStep[]): RunPlanContract {
+  const all: Record<string, PlanStep> = { start: { id: 'start', key: 'main.start', name: 'Start', kind: 'trigger' }, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'success' } };
+  for (const s of steps) all[s.id] = s;
+  return { format: 'flowbench.runplan/v1', workflows: { main: { id: 'main', name: 'Main', stages: [['start'], ...steps.map((s) => [s.id]), ['end']], steps: all, isRoot: true } }, entries: [] };
+}
+
+/** A start body for `base` of the repository known as `demo`. */
+export function startBody(base: string, steps: readonly PlanStep[] = [agent('write')], extra: Partial<StartRunInput> = {}): Omit<StartRunInput, 'runId'> {
+  return {
+    plan: plan(steps),
+    project: 'p1',
+    versionHash: `sha256:${'1'.repeat(64)}`,
+    harness: `sha256:${'0'.repeat(64)}`,
+    place: { repo: 'demo', base, branch: 'flowbench/run' },
+    workflow: 'main',
+    ...extra,
+  };
+}
+
+let n = 0;
+/** A command in its envelope; the key is fresh unless given. */
+export function command(type: EngineCommandType, runId: string, body: unknown, key = `k${String((n += 1))}`): CommandRequest {
+  return { id: `req-${String(n)}`, type, v: 1, at: '2026-12-02T10:00:00.000Z', by: { client: 'test', person: 'assaf' }, idempotencyKey: key, runId, body };
+}
+
+/** A clock tests move by hand. */
+export class TestClock {
+  t = Date.UTC(2026, 11, 2, 10);
+  ms(): number {
+    return this.t;
+  }
+  iso(): string {
+    return new Date(this.t).toISOString();
+  }
+}
+
+/** Errors the engine reported; each test ends with none unless it takes them. */
+export const reported: Array<{ what: string; error: unknown }> = [];
+afterEach(() => {
+  const got = reported.splice(0);
+  expect(got).toEqual([]);
+});
+
+/** Writes across every runner of a test file, so no two turns write the same content. */
+let written = 0;
+
+/** An agent runner that writes each output it is asked for (new content each time), and remembers each call. */
+export function writingRunner(calls: TurnCall[] = [], answer: (c: TurnCall) => Promise<TurnEnd> = () => Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's1' })): TurnRunner & { calls: TurnCall[] } {
+  const r = async (c: TurnCall): Promise<TurnEnd> => {
+    calls.push(c);
+    const id = c.step;
+    writeFileSync(join(c.cwd, `${id}.md`), `${id}, write ${String((written += 1))}\n`);
+    return answer(c);
+  };
+  return Object.assign(r, { calls });
+}
+
+export interface TestEngine extends RunningEngine {
+  cfg: EngineConfig;
+  clock: TestClock;
+  clone: { dir: string; base: string };
+  secrets: CallSecrets | undefined;
+  /** The engine's timers, run by hand: `fire(ms)` runs each timer of that period once. */
+  timers: Array<{ ms: number; f: () => void; stopped: boolean }>;
+  fire(ms: number): void;
+  /** POST a command; the HTTP status and the JSON answer. */
+  send(c: CommandRequest, headers?: Record<string, string>): Promise<{ status: number; body: unknown }>;
+  get(path: string, headers?: Record<string, string>): Promise<{ status: number; body: unknown }>;
+}
+
+export function config(dataDir: string, repos: Record<string, string>, extra: Partial<EngineConfig> = {}): EngineConfig {
+  return {
+    dataDir,
+    host: '127.0.0.1',
+    port: 0,
+    tokenFile: join(dataDir, 'token'),
+    secretsDir: join(dataDir, 'secrets'),
+    repos,
+    leaseMs: 30_000,
+    turnDeadlineMs: 60_000,
+    effectDeadlineMs: 60_000,
+    shutdownMs: 10_000,
+    bash: process.env['FLOWBENCH_BASH'] ?? 'bash',
+    python: undefined,
+    instance: 'engine-A',
+    agent: { command: 'my-agent', args: [], env: {} },
+    servers: {},
+    ...extra,
+  };
+}
+
+export async function engine(o: { runner?: TurnRunner; dataDir?: string; clone?: { dir: string; base: string }; cfg?: Partial<EngineConfig>; ready?: Probe; clock?: TestClock } = {}): Promise<TestEngine> {
+  const c = o.clone ?? clone();
+  const cfg = config(o.dataDir ?? tmp('fb-data-'), { demo: c.dir }, o.cfg);
+  const clock = o.clock ?? new TestClock();
+  let secrets: CallSecrets | undefined;
+  const timers: TestEngine['timers'] = [];
+  const running = await startEngine(cfg, {
+    runner: (calls) => {
+      secrets = calls;
+      return o.runner ?? writingRunner();
+    },
+    runnerReady: () => Promise.resolve(o.ready ?? { name: 'runner', ok: true }),
+    token: TOKEN,
+    tools: { platform: process.platform, bash: cfg.bash, python: null },
+    clock,
+    every: (ms, f) => {
+      const t = { ms, f, stopped: false };
+      timers.push(t);
+      return () => {
+        t.stopped = true;
+      };
+    },
+    posix: process.platform !== 'win32',
+    report: (what, error) => reported.push({ what, error }),
+  });
+  const headers = { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT, 'content-type': 'application/json' };
+  const call = async (path: string, init: RequestInit): Promise<{ status: number; body: unknown }> => {
+    const r = await fetch(`${running.url}${path}`, init);
+    return { status: r.status, body: (await r.json()) };
+  };
+  return {
+    ...running,
+    cfg,
+    clock,
+    clone: c,
+    timers,
+    fire: (ms) => {
+      for (const t of timers) if (t.ms === ms && !t.stopped) t.f();
+    },
+    get secrets() {
+      return secrets;
+    },
+    send: (cmd, h = {}) => call('/v1/commands', { method: 'POST', headers: { ...headers, ...h }, body: JSON.stringify(cmd) }),
+    get: (path, h = {}) => call(path, { headers: { ...headers, ...h } }),
+  };
+}
+
+/** Wait until the run has settled (R8: on the engine's own signal, never a timer). */
+export async function settled(e: RunningEngine, runId: string): Promise<void> {
+  const run = e.host.get(runId);
+  if (run === undefined) throw new Error(`run ${runId} is not open here`);
+  await run.settled();
+}

@@ -55,7 +55,8 @@ describe('engine with its node workers', () => {
   });
 
   it('a conflict halts and names the file; Retry redoes the work on the run branch as it is now', async () => {
-    const place = { ...repo(), runId: 'r2' };
+    const base = repo();
+    const place = { ...base, runId: 'r2', files: join(base.dir, '.work', 'runs', 'r2'), worktrees: join(base.dir, '.work', 'wt', 'r2') };
     const { dir } = place;
     let tries = 0;
     const runner: TurnRunner = (c) => {
@@ -110,5 +111,43 @@ describe('the place a run is pinned to', () => {
       `This run began from ${'b'.repeat(40)}, and the workers here were given a checkout that began from ${place.base}.`,
     );
     expect(ran).toEqual([]);
+  });
+});
+
+describe('a note to an agent at work (ADR-0016)', () => {
+  it("goes into the live session of the receiver's turn, as written; or says why it could not", async () => {
+    const place = repo();
+    const heard: string[] = [];
+    let take = true;
+    let finish: () => void = () => undefined;
+    const w = workers(place, (c) => {
+      c.ctx.onMessage((text) => {
+        heard.push(text);
+        return take;
+      });
+      return new Promise((r) => {
+        finish = () => {
+          r({ stopReason: 'end_turn', last: 'Done.' });
+        };
+      });
+    });
+    const steering: Array<(t: string) => boolean> = [];
+    const ctx = { runId: 'r1', id: 'e1', signal: new AbortController().signal, progress: () => undefined, permission: () => Promise.resolve(undefined), onMessage: (t: (x: string) => boolean) => steering.push(t), pinned: pinOf(place) };
+    const note = { kind: 'deliver' as const, inst: 'main:a', to: 'main:b', file: '.work/runs/r1/a-to-b.md' };
+    expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: false, why: 'The note .work/runs/r1/a-to-b.md is not there.' });
+    mkdirSync(join(place.dir, '.work', 'runs', 'r1'), { recursive: true });
+    writeFileSync(join(place.dir, '.work', 'runs', 'r1', 'a-to-b.md'), 'Use the second file.\n');
+    expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: false, why: 'main:b is not taking words now.' });
+    const turn = w.perform({ kind: 'turn', inst: 'main:b', agent: 'b', step: 'b', fresh: true, prompt: 'Do b.', outputs: [] }, ctx);
+    for (let i = 0; i < 50 && !steering.length; i++) await Promise.resolve();
+    expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: true });
+    expect(heard).toEqual(['Use the second file.\n']);
+    // the engine's own steering hook was given the same session
+    expect(steering).toHaveLength(1);
+    take = false;
+    expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: false, why: "main:b's turn ended as the note arrived." });
+    finish();
+    await turn;
+    expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: false, why: 'main:b is not taking words now.' });
   });
 });

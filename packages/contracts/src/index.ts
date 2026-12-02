@@ -4,3 +4,6 @@ export * from './engine.js';
 export * from './runplan.js';
 export * from './registry.js';
 export * from './service.js';
+export * from './engine-api.js';
+export * from './worker.js';
+export * from './gateway-api.js';

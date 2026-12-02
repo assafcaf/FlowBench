@@ -185,7 +185,6 @@ describe('a script step', () => {
     dress(p.dir, { rep: { file: '.flowbench/scripts/rep.sh', body: 'echo "$1" > "$2"; echo done; exit "$3"\n' } });
     const ws = new Workspace(p);
     const step = (code: string) => ({ kind: 'script' as const, inst: 'main:s', script: 'rep', args: ['hello', '.work/runs/r1/report.md', code], check: false, report: '.work/runs/r1/report.md', try: 1 });
-    mkdirSync(ws.runDir, { recursive: true });
     expect(await runScript(ws, step('0'), never, { env, tools: TOOLS })).toEqual({ kind: 'script', passed: true, output: 'done\n', report: 'hello\n' });
     expect(await runScript(ws, step('1'), never, { env, tools: TOOLS })).toMatchObject({ kind: 'script', passed: false });
   });

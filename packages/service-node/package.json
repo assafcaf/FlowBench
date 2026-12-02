@@ -1,0 +1,25 @@
+{
+  "name": "@flowbench/service-node",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "What every FlowBench service process on Node shares: the HTTP door (bodies, answers, tokens), secret files, and request fingerprints",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "0.1.0"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

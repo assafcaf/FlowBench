@@ -30,6 +30,7 @@ export function generate(seed: number): RunPlan {
       };
       if (x < 0.45 || !order.length) {
         const items = r() < 0.3 ? { list: `.work/runs/{run}/${sid}.list`, max: n(1, 3), first: r() < 0.2 } : undefined;
+        const canAsk = r() < 0.3;
         steps[sid] = {
           id: sid,
           key,
@@ -37,11 +38,11 @@ export function generate(seed: number): RunPlan {
           kind: 'agent',
           agent: `a-${sid}`,
           me: sid,
-          canAsk: r() < 0.3,
+          canAsk,
           worktree: r() < 0.3,
           commit: r() < 0.3,
           ...(items ? { items } : {}),
-          brief: { text: items ? `Do ${sid} for {run}, item {item}: {line}.` : `Do ${sid} for {run}.`, outputs: [`.work/runs/{run}/${id}-${inCopy ? '{copy}-' : ''}${sid}${items ? '-{item}' : ''}.md`], checks: r() < 0.3 ? [{ name: 'lint', script: 'lint', args: [] }] : [], params: [] },
+          brief: { text: items ? `Do ${sid} for {run}, item {item}: {line}.` : `Do ${sid} for {run}.`, outputs: [`.work/runs/{run}/${id}-${inCopy ? '{copy}-' : ''}${sid}${items ? '-{item}' : ''}.md`], checks: r() < 0.3 ? [{ name: 'lint', script: 'lint', args: [] }] : [], params: [], ...(canAsk ? { question: `.work/runs/{run}/questions/${id}-${inCopy ? '{copy}-' : ''}${sid}${items ? '-{item}' : ''}.md` } : {}) },
           talksTo: [],
         };
       } else if (x < 0.6) {
@@ -74,6 +75,16 @@ export function generate(seed: number): RunPlan {
       const last = stages.at(-1);
       if (stages.length > 1 && r() < 0.25 && steps[sid].kind === 'agent' && last) last.push(sid);
       else stages.push([sid]);
+    }
+    // message connections between agent steps run once (ADR-0016): most often within a stage, where both may be working
+    const once = order.filter((o) => { const st = steps[o]; return st?.kind === 'agent' && !st.items; });
+    for (const from of once) {
+      const st = steps[from];
+      const to = once.filter((o) => o !== from);
+      if (st?.kind === 'agent' && to.length && r() < 0.4) {
+        const target = to[Math.floor(r() * to.length)] ?? from;
+        st.sends = [{ to: target, file: `.work/runs/{run}/${id}-${inCopy ? '{copy}-' : ''}${from}-to-${target}.md` }];
+      }
     }
     steps['end'] = { id: 'end', key: `${id}.end`, name: 'End', kind: 'end', result: 'success' };
     stages.push(['end']);

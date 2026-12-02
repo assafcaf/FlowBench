@@ -13,7 +13,7 @@ test has a reason in the last column; most wait on a contract or on a service th
 | S04 | Covered | `tests/services/e2e/app.test.ts` › S04: two people answer the same question at once; `tests/services/engine/contract.test.ts` › answer: allowed once for an open item | e2e switches on with the gateway. |
 | S05 | Partly | `tests/services/engine/durability.test.ts` › a Stop during work keeps finished work and redoes only what was interrupted (S05) | A stopped status (F6, D2). |
 | S06 | Gap | `tests/services/engine/scenarios.test.ts` › S06 (P) | "Nothing to merge" (F6) has no contract. |
-| S07 | Covered | `tests/services/engine/scenarios.test.ts` › S07 (P): an agent that ends without writing its output; `tests/services/engine/scenarios.test.ts` › S07 (P): the limit is the plan; `packages/engine/test/engine.test.ts` › S07 | — |
+| S07 | Covered | `tests/services/engine/scenarios.test.ts` › S07 (P, E3): an agent that ends without its output; `tests/services/engine/scenarios.test.ts` › S07 (E3): the same question file is asked once; `packages/engine/test/engine.test.ts` › a "?" in the reply asks nothing; `packages/engine/test/engine.test.ts` › a question file left as it was is not asked again | — |
 | S08 | Gap | — | Needs a timing budget, which R8 keeps out of tests: it belongs in a benchmark (G3). |
 | S09 | Covered | `tests/services/engine/scenarios.test.ts` › S09 (P, RC5) | — |
 | S10 | Elsewhere | `tests/services/engine/scenarios.test.ts` › S10 (RC3) | The card is the app's (P5). |
@@ -49,7 +49,7 @@ test has a reason in the last column; most wait on a contract or on a service th
 | S40 | Elsewhere | `tests/services/services/conformance.test.ts` › two copies on the same data folder both serve | Concurrent saves (P6). The case file is on assaf's PC (ba40707). |
 | S41 | Elsewhere | — | Drafts on the server (P6). |
 | S42 | Elsewhere | — | "A query changes nothing" will be a conformance test once a service binds (P6). |
-| S43 | Partly | `tests/services/engine/durability.test.ts` › a crash at any event reaches the same outcome; `tests/services/engine/durability.test.ts` › a crash between an effect's work and its record; `tests/services/engine/durability.test.ts` › a crash while a person | Open: the rule per kind (D6), F11, F7. |
+| S43 | Partly | `tests/services/engine/durability.test.ts` › a crash at any event reaches the same outcome; `tests/services/engine/durability.test.ts` › a crash between an effect's work and its record; `tests/services/engine/durability.test.ts` › a crash while a person | Open: F11, F7. D6 is decided: a started turn or script halts after a crash and runs again only on Retry. |
 | S44 | Gap | — | Optimistic concurrency on save needs an ADR (P6). |
 | S45 | Gap | `tests/services/services/conformance.test.ts`; `tests/services/e2e/app.test.ts` › a secret given to the agent never enters the run log or an event | Held: data only in its folder, config from env, secrets kept out of the log. Open: identity and sign-in; F15, F1. |
 
@@ -59,6 +59,6 @@ F2 (a pass route that halts) and F8 (bounds on lists and self-nesting) were held
 the engine fixes (#87) landed, and Windows script arguments until engine-node passed them through
 the environment (#88); their tests now pass unmarked. No test is marked `it.fails` today.
 
-**Done again after a crash.** `engine/durability` shows that a turn or a script can be carried out
-twice when the engine dies between the work and its record. The spec allows that today
-(`REDONE_BY_SPEC_TODAY`). Whether it should is decision D6.
+**Done again after a crash.** Decided (D6): a turn or a script that had started when the engine
+went down halts its step and runs again only on Retry. `engine/durability` checks that across its
+crash sweep, and that the sweep does reach such halts (`REDONE_ONLY_ON_RETRY`).

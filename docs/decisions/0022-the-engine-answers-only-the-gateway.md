@@ -1,4 +1,4 @@
-# ADR-0021: The engine answers only the Gateway, which signs people in and fills who acts
+# ADR-0022: The engine answers only the Gateway, which signs people in and fills who acts
 
 - **Status:** Proposed
 - **Date:** 2026-12-02

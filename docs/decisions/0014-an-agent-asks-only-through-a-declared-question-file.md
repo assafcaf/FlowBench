@@ -1,4 +1,4 @@
-# ADR-0013: An agent asks the person only through a declared question file
+# ADR-0014: An agent asks the person only through a declared question file
 
 - **Status:** Accepted
 - **Date:** 2026-12-02

@@ -1,5 +1,5 @@
 /**
- * The engine's HTTP API (docs/engine-service-spec.md §3): `node:http`, no framework (ADR-0017).
+ * The engine's HTTP API (docs/engine-service-spec.md §3): `node:http`, no framework (ADR-0018).
  * Every request is proven at the door: its token, its contract, its size, its body, its query.
  * Nothing in here decides anything about a run: that is the host's and the engine's.
  */
@@ -36,7 +36,7 @@ export interface ApiOptions {
   host: RunHost;
   hub: StreamHub;
   idempotent: Idempotent;
-  /** The service token the Gateway presents (ADR-0021). */
+  /** The service token the Gateway presents (ADR-0022). */
   token: string;
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;

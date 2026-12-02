@@ -1,6 +1,6 @@
 # The engine service (`engine-api/1`) and the Gateway (`gateway/1`)
 
-The engine core (`docs/engine-spec.md`) runs one run in memory against a `LogStore` and `Workers`. This page specifies the **process** that hosts it (`packages/engine-server`) and the **Gateway** in front of it (`packages/gateway`). Rules are numbered `ES…` (engine service) and `GW…` (Gateway); each names the test that proves it (rule R9, D1), as `file` › "test name". A rule marked **Open** is not built yet and names the piece that builds it. Choices nobody else decides are in `docs/assumptions.md` under **P** (process) and **GA** (Gateway). Decisions are ADR-0017 to ADR-0023. What every service process on Node shares (the HTTP door, secret files, request fingerprints) is `packages/service-node`.
+The engine core (`docs/engine-spec.md`) runs one run in memory against a `LogStore` and `Workers`. This page specifies the **process** that hosts it (`packages/engine-server`) and the **Gateway** in front of it (`packages/gateway`). Rules are numbered `ES…` (engine service) and `GW…` (Gateway); each names the test that proves it (rule R9, D1), as `file` › "test name". A rule marked **Open** is not built yet and names the piece that builds it. Choices nobody else decides are in `docs/assumptions.md` under **P** (process) and **GA** (Gateway). Decisions are ADR-0018 to ADR-0024. What every service process on Node shares (the HTTP door, secret files, request fingerprints) is `packages/service-node`.
 
 ```
 web ─┐                       ┌──────────── engine process (one per data dir) ─────────────┐
@@ -10,7 +10,7 @@ mcp ─┘   sign-in, Registry   │   ▲ SSE        │ leases          │ tu
                              └───────────── <dataDir>/runs/<run>/{files,checkout,wt} ─────┘
 ```
 
-## 1. Startup and shutdown (ADR-0017)
+## 1. Startup and shutdown (ADR-0018)
 
 | # | Rule | Proven by |
 |---|---|---|
@@ -25,14 +25,14 @@ mcp ─┘   sign-in, Registry   │   ▲ SSE        │ leases          │ tu
 |---|---|---|
 | `FLOWBENCH_ENGINE_DATA_DIR` | Absolute folder the engine owns alone. | required |
 | `FLOWBENCH_ENGINE_HOST` / `_PORT` | Where it listens. | `127.0.0.1` (P1) / `7431` |
-| `FLOWBENCH_ENGINE_TOKEN_FILE` | File holding the service token the Gateway presents (ADR-0021). | required |
-| `FLOWBENCH_ENGINE_SECRETS_DIR` | Folder of secret files, one per secret name (ADR-0020). | `<DATA_DIR>/secrets` |
+| `FLOWBENCH_ENGINE_TOKEN_FILE` | File holding the service token the Gateway presents (ADR-0022). | required |
+| `FLOWBENCH_ENGINE_SECRETS_DIR` | Folder of secret files, one per secret name (ADR-0021). | `<DATA_DIR>/secrets` |
 | `FLOWBENCH_ENGINE_REPOS` | JSON map, repository name → absolute path of its clone on this machine, until a Repos service exists (P6). | `{}` |
-| `FLOWBENCH_ENGINE_LEASE_MS` | Lease length (ADR-0018). | `30000` (P2) |
+| `FLOWBENCH_ENGINE_LEASE_MS` | Lease length (ADR-0019). | `30000` (P2) |
 | `FLOWBENCH_ENGINE_TURN_DEADLINE_MS` | Longest an agent turn may take before it is a named failure. | `14400000` (4 h, P3) |
 | `FLOWBENCH_ENGINE_EFFECT_DEADLINE_MS` | Longest any other effect (a script, a git move) may take. | `7200000` (2 h, P12) |
 | `FLOWBENCH_ENGINE_SHUTDOWN_MS` | Time shutdown has before the process exits anyway. | `10000` (P5) |
-| `FLOWBENCH_ENGINE_AGENT` | The ACP agent every turn starts: `{"command", "args", "env", "meta"}`, with `{agent}`, `{cwd}`, `{roleFile}` filled per turn (ADR-0023). | required |
+| `FLOWBENCH_ENGINE_AGENT` | The ACP agent every turn starts: `{"command", "args", "env", "meta"}`, with `{agent}`, `{cwd}`, `{roleFile}` filled per turn (ADR-0024). | required |
 | `FLOWBENCH_ENGINE_SERVERS` | Tool servers runs may bind, by name: `{"type": "stdio", "command", "args", "env"}` or `{"type": "http", "url", "headers"}`; `{param:<name>}` is filled from the turn's secrets. | `{}` |
 | `FLOWBENCH_ENGINE_BASH` / `_PYTHON` | The shell and Python scripts run with. On Windows the shell must be named (Git Bash, P13). | `bash` / found on `PATH` |
 | `FLOWBENCH_ENGINE_INSTANCE` | This process's name in leases. | host name + pid + a random suffix |
@@ -54,12 +54,12 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 |---|---|---|
 | ES5 | A command names its type from `EngineCommands` (the engine's own list), its run, its actor and an **idempotency key** (required). The body is proven against that command's schema before anything else. The key travels once, in the envelope: a body that names another key is `invalid`, and the run records the envelope's key on the event the command writes. Abandon is done for the actor (`by`), with the person's reason. | `http.test.ts` › "proves every command at the door: shape, key, body, size, JSON", "gives a run up for the person who asks, saying why (Abandon)"; `idempotency.test.ts` › "carries the key once, in the envelope…"; `host-commands.test.ts` › "proves each body against its own command, and names what is wrong" |
 | ES6 | Error codes map to HTTP: `invalid` 400, `incompatible` 400, `not_found` 404, `conflict` 409, `refused` 422, `unavailable` 503. The body is always the `ServiceError`. | `http.test.ts` › "maps each error code to its status…"; `contracts/test/engine-api.test.ts` |
-| ES7 | **Idempotency.** The same key with the same request (type, run and body hash) gets the first answer back, whether it was an answer or a refusal, without doing anything again. The same key with a different request is `conflict`. Two identical requests at once share one execution. Keys are kept 7 days (P11). An answer that only says the engine could not do it now (`unavailable`) is not kept, so the same key may try again. After a crash between the log append and the answer, the retried key is found in the run's log (ADR-0014) and answers ok, writing nothing. | `idempotency.test.ts` › "after a crash between the log and the keys database…" |
+| ES7 | **Idempotency.** The same key with the same request (type, run and body hash) gets the first answer back, whether it was an answer or a refusal, without doing anything again. The same key with a different request is `conflict`. Two identical requests at once share one execution. Keys are kept 7 days (P11). An answer that only says the engine could not do it now (`unavailable`) is not kept, so the same key may try again. After a crash between the log append and the answer, the retried key is found in the run's log (ADR-0015) and answers ok, writing nothing. | `idempotency.test.ts` › "after a crash between the log and the keys database…" |
 | ES8 | A command for a run this process does not hold is `unavailable` (retryable), naming the holder when another process holds it. A run it does not hold yet but may lease is leased and opened for the command; two commands at once share one opening. | `host.test.ts` › "a second engine on the same store cannot act on a run the first holds, and names the holder"; `host-commands.test.ts` › "two commands for a run it does not hold yet share one opening" |
 | ES9 | Every page is bounded: `limit` defaults to 100 and is at most 1000; a larger one is `invalid`, never clamped silently. | `http.test.ts` › "bounds every page…" |
 | ES10 | **The stream** sends every event of the run after the client's last seq, in order, with no gaps, then each new one as it is appended. `id:` is the seq. A comment line every 15 s keeps idle links open (P7). A client that falls more than 1000 events behind is cut off and resumes with `Last-Event-ID`; at most 64 streams per run (P8), the 65th is `unavailable`. Only the process that holds the run serves its stream. | `stream.test.ts` |
 
-## 4. Leases: one writer per run (ADR-0018, finding F11)
+## 4. Leases: one writer per run (ADR-0019, finding F11)
 
 | # | Rule | Proven by |
 |---|---|---|
@@ -73,12 +73,12 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 
 | # | Rule | Proven by |
 |---|---|---|
-| ES16 | **Run workspace (ADR-0019).** The engine owns `<DATA_DIR>/runs/<run>/`: `files/` holds what the plan calls run files (lists, copies, reports, gathered outputs); `checkout/` is a git worktree of the run's repository on `place.branch`, made from `place.base` before the run starts; `wt/` holds per-instance worktrees. Nothing is written into the person's own working folder, and no absolute path is put into a prompt: a run path is rewritten relative to where the agent works. A run whose repository the engine no longer has fails its next effect, naming the setting. | `engine-node/test/workspace.test.ts`; `host.test.ts` › "a run works only in its own folder…"; `edges.test.ts` › "a run whose repository the engine no longer has…" |
+| ES16 | **Run workspace (ADR-0020).** The engine owns `<DATA_DIR>/runs/<run>/`: `files/` holds what the plan calls run files (lists, copies, reports, gathered outputs); `checkout/` is a git worktree of the run's repository on `place.branch`, made from `place.base` before the run starts; `wt/` holds per-instance worktrees. Nothing is written into the person's own working folder, and no absolute path is put into a prompt: a run path is rewritten relative to where the agent works. A run whose repository the engine no longer has fails its next effect, naming the setting. | `engine-node/test/workspace.test.ts`; `host.test.ts` › "a run works only in its own folder…"; `edges.test.ts` › "a run whose repository the engine no longer has…" |
 | ES17 | **Deadlines.** Every effect has one: agent turns `TURN_DEADLINE_MS`, every other effect `EFFECT_DEADLINE_MS` (inside which scripts keep their own timeout and git its own, W9). Reaching it aborts the work and fails the effect naming the deadline, whether or not the worker ever answers. | `guard.test.ts` › "stops a worker that does not answer by its deadline…" |
-| ES18 | **Secrets (ADR-0020, F22).** A secret is read from `SECRETS_DIR/<name>` when a worker uses it, never before, never kept. The file must be a regular file of at most 64 KiB, and on POSIX not readable by group or others; otherwise the effect fails naming the file and the reason. A turn gets the values of the secret params it names for its call only; they are forgotten when it ends. Every value read is replaced by `[secret <name>]` in every progress report, permission, result and error before the engine sees it. | `secrets.test.ts`; `guard.test.ts` |
+| ES18 | **Secrets (ADR-0021, F22).** A secret is read from `SECRETS_DIR/<name>` when a worker uses it, never before, never kept. The file must be a regular file of at most 64 KiB, and on POSIX not readable by group or others; otherwise the effect fails naming the file and the reason. A turn gets the values of the secret params it names for its call only; they are forgotten when it ends. Every value read is replaced by `[secret <name>]` in every progress report, permission, result and error before the engine sees it. | `secrets.test.ts`; `guard.test.ts` |
 | ES19 | **The worker contract (`worker/1.0`, F16).** Everything between the engine and a worker is a message in `packages/contracts/src/worker.ts`: `hello` and `welcome` or `refused`, `perform`, `progress`, `permission` and its `answer`, `steerable` and `steer`, `abort`, `done`, `failed`. `serveWorkers` and `remoteWorkers` carry `Workers` over any message channel, proving every message on arrival. A message that breaks the contract fails the call it names (either side), or is reported when it names none. | `contracts/test/worker.test.ts`; `channel.test.ts` |
 
-## 5b. Agent turns (`packages/agent-acp`, ADR-0023)
+## 5b. Agent turns (`packages/agent-acp`, ADR-0024)
 
 | # | Rule | Proven by |
 |---|---|---|
@@ -88,7 +88,7 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 | ES23 | The person's words go into the running turn when the agent says it takes them (`_session/steering`), and a notice says when they did not land. Stop cancels the session and ends the agent's process after 2 s (AC3); the turn ends as stopped. An agent that exits mid-turn fails it with its exit code and the last lines it wrote on stderr. | `runner.test.ts`; `agent-acp/test/process.test.ts` |
 | ES24 | `/readyz`'s `runner` check passes only when the agent's program can be found here. | `runner.test.ts` › "says whether it can start an agent here"; `program.test.ts` |
 
-## 6. The Gateway (`gateway/1.0`, `packages/gateway`, ADR-0021)
+## 6. The Gateway (`gateway/1.0`, `packages/gateway`, ADR-0022)
 
 The Gateway is how a person's client (web, CLI, MCP) reaches FlowBench: `contracts/src/gateway-api.ts`. It decides who a request is and what they may touch; everything about a run is the engine's, passed on as the engine answered. Choices it makes on its own are rows **GA** in `docs/assumptions.md`; its failure model is `docs/failure-modes/gateway.md`.
 

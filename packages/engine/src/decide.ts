@@ -353,7 +353,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   }
   if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
   if (t.error) return [{ type: 'Halted', inst: st.id, why: t.error }];
-  // its messages first (ADR-0016): each note it wrote anew goes to its receiver if that one works now
+  // its messages first (ADR-0017): each note it wrote anew goes to its receiver if that one works now
   const sent = st.sending;
   if (sent && st.last?.kind === 'deliver') {
     const r = st.last;

@@ -95,28 +95,6 @@
         ]
       }
     },
-    "packages/run-view": {
-      "name": "@flowbench/run-view",
-      "role": "A run's page from its engine events: a pure fold of the event log into the run shapes the app draws. It runs the engine's own fold (pure, R7) underneath, so it never works out a step's state twice, and takes only the run shapes (types) from schema. No I/O, no clock.",
-      "src": {
-        "packages": [
-          "@flowbench/contracts",
-          "@flowbench/engine",
-          "@flowbench/schema"
-        ],
-        "builtins": []
-      },
-      "tooling": {
-        "packages": [
-          "vitest"
-        ],
-        "builtins": [
-          "node:fs",
-          "node:path",
-          "node:url"
-        ]
-      }
-    },
     "packages/checks": {
       "name": "@flowbench/checks",
       "role": "The tools that check this standard over the whole tree. They read files and write nothing.",
@@ -206,7 +184,7 @@
     },
     "packages/engine-server": {
       "name": "@flowbench/engine-server",
-      "role": "The engine as its own process (ADR-0017): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
+      "role": "The engine as its own process (ADR-0018): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
       "src": {
         "packages": [
           "@flowbench/agent-acp",
@@ -247,7 +225,7 @@
     },
     "packages/gateway": {
       "name": "@flowbench/gateway",
-      "role": "How people reach FlowBench (ADR-0021): access tokens and sessions, each person to their own runs, runs started from published versions through the Registry, the engine's answers and events passed through. It keeps who may do what; everything about a run is the engine's.",
+      "role": "How people reach FlowBench (ADR-0022): access tokens and sessions, each person to their own runs, runs started from published versions through the Registry, the engine's answers and events passed through. It keeps who may do what; everything about a run is the engine's.",
       "src": {
         "packages": [
           "@flowbench/contracts",
@@ -276,6 +254,28 @@
           "node:fs",
           "node:http",
           "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/run-view": {
+      "name": "@flowbench/run-view",
+      "role": "A run's page from its engine events: a pure fold of the event log into the run shapes the app draws. It runs the engine's own fold (pure, R7) underneath, so it never works out a step's state twice, and takes only the run shapes (types) from schema. No I/O, no clock.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/engine",
+          "@flowbench/schema"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
           "node:path",
           "node:url"
         ]
@@ -365,11 +365,6 @@
     "vitest"
   ],
   "legacyCycles": [
-    [
-      "@flowbench/cli",
-      "@flowbench/mcp",
-      "@flowbench/studio"
-    ],
     [
       "@flowbench/cli",
       "@flowbench/mcp",

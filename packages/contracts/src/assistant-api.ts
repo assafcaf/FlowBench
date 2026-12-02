@@ -1,0 +1,198 @@
+/**
+ * The Assistant's API, `assistant-api/1.0` (docs/assistant-spec.md): conversations a person has
+ * with an agent inside FlowBench (the editor's Assistant, Ask on a run, a run's review), kept by the
+ * Assistant service in its own database and reached only through the Gateway (ADR-0021's pattern:
+ * a service token, and the person the Gateway proved, named in `PERSON_HEADER`).
+ *
+ * Nothing here knows an agent or a purpose. A conversation names a **profile**: what the service's
+ * configuration says that kind of conversation gets (instructions, the tool servers it binds). An
+ * optional **ref** names what it is about (a project, a run) and is passed to those tool servers.
+ *
+ * A conversation is a log of events, gap-free by `seq`, one turn at a time. The person's message
+ * starts a turn; the agent's words, tool calls, plan and questions follow; one `turn.ended` ends it.
+ */
+import { z } from 'zod';
+import { Person } from './gateway-api.js';
+
+export const ASSISTANT_CONTRACT = 'assistant-api/1.0';
+export const ASSISTANT_SERVICE = 'assistant-api';
+
+/** The header the Gateway names the acting person in. The Assistant trusts it only with the service token. */
+export const PERSON_HEADER = 'flowbench-person';
+
+/** Bounds of the API (rule R5). Reaching one is a refusal that names it. Each is an assumption (AS rows). */
+export const ASSISTANT_LIMITS = {
+  /** AS1: a request body: a message with its attachments, as JSON text. */
+  bodyBytes: 48 * 1024 * 1024,
+  /** AS2: the person's message. */
+  messageChars: 100_000,
+  /** AS3: attachments with one message, and their sizes (text as text, the rest as base64). */
+  attachments: 20,
+  textAttachmentChars: 256 * 1024,
+  imageAttachmentChars: 7 * 1024 * 1024,
+  fileAttachmentChars: 28 * 1024 * 1024,
+  /** AS3: every attachment of one message together, as sent. */
+  attachmentsChars: 40 * 1024 * 1024,
+  /** AS4: a conversation's title. */
+  titleChars: 120,
+  /** AS5: events and conversations in one page. */
+  page: 1000,
+  defaultPage: 100,
+  conversationPage: 100,
+  defaultConversationPage: 50,
+  /** AS6: events one turn may write; past it the turn is stopped and says why. */
+  eventsPerTurn: 20_000,
+  /** AS7: one text event's length; longer text is split into several events. */
+  textChars: 16 * 1024,
+  /** AS8: live streams of one conversation at once, and events a stream may hold unsent. */
+  streamsPerConversation: 16,
+  streamBacklog: 1000,
+  /** An id, a key. */
+  idChars: 200,
+} as const;
+
+/** A profile's name, as the service's configuration names it (`editor`, `run-ask`, `run-review`…). */
+export const ProfileName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a profile is 1 to 40 lower-case letters, digits or "-", starting with a letter');
+/** What a conversation is about: an id of another service (a project, a run). Never a path. */
+export const Ref = z.string().regex(/^[A-Za-z0-9_.:-]{1,200}$/, 'a ref is 1 to 200 letters, digits, ".", ":", "_" or "-"');
+/** A conversation's id, a turn's id, a question's id. */
+export const ConversationId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/, 'an id is 1 to 100 letters, digits, "-" or "_"');
+export const TurnId = ConversationId;
+export const QuestionId = ConversationId;
+
+const title = z.string().trim().min(1).max(ASSISTANT_LIMITS.titleChars);
+const iso = z.iso.datetime({ offset: true });
+const seq = z.number().int().nonnegative();
+const base64 = (max: number) => z.string().max(max).regex(/^[A-Za-z0-9+/]*={0,2}$/, 'is base64');
+const fileName = z.string().min(1).max(255).regex(/^[^\0/\\]+$/, 'a file name has no "/", "\\" or NUL');
+
+/** `POST /v1/conversations`: a new conversation of a profile, maybe about something. */
+export const NewConversation = z.strictObject({ profile: ProfileName, ref: Ref.optional(), title: title.optional() });
+export type NewConversation = z.infer<typeof NewConversation>;
+
+/** Where a conversation is: waiting for the person, or in a turn. */
+export const ConversationState = z.enum(['idle', 'running']);
+export type ConversationState = z.infer<typeof ConversationState>;
+
+export const Conversation = z.strictObject({
+  id: ConversationId,
+  profile: ProfileName,
+  ref: Ref.optional(),
+  /** The title given, or the start of the first message. */
+  title,
+  state: ConversationState,
+  /** The seq of its last event (0: none yet). */
+  last: seq,
+  turns: z.number().int().nonnegative(),
+  createdAt: iso,
+  updatedAt: iso,
+});
+export type Conversation = z.infer<typeof Conversation>;
+
+/** `GET /v1/conversations`: the person's conversations, newest change first, filtered by profile and ref. */
+export const ConversationPageQuery = z.strictObject({
+  profile: ProfileName.optional(),
+  ref: Ref.optional(),
+  /** The `next` of the page before. */
+  before: ConversationId.optional(),
+  limit: z.coerce.number().int().min(1).max(ASSISTANT_LIMITS.conversationPage).default(ASSISTANT_LIMITS.defaultConversationPage),
+});
+export type ConversationPageQuery = z.infer<typeof ConversationPageQuery>;
+export const ConversationPage = z.strictObject({ conversations: z.array(Conversation).max(ASSISTANT_LIMITS.conversationPage), next: ConversationId.optional() });
+export type ConversationPage = z.infer<typeof ConversationPage>;
+
+/** A file sent with a message: text (read by the client), an image the agent sees, or any other file saved for the agent to read. */
+export const Attachment = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('text'), name: fileName, text: z.string().max(ASSISTANT_LIMITS.textAttachmentChars) }),
+  z.strictObject({ kind: z.literal('image'), name: fileName, mediaType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']), data: base64(ASSISTANT_LIMITS.imageAttachmentChars) }),
+  z.strictObject({ kind: z.literal('file'), name: fileName, data: base64(ASSISTANT_LIMITS.fileAttachmentChars) }),
+]);
+export type Attachment = z.infer<typeof Attachment>;
+
+/** What the log keeps of an attachment: never its content. */
+export const AttachmentNote = z.strictObject({ name: fileName, kind: z.enum(['text', 'image', 'file']), chars: z.number().int().nonnegative() });
+export type AttachmentNote = z.infer<typeof AttachmentNote>;
+
+/** `POST /v1/conversations/<id>/turns`: the person's message, which starts a turn. */
+export const SendMessage = z
+  .strictObject({
+    text: z.string().trim().min(1).max(ASSISTANT_LIMITS.messageChars),
+    attachments: z.array(Attachment).max(ASSISTANT_LIMITS.attachments).default([]),
+  })
+  .refine((m) => m.attachments.reduce((n, a) => n + (a.kind === 'text' ? a.text.length : a.data.length), 0) <= ASSISTANT_LIMITS.attachmentsChars, {
+    error: `the attachments together are larger than ${String(ASSISTANT_LIMITS.attachmentsChars)} characters`,
+    path: ['attachments'],
+  });
+export type SendMessage = z.infer<typeof SendMessage>;
+export type SendMessageInput = z.input<typeof SendMessage>;
+
+/** What a command answers: the conversation, the turn it concerns, and the seq of its last event once it was recorded. */
+export const TurnAnswer = z.strictObject({ conversation: ConversationId, turn: TurnId, seq });
+export type TurnAnswer = z.infer<typeof TurnAnswer>;
+
+/** `POST /v1/conversations/<id>/answers`: the person's answer to a question (`option: null` declines it). */
+export const Answer = z.strictObject({ question: QuestionId, option: z.string().min(1).max(ASSISTANT_LIMITS.idChars).nullable() });
+export type Answer = z.infer<typeof Answer>;
+
+/** A profile as a client may list it (`GET /v1/profiles`): its name and what it is for. Never its configuration. */
+export const ProfileView = z.strictObject({ name: ProfileName, description: z.string().min(1).max(500) });
+export type ProfileView = z.infer<typeof ProfileView>;
+export const ProfileList = z.strictObject({ profiles: z.array(ProfileView).max(100) });
+export type ProfileList = z.infer<typeof ProfileList>;
+
+/* ─────────── events ─────────── */
+
+/** How a turn ended. `interrupted`: the service stopped while it ran (a crash or a restart); the agent's work in it is not known. */
+export const TurnOutcome = z.enum(['done', 'failed', 'stopped', 'interrupted']);
+export type TurnOutcome = z.infer<typeof TurnOutcome>;
+
+/** Who closed a question: the person, Stop, its deadline, the turn's end, or a restart of the service. */
+export const AnsweredBy = z.enum(['person', 'stop', 'deadline', 'turn-ended', 'restart']);
+export type AnsweredBy = z.infer<typeof AnsweredBy>;
+
+const text = z.string().min(1).max(ASSISTANT_LIMITS.textChars);
+const short = z.string().min(1).max(2000);
+const count = z.number().int().nonnegative();
+/** Tokens as the agent's harness counts them; each absent when it does not say (never a guessed 0). */
+const Tokens = z.strictObject({ input: count, output: count, cacheRead: count.optional(), cacheWrite: count.optional() });
+
+const head = { seq: z.number().int().positive(), at: iso, conversation: ConversationId, turn: TurnId };
+
+/** One event of a conversation, as stored and as it travels. */
+export const AssistantEvent = z.discriminatedUnion('type', [
+  /** The person's message, which started the turn. */
+  z.strictObject({ ...head, type: z.literal('turn.started'), by: Person, text: z.string().min(1).max(ASSISTANT_LIMITS.messageChars), attachments: z.array(AttachmentNote).max(ASSISTANT_LIMITS.attachments) }),
+  /** The agent session the turn runs in; `resumed`: the conversation's earlier session went on. */
+  z.strictObject({ ...head, type: z.literal('session'), session: short, resumed: z.boolean() }),
+  /** What the agent said (`thought`: its reasoning, when its harness streams it); `parent`: a subagent's call. */
+  z.strictObject({ ...head, type: z.literal('text'), text, thought: z.boolean(), parent: short.optional() }),
+  /** The agent's plan, whole, each time it changes. */
+  z.strictObject({ ...head, type: z.literal('plan'), entries: z.array(z.strictObject({ text: short, state: z.enum(['pending', 'running', 'done']) })).max(200) }),
+  /** A tool call, when it starts and when it ends (`call` names it across both). */
+  z.strictObject({ ...head, type: z.literal('tool'), call: short, title: short, kind: short.optional(), status: z.enum(['running', 'completed', 'failed']), parent: short.optional(), error: short.optional() }),
+  /** The agent asks the person before it acts. */
+  z.strictObject({ ...head, type: z.literal('question'), question: QuestionId, title: short, detail: short.optional(), options: z.array(z.strictObject({ id: z.string().min(1).max(ASSISTANT_LIMITS.idChars), label: short, kind: short.optional() })).min(1).max(20) }),
+  /** The question closed: the option chosen, or none. */
+  z.strictObject({ ...head, type: z.literal('answered'), question: QuestionId, option: z.string().min(1).max(ASSISTANT_LIMITS.idChars).nullable(), by: AnsweredBy }),
+  /** A note from the service or the agent (a session that could not go on, a bound reached). */
+  z.strictObject({ ...head, type: z.literal('notice'), text: short }),
+  z.strictObject({ ...head, type: z.literal('turn.ended'), outcome: TurnOutcome, stopReason: short.optional(), error: short.optional(), tokens: Tokens.optional(), model: short.optional() }),
+]);
+export type AssistantEvent = z.infer<typeof AssistantEvent>;
+export type AssistantEventType = AssistantEvent['type'];
+
+/** `GET /v1/conversations/<id>/events`: events with seq above `after`, at most `limit`. */
+export const AssistantEventPageQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: z.coerce.number().int().min(1).max(ASSISTANT_LIMITS.page).default(ASSISTANT_LIMITS.defaultPage) });
+export const AssistantEventPage = z.strictObject({ conversation: ConversationId, events: z.array(AssistantEvent).max(ASSISTANT_LIMITS.page), last: seq });
+export type AssistantEventPage = z.infer<typeof AssistantEventPage>;
+
+/**
+ * A live piece of what the agent is saying, on the stream only (`event: delta`, no id). The log keeps
+ * the words as `text` events in whole pieces; a delta lets a client show them as they come. A client
+ * that reconnects gets the stored events and never a delta twice: a delta is never replayed.
+ */
+export const AssistantDelta = z.strictObject({ conversation: ConversationId, turn: TurnId, text: z.string().min(1).max(ASSISTANT_LIMITS.textChars), thought: z.boolean(), parent: short.optional() });
+export type AssistantDelta = z.infer<typeof AssistantDelta>;
+
+/** The header the Gateway passes a person-scoped grant in, for the tool servers of one turn (`{param:grantFile}`). Never stored, never logged. */
+export const GRANT_HEADER = 'flowbench-grant';

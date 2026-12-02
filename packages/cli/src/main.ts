@@ -98,7 +98,16 @@ function runIn(repo: string, command: string | undefined, input: string[], io: I
     io.out(`Start a run with: flowbench run ${repo} <command> [input]`);
     return 0;
   }
-  return walkInTerminal(repo, command, input.join(' '), io);
+  return walkInTerminal(repo, commandOf(command), input.join(' '), io);
+}
+
+/**
+ * The command as typed. Git Bash turns `/ship` into a Windows path (`C:/Program Files/Git/ship`)
+ * before FlowBench sees it: a command is one word, so a path's last part is the command meant.
+ */
+export function commandOf(typed: string): string {
+  if (!/^(?:[A-Za-z]:)?[\\/].*[\\/]/.test(typed)) return typed;
+  return `/${typed.split(/[\\/]/).pop()}`;
 }
 
 /** Where the app keeps its run records (this FlowBench checkout), so a terminal run shows there too. */

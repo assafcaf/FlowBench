@@ -28,7 +28,7 @@ import { sendsOnEnter } from './keys';
 import { baseName, changedFiles, doingNow, lastMessage } from './present';
 import { actionOf, actionsWords } from './readable';
 import { Markdown } from '../ui/Markdown';
-import { agentHint, BLOCK_STATE, between, clock, runEnd, isFinished, runVoiceName, triesWord } from './words';
+import { agentHint, BLOCK_STATE, between, clock, COST_TITLE, runEnd, isFinished, runVoiceName, triesWord, usd } from './words';
 import {
   activePath,
   ancestors,
@@ -1050,7 +1050,10 @@ function RunStatus({ run, now }: { run: RunView; now: number }) {
     <aside className="fb-rstat" aria-label="The run's status">
       <p className="x-kind">Run</p>
       <h2 className="x-name">{run.title ?? run.workflow}</h2>
-      <p className="x-quiet">{`Started ${clock(run.startedAt, now)} · ${between(run.startedAt, runEnd(run), now)}`}</p>
+      <p className="x-quiet">
+        {`Started ${clock(run.startedAt, now)} · ${between(run.startedAt, runEnd(run), now)}`}
+        {run.costUsd !== undefined ? <span title={COST_TITLE}>{` · ${usd(run.costUsd)}`}</span> : null}
+      </p>
       {run.files.length ? (
         <Section title="Files">
           <p className="x-line">{run.files.length} written so far</p>

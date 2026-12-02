@@ -13,7 +13,7 @@ import { acpServers, repoSettings } from './needs.js';
 import { pinnedDefinition } from './protocol.js';
 import type { AgentSpec, StepStart } from '../agents.js';
 import type { StudioEvent } from '../events.js';
-import { askedLine, oneLine } from './activity.js';
+import { itemTitle, oneLine } from './activity.js';
 import { isOpen, itemId, sortItems } from './derive.js';
 import type { AgentCall, AgentEnd } from './drive.js';
 import { engineOf, laneOfKey } from './engine-io.js';
@@ -86,7 +86,7 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
     if (lane) x.lanes.splice(x.lanes.indexOf(lane), 1);
     // an agent of a copy of a nested workflow (`<wf>.<copy>.<step>`): the run page shows it in that copy
     const copy = /^[\w-]+\.(\d+(?:-\d+)*)\.[\w.-]+$/.exec(c.key)?.[1];
-    lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(copy ? { copy } : {}), ...(c.item !== undefined ? { title: askedLine(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
+    lane = { id: a.lane, key: c.key, kind: 'agent', who: c.agent, ...(copy ? { copy } : {}), ...(c.item !== undefined ? { title: itemTitle(c.item) } : { title: c.step }), state: 'running', startedAt: at, seenAt: at, tools: 0 };
     x.lanes.push(lane);
     line(rid, { kind: 'tool', text: `${c.agent}: ${c.step}${c.item !== undefined && /\.\d+$/.test(c.key) ? ` · ${c.key.split('.').pop()}` : ''}`, ok: true, tool: 'Agent', opens: a.lane });
   } else {

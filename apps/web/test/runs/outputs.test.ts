@@ -12,6 +12,8 @@ describe('expected files', () => {
     expect(outputsOf([row({ status: 'done', outputs: ['a.md'], made: [] })])[0]!.state).toBe('missing');
     expect(outputsOf([row({ status: 'start', outputs: ['a.md'], made: ['a.md'] })])[0]!.state).toBe('made');
     expect(outputsOf([row({ status: 'skip', outputs: ['a.md'] })])[0]!.state).toBe('to-come');
+    // a check writes its report only when it fails
+    expect(outputsOf([row({ kind: 'check', status: 'done', outputs: ['check-report.md'], made: [] })])).toEqual([]);
   });
   it('a file several rows expect is made when any wrote it; the tile says what is missing', () => {
     const rows = [row({ status: 'done', outputs: ['x.md'], made: ['x.md'] }), row({ key: 'm.t', status: 'done', outputs: ['x.md', 'y.md'], made: [] })];

@@ -143,14 +143,26 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
     save(r);
   }
 
+  /** When each cached record was last read or written here: a newer file was written by another
+   *  process (a terminal's `flowbench run`, another app), so it is read again. */
+  const stamps = new Map<string, number>();
   const rec = (rid: string): RunRecord => {
     init();
-    const r = records.get(rid) ?? store.get(rid);
+    const cached = records.get(rid);
+    // a run this process walks is written only here: its cached record is the truth
+    if (cached && lives.has(rid)) return cached;
+    const t = store.stamp(rid);
+    if (cached && (!t || t === stamps.get(rid))) return cached;
+    const r = store.get(rid) ?? cached;
     if (!r) throw new RunError(404, 'There is no such run.');
     records.set(rid, r);
+    stamps.set(rid, t);
     return r;
   };
-  const save = (r: RunRecord) => store.save(r);
+  const save = (r: RunRecord) => {
+    store.save(r);
+    stamps.set(r.rid, store.stamp(r.rid));
+  };
   const line = (rid: string, l: Omit<TranscriptLine, 'at'>) => {
     const full: TranscriptLine = { at: now(), ...l };
     store.append(rid, full);
@@ -175,7 +187,9 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
     const m = runManifest(r) ?? EMPTY;
     const fbState = parseState(st.code === 0 ? st.stdout : '');
     const disk = readDisk(r.folder, r.runId);
-    const d = deriveRun(r, fbState, disk.log, disk.waits, { manifest: m, ...(disk.abandoned ? { abandoned: disk.abandoned } : {}), targets: disk.targets, now: now() });
+    // a turn of another process that is gone (a terminal closed mid-run) is no turn
+    const gone = r.turn?.pid !== undefined && r.turn.pid !== process.pid && !alive(r.turn.pid);
+    const d = deriveRun(gone ? { ...r, turn: undefined } : r, fbState, disk.log, disk.waits, { manifest: m, ...(disk.abandoned ? { abandoned: disk.abandoned } : {}), targets: disk.targets, now: now() });
     if (JSON.stringify(d.items) !== JSON.stringify(r.items)) {
       r.items = d.items;
       save(r);
@@ -233,6 +247,16 @@ export function createRunCtx(o: RunManagerOptions): RunCtx {
   }
 
   return { o, fb, store, streams, records, lives, busy, views, lastSent, lastActivity, lastEvent, chains, asides, now, send, init, rec, save, line, refresh, backfill, state };
+}
+
+/** Whether a process still runs (signal 0 checks without sending anything). */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
 }
 
 /** Every record on disk is in the cache; true when some were not. */

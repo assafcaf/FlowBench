@@ -401,6 +401,9 @@ describe('fb.sh state and log.md', () => {
     expect(approve.endedAt).toBeUndefined();
     expect(design.waiting).toBeUndefined();
     expect(rows.find((r) => r.key === 'main.implement.2')).toMatchObject({ kind: 'item', name: 'Implement · 2', startedAt: '2026-11-30T07:08:00Z', endedAt: '2026-11-30T07:09:00Z' });
+    // An item that says what it works on is named by it, without its list marker.
+    const named = stepRows(MANIFEST, 'main', state, { ...log, events: [...log.events, { at: '2026-11-30T07:08:00Z', text: 'STEP main.implement.1 start: - T1: the settings page' }] });
+    expect(named.find((r) => r.key === 'main.implement.1')!.name).toBe('Implement · T1: the settings page');
     // The root trigger fired when the run began.
     expect(rows.find((r) => r.key === 'main.start')).toMatchObject({ status: 'done', startedAt: '2026-11-30T07:00:00Z', endedAt: '2026-11-30T07:00:00Z' });
   });
@@ -550,6 +553,43 @@ describe('runs walked by the engine', () => {
     v = (await s.runs.view(s.rid)).run;
     expect(v).toMatchObject({ state: 'done', open: 0 });
     expect(s.ag.newSessions.map((x) => x._meta)).toEqual([claude.step!({ name: 'designer', cwd: '' }).meta, claude.step!({ name: 'designer', cwd: '' }).meta, claude.step!({ name: 'builder', cwd: '' }).meta]);
+  });
+
+  it('Retry on a halt of an exhausted loop: one more try from the loop target, with the last comment', async () => {
+    await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await s.runs.idle();
+    for (const c of ['one', 'two', 'three', 'black and white']) {
+      const g = (await s.runs.view(s.rid)).run.items.find((i) => isOpen(i))!;
+      expect(g.kind).toBe('gate');
+      await s.runs.answer(s.rid, g.id, 'reject', c);
+      await s.runs.idle();
+    }
+    const h = (await s.runs.view(s.rid)).run.items.find((i) => isOpen(i))!;
+    expect(h).toMatchObject({ kind: 'halt', key: 'main.approve' });
+    expect(h.answers[0]).toMatchObject({ id: 'retry', consequence: 'Back to Design for one more try' });
+    const n = s.ag.newSessions.length;
+    await s.runs.answer(s.rid, h.id, 'retry');
+    await s.runs.idle();
+    expect(s.ag.newSessions.length).toBe(n + 1);
+    expect(promptText(s.ag.prompts.at(-1))).toMatch(/^Design it\.[^]*\n\nblack and white$/);
+    expect((await s.runs.view(s.rid)).run.items.find((i) => isOpen(i))).toMatchObject({ kind: 'gate' });
+  });
+
+  it('a record another process writes (a terminal run) is read again: its cost, lanes and a gone turn', async () => {
+    await s.runs.start(s.folder, '/feature', { request: 'x' });
+    await s.runs.idle();
+    expect((await s.runs.view(s.rid)).run).toMatchObject({ state: 'needs-you' });
+    const store = runStore(s.root);
+    const r = store.get(s.rid)!;
+    await new Promise((ok) => setTimeout(ok, 20));
+    // the terminal's drive walks it: a turn of its own process, and the cost so far
+    store.save({ ...r, costUsd: 0.42, turn: { startedAt: r.startedAt, pid: process.pid + 100000 } });
+    let v = (await s.runs.view(s.rid)).run;
+    expect(v).toMatchObject({ costUsd: 0.42, state: 'needs-you' }); // that process is gone: no turn
+    await new Promise((ok) => setTimeout(ok, 20));
+    store.save({ ...store.get(s.rid)!, costUsd: 0.5, turn: { startedAt: r.startedAt, pid: process.ppid } });
+    v = (await s.runs.view(s.rid)).run;
+    expect(v).toMatchObject({ costUsd: 0.5, state: 'running' });
   });
 
   it('halt: Abandon abandons and starts nothing; Retry with a note goes back into the agent\'s session; a message goes to the agent', async () => {

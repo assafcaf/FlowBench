@@ -569,7 +569,7 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
     // brief names the parent's whole list, it names the copy's own (its item alone)
     const it = scope?.item;
     const text = it ? `${brief.split(atRunFiles(io, it.list)).join(atRunFiles(io, it.own))}\n\nItem ${it.n}: ${it.line}` : brief;
-    const o = await instance(io, pause, s, s.key, text, undefined, ownRetry);
+    const o = await instance(io, pause, s, s.key, text, it?.line, ownRetry); // a copy's agent is told apart by its item
     if (o.k !== 'done') return o;
     if (s.worktree) return integrate(io, s, [s.key]);
     await step(io, s.key, 'done');
@@ -638,7 +638,7 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
   const st = await io.state();
   const status = has(st, key);
   if (isOver(status)) return DONE;
-  if (key !== s.key && status !== 'start') await step(io, key, 'start');
+  if (key !== s.key && status !== 'start') await step(io, key, 'start', item);
   const who = item !== undefined && key !== s.key ? `${s.agent} · ${key.split('.').pop()}` : s.agent;
   /** Wait for the answer to the question on its card; undefined = the walk ends here. */
   // a copy's step says which copy (`<workflow>.<copy>.<step>`), so three copies' questions are told apart
@@ -722,7 +722,7 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
       say = failed;
       continue;
     }
-    const branch = s.worktree ? (io.commit(key, `${s.name}${item !== undefined ? ` · ${key.split('.').pop()}` : ''}`) ?? wt?.branch ?? io.branchOf(key)) : undefined;
+    const branch = s.worktree ? (io.commit(key, `${s.name}${n !== undefined ? ` · ${n}` : ''}`) ?? wt?.branch ?? io.branchOf(key)) : undefined;
     if (branch) io.setBranch(key, branch);
     io.settle(key, 'done', last);
     if (key !== s.key) await step(io, key, 'done', branch ? `branch=${branch}` : undefined);

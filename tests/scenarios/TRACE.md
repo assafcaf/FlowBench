@@ -61,6 +61,9 @@ is the signal to take its mark off:
 - **F2.** `engine/routes` › "F2: a check whose pass route halts…". The route sweeps leave out that
   one shape until then (`KNOWN_F2`).
 - **F8.** `engine/stress` › "F8: a list of 6,000 items…" and "F8: a plan whose nested workflow runs itself…".
+- **Windows script arguments.** `workers/script` › "passes the arguments through exactly…" fails on
+  Windows only: Git Bash expands `{run}` to `run` before the script sees it. engine-node should turn
+  that off for the scripts it starts (`MSYS=noglob`).
 
 **Done again after a crash.** `engine/durability` shows that a turn or a script can be carried out
 twice when the engine dies between the work and its record. The spec allows that today

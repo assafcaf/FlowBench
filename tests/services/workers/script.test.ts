@@ -63,7 +63,9 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
     expect(res.output).toContain('it broke');
   });
 
-  it('passes the arguments through exactly: spaces, quotes and braces reach the script unchanged', async () => {
+  // Windows: Git Bash's runtime expands {braces} in the command line it is given, so `{run}` arrives
+  // as `run` (sent to the engine workers; held open until engine-node turns that off for scripts)
+  (process.platform === 'win32' ? it.fails : it)('passes the arguments through exactly: spaces, quotes and braces reach the script unchanged', async () => {
     const r = checkout({ args: 'for a in "$@"; do printf "<%s>\\n" "$a"; done' });
     const args = ['two words', `it's "quoted"`, '{run}', '$HOME', ''];
     const res = await perform(await W({ root: r.root }), script('args', args), recorder().ctx);
@@ -142,13 +144,15 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
   });
 
   it('a check runs where the agent worked (its cwd), and passes or fails by exit code', async () => {
-    const r = checkout({ where: 'pwd; test -f proof.txt' });
+    // the script leaves a mark where it ran: the place is proven by the file, not by how a shell spells a path
+    const r = checkout({ where: 'touch ran-here.txt; test -f proof.txt' });
     const wt = join(r.root, '.work', 'wt-1');
     r.git('worktree', 'add', '-q', '-b', 'fb/wt-1', wt);
     const w = await W({ root: r.root });
     const fail = await perform(w, { kind: 'check', inst: 'main:a', name: 'proof', script: 'where', args: [], cwd: wt }, recorder().ctx);
     expect(fail).toMatchObject({ kind: 'check', passed: false });
-    expect(fail.output).toContain(wt);
+    expect(existsSync(join(wt, 'ran-here.txt')), 'the check ran in the worktree').toBe(true);
+    expect(r.has('ran-here.txt'), 'the check ran in the run checkout').toBe(false);
     writeFileSync(join(wt, 'proof.txt'), 'x');
     expect(await perform(w, { kind: 'check', inst: 'main:a', name: 'proof', script: 'where', args: [], cwd: wt }, recorder().ctx)).toMatchObject({ kind: 'check', passed: true });
   });

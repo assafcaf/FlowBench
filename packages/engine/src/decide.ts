@@ -13,7 +13,7 @@
 import type { EffectInput, EngineEventBody, InstanceId, PlanAgent, PlanEnd, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, ScopeId } from '@flowbench/contracts';
 import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
-import { ACTIVE, TERMINAL, type InstState, type RunState, type ScopeState } from './state.js';
+import { TERMINAL, idleScope, type InstState, type RunState, type ScopeState } from './state.js';
 import { STOP_WORDS, asksSomething, fill, lastLines, times } from './text.js';
 
 /** Defaults of the run plan's policy: how often a failed output check goes back to the agent (its output as is) before the step halts. */
@@ -461,17 +461,19 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
   if (items === 'ask') return plan ? [listOf(s, sc, st, plan)] : undefined;
   if (!Array.isArray(items)) return [{ type: 'Halted', inst: st.id, why: items.why }];
   const list = c.items ? filled(s, sc, c.items.list) : undefined;
+  // whether one copy is done, read once per decision (not once per copy: that grew as items²)
+  const anyDone = items.some(({ n }) => s.insts.get(instId(sc.id, p.id, n))?.status === 'done');
   const done = () => items.filter(({ n }) => s.insts.get(instId(sc.id, p.id, n))?.status === 'done');
   for (const { n, line } of items) {
     const id = instId(sc.id, p.id, n);
     const m = s.insts.get(id);
     if (!m) {
       // `join: first`: the first copy done is enough; what has not started is not started
-      if (c.first && done().length) return [{ type: 'StepSkipped', inst: id }];
+      if (c.first && anyDone) return [{ type: 'StepSkipped', inst: id }];
       return [ready(s, id, line)];
     }
     if (TERMINAL.has(m.status) || m.status === 'halted') continue;
-    if (c.first && done().length && !m.holds) {
+    if (c.first && anyDone && !m.holds) {
       if (!s.scopes.has(childScope(st.id, n))) return [{ type: 'StepSkipped', inst: id }];
     }
     const pl = place(s, m, st.id, c.max);
@@ -481,7 +483,7 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
     if (evs?.length) return evs;
   }
   const over = items.every(({ n }) => TERMINAL.has(s.insts.get(instId(sc.id, p.id, n))?.status ?? 'pending'));
-  if (!over || !done().length) return undefined;
+  if (!over || !anyDone) return undefined;
   const g = c.gather[st.gathered ?? 0];
   if (st.last?.kind === 'gather' && !st.last.ok) return [{ type: 'Halted', inst: st.id, why: st.last.error ?? 'Could not merge what the copies wrote.' }];
   if (g)
@@ -528,13 +530,8 @@ function copy(s: RunState, sc: ScopeState, p: PlanWorkflow, owner: InstState, m:
   const evs = scope(s, open);
   if (evs?.length) return evs;
   // nothing in it can work until the person answers or retries: its place goes to the next copy
-  if (m.holds && idle(s, scopeId)) return [{ type: 'SlotGiven', inst: m.id, group: owner.id }];
+  if (m.holds && idleScope(s, scopeId)) return [{ type: 'SlotGiven', inst: m.id, group: owner.id }];
   return undefined;
 }
 
-/** No instance inside the scope works or wants to, and no effect of it is in flight. */
-function idle(s: RunState, sc: ScopeId): boolean {
-  const inside = (id: string) => id.startsWith(`${sc}:`) || id.startsWith(`${sc}/`);
-  for (const [id, st] of s.insts) if (inside(id) && (ACTIVE.has(st.status) || st.effect)) return false;
-  return true;
-}
+

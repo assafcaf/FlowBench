@@ -4,13 +4,11 @@
  * page follows its stream from the last event it holds; the list catches its live runs up from
  * theirs. Nothing is copied or stored in the browser.
  */
-import { GatewayClient, type Fetch } from '@flowbench/gateway-client';
+import type { GatewayClient } from '@flowbench/gateway-client';
 import { RunFold } from '@flowbench/run-view';
 import type { EngineEvent, MyRun, Result, RunCommandType } from '@flowbench/contracts';
-import type { RunSummary, RunView, TranscriptLine } from '@flowbench/schema';
+import type { RunSummary, RunView, TranscriptLine } from '@flowbench/schema/runs';
 
-/** The door the dev server serves (packages/stack, `gatewayDoor`). */
-export const DOOR = '/__flowbench/gateway';
 /** The newest runs the list holds: two pages of the Gateway's. */
 export const LIST_PAGES = 2;
 /** A page of events while catching a run up. */
@@ -41,8 +39,14 @@ interface Held {
   /** What the run is pinned to, for Restart. */
   started?: Started;
   /** One catch-up at a time per run. */
-  busy?: Promise<void>;
+  busy?: Promise<void> | undefined;
 }
+
+/** The wait before the `n`th try (1, 2, …): 2 s, doubling, at most a minute. */
+export const backoffMs = (n: number): number => Math.min(2000 * 2 ** (n - 1), 60_000);
+
+/** Waits `backoffMs(n)`. */
+export const backoff = (n: number): Promise<void> => new Promise<void>((r) => setTimeout(r, backoffMs(n)));
 
 const FINISHED = new Set(['done', 'failed', 'abandoned']);
 
@@ -50,7 +54,14 @@ export class RunsSource {
   private readonly held = new Map<string, Held>();
   private viewer: Promise<string | undefined> | undefined;
 
-  constructor(private readonly gw: Gateway) {}
+  /**
+   * `wait`: how long to wait before the `n`th try to open a dropped stream again (the default
+   * doubles from 2 s up to a minute).
+   */
+  constructor(
+    private readonly gw: Gateway,
+    private readonly wait: (n: number) => Promise<void> = backoff,
+  ) {}
 
   /** Who reads: their own answers read "you". */
   private me(): Promise<string | undefined> {
@@ -133,7 +144,7 @@ export class RunsSource {
    */
   async follow(runId: string, signal: AbortSignal, changed: (e: EngineEvent) => void, onLink: (s: 'open' | 'lost') => void): Promise<void> {
     const h = this.held.get(runId) ?? (await this.find(runId));
-    const it = this.gw.stream(runId, h.fold.seq, signal, onLink, (n) => new Promise((r) => setTimeout(r, Math.min(2000 * 2 ** (n - 1), 60000))));
+    const it = this.gw.stream(runId, h.fold.seq, signal, onLink, this.wait);
     for (;;) {
       const next = await it.next();
       if (next.done === true) {
@@ -166,8 +177,26 @@ export class RunsSource {
   async command(runId: string, type: RunCommandType, body: Record<string, unknown>): Promise<void> {
     unwrap(await this.gw.command(runId, crypto.randomUUID(), type, body));
   }
-}
 
-let source: RunsSource | undefined;
-/** The app's one source, through the dev server's door. */
-export const runsSource = (f?: Fetch): RunsSource => (source ??= new RunsSource(new GatewayClient({ url: DOOR, client: 'web', ...(f ? { fetch: f } : {}) })));
+  /** The fold of a run, caught up when nothing is held yet. */
+  private async held_(runId: string): Promise<RunFold> {
+    const h = this.held.get(runId) ?? (await this.find(runId));
+    if (h.fold.seq === 0) await this.catchUp(h);
+    return h.fold;
+  }
+
+  /** The person's answer to an item, as the engine command its kind takes (gate, question, permission, halt). */
+  async answer(runId: string, item: string, answer: string, comment?: string): Promise<void> {
+    const c = (await this.held_(runId)).commandFor(item, answer, comment);
+    if (!c) throw new RunsError('That question is no longer open, or that answer is not one it takes. Look again.', 'conflict');
+    await this.command(runId, c.type, c.body);
+  }
+
+  /** Words for a working agent: the lane's, else the first that works now. The engine takes them only while it works. */
+  async message(runId: string, text: string, lane?: string): Promise<void> {
+    const fold = await this.held_(runId);
+    const inst = (lane !== undefined ? fold.instOfLane(lane) : undefined) ?? fold.working()[0];
+    if (inst === undefined) throw new RunsError('No agent is working now, so there is no one to tell.', 'conflict');
+    await this.command(runId, 'message', { inst, text });
+  }
+}

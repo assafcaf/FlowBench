@@ -1,0 +1,160 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ok, fail, type EngineEvent, type MyRun, type Result } from '@flowbench/contracts';
+import { RunsSource, backoff, backoffMs, type Gateway } from '../src/source.js';
+import { agent, askOnce, askingAgent, drive, logOf, planOf, started } from '../../run-view/test/support.js';
+
+const plan = planOf([agent('design')], [['design']]);
+const AT = '2026-12-02T10:00:00.000Z';
+
+/** A Gateway holding the given logs, answering pages of `page` events. */
+function fakeGateway(logs: Record<string, { mine: Partial<MyRun>; events: EngineEvent[] }>, page = 2, next?: string) {
+  const commands: Array<{ runId: string; type: string; body: unknown }> = [];
+  const starts: unknown[] = [];
+  const pages: number[] = [];
+  const mine = (id: string): MyRun => ({ runId: id, project: 'p1', version: 3, createdAt: AT, engine: { runId: id, status: 'running', seq: 1, workflow: 'main', project: 'p1', startedAt: AT }, ...logs[id]?.mine });
+  const gw: Gateway = {
+    me: () => Promise.resolve(ok({ person: 'ana', expiresAt: AT })),
+    runs: (before) => Promise.resolve(ok({ runs: before === undefined ? Object.keys(logs).map(mine) : [], ...(next !== undefined && before === undefined ? { next } : {}) })),
+    events: (id, after) => {
+      pages.push(after);
+      const all = logs[id]?.events ?? [];
+      return Promise.resolve(ok({ events: all.filter((e) => e.seq > after).slice(0, page), last: all.length }));
+    },
+    command: (runId, _key, type, body) => {
+      commands.push({ runId, type, body });
+      return Promise.resolve(type === 'stop' ? fail('refused', 'It already stopped.') : ok({ runId, seq: 9 }));
+    },
+    start: (_key, body) => {
+      starts.push(body);
+      return Promise.resolve(ok({ runId: 'run-2', seq: 1 }));
+    },
+    async *stream(id, after): AsyncGenerator<EngineEvent, Result<null>> {
+      for (const e of logs[id]?.events ?? []) if (e.seq > after - 1) yield e;
+      return Promise.resolve(ok(null));
+    },
+  };
+  return { gw, commands, starts, pages };
+}
+
+const log = logOf([started(plan, { request: 'Add CSV export\nmore' }), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }]);
+
+describe('runs from the Gateway (source.ts)', () => {
+  it('the list catches each run up page by page, folds its summary, and keeps a project’s', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log }, 'run-0': { mine: { project: 'other' }, events: log }, 'run-x': { mine: { engine: null }, events: [] } });
+    const s = new RunsSource(f.gw);
+    const all = await s.list('p1');
+    expect(all.map((r) => [r.rid, r.title, r.state])).toEqual([['r1', 'Add CSV export', 'running']]);
+    expect(f.pages).toEqual([0]);
+    // a second read asks only for what is new
+    await s.list('p1');
+    expect(f.pages).toEqual([0, 2]);
+  });
+
+  it('a run’s page is its fold; one that is not yours is said so', async () => {
+    const s = new RunsSource(fakeGateway({ 'run-1': { mine: {}, events: log } }).gw);
+    const { run } = await s.get('run-1');
+    expect(run.steps.map((r) => r.key)).toContain('main.design');
+    await expect(s.get('run-9')).rejects.toThrow(/not one of yours/);
+  });
+
+  it('following the stream folds only events the page does not hold yet', async () => {
+    const s = new RunsSource(fakeGateway({ 'run-1': { mine: {}, events: log } }).gw);
+    await s.get('run-1');
+    const seen: number[] = [];
+    await s.follow('run-1', new AbortController().signal, (e) => seen.push(e.seq), () => undefined);
+    expect(seen).toEqual([]);
+    expect(s.foldOf('run-1')?.seq).toBe(2);
+  });
+
+  it('commands go to the run; a refusal is thrown in the Gateway’s words', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
+    const s = new RunsSource(f.gw);
+    await s.command('run-1', 'resume', {});
+    await expect(s.command('run-1', 'stop', {})).rejects.toThrow('It already stopped.');
+    expect(f.commands.map((c) => c.type)).toEqual(['resume', 'stop']);
+  });
+
+  it('Restart starts the same version, place and inputs again, linked to the old run', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
+    const s = new RunsSource(f.gw);
+    expect(await s.restart('run-1')).toBe('run-2');
+    expect(f.starts[0]).toMatchObject({ project: 'p1', version: 3, inputs: { request: 'Add CSV export\nmore' }, restartOf: 'run-1' });
+  });
+
+  it('reads at most two pages of the list; a refusal of the list is thrown', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } }, 2, 'run-1');
+    expect(await new RunsSource(f.gw).list()).toHaveLength(1);
+    const g = fakeGateway({});
+    g.gw.runs = () => Promise.resolve(fail('unavailable', 'The Gateway is down.'));
+    await expect(new RunsSource(g.gw).list()).rejects.toThrow('The Gateway is down.');
+    g.gw.me = () => Promise.resolve(fail('refused', 'Sign in.'));
+    expect(await new RunsSource(fakeGateway({ 'run-1': { mine: {}, events: log } }).gw).list()).toHaveLength(1);
+  });
+
+  it('a finished run is read once; a stream that ends refused says why', async () => {
+    const done = logOf([...log.map(({ seq: _s, at: _a, ...b }) => b), { type: 'RunEnded', result: 'success', notice: 'Done.' }]);
+    const f = fakeGateway({ 'run-1': { mine: {}, events: done } }, 10);
+    const s = new RunsSource(f.gw);
+    await s.list();
+    await s.list();
+    expect(f.pages).toEqual([0]);
+    f.gw.stream = async function* (): AsyncGenerator<EngineEvent, Result<null>> {
+      yield* [];
+      return Promise.resolve(fail('not_found', 'No such run.'));
+    };
+    await expect(s.follow('run-1', new AbortController().signal, () => undefined, () => undefined)).rejects.toThrow('No such run.');
+    expect(s.foldOf('run-9')).toBeUndefined();
+  });
+
+  it('follows new events as they come, and a run that is not held is found first', async () => {
+    const f = fakeGateway({ 'run-1': { mine: {}, events: log } });
+    const seen: number[] = [];
+    await new RunsSource(f.gw).follow('run-1', new AbortController().signal, (e) => seen.push(e.seq), () => undefined);
+    expect(seen).toEqual([1, 2]);
+  });
+
+  it('an answer becomes the command its item takes; one it does not take is refused', async () => {
+    const plan2 = planOf([askingAgent('design')], [['design']]);
+    const d = await drive(plan2, { answer: askOnce() });
+    const f = fakeGateway({ 'run-1': { mine: {}, events: d.log } }, 1000);
+    const s = new RunsSource(f.gw);
+    const { run } = await s.get('run-1');
+    const item = run.items.find((i) => !i.answered);
+    expect(item?.kind).toBe('question');
+    await s.answer('run-1', item?.id ?? '', 'reply', 'Blue.');
+    expect(f.commands[0]).toMatchObject({ type: 'answer', body: { item: item?.id } });
+    await expect(s.answer('run-1', 'nope', 'reply')).rejects.toThrow(/no longer open/);
+    await expect(new RunsSource(f.gw).answer('run-9', 'x', 'y')).rejects.toThrow(/not one of yours/);
+  });
+
+  it('words go to the lane’s agent while it works, else to the first working; none working is refused', async () => {
+    const turn = { type: 'EffectRequested' as const, id: 'e1', inst: 'main:design', input: { kind: 'turn' as const, inst: 'main:design', agent: 'a-design', step: 'design', fresh: true, prompt: 'Do design.', outputs: ['.work/runs/r1/design.md'] } };
+    const working = logOf([...log.map(({ seq: _s, at: _a, ...b }) => b), turn, { type: 'EffectStarted', id: 'e1' }]);
+    const f = fakeGateway({ 'run-1': { mine: {}, events: working } }, 1000);
+    const s = new RunsSource(f.gw);
+    const { run } = await s.get('run-1');
+    await s.message('run-1', 'Keep the API.', run.lanes[0]?.id);
+    await s.message('run-1', 'And the tests.');
+    expect(f.commands.map((c) => c.body)).toEqual([
+      { inst: 'main:design', text: 'Keep the API.' },
+      { inst: 'main:design', text: 'And the tests.' },
+    ]);
+    const idle = new RunsSource(fakeGateway({ 'run-1': { mine: {}, events: log } }).gw);
+    await expect(idle.message('run-1', 'hi')).rejects.toThrow(/No agent is working/);
+  });
+
+  it('a run that has not started cannot start again', async () => {
+    const s = new RunsSource(fakeGateway({ 'run-1': { mine: {}, events: [] } }).gw);
+    await expect(s.restart('run-1')).rejects.toThrow(/has not started/);
+  });
+
+  it('waits longer after each dropped link, up to a minute', () => {
+    expect([1, 2, 3, 7, 30].map(backoffMs)).toEqual([2000, 4000, 8000, 60000, 60000]);
+    vi.useFakeTimers();
+    let done = false;
+    void backoff(1).then(() => (done = true));
+    vi.advanceTimersByTime(1999);
+    expect(done).toBe(false);
+    vi.useRealTimers();
+  });
+});

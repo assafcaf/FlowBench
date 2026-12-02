@@ -21,6 +21,7 @@
     "@flowbench/gateway-client": "*",
     "@flowbench/kit": "*",
     "@flowbench/run-view": "*",
+    "@flowbench/runs-client": "*",
     "@flowbench/schema": "*",
     "@xyflow/react": "^12.12.1",
     "fflate": "^0.8.3",

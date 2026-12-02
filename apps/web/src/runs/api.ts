@@ -4,7 +4,8 @@
  */
 import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
-import { runsSource } from './source';
+import { GatewayClient } from '@flowbench/gateway-client';
+import { RunsSource } from '@flowbench/runs-client';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
@@ -20,6 +21,12 @@ export type RunView = Omit<WireRunView, 'steps'> & { steps: StepRow[] };
 export type RunFolder = FolderInfo;
 
 export const RUNS = `${BASE}/runs`;
+
+/** The door the dev server serves to the Gateway (packages/stack, `gatewayDoor`). */
+export const DOOR = '/__flowbench/gateway';
+let source: RunsSource | undefined;
+/** The app's one source of runs, through the door. */
+export const runsSource = (): RunsSource => (source ??= new RunsSource(new GatewayClient({ url: DOOR, client: 'web' })));
 
 /** A failed call, in plain words (the server's own `error` when it sent one): the app's one ServerError. */
 export { ServerError as RunsError } from '../server/http';
@@ -90,22 +97,11 @@ export async function launch(body: { token: string; inputs: Record<string, strin
   return { ok: false, error: j.error ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
 }
 
-/** The answer to an item, as the engine command it is (the fold knows each item's kind). */
-export const answerItem = async (rid: string, body: { item: string; answer: string; comment?: string }, _f: Fetch = fetch): Promise<void> => {
-  const src = runsSource();
-  if (!src.foldOf(rid)) await src.get(rid);
-  const c = src.foldOf(rid)?.commandFor(body.item, body.answer, body.comment);
-  if (!c) throw new ServerError('That question is no longer open. Look again.', 409);
-  await src.command(rid, c.type, c.body);
-};
-/** Words for a working agent (the lane's, else the first that works now). The engine takes them only while it works. */
+/** The answer to an item, as the engine command its kind takes. */
+export const answerItem = (rid: string, body: { item: string; answer: string; comment?: string }, _f: Fetch = fetch): Promise<void> => runsSource().answer(rid, body.item, body.answer, body.comment);
+/** Words for a working agent (the lane's, else the first that works now). */
 export const messageRun = async (rid: string, text: string, _now = false, lane?: string, _f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> => {
-  const src = runsSource();
-  if (!src.foldOf(rid)) await src.get(rid);
-  const fold = src.foldOf(rid);
-  const inst = (lane !== undefined ? fold?.instOfLane(lane) : undefined) ?? fold?.working()[0];
-  if (inst === undefined) throw new ServerError('No agent is working now, so there is no one to tell.', 409);
-  await src.command(rid, 'message', { inst, text });
+  await runsSource().message(rid, text, lane);
   return 'sent';
 };
 export const stopRun = (rid: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'stop', {});

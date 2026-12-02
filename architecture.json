@@ -322,6 +322,27 @@
           "node:net"
         ]
       }
+    },
+    "packages/runs-client": {
+      "name": "@flowbench/runs-client",
+      "role": "A person's runs through the Gateway as the run page shows them: each log folded by @flowbench/run-view in memory, and the page's actions sent as engine commands. Shared by the web app and MCP; keeps nothing.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/gateway-client",
+          "@flowbench/run-view",
+          "@flowbench/schema"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/run-view",
+          "vitest"
+        ],
+        "builtins": []
+      }
     }
   },
   "rootTooling": [

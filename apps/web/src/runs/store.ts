@@ -6,8 +6,7 @@
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { STREAM, getEarlier, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
-import { runsSource } from './source';
+import { STREAM, runsSource, getEarlier, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
 import { createNotifier, notificationPermission, systemNotify, type Notifier } from './notify';
 
 export interface RunPageView {

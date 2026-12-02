@@ -135,7 +135,10 @@ describe('what the store gives back is proven (R4)', () => {
     const path = await seeded();
     tamper(path, `UPDATE requests SET answer = 'nope'`);
     const s = new SqliteLibraryStore(path);
-    const key = (raw(path).prepare('SELECT key FROM requests').get() as { key: string }).key;
+    // Read the key with a connection that is closed again, so Windows can remove the folder afterwards.
+    const db = raw(path);
+    const key = (db.prepare('SELECT key FROM requests').get() as { key: string }).key;
+    db.close();
     await expect(s.recall(key)).rejects.toThrow('a kept answer that is not JSON');
     const r = rig({ store: s });
     const e = await r.send('entity.create', { kind: 'rule', definition: entity('rule', 'minimal-ui'), note: '' }, { key });

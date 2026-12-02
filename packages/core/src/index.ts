@@ -11,3 +11,4 @@ export { COMPILER_VERSION, DRESSED_WORKFLOW } from './compile/index.js';
 export { compile, resolveTargets, targetConfigs, parseTargetList, isTargetId, piTools, type ResolvedTarget } from './compile/index.js';
 export { modelFor } from './compile/targets/exec.js';
 export * from './search/index.js';
+export { CompilerFault } from './fault.js';

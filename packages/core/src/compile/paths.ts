@@ -8,14 +8,14 @@ import type { ScriptDef } from '@flowbench/schema';
 const EXT = { bash: 'sh', python3: 'py', node: 'mjs' } as const;
 const SHEBANG = { bash: '#!/usr/bin/env bash', python3: '#!/usr/bin/env python3', node: '#!/usr/bin/env node' } as const;
 
-export const scriptFile = (s: ScriptDef) => `.flowbench/scripts/${s.name}.${EXT[s.runtime]}`;
-export const shebang = (s: ScriptDef) => SHEBANG[s.runtime];
+export const scriptFile = (s: ScriptDef): string => `.flowbench/scripts/${s.name}.${EXT[s.runtime]}`;
+export const shebang = (s: ScriptDef): string => SHEBANG[s.runtime];
 
 /* ──────────────── path rendering ──────────────── */
 
 /** Internal path templates keep `{run}`, `{item}`, `{attempt}`; render for each reader. */
-export const forOrchestrator = (p: string) => p.replace(/\{run\}/g, '$RUN').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>').replace(/\{copy\}/g, '<copy>');
-export const forAgent = (p: string) => p.replace(/\{run\}/g, '<run>').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>').replace(/\{copy\}/g, '<copy>');
+export const forOrchestrator = (p: string): string => p.replace(/\{run\}/g, '$RUN').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>').replace(/\{copy\}/g, '<copy>');
+export const forAgent = (p: string): string => p.replace(/\{run\}/g, '<run>').replace(/\{item\}/g, '<n>').replace(/\{attempt\}/g, '<attempt>').replace(/\{copy\}/g, '<copy>');
 
 /** The folder of one copy's run files, under the run folder (docs/runs-copies.md). */
 export const COPY_DIR = 'copies/{copy}/';

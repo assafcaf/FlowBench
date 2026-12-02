@@ -12,6 +12,7 @@
 import type { AgentStep, Slug } from '@flowbench/schema';
 import { decap, endDot, oneLine } from '../text/prose.js';
 import type { Model, WfInfo } from './model.js';
+import { must } from '../fault.js';
 
 export interface PlanBrief {
   /** The step's first message (a template). */
@@ -32,7 +33,7 @@ const code = (x: string) => '`' + x + '`';
 export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   const wf = info.wf.id;
   const g = info.g;
-  const ports = info.ports.get(s.id)!;
+  const ports = must(info.ports.get(s.id), 'info.ports.get(s.id)');
   const parts: string[] = [];
   const params = new Map<string, { name: string; optional?: boolean }>();
   /** The workflow's text, a repository value left as `{param:<name>}` for the engine to fill. */
@@ -70,7 +71,7 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
     }
     const paths = [...new Set(m.inPaths(wf, s.id, p.name).map((r) => each(r.path)))];
     if (!paths.length) continue;
-    reads.push(`- ${p.name}${what(p.artifact)}${p.required === false ? ', if there' : ''}: ${paths.join(', ')}`);
+    reads.push(`- ${p.name}${what(p.artifact)}${!p.required ? ', if there' : ''}: ${paths.join(', ')}`);
   }
   for (const r of s.reads ?? []) reads.push(`- ${r}${what(r)}: ${code(m.readPath(wf, r))}`);
   if (reads.length) parts.push(['Reads:', ...reads].join('\n'));
@@ -78,7 +79,7 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   const outputs: string[] = [];
   const checks: PlanBrief['checks'] = [];
   const writes: string[] = [];
-  const noteOnly = new Set(m.messagesFrom(wf, s.id).filter((x) => !g.succ.get(s.id)!.some((y) => y.kind !== 'message' && y.from.port === x.from.port)).map((x) => x.from.port));
+  const noteOnly = new Set(m.messagesFrom(wf, s.id).filter((x) => !must(g.succ.get(s.id), 'g.succ.get(s.id)').some((y) => y.kind !== 'message' && y.from.port === x.from.port)).map((x) => x.from.port));
   for (const p of ports.outputs) {
     const path = m.outPaths(wf, s.id, p.name)[0]?.path;
     if (!path) continue;
@@ -102,8 +103,8 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   if (s.doneWhen?.length) parts.push(['Done when:', ...s.doneWhen.map((d) => `- ${endDot(oneLine(prose(d.text))).replace(/\.$/, '')}`)].join('\n'));
 
   const stepRules = (s.rules ?? []).map((r) => m.rules.get(r)).filter((r) => r !== undefined && !m.rulesForAgent(s.agent).includes(r));
-  if (stepRules.length) parts.push(['Rules:', ...stepRules.map((r) => `- ${oneLine(prose(r!.text))}`)].join('\n'));
-  for (const r of m.rulesForStep(s)) if (r.check && m.scripts.has(r.check)) checks.push({ name: r.name, script: m.scripts.get(r.check)!.name, args: [] });
+  if (stepRules.length) parts.push(['Rules:', ...stepRules.map((r) => `- ${oneLine(prose(must(r, 'r').text))}`)].join('\n'));
+  for (const r of m.rulesForStep(s)) if (r.check && m.scripts.has(r.check)) checks.push({ name: r.name, script: must(m.scripts.get(r.check), 'm.scripts.get(r.check)').name, args: [] });
 
   const skills = (s.skills ?? []).map((k) => m.skills.get(k)).filter((k) => k !== undefined);
   if (skills.length) parts.push(`Skills: ${skills.map((k) => code(`${m.ns}${k.name}`)).join(', ')}`);

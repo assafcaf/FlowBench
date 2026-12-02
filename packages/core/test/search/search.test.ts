@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkflowFile } from '@flowbench/schema';
 import { buildIndex, digestOf, entriesOf, parseRerank, rerankPrompt, searchWorkflows, stem, tokens, windowOf } from '../../src/index.js';
 import { padLike } from '../validate/helpers.js';
+import { must } from '../../src/fault.js';
 
-const pad = () => entriesOf(padLike() as WorkflowFile, { prefix: 'pad/', project: { id: 'pad', name: 'PAD-like' } });
+const pad = () => entriesOf(padLike(), { prefix: 'pad/', project: { id: 'pad', name: 'PAD-like' } });
 
 describe('words', () => {
   it('stems the forms people write', () => {
@@ -25,7 +25,7 @@ describe('words', () => {
 
 describe('digest', () => {
   it('says how it starts, its steps and its shape', () => {
-    const d = digestOf(pad().find((e) => e.workflow === 'ship')!);
+    const d = digestOf(must(pad().find((e) => e.workflow === 'ship'), 'pad().find((e) => e.workflow === \'ship\')'));
     expect(d.startable).toBe(true);
     expect(d.command).toMatch(/^\//);
     expect(d.steps.some((s) => s.startsWith('Gate '))).toBe(true);
@@ -33,7 +33,7 @@ describe('digest', () => {
     expect(d.traits.join(' ')).toMatch(/approval gate/);
   });
   it('a nested workflow is not startable', () => {
-    const d = digestOf(pad().find((e) => e.workflow === 'build')!);
+    const d = digestOf(must(pad().find((e) => e.workflow === 'build'), 'pad().find((e) => e.workflow === \'build\')'));
     expect(d.startable).toBe(false);
     expect(d.command).toBeUndefined();
   });
@@ -42,10 +42,10 @@ describe('digest', () => {
 describe('ranking', () => {
   it('finds by meaning-adjacent words and says why', () => {
     const [top] = searchWorkflows('ship a feature with human approvals', pad());
-    expect(top!.entry.workflow).toBe('ship');
-    expect(top!.reasons.length).toBeGreaterThan(0);
-    expect(top!.reasons.length).toBeLessThanOrEqual(3);
-    expect(top!.reasons.flatMap((r) => r.marks).length).toBeGreaterThan(0);
+    expect(must(top, 'top').entry.workflow).toBe('ship');
+    expect(must(top, 'top').reasons.length).toBeGreaterThan(0);
+    expect(must(top, 'top').reasons.length).toBeLessThanOrEqual(3);
+    expect(must(top, 'top').reasons.flatMap((r) => r.marks).length).toBeGreaterThan(0);
   });
   it('a synonym finds what the exact word does not', () => {
     // "sign off" is not written anywhere; the Gate is.
@@ -58,7 +58,7 @@ describe('ranking', () => {
     expect(ix.search('parall').length).toBe(0);
   });
   it('typing a name finds it first', () => {
-    expect(searchWorkflows('build', pad())[0]!.entry.workflow).toBe('build');
+    expect(must(searchWorkflows('build', pad())[0], 'searchWorkflows(\'build\', pad())[0]').entry.workflow).toBe('build');
   });
   it('nothing for words nobody wrote, and nothing for an empty query', () => {
     expect(searchWorkflows('kubernetes helm chart', pad())).toEqual([]);
@@ -66,7 +66,7 @@ describe('ranking', () => {
   });
   it('all() lists the startable ones first', () => {
     const all = buildIndex(pad()).all();
-    expect(all[0]!.startable).toBe(true);
+    expect(must(all[0], 'all[0]').startable).toBe(true);
     expect(all.length).toBe(padLike().workflows.length);
   });
 });

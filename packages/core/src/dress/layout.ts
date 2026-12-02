@@ -1,6 +1,7 @@
 /** Where each harness payload file lands in a dressed repo, how it is dressed and which target
  *  owns it. Shared by compile (FileEntry.target/policy) and the dressers (a harness on disk). */
 import type { FilePolicy } from '@flowbench/schema';
+import { must } from '../fault.js';
 
 /** Payload folders copied as they are (policy managed): harness path prefix → target prefix. */
 export const PAYLOAD_DIRS: ReadonlyArray<readonly [string, string]> = [
@@ -41,6 +42,6 @@ export function ownerOf(target: string): string {
   if (target.startsWith('.codex/') || /^\.agents\/skills\/[^/]+\/agents\/openai\.yaml$/.test(target)) return 'codex';
   if (target.startsWith('.pi/')) return 'pi';
   const m = /^\.flowbench\/targets\/([a-z]+)\//.exec(target);
-  return m ? m[1]! : 'shared';
+  return m ? must(m[1], 'm[1]') : 'shared';
 }
 

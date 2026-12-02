@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import { RUN_PLAN_FORMAT, compile, runPlan, type PlanStep, type RunPlan } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
 import { checkRunPlan, type RunPlanContract } from '@flowbench/contracts';
+import { must } from '../../src/fault.js';
 
 const FIXTURE = fileURLToPath(new URL('../../../../fixtures/pad-like/', import.meta.url));
 const SRC = JSON.parse(readFileSync(join(FIXTURE, 'workflow.json'), 'utf8')) as unknown;
@@ -36,8 +37,8 @@ describe('no words of our own (docs/engine.md)', () => {
 
   it('a repository value is left for the engine, in code, never in two code spans', () => {
     const STRESS = JSON.parse(readFileSync(join(FIXTURE, '../../examples/dogfood/stress.workflow.json'), 'utf8')) as unknown;
-    const steps = planOf(STRESS).workflows.main!.steps;
-    const plan = steps.plan as Extract<PlanStep, { kind: 'agent' }>;
+    const steps = must(planOf(STRESS).workflows['main'], 'planOf(STRESS).workflows[\'main\']').steps;
+    const plan = steps['plan'] as Extract<PlanStep, { kind: 'agent' }>;
     expect(plan.brief.params).toEqual([{ name: 'fruit_dir' }]);
     expect(plan.brief.text).toContain('under `{param:fruit_dir}/`');
     expect(plan.brief.text).not.toContain('``');
@@ -45,9 +46,9 @@ describe('no words of our own (docs/engine.md)', () => {
     // a note-only output is written only when there is something to say: never required
     expect(plan.brief.outputs).toEqual(['.work/runs/{run}/tasks.md']);
     // after a fan-out: the next step reads every item's file, an item its own
-    const review = steps.review as Extract<PlanStep, { kind: 'agent' }>;
+    const review = steps['review'] as Extract<PlanStep, { kind: 'agent' }>;
     expect(review.brief.text).toContain('`.work/runs/{run}/changes/*.diff` (one per item)');
-    const write = steps.write as Extract<PlanStep, { kind: 'agent' }>;
+    const write = steps['write'] as Extract<PlanStep, { kind: 'agent' }>;
     expect(write.brief.text).not.toContain('*');
   });
 
@@ -55,7 +56,7 @@ describe('no words of our own (docs/engine.md)', () => {
     for (const targets of [['claude'], ['codex'], ['pi']] as const) {
       const r = compile(SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [...targets] });
       if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-      const agents = r.tree!.files.filter((f) => /^payload\/(claude\/agents|flowbench\/agents)\//.test(f.path));
+      const agents = must(r.tree, 'r.tree').files.filter((f) => /^payload\/(claude\/agents|flowbench\/agents)\//.test(f.path));
       expect(agents.length).toBeGreaterThan(2);
       for (const f of agents) expect(f.content, f.path).not.toMatch(PROTOCOL);
     }
@@ -65,7 +66,7 @@ describe('no words of our own (docs/engine.md)', () => {
     const MINI = JSON.parse(readFileSync(join(FIXTURE, '../../examples/dogfood/mini.workflow.json'), 'utf8')) as unknown;
     const r = compile(MINI, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION });
     if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-    expect(r.tree!.files.find((f) => /payload\/claude\/agents\/[^/]*writer\.md$/.test(f.path))!.content.match(/^tools: (.*)$/m)![1]).toBe('Read, Write');
+    expect(must(must(must(r.tree, 'r.tree').files.find((f) => /payload\/claude\/agents\/[^/]*writer\.md$/.test(f.path)), 'r.tree.files.find((f) => /payload\\/claude\\/agents\\/[^/]*writer\\.md$/.test(f.p...').content.match(/^tools: (.*)$/m), 'r.tree.files.find((f) => /payload\\/claude\\/agents\\/[^/]*writer\\.md$/.test(f.p...')[1]).toBe('Read, Write');
   });
 });
 
@@ -74,7 +75,9 @@ const EXAMPLES = ['stress', 'copies', 'feature', 'mini'].map((n) => ({ src: file
 
 // the compiler's plan type and the engine's contract are one type: either drifting fails to compile
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-const sameType: Same<RunPlan, RunPlanContract> = true;
+/** The plan as its zod schema types it: an optional field may also hold `undefined` (exactOptionalPropertyTypes). */
+type Loose<T> = T extends readonly (infer U)[] ? Array<Loose<U>> : T extends object ? { [K in keyof T]: Loose<T[K]> | (undefined extends T[K] ? undefined : never) } : T;
+const sameType: Same<Loose<RunPlan>, RunPlanContract> = true;
 
 describe('runPlan and the engine\'s contract', () => {
   it('the compiler\'s plan type is the contract\'s', () => {
@@ -88,7 +91,7 @@ describe('runPlan and the engine\'s contract', () => {
       const c = checkRunPlan(plan, root);
       expect(c.ok ? '' : c.error.message).toBe('');
       const text = `${JSON.stringify(plan, null, 2)}\n`;
-      if (process.env.UPDATE_GOLDEN === '1' || !existsSync(ex.golden)) writeFileSync(ex.golden, text);
+      if (process.env['UPDATE_GOLDEN'] === '1' || !existsSync(ex.golden)) writeFileSync(ex.golden, text);
       expect(text).toBe(readFileSync(ex.golden, 'utf8'));
     });
 });
@@ -96,7 +99,7 @@ describe('runPlan and the engine\'s contract', () => {
 describe('runPlan', () => {
   it('matches the golden for the pad-like fixture', () => {
     const text = `${JSON.stringify(planOf(SRC), null, 2)}\n`;
-    if (process.env.UPDATE_GOLDEN === '1' || !existsSync(GOLDEN)) writeFileSync(GOLDEN, text);
+    if (process.env['UPDATE_GOLDEN'] === '1' || !existsSync(GOLDEN)) writeFileSync(GOLDEN, text);
     expect(text).toBe(readFileSync(GOLDEN, 'utf8'));
   });
 
@@ -108,7 +111,7 @@ describe('runPlan', () => {
     for (const w of Object.values(p.workflows)) {
       const listed = w.stages.flat();
       expect(new Set(listed)).toEqual(new Set(Object.keys(w.steps)));
-      for (const [id, s] of Object.entries(w.steps) as Array<[string, PlanStep]>) {
+      for (const [id, s] of Object.entries<PlanStep>(w.steps)) {
         expect(s.key).toBe(`${w.id}.${id}`);
         expect(['trigger', 'agent', 'script', 'check', 'gate', 'workflow', 'end']).toContain(s.kind);
       }
@@ -119,7 +122,7 @@ describe('runPlan', () => {
     const p = planOf(SRC);
     let loops = 0;
     for (const w of Object.values(p.workflows))
-      for (const s of Object.values(w.steps) as PlanStep[]) {
+      for (const s of Object.values<PlanStep>(w.steps)) {
         if (s.kind !== 'gate') continue;
         expect(Object.keys(s.routes).sort()).toEqual([...s.answers].sort());
         for (const r of Object.values(s.routes))
@@ -127,7 +130,7 @@ describe('runPlan', () => {
             loops++;
             expect(w.steps[r.loop.to]).toBeDefined();
             expect(r.loop.max).toBeGreaterThan(0);
-            expect(r.loop.resets).toContain(w.steps[r.loop.to]!.key);
+            expect(r.loop.resets).toContain(must(w.steps[r.loop.to], 'w.steps[r.loop.to]').key);
           }
       }
     expect(loops).toBeGreaterThan(0);

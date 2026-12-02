@@ -1,7 +1,8 @@
 /** Connection rules: C2, C1, F7, F8, C22, F21, C21, F9, F18, F10, C18, C19, F17. */
-import type { AgentStep, Connection, Step } from '@flowbench/schema';
+import type { Connection, Step } from '@flowbench/schema';
 import { CHECK_FAIL, CHECK_PASS, decisionsOf, stagesOf } from '../graph/index.js';
 import { connAt, q, stepAt, type Ctx } from './context.js';
+import { must } from '../fault.js';
 
 export const MAX_ATTEMPTS = 20;
 export const MAX_FANOUT = 16;
@@ -82,13 +83,13 @@ export function checkConnections(ctx: Ctx): void {
       if (guard.kind !== 'gate' && guard.kind !== 'check') continue;
       const goOn = guard.kind === 'check' ? CHECK_PASS : decisionsOf(guard)[0];
       const guarded = new Set(
-        g.succ.get(guard.id)!.filter((c) => c.from.port === goOn && g.byId.get(c.to.step)!.kind !== 'end').map((c) => c.to.step),
+        must(g.succ.get(guard.id), 'g.succ.get(guard.id)').filter((c) => c.from.port === goOn && must(g.byId.get(c.to.step), 'g.byId.get(c.to.step)').kind !== 'end').map((c) => c.to.step),
       );
       guarded.delete(guard.id);
       if (!guarded.size) continue;
-      const preds = [...new Set(g.pred.get(guard.id)!.map((c) => c.from.step))].filter((p) => p !== guard.id);
+      const preds = [...new Set(must(g.pred.get(guard.id), 'g.pred.get(guard.id)').map((c) => c.from.step))].filter((p) => p !== guard.id);
       for (const p of preds) {
-        for (const first of g.succ.get(p)!) {
+        for (const first of must(g.succ.get(p), 'g.succ.get(p)')) {
           if (first.to.step === guard.id) continue;
           const hit = bypass(g.succ, first, guard.id, guarded);
           if (!hit) continue;
@@ -107,9 +108,9 @@ export function checkConnections(ctx: Ctx): void {
     // F18 (warning): a step run once per item writes every output to one path unless it has {item}.
     for (const s of g.steps) {
       if (s.kind !== 'agent' && s.kind !== 'script') continue;
-      const each = g.pred.get(s.id)!.find((c) => c.kind === 'dispatch' && c.forEach !== undefined);
+      const each = must(g.pred.get(s.id), 'g.pred.get(s.id)').find((c) => c.kind === 'dispatch' && c.forEach !== undefined);
       if (!each || !(ctx.portsOf(wf, each.from.step)?.outputs ?? []).some((p) => p.name === each.forEach)) continue; // F9
-      for (const p of ctx.portsOf(wf, s.id)!.outputs) {
+      for (const p of must(ctx.portsOf(wf, s.id), 'ctx.portsOf(wf, s.id)').outputs) {
         const def = p.artifact !== undefined ? ctx.artifacts.get(p.artifact) : undefined;
         if (!def) continue; // F1
         const ext = def.format === 'json' ? 'json' : 'md';
@@ -125,7 +126,7 @@ export function checkConnections(ctx: Ctx): void {
     }
 
     // F10: dispatch depth, and dispatching agents keep the Agent tool.
-    const depth = ctx.fg.depth.get(wf.id)!;
+    const depth = must(ctx.fg.depth.get(wf.id), 'ctx.fg.depth.get(wf.id)');
     for (const s of g.steps) {
       const d = depth.get(s.id) ?? 0;
       if (d > MAX_DEPTH) {
@@ -133,9 +134,9 @@ export function checkConnections(ctx: Ctx): void {
       }
       if (s.kind === 'agent' && d >= 1) {
         const agent = ctx.agents.get(s.agent);
-        const dispatches = g.succ.get(s.id)!.filter((c) => c.kind === 'dispatch');
+        const dispatches = must(g.succ.get(s.id), 'g.succ.get(s.id)').filter((c) => c.kind === 'dispatch');
         if (agent && dispatches.length && (agent.disallowedTools ?? []).some((t) => t === 'Agent' || t === 'Task')) {
-          ctx.report('F10', stepAt(wf, wi, s), `"${s.name}" dispatches ${q(g, dispatches[0]!.to.step)}, but agent "${agent.name}" disallows the Agent tool. Remove Agent from its disallowed tools.`);
+          ctx.report('F10', stepAt(wf, wi, s), `"${s.name}" dispatches ${q(g, must(dispatches[0], 'dispatches[0]').to.step)}, but agent "${agent.name}" disallows the Agent tool. Remove Agent from its disallowed tools.`);
         }
       }
     }
@@ -163,7 +164,7 @@ export function checkConnections(ctx: Ctx): void {
     // F17 (warning): a message to a step that may have finished.
     const peersOf = (id: string) => {
       const s = g.byId.get(id);
-      return s?.kind === 'agent' ? ((s as AgentStep).peers ?? []) : [];
+      return s?.kind === 'agent' ? (s.peers ?? []) : [];
     };
     wf.connections.forEach((c, ci) => {
       if (c.kind !== 'message') return;
@@ -187,7 +188,7 @@ function bypass(succ: Map<string, Connection[]>, first: Connection, guard: strin
   const prev = new Map<string, string | undefined>([[first.to.step, undefined]]);
   const queue = [first.to.step];
   while (queue.length) {
-    const v = queue.shift()!;
+    const v = must(queue.shift(), 'queue.shift()');
     if (guarded.has(v)) {
       const via: string[] = [];
       for (let u = prev.get(v); u !== undefined; u = prev.get(u)) via.unshift(u);

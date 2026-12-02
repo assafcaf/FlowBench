@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { validate } from '../../src/index.js';
 import { load } from './helpers.js';
+import { must } from '../../src/fault.js';
 
 const only = (rel: string) => {
   const d = validate(load(rel));
   expect(d).toHaveLength(1);
-  return d[0]!;
+  return must(d[0], 'd[0]');
 };
 
 // Templates from docs/04-architecture.md §3, filled with the fixture's names.

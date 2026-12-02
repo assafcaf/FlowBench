@@ -21,7 +21,7 @@ export type LibraryEntity = AgentDef | SkillDef | RuleDef | ArtifactType | Scrip
 
 /** A Library collection (`plugins` is optional in the file: absent = none). */
 export function entitiesOf(doc: WorkflowFile, kind: EntityKind): LibraryEntity[] {
-  return (doc.library[COLLECTION[kind]] ?? []) as LibraryEntity[];
+  return (doc.library[COLLECTION[kind]] ?? []);
 }
 
 export function findEntity(doc: WorkflowFile, kind: EntityKind, name: Slug): LibraryEntity | undefined {
@@ -36,7 +36,7 @@ export function removeEntity(doc: WorkflowFile, kind: EntityKind, name: Slug): v
   else (doc.library as unknown as Record<string, LibraryEntity[]>)[COLLECTION[kind]] = rest;
 }
 
-const swap = (xs: Slug[] | undefined, from: Slug, to: Slug): Slug[] | undefined => xs?.map((x) => (x === from ? to : x));
+const swap = (xs: readonly Slug[], from: Slug, to: Slug): Slug[] => xs.map((x) => (x === from ? to : x));
 
 /** Renames a Library entity and every reference to it, so a rename never breaks the file.
  *  Does nothing when there is no such entity. The caller checks `to` is free. */
@@ -50,7 +50,7 @@ export function renameEntity(doc: WorkflowFile, kind: EntityKind, from: Slug, to
   switch (kind) {
     case 'agent':
       for (const s of steps) if (s.kind === 'agent' && s.agent === from) s.agent = to;
-      for (const r of L.rules) if (Array.isArray(r.appliesTo)) r.appliesTo = swap(r.appliesTo, from, to)!;
+      for (const r of L.rules) if (Array.isArray(r.appliesTo)) r.appliesTo = swap(r.appliesTo, from, to);
       break;
     case 'skill':
       for (const a of L.agents) if (a.skills) a.skills = swap(a.skills, from, to);

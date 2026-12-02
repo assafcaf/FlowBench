@@ -45,4 +45,4 @@ export function bashPrefix(rule: string): { tokens: string[]; exact: boolean } |
 }
 
 /** Single-quoted for bash. */
-export const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
+export const shq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`;

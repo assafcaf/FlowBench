@@ -12,10 +12,11 @@ export class MemLog implements LogStore {
     return Promise.resolve(structuredClone(this.runs.get(id) ?? []));
   }
   append(id: string, evs: EngineEvent[]): Promise<void> {
-    const l = this.runs.get(id) ?? [];
+    let l = this.runs.get(id);
+    if (!l) this.runs.set(id, (l = []));
     for (const [i, e] of evs.entries()) if (e.seq !== l.length + i + 1) return Promise.reject(new Error(`seq ${String(e.seq)} after ${String(l.length + i)}`));
-    // a store keeps what was written, not the writer's objects
-    this.runs.set(id, [...l, ...structuredClone(evs)]);
+    // a store keeps what was written, not the writer's objects; appending in place keeps each append O(batch)
+    l.push(...structuredClone(evs));
     return Promise.resolve();
   }
   /** The events of a run as stored (the test fails when there are none). */

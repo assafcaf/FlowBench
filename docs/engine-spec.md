@@ -124,6 +124,7 @@ A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`,
 | I8 | Every effect in flight has a worker, so nothing waits silently. |
 | I9 | What waits on the person, or is halted, moves only when the person acts, when a loop or jump resets it, or when `join: first` skips it. |
 | I11 | Nothing stays asked of the person for an instance that is done or skipped. |
+| I12 | The fold's indexes (instances by scope, scopes by their opener's scope) hold exactly what they index. |
 | I10 | A turn that continues a session names it (the session id comes from the log, never from memory). |
 | Termination | With nothing in flight, nothing asked and nothing halted, the run has ended. Anything else is "stuck" and fails. |
 

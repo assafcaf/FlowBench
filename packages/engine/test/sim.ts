@@ -275,6 +275,14 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
   // I7 the state is the fold of the log, nothing else
   const again = fold(evs);
   if (JSON.stringify(view(again)) !== JSON.stringify(view(run.state))) fail('I7: the run state is not the fold of its log');
+  // I12 the indexes are exactly what they index: every instance under its scope, every scope under its opener's
+  const byScope = new Map<string, string[]>();
+  for (const id of run.state.insts.keys()) byScope.set(parseInst(id).scope, [...(byScope.get(parseInst(id).scope) ?? []), id]);
+  for (const [sc, ids] of run.state.inScope) if (ids.size && JSON.stringify([...ids].sort()) !== JSON.stringify((byScope.get(sc) ?? []).sort())) fail(`I12: the index of scope ${sc} is not its instances`);
+  for (const [sc, ids] of byScope) if ((run.state.inScope.get(sc)?.size ?? 0) !== ids.length) fail(`I12: scope ${sc} has instances the index lacks`);
+  for (const sc of run.state.scopes.values())
+    if (sc.opener !== undefined && !run.state.kids.get(parseInst(sc.opener).scope)?.has(sc.id)) fail(`I12: scope ${sc.id} is not under its opener's scope`);
+  for (const [, ids] of run.state.kids) for (const id of ids) if (!run.state.scopes.has(id)) fail(`I12: the index names scope ${id}, which is gone`);
   // I8 an effect in flight has a worker (no silent wait)
   if (!run.state.stopped)
     for (const ef of inFlight(run.state)) if (!pending.some((p) => p.id === ef.id && !p.signal.aborted) && ![...run.state.items.values()].some((i) => i.effect === ef.id && !i.answered)) fail(`I8: effect ${ef.id} (${ef.input.kind}) has no worker`);

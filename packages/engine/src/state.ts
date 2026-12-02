@@ -130,6 +130,10 @@ export interface RunState {
   forced: Set<InstanceId>;
   /** Instances a loop sent back: a try that finds nothing to change keeps what it wrote before. */
   rerun: Set<InstanceId>;
+  /** Instances by the scope they are in (an index of `insts`, kept by putInst/dropInst). */
+  inScope: Map<ScopeId, Set<InstanceId>>;
+  /** Scopes by the scope their opener is in (an index of `scopes`, kept by putScope/dropScope). */
+  kids: Map<ScopeId, Set<ScopeId>>;
   stopped: boolean;
   /** The engine broke one of its own rules: what it found. The run moves no further. */
   faulted?: string;
@@ -159,8 +163,48 @@ export function emptyState(): RunState {
     feedback: new Map(),
     forced: new Set(),
     rerun: new Set(),
+    inScope: new Map(),
+    kids: new Map(),
     stopped: false,
   };
+}
+
+/* The indexes: every change to `insts` and `scopes` goes through these four, so a scope's
+   instances and child scopes are found without scanning the whole run. */
+function indexOf<K, V>(m: Map<K, Set<V>>, k: K): Set<V> {
+  let set = m.get(k);
+  if (!set) m.set(k, (set = new Set()));
+  return set;
+}
+function putInst(s: RunState, st: InstState): void {
+  s.insts.set(st.id, st);
+  indexOf(s.inScope, parseInst(st.id).scope).add(st.id);
+}
+function dropInst(s: RunState, id: InstanceId): void {
+  s.insts.delete(id);
+  s.inScope.get(parseInst(id).scope)?.delete(id);
+}
+function putScope(s: RunState, sc: ScopeState): void {
+  s.scopes.set(sc.id, sc);
+  if (sc.opener !== undefined) indexOf(s.kids, parseInst(sc.opener).scope).add(sc.id);
+}
+function dropScope(s: RunState, id: ScopeId): void {
+  const sc = s.scopes.get(id);
+  s.scopes.delete(id);
+  if (sc?.opener !== undefined) s.kids.get(parseInst(sc.opener).scope)?.delete(id);
+}
+
+/** No instance inside the scope, or any scope under it, works or wants to, and no effect of it is in flight. */
+export function idleScope(s: RunState, root: ScopeId): boolean {
+  const todo = [root];
+  for (let sc = todo.pop(); sc !== undefined; sc = todo.pop()) {
+    for (const id of s.inScope.get(sc) ?? []) {
+      const st = s.insts.get(id);
+      if (st && (ACTIVE.has(st.status) || st.effect !== undefined)) return false;
+    }
+    for (const k of s.kids.get(sc) ?? []) todo.push(k);
+  }
+  return true;
 }
 
 /** A permission asked inside an effect that ended, failed or was given up: nobody can answer it now. */
@@ -189,10 +233,10 @@ function forget(s: RunState, id: InstanceId): void {
   for (const [k, st] of [...s.insts.entries()]) {
     if (!gone(k)) continue;
     release(s, st);
-    s.insts.delete(k);
+    dropInst(s, k);
     s.forced.delete(k);
   }
-  for (const k of [...s.scopes.keys()]) if (gone(k)) s.scopes.delete(k);
+  for (const k of [...s.scopes.keys()]) if (gone(k)) dropScope(s, k);
   for (const it of s.items.values()) if (!it.answered && gone(it.inst)) it.answered = { answer: 'expired', by: 'engine' };
   s.slots.delete(id);
   // the loops inside what is run again start their count again
@@ -228,17 +272,17 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       s.workflow = b.workflow;
       s.inputs = { ...b.inputs };
       s.params = { ...b.params };
-      s.scopes.set(b.workflow, { id: b.workflow, workflow: b.workflow });
+      putScope(s, { id: b.workflow, workflow: b.workflow });
       break;
     }
     case 'ScopeOpened':
-      s.scopes.set(b.scope, { id: b.scope, workflow: b.workflow, ...(b.parent ? { opener: b.parent } : {}), ...(b.copy ? { copy: { ...b.copy } } : {}) });
+      putScope(s, { id: b.scope, workflow: b.workflow, ...(b.parent ? { opener: b.parent } : {}), ...(b.copy ? { copy: { ...b.copy } } : {}) });
       break;
     case 'StepSkipped': {
       const st = s.insts.get(b.inst) ?? fresh(b.inst, s.attempts.get(b.inst) ?? 0, 'skipped');
       release(s, st);
       st.status = 'skipped';
-      s.insts.set(b.inst, st);
+      putInst(s, st);
       // what it asked is no longer needed (`join: first` was met without it)
       for (const it of s.items.values()) if (!it.answered && (it.inst === b.inst || within(it.inst, childScope(b.inst)))) it.answered = { answer: 'expired', by: 'engine' };
       delete st.asked;
@@ -246,7 +290,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     }
     case 'InstanceReady': {
       s.attempts.set(b.inst, b.attempt);
-      s.insts.set(b.inst, { ...fresh(b.inst, b.attempt), ...(b.line !== undefined ? { line: b.line } : {}) });
+      putInst(s, { ...fresh(b.inst, b.attempt), ...(b.line !== undefined ? { line: b.line } : {}) });
       break;
     }
     case 'WaitingForSlot': {
@@ -387,7 +431,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       release(s, st);
       st.status = 'done';
       if (b.branch) st.branch = b.branch;
-      s.insts.set(b.inst, st);
+      putInst(s, st);
       s.forced.delete(b.inst);
       break;
     }
@@ -406,7 +450,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         const st = s.insts.get(k) ?? fresh(k, s.attempts.get(k) ?? 0);
         release(s, st);
         st.status = 'skipped';
-        s.insts.set(k, st);
+        putInst(s, st);
       }
       forget(s, b.to);
       s.forced.add(b.to);
@@ -417,7 +461,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       release(s, st);
       st.status = 'halted';
       st.halt = { why: b.why, ...(b.loop ? { loop: b.loop } : {}), ...(b.redo ? { redo: b.redo } : {}) };
-      s.insts.set(b.inst, st);
+      putInst(s, st);
       break;
     }
     case 'RetryPressed': {
@@ -449,8 +493,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       if (st.last?.kind === 'integrate') delete st.last;
       // a copy or nested block retried runs its workflow again from the start
       const child = childScope(st.id);
-      for (const k of [...s.scopes.keys()]) if (k === child || within(k, child)) s.scopes.delete(k);
-      for (const k of [...s.insts.keys()]) if (within(k, child)) s.insts.delete(k);
+      for (const k of [...s.scopes.keys()]) if (k === child || within(k, child)) dropScope(s, k);
+      for (const k of [...s.insts.keys()]) if (within(k, child)) dropInst(s, k);
       delete st.lines;
       delete st.gathered;
       wake(s, st.id);

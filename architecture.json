@@ -258,6 +258,23 @@
           "node:url"
         ]
       }
+    },
+    "packages/gateway-client": {
+      "name": "@flowbench/gateway-client",
+      "role": "A person's client of the Gateway (gateway/1.0) for the browser, the CLI and MCP: carries requests, proves every answer against the contract, reads run streams with resume. Decides nothing.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "zod"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": []
+      }
     }
   },
   "rootTooling": [

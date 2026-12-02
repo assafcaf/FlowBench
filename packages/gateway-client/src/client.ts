@@ -1,0 +1,267 @@
+/**
+ * A person's client of the Gateway (`gateway/1.0`, docs/engine-service-spec.md §6). One client for
+ * the web app (through its same-origin door, which holds the session), the CLI and MCP (which
+ * hold it themselves). Every answer is proven against the contract before it is used (R4); a
+ * Gateway that answers outside it, or not at all, is `unavailable`, naming the Gateway.
+ *
+ * It decides nothing: who acts, which runs are yours and what a run does are the Gateway's and the
+ * engine's. The client only carries the request and proves the answer.
+ */
+import {
+  CLIENT_HEADER,
+  CONTRACT_HEADER,
+  CommandAnswer,
+  EventPage,
+  GATEWAY_CONTRACT,
+  IDEMPOTENCY_HEADER,
+  Me,
+  MyRun,
+  MyRunPage,
+  RegistryAnswers,
+  ServiceErrorSchema,
+  SessionAnswer,
+  check,
+  checkEvent,
+  fail,
+  ok,
+  type EngineEvent,
+  type RegistryRequestType,
+  type RegistryAnswer,
+  type Result,
+  type ServiceError,
+  type RunCommandType,
+  type StartRequestInput,
+} from '@flowbench/contracts';
+import type { z } from 'zod';
+import { SseParser } from './sse.js';
+
+/** The `fetch` the client uses: the platform's, or one a test or a door passes in. */
+export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
+
+export interface ClientOptions {
+  /** Where the Gateway answers, without a trailing slash: `http://127.0.0.1:7432`, or a door such as `/__flowbench/gateway`. */
+  url: string;
+  /** This client's name (`web`, `cli`, `mcp`), recorded as who acts with the person. */
+  client: string;
+  /** The session to send as a bearer token; none when a door in front adds it. */
+  session?: () => string | undefined;
+  fetch?: Fetch;
+}
+
+export type RegistryType = RegistryRequestType;
+
+export class GatewayClient {
+  private readonly fetchFn: Fetch;
+
+  constructor(private readonly o: ClientOptions) {
+    this.fetchFn = o.fetch ?? ((url, init) => fetch(url, init));
+  }
+
+  /** GW2: a session for an access token issued to the person. */
+  signIn(token: string): Promise<Result<SessionAnswer>> {
+    return this.call('POST', '/v1/sign-in', SessionAnswer, { token });
+  }
+
+  me(): Promise<Result<Me>> {
+    return this.call('GET', '/v1/me', Me);
+  }
+
+  /** The person's runs, newest first; `before` is the page before's `next`. */
+  runs(before?: string, limit?: number): Promise<Result<MyRunPage>> {
+    const q = new URLSearchParams();
+    if (before !== undefined) q.set('before', before);
+    if (limit !== undefined) q.set('limit', String(limit));
+    const s = q.toString();
+    return this.call('GET', `/v1/runs${s === '' ? '' : `?${s}`}`, MyRunPage);
+  }
+
+  run(runId: string): Promise<Result<MyRun>> {
+    return this.call('GET', `/v1/runs/${encodeURIComponent(runId)}`, MyRun);
+  }
+
+  /** GW5: start a run of a published version. `key`: the same for a retry of this start. */
+  start(key: string, request: StartRequestInput): Promise<Result<CommandAnswer>> {
+    return this.call('POST', '/v1/runs', CommandAnswer, request, key);
+  }
+
+  /** One command to a run (answer, retry, message, stop, resume, abandon). */
+  command(runId: string, key: string, type: RunCommandType, body: Record<string, unknown>): Promise<Result<CommandAnswer>> {
+    return this.call('POST', `/v1/runs/${encodeURIComponent(runId)}/commands`, CommandAnswer, { type, body }, key);
+  }
+
+  /** The run's events after `after`, each proven as a log line (R4). */
+  async events(runId: string, after = 0, limit?: number): Promise<Result<{ events: EngineEvent[]; last: number }>> {
+    const q = new URLSearchParams({ after: String(after) });
+    if (limit !== undefined) q.set('limit', String(limit));
+    const r = await this.call('GET', `/v1/runs/${encodeURIComponent(runId)}/events?${q.toString()}`, EventPage);
+    if (!r.ok) return r;
+    const events: EngineEvent[] = [];
+    for (const line of r.value.events) {
+      const e = checkEvent(line);
+      if (!e.ok) return this.broken(`an event of ${runId}: ${e.error.message}`);
+      events.push(e.value);
+    }
+    return ok({ events, last: r.value.last });
+  }
+
+  /*
+   * The Registry through the Gateway's door, `POST /v1/registry` with `{type, v: 1, body}`: the
+   * Gateway fills who, when and the envelope. Commands carry `key` (the same on a retry); reads
+   * carry none. One method per request type, each proving its own answer.
+   */
+  projectList(body: { after?: string; limit?: number } = {}): Promise<Result<RegistryAnswer<'project.list'>>> {
+    return this.reg('project.list', RegistryAnswers['project.list'], body);
+  }
+  projectGet(project: string): Promise<Result<RegistryAnswer<'project.get'>>> {
+    return this.reg('project.get', RegistryAnswers['project.get'], { project });
+  }
+  draftGet(project: string): Promise<Result<RegistryAnswer<'draft.get'>>> {
+    return this.reg('draft.get', RegistryAnswers['draft.get'], { project });
+  }
+  versionList(body: { project: string; before?: number; limit?: number }): Promise<Result<RegistryAnswer<'version.list'>>> {
+    return this.reg('version.list', RegistryAnswers['version.list'], body);
+  }
+  versionGet(project: string, version: number): Promise<Result<RegistryAnswer<'version.get'>>> {
+    return this.reg('version.get', RegistryAnswers['version.get'], { project, version });
+  }
+  catalogList(body: { after?: string; limit?: number } = {}): Promise<Result<RegistryAnswer<'catalog.list'>>> {
+    return this.reg('catalog.list', RegistryAnswers['catalog.list'], body);
+  }
+  projectCreate(key: string, body: { project: string; name: string; doc: unknown; note: string }): Promise<Result<RegistryAnswer<'project.create'>>> {
+    return this.reg('project.create', RegistryAnswers['project.create'], body, key);
+  }
+  draftSave(key: string, body: { project: string; expectedRevision: number; doc: unknown }): Promise<Result<RegistryAnswer<'draft.save'>>> {
+    return this.reg('draft.save', RegistryAnswers['draft.save'], body, key);
+  }
+  versionPublish(key: string, body: { project: string; expectedRevision: number; note: string }): Promise<Result<RegistryAnswer<'version.publish'>>> {
+    return this.reg('version.publish', RegistryAnswers['version.publish'], body, key);
+  }
+  draftReset(key: string, body: { project: string; expectedRevision: number; version: number }): Promise<Result<RegistryAnswer<'draft.reset'>>> {
+    return this.reg('draft.reset', RegistryAnswers['draft.reset'], body, key);
+  }
+  projectRename(key: string, body: { project: string; expectedRevision: number; name: string }): Promise<Result<RegistryAnswer<'project.rename'>>> {
+    return this.reg('project.rename', RegistryAnswers['project.rename'], body, key);
+  }
+  projectDelete(key: string, body: { project: string; expectedRevision: number }): Promise<Result<RegistryAnswer<'project.delete'>>> {
+    return this.reg('project.delete', RegistryAnswers['project.delete'], body, key);
+  }
+  /** The body is the contract's `project.import` (proven by the Registry). */
+  projectImport(key: string, body: unknown): Promise<Result<RegistryAnswer<'project.import'>>> {
+    return this.reg('project.import', RegistryAnswers['project.import'], body, key);
+  }
+
+  private reg<S extends z.ZodType>(type: RegistryType, schema: S, body: unknown, key?: string): Promise<Result<z.infer<S>>> {
+    return this.call('POST', '/v1/registry', schema, { type, v: 1, body }, key);
+  }
+
+  /**
+   * GW7: the run's events from `after` on, as they are appended, until `signal` ends it. A dropped
+   * link is opened again from the last event received (`Last-Event-ID`), so no event is missed or
+   * repeated; `onLink` hears each change of the link. A refusal (not the owner, no such run) ends it.
+   */
+  async *stream(runId: string, after: number, signal: AbortSignal, onLink: (state: 'open' | 'lost') => void = () => undefined, retryMs: (attempt: number) => Promise<void> = () => Promise.resolve()): AsyncGenerator<EngineEvent, Result<null>> {
+    let last = after;
+    let attempt = 0;
+    const stopped = (): boolean => signal.aborted;
+    while (!stopped()) {
+      let res: Response;
+      try {
+        res = await this.fetchFn(`${this.o.url}/v1/runs/${encodeURIComponent(runId)}/stream`, { method: 'GET', headers: { ...this.headers(), 'last-event-id': String(last), accept: 'text/event-stream' }, signal });
+      } catch {
+        if (stopped()) break;
+        onLink('lost');
+        await retryMs(++attempt);
+        continue;
+      }
+      if (!res.ok) {
+        const refused = await this.refusal(res);
+        if (refused.error.retryable) {
+          onLink('lost');
+          await retryMs(++attempt);
+          continue;
+        }
+        return refused;
+      }
+      if (res.body === null) return this.broken('the stream has no body');
+      onLink('open');
+      attempt = 0;
+      const parser = new SseParser(String(last));
+      const text = new TextDecoder();
+      const reader = res.body.getReader();
+      try {
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          const bytes: unknown = chunk.value;
+          if (!(bytes instanceof Uint8Array)) return this.broken(`the stream of ${runId} sent something that is not bytes`);
+          for (const ev of parser.push(text.decode(bytes, { stream: true }))) {
+            if (ev.type !== 'engine') continue;
+            let json: unknown;
+            try {
+              json = JSON.parse(ev.data);
+            } catch {
+              return this.broken(`an event of ${runId} is not JSON`);
+            }
+            const e = checkEvent(json);
+            if (!e.ok) return this.broken(`an event of ${runId}: ${e.error.message}`);
+            // the stream is gap-free from where it started: a gap or a repeat is a broken link
+            if (e.value.seq !== last + 1) return this.broken(`the stream of ${runId} sent event ${String(e.value.seq)} after ${String(last)}`);
+            last = e.value.seq;
+            yield e.value;
+          }
+        }
+      } catch {
+        if (stopped()) break;
+      }
+      if (stopped()) break;
+      onLink('lost');
+      await retryMs(++attempt);
+    }
+    return ok(null);
+  }
+
+  private headers(key?: string): Record<string, string> {
+    const h: Record<string, string> = { [CONTRACT_HEADER]: GATEWAY_CONTRACT, [CLIENT_HEADER]: this.o.client };
+    const s = this.o.session?.();
+    if (s !== undefined) h['authorization'] = `Bearer ${s}`;
+    if (key !== undefined) h[IDEMPOTENCY_HEADER] = key;
+    return h;
+  }
+
+  private async call<S extends z.ZodType>(method: 'GET' | 'POST', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
+    const headers = this.headers(key);
+    if (body !== undefined) headers['content-type'] = 'application/json';
+    let res: Response;
+    try {
+      res = await this.fetchFn(`${this.o.url}${path}`, { method, headers, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
+    } catch (e) {
+      return fail('unavailable', `The Gateway at ${this.o.url} does not answer (${e instanceof Error ? e.message : String(e)}). Is FlowBench running?`);
+    }
+    if (!res.ok) return this.refusal(res);
+    let json: unknown;
+    try {
+      json = await res.json();
+    } catch {
+      return this.broken(`its answer to ${method} ${path} is not JSON`);
+    }
+    const r = check(schema, json);
+    return r.ok ? r : this.broken(`its answer to ${method} ${path} breaks ${GATEWAY_CONTRACT}: ${r.error.message}`);
+  }
+
+  /** A non-2xx answer: the Gateway's ServiceError, or one naming what it sent instead. */
+  private async refusal(res: Response): Promise<{ ok: false; error: ServiceError }> {
+    let json: unknown;
+    try {
+      json = await res.json();
+    } catch {
+      return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
+    }
+    const e = check(ServiceErrorSchema, json);
+    if (e.ok) return { ok: false, error: { code: e.value.code, message: e.value.message, retryable: e.value.retryable, ...(e.value.details !== undefined ? { details: e.value.details } : {}) } };
+    return fail(res.status >= 500 ? 'unavailable' : 'invalid', `The Gateway answered ${String(res.status)} with no error in ${GATEWAY_CONTRACT}'s shape.`);
+  }
+
+  private broken(what: string): { ok: false; error: ServiceError } {
+    return fail('unavailable', `The Gateway at ${this.o.url} broke ${GATEWAY_CONTRACT}: ${what}.`);
+  }
+}

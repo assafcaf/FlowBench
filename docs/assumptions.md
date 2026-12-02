@@ -220,3 +220,18 @@ These are choices the tests make where no contract decides yet. A service that a
 | V12 | A gate's answer whose route is a loop shows the gate as `rejected`, with its decision, until the gate is reached again; a `go` route has no consequence text. | The loop forgets the gate; without this, the row would look as if nobody had answered. A `go` route names no step to go to. | Proposed |
 | V13 | A step that Cancelled stopped (`join: first` met by another item or copy) reads `skip`, the closest `StepStatus`; its milestone keeps the engine's why. | It ran but its result is not wanted: not failed, not done. The schema has no `cancelled`; adding one is the UI owner's call. | Proposed |
 | V14 | When a run is abandoned, every item still open is answered `abandon` with the why, by whoever gave the run up. | Nothing can answer them any more; the old page marked them the same way. | Proposed |
+
+## The cut-over (`packages/stack`, `packages/runs-client`, `packages/mcp`, `docs/cutover-spec.md`)
+
+| # | What the web app and MCP do | Why | Status |
+|---|---|---|---|
+| W1 | **The browser reaches the Gateway only through a door on its own origin** (`/__flowbench/gateway`). The door signs in with the person's access token file (`FLOWBENCH_WEB_TOKEN_FILE`) and keeps the session in memory; the browser holds no credential. | A token in the browser is readable by any script on the page and outlives the tab; the door is the backend-for-frontend pattern (ADR-0060). | Proposed |
+| W2 | **The door takes only requests that name their client** (`flowbench-client`) and come from the same origin, or none. | A page on another site cannot add a custom header without a preflight the door never answers, so it cannot use the person's session (CSRF). | Proposed |
+| W3 | **A session the Gateway no longer knows is replaced once**, by signing in again; a second 401 is passed on. | The Gateway forgets sessions when it restarts; one retry hides that, a loop would hide a revoked token. | Proposed |
+| W4 | **The run list is read every 4 s, two pages of the person's runs** (newest first); only an open run page follows a stream. | A browser allows about six connections per site; a stream per listed run would use them all. A "my runs" stream on the Gateway can replace the poll later. | Proposed |
+| W5 | **A run's new branch is `flowbench/run-<12 hex>`, from the repository's commit at start.** The repository is the `FLOWBENCH_ENGINE_REPOS` entry whose path is the folder (by real path). | Runs never share a branch; the engine checks out its own copy (ADR-0019), so the person's folder is never touched. | Proposed |
+| W6 | **Restart starts the same version, place, bindings, inputs and params again,** read from the run's `RunStarted`, with `restartOf`. | The run's own log is the one truth of what it was started with. | Proposed |
+| W7 | **A message goes only to an agent that is working** (the lane's, else the first at work); with none, it is refused saying so. | The engine takes words only during a turn (ADR-0016); an answer to a question goes through the item instead. | Proposed |
+| W8 | **MCP reads runs through the app's door** (client `mcp`), not with a token of its own; an item to answer is named `<runId>:<item>`. | One sign-in per machine, and MCP shows exactly the runs the app shows. Run ids hold no ":" (`RunId`). | Proposed |
+| W9 | **`wait_for_run` without a run looks at the list every 3 s;** with a run it follows the run's stream. | The Gateway has no stream of every run. | Proposed |
+| W10 | **Runs of the old engine are not shown** after the cut-over; their files stay under `.work/runs` until a converter reads them. | Showing two engines' runs side by side would need two run pages; history is kept on disk, not lost. | Proposed |

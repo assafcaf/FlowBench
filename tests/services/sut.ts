@@ -19,7 +19,7 @@ async function optional<T>(spec: string): Promise<T | undefined> {
 /* ─────────── what each implementation must offer (structural) ─────────── */
 
 export interface EngineModule {
-  Run: new (runId: string, o: { log: unknown; workers: unknown; now?: () => string; maxSteps?: number }) => {
+  Run: new (runId: string, o: { log: unknown; workers: unknown; now: () => string; onError: (runId: string, error: unknown) => void; maxActions?: number }) => {
     open(): Promise<void>;
     start(cmd: Record<string, unknown>): Promise<void>;
     answer(cmd: { item: string; answer: string; comment?: string; by?: string }): Promise<void>;
@@ -28,6 +28,8 @@ export interface EngineModule {
     resume(): Promise<void>;
     message?(cmd: { inst: string; text: string; by?: string }): Promise<void>;
     close(): void;
+    pump(): Promise<void>;
+    settled(): Promise<void>;
     readonly state: { insts: Map<string, { status: string; attempt?: number }>; seq: number; ended?: { result: string; notice: string } };
     readonly events: readonly unknown[];
   };
@@ -161,8 +163,17 @@ export const service = BINDINGS.service;
 export const startApp = await BINDINGS.app();
 export const starters: Partial<Record<ServiceName, StartService>> = Object.fromEntries((await Promise.all(SERVICES.map(async (n) => [n, await BINDINGS.start(n)] as const))).filter(([, f]) => f !== undefined));
 
+/**
+ * Errors an engine reported outside a command (a log write that failed, a worker that broke its
+ * contract). No error is ever dropped (R6): every test ends with none here unless it took them
+ * out itself to check them (setup.ts).
+ */
+export const engineErrors: Array<{ runId: string; error: unknown }> = [];
+
 /** The engine's Run, as the fake world drives it. */
-export const makeRun: MakeRun | undefined = engine ? (runId, d) => new engine.Run(runId, { log: d.log, workers: d.workers, now: d.now }) as never : undefined;
+export const makeRun: MakeRun | undefined = engine
+  ? (runId, d) => new engine.Run(runId, { log: d.log, workers: d.workers, now: d.now, onError: d.onError ?? ((id, error) => void engineErrors.push({ runId: id, error })) })
+  : undefined;
 
 /** Why a suite is skipped, for the report. */
 export const missing = (what: string) => `not built yet: ${what} (bind it in tests/services/sut.ts)`;

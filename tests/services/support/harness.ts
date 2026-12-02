@@ -1,5 +1,5 @@
 /** Hold one engine run in a test: start it, answer its effects one by one, look at its log. */
-import { CALM, MemLog, World, openOf, quiet, rng, type Effect, type EffectResult, type EngineRun, type LogEvent, type MakeRun, type Trouble } from '@flowbench/testkit';
+import { CALM, MemLog, World, openOf, rng, settle as settleRun, type Effect, type EffectResult, type EngineRun, type LogEvent, type MakeRun, type Trouble } from '@flowbench/testkit';
 import { paramsOf, type Compiled } from './plans.js';
 
 export interface Held {
@@ -27,8 +27,9 @@ export async function hold(makeRun: MakeRun, c: Compiled, o: { seed?: number; tr
     world,
     log,
     runId,
-    events: () => log.runs.get(runId) ?? [],
-    settle: () => quiet(log, runId),
+    // a snapshot: the store appends in place, and a caller may keep what it read
+    events: () => [...(log.runs.get(runId) ?? [])],
+    settle: () => settleRun(h.run),
     async work(until, limit = 5000) {
       for (let i = 0; i < limit; i++) {
         if (until?.(h)) return;

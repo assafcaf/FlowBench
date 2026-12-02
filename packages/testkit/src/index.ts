@@ -5,6 +5,8 @@ export * from './gen/profiles.js';
 export * from './oracle/events.js';
 export * from './oracle/ids.js';
 export * from './oracle/invariants.js';
+export * from './oracle/definition.js';
+export * from './compile.js';
 export * from './fakes/world.js';
 export * from './fakes/drive.js';
 export * from './acp/client.js';

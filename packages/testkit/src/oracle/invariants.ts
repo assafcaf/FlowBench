@@ -8,10 +8,10 @@
  * Every check is conservative: it only flags what cannot be right under any reading of the spec,
  * so a violation is always worth a look.
  */
-import type { Connection, WorkflowFile } from '@flowbench/schema';
-import type { RunPlan, PlanStep } from '@flowbench/core';
-import { shapeProblems, type Ev } from './events.js';
-import { INST_RE, inside, isScopeId, openerId, ownerId, parseInstId } from './ids.js';
+import type { EffectInput, EngineEvent, PlanStep, RunPlanContract } from '@flowbench/contracts';
+import { readDefinition, type DefinitionConnection } from './definition.js';
+import { asEvent, claimedSeq, shapeProblems } from './events.js';
+import { inside, isScopeId, openerId, ownerId, parseInstId } from './ids.js';
 
 export type Invariant =
   | 'log' // seq, time, shapes, one start, nothing after the end
@@ -34,10 +34,11 @@ export interface Violation {
 export type Status = 'pending' | 'ready' | 'waiting-slot' | 'working' | 'waiting-person' | 'halted' | 'done' | 'skipped';
 
 export interface OracleInput {
+  /** The log as read back: each line is proven against the contract before it is read (R4). */
   events: readonly unknown[];
-  plan: RunPlan;
-  /** The workflow file the plan came from: turns on order-of-connections and brief checks. */
-  definition?: WorkflowFile;
+  plan: RunPlanContract;
+  /** The workflow file the plan came from (proven against DefinitionView): turns on order-of-connections and brief checks. */
+  definition?: unknown;
   /** Words the platform must never put in a prompt (default PLATFORM_WORDS). */
   platformWords?: RegExp[];
 }
@@ -66,12 +67,13 @@ export function checkRun(input: OracleInput): OracleReport {
   const bad = (invariant: Invariant, seq: number | undefined, message: string) => v.push({ invariant, ...(seq !== undefined ? { seq } : {}), message });
   const words = input.platformWords ?? PLATFORM_WORDS;
   const plan = input.plan;
-  const defText = input.definition ? JSON.stringify(input.definition) : '';
+  const definition = input.definition === undefined ? undefined : readDefinition(input.definition);
+  const defText = definition ? JSON.stringify(definition) : '';
 
   const statuses = new Map<string, Status>();
   const attempts = new Map<string, number>();
   const scopeWf = new Map<string, string>();
-  const effects = new Map<string, { input: Record<string, unknown>; inst?: string; done?: boolean; abandoned?: boolean; seq: number }>();
+  const effects = new Map<string, { input: EffectInput; inst?: string; done?: boolean; abandoned?: boolean; seq: number }>();
   const inFlight = new Set<string>();
   const items = new Map<string, { inst: string; kind: string; answers: string[]; commentOn: string[]; answered?: string; expired?: boolean }>();
   /** Port each gate/check instance took last: an answer, or a check's verdict. */
@@ -94,16 +96,19 @@ export function checkRun(input: OracleInput): OracleReport {
     const owner = p?.n !== undefined ? ownerId(inst) : (() => {
       // an instance inside a copy: the copy's block
       const segs = p?.scope.split('/') ?? [];
-      const last = segs.length > 1 ? /^(.+)#[0-9]+$/.exec(segs[segs.length - 1]!) : null;
-      return last ? `${segs.slice(0, -1).join('/')}:${last[1]}` : undefined;
+      const tail = segs.length > 1 ? segs[segs.length - 1] : undefined;
+      const block = tail !== undefined ? /^(.+)#[0-9]+$/.exec(tail)?.[1] : undefined;
+      return block !== undefined ? `${segs.slice(0, -1).join('/')}:${block}` : undefined;
     })();
     const st = owner ? stepOf(owner) : undefined;
-    return (st?.kind === 'agent' && !!st.items?.first) || (st?.kind === 'workflow' && !!st.copies?.first);
+    return (st?.kind === 'agent' && st.items?.first === true) || (st?.kind === 'workflow' && st.copies?.first === true);
   };
   const release = (inst: string) => {
     for (const g of holders.values()) g.delete(inst);
   };
   const haltedAt = new Map<string, number>();
+  /** The loop each instance's last halt was out of, if any (a Retry on it grants one more way back). */
+  const lastHaltLoop = new Map<string, string>();
   const loops = new Map<string, { count: number; granted: number }>();
   const onceDone = new Set<string>();
   const turnsDone = new Map<string, number>();
@@ -114,7 +119,7 @@ export function checkRun(input: OracleInput): OracleReport {
   let rootScope: string | undefined;
 
   const grant = (inst: string, why: Licence) => {
-    const s = licence.get(inst) ?? new Set();
+    const s = licence.get(inst) ?? new Set<Licence>();
     s.add(why);
     licence.set(inst, s);
   };
@@ -131,10 +136,10 @@ export function checkRun(input: OracleInput): OracleReport {
   };
 
   // order of connections, per workflow, from the definition
-  const incoming = new Map<string, Map<string, Connection[]>>();
-  if (input.definition) {
-    for (const w of input.definition.workflows) {
-      const m = new Map<string, Connection[]>();
+  const incoming = new Map<string, Map<string, DefinitionConnection[]>>();
+  if (definition) {
+    for (const w of definition.workflows) {
+      const m = new Map<string, DefinitionConnection[]>();
       const kindOf = new Map(w.steps.map((s) => [s.id, s.kind]));
       for (const c of w.connections) {
         if (c.kind === 'loop' || c.kind === 'message') continue;
@@ -148,8 +153,11 @@ export function checkRun(input: OracleInput): OracleReport {
 
   for (let i = 0; i < input.events.length; i++) {
     const raw = input.events[i];
-    for (const p of shapeProblems(raw)) bad('log', (raw as Ev)?.seq, p);
-    const e = raw as Ev;
+    const e = asEvent(raw);
+    if (!e) {
+      for (const p of shapeProblems(raw)) bad('log', claimedSeq(raw), p);
+      continue;
+    }
     const seq = e.seq;
     if (seq !== i + 1) bad('log', seq, `seq should be ${i + 1}, is ${seq} (gap-free from 1)`);
     const at = Date.parse(e.at);
@@ -158,7 +166,7 @@ export function checkRun(input: OracleInput): OracleReport {
     if (ended !== undefined) bad('log', seq, `${e.type} after RunEnded`);
     if (!started && e.type !== 'RunStarted') bad('log', seq, `${e.type} before RunStarted`);
 
-    const inst = typeof e.inst === 'string' ? e.inst : undefined;
+    const inst = instOf(e);
     if (inst !== undefined) {
       const p = parseInstId(inst);
       if (!p) bad('identity', seq, `"${inst}" is not an instance id (<scope>:<step>[#n])`);
@@ -170,15 +178,15 @@ export function checkRun(input: OracleInput): OracleReport {
       case 'RunStarted': {
         if (started) bad('log', seq, 'a second RunStarted');
         started = true;
-        rootScope = e.workflow as string;
+        rootScope = e.workflow;
         if (!plan.workflows[rootScope]) bad('fidelity', seq, `the run starts ${rootScope}, which the plan does not have`);
         // the root scope is the workflow id; an engine may also open it with ScopeOpened
         scopeWf.set(rootScope, rootScope);
         break;
       }
       case 'ScopeOpened': {
-        const scope = e.scope as string;
-        const wf = e.workflow as string;
+        const scope = e.scope;
+        const wf = e.workflow;
         if (!isScopeId(scope)) bad('identity', seq, `"${scope}" is not a scope id`);
         if (!plan.workflows[wf]) bad('fidelity', seq, `scope ${scope} runs ${wf}, which the plan does not have`);
         const opener = openerId(scope);
@@ -199,7 +207,7 @@ export function checkRun(input: OracleInput): OracleReport {
       }
       case 'InstanceReady': {
         if (!inst) break;
-        const a = e.attempt as number;
+        const a = e.attempt;
         const before = attempts.get(inst);
         if (before !== undefined && a > before) {
           const lic = new Set([...(licence.get(inst) ?? []), ...(licence.get(ownerId(inst)) ?? [])]);
@@ -229,38 +237,39 @@ export function checkRun(input: OracleInput): OracleReport {
           for (const c of incoming.get(wf)?.get(p.step) ?? []) {
             const src = `${p.scope}:${c.from.step}`;
             const k = kindIn(wf, c.from.step);
-            if ((k === 'gate' || k === 'check') && c.from.port && taken.has(src) && taken.get(src) !== c.from.port) bad('fidelity', seq, `${inst} started from ${src}'s "${c.from.port}", but it took "${taken.get(src)}"`);
+            const took = taken.get(src);
+            if ((k === 'gate' || k === 'check') && c.from.port && took !== undefined && took !== c.from.port) bad('fidelity', seq, `${inst} started from ${src}'s "${c.from.port}", but it took "${took}"`);
           }
         }
         break;
       }
       case 'WaitingForSlot':
         if (inst) setStatus(inst, 'waiting-slot', seq, ['ready', 'waiting-slot']);
-        groupMax.set(e.group as string, e.max as number);
+        groupMax.set(e.group, e.max);
         break;
       case 'SlotTaken': {
         if (inst) setStatus(inst, 'working', seq, ['ready', 'waiting-slot', 'working']);
-        const g = holders.get(e.group as string) ?? new Set<string>();
-        if (inst && g.has(inst)) bad('honest-status', seq, `${inst} takes a place in ${String(e.group)} it already holds`);
+        const g = holders.get(e.group) ?? new Set<string>();
+        if (inst && g.has(inst)) bad('honest-status', seq, `${inst} takes a place in ${e.group} it already holds`);
         if (inst) g.add(inst);
-        holders.set(e.group as string, g);
-        const max = groupMax.get(e.group as string) ?? limitOf(e.group as string);
-        if (max !== undefined && g.size > max) bad('limits', seq, `${g.size} hold a place in ${String(e.group)}; its limit is ${max}`);
+        holders.set(e.group, g);
+        const max = groupMax.get(e.group) ?? limitOf(e.group);
+        if (max !== undefined && g.size > max) bad('limits', seq, `${g.size} hold a place in ${e.group}; its limit is ${max}`);
         break;
       }
       case 'SlotGiven':
-        if (inst && !holders.get(e.group as string)?.delete(inst)) bad('honest-status', seq, `${inst} gives up a place in ${String(e.group)} it does not hold`);
+        if (inst && holders.get(e.group)?.delete(inst) !== true) bad('honest-status', seq, `${inst} gives up a place in ${e.group} it does not hold`);
         if (inst && statuses.get(inst) === 'working') statuses.set(inst, 'ready');
         break;
       case 'EffectRequested': {
-        const id = e.id as string;
-        const inp = e.input as Record<string, unknown>;
+        const id = e.id;
+        const inp = e.input;
         if (effects.has(id)) bad('exactly-once', seq, `effect ${id} asked twice`);
-        if (stopped) bad('no-invention', seq, `effect ${id} (${String(inp.kind)}) asked while the run is stopped`);
-        const target = (inst ?? (typeof inp.inst === 'string' ? inp.inst : undefined)) as string | undefined;
+        if (stopped) bad('no-invention', seq, `effect ${id} (${inp.kind}) asked while the run is stopped`);
+        const target = inst ?? ('inst' in inp ? inp.inst : undefined);
         effects.set(id, { input: inp, ...(target ? { inst: target } : {}), seq });
         inFlight.add(id);
-        const kind = String(inp.kind);
+        const kind = inp.kind;
         if (target && WORKING_KINDS.has(kind)) {
           const s = statuses.get(target) ?? 'pending';
           if (s === 'halted') bad('no-invention', seq, `${target} is halted, yet ${kind} was started for it without Retry`);
@@ -269,24 +278,22 @@ export function checkRun(input: OracleInput): OracleReport {
         }
         // any effect for a ready instance puts it to work (spec §3: ready ──EffectRequested──▶ working)
         if (target && (statuses.get(target) === 'ready' || (statuses.get(target) === 'waiting-person' && WORKING_KINDS.has(kind)))) statuses.set(target, 'working');
-        if (target && kind === 'turn') {
+        if (target && inp.kind === 'turn') {
           const step = stepOf(target);
           if (step && step.kind !== 'agent' && step.kind !== 'workflow') bad('fidelity', seq, `an agent turn for ${target}, a ${step.kind} step`);
-          if (step?.kind === 'agent' && inp.agent !== step.agent) bad('fidelity', seq, `${target} runs agent ${String(inp.agent)}; the definition names ${step.agent}`);
-          const prompt = `${typeof inp.prompt === 'string' ? inp.prompt : ''}\n${typeof inp.say === 'string' ? inp.say : ''}`;
-          for (const w of words) if (w.test(prompt) && !w.test(defText)) bad('generic', seq, `the prompt to ${target} has the platform's words: ${w}`);
-          if (step?.kind === 'agent' && inp.fresh === true && typeof inp.prompt === 'string' && !briefMatches(step.brief.text, inp.prompt)) bad('fidelity', seq, `${target}'s first message is not its defined brief`);
-          if (inp.fresh === false) {
-            const lic = licence.get(target);
-            if (!lic?.size) bad('no-invention', seq, `${target}'s session was told something no person, loop or Retry said`);
-          }
-          const key = `${target}|${attempts.get(target) ?? 0}`;
-          if (inp.fresh === true && (turnsDone.get(key) ?? 0) > 0 && !licence.get(target)?.size) bad('no-invention', seq, `${target} try ${attempts.get(target)} got a new session again with nothing asking for it`);
+          if (step?.kind === 'agent' && inp.agent !== step.agent) bad('fidelity', seq, `${target} runs agent ${inp.agent}; the definition names ${step.agent}`);
+          const prompt = `${inp.prompt}\n${inp.say ?? ''}`;
+          for (const w of words) if (w.test(prompt) && !w.test(defText)) bad('generic', seq, `the prompt to ${target} has the platform's words: ${String(w)}`);
+          if (step?.kind === 'agent' && inp.fresh && !briefMatches(step.brief.text, inp.prompt)) bad('fidelity', seq, `${target}'s first message is not its defined brief`);
+          const lic = licence.get(target);
+          if (!inp.fresh && !lic?.size) bad('no-invention', seq, `${target}'s session was told something no person, loop or Retry said`);
+          const tries = attempts.get(target) ?? 0;
+          if (inp.fresh && (turnsDone.get(`${target}|${tries}`) ?? 0) > 0 && !lic?.size) bad('no-invention', seq, `${target} try ${tries} got a new session again with nothing asking for it`);
           licence.delete(target);
         }
-        if (target && (kind === 'script' || kind === 'check')) {
+        if (target && inp.kind === 'script') {
           const step = stepOf(target);
-          if (step && (step.kind === 'script' || step.kind === 'check') && kind === 'script' && inp.script !== step.script) bad('fidelity', seq, `${target} runs script ${String(inp.script)}; the definition names ${step.script}`);
+          if (step && (step.kind === 'script' || step.kind === 'check') && inp.script !== step.script) bad('fidelity', seq, `${target} runs script ${inp.script}; the definition names ${step.script}`);
         }
         if (target && ONCE_KINDS.has(kind)) {
           const key = `${kind}|${target}|${epoch.get(target) ?? 0}|${JSON.stringify(inp)}`;
@@ -296,7 +303,7 @@ export function checkRun(input: OracleInput): OracleReport {
       }
       case 'EffectDone':
       case 'EffectFailed': {
-        const id = e.id as string;
+        const id = e.id;
         const ef = effects.get(id);
         if (!ef) {
           bad('exactly-once', seq, `a result for effect ${id}, which nobody asked for`);
@@ -307,9 +314,10 @@ export function checkRun(input: OracleInput): OracleReport {
         ef.done = true;
         inFlight.delete(id);
         if (e.type === 'EffectDone') {
-          const r = e.result as Record<string, unknown>;
-          if (r.kind !== ef.input.kind) bad('exactly-once', seq, `effect ${id} asked ${String(ef.input.kind)}, answered ${String(r.kind)}`);
-          const kind = String(ef.input.kind);
+          const r = e.result;
+          if (r.kind !== ef.input.kind) bad('exactly-once', seq, `effect ${id} asked ${ef.input.kind}, answered ${r.kind}`);
+          const kind = ef.input.kind;
+          const passed = r.kind === 'check' || r.kind === 'script' ? r.passed : undefined;
           if (ef.inst && ONCE_KINDS.has(kind)) onceDone.add(`${kind}|${ef.inst}|${epoch.get(ef.inst) ?? 0}|${JSON.stringify(ef.input)}`);
           // new work (a turn) makes a new save, integrate or gather legitimate
           if (ef.inst && kind === 'turn') epoch.set(ef.inst, (epoch.get(ef.inst) ?? 0) + 1);
@@ -318,36 +326,34 @@ export function checkRun(input: OracleInput): OracleReport {
             turnsDone.set(key, (turnsDone.get(key) ?? 0) + 1);
           }
           // a failed check of an agent's work goes back to that agent: the workflow says so
-          if (ef.inst && kind === 'check' && !r.passed) grant(ef.inst, 'check');
-          if (ef.inst && (kind === 'script' || kind === 'check')) {
+          if (ef.inst && kind === 'check' && passed === false) grant(ef.inst, 'check');
+          if (ef.inst && passed !== undefined) {
             const st = stepOf(ef.inst);
-            if (st?.kind === 'check' || st?.kind === 'script') taken.set(ef.inst, r.passed ? 'pass' : 'fail');
+            if (st?.kind === 'check' || st?.kind === 'script') taken.set(ef.inst, passed ? 'pass' : 'fail');
           }
         }
         break;
       }
       case 'AskedPerson': {
-        const item = e.item as string;
+        const item = e.item;
         const prev = items.get(item);
-        if (prev && !prev.answered) bad('honest-status', seq, `item ${item} asked again while still open`);
-        items.set(item, { inst: inst!, kind: e.kind as string, answers: e.answers as string[], commentOn: e.commentOn as string[] });
-        if (inst) {
-          setStatus(inst, 'waiting-person', seq, ['ready', 'working', 'waiting-person', 'waiting-slot']);
-          release(inst);
-        }
-        if (inst && e.kind === 'gate') {
-          const st = stepOf(inst);
-          if (st && st.kind !== 'gate') bad('fidelity', seq, `a gate question for ${inst}, a ${st.kind} step`);
+        if (prev && prev.answered === undefined) bad('honest-status', seq, `item ${item} asked again while still open`);
+        items.set(item, { inst: e.inst, kind: e.kind, answers: e.answers, commentOn: e.commentOn });
+        setStatus(e.inst, 'waiting-person', seq, ['ready', 'working', 'waiting-person', 'waiting-slot']);
+        release(e.inst);
+        if (e.kind === 'gate') {
+          const st = stepOf(e.inst);
+          if (st && st.kind !== 'gate') bad('fidelity', seq, `a gate question for ${e.inst}, a ${st.kind} step`);
           if (st?.kind === 'gate') {
             const want = [...st.answers].sort().join(',');
-            const got = [...(e.answers as string[])].sort().join(',');
-            if (want !== got) bad('fidelity', seq, `gate ${inst} offers ${got}; the definition says ${want}`);
+            const got = [...e.answers].sort().join(',');
+            if (want !== got) bad('fidelity', seq, `gate ${e.inst} offers ${got}; the definition says ${want}`);
           }
         }
         break;
       }
       case 'Answered': {
-        const item = e.item as string;
+        const item = e.item;
         const it = items.get(item);
         if (!it) {
           bad('honest-status', seq, `an answer to ${item}, which nobody asked`);
@@ -355,10 +361,10 @@ export function checkRun(input: OracleInput): OracleReport {
         }
         if (it.expired) bad('honest-status', seq, `${item} was answered after its step no longer needed it (it should have been refused)`);
         else if (it.answered !== undefined) bad('exactly-once', seq, `${item} answered twice`);
-        if (it.kind === 'gate' && !it.answers.includes(e.answer as string)) bad('fidelity', seq, `"${String(e.answer)}" is not an answer of gate ${it.inst}`);
-        if (it.commentOn.includes(e.answer as string) && !(typeof e.comment === 'string' && e.comment.trim())) bad('fidelity', seq, `"${String(e.answer)}" needs a comment, none given`);
-        it.answered = e.answer as string;
-        if (it.kind === 'gate') taken.set(it.inst, e.answer as string);
+        if (it.kind === 'gate' && !it.answers.includes(e.answer)) bad('fidelity', seq, `"${e.answer}" is not an answer of gate ${it.inst}`);
+        if (it.commentOn.includes(e.answer) && !(e.comment ?? '').trim()) bad('fidelity', seq, `"${e.answer}" needs a comment, none given`);
+        it.answered = e.answer;
+        if (it.kind === 'gate') taken.set(it.inst, e.answer);
         grant(it.inst, 'answer');
         if (statuses.get(it.inst) === 'waiting-person') statuses.set(it.inst, 'ready');
         break;
@@ -383,25 +389,27 @@ export function checkRun(input: OracleInput): OracleReport {
         }
         break;
       case 'LoopWentBack': {
-        const key = e.loop as string;
+        const key = e.loop;
         const l = loops.get(key) ?? { count: 0, granted: 0 };
-        if (typeof e.from === 'string') loopFrom.set(key, e.from);
+        loopFrom.set(key, e.from);
         l.count++;
-        if ((e.count as number) !== l.count) bad('honest-status', seq, `loop ${key} says try ${String(e.count)}, it is the ${l.count}th time back`);
-        if (l.count > (e.max as number)) bad('fidelity', seq, `loop ${key} went back ${l.count} times; it may go ${String(e.max)}`);
+        if (e.count !== l.count) bad('honest-status', seq, `loop ${key} says try ${e.count}, it is the ${l.count}th time back`);
+        if (l.count > e.max) bad('fidelity', seq, `loop ${key} went back ${l.count} times; it may go ${e.max}`);
         loops.set(key, l);
         // every other loop sent from a step this one resets starts its count again
-        const reset = new Set([...(e.resets as string[]), e.to as string]);
+        const reset = new Set([...e.resets, e.to]);
         for (const [k, from] of loopFrom) if (k !== key && reset.has(from)) loops.delete(k);
-        for (const r of [...(e.resets as string[]), e.to as string]) {
-          if (!INST_RE.test(r)) {
+        for (const r of [...e.resets, e.to]) {
+          const rp = parseInstId(r);
+          if (!rp) {
             bad('identity', seq, `loop ${key} resets "${r}", not an instance id`);
             continue;
           }
           grant(r, 'loop');
           // its items and anything inside a scope it opened start over too
+          const opened = `${rp.scope}/${rp.step}`;
           for (const k of [...statuses.keys()])
-            if (k === r || ownerId(k) === r || inside(k, `${parseInstId(r)!.scope}/${parseInstId(r)!.step}`) || k.startsWith(`${parseInstId(r)!.scope}/${parseInstId(r)!.step}#`)) {
+            if (k === r || ownerId(k) === r || inside(k, opened) || k.startsWith(`${opened}#`)) {
               statuses.set(k, 'pending');
               grant(k, 'loop');
               release(k);
@@ -412,16 +420,16 @@ export function checkRun(input: OracleInput): OracleReport {
         break;
       }
       case 'Jumped':
-        for (const s of e.skipped as string[]) statuses.set(s, 'skipped');
-        jumpedTo.add(e.to as string);
-        grant(e.to as string, 'loop');
+        for (const s of e.skipped) statuses.set(s, 'skipped');
+        jumpedTo.add(e.to);
+        grant(e.to, 'loop');
         break;
       case 'Halted':
         if (inst) {
           setStatus(inst, 'halted', seq, ['ready', 'working', 'waiting-person', 'waiting-slot', 'halted', 'pending']);
           release(inst);
           haltedAt.set(inst, seq);
-          if (typeof e.loop === 'string') loops.set(e.loop, loops.get(e.loop) ?? { count: 0, granted: 0 });
+          if (e.loop !== undefined) loops.set(e.loop, loops.get(e.loop) ?? { count: 0, granted: 0 });
         }
         break;
       case 'RetryPressed':
@@ -439,27 +447,40 @@ export function checkRun(input: OracleInput): OracleReport {
         stopped = e.type === 'Stopped';
         // what was in flight is given up; the scheduler may ask for it again
         for (const id of inFlight) {
-          const ef = effects.get(id)!;
+          const ef = effects.get(id);
+          if (!ef) continue; // in flight only after it was asked: always present
           ef.abandoned = true;
           if (ef.inst) grant(ef.inst, 'resume');
         }
         inFlight.clear();
         break;
       case 'RunEnded':
-        ended = e.result as string;
+        ended = e.result;
+        break;
+      case 'RunFaulted':
+        // the engine says it broke one of its own rules: that is never a correct run
+        bad('honest-status', seq, `the engine faulted: ${e.why}`);
+        ended = 'faulted';
+        break;
+      case 'EffectProgress':
+      case 'Messaged':
         break;
     }
 
     // a Retry on a halt of a loop out of tries buys exactly one more way back
-    if (e.type === 'RetryPressed' && inst) {
-      const prevHalt = [...input.events.slice(0, i)].reverse().find((x) => (x as Ev).type === 'Halted' && (x as Ev).inst === inst) as Ev | undefined;
-      if (prevHalt && typeof prevHalt.loop === 'string') {
-        const l = loops.get(prevHalt.loop) ?? { count: 0, granted: 0 };
+    if (e.type === 'RetryPressed') {
+      const haltLoop = lastHaltLoop.get(e.inst);
+      if (haltLoop !== undefined) {
+        const l = loops.get(haltLoop) ?? { count: 0, granted: 0 };
         // Retry on a loop out of tries starts its count again: one more way back (LoopWentBack count 1)
         l.count = 0;
         l.granted++;
-        loops.set(prevHalt.loop, l);
+        loops.set(haltLoop, l);
       }
+    }
+    if (e.type === 'Halted') {
+      if (e.loop !== undefined) lastHaltLoop.set(e.inst, e.loop);
+      else lastHaltLoop.delete(e.inst);
     }
 
     // limits: at no moment more busy members of a fan-out than its limit
@@ -472,19 +493,21 @@ export function checkRun(input: OracleInput): OracleReport {
     return st?.kind === 'agent' ? st.items?.max : st?.kind === 'workflow' ? st.copies?.max : undefined;
   }
 
-  function checkLimits(seq: number) {
+  function checkLimits(seq: number): void {
     const busy = new Map<string, Set<string>>();
     for (const id of inFlight) {
-      const ef = effects.get(id)!;
-      if (!ef.inst || !WORKING_KINDS.has(String(ef.input.kind))) continue;
+      const ef = effects.get(id);
+      if (!ef?.inst || !WORKING_KINDS.has(ef.input.kind)) continue;
       // an item of a step: …:step#n; a copy: anything inside scope …/block#n
       const p = parseInstId(ef.inst);
       if (!p) continue;
       if (p.n !== undefined) add(busy, `${p.scope}:${p.step}`, String(p.n));
       const segs = p.scope.split('/');
       for (let k = 1; k < segs.length; k++) {
-        const m = /^(.+)#([0-9]+)$/.exec(segs[k]!);
-        if (m) add(busy, `${segs.slice(0, k).join('/')}:${m[1]}`, m[2]!);
+        const m = /^(.+)#([0-9]+)$/.exec(segs[k] ?? '');
+        const block = m?.[1];
+        const n = m?.[2];
+        if (block !== undefined && n !== undefined) add(busy, `${segs.slice(0, k).join('/')}:${block}`, n);
       }
     }
     for (const [owner, members] of busy) {
@@ -498,8 +521,13 @@ export function checkRun(input: OracleInput): OracleReport {
   return { violations: v, statuses, attempts, open, ...(ended !== undefined ? { ended } : {}) };
 }
 
-function add(m: Map<string, Set<string>>, k: string, x: string) {
-  const s = m.get(k) ?? new Set();
+/** The instance an event is about, when it names one. */
+function instOf(e: EngineEvent): string | undefined {
+  return 'inst' in e ? e.inst : undefined;
+}
+
+function add(m: Map<string, Set<string>>, k: string, x: string): void {
+  const s = m.get(k) ?? new Set<string>();
   s.add(x);
   m.set(k, s);
 }
@@ -533,18 +561,51 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
   const itemInst = new Map<string, string>();
   const nth = new Map<string, number>();
   for (const raw of events) {
-    const e = raw as Ev;
-    if (e.type === 'AskedPerson') itemInst.set(e.item as string, e.inst as string);
-    if (e.type === 'InstanceDone') done.add(e.inst as string);
-    if (e.type === 'StepSkipped') skipped.add(e.inst as string);
-    if (e.type === 'LoopWentBack') loops[e.loop as string] = (loops[e.loop as string] ?? 0) + 1;
-    if (e.type === 'Answered') {
-      const inst = itemInst.get(e.item as string) ?? (e.item as string);
-      const k = (nth.get(inst) ?? 0) + 1;
-      nth.set(inst, k);
-      answers[`${inst} #${k}`] = e.answer as string;
+    const e = asEvent(raw);
+    if (!e) continue; // a broken line is the log check's to report
+    switch (e.type) {
+      case 'AskedPerson':
+        itemInst.set(e.item, e.inst);
+        break;
+      case 'InstanceDone':
+        done.add(e.inst);
+        break;
+      case 'StepSkipped':
+        skipped.add(e.inst);
+        break;
+      case 'LoopWentBack':
+        loops[e.loop] = (loops[e.loop] ?? 0) + 1;
+        break;
+      case 'Answered': {
+        const inst = itemInst.get(e.item) ?? e.item;
+        const k = (nth.get(inst) ?? 0) + 1;
+        nth.set(inst, k);
+        answers[`${inst} #${String(k)}`] = e.answer;
+        break;
+      }
+      case 'RunEnded':
+        ended = e.result;
+        break;
+      case 'RunStarted':
+      case 'ScopeOpened':
+      case 'ScopeEnded':
+      case 'InstanceReady':
+      case 'WaitingForSlot':
+      case 'SlotTaken':
+      case 'SlotGiven':
+      case 'EffectRequested':
+      case 'EffectDone':
+      case 'EffectFailed':
+      case 'EffectProgress':
+      case 'Messaged':
+      case 'Jumped':
+      case 'Halted':
+      case 'RetryPressed':
+      case 'Stopped':
+      case 'Resumed':
+      case 'RunFaulted':
+        break;
     }
-    if (e.type === 'RunEnded') ended = e.result as string;
   }
   return { ...(ended !== undefined ? { ended } : {}), done: [...done].sort(), skipped: [...skipped].sort(), loops, answers };
 }

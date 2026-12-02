@@ -1,10 +1,15 @@
-import { runPlan, validate } from '@flowbench/core';
 import { describe, expect, it } from 'vitest';
+import { compiler } from '../src/compile.js';
 import { PROFILES } from '../src/gen/profiles.js';
 import { genWorkflow, shapeOf } from '../src/gen/workflow.js';
 import { rng, seeds } from '../src/rng.js';
 
-const errors = (f: unknown) => (validate(f) as Array<{ level: string; rule?: string; message: string }>).filter((d) => d.level === 'error');
+const compile = await compiler();
+/** The validator's errors for a file: none means the compiler made a plan (it compiles only error-free files). */
+const errors = (f: unknown): string[] => {
+  const r = compile(f);
+  return r.ok ? [] : r.diagnostics.filter((d) => d.level === 'error').map((d) => d.message);
+};
 
 describe('workflow generator', () => {
   it('replays the same file from the same seed', () => {
@@ -16,9 +21,8 @@ describe('workflow generator', () => {
     for (const s of seeds(200)) {
       const f = genWorkflow(rng(s), { depth: 2 });
       const e = errors(f);
-      expect(e, `seed ${s}: ${e.map((x) => x.message).join('; ')}`).toEqual([]);
-      const p = runPlan(f);
-      expect(p.ok, `seed ${s} did not compile`).toBe(true);
+      expect(e, `seed ${String(s)}: ${e.join('; ')}`).toEqual([]);
+      expect(compile(f).ok, `seed ${String(s)} did not compile`).toBe(true);
     }
   });
 
@@ -28,8 +32,8 @@ describe('workflow generator', () => {
       for (const s of seeds(25)) {
         const f = genWorkflow(rng(s), p.gen);
         const e = errors(f);
-        expect(e, `${p.name} seed ${s}: ${e.map((x) => x.message).join('; ')}`).toEqual([]);
-        expect(runPlan(f).ok, `${p.name} seed ${s} did not compile`).toBe(true);
+        expect(e, `${p.name} seed ${String(s)}: ${e.join('; ')}`).toEqual([]);
+        expect(compile(f).ok, `${p.name} seed ${String(s)} did not compile`).toBe(true);
         const sh = shapeOf(f);
         total.loops += sh.loops;
         total.dispatches += sh.dispatches;

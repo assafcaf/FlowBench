@@ -129,7 +129,7 @@ async function prompt(id, params) {
     }
   }
   if (t.delayMs) await sleep(t.delayMs, ctl.signal);
-  if (t.hang) await new Promise((resolve) => ctl.signal.addEventListener('abort', resolve));
+  if (t.hang && !ctl.signal.aborted) await new Promise((resolve) => ctl.signal.addEventListener('abort', resolve, { once: true }));
   if (ctl.signal.aborted) {
     record({ kind: 'cancelled', sessionId: params.sessionId, n: s.n });
     return send({ id, result: { stopReason: 'cancelled' } });

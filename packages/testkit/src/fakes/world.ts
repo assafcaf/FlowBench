@@ -5,50 +5,64 @@
  * point. It talks to the engine only through the shapes the engine's runtime takes (a log store,
  * workers, the five commands), so it works for any engine that keeps that contract.
  */
+import type { EffectInput, EffectResult, EngineEvent, StartRunInput } from '@flowbench/contracts';
 import type { Rng } from '../rng.js';
 
-/** An event as the log keeps it (engine/1): a body with its seq and time. */
-export type LogEvent = { type: string; seq: number; at: string } & Record<string, unknown>;
-export type Effect = { kind: string; inst?: string; outputs?: string[]; paths?: string[]; branches?: string[]; prompt?: string; say?: string; fresh?: boolean } & Record<string, unknown>;
-export type EffectResult = { kind: string } & Record<string, unknown>;
+/** An event as the log keeps it: the contract's event (engine/1), with its seq and time. */
+export type LogEvent = EngineEvent;
+/** What the engine asks a worker to do (the contract's EffectInput). */
+export type Effect = EffectInput;
+export type { EffectResult };
 
+/** The engine's log store, as its runtime takes it. */
 export interface LogStore {
   load(runId: string): Promise<LogEvent[]>;
   append(runId: string, events: LogEvent[]): Promise<void>;
 }
 
+/** What a fake worker is given with an effect: the part of the runtime's WorkerCtx it reads. */
+export interface FakeCtx {
+  runId: string;
+  id: string;
+  signal: AbortSignal;
+}
+
 export interface Workers {
-  perform(effect: Effect, ctx: { runId: string; id: string; signal: AbortSignal }): Promise<EffectResult>;
+  perform(effect: Effect, ctx: FakeCtx): Promise<EffectResult>;
 }
 
 /** What an engine run must offer the world (packages/engine `Run` has this shape). */
 export interface EngineRun {
   open(): Promise<void>;
-  start(cmd: { plan: unknown; versionHash: string; version?: number; workflow: string; inputs?: Record<string, string>; params?: Record<string, string> }): Promise<void>;
+  start(cmd: Omit<StartRunInput, 'runId'>): Promise<void>;
   answer(cmd: { item: string; answer: string; comment?: string; by?: string }): Promise<void>;
   retry(cmd: { inst: string; note?: string }): Promise<void>;
   stop(): Promise<void>;
   resume(): Promise<void>;
   close(): void;
+  /** Drain the run's queue: every answer already given has been decided on when it resolves. */
+  pump(): Promise<void>;
 }
 
-export type MakeRun = (runId: string, deps: { log: LogStore; workers: Workers; now: () => string }) => EngineRun;
+export type MakeRun = (runId: string, deps: { log: LogStore; workers: Workers; now: () => string; onError?: (runId: string, error: unknown) => void }) => EngineRun;
 
 /** An append-only log in memory that refuses anything but the next seq, and can fail on purpose. */
 export class MemLog implements LogStore {
   runs = new Map<string, LogEvent[]>();
   /** Fail the append that would write this seq (a full disk, a crash while writing). */
   failAt?: number;
-  async load(id: string): Promise<LogEvent[]> {
-    return structuredClone(this.runs.get(id) ?? []);
+  load(id: string): Promise<LogEvent[]> {
+    return Promise.resolve(structuredClone(this.runs.get(id) ?? []));
   }
-  async append(id: string, evs: LogEvent[]): Promise<void> {
+  append(id: string, evs: LogEvent[]): Promise<void> {
     const l = this.runs.get(id) ?? [];
-    if (this.failAt !== undefined && evs.some((e) => e.seq >= this.failAt!)) throw new Error('the log could not be written');
-    evs.forEach((e, i) => {
-      if (e.seq !== l.length + i + 1) throw new Error(`log append out of order: seq ${e.seq} after ${l.length + i}`);
-    });
-    this.runs.set(id, [...l, ...structuredClone(evs)]);
+    const failAt = this.failAt;
+    if (failAt !== undefined && evs.some((e) => e.seq >= failAt)) return Promise.reject(new Error('the log could not be written'));
+    for (const [i, e] of evs.entries()) if (e.seq !== l.length + i + 1) return Promise.reject(new Error(`log append out of order: seq ${String(e.seq)} after ${String(l.length + i)}`));
+    // appended in place: copying the whole log on every append made long runs quadratic
+    if (!this.runs.has(id)) this.runs.set(id, l);
+    l.push(...structuredClone(evs));
+    return Promise.resolve();
   }
 }
 
@@ -104,18 +118,25 @@ export class World {
       new Promise<EffectResult>((resolve, reject) => {
         this.performed.push({ id: ctx.id, effect: structuredClone(effect) });
         this.pending.push({ id: ctx.id, effect, signal: ctx.signal, resolve, reject });
-        ctx.signal.addEventListener('abort', () => reject(new Error('stopped')));
+        ctx.signal.addEventListener('abort', () => {
+          reject(new Error('stopped'));
+        });
       }),
   };
 
-  private hashes(paths: string[] = []): Record<string, string | null> {
-    return Object.fromEntries(paths.map((p) => [p, this.files.has(p) ? String(this.files.get(p)) : null]));
+  private hashes(paths: readonly string[]): Record<string, string | null> {
+    return Object.fromEntries(paths.map((p) => [p, this.hashOf(p)]));
+  }
+
+  private hashOf(p: string): string | null {
+    const v = this.files.get(p);
+    return v === undefined ? null : String(v);
   }
 
   /** What the world answers to an effect. */
   answer(e: Effect): EffectResult | Error {
     const o = this.override?.(e, this);
-    if (o) return o;
+    if (o !== undefined) return o;
     const r = this.r;
     if (r.chance(this.t.workerFails)) return new Error('the worker could not do it');
     switch (e.kind) {
@@ -129,10 +150,10 @@ export class World {
       case 'turn': {
         const x = r();
         const t = this.t;
-        if (x < t.badStop) return { kind: 'turn', stopReason: r.pick(['max_tokens', 'refusal']), last: '', hashes: this.hashes(e.outputs) };
+        if (x < t.badStop) return { kind: 'turn', stopReason: r.pick(['max_tokens', 'refusal'] as const), last: '', hashes: this.hashes(e.outputs) };
         if (x < t.badStop + t.ask) return { kind: 'turn', stopReason: 'end_turn', last: 'Which one should I take: the first or the second?', hashes: this.hashes(e.outputs) };
         if (x < t.badStop + t.ask + t.missing) return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: this.hashes(e.outputs) };
-        for (const p of e.outputs ?? []) this.files.set(p, ++this.version);
+        for (const p of e.outputs) this.files.set(p, ++this.version);
         return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: this.hashes(e.outputs), tokens: { input: 100, output: 20 } };
       }
       case 'check':
@@ -144,13 +165,11 @@ export class World {
       case 'save':
         return { kind: 'save', branch: `fb/${e.inst}` };
       case 'integrate':
-        return r.chance(this.t.conflict) ? { kind: 'integrate', ok: false, branch: e.branches?.[0] ?? 'fb/x', files: ['src/shared.ts'] } : { kind: 'integrate', ok: true };
+        return r.chance(this.t.conflict) ? { kind: 'integrate', ok: false, branch: e.branches[0] ?? 'fb/x', files: ['src/shared.ts'] } : { kind: 'integrate', ok: true };
       case 'gather':
         return { kind: 'gather', ok: true };
       case 'work':
         return { kind: 'work', branch: 'fb/run', commits: 2, dirty: 0 };
-      default:
-        return new Error(`the fake world does not know effect ${e.kind}`);
     }
   }
 
@@ -173,15 +192,13 @@ export class World {
   }
 }
 
-/** Let the engine finish what it does after a move: wait until the log stops growing. */
-export async function quiet(log: MemLog, runId: string, rounds = 200): Promise<void> {
-  let last = -1;
-  let still = 0;
-  for (let i = 0; i < rounds; i++) {
-    await new Promise((r) => setImmediate(r));
-    const n = log.runs.get(runId)?.length ?? 0;
-    if (n === last && ++still >= 3) return;
-    if (n !== last) still = 0;
-    last = n;
-  }
+/**
+ * Let the run take in everything the world already answered, without waiting on time (R8).
+ * A fake worker's answer resolves a promise; promise callbacks are microtasks, and the event loop
+ * runs all of them before the next macrotask (setImmediate): a guarantee of the language. Then the
+ * run's queue is drained.
+ */
+export async function settle(run: EngineRun): Promise<void> {
+  await new Promise<void>((r) => setImmediate(r));
+  await run.pump();
 }

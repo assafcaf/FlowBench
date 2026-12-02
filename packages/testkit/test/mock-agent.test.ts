@@ -31,7 +31,7 @@ describe('mock ACP agent', () => {
     expect(existsSync(join(cwd, '.work/runs/r1/note.md'))).toBe(true);
     expect(readFileSync(join(cwd, '.work/runs/r1/items.md'), 'utf8')).toMatch(/^- item one$/m);
     const t = await transcript(s.record);
-    expect(t.find((x) => x.kind === 'prompt')?.prompt).toBe(BRIEF);
+    expect(t.find((x) => x['kind'] === 'prompt')?.['prompt']).toBe(BRIEF);
     c.close();
   });
 
@@ -43,7 +43,7 @@ describe('mock ACP agent', () => {
     expect(c.updates.some((u) => u.sessionId === sessionId && JSON.stringify(u.update).includes('Apple or pear?'))).toBe(true);
     const second = await prompt('Apple.');
     expect(second.usage).toMatchObject({ inputTokens: 120, outputTokens: 30, totalTokens: 150 });
-    expect(c.updates.some((u) => u.update.sessionUpdate === 'usage_update')).toBe(true);
+    expect(c.updates.some((u) => u.update['sessionUpdate'] === 'usage_update')).toBe(true);
     expect(existsSync(join(cwd, '.work/runs/r1/note.md'))).toBe(true);
     c.close();
   });
@@ -58,9 +58,12 @@ describe('mock ACP agent', () => {
   });
 
   it('hangs until cancelled, then answers cancelled', async () => {
-    const { c, prompt, sessionId } = await session({ default: [{ hang: true }] });
+    // the tool call is sent just before the turn starts to hang: cancel on that signal, not after a delay
+    const { c, prompt, sessionId } = await session({ default: [{ tool: 'Read', hang: true }] });
+    c.onUpdate = (u) => {
+      if (u.update['sessionUpdate'] === 'tool_call_update') c.notify('session/cancel', { sessionId });
+    };
     const p = prompt(BRIEF);
-    setTimeout(() => c.notify('session/cancel', { sessionId }), 30);
     expect((await p).stopReason).toBe('cancelled');
     c.close();
   });
@@ -76,7 +79,7 @@ describe('mock ACP agent', () => {
     c.onPermission = () => ({ outcome: { outcome: 'selected', optionId: 'reject' } });
     await prompt(BRIEF);
     const t = await transcript(s.record);
-    expect(t.find((x) => x.kind === 'permission')?.outcome).toEqual({ outcome: 'selected', optionId: 'reject' });
+    expect(t.find((x) => x['kind'] === 'permission')?.['outcome']).toEqual({ outcome: 'selected', optionId: 'reject' });
     c.close();
   });
 
@@ -84,7 +87,8 @@ describe('mock ACP agent', () => {
     const s = mockScript({ default: [{ say: 'All done.', usage: { inputTokens: 5, outputTokens: 2 } }] });
     const cwd = mkdtempSync(join(tmpdir(), 'fb-cwd-'));
     const proc = spawn(process.execPath, [MOCK_AGENT], { cwd, env: { ...process.env, FB_MOCK_SCRIPT: s.path }, stdio: ['pipe', 'pipe', 'inherit'] });
-    const stream = ndJsonStream(Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>);
+    const { stdin, stdout } = proc; // piped by the spawn options above, so both are streams
+    const stream = ndJsonStream(Writable.toWeb(stdin) as WritableStream<Uint8Array>, Readable.toWeb(stdout) as ReadableStream<Uint8Array>);
     const said: string[] = [];
     const app = client({ name: 'testkit' }).onNotification(methods.client.session.update, ({ params }) => {
       const u = params.update;

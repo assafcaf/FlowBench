@@ -20,8 +20,11 @@ export interface ParsedInst {
 
 export function parseInstId(id: string): ParsedInst | undefined {
   const m = INST_RE.exec(id);
-  if (!m) return undefined;
-  return { scope: m[1]!, step: m[2]!, ...(m[3] ? { n: Number(m[3]) } : {}) };
+  const scope = m?.[1];
+  const step = m?.[2];
+  if (scope === undefined || step === undefined) return undefined;
+  const n = m?.[3];
+  return { scope, step, ...(n !== undefined ? { n: Number(n) } : {}) };
 }
 
 export const isScopeId = (s: string): boolean => SCOPE_RE.test(s);

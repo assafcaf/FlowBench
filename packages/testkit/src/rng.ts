@@ -22,15 +22,20 @@ export function rng(seed: number): Rng {
   next.seed = seed;
   next.int = (lo, hi) => lo + Math.floor(next() * (hi - lo + 1));
   next.pick = (xs) => {
-    if (!xs.length) throw new Error('pick from nothing');
-    return xs[Math.floor(next() * xs.length)]!;
+    const x = xs[Math.floor(next() * xs.length)];
+    if (x === undefined) throw new Error('pick from nothing: the list is empty');
+    return x;
   };
   next.chance = (p) => next() < p;
   next.shuffle = (xs) => {
     const out = [...xs];
     for (let i = out.length - 1; i > 0; i--) {
       const j = Math.floor(next() * (i + 1));
-      [out[i], out[j]] = [out[j]!, out[i]!];
+      const a = out[i];
+      const b = out[j];
+      if (a === undefined || b === undefined) throw new Error(`shuffle: index ${i} or ${j} is outside the list`);
+      out[i] = b;
+      out[j] = a;
     }
     return out;
   };
@@ -39,8 +44,16 @@ export function rng(seed: number): Rng {
 
 /** Seeds for a test run: FB_SEEDS=1000 for more, FB_SEED=42 to replay one. */
 export function seeds(dflt: number, env: Record<string, string | undefined> = process.env): number[] {
-  if (env.FB_SEED) return [Number(env.FB_SEED)];
-  const n = Number(env.FB_SEEDS ?? dflt);
-  const base = Number(env.FB_SEED_BASE ?? 1);
+  const one = env['FB_SEED'];
+  if (one) return [whole(one, 'FB_SEED')];
+  const n = whole(env['FB_SEEDS'] ?? String(dflt), 'FB_SEEDS');
+  const base = whole(env['FB_SEED_BASE'] ?? '1', 'FB_SEED_BASE');
   return Array.from({ length: n }, (_, i) => base + i);
+}
+
+/** A whole number from the environment, or a failure that names the variable (R4: configuration is checked). */
+function whole(v: string, name: string): number {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a whole number, is "${v}"`);
+  return n;
 }

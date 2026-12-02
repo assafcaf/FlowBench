@@ -34,5 +34,6 @@ export function profile(name: string): Profile {
 
 /** The profiles a test run covers: FB_PROFILE=<name>[,<name>] picks some, default all. */
 export function profiles(env: Record<string, string | undefined> = process.env): Profile[] {
-  return env.FB_PROFILE ? env.FB_PROFILE.split(',').map((n) => profile(n.trim())) : PROFILES;
+  const want = env['FB_PROFILE'];
+  return want ? want.split(',').map((n) => profile(n.trim())) : PROFILES;
 }

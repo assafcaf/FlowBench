@@ -3,9 +3,9 @@
  * guarantee (a mutation of that log) is caught under the right invariant. A check that never
  * fires is worse than none, so every check has a mutation here.
  */
-import { runPlan, type RunPlan } from '@flowbench/core';
-import type { WorkflowFile } from '@flowbench/schema';
+import type { RunPlanContract } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
+import { compiler } from '../src/compile.js';
 import { checkRun, explain, outcomeOf, type Invariant } from '../src/oracle/invariants.js';
 import { shapeProblems } from '../src/oracle/events.js';
 import { INST_RE, SCOPE_RE, openerId, ownerId, parseInstId } from '../src/oracle/ids.js';
@@ -51,14 +51,45 @@ const WF = {
     },
   ],
   root: 'main',
-} as unknown as WorkflowFile;
+};
 
-const compiled = runPlan(WF);
-if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
-const PLAN: RunPlan = compiled.plan;
-const brief = (step: string) => (PLAN.workflows.main!.steps[step] as { brief: { text: string } }).brief.text.replaceAll('{run}', 'r1');
+const compile = await compiler();
+/** The plan for a fixture file; a fixture that does not compile is a broken test, not a finding. */
+function planOf(wf: unknown): RunPlanContract {
+  const r = compile(wf);
+  if (!r.ok) throw new Error(`the fixture does not compile: ${JSON.stringify(r.diagnostics)}`);
+  return r.value.plan;
+}
+/** The brief text of a step of the main workflow, for run r1. */
+function briefIn(plan: RunPlanContract, step: string): string {
+  const s = plan.workflows['main']?.steps[step];
+  if (s?.kind !== 'agent') throw new Error(`the fixture has no agent step ${step}`);
+  return s.brief.text.replaceAll('{run}', 'r1');
+}
+const PLAN = planOf(WF);
+const brief = (step: string): string => briefIn(PLAN, step);
 
-type B = Record<string, unknown> & { type: string };
+/** An event body as the fixtures write it: the fields the mutations read, and anything else. */
+interface B {
+  type: string;
+  id?: string;
+  inst?: string;
+  item?: string;
+  input?: unknown;
+  [k: string]: unknown;
+}
+/** The element at i; a fixture shorter than its mutation expects is a broken test. */
+function nth<T>(list: readonly T[], i: number): T {
+  const v = list[i];
+  if (v === undefined) throw new Error(`the fixture has no event at ${String(i)}`);
+  return v;
+}
+/** The input of an EffectRequested fixture event, as a record to spread. */
+function inputOf(x: B): Record<string, unknown> {
+  const v = x.input;
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new Error('the fixture event has no input');
+  return { ...v };
+}
 const T0 = Date.parse('2026-12-02T10:00:00Z');
 const log = (bodies: B[]) => bodies.map((b, i) => ({ ...b, seq: i + 1, at: new Date(T0 + i * 1000).toISOString() }));
 
@@ -131,7 +162,7 @@ describe('oracle', () => {
 
   const mutations: Array<[string, Invariant, (b: B[]) => B[]]> = [
     ['a gap in seq', 'log', (b) => b],
-    ['an event before RunStarted', 'log', (b) => [b[1]!, b[0]!, ...b.slice(2)]],
+    ['an event before RunStarted', 'log', (b) => [nth(b, 1), nth(b, 0), ...b.slice(2)]],
     ['an event after RunEnded', 'log', (b) => [...b, { type: 'Stopped' }]],
     ['an event type the contract does not list', 'log', (b) => [...b.slice(0, 3), { type: 'AgentNudged', inst: 'main:write' }, ...b.slice(3)]],
     ['a step that is not in the plan', 'fidelity', (b) => [...b.slice(0, 3), { type: 'InstanceReady', inst: 'main:ghost', attempt: 1 }, ...b.slice(3)]],
@@ -140,10 +171,10 @@ describe('oracle', () => {
     ['a reject with no comment where one is required', 'fidelity', (b) => b.map((x) => (x.type === 'Answered' && x.item === 'q1' ? { type: 'Answered', item: 'q1', answer: 'reject' } : x))],
     ['a loop that goes back more often than its max', 'fidelity', (b) => {
       const i = at(b, (x) => x.type === 'LoopWentBack');
-      return [...b.slice(0, i + 1), { ...b[i]!, count: 2 }, ...b.slice(i + 1)];
+      return [...b.slice(0, i + 1), { ...nth(b, i), count: 2 }, ...b.slice(i + 1)];
     }],
-    ['the wrong agent for a step', 'fidelity', (b) => b.map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...(x.input as object), agent: 'doer' } } : x))],
-    ['a first message that is not the brief', 'fidelity', (b) => b.map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...(x.input as object), prompt: 'Do something else entirely.' } } : x))],
+    ['the wrong agent for a step', 'fidelity', (b) => b.map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...inputOf(x), agent: 'doer' } } : x))],
+    ['a first message that is not the brief', 'fidelity', (b) => b.map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...inputOf(x), prompt: 'Do something else entirely.' } } : x))],
     ['a gate that offers other answers than the definition', 'fidelity', (b) => b.map((x) => (x.item === 'q1' && x.type === 'AskedPerson' ? { ...x, answers: ['approve', 'reject', 'skip'] } : x))],
     ['three items working at once with a limit of two', 'limits', (b) => {
       const i = at(b, (x) => x.type === 'WaitingForSlot');
@@ -179,16 +210,16 @@ describe('oracle', () => {
     }],
     ['an effect asked twice under one id', 'exactly-once', (b) => {
       const i = at(b, (x) => x.id === 'e1' && x.type === 'EffectRequested');
-      return [...b.slice(0, i + 1), b[i]!, ...b.slice(i + 1)];
+      return [...b.slice(0, i + 1), nth(b, i), ...b.slice(i + 1)];
     }],
     ['two results for one effect', 'exactly-once', (b) => {
       const i = at(b, (x) => x.id === 'e1' && x.type === 'EffectDone');
-      return [...b.slice(0, i + 1), b[i]!, ...b.slice(i + 1)];
+      return [...b.slice(0, i + 1), nth(b, i), ...b.slice(i + 1)];
     }],
     ['a result nobody asked for', 'exactly-once', (b) => [...b.slice(0, 4), { type: 'EffectDone', id: 'zz', result: { kind: 'commit' } }, ...b.slice(4)]],
     ['a result recorded after Stop gave the effect up', 'exactly-once', (b) => {
       const i = at(b, (x) => x.id === 'e1' && x.type === 'EffectDone');
-      return [...b.slice(0, i), { type: 'Stopped' }, b[i]!, { type: 'Resumed' }, ...b.slice(i + 1)];
+      return [...b.slice(0, i), { type: 'Stopped' }, nth(b, i), { type: 'Resumed' }, ...b.slice(i + 1)];
     }],
     ['an answer of another kind than asked', 'exactly-once', (b) => b.map((x) => (x.id === 'e2' && x.type === 'EffectDone' ? { ...x, result: { kind: 'snapshot', hashes: {} } } : x))],
     ['a merge done twice with no new work between', 'exactly-once', (b) => {
@@ -203,11 +234,11 @@ describe('oracle', () => {
     }],
     ['an answer to an item answered already', 'exactly-once', (b) => {
       const i = at(b, (x) => x.type === 'Answered' && x.item === 'q2');
-      return [...b.slice(0, i + 1), b[i]!, ...b.slice(i + 1)];
+      return [...b.slice(0, i + 1), nth(b, i), ...b.slice(i + 1)];
     }],
     ['an answer taken for a question its step no longer needs', 'honest-status', (b) => {
       const i = at(b, (x) => x.type === 'InstanceDone' && x.inst === 'main:write');
-      return [...b.slice(0, i), { type: 'AskedPerson', item: 'qx', inst: 'main:write', kind: 'question', question: 'Which?', answers: [], commentOn: [], show: [] }, b[i]!, { type: 'Answered', item: 'qx', answer: 'Late.' }, ...b.slice(i + 1)];
+      return [...b.slice(0, i), { type: 'AskedPerson', item: 'qx', inst: 'main:write', kind: 'question', question: 'Which?', answers: [], commentOn: [], show: [] }, nth(b, i), { type: 'Answered', item: 'qx', answer: 'Late.' }, ...b.slice(i + 1)];
     }],
     ['done from pending (a step that never started)', 'honest-status', (b) => [...b.slice(0, 3), { type: 'InstanceDone', inst: 'main:ok' }, ...b.slice(3)]],
     ['Retry on a step that is not halted', 'honest-status', (b) => [...b.slice(0, 5), { type: 'RetryPressed', inst: 'main:write' }, ...b.slice(5)]],
@@ -215,8 +246,8 @@ describe('oracle', () => {
     ['a loop that miscounts its tries', 'honest-status', (b) => b.map((x) => (x.type === 'LoopWentBack' ? { ...x, count: 3, max: 5 } : x))],
     ['an id that is not structured', 'identity', (b) => [...b.slice(0, 3), { type: 'InstanceReady', inst: 'main.write', attempt: 1 }, ...b.slice(3)]],
     ['an instance in a scope never opened', 'identity', (b) => [...b.slice(0, 3), { type: 'InstanceReady', inst: 'main/x#1:write', attempt: 1 }, ...b.slice(3)]],
-    ['platform words in a prompt', 'generic', (b) => b.map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...(x.input as object), prompt: `${brief('write')}\n\nWhen you finish, run bash .flowbench/bin/fb.sh step done.` } } : x))],
-    ['a status line the agent must print', 'generic', (b) => b.map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...(x.input as object), prompt: `${brief('write')}\n\nEnd with STATUS: DONE.` } } : x))],
+    ['platform words in a prompt', 'generic', (b) => b.map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...inputOf(x), prompt: `${brief('write')}\n\nWhen you finish, run bash .flowbench/bin/fb.sh step done.` } } : x))],
+    ['a status line the agent must print', 'generic', (b) => b.map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...inputOf(x), prompt: `${brief('write')}\n\nEnd with STATUS: DONE.` } } : x))],
   ];
 
   for (const [name, inv, mutate] of mutations)
@@ -231,12 +262,11 @@ describe('oracle', () => {
     });
 
   it('does not take a workflow’s own words for platform words', () => {
-    const wf = JSON.parse(JSON.stringify(WF).replace('Write the list for the request.', 'Write the list. Mention FlowBench, the engine we are building.')) as WorkflowFile;
-    const p = runPlan(wf);
-    if (!p.ok) throw new Error('fixture');
-    const text = (p.plan.workflows.main!.steps.write as { brief: { text: string } }).brief.text.replaceAll('{run}', 'r1');
-    const b = clean().map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...(x.input as object), prompt: text } } : x));
-    const r = checkRun({ events: log(b), plan: p.plan, definition: wf });
+    const wf: unknown = JSON.parse(JSON.stringify(WF).replace('Write the list for the request.', 'Write the list. Mention FlowBench, the engine we are building.'));
+    const plan = planOf(wf);
+    const text = briefIn(plan, 'write');
+    const b = clean().map((x) => (x.id === 'e1' && x.type === 'EffectRequested' ? { ...x, input: { ...inputOf(x), prompt: text } } : x));
+    const r = checkRun({ events: log(b), plan, definition: wf });
     expect(r.violations.filter((v) => v.invariant === 'generic')).toEqual([]);
   });
 
@@ -259,26 +289,26 @@ describe('oracle', () => {
     ];
     const r = check([...b.slice(0, i), ...more]);
     expect(r.violations, explain(r.violations)).toEqual([]);
-    expect(caught([...b.slice(0, i), ...more, more[3]!])).toContain('fidelity');
+    expect(caught([...b.slice(0, i), ...more, nth(more, 3)])).toContain('fidelity');
   });
 });
 
 describe('event shapes', () => {
   it('accepts every event of the clean run and names what is wrong otherwise', () => {
     for (const e of log(clean())) expect(shapeProblems(e)).toEqual([]);
-    expect(shapeProblems({ type: 'Halted', seq: 1, at: new Date().toISOString(), inst: 'main:a' })[0]).toMatch(/why should be string/);
-    expect(shapeProblems({ type: 'EffectRequested', seq: 1, at: new Date().toISOString(), id: 'x', input: { kind: 'teleport' } })[0]).toMatch(/unknown effect kind/);
-    expect(shapeProblems({ type: 'RunEnded', seq: 0, at: 'yesterday', result: 'success', notice: '' })).toHaveLength(2);
+    expect(shapeProblems({ type: 'Halted', seq: 1, at: new Date().toISOString(), inst: 'main:a' })[0]).toMatch(/^why: .*expected string/);
+    expect(shapeProblems({ type: 'EffectRequested', seq: 1, at: new Date().toISOString(), id: 'x', input: { kind: 'teleport' } })[0]).toMatch(/^input\.kind: /);
+    expect(shapeProblems({ type: 'RunEnded', seq: 0, at: 'yesterday', result: 'success', notice: '' })[0]).toMatch(/seq: .*; at: /);
   });
 
-  it('allows fields a newer minor version adds', () => {
-    expect(shapeProblems({ type: 'InstanceDone', seq: 1, at: new Date().toISOString(), inst: 'main:a', tookMs: 12 })).toEqual([]);
+  it('refuses a field engine/1 does not list (the contract is strict; a new field is a new contract version)', () => {
+    expect(shapeProblems({ type: 'InstanceDone', seq: 1, at: new Date().toISOString(), inst: 'main:a', tookMs: 12 })[0]).toMatch(/tookMs/);
   });
 });
 
 describe('identity grammar (from the contract)', () => {
-  it.each(['main:write', 'main:many#3', 'main/build:implement', 'main/build#2:implement', 'main/build#2/tests#1:run#4'])('%s is an instance', (id) => expect(INST_RE.test(id)).toBe(true));
-  it.each(['main.write', 'main:', ':write', 'main:write#0', 'main/build#2', 'main:wr ite', 'main//b:x'])('%s is not', (id) => expect(INST_RE.test(id)).toBe(false));
+  it.each(['main:write', 'main:many#3', 'main/build:implement', 'main/build#2:implement', 'main/build#2/tests#1:run#4'])('%s is an instance', (id) => { expect(INST_RE.test(id)).toBe(true); });
+  it.each(['main.write', 'main:', ':write', 'main:write#0', 'main/build#2', 'main:wr ite', 'main//b:x'])('%s is not', (id) => { expect(INST_RE.test(id)).toBe(false); });
   it('takes ids apart and back the way the contract says', () => {
     expect(parseInstId('main/build#2/tests#1:run#4')).toEqual({ scope: 'main/build#2/tests#1', step: 'run', n: 4 });
     expect(ownerId('main:many#3')).toBe('main:many');

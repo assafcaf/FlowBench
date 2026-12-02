@@ -4,8 +4,9 @@
  * The driver reads only the log (never the engine's state), so the same driver judges any
  * engine that keeps the contract.
  */
+import type { RunPlanContract } from '@flowbench/contracts';
 import { rng, type Rng } from '../rng.js';
-import { CALM, MemLog, World, quiet, type LogEvent, type MakeRun, type EngineRun, type Trouble } from './world.js';
+import { CALM, MemLog, World, settle as settleRun, type LogEvent, type MakeRun, type EngineRun, type Trouble } from './world.js';
 
 export interface PersonPolicy {
   /** Pick a gate's answer (default: a random one, approve twice as often). */
@@ -29,7 +30,7 @@ export interface OpenItem {
 
 export interface DriveOptions {
   seed: number;
-  plan: unknown;
+  plan: RunPlanContract;
   workflow: string;
   makeRun: MakeRun;
   trouble?: Trouble;
@@ -62,28 +63,42 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
   const halted = new Set<string>();
   let stopped = false;
   let ended: string | undefined;
+  const permissionOf = new Map<string, string[]>();
   for (const e of events) {
     switch (e.type) {
       case 'AskedPerson':
-        items.set(e.item as string, { item: e.item as string, inst: e.inst as string, kind: e.kind as string, answers: e.answers as string[], commentOn: e.commentOn as string[], question: e.question as string });
+        items.set(e.item, { item: e.item, inst: e.inst, kind: e.kind, answers: e.answers, commentOn: e.commentOn, question: e.question });
+        break;
+      case 'EffectProgress':
+        // a permission inside a turn is a question to the person too
+        if (e.progress.kind === 'permission') {
+          items.set(e.progress.item, { item: e.progress.item, inst: '', kind: 'permission', answers: e.progress.options.map((x) => x.id), commentOn: [], question: e.progress.title });
+          permissionOf.set(e.id, [...(permissionOf.get(e.id) ?? []), e.progress.item]);
+        }
+        break;
+      case 'EffectDone':
+      case 'EffectFailed':
+        // a permission belongs to its turn: when the turn is over, nobody can answer it
+        for (const item of permissionOf.get(e.id) ?? []) items.delete(item);
+        permissionOf.delete(e.id);
         break;
       case 'Answered':
-        items.delete(e.item as string);
+        items.delete(e.item);
         break;
       case 'Halted':
-        halted.add(e.inst as string);
+        halted.add(e.inst);
         break;
       case 'RetryPressed':
-        halted.delete(e.inst as string);
+        halted.delete(e.inst);
         break;
       case 'InstanceDone':
       case 'StepSkipped':
         // a block that no longer needs it lets its question go (I11)
         for (const [k, it] of items) if (it.inst === e.inst) items.delete(k);
-        halted.delete(e.inst as string);
+        halted.delete(e.inst);
         break;
       case 'LoopWentBack':
-        for (const r of [...((e.resets as string[]) ?? []), e.to as string]) {
+        for (const r of [...e.resets, e.to]) {
           halted.delete(r);
           for (const [k, it] of items) if (it.inst === r || it.inst.startsWith(`${r}#`)) items.delete(k);
         }
@@ -95,7 +110,21 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
         stopped = false;
         break;
       case 'RunEnded':
-        ended = e.result as string;
+        ended = e.result;
+        break;
+      case 'RunFaulted':
+        ended = 'faulted';
+        break;
+      case 'RunStarted':
+      case 'ScopeOpened':
+      case 'ScopeEnded':
+      case 'InstanceReady':
+      case 'WaitingForSlot':
+      case 'SlotTaken':
+      case 'SlotGiven':
+      case 'EffectRequested':
+      case 'Messaged':
+      case 'Jumped':
         break;
     }
   }
@@ -115,7 +144,7 @@ export async function drive(o: DriveOptions): Promise<DriveResult> {
   let retries = 0;
   let run: EngineRun = o.makeRun(runId, { log, workers: world.workers, now });
   const events = () => log.runs.get(runId) ?? [];
-  const settle = () => quiet(log, runId);
+  const settle = () => settleRun(run);
   const move = (m: string) => {
     moves.push(m);
     o.onMove?.(events(), m);
@@ -153,7 +182,14 @@ export async function drive(o: DriveOptions): Promise<DriveResult> {
       continue;
     }
     const can: Array<[string, () => Promise<void>]> = [];
-    if (world.pending.some((p) => !p.signal.aborted)) can.push(['effect', async () => void world.step()]);
+    if (world.pending.some((p) => !p.signal.aborted))
+      can.push([
+        'effect',
+        () => {
+          world.step();
+          return Promise.resolve();
+        },
+      ]);
     for (const q of open.items)
       can.push([
         `answer ${q.item}`,
@@ -194,7 +230,10 @@ class GaveUp extends Error {}
 /** A value for every repository value (`{param:<name>}`) the plan names, as Repos would resolve them. */
 export function paramsFor(plan: unknown): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const m of JSON.stringify(plan).matchAll(/\{param:([A-Za-z0-9_-]+)\}/g)) out[m[1]!] = m[1] === 'test_command' ? 'npm test' : `value-of-${m[1]}`;
+  for (const m of JSON.stringify(plan).matchAll(/\{param:([A-Za-z0-9_-]+)\}/g)) {
+    const name = m[1];
+    if (name !== undefined) out[name] = name === 'test_command' ? 'npm test' : `value-of-${name}`;
+  }
   return out;
 }
 

@@ -1,6 +1,6 @@
-# Regression scenarios from stress iterations 1–6
+# Regression scenarios from stress iterations 1–6, plus deployment readiness
 
-This folder holds 39 scenarios taken from hands-on stress testing of FlowBench on 2026-12-02. In those tests, real runs were driven through the app, the CLI and MCP, using real workflows and real models (mostly Haiku). Each scenario is a plain file stating:
+This folder holds 39 scenarios (S01–S39) taken from hands-on stress testing of FlowBench on 2026-12-02, plus 6 deployment-readiness scenarios (S40–S45) for the hosted, service-based design. In those tests, real runs were driven through the app, the CLI and MCP, using real workflows and real models (mostly Haiku). Each scenario is a plain file stating:
 
 - the workflow;
 - the steps a person takes;
@@ -89,6 +89,17 @@ These are things any test can observe about a run, whatever the engine.
 | [S37](cases/37-editor-and-assistant.md) | Building a workflow in the editor and with the Assistant | editor | Medium / Low | open |
 | [S38](cases/38-accessibility.md) | Every input and button has a unique, meaningful accessible name | app | Low | open |
 | [S39](cases/39-coverage-gaps-not-yet-run.md) | Shapes no stress run has covered yet: nested copies, join first, gate in a loop, crash, many runs | engine | coverage gap | never run |
+
+### Deployment readiness (added for the hosted, service-based design)
+
+| Id | Scenario | Area | Severity | On the old engine |
+|---|---|---|---|---|
+| [S40](cases/40-fresh-browser-sees-everything.md) | A fresh browser shows every project, version, run and chat exactly as the server has them | deployment, storage | High | fails |
+| [S41](cases/41-cleared-browser-loses-nothing.md) | Clearing the browser's storage loses nothing, including an unsaved draft | deployment, storage | High | fails |
+| [S42](cases/42-opening-the-app-never-writes.md) | Opening and browsing the app never writes server data; only a person's save does | deployment, storage | High | fails |
+| [S43](cases/43-service-restarts-lose-nothing.md) | Restarting any service, or the whole server, mid-run loses nothing, and runs carry on | deployment, engine | High | partly |
+| [S44](cases/44-two-browsers-editing-at-once.md) | Two browsers editing the same project at once never silently overwrite each other | deployment, editor | High | not tested |
+| [S45](cases/45-served-from-another-host.md) | The app works when it is served from a different machine than the browser and the repos | deployment | High | fails by design |
 
 ## Withdrawn findings (left out on purpose)
 

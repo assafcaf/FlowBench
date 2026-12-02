@@ -251,7 +251,7 @@ export function planDress(harness: FileTree, target: TargetSnapshot, opts: Dress
 
 /** Each need of the harness (manifest params with `need`) and the value config.env will hold. */
 function needsPicked(harness: FileTree, ctx: DressCtx): NonNullable<DressPlan['needs']> {
-  let params: Manifest['params'] = [];
+  let params: Manifest['params'];
   try {
     const f = harness.files.find((e) => e.path === 'manifest.json');
     params = f ? ((JSON.parse(f.content) as Manifest).params ?? []) : [];

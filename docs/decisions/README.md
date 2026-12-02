@@ -1,0 +1,35 @@
+# Architecture decisions
+
+Each file here records one decision: its context, what was decided, what follows from it, and what else was considered. The format is Michael Nygard's (2011), with two lines added: who decided, and the alternatives. Rule A1 of `docs/engineering-standard.md` explains the process, and `npm run check:standard` checks it.
+
+- A decision starts as **Proposed**. Only assaf moves it to **Accepted** or **Rejected**.
+- To change a decision, write a new one. The old one's status becomes "Superseded by ADR-NNNN", and it stays.
+- Copy the shape of any file below for a new one, and take the next number.
+
+| File | Decision | Status |
+|---|---|---|
+| [0001-record-architecture-decisions.md](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
+| [0002-run-state-is-an-event-log.md](0002-run-state-is-an-event-log.md) | A run's state is a fold over an append-only event log, with one scheduler | Accepted |
+| [0003-services-talk-through-versioned-contracts.md](0003-services-talk-through-versioned-contracts.md) | Services talk only through versioned contracts | Accepted |
+| [0004-engine-runs-as-its-own-process-first.md](0004-engine-runs-as-its-own-process-first.md) | The engine runs as its own process first; other services stay modules in one process | Accepted |
+| [0005-fb-sh-is-not-a-state-store.md](0005-fb-sh-is-not-a-state-store.md) | fb.sh is retired as a state store | Accepted |
+| [0006-run-policy-is-in-the-run-plan.md](0006-run-policy-is-in-the-run-plan.md) | Run policy lives in the run plan | Accepted |
+| [0007-the-engine-reads-only-a-proven-run-plan.md](0007-the-engine-reads-only-a-proven-run-plan.md) | The engine reads only a proven run plan, and does not depend on the compiler | Accepted |
+| [0008-each-service-owns-its-data.md](0008-each-service-owns-its-data.md) | Each service owns its data, and config comes from the environment | Accepted |
+| [0009-node-24-lts-is-the-minimum.md](0009-node-24-lts-is-the-minimum.md) | Node 24 LTS is the minimum runtime, and CI also runs the current LTS | Accepted |
+| [0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md](0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md) | The engine's local log store is SQLite through better-sqlite3, behind the LogStore contract | Accepted |
+| [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
+| [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
+
+## Decisions to write next
+
+The independent design review (PR #85, gap G7) found decisions the code already makes that have no ADR yet. Each one is written by the piece that owns it:
+
+- How the engine reads that an agent asks the person (assumption E3).
+- Where a run's files live, and how a nested workflow's item reaches its agent.
+- Abandon, Restart and Continue: what each does to a run and its log.
+- Messages to an agent while it works.
+- The worker contract: what a worker may do, and how it answers.
+- Identity: run, step, copy and attempt ids.
+- How the Registry handles two writers of one workflow.
+- What `join: first` does to the work still running.

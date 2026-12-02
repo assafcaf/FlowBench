@@ -19,7 +19,23 @@ describe('checkResult', () => {
 });
 
 describe('checkEvent', () => {
-  const started = { type: 'RunStarted', runId: 'r1', plan: EMPTY_PLAN, versionHash: 'h', workflow: 'main', inputs: {}, params: {}, seq: 1, at: '2026-01-01T00:00:01.000Z' };
+  const started = {
+    type: 'RunStarted',
+    contract: 'engine/1.0',
+    runId: 'r1',
+    plan: EMPTY_PLAN,
+    project: 'p1',
+    versionHash: 'h',
+    harness: `sha256:${'0'.repeat(64)}`,
+    place: { repo: 'r', base: 'a'.repeat(40), branch: 'b' },
+    bindings: [],
+    workflow: 'main',
+    inputs: {},
+    params: {},
+    secrets: {},
+    seq: 1,
+    at: '2026-01-01T00:00:01.000Z',
+  };
   it('passes a valid line, keeping its place', () => {
     const r = checkEvent(started);
     expect(r.ok && r.value.seq).toBe(1);

@@ -139,7 +139,7 @@
             "first": false
           },
           "brief": {
-            "text": "Build your one task from the design, with its tests, in your worktree. Write what you changed and how you tested it.\n\nReads:\n- design (design: the design: what changes, where, how it is tested, and its UI in words): `.work/runs/{run}/design.md`\n\nWrites:\n- change (change: what one task changed and how it was tested): `.work/runs/{run}/change-{item}.md`",
+            "text": "Build your one task from the design, with its tests, in your worktree. Write what you changed and how you tested it.\n\nReads:\n- tasks (task-list: independent build tasks, one per line, each owning its own files), your one item: {line}\n- design (design: the design: what changes, where, how it is tested, and its UI in words): `.work/runs/{run}/design.md`\n\nWrites:\n- change (change: what one task changed and how it was tested): `.work/runs/{run}/change-{item}.md`",
             "outputs": [
               ".work/runs/{run}/change-{item}.md"
             ],

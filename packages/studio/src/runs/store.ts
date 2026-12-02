@@ -12,7 +12,7 @@ export const validRid = (rid: string): boolean => RID.test(rid) && !rid.includes
 export const validTid = (tid: string): boolean => /^[0-9a-f]{8}$/.test(tid);
 
 function readLines<T>(f: string, limit: number): T[] {
-  let text = '';
+  let text: string;
   try {
     text = readFileSync(f, 'utf8');
   } catch {

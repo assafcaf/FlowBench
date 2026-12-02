@@ -10,4 +10,5 @@ export * from './oracle/definition.js';
 export * from './compile.js';
 export * from './fakes/world.js';
 export * from './fakes/drive.js';
+export * from './fakes/pin.js';
 export * from './acp/client.js';

@@ -7,6 +7,7 @@
 import type { RunPlanContract } from '@flowbench/contracts';
 import { rng, type Rng } from '../rng.js';
 import { CALM, MemLog, World, settle as settleRun, type LogEvent, type MakeRun, type EngineRun, type Trouble } from './world.js';
+import { pinFor } from './pin.js';
 
 export interface PersonPolicy {
   /** Pick a gate's answer (default: a random one, approve twice as often). */
@@ -124,6 +125,7 @@ export function openOf(events: readonly LogEvent[]): { items: OpenItem[]; halted
       case 'SlotGiven':
       case 'EffectRequested':
       case 'Messaged':
+      case 'MessageNotTaken':
       case 'Jumped':
         break;
     }
@@ -151,7 +153,7 @@ export async function drive(o: DriveOptions): Promise<DriveResult> {
   };
 
   await run.open();
-  await run.start({ plan: o.plan, versionHash: `hash-${o.seed}`, version: 1, workflow: o.workflow, inputs: { request: 'Do the thing.' }, params: o.params ?? paramsFor(o.plan) });
+  await run.start({ plan: o.plan, ...pinFor(o.plan), versionHash: `hash-${o.seed}`, version: 1, workflow: o.workflow, inputs: { request: 'Do the thing.' }, params: o.params ?? paramsFor(o.plan) });
   await settle();
   move('start');
 

@@ -9,9 +9,9 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { Answer, ContractError, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { Answer, ContractError, ENGINE_CONTRACT, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type RunPlace, type RunPlanContract, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
 import { decide, wentBack } from './decide.js';
-import { EngineFault } from './fault.js';
+import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
 import { apply, emptyState, inFlight, type RunState } from './state.js';
 
@@ -27,6 +27,8 @@ export interface LogStore {
 export interface WorkerCtx {
   runId: string;
   id: string;
+  /** What the run is pinned to: the worker proves it holds this harness and works in this place before it acts (finding F3). */
+  pinned: { harness: string; place: RunPlace };
   /** Stop, or the engine letting go of the run: end the work. */
   signal: AbortSignal;
   /** Report what happens while it works (recorded in the log, in order). */
@@ -54,8 +56,8 @@ export interface EngineOptions {
    * answered, or the engine found a fault. Required: no error is ever dropped (R6).
    */
   onError: (runId: string, error: unknown) => void;
-  /** The most actions one pump may take; defaults to MAX_ACTIONS. Tests lower it to prove the bound. */
-  maxActions?: number;
+  /** Bound B1: the most actions one pump may take, as a base plus so many per instance and scope; defaults to MAX_ACTIONS and ACTIONS_PER_UNIT. Tests lower it to prove the bound. */
+  actionBound?: { base: number; perUnit: number };
 }
 
 function refuse(code: ServiceError['code'], message: string): never {
@@ -68,8 +70,24 @@ function proven<T>(r: { ok: true; value: T } | { ok: false; error: ServiceError 
   return r.value;
 }
 
-/** The most actions one pump may take (bound B1, docs/assumptions.md). Reaching it is a fault, never a silent stop. */
+/**
+ * Bound B1 (docs/assumptions.md): one pump takes at most MAX_ACTIONS actions, plus ACTIONS_PER_UNIT
+ * for every instance and scope the run holds. The bound grows with the run, which the plan's limits
+ * keep finite (PLAN_LIMITS), so it measures the scheduler, not the size of the input: a scheduler
+ * that acts without moving anything forward reaches it. Reaching it is a fault, never a silent stop.
+ */
 export const MAX_ACTIONS = 10_000;
+export const ACTIONS_PER_UNIT = 16;
+
+/** The events a batch will be, each proven by the contract it is read back with (R4: what is written is proven too). */
+export function proveEvents(runId: string, bodies: readonly EngineEventBody[], seq: number, at: string): EngineEvent[] {
+  return bodies.map((b, i) => {
+    const e = { ...b, seq: seq + i + 1, at };
+    const r = checkEvent(e);
+    if (!r.ok) throw new EngineFault(runId, `it made ${b.type} at seq ${String(e.seq)}, which breaks the event contract: ${r.error.message}`);
+    return r.value;
+  });
+}
 
 /** One run, driven. */
 export class Run {
@@ -133,7 +151,25 @@ export class Run {
     const c = proven(check(StartRun, { ...cmd, runId: this.runId }));
     // the parsed plan is the run's own copy: a caller that changes its object later changes nothing here
     const plan = proven(checkRunPlan(c.plan, c.workflow));
-    await this.commit([{ type: 'RunStarted', runId: this.runId, plan, versionHash: c.versionHash, ...(c.version !== undefined ? { version: c.version } : {}), workflow: c.workflow, inputs: c.inputs, params: c.params }]);
+    pinsHold(plan, c);
+    await this.commit([
+      {
+        type: 'RunStarted',
+        contract: ENGINE_CONTRACT,
+        runId: this.runId,
+        plan,
+        project: c.project,
+        versionHash: c.versionHash,
+        ...(c.version !== undefined ? { version: c.version } : {}),
+        harness: c.harness,
+        place: c.place,
+        bindings: c.bindings,
+        workflow: c.workflow,
+        inputs: c.inputs,
+        params: c.params,
+        secrets: c.secrets,
+      },
+    ]);
     await this.pumpNow();
   }
 
@@ -188,8 +224,21 @@ export class Run {
       const c = proven(check(Message, { inst: cmd.inst, text: cmd.text }));
       this.running_();
       const take = this.steer.get(c.inst);
-      if (!take?.(c.text)) refuse('conflict', 'It is not working now; your words can go with an answer or a Retry.');
+      const notNow = 'It is not working now; your words can go with an answer or a Retry.';
+      if (!take || this.state.insts.get(c.inst)?.status !== 'working') return refuse('conflict', notNow);
+      // recorded first, then handed over (finding F12): the agent never acts on words the log lacks
       await this.commit([{ type: 'Messaged', inst: c.inst, text: c.text, ...(cmd.by ? { by: cmd.by } : {}) }]);
+      let taken: boolean;
+      try {
+        taken = take(c.text);
+      } catch (e) {
+        await this.commit([{ type: 'MessageNotTaken', inst: c.inst, why: `The agent's worker could not take them: ${e instanceof Error && e.message ? e.message : String(e)}` }]);
+        throw e;
+      }
+      if (!taken) {
+        await this.commit([{ type: 'MessageNotTaken', inst: c.inst, why: 'Its turn ended as they arrived.' }]);
+        refuse('conflict', notNow);
+      }
     });
   }
 
@@ -234,16 +283,48 @@ export class Run {
 
   /* ─────────── the pump ─────────── */
 
+  /**
+   * Append a batch. Each event is proven by the event contract and folded before it is written, so
+   * the log only ever holds what `open` can read back and fold (finding F2). An event that fails
+   * either is the engine's bug: the run is marked faulted and closed. A batch the store cannot
+   * write leaves the state ahead of the log: this engine lets go of the run (finding F11), and the
+   * run is opened again from its log.
+   */
   private async commit(bodies: EngineEventBody[]): Promise<EngineEvent[]> {
     const at = this.o.now();
-    const evs: EngineEvent[] = bodies.map((b, i) => ({ ...b, seq: this.state.seq + i + 1, at }));
-    await this.o.log.append(this.runId, evs);
-    for (const e of evs) {
-      apply(this.state, e);
-      this.log.push(e);
+    let evs: EngineEvent[];
+    try {
+      evs = proveEvents(this.runId, bodies, this.log.length, at);
+      for (const e of evs) apply(this.state, e);
+    } catch (e) {
+      return this.faultNow(e instanceof EngineFault ? e : new EngineFault(this.runId, String(e)), at);
     }
+    try {
+      await this.o.log.append(this.runId, evs);
+    } catch (e) {
+      this.close();
+      throw e;
+    }
+    this.log.push(...evs);
     this.o.onEvents?.(this.runId, evs);
     return evs;
+  }
+
+  /** The engine broke its own rules: the log says so (the last valid line), this engine lets go of the run, and the fault is thrown. */
+  private async faultNow(fault: EngineFault, at: string): Promise<never> {
+    const body: EngineEventBody = { type: 'RunFaulted', why: fault.message };
+    const evs = proveEvents(this.runId, [body], this.log.length, at);
+    this.close();
+    await this.o.log.append(this.runId, evs);
+    this.log.push(...evs);
+    this.state.faulted = fault.message;
+    this.o.onEvents?.(this.runId, evs);
+    throw fault;
+  }
+
+  /** Whether this engine still runs the run (false after `close`, a fault or a failed write: open it again from its log). */
+  get live(): boolean {
+    return !this.closed;
   }
 
   /** This engine lets go of the run (shutdown, or another engine takes it): it writes nothing more and its workers are told to stop. */
@@ -257,7 +338,11 @@ export class Run {
 
   /** Every change to the run goes through here, one at a time, in order. */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
-    const next = this.busy.then(() => (this.closed ? refuse('unavailable', 'This engine no longer runs the run.') : fn()));
+    const next = this.busy.then(() => {
+      if (this.state.faulted !== undefined) refuse('conflict', `The run stopped on an engine fault: ${this.state.faulted}`);
+      if (this.closed) refuse('unavailable', 'This engine no longer runs the run.');
+      return fn();
+    });
     // the queue goes on whatever one change did; the change's own caller gets its error
     this.busy = next.then(
       () => undefined,
@@ -272,9 +357,11 @@ export class Run {
   }
 
   private async pumpNow(): Promise<void> {
-    const max = this.o.maxActions ?? MAX_ACTIONS;
+    const { base, perUnit } = this.o.actionBound ?? { base: MAX_ACTIONS, perUnit: ACTIONS_PER_UNIT };
+    const bound = () => base + perUnit * (this.state.insts.size + this.state.scopes.size);
     let done = false;
-    for (let i = 0; i < max; i++) {
+    let i = 0;
+    for (; i < bound(); i++) {
       const evs = decide(this.state);
       if (!evs.length) {
         done = true;
@@ -285,10 +372,12 @@ export class Run {
     if (!done) {
       // bound B1: the scheduler did not come to rest; the run stops here, said in its log
       const last = this.log.at(-1);
-      const why = `the scheduler took ${String(max)} actions without coming to rest (the last was ${last ? `${last.type} at seq ${String(last.seq)}` : 'none'}).`;
-      await this.commit([{ type: 'RunFaulted', why }]);
-      throw new EngineFault(this.runId, why);
+      const why = `the scheduler took ${String(i)} actions without coming to rest (the last was ${last ? `${last.type} at seq ${String(last.seq)}` : 'none'}).`;
+      await this.faultNow(new EngineFault(this.runId, why), this.o.now());
     }
+    // an effect given up because its step was reset or skipped: its worker is told to stop
+    for (const [id, c] of this.running) if (this.state.effects.get(id)?.abandoned) c.abort();
+    this.dropAsks();
     if (this.state.stopped) return;
     for (const ef of inFlight(this.state)) if (!this.running.has(ef.id)) this.dispatch(ef.id, ef.input);
   }
@@ -298,12 +387,15 @@ export class Run {
     this.running.set(id, ctl);
     const inst = 'inst' in input ? input.inst : undefined;
     const live = () => !this.closed && !ctl.signal.aborted && this.running.has(id);
+    // every error is reported, a failed write that closed the run too; only the refusal of a run
+    // this engine let go of on purpose (close) is no news
     const fault = (e: unknown) => {
-      if (!this.closed) this.o.onError(this.runId, e);
+      if (!(e instanceof ContractError && e.code === 'unavailable')) this.o.onError(this.runId, e);
     };
     const ctx: WorkerCtx = {
       runId: this.runId,
       id,
+      pinned: { harness: this.state.harness, place: must(this.state.place, this.runId, 'the place of a started run') },
       signal: ctl.signal,
       progress: (p) => {
         // a report that breaks the contract is the worker's bug: it is told at once, and nothing is recorded
@@ -393,6 +485,28 @@ export class Run {
       if (this.closed || [...this.running.keys()].every((id) => this.blocked.has(id))) return;
       await new Promise<void>((r) => this.waiters.push(r));
     }
+  }
+}
+
+/**
+ * What a start pins must fit its plan, or the start is refused: every capability a step needs
+ * (unless optional) is bound, once, and nothing else is; a secret is never also a plain param, and
+ * reaches only a param the plan declares secret (finding F22).
+ */
+function pinsHold(plan: RunPlanContract, c: StartRun): void {
+  const steps = Object.values(plan.workflows).flatMap((w) => Object.values(w.steps));
+  const needs = steps.flatMap((st) => (st.kind === 'agent' ? (st.needs ?? []) : []));
+  const params = steps.flatMap((st) => (st.kind === 'agent' ? st.brief.params : []));
+  const seen = new Set<string>();
+  for (const b of c.bindings) {
+    if (seen.has(b.capability)) refuse('invalid', `The capability ${b.capability} is bound twice.`);
+    seen.add(b.capability);
+    if (!needs.some((n) => n.capability === b.capability)) refuse('invalid', `The capability ${b.capability} is bound, but no step needs it.`);
+  }
+  for (const n of needs) if (!n.optional && !seen.has(n.capability)) refuse('invalid', `A step needs ${n.capability}, and nothing provides it for this run.`);
+  for (const name of Object.keys(c.secrets)) {
+    if (name in c.params) refuse('invalid', `${name} is given both as a plain value and as a secret.`);
+    if (!params.some((p) => p.name === name && p.secret)) refuse('invalid', `${name} is a secret, and the workflow lets no secret reach a brief as ${name}.`);
   }
 }
 

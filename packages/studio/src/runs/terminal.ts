@@ -145,7 +145,7 @@ export async function runInTerminal(o: TerminalRun): Promise<number> {
     const first = await runs.refresh(rid);
     o.io.out(`Run ${first.runId} of ${first.workflow}${first.branch ? ` on ${first.branch}` : ''}.`);
     let now = '';
-    let v: RunView = first;
+    let v: RunView;
     for (;;) {
       v = await runs.refresh(rid);
       if (v.current && v.current !== now) {

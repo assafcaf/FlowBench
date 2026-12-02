@@ -1,6 +1,7 @@
 /** Small run plans for engine tests, built the way the compiler builds them. */
 import type { PlanAgent, PlanStep, PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 
+/** An agent step; run per item, its default brief names its item (`{line}`) and each item writes its own output. */
 export const agent = (id: string, extra: Partial<PlanAgent> = {}): PlanAgent => ({
   id,
   key: `main.${id}`,
@@ -11,7 +12,7 @@ export const agent = (id: string, extra: Partial<PlanAgent> = {}): PlanAgent => 
   canAsk: false,
   worktree: false,
   commit: false,
-  brief: { text: `Do ${id}.`, outputs: [`out/${id}-{item}.md`], checks: [], params: [] },
+  brief: extra.items ? { text: `Do ${id}: {line}.`, outputs: [`out/${id}-{item}.md`], checks: [], params: [] } : { text: `Do ${id}.`, outputs: [`out/${id}.md`], checks: [], params: [] },
   talksTo: [],
   ...extra,
 });

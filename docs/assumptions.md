@@ -149,3 +149,19 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 |---|---|---|---|
 | C4 | A package is read at most 16 folders deep and 5,000 code files wide. | Reaching it is a `CheckFault` (exit 2), never a partial answer. Today's largest standard package has under 40 files. | Approved (on assaf's standing delegation, 2026-12-02) |
 | C5 | Only workspace globs of the form `<dir>/*` are understood. | Any other form is a `CheckFault`, so a new form is never misread as "no packages". | Approved (on assaf's standing delegation, 2026-12-02) |
+
+## Test kit and service tests (`packages/testkit`, `tests/services`)
+
+These are choices the tests make where no contract decides yet. A service that answers differently fails its suite, so each one needs a decision before that service is built.
+
+| # | What the tests assume | Why | Status |
+|---|---|---|---|
+| T1 | The workflow generator writes its own small types (`gen/types.ts`), not the schema package's. | The schema package is not under the standard yet. The compiler proves every generated file, so a type drift shows as a compile failure, not a silent pass. | Proposed |
+| T2 | The test kit reaches the compiler (`@flowbench/core`) at run time and proves its run plan with `checkRunPlan` before any test reads it. | Core is not under the standard yet. The contract is the boundary, so a plan the contract refuses fails loudly. | Proposed |
+| T3 | The oracle reads four fields of a workflow file (workflow ids, step ids and kinds, connections with their ports), proven by its own schema. Other fields are kept and ignored. | The oracle needs only these to check order and fidelity, and must not trust a type asserted after `JSON.parse`. | Proposed |
+| T4 | A service writes structured log lines with `time` (ISO 8601) and `level` (`debug`, `info`, `warn` or `error`). | The services doc asks for structured logs but names no fields. Tests need names to check them. | Proposed |
+| T5 | A gateway client can read a run's events after `since` with `wait`, which answers only when there is at least one new event (a long poll). | Tests wait on the service's own signal, never on a timer (R8). A live stream offers the same, so the gateway can offer either. | Proposed |
+| T6 | A script step's `timeout` is in seconds. | The contract says only "a positive whole number". The tests use 1. If it is milliseconds, the time-limit test can kill the script before it starts, and it fails by timeout. | Proposed |
+| T7 | A worker's answer is proven with `checkResult` before a test reads it. A result outside the contract fails the test, even when the field the test reads is right. | The engine refuses such a result too (it is the worker's fault), so a worker that passes here cannot be refused there. | Proposed |
+| T8 | A process is known to be gone when the write end of a pipe it held reaches its end: a FIFO on Linux and macOS, a Windows named pipe (`\\.\pipe\...`, which Git Bash opens as a file) on Windows. The operating system closes a process's files when it exits. | It replaces "wait 4.5 seconds and check a file" with a signal (R8). A process that outlives its kill makes the test fail by its own timeout. | Changed (the tests waited on time before) |
+| T9 | Service tests run git with no system or user config (`GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL=/dev/null`, set in tests/services/setup.ts), and every test repository sets its own `user.name`/`user.email`. | A test must pass or fail the same on any machine; the engine commits as the repository's own identity (W3), so the repository has to carry one, as a real one does. | Proposed |

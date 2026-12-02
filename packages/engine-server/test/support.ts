@@ -127,6 +127,8 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
     bash: process.env['FLOWBENCH_BASH'] ?? 'bash',
     python: undefined,
     instance: 'engine-A',
+    agent: { command: 'my-agent', args: [], env: {} },
+    servers: {},
     ...extra,
   };
 }

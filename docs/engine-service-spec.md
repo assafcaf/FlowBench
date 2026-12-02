@@ -1,6 +1,6 @@
 # The engine service (`engine-api/1`) and the Gateway (`gateway/1`)
 
-The engine core (`docs/engine-spec.md`) runs one run in memory against a `LogStore` and `Workers`. This page specifies the **process** that hosts it (`packages/engine-server`) and the **Gateway** in front of it (`packages/gateway`). Rules are numbered `ES…` (engine service) and `GW…` (Gateway); each names the test that proves it (rule R9, D1), as `file` › "test name". A rule marked **Open** is not built yet and names the piece that builds it. Choices nobody else decides are in `docs/assumptions.md` under **P** (process) and **GA** (Gateway). Decisions are ADR-0017 to ADR-0022.
+The engine core (`docs/engine-spec.md`) runs one run in memory against a `LogStore` and `Workers`. This page specifies the **process** that hosts it (`packages/engine-server`) and the **Gateway** in front of it (`packages/gateway`). Rules are numbered `ES…` (engine service) and `GW…` (Gateway); each names the test that proves it (rule R9, D1), as `file` › "test name". A rule marked **Open** is not built yet and names the piece that builds it. Choices nobody else decides are in `docs/assumptions.md` under **P** (process) and **GA** (Gateway). Decisions are ADR-0017 to ADR-0023.
 
 ```
 web ─┐                       ┌──────────── engine process (one per data dir) ─────────────┐
@@ -14,9 +14,9 @@ mcp ─┘   sign-in, Registry   │   ▲ SSE        │ leases          │ tu
 
 | # | Rule | Proven by |
 |---|---|---|
-| ES1 | The process proves its runtime (`checkRuntime`) and its configuration (`engineConfig`, prefix `FLOWBENCH_ENGINE_`) before it opens anything. Any problem is named by variable, never by value. **Open (next PR, with `main.ts`):** printing it and exiting with code 78 (`EX_CONFIG`). | `config.test.ts` › "refuses what is missing, misspelt, out of range or not absolute, by name and never by value" |
+| ES1 | The process proves its runtime (`checkRuntime`) and its configuration (`engineConfig`, prefix `FLOWBENCH_ENGINE_`) before it opens anything. Any problem is printed by variable, never by value, and the process exits with code 78 (`EX_CONFIG`); so does a token file it cannot use. | `config.test.ts` › "refuses what is missing, misspelt, out of range or not absolute…"; `process.test.ts` › "refuses to start without a valid configuration…" |
 | ES2 | It opens its stores, then takes a lease on every run that has not ended or faulted and that no other live process holds, opens each, and only then listens (`startEngine`). | `host.test.ts` › "an engine that stops gives its runs back, and another takes them over and finishes them" |
-| ES3 | Shutdown stops taking requests, ends every stream, closes every `Run` (workers are told to stop), gives its leases back and closes its stores, in that order (`RunningEngine.close`). Commands that arrive meanwhile are `unavailable`. **Open (next PR, with `main.ts`):** doing it on SIGTERM or SIGINT within `SHUTDOWN_MS` (P5), else exiting with code 70. | `host.test.ts` › "refuses commands while it shuts down", "an engine that stops gives its runs back…" |
+| ES3 | Shutdown stops taking requests, ends every stream, closes every `Run` (workers are told to stop), gives its leases back and closes its stores, in that order (`RunningEngine.close`). Commands that arrive meanwhile are `unavailable`. SIGTERM and SIGINT start it; past `SHUTDOWN_MS` (P5) the process exits with code 70. | `host.test.ts` › "refuses commands while it shuts down", "an engine that stops gives its runs back…"; `process.test.ts` › "runs a run to its end with a real agent process, then shuts down in order on SIGTERM" |
 | ES4 | `/livez` answers 200 while the event loop answers. `/readyz` answers 200 only when every check passes: `store` (the last list, renewal or sweep reached the store), `runs` (no run is left closed after REOPEN_LIMIT, ES15), `runner` (the agent runner says it can start an agent). It answers 503 naming the failing checks otherwise. Neither needs a token. | `http.test.ts` › "answers the probes without a token, and names a failing readiness check"; `reopen.test.ts` › "reports a store that fails while listing or renewing…" |
 
 ## 2. Configuration
@@ -32,6 +32,8 @@ mcp ─┘   sign-in, Registry   │   ▲ SSE        │ leases          │ tu
 | `FLOWBENCH_ENGINE_TURN_DEADLINE_MS` | Longest an agent turn may take before it is a named failure. | `14400000` (4 h, P3) |
 | `FLOWBENCH_ENGINE_EFFECT_DEADLINE_MS` | Longest any other effect (a script, a git move) may take. | `7200000` (2 h, P12) |
 | `FLOWBENCH_ENGINE_SHUTDOWN_MS` | Time shutdown has before the process exits anyway. | `10000` (P5) |
+| `FLOWBENCH_ENGINE_AGENT` | The ACP agent every turn starts: `{"command", "args", "env", "meta"}`, with `{agent}`, `{cwd}`, `{roleFile}` filled per turn (ADR-0023). | required |
+| `FLOWBENCH_ENGINE_SERVERS` | Tool servers runs may bind, by name: `{"type": "stdio", "command", "args", "env"}` or `{"type": "http", "url", "headers"}`; `{param:<name>}` is filled from the turn's secrets. | `{}` |
 | `FLOWBENCH_ENGINE_BASH` / `_PYTHON` | The shell and Python scripts run with. On Windows the shell must be named (Git Bash, P13). | `bash` / found on `PATH` |
 | `FLOWBENCH_ENGINE_INSTANCE` | This process's name in leases. | host name + pid + a random suffix |
 
@@ -74,6 +76,16 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 | ES17 | **Deadlines.** Every effect has one: agent turns `TURN_DEADLINE_MS`, every other effect `EFFECT_DEADLINE_MS` (inside which scripts keep their own timeout and git its own, W9). Reaching it aborts the work and fails the effect naming the deadline, whether or not the worker ever answers. | `guard.test.ts` › "stops a worker that does not answer by its deadline…" |
 | ES18 | **Secrets (ADR-0020, F22).** A secret is read from `SECRETS_DIR/<name>` when a worker uses it, never before, never kept. The file must be a regular file of at most 64 KiB, and on POSIX not readable by group or others; otherwise the effect fails naming the file and the reason. A turn gets the values of the secret params it names for its call only; they are forgotten when it ends. Every value read is replaced by `[secret <name>]` in every progress report, permission, result and error before the engine sees it. | `secrets.test.ts`; `guard.test.ts` |
 | ES19 | **The worker contract (`worker/1.0`, F16).** Everything between the engine and a worker is a message in `packages/contracts/src/worker.ts`: `hello` and `welcome` or `refused`, `perform`, `progress`, `permission` and its `answer`, `steerable` and `steer`, `abort`, `done`, `failed`. `serveWorkers` and `remoteWorkers` carry `Workers` over any message channel, proving every message on arrival. A message that breaks the contract fails the call it names (either side), or is reported when it names none. | `contracts/test/worker.test.ts`; `channel.test.ts` |
+
+## 5b. Agent turns (`packages/agent-acp`, ADR-0023)
+
+| # | Rule | Proven by |
+|---|---|---|
+| ES20 | A turn starts the configured agent in the turn's folder, continues the session the effect names (resume, or load without replaying its history) or opens a new one, and sends only the engine's text: the brief, or what the session is told. A session that cannot go on is replaced by a new one given the brief and then the text, and a notice says so. | `agent-acp/test/runner.test.ts` |
+| ES21 | The agent gets exactly the tool servers its run bound; a server the engine does not have, one the agent cannot reach, or one whose secret param the step does not name fails the turn, naming it. | `runner.test.ts` › "the tool servers of a turn" |
+| ES22 | What the agent says and does is reported as whole pieces of text (thinking apart), one line per tool call when it ends, plans and context use; a subagent's words stay out. Every permission it asks goes to the person; their choice, or a cancel, goes back. | `updates.test.ts`; `runner.test.ts` |
+| ES23 | The person's words go into the running turn when the agent says it takes them (`_session/steering`), and a notice says when they did not land. Stop cancels the session and ends the agent's process after 2 s (AC3); the turn ends as stopped. An agent that exits mid-turn fails it with its exit code and the last lines it wrote on stderr. | `runner.test.ts`; `agent-acp/test/process.test.ts` |
+| ES24 | `/readyz`'s `runner` check passes only when the agent's program can be found here. | `runner.test.ts` › "says whether it can start an agent here"; `program.test.ts` |
 
 ## 6. The Gateway (`gateway/1.0`, ADR-0021 and ADR-0022)
 

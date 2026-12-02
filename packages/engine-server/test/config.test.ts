@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_EFFECT_DEADLINE_MS, DEFAULT_HOST, DEFAULT_LEASE_MS, DEFAULT_PORT, DEFAULT_SHUTDOWN_MS, DEFAULT_TURN_DEADLINE_MS, engineConfig } from '../src/index.js';
 
 const root = process.platform === 'win32' ? 'C:\\fb' : '/fb';
-const base = { FLOWBENCH_ENGINE_DATA_DIR: join(root, 'data'), FLOWBENCH_ENGINE_TOKEN_FILE: join(root, 'token') };
+const AGENT = JSON.stringify({ command: 'my-agent' });
+const base = { FLOWBENCH_ENGINE_DATA_DIR: join(root, 'data'), FLOWBENCH_ENGINE_TOKEN_FILE: join(root, 'token'), FLOWBENCH_ENGINE_AGENT: AGENT };
 
 describe('the engine configuration (ES1)', () => {
   it('fills every default from the register, and names the instance by host, pid and suffix', () => {
@@ -21,6 +22,8 @@ describe('the engine configuration (ES1)', () => {
       shutdownMs: DEFAULT_SHUTDOWN_MS,
       bash: 'bash',
       python: undefined,
+      agent: { command: 'my-agent', args: [], env: {} },
+      servers: {},
     });
     expect(r.value.instance).toMatch(/:42:abcd$/);
   });
@@ -40,12 +43,13 @@ describe('the engine configuration (ES1)', () => {
         FLOWBENCH_ENGINE_INSTANCE: 'engine-1',
         FLOWBENCH_ENGINE_BASH: 'C:\\Git\\bin\\bash.exe',
         FLOWBENCH_ENGINE_PYTHON: 'python3',
+        FLOWBENCH_ENGINE_SERVERS: JSON.stringify({ tracker: { type: 'http', url: 'https://t.example/mcp' } }),
       },
       1,
       'x',
       'win32',
     );
-    expect(r).toMatchObject({ ok: true, value: { host: '0.0.0.0', port: 9000, secretsDir: join(root, 's'), repos: { 'org/app': join(root, 'app') }, leaseMs: 5000, turnDeadlineMs: 2000, effectDeadlineMs: 3000, shutdownMs: 1000, instance: 'engine-1', bash: 'C:\\Git\\bin\\bash.exe', python: 'python3' } });
+    expect(r).toMatchObject({ ok: true, value: { host: '0.0.0.0', port: 9000, secretsDir: join(root, 's'), repos: { 'org/app': join(root, 'app') }, leaseMs: 5000, turnDeadlineMs: 2000, effectDeadlineMs: 3000, shutdownMs: 1000, instance: 'engine-1', bash: 'C:\\Git\\bin\\bash.exe', python: 'python3', servers: { tracker: { type: 'http', url: 'https://t.example/mcp', headers: {} } } } });
   });
 
   it('refuses what is missing, misspelt, out of range or not absolute, by name and never by value', () => {
@@ -53,7 +57,7 @@ describe('the engine configuration (ES1)', () => {
     expect(r.ok).toBe(false);
     if (r.ok) return;
     const names = (r.error.details?.['problems'] as Array<{ name: string }>).map((p) => p.name).sort();
-    expect(names).toEqual(['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_ENGINE_LEASEMS', 'FLOWBENCH_ENGINE_LEASE_MS', 'FLOWBENCH_ENGINE_PORT', 'FLOWBENCH_ENGINE_TOKEN_FILE']);
+    expect(names).toEqual(['FLOWBENCH_ENGINE_AGENT', 'FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_ENGINE_LEASEMS', 'FLOWBENCH_ENGINE_LEASE_MS', 'FLOWBENCH_ENGINE_PORT', 'FLOWBENCH_ENGINE_TOKEN_FILE']);
     expect(r.error.message).not.toContain('secret-path');
   });
 
@@ -61,6 +65,13 @@ describe('the engine configuration (ES1)', () => {
     for (const v of ['nope', '[1]', JSON.stringify({ app: 'relative' }), JSON.stringify({ '../x': join(root, 'x') })]) {
       const r = engineConfig({ ...base, FLOWBENCH_ENGINE_REPOS: v }, 1, 'x', 'linux');
       expect(r).toMatchObject({ ok: false, error: { code: 'invalid', message: expect.stringContaining('FLOWBENCH_ENGINE_REPOS') as string } });
+    }
+  });
+
+  it('refuses an agent or tool servers it cannot read, naming the variable only', () => {
+    for (const [k, v] of [['FLOWBENCH_ENGINE_AGENT', '{"args": []}'], ['FLOWBENCH_ENGINE_AGENT', 'not json'], ['FLOWBENCH_ENGINE_SERVERS', '{"t": {"type": "ftp"}}']]) {
+      const r = engineConfig({ ...base, [k ?? '']: v }, 1, 'x', 'linux');
+      expect(r).toMatchObject({ ok: false, error: { message: expect.stringContaining(k ?? '') as string } });
     }
   });
 

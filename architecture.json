@@ -67,11 +67,45 @@
         ]
       }
     },
+    "packages/agent-acp": {
+      "name": "@flowbench/agent-acp",
+      "role": "Runs one agent turn for the engine through the Agent Client Protocol: any ACP agent named in configuration, the tool servers a run bound, permissions asked of the person, the person's words into the live session, Stop. Knows no agent by name.",
+      "src": {
+        "packages": [
+          "@agentclientprotocol/sdk",
+          "@flowbench/contracts",
+          "@flowbench/engine-node",
+          "zod"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:fs/promises",
+          "node:path",
+          "node:stream"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@agentclientprotocol/sdk",
+          "@flowbench/contracts",
+          "@flowbench/engine-node",
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:stream",
+          "node:url"
+        ]
+      }
+    },
     "packages/engine-server": {
       "name": "@flowbench/engine-server",
       "role": "The engine as its own process (ADR-0017): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
       "src": {
         "packages": [
+          "@flowbench/agent-acp",
           "@flowbench/contracts",
           "@flowbench/engine",
           "@flowbench/engine-node",
@@ -98,7 +132,10 @@
           "node:fs",
           "node:http",
           "node:os",
-          "node:path"
+          "node:path",
+          "node:readline",
+          "node:stream",
+          "node:url"
         ]
       }
     },

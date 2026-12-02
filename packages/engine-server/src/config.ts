@@ -6,6 +6,7 @@
 import { hostname } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fail, readConfig, type Result } from '@flowbench/contracts';
+import { AgentCommand, ServerDefs } from '@flowbench/agent-acp';
 import { z } from 'zod';
 
 export const ENV_PREFIX = 'FLOWBENCH_ENGINE_';
@@ -28,22 +29,27 @@ const ms = (min: number, max: number) => z.coerce.number().int().min(min).max(ma
 /** A repository's name: path segments that never climb (`org/app`), at most 200 characters. */
 const RepoName = z.string().max(200).regex(/^[A-Za-z0-9_][A-Za-z0-9._-]*(\/[A-Za-z0-9_][A-Za-z0-9._-]*)*$/);
 
-/** A JSON object of repository name → absolute folder (P6), proven name by name. */
-const Repos = z.string().transform((text, ctx): Record<string, string> => {
-  let v: unknown;
-  try {
-    v = JSON.parse(text);
-  } catch {
-    ctx.addIssue({ code: 'custom', message: 'is not JSON (it is a JSON object of repository name to absolute folder)' });
-    return z.NEVER;
-  }
-  const r = z.record(RepoName, absolute).safeParse(v);
-  if (!r.success) {
-    ctx.addIssue({ code: 'custom', message: 'must be a JSON object of repository name to absolute folder' });
-    return z.NEVER;
-  }
-  return r.data;
-});
+/** A variable that holds JSON, proven by `schema`; `what` says what it holds, never the value. */
+function jsonVar<T>(schema: z.ZodType<T>, what: string) {
+  return z.string().transform((text, ctx): T => {
+    let v: unknown;
+    try {
+      v = JSON.parse(text);
+    } catch {
+      ctx.addIssue({ code: 'custom', message: `is not JSON (it is ${what})` });
+      return z.NEVER;
+    }
+    const r = schema.safeParse(v);
+    if (!r.success) {
+      ctx.addIssue({ code: 'custom', message: `must be ${what}` });
+      return z.NEVER;
+    }
+    return r.data;
+  });
+}
+
+/** Repository name → absolute folder of its clone (P6), proven name by name. */
+const Repos = jsonVar(z.record(RepoName, absolute), 'a JSON object of repository name to absolute folder');
 
 const Schema = z.object({
   FLOWBENCH_ENGINE_DATA_DIR: absolute,
@@ -59,6 +65,8 @@ const Schema = z.object({
   FLOWBENCH_ENGINE_EFFECT_DEADLINE_MS: ms(1_000, 7 * 24 * 60 * 60 * 1000).default(DEFAULT_EFFECT_DEADLINE_MS),
   FLOWBENCH_ENGINE_BASH: z.string().min(1).optional(),
   FLOWBENCH_ENGINE_PYTHON: z.string().min(1).optional(),
+  FLOWBENCH_ENGINE_AGENT: jsonVar(AgentCommand, 'a JSON object naming the ACP agent: {"command", "args", "env", "meta"}'),
+  FLOWBENCH_ENGINE_SERVERS: jsonVar(ServerDefs, 'a JSON object of tool server name to {"type": "stdio", "command", …} or {"type": "http", "url", …}').default({}),
 });
 
 export interface EngineConfig {
@@ -78,6 +86,10 @@ export interface EngineConfig {
   python: string | undefined;
   /** This process's name in leases. */
   instance: string;
+  /** The ACP agent every turn starts (A1 in the agent-acp register). */
+  agent: AgentCommand;
+  /** The tool servers runs may bind, by name. */
+  servers: ServerDefs;
 }
 
 /**
@@ -106,6 +118,8 @@ export function engineConfig(env: Readonly<Record<string, string | undefined>>, 
       bash: c.FLOWBENCH_ENGINE_BASH ?? 'bash',
       python: c.FLOWBENCH_ENGINE_PYTHON,
       instance: c.FLOWBENCH_ENGINE_INSTANCE ?? `${hostname()}:${String(pid)}:${suffix}`,
+      agent: c.FLOWBENCH_ENGINE_AGENT,
+      servers: c.FLOWBENCH_ENGINE_SERVERS,
     },
   };
 }

@@ -1,0 +1,208 @@
+import { methods } from '@agentclientprotocol/sdk';
+import type { TurnCall } from '@flowbench/engine-node';
+import { describe, expect, it } from 'vitest';
+import { AgentCommand, ServerDefs, acpRunner, canSteer, serversFor, type AcpRunnerOptions } from '../src/index.js';
+import { ctx, fake, type Script } from './fake.js';
+
+const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
+const servers = ServerDefs.parse({ tracker: { type: 'stdio', command: 'tracker-mcp', env: { TOKEN: '{param:token}' } }, web: { type: 'http', url: 'https://tools.example/mcp', headers: { authorization: 'Bearer {param:token}' } } });
+
+function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> = {}): AcpRunnerOptions {
+  return { agent, servers, secretsOf: () => new Map([['token', 's3cr3t']]), env: { HOME: '/home/x', GONE: undefined }, connect: f.connect, installed: () => Promise.resolve(true), ...extra };
+}
+
+function call(c: ReturnType<typeof ctx>, extra: Partial<TurnCall> = {}): TurnCall {
+  return { runId: 'r1', inst: 'main:write', agent: 'writer', step: 'write', cwd: '/runs/r1/checkout', text: 'Write {param:token} into the notes.', brief: 'You write notes.', readDirs: ['/runs/r1/checkout', '/runs/r1/files'], ctx: c, ...extra };
+}
+
+describe('one agent turn over ACP', () => {
+  it('starts the agent as configured, opens a session with the bound servers, and reports what it does', async () => {
+    const f = fake({
+      usage: { inputTokens: 10, outputTokens: 5, cachedReadTokens: 2 },
+      prompt: async ({ sessionId, client }) => {
+        const up = (update: unknown) => client.notify(methods.client.session.update, { sessionId, update: update as never });
+        await up({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text: 'Let me see.' } });
+        await up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Reading ' } });
+        await up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'first.' } });
+        await up({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Read notes.md', kind: 'read', status: 'pending', locations: [{ path: 'notes.md' }] });
+        await up({ sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed' });
+        await up({ sessionUpdate: 'usage_update', used: 10, size: 100 });
+        await up({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
+        return 'end_turn';
+      },
+    });
+    const c = ctx();
+    const end = await acpRunner(options(f)).run(call(c, { bindings: [{ capability: 'tracker', servers: ['tracker'] }] }));
+    expect(end).toEqual({ stopReason: 'end_turn', last: 'Done.', session: 's1', tokens: { input: 10, output: 5, cacheRead: 2 }, model: 'small' });
+    expect(f.log.launches).toEqual([{ command: 'my-agent', args: ['--as', 'writer'], cwd: '/runs/r1/checkout', env: { HOME: '/home/x', WHO: 'writer' } }]);
+    expect(f.log.news[0]).toMatchObject({
+      cwd: '/runs/r1/checkout',
+      additionalDirectories: ['/runs/r1/files'],
+      mcpServers: [{ name: 'tracker', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] }],
+      _meta: { harness: { options: { agent: 'writer', role: '/runs/r1/checkout/.flowbench/agents/writer.md', at: '/runs/r1/checkout' } } },
+    });
+    expect(f.log.prompts).toEqual(['Write s3cr3t into the notes.']);
+    expect(c.reports).toEqual([
+      { kind: 'session', session: 's1' },
+      { kind: 'text', text: 'Let me see.', thought: true },
+      { kind: 'text', text: 'Reading first.' },
+      { kind: 'tool', name: 'Read notes.md', ok: true, act: 'read', paths: ['notes.md'] },
+      { kind: 'usage', used: 10, size: 100 },
+      { kind: 'text', text: 'Done.' },
+    ]);
+    expect(f.log.closed).toBe(1);
+  });
+
+  it('continues the session the engine names: resume, or load without replaying the history', async () => {
+    const r = fake({ caps: { resume: true } });
+    await acpRunner(options(r)).run(call(ctx(), { session: 's9' }));
+    expect(r.log.resumed).toEqual(['s9']);
+    expect(r.log.news).toEqual([]);
+    expect(r.log.prompts).toEqual(['Write s3cr3t into the notes.']);
+    const l = fake({ caps: { load: true } });
+    const c = ctx();
+    expect(await acpRunner(options(l)).run(call(c, { session: 's9' }))).toMatchObject({ session: 's9' });
+    expect(l.log.loaded).toEqual(['s9']);
+    expect(c.reports).toEqual([{ kind: 'session', session: 's9' }]);
+  });
+
+  it('a session that cannot go on starts a new one from the brief, and says so', async () => {
+    const f = fake({ caps: { resume: true }, resumeFails: true });
+    const c = ctx();
+    expect(await acpRunner(options(f)).run(call(c, { session: 's9' }))).toMatchObject({ session: 's1' });
+    expect(f.log.prompts).toEqual(['You write notes.\n\nWrite s3cr3t into the notes.']);
+    expect(c.reports[0]).toMatchObject({ kind: 'notice', text: expect.stringContaining('starts a new one from its brief') as string });
+    // an agent that can neither resume nor load starts a new one too
+    const none = fake({});
+    await acpRunner(options(none)).run(call(ctx(), { session: 's9' }));
+    expect(none.log.prompts).toEqual(['You write notes.\n\nWrite s3cr3t into the notes.']);
+  });
+
+  it('asks the person for each permission, and answers the agent with their choice or a cancel', async () => {
+    const outcomes: unknown[] = [];
+    const script: Script = {
+      prompt: async ({ sessionId, client }) => {
+        for (const id of ['a', 'b', 'c']) {
+          const r = await client.request(methods.client.session.requestPermission, {
+            sessionId,
+            toolCall: { toolCallId: id, ...(id === 'a' ? { title: 'Run npm test', rawInput: { command: 'npm test' } } : {}) },
+            options: [{ optionId: 'yes', name: 'Allow', kind: 'allow_once' }, { optionId: 'no', name: 'Deny', kind: 'reject_once' }],
+          });
+          outcomes.push(r.outcome);
+        }
+        return 'end_turn';
+      },
+    };
+    const answers = ['yes', undefined, 'made-up'];
+    const c = ctx({ answer: () => answers.shift() });
+    await acpRunner(options(fake(script))).run(call(c));
+    expect(c.asked[0]).toEqual({ title: 'Run npm test', detail: 'npm test', options: [{ id: 'yes', label: 'Allow', kind: 'allow_once' }, { id: 'no', label: 'Deny', kind: 'reject_once' }] });
+    expect(c.asked[1]).toMatchObject({ title: 'A tool' });
+    expect(outcomes).toEqual([{ outcome: 'selected', optionId: 'yes' }, { outcome: 'cancelled' }, { outcome: 'cancelled' }]);
+  });
+
+  it('takes the person\'s words into the running turn where the agent can, and says when they did not land', async () => {
+    let c = ctx();
+    const steered = async (steer: Script['steer']) => {
+      let notified: () => void = () => undefined;
+      const heard = new Promise<void>((r) => (notified = r));
+      const f = fake({
+        caps: { steering: true },
+        steer,
+        prompt: async ({ log }) => {
+          expect(c.take?.('go left')).toBe(true);
+          if (steer === 'injected') {
+            await log.when((l) => l.steered.length > 0);
+          } else {
+            await heard;
+          }
+          return 'end_turn';
+        },
+      });
+      c = ctx();
+      const progress = c.progress.bind(c);
+      c.progress = (p) => {
+        progress(p);
+        if (p.kind === 'notice') notified();
+      };
+      await acpRunner(options(f)).run(call(c));
+      return { f, c };
+    };
+    const a = await steered('injected');
+    expect(a.f.log.steered).toEqual(['go left']);
+    expect(a.c.take?.('too late')).toBe(false);
+    const idle = await steered('idle');
+    expect(idle.c.reports.at(-1)).toEqual({ kind: 'notice', text: 'The agent was between steps and did not take the message.' });
+    const failed = await steered('fail');
+    expect(failed.c.reports.at(-1)).toMatchObject({ kind: 'notice', text: expect.stringContaining('The message did not reach the agent') as string });
+    // an agent that does not say it steers is never handed the person's words
+    const plain = ctx();
+    await acpRunner(options(fake({}))).run(call(plain));
+    expect(plain.take).toBeUndefined();
+  });
+
+  it('stops: the session is cancelled and the turn ends as stopped, before or during its work', async () => {
+    const stop = new AbortController();
+    let working: () => void = () => undefined;
+    const started = new Promise<void>((r) => (working = r));
+    const f = fake({
+      prompt: async ({ log }) => {
+        working();
+        await log.when((l) => l.cancelled.length > 0);
+        return 'cancelled';
+      },
+    });
+    const turn = acpRunner(options(f)).run(call(ctx({ signal: stop.signal })));
+    await started;
+    stop.abort();
+    await expect(turn).rejects.toThrow('Stopped.');
+    expect(f.log.cancelled).toEqual(['s1']);
+    const before = new AbortController();
+    before.abort();
+    await expect(acpRunner(options(fake({}))).run(call(ctx({ signal: before.signal })))).rejects.toThrow('Stopped.');
+  });
+
+  it('an agent that ends mid-turn fails the turn with its own words, and what it said is kept', async () => {
+    const f = fake({
+      prompt: async ({ sessionId, client }) => {
+        await client.notify(methods.client.session.update, { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Half way.' } } });
+        f.exit(new Error('The agent stopped (exit 3). out of memory'));
+        return new Promise<string>(() => undefined);
+      },
+    });
+    const c = ctx();
+    await expect(acpRunner(options(f)).run(call(c))).rejects.toThrow('The agent stopped (exit 3). out of memory');
+    expect(c.reports.at(-1)).toEqual({ kind: 'text', text: 'Half way.' });
+  });
+
+  it('says whether it can start an agent here', async () => {
+    expect(await acpRunner(options(fake({}))).ready()).toEqual({ name: 'runner', ok: true });
+    expect(await acpRunner(options(fake({}), { installed: () => Promise.resolve(false) })).ready()).toMatchObject({ name: 'runner', ok: false, reason: expect.stringContaining('"my-agent" is not installed') as string });
+  });
+});
+
+describe('the tool servers of a turn', () => {
+  const init = (http: boolean) => ({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http } } });
+  const secrets = new Map([['token', 's3cr3t']]);
+
+  it('gives exactly the bound servers, once each, with their secrets filled', () => {
+    expect(serversFor(servers, {}, init(true), secrets)).toEqual([]);
+    const both = serversFor(servers, { bindings: [{ capability: 'a', servers: ['web', 'tracker'] }, { capability: 'b', servers: ['web'] }] }, init(true), secrets);
+    expect(both).toEqual([
+      { type: 'http', name: 'web', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
+      { name: 'tracker', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] },
+    ]);
+  });
+
+  it('refuses a server it does not have, one the agent cannot reach, and one whose secret the step does not name', () => {
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['nope'] }] }, init(true), secrets)).toThrow('this engine has none by that name');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['web'] }] }, init(false), secrets)).toThrow('takes only local servers');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['tracker'] }] }, init(true), new Map())).toThrow('needs the secret param "token"');
+  });
+
+  it('reads steering support from the agent\'s own words only', () => {
+    expect(canSteer({ protocolVersion: 1 })).toBe(false);
+    expect(canSteer({ protocolVersion: 1, _meta: { steering: { supported: 'yes' } } })).toBe(false);
+    expect(canSteer({ protocolVersion: 1, _meta: { steering: { supported: true } } })).toBe(true);
+  });
+});

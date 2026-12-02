@@ -26,6 +26,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0020-secrets-are-files-read-on-use.md](0020-secrets-are-files-read-on-use.md) | Secrets are files the engine reads on use, and their values never reach the log | Proposed |
 | [0021-the-engine-answers-only-the-gateway.md](0021-the-engine-answers-only-the-gateway.md) | The engine answers only the Gateway, which signs people in and fills who acts | Proposed |
 | [0022-workers-speak-a-versioned-message-contract.md](0022-workers-speak-a-versioned-message-contract.md) | Workers speak `worker/1`, a versioned message contract any channel can carry | Proposed |
+| [0023-agents-are-configured-acp-programs.md](0023-agents-are-configured-acp-programs.md) | The engine reaches every agent through ACP, as a program named in configuration | Proposed |
 
 ## Decisions to write next
 
@@ -34,7 +35,6 @@ The independent design review (PR #85, gap G7) found decisions the code already 
 - How the engine reads that an agent asks the person (assumption E3).
 - How a nested workflow's item reaches its agent. (Where a run's files live: ADR-0019.)
 - Abandon, Restart and Continue: what each does to a run and its log.
-- Messages to an agent while it works.
 - Identity: run, step, copy and attempt ids.
 - How the Registry handles two writers of one workflow.
 - What `join: first` does to the work still running.

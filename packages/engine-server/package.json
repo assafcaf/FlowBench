@@ -12,11 +12,13 @@
     "src"
   ],
   "scripts": {
+    "start": "tsx src/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@flowbench/agent-acp": "0.1.0",
     "@flowbench/contracts": "0.1.0",
     "@flowbench/engine": "0.1.0",
     "@flowbench/engine-node": "0.1.0",

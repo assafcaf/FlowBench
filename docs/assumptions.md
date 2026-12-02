@@ -1,6 +1,6 @@
 # Assumptions register
 
-This page lists every choice the code makes that neither the workflow nor a contract decides. Each one has a reason and an owner who approves it, as rule R10 of the engineering standard requires. It covers the engine (`packages/engine`, rows E and B), its workers on one machine (`packages/engine-node`, rows W) and the engine process (`packages/engine-server`, rows P).
+This page lists every choice the code makes that neither the workflow nor a contract decides. Each one has a reason and an owner who approves it, as rule R10 of the engineering standard requires. It covers the engine (`packages/engine`, rows E and B), its workers on one machine (`packages/engine-node`, rows W) the engine process (`packages/engine-server`, rows P) and its agent runner (`packages/agent-acp`, rows AC).
 
 **Status:**
 - **Proposed** is waiting for assaf.
@@ -109,7 +109,7 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | P2 | A lease lasts **30 s**, renewed every 10 s, swept for expiry every 30 s. | A crashed engine's runs move within about 30 s; a renewal can miss twice before the lease lapses. | Proposed |
 | P3 | An agent turn that has not answered in **4 hours** is stopped and fails, naming the deadline. | Long agent turns run for tens of minutes; four hours is far past any we have seen, and a hung turn must never hold a run forever. | Proposed |
 | P4 | A request body is at most **1 MiB**; a page at most **1,000** items, 100 by default; ids at most 200 characters. | The largest run plan we have is well under 100 KiB. A larger limit is refused, never clamped. | Proposed |
-| P5 | Shutdown has **10 s** before the process exits anyway (built with `main.ts`, next PR). | Closing runs and giving leases back takes milliseconds; ten seconds is the usual grace a supervisor gives. | Proposed |
+| P5 | Shutdown has **10 s** before the process exits anyway, with code 70. | Closing runs and giving leases back takes milliseconds; ten seconds is the usual grace a supervisor gives. | Proposed |
 | P6 | Each repository's clone is named in `FLOWBENCH_ENGINE_REPOS` (name → absolute folder), until a Repos service exists. | The engine needs a clone to make run checkouts from (ADR-0019), and must refuse a run it cannot place. | Proposed |
 | P7 | An idle stream gets a comment line every **15 s**. | Proxies close links idle for 30–60 s. | Proposed |
 | P8 | A run has at most **64** open streams; a client more than **1,000** events behind is cut off and resumes with `Last-Event-ID`. | One slow client must not hold the engine's memory. | Proposed |
@@ -119,6 +119,21 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | P12 | Every effect but an agent turn has **2 hours** before it is stopped and fails, naming the deadline. Scripts keep their own shorter limits inside it. | A git move or a script must never hang a run; two hours is far past any build we run. | Proposed |
 | P13 | On Windows the shell must be named (`FLOWBENCH_ENGINE_BASH`, Git Bash); elsewhere it is `bash` on `PATH`. | Windows has no `bash` by default, and `bash.exe` on `PATH` can be WSL's, which sees other paths. | Proposed |
 | P14 | A command whose run closed after a failed write is tried once more after the run is opened again; a second failure is `unavailable`, and the same key may try again. | The write may have failed for a moment; trying once more answers most of those without a client retry. | Proposed |
+
+| P15 | The process runs its TypeScript through `tsx` (`npm start`) until a build step exists. | Node strips types itself, but not the `.js` import paths the packages use; one runtime for development and the process keeps them the same. | Proposed |
+| P16 | Log lines are JSON on stderr: time, level, what, and an error's message (never its stack, which may hold a value). The only stdout line is `listening`, with the URL and the instance. | A supervisor or a log shipper reads them as they are; the URL is how a launcher finds a port 0 engine. | Proposed |
+
+## The agent runner (`packages/agent-acp`)
+
+| # | What the runner does | Why | Status |
+|---|---|---|---|
+| AC1 | One agent program per engine (`FLOWBENCH_ENGINE_AGENT`), until a run names its harness. | The compiled harness targets one agent; the run plan does not name it yet. | Proposed |
+| AC2 | Text is reported in whole pieces: when a tool call starts, when the agent turns from thinking to talking or back, and at the end. A piece holds at most **64 KiB**, its end kept. | One event per streamed chunk would put thousands of tiny events into the log; the end of a long piece is where its point is. | Proposed |
+| AC3 | After Stop, the agent has **2 s** to end its turn before its process is ended. | Long enough for an agent to write what it was writing; short enough that Stop feels immediate. | Proposed |
+| AC4 | A request that failed waits up to **1 s** for the agent's exit, to name its exit code and last stderr lines instead of "connection closed". | The agent's stdout closes a moment before it exits; its own words say why. | Proposed |
+| AC5 | The agent inherits the engine's environment, plus the variables `FLOWBENCH_ENGINE_AGENT` adds. | It needs the machine's sign-in (`HOME`, its own config) to run at all. The engine keeps no secret in its environment (ADR-0020), so none leaks this way. | Proposed |
+| AC6 | Every permission the agent asks goes to the person; the runner answers none itself. | The engine never judges the workflow's work (assaf, 2026-12-02); what the harness allows on its own is the harness's own settings. | Proposed |
+| AC7 | A turn's own secret params are filled in the text it is sent; any other `{param:…}` stays as the workflow wrote it. | The run plan declares which params are secret and which secret holds each (F22); the engine fills only those. | Proposed |
 
 ## The service runtime contract (`packages/contracts/src/service.ts`)
 

@@ -13,9 +13,12 @@ describe('worker/1 (F16)', () => {
 
   it('asks a permission in the shape of the permission report, less its kind and item', () => {
     const permission = Progress.options.find((o) => o.shape.kind.value === 'permission');
-    expect(permission).toBeDefined();
-    const report = toJSONSchema(permission?.omit({ kind: true, item: true }) ?? PermissionAsk);
-    expect(toJSONSchema(PermissionAsk)).toEqual(report);
+    if (permission === undefined) throw new Error('Progress has no permission report');
+    const report = toJSONSchema(permission) as { properties: Record<string, unknown>; required: string[] };
+    const { kind: _kind, item: _item, ...rest } = report.properties;
+    const ask = toJSONSchema(PermissionAsk) as { properties: Record<string, unknown>; required: string[] };
+    expect(ask.properties).toEqual(rest);
+    expect(ask.required).toEqual(report.required.filter((k) => k !== 'kind' && k !== 'item'));
   });
 
   it('takes every message the engine sends, and nothing else', () => {

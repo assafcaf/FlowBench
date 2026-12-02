@@ -98,7 +98,7 @@ describe('engine', () => {
     const d = await drive(planOf([agent('a')], [['a']]), (i) => {
       if (i.kind === 'turn' && first) {
         first = false;
-        return { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', session: 's1', hashes: { 'out/a-1.md': null } };
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', session: 's1', hashes: { 'out/a.md': null } };
       }
       return undefined;
     });
@@ -117,7 +117,7 @@ describe('engine', () => {
     const d = await drive(planOf([agent('a')], [['a']]), (i) => {
       if (i.kind !== 'turn') return undefined;
       n++;
-      return { kind: 'turn', stopReason: 'end_turn', last: `I could not write it (${String(n)}). Which file did you mean?`, session: 's1', hashes: { 'out/a-1.md': null } };
+      return { kind: 'turn', stopReason: 'end_turn', last: `I could not write it (${String(n)}). Which file did you mean?`, session: 's1', hashes: { 'out/a.md': null } };
     });
     for (let asked = 0; asked < 10; asked++) {
       const open = [...d.run.state.items.values()].find((x) => !x.answered);
@@ -130,7 +130,7 @@ describe('engine', () => {
     expect(n).toBe(3);
     const a = d.run.state.insts.get('main:a');
     expect(a?.status).toBe('halted');
-    expect(a?.halt?.why).toMatch(/ended 3 times without writing a-1\.md/);
+    expect(a?.halt?.why).toMatch(/ended 3 times without writing a\.md/);
   });
 
   it('a gate that rejects goes back through its loop with the comment, then halts when out of tries; Retry gives one more', async () => {
@@ -287,7 +287,7 @@ describe('engine', () => {
       steps: { start: { id: 'start', key: 'sub.start', name: 'Start', kind: 'trigger' }, w: { ...agent('w'), key: 'sub.w' }, end: { id: 'end', key: 'sub.end', name: 'End', kind: 'end', result: 'success' } },
       isRoot: false,
     };
-    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 2, first: false, gather: [], items: { list: 'l.md', max: 2, first: false } } }], [['c']], { sub });
+    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 2, first: false, gather: [], items: { list: 'l.md', max: 2, first: false }, own: '.work/runs/{run}/copies/{copy}/l.md' } }], [['c']], { sub });
     const d = await drive(plan);
     expect(d.run.state.ended?.result).toBe('success');
     const turns = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
@@ -463,7 +463,7 @@ describe('nested workflows', () => {
     expect(why(d, 'main:n')).toBe('Nested ended: failure');
   });
   it('as copies halt the copy that ends in failure', async () => {
-    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [{ from: 'l.md', to: '.work/runs/{run}/copies/{copy}/l.md' }, { from: 'spec.md', to: '.work/runs/{run}/copies/{copy}/spec.md' }], copies: { runner: 'r', me: 'c', skill: 'sub', max: 1, first: false, gather: [], items: { list: 'l.md', max: 1, first: false } } }], [['c']], { sub: sub('cancelled') });
+    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [{ from: 'l.md', to: '.work/runs/{run}/copies/{copy}/l.md' }, { from: 'spec.md', to: '.work/runs/{run}/copies/{copy}/spec.md' }], copies: { runner: 'r', me: 'c', skill: 'sub', max: 1, first: false, gather: [], items: { list: 'l.md', max: 1, first: false }, own: '.work/runs/{run}/copies/{copy}/l.md' } }], [['c']], { sub: sub('cancelled') });
     const d = await drive(plan);
     expect(why(d, 'main:c#1')).toBe('Copies 1 ended: cancelled');
     const files = d.seen.find((i) => i.kind === 'files');
@@ -471,7 +471,7 @@ describe('nested workflows', () => {
     expect(files?.kind === 'files' ? [files.write.map((w) => w.text), files.copy] : []).toEqual([['- a\n', '- a\n'], [{ from: 'spec.md', to: '.work/runs/r1/copies/1/spec.md' }]]);
   });
   it('under join: first, a copy not yet started is skipped once one is done', async () => {
-    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 1, first: true, gather: [], items: { list: 'l.md', max: 1, first: true } } }], [['c']], { sub: sub('success') });
+    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 1, first: true, gather: [], items: { list: 'l.md', max: 1, first: true }, own: '.work/runs/{run}/copies/{copy}/l.md' } }], [['c']], { sub: sub('success') });
     const d = await drive(plan);
     expect([...d.run.state.insts.values()].filter((x) => x.id.startsWith('main:c#') && x.status === 'skipped')).toHaveLength(4);
     expect(d.run.state.ended?.result).toBe('success');

@@ -6,9 +6,9 @@
  * - a write the store refuses lets go of the run; it opens again from its log;
  * - the person's words are recorded before an agent gets them.
  */
-import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, RunPlanContract } from '@flowbench/contracts';
+import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, PlanWf, RunPlanContract } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { EngineFault, fold, proveEvents, type Workers } from '../src/index.js';
+import { EngineFault, expand, fold, proveEvents, type Workers } from '../src/index.js';
 import { agent, planOf } from './plans.js';
 import { MemLog, plainResult, present, reported, runWith } from './support.js';
 
@@ -247,5 +247,61 @@ describe('an effect given up because its step was reset is stopped (F10)', () =>
     const first = present([...run.state.effects.values()].find((e) => e.input.kind === 'turn' && e.inst === 'main:a'), "a's first turn");
     expect(first.abandoned).toBe(true);
     expect(run.events.some((e) => e.type === 'EffectFailed' && e.id === first.id)).toBe(false);
+  });
+});
+
+describe('the engine adds no words of its own to a prompt (F1, F13)', () => {
+  it('an item reaches its agent only where the brief names it', async () => {
+    const seen: EffectInput[] = [];
+    const run = runWith('w1', {
+      log: new MemLog(),
+      workers: {
+        perform: (i) => {
+          seen.push(i);
+          if (i.kind === 'list') return Promise.resolve({ kind: 'list', lines: ['- Red', '- Blue'] });
+          return Promise.resolve(plainResult(i));
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan: planOf([agent('a', { brief: { text: 'Paint {line} (item {item}, try {attempt}) with {param:brush}{param:extra}.', outputs: [], checks: [], params: [{ name: 'brush' }, { name: 'extra', optional: true }] }, items: { list: 'l.md', max: 2, first: false } })], [['a']]), versionHash: 'h', workflow: 'main', params: { brush: 'a wide brush' } });
+    await run.settled();
+    const prompts = seen.flatMap((i) => (i.kind === 'turn' ? [i.prompt] : []));
+    expect(prompts.sort()).toEqual(['Paint - Blue (item 2, try 1) with a wide brush.', 'Paint - Red (item 1, try 1) with a wide brush.']);
+  });
+
+  it("a copy's agents read their item in the copy's own file, named by the brief", async () => {
+    const seen: EffectInput[] = [];
+    const sub: PlanWf = {
+      id: 'sub',
+      name: 'Sub',
+      stages: [['start'], ['w'], ['end']],
+      steps: {
+        start: { id: 'start', key: 'sub.start', name: 'Start', kind: 'trigger' },
+        w: { ...agent('w', { brief: { text: 'Write about the topic in `.work/runs/{run}/copies/{copy}/t.md`.', outputs: [], checks: [], params: [] } }), key: 'sub.w' },
+        end: { id: 'end', key: 'sub.end', name: 'End', kind: 'end', result: 'success' },
+      },
+      isRoot: false,
+    };
+    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Copies', kind: 'workflow', workflow: 'sub', copyIn: [], copies: { runner: 'r', me: 'c', skill: 'sub', max: 1, first: false, gather: [], items: { list: '.work/runs/{run}/t.md', max: 1, first: false }, own: '.work/runs/{run}/copies/{copy}/t.md' } }], [['c']], { sub });
+    const run = runWith('w2', {
+      log: new MemLog(),
+      workers: {
+        perform: (i) => {
+          seen.push(i);
+          return Promise.resolve(i.kind === 'list' ? { kind: 'list', lines: ['- Owls'] } : plainResult(i));
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan, versionHash: 'h', workflow: 'main' });
+    await run.settled();
+    expect(seen.find((i) => i.kind === 'files')).toMatchObject({ write: [{ to: '.work/runs/w2/copies/1/t.md', text: '- Owls\n' }] });
+    expect(seen.flatMap((i) => (i.kind === 'turn' ? [i.prompt] : []))).toEqual(['Write about the topic in `.work/runs/w2/copies/1/t.md`.']);
+  });
+
+  it('expand fills each placeholder, leaves {n} to the gather worker, and faults on one with no value here', () => {
+    expect(expand('{run}/{copy}/{item}-{attempt}: {line} {n} {param:x}{param:y}', { run: 'r', copy: '2-1', item: 3, attempt: 2, line: '- a', params: { x: 'X' } })).toBe('r/2-1/3-2: - a {n} X');
+    expect(() => expand('out/{item}.md', { run: 'r' })).toThrow(/\{item\} has no value where it is filled/);
   });
 });

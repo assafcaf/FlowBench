@@ -1,8 +1,32 @@
 /** Plain text rules the engine applies to what it reads (pure). */
+import { PLACEHOLDER } from '@flowbench/contracts';
+import { EngineFault } from './fault.js';
 
-/** `{run}`, `{item}` and `{copy}` filled in. */
-export const fill = (p: string, run: string, item?: number, copy?: string): string =>
-  p.replace(/\{run\}/g, run).replace(/\{item\}/g, item !== undefined ? String(item) : '1').replace(/\{copy\}/g, copy ?? '1');
+/** What the placeholders of one field stand for where it is filled (the run plan contract lists which a field may hold). */
+export interface Fill {
+  run: string;
+  item?: number;
+  line?: string;
+  copy?: string;
+  attempt?: number;
+  params?: Readonly<Record<string, string>>;
+}
+
+/**
+ * The one expander (finding F13). Every placeholder the contract lets the field hold is filled; a
+ * `{param:x}` nobody set is left out (assumption E17: the brief marks it optional, E16 halts the
+ * step before a required one is missing). `{n}` is the gather worker's. A placeholder with no
+ * value here is one the proven plan cannot hold in this field: a fault, never a guess.
+ */
+export function expand(t: string, v: Fill): string {
+  return t.replace(PLACEHOLDER, (whole, name: string) => {
+    if (name === 'n') return whole;
+    if (name.startsWith('param:')) return v.params?.[name.slice('param:'.length)] ?? '';
+    const value = name === 'run' ? v.run : name === 'item' ? v.item : name === 'line' ? v.line : name === 'copy' ? v.copy : v.attempt;
+    if (value === undefined) throw new EngineFault(v.run, `${whole} has no value where it is filled ("${t.slice(0, 80)}").`);
+    return String(value);
+  });
+}
 
 /**
  * Whether a message ends by asking the person something: its last paragraph ends with "?", or it

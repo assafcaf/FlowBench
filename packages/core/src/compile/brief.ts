@@ -6,7 +6,8 @@
  * that prove the outputs itself (`checks`).
  *
  * Paths keep the Model's templates (`{run}`, `{item}`, `{copy}`); `{param:<name>}` stands for a
- * value that differs per repository. The engine fills all of them in.
+ * value that differs per repository; `{line}` is the one item of a step run per item. The engine
+ * fills all of them in (the run plan contract lists where each may stand).
  */
 import type { AgentStep, Slug } from '@flowbench/schema';
 import { decap, endDot, oneLine } from '../text/prose.js';
@@ -60,8 +61,11 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   const reads: string[] = [];
   for (const p of ports.inputs) {
     const conns = g.wf.connections.filter((x) => x.to.step === s.id && x.to.port === p.name);
-    // the item of a fanned-out step comes with the prompt, not as a file
-    if (conns.some((x) => x.kind === 'dispatch' && x.forEach)) continue;
+    // a step run per item reads its one item, filled in by the engine where the brief names it
+    if (conns.some((x) => x.kind === 'dispatch' && x.forEach)) {
+      reads.push(`- ${p.name}${what(p.artifact)}, your one item: {line}`);
+      continue;
+    }
     const paths = [...new Set(m.inPaths(wf, s.id, p.name).map((r) => each(r.path)))];
     if (!paths.length) continue;
     reads.push(`- ${p.name}${what(p.artifact)}${p.required === false ? ', if there' : ''}: ${paths.join(', ')}`);

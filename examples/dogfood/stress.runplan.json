@@ -106,7 +106,7 @@
             "first": false
           },
           "brief": {
-            "text": "Write the one note your task names, three sentences, in the file it names. Then write the diff of what you added as your change.\n\nReads:\n- notes (note: a remark from the planner to the writers), if there: `.work/runs/{run}/notes/plan.md`\n\nWrites:\n- change (diff: the note one writer added): `.work/runs/{run}/changes/{item}.diff`\n\nDone when:\n- The note exists and is not empty",
+            "text": "Write the one note your task names, three sentences, in the file it names. Then write the diff of what you added as your change.\n\nReads:\n- tasks (task-list: one line per note: `- T<n>: <topic> (file: <path>)`), your one item: {line}\n- notes (note: a remark from the planner to the writers), if there: `.work/runs/{run}/notes/plan.md`\n\nWrites:\n- change (diff: the note one writer added): `.work/runs/{run}/changes/{item}.diff`\n\nDone when:\n- The note exists and is not empty",
             "outputs": [
               ".work/runs/{run}/changes/{item}.diff"
             ],

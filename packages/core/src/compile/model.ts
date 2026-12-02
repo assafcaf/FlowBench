@@ -41,7 +41,7 @@ import {
 import { substituteParams } from '../text/index.js';
 import { escapeRe } from '../text/prose.js';
 import { keyOf } from './fbsh.js';
-import { copiesOut, inCopyDir } from './paths.js';
+import { copiesOut, inCopyDir, ownList } from './paths.js';
 
 const firstBy = <T extends { name: string }>(xs: T[]) => {
   const m = new Map<string, T>();
@@ -360,6 +360,9 @@ export class Model {
         for (const b of parent.g.steps) {
           if (b.kind === 'workflow' && b.workflow === wf) {
             const got = this.inPaths(parent.wf.id, b.id, port, seen);
+            // a copy per item reads the item list as its own one-line file
+            const d = this.dispatchIn(parent.wf.id, b.id);
+            if (got.length && d?.forEach && d.to.port === port) return got.map((r) => ({ ...r, path: ownList(r.path) }));
             if (got.length) return got;
           }
         }

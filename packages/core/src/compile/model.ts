@@ -336,6 +336,12 @@ export class Model {
 
   /* ──────────────── paths ──────────────── */
 
+  /** Where a step that may ask the person writes its question (decision E3): one file per item when it runs per item, in a copy's own folder in a copy. */
+  questionPath(wf: Slug, step: Slug): string {
+    const p = `.work/runs/{run}/questions/${step}${this.itemized(wf, step) ? '-{item}' : ''}.md`;
+    return this.copyWfs.has(wf) ? inCopyDir(p) : p;
+  }
+
   artifactPath(art: Slug | undefined, wf: Slug, step: Slug): string {
     const itemized = this.itemized(wf, step);
     const def = art ? this.artifacts.get(art) : undefined;

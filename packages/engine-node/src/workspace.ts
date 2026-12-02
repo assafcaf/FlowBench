@@ -204,8 +204,8 @@ export class Workspace {
     return next;
   }
 
-  /** The effects this worker does; a turn, a script and a check belong to the other workers. */
-  perform(e: Exclude<EffectInput, { kind: 'turn' | 'script' | 'check' }>, signal?: AbortSignal): Promise<EffectResult> {
+  /** The effects this worker does; a turn, a script, a check and a delivery belong to the other workers. */
+  perform(e: Exclude<EffectInput, { kind: 'turn' | 'script' | 'check' | 'deliver' }>, signal?: AbortSignal): Promise<EffectResult> {
     switch (e.kind) {
       case 'commit':
         return this.one(async () => {

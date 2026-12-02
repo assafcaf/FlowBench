@@ -14,14 +14,12 @@ import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, t
 import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { TERMINAL, idleScope, type InstState, type RunState, type ScopeState } from './state.js';
-import { STOP_WORDS, asksSomething, expand, lastLines, times } from './text.js';
+import { STOP_WORDS, expand, lastLines, times } from './text.js';
 
 /** Defaults of the run plan's policy: how often a failed output check goes back to the agent (its output as is) before the step halts. */
 export const CHECK_TRIES = 2;
-/** How often an agent may ask the very same question in a row (answered each time) before its step halts. */
-export const SAME_ASKS = 3;
 
-const policy = (s: RunState) => ({ checkTries: s.plan.policy?.checkTries ?? CHECK_TRIES, sameAsks: s.plan.policy?.sameAsks ?? SAME_ASKS });
+const policy = (s: RunState) => ({ checkTries: s.plan.policy?.checkTries ?? CHECK_TRIES });
 
 type Ev = EngineEventBody;
 /** Ids an action names before it is appended: filled with the log position (deterministic on replay). */
@@ -102,6 +100,9 @@ function scope(s: RunState, sc: ScopeState): Ev[] | undefined {
 }
 
 function ready(s: RunState, id: InstanceId, line?: string): Ev {
+  // a step done in the run this one continues is carried, once (a loop that resets it runs it for real)
+  const c = s.continues;
+  if (c?.carry.has(id) && !s.carried.has(id)) return { type: 'InstanceCarried', inst: id, run: c.run, commit: c.commit };
   return { type: 'InstanceReady', inst: id, attempt: (s.attempts.get(id) ?? 0) + 1, ...(line !== undefined ? { line } : {}) };
 }
 
@@ -218,6 +219,9 @@ function brief(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   return expand(p.brief.text, { run: s.runId, ...(sc.copy ? { copy: sc.copy.id } : {}), ...(n !== undefined ? { item: n } : {}), ...(ln !== undefined ? { line: ln } : {}), attempt: st.attempt, params: s.params, keep: new Set(Object.keys(s.secrets)) });
 }
 
+/** Whether an item or copy has begun its work: past waiting to start (`join: first` cancels it; one not begun is skipped). */
+const begun = (it: InstState): boolean => it.status !== 'ready' && it.status !== 'waiting-slot';
+
 /** An item step: its list, then one instance per item, at most `max` at once. */
 function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st: InstState): Ev[] | undefined {
   if (st.effect) return undefined;
@@ -236,16 +240,19 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st
     }
     if (it.status === 'done') done.push(it);
   }
-  // `join: first`: the first done item is enough; what has not started yet is not started
+  // `join: first`: the first done item is enough. What has not started is not started; what has
+  // begun is stopped at once and cancelled (assaf, 2026-12-02); work Retry sends to be done again is done again
   if (plan.first && done.length) {
-    const rest = items.map(({ n }) => instId(sc.id, p.id, n)).filter((x) => {
+    const first = must(done[0], s.runId, `the first done item of ${st.id}`);
+    const why = `${p.name} · ${String(parseInst(first.id).n)} finished first, and the step needs only one.`;
+    const rest: Ev[] = [];
+    for (const { n } of items) {
+      const x = instId(sc.id, p.id, n);
       const it = s.insts.get(x);
-      // work Retry sends to be done again is done again
-      if (s.redo.has(x)) return false;
-      return !it || (!TERMINAL.has(it.status) && !(it.holds && it.status === 'working'));
-    });
-    if (rest.length) return rest.map((inst) => ({ type: 'StepSkipped', inst }));
-    // what is already at work finishes its work
+      if (s.redo.has(x) || (it && TERMINAL.has(it.status))) continue;
+      rest.push(it && begun(it) ? { type: 'Cancelled', inst: x, why } : { type: 'StepSkipped', inst: x });
+    }
+    if (rest.length) return rest;
   }
   for (const { n, line } of items) {
     // each item was made ready above, or skipped by `join: first`
@@ -257,10 +264,7 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st
     const evs = agent(s, sc, p, it, n, line);
     if (evs?.length) return evs;
   }
-  const all = items.every(({ n }) => {
-    const x = s.insts.get(instId(sc.id, p.id, n))?.status;
-    return x === 'done' || x === 'skipped';
-  });
+  const all = items.every(({ n }) => TERMINAL.has(s.insts.get(instId(sc.id, p.id, n))?.status ?? 'pending'));
   if (!all || !done.length) return undefined;
   if (p.worktree) return [effect(st.id, { kind: 'integrate', inst: st.id, branches: done.map((x) => x.branch ?? '') })];
   return [{ type: 'InstanceDone', inst: st.id }];
@@ -297,6 +301,10 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   const who = label(st.id, p.agent);
   const at = { ...(n !== undefined ? { item: n } : {}), attempt: st.attempt };
   const outputs = p.brief.outputs.map((o) => filled(s, sc, o, at));
+  // the file the agent asks through (decision E3): watched like an output, never required
+  const qfile = p.brief.question !== undefined ? filled(s, sc, p.brief.question, at) : undefined;
+  const notes = (p.sends ?? []).map((m) => ({ to: instId(sc.id, m.to), file: filled(s, sc, m.file, at) }));
+  const watched = [...outputs, ...(qfile !== undefined ? [qfile] : []), ...notes.map((m) => m.file)];
   const cwd = st.cwd ? { cwd: st.cwd } : {};
   if (single && st.phase === 'integrate:done' && st.last?.kind === 'integrate') return integrated(s, p, st, st.last);
   // a repository value the brief needs and nobody set: said before any work starts
@@ -306,7 +314,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (p.worktree && !st.cwd) return [effect(st.id, { kind: 'worktree', inst: st.id, attempt: st.attempt })];
   // after the worktree: what a checkout holds is not this try's work
   const baseline = st.baseline;
-  if (!baseline) return [effect(st.id, { kind: 'snapshot', inst: st.id, paths: outputs, ...cwd })];
+  if (!baseline) return [effect(st.id, { kind: 'snapshot', inst: st.id, paths: watched, ...cwd })];
   const lastCheck = st.last?.kind === 'check' && !st.last.passed ? st.last : undefined;
   // a failed check that printed nothing has nothing to tell the agent: the engine adds no words of its own (finding F1)
   if (lastCheck && (st.checkTries > policy(s).checkTries || st.say === undefined)) {
@@ -338,35 +346,49 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
         ...(bound.length ? { bindings: bound } : {}),
         ...(secret.length ? { secrets: secret.map(([param, name]) => ({ param, secret: name })) } : {}),
-        outputs,
+        outputs: watched,
         ...cwd,
       }),
     ];
   }
   if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
   if (t.error) return [{ type: 'Halted', inst: st.id, why: t.error }];
+  // its messages first (ADR-0016): each note it wrote anew goes to its receiver if that one works now
+  const sent = st.sending;
+  if (sent && st.last?.kind === 'deliver') {
+    const r = st.last;
+    return [r.delivered ? { type: 'MessageDelivered', inst: st.id, ...sent } : { type: 'MessageDropped', inst: st.id, ...sent, why: r.why }];
+  }
+  for (const m of notes) {
+    const hash = t.hashes[m.file] ?? null;
+    if (hash === null || hash === (baseline[m.file] ?? null) || st.sent?.has(`${m.to}|${hash}`)) continue;
+    const rx = s.insts.get(m.to);
+    const live = rx?.status === 'working' && rx.effect !== undefined && s.effects.get(rx.effect)?.input.kind === 'turn';
+    if (!live) return [{ type: 'MessageDropped', inst: st.id, to: m.to, file: m.file, hash, why: `${parseInst(m.to).step} was not working when the message was written; a message never starts a step.` }];
+    return [effect(st.id, { kind: 'deliver', inst: st.id, to: m.to, file: m.file, ...cwd })];
+  }
   const last = t.last.trim();
-  const asks = asksSomething(last);
+  // it asks only by writing its question file anew (decision E3): never by how its reply reads.
+  // "Anew" is against what the file held before the step began, and against the question it last
+  // asked, so a file left as it was after an answer, or after a Retry, is not asked again.
+  const qhash = qfile !== undefined ? (t.hashes[qfile] ?? null) : null;
+  const asks = qfile !== undefined && qhash !== null && qhash !== (baseline[qfile] ?? null) && `question:${qhash}` !== st.lastQuestion;
   // a try a loop sent back keeps what it wrote before when it finds nothing to change
   const keep = (s.rerun.has(st.id) || s.rerun.has(instId(sc.id, p.id))) && !asks;
   const missing = outputs.filter((o) => {
     const now = t.hashes[o] ?? null;
     return now === null || (!keep && now === (baseline[o] ?? null));
   });
-  const ask = (question: string, cause: string, why: string): Ev[] => {
-    const same = cause === st.lastCause ? st.sameAsks + 1 : 0;
-    if (same >= policy(s).sameAsks - 1) return [{ type: 'Halted', inst: st.id, why: `${why}; it stops here so it does not go round in circles` }];
-    return [{ type: 'AskedPerson', item: NEW, inst: st.id, kind: 'question', question, answers: [], commentOn: [], show: [], cause }];
-  };
-  if (missing.length) {
-    const names = missing.map((x) => x.split('/').pop() ?? x).join(', ');
-    // the cause is what it left unwritten, however it words its question (assumption E6):
-    // rewording must never start the count again
-    const question = asks ? last : `${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}`;
-    return ask(question, `missing:${missing.join('\0')}`, `${who} ended ${times(policy(s).sameAsks)} without writing ${names}`);
+  if (asks) {
+    // the question is the file it wrote, shown to the person as written (a question asked once is never asked again, so it cannot go round in circles)
+    const cause = `question:${qhash}`;
+    return [{ type: 'AskedPerson', item: NEW, inst: st.id, kind: 'question', question: last || `${who} wrote a question for you in ${qfile}.`, answers: [], commentOn: [], show: [qfile], cause }];
   }
-  // every output is there, but it asks the person something and its step may ask: their answer first
-  if (p.canAsk && asks) return ask(last, last, `${who} asked the same thing ${times(policy(s).sameAsks)}`);
+  if (missing.length) {
+    // it neither wrote its work nor asked: the step halts, and the person's Retry (with a note, in the same session) decides
+    const names = missing.map((x) => x.split('/').pop() ?? x).join(', ');
+    return [{ type: 'Halted', inst: st.id, why: `${who} ended without writing ${names}.${last ? `\n\n${last}` : ''}` }];
+  }
   // the checks that prove the outputs, run where it worked, by the engine
   const ci = st.check ?? 0;
   const c = p.brief.checks[ci];
@@ -484,10 +506,14 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
       if (c.first && anyDone) return [{ type: 'StepSkipped', inst: id }];
       return [ready(s, id, line)];
     }
-    if (TERMINAL.has(m.status) || m.status === 'halted') continue;
-    if (c.first && anyDone && !m.holds) {
-      if (!s.scopes.has(childScope(st.id, n))) return [{ type: 'StepSkipped', inst: id }];
+    if (TERMINAL.has(m.status)) continue;
+    // `join: first`: a copy begun is stopped at once, with all inside it (assaf, 2026-12-02)
+    if (c.first && anyDone && !s.redo.has(id)) {
+      if (!begun(m) && !s.scopes.has(childScope(st.id, n))) return [{ type: 'StepSkipped', inst: id }];
+      const first = must(done()[0], s.runId, `the first done copy of ${st.id}`);
+      return [{ type: 'Cancelled', inst: id, why: `${p.name} · ${String(first.n)} finished first, and the step needs only one.` }];
     }
+    if (m.status === 'halted') continue;
     const pl = place(s, m, st.id, c.max);
     if (pl === null) continue;
     if (pl) return pl;

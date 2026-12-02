@@ -33,30 +33,6 @@ export function expand(t: string, v: Fill): string {
   });
 }
 
-/**
- * Whether a message ends by asking the person something: its last paragraph ends with "?", or it
- * ends with a list of choices under a line that does.
- */
-export function endsWithQuestion(text: string | undefined): boolean {
-  const blocks = (text ?? '').trim().split(/\n\s*\n/).map((b) => b.trim()).filter(Boolean);
-  const last = blocks.at(-1);
-  if (!last) return false;
-  const q = (l: string | undefined) => !!l && /\?$/.test(l.trim().replace(/[*_`)\]"'”’]+$/, ''));
-  const lines = last.split(/\r?\n/);
-  if (q(lines.at(-1))) return true;
-  const isItem = (l: string) => /^\s*([-*•]|\d+[.)]|[A-Za-z][.)])\s+/.test(l);
-  if (lines.every(isItem)) return q(blocks.at(-2)?.split(/\r?\n/).at(-1));
-  const head = lines.findIndex(isItem);
-  return head > 0 && lines.slice(head).every((l) => isItem(l) || /^\s{2,}\S/.test(l)) && q(lines[head - 1]);
-}
-
-/** Whether a turn asks the person something: it ends with a question, or one of its last paragraphs holds one. */
-export function asksSomething(text: string | undefined): boolean {
-  if (endsWithQuestion(text)) return true;
-  const blocks = (text ?? '').trim().split(/\n\s*\n/).slice(-3);
-  return blocks.some((b) => b.split(/\r?\n/).some((l) => /\?[*_`)\]"'”’]*(\s|$)/.test(l.trim())));
-}
-
 /** Why a turn that ended on its own did not end its work (ACP stop reasons other than end_turn). */
 export const STOP_WORDS: Record<string, string> = {
   refusal: 'declined to go on',

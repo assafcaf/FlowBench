@@ -123,6 +123,76 @@
         ]
       }
     },
+    "packages/compiler": {
+      "name": "@flowbench/compiler",
+      "role": "The Compiler service: a workflow document to its run plan and harness, and the plan to dress or undress a repository from a snapshot of it. It keeps nothing and reads no clock: the same request, compiler and kit give the same answer. It calls the compiler core (@flowbench/core) and is reached only through the compiler/1.0 contract; the Registry reaches it through its Definitions port.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/core",
+          "@flowbench/schema",
+          "zod"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/schema": {
+      "name": "@flowbench/schema",
+      "role": "The workflow file's contract, flowbench.workflow/v1: its TypeScript types, the zod schema that proves a file's shape (rule S0), and the JSON Schema generated from it. Pure: no I/O.",
+      "src": {
+        "packages": [
+          "zod"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:url"
+        ]
+      }
+    },
+    "packages/core": {
+      "name": "@flowbench/core",
+      "role": "The compiler: validates a workflow (the compile rules), compiles it to a harness file tree and a run plan, plans a dress of a repository, and edits and searches workflows. Pure (R7): it reads no clock, file, process or network; the caller passes the kit and the repository snapshot in. Pi's guard (pi-guard/) is a separate program it ships as text.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/schema",
+          "@noble/hashes",
+          "node-diff3",
+          "yaml"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
     "packages/checks": {
       "name": "@flowbench/checks",
       "role": "The tools that check this standard over the whole tree. They read files and write nothing.",

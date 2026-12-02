@@ -1,11 +1,12 @@
 /**
  * The runtime of Pi's guard extension (`.pi/extensions/flowbench-guard.ts`), the same in every
- * harness. It runs inside Pi, not in core: nothing imports this file. It is here so the code is
- * type-checked and linted like any other.
+ * harness. It runs inside Pi, not in core: nothing imports this file, and it is not core's shipped
+ * code (it lives outside `src`). Its own tsconfig type-checks it, and the older lint rules apply:
+ * the emitted text is pinned byte for byte by the harness goldens.
  *
  * emitGuard (pi.ts) writes the extension's own head (imports, the Rule and Hook types, and the
  * harness's RULES and HOOKS), then everything below the GUARD BODY line, byte for byte, from
- * pi-guard.generated.ts. After changing this file, rewrite that one with
+ * src/compile/targets/pi-guard.generated.ts. After changing this file, rewrite that one with
  * `UPDATE_GOLDEN=1 npx vitest run test/compile/targets.test.ts` (in packages/core); the test
  * fails while they differ.
  */

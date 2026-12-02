@@ -5,7 +5,7 @@ The Library keeps the building blocks every project shares: agents, skills, plug
 - **Contract:** `packages/contracts/src/library.ts`.
 - **Service:** `packages/library` (`Library.handle`, `SqliteLibraryStore`, `openLibrary`).
 - **Ports' compiler side:** `packages/core/src/library` (`judgeEntity`, `rankCatalog`).
-- **Decision:** ADR-0014. **Failure modes:** `docs/failure-modes/library.md`. **Assumptions:** L1–L15 in `docs/assumptions.md`.
+- **Decision:** ADR-0015. **Failure modes:** `docs/failure-modes/library.md`. **Assumptions:** L1–L15 in `docs/assumptions.md`.
 
 ## 1. What it keeps, and what it does not
 
@@ -16,7 +16,7 @@ The Library keeps the building blocks every project shares: agents, skills, plug
 | The events of every change, in one stream | Projects, drafts, versions of workflows (the Registry), runs (the engine) |
 | | Anything in a browser (ADR-0008) |
 
-**How a project uses the Library (ADR-0014).** A workflow document carries a copy of each entity it uses in its `library`, exactly as today. So a published workflow version is whole on its own, frozen with the very definitions it ran with, and a later change in the Library never changes a run. The Library is where copies come from (`entity.get`, `entity.version`) and go back to (`entity.create`, `entity.publish`). `entity.match` tells the editor how a copy stands: the version it equals, or that it changed in the project.
+**How a project uses the Library (ADR-0015).** A workflow document carries a copy of each entity it uses in its `library`, exactly as today. So a published workflow version is whole on its own, frozen with the very definitions it ran with, and a later change in the Library never changes a run. The Library is where copies come from (`entity.get`, `entity.version`) and go back to (`entity.create`, `entity.publish`). `entity.match` tells the editor how a copy stands: the version it equals, or that it changed in the project.
 
 **Find replaces the browser's catalog.** `find.workflows` reads the Registry's `catalog.list` (every live project at its newest version) through the Catalog port, so nothing is pushed from a browser and nothing is kept in `.flowbench/catalog.json`.
 

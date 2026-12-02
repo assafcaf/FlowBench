@@ -18,10 +18,10 @@ export const HARNESS_DENY = ['Edit(.flowbench/**)', 'Write(.flowbench/**)'];
 export const MERGE_TRIES = 2;
 
 /** fb.sh state key of a step or loop: `<workflow>.<id>` (slugs never hold a dot). */
-export const keyOf = (wf: Slug, id: Slug) => `${wf}.${id}`;
+export const keyOf = (wf: Slug, id: Slug): string => `${wf}.${id}`;
 
 /** `fb.sh <args>` as a code span, in prose that says once that `fb.sh` is short for `FB`. */
-export const fbc = (args: string) => code(`fb.sh ${args}`);
+export const fbc = (args: string): string => code(`fb.sh ${args}`);
 
 /** The line prose gets for a target param it uses: where to read it, and whether it may be empty. */
 export const paramLine = (p: { name: string; description: string; optional?: boolean }): string =>

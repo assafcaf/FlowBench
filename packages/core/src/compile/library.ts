@@ -4,6 +4,7 @@ import { LineWriter, yamlField } from '../text/index.js';
 import { entryOf } from './files.js';
 import { O, type Model } from './model.js';
 import { scriptFile, shebang } from './paths.js';
+import { must } from '../fault.js';
 
 export function emitRule(m: Model, r: RuleDef): FileEntry {
   const o = (f: string) => O.ent('rule', r.name, f);
@@ -19,7 +20,7 @@ export function emitRule(m: Model, r: RuleDef): FileEntry {
 }
 
 export function emitArtifact(m: Model, a: ArtifactType): FileEntry {
-  const w = new LineWriter().add(m.sub(a.template!), O.ent('artifact', a.name, 'template'));
+  const w = new LineWriter().add(m.sub(must(a.template, 'a.template')), O.ent('artifact', a.name, 'template'));
   return entryOf(`payload/flowbench/artifacts/${a.name}.md`, w);
 }
 

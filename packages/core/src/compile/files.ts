@@ -22,19 +22,19 @@ const unwrap = (v: unknown): unknown => (v instanceof Tagged ? unwrap(v.value) :
  */
 export function writeJson(w: LineWriter, value: unknown, origin: Origin): LineWriter {
   const emit = (v: unknown, o: Origin, ind: string, head: string, tail: string): void => {
-    if (v instanceof Tagged) return emit(v.value, v.origin, ind, head, tail);
+    if (v instanceof Tagged) { emit(v.value, v.origin, ind, head, tail); return; }
     if (Array.isArray(v)) {
       const items = v.filter((x) => unwrap(x) !== undefined);
       if (!items.length) return void w.add(`${ind}${head}[]${tail}`, o);
       w.add(`${ind}${head}[`, o);
-      items.forEach((x, i) => emit(x, o, ind + '  ', '', i < items.length - 1 ? ',' : ''));
+      items.forEach((x, i) => { emit(x, o, ind + '  ', '', i < items.length - 1 ? ',' : ''); });
       return void w.add(`${ind}]${tail}`, o);
     }
     if (v !== null && typeof v === 'object') {
       const entries = Object.entries(v).filter(([, x]) => unwrap(x) !== undefined);
       if (!entries.length) return void w.add(`${ind}${head}{}${tail}`, o);
       w.add(`${ind}${head}{`, o);
-      entries.forEach(([k, x], i) => emit(x, o, ind + '  ', `${JSON.stringify(k)}: `, i < entries.length - 1 ? ',' : ''));
+      entries.forEach(([k, x], i) => { emit(x, o, ind + '  ', `${JSON.stringify(k)}: `, i < entries.length - 1 ? ',' : ''); });
       return void w.add(`${ind}}${tail}`, o);
     }
     w.add(`${ind}${head}${JSON.stringify(v)}${tail}`, o);
@@ -58,7 +58,7 @@ export function entryOf(path: string, w: LineWriter, executable = false): FileEn
   };
 }
 
-export const byPath = (a: { path: string }, b: { path: string }) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+export const byPath = (a: { path: string }, b: { path: string }): number => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
 
 /** FileTree.hash: sha256 over "path\0(755|644)\0sha256\n" for every file, in order. */
 export function treeHash(files: FileEntry[]): string {

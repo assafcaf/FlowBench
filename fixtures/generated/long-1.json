@@ -1,0 +1,2916 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "gen-1",
+    "version": "0.1.0",
+    "description": "Generated from seed 1"
+  },
+  "params": [],
+  "library": {
+    "agents": [
+      {
+        "name": "agent4",
+        "description": "Generated agent agent4",
+        "system": "You are agent4. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent7",
+        "description": "Generated agent agent7",
+        "system": "You are agent7. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent10",
+        "description": "Generated agent agent10",
+        "system": "You are agent10. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent13",
+        "description": "Generated agent agent13",
+        "system": "You are agent13. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent16",
+        "description": "Generated agent agent16",
+        "system": "You are agent16. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent19",
+        "description": "Generated agent agent19",
+        "system": "You are agent19. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent22",
+        "description": "Generated agent agent22",
+        "system": "You are agent22. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ],
+        "workspace": "worktree"
+      },
+      {
+        "name": "agent27",
+        "description": "Generated agent agent27",
+        "system": "You are agent27. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent30",
+        "description": "Generated agent agent30",
+        "system": "You are agent30. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent33",
+        "description": "Generated agent agent33",
+        "system": "You are agent33. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent36",
+        "description": "Generated agent agent36",
+        "system": "You are agent36. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent40",
+        "description": "Generated agent agent40",
+        "system": "You are agent40. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent43",
+        "description": "Generated agent agent43",
+        "system": "You are agent43. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent46",
+        "description": "Generated agent agent46",
+        "system": "You are agent46. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent49",
+        "description": "Generated agent agent49",
+        "system": "You are agent49. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent52",
+        "description": "Generated agent agent52",
+        "system": "You are agent52. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent56",
+        "description": "Generated agent agent56",
+        "system": "You are agent56. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent59",
+        "description": "Generated agent agent59",
+        "system": "You are agent59. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent62",
+        "description": "Generated agent agent62",
+        "system": "You are agent62. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent65",
+        "description": "Generated agent agent65",
+        "system": "You are agent65. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent68",
+        "description": "Generated agent agent68",
+        "system": "You are agent68. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent71",
+        "description": "Generated agent agent71",
+        "system": "You are agent71. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent74",
+        "description": "Generated agent agent74",
+        "system": "You are agent74. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent77",
+        "description": "Generated agent agent77",
+        "system": "You are agent77. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent80",
+        "description": "Generated agent agent80",
+        "system": "You are agent80. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent83",
+        "description": "Generated agent agent83",
+        "system": "You are agent83. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent86",
+        "description": "Generated agent agent86",
+        "system": "You are agent86. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent89",
+        "description": "Generated agent agent89",
+        "system": "You are agent89. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent92",
+        "description": "Generated agent agent92",
+        "system": "You are agent92. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent95",
+        "description": "Generated agent agent95",
+        "system": "You are agent95. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent99",
+        "description": "Generated agent agent99",
+        "system": "You are agent99. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent102",
+        "description": "Generated agent agent102",
+        "system": "You are agent102. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent105",
+        "description": "Generated agent agent105",
+        "system": "You are agent105. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent108",
+        "description": "Generated agent agent108",
+        "system": "You are agent108. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent111",
+        "description": "Generated agent agent111",
+        "system": "You are agent111. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent114",
+        "description": "Generated agent agent114",
+        "system": "You are agent114. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent117",
+        "description": "Generated agent agent117",
+        "system": "You are agent117. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent120",
+        "description": "Generated agent agent120",
+        "system": "You are agent120. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent123",
+        "description": "Generated agent agent123",
+        "system": "You are agent123. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent126",
+        "description": "Generated agent agent126",
+        "system": "You are agent126. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent129",
+        "description": "Generated agent agent129",
+        "system": "You are agent129. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ],
+        "workspace": "worktree"
+      },
+      {
+        "name": "agent132",
+        "description": "Generated agent agent132",
+        "system": "You are agent132. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ],
+        "workspace": "worktree"
+      },
+      {
+        "name": "agent135",
+        "description": "Generated agent agent135",
+        "system": "You are agent135. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent138",
+        "description": "Generated agent agent138",
+        "system": "You are agent138. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent141",
+        "description": "Generated agent agent141",
+        "system": "You are agent141. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent144",
+        "description": "Generated agent agent144",
+        "system": "You are agent144. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent147",
+        "description": "Generated agent agent147",
+        "system": "You are agent147. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent150",
+        "description": "Generated agent agent150",
+        "system": "You are agent150. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent153",
+        "description": "Generated agent agent153",
+        "system": "You are agent153. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent156",
+        "description": "Generated agent agent156",
+        "system": "You are agent156. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent159",
+        "description": "Generated agent agent159",
+        "system": "You are agent159. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent162",
+        "description": "Generated agent agent162",
+        "system": "You are agent162. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      },
+      {
+        "name": "agent165",
+        "description": "Generated agent agent165",
+        "system": "You are agent165. Do the task you are given and write its outputs.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write"
+        ]
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "report",
+        "description": "Why a check failed",
+        "format": "markdown",
+        "path": ".work/runs/{run}/reports/{step}-{attempt}.md"
+      },
+      {
+        "name": "art1",
+        "description": "Artifact art1",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art1/{step}.md"
+      },
+      {
+        "name": "art2",
+        "description": "Artifact art2",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art2/{step}.md"
+      },
+      {
+        "name": "art5",
+        "description": "Artifact art5",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art5/{step}.md"
+      },
+      {
+        "name": "art8",
+        "description": "Artifact art8",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art8/{step}.md"
+      },
+      {
+        "name": "art11",
+        "description": "Artifact art11",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art11/{step}.md"
+      },
+      {
+        "name": "art14",
+        "description": "Artifact art14",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art14/{step}.md"
+      },
+      {
+        "name": "art17",
+        "description": "Artifact art17",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art17/{step}.md"
+      },
+      {
+        "name": "art20",
+        "description": "Artifact art20",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art20/{step}.md"
+      },
+      {
+        "name": "art23",
+        "description": "Artifact art23",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art23/{step}.md"
+      },
+      {
+        "name": "art25",
+        "description": "Artifact art25",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art25/{step}.md"
+      },
+      {
+        "name": "art28",
+        "description": "Artifact art28",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art28/{step}.md"
+      },
+      {
+        "name": "art31",
+        "description": "Artifact art31",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art31/{step}.md"
+      },
+      {
+        "name": "art34",
+        "description": "Artifact art34",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art34/{step}.md"
+      },
+      {
+        "name": "art38",
+        "description": "Artifact art38",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art38/{step}.md"
+      },
+      {
+        "name": "art41",
+        "description": "Artifact art41",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art41/{step}.md"
+      },
+      {
+        "name": "art44",
+        "description": "Artifact art44",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art44/{step}.md"
+      },
+      {
+        "name": "art47",
+        "description": "Artifact art47",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art47/{step}.md"
+      },
+      {
+        "name": "art50",
+        "description": "Artifact art50",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art50/{step}.md"
+      },
+      {
+        "name": "art54",
+        "description": "Artifact art54",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art54/{step}.md"
+      },
+      {
+        "name": "art57",
+        "description": "Artifact art57",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art57/{step}.md"
+      },
+      {
+        "name": "art60",
+        "description": "Artifact art60",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art60/{step}.md"
+      },
+      {
+        "name": "art63",
+        "description": "Artifact art63",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art63/{step}.md"
+      },
+      {
+        "name": "art66",
+        "description": "Artifact art66",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art66/{step}.md"
+      },
+      {
+        "name": "art69",
+        "description": "Artifact art69",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art69/{step}.md"
+      },
+      {
+        "name": "art72",
+        "description": "Artifact art72",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art72/{step}.md"
+      },
+      {
+        "name": "art75",
+        "description": "Artifact art75",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art75/{step}.md"
+      },
+      {
+        "name": "art78",
+        "description": "Artifact art78",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art78/{step}.md"
+      },
+      {
+        "name": "art81",
+        "description": "Artifact art81",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art81/{step}.md"
+      },
+      {
+        "name": "art84",
+        "description": "Artifact art84",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art84/{step}.md"
+      },
+      {
+        "name": "art87",
+        "description": "Artifact art87",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art87/{step}.md"
+      },
+      {
+        "name": "art90",
+        "description": "Artifact art90",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art90/{step}.md"
+      },
+      {
+        "name": "art93",
+        "description": "Artifact art93",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art93/{step}.md"
+      },
+      {
+        "name": "art97",
+        "description": "Artifact art97",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art97/{step}.md"
+      },
+      {
+        "name": "art100",
+        "description": "Artifact art100",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art100/{step}.md"
+      },
+      {
+        "name": "art103",
+        "description": "Artifact art103",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art103/{step}.md"
+      },
+      {
+        "name": "art106",
+        "description": "Artifact art106",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art106/{step}.md"
+      },
+      {
+        "name": "art109",
+        "description": "Artifact art109",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art109/{step}.md"
+      },
+      {
+        "name": "art112",
+        "description": "Artifact art112",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art112/{step}.md"
+      },
+      {
+        "name": "art115",
+        "description": "Artifact art115",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art115/{step}.md"
+      },
+      {
+        "name": "art118",
+        "description": "Artifact art118",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art118/{step}.md"
+      },
+      {
+        "name": "art121",
+        "description": "Artifact art121",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art121/{step}.md"
+      },
+      {
+        "name": "art124",
+        "description": "Artifact art124",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art124/{step}.md"
+      },
+      {
+        "name": "art127",
+        "description": "Artifact art127",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art127/{step}.md"
+      },
+      {
+        "name": "art130",
+        "description": "Artifact art130",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art130/{step}.md"
+      },
+      {
+        "name": "art133",
+        "description": "Artifact art133",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art133/{step}.md"
+      },
+      {
+        "name": "art136",
+        "description": "Artifact art136",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art136/{step}.md"
+      },
+      {
+        "name": "art139",
+        "description": "Artifact art139",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art139/{step}.md"
+      },
+      {
+        "name": "art142",
+        "description": "Artifact art142",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art142/{step}.md"
+      },
+      {
+        "name": "art145",
+        "description": "Artifact art145",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art145/{step}.md"
+      },
+      {
+        "name": "art148",
+        "description": "Artifact art148",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art148/{step}.md"
+      },
+      {
+        "name": "art151",
+        "description": "Artifact art151",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art151/{step}.md"
+      },
+      {
+        "name": "art154",
+        "description": "Artifact art154",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art154/{step}.md"
+      },
+      {
+        "name": "art157",
+        "description": "Artifact art157",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art157/{step}.md"
+      },
+      {
+        "name": "art160",
+        "description": "Artifact art160",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art160/{step}.md"
+      },
+      {
+        "name": "art163",
+        "description": "Artifact art163",
+        "format": "markdown",
+        "path": ".work/runs/{run}/art163/{step}.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "gen-check",
+        "description": "Passes when its input exists",
+        "runtime": "bash",
+        "body": "set -eu\ntest -e \"${1:?input}\" || { mkdir -p \"$(dirname \"${2:?report}\")\"; echo \"missing $1\" > \"$2\"; exit 1; }\n"
+      },
+      {
+        "name": "gen-script",
+        "description": "Copies its input to its output",
+        "runtime": "bash",
+        "body": "set -eu\nmkdir -p \"$(dirname \"${2:?out}\")\"\ncp \"${1:?in}\" \"$2\"\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Generated",
+      "description": "Generated workflow main",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "go",
+          "outputs": [
+            {
+              "name": "art1",
+              "artifact": "art1"
+            }
+          ]
+        },
+        {
+          "id": "a3",
+          "kind": "agent",
+          "name": "Agent a3",
+          "agent": "agent4",
+          "task": "Read art1 and write art2.",
+          "inputs": [
+            {
+              "name": "art1",
+              "artifact": "art1"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art2",
+              "artifact": "art2"
+            }
+          ]
+        },
+        {
+          "id": "a6",
+          "kind": "agent",
+          "name": "Agent a6",
+          "agent": "agent7",
+          "task": "Read art2 and write art5.",
+          "inputs": [
+            {
+              "name": "art2",
+              "artifact": "art2"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art5",
+              "artifact": "art5"
+            }
+          ]
+        },
+        {
+          "id": "a9",
+          "kind": "agent",
+          "name": "Agent a9",
+          "agent": "agent10",
+          "task": "Read art2 and write art8.",
+          "inputs": [
+            {
+              "name": "art2",
+              "artifact": "art2"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art8",
+              "artifact": "art8"
+            }
+          ]
+        },
+        {
+          "id": "j12",
+          "kind": "agent",
+          "name": "Join j12",
+          "agent": "agent13",
+          "task": "Join art5 and art8 into art11.",
+          "inputs": [
+            {
+              "name": "art5",
+              "artifact": "art5"
+            },
+            {
+              "name": "art8",
+              "artifact": "art8"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art11",
+              "artifact": "art11"
+            }
+          ]
+        },
+        {
+          "id": "a15",
+          "kind": "agent",
+          "name": "Agent a15",
+          "agent": "agent16",
+          "task": "Read art11 and write art14.",
+          "inputs": [
+            {
+              "name": "art11",
+              "artifact": "art11"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art14",
+              "artifact": "art14"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "a18",
+          "kind": "agent",
+          "name": "Agent a18",
+          "agent": "agent19",
+          "task": "Read art14 and write art17.",
+          "inputs": [
+            {
+              "name": "art14",
+              "artifact": "art14"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art17",
+              "artifact": "art17"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "a21",
+          "kind": "agent",
+          "name": "Agent a21",
+          "agent": "agent22",
+          "task": "Read art17 and write art20.",
+          "inputs": [
+            {
+              "name": "art17",
+              "artifact": "art17"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art20",
+              "artifact": "art20"
+            }
+          ]
+        },
+        {
+          "id": "s24",
+          "kind": "script",
+          "name": "Script s24",
+          "script": "gen-script",
+          "args": [
+            "{{in.art20}}",
+            "{{out.art23}}"
+          ],
+          "inputs": [
+            {
+              "name": "art20",
+              "artifact": "art20"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art23",
+              "artifact": "art23"
+            }
+          ]
+        },
+        {
+          "id": "a26",
+          "kind": "agent",
+          "name": "Agent a26",
+          "agent": "agent27",
+          "task": "Read art23 and write art25.",
+          "inputs": [
+            {
+              "name": "art23",
+              "artifact": "art23"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art25",
+              "artifact": "art25"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "a29",
+          "kind": "agent",
+          "name": "Agent a29",
+          "agent": "agent30",
+          "task": "Read art25 and write art28.",
+          "inputs": [
+            {
+              "name": "art25",
+              "artifact": "art25"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art28",
+              "artifact": "art28"
+            }
+          ]
+        },
+        {
+          "id": "a32",
+          "kind": "agent",
+          "name": "Agent a32",
+          "agent": "agent33",
+          "task": "Read art28 and write art31.",
+          "inputs": [
+            {
+              "name": "art28",
+              "artifact": "art28"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art31",
+              "artifact": "art31"
+            }
+          ]
+        },
+        {
+          "id": "a35",
+          "kind": "agent",
+          "name": "Agent a35",
+          "agent": "agent36",
+          "task": "Read art31 and write art34.",
+          "inputs": [
+            {
+              "name": "art31",
+              "artifact": "art31"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art34",
+              "artifact": "art34"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "k37",
+          "kind": "check",
+          "name": "Check k37",
+          "script": "gen-check",
+          "args": [
+            "{{in.in}}",
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "a39",
+          "kind": "agent",
+          "name": "Agent a39",
+          "agent": "agent40",
+          "task": "Read art34 and write art38.",
+          "inputs": [
+            {
+              "name": "art34",
+              "artifact": "art34"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art38",
+              "artifact": "art38"
+            }
+          ]
+        },
+        {
+          "id": "a42",
+          "kind": "agent",
+          "name": "Agent a42",
+          "agent": "agent43",
+          "task": "Read art38 and write art41.",
+          "inputs": [
+            {
+              "name": "art38",
+              "artifact": "art38"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art41",
+              "artifact": "art41"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "a45",
+          "kind": "agent",
+          "name": "Agent a45",
+          "agent": "agent46",
+          "task": "Read art41 and write art44.",
+          "inputs": [
+            {
+              "name": "art41",
+              "artifact": "art41"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art44",
+              "artifact": "art44"
+            }
+          ]
+        },
+        {
+          "id": "a48",
+          "kind": "agent",
+          "name": "Agent a48",
+          "agent": "agent49",
+          "task": "Read art44 and write art47.",
+          "inputs": [
+            {
+              "name": "art44",
+              "artifact": "art44"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art47",
+              "artifact": "art47"
+            }
+          ]
+        },
+        {
+          "id": "a51",
+          "kind": "agent",
+          "name": "Agent a51",
+          "agent": "agent52",
+          "task": "Read art47 and write art50.",
+          "inputs": [
+            {
+              "name": "art47",
+              "artifact": "art47"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art50",
+              "artifact": "art50"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "g53",
+          "kind": "gate",
+          "name": "Gate g53",
+          "question": "Keep art50?",
+          "decisions": [
+            "approve",
+            "reject"
+          ],
+          "inputs": [
+            {
+              "name": "art50",
+              "artifact": "art50"
+            }
+          ]
+        },
+        {
+          "id": "a55",
+          "kind": "agent",
+          "name": "Agent a55",
+          "agent": "agent56",
+          "task": "Read art50 and write art54.",
+          "inputs": [
+            {
+              "name": "art50",
+              "artifact": "art50"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art54",
+              "artifact": "art54"
+            }
+          ]
+        },
+        {
+          "id": "a58",
+          "kind": "agent",
+          "name": "Agent a58",
+          "agent": "agent59",
+          "task": "Read art54 and write art57.",
+          "inputs": [
+            {
+              "name": "art54",
+              "artifact": "art54"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art57",
+              "artifact": "art57"
+            }
+          ]
+        },
+        {
+          "id": "a61",
+          "kind": "agent",
+          "name": "Agent a61",
+          "agent": "agent62",
+          "task": "Read art54 and write art60.",
+          "inputs": [
+            {
+              "name": "art54",
+              "artifact": "art54"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art60",
+              "artifact": "art60"
+            }
+          ]
+        },
+        {
+          "id": "j64",
+          "kind": "agent",
+          "name": "Join j64",
+          "agent": "agent65",
+          "task": "Join art57 and art60 into art63.",
+          "inputs": [
+            {
+              "name": "art57",
+              "artifact": "art57"
+            },
+            {
+              "name": "art60",
+              "artifact": "art60"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art63",
+              "artifact": "art63"
+            }
+          ]
+        },
+        {
+          "id": "a67",
+          "kind": "agent",
+          "name": "Agent a67",
+          "agent": "agent68",
+          "task": "Read art63 and write art66.",
+          "inputs": [
+            {
+              "name": "art63",
+              "artifact": "art63"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art66",
+              "artifact": "art66"
+            }
+          ]
+        },
+        {
+          "id": "a70",
+          "kind": "agent",
+          "name": "Agent a70",
+          "agent": "agent71",
+          "task": "Read art63 and write art69.",
+          "inputs": [
+            {
+              "name": "art63",
+              "artifact": "art63"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art69",
+              "artifact": "art69"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "j73",
+          "kind": "agent",
+          "name": "Join j73",
+          "agent": "agent74",
+          "task": "Join art66 and art69 into art72.",
+          "inputs": [
+            {
+              "name": "art66",
+              "artifact": "art66"
+            },
+            {
+              "name": "art69",
+              "artifact": "art69"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art72",
+              "artifact": "art72"
+            }
+          ]
+        },
+        {
+          "id": "a76",
+          "kind": "agent",
+          "name": "Agent a76",
+          "agent": "agent77",
+          "task": "Read art72 and write art75.",
+          "inputs": [
+            {
+              "name": "art72",
+              "artifact": "art72"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art75",
+              "artifact": "art75"
+            }
+          ]
+        },
+        {
+          "id": "a79",
+          "kind": "agent",
+          "name": "Agent a79",
+          "agent": "agent80",
+          "task": "Read art75 and write art78.",
+          "inputs": [
+            {
+              "name": "art75",
+              "artifact": "art75"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art78",
+              "artifact": "art78"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "a82",
+          "kind": "agent",
+          "name": "Agent a82",
+          "agent": "agent83",
+          "task": "Read art75 and write art81.",
+          "inputs": [
+            {
+              "name": "art75",
+              "artifact": "art75"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art81",
+              "artifact": "art81"
+            }
+          ]
+        },
+        {
+          "id": "j85",
+          "kind": "agent",
+          "name": "Join j85",
+          "agent": "agent86",
+          "task": "Join art78 and art81 into art84.",
+          "inputs": [
+            {
+              "name": "art78",
+              "artifact": "art78"
+            },
+            {
+              "name": "art81",
+              "artifact": "art81"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art84",
+              "artifact": "art84"
+            }
+          ]
+        },
+        {
+          "id": "a88",
+          "kind": "agent",
+          "name": "Agent a88",
+          "agent": "agent89",
+          "task": "Read art84 and write art87.",
+          "inputs": [
+            {
+              "name": "art84",
+              "artifact": "art84"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art87",
+              "artifact": "art87"
+            }
+          ]
+        },
+        {
+          "id": "a91",
+          "kind": "agent",
+          "name": "Agent a91",
+          "agent": "agent92",
+          "task": "Read art84 and write art90.",
+          "inputs": [
+            {
+              "name": "art84",
+              "artifact": "art84"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art90",
+              "artifact": "art90"
+            }
+          ]
+        },
+        {
+          "id": "j94",
+          "kind": "agent",
+          "name": "Join j94",
+          "agent": "agent95",
+          "task": "Join art87 and art90 into art93.",
+          "inputs": [
+            {
+              "name": "art87",
+              "artifact": "art87"
+            },
+            {
+              "name": "art90",
+              "artifact": "art90"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art93",
+              "artifact": "art93"
+            }
+          ]
+        },
+        {
+          "id": "g96",
+          "kind": "gate",
+          "name": "Gate g96",
+          "question": "Keep art93?",
+          "decisions": [
+            "approve",
+            "reject"
+          ],
+          "inputs": [
+            {
+              "name": "art93",
+              "artifact": "art93"
+            }
+          ]
+        },
+        {
+          "id": "a98",
+          "kind": "agent",
+          "name": "Agent a98",
+          "agent": "agent99",
+          "task": "Read art93 and write art97.",
+          "inputs": [
+            {
+              "name": "art93",
+              "artifact": "art93"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art97",
+              "artifact": "art97"
+            }
+          ]
+        },
+        {
+          "id": "a101",
+          "kind": "agent",
+          "name": "Agent a101",
+          "agent": "agent102",
+          "task": "Read art97 and write art100.",
+          "inputs": [
+            {
+              "name": "art97",
+              "artifact": "art97"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art100",
+              "artifact": "art100"
+            }
+          ]
+        },
+        {
+          "id": "a104",
+          "kind": "agent",
+          "name": "Agent a104",
+          "agent": "agent105",
+          "task": "Read art100 and write art103.",
+          "inputs": [
+            {
+              "name": "art100",
+              "artifact": "art100"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art103",
+              "artifact": "art103"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "a107",
+          "kind": "agent",
+          "name": "Agent a107",
+          "agent": "agent108",
+          "task": "Read art100 and write art106.",
+          "inputs": [
+            {
+              "name": "art100",
+              "artifact": "art100"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art106",
+              "artifact": "art106"
+            }
+          ]
+        },
+        {
+          "id": "j110",
+          "kind": "agent",
+          "name": "Join j110",
+          "agent": "agent111",
+          "task": "Join art103 and art106 into art109.",
+          "inputs": [
+            {
+              "name": "art103",
+              "artifact": "art103"
+            },
+            {
+              "name": "art106",
+              "artifact": "art106"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art109",
+              "artifact": "art109"
+            }
+          ]
+        },
+        {
+          "id": "a113",
+          "kind": "agent",
+          "name": "Agent a113",
+          "agent": "agent114",
+          "task": "Read art109 and write art112.",
+          "inputs": [
+            {
+              "name": "art109",
+              "artifact": "art109"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art112",
+              "artifact": "art112"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "a116",
+          "kind": "agent",
+          "name": "Agent a116",
+          "agent": "agent117",
+          "task": "Read art112 and write art115.",
+          "inputs": [
+            {
+              "name": "art112",
+              "artifact": "art112"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art115",
+              "artifact": "art115"
+            }
+          ]
+        },
+        {
+          "id": "a119",
+          "kind": "agent",
+          "name": "Agent a119",
+          "agent": "agent120",
+          "task": "Read art115 and write art118.",
+          "inputs": [
+            {
+              "name": "art115",
+              "artifact": "art115"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art118",
+              "artifact": "art118"
+            }
+          ]
+        },
+        {
+          "id": "a122",
+          "kind": "agent",
+          "name": "Agent a122",
+          "agent": "agent123",
+          "task": "Read art118 and write art121.",
+          "inputs": [
+            {
+              "name": "art118",
+              "artifact": "art118"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art121",
+              "artifact": "art121"
+            }
+          ]
+        },
+        {
+          "id": "a125",
+          "kind": "agent",
+          "name": "Agent a125",
+          "agent": "agent126",
+          "task": "Read art121 and write art124.",
+          "inputs": [
+            {
+              "name": "art121",
+              "artifact": "art121"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art124",
+              "artifact": "art124"
+            }
+          ]
+        },
+        {
+          "id": "a128",
+          "kind": "agent",
+          "name": "Agent a128",
+          "agent": "agent129",
+          "task": "Read art121 and write art127.",
+          "inputs": [
+            {
+              "name": "art121",
+              "artifact": "art121"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art127",
+              "artifact": "art127"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "j131",
+          "kind": "agent",
+          "name": "Join j131",
+          "agent": "agent132",
+          "task": "Join art124 and art127 into art130.",
+          "inputs": [
+            {
+              "name": "art124",
+              "artifact": "art124"
+            },
+            {
+              "name": "art127",
+              "artifact": "art127"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art130",
+              "artifact": "art130"
+            }
+          ]
+        },
+        {
+          "id": "a134",
+          "kind": "agent",
+          "name": "Agent a134",
+          "agent": "agent135",
+          "task": "Read art130 and write art133.",
+          "inputs": [
+            {
+              "name": "art130",
+              "artifact": "art130"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art133",
+              "artifact": "art133"
+            }
+          ]
+        },
+        {
+          "id": "a137",
+          "kind": "agent",
+          "name": "Agent a137",
+          "agent": "agent138",
+          "task": "Read art130 and write art136.",
+          "inputs": [
+            {
+              "name": "art130",
+              "artifact": "art130"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art136",
+              "artifact": "art136"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "j140",
+          "kind": "agent",
+          "name": "Join j140",
+          "agent": "agent141",
+          "task": "Join art133 and art136 into art139.",
+          "inputs": [
+            {
+              "name": "art133",
+              "artifact": "art133"
+            },
+            {
+              "name": "art136",
+              "artifact": "art136"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art139",
+              "artifact": "art139"
+            }
+          ]
+        },
+        {
+          "id": "a143",
+          "kind": "agent",
+          "name": "Agent a143",
+          "agent": "agent144",
+          "task": "Read art139 and write art142.",
+          "inputs": [
+            {
+              "name": "art139",
+              "artifact": "art139"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art142",
+              "artifact": "art142"
+            }
+          ]
+        },
+        {
+          "id": "a146",
+          "kind": "agent",
+          "name": "Agent a146",
+          "agent": "agent147",
+          "task": "Read art139 and write art145.",
+          "inputs": [
+            {
+              "name": "art139",
+              "artifact": "art139"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art145",
+              "artifact": "art145"
+            }
+          ],
+          "canAskHuman": true
+        },
+        {
+          "id": "j149",
+          "kind": "agent",
+          "name": "Join j149",
+          "agent": "agent150",
+          "task": "Join art142 and art145 into art148.",
+          "inputs": [
+            {
+              "name": "art142",
+              "artifact": "art142"
+            },
+            {
+              "name": "art145",
+              "artifact": "art145"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art148",
+              "artifact": "art148"
+            }
+          ]
+        },
+        {
+          "id": "a152",
+          "kind": "agent",
+          "name": "Agent a152",
+          "agent": "agent153",
+          "task": "Read art148 and write art151.",
+          "inputs": [
+            {
+              "name": "art148",
+              "artifact": "art148"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art151",
+              "artifact": "art151"
+            }
+          ]
+        },
+        {
+          "id": "a155",
+          "kind": "agent",
+          "name": "Agent a155",
+          "agent": "agent156",
+          "task": "Read art151 and write art154.",
+          "inputs": [
+            {
+              "name": "art151",
+              "artifact": "art151"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art154",
+              "artifact": "art154"
+            }
+          ]
+        },
+        {
+          "id": "a158",
+          "kind": "agent",
+          "name": "Agent a158",
+          "agent": "agent159",
+          "task": "Read art151 and write art157.",
+          "inputs": [
+            {
+              "name": "art151",
+              "artifact": "art151"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art157",
+              "artifact": "art157"
+            }
+          ]
+        },
+        {
+          "id": "j161",
+          "kind": "agent",
+          "name": "Join j161",
+          "agent": "agent162",
+          "task": "Join art154 and art157 into art160.",
+          "inputs": [
+            {
+              "name": "art154",
+              "artifact": "art154"
+            },
+            {
+              "name": "art157",
+              "artifact": "art157"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art160",
+              "artifact": "art160"
+            }
+          ]
+        },
+        {
+          "id": "a164",
+          "kind": "agent",
+          "name": "Agent a164",
+          "agent": "agent165",
+          "task": "Read art160 and write art163.",
+          "inputs": [
+            {
+              "name": "art160",
+              "artifact": "art160"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "art163",
+              "artifact": "art163"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "art163",
+              "artifact": "art163"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "art1"
+          },
+          "to": {
+            "step": "a3",
+            "port": "art1"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "a3",
+            "port": "art2"
+          },
+          "to": {
+            "step": "a6",
+            "port": "art2"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "a3",
+            "port": "art2"
+          },
+          "to": {
+            "step": "a9",
+            "port": "art2"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "a6",
+            "port": "art5"
+          },
+          "to": {
+            "step": "j12",
+            "port": "art5"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "a9",
+            "port": "art8"
+          },
+          "to": {
+            "step": "j12",
+            "port": "art8"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "handoff",
+          "from": {
+            "step": "j12",
+            "port": "art11"
+          },
+          "to": {
+            "step": "a15",
+            "port": "art11"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "a15",
+            "port": "art14"
+          },
+          "to": {
+            "step": "a18",
+            "port": "art14"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "handoff",
+          "from": {
+            "step": "a18",
+            "port": "art17"
+          },
+          "to": {
+            "step": "a21",
+            "port": "art17"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "handoff",
+          "from": {
+            "step": "a21",
+            "port": "art20"
+          },
+          "to": {
+            "step": "s24",
+            "port": "art20"
+          }
+        },
+        {
+          "id": "c10",
+          "kind": "handoff",
+          "from": {
+            "step": "s24",
+            "port": "art23"
+          },
+          "to": {
+            "step": "a26",
+            "port": "art23"
+          }
+        },
+        {
+          "id": "c11",
+          "kind": "handoff",
+          "from": {
+            "step": "a26",
+            "port": "art25"
+          },
+          "to": {
+            "step": "a29",
+            "port": "art25"
+          }
+        },
+        {
+          "id": "c12",
+          "kind": "handoff",
+          "from": {
+            "step": "a29",
+            "port": "art28"
+          },
+          "to": {
+            "step": "a32",
+            "port": "art28"
+          }
+        },
+        {
+          "id": "c13",
+          "kind": "handoff",
+          "from": {
+            "step": "a32",
+            "port": "art31"
+          },
+          "to": {
+            "step": "a35",
+            "port": "art31"
+          }
+        },
+        {
+          "id": "c14",
+          "kind": "handoff",
+          "from": {
+            "step": "a35",
+            "port": "art34"
+          },
+          "to": {
+            "step": "k37",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c15",
+          "kind": "loop",
+          "from": {
+            "step": "k37",
+            "port": "fail"
+          },
+          "to": {
+            "step": "a35",
+            "port": "art31"
+          },
+          "maxAttempts": 3
+        },
+        {
+          "id": "c16",
+          "kind": "handoff",
+          "from": {
+            "step": "k37",
+            "port": "pass"
+          },
+          "to": {
+            "step": "a39",
+            "port": "art34"
+          }
+        },
+        {
+          "id": "c17",
+          "kind": "handoff",
+          "from": {
+            "step": "a39",
+            "port": "art38"
+          },
+          "to": {
+            "step": "a42",
+            "port": "art38"
+          }
+        },
+        {
+          "id": "c18",
+          "kind": "handoff",
+          "from": {
+            "step": "a42",
+            "port": "art41"
+          },
+          "to": {
+            "step": "a45",
+            "port": "art41"
+          }
+        },
+        {
+          "id": "c19",
+          "kind": "handoff",
+          "from": {
+            "step": "a45",
+            "port": "art44"
+          },
+          "to": {
+            "step": "a48",
+            "port": "art44"
+          }
+        },
+        {
+          "id": "c20",
+          "kind": "handoff",
+          "from": {
+            "step": "a48",
+            "port": "art47"
+          },
+          "to": {
+            "step": "a51",
+            "port": "art47"
+          }
+        },
+        {
+          "id": "c21",
+          "kind": "handoff",
+          "from": {
+            "step": "a51",
+            "port": "art50"
+          },
+          "to": {
+            "step": "g53",
+            "port": "art50"
+          }
+        },
+        {
+          "id": "c22",
+          "kind": "loop",
+          "from": {
+            "step": "g53",
+            "port": "reject"
+          },
+          "to": {
+            "step": "a45",
+            "port": "art41"
+          },
+          "maxAttempts": 1
+        },
+        {
+          "id": "c23",
+          "kind": "handoff",
+          "from": {
+            "step": "g53",
+            "port": "approve"
+          },
+          "to": {
+            "step": "a55",
+            "port": "art50"
+          }
+        },
+        {
+          "id": "c24",
+          "kind": "handoff",
+          "from": {
+            "step": "a55",
+            "port": "art54"
+          },
+          "to": {
+            "step": "a58",
+            "port": "art54"
+          }
+        },
+        {
+          "id": "c25",
+          "kind": "handoff",
+          "from": {
+            "step": "a55",
+            "port": "art54"
+          },
+          "to": {
+            "step": "a61",
+            "port": "art54"
+          }
+        },
+        {
+          "id": "c26",
+          "kind": "handoff",
+          "from": {
+            "step": "a58",
+            "port": "art57"
+          },
+          "to": {
+            "step": "j64",
+            "port": "art57"
+          }
+        },
+        {
+          "id": "c27",
+          "kind": "handoff",
+          "from": {
+            "step": "a61",
+            "port": "art60"
+          },
+          "to": {
+            "step": "j64",
+            "port": "art60"
+          }
+        },
+        {
+          "id": "c28",
+          "kind": "handoff",
+          "from": {
+            "step": "j64",
+            "port": "art63"
+          },
+          "to": {
+            "step": "a67",
+            "port": "art63"
+          }
+        },
+        {
+          "id": "c29",
+          "kind": "handoff",
+          "from": {
+            "step": "j64",
+            "port": "art63"
+          },
+          "to": {
+            "step": "a70",
+            "port": "art63"
+          }
+        },
+        {
+          "id": "c30",
+          "kind": "handoff",
+          "from": {
+            "step": "a67",
+            "port": "art66"
+          },
+          "to": {
+            "step": "j73",
+            "port": "art66"
+          }
+        },
+        {
+          "id": "c31",
+          "kind": "handoff",
+          "from": {
+            "step": "a70",
+            "port": "art69"
+          },
+          "to": {
+            "step": "j73",
+            "port": "art69"
+          }
+        },
+        {
+          "id": "c32",
+          "kind": "handoff",
+          "from": {
+            "step": "j73",
+            "port": "art72"
+          },
+          "to": {
+            "step": "a76",
+            "port": "art72"
+          }
+        },
+        {
+          "id": "c33",
+          "kind": "handoff",
+          "from": {
+            "step": "a76",
+            "port": "art75"
+          },
+          "to": {
+            "step": "a79",
+            "port": "art75"
+          }
+        },
+        {
+          "id": "c34",
+          "kind": "handoff",
+          "from": {
+            "step": "a76",
+            "port": "art75"
+          },
+          "to": {
+            "step": "a82",
+            "port": "art75"
+          }
+        },
+        {
+          "id": "c35",
+          "kind": "handoff",
+          "from": {
+            "step": "a79",
+            "port": "art78"
+          },
+          "to": {
+            "step": "j85",
+            "port": "art78"
+          }
+        },
+        {
+          "id": "c36",
+          "kind": "handoff",
+          "from": {
+            "step": "a82",
+            "port": "art81"
+          },
+          "to": {
+            "step": "j85",
+            "port": "art81"
+          }
+        },
+        {
+          "id": "c37",
+          "kind": "handoff",
+          "from": {
+            "step": "j85",
+            "port": "art84"
+          },
+          "to": {
+            "step": "a88",
+            "port": "art84"
+          }
+        },
+        {
+          "id": "c38",
+          "kind": "handoff",
+          "from": {
+            "step": "j85",
+            "port": "art84"
+          },
+          "to": {
+            "step": "a91",
+            "port": "art84"
+          }
+        },
+        {
+          "id": "c39",
+          "kind": "handoff",
+          "from": {
+            "step": "a88",
+            "port": "art87"
+          },
+          "to": {
+            "step": "j94",
+            "port": "art87"
+          }
+        },
+        {
+          "id": "c40",
+          "kind": "handoff",
+          "from": {
+            "step": "a91",
+            "port": "art90"
+          },
+          "to": {
+            "step": "j94",
+            "port": "art90"
+          }
+        },
+        {
+          "id": "c41",
+          "kind": "handoff",
+          "from": {
+            "step": "j94",
+            "port": "art93"
+          },
+          "to": {
+            "step": "g96",
+            "port": "art93"
+          }
+        },
+        {
+          "id": "c42",
+          "kind": "loop",
+          "from": {
+            "step": "g96",
+            "port": "reject"
+          },
+          "to": {
+            "step": "a51",
+            "port": "art47"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c43",
+          "kind": "handoff",
+          "from": {
+            "step": "g96",
+            "port": "approve"
+          },
+          "to": {
+            "step": "a98",
+            "port": "art93"
+          }
+        },
+        {
+          "id": "c44",
+          "kind": "handoff",
+          "from": {
+            "step": "a98",
+            "port": "art97"
+          },
+          "to": {
+            "step": "a101",
+            "port": "art97"
+          }
+        },
+        {
+          "id": "c45",
+          "kind": "handoff",
+          "from": {
+            "step": "a101",
+            "port": "art100"
+          },
+          "to": {
+            "step": "a104",
+            "port": "art100"
+          }
+        },
+        {
+          "id": "c46",
+          "kind": "handoff",
+          "from": {
+            "step": "a101",
+            "port": "art100"
+          },
+          "to": {
+            "step": "a107",
+            "port": "art100"
+          }
+        },
+        {
+          "id": "c47",
+          "kind": "handoff",
+          "from": {
+            "step": "a104",
+            "port": "art103"
+          },
+          "to": {
+            "step": "j110",
+            "port": "art103"
+          }
+        },
+        {
+          "id": "c48",
+          "kind": "handoff",
+          "from": {
+            "step": "a107",
+            "port": "art106"
+          },
+          "to": {
+            "step": "j110",
+            "port": "art106"
+          }
+        },
+        {
+          "id": "c49",
+          "kind": "handoff",
+          "from": {
+            "step": "j110",
+            "port": "art109"
+          },
+          "to": {
+            "step": "a113",
+            "port": "art109"
+          }
+        },
+        {
+          "id": "c50",
+          "kind": "handoff",
+          "from": {
+            "step": "a113",
+            "port": "art112"
+          },
+          "to": {
+            "step": "a116",
+            "port": "art112"
+          }
+        },
+        {
+          "id": "c51",
+          "kind": "handoff",
+          "from": {
+            "step": "a116",
+            "port": "art115"
+          },
+          "to": {
+            "step": "a119",
+            "port": "art115"
+          }
+        },
+        {
+          "id": "c52",
+          "kind": "handoff",
+          "from": {
+            "step": "a119",
+            "port": "art118"
+          },
+          "to": {
+            "step": "a122",
+            "port": "art118"
+          }
+        },
+        {
+          "id": "c53",
+          "kind": "handoff",
+          "from": {
+            "step": "a122",
+            "port": "art121"
+          },
+          "to": {
+            "step": "a125",
+            "port": "art121"
+          }
+        },
+        {
+          "id": "c54",
+          "kind": "handoff",
+          "from": {
+            "step": "a122",
+            "port": "art121"
+          },
+          "to": {
+            "step": "a128",
+            "port": "art121"
+          }
+        },
+        {
+          "id": "c55",
+          "kind": "handoff",
+          "from": {
+            "step": "a125",
+            "port": "art124"
+          },
+          "to": {
+            "step": "j131",
+            "port": "art124"
+          }
+        },
+        {
+          "id": "c56",
+          "kind": "handoff",
+          "from": {
+            "step": "a128",
+            "port": "art127"
+          },
+          "to": {
+            "step": "j131",
+            "port": "art127"
+          }
+        },
+        {
+          "id": "c57",
+          "kind": "handoff",
+          "from": {
+            "step": "j131",
+            "port": "art130"
+          },
+          "to": {
+            "step": "a134",
+            "port": "art130"
+          }
+        },
+        {
+          "id": "c58",
+          "kind": "handoff",
+          "from": {
+            "step": "j131",
+            "port": "art130"
+          },
+          "to": {
+            "step": "a137",
+            "port": "art130"
+          }
+        },
+        {
+          "id": "c59",
+          "kind": "handoff",
+          "from": {
+            "step": "a134",
+            "port": "art133"
+          },
+          "to": {
+            "step": "j140",
+            "port": "art133"
+          }
+        },
+        {
+          "id": "c60",
+          "kind": "handoff",
+          "from": {
+            "step": "a137",
+            "port": "art136"
+          },
+          "to": {
+            "step": "j140",
+            "port": "art136"
+          }
+        },
+        {
+          "id": "c61",
+          "kind": "handoff",
+          "from": {
+            "step": "j140",
+            "port": "art139"
+          },
+          "to": {
+            "step": "a143",
+            "port": "art139"
+          }
+        },
+        {
+          "id": "c62",
+          "kind": "handoff",
+          "from": {
+            "step": "j140",
+            "port": "art139"
+          },
+          "to": {
+            "step": "a146",
+            "port": "art139"
+          }
+        },
+        {
+          "id": "c63",
+          "kind": "handoff",
+          "from": {
+            "step": "a143",
+            "port": "art142"
+          },
+          "to": {
+            "step": "j149",
+            "port": "art142"
+          }
+        },
+        {
+          "id": "c64",
+          "kind": "handoff",
+          "from": {
+            "step": "a146",
+            "port": "art145"
+          },
+          "to": {
+            "step": "j149",
+            "port": "art145"
+          }
+        },
+        {
+          "id": "c65",
+          "kind": "handoff",
+          "from": {
+            "step": "j149",
+            "port": "art148"
+          },
+          "to": {
+            "step": "a152",
+            "port": "art148"
+          }
+        },
+        {
+          "id": "c66",
+          "kind": "handoff",
+          "from": {
+            "step": "a152",
+            "port": "art151"
+          },
+          "to": {
+            "step": "a155",
+            "port": "art151"
+          }
+        },
+        {
+          "id": "c67",
+          "kind": "handoff",
+          "from": {
+            "step": "a152",
+            "port": "art151"
+          },
+          "to": {
+            "step": "a158",
+            "port": "art151"
+          }
+        },
+        {
+          "id": "c68",
+          "kind": "handoff",
+          "from": {
+            "step": "a155",
+            "port": "art154"
+          },
+          "to": {
+            "step": "j161",
+            "port": "art154"
+          }
+        },
+        {
+          "id": "c69",
+          "kind": "handoff",
+          "from": {
+            "step": "a158",
+            "port": "art157"
+          },
+          "to": {
+            "step": "j161",
+            "port": "art157"
+          }
+        },
+        {
+          "id": "c70",
+          "kind": "handoff",
+          "from": {
+            "step": "j161",
+            "port": "art160"
+          },
+          "to": {
+            "step": "a164",
+            "port": "art160"
+          }
+        },
+        {
+          "id": "c71",
+          "kind": "handoff",
+          "from": {
+            "step": "a164",
+            "port": "art163"
+          },
+          "to": {
+            "step": "done",
+            "port": "art163"
+          }
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

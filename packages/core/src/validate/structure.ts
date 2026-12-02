@@ -1,6 +1,7 @@
 /** Block-level structure: C26, C25, C12, C13, C14, C27, F5, F6. */
 import { STARTING_KINDS, cyclesOf, reachable, reaching } from '../graph/index.js';
 import { a, connAt, q, stepAt, type Ctx } from './context.js';
+import { must } from '../fault.js';
 
 const KIND_WORD: Record<string, string> = { handoff: 'a handoff', dispatch: 'a dispatch', message: 'a message', loop: 'a loop', after: 'an after' };
 
@@ -18,7 +19,7 @@ export function checkStructure(ctx: Ctx): void {
     // A workflow's Trigger says how it starts on its own: manual, schedule or event (people
     // can start it; one command each) or "called" (only as a block). Used as a block, its one
     // Trigger is where the block enters, whatever it says.
-    const called = triggers.filter((t) => t.kind === 'trigger' && t.on === 'called');
+    const called = triggers.filter((t) => t.on === 'called');
     const started = triggers.length - called.length;
     if (root && !started) {
       for (const t of called) {
@@ -51,7 +52,7 @@ export function checkStructure(ctx: Ctx): void {
 
     // C12: required inputs need an incoming handoff, dispatch or loop.
     for (const s of g.steps) {
-      for (const p of ctx.portsOf(wf, s.id)!.inputs) {
+      for (const p of must(ctx.portsOf(wf, s.id), 'ctx.portsOf(wf, s.id)').inputs) {
         if (!p.required || s.kind === 'trigger') continue;
         const fed = wf.connections.some((c) => c.to.step === s.id && c.to.port === p.name && (c.kind === 'handoff' || c.kind === 'dispatch' || c.kind === 'loop'));
         if (!fed) ctx.report('C12', { ...stepAt(wf, wi, s), port: p.name }, `Input "${p.name}" of "${s.name}" is not connected. Connect it, or mark it optional.`, { action: 'connect-port' });
@@ -75,8 +76,8 @@ export function checkStructure(ctx: Ctx): void {
         return;
       }
       if (c.kind === 'loop') return; // a loop carries feedback back; types need not match
-      const out = ctx.portsOf(wf, from.id)!.outputs.find((p) => p.name === c.from.port);
-      const inp = ctx.portsOf(wf, to.id)!.inputs.find((p) => p.name === c.to.port);
+      const out = must(ctx.portsOf(wf, from.id), 'ctx.portsOf(wf, from.id)').outputs.find((p) => p.name === c.from.port);
+      const inp = must(ctx.portsOf(wf, to.id), 'ctx.portsOf(wf, to.id)').inputs.find((p) => p.name === c.to.port);
       if (!out || !inp || out.artifact === undefined || inp.artifact === undefined) return;
       if (out.artifact !== inp.artifact) {
         ctx.report('C13', { ...connAt(wf, wi, ci), port: inp.name }, `"${from.name}" sends ${a(out.artifact)} into "${inp.name}" of "${to.name}", which takes ${a(inp.artifact)}. Connect matching types.`);
@@ -113,7 +114,7 @@ export function checkStructure(ctx: Ctx): void {
 
     // F6: cycles of starting connections.
     for (const cyc of cyclesOf(g)) {
-      const names = [...cyc.path, cyc.path[0]!].map((id) => g.byId.get(id)!.name).join(' → ');
+      const names = [...cyc.path, must(cyc.path[0], 'cyc.path[0]')].map((id) => must(g.byId.get(id), 'g.byId.get(id)').name).join(' → ');
       const ci = wf.connections.indexOf(cyc.closing);
       ctx.report('F6', connAt(wf, wi, ci), `${names} form a cycle that is not a loop. Make the connection back a loop with a number of tries.`, { action: 'set-max-attempts' });
     }

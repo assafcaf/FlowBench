@@ -2,16 +2,29 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DefinitionProblem, FindReason } from '@flowbench/contracts';
+import { parseWorkflow, type WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
 import { judgeEntity, rankCatalog } from '../../src/index.js';
 
-const feature = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../examples/dogfood/feature.workflow.json', import.meta.url)), 'utf8'));
-const mini = JSON.parse(readFileSync(fileURLToPath(new URL('../../../../examples/dogfood/mini.workflow.json', import.meta.url)), 'utf8'));
+const read = (name: string): WorkflowFile => {
+  const parsed = parseWorkflow(JSON.parse(readFileSync(fileURLToPath(new URL(`../../../../examples/dogfood/${name}.workflow.json`, import.meta.url)), 'utf8')));
+  if (!parsed.ok) throw new Error(`examples/dogfood/${name} is not a workflow file`);
+  return parsed.value;
+};
+const feature = read('feature');
+const mini = read('mini');
 
 describe('judgeEntity', () => {
   it('passes every entity of a real workflow, of every kind it holds', () => {
-    const kinds = { agents: 'agent', skills: 'skill', rules: 'rule', artifacts: 'artifact', scripts: 'script' } as const;
-    for (const [coll, kind] of Object.entries(kinds)) for (const e of feature.library[coll]) expect(judgeEntity(kind, e), `${kind} ${e.name}`).toEqual({ ok: true });
+    const lib = feature.library;
+    const all: Array<['agent' | 'skill' | 'rule' | 'artifact' | 'script', { name: string }[]]> = [
+      ['agent', lib.agents],
+      ['skill', lib.skills],
+      ['rule', lib.rules],
+      ['artifact', lib.artifacts],
+      ['script', lib.scripts],
+    ];
+    for (const [kind, list] of all) for (const e of list) expect(judgeEntity(kind, e), `${kind} ${e.name}`).toEqual({ ok: true });
   });
 
   it('names what breaks the schema of the kind, by field', () => {
@@ -32,6 +45,10 @@ describe('judgeEntity', () => {
       expect(secret.problems[0]?.message).toContain('holds a credential');
       expect(secret.problems[0]?.where).toBe('servers.0.headers.Authorization');
     }
+    const bad = judgeEntity('plugin', { name: 'github', servers: [server] });
+    expect(bad.ok ? [] : bad.problems.map((p) => p.where)).toContain('description');
+    const notObject = judgeEntity('rule', 'just text');
+    expect(notObject.ok ? 'passed' : notObject.problems[0]?.where).toBeUndefined();
     const none = judgeEntity('plugin', { name: 'empty', description: 'Nothing', servers: [] });
     expect(none.ok ? '' : none.problems[0]?.message).toContain('has no server');
   });
@@ -55,6 +72,11 @@ describe('rankCatalog', () => {
       for (const r of h.reasons) expect(FindReason.safeParse(r).success).toBe(true);
     }
     expect(rankCatalog('zzzzqqq', candidates, 5)).toEqual([]);
+    const long = { ...feature, workflows: feature.workflows.map((w) => ({ ...w, name: `Release ${'train '.repeat(60)}`, description: `${'filler words here '.repeat(30)} ships the zebra release ${'more filler '.repeat(30)}` })) };
+    const [hit] = rankCatalog('zebra', [{ project: 'long', projectName: 'Long', version: 1, doc: long }], 1);
+    expect(hit?.project).toBe('long');
+    expect(hit?.name.length).toBe(200);
+    expect(hit?.reasons.some((r) => r.snippet?.includes('zebra'))).toBe(true);
     expect(rankCatalog('feature', candidates, 1)).toHaveLength(1);
   });
 });

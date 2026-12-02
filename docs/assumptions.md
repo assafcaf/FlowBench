@@ -157,6 +157,19 @@ These are choices the tests make where no contract decides yet. A service that a
 | G15 | **Event ids come from the composition root** (`crypto.randomUUID()`), never a counter, so two processes on one store can't make the same id. | The events table refuses a repeated id, which would fail the write. | Approved (on assaf's standing delegation, 2026-12-02) |
 | G16 | **A draft is proven only in its outer shape** (`WorkflowDocument`); the full workflow schema and the compile rules are the compiler's to judge, when a version is published. | A draft is work in progress and may be unfinished; the editor shows its problems. A version records them (assaf, 2026-12-02: a version that doesn't compile is kept, not runnable). | Approved (on assaf's standing delegation, 2026-12-02: as assaf decided: a version that does not compile is kept, not runnable) |
 
+## The Compiler (`packages/compiler`, `packages/contracts/src/compiler.ts`)
+
+| # | What the Compiler does | Why | Status |
+|---|---|---|---|
+| K1 | **Bounds of a document:** at most 4 MiB as JSON in UTF-8, and at most 64 levels deep, the Registry's own bounds (G1). Past them, the request is refused as `invalid`, naming the bound. | A version the Registry keeps can always be compiled, and nothing larger can reach the core. | Proposed |
+| K2 | **At most 8 targets** in one request. | Three targets exist today (claude, codex, pi); a bound keeps one request from compiling the same harness without end. | Proposed |
+| K3 | **At most 200 findings** in one answer: past it, the first 199 and one that counts the rest, errors first. | A document with hundreds of findings is fixed from the first ones; the answer stays a size a client can show. | Proposed |
+| K4 | **Bounds of a repository snapshot:** at most 20,000 files and paths, 64 MiB of text in all, and 1,024 characters per path. Past them, refused as `invalid`. | A snapshot holds only the paths `dress.reads` names (tens to hundreds today) and the base copies; the bounds are two orders above it and keep one request within a process's memory. | Proposed |
+| K5 | **Dress settings (`set`):** at most 200, each at most 4,096 characters, each name a param id. | They are written once into `.flowbench/config.env`; a bound keeps that file small. | Proposed |
+| K6 | **A finding for the Registry** is `"<rule>: <message>"`, and is cut to the Registry's 2,000 characters, keeping its start and ending in "…"; only errors are kept with a version. | The Registry refuses longer text (G6); the start says what is wrong. Warnings are the editor's to show; a version keeps what stops it running. | Proposed |
+| K7 | **Deterministic:** the same request, core version and kit version give the same answer, byte for byte; a document's layout is not part of what it is. | A version pins its harness by hash; a dress refuses a harness that is not the one pinned. Determinism is what makes the pin hold. | Proposed |
+| K8 | **The tests load the kit at run time** (`@flowbench/kit`, `@flowbench/kit/node`), as a composition root passes it in, and prove it (`KitFiles`) instead of compiling its source under the strict settings. The kit is not under the standard yet; the dress tests compare the contract's effects with the kit's `applyPlan` across that boundary. | The same reason as T2: older code joins the standard when it moves behind a contract. | Proposed |
+
 ## The Library (`packages/library`, `packages/contracts/src/library.ts`)
 
 | # | What the Library does | Why | Status |

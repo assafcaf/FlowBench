@@ -1,0 +1,126 @@
+{
+  "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
+  "harness": "sha256:72335f22c5699fdfd494961223e8d405014ee852155c81aaf96240367dea7638",
+  "source": "sha256:6927b4907d590e410611e6ac3237cb24add3bd01ba8c71d5fb822b4cdc70d69c",
+  "targets": [
+    "claude"
+  ],
+  "files": [
+    {
+      "path": ".gitattributes",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "cde071587581f41a16790c6e5e99425f0b3a6dc4034f6e1d14ce5a73d77a61bd"
+    },
+    {
+      "path": "README.md",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "5f4018ab56413cc1c846a0d45b2c1c15b385d6a1efe900b3c9f43c969aa7a44f"
+    },
+    {
+      "path": "VERSION",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67"
+    },
+    {
+      "path": "bin/dress.mjs",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "4e00b29d04f7527d5fbd98c91f4f9c8fb60213a1259a39382b72c07339ce8e1e"
+    },
+    {
+      "path": "harness.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "7b55628bae67a33c8f011670a21905da99a1fccc126fa4b51db0bb2981ac5786"
+    },
+    {
+      "path": "harness.lock.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "4a1a3fb901dbfca340129bf4d81e6d99bd36e631a7403042dd051637ae53cf63"
+    },
+    {
+      "path": "install.sh",
+      "policy": "harness-only",
+      "mode": "755",
+      "sha256": "c20763b43884d6dbfb7ca2a6df604bd883579aafaa3c216af86818b680f3748f"
+    },
+    {
+      "path": "manifest.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "0229c181498902dd19f9655f6e8ef9b755a3b1ea4cbe994bf639b8416070d8fb"
+    },
+    {
+      "path": "origins.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "5c64919baa4586c226eea74782e215c3a62c151a4fdc691777872cfbdc626bc7"
+    },
+    {
+      "path": "payload/claude/agents/writer.md",
+      "target": ".claude/agents/writer.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "61a2d35e39ad3a3f8655ed16621a44ee694791205d5ed3e0321f35cdb7d89ed4"
+    },
+    {
+      "path": "payload/flowbench/VERSION",
+      "target": ".flowbench/VERSION",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67"
+    },
+    {
+      "path": "payload/flowbench/bin/fb.sh",
+      "target": ".flowbench/bin/fb.sh",
+      "policy": "managed",
+      "mode": "755",
+      "sha256": "d1dba037ddf4b7a95e0e6f1d96d7b7133691d6abc1708c403f5c0836ff010f07"
+    },
+    {
+      "path": "payload/flowbench/manifest.json",
+      "target": ".flowbench/manifest.json",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "0229c181498902dd19f9655f6e8ef9b755a3b1ea4cbe994bf639b8416070d8fb"
+    },
+    {
+      "path": "payload/flowbench/workflow.json",
+      "target": ".flowbench/workflow.json",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "7b55628bae67a33c8f011670a21905da99a1fccc126fa4b51db0bb2981ac5786"
+    },
+    {
+      "path": "payload/gitattributes.lines",
+      "target": ".gitattributes",
+      "policy": "lines",
+      "mode": "644",
+      "sha256": "989530f63cae410e917c5684a4d799ff9d252d74862d2ebc34268d8a8425d02b"
+    },
+    {
+      "path": "payload/gitignore.lines",
+      "target": ".gitignore",
+      "policy": "lines",
+      "mode": "644",
+      "sha256": "5db8f2e86a6511ccc07d75deb43a7541be1a3eff47437474d20cfad06b69d8b1"
+    },
+    {
+      "path": "payload/settings.json",
+      "target": ".claude/settings.json",
+      "policy": "json-merge",
+      "mode": "644",
+      "sha256": "df25d992b4d96eb4d64be84db474232503d1f6f082d7d9e83dfc267cc206cf53"
+    },
+    {
+      "path": "uninstall.sh",
+      "policy": "harness-only",
+      "mode": "755",
+      "sha256": "175efe506183c12aa41ffc201c63edfc6c23e824097b998ac3c0e547a791df87"
+    }
+  ]
+}

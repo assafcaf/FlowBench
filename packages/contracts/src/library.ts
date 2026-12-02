@@ -6,7 +6,7 @@
  * and the workflows of every project, which it reads from the Registry's catalog.
  *
  * A project does not point at the Library while it runs: it carries a copy of each entity it uses
- * in its own document (`library`), so a published version is whole and frozen on its own (ADR-0014).
+ * in its own document (`library`), so a published version is whole and frozen on its own (ADR-0015).
  * The Library is where those copies come from and go back to.
  *
  * Every body here is proven at the boundary (R4) by the Library, and every answer can be proven by

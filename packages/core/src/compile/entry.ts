@@ -8,7 +8,7 @@ import { escapeRe } from '../text/prose.js';
 import { keyOf } from './fbsh.js';
 import type { Model, WfInfo } from './model.js';
 
-export const commandOf = (m: Model, t: TriggerStep) => m.ns + (t.command ?? t.id);
+export const commandOf = (m: Model, t: TriggerStep): string => m.ns + (t.command ?? t.id);
 /** Every Trigger a person (or a schedule or event) starts: one command each, across all the
  *  started workflows of the file, the main workflow first. */
 export const rootTriggers = (m: Model): TriggerStep[] =>

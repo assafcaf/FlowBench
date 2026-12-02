@@ -9,7 +9,8 @@
  * stations that need it, in their own ACP session (`session/new` `mcpServers`): no words of ours
  * reach the agent, and any ACP agent takes them.
  */
-import type { AgentStep, McpServerDef, PluginDef, Slug, Step, StepNeed, WorkflowFile } from '@flowbench/schema';
+import type { McpServerDef, PluginDef, Slug, Step, StepNeed, WorkflowFile } from '@flowbench/schema';
+import { must } from '../fault.js';
 
 export interface Need {
   capability: Slug;
@@ -20,7 +21,7 @@ export interface Need {
 export function needsOf(s: Step): Need[] {
   if (s.kind !== 'agent') return [];
   const out: Need[] = [];
-  for (const n of (s as AgentStep).needs ?? []) {
+  for (const n of s.needs ?? []) {
     const x = needOf(n);
     const had = out.find((o) => o.capability === x.capability);
     if (had) had.optional &&= x.optional;
@@ -140,14 +141,16 @@ export function needHint(choices: PluginDef[], repo: { mcpJson?: string; remotes
   const theirs: Array<{ name: string; url?: string; cmd?: string }> = [];
   try {
     const servers = (JSON.parse(repo.mcpJson ?? '{}') as { mcpServers?: Record<string, { url?: unknown; command?: unknown; args?: unknown }> }).mcpServers ?? {};
-    for (const [name, s] of Object.entries(servers))
-      theirs.push({ name, ...(typeof s.url === 'string' ? { url: hostOf(s.url) } : {}), ...(typeof s.command === 'string' ? { cmd: [s.command, ...(Array.isArray(s.args) ? s.args : [])].join(' ') } : {}) });
+    for (const [name, s] of Object.entries(servers)) {
+      const host = typeof s.url === 'string' ? hostOf(s.url) : undefined;
+      theirs.push({ name, ...(host === undefined ? {} : { url: host }), ...(typeof s.command === 'string' ? { cmd: [s.command, ...(Array.isArray(s.args) ? s.args.map((x: unknown) => (typeof x === 'string' || typeof x === 'number' || typeof x === 'boolean' ? String(x) : '')) : [])].join(' ') } : {}) });
+    }
   } catch {
     /* not JSON: no hint from it */
   }
   const one = (hit: (p: PluginDef) => boolean) => {
     const m = choices.filter(hit);
-    return m.length === 1 ? m[0]!.name : undefined;
+    return m.length === 1 ? must(m[0], 'm[0]').name : undefined;
   };
   const byMcp = one((p) =>
     p.servers.some((s) =>
@@ -155,7 +158,7 @@ export function needHint(choices: PluginDef[], repo: { mcpJson?: string; remotes
     ),
   );
   if (byMcp) return byMcp;
-  const hosts = (repo.remotes ?? []).map((r) => /^[\w+.-]+:\/\/(?:[^@/]+@)?([^/:]+)|^[^@\s]+@([^:]+):/.exec(r)).flatMap((m) => (m ? [(m[1] ?? m[2])!] : []));
+  const hosts = (repo.remotes ?? []).map((r) => /^[\w+.-]+:\/\/(?:[^@/]+@)?([^/:]+)|^[^@\s]+@([^:]+):/.exec(r)).flatMap((m) => (m ? [must((m[1] ?? m[2]), '(m[1] ?? m[2])')] : []));
   const labels = [...new Set(hosts.map((h) => h.toLowerCase().split('.').slice(-2, -1)[0] ?? '').filter((x) => x.length > 2))];
   if (!labels.length) return undefined;
   return one((p) => labels.some((l) => [p.name, ...p.servers.map((s) => s.name)].some((n) => n.toLowerCase().includes(l))));

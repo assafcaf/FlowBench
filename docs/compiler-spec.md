@@ -1,0 +1,136 @@
+# The Compiler (`compiler/1.0`)
+
+The Compiler turns a workflow document into the two things the rest of FlowBench runs on: the **run plan** the engine walks, and the **harness** a repository is dressed with. It also plans how to **dress** a repository with a harness, and how to **undress** it, from a snapshot of what the repository holds. It keeps nothing. Every client reaches it only through the `compiler/1.0` contract (ADR-0003). This file is the contract the code and its tests hold to (rule D1).
+
+- **Contract:** `packages/contracts/src/compiler.ts`.
+- **Service:** `packages/compiler` (`Compiler.handle`, `openCompiler`, `definitionsOf`).
+- **Core:** `packages/core` (`compile`, `runPlan`, `planDress`, `planUndress`): the compiler model's rules (C1–C36, F, T) live there, unchanged.
+- **Decision:** ADR-0014. **Failure modes:** `docs/failure-modes/compiler.md`. **Assumptions:** K1–K8 in `docs/assumptions.md`.
+
+## 1. What it does, and what it does not
+
+| It does | It does not |
+|---|---|
+| Judge a document against the compile rules, and say every finding with its rule and where it points | Keep documents, versions or drafts (the Registry) |
+| Compile a document to its run plan, proven by `checkRunPlan`, and to its harness, file by file | Run anything (the engine) |
+| Name the harness by a hash over its files, so a version pins the harness it runs with | Read or write a repository: an applier reads the snapshot and applies the effects (the CLI today, the Repos service later) |
+| Plan a dress or an undress from a snapshot, as ordered effects an applier makes without deciding anything | Add a word of its own to an agent's prompt: the plan carries the workflow's words only (`docs/engine.md`) |
+
+**Deterministic.** The same request, compiler version and kit version always give the same answer, byte for byte (K7). Nothing reads a clock, draws randomness, or depends on where it runs. A document's identity leaves out its layout (moving a block on the canvas changes no hash).
+
+## 2. The contract
+
+Every request is a `RequestEnvelope`, proven first. Its `type` names a query, and its body is proven by that type's schema, then by its bounds (K1, K4). Every request is a **query**: it changes nothing, so it needs no idempotency key (one sent is ignored), and sending it twice is harmless. Every answer is proven by the contract before it leaves; a client proves it again with `CompilerAnswers[type]`.
+
+| Query | Takes | Answers |
+|---|---|---|
+| `plan.compile` | `doc`, `targets?` | `{runnable: true, compiler, source, harness, root, plan, warnings}`, or `{runnable: false, compiler, problems}` |
+| `harness.compile` | `doc`, `targets?` | `{runnable: true, compiler, source, harness, targets, files, warnings}`, or not runnable |
+| `dress.reads` | `doc`, `targets?`, `harness` (the pin), `locks` (the state files found) | The paths an applier reads, the state files and base folders it always reads |
+| `dress.plan` | `doc`, `targets?`, `harness` (the pin), `repo` (a `RepoSnapshot`), `options` | The steps, the blockers, the lock, the `effects` in order, `noop` |
+| `undress.plan` | `repo`, `options` | The same, for taking the harness off |
+
+- `harness` in an answer is `sha256:` over `path\0mode\0sha256\n` of every file in path order; `source` is `sha256:` over the document's canonical form without layout.
+- `compiler` names the core and the kit: `@flowbench/core 0.1.0 · kit 0.7.0`.
+- A document that does not compile is an **answer**, not a refusal: `runnable: false` with at least one error, errors first, then warnings, each `{rule, level, message, where?, pointer?}`.
+
+Refusals use the one `ServiceError` shape. `invalid`: the request breaks the contract or a bound, or a lock in the snapshot is in a lock's format but not a lock's shape. `refused`: the harness this compiler makes is not the one pinned (with `expected`, `actual` and `compiler` in `details`). `incompatible`: another body version. `unavailable`: the compiler broke its own contract; it is reported through `onError`, and the message says it is the compiler's fault, not the request's.
+
+## 3. States
+
+The Compiler has none. A dressed **repository** has states, and the effects move it between them:
+
+```
+   bare ──dress──▶ intent written ──writes, removals──▶ lock written ──▶ dressed
+     ▲                   │ (stopped)                         │ (stopped)
+     │                   ▼                                    ▼
+     │         plan again: the intent says        plan again: only the intent
+     │         what the stopped dress meant       is removed
+     │         to record; finish it
+     └────────────────────────────── undress ◀──────────────── dressed
+```
+
+## 4. The Registry's port
+
+Whoever starts the Registry passes `definitionsOf(compiler)` as its `Definitions` port. It answers what the port asks: `{runnable: true, plan, harness}` from `plan.compile`, or `{runnable: false, problems}` with the **errors** only, each as the Registry's `Problem`: `"<rule>: <message>"` and `where`, held to the Registry's bound of characters (K6). Warnings are the editor's to show; a version keeps what stops it running. The Registry never depends on the compiler (architecture.json).
+
+## 5. Dressing
+
+An applier dresses a repository in four steps. It decides nothing itself.
+
+1. Read every state file that exists (`DRESS_STATE_PATHS`: the lock, kit 0.3's lock, the pending intent).
+2. Ask `dress.reads` with those files and the version's pinned `harness`. Read every path it names that exists, and every file under each folder of `DRESS_BASE_DIRS`.
+3. Ask `dress.plan` with that snapshot. A `blockers` list that is not empty stops the dress: `effects` is empty. `noop` says nothing would change.
+4. Apply `effects` in order:
+   - `write`: write `content` whole (a temporary file, then rename). `mode`: `exec` sets 0755, `plain` 0644, `keep` keeps the file's mode (0644 for a new file).
+   - `remove`, `removeTree`: remove the file or folder, then each parent folder it left empty, up to the repository's root.
+
+**The order** is the crash story (D6): the intent (`DRESS_PENDING_PATH`, the lock about to be written) first; then every write, base copies before the files they are the base of (the bytes of a file before a merge are safe before the merge is made); then every removal; then the lock; then the intent is removed. A dress that stops anywhere is finished by planning again: the plan reads the intent and plans from what the stopped dress meant to record, so the entries it merged into the person's files and the files it created stay known as the harness's, and a later undress takes them off. The repository's real lock still decides whether the lock is written and which bytes a base copy keeps.
+
+The planner is the core's `planDress` and `planUndress`, unchanged: the effects of a plan leave a repository equal, file for file and mode for mode, to what the kit's `applyPlan` (`flowbench dress`) leaves. Older dresses are moved to the current places: kit 0.3's lock and base folder, and the base folder from before kit 0.2.
+
+**The pin.** `dress.reads` and `dress.plan` compile `doc` and refuse when its harness is not the one the caller pinned: the compiler or its kit changed since the version was published, and the repository would get a harness no version names.
+
+## 6. Starting
+
+`openCompiler({nodeVersion, env, kit, onError, version})` proves the Node it runs on (A5, ADR-0009), reads its configuration under `FLOWBENCH_COMPILER_` (it has no settings, so any variable there is a misspelling and is refused, naming the variable and never its value), and proves the kit (`@flowbench/kit`'s `KIT`) that the composition root passes in. `/readyz` is ready once it has started. It runs in the process of whoever mounts it (ADR-0004) until it moves out behind the same contract.
+
+## 7. Rules and the tests that prove them
+
+| Rule | What holds | Tests | Not tested because |
+|---|---|---|---|
+| CMP1 | Every example compiles to the golden run plan the engine is proven with; the plan passes `checkRunPlan`; its harness hash equals `harness.compile`'s. | `packages/compiler/test/compile.test.ts` › to the golden run plan the engine is proven with, and names the harness it runs with (CMP1) | — |
+| CMP2 | The same request gets the same answer, whatever the order of its keys; layout changes no hash. | `packages/compiler/test/compile.test.ts` › answers the same request the same way, whatever order its keys were written in (CMP2); `packages/compiler/test/compile.test.ts` › moving a block changes no hash (CMP2) | — |
+| CMP3 | A harness is its files in path order, each with the hash of its content, and the harness hash over them. | `packages/compiler/test/compile.test.ts` › as files in path order, each with its hash, and the harness hash over them (CMP3) | — |
+| CMP4 | A document that does not compile is not runnable; its errors come first and name the rule. | `packages/compiler/test/compile.test.ts` › is not runnable, and its errors name the rule, errors first (CMP4) | — |
+| CMP5 | Warnings are carried in every answer, by rule. | `packages/compiler/test/compile.test.ts` › carries its warning, by rule, in whatever it answers (CMP5) | — |
+| CMP6 | A request may name the targets; an unknown one is a finding (T1). | `packages/compiler/test/compile.test.ts` › compiles for the targets a request names, and refuses one it does not know (CMP6) | — |
+| CMP7 | A document in another format is refused at the boundary. | `packages/compiler/test/compile.test.ts` › a document in another format is refused at the boundary, naming the field (CMP7) | — |
+| CMP10 | The envelope is proven before anything reads it. | `packages/compiler/test/refusals.test.ts` › proves the envelope before anything reads it (CMP10) | — |
+| CMP11 | An unknown type is refused, naming what the Compiler knows. | `packages/compiler/test/refusals.test.ts` › (CMP11) | — |
+| CMP12 | Another body version is `incompatible`. | `packages/compiler/test/refusals.test.ts` › refuses another body version as incompatible (CMP12) | — |
+| CMP13 | Every body is proven by its type's schema, naming the field. | `packages/compiler/test/refusals.test.ts` › proves every body by the schema of its type, naming the field (CMP13) | — |
+| CMP14 | Every request is a query with an answer schema; a key changes nothing. | `packages/compiler/test/refusals.test.ts` › (CMP14) | — |
+| CMP15 | A document past its bounds is refused, naming the bound (K1). | `packages/compiler/test/refusals.test.ts` › refuses a document past its bounds, naming the bound (CMP15, K1) | — |
+| CMP16 | A snapshot past its bounds is refused (K4). | `packages/compiler/test/refusals.test.ts` › refuses a snapshot past its bounds (CMP16, K4) | — |
+| CMP17 | A repository path that could leave the repository is refused (SE4). | `packages/compiler/test/refusals.test.ts` › refuses a repository path that could leave the repository (CMP17, SE4) | — |
+| CMP18 | An answer its own contract refuses, or a throw inside, is a fault: reported, answered `unavailable`. | `packages/compiler/test/refusals.test.ts` › an answer its own contract refuses is a fault: reported, and answered as unavailable (CMP18); `packages/compiler/test/refusals.test.ts` › a throw inside the compiler is reported and answered as unavailable, never thrown at the caller (CMP18) | — |
+| CMP19 | Past the bound of problems, the first ones and a count of the rest (K3). | `packages/compiler/test/refusals.test.ts` › (CMP19, K3) | — |
+| CMP20 | A hello of the same major is accepted; another is refused. | `packages/compiler/test/refusals.test.ts` › accepts the same major at a lower or equal minor, and refuses another (CMP20) | — |
+| CMP21 | It is ready once started. | `packages/compiler/test/refusals.test.ts` › is ready once started, and says so with its version (CMP21) | — |
+| CMP22 | A core that breaks what the service relies on (a plan where none compiled, a plan the engine refuses, a refusal with no finding) is a fault. | `packages/compiler/test/refusals.test.ts` › (CMP22) | — |
+| CMP30 | It starts on the minimum Node with the real kit. | `packages/compiler/test/start.test.ts` › (CMP30) | — |
+| CMP31 | An older Node is refused at startup. | `packages/compiler/test/start.test.ts` › refuses an older Node, naming both versions (CMP31) | — |
+| CMP32 | A setting under its prefix is refused, never echoing a value. | `packages/compiler/test/start.test.ts` › (CMP32, SE2) | — |
+| CMP33 | A kit that is not a kit is refused at startup. | `packages/compiler/test/start.test.ts` › refuses a kit that is not a kit, naming what is wrong (CMP33) | — |
+| DEF1 | The port names itself as the Compiler does. | `packages/compiler/test/definitions.test.ts` › names itself as the Compiler does (DEF1) | — |
+| DEF2 | The port gives a version its golden run plan and its harness hash. | `packages/compiler/test/definitions.test.ts` › its golden run plan and the hash of the harness it runs with (DEF2) | — |
+| DEF3 | The port gives a version that does not compile its errors, rule first. | `packages/compiler/test/definitions.test.ts` › (DEF3) | — |
+| DEF4 | Each finding is held to the Registry's bounds (K6). | `packages/compiler/test/definitions.test.ts` › (DEF4, K6) | — |
+| DRS1 | A dress leaves the same files and modes as the kit; the lock is written last; dressing again changes nothing. | `packages/compiler/test/dress.test.ts` › (DRS1) | — |
+| DRS2 | An upgrade merges a file the person edited, like the kit. | `packages/compiler/test/dress.test.ts` › (DRS2) | — |
+| DRS3 | A dress with force on files the person rewrote leaves what the kit leaves. | `packages/compiler/test/dress.test.ts` › (DRS3) | — |
+| DRS4 | Older dresses move to the current places (kit 0.3, and before kit 0.2). | `packages/compiler/test/dress.test.ts` › moves a dress of kit 0.3 to the current places: lock, base copies, config (DRS4); `packages/compiler/test/dress.test.ts` › moves base copies kept before kit 0.2 out of their old folder (DRS4) | — |
+| DRS5 | A dress stopped anywhere is finished by planning again, to the same repository; it undresses cleanly; the intent comes first and goes last. | `packages/compiler/test/dress.test.ts` › a dress that stops part way is finished by planning again, to the same repository (DRS5, D6); `packages/compiler/test/dress.test.ts` › writes its intent first and removes it last, around every other change (DRS5, D6); `packages/compiler/test/dress.test.ts` › (DRS5, D6); `packages/compiler/test/dress.test.ts` › an intent left after the lock was written is only removed (DRS5, D6) | — |
+| DRS6 | A blocker stops the whole dress: no effects. | `packages/compiler/test/dress.test.ts` › a blocker stops the whole dress: no effects, and not a no-op (DRS6) | — |
+| DRS7 | A harness other than the one pinned is refused, naming both. | `packages/compiler/test/dress.test.ts` › refuses to dress with a harness other than the one pinned, naming both (DRS7) | — |
+| DRS8 | A document that does not compile is answered as not runnable for reads and plans. | `packages/compiler/test/dress.test.ts` › (DRS8) | — |
+| DRS9 | `dress.reads` names what the harness and the lock name, and the places always read. | `packages/compiler/test/dress.test.ts` › (DRS9) | — |
+| DRS10 | The contract's places equal the core's. | `packages/compiler/test/dress.test.ts` › (DRS10) | — |
+| DRS11 | Text at a lock's place that is not a lock is passed over. | `packages/compiler/test/dress.test.ts` › (DRS11) | — |
+| DRS12 | A lock in a lock's format but not its shape is refused, naming it. | `packages/compiler/test/dress.test.ts` › (DRS12) | — |
+| DRS13 | The current lock and base copy win over older ones. | `packages/compiler/test/dress.test.ts` › (DRS13) | — |
+| DRS14 | With force, a file the person rewrote and the harness changed is kept as `.bak`, like the kit. | `packages/compiler/test/dress.test.ts` › (DRS14) | — |
+| DRS15 | An upgrade stopped part way is finished by planning again, and undresses cleanly. | `packages/compiler/test/dress.test.ts` › an upgrade stopped part way is finished by planning again, and undresses cleanly (DRS15, D6) | — |
+| DRS16 | An intent for another harness is passed over; one that is not a lock's shape is refused. | `packages/compiler/test/dress.test.ts` › (DRS16) | — |
+| UND1 | An undress takes the harness off, back to the repository as it was, like the kit. | `packages/compiler/test/dress.test.ts` › (UND1) | — |
+| UND2 | An undress of a bare repository says so and changes nothing. | `packages/compiler/test/dress.test.ts` › (UND2) | — |
+| UND3 | A plan with a blocker has no effects. | `packages/compiler/test/dress.test.ts` › (UND3) | — |
+| UND4 | An undress with force keeps an edited file as `.bak`, like the kit. | `packages/compiler/test/dress.test.ts` › (UND4) | — |
+| GLD1 | Every example compiles to its committed golden harness. | `packages/compiler/test/golden.test.ts` › compiles to its golden harness (GLD1) | — |
+
+## 8. What comes next
+
+- **Its own process.** The Compiler is a module in its caller's process today (ADR-0004). It moves out behind the same contract on the shared HTTP door (`packages/service-node`, PR #89) when a second caller needs it remotely; nothing in the contract changes.
+- **The Repos service** becomes the applier (§5) and the one place a repository is read and written; the CLI's `flowbench dress` moves onto the same effects.
+- **The core under the standard.** `packages/core` and `packages/schema` are brought under the engineering standard in the same change as this service (strict compiler and lint, exact pins, coverage).

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkflowFile } from '@flowbench/schema';
 import { COLLECTION, ENTITY_KINDS, entitiesOf, findEntity, libraryUsersOf, removeEntity, renameEntity, usagesOf, validate } from '../../src/index.js';
 import { padLike } from '../validate/helpers.js';
+import { must } from '../../src/fault.js';
 
 const errors = (d: WorkflowFile) => validate(d).filter((x) => x.level === 'error');
 const where = (d: WorkflowFile, kind: Parameters<typeof usagesOf>[1], name: string) => usagesOf(d, kind, name).map((u) => `${u.workflow}›${u.step}:${u.via}${u.direct ? '' : ' (indirect)'}`);
@@ -36,16 +37,16 @@ describe('renameEntity', () => {
     expect(L.agents.find((a) => a.name === 'builder')?.rules).toEqual(['test-first']);
     expect(L.agents.find((a) => a.name === 'planner')?.skills).toEqual(['planning']);
     expect(L.artifacts.find((a) => a.name === 'spec')?.validator).toBe('lint-spec');
-    const ship = d.workflows.find((w) => w.id === 'ship')!;
+    const ship = must(d.workflows.find((w) => w.id === 'ship'), 'd.workflows.find((w) => w.id === \'ship\')');
     expect(ship.steps.find((s) => s.id === 'approve-change')?.reads).toEqual(['digest']);
   });
 
   it('renames plugins on agents; does nothing for the same name or an unknown one', () => {
     const d = padLike();
     d.library.plugins = [{ name: 'tracker', description: '', servers: [] }];
-    d.library.agents[0]!.plugins = ['tracker'];
+    must(d.library.agents[0], 'd.library.agents[0]').plugins = ['tracker'];
     renameEntity(d, 'plugin', 'tracker', 'issues');
-    expect(d.library.agents[0]!.plugins).toEqual(['issues']);
+    expect(must(d.library.agents[0], 'd.library.agents[0]').plugins).toEqual(['issues']);
     const before = JSON.stringify(d);
     renameEntity(d, 'agent', 'planner', 'planner');
     renameEntity(d, 'agent', 'nobody', 'someone');
@@ -64,7 +65,7 @@ describe('removeEntity', () => {
     const d = padLike();
     d.library.plugins = [{ name: 'a', description: '', servers: [] }, { name: 'b', description: '', servers: [] }];
     removeEntity(d, 'plugin', 'a');
-    expect(d.library.plugins?.map((p) => p.name)).toEqual(['b']);
+    expect(d.library.plugins.map((p) => p.name)).toEqual(['b']);
     removeEntity(d, 'plugin', 'b');
     expect('plugins' in d.library).toBe(false);
   });
@@ -89,7 +90,7 @@ describe('usagesOf (blocks)', () => {
   });
   it('a skill or rule added on the block wins over the agent\'s', () => {
     const d = padLike();
-    const plan = d.workflows[0]!.steps.find((s) => s.id === 'plan')!;
+    const plan = must(must(d.workflows[0], 'd.workflows[0]').steps.find((s) => s.id === 'plan'), 'd.workflows[0].steps.find((s) => s.id === \'plan\')');
     if (plan.kind === 'agent') plan.skills = ['write-plan'];
     expect(where(d, 'skill', 'write-plan')).toEqual(['ship›plan:added here']);
   });
@@ -101,7 +102,7 @@ describe('usagesOf (blocks)', () => {
   it('plugins through the agent', () => {
     const d = padLike();
     d.library.plugins = [{ name: 'tracker', description: '', servers: [] }];
-    d.library.agents.find((a) => a.name === 'planner')!.plugins = ['tracker'];
+    must(d.library.agents.find((a) => a.name === 'planner'), 'd.library.agents.find((a) => a.name === \'planner\')').plugins = ['tracker'];
     expect(where(d, 'plugin', 'tracker')).toEqual(['ship›plan:through planner (indirect)']);
   });
 });

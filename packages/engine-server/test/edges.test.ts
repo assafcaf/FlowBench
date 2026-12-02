@@ -85,6 +85,9 @@ describe('the engine at its edges', () => {
     const b = await engine({ clone: c, dataDir, cfg: { repos: {} } });
     try {
       await settled(b, 'r1');
+      // the turn that had begun halts (D6); its Retry needs the clone the engine no longer has
+      expect((await b.send(command('retry', 'r1', { inst: 'main:write' }))).status).toBe(200);
+      await settled(b, 'r1');
       const page = await b.get('/v1/runs/r1/events');
       const failed = (page.body as { events: unknown[] }).events.map((l) => checkEvent(l)).flatMap((x) => (x.ok ? [x.value] : [])).filter((x: EngineEvent) => x.type === 'EffectFailed');
       expect(JSON.stringify(failed.at(-1))).toContain('has no clone of the repository \\"demo\\". Add it to FLOWBENCH_ENGINE_REPOS.');

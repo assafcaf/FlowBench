@@ -88,12 +88,15 @@ afterEach(() => {
   expect(got).toEqual([]);
 });
 
-/** An agent runner that writes each output it is asked for, and remembers each call. */
+/** Writes across every runner of a test file, so no two turns write the same content. */
+let written = 0;
+
+/** An agent runner that writes each output it is asked for (new content each time), and remembers each call. */
 export function writingRunner(calls: TurnCall[] = [], answer: (c: TurnCall) => Promise<TurnEnd> = () => Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's1' })): TurnRunner & { calls: TurnCall[] } {
   const r = async (c: TurnCall): Promise<TurnEnd> => {
     calls.push(c);
     const id = c.step;
-    writeFileSync(join(c.cwd, `${id}.md`), `${id} at ${String(calls.length)}\n`);
+    writeFileSync(join(c.cwd, `${id}.md`), `${id}, write ${String((written += 1))}\n`);
     return answer(c);
   };
   return Object.assign(r, { calls });

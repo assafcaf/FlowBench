@@ -201,7 +201,7 @@ export class RunHost {
       if (!held.ok) return held;
       const run = held.value;
       try {
-        await apply(run, proven.value, by);
+        await apply(run, proven.value, by, req.idempotencyKey);
         return ok({ runId: req.runId, seq: run.state.seq });
       } catch (e) {
         if (e instanceof ContractError && e.code === 'unavailable' && !run.live && attempt === 0 && !this.shuttingDown()) continue;
@@ -313,6 +313,7 @@ type Proven =
   | { type: 'answer'; body: z.infer<typeof EngineCommands.answer> }
   | { type: 'retry'; body: z.infer<typeof EngineCommands.retry> }
   | { type: 'message'; body: z.infer<typeof EngineCommands.message> }
+  | { type: 'abandon'; body: z.infer<typeof EngineCommands.abandon> }
   | { type: 'stop' }
   | { type: 'resume' };
 
@@ -320,6 +321,9 @@ type Proven =
 const StartBody = StartRun.omit({ runId: true });
 
 function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
+  const body: unknown = req.body;
+  // the key travels once, in the envelope; the run records it on the command's event (ES7)
+  if (typeof body === 'object' && body !== null && 'key' in body && body.key !== req.idempotencyKey) return fail('invalid', 'A command carries its key in idempotencyKey; the body names another.');
   switch (type) {
     case 'start': {
       const body = req.body;
@@ -340,6 +344,10 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
       const r = check(EngineCommands.message, req.body);
       return r.ok ? ok({ type, body: r.value }) : r;
     }
+    case 'abandon': {
+      const r = check(EngineCommands.abandon, req.body);
+      return r.ok ? ok({ type, body: r.value }) : r;
+    }
     case 'stop': {
       const r = check(EngineCommands.stop, req.body);
       return r.ok ? ok({ type }) : r;
@@ -351,20 +359,23 @@ function prove(type: EngineCommandType, req: CommandRequest): Result<Proven> {
   }
 }
 
-function apply(run: Run, c: Proven, by: string): Promise<void> {
+/** The command done by its run, with the envelope's key, so a retry after a crash finds it in the log. */
+function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
   switch (c.type) {
     case 'start':
-      return run.start(c.body);
+      return run.start({ ...c.body, key });
     case 'answer':
-      return run.answer({ ...c.body, by });
+      return run.answer({ ...c.body, by, key });
     case 'retry':
-      return run.retry(c.body);
+      return run.retry({ ...c.body, key });
     case 'message':
-      return run.message({ ...c.body, by });
+      return run.message({ ...c.body, by, key });
+    case 'abandon':
+      return run.abandon({ ...c.body, by, key });
     case 'stop':
-      return run.stop();
+      return run.stop({ key });
     case 'resume':
-      return run.resume();
+      return run.resume({ key });
   }
 }
 

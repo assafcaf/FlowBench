@@ -4,7 +4,7 @@ import type { TurnCall, TurnEnd } from '@flowbench/engine-node';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { REOPEN_LIMIT } from '../src/index.js';
-import { TestClock, agent, clone, command, engine, reported, settled, sh, startBody, tmp, writingRunner } from './support.js';
+import { TestClock, type TestEngine, agent, clone, command, engine, reported, settled, sh, startBody, tmp, writingRunner } from './support.js';
 
 /** A runner whose turns wait until the test lets them go. */
 function heldRunner(): { runner: (c: TurnCall) => Promise<TurnEnd>; started: Promise<void>; go: () => void } {
@@ -66,7 +66,18 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     }
   });
 
-  it('an engine that stops gives its runs back, and another takes them over and finishes them (ES3, ES14)', async () => {
+  /** D6: a turn that began before the takeover halts, saying so; the person's Retry runs it again, and the run ends. */
+  async function retryHalted(e: TestEngine): Promise<void> {
+    const insts = e.host.get('run1')?.state.insts ?? new Map<string, { status: string }>();
+    const halted = [...insts.entries()].filter(([, st]) => st.status === 'halted').map(([inst]) => inst);
+    expect(halted).toEqual(['main:write']);
+    expect((await e.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'run1', status: 'running' }] });
+    expect((await e.send(command('retry', 'run1', { inst: 'main:write' }))).status).toBe(200);
+    await settled(e, 'run1');
+    expect((await e.get('/v1/runs')).body).toMatchObject({ runs: [{ runId: 'run1', status: 'ended' }] });
+  }
+
+  it('an engine that stops gives its runs back, and another takes them over; a turn that had begun waits for the person (ES3, ES14, D6)', async () => {
     const held = heldRunner();
     const data = tmp('fb-data-');
     const c = clone();
@@ -79,8 +90,7 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
     const b = await engine({ dataDir: data, clone: c, clock, cfg: { instance: 'engine-B' } });
     try {
       await settled(b, 'run1');
-      const list = await b.get('/v1/runs');
-      expect(list.body).toMatchObject({ runs: [{ runId: 'run1', status: 'ended' }] });
+      await retryHalted(b);
     } finally {
       await b.close();
     }
@@ -110,6 +120,7 @@ describe('the runs an engine holds (ES2, ES8, ES11–ES16)', () => {
       expect(a.host.holds('run1')).toBe(false);
       const taken = reported.splice(0).map((r) => r.what);
       expect(taken).toContain('Run run1 was taken over by engine-B; this engine let go of it');
+      await retryHalted(b);
       const log = new SqliteLogStore(join(data, 'engine.db'));
       const types = (await log.load('run1')).map((l) => (l as { type: string }).type);
       log.close();

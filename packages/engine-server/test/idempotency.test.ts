@@ -108,4 +108,42 @@ describe('idempotency keys (ES7)', () => {
       await e.close();
     }
   });
+
+  it('after a crash between the log and the keys database, the retried key is found in the run\'s log and answers ok, writing nothing', async () => {
+    const dataDir = tmp('fb-data-');
+    const a = await engine({ dataDir });
+    const clone = a.clone;
+    const c = command('start', 'run1', startBody(clone.base), 'start-1');
+    const stop = command('stop', 'run1', {}, 'stop-1');
+    try {
+      expect((await a.send(c)).status).toBe(200);
+      await settled(a, 'run1');
+    } finally {
+      await a.close();
+    }
+    // the answers were never kept: the process died after the append, before it remembered them
+    const db = new Database(join(dataDir, 'commands.db'));
+    db.prepare('DELETE FROM commands').run();
+    db.close();
+    const b = await engine({ dataDir, clone });
+    try {
+      const again = await b.send(c);
+      expect(again).toEqual({ status: 200, body: { runId: 'run1', seq: expect.any(Number) as number } });
+      const evs = (await b.get('/v1/runs/run1/events')).body as { events: Array<{ type: string; key?: string }> };
+      expect(evs.events.filter((x) => x.type === 'RunStarted')).toEqual([expect.objectContaining({ key: 'start-1' })]);
+      // the key the run recorded is the envelope's: another command with it is refused
+      expect(await b.send({ ...stop, idempotencyKey: 'start-1' })).toMatchObject({ status: 409, body: { code: 'conflict' } });
+    } finally {
+      await b.close();
+    }
+  });
+
+  it('carries the key once, in the envelope: a body that names another is refused', async () => {
+    const e = await engine();
+    try {
+      expect(await e.send(command('stop', 'run1', { key: 'other' }, 'mine'))).toMatchObject({ status: 400, body: { code: 'invalid', message: 'A command carries its key in idempotencyKey; the body names another.' } });
+    } finally {
+      await e.close();
+    }
+  });
 });

@@ -105,6 +105,32 @@ describe('the engine over HTTP', () => {
     }
   });
 
+  it('gives a run up for the person who asks, saying why (Abandon)', async () => {
+    let started: () => void = () => undefined;
+    const working = new Promise<void>((r) => (started = r));
+    const e = await engine({
+      runner: (c) => {
+        started();
+        return new Promise((_, reject) => {
+          c.ctx.signal.addEventListener('abort', () => {
+            reject(new Error('Stopped.'));
+          });
+        });
+      },
+    });
+    try {
+      await e.send(command('start', 'run1', startBody(e.clone.base)));
+      await working;
+      expect((await e.send(command('abandon', 'run1', { why: 'Wrong ticket.' }))).status).toBe(200);
+      await settled(e, 'run1');
+      const evs = (await e.get('/v1/runs/run1/events')).body as { events: Array<{ type: string; result?: string; by?: string; why?: string }> };
+      expect(evs.events.at(-1)).toMatchObject({ type: 'RunEnded', result: 'abandoned', by: 'assaf', why: 'Wrong ticket.' });
+      expect(await e.send(command('abandon', 'run1', {}))).toMatchObject({ status: 400, body: { code: 'invalid' } });
+    } finally {
+      await e.close();
+    }
+  });
+
   it('bounds every page: a limit over the bound is refused, never clamped (ES9), and pages go on with next', async () => {
     const e = await engine();
     try {

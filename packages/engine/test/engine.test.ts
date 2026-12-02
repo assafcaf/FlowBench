@@ -40,7 +40,7 @@ async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, 
       atOnce++;
       most = Math.max(most, atOnce);
       // turns overlap: each waits a tick so parallel ones are in flight together
-      if (i.kind === 'turn') await new Promise<void>((r) => hold.push(r) && setTimeout(() => hold.shift()?.(), 1));
+      if (i.kind === 'turn') await new Promise<void>((r) => hold.push(r) && setImmediate(() => hold.shift()?.()));
       atOnce--;
       const own = answer(i, files);
       if (own) return own;
@@ -84,7 +84,9 @@ async function settle(run: Run) {
   // until nothing changes for a while (a worker may wait on the person meanwhile)
   let seen = -1;
   for (let quiet = 0; quiet < 5; ) {
-    await new Promise((r) => setTimeout(r, 3));
+    // mostly setImmediate: Windows timers tick every 15 ms; a real wait only once things look quiet
+    for (let i = 0; i < 3; i++) await new Promise((r) => setImmediate(r));
+    if (quiet) await new Promise((r) => setTimeout(r, 8));
     await run.pump().catch(() => undefined);
     quiet = run.state.seq === seen ? quiet + 1 : 0;
     seen = run.state.seq;

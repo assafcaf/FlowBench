@@ -1,0 +1,7 @@
+/** @flowbench/registry: projects, drafts and published versions, in the Registry's own store. */
+export { Registry, RegistryFault, type RegistryOptions } from './registry.js';
+export { SqliteRegistryStore, RegistryStoreError, SCHEMA_VERSION, BUSY_TIMEOUT_MS } from './sqlite.js';
+export { DefinitionsFault, compileProven, type Definitions } from './definitions.js';
+export { canonicalOf, hashText, type Canonical, type CanonicalResult } from './canonical.js';
+export type { CatalogRow, Compiled, EventToWrite, ProjectRow, Recalled, RegistryStore, VersionHead, VersionRow, Write, WriteOutcome } from './store.js';
+export { RegistryConfig, REGISTRY_ENV_PREFIX, DATABASE_FILE, openRegistry, type OpenedRegistry, type StartInput } from './start.js';

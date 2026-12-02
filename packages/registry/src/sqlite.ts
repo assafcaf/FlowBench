@@ -1,0 +1,333 @@
+/**
+ * The Registry's own database on one machine: SQLite through better-sqlite3 (ADR-0010, pinned
+ * exactly), one file that belongs to the Registry alone (ADR-0008). A server uses the same
+ * `RegistryStore` contract over Postgres; nothing else in the Registry changes.
+ *
+ * Tables:
+ * - `projects`: one row per project, with its draft's document. A row is never removed (G8).
+ * - `versions`: one row per version, `(project, version)` unique, never changed once written.
+ * - `events`: the one stream, `seq` 1, 2, 3 … with no gaps.
+ * - `requests`: each command's answer under its idempotency key (G7).
+ *
+ * A write is one IMMEDIATE transaction: it takes the write lock first, then checks the key and the
+ * revision, then writes everything or nothing. A second process on the same file waits for the
+ * lock (G9) and then sees the first one's write.
+ */
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import Database from 'better-sqlite3';
+import { Problem, RegistryEvent, RunPlanSchema, WorkflowDocument, type Probe } from '@flowbench/contracts';
+import { z } from 'zod';
+import type { CatalogRow, Compiled, ProjectRow, Recalled, RegistryStore, VersionHead, VersionRow, Write, WriteOutcome } from './store.js';
+
+/** The schema this code writes; a database of another version is refused, never guessed at (G9). */
+export const SCHEMA_VERSION = '1';
+
+/** How long a write waits for another process's write lock before it fails (G9). */
+export const BUSY_TIMEOUT_MS = 5_000;
+
+/** The store holds what it cannot read, or the file is not the Registry's: the reason, said plainly. */
+export class RegistryStoreError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RegistryStoreError';
+  }
+}
+
+// What SQLite gives back is outside input: each row is proven before it is used (R4).
+const SchemaRow = z.strictObject({ v: z.string() });
+const ProjectSql = z.strictObject({
+  project: z.string(),
+  name: z.string(),
+  revision: z.number().int().min(1),
+  latest: z.number().int().min(1),
+  latest_hash: z.string(),
+  based_on: z.number().int().min(1),
+  draft_hash: z.string(),
+  saved_at: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  deleted_at: z.string().nullable(),
+});
+const HeadSql = z.strictObject({
+  project: z.string(),
+  version: z.number().int().min(1),
+  hash: z.string(),
+  note: z.string(),
+  published_at: z.string(),
+  by_whom: z.string(),
+  compiler: z.string(),
+  runnable: z.union([z.literal(0), z.literal(1)]),
+});
+const VersionSql = z.strictObject({ ...HeadSql.shape, doc: z.string(), compiled: z.string() });
+const CatalogSql = z.strictObject({ ...ProjectSql.shape, doc: z.string(), runnable: z.union([z.literal(0), z.literal(1)]) });
+const TextSql = z.strictObject({ text: z.string() });
+const RecallSql = z.strictObject({ request_hash: z.string(), answer: z.string() });
+const SeqSql = z.strictObject({ seq: z.number().int().min(0) });
+const RevisionSql = z.strictObject({ revision: z.number().int().min(1) });
+const Kept = z.discriminatedUnion('runnable', [z.strictObject({ runnable: z.literal(true), plan: RunPlanSchema }), z.strictObject({ runnable: z.literal(false), problems: z.tuple([Problem], Problem) })]);
+
+function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
+  const r = schema.safeParse(row);
+  if (!r.success) throw new RegistryStoreError(`The Registry database gave back ${what} in a shape this Registry does not write: ${r.error.message}`);
+  return r.data;
+}
+
+function json<T>(schema: z.ZodType<T>, text: string, what: string): T {
+  let v: unknown;
+  try {
+    v = JSON.parse(text);
+  } catch (e) {
+    throw new RegistryStoreError(`The Registry database holds ${what} that is not JSON: ${String(e)}`);
+  }
+  return proven(schema, v, what);
+}
+
+const projectOf = (r: z.infer<typeof ProjectSql>): ProjectRow => ({
+  project: r.project,
+  name: r.name,
+  revision: r.revision,
+  latest: r.latest,
+  latestHash: r.latest_hash,
+  basedOn: r.based_on,
+  draftHash: r.draft_hash,
+  savedAt: r.saved_at,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+  deletedAt: r.deleted_at,
+});
+
+const headOf = (r: z.infer<typeof HeadSql>): VersionHead => ({
+  project: r.project,
+  version: r.version,
+  hash: r.hash,
+  note: r.note,
+  publishedAt: r.published_at,
+  by: r.by_whom,
+  compiler: r.compiler,
+  runnable: r.runnable === 1,
+});
+
+const PROJECT_COLUMNS = 'project, name, revision, latest, latest_hash, based_on, draft_hash, saved_at, created_at, updated_at, deleted_at';
+const HEAD_COLUMNS = 'project, version, hash, note, published_at, by_whom, compiler, runnable';
+
+export class SqliteRegistryStore implements RegistryStore {
+  private readonly db: Database.Database;
+  private readonly writeAll: (change: Write) => WriteOutcome;
+
+  /** `path`: the Registry's database file, or `:memory:` (tests). */
+  constructor(private readonly path: string) {
+    if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+    this.db = new Database(path, { timeout: BUSY_TIMEOUT_MS });
+    try {
+      this.db.pragma('journal_mode = WAL');
+      this.db.pragma('synchronous = FULL');
+      this.db.pragma('foreign_keys = ON');
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+        INSERT OR IGNORE INTO meta (k, v) VALUES ('schema', '${SCHEMA_VERSION}');
+        INSERT OR IGNORE INTO meta (k, v) VALUES ('service', 'registry');
+        CREATE TABLE IF NOT EXISTS projects (
+          project     TEXT    PRIMARY KEY,
+          name        TEXT    NOT NULL,
+          revision    INTEGER NOT NULL CHECK (revision > 0),
+          latest      INTEGER NOT NULL CHECK (latest > 0),
+          latest_hash TEXT    NOT NULL,
+          based_on    INTEGER NOT NULL CHECK (based_on > 0 AND based_on <= latest),
+          draft_hash  TEXT    NOT NULL,
+          draft_doc   TEXT    NOT NULL,
+          saved_at    TEXT    NOT NULL,
+          created_at  TEXT    NOT NULL,
+          updated_at  TEXT    NOT NULL,
+          deleted_at  TEXT
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS versions (
+          project      TEXT    NOT NULL REFERENCES projects (project),
+          version      INTEGER NOT NULL CHECK (version > 0),
+          hash         TEXT    NOT NULL,
+          note         TEXT    NOT NULL,
+          published_at TEXT    NOT NULL,
+          by_whom      TEXT    NOT NULL,
+          compiler     TEXT    NOT NULL,
+          runnable     INTEGER NOT NULL CHECK (runnable IN (0, 1)),
+          compiled     TEXT    NOT NULL,
+          doc          TEXT    NOT NULL,
+          PRIMARY KEY (project, version)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS events (
+          seq  INTEGER PRIMARY KEY CHECK (seq > 0),
+          id   TEXT    NOT NULL UNIQUE,
+          body TEXT    NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS requests (
+          key          TEXT PRIMARY KEY,
+          request_hash TEXT NOT NULL,
+          answer       TEXT NOT NULL
+        ) WITHOUT ROWID;
+      `);
+      const schema = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
+      if (schema !== SCHEMA_VERSION) throw new RegistryStoreError(`The Registry database ${path} has schema ${schema}; this Registry reads schema ${SCHEMA_VERSION}.`);
+      const service = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'service'`).get(), 'the service it belongs to').v;
+      if (service !== 'registry') throw new RegistryStoreError(`The database ${path} belongs to the ${service} service, not the Registry. Each service keeps its own database.`);
+    } catch (e) {
+      this.db.close();
+      throw e;
+    }
+
+    const recall = this.db.prepare('SELECT request_hash, answer FROM requests WHERE key = ?');
+    const revision = this.db.prepare('SELECT revision FROM projects WHERE project = ?');
+    const lastSeq = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events');
+    const insertProject = this.db.prepare(
+      `INSERT INTO projects (${PROJECT_COLUMNS}, draft_doc) VALUES (@project, @name, @revision, @latest, @latestHash, @basedOn, @draftHash, @savedAt, @createdAt, @updatedAt, @deletedAt, @draftDoc)`,
+    );
+    const updateProject = this.db.prepare(
+      `UPDATE projects SET name = @name, revision = @revision, latest = @latest, latest_hash = @latestHash, based_on = @basedOn, draft_hash = @draftHash, saved_at = @savedAt, updated_at = @updatedAt, deleted_at = @deletedAt WHERE project = @project AND revision = @expected`,
+    );
+    const updateDraft = this.db.prepare('UPDATE projects SET draft_doc = ? WHERE project = ?');
+    const insertVersion = this.db.prepare(
+      `INSERT INTO versions (${HEAD_COLUMNS}, compiled, doc) VALUES (@project, @version, @hash, @note, @publishedAt, @by, @compiler, @runnable, @compiled, @doc)`,
+    );
+    const insertEvent = this.db.prepare('INSERT INTO events (seq, id, body) VALUES (?, ?, ?)');
+    const insertRequest = this.db.prepare('INSERT INTO requests (key, request_hash, answer) VALUES (?, ?, ?)');
+
+    const tx = this.db.transaction((change: Write): WriteOutcome => {
+      const kept = recall.get(change.key);
+      if (kept !== undefined) {
+        const r = proven(RecallSql, kept, `the answer kept for a request key`);
+        return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
+      }
+      const now = revision.get(change.project.project);
+      const p = change.project;
+      if (change.expected === 'new') {
+        if (now !== undefined) return { kind: 'taken' };
+        if (change.draft === undefined) throw new RegistryStoreError(`A new project (${p.project}) must come with its draft.`);
+        insertProject.run({ ...p, draftDoc: change.draft.text });
+      } else {
+        if (now === undefined) throw new RegistryStoreError(`Project ${p.project} is not in the database, so it cannot change from revision ${String(change.expected)}.`);
+        const at = proven(RevisionSql, now, `the revision of ${p.project}`).revision;
+        if (at !== change.expected) return { kind: 'stale', revision: at };
+        const changed = updateProject.run({ ...p, expected: change.expected }).changes;
+        if (changed !== 1) throw new RegistryStoreError(`Project ${p.project} changed ${String(changed)} rows where one was expected.`);
+        if (change.draft !== undefined) updateDraft.run(change.draft.text, p.project);
+      }
+      for (const { row, text } of change.versions) {
+        const compiled: Compiled = row.compiled;
+        insertVersion.run({ ...row, runnable: row.runnable ? 1 : 0, compiled: JSON.stringify(compiled), doc: text });
+      }
+      const seq = proven(SeqSql, lastSeq.get(), 'the last event seq').seq + 1;
+      insertEvent.run(seq, change.event.id, JSON.stringify({ ...change.event, seq }));
+      insertRequest.run(change.key, change.requestHash, JSON.stringify(change.answer));
+      return { kind: 'written', seq };
+    });
+    this.writeAll = (change) => tx.immediate(change);
+  }
+
+  recall(key: string): Promise<Recalled | undefined> {
+    return settle(() => {
+      const row = this.db.prepare('SELECT request_hash, answer FROM requests WHERE key = ?').get(key);
+      if (row === undefined) return undefined;
+      const r = proven(RecallSql, row, 'the answer kept for a request key');
+      return { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') };
+    });
+  }
+
+  project(project: string): Promise<ProjectRow | undefined> {
+    return settle(() => {
+      const row = this.db.prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE project = ?`).get(project);
+      return row === undefined ? undefined : projectOf(proven(ProjectSql, row, `project ${project}`));
+    });
+  }
+
+  projects(after: string | undefined, limit: number): Promise<ProjectRow[]> {
+    return settle(() =>
+      this.db
+        .prepare(`SELECT ${PROJECT_COLUMNS} FROM projects WHERE deleted_at IS NULL AND project > ? ORDER BY project LIMIT ?`)
+        .all(after ?? '', limit)
+        .map((row) => projectOf(proven(ProjectSql, row, 'a project'))),
+    );
+  }
+
+  draft(project: string): Promise<WorkflowDocument | undefined> {
+    return settle(() => {
+      const row = this.db.prepare('SELECT draft_doc AS text FROM projects WHERE project = ?').get(project);
+      return row === undefined ? undefined : json(WorkflowDocument, proven(TextSql, row, `the draft of ${project}`).text, `the draft of ${project}`);
+    });
+  }
+
+  version(project: string, version: number): Promise<VersionRow | undefined> {
+    return settle(() => {
+      const row = this.db.prepare(`SELECT ${HEAD_COLUMNS}, compiled, doc FROM versions WHERE project = ? AND version = ?`).get(project, version);
+      if (row === undefined) return undefined;
+      const what = `version ${String(version)} of ${project}`;
+      const r = proven(VersionSql, row, what);
+      const compiled = json(Kept, r.compiled, `what ${what} compiled to`);
+      if (compiled.runnable !== (r.runnable === 1)) throw new RegistryStoreError(`The Registry database says ${what} is ${r.runnable === 1 ? '' : 'not '}runnable, but keeps ${compiled.runnable ? 'a plan' : 'problems'} for it.`);
+      return { ...headOf(r), doc: json(WorkflowDocument, r.doc, `the document of ${what}`), compiled };
+    });
+  }
+
+  versions(project: string, before: number | undefined, limit: number): Promise<VersionHead[]> {
+    return settle(() =>
+      this.db
+        .prepare(`SELECT ${HEAD_COLUMNS} FROM versions WHERE project = ? AND version < ? ORDER BY version DESC LIMIT ?`)
+        .all(project, before ?? Number.MAX_SAFE_INTEGER, limit)
+        .map((row) => headOf(proven(HeadSql, row, `a version of ${project}`))),
+    );
+  }
+
+  catalog(after: string | undefined, limit: number): Promise<CatalogRow[]> {
+    const columns = PROJECT_COLUMNS.split(', ')
+      .map((c) => `p.${c}`)
+      .join(', ');
+    return settle(() =>
+      this.db
+        .prepare(`SELECT ${columns}, v.doc, v.runnable FROM projects p JOIN versions v ON v.project = p.project AND v.version = p.latest WHERE p.deleted_at IS NULL AND p.project > ? ORDER BY p.project LIMIT ?`)
+        .all(after ?? '', limit)
+        .map((row) => {
+          const r = proven(CatalogSql, row, 'a catalog entry');
+          return { project: projectOf(r), doc: json(WorkflowDocument, r.doc, `the newest version of ${r.project}`), runnable: r.runnable === 1 };
+        }),
+    );
+  }
+
+  events(after: number, limit: number): Promise<RegistryEvent[]> {
+    return settle(() => {
+      const rows = this.db.prepare('SELECT seq, body FROM events WHERE seq > ? ORDER BY seq LIMIT ?').all(after, limit);
+      const out: RegistryEvent[] = [];
+      for (const row of rows) {
+        const r = proven(z.strictObject({ seq: z.number().int().min(1), body: z.string() }), row, 'an event');
+        const e = json(RegistryEvent, r.body, `event ${String(r.seq)}`);
+        const expected = after + out.length + 1;
+        if (e.seq !== r.seq || r.seq !== expected) throw new RegistryStoreError(`The Registry's events skip or repeat: seq ${String(expected)} was expected, the database holds ${String(r.seq)} (its body says ${String(e.seq)}).`);
+        out.push(e);
+      }
+      return out;
+    });
+  }
+
+  write(change: Write): Promise<WriteOutcome> {
+    return settle(() => this.writeAll(change));
+  }
+
+  check(): Promise<Probe> {
+    try {
+      proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version');
+      return Promise.resolve({ name: 'database', ok: true });
+    } catch (e) {
+      return Promise.resolve({ name: 'database', ok: false, reason: `The Registry database ${this.path} does not answer: ${String(e)}` });
+    }
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}
+
+/** A step that may throw, as a promise: its value, or its failure as an `Error`. */
+function settle<T>(f: () => T): Promise<T> {
+  try {
+    return Promise.resolve(f());
+  } catch (e) {
+    return Promise.reject(e instanceof Error ? e : new RegistryStoreError(`A value that is not an Error was thrown: ${String(e)}`));
+  }
+}

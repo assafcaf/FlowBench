@@ -63,6 +63,9 @@ export function makeRepo(files: Record<string, string | { text: string; mode: nu
     dispose: () => { rmSync(root, { recursive: true, force: true }); },
   };
   git(root, 'init', '-q', '-b', 'main');
+  // the repository's own identity, as a real one has: the engine commits as the repository says (W3)
+  git(root, 'config', 'user.name', 'Test');
+  git(root, 'config', 'user.email', 'test@example.invalid');
   for (const [p, f] of Object.entries(files)) {
     if (typeof f === 'string') r.write(p, f);
     else r.write(p, f.text, f.mode);

@@ -101,6 +101,19 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
       expect(r.dirty()).toEqual([]);
       expect(r.git('show', 'HEAD:draft.md')).toBe('from the step before');
     });
+    it('commits as the repository’s own identity; with none, it fails with git’s answer and invents no author', async () => {
+      const r = runCheckout();
+      r.write('a.md', 'a');
+      await go(r, { kind: 'commit', message: 'as the repo' });
+      expect(r.git('log', '-1', '--format=%an <%ae>')).toBe('Test <test@example.invalid>');
+      r.git('config', '--unset', 'user.name');
+      r.git('config', '--unset', 'user.email');
+      r.write('b.md', 'b');
+      const head = r.git('rev-parse', 'HEAD');
+      const w = await W({ root: r.root });
+      await expect(w.perform({ kind: 'commit', message: 'no one' }, recorder().ctx)).rejects.toThrow(); // git's own words differ by version and machine, so only the refusal is checked
+      expect(r.git('rev-parse', 'HEAD')).toBe(head);
+    });
     it('with nothing to commit it succeeds and adds no commit', async () => {
       const r = runCheckout();
       const before = head(r);

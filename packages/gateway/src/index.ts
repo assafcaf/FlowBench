@@ -3,6 +3,7 @@ export * from './config.js';
 export * from './store.js';
 export * from './engine.js';
 export * from './plans.js';
+export * from './registry.js';
 export * from './gateway.js';
 export * from './http.js';
 export * from './server.js';

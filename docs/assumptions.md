@@ -155,6 +155,7 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | GA8 | No one shares a run yet: a run is its starter's alone, and another's run answers as one that does not exist. | There are no projects with members yet to share by (handoff GA1); answering alike teaches nothing to someone guessing ids. | Proposed |
 | GA9 | A start is recorded as the person's before the engine answers, so a start the engine refused still lists, with no engine record. | The same key must name the same run on a retry; forgetting it would let a retry start a second run. | Proposed |
 | GA10 | People are names (`assaf`), created by issuing them a token; there is no other list of people. | Enough for one team on one Gateway; single sign-on (OIDC) replaces it later without changing the engine (ADR-0022). | Proposed |
+| GA11 | Every signed-in person may read and change every project in the Registry; the Registry records who did each. | Projects have no members yet (GA8); the Registry keeps every change with its author, so a change can be traced. Membership comes with projects, without changing the door (GW9). | Proposed |
 
 ## The service runtime contract (`packages/contracts/src/service.ts`)
 

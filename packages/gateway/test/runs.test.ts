@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_LIMITS } from '@flowbench/contracts';
-import { TablePlans, V1, newKey, settled, startOf, world } from './support.js';
+import { TableRegistry, V1, newKey, settled, startOf, world } from './support.js';
 
 type Started = { runId: string; seq: number };
 
@@ -11,7 +11,7 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       const session = await w.signIn('assaf');
       const r = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { inputs: { ticket: 'T-1' } }) });
       expect(r).toEqual({ status: 200, body: { runId: expect.stringMatching(/^run-/) as string, seq: expect.any(Number) as number } });
-      expect(w.plans.asked).toEqual([['p1', 1]]);
+      expect(w.registry.asked).toEqual([['p1', 1]]);
       const runId = (r.body as Started).runId;
       await settled(w, runId);
       const first = (await w.call(`/v1/runs/${runId}/events?limit=1`, { session })).body as { events: Array<Record<string, unknown>> };
@@ -74,7 +74,7 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
   });
 
   it('a version the Registry refuses is refused, and nothing reaches the engine or the person\'s runs', async () => {
-    const w = await world({ plans: new TablePlans([]) });
+    const w = await world({ registry: new TableRegistry([]) });
     try {
       const session = await w.signIn('assaf');
       expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) })).toMatchObject({ status: 404, body: { message: 'Project p1 has no version 1.' } });

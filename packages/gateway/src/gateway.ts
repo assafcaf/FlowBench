@@ -1,18 +1,21 @@
 /**
  * What the Gateway decides (docs/engine-service-spec.md §6): who a request is (GW2), that it acts
  * as that person and no one else (GW3), that a person reaches only their own runs (GW4), how a run
- * starts from a published version (GW5), and that idempotency keys are the person's own (GW6).
- * Everything about a run itself is the engine's: the Gateway passes its answers on.
+ * starts from a published version (GW5), that idempotency keys are the person's own (GW6), and
+ * that a Registry request is the person's (GW9). Everything about a run itself is the engine's:
+ * the Gateway passes its answers on.
  */
 import {
   ENGINE_API_LIMITS,
   fail,
+  isRegistryCommand,
   ok,
   type CommandAnswer,
   type EventPage,
   type Me,
   type MyRun,
   type MyRunPage,
+  type RegistryCall,
   type Result,
   type RunCommand,
   type SessionAnswer,
@@ -21,12 +24,14 @@ import {
 import { fingerprint } from '@flowbench/service-node';
 import type { EngineClient } from './engine.js';
 import type { Plans } from './plans.js';
+import { askRegistry, type RegistryPort } from './registry.js';
 import type { GatewayStore, RunRecord } from './store.js';
 
 export interface GatewayOptions {
   store: GatewayStore;
   engine: EngineClient;
   plans: Plans;
+  registry: RegistryPort;
   /** ms since the epoch. */
   now: () => number;
   /** A new secret: 256 random bits, URL-safe (a session id). */
@@ -162,6 +167,28 @@ export class Gateway {
     const r = this.own(person, runId);
     if (!r.ok) return r;
     return this.d.engine.stream(runId, after, signal);
+  }
+
+  /* ─────────── the Registry (GW9) ─────────── */
+
+  /**
+   * A Registry request as the person: the Gateway fills who acts and the envelope's id and time.
+   * A command must carry a key, kept as the person's own (GW6); a query needs none, and one sent is
+   * left out. The answer is proven by the Registry's contract before it is passed on.
+   */
+  async registry(by: Acting, key: string | undefined, call: RegistryCall): Promise<Result<unknown>> {
+    const command = isRegistryCommand(call.type);
+    if (command && key === undefined) return fail('invalid', `"${call.type}" changes the Registry: send an idempotency-key header, a new one for each new request and the same one when you retry.`);
+    return askRegistry(this.d.registry, {
+      id: this.d.requestId(),
+      type: call.type,
+      v: call.v,
+      at: iso(this.d.now()),
+      by,
+      // a query only reads, so a key sent with one guards nothing and is not passed on
+      ...(command && key !== undefined ? { idempotencyKey: scope(by.person, key) } : {}),
+      body: call.body,
+    });
   }
 
   /** The run, when it is the person's; another's run and no run answer alike (GW4: nothing to learn by asking). */

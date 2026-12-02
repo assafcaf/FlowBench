@@ -81,7 +81,7 @@ export { DRESSED_WORKFLOW } from './manifest.js';
  *  version; a test keeps them equal). One value for the CLI, the app and the run engine. */
 export const COMPILER_VERSION = '0.1.0';
 export { type PlanBrief } from './brief.js';
-export { RUN_PLAN_FORMAT, PLAN_MERGE_TRIES, runPlanOf, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanTrigger, type PlanRoute, type PlanLoop, type PlanItems } from './plan.js';
+export { RUN_PLAN_FORMAT, PLAN_MERGE_TRIES, runPlanOf, type RunPlan, type PlanWf, type PlanStep, type PlanAgent, type PlanScript, type PlanGate, type PlanWorkflow, type PlanEnd, type PlanTrigger, type PlanRoute, type PlanLoop, type PlanItems, type RunPolicy } from './plan.js';
 
 /** The run plan of a workflow file (plan.ts), or the diagnostics that stop it compiling. */
 export function runPlan(input: unknown, opts: { targets?: CompileOptions['targets'] } = {}): { ok: true; plan: RunPlan } | { ok: false; diagnostics: CompileResult['diagnostics'] } {

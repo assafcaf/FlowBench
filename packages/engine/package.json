@@ -1,0 +1,20 @@
+{
+  "name": "@flowbench/engine",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "The run engine: an event log per run, a pure fold into state, one scheduler that decides what happens next",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": ["src"],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "*",
+    "@flowbench/core": "*"
+  }
+}

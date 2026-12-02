@@ -20,10 +20,10 @@ Each file here records one decision: its context, what was decided, what follows
 | [0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md](0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md) | The engine's local log store is SQLite through better-sqlite3, behind the LogStore contract | Accepted |
 | [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
 | [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
-| [0013-an-agent-asks-only-through-a-declared-question-file.md](0013-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
-| [0014-abandon-restart-and-continue-are-engine-commands.md](0014-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
-| [0015-join-first-cancels-what-began.md](0015-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
-| [0016-messages-between-agents-go-through-the-engine.md](0016-messages-between-agents-go-through-the-engine.md) | Messages between agents go through the engine | Accepted |
+| [0014-an-agent-asks-only-through-a-declared-question-file.md](0014-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
+| [0015-abandon-restart-and-continue-are-engine-commands.md](0015-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
+| [0016-join-first-cancels-what-began.md](0016-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
+| [0017-messages-between-agents-go-through-the-engine.md](0017-messages-between-agents-go-through-the-engine.md) | Messages between agents go through the engine | Accepted |
 
 ## Decisions to write next
 

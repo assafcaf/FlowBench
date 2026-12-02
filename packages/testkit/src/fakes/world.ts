@@ -84,7 +84,7 @@ export interface Trouble {
   workerFails: number;
   /** A list comes back empty or unreadable. */
   noList: number;
-  /** A live session cannot take a note sent to it (ADR-0016). */
+  /** A live session cannot take a note sent to it (ADR-0017). */
   dropMessage: number;
 }
 
@@ -146,7 +146,7 @@ export class World {
   ) {}
 
   /**
-   * Which paths a turn watches are its question file and the notes it sends (decision E3, ADR-0016):
+   * Which paths a turn watches are its question file and the notes it sends (decision E3, ADR-0017):
    * the world writes a question file only when its agent asks, and notes with its work. Set from the
    * plan with `watchOf`; with none, every watched path is an output.
    */
@@ -218,7 +218,7 @@ export class World {
       case 'work':
         return { kind: 'work', branch: 'fb/run', commits: 2, dirty: 0 };
       case 'deliver':
-        // a live session takes a note, unless the world says it could not (ADR-0016)
+        // a live session takes a note, unless the world says it could not (ADR-0017)
         return r.chance(this.t.dropMessage) ? { kind: 'deliver', delivered: false, why: 'The session could not take it.' } : { kind: 'deliver', delivered: true };
     }
   }

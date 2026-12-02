@@ -1,4 +1,4 @@
-# ADR-0015: `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own
+# ADR-0016: `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own
 
 - **Status:** Accepted
 - **Date:** 2026-12-02

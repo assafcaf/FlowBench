@@ -1,4 +1,4 @@
-# ADR-0023: Workers speak `worker/1`, a versioned message contract any channel can carry
+# ADR-0024: Workers speak `worker/1`, a versioned message contract any channel can carry
 
 - **Status:** Proposed
 - **Date:** 2026-12-02

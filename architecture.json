@@ -184,7 +184,7 @@
     },
     "packages/engine-server": {
       "name": "@flowbench/engine-server",
-      "role": "The engine as its own process (ADR-0018): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
+      "role": "The engine as its own process (ADR-0019): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
       "src": {
         "packages": [
           "@flowbench/agent-acp",
@@ -225,7 +225,7 @@
     },
     "packages/gateway": {
       "name": "@flowbench/gateway",
-      "role": "How people reach FlowBench (ADR-0022): access tokens and sessions, each person to their own runs, runs started from published versions through the Registry, the engine's answers and events passed through. It keeps who may do what; everything about a run is the engine's.",
+      "role": "How people reach FlowBench (ADR-0023): access tokens and sessions, each person to their own runs, runs started from published versions through the Registry, the engine's answers and events passed through. It keeps who may do what; everything about a run is the engine's.",
       "src": {
         "packages": [
           "@flowbench/contracts",

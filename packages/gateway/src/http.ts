@@ -1,6 +1,6 @@
 /**
  * The Gateway's HTTP API (`gateway/1.1`, docs/engine-service-spec.md §6): `node:http`, no
- * framework (ADR-0018). Every request is proven at the door: its contract, its session, its key,
+ * framework (ADR-0019). Every request is proven at the door: its contract, its session, its key,
  * its size, its body, its query. What a request may do is the `Gateway`'s to decide.
  */
 import { once } from 'node:events';

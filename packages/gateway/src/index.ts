@@ -1,4 +1,4 @@
-/** @flowbench/gateway: how people reach FlowBench (ADR-0022). */
+/** @flowbench/gateway: how people reach FlowBench (ADR-0023). */
 export * from './config.js';
 export * from './store.js';
 export * from './engine.js';

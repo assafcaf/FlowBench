@@ -1,4 +1,4 @@
-# ADR-0019: One writer per run, by fenced leases checked in the append's own transaction
+# ADR-0020: One writer per run, by fenced leases checked in the append's own transaction
 
 - **Status:** Proposed
 - **Date:** 2026-12-02

@@ -1,4 +1,4 @@
-# ADR-0021: Secrets are files the engine reads on use, and their values never reach the log
+# ADR-0022: Secrets are files the engine reads on use, and their values never reach the log
 
 - **Status:** Proposed
 - **Date:** 2026-12-02

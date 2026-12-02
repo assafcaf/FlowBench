@@ -1,4 +1,4 @@
-# ADR-0020: A run works in a folder the engine owns, never in the person's checkout
+# ADR-0021: A run works in a folder the engine owns, never in the person's checkout
 
 - **Status:** Proposed
 - **Date:** 2026-12-02

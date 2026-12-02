@@ -244,7 +244,7 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
 }
 
 /**
- * Its message connections the engine delivers (ADR-0017): a note to another agent step of the
+ * Its message connections the engine delivers (ADR-0018): a note to another agent step of the
  * workflow that runs once, when both may be working (the same stage). A note to a later step is
  * read from its file when that step runs (its brief names it); one to an earlier step only waits.
  */

@@ -50,3 +50,18 @@ This page lists every choice the code makes that neither the workflow nor a cont
 |---|---|---|---|
 | B1 | One pump takes at most 10,000 actions before handing work to the workers. | Reaching it is a fault. The run is marked faulted with the last action taken. It never stops silently. | Changed (it stopped silently before) |
 | B2 | A group of copies or items with `max` below 1 | It is refused when the plan is built, not treated as 1. | Changed (it was treated as 1 silently before) |
+
+## The service runtime contract (`packages/contracts/src/service.ts`)
+
+| # | What the code does | Why | Status |
+|---|---|---|---|
+| C1 | A Node version that is not a plain release (a nightly, a release candidate, or one written with a leading "v") is refused at startup, even when its number is above the minimum. | Pre-releases are not supported by Node for production, and we test only releases. | Proposed |
+| C2 | A variable under the service's own prefix that the service does not define is refused at startup. | A misspelt setting that is silently ignored runs the service with a default nobody chose. | Proposed |
+| C3 | A service that declares no readiness checks is ready as soon as it answers. | Readiness is "every declared check passes". A service's failure model (A6) must declare the checks it needs; a service with no dependency has none. | Proposed |
+
+## The standard's checks (`packages/checks`)
+
+| # | Bound | What happens at it | Status |
+|---|---|---|---|
+| C4 | A package is read at most 16 folders deep and 5,000 code files wide. | Reaching it is a `CheckFault` (exit 2), never a partial answer. Today's largest standard package has under 40 files. | Proposed |
+| C5 | Only workspace globs of the form `<dir>/*` are understood. | Any other form is a `CheckFault`, so a new form is never misread as "no packages". | Proposed |

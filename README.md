@@ -171,7 +171,7 @@ From the FlowBench folder, after `npm run build`:
 
 ## Quick start
 
-Needs Node 20+, git and bash.
+Needs Node 24.11 or later (see `.nvmrc`), git and bash.
 
 ```sh
 npm install

@@ -87,7 +87,7 @@ export function attemptOf(bases: string[], p: string): string {
   const [pre = '', post = ''] = name.split(tag);
   let n = 0;
   for (const base of new Set(bases)) {
-    let files: string[] = [];
+    let files: string[];
     try {
       files = readdirSync(join(base, dir));
     } catch {

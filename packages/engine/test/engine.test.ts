@@ -81,9 +81,13 @@ async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, 
 }
 
 async function settle(run: Run) {
-  for (let i = 0; i < 200; i++) {
-    await new Promise((r) => setTimeout(r, 2));
-    await run.settled();
+  // until nothing changes for a while (a worker may wait on the person meanwhile)
+  let seen = -1;
+  for (let quiet = 0; quiet < 5; ) {
+    await new Promise((r) => setTimeout(r, 3));
+    await run.pump().catch(() => undefined);
+    quiet = run.state.seq === seen ? quiet + 1 : 0;
+    seen = run.state.seq;
   }
 }
 
@@ -176,6 +180,59 @@ describe('engine', () => {
     const again = fold(d.log.runs.get('r1')!);
     expect(again.ended).toEqual(d.run.state.ended);
     expect([...again.insts.values()].map((i) => [i.id, i.status])).toEqual([...d.run.state.insts.values()].map((i) => [i.id, i.status]));
+  });
+
+  it('a permission inside a turn is an item for the person; the answer goes back into the turn; Stop expires it', async () => {
+    const got: Array<string | undefined> = [];
+    const log = new MemLog();
+    const run = new Run('p1', {
+      log,
+      workers: {
+        perform: async (i, ctx) => {
+          if (i.kind !== 'turn') return i.kind === 'snapshot' ? { kind: 'snapshot', hashes: {} } : ({ kind: i.kind } as EffectResult);
+          ctx.progress({ kind: 'session', session: 'sess-1' });
+          ctx.onMessage(() => true);
+          got.push(await ctx.permission({ title: 'Bash: rm -rf build', options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }] }));
+          await new Promise((r) => setTimeout(r, 5));
+          return { kind: 'turn', stopReason: 'end_turn', last: '', session: 'sess-1', hashes: {} };
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan: planOf([agent('a', { brief: { text: 'Do a.', outputs: [], checks: [], params: [] } })], [['a']]), versionHash: 'h', workflow: 'main' });
+    await settle(run);
+    const perm = [...run.state.items.values()].find((x) => x.kind === 'permission')!;
+    expect(perm).toMatchObject({ question: 'Allow Bash: rm -rf build?', answers: ['allow', 'deny'], inst: 'main:a' });
+    expect(run.state.insts.get('main:a')?.session).toBe('sess-1');
+    await expect(run.answer({ item: perm.id, answer: 'maybe' })).rejects.toThrow(/not an answer/);
+    await run.message({ inst: 'main:a', text: 'Use the build folder only.' });
+    await run.answer({ item: perm.id, answer: 'allow' });
+    await settle(run);
+    expect(got).toEqual(['allow']);
+    expect(types(run.events)).toContain('Messaged');
+    expect(run.state.ended).toBeDefined();
+    await expect(run.message({ inst: 'main:a', text: 'late' })).rejects.toThrow(/not working now/);
+  });
+
+  it('Stop answers an open permission "no" to its worker and expires the item', async () => {
+    const got: Array<string | undefined> = [];
+    const run = new Run('p2', {
+      log: new MemLog(),
+      workers: {
+        perform: async (i, ctx) => {
+          if (i.kind !== 'turn') return i.kind === 'snapshot' ? { kind: 'snapshot', hashes: {} } : ({ kind: i.kind } as EffectResult);
+          got.push(await ctx.permission({ title: 'Write', options: [{ id: 'allow', label: 'Allow' }] }));
+          throw new Error('stopped');
+        },
+      },
+    });
+    await run.open();
+    await run.start({ plan: planOf([agent('a')], [['a']]), versionHash: 'h', workflow: 'main' });
+    await settle(run);
+    await run.stop();
+    await settle(run);
+    expect(got).toEqual([undefined]);
+    expect([...run.state.items.values()][0]?.answered?.answer).toBe('expired');
   });
 
   it('runs a nested workflow as copies, at most max at once, each with its own item', async () => {

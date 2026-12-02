@@ -38,10 +38,14 @@ export type Answer = z.infer<typeof Answer>;
 export const Retry = z.object({ inst: z.string().min(1), note: z.string().optional() });
 export type Retry = z.infer<typeof Retry>;
 
+/** Words for an agent while it works (steering); refused when it is not working. */
+export const Message = z.object({ inst: z.string().min(1), text: z.string().min(1) });
+export type Message = z.infer<typeof Message>;
+
 export const Stop = z.object({});
 export const Resume = z.object({});
 
-export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, stop: Stop, resume: Resume } as const;
+export const EngineCommands = { start: StartRun, answer: Answer, retry: Retry, message: Message, stop: Stop, resume: Resume } as const;
 
 /* ─────────── effects: what the engine asks a worker to do ─────────── */
 
@@ -87,6 +91,22 @@ export type EffectResult =
   | { kind: 'gather'; ok: boolean; error?: string }
   | { kind: 'work'; branch?: string; commits?: number; dirty: number };
 
+/**
+ * What a worker reports while an effect is under way: the run page's live story. It never changes
+ * what the engine decides, except a permission, which is a question to the person inside a turn.
+ */
+export type Progress =
+  /** The agent session the turn runs in (known before it ends). */
+  | { kind: 'session'; session: string }
+  | { kind: 'text'; text: string; thought?: boolean }
+  | { kind: 'tool'; name: string; ok?: boolean; tool?: string; act?: string; paths?: string[]; error?: string }
+  /** How full its context is, and tokens so far (its harness's own count). */
+  | { kind: 'usage'; used?: number; size?: number; tokens?: { input: number; output: number } }
+  | { kind: 'plan'; entries: Array<{ content: string; status: string }> }
+  /** The agent asks to use a tool: an item for the person; their answer goes back into the turn. */
+  | { kind: 'permission'; item: string; title: string; detail?: string; options: Array<{ id: string; label: string; kind?: string }> }
+  | { kind: 'notice'; text: string };
+
 /* ─────────── events ─────────── */
 
 export type EngineEventBody =
@@ -101,6 +121,9 @@ export type EngineEventBody =
   | { type: 'EffectDone'; id: string; result: EffectResult }
   /** The worker could not do it (not the step's failure: the platform's). */
   | { type: 'EffectFailed'; id: string; error: string }
+  | { type: 'EffectProgress'; id: string; progress: Progress }
+  /** The person's words reached a working agent. */
+  | { type: 'Messaged'; inst: InstanceId; text: string; by?: string }
   /** `cause`: what the question is about (its text unless given); the same cause again and again halts. */
   | { type: 'AskedPerson'; item: string; inst: InstanceId; kind: 'gate' | 'question'; question: string; answers: string[]; commentOn: string[]; show: string[]; cause?: string }
   | { type: 'Answered'; item: string; answer: string; comment?: string; by?: string }

@@ -9,7 +9,7 @@
  * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
  * which gives up what was in flight; the scheduler asks for it again.
  */
-import { ContractError, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { ContractError, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type Progress, type ServiceError } from '@flowbench/contracts';
 import type { PlanRoute, PlanStep } from '@flowbench/core';
 import { decide, wentBack } from './decide.js';
 import { parseInst } from './ids.js';
@@ -21,9 +21,23 @@ export interface LogStore {
   append(runId: string, events: EngineEvent[]): Promise<void>;
 }
 
-/** Who does an effect: an agent turn, a script, git. The signal ends it on Stop. */
+/** What a worker gets with an effect. */
+export interface WorkerCtx {
+  runId: string;
+  id: string;
+  /** Stop, or the engine letting go of the run: end the work. */
+  signal: AbortSignal;
+  /** Report what happens while it works (recorded in the log, in order). */
+  progress(p: Exclude<Progress, { kind: 'permission' }>): void;
+  /** Ask the person for a permission inside the work: resolves with the option they chose, or undefined when it can no longer be answered. */
+  permission(p: Omit<Extract<Progress, { kind: 'permission' }>, 'kind' | 'item'>): Promise<string | undefined>;
+  /** Words the person sends while it works (steering); return false when they cannot be taken now. */
+  onMessage(take: (text: string) => boolean): void;
+}
+
+/** Who does an effect: an agent turn, a script, git. */
 export interface Workers {
-  perform(effect: EffectInput, ctx: { runId: string; id: string; signal: AbortSignal }): Promise<EffectResult>;
+  perform(effect: EffectInput, ctx: WorkerCtx): Promise<EffectResult>;
 }
 
 export interface EngineOptions {
@@ -47,6 +61,10 @@ export class Run {
   readonly state: RunState = emptyState();
   private log: EngineEvent[] = [];
   private running = new Map<string, AbortController>();
+  /** Permission items waiting for the person, by item: the worker's resolver. */
+  private asks = new Map<string, (v: string | undefined) => void>();
+  /** A working effect's steering hook, by instance. */
+  private steer = new Map<InstanceId, (text: string) => boolean>();
   private busy: Promise<void> = Promise.resolve();
   private closed = false;
 
@@ -93,9 +111,12 @@ export class Run {
     const it = this.state.items.get(cmd.item);
     if (!it) refuse('not_found', `Nothing asks ${cmd.item}.`);
     if (it!.answered) refuse('conflict', 'This was answered already.');
-    if (it!.kind === 'gate' && !it!.answers.includes(cmd.answer)) refuse('invalid', `"${cmd.answer}" is not an answer here: ${it!.answers.join(', ')}.`);
+    if (it!.kind !== 'question' && !it!.answers.includes(cmd.answer)) refuse('invalid', `"${cmd.answer}" is not an answer here: ${it!.answers.join(', ')}.`);
     if (it!.commentOn.includes(cmd.answer) && !cmd.comment?.trim()) refuse('invalid', `"${cmd.answer}" needs a comment.`);
     await this.commit([{ type: 'Answered', item: cmd.item, answer: cmd.answer, ...(cmd.comment !== undefined ? { comment: cmd.comment } : {}), ...(cmd.by ? { by: cmd.by } : {}) }]);
+    const back = this.asks.get(cmd.item);
+    this.asks.delete(cmd.item);
+    back?.(cmd.answer);
     await this.pumpNow();
   }
 
@@ -121,6 +142,15 @@ export class Run {
     await this.pumpNow();
   }
 
+  /** The person's words to an agent while it works. */
+  message(cmd: { inst: InstanceId; text: string; by?: string }): Promise<void> {
+    return this.serial(async () => {
+      const take = this.steer.get(cmd.inst);
+      if (!take || !take(cmd.text)) refuse('conflict', 'It is not working now; your words can go with an answer or a Retry.');
+      await this.commit([{ type: 'Messaged', inst: cmd.inst, text: cmd.text, ...(cmd.by ? { by: cmd.by } : {}) }]);
+    });
+  }
+
   stop(): Promise<void> {
     return this.serial(() => this.stopNow());
   }
@@ -130,6 +160,17 @@ export class Run {
     if (this.state.stopped) return;
     await this.commit([{ type: 'Stopped' }]);
     for (const c of this.running.values()) c.abort();
+    this.dropAsks();
+  }
+
+  /** Permissions nobody can answer now are answered "no" to their workers (the fold has expired their items). */
+  private dropAsks(): void {
+    for (const [item, back] of this.asks) {
+      if (this.state.items.get(item)?.answered) {
+        this.asks.delete(item);
+        back(undefined);
+      }
+    }
   }
 
   resume(): Promise<void> {
@@ -160,6 +201,8 @@ export class Run {
   close(): void {
     this.closed = true;
     for (const c of this.running.values()) c.abort();
+    for (const back of this.asks.values()) back(undefined);
+    this.asks.clear();
   }
 
   /** Every change to the run goes through here, one at a time, in order. */
@@ -191,8 +234,30 @@ export class Run {
   private dispatch(id: string, input: EffectInput): void {
     const ctl = new AbortController();
     this.running.set(id, ctl);
+    const inst = 'inst' in input ? input.inst : undefined;
+    const live = () => !this.closed && !ctl.signal.aborted && this.running.has(id);
+    const ctx: WorkerCtx = {
+      runId: this.runId,
+      id,
+      signal: ctl.signal,
+      progress: (p) => {
+        if (live()) void this.serial(() => this.record(id, p)).catch(() => undefined);
+      },
+      permission: (p) =>
+        new Promise((resolve) => {
+          if (!live()) return resolve(undefined);
+          void this.serial(async () => {
+            const item = `perm${this.state.seq + 1}`;
+            if (!(await this.record(id, { kind: 'permission', item, ...p }))) return resolve(undefined);
+            this.asks.set(item, resolve);
+          }).catch(() => resolve(undefined));
+        }),
+      onMessage: (take) => {
+        if (inst) this.steer.set(inst, take);
+      },
+    };
     void this.o.workers
-      .perform(input, { runId: this.runId, id, signal: ctl.signal })
+      .perform(input, ctx)
       .then(
         (result) => ({ type: 'EffectDone', id, result }) as EngineEventBody,
         (e: unknown) => ({ type: 'EffectFailed', id, error: e instanceof Error ? e.message : String(e) }) as EngineEventBody,
@@ -200,16 +265,26 @@ export class Run {
       .then((ev) =>
         this.serial(async () => {
           this.running.delete(id);
+          if (inst) this.steer.delete(inst);
           if (this.closed) return;
           // an answer that comes after Stop or a restart is for an effect given up: it is not recorded
           const ef = this.state.effects.get(id);
           if (!ctl.signal.aborted && ef && !ef.abandoned && !ef.result && !ef.error) await this.commit([ev]);
+          this.dropAsks();
           await this.pumpNow();
         }),
       )
       .catch((e: unknown) => {
         if (!this.closed) this.o.onError?.(this.runId, e);
       });
+  }
+
+  /** A worker's report, while its effect is still the one in flight; false when it is not. */
+  private async record(id: string, p: Progress): Promise<boolean> {
+    const ef = this.state.effects.get(id);
+    if (!ef || ef.result || ef.error || ef.abandoned || this.state.stopped) return false;
+    await this.commit([{ type: 'EffectProgress', id, progress: p }]);
+    return true;
   }
 
   /** Resolves when no worker is busy and the scheduler has nothing to do (tests, the simulator). */

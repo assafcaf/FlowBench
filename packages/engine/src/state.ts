@@ -81,7 +81,10 @@ export interface ScopeState {
 export interface AskItem {
   id: string;
   inst: InstanceId;
-  kind: 'gate' | 'question';
+  /** A permission is asked inside a turn: its effect stays in flight and its answer goes back to the worker. */
+  kind: 'gate' | 'question' | 'permission';
+  /** The effect a permission belongs to. */
+  effect?: string;
   question: string;
   answers: string[];
   commentOn: string[];
@@ -151,6 +154,11 @@ export function emptyState(): RunState {
     rerun: new Set(),
     stopped: false,
   };
+}
+
+/** A permission asked inside an effect that ended, failed or was given up: nobody can answer it now. */
+function expire(s: RunState, effect: string): void {
+  for (const it of s.items.values()) if (it.effect === effect && !it.answered) it.answered = { answer: 'expired', by: 'engine' };
 }
 
 export function fold(events: Iterable<EngineEvent>): RunState {
@@ -269,6 +277,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const ef = s.effects.get(b.id);
       if (!ef || ef.result || ef.abandoned) break;
       ef.result = b.result;
+      expire(s, b.id);
       if (ef.input.kind === 'work' && s.rootEnd === undefined) break;
       const st = ef.inst ? s.insts.get(ef.inst) : undefined;
       if (!st || st.effect !== b.id) break;
@@ -307,6 +316,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const ef = s.effects.get(b.id);
       if (!ef || ef.result || ef.abandoned) break;
       ef.error = b.error;
+      expire(s, b.id);
       const st = ef.inst ? s.insts.get(ef.inst) : undefined;
       if (!st || st.effect !== b.id) break;
       delete st.effect;
@@ -314,6 +324,18 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.error = b.error;
       break;
     }
+    case 'EffectProgress': {
+      const ef = s.effects.get(b.id);
+      if (!ef || ef.result || ef.error || ef.abandoned) break;
+      const pr = b.progress;
+      const st = ef.inst ? s.insts.get(ef.inst) : undefined;
+      if (pr.kind === 'session' && st) st.session = pr.session;
+      if (pr.kind === 'permission' && ef.inst)
+        s.items.set(pr.item, { id: pr.item, inst: ef.inst, kind: 'permission', effect: b.id, question: `Allow ${pr.title}?`, answers: pr.options.map((o) => o.id), commentOn: [], show: [] });
+      break;
+    }
+    case 'Messaged':
+      break;
     case 'AskedPerson': {
       s.items.set(b.item, { id: b.item, inst: b.inst, kind: b.kind, question: b.question, answers: [...b.answers], commentOn: [...b.commentOn], show: [...b.show] });
       const st = s.insts.get(b.inst);
@@ -421,6 +443,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     }
     case 'Stopped':
       s.stopped = true;
+      // what was asked inside a turn cannot be answered once the turn is stopped
+      for (const ef of s.effects.values()) if (!ef.result && !ef.error && !ef.abandoned) expire(s, ef.id);
       break;
     case 'Resumed': {
       s.stopped = false;
@@ -428,6 +452,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       for (const ef of s.effects.values()) {
         if (ef.result || ef.error || ef.abandoned) continue;
         ef.abandoned = true;
+        expire(s, ef.id);
         const st = ef.inst ? s.insts.get(ef.inst) : undefined;
         if (!st || st.effect !== ef.id) continue;
         delete st.effect;

@@ -69,6 +69,10 @@ An effect is an intent recorded before it happens (`EffectRequested`), answered 
 - **Stop:** aborts the workers. An answer that arrives after Stop is not recorded.
 - **Resume, or restart after a crash:** gives up what was in flight (`Resumed`). The scheduler then asks for it again. An interrupted turn starts a fresh session from its brief, and what it wrote stays.
 
+While it works, a worker reports progress (`EffectProgress`): the session id, text, tool calls, usage, plan and notices. This is the run page's live story, kept in the log in order. Progress never changes what the scheduler decides, with two exceptions:
+- **Session:** recorded on the instance at once, so a crash mid-turn still knows which session to continue.
+- **Permission:** an item for the person inside a turn. The effect stays in flight, the person's choice goes back to the worker, and the item expires when the turn ends, fails, is stopped or is given up. On expiry the worker is answered "no".
+
 The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `script`, `list`, `files`, `save`, `integrate`, `gather` and `work`. Workers do them: the agent worker over ACP, the script worker, and the git workspace worker.
 
 ## 6. Commands
@@ -78,7 +82,8 @@ The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `scri
 | `start` | the run has not started | `RunStarted` |
 | `answer` | the item is open; a gate's answer is one of its answers; a comment is given where required | `Answered` |
 | `retry` | the instance is halted | `RetryPressed` (+ `LoopWentBack` count 1 for a loop out of tries) |
-| `stop` | the run is running | `Stopped` |
+| `message` | the instance is working and its worker takes words now (steering) | `Messaged` |
+| `stop` | the run is running | `Stopped` (open permissions expire) |
 | `resume` | the run is stopped | `Resumed` |
 
 A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`, `invalid`, `refused`, `incompatible`, `unavailable`.

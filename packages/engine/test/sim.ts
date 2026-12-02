@@ -8,7 +8,7 @@
  */
 import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlan } from '@flowbench/core';
-import { Run, fold, instId, parseInst, type LogStore } from '../src/index.js';
+import { Run, fold, instId, parseInst, type LogStore, type WorkerCtx } from '../src/index.js';
 import { ACTIVE, TERMINAL, apply, emptyState, inFlight, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
@@ -74,11 +74,21 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
   const pending: Pending[] = [];
   let version = 0;
   const workers = {
-    perform: (input: EffectInput, ctx: { id: string; signal: AbortSignal }) =>
-      new Promise<EffectResult>((resolve, reject) => {
+    perform: async (input: EffectInput, ctx: WorkerCtx): Promise<EffectResult> => {
+      if (input.kind === 'turn') {
+        ctx.progress({ kind: 'text', text: 'Working on it.' });
+        ctx.onMessage(() => true);
+        // now and then a turn needs the person's leave to use a tool, and goes on only if given
+        if (r() < trouble) {
+          const ok = await ctx.permission({ title: 'Bash: npm test', options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }] });
+          if (ok !== 'allow') return { kind: 'turn', stopReason: 'end_turn', last: 'I was not allowed to run the tests.', ...(input.session ? { session: input.session } : {}), hashes: hashes(input.outputs) };
+        }
+      }
+      return new Promise<EffectResult>((resolve, reject) => {
         pending.push({ input, id: ctx.id, signal: ctx.signal, resolve, reject });
         ctx.signal.addEventListener('abort', () => reject(new Error('stopped')));
-      }),
+      });
+    },
   };
   const hashes = (paths: string[]) => Object.fromEntries(paths.map((p) => [p, files.has(p) ? String(files.get(p)) : null]));
   const answer = (input: EffectInput): EffectResult => {
@@ -160,7 +170,7 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
     if (open.length)
       can.push(async () => {
         const it = pick(open);
-        const a = it.kind === 'gate' ? pick(it.answers) : 'Go on.';
+        const a = it.kind === 'question' ? 'Go on.' : pick(it.answers);
         await run.answer({ item: it.id, answer: a, ...(it.commentOn.includes(a) ? { comment: 'Please fix it.' } : {}) });
       });
     if (halted.length && retries < 40)
@@ -260,7 +270,7 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
   if (JSON.stringify(view(again)) !== JSON.stringify(view(run.state))) fail('I7: the run state is not the fold of its log');
   // I8 an effect in flight has a worker (no silent wait)
   if (!run.state.stopped)
-    for (const ef of inFlight(run.state)) if (!pending.some((p) => p.id === ef.id && !p.signal.aborted)) fail(`I8: effect ${ef.id} (${ef.input.kind}) has no worker`);
+    for (const ef of inFlight(run.state)) if (!pending.some((p) => p.id === ef.id && !p.signal.aborted) && ![...run.state.items.values()].some((i) => i.effect === ef.id && !i.answered)) fail(`I8: effect ${ef.id} (${ef.input.kind}) has no worker`);
 }
 
 function view(s: RunState) {

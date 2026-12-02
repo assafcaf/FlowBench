@@ -156,6 +156,18 @@ export interface RunPlan {
   workflows: Record<Slug, PlanWf>;
   /** The entry commands: command (with its namespace, no slash) → root workflow. */
   entries: Array<{ command: string; workflow: Slug; trigger: Slug }>;
+  /**
+   * What the run does on its own when an agent's work falls short; absent: the defaults. The
+   * engine reads these and has no policy of its own.
+   */
+  policy?: RunPolicy;
+}
+
+export interface RunPolicy {
+  /** How often a failed output check goes back to the agent, its output as is, before the step halts (default 2). */
+  checkTries?: number;
+  /** How often an agent may ask the very same question in a row before its step halts (default 3). */
+  sameAsks?: number;
 }
 
 /** The plan of every workflow in the model (pure). */

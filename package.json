@@ -20,16 +20,18 @@
     "golden:update": "UPDATE_GOLDEN=1 vitest run --config vitest.workspace.ts --passWithNoTests golden",
     "e2e": "if [ -n \"${FLOWBENCH_SKIP_E2E:-}\" ]; then echo 'e2e: skipped (FLOWBENCH_SKIP_E2E is set)'; elif [ -d tests/e2e ]; then vitest run --root tests/e2e; else echo 'e2e: tests/e2e does not exist yet, skipped'; fi",
     "test:services": "vitest run --root tests/services",
-    "gate": "npm run typecheck && npm run lint && npm test && npm run golden && npm run e2e",
+    "gate": "npm run typecheck && npm run lint && npm test && npm run coverage && npm run golden && npm run e2e && npm run test:services",
     "flowbench": "node packages/cli/dist/cli.js",
     "mcp": "node packages/mcp/dist/server.js",
     "dev": "npm run dev -w @flowbench/web",
     "demo": "node examples/demo/demo.mjs",
-    "build": "npm run build -w @flowbench/kit && npm run build -w @flowbench/cli && npm run build -w @flowbench/mcp"
+    "build": "npm run build -w @flowbench/kit && npm run build -w @flowbench/cli && npm run build -w @flowbench/mcp",
+    "coverage": "npm run coverage --workspaces --if-present"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.7",
+    "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^9.39.5",
     "tsx": "^4.23.15",
     "typescript": "~5.9.3",

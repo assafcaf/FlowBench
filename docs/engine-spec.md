@@ -1,0 +1,130 @@
+# The run engine (`engine/1`)
+
+The engine runs a workflow exactly as its run plan defines it. It does not retry, redo, reorder or skip anything the workflow did not ask for. The design is explained in the engine and services docs. This file is the contract the code and its tests hold to.
+
+Code: `packages/contracts` (the API) and `packages/engine` (the engine). The engine meets `docs/engineering-standard.md`. Every choice it makes that the workflow doesn't decide is listed in `docs/assumptions.md`.
+
+## 0. What the engine proves before it acts
+
+| Input | Proven by | When it doesn't hold |
+|---|---|---|
+| The run plan | `checkRunPlan`: its shape, every reference, and every bound (`PLAN_LIMITS`) | `start` is refused as `invalid` |
+| A command | Its contract schema (`StartRun`, `Answer`, `Retry`, `Message`) | Refused as `invalid` |
+| Each log line read back | `checkEvent`, plus seq numbers 1, 2, 3 with no gaps, `RunStarted` first and only once, and its plan proven again | `EngineFault` on `open`, and nothing is folded |
+| A worker's result | `checkResult`: the right shape, and the kind of the effect it answers | Recorded as `EffectFailed` ("broke its contract") |
+| A worker's progress report | The `Progress` schema | Thrown back to the worker, and nothing is recorded |
+
+The run keeps its own copy of the plan (E12). The engine reads no clock of its own, because time comes from `EngineOptions.now`. Every error outside a command goes to `EngineOptions.onError`, which is required.
+
+## 1. One truth: the log
+
+- A run is an append-only list of events. Each event carries a `seq` (1, 2, 3, … with no gaps) and a time.
+- The run's state is `fold(log)` (`state.ts`). `apply` is the only code that changes state. It is pure: the same events always give the same state.
+- `RunStarted` freezes everything the run is pinned to: the run plan, the version hash and number, inputs, and repository params. Nothing is read from anywhere else later.
+- Every reader (run page, terminal, MCP, Insights) reads the log or a fold of it. No reader keeps a copy of its own.
+
+## 2. Identity (`ids.ts`, the only serializer)
+
+| Thing | Form | Example |
+|---|---|---|
+| Root scope | workflow id | `main` |
+| Nested block run in place | `<scope>/<step>` | `main/build` |
+| Copy n of a block | `<scope>/<step>#<n>` | `main/build#2` |
+| Instance (a step in a scope) | `<scope>:<step>` | `main/build#2:implement` |
+| Item n of an item step | `<scope>:<step>#<n>` | `main:implement#3` |
+| A copy's place in its group | `<scope>:<step>#<n>` | `main:build#2` |
+
+A copy's own id is its numbers joined: `2`, then `2-1` for a copy inside a copy. That id fills `{copy}`.
+
+## 3. Instance states
+
+```
+pending ──InstanceReady──▶ ready ──SlotTaken / EffectRequested──▶ working
+ready ──WaitingForSlot──▶ waiting-slot ──SlotTaken──▶ working
+working ──AskedPerson──▶ waiting-person ──Answered──▶ ready
+working ──Halted──▶ halted ──RetryPressed──▶ ready
+working ──InstanceDone──▶ done
+pending ──StepSkipped / Jumped──▶ skipped
+any not done (join: first met, not holding a place to work) ──StepSkipped──▶ skipped
+any (reset by a loop) ──LoopWentBack──▶ pending
+```
+
+- Only the person moves an instance out of `waiting-person` or `halted`. A loop or a jump that resets it also counts.
+- Asking the person or halting gives up the instance's place, so the next item or copy can start.
+- **Places:** a place is given back implicitly when its instance is done, skipped, asks the person, halts, or is reset. Those events imply the release. `SlotGiven` is only for a copy that gives up its place while everything inside it waits on the person.
+- **`join: first`:** once one item or copy is done, every one not yet at work is skipped. That includes one that waits on the person, is halted, is ready, or waits for a place. Its open question expires, because the block no longer needs it. What is at work finishes. An item that Retry sends to be redone after a merge conflict runs even then.
+
+## 4. The scheduler (`decide.ts`)
+
+`decide(state)` returns the events of the next single action, or nothing. The runtime appends those events, folds them and asks again until nothing is left. Then it hands each new effect to a worker. When a worker answers, its result is appended and the loop starts over.
+
+- **Stages:** stage 0 holds the triggers. Stages 1 and on run in order. Steps in one stage run side by side, and the next stage waits until all of them are done or skipped. A step an exhausted loop jumps to runs first, wherever its stage is.
+- **Agent step:**
+  1. Commit the run checkout, if the plan says so.
+  2. Make a worktree, if the plan says so.
+  3. Snapshot the outputs.
+  4. Take a turn. The first turn starts a fresh session from the brief, plus any loop feedback and the Retry note.
+  5. Judge the turn. If the stop reason is not `end_turn`, or the turn ended with an error, the step halts. If outputs are missing, or it asks something and its step may ask, the person is asked and the answer goes into the same session. Then the checks run in order; a failed check sends its output back to the agent.
+  6. Save the work, if it ran in a worktree.
+  7. Integrate the work (one instance), or mark it done (an item).
+- **Items and copies:** at most `max` hold a place in their group at once. With `join: first`, once one is done, nothing new starts and whatever is already working finishes. A copy whose work all waits on the person gives up its place. It takes one again once something inside it can go on.
+- **Script and check steps:** pass and fail each follow their route. A script that fails halts. A check that fails follows its fail route, keeping the report the script wrote, or else the last lines of its output.
+- **Gate:** asks the person, then follows the route of the answer, with the comment as feedback.
+- **Loops:** a loop's counter is kept per scope. It starts again when the step it was sent from is reset by another loop, or when its scope is run again. So an inner loop gets its full tries on every pass of an outer one. A loop that goes back resets the steps the plan lists, plus the step that sent it back. A loop out of tries either halts or jumps to the step the plan names. Retry on a loop that ran out of tries gives one more try.
+- **Integrate conflict:** halts and names the files. Retry does the work again from the run branch.
+- **End:** ends its scope with its result. At the root, the engine reads what the repository holds, then ends the run with a notice built from that, never a guess.
+
+### Policy (from the plan, never the engine's)
+
+The plan's `policy` field sets two numbers. The defaults are assumptions E1 and E2 in `docs/assumptions.md`.
+- **`checkTries`** (default 2): how often a failed output check goes back to the agent. The failure after that halts the step.
+- **`sameAsks`** (default 3): how many times in a row the agent may end the same way before the step halts. "The same way" means the same missing outputs, however the agent words its question (E6), or the same question when every output is there. With N, the person is asked N − 1 times, and the Nth ending halts the step.
+
+## 5. Effects
+
+An effect is an intent recorded before it happens (`EffectRequested`), answered once (`EffectDone` or `EffectFailed`). Its id comes from its position in the log, so a replay gives the same ids.
+
+- **Stop:** aborts the workers. An answer that arrives after Stop is not recorded.
+- **Resume, or restart after a crash:** gives up what was in flight (`Resumed`). The scheduler then asks for it again. An interrupted turn starts a fresh session from its brief, and what it wrote stays.
+
+While it works, a worker reports progress (`EffectProgress`): the session id, text, tool calls, usage, plan and notices. This is the run page's live story, kept in the log in order. Progress never changes what the scheduler decides, with two exceptions:
+- **Session:** recorded on the instance at once, so a crash mid-turn still knows which session to continue.
+- **Permission:** an item for the person inside a turn. The effect stays in flight, the person's choice goes back to the worker, and the item expires when the turn ends, fails, is stopped or is given up. On expiry the worker is answered "no".
+
+The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `script`, `list`, `files`, `save`, `integrate`, `gather` and `work`. Workers do them: the agent worker over ACP, the script worker, and the git workspace worker.
+
+## 6. Commands
+
+| Command | Allowed when | Events |
+|---|---|---|
+| `start` | the run has not started | `RunStarted` |
+| `answer` | the item is open; a gate's answer is one of its answers; a comment is given where required | `Answered` |
+| `retry` | the instance is halted | `RetryPressed` (+ `LoopWentBack` count 1 for a loop out of tries) |
+| `message` | the instance is working and its worker takes words now (steering) | `Messaged` |
+| `stop` | the run is running | `Stopped` (open permissions expire) |
+| `resume` | the run is stopped | `Resumed` |
+
+Each command that acts on the run's work (`answer`, `retry`, `message`) also needs a run that has started, and that hasn't ended or faulted.
+
+**Faults.** One pump takes at most `MAX_ACTIONS` actions (bound B1). If the scheduler hasn't come to rest by then, the engine records `RunFaulted` with the last action and throws an `EngineFault`. Nothing moves a faulted run on. A value that the proven plan or the fold guarantees, but is missing, is also an `EngineFault` (`must()`), never a guess.
+
+A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`, `invalid`, `refused`, `incompatible`, `unavailable`.
+
+## 7. Invariants (checked by the simulator, `test/sim.ts`)
+
+| # | Invariant |
+|---|---|
+| I1 | No group ever has more instances holding a place than its `max`. |
+| I2 | Only steps of the plan run. |
+| I3 | A loop never goes back more often than its `max`. |
+| I4 | Every effect is asked once and answered at most once, and only one that was asked is answered. |
+| I5 | A step starts only when every earlier stage of its scope is done or skipped, unless a jump sent the run to it. |
+| I6 | Whatever holds a place is ready, waiting for a place, or working. |
+| I7 | The run's state equals the fold of its log, so a crash and a replay agree. |
+| I8 | Every effect in flight has a worker, so nothing waits silently. |
+| I9 | What waits on the person, or is halted, moves only when the person acts, when a loop or jump resets it, or when `join: first` skips it. |
+| I11 | Nothing stays asked of the person for an instance that is done or skipped. |
+| I10 | A turn that continues a session names it (the session id comes from the log, never from memory). |
+| Termination | With nothing in flight, nothing asked and nothing halted, the run has ended. Anything else is "stuck" and fails. |
+
+The simulator drives real fixtures (`fixtures/pad-like`, `examples/dogfood/*`) and generated plans (`test/gen.ts`). Generated plans cover agents per item and in worktrees, checks and gates with loops that halt or jump, scripts, and nested workflows in place or as copies (with `join: first` and gather). The fake workers and the fake person answer in a random order. The simulator also presses Stop, Resume and Retry, and crashes the engine. Every choice comes from one seed, so a failure replays exactly.

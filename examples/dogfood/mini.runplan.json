@@ -1,0 +1,102 @@
+{
+  "format": "flowbench.runplan/v1",
+  "workflows": {
+    "main": {
+      "id": "main",
+      "name": "Mini",
+      "stages": [
+        [
+          "start"
+        ],
+        [
+          "write"
+        ],
+        [
+          "ok"
+        ],
+        [
+          "done"
+        ]
+      ],
+      "steps": {
+        "start": {
+          "id": "start",
+          "key": "main.start",
+          "name": "Start",
+          "kind": "trigger"
+        },
+        "write": {
+          "id": "write",
+          "key": "main.write",
+          "name": "Write note",
+          "kind": "agent",
+          "agent": "writer",
+          "me": "write",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "brief": {
+            "text": "Write a two-sentence note about the request.\n\nReads:\n- request (request: what the note is about): `.work/runs/{run}/request.md`\n\nWrites:\n- note (note: the note): `.work/runs/{run}/note.md`",
+            "outputs": [
+              ".work/runs/{run}/note.md"
+            ],
+            "checks": [],
+            "params": []
+          },
+          "talksTo": []
+        },
+        "ok": {
+          "id": "ok",
+          "key": "main.ok",
+          "name": "Approve note",
+          "kind": "gate",
+          "question": "Keep this note?",
+          "answers": [
+            "approve",
+            "reject"
+          ],
+          "commentOn": [
+            "reject"
+          ],
+          "show": [
+            ".work/runs/{run}/note.md"
+          ],
+          "routes": {
+            "approve": {
+              "go": {
+                "skip": []
+              }
+            },
+            "reject": {
+              "loop": {
+                "key": "main.c4",
+                "max": 2,
+                "resets": [
+                  "main.write",
+                  "main.ok"
+                ],
+                "to": "write",
+                "exhausted": "halt"
+              }
+            }
+          }
+        },
+        "done": {
+          "id": "done",
+          "key": "main.done",
+          "name": "Done",
+          "kind": "end",
+          "result": "success"
+        }
+      },
+      "isRoot": true
+    }
+  },
+  "entries": [
+    {
+      "command": "mini",
+      "workflow": "main",
+      "trigger": "start"
+    }
+  ]
+}

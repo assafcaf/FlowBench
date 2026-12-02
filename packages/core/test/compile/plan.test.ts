@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { RUN_PLAN_FORMAT, compile, runPlan, type PlanStep, type RunPlan } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
+import { checkRunPlan, type RunPlanContract } from '@flowbench/contracts';
 
 const FIXTURE = fileURLToPath(new URL('../../../../fixtures/pad-like/', import.meta.url));
 const SRC = JSON.parse(readFileSync(join(FIXTURE, 'workflow.json'), 'utf8')) as unknown;
@@ -66,6 +67,30 @@ describe('no words of our own (docs/engine.md)', () => {
     if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
     expect(r.tree!.files.find((f) => /payload\/claude\/agents\/[^/]*writer\.md$/.test(f.path))!.content.match(/^tools: (.*)$/m)![1]).toBe('Read, Write');
   });
+});
+
+/** Every example the engine's tests run: its plan is a golden file next to it, which the engine reads (it never imports the compiler). */
+const EXAMPLES = ['stress', 'copies', 'feature', 'mini'].map((n) => ({ src: fileURLToPath(new URL(`../../../../examples/dogfood/${n}.workflow.json`, import.meta.url)), golden: fileURLToPath(new URL(`../../../../examples/dogfood/${n}.runplan.json`, import.meta.url)) }));
+
+// the compiler's plan type and the engine's contract are one type: either drifting fails to compile
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+const sameType: Same<RunPlan, RunPlanContract> = true;
+
+describe('runPlan and the engine\'s contract', () => {
+  it('the compiler\'s plan type is the contract\'s', () => {
+    expect(sameType).toBe(true);
+  });
+
+  for (const ex of [{ src: join(FIXTURE, 'workflow.json'), golden: GOLDEN }, ...EXAMPLES])
+    it(`${ex.src.split('/').slice(-2).join('/')}: its plan passes the contract and matches its golden`, () => {
+      const plan = planOf(JSON.parse(readFileSync(ex.src, 'utf8')));
+      const root = plan.entries[0]?.workflow ?? '';
+      const c = checkRunPlan(plan, root);
+      expect(c.ok ? '' : c.error.message).toBe('');
+      const text = `${JSON.stringify(plan, null, 2)}\n`;
+      if (process.env.UPDATE_GOLDEN === '1' || !existsSync(ex.golden)) writeFileSync(ex.golden, text);
+      expect(text).toBe(readFileSync(ex.golden, 'utf8'));
+    });
 });
 
 describe('runPlan', () => {

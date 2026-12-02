@@ -185,7 +185,7 @@ describe('a script the machine cannot run', () => {
     const p = repo();
     dress(p.dir, { py: { file: '.flowbench/scripts/py.py', body: 'print(1)\n' } });
     const step = { kind: 'check' as const, inst: 'main:a', name: 'n', script: 'py', args: [] };
-    await expect(runScript(new Workspace(p), step, new AbortController().signal, { env: {}, tools: { bash: BASH, python: null } })).rejects.toThrow(/needs Python/);
+    await expect(runScript(new Workspace(p), step, new AbortController().signal, { env: {}, tools: { platform: process.platform, bash: BASH, python: null } })).rejects.toThrow(/needs Python/);
   });
 });
 
@@ -282,7 +282,8 @@ describe('a command whose platform fails it', () => {
     const stop = new AbortController();
     stop.abort();
     const r = await run([BASH, '-c', 'sleep 30'], tmp(), { signal: stop.signal, env });
-    expect(r.output).toMatch(/Ended by SIG(TERM|KILL)/);
+    expect(r.stopped).toBe(true);
+    expect(r.output).toMatch(/\nStopped\.\n$/);
   });
 
   it('a stopped command that cannot be ended is the platform\'s failure', async () => {

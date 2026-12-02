@@ -17,7 +17,7 @@ import { findPython, type MachineTools, type RunPlace } from '../src/index.js';
 export const BASH = process.env['FLOWBENCH_BASH'] ?? 'bash';
 
 /** The programs that run scripts here, found as the engine process finds them. */
-export const TOOLS: MachineTools = { bash: BASH, python: findPython() };
+export const TOOLS: MachineTools = { platform: process.platform, bash: BASH, python: findPython() };
 
 /** Git in `cwd`, which must succeed: its output. */
 export const sh = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });

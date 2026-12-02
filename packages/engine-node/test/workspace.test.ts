@@ -59,7 +59,7 @@ describe('git', () => {
   });
   it('a folder that is not a repo is an error naming the folder', async () => {
     const d = tmp();
-    await expect(commitAll(d, 'x')).rejects.toThrow(new RegExp(`Could not stage the work in ${d}`));
+    await expect(commitAll(d, 'x')).rejects.toThrow(`Could not stage the work in ${d}`);
   });
 });
 

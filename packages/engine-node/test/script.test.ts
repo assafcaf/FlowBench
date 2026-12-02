@@ -72,7 +72,7 @@ describe('which script runs', () => {
   });
 
   it('chooses what runs it by the extension (W19)', () => {
-    const tools = { bash: '/bin/bash', python: 'py' };
+    const tools = { platform: 'linux' as const, bash: '/bin/bash', python: 'py' };
     expect(interpreter('/x/a.sh', tools)).toEqual(['/bin/bash', '/x/a.sh']);
     expect(interpreter('/x/a.bash', tools)).toEqual(['/bin/bash', '/x/a.bash']);
     expect(interpreter('/x/a.mjs', tools)).toEqual([process.execPath, '/x/a.mjs']);
@@ -83,8 +83,14 @@ describe('which script runs', () => {
     expect(interpreter('/x/a.sh.txt', tools)).toEqual(['/x/a.sh.txt']);
   });
 
+  it('on Windows a script with no known extension cannot run, and says what to do', () => {
+    const win = { platform: 'win32' as const, bash: 'b', python: 'py' };
+    expect(interpreter('C:/x/a.sh', win)).toEqual(['b', 'C:/x/a.sh']);
+    expect(interpreter('C:/x/a', win)).toEqual({ why: 'C:/x/a has no extension this machine can run a script by (.sh, .bash, .js, .mjs, .cjs, .py). Give the script one and dress the repo again.' });
+  });
+
   it('a Python script on a machine with no Python is refused, saying what to install', () => {
-    expect(interpreter('/x/a.py', { bash: 'b', python: null })).toEqual({ why: 'This script needs Python, and this machine has none: install python3 and start the engine again.' });
+    expect(interpreter('/x/a.py', { platform: 'linux', bash: 'b', python: null })).toEqual({ why: 'This script needs Python, and this machine has none: install python3 and start the engine again.' });
   });
 
   it('finds Python under the first name that runs it, or says there is none', () => {
@@ -97,7 +103,7 @@ describe('which script runs', () => {
 describe('running a command', () => {
   it('gives the exit code and stdout with stderr', async () => {
     const r = await run([BASH, '-c', 'echo out; echo err >&2; exit 3'], tmp(), { signal: never, env });
-    expect(r).toEqual({ code: 3, output: 'out\nerr\n', timedOut: false });
+    expect(r).toEqual({ code: 3, output: 'out\nerr\n', timedOut: false, stopped: false });
   });
 
   it('keeps only the end of a long output, and says it cut the start (W18)', async () => {
@@ -125,7 +131,8 @@ describe('running a command', () => {
     const p = run([BASH, '-c', 'sleep 30'], tmp(), { signal: stop.signal, env });
     stop.abort();
     const r = await p;
-    expect(r.output).toMatch(/Ended by SIGTERM/);
+    expect(r.stopped).toBe(true);
+    expect(r.output).toMatch(/\nStopped\.\n$/);
   });
 
   it('a command that cannot start is an error, never an exit code', async () => {
@@ -169,7 +176,8 @@ describe('a script step', () => {
     await expect(r).rejects.toThrow('Stopped.');
   });
 
-  it('a file with no known extension runs as itself', async () => {
+  // a POSIX machine runs a file as itself; Windows refuses it (proven above, in "which script runs")
+  it.skipIf(process.platform === 'win32')('a file with no known extension runs as itself', async () => {
     const p = repo();
     dress(p.dir, { bin: { file: '.flowbench/scripts/bin', body: '#!/bin/sh\necho self\n' } });
     chmodSync(join(p.dir, '.flowbench', 'scripts', 'bin'), 0o755);

@@ -81,6 +81,8 @@ export function scriptFile(checkout: string, name: string): string | { why: stri
 
 /** The programs on this machine that run scripts, found once by whoever starts the engine. */
 export interface MachineTools {
+  /** The machine's platform: what can run as a program depends on it. */
+  platform: NodeJS.Platform;
   /** The bash that runs `.sh` scripts: `bash` on PATH, or on Windows Git Bash (never WSL's). */
   bash: string;
   /** The Python that runs `.py` scripts, or null when the machine has none (a `.py` script then cannot run). */
@@ -98,11 +100,13 @@ export function findPython(names: readonly string[] = PYTHON_NAMES): string | nu
   return names.find((c) => spawnSync(c, ['-c', 'import sys'], { windowsHide: true }).status === 0) ?? null;
 }
 
-/** What runs a script, by its extension (W19); a file with no known extension runs as itself. */
+/** What runs a script, by its extension (W19); a file with no known extension runs as itself, except on Windows, where it cannot. */
 export function interpreter(abs: string, tools: MachineTools): [string, ...string[]] | { why: string } {
   if (/\.(sh|bash)$/.test(abs)) return [tools.bash, abs];
   if (/\.(mjs|cjs|js)$/.test(abs)) return [process.execPath, abs];
   if (/\.py$/.test(abs)) return tools.python === null ? { why: 'This script needs Python, and this machine has none: install python3 and start the engine again.' } : [tools.python, abs];
+  // Windows runs only programs (.exe and the like) as themselves: a script there needs an extension above
+  if (tools.platform === 'win32') return { why: `${abs} has no extension this machine can run a script by (.sh, .bash, .js, .mjs, .cjs, .py). Give the script one and dress the repo again.` };
   return [abs];
 }
 
@@ -116,6 +120,8 @@ export interface Ran {
   code: number;
   output: string;
   timedOut: boolean;
+  /** It was stopped (the signal was aborted) before it ended on its own. */
+  stopped: boolean;
 }
 
 /** Keeps the end of a stream of text, at most `limit` characters, and says when it dropped the start. */
@@ -178,7 +184,10 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOpt
             killTree(p.pid, onKillError, ctl);
           }, o.timeout * 1000)
         : undefined;
+    // a stopped command is said to be stopped in its output on every platform (Windows ends it with a code, not a signal)
+    let stopped = false;
     const stop = () => {
+      stopped = true;
       killTree(p.pid, onKillError, ctl);
     };
     o.signal.addEventListener('abort', stop);
@@ -191,9 +200,10 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOpt
       if (timer) clearTimeout(timer);
       o.signal.removeEventListener('abort', stop);
       if (timedOut) out.add(`\nTimed out after ${String(o.timeout)}s.\n`);
+      if (stopped) out.add('\nStopped.\n');
       const finish = () => {
         if (failed !== undefined) fail(failed);
-        else done({ code: timedOut ? TIMED_OUT_CODE : code, output: out.value(), timedOut });
+        else done({ code: timedOut ? TIMED_OUT_CODE : code, output: out.value(), timedOut, stopped });
       };
       // the file may fail after the command ends (it opens asynchronously): its end says how it went
       if (file)

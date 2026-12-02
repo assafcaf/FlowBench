@@ -70,8 +70,8 @@ export type EffectInput =
   | { kind: 'save'; inst: InstanceId; message: string; cwd: string }
   /** Merge instances' branches into the run branch. */
   | { kind: 'integrate'; inst: InstanceId; branches: string[] }
-  /** Merge what each copy wrote into the block's output. */
-  | { kind: 'gather'; inst: InstanceId; out: string; tpl: string }
+  /** Merge what each copy wrote (`tpl` with `{n}`) into the block's output, in copy order, each under its item. */
+  | { kind: 'gather'; inst: InstanceId; out: string; tpl: string; copies: Array<{ n: number; line?: string }> }
   /** What the repository holds as the run ends. */
   | { kind: 'work' };
 

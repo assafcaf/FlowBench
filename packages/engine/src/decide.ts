@@ -476,7 +476,16 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
   if (!over || !done().length) return undefined;
   const g = c.gather[st.gathered ?? 0];
   if (st.last?.kind === 'gather' && !st.last.ok) return [{ type: 'Halted', inst: st.id, why: st.last.error ?? 'Could not merge what the copies wrote.' }];
-  if (g) return [effect(st.id, { kind: 'gather', inst: st.id, out: filled(s, sc, g.out), tpl: g.tpl })];
+  if (g)
+    return [
+      effect(st.id, {
+        kind: 'gather',
+        inst: st.id,
+        out: filled(s, sc, g.out),
+        tpl: g.tpl,
+        copies: done().map(({ n, line }) => ({ n, ...(line !== undefined ? { line } : {}) })),
+      }),
+    ];
   return [{ type: 'InstanceDone', inst: st.id }];
 }
 

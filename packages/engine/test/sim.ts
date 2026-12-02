@@ -171,6 +171,7 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
     if (!can.length) {
       check(run, log, pending);
       if (halted.length) return { events: log.runs.get('sim')!, left: `halted: ${halted.map((h) => `${h.id} (${h.halt?.why})`).join('; ')}`, moves };
+      (globalThis as { simStuck?: RunState }).simStuck = s;
       throw new InvariantError(`Stuck: nothing to do, nobody asked, nothing halted.\n${dump(s)}`);
     }
     await pick(can)();
@@ -238,6 +239,11 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
       if (!asked.has(e.id)) fail(`I4: ${e.id} answered but never asked`);
       if (done.has(e.id)) fail(`I4: ${e.id} answered twice`);
       done.add(e.id);
+    }
+    // I9 what waits on the person or is halted moves only when the person acts (or a loop or jump takes it back)
+    if ('inst' in e && e.inst && e.type !== 'RetryPressed') {
+      const st = s.insts.get(e.inst)?.status;
+      if ((st === 'waiting-person' || st === 'halted') && e.type !== 'StepSkipped') fail(`I9: ${e.type} on ${e.inst} while it is ${st}`);
     }
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);

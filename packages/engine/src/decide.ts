@@ -52,7 +52,7 @@ function endRun(s: RunState, root: ScopeState): Ev[] {
   const endId = wf ? Object.values(wf.steps).find((x) => x.kind === 'end' && s.insts.get(instId(root.id, x.id))?.status === 'done')?.id : undefined;
   const end = endId && wf ? (wf.steps[endId] as Extract<PlanStep, { kind: 'end' }>) : undefined;
   // what the repository really holds now, never a guess
-  const work = [...s.effects.values()].find((e) => e.input.kind === 'work');
+  const work = [...s.effects.values()].reverse().find((e) => e.input.kind === 'work');
   if (!work) return [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }];
   if (!work.result && !work.error) return work.abandoned ? [{ type: 'EffectRequested', id: NEW, input: { kind: 'work' } }] : [];
   const w = work.result?.kind === 'work' ? work.result : undefined;
@@ -116,7 +116,8 @@ function step(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanStep): Ev[] | unde
   const id = instId(sc.id, p.id);
   const st = s.insts.get(id);
   if (!st) return p.kind === 'trigger' ? [{ type: 'InstanceDone', inst: id }] : [ready(s, id)];
-  if (TERMINAL.has(st.status) || st.status === 'halted') return undefined;
+  // done, halted or waiting on the person: only the person moves it
+  if (TERMINAL.has(st.status) || st.status === 'halted' || st.status === 'waiting-person') return undefined;
   if (st.phase === 'failed') return [{ type: 'Halted', inst: id, why: st.error ?? 'It could not be done.' }];
   switch (p.kind) {
     case 'trigger':
@@ -232,7 +233,6 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState): Ev[
   if (items === 'ask') return [effect(st.id, { kind: 'list', inst: st.id, list: filled(s, sc, p.items!.list), ...(p.items!.match ? { match: p.items!.match } : {}) })];
   if (!Array.isArray(items)) return [{ type: 'Halted', inst: st.id, why: items.why }];
   const done: InstState[] = [];
-  let working = 0;
   for (const { n, line } of items) {
     const id = instId(sc.id, p.id, n);
     const it = s.insts.get(id);
@@ -241,16 +241,15 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState): Ev[
       return [ready(s, id, line)];
     }
     if (it.status === 'done') done.push(it);
-    if (ACTIVE.has(it.status)) working++;
   }
   // `join: first`: the first done item is enough; what has not started yet is not started
   if (p.items!.first && done.length) {
     const rest = items.map(({ n }) => instId(sc.id, p.id, n)).filter((x) => {
       const it = s.insts.get(x);
-      return it && !TERMINAL.has(it.status) && !(it.holds && it.status === 'working');
+      return !it || (!TERMINAL.has(it.status) && !(it.holds && it.status === 'working'));
     });
     if (rest.length) return rest.map((inst) => ({ type: 'StepSkipped', inst }));
-    if (working) return undefined;
+    // what is already at work finishes its work
   }
   for (const { n, line } of items) {
     const it = s.insts.get(instId(sc.id, p.id, n))!;
@@ -459,7 +458,8 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
     const id = instId(sc.id, p.id, n);
     const m = s.insts.get(id);
     if (!m) {
-      if (c.first && done().length) continue;
+      // `join: first`: the first copy done is enough; what has not started is not started
+      if (c.first && done().length) return [{ type: 'StepSkipped', inst: id }];
       return [ready(s, id, line)];
     }
     if (TERMINAL.has(m.status) || m.status === 'halted') continue;

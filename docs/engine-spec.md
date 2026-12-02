@@ -1,0 +1,101 @@
+# The run engine (`engine/1`)
+
+The engine runs a workflow exactly as its run plan defines it. It does not retry, redo, reorder or skip anything the workflow did not ask for. The design is explained in the engine and services docs. This file is the contract the code and its tests hold to.
+
+Code: `packages/contracts` (the API) and `packages/engine` (the engine).
+
+## 1. One truth: the log
+
+- A run is an append-only list of events. Each event carries a `seq` (1, 2, 3, … with no gaps) and a time.
+- The run's state is `fold(log)` (`state.ts`). `apply` is the only code that changes state. It is pure: the same events always give the same state.
+- `RunStarted` freezes everything the run is pinned to: the run plan, the version hash and number, inputs, and repository params. Nothing is read from anywhere else later.
+- Every reader (run page, terminal, MCP, Insights) reads the log or a fold of it. No reader keeps a copy of its own.
+
+## 2. Identity (`ids.ts`, the only serializer)
+
+| Thing | Form | Example |
+|---|---|---|
+| Root scope | workflow id | `main` |
+| Nested block run in place | `<scope>/<step>` | `main/build` |
+| Copy n of a block | `<scope>/<step>#<n>` | `main/build#2` |
+| Instance (a step in a scope) | `<scope>:<step>` | `main/build#2:implement` |
+| Item n of an item step | `<scope>:<step>#<n>` | `main:implement#3` |
+| A copy's place in its group | `<scope>:<step>#<n>` | `main:build#2` |
+
+A copy's own id is its numbers joined: `2`, then `2-1` for a copy inside a copy. That id fills `{copy}`.
+
+## 3. Instance states
+
+```
+pending ──InstanceReady──▶ ready ──SlotTaken / EffectRequested──▶ working
+ready ──WaitingForSlot──▶ waiting-slot ──SlotTaken──▶ working
+working ──AskedPerson──▶ waiting-person ──Answered──▶ ready
+working ──Halted──▶ halted ──RetryPressed──▶ ready
+working ──InstanceDone──▶ done          pending ──StepSkipped / Jumped──▶ skipped
+any (reset by a loop) ──LoopWentBack──▶ pending
+```
+
+- Only the person moves an instance out of `waiting-person` or `halted`. A loop or a jump that resets it also counts.
+- Asking the person or halting gives up the instance's place, so the next item or copy can start.
+
+## 4. The scheduler (`decide.ts`)
+
+`decide(state)` returns the events of the next single action, or nothing. The runtime appends those events, folds them and asks again until nothing is left. Then it hands each new effect to a worker. When a worker answers, its result is appended and the loop starts over.
+
+- **Stages:** stage 0 holds the triggers. Stages 1 and on run in order. Steps in one stage run side by side, and the next stage waits until all of them are done or skipped. A step an exhausted loop jumps to runs first, wherever its stage is.
+- **Agent step:**
+  1. Commit the run checkout, if the plan says so.
+  2. Make a worktree, if the plan says so.
+  3. Snapshot the outputs.
+  4. Take a turn. The first turn starts a fresh session from the brief, plus any loop feedback and the Retry note.
+  5. Judge the turn. If the stop reason is not `end_turn`, or the turn ended with an error, the step halts. If outputs are missing, or it asks something and its step may ask, the person is asked and the answer goes into the same session. Then the checks run in order; a failed check sends its output back to the agent.
+  6. Save the work, if it ran in a worktree.
+  7. Integrate the work (one instance), or mark it done (an item).
+- **Items and copies:** at most `max` hold a place in their group at once. With `join: first`, once one is done, nothing new starts and whatever is already working finishes. A copy whose work all waits on the person gives up its place. It takes one again once something inside it can go on.
+- **Script and check steps:** pass and fail each follow their route. A script that fails halts. A check that fails follows its fail route, keeping the report the script wrote, or else the last lines of its output.
+- **Gate:** asks the person, then follows the route of the answer, with the comment as feedback.
+- **Loops:** a loop's counter is kept per scope. A loop that goes back resets the steps the plan lists, plus the step that sent it back. A loop out of tries either halts or jumps to the step the plan names. Retry on a loop that ran out of tries gives one more try.
+- **Integrate conflict:** halts and names the files. Retry does the work again from the run branch.
+- **End:** ends its scope with its result. At the root, the engine reads what the repository holds, then ends the run with a notice built from that, never a guess.
+
+### Policy (from the plan, never the engine's)
+
+The plan's `policy` field sets how often a failed check goes back to the agent (`checkTries`, default 2). It also sets how often the same question may be asked in a row before the step halts (`sameAsks`, default 3).
+
+## 5. Effects
+
+An effect is an intent recorded before it happens (`EffectRequested`), answered once (`EffectDone` or `EffectFailed`). Its id comes from its position in the log, so a replay gives the same ids.
+
+- **Stop:** aborts the workers. An answer that arrives after Stop is not recorded.
+- **Resume, or restart after a crash:** gives up what was in flight (`Resumed`). The scheduler then asks for it again. An interrupted turn starts a fresh session from its brief, and what it wrote stays.
+
+The kinds of effect are `commit`, `worktree`, `snapshot`, `turn`, `check`, `script`, `list`, `files`, `save`, `integrate`, `gather` and `work`. Workers do them: the agent worker over ACP, the script worker, and the git workspace worker.
+
+## 6. Commands
+
+| Command | Allowed when | Events |
+|---|---|---|
+| `start` | the run has not started | `RunStarted` |
+| `answer` | the item is open; a gate's answer is one of its answers; a comment is given where required | `Answered` |
+| `retry` | the instance is halted | `RetryPressed` (+ `LoopWentBack` count 1 for a loop out of tries) |
+| `stop` | the run is running | `Stopped` |
+| `resume` | the run is stopped | `Resumed` |
+
+A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`, `invalid`, `refused`, `incompatible`, `unavailable`.
+
+## 7. Invariants (checked by the simulator, `test/sim.ts`)
+
+| # | Invariant |
+|---|---|
+| I1 | No group ever has more instances holding a place than its `max`. |
+| I2 | Only steps of the plan run. |
+| I3 | A loop never goes back more often than its `max`. |
+| I4 | Every effect is asked once and answered at most once, and only one that was asked is answered. |
+| I5 | A step starts only when every earlier stage of its scope is done or skipped, unless a jump sent the run to it. |
+| I6 | Whatever holds a place is ready, waiting for a place, or working. |
+| I7 | The run's state equals the fold of its log, so a crash and a replay agree. |
+| I8 | Every effect in flight has a worker, so nothing waits silently. |
+| I9 | What waits on the person, or is halted, moves only when the person acts, or when a loop or jump resets it. |
+| Termination | With nothing in flight, nothing asked and nothing halted, the run has ended. Anything else is "stuck" and fails. |
+
+The simulator drives real fixtures (`fixtures/pad-like`, `examples/dogfood/*`) and generated plans (`test/gen.ts`). Generated plans cover agents per item and in worktrees, checks and gates with loops that halt or jump, scripts, and nested workflows in place or as copies (with `join: first` and gather). The fake workers and the fake person answer in a random order. The simulator also presses Stop, Resume and Retry, and crashes the engine. Every choice comes from one seed, so a failure replays exactly.

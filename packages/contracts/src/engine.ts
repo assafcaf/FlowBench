@@ -128,8 +128,8 @@ export type EngineEventBody =
   | { type: 'AskedPerson'; item: string; inst: InstanceId; kind: 'gate' | 'question'; question: string; answers: string[]; commentOn: string[]; show: string[]; cause?: string }
   | { type: 'Answered'; item: string; answer: string; comment?: string; by?: string }
   | { type: 'InstanceDone'; inst: InstanceId; branch?: string }
-  | { type: 'LoopWentBack'; loop: string; count: number; max: number; to: InstanceId; resets: InstanceId[]; feedback?: string }
-  | { type: 'LoopReset'; loop: string }
+  /** `from`: the step that sent it back. Every loop sent from a step it resets starts its count again. */
+  | { type: 'LoopWentBack'; loop: string; count: number; max: number; from: InstanceId; to: InstanceId; resets: InstanceId[]; feedback?: string }
   | { type: 'Jumped'; from: InstanceId; to: InstanceId; skipped: InstanceId[] }
   | { type: 'Halted'; inst: InstanceId; why: string; loop?: string; redo?: InstanceId }
   | { type: 'RetryPressed'; inst: InstanceId; note?: string }

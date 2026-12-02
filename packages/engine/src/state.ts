@@ -121,6 +121,10 @@ export interface RunState {
   items: Map<string, AskItem>;
   /** Loop counters, per scope: `<scope>|<loop key>`. */
   loops: Map<string, number>;
+  /** The step each loop was last sent from: a loop whose step is reset by another loop starts again. */
+  loopFrom: Map<string, InstanceId>;
+  /** Items Retry sends to be done again (a conflict): they run even after `join: first` is met. */
+  redo: Set<InstanceId>;
   /** What a loop kept for the step it sent the run back to (a reviewer's words, a failed check's report). */
   feedback: Map<InstanceId, string>;
   /** Steps an exhausted loop sends the run to, run outside their stage's turn. */
@@ -149,6 +153,8 @@ export function emptyState(): RunState {
     effects: new Map(),
     items: new Map(),
     loops: new Map(),
+    loopFrom: new Map(),
+    redo: new Set(),
     feedback: new Map(),
     forced: new Set(),
     rerun: new Set(),
@@ -189,6 +195,16 @@ function forget(s: RunState, id: InstanceId): void {
   for (const k of [...s.scopes.keys()]) if (gone(k)) s.scopes.delete(k);
   for (const it of s.items.values()) if (!it.answered && gone(it.inst)) it.answered = { answer: 'expired', by: 'engine' };
   s.slots.delete(id);
+  // the loops inside what is run again start their count again
+  for (const k of [...s.loops.keys()]) {
+    const at = k.lastIndexOf('|');
+    const scope = k.slice(0, at);
+    const from = s.loopFrom.get(k);
+    if (gone(scope) || (from && gone(from))) {
+      s.loops.delete(k);
+      s.loopFrom.delete(k);
+    }
+  }
 }
 
 /** A copy that gave up its place wants it back when something inside it can work again. */
@@ -223,6 +239,9 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       release(s, st);
       st.status = 'skipped';
       s.insts.set(b.inst, st);
+      // what it asked is no longer needed (`join: first` was met without it)
+      for (const it of s.items.values()) if (!it.answered && (it.inst === b.inst || within(it.inst, childScope(b.inst)))) it.answered = { answer: 'expired', by: 'engine' };
+      delete st.asked;
       break;
     }
     case 'InstanceReady': {
@@ -363,6 +382,7 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'InstanceDone': {
+      s.redo.delete(b.inst);
       const st = s.insts.get(b.inst) ?? fresh(b.inst, s.attempts.get(b.inst) ?? 0);
       release(s, st);
       st.status = 'done';
@@ -372,17 +392,15 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
     }
     case 'LoopWentBack': {
-      s.loops.set(b.loop, b.count);
       for (const r of b.resets) forget(s, r);
+      s.loops.set(b.loop, b.count);
+      s.loopFrom.set(b.loop, b.from);
       for (const r of b.resets) s.rerun.add(r);
       s.rerun.add(b.to);
       if (b.feedback !== undefined) s.feedback.set(b.to, b.feedback);
       else s.feedback.delete(b.to);
       break;
     }
-    case 'LoopReset':
-      s.loops.set(b.loop, 0);
-      break;
     case 'Jumped': {
       for (const k of b.skipped) {
         const st = s.insts.get(k) ?? fresh(k, s.attempts.get(k) ?? 0);
@@ -406,7 +424,10 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       const st = s.insts.get(b.inst);
       if (!st || st.status !== 'halted') break;
       // work that conflicts with what was merged since it began is done again
-      if (st.halt?.redo) forget(s, st.halt.redo);
+      if (st.halt?.redo) {
+        forget(s, st.halt.redo);
+        s.redo.add(st.halt.redo);
+      }
       delete st.halt;
       delete st.error;
       st.status = 'ready';

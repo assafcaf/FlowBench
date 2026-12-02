@@ -186,7 +186,7 @@ export function wentBack(sc: ScopeState, l: PlanLoop, key: string, count: number
   // the step that sent it back runs again too
   resets.add(from);
   resets.add(instId(sc.id, l.to));
-  return { type: 'LoopWentBack', loop: key, count, max: l.max, to: instId(sc.id, l.to), resets: [...resets], ...(feedback ? { feedback } : {}) };
+  return { type: 'LoopWentBack', loop: key, count, max: l.max, from, to: instId(sc.id, l.to), resets: [...resets], ...(feedback ? { feedback } : {}) };
 }
 
 /* ─────────── places (at most n at once) ─────────── */
@@ -237,7 +237,7 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState): Ev[
     const id = instId(sc.id, p.id, n);
     const it = s.insts.get(id);
     if (!it) {
-      if (p.items!.first && done.length) continue;
+      if (p.items!.first && done.length && !s.redo.has(id)) continue;
       return [ready(s, id, line)];
     }
     if (it.status === 'done') done.push(it);
@@ -246,6 +246,8 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState): Ev[
   if (p.items!.first && done.length) {
     const rest = items.map(({ n }) => instId(sc.id, p.id, n)).filter((x) => {
       const it = s.insts.get(x);
+      // work Retry sends to be done again is done again
+      if (s.redo.has(x)) return false;
       return !it || (!TERMINAL.has(it.status) && !(it.holds && it.status === 'working'));
     });
     if (rest.length) return rest.map((inst) => ({ type: 'StepSkipped', inst }));

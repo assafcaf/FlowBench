@@ -31,12 +31,16 @@ pending ──InstanceReady──▶ ready ──SlotTaken / EffectRequested─�
 ready ──WaitingForSlot──▶ waiting-slot ──SlotTaken──▶ working
 working ──AskedPerson──▶ waiting-person ──Answered──▶ ready
 working ──Halted──▶ halted ──RetryPressed──▶ ready
-working ──InstanceDone──▶ done          pending ──StepSkipped / Jumped──▶ skipped
+working ──InstanceDone──▶ done
+pending ──StepSkipped / Jumped──▶ skipped
+any not done (join: first met, not holding a place to work) ──StepSkipped──▶ skipped
 any (reset by a loop) ──LoopWentBack──▶ pending
 ```
 
 - Only the person moves an instance out of `waiting-person` or `halted`. A loop or a jump that resets it also counts.
 - Asking the person or halting gives up the instance's place, so the next item or copy can start.
+- **Places:** a place is given back implicitly when its instance is done, skipped, asks the person, halts, or is reset. Those events imply the release. `SlotGiven` is only for a copy that gives up its place while everything inside it waits on the person.
+- **`join: first`:** once one item or copy is done, every one not yet at work is skipped. That includes one that waits on the person, is halted, is ready, or waits for a place. Its open question expires, because the block no longer needs it. What is at work finishes. An item that Retry sends to be redone after a merge conflict runs even then.
 
 ## 4. The scheduler (`decide.ts`)
 
@@ -54,7 +58,7 @@ any (reset by a loop) ──LoopWentBack──▶ pending
 - **Items and copies:** at most `max` hold a place in their group at once. With `join: first`, once one is done, nothing new starts and whatever is already working finishes. A copy whose work all waits on the person gives up its place. It takes one again once something inside it can go on.
 - **Script and check steps:** pass and fail each follow their route. A script that fails halts. A check that fails follows its fail route, keeping the report the script wrote, or else the last lines of its output.
 - **Gate:** asks the person, then follows the route of the answer, with the comment as feedback.
-- **Loops:** a loop's counter is kept per scope. A loop that goes back resets the steps the plan lists, plus the step that sent it back. A loop out of tries either halts or jumps to the step the plan names. Retry on a loop that ran out of tries gives one more try.
+- **Loops:** a loop's counter is kept per scope. It starts again when the step it was sent from is reset by another loop, or when its scope is run again. So an inner loop gets its full tries on every pass of an outer one. A loop that goes back resets the steps the plan lists, plus the step that sent it back. A loop out of tries either halts or jumps to the step the plan names. Retry on a loop that ran out of tries gives one more try.
 - **Integrate conflict:** halts and names the files. Retry does the work again from the run branch.
 - **End:** ends its scope with its result. At the root, the engine reads what the repository holds, then ends the run with a notice built from that, never a guess.
 
@@ -100,7 +104,8 @@ A refusal is a `ContractError` with one of these codes: `conflict`, `not_found`,
 | I6 | Whatever holds a place is ready, waiting for a place, or working. |
 | I7 | The run's state equals the fold of its log, so a crash and a replay agree. |
 | I8 | Every effect in flight has a worker, so nothing waits silently. |
-| I9 | What waits on the person, or is halted, moves only when the person acts, or when a loop or jump resets it. |
+| I9 | What waits on the person, or is halted, moves only when the person acts, when a loop or jump resets it, or when `join: first` skips it. |
+| I11 | Nothing stays asked of the person for an instance that is done or skipped. |
 | I10 | A turn that continues a session names it (the session id comes from the log, never from memory). |
 | Termination | With nothing in flight, nothing asked and nothing halted, the run has ended. Anything else is "stuck" and fails. |
 

@@ -235,6 +235,56 @@ describe('engine', () => {
     expect([...run.state.items.values()][0]?.answered?.answer).toBe('expired');
   });
 
+  it('join: first skips an item that waits on the person once another is done, and its question expires', async () => {
+    const d = await drive(planOf([agent('a', { items: { list: 'l.md', max: 2, first: true } })], [['a']]), (i) =>
+      i.kind === 'turn' && i.item === '- a' ? { kind: 'turn', stopReason: 'end_turn', last: 'Which one?', session: 's', hashes: Object.fromEntries(i.outputs.map((o) => [o, null])) } : undefined,
+    );
+    expect(d.run.state.insts.get('main:a#1')?.status).toBe('skipped');
+    expect([...d.run.state.items.values()].every((x) => x.answered)).toBe(true);
+    expect(d.run.state.ended?.result).toBe('success');
+  });
+
+  it('Retry after a merge conflict does the conflicting item again, even under join: first', async () => {
+    let conflicts = 1;
+    const d = await drive(planOf([agent('a', { worktree: true, items: { list: 'l.md', max: 5, first: true } })], [['a']]), (i) => {
+      if (i.kind === 'list') return { kind: 'list', lines: ['- a', '- b'] };
+      if (i.kind === 'integrate' && conflicts-- > 0) return { kind: 'integrate', ok: false, branch: i.branches[0]!, files: ['x.ts'] };
+      return undefined;
+    });
+    const owner = d.run.state.insts.get('main:a')!;
+    expect(owner.status).toBe('halted');
+    const redo = owner.halt!.redo!;
+    const before = d.run.state.attempts.get(redo)!;
+    await d.run.retry({ inst: 'main:a' });
+    await d.settle();
+    expect(d.run.state.attempts.get(redo)).toBe(before + 1);
+    expect(d.run.state.insts.get(redo)?.status).toBe('done');
+    expect(d.run.state.ended?.result).toBe('success');
+  });
+
+  it('an inner loop starts its count again when an outer loop sends the run back over it', async () => {
+    const back = (key: string, to: string, resets: string[], max: number) => ({ loop: { key, max, resets, to, exhausted: 'halt' as const } });
+    const plan = planOf(
+      [
+        agent('a'),
+        { id: 'c', key: 'main.c', name: 'Check', kind: 'check', script: 'v', args: [], tries: [], pass: { go: { skip: [] } }, fail: back('main.inner', 'a', ['main.a', 'main.c'], 1) },
+        { id: 'g', key: 'main.g', name: 'Review', kind: 'gate', question: 'Good?', answers: ['approve', 'reject'], commentOn: [], show: [], routes: { approve: { go: { skip: [] } }, reject: back('main.outer', 'a', ['main.a', 'main.c', 'main.g'], 2) } },
+      ],
+      [['a'], ['c'], ['g']],
+    );
+    let fails = 0;
+    // the check fails once on each pass, then passes
+    const d = await drive(plan, (i) => (i.kind === 'script' ? { kind: 'script', passed: fails++ % 2 === 1, output: 'no' } : undefined));
+    const ask = () => [...d.run.state.items.values()].find((x) => !x.answered)!;
+    expect(d.run.state.loops.get('main|main.inner')).toBe(1);
+    await d.run.answer({ item: ask().id, answer: 'reject' });
+    await d.settle();
+    // the check failed again on the second pass and could still send it back once
+    expect(d.run.state.insts.get('main:c')?.status).toBe('done');
+    expect(d.run.state.loops.get('main|main.inner')).toBe(1);
+    expect(ask().kind).toBe('gate');
+  });
+
   it('runs a nested workflow as copies, at most max at once, each with its own item', async () => {
     const sub: PlanWf = {
       id: 'sub',

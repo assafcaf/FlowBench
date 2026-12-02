@@ -260,6 +260,8 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);
     apply(s, e);
+    // I11 nothing stays asked of the person for an instance that is done or skipped
+    for (const it of s.items.values()) if (!it.answered && TERMINAL.has(s.insts.get(it.inst)?.status ?? 'pending')) fail(`I11: ${it.id} is still open on ${it.inst}, which is ${s.insts.get(it.inst)?.status}`);
     // I1 never more at once than the workflow allows
     for (const [g, set] of s.slots) if (set.size > maxOf(s, g)) fail(`I1: ${g} has ${set.size} at once, max ${maxOf(s, g)}`);
     // I6 a holder is a live instance

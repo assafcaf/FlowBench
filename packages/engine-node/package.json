@@ -1,0 +1,28 @@
+{
+  "name": "@flowbench/engine-node",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "The engine's workers on this machine: the run log on disk, git (workspace), scripts, and agent turns through a runner",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/engine": "0.1.0",
+    "better-sqlite3": "13.2.0",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

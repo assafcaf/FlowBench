@@ -150,7 +150,7 @@ export class World {
       case 'files':
         return { kind: e.kind };
       case 'worktree':
-        return { kind: 'worktree', dir: `/wt/${e.inst}`, branch: `fb/${e.inst}` };
+        return { kind: 'worktree', dir: `/wt/${e.inst}-a${String(e.attempt)}`, branch: `fb/${e.inst}-a${String(e.attempt)}` };
       case 'snapshot':
         return { kind: 'snapshot', hashes: this.hashes(e.paths) };
       case 'turn': {

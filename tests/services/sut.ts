@@ -142,8 +142,12 @@ export type ServiceName = (typeof SERVICES)[number];
 
 /* ─────────── bindings: one line per implementation ─────────── */
 
-/** The workers module; FB_SUT_WORKERS=<path or package> points the worker suites at another implementation. */
-const WORKERS = process.env['FB_SUT_WORKERS'] ?? '@flowbench/engine/workers';
+/**
+ * The workers module. By default the engine's own workers (`@flowbench/engine-node`, through
+ * bindings/engine-node.ts); FB_SUT_WORKERS=<path or package> points the worker suites at another
+ * implementation that exports agentWorker, scriptWorker and workspaceWorker.
+ */
+const WORKERS = process.env['FB_SUT_WORKERS'];
 
 const BINDINGS = {
   engine: () => optional<EngineModule>('@flowbench/engine', { Run: 'function', fold: 'function', instId: 'function', parseInst: 'function', childScope: 'function', openerOf: 'function' }),
@@ -151,7 +155,7 @@ const BINDINGS = {
   /** Real LogStore backends: SQLite (local), Postgres (server; FB_PG_URL). */
   logStores: async (): Promise<LogStoreBackend[]> => {
     const m = await optional<{ sqliteLogStore?: (o: { file: string }) => Promise<LogStore & { close?(): Promise<void> }> | (LogStore & { close?(): Promise<void> }); postgresLogStore?: (o: { url: string; schema: string }) => Promise<LogStore & { close?(): Promise<void> }> }>('@flowbench/engine/stores', {});
-    const out: LogStoreBackend[] = [];
+    const out: LogStoreBackend[] = [(await import('./bindings/engine-node.js')).engineNodeSqlite];
     if (m?.sqliteLogStore) {
       const f = m.sqliteLogStore;
       out.push({ name: 'SQLite', persistent: true, open: async (dir) => f({ file: `${dir}/engine.sqlite` }) });
@@ -164,9 +168,9 @@ const BINDINGS = {
     return out;
   },
   /** Agent worker over ACP (engine build step 3). */
-  agentWorker: async () => (await optional<{ agentWorker?: WorkerFactory }>(WORKERS, {}))?.agentWorker,
-  scriptWorker: async () => (await optional<{ scriptWorker?: WorkerFactory }>(WORKERS, {}))?.scriptWorker,
-  workspaceWorker: async () => (await optional<{ workspaceWorker?: WorkerFactory }>(WORKERS, {}))?.workspaceWorker,
+  agentWorker: async () => (WORKERS === undefined ? undefined : (await optional<{ agentWorker?: WorkerFactory }>(WORKERS, {}))?.agentWorker),
+  scriptWorker: async () => (WORKERS === undefined ? (await import('./bindings/engine-node.js')).engineNodeWorkers : (await optional<{ scriptWorker?: WorkerFactory }>(WORKERS, {}))?.scriptWorker),
+  workspaceWorker: async () => (WORKERS === undefined ? (await import('./bindings/engine-node.js')).engineNodeWorkers : (await optional<{ workspaceWorker?: WorkerFactory }>(WORKERS, {}))?.workspaceWorker),
   /** A started service, reached through the envelope: gateway, registry, repos, inbox, assistant, insights (build steps 4-6). */
   service: async (name: string) => (await optional<{ connect?: (o: { root: string }) => Promise<ServiceClient> }>(`@flowbench/${name}`, {}))?.connect,
   /** A service started on its own, as on a server. Each package exports `start` (see StartService). */

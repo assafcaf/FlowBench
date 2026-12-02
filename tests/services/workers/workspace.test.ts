@@ -59,13 +59,13 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     });
   });
 
-  describe('worktree: "a git worktree for an instance; answers its folder and branch"', () => {
+  describe('worktree: "a git worktree for one attempt of an instance; asked again for the same attempt, it answers the same worktree"', () => {
     it('gives each instance its own folder on its own branch, starting from the run branch', async () => {
       const r = runCheckout();
       r.write('base.md', 'run work');
       r.commit('run work');
-      const a = await go(r, { kind: 'worktree', inst: 'main:build#1' });
-      const b = await go(r, { kind: 'worktree', inst: 'main:build#2' });
+      const a = await go(r, { kind: 'worktree', inst: 'main:build#1', attempt: 1 });
+      const b = await go(r, { kind: 'worktree', inst: 'main:build#2', attempt: 1 });
       expect(a.dir).not.toBe(b.dir);
       expect(a.branch).not.toBe(b.branch);
       for (const x of [a, b]) {
@@ -74,13 +74,22 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
       }
     });
 
-    it('asked again for the same instance (after a crash), it answers a usable worktree instead of failing', async () => {
+    it('asked again for the same attempt (after a crash), it answers the same worktree, untouched', async () => {
       const r = runCheckout();
-      const a = await go(r, { kind: 'worktree', inst: 'main:build#1' });
-      const again = await go(r, { kind: 'worktree', inst: 'main:build#1' });
-      expect(existsSync(again.dir)).toBe(true);
+      const a = await go(r, { kind: 'worktree', inst: 'main:build#1', attempt: 1 });
+      writeFileSync(join(a.dir, 'half.md'), 'work before the crash');
+      const again = await go(r, { kind: 'worktree', inst: 'main:build#1', attempt: 1 });
+      expect(again).toEqual(a);
       expect(r.git('-C', again.dir, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe(again.branch);
-      expect(a.dir.length).toBeGreaterThan(0);
+      expect(existsSync(join(again.dir, 'half.md')), 'what was there is still there').toBe(true);
+    });
+
+    it('a new attempt of the same instance gets its own worktree and branch', async () => {
+      const r = runCheckout();
+      const one = await go(r, { kind: 'worktree', inst: 'main:build#1', attempt: 1 });
+      const two = await go(r, { kind: 'worktree', inst: 'main:build#1', attempt: 2 });
+      expect(two.dir).not.toBe(one.dir);
+      expect(two.branch).not.toBe(one.branch);
     });
   });
 
@@ -103,7 +112,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
   describe('save: "commit an instance\'s work in its worktree; answers its branch"', () => {
     it('commits the worktree and answers the branch that holds the work', async () => {
       const r = runCheckout();
-      const wt = await go(r, { kind: 'worktree', inst: 'main:build#1' });
+      const wt = await go(r, { kind: 'worktree', inst: 'main:build#1', attempt: 1 });
       writeFileSync(join(wt.dir, 'feature.ts'), 'export const x = 1;\n');
       const s = await go(r, { kind: 'save', inst: 'main:build#1', message: 'build · 1', cwd: wt.dir });
       expect(s.branch).toBe(wt.branch);
@@ -112,7 +121,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     });
     it('saving twice (a crash after the commit) adds no second commit', async () => {
       const r = runCheckout();
-      const wt = await go(r, { kind: 'worktree', inst: 'main:build#1' });
+      const wt = await go(r, { kind: 'worktree', inst: 'main:build#1', attempt: 1 });
       writeFileSync(join(wt.dir, 'f.md'), 'x');
       await go(r, { kind: 'save', inst: 'main:build#1', message: 'm', cwd: wt.dir });
       const after = head(r, wt.branch);
@@ -125,7 +134,7 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
     async function twoBranches(r: Repo, a: Record<string, string>, b: Record<string, string>) {
       const out: string[] = [];
       for (const [i, files] of [a, b].entries()) {
-        const wt = await go(r, { kind: 'worktree', inst: `main:build#${i + 1}` });
+        const wt = await go(r, { kind: 'worktree', inst: `main:build#${String(i + 1)}`, attempt: 1 });
         for (const [p, t] of Object.entries(files)) writeFileSync(join(wt.dir, p), t);
         await go(r, { kind: 'save', inst: `main:build#${i + 1}`, message: `build · ${i + 1}`, cwd: wt.dir });
         out.push(wt.branch);
@@ -203,12 +212,13 @@ describe.skipIf(!workspaceWorker)(`workspace worker${workspaceWorker ? '' : ` ($
       const res = await go(r, { kind: 'gather', inst: 'main:sub', out: '.work/all.md', tpl: '.work/copies/{n}/out.md', copies: [{ n: 1, line: '- one' }, { n: 2, line: '- two' }, { n: 3, line: '- three' }] });
       expect(res).toMatchObject({ kind: 'gather', ok: true });
       const text = r.read('.work/all.md');
+      // "under its item" fixes the order, not the markup: the item's words, with or without its list marker
       const at = (s: string) => text.indexOf(s);
-      for (const s of ['- one', 'result of 1', '- two', 'result of 2', '- three', 'result of 3']) expect(at(s), s).toBeGreaterThanOrEqual(0);
-      expect(at('- one')).toBeLessThan(at('result of 1'));
-      expect(at('result of 1')).toBeLessThan(at('- two'));
-      expect(at('- two')).toBeLessThan(at('result of 2'));
-      expect(at('result of 2')).toBeLessThan(at('- three'));
+      for (const s of ['one', 'result of 1', 'two', 'result of 2', 'three', 'result of 3']) expect(at(s), s).toBeGreaterThanOrEqual(0);
+      expect(at('one')).toBeLessThan(at('result of 1'));
+      expect(at('result of 1')).toBeLessThan(at('two'));
+      expect(at('two')).toBeLessThan(at('result of 2'));
+      expect(at('result of 2')).toBeLessThan(at('three'));
     });
     it('gathering twice gives the same file, not the copies twice', async () => {
       const r = runCheckout();

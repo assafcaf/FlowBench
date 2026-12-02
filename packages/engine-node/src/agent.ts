@@ -1,0 +1,74 @@
+/**
+ * The agent worker: one turn of an agent instance through a harness (ACP today), then what its
+ * outputs hold. It sends the agent only what the engine gives it: the brief, or what the session
+ * is told (the person's words, a check's output). Nothing of the platform's own.
+ *
+ * How a turn is run is the runner's: the app's ACP client, or a fake in tests. The worker keeps no
+ * state between turns: the session to continue comes in the effect, from the run's log.
+ */
+import type { EffectInput, EffectResult, Need } from '@flowbench/contracts';
+import type { WorkerCtx } from '@flowbench/engine';
+import type { Workspace } from './workspace.js';
+
+export interface TurnCall {
+  runId: string;
+  inst: string;
+  /** The agent as the harness names it (`.claude/agents/<agent>.md`). */
+  agent: string;
+  step: string;
+  cwd: string;
+  /** The first message of a new session, or what a continued session is told. */
+  text: string;
+  /** Continue this session; absent: a new one. A runner that can no longer continue it starts a new one from `brief` + `text`. */
+  session?: string;
+  brief: string;
+  item?: string;
+  /** Kinds of outside tool it needs; the runner gives it the servers its repository picked. */
+  needs?: Need[];
+  /** Folders the agent may read besides its own (the run's files live in the main checkout). */
+  readDirs: string[];
+  ctx: WorkerCtx;
+}
+
+export interface TurnEnd {
+  stopReason: string;
+  last: string;
+  session?: string;
+  error?: string;
+  tokens?: { input: number; output: number };
+}
+
+export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
+
+export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx): Promise<EffectResult> {
+  const cwd = e.cwd ?? ws.place.checkout;
+  const brief = ws.atRunFiles(e.prompt);
+  // a session goes on only when the effect names one and words to tell it (the engine's rule, W12)
+  const goOn = !e.fresh && e.session !== undefined && e.say !== undefined ? { session: e.session, say: e.say } : undefined;
+  const text = goOn === undefined ? brief : ws.atRunFiles(goOn.say);
+  const end = await runner({
+    runId: ws.place.runId,
+    inst: e.inst,
+    agent: e.agent,
+    step: e.step,
+    cwd,
+    text,
+    ...(goOn === undefined ? {} : { session: goOn.session }),
+    brief,
+    ...(e.item !== undefined ? { item: e.item } : {}),
+    ...(e.needs !== undefined && e.needs.length > 0 ? { needs: e.needs } : {}),
+    readDirs: [...new Set([cwd, ws.place.checkout, ws.place.folder])], // W13
+    ctx,
+  });
+  if (ctx.signal.aborted) throw new Error('Stopped.');
+  return {
+    kind: 'turn',
+    stopReason: end.stopReason,
+    last: end.last,
+    ...(end.session !== undefined ? { session: end.session } : {}),
+    ...(end.error !== undefined ? { error: end.error } : {}),
+    ...(end.tokens !== undefined ? { tokens: end.tokens } : {}),
+    // what its outputs hold now, where it worked
+    hashes: ws.hashes(e.outputs, e.cwd),
+  };
+}

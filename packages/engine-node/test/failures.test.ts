@@ -97,6 +97,35 @@ describe('how a git command ended (W9)', () => {
     expect(pending).toBe(true);
     await expect(r).rejects.toThrow(/git -c in .* ran past 0\.2 s and was ended\./);
   });
+  it('a git whose effect is given up is ended at once and fails as stopped (join: first, Stop)', async () => {
+    const stop = new AbortController();
+    const r = runGit(tmp(), ['-c', 'alias.wait=!sleep 60', 'wait'], { timeoutMs: GIT_TIMEOUT_MS, outputLimit: GIT_OUTPUT_LIMIT, signal: stop.signal });
+    stop.abort();
+    await expect(r).rejects.toThrow('Stopped.');
+    const gone = new AbortController();
+    gone.abort();
+    await expect(runGit(tmp(), ['--version'], { timeoutMs: GIT_TIMEOUT_MS, outputLimit: GIT_OUTPUT_LIMIT, signal: gone.signal })).rejects.toThrow('Stopped.');
+  });
+  it('a git move given up while it waits for its turn never starts; one under way gets the signal', async () => {
+    const p = repo();
+    const seen: Array<AbortSignal | undefined> = [];
+    let started: () => void = () => undefined;
+    const running = new Promise<void>((r) => (started = r));
+    const ws = new Workspace(p, (cwd, args, signal) => {
+      seen.push(signal);
+      started();
+      return git(cwd, args);
+    });
+    const stop = new AbortController();
+    const first = ws.perform({ kind: 'commit', message: 'm' }, stop.signal);
+    const second = ws.perform({ kind: 'commit', message: 'm' }, stop.signal);
+    await running;
+    stop.abort();
+    await expect(first).resolves.toEqual({ kind: 'commit' });
+    await expect(second).rejects.toThrow('Stopped.');
+    expect(seen.every((s) => s === stop.signal)).toBe(true);
+    expect(seen.length).toBeGreaterThan(0);
+  });
 });
 
 /** Real git, except that the command `args` start with gives back `answer`. */

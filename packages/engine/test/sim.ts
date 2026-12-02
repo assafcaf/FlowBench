@@ -10,7 +10,7 @@ import { checkEvent, type EffectInput, type EffectResult, type EngineEvent } fro
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
 import { MemLog, clock, present, PIN } from './support.js';
-import { ACTIVE, TERMINAL, apply, emptyState, inFlight, type RunState } from '../src/state.js';
+import { ACTIVE, STARTED_KINDS, TERMINAL, apply, emptyState, inFlight, type RunState } from '../src/state.js';
 
 export function rng(seed: number): () => number {
   let a = seed >>> 0;
@@ -100,9 +100,14 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
       case 'turn': {
         const x = r();
         if (x < trouble * 0.1) return { kind: 'turn', stopReason: 'max_tokens', last: '', hashes: hashes(input.outputs) };
-        if (x < trouble * 0.5) return { kind: 'turn', stopReason: 'end_turn', last: 'Which way should I go?', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
+        // it asks by writing its question file, when its step has one (decision E3); a bare "?" in its reply asks nothing
+        if (x < trouble * 0.5) {
+          for (const p of input.outputs) if (p.includes('/questions/')) files.set(p, ++version);
+          return { kind: 'turn', stopReason: 'end_turn', last: 'Which way should I go?', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
+        }
         if (x < trouble) return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
-        for (const p of input.outputs) files.set(p, ++version);
+        // its work, and now and then a note to another agent (a message connection's file, `-to-`)
+        for (const p of input.outputs) if (!p.includes('/questions/') && (!p.includes('-to-') || r() < 0.5)) files.set(p, ++version);
         return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: input.session ?? `s-${input.inst}-${version}`, hashes: hashes(input.outputs), tokens: { input: 10, output: 5 } };
       }
       case 'check':
@@ -119,6 +124,8 @@ export async function simulate(o: SimOptions): Promise<SimResult> {
         return { kind: 'gather', ok: true };
       case 'work':
         return { kind: 'work', branch: 'run', commits: 3, dirty: 0 };
+      case 'deliver':
+        return r() < trouble ? { kind: 'deliver', delivered: false, why: 'Its session had ended.' } : { kind: 'deliver', delivered: true };
     }
   };
 
@@ -223,6 +230,8 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
   const s = emptyState();
   const done = new Set<string>();
   const asked = new Set<string>();
+  const kinds = new Map<string, EffectInput['kind']>();
+  const startedFx = new Set<string>();
   function fail(m: string): never {
     throw new InvariantError(m);
   }
@@ -253,17 +262,21 @@ export function check(run: Run, log: MemLog, pending: Pending[]): void {
       if (e.input.kind === 'turn' && !e.input.fresh && !e.input.session) fail(`I10: ${e.inst} continued with no session`);
       if (asked.has(e.id)) fail(`I4: effect ${e.id} asked twice`);
       asked.add(e.id);
+      kinds.set(e.id, e.input.kind);
     }
+    if (e.type === 'EffectStarted') startedFx.add(e.id);
     if (e.type === 'EffectDone' || e.type === 'EffectFailed') {
       // I4 each effect is answered once, and only one that was asked
       if (!asked.has(e.id)) fail(`I4: ${e.id} answered but never asked`);
       if (done.has(e.id)) fail(`I4: ${e.id} answered twice`);
       done.add(e.id);
+      // I15 a turn or a script is answered only after it was recorded as started (decision D6)
+      if (e.type === 'EffectDone' && STARTED_KINDS.has(kinds.get(e.id) ?? 'work') && !startedFx.has(e.id)) fail(`I15: ${e.id} answered but never recorded as started`);
     }
-    // I9 what waits on the person or is halted moves only when the person acts (or a loop or jump takes it back)
+    // I9 what waits on the person or is halted moves only when the person acts (or a loop or jump takes it back, or `join: first` is met without it)
     if ('inst' in e && e.inst && e.type !== 'RetryPressed') {
       const st = s.insts.get(e.inst)?.status;
-      if ((st === 'waiting-person' || st === 'halted') && e.type !== 'StepSkipped') fail(`I9: ${e.type} on ${e.inst} while it is ${st}`);
+      if ((st === 'waiting-person' || st === 'halted') && e.type !== 'StepSkipped' && e.type !== 'Cancelled') fail(`I9: ${e.type} on ${e.inst} while it is ${st}`);
     }
     // I3 a loop never goes round more often than the workflow allows
     if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);

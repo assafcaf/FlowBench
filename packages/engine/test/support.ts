@@ -62,7 +62,8 @@ export function plainResult(i: EffectInput): EffectResult {
     case 'snapshot':
       return { kind: 'snapshot', hashes: Object.fromEntries(i.paths.map((p) => [p, null])) };
     case 'turn':
-      return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((p) => [p, null])) };
+      // writes nothing but its question file, when its step has one (`*.q.md`, plans.ts `asking`): its first turn asks, later ones leave the file as it was
+      return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((p) => [p, p.endsWith('.q.md') ? 'q1' : null])) };
     case 'check':
       return { kind: 'check', passed: true, output: '' };
     case 'script':
@@ -79,6 +80,8 @@ export function plainResult(i: EffectInput): EffectResult {
       return { kind: 'gather', ok: true };
     case 'work':
       return { kind: 'work', dirty: 0 };
+    case 'deliver':
+      return { kind: 'deliver', delivered: true };
   }
 }
 

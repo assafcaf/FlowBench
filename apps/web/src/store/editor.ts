@@ -72,7 +72,7 @@ export interface EditorState {
   draft: Draft | null;
   /** The draft Discard draft dropped, until anything else changes: Undo restores it. */
   discarded: { doc: WorkflowFile; draft: Draft } | null;
-  /** Bumped by each Save version that saved a change (persist.ts records the version on it). */
+  /** Bumped by each Save version that saved a change (projects.ts publishes the version on it). */
   saves: number;
   past: WorkflowFile[];
   future: WorkflowFile[];

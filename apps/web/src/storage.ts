@@ -2,7 +2,8 @@
  * The app's browser storage: per-browser conveniences (preferences, a chat mirror, the last
  * compile), never anything that must persist. Storage can be off or full (a private window), so
  * every read falls back and every write may do nothing. The keys are kept as they were, so values
- * saved before still load. (The project, its draft and its versions are kept by store/persist.ts.)
+ * saved before still load. (Projects, their draft and their versions are kept by the Registry:
+ * store/projects.ts; registry/legacy.ts moves what the old app kept here, once.)
  */
 
 /** Every key outside store/: one place to see what the app keeps in this browser. */
@@ -16,6 +17,8 @@ export const KEYS = {
   talkWidth: 'flowbench.talk.width',
   talkWide: 'flowbench.talk.wide',
   lastCompile: 'flowbench.lastCompile.v1',
+  /** The project this browser opened last (the Registry keeps the projects). */
+  openProject: 'flowbench.openProject',
   /** A chat's copy, beside the server's (`key`: the workflow's harness name). */
   chat: (key: string) => `flowbench.chat.${key}`,
   /** The last dress of a project into a repo. */

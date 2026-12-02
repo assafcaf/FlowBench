@@ -1,0 +1,138 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, GATEWAY_LIMITS } from '@flowbench/contracts';
+import { urlOf } from '@flowbench/service-node';
+import { describe, expect, it } from 'vitest';
+import { EngineClient, startGateway } from '../src/index.js';
+import { ENGINE_TOKEN, TablePlans, reported, tmp, world } from './support.js';
+
+/** A stand-in engine that answers every request with `answer`. */
+async function fakeEngine(answer: (req: IncomingMessage, res: ServerResponse) => void): Promise<{ url: string; close: () => Promise<void> }> {
+  const server = createServer(answer);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    url: urlOf(server.address()),
+    close: () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
+}
+
+describe('the Gateway over HTTP (GW1)', () => {
+  it('answers the probes without a session, naming a dependency that is not ready', async () => {
+    const plans = new TablePlans();
+    const w = await world({ plans });
+    try {
+      expect(await fetch(`${w.gw.url}/livez`).then((r) => r.status)).toBe(200);
+      expect(await (await fetch(`${w.gw.url}/readyz`)).json()).toEqual({ service: 'gateway', version: '0.1.0', ready: true, checks: [{ name: 'store', ok: true }, { name: 'engine', ok: true }, { name: 'registry', ok: true }] });
+      plans.readiness = { name: 'registry', ok: false, reason: 'The Registry database is locked.' };
+      const r = await fetch(`${w.gw.url}/readyz`);
+      expect(r.status).toBe(503);
+      expect(await r.json()).toMatchObject({ ready: false, checks: [{ name: 'store' }, { name: 'engine' }, { name: 'registry', ok: false, reason: 'The Registry database is locked.' }] });
+      plans.readiness = { name: 'store', ok: true };
+      // two checks of one name is the Gateway's own bug: a 500, reported
+      expect((await fetch(`${w.gw.url}/readyz`)).status).toBe(500);
+      expect(reported.splice(0).map((x) => x.what)).toEqual(['GET /readyz']);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('names its own database on /readyz when it fails, and reports a sweep that fails', async () => {
+    const timers: Array<() => void> = [];
+    const w = await world({ timers });
+    try {
+      w.gw.store.close();
+      const r = await fetch(`${w.gw.url}/readyz`);
+      expect(r.status).toBe(503);
+      expect(await r.json()).toMatchObject({ checks: [{ name: 'store', ok: false, reason: expect.stringContaining('The Gateway database failed') as string }, { name: 'engine' }, { name: 'registry' }] });
+      for (const t of timers) t();
+      expect(reported.splice(0).map((x) => x.what)).toEqual(['Could not forget ended sessions']);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('refuses a missing or foreign contract, and says hello only to its own major', async () => {
+    const w = await world();
+    try {
+      const none = await fetch(`${w.gw.url}/v1/me`);
+      expect(none.status).toBe(400);
+      expect(await none.json()).toMatchObject({ code: 'incompatible' });
+      expect(await w.call('/v1/me', { headers: { [CONTRACT_HEADER]: 'gateway/2.0' } })).toMatchObject({ status: 400, body: { code: 'incompatible' } });
+      expect(await w.call('/v1/hello', { method: 'POST', body: { service: 'gateway', contract: 'gateway/1.0', client: 'web' } })).toEqual({ status: 200, body: { ok: true, contract: GATEWAY_CONTRACT, capabilities: [] } });
+      expect(await w.call('/v1/hello', { method: 'POST', body: { service: 'gateway', contract: 'gateway/2.0', client: 'web' } })).toMatchObject({ status: 400, body: { ok: false } });
+      expect((await w.call('/v1/hello', { method: 'POST', body: { service: 'gateway' } })).status).toBe(400);
+      expect((await w.call('/v1/hello')).status).toBe(405);
+      const big = await fetch(`${w.gw.url}/v1/sign-in`, { method: 'POST', headers: { [CONTRACT_HEADER]: GATEWAY_CONTRACT }, body: 'x'.repeat(GATEWAY_LIMITS.bodyBytes + 1) });
+      expect(big.status).toBe(413);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('starts while the engine is down and says so on /readyz; refuses to start against another major', async () => {
+    const down = await fakeEngine((_req, res) => {
+      res.destroy();
+    });
+    await down.close();
+    const plans = new TablePlans();
+    const cfg = (url: string) => ({ dataDir: tmp(), host: '127.0.0.1', port: 0, engineUrl: url, engineTokenFile: '/t', sessionMs: 60_000, shutdownMs: 1000 });
+    const deps = { engineToken: ENGINE_TOKEN, plans, now: () => 0, secret: () => 's', uuid: () => 'u', every: () => () => undefined, report: (what: string, error: unknown) => reported.push({ what, error }) };
+    const gw = await startGateway(cfg(down.url), deps);
+    try {
+      expect(reported.splice(0).map((r) => r.what)).toEqual(['The engine does not answer yet; the Gateway starts and reports it on /readyz']);
+      const r = await (await fetch(`${gw.url}/readyz`)).json();
+      expect(r).toMatchObject({ ready: false, checks: [{ name: 'store', ok: true }, { name: 'engine', ok: false, reason: expect.stringContaining('does not answer') as string }, { name: 'registry', ok: true }] });
+    } finally {
+      await gw.close();
+      await gw.close();
+    }
+    const other = await fakeEngine((_req, res) => {
+      res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: { code: 'incompatible', message: 'speaks engine-api/2.0', retryable: false } }));
+    });
+    try {
+      await expect(startGateway(cfg(other.url), deps)).rejects.toThrow(/cannot be used/);
+    } finally {
+      await other.close();
+    }
+  });
+});
+
+describe('the engine as the Gateway reaches it', () => {
+  it('names an engine that answers outside engine-api, or refuses the service token, without blaming the person', async () => {
+    let answer: (res: ServerResponse) => void = (res) => res.end();
+    const e = await fakeEngine((_req, res) => {
+      answer(res);
+    });
+    const client = new EngineClient(e.url, ENGINE_TOKEN);
+    const json = (status: number, body: unknown) => (res: ServerResponse) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    try {
+      answer = (res) => res.writeHead(200).end('not json');
+      expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('its answer is not JSON') as string } });
+      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.0 does not allow: its answer is not JSON') as string } });
+      answer = json(200, { runs: [{ nope: 1 }] });
+      expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('a lookup') as string } });
+      expect(await client.lookup([])).toEqual({ ok: true, value: [] });
+      answer = json(200, { nope: 1 });
+      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello') as string } });
+      expect(await client.command({ id: 'i', type: 'stop', v: 1, at: '2026-12-02T10:00:00.000Z', by: { client: 'gateway', person: 'assaf' }, idempotencyKey: 'k', runId: 'r1', body: {} })).toMatchObject({ ok: false, error: { message: expect.stringContaining('a command') as string } });
+      expect(await client.events('r1', 0, 10)).toMatchObject({ ok: false, error: { message: expect.stringContaining('an event page') as string } });
+      answer = json(401, { code: 'refused', message: 'Sign in.', retryable: false });
+      expect(await client.events('r1', 0, 10)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('service token') as string } });
+      answer = json(404, { code: 'not_found', message: 'No run.', retryable: false, details: { run: 'r1' } });
+      expect(await client.events('r1', 0, 10)).toEqual({ ok: false, error: { code: 'not_found', message: 'No run.', retryable: false, details: { run: 'r1' } } });
+      expect(await client.stream('r1', 0, new AbortController().signal)).toMatchObject({ ok: false, error: { code: 'not_found' } });
+      answer = json(500, { what: 'no' });
+      expect(await client.events('r1', 0, 10)).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('HTTP 500') as string } });
+      answer = (res) => res.writeHead(502).end('<html>');
+      expect(await client.events('r1', 0, 10)).toMatchObject({ ok: false, error: { message: expect.stringContaining('HTTP 502') as string } });
+      expect(await client.ready()).toEqual({ name: 'engine', ok: false, reason: `The engine at ${e.url} is not ready (HTTP 502).` });
+    } finally {
+      await e.close();
+    }
+  });
+});

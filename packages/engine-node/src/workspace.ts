@@ -70,13 +70,13 @@ export function hashOf(abs: string): string | null {
  * Commit everything in a folder (the engine never asks an agent to commit) and say its branch.
  * Commits are the repository's own: its configured identity. With none, git's error is the answer (W3).
  */
-export function commitAll(dir: string, message: string, git: Git = machineGit): string | null {
-  gitOk(git, dir, ['add', '-A'], `Could not stage the work in ${dir}`);
+export async function commitAll(dir: string, message: string, git: Git = machineGit): Promise<string | null> {
+  await gitOk(git, dir, ['add', '-A'], `Could not stage the work in ${dir}`);
   // `diff --quiet` answers by its exit code: 0 nothing staged, 1 something staged; anything else is a failure
-  const staged = git(dir, ['diff', '--cached', '--quiet']);
-  if (staged.code === 1) gitOk(git, dir, ['commit', '-q', '-m', message], `Could not commit in ${dir}`);
+  const staged = await git(dir, ['diff', '--cached', '--quiet']);
+  if (staged.code === 1) await gitOk(git, dir, ['commit', '-q', '-m', message], `Could not commit in ${dir}`);
   else if (staged.code !== 0) throw new Error(`Could not read what is staged in ${dir}: ${gitSaid(staged)}`);
-  const b = gitOk(git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`).trim();
+  const b = (await gitOk(git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
   return b && b !== 'HEAD' ? b : null;
 }
 
@@ -132,7 +132,7 @@ export class Workspace {
   }
 
   /** One git move at a time in this repo. The caller gets each move's error; the queue goes on. */
-  private one<T>(f: () => T): Promise<T> {
+  private one<T>(f: () => Promise<T>): Promise<T> {
     const next = this.queue.then(f);
     this.queue = next.then(
       () => undefined,
@@ -145,18 +145,18 @@ export class Workspace {
   perform(e: Exclude<EffectInput, { kind: 'turn' | 'script' | 'check' }>): Promise<EffectResult> {
     switch (e.kind) {
       case 'commit':
-        return this.one(() => {
-          commitAll(this.place.checkout, e.message, this.git);
+        return this.one(async () => {
+          await commitAll(this.place.checkout, e.message, this.git);
           return { kind: 'commit' } as const;
         });
       case 'worktree':
-        return this.one(() => this.worktree(e.inst));
+        return this.one(() => this.worktree(e.inst, e.attempt));
       case 'snapshot':
         return settle(() => ({ kind: 'snapshot', hashes: this.hashes(e.paths, e.cwd) }));
       case 'files':
         return settle(() => this.files(e.copy, e.write));
       case 'save':
-        return this.one(() => ({ kind: 'save', branch: commitAll(e.cwd, e.message, this.git) }) as const);
+        return this.one(async () => ({ kind: 'save', branch: await commitAll(e.cwd, e.message, this.git) }) as const);
       case 'integrate':
         return this.one(() => this.integrate(e.branches));
       case 'gather':
@@ -175,17 +175,23 @@ export class Workspace {
     return Object.fromEntries(paths.map((p) => [p, hashOf(this.where(p, cwd))]));
   }
 
-  /** A git worktree for an instance, on its own branch from the run checkout's HEAD (W2). */
-  worktree(inst: string): EffectResult {
-    const base = join(this.place.folder, '.work', 'wt', this.place.runId);
-    mkdirSync(base, { recursive: true });
-    const slug = inst.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '');
-    // the first free number: bounded by the folders already there
-    let n = 1;
-    while (existsSync(join(base, `${slug}-${String(n)}`))) n++;
-    const dir = join(base, `${slug}-${String(n)}`);
-    const branch = `flowbench/${this.place.runId}-${slug}-${String(n)}`;
-    gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
+  /**
+   * The git worktree of one attempt of an instance (W2): `.work/wt/<run>/<instance>-a<attempt>` on
+   * branch `flowbench/<run>-<instance>-a<attempt>`, from the run checkout's HEAD. Asked again for
+   * the same attempt (after a crash or a Resume), it answers the worktree already made, never a
+   * second one (review F4). A folder there that is not that worktree is an error naming it.
+   */
+  async worktree(inst: string, attempt: number): Promise<EffectResult> {
+    const slug = `${inst.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')}-a${String(attempt)}`;
+    const dir = join(this.place.folder, '.work', 'wt', this.place.runId, slug);
+    const branch = `flowbench/${this.place.runId}-${slug}`;
+    if (existsSync(dir)) {
+      const on = (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+      if (on !== branch) throw new Error(`${dir} is there but is not the worktree of ${inst} (attempt ${String(attempt)}): it is on ${on}, not ${branch}.`);
+      return { kind: 'worktree', dir, branch };
+    }
+    mkdirSync(dirname(dir), { recursive: true });
+    await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
     return { kind: 'worktree', dir, branch };
   }
 
@@ -201,17 +207,19 @@ export class Workspace {
   }
 
   /** Merge each branch into the run branch; a conflict is aborted and named, never resolved for anyone (W4, E10). */
-  integrate(branches: readonly string[]): EffectResult {
+  async integrate(branches: readonly string[]): Promise<EffectResult> {
     const co = this.place.checkout;
     const git = this.git;
-    if (git(co, ['symbolic-ref', '-q', 'HEAD']).code !== 0) throw new Error(`The run checkout ${co} is not on a branch. Check out the run branch first.`);
+    if ((await git(co, ['symbolic-ref', '-q', 'HEAD'])).code !== 0) throw new Error(`The run checkout ${co} is not on a branch. Check out the run branch first.`);
+    // a merge left half done is this worker's own, cut off by a crash (only the engine writes the run checkout): undo it first (W4, review F4)
+    if (await this.merging()) await gitOk(git, co, ['merge', '--abort'], `Could not undo the merge a stopped engine left in ${co}`);
     for (const b of branches) {
-      if (git(co, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`]).code !== 0) throw new Error(`There is no branch "${b}" to integrate.`);
-      const m = git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', `flowbench ${this.place.runId}: integrate ${b}`, b]);
+      if ((await git(co, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code !== 0) throw new Error(`There is no branch "${b}" to integrate.`);
+      const m = await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', `flowbench ${this.place.runId}: integrate ${b}`, b]);
       if (m.code === 0) continue;
-      const files = gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list the conflicts of ${b}`).split(/\r?\n/).filter(Boolean);
+      const files = (await gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list the conflicts of ${b}`)).split(/\r?\n/).filter(Boolean);
       // git may refuse a merge before it starts one (an untracked file in the way, say): then there is nothing to undo
-      if (this.merging()) gitOk(git, co, ['merge', '--abort'], `Could not undo the merge of ${b}`);
+      if (await this.merging()) await gitOk(git, co, ['merge', '--abort'], `Could not undo the merge of ${b}`);
       if (!files.length) throw new Error(`Could not merge ${b}: ${gitSaid(m)}`);
       return { kind: 'integrate', ok: false, branch: b, files };
     }
@@ -219,8 +227,8 @@ export class Workspace {
   }
 
   /** Whether the run checkout is in the middle of a merge: `MERGE_HEAD` is there (exit 0) or not (exit 1). */
-  private merging(): boolean {
-    const r = this.git(this.place.checkout, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+  private async merging(): Promise<boolean> {
+    const r = await this.git(this.place.checkout, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
     if (r.code === 0) return true;
     if (r.code === 1) return false;
     throw new Error(`Could not tell whether ${this.place.checkout} is merging: ${gitSaid(r)}`);
@@ -252,14 +260,14 @@ export class Workspace {
   }
 
   /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8). */
-  work(): EffectResult {
+  async work(): Promise<EffectResult> {
     const co = this.place.checkout;
-    const dirty = gitOk(this.git, co, ['status', '--porcelain', '--untracked-files=all'], `Could not read the state of ${co}`)
+    const dirty = (await gitOk(this.git, co, ['status', '--porcelain', '--untracked-files=all'], `Could not read the state of ${co}`))
       .split(/\r?\n/)
       .filter((l) => l.trim() && !/ \.work\//.test(l)).length;
-    const b = gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`).trim();
+    const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
     if (!b || b === 'HEAD') return { kind: 'work', dirty };
-    const commits = Number(gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`).trim());
+    const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
     return { kind: 'work', branch: b, dirty, commits };
   }
 }

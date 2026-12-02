@@ -7,7 +7,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { absent, asError, settle, unlessAbsent } from '../src/fail.js';
-import { GIT_TIMEOUT_MS, KILL_GRACE_MS, SIGNALLED_CODE, Workspace, commitAll, endOf, git, gitOk, gitResult, gitSaid, killTree, run, runScript, scriptEnv, type Git, type GitEnd, type ProcessControl } from '../src/index.js';
+import { GIT_OUTPUT_LIMIT, GIT_TIMEOUT_MS, KILL_GRACE_MS, SIGNALLED_CODE, Workspace, commitAll, endOf, git, gitOk, gitResult, gitSaid, runGit, killTree, run, runScript, scriptEnv, type Git, type GitEnd, type GitResult, type ProcessControl } from '../src/index.js';
 import { BASH, dress, repo, sh, tmp } from './support.js';
 
 const coded = (code: string): Error => Object.assign(new Error(`failed with ${code}`), { code });
@@ -49,48 +49,66 @@ describe('a thrown value', () => {
 });
 
 describe('how a git command ended (W9)', () => {
-  const end = (o: Partial<GitEnd>): GitEnd => ({ status: 0, signal: null, stdout: '', stderr: '', ...o });
+  const bounds = { timeoutMs: GIT_TIMEOUT_MS, outputLimit: GIT_OUTPUT_LIMIT };
+  const end = (o: Partial<GitEnd>): GitEnd => ({ timedOut: false, overflowed: false, status: 0, signal: null, stdout: '', stderr: '', ...o });
 
   it('an exit, whatever its code, is a result', () => {
-    expect(gitResult(end({ status: 1, stdout: 'o', stderr: 'e' }), '/r', ['diff'])).toEqual({ code: 1, stdout: 'o', stderr: 'e' });
+    expect(gitResult(end({ status: 1, stdout: 'o', stderr: 'e' }), '/r', ['diff'], bounds)).toEqual({ code: 1, stdout: 'o', stderr: 'e' });
   });
-  it('a git past its bound is named as that, not as a git that could not run', () => {
-    expect(() => gitResult(end({ error: coded('ETIMEDOUT'), status: null, signal: 'SIGTERM' }), '/r', ['merge'])).toThrow(`git merge in /r ran past ${String(GIT_TIMEOUT_MS / 1000)} s and was ended.`);
+  it('a git past its time or its output bound is named as that', () => {
+    expect(() => gitResult(end({ timedOut: true, status: null, signal: 'SIGKILL' }), '/r', ['merge'], bounds)).toThrow(`git merge in /r ran past ${String(GIT_TIMEOUT_MS / 1000)} s and was ended.`);
+    expect(() => gitResult(end({ overflowed: true, status: null, signal: 'SIGKILL' }), '/r', ['log'], bounds)).toThrow(`git log in /r printed more than ${String(GIT_OUTPUT_LIMIT)} bytes and was ended.`);
   });
   it('a git that could not start says why', () => {
-    expect(() => gitResult(end({ error: coded('ENOENT'), status: null }), '/r', ['status'])).toThrow('git status in /r could not run: failed with ENOENT');
-    expect(() => gitResult(end({ error: new Error('no code'), status: null }), '/r', ['status'])).toThrow('git status in /r could not run: no code');
+    expect(() => gitResult(end({ startError: coded('ENOENT'), status: -2 }), '/r', ['status'], bounds)).toThrow('git status in /r could not run: failed with ENOENT');
   });
   it('a git ended by a signal names it, and says so when Node named none', () => {
-    expect(() => gitResult(end({ status: null, signal: 'SIGKILL' }), '/r', ['add'])).toThrow('git add in /r was ended by SIGKILL.');
-    expect(() => gitResult(end({ status: null, signal: null }), '/r', ['add'])).toThrow('git add in /r was ended by a signal Node did not name.');
+    expect(() => gitResult(end({ status: null, signal: 'SIGKILL' }), '/r', ['add'], bounds)).toThrow('git add in /r was ended by SIGKILL.');
+    expect(() => gitResult(end({ status: null, signal: null }), '/r', ['add'], bounds)).toThrow('git add in /r was ended by a signal Node did not name.');
   });
   it('what git said: its last error line, else its last output line, else its exit code', () => {
     expect(gitSaid({ code: 1, stdout: 'a\nb\n', stderr: 'x\r\ny\n' })).toBe('y');
     expect(gitSaid({ code: 1, stdout: 'a\nb\n', stderr: ' \n' })).toBe('b');
     expect(gitSaid({ code: 3, stdout: '', stderr: '' })).toBe('git exited 3');
   });
-  it('a git that must succeed gives its output, or fails with what it was for', () => {
-    const say = (r: { code: number; stdout: string; stderr: string }): Git => () => r;
-    expect(gitOk(say({ code: 0, stdout: 'out', stderr: '' }), '/r', ['x'], 'X')).toBe('out');
-    expect(() => gitOk(say({ code: 2, stdout: '', stderr: 'bad\n' }), '/r', ['x'], 'Could not X')).toThrow('Could not X: bad');
+  it('a git that must succeed gives its output, or fails with what it was for', async () => {
+    const say = (r: GitResult): Git => () => Promise.resolve(r);
+    expect(await gitOk(say({ code: 0, stdout: 'out', stderr: '' }), '/r', ['x'], 'X')).toBe('out');
+    await expect(gitOk(say({ code: 2, stdout: '', stderr: 'bad\n' }), '/r', ['x'], 'Could not X')).rejects.toThrow('Could not X: bad');
   });
-  it('the machine\'s git runs, and one in a folder that is not there could not run', () => {
-    expect(git(tmp(), ['--version']).stdout).toMatch(/^git version/);
-    expect(() => git(join(tmp(), 'gone'), ['status'])).toThrow(/git status in .* could not run/);
+  it('the machine\'s git runs, and one in a folder that is not there could not run', async () => {
+    expect((await git(tmp(), ['--version'])).stdout).toMatch(/^git version/);
+    await expect(git(join(tmp(), 'gone'), ['status'])).rejects.toThrow(/git status in .* could not run/);
+  });
+  it('a git that prints past its bound is ended and fails', async () => {
+    await expect(runGit(tmp(), ['--version'], { timeoutMs: GIT_TIMEOUT_MS, outputLimit: 4 })).rejects.toThrow(/git --version in .* printed more than 4 bytes and was ended\./);
+  });
+  it('a git past its bound that cannot be ended is a failure that says so', async () => {
+    await expect(runGit(tmp(), ['--version'], { timeoutMs: GIT_TIMEOUT_MS, outputLimit: 4 }, fakeControl('linux', coded('EPERM')))).rejects.toThrow(/git --version in .* ran past a bound and could not be ended: failed with EPERM/);
+  });
+  it('a git that runs past its time is ended and fails, and never holds the engine meanwhile', async () => {
+    // a git alias that runs a shell which outlives its bound; its child keeps git's output open after git is killed
+    const d = tmp();
+    let pending = true;
+    const r = runGit(d, ['-c', 'alias.wait=!sleep 60', 'wait'], { timeoutMs: 200, outputLimit: GIT_OUTPUT_LIMIT }).finally(() => {
+      pending = false;
+    });
+    // the call returned at once: the engine's event loop is free while git runs (review F5)
+    expect(pending).toBe(true);
+    await expect(r).rejects.toThrow(/git -c in .* ran past 0\.2 s and was ended\./);
   });
 });
 
 /** Real git, except that the command `args` start with gives back `answer`. */
 const gitExcept =
-  (start: readonly string[], answer: { code: number; stdout: string; stderr: string }): Git =>
+  (start: readonly string[], answer: GitResult): Git =>
   (cwd, args) =>
-    start.every((a, i) => args[i] === a) ? answer : git(cwd, args);
+    start.every((a, i) => args[i] === a) ? Promise.resolve(answer) : git(cwd, args);
 
 describe('git answers the workspace does not expect', () => {
-  it('a staged-files check that neither says yes nor no is a failure with git\'s words', () => {
+  it('a staged-files check that neither says yes nor no is a failure with git\'s words', async () => {
     const { dir } = repo();
-    expect(() => commitAll(dir, 'x', gitExcept(['diff', '--cached'], { code: 128, stdout: '', stderr: 'fatal: index broken\n' }))).toThrow(`Could not read what is staged in ${dir}: fatal: index broken`);
+    await expect(commitAll(dir, 'x', gitExcept(['diff', '--cached'], { code: 128, stdout: '', stderr: 'fatal: index broken\n' }))).rejects.toThrow(`Could not read what is staged in ${dir}: fatal: index broken`);
   });
 
   it('a merge git refuses with no conflict (an untracked file in the way) is an error, and the run branch is left as it was', async () => {
@@ -114,15 +132,21 @@ describe('git answers the workspace does not expect', () => {
   });
 
   /** A git whose merges stop half-way, with `conflicts` unmerged, and that answers `abort` and the MERGE_HEAD check as told. */
-  const halfMerge =
-    (o: { conflicts: string; abort: number; mergeHead: number }): Git =>
-    (cwd, args) => {
-      const ok = (code: number, stderr = '') => ({ code, stdout: '', stderr });
-      if (args[0] === 'merge') return args[1] === '--abort' ? ok(o.abort, 'fatal: cannot abort\n') : ok(1, 'CONFLICT\n');
-      if (args[0] === 'diff') return { code: 0, stdout: o.conflicts, stderr: '' };
-      if (args.includes('MERGE_HEAD')) return ok(o.mergeHead, 'fatal: broken refs\n');
+  const halfMerge = (o: { conflicts: string; abort: number; mergeHead: number }): Git => {
+    let merged = false;
+    return (cwd, args) => {
+      const ok = (code: number, stderr = '') => Promise.resolve({ code, stdout: '', stderr });
+      if (args[0] === 'merge' && args[1] === '--abort') return ok(o.abort, 'fatal: cannot abort\n');
+      if (args[0] === 'merge') {
+        merged = true;
+        return ok(1, 'CONFLICT\n');
+      }
+      if (args[0] === 'diff') return Promise.resolve({ code: 0, stdout: o.conflicts, stderr: '' });
+      // before its merge, the checkout is not merging
+      if (args.includes('MERGE_HEAD')) return merged ? ok(o.mergeHead, 'fatal: broken refs\n') : ok(1);
       return git(cwd, args);
     };
+  };
 
   it('a merge stopped with no conflicts (a hook refused it, say) is undone and is an error', async () => {
     const ws = new Workspace(repo(), halfMerge({ conflicts: '', abort: 0, mergeHead: 0 }));

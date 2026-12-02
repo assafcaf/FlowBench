@@ -13,12 +13,11 @@ import { dirname, join } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { z } from 'zod';
 import { asError, unlessAbsent } from './fail.js';
+import { killTree, machineControl, type ProcessControl } from './process.js';
 import type { Workspace } from './workspace.js';
 
 /** The most of a script's output kept for the run (its end): 1 MiB of text. */
 export const OUTPUT_LIMIT = 1 << 20;
-/** How long a stopped script has to end before it is killed (W18). */
-export const KILL_GRACE_MS = 2_000;
 /** The exit code a script that ran past its time limit is given, as `timeout(1)` does (W15). */
 export const TIMED_OUT_CODE = 124;
 /** The exit code a script ended by a signal it did not send itself is given (W15). */
@@ -105,57 +104,6 @@ export function interpreter(abs: string, tools: MachineTools): [string, ...strin
   if (/\.(mjs|cjs|js)$/.test(abs)) return [process.execPath, abs];
   if (/\.py$/.test(abs)) return tools.python === null ? { why: 'This script needs Python, and this machine has none: install python3 and start the engine again.' } : [tools.python, abs];
   return [abs];
-}
-
-/** How the workers end a process and what it started. The machine's own, or a test's stand-in. */
-export interface ProcessControl {
-  platform: NodeJS.Platform;
-  /** Send a signal to the process group led by `pid` (POSIX). */
-  signalGroup(pid: number, signal: NodeJS.Signals): void;
-  /** Call `f` once after `ms`, without keeping the engine alive for it. */
-  later(ms: number, f: () => void): void;
-  /** End the process tree of `pid` (Windows); a failure goes to `onError`. */
-  taskkill(pid: number, onError: (e: Error) => void): void;
-}
-
-export const machineControl: ProcessControl = {
-  platform: process.platform,
-  signalGroup: (pid, signal) => {
-    process.kill(-pid, signal);
-  },
-  later: (ms, f) => {
-    setTimeout(f, ms).unref();
-  },
-  taskkill: (pid, onError) => {
-    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', onError);
-  },
-};
-
-/** A process that is already gone is the one failure of a kill that is not a failure. */
-const gone = (e: unknown): boolean => e instanceof Error && 'code' in e && e.code === 'ESRCH';
-
-/**
- * End a process and what it started: on POSIX its group is asked (SIGTERM), then killed (SIGKILL)
- * after KILL_GRACE_MS; on Windows its tree is ended at once. A process that never started (no pid)
- * has nothing to end. Any failure but "already gone" goes to `onError`.
- */
-export function killTree(pid: number | undefined, onError: (e: Error) => void, ctl: ProcessControl = machineControl): void {
-  if (pid === undefined) return;
-  if (ctl.platform === 'win32') {
-    ctl.taskkill(pid, onError);
-    return;
-  }
-  const signal = (s: NodeJS.Signals) => {
-    try {
-      ctl.signalGroup(pid, s);
-    } catch (e) {
-      if (!gone(e)) onError(asError(e));
-    }
-  };
-  signal('SIGTERM');
-  ctl.later(KILL_GRACE_MS, () => {
-    signal('SIGKILL');
-  });
 }
 
 /** A process's end as an exit code, and a note for its output when a signal ended it (W15). */

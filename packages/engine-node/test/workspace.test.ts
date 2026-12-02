@@ -1,5 +1,6 @@
 /** The workspace worker on real git repos: every answer, and every failure named (R6). */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Workspace, commitAll, hashOf, itemsIn } from '../src/index.js';
@@ -43,22 +44,22 @@ describe('content hashes (E4)', () => {
 });
 
 describe('git', () => {
-  it('commits everything, and says the branch; nothing staged commits nothing', () => {
+  it('commits everything, and says the branch; nothing staged commits nothing', async () => {
     const { dir } = repo();
     writeFileSync(join(dir, 'a.md'), 'a\n');
-    expect(commitAll(dir, 'add a')).toBe('run-1');
+    expect(await commitAll(dir, 'add a')).toBe('run-1');
     const head = sh(dir, 'rev-parse', 'HEAD');
-    expect(commitAll(dir, 'again')).toBe('run-1');
+    expect(await commitAll(dir, 'again')).toBe('run-1');
     expect(sh(dir, 'rev-parse', 'HEAD')).toBe(head);
   });
-  it('on a detached HEAD there is no branch to say', () => {
+  it('on a detached HEAD there is no branch to say', async () => {
     const { dir } = repo();
     sh(dir, 'checkout', '-q', '--detach');
-    expect(commitAll(dir, 'x')).toBeNull();
+    expect(await commitAll(dir, 'x')).toBeNull();
   });
-  it('a folder that is not a repo is an error naming the folder', () => {
+  it('a folder that is not a repo is an error naming the folder', async () => {
     const d = tmp();
-    expect(() => commitAll(d, 'x')).toThrow(new RegExp(`Could not stage the work in ${d}`));
+    await expect(commitAll(d, 'x')).rejects.toThrow(new RegExp(`Could not stage the work in ${d}`));
   });
 });
 
@@ -111,25 +112,58 @@ describe('the workspace', () => {
     expect(await ws.perform({ kind: 'snapshot', inst: 'main:a', paths: ['shared.md', 'none.md'] })).toEqual({ kind: 'snapshot', hashes: { 'shared.md': hashOf(join(p.dir, 'shared.md')), 'none.md': null } });
   });
 
-  it('makes worktrees on their own branches, numbered past the folders already there, and saves their work', async () => {
+  it('makes a worktree per attempt on its own branch, gives the same one when asked again (a crash, review F4), and saves its work', async () => {
     const p = repo();
     const ws = new Workspace(p);
-    const a = await ws.perform({ kind: 'worktree', inst: 'main:w#1' });
-    const b = await ws.perform({ kind: 'worktree', inst: 'main:w#1' });
+    const a = await ws.perform({ kind: 'worktree', inst: 'main:w#1', attempt: 1 });
+    const again = await ws.perform({ kind: 'worktree', inst: 'main:w#1', attempt: 1 });
+    const b = await ws.perform({ kind: 'worktree', inst: 'main:w#1', attempt: 2 });
     if (a.kind !== 'worktree' || b.kind !== 'worktree') throw new Error('expected worktrees');
-    expect(a.branch).toBe('flowbench/r1-main-w-1-1');
-    expect(b.branch).toBe('flowbench/r1-main-w-1-2');
+    expect(a).toEqual({ kind: 'worktree', dir: join(p.dir, '.work', 'wt', 'r1', 'main-w-1-a1'), branch: 'flowbench/r1-main-w-1-a1' });
+    expect(again).toEqual(a);
+    expect(b.branch).toBe('flowbench/r1-main-w-1-a2');
+    expect(sh(p.dir, 'worktree', 'list').trim().split('\n')).toHaveLength(3);
     writeFileSync(join(a.dir, 'n.md'), 'n\n');
     expect(await ws.perform({ kind: 'save', inst: 'main:w#1', message: 'work', cwd: a.dir })).toEqual({ kind: 'save', branch: a.branch });
     expect(await ws.perform({ kind: 'integrate', inst: 'main:w', branches: [a.branch] })).toEqual({ kind: 'integrate', ok: true });
+    // integrating again (asked again after a crash) changes nothing
+    const head = sh(p.dir, 'rev-parse', 'HEAD');
+    expect(await ws.perform({ kind: 'integrate', inst: 'main:w', branches: [a.branch] })).toEqual({ kind: 'integrate', ok: true });
+    expect(sh(p.dir, 'rev-parse', 'HEAD')).toBe(head);
     expect(readFileSync(join(p.dir, 'n.md'), 'utf8')).toBe('n\n');
+  });
+
+  it('a folder where the worktree should be that is not it is an error naming both', async () => {
+    const p = repo();
+    const ws = new Workspace(p);
+    const a = await ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 });
+    if (a.kind !== 'worktree') throw new Error('expected a worktree');
+    sh(a.dir, 'checkout', '-qb', 'other');
+    await expect(ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 })).rejects.toThrow(`${a.dir} is there but is not the worktree of x (attempt 1): it is on other, not flowbench/r1-x-a1.`);
   });
 
   it('a worktree that git refuses is an error naming the instance', async () => {
     const p = repo();
     const ws = new Workspace(p);
-    sh(p.dir, 'branch', 'flowbench/r1-x-1');
-    await expect(ws.perform({ kind: 'worktree', inst: 'x' })).rejects.toThrow(/Could not make a worktree for x/);
+    sh(p.dir, 'branch', 'flowbench/r1-x-a1');
+    await expect(ws.perform({ kind: 'worktree', inst: 'x', attempt: 1 })).rejects.toThrow(/Could not make a worktree for x/);
+  });
+
+  it('a merge a crash left half done is undone before integrating (review F4)', async () => {
+    const p = repo();
+    sh(p.dir, 'checkout', '-qb', 'side');
+    writeFileSync(join(p.dir, 'shared.md'), 'side\n');
+    sh(p.dir, 'commit', '-qam', 'side');
+    sh(p.dir, 'checkout', '-q', 'run-1');
+    writeFileSync(join(p.dir, 'shared.md'), 'mine\n');
+    sh(p.dir, 'commit', '-qam', 'mine');
+    // the crash: a merge stopped on its conflict, never recorded
+    spawnSync('git', ['merge', '-q', 'side'], { cwd: p.dir });
+    expect(existsSync(join(p.dir, '.git', 'MERGE_HEAD'))).toBe(true);
+    const ws = new Workspace(p);
+    // asked again, the integrate undoes the leftover, merges again, and answers the conflict itself
+    expect(await ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['side'] })).toEqual({ kind: 'integrate', ok: false, branch: 'side', files: ['shared.md'] });
+    expect(existsSync(join(p.dir, '.git', 'MERGE_HEAD'))).toBe(false);
   });
 
   it('refuses to integrate a branch that is not there, or onto a detached run checkout', async () => {
@@ -178,7 +212,7 @@ describe('the workspace', () => {
     const p = repo();
     const ws = new Workspace(p);
     writeFileSync(join(p.dir, 'x.md'), 'x\n');
-    commitAll(p.dir, 'x');
+    await commitAll(p.dir, 'x');
     writeFileSync(join(p.dir, 'dirty.md'), 'd\n');
     ws.write('.work/runs/r1/ignored.md', 'i');
     expect(await ws.perform({ kind: 'work' })).toEqual({ kind: 'work', branch: 'run-1', dirty: 1, commits: 1 });

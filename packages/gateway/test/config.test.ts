@@ -21,3 +21,22 @@ describe('the Gateway\'s configuration (GW1)', () => {
     expect(gatewayConfig({ FLOWBENCH_GATEWAY_DATA_DIR: '/d', FLOWBENCH_GATEWAY_ENGINE_URL: 'ftp://engine', FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: '/t' }).ok).toBe(false);
   });
 });
+
+describe('the Gateway\'s Assistant settings', () => {
+  const base = { FLOWBENCH_GATEWAY_DATA_DIR: '/d', FLOWBENCH_GATEWAY_ENGINE_URL: 'http://127.0.0.1:7431', FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: '/t' };
+
+  it('takes the Assistant\'s URL and token file together', () => {
+    const r = gatewayConfig({ ...base, FLOWBENCH_GATEWAY_ASSISTANT_URL: 'http://127.0.0.1:7432/', FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: '/a' });
+    expect(r.ok && r.value.assistant).toEqual({ url: 'http://127.0.0.1:7432', tokenFile: '/a' });
+    const none = gatewayConfig(base);
+    expect(none.ok && none.value.assistant).toBeUndefined();
+  });
+
+  it('refuses one without the other, and a URL with a path or credentials, never echoing it', () => {
+    expect(JSON.stringify(gatewayConfig({ ...base, FLOWBENCH_GATEWAY_ASSISTANT_URL: 'http://127.0.0.1:7432' }))).toContain('FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE');
+    expect(JSON.stringify(gatewayConfig({ ...base, FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: '/a' }))).toContain('FLOWBENCH_GATEWAY_ASSISTANT_URL');
+    const bad = gatewayConfig({ ...base, FLOWBENCH_GATEWAY_ASSISTANT_URL: 'http://u:hunter2@a:1/x', FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: '/a' });
+    expect(bad.ok).toBe(false);
+    expect(JSON.stringify(bad)).not.toContain('hunter2');
+  });
+});

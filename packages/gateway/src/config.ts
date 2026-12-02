@@ -4,7 +4,7 @@
  * never by value (SE2).
  */
 import { isAbsolute } from 'node:path';
-import { readConfig, type Result } from '@flowbench/contracts';
+import { fail, readConfig, type Result } from '@flowbench/contracts';
 import { z } from 'zod';
 
 export const ENV_PREFIX = 'FLOWBENCH_GATEWAY_';
@@ -31,6 +31,13 @@ const Schema = z.object({
   }, { error: 'must be an http(s) URL with no path, query or credentials' }),
   /** The file that holds the engine's service token (ADR-0021). */
   FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: absolute,
+  /** The Assistant's base URL (docs/assistant-spec.md §6); absent: this Gateway has no Assistant. */
+  FLOWBENCH_GATEWAY_ASSISTANT_URL: z.url({ protocol: /^https?$/ }).refine((u) => {
+    const url = new URL(u);
+    return url.pathname === '/' && url.search === '' && url.username === '' && url.password === '';
+  }, { error: 'must be an http(s) URL with no path, query or credentials' }).optional(),
+  /** The file that holds the Assistant's service token; given exactly when the URL is. */
+  FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: absolute.optional(),
   FLOWBENCH_GATEWAY_SESSION_MS: ms(60_000, 30 * 24 * 60 * 60 * 1000).default(DEFAULT_SESSION_MS),
   FLOWBENCH_GATEWAY_SHUTDOWN_MS: ms(100, 600_000).default(DEFAULT_SHUTDOWN_MS),
 });
@@ -42,6 +49,8 @@ export interface GatewayConfig {
   /** The engine's base URL, without a trailing slash. */
   engineUrl: string;
   engineTokenFile: string;
+  /** The Assistant, when this Gateway has one. */
+  assistant?: { url: string; tokenFile: string };
   sessionMs: number;
   shutdownMs: number;
 }
@@ -50,6 +59,12 @@ export function gatewayConfig(env: Readonly<Record<string, string | undefined>>)
   const r = readConfig(Schema, env, ENV_PREFIX);
   if (!r.ok) return r;
   const c = r.value;
+  const aUrl = c.FLOWBENCH_GATEWAY_ASSISTANT_URL;
+  const aToken = c.FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE;
+  if ((aUrl === undefined) !== (aToken === undefined)) {
+    const missing = aUrl === undefined ? 'FLOWBENCH_GATEWAY_ASSISTANT_URL' : 'FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE';
+    return fail('invalid', `The configuration is not valid: ${missing}: is required when the other Assistant setting is given.`, { problems: [{ name: missing, problem: 'is required when the other Assistant setting is given' }] });
+  }
   return {
     ok: true,
     value: {
@@ -58,6 +73,7 @@ export function gatewayConfig(env: Readonly<Record<string, string | undefined>>)
       port: c.FLOWBENCH_GATEWAY_PORT,
       engineUrl: new URL(c.FLOWBENCH_GATEWAY_ENGINE_URL).origin,
       engineTokenFile: c.FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE,
+      ...(aUrl !== undefined && aToken !== undefined ? { assistant: { url: new URL(aUrl).origin, tokenFile: aToken } } : {}),
       sessionMs: c.FLOWBENCH_GATEWAY_SESSION_MS,
       shutdownMs: c.FLOWBENCH_GATEWAY_SHUTDOWN_MS,
     },

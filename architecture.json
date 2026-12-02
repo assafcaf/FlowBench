@@ -189,6 +189,7 @@
       },
       "tooling": {
         "packages": [
+          "@flowbench/assistant",
           "@flowbench/contracts",
           "@flowbench/engine-server",
           "@flowbench/service-node",
@@ -260,9 +261,49 @@
           "node:path"
         ]
       }
+    },
+    "packages/assistant": {
+      "name": "@flowbench/assistant",
+      "role": "The Assistant service: each person's conversations with any ACP agent (the editor's Assistant, Ask on a run, a run's review), in its own database, one turn at a time, the agent's questions asked of the person, every event streamed. Reached only through the Gateway; what a conversation gets (instructions, tool servers) is configuration.",
+      "src": {
+        "packages": [
+          "@agentclientprotocol/sdk",
+          "@flowbench/agent-acp",
+          "@flowbench/contracts",
+          "@flowbench/service-node",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs",
+          "node:fs/promises",
+          "node:http",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@agentclientprotocol/sdk",
+          "@flowbench/contracts",
+          "better-sqlite3",
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:events",
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path",
+          "node:stream",
+          "node:url"
+        ]
+      }
     }
   },
   "rootTooling": [
+    "@flowbench/assistant",
     "@flowbench/engine-server",
     "vitest"
   ],

@@ -106,7 +106,7 @@ let keys = 0;
 /** A fresh idempotency key. */
 export const newKey = (): string => `key-${String((keys += 1))}`;
 
-export async function world(o: { hold?: boolean; plans?: TablePlans; gateway?: Partial<GatewayConfig>; timers?: Array<() => void> } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; plans?: TablePlans; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string } = {}): Promise<World> {
   const c = clone();
   const data = tmp();
   const engine = await startEngine(
@@ -145,6 +145,7 @@ export async function world(o: { hold?: boolean; plans?: TablePlans; gateway?: P
     { dataDir: join(data, 'gateway'), host: '127.0.0.1', port: 0, engineUrl: engine.url, engineTokenFile: join(data, 'token'), sessionMs: 60 * 60 * 1000, shutdownMs: 10_000, ...o.gateway },
     {
       engineToken: ENGINE_TOKEN,
+      ...(o.assistantToken !== undefined ? { assistantToken: o.assistantToken } : {}),
       plans,
       now: () => clock.t,
       secret: () => `secret-${String((ids += 1))}-${'s'.repeat(40)}`,

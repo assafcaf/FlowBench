@@ -18,3 +18,18 @@ Each file here records one decision: its context, what was decided, what follows
 | [0008-each-service-owns-its-data.md](0008-each-service-owns-its-data.md) | Each service owns its data, and config comes from the environment | Accepted |
 | [0009-node-24-lts-is-the-minimum.md](0009-node-24-lts-is-the-minimum.md) | Node 24 LTS is the minimum runtime, and CI also runs the current LTS | Accepted |
 | [0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md](0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md) | The engine's local log store is SQLite through better-sqlite3, behind the LogStore contract | Accepted |
+| [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Proposed |
+| [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Proposed |
+
+## Decisions to write next
+
+The independent design review (PR #85, gap G7) found decisions the code already makes that have no ADR yet. Each one is written by the piece that owns it:
+
+- How the engine reads that an agent asks the person (assumption E3).
+- Where a run's files live, and how a nested workflow's item reaches its agent.
+- Abandon, Restart and Continue: what each does to a run and its log.
+- Messages to an agent while it works.
+- The worker contract: what a worker may do, and how it answers.
+- Identity: run, step, copy and attempt ids.
+- How the Registry handles two writers of one workflow.
+- What `join: first` does to the work still running.

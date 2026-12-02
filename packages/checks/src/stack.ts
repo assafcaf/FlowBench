@@ -126,3 +126,10 @@ export function ciNodeMatrix(yaml: string): string[] | undefined {
     .map((s) => s.trim().replace(/^['"]|['"]$/g, ''))
     .filter((s) => s.length > 0);
 }
+
+/** TS4: no dependency runs an install script. `.npmrc` holds the line `ignore-scripts=true`. */
+export function checkNpmrc(npmrc: string | undefined): Finding[] {
+  const lines = (npmrc ?? '').split('\n').map((l) => l.trim());
+  if (lines.includes('ignore-scripts=true')) return [];
+  return [{ rule: 'TS4', where: '.npmrc', message: `${npmrc === undefined ? 'is missing' : 'does not say "ignore-scripts=true"'}. No dependency may run an install script (ADR-0011).` }];
+}

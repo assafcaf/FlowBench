@@ -74,3 +74,25 @@ export function checkDecisions(adrs: readonly Adr[], readme: string | undefined)
   if (numbers.size !== adrs.filter((a) => FILE.test(a.file)).length) out.push({ rule: 'A1', where: dir, message: 'has two decisions with one number.' });
   return out;
 }
+
+/** What still waits for the owner: Proposed decisions, and assumptions whose status starts with "Proposed". */
+export interface Waiting {
+  decisions: string[];
+  assumptions: string[];
+}
+
+/**
+ * Everything the code relies on that assaf has not approved yet. The gate prints it on every run,
+ * so a Proposed decision or assumption can't be forgotten (it is not a finding: approving is the
+ * owner's act, not the author's).
+ */
+export function waitingFor(adrs: readonly Adr[], assumptions: string | undefined): Waiting {
+  const decisions = adrs.filter((a) => statusOf(a.text) === 'Proposed').map((a) => `ADR-${a.file.slice(0, 4)}`);
+  const ids: string[] = [];
+  for (const line of (assumptions ?? '').split('\n')) {
+    const m = /^\|\s*(?<id>[A-Z]+\d+)\s*\|.*\|\s*(?<status>[^|]*?)\s*\|\s*$/.exec(line);
+    const id = m?.groups?.['id'];
+    if (id !== undefined && m?.groups?.['status']?.startsWith('Proposed') === true) ids.push(id);
+  }
+  return { decisions, assumptions: ids };
+}

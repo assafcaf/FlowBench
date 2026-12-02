@@ -31,7 +31,7 @@ export interface Violation {
   message: string;
 }
 
-export type Status = 'pending' | 'ready' | 'waiting-slot' | 'working' | 'waiting-person' | 'halted' | 'done' | 'skipped';
+export type Status = 'pending' | 'ready' | 'waiting-slot' | 'working' | 'waiting-person' | 'halted' | 'done' | 'skipped' | 'cancelled';
 
 export interface OracleInput {
   /** The log as read back: each line is proven against the contract before it is read (R4). */
@@ -73,7 +73,7 @@ export function checkRun(input: OracleInput): OracleReport {
   const statuses = new Map<string, Status>();
   const attempts = new Map<string, number>();
   const scopeWf = new Map<string, string>();
-  const effects = new Map<string, { input: EffectInput; inst?: string; done?: boolean; abandoned?: boolean; seq: number }>();
+  const effects = new Map<string, { input: EffectInput; inst?: string; done?: boolean; abandoned?: boolean; started?: boolean; delivered?: boolean; seq: number }>();
   const inFlight = new Set<string>();
   const items = new Map<string, { inst: string; kind: string; answers: string[]; commentOn: string[]; answered?: string; expired?: boolean }>();
   /** Port each gate/check instance took last: an answer, or a check's verdict. */
@@ -115,6 +115,14 @@ export function checkRun(input: OracleInput): OracleReport {
   let started = false;
   let ended: string | undefined;
   let stopped = false;
+  /** Steps a continued run carries from the run it continues (RunStarted.continues.carry). */
+  let carry = new Set<string>();
+  /** Instances whose started turn or script was lost in a crash: never redone without Retry (D6). */
+  const noRedo = new Set<string>();
+  /** Notes sent between agents, once per sender, receiver and version (ADR-0016). */
+  const notesSent = new Set<string>();
+  /** Deliveries a worker made and no MessageDelivered/MessageDropped has reported yet. */
+  const deliveries = new Map<string, number>();
   /** Messages sent to each instance that no MessageNotTaken has answered yet. */
   const unanswered = new Map<string, number>();
   let lastAt = -Infinity;
@@ -182,6 +190,7 @@ export function checkRun(input: OracleInput): OracleReport {
         started = true;
         rootScope = e.workflow;
         if (!plan.workflows[rootScope]) bad('fidelity', seq, `the run starts ${rootScope}, which the plan does not have`);
+        carry = new Set(e.continues?.carry ?? []);
         // the root scope is the workflow id; an engine may also open it with ScopeOpened
         scopeWf.set(rootScope, rootScope);
         break;
@@ -277,6 +286,7 @@ export function checkRun(input: OracleInput): OracleReport {
           if (s === 'halted') bad('no-invention', seq, `${target} is halted, yet ${kind} was started for it without Retry`);
           if (s === 'done' || s === 'skipped' || s === 'pending') bad('honest-status', seq, `${kind} started for ${target} while it is ${s}`);
           if (s === 'waiting-slot') bad('limits', seq, `${target} works while it waits for a slot`);
+          if (noRedo.has(target) && (kind === 'turn' || kind === 'script')) bad('no-invention', seq, `${target}'s ${kind} had started when the engine went down, and was started again without Retry (D6)`);
         }
         // any effect for a ready instance puts it to work (spec §3: ready ──EffectRequested──▶ working)
         if (target && (statuses.get(target) === 'ready' || (statuses.get(target) === 'waiting-person' && WORKING_KINDS.has(kind)))) statuses.set(target, 'working');
@@ -313,7 +323,12 @@ export function checkRun(input: OracleInput): OracleReport {
         }
         if (ef.done) bad('exactly-once', seq, `a second result for effect ${id}`);
         if (ef.abandoned) bad('exactly-once', seq, `a result for effect ${id}, which was given up at a stop or restart`);
+        if ((ef.input.kind === 'turn' || ef.input.kind === 'script') && ef.started !== true) bad('exactly-once', seq, `a result for ${ef.input.kind} ${id}, which was never recorded as started (I15)`);
         ef.done = true;
+        if (e.type === 'EffectDone' && e.result.kind === 'deliver' && ef.input.kind === 'deliver') {
+          const k = `${ef.input.inst}|${ef.input.to}|${ef.input.file}|${e.result.delivered ? 'yes' : 'no'}`;
+          deliveries.set(k, (deliveries.get(k) ?? 0) + 1);
+        }
         inFlight.delete(id);
         if (e.type === 'EffectDone') {
           const r = e.result;
@@ -408,6 +423,7 @@ export function checkRun(input: OracleInput): OracleReport {
             continue;
           }
           grant(r, 'loop');
+          noRedo.delete(r);
           // its items and anything inside a scope it opened start over too
           const opened = `${rp.scope}/${rp.step}`;
           for (const k of [...statuses.keys()])
@@ -439,22 +455,86 @@ export function checkRun(input: OracleInput): OracleReport {
           if (statuses.get(inst) !== 'halted') bad('honest-status', seq, `Retry on ${inst}, which is ${statuses.get(inst) ?? 'pending'}, not halted`);
           statuses.set(inst, 'ready');
           grant(inst, 'retry');
+          noRedo.delete(inst);
           epoch.set(inst, (epoch.get(inst) ?? 0) + 1);
         }
         break;
       case 'ScopeEnded':
         break;
       case 'Stopped':
-      case 'Resumed':
+      case 'Resumed': {
         stopped = e.type === 'Stopped';
-        // what was in flight is given up; the scheduler may ask for it again
+        const crash = e.type === 'Resumed' && e.crash === true;
+        // what was in flight is given up; the scheduler may ask for it again, except a turn or a
+        // script that had started when the engine went down: its step halts and the person decides (D6)
         for (const id of inFlight) {
           const ef = effects.get(id);
           if (!ef) continue; // in flight only after it was asked: always present
           ef.abandoned = true;
-          if (ef.inst) grant(ef.inst, 'resume');
+          if (!ef.inst) continue;
+          if (crash && ef.started === true && (ef.input.kind === 'turn' || ef.input.kind === 'script')) noRedo.add(ef.inst);
+          else grant(ef.inst, 'resume');
         }
         inFlight.clear();
+        break;
+      }
+      case 'EffectStarted': {
+        const ef = effects.get(e.id);
+        if (!ef) {
+          bad('exactly-once', seq, `effect ${e.id} started, but nobody asked for it`);
+          break;
+        }
+        if (ef.input.kind !== 'turn' && ef.input.kind !== 'script') bad('honest-status', seq, `${ef.input.kind} effect ${e.id} recorded as started; only a turn or a script is (D6)`);
+        if (ef.started === true) bad('exactly-once', seq, `effect ${e.id} started twice`);
+        if (ef.done === true || ef.abandoned === true) bad('exactly-once', seq, `effect ${e.id} started after it was ${ef.done === true ? 'answered' : 'given up'}`);
+        ef.started = true;
+        break;
+      }
+      case 'Cancelled':
+        if (inst) {
+          // only join: first stops one that began; it and everything inside it stop at once
+          if (!joinFirst(inst)) bad('no-invention', seq, `${inst} was cancelled, but only join: first cancels`);
+          setStatus(inst, 'cancelled', seq, ['ready', 'waiting-slot', 'working', 'waiting-person', 'halted']);
+          const p = parseInstId(inst);
+          const opened = p ? `${p.scope}/${p.step}${p.n !== undefined ? `#${String(p.n)}` : ''}` : inst;
+          const gone = new Set([inst, ...[...statuses.keys()].filter((k) => inside(k, opened))]);
+          for (const k of gone) {
+            const was = statuses.get(k);
+            if (was !== 'done' && was !== 'skipped') statuses.set(k, 'cancelled');
+            release(k);
+            expire(k);
+          }
+          for (const id of [...inFlight]) {
+            const ef = effects.get(id);
+            if (ef?.inst !== undefined && gone.has(ef.inst)) {
+              ef.abandoned = true;
+              inFlight.delete(id);
+            }
+          }
+        }
+        break;
+      case 'InstanceCarried':
+        if (inst) {
+          // a continued run does not redo a step it carries: only the steps it named, as done there
+          if (!carry.has(inst)) bad('fidelity', seq, `${inst} was carried from ${e.run}, but the start did not name it to carry`);
+          setStatus(inst, 'done', seq, ['pending', 'ready']);
+        }
+        break;
+      case 'MessageDelivered':
+      case 'MessageDropped':
+        if (inst) {
+          const st = stepOf(inst);
+          const to = parseInstId(e.to);
+          if (st?.kind !== 'agent' || !(st.sends ?? []).some((m) => m.to === to?.step)) bad('fidelity', seq, `${inst} sent a note to ${e.to}; its step sends none there`);
+          const once = `${inst}|${e.to}|${e.hash}`;
+          if (notesSent.has(once)) bad('exactly-once', seq, `${inst}'s note to ${e.to} (version ${e.hash}) was sent twice`);
+          notesSent.add(once);
+          // delivered only through a worker that said so; a drop needs no worker when the receiver was not working
+          const k = `${inst}|${e.to}|${e.file}|${e.type === 'MessageDelivered' ? 'yes' : 'no'}`;
+          const n = deliveries.get(k) ?? 0;
+          if (e.type === 'MessageDelivered' && n === 0) bad('honest-status', seq, `${inst}'s note to ${e.to} is reported delivered, but no worker delivered it`);
+          if (n > 0) deliveries.set(k, n - 1);
+        }
         break;
       case 'RunEnded':
         ended = e.result;
@@ -568,9 +648,10 @@ export function explain(vs: readonly Violation[], max = 12): string {
  * Durability: what a run did, without how it got there (interleaving, crashes, re-asked effects
  * that never finished). A run crashed and resumed must have the same outcome as one that was not.
  */
-export function outcomeOf(events: readonly unknown[]): { ended?: string; done: string[]; skipped: string[]; loops: Record<string, number>; answers: Record<string, string> } {
+export function outcomeOf(events: readonly unknown[]): { ended?: string; done: string[]; skipped: string[]; cancelled: string[]; loops: Record<string, number>; answers: Record<string, string> } {
   const done = new Set<string>();
   const skipped = new Set<string>();
+  const cancelled = new Set<string>();
   const loops: Record<string, number> = {};
   const answers: Record<string, string> = {};
   let ended: string | undefined;
@@ -585,10 +666,14 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
         itemInst.set(e.item, e.inst);
         break;
       case 'InstanceDone':
+      case 'InstanceCarried':
         done.add(e.inst);
         break;
       case 'StepSkipped':
         skipped.add(e.inst);
+        break;
+      case 'Cancelled':
+        cancelled.add(e.inst);
         break;
       case 'LoopWentBack':
         loops[e.loop] = (loops[e.loop] ?? 0) + 1;
@@ -608,6 +693,9 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
       case 'ScopeEnded':
       case 'InstanceReady':
       case 'WaitingForSlot':
+      case 'EffectStarted':
+      case 'MessageDelivered':
+      case 'MessageDropped':
       case 'SlotTaken':
       case 'SlotGiven':
       case 'EffectRequested':
@@ -625,5 +713,5 @@ export function outcomeOf(events: readonly unknown[]): { ended?: string; done: s
         break;
     }
   }
-  return { ...(ended !== undefined ? { ended } : {}), done: [...done].sort(), skipped: [...skipped].sort(), loops, answers };
+  return { ...(ended !== undefined ? { ended } : {}), done: [...done].sort(), skipped: [...skipped].sort(), cancelled: [...cancelled].sort(), loops, answers };
 }

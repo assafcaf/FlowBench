@@ -4,7 +4,7 @@
  * file and is skipped, with the reason, until that implementation exists. When a service lands,
  * add one line to BINDINGS and its suites switch on.
  */
-import type { MakeRun, Workers } from '@flowbench/testkit';
+import type { LogStore, MakeRun, Workers } from '@flowbench/testkit';
 
 /** Import a module by name without making TypeScript or Vite require it to exist. */
 async function optional<T>(spec: string): Promise<T | undefined> {
@@ -60,28 +60,106 @@ export interface ServiceClient {
   close(): Promise<void>;
 }
 
+/**
+ * A LogStore backend (services doc, "one storage interface, two backends"). `open(dir)` opens the
+ * store whose data lives under `dir`; opening the same `dir` again is a restart or a second copy.
+ * A backend whose data outlives the process is `persistent`.
+ */
+export interface LogStoreBackend {
+  name: string;
+  persistent: boolean;
+  open(dir: string): Promise<LogStore & { close?(): Promise<void> }>;
+}
+
+/**
+ * One service started as a process would be on a server (services doc, "Ready to deploy"):
+ * its configuration comes only from `env`, its data only under `dataDir`. A binding maps the
+ * service's own start-up and health routes onto this shape, so the tests never guess a URL.
+ */
+export interface ServiceHandle {
+  /** The service's contract name, as it answers hello (`registry`, `engine`, …). */
+  name: string;
+  /** Liveness: the process is up. */
+  live(): Promise<boolean>;
+  /** Readiness: it can serve (its database is reachable). */
+  ready(): Promise<boolean>;
+  /** A client through the envelope (in process or over HTTP; the contract is the same). */
+  client(by?: { client: string; person?: string }): Promise<ServiceClient>;
+  /** Structured log lines it wrote (JSON objects), for the observability checks. */
+  logs(): Array<Record<string, unknown>>;
+  stop(): Promise<void>;
+}
+export type StartService = (o: { env: Record<string, string>; dataDir: string }) => Promise<ServiceHandle>;
+
+/**
+ * The whole app as a person meets it: the gateway in front of every service, the engine in its own
+ * process, every agent launched as `agent` (the mock ACP agent in tests), data under `dataDir`.
+ */
+export interface AppHandle {
+  /** A client of the gateway, as the web app, the CLI or MCP is. */
+  client(by: { client: string; person?: string }): Promise<ServiceClient>;
+  /** Stop the engine process alone (a crash or an update) and start it again; the gateway stays. */
+  restartEngine(): Promise<void>;
+  /** Stop the gateway and web server alone (5175 restarting) and start them again; the engine stays. */
+  restartGateway(): Promise<void>;
+  stop(): Promise<void>;
+}
+export type StartApp = (o: {
+  dataDir: string;
+  env: Record<string, string>;
+  /** The one repository runs work in, linked through Repos as a person would link it. */
+  repo: string;
+  agent: { command: string; args: string[]; env?: Record<string, string> };
+}) => Promise<AppHandle>;
+
+/** The services of the services doc, each with the command and query it must offer by its table. */
+export const SERVICES = ['gateway', 'registry', 'engine', 'repos', 'inbox', 'assistant', 'insights'] as const;
+export type ServiceName = (typeof SERVICES)[number];
+
 /* ─────────── bindings: one line per implementation ─────────── */
+
+/** The workers module; FB_SUT_WORKERS=<path or package> points the worker suites at another implementation. */
+const WORKERS = process.env.FB_SUT_WORKERS ?? '@flowbench/engine/workers';
 
 const BINDINGS = {
   engine: () => optional<EngineModule>('@flowbench/engine'),
   contracts: () => optional<ContractsModule>('@flowbench/contracts'),
+  /** Real LogStore backends: SQLite (local), Postgres (server; FB_PG_URL). */
+  logStores: async (): Promise<LogStoreBackend[]> => {
+    const m = await optional<{ sqliteLogStore?: (o: { file: string }) => Promise<LogStore & { close?(): Promise<void> }> | (LogStore & { close?(): Promise<void> }); postgresLogStore?: (o: { url: string; schema: string }) => Promise<LogStore & { close?(): Promise<void> }> }>('@flowbench/engine/stores');
+    const out: LogStoreBackend[] = [];
+    if (m?.sqliteLogStore) {
+      const f = m.sqliteLogStore;
+      out.push({ name: 'SQLite', persistent: true, open: async (dir) => f({ file: `${dir}/engine.sqlite` }) });
+    }
+    if (m?.postgresLogStore && process.env.FB_PG_URL) {
+      const f = m.postgresLogStore;
+      // one schema per test folder, so tests never share data
+      out.push({ name: 'Postgres', persistent: true, open: async (dir) => f({ url: process.env.FB_PG_URL!, schema: `t_${dir.replace(/[^a-z0-9]/gi, '').slice(-24).toLowerCase()}` }) });
+    }
+    return out;
+  },
   /** Agent worker over ACP (engine build step 3). */
-  agentWorker: async () => (await optional<{ agentWorker?: WorkerFactory }>('@flowbench/engine/workers'))?.agentWorker,
-  scriptWorker: async () => (await optional<{ scriptWorker?: WorkerFactory }>('@flowbench/engine/workers'))?.scriptWorker,
-  workspaceWorker: async () => (await optional<{ workspaceWorker?: WorkerFactory }>('@flowbench/engine/workers'))?.workspaceWorker,
+  agentWorker: async () => (await optional<{ agentWorker?: WorkerFactory }>(WORKERS))?.agentWorker,
+  scriptWorker: async () => (await optional<{ scriptWorker?: WorkerFactory }>(WORKERS))?.scriptWorker,
+  workspaceWorker: async () => (await optional<{ workspaceWorker?: WorkerFactory }>(WORKERS))?.workspaceWorker,
   /** A started service, reached through the envelope: gateway, registry, repos, inbox, assistant, insights (build steps 4-6). */
   service: async (name: string) => (await optional<{ connect?: (o: { root: string }) => Promise<ServiceClient> }>(`@flowbench/${name}`))?.connect,
+  /** A service started on its own, as on a server. Each package exports `start` (see StartService). */
+  start: async (name: ServiceName) => (await optional<{ start?: StartService }>(name === 'engine' ? '@flowbench/engine/service' : `@flowbench/${name}`))?.start,
   /** The whole app (engine process + gateway), for end-to-end tests. */
-  app: async () => (await optional<{ startApp?: (o: { root: string; agent: { command: string; args: string[]; env?: Record<string, string> } }) => Promise<{ url: string; stop(): Promise<void> }> }>('@flowbench/gateway'))?.startApp,
+  app: async () => (await optional<{ startApp?: StartApp }>('@flowbench/gateway'))?.startApp,
 };
 
 export const engine = await BINDINGS.engine();
+export const logStores = await BINDINGS.logStores();
 export const contracts = await BINDINGS.contracts();
 export const agentWorker = await BINDINGS.agentWorker();
 export const scriptWorker = await BINDINGS.scriptWorker();
 export const workspaceWorker = await BINDINGS.workspaceWorker();
 export const service = BINDINGS.service;
 export const startApp = await BINDINGS.app();
+export const starters: Partial<Record<ServiceName, StartService>> = Object.fromEntries((await Promise.all(SERVICES.map(async (n) => [n, await BINDINGS.start(n)] as const))).filter(([, f]) => f !== undefined));
 
 /** The engine's Run, as the fake world drives it. */
 export const makeRun: MakeRun | undefined = engine ? (runId, d) => new engine.Run(runId, { log: d.log, workers: d.workers, now: d.now }) as never : undefined;

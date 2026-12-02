@@ -86,8 +86,9 @@ describe('mock ACP agent', () => {
     const proc = spawn(process.execPath, [MOCK_AGENT], { cwd, env: { ...process.env, FB_MOCK_SCRIPT: s.path }, stdio: ['pipe', 'pipe', 'inherit'] });
     const stream = ndJsonStream(Writable.toWeb(proc.stdin!) as WritableStream<Uint8Array>, Readable.toWeb(proc.stdout!) as ReadableStream<Uint8Array>);
     const said: string[] = [];
-    const app = client({ name: 'testkit' }).onNotification(methods.client.session.update, ({ params }: { params: { update: { sessionUpdate: string; content?: { text?: string } } } }) => {
-      if (params.update.sessionUpdate === 'agent_message_chunk') said.push(params.update.content?.text ?? '');
+    const app = client({ name: 'testkit' }).onNotification(methods.client.session.update, ({ params }) => {
+      const u = params.update;
+      if (u.sessionUpdate === 'agent_message_chunk' && u.content.type === 'text') said.push(u.content.text);
     });
     const conn = app.connect(stream);
     const cx = conn.agent;

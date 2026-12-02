@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global setTimeout, clearTimeout, AbortController */
 /**
  * A mock ACP agent: a real process that speaks the Agent Client Protocol over stdio (JSON-RPC 2.0,
  * one JSON message per line), so the agent worker, the app and the CLI can be tested end to end
@@ -178,7 +179,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   if (m.method === undefined && m.id !== undefined) {
     const w = pending.get(m.id);
     pending.delete(m.id);
-    if (w) m.error ? w.reject(new Error(m.error.message)) : w.resolve(m.result);
+    if (w && m.error) w.reject(new Error(m.error.message));
+    else if (w) w.resolve(m.result);
     return;
   }
   if (m.method === 'session/prompt') return void prompt(m.id, m.params);

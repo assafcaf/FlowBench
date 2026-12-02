@@ -62,7 +62,7 @@ describe('workflow generator', () => {
   it('keeps ids as slugs even with wild names, and puts the wild text where people read it', () => {
     const f = genWorkflow(rng(3), { wildNames: true, taskBytes: 2000, segments: [3, 3] });
     for (const w of f.workflows) for (const s of w.steps) expect(s.id).toMatch(/^[A-Za-z0-9_-]+$/);
-    expect(JSON.stringify(f)).toMatch(/[^\x00-\x7f]/);
+    expect(JSON.stringify(f)).toMatch(/[^\t\n\r -~]/);
     expect(errors(f)).toEqual([]);
   });
 });

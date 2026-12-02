@@ -1,0 +1,124 @@
+/**
+ * The run log store (services doc, "Ready to deploy": one storage interface, two backends;
+ * engine spec §1: one gap-free log per run). Every LogStore backend runs this same suite:
+ * the in-memory reference that the other suites use, and each real backend once it is bound in
+ * sut.ts (SQLite locally, Postgres on a server). A backend that passes here can replace another
+ * without the engine noticing.
+ */
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MemLog, type LogEvent } from '@flowbench/testkit';
+import { logStores, type LogStoreBackend } from '../sut.js';
+
+const ev = (seq: number, type = 'Note', extra: Record<string, unknown> = {}): LogEvent => ({ seq, at: new Date(Date.UTC(2026, 11, 2, 9, 0, seq)).toISOString(), type, ...extra }) as LogEvent;
+const evs = (from: number, n: number) => Array.from({ length: n }, (_, i) => ev(from + i));
+
+/** The reference backend: in memory, never persistent. */
+const reference: LogStoreBackend = { name: 'in-memory reference', persistent: false, open: async () => new MemLog() };
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const freshDir = () => {
+  const d = mkdtempSync(join(tmpdir(), 'fb-store-'));
+  dirs.push(d);
+  return d;
+};
+
+for (const b of [reference, ...logStores])
+  describe(`LogStore: ${b.name}`, () => {
+    it('a run never written loads as an empty log', async () => {
+      const s = await b.open(freshDir());
+      expect(await s.load('nobody')).toEqual([]);
+    });
+
+    it('keeps events in the order appended, across appends, exactly as given', async () => {
+      const s = await b.open(freshDir());
+      const first = [ev(1, 'RunStarted', { plan: { nested: { a: [1, 2] } } }), ev(2)];
+      await s.append('r', first);
+      await s.append('r', evs(3, 3));
+      const got = await s.load('r');
+      expect(got.map((e) => e.seq)).toEqual([1, 2, 3, 4, 5]);
+      expect(got[0]).toEqual(first[0]);
+    });
+
+    it('refuses an append whose seq does not follow the stored log, and stores none of it', async () => {
+      // seq is gap-free per run (§1); with two writers, the second learns it is behind instead of forking the log
+      const s = await b.open(freshDir());
+      await s.append('r', evs(1, 2));
+      await expect(s.append('r', [ev(4)]), 'a gap').rejects.toThrow();
+      await expect(s.append('r', [ev(2)]), 'a repeat').rejects.toThrow();
+      await expect(s.append('r', [ev(3), ev(5)]), 'a gap inside one append').rejects.toThrow();
+      expect((await s.load('r')).map((e) => e.seq), 'a refused append leaves nothing behind').toEqual([1, 2]);
+    });
+
+    it('keeps runs apart', async () => {
+      const s = await b.open(freshDir());
+      await s.append('a', evs(1, 2));
+      await s.append('b', evs(1, 1));
+      expect((await s.load('a')).length).toBe(2);
+      expect((await s.load('b')).length).toBe(1);
+    });
+
+    it('hands out copies: changing what was loaded or appended changes nothing stored', async () => {
+      const s = await b.open(freshDir());
+      const mine = [ev(1, 'RunStarted', { plan: { x: 1 } })];
+      await s.append('r', mine);
+      (mine[0] as unknown as { plan: { x: number } }).plan.x = 2;
+      const loaded = await s.load('r');
+      (loaded[0] as unknown as { plan: { x: number } }).plan.x = 3;
+      expect(((await s.load('r'))[0] as unknown as { plan: { x: number } }).plan.x).toBe(1);
+    });
+
+    it('two appends racing on the same run: exactly one wins, and the log stays gap-free', async () => {
+      const s = await b.open(freshDir());
+      await s.append('r', evs(1, 1));
+      const results = await Promise.allSettled([s.append('r', [ev(2, 'A')]), s.append('r', [ev(2, 'B')])]);
+      expect(results.filter((x) => x.status === 'fulfilled')).toHaveLength(1);
+      const got = await s.load('r');
+      expect(got.map((e) => e.seq)).toEqual([1, 2]);
+    });
+
+    it('holds a long run without losing or reordering anything', async () => {
+      const s = await b.open(freshDir());
+      for (let i = 0; i < 200; i++) await s.append('r', evs(i * 10 + 1, 10));
+      const got = await s.load('r');
+      expect(got).toHaveLength(2000);
+      got.forEach((e, i) => expect(e.seq).toBe(i + 1));
+    });
+
+    it.skipIf(!b.persistent)('what was appended survives closing and opening the store again (a restart)', async () => {
+      const dir = freshDir();
+      const s = await b.open(dir);
+      await s.append('r', evs(1, 3));
+      await s.close?.();
+      const again = await b.open(dir);
+      expect((await again.load('r')).map((e) => e.seq)).toEqual([1, 2, 3]);
+      await again.close?.();
+    });
+
+    it.skipIf(!b.persistent)('two handles on one store (two copies of the service) see each other’s appends and cannot fork a run', async () => {
+      const dir = freshDir();
+      const one = await b.open(dir);
+      const two = await b.open(dir);
+      await one.append('r', evs(1, 2));
+      expect((await two.load('r')).length).toBe(2);
+      await expect(two.append('r', [ev(2)])).rejects.toThrow();
+      await two.append('r', [ev(3)]);
+      expect((await one.load('r')).map((e) => e.seq)).toEqual([1, 2, 3]);
+      await one.close?.();
+      await two.close?.();
+    });
+
+    it.skipIf(!b.persistent)('keeps its data only under the folder it was given (one data folder per service)', async () => {
+      const dir = freshDir();
+      const s = await b.open(dir);
+      await s.append('r', evs(1, 1));
+      await s.close?.();
+      const { readdirSync } = await import('node:fs');
+      expect(readdirSync(dir).length, 'something was written in the data folder').toBeGreaterThan(0);
+    });
+  });

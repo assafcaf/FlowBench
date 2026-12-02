@@ -571,13 +571,21 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
     // brief names the parent's whole list, it names the copy's own (its item alone)
     const it = scope?.item;
     const text = it ? `${brief.split(atRunFiles(io, it.list)).join(atRunFiles(io, it.own))}\n\nItem ${it.n}: ${it.line}` : brief;
-    const o = await instance(io, pause, s, s.key, text, it?.line, ownRetry); // a copy's agent is told apart by its item
+    const run = () => instance(io, pause, s, s.key, text, it?.line, ownRetry); // a copy's agent is told apart by its item
+    const o = await run();
     if (o.k !== 'done') return o;
-    if (s.worktree) return integrate(io, s, [s.key]);
+    if (s.worktree) return integrate(io, s, [s.key], run);
     await step(io, s.key, 'done');
     return DONE;
   }
   const items = readItems(io, s.items, scope);
+  const runItem = async ({ n, line }: { n: number; line: string }): Promise<Outcome> => {
+    const key = `${s.key}.${n}`;
+    const r = ownRetry ?? (await retryFor(io, key));
+    const brief = await briefFor(io, s, n);
+    if (typeof brief !== 'string') return halt(io, s.key, brief.missing, { inst: key });
+    return instance(io, pause, s, key, `${brief}\n\nItem ${n}: ${line}`, line, r, n);
+  };
   if (!items) return halt(io, s.key, `The list ${fill(s.items.list, io.runId)} is not there.`);
   if (!items.length) return halt(io, s.key, `The list ${fill(s.items.list, io.runId)} has no items.`);
   const now = await io.state();
@@ -586,14 +594,8 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
     pause,
     todo.length,
     s.items.max,
-    async (i) => {
-      const { n, line } = todo[i]!;
-      const key = `${s.key}.${n}`;
-      const r = ownRetry ?? (await retryFor(io, key));
-      const brief = await briefFor(io, s, n);
-      if (typeof brief !== 'string') return halt(io, s.key, brief.missing, { inst: key });
-      return instance(io, pause, s, key, `${brief}\n\nItem ${n}: ${line}`, line, r, n);
-    },
+    async (i) => runItem(todo[i]!),
+
     (o) => s.items!.first && o.k === 'done',
   );
   const pick = pickOutcome(outs.filter(Boolean));
@@ -601,7 +603,11 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   const fin = await io.state();
   const done = items.map((x) => `${s.key}.${x.n}`).filter((k) => has(fin, k) === 'done');
   if (s.items.first ? !done.length : done.length < items.length) return { k: 'waiting' };
-  if (s.worktree) return integrate(io, s, done);
+  if (s.worktree)
+    return integrate(io, s, done, (k) => {
+      const it = items.find((x) => `${s.key}.${x.n}` === k);
+      return it ? runItem(it) : Promise.resolve({ k: 'halted' } as Outcome);
+    });
   await step(io, s.key, 'done');
   return DONE;
 }
@@ -749,8 +755,12 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
   }
 }
 
-/** Merge the worktree branches of a step's instances into the run branch; a conflict goes to the person. */
-async function integrate(io: DriveIO, s: PlanAgent, keys: string[]): Promise<Outcome> {
+/**
+ * Merge the worktree branches of a step's instances into the run branch. Work that conflicts with
+ * what was merged since it began is done once more from the run branch as it is now (`again`: a new
+ * session, a new worktree, its brief as before); a second conflict goes to the person.
+ */
+async function integrate(io: DriveIO, s: PlanAgent, keys: string[], again?: (key: string) => Promise<Outcome>, redone = new Set<string>()): Promise<Outcome> {
   const branches: Array<{ key: string; branch: string }> = [];
   for (const k of keys) {
     const b = io.branchOf(k);
@@ -768,6 +778,16 @@ async function integrate(io: DriveIO, s: PlanAgent, keys: string[]): Promise<Out
   // work merged since it began touches the same lines. The engine tells no agent how to merge:
   // Retry does that work again from the run branch as it is now (a person's own merge is kept)
   const k = branches.find((b) => b.branch === bad)?.key;
+  if (k && again && !redone.has(k) && !io.signal.aborted) {
+    redone.add(k);
+    await io.fb(['log', io.runId, `${k} conflicts with work merged since it began: once more from the run branch`]);
+    io.forget(k);
+    if (k !== s.key) await step(io, k, 'start');
+    const o = await again(k);
+    if (o.k !== 'done') return o;
+    // what merged before stays merged: merging it again changes nothing
+    return integrate(io, s, keys, again, redone);
+  }
   const files = r.stdout.split('\n').flatMap((l) => (l.startsWith('conflict in ') ? [l.slice(12)] : []));
   const where = files.length ? ` in ${files.slice(0, 3).join(', ')}${files.length > 3 ? ` and ${files.length - 3} more` : ''}` : '';
   return halt(io, s.key, `${s.name}${k && k !== s.key ? ` · ${k.split('.').pop()}` : ''} conflicts with work merged since it began${where}. Retry does it again on the run branch as it is now; or merge ${bad} into the run branch yourself, then Retry.`, k ? { redo: [k] } : {});

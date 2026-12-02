@@ -1,4 +1,4 @@
-# ADR-0060: The web app reaches the Gateway through a door on its own origin, and holds no credential
+# ADR-0025: The web app reaches the Gateway through a door on its own origin, and holds no credential
 
 - **Status:** Proposed
 - **Date:** 2026-12-02

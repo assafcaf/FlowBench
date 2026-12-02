@@ -38,7 +38,7 @@ export function ProjectsPage() {
         className="fb-addrow"
         onSubmit={(e) => {
           e.preventDefault();
-          if (name.trim()) createProject(name.trim());
+          if (name.trim()) void createProject(name.trim());
           setName('');
         }}
       >
@@ -71,13 +71,13 @@ export function ProjectsPage() {
                     View
                   </a>
                 ) : (
-                  <Button small onClick={() => openProject(p.id)}>
+                  <Button small onClick={() => void openProject(p.id)}>
                     Open
                   </Button>
                 )}
                 {open ? null : confirm === p.id ? (
                   <>
-                    <Button small kind="danger" onClick={() => (deleteProject(p.id), setConfirm(null))}>
+                    <Button small kind="danger" onClick={() => (void deleteProject(p.id), setConfirm(null))}>
                       Delete for good
                     </Button>
                     <Button small kind="quiet" onClick={() => setConfirm(null)}>

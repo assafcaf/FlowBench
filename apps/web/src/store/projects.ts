@@ -1,103 +1,288 @@
 /**
- * Projects: each project is one workflow file (its Library, its workflows; it compiles to one
- * harness). The open project's saved file stays at STORAGE_KEY (persist.ts) so autosave, drafts
- * and versions work unchanged; the others wait in their own slots. Switching needs no open draft.
+ * Projects, their one shared draft and their versions, kept by the Registry (docs/registry-spec.md,
+ * docs/web-registry-cutover.md). Each project is one workflow file (its Library, its workflows; it
+ * compiles to one harness). Nothing here is kept in browser storage, but which project this browser
+ * opened last (a convenience).
+ *
+ * How the editor maps onto the Registry:
+ * - no draft open: the editor shows the newest version (or the shared draft when it differs only
+ *   in layout); an open draft (Edit) is the Registry's draft, autosaved 300 ms after the last change
+ *   with `draft.save` from the revision read. A `conflict` re-reads, never overwrites.
+ * - Save version: `version.publish` with the note changeSummary gives.
+ * - Discard draft: `draft.reset` to the newest version.
+ * Switching needs no open draft.
  */
 import type { Slug, WorkflowFile } from '@flowbench/schema';
-import { createStore } from 'zustand/vanilla';
+import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { editor } from './editor';
-import { dropHistory, ensureHistory, loadDoc, loadVersions, setVersionScope } from './persist';
+import { editor, type Draft, type EditorState } from './editor';
+import { changeSummary, exampleDoc, layoutOnly, type SavedVersion } from './persist';
 import { newWorkflow } from '@flowbench/core';
 import { newLayout, slugify, uniqueName } from './ops';
 import { versions } from './versions';
 import type { Route } from './route';
-
-export const PROJECTS_KEY = 'flowbench.projects.v1';
-const slotKey = (id: string) => `flowbench.project.${id}.v1`;
+import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../registry/client';
+import { importLegacy, type ImportReport, type KeyStore } from '../registry/legacy';
+import { KEYS, readText, writeText } from '../storage';
 
 export interface ProjectMeta {
   id: string;
   name: string;
   updatedAt: number;
+  /** The revision the list was read at (a delete names it). */
+  revision: number;
 }
-interface Registry {
+interface ProjectsState {
   current: string;
   items: ProjectMeta[];
-  /** Made here because this browser's storage was empty: the sample, nothing anyone chose yet.
-   *  Cleared by the first real change (a save, a new, renamed, switched or deleted project). */
-  fresh?: boolean;
+  /** Every project's newest version (catalog.list): its card, and what Run runs. */
+  docs: Record<string, WorkflowFile>;
 }
 
-function storage(): Storage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage;
-  } catch {
-    return undefined;
+export const projects = createStore<ProjectsState>()(() => ({ current: '', items: [], docs: {} }));
+export const useProjects = <T,>(sel: (r: ProjectsState) => T): T => useStore(projects, sel);
+
+/* ───────── the Registry ───────── */
+
+let client: RegistryClient = registryClient();
+/** Tests hand in a client over the real Registry. */
+export function setRegistryClient(c: RegistryClient): void {
+  client = c;
+}
+
+const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** The open project as the Registry last answered. `serverDoc` is the editor doc the Registry's draft holds. */
+let open: { id: string; revision: number; name: string } | undefined;
+let serverDoc: WorkflowFile | undefined;
+let applying = false;
+let chain: Promise<void> = Promise.resolve();
+let timer: ReturnType<typeof setTimeout> | undefined;
+let pending = false;
+
+/** One project, read: its versions newest first, what the editor shows, and the draft. */
+export interface Loaded {
+  id: string;
+  name: string;
+  revision: number;
+  doc: WorkflowFile;
+  draft: Draft | null;
+  versions: SavedVersion[];
+}
+
+async function readVersions(id: string): Promise<SavedVersion[]> {
+  const heads = await client.listVersions(id);
+  return Promise.all(
+    heads.map(async (h) => {
+      const v = await client.getVersion(id, h.version);
+      return { id: `${id}@v${h.version}`, n: h.version, at: Date.parse(h.publishedAt), note: h.note, hash: h.hash, doc: fromDoc(v.doc) };
+    }),
+  );
+}
+
+export async function readProject(id: string): Promise<Loaded> {
+  const [d, list, summary] = await Promise.all([client.getDraft(id), readVersions(id), client.getProject(id)]);
+  const newest = list[0];
+  if (!newest) throw new Error(`${id} has no version in the Registry.`);
+  const doc = fromDoc(d.doc);
+  const base = { id, name: summary.name, revision: d.revision, versions: list };
+  if (d.hash === newest.hash) return { ...base, doc: newest.doc, draft: null };
+  // A draft that only moved blocks is not a draft: it is shown, with no draft open.
+  if (layoutOnly(newest.doc, doc)) return { ...base, doc, draft: null };
+  return { ...base, doc, draft: { base: newest.doc, since: Date.parse(d.savedAt) } };
+}
+
+/** The project list and every project's newest version. */
+export async function refreshProjects(): Promise<void> {
+  const [list, cat] = await Promise.all([client.listProjects(), client.catalog()]);
+  projects.setState({
+    items: list.map((p) => ({ id: p.project, name: p.name, updatedAt: Date.parse(p.updatedAt), revision: p.revision })),
+    docs: Object.fromEntries(cat.map((c) => [c.project, fromDoc(c.doc)])),
+  });
+}
+
+/** Make a project; a taken id (ids are never reused) moves on to the next free one. */
+async function makeProject(name: string, doc: WorkflowFile, want = slugify(name, 'project').slice(0, 60)): Promise<string> {
+  const taken = projects.getState().items.map((p) => p.id);
+  let id = uniqueName(want, taken);
+  for (let i = 0; ; i++) {
+    try {
+      await client.createProject(id, (doc.harness.name || name).trim() || id, doc, 'Starting point');
+      return id;
+    } catch (e) {
+      if (i >= 5 || !(e instanceof RegistryError) || e.code !== 'refused' || !/taken/.test(e.message)) throw e;
+      taken.push(id);
+      id = uniqueName(want, taken);
+    }
   }
 }
-const read = <T,>(k: string): T | undefined => {
-  try {
-    const raw = storage()?.getItem(k);
-    return raw ? (JSON.parse(raw) as T) : undefined;
-  } catch {
-    return undefined;
+
+/**
+ * First load: import this browser's old storage once, read the projects (an empty Registry gets
+ * the example), and read the project to open (`preferred`, else the one opened last, else the
+ * first). Throws when the Registry can't be reached.
+ */
+export async function bootRegistry(o: { storage?: KeyStore | undefined; preferred?: string | null } = {}): Promise<{ loaded: Loaded; report: ImportReport }> {
+  const report = await importLegacy(client, o.storage, exampleDoc());
+  await refreshProjects();
+  if (!projects.getState().items.length) {
+    // The example, as project p1 (the id the old app gave the first project).
+    const d = exampleDoc();
+    await makeProject(d.harness.name, d, 'p1');
+    await refreshProjects();
   }
-};
-const write = (k: string, v: unknown) => {
+  const items = projects.getState().items;
+  const want = [o.preferred, readText(KEYS.openProject)].find((x) => x && items.some((p) => p.id === x)) ?? items[0]!.id;
+  const loaded = await readProject(want);
+  projects.setState({ current: want });
+  return { loaded, report };
+}
+
+/** Points the app at a read project (no write follows from it). */
+function take(l: Loaded): void {
+  open = { id: l.id, revision: l.revision, name: l.name };
+  serverDoc = l.doc;
+  versions.getState().set(l.versions);
+  projects.setState({ current: l.id });
+  writeText(KEYS.openProject, l.id);
+}
+
+function apply(l: Loaded): void {
+  clearTimeout(timer);
+  pending = false;
+  applying = true;
   try {
-    if (v === undefined) storage()?.removeItem(k);
-    else storage()?.setItem(k, JSON.stringify(v));
-  } catch {
-    /* storage full or blocked */
+    take(l);
+    const st = editor().getState();
+    st.replace(l.doc, true);
+    if (l.draft) editor().setState({ draft: l.draft });
+  } finally {
+    applying = false;
   }
-};
-
-/** The registry; the first time, the open workflow file becomes the first project. */
-function loadRegistry(): Registry {
-  const r = read<Registry>(PROJECTS_KEY);
-  if (r && Array.isArray(r.items) && r.items.some((p) => p.id === r.current)) return r;
-  const doc = loadDoc();
-  const first: Registry = { current: 'p1', items: [{ id: 'p1', name: doc.harness.name, updatedAt: Date.now() }], fresh: true };
-  write(PROJECTS_KEY, first);
-  return first;
 }
 
-export const projects = createStore<Registry & { refresh: () => void }>()((set) => ({
-  ...loadRegistry(),
-  refresh: () => set({ fresh: undefined, ...loadRegistry() }),
-}));
-export const useProjects = <T,>(sel: (r: Registry) => T): T => useStore(projects, sel);
-
-function saveRegistry(r: Registry) {
-  write(PROJECTS_KEY, { current: r.current, items: r.items });
-  projects.setState({ current: r.current, items: r.items, fresh: undefined });
+function enqueue(job: () => Promise<void>, what: string, retry: () => void): Promise<void> {
+  const run = chain.then(job).catch((e: unknown) => failed(e, what, retry));
+  chain = run;
+  return run;
 }
 
-/** Point the versions at a project (v1 = what it holds when first seen). */
-export function openVersions(id: string, doc: WorkflowFile): void {
-  setVersionScope(id);
-  ensureHistory(doc);
-  versions.getState().set(loadVersions());
+async function failed(e: unknown, what: string, retry: () => void): Promise<void> {
+  const st = editor().getState();
+  if (e instanceof RegistryError && e.code === 'conflict' && open) {
+    try {
+      apply(await readProject(open.id));
+      st.toast(`${what}: this project changed somewhere else (another tab, person or the assistant). It now shows the newest from the Registry; your last change was not saved.`);
+    } catch (again) {
+      st.toast(`${what}: this project changed somewhere else and could not be read again. ${said(again)}`, { label: 'Try again', run: () => void reopen() });
+    }
+    return;
+  }
+  st.toast(`${what}. ${said(e)}`, { label: 'Try again', run: retry });
 }
 
-/** The saved file of a project (the open one: what the editor saved, not a draft). */
+async function reopen(): Promise<void> {
+  if (open) apply(await readProject(open.id));
+}
+
+const newest = (): SavedVersion | undefined => versions.getState().list[0];
+
+/** Autosave: the Registry's draft becomes what the editor shows. */
+async function save(): Promise<void> {
+  pending = false;
+  const p = open;
+  const doc = editor().getState().doc;
+  if (!p || doc === serverDoc) return;
+  const s = await client.saveDraft(p.id, p.revision, doc);
+  p.revision = s.revision;
+  serverDoc = doc;
+}
+
+const saveNow = () => void enqueue(save, 'Your change was not saved', saveNow);
+
+/** Save version: the draft (with its bumped harness version) is published as the next version. */
+async function publish(doc: WorkflowFile, note: string): Promise<void> {
+  const p = open;
+  if (!p) return;
+  if (doc !== serverDoc) {
+    const s = await client.saveDraft(p.id, p.revision, doc);
+    p.revision = s.revision;
+    serverDoc = doc;
+  }
+  const v = await client.publish(p.id, p.revision, note.slice(0, 2000));
+  p.revision += 1;
+  versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc }, ...versions.getState().list]);
+  // The project's name follows its harness name.
+  const name = doc.harness.name.trim();
+  if (name && name !== p.name) {
+    const r = await client.renameProject(p.id, p.revision, name);
+    p.revision = r.revision;
+    p.name = r.name;
+  }
+  void refreshProjects().catch(() => {});
+}
+
+/** Discard draft: the Registry's draft goes back to the newest version. */
+async function discard(): Promise<void> {
+  const p = open;
+  const doc = editor().getState().doc;
+  const v = newest();
+  if (!p || !v || doc === serverDoc) return;
+  // The editor shows exactly the newest version: reset; else (a layout kept with it) save that.
+  const s = doc === v.doc ? await client.resetDraft(p.id, p.revision, v.n) : await client.saveDraft(p.id, p.revision, doc);
+  p.revision = s.revision;
+  serverDoc = doc;
+}
+
+/**
+ * Keeps the Registry in step with the editor from here on: `loaded` is what boot read. Returns the
+ * unsubscribe.
+ */
+export function syncRegistry(store: StoreApi<EditorState>, loaded: Loaded, delay = 300): () => void {
+  take(loaded);
+  return store.subscribe((st, prev) => {
+    if (applying || !open || (st.doc === prev.doc && st.draft === prev.draft && st.saves === prev.saves)) return;
+    const was = prev.draft;
+    if (was && !st.draft) {
+      clearTimeout(timer);
+      pending = false;
+      if (st.saves !== prev.saves) {
+        const doc = st.doc;
+        const note = changeSummary(was.base, doc);
+        const again = () => void enqueue(() => publish(doc, note), 'Save version did not reach the Registry', again);
+        return again();
+      }
+      if (st.doc === was.base) {
+        const again = () => void enqueue(discard, 'Discard draft did not reach the Registry', again);
+        return again();
+      }
+    }
+    if (st.doc === serverDoc) return;
+    clearTimeout(timer);
+    pending = true;
+    timer = setTimeout(saveNow, delay);
+  });
+}
+
+/** Sends a change still waiting for its 300 ms and waits for every write sent. */
+export async function flushRegistry(): Promise<void> {
+  if (pending) {
+    clearTimeout(timer);
+    saveNow();
+  }
+  await chain;
+}
+
+/* ───────── projects ───────── */
+
+/** The saved file of a project (the open one: what the editor saved, not a draft; another: its newest version). */
 export function projectDoc(id: string): WorkflowFile | undefined {
   const r = projects.getState();
   if (id === r.current) {
     const st = editor().getState();
     return st.draft ? st.draft.base : st.doc;
   }
-  return read<WorkflowFile>(slotKey(id));
-}
-
-/** Keeps the open project's name in the registry in step with its harness name. */
-export function syncCurrentName(doc: WorkflowFile): void {
-  const r = projects.getState();
-  const cur = r.items.find((p) => p.id === r.current);
-  if (cur && r.fresh) return saveRegistry({ current: r.current, items: r.items.map((p) => (p.id === r.current ? { ...p, name: doc.harness.name, updatedAt: Date.now() } : p)) });
-  if (!cur || (cur.name === doc.harness.name && Date.now() - cur.updatedAt < 60_000)) return;
-  saveRegistry({ current: r.current, items: r.items.map((p) => (p.id === r.current ? { ...p, name: doc.harness.name, updatedAt: Date.now() } : p)) });
+  return r.docs[id];
 }
 
 /** An empty project: a harness, an empty Library, one workflow people start (core's new-workflow
@@ -122,50 +307,59 @@ const refuseWhileDraft = (): boolean => {
   return true;
 };
 
-/** Open another project: the open one is put in its slot, the other one loaded, at `route` (its home). */
-export function openProject(id: string, route: Route = { screen: 'home' }): void {
+/** Open another project at `route` (its home). Resolves true once it is open. */
+export async function openProject(id: string, route: Route = { screen: 'home' }): Promise<boolean> {
   const r = projects.getState();
-  if (id === r.current || refuseWhileDraft()) return;
-  const next = read<WorkflowFile>(slotKey(id));
-  if (!next) return editor().getState().toast('That project could not be read.');
-  const st = editor().getState();
-  write(slotKey(r.current), st.doc);
-  saveRegistry({ current: id, items: r.items.map((p) => (p.id === r.current ? { ...p, updatedAt: Date.now() } : p)) });
-  st.replace(next, true);
-  openVersions(id, next);
-  st.navigate(route);
+  if (id === r.current || refuseWhileDraft()) return false;
+  await flushRegistry();
+  try {
+    apply(await readProject(id));
+  } catch (e) {
+    editor().getState().toast(`That project could not be read. ${said(e)}`);
+    return false;
+  }
+  editor().getState().navigate(route);
+  return true;
 }
 
 /** A link into another project: open it there. A run's page draws from the run's own pinned
  *  definition, so while a draft is open here (a switch is refused) the run opens without the
  *  switch: its questions and gates stay answerable. */
-export function openProjectAt(id: string, route: Route): void {
+export function openProjectAt(id: string, route: Route): Promise<boolean> | void {
   const st = editor().getState();
   if (route.screen === 'run' && st.draft) return st.navigate(route);
-  openProject(id, route);
+  return openProject(id, route);
 }
 
-/** Create a project and open it. */
-export function createProject(name: string, doc: WorkflowFile = blankProject(name)): string {
-  const r = projects.getState();
-  if (refuseWhileDraft()) return r.current;
-  const taken = r.items.map((p) => p.id);
-  const id = uniqueName(slugify(name, 'project'), taken);
-  write(slotKey(id), doc);
-  saveRegistry({ current: r.current, items: [...r.items, { id, name: doc.harness.name, updatedAt: Date.now() }] });
-  openProject(id);
-  return id;
+/** Create a project and open it. Resolves with its id (undefined when it was not made). */
+export async function createProject(name: string, doc: WorkflowFile = blankProject(name)): Promise<string | undefined> {
+  if (refuseWhileDraft()) return undefined;
+  let id: string;
+  try {
+    await flushRegistry();
+    id = await makeProject(name, doc);
+    await refreshProjects();
+  } catch (e) {
+    editor().getState().toast(`The project was not made. ${said(e)}`);
+    return undefined;
+  }
+  return (await openProject(id)) ? id : undefined;
 }
 
-/** Delete a project that is not open; its file is kept under Versions. */
-export function deleteProject(id: string): void {
+/** Delete a project that is not open (the Registry retires it). */
+export async function deleteProject(id: string): Promise<void> {
   const r = projects.getState();
-  if (id === r.current) return editor().getState().toast('Open another project before deleting this one.');
-  const doc = read<WorkflowFile>(slotKey(id));
-  write(slotKey(id), undefined);
-  dropHistory(id);
-  saveRegistry({ current: r.current, items: r.items.filter((p) => p.id !== id) });
-  editor().getState().toast(`Deleted ${doc?.harness.name ?? 'the project'} and its versions.`);
+  const st = editor().getState();
+  if (id === r.current) return st.toast('Open another project before deleting this one.');
+  const name = projectDoc(id)?.harness.name ?? r.items.find((p) => p.id === id)?.name ?? 'the project';
+  try {
+    const p = await client.getProject(id);
+    await client.deleteProject(id, p.revision);
+    await refreshProjects();
+  } catch (e) {
+    return st.toast(`${name} was not deleted. ${said(e)}`);
+  }
+  st.toast(`Deleted ${name} and its versions.`);
 }
 
 /** What a project holds, for its card. */

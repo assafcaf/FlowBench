@@ -1,0 +1,193 @@
+/**
+ * The app over the real Registry (in process): load, autosave and its conflict, Save version,
+ * Discard draft, open an earlier version, project switch / create / delete, an import at first
+ * load, and a Registry that can't be reached. One app, one Registry: the tests run in order.
+ */
+import { beforeAll, describe, expect, it } from 'vitest';
+import type { WorkflowFile } from '@flowbench/schema';
+import { createEditor, editor, installEditor } from '../../src/store/editor';
+import { changeSummary, exampleDoc } from '../../src/store/persist';
+import { registryClient } from '../../src/registry/client';
+import { LEGACY } from '../../src/registry/legacy';
+import * as P from '../../src/store/projects';
+import { openAsDraft, versions } from '../../src/store/versions';
+import { inProcess, memoryStorage } from './support';
+
+const r = inProcess();
+const other = r.other();
+const describe_ = (d: WorkflowFile) => d.harness.description;
+const toast = () => editor().getState().ui.toast?.text ?? '';
+
+beforeAll(async () => {
+  P.setRegistryClient(registryClient(r.transport));
+  // This browser held one project of its own (q1, with two versions) before the cut-over.
+  const old = memoryStorage({
+    [LEGACY.projects]: { current: 'q1', items: [{ id: 'q1', name: 'Kept', updatedAt: 5 }] },
+    [LEGACY.doc]: { ...exampleDoc(), harness: { ...exampleDoc().harness, name: 'kept', description: 'v2' } },
+    [LEGACY.history('q1')]: [
+      { id: 'b', n: 2, at: 2000, note: 'two', doc: { ...exampleDoc(), harness: { ...exampleDoc().harness, name: 'kept', description: 'v2' } } },
+      { id: 'a', n: 1, at: 1000, note: 'one', doc: { ...exampleDoc(), harness: { ...exampleDoc().harness, name: 'kept', description: 'v1' } } },
+    ],
+  });
+  const { loaded, report } = await P.bootRegistry({ storage: old, preferred: null });
+  expect(report).toEqual({ imported: ['q1'], failed: [] });
+  expect(old.mem.size).toBe(0);
+  const store = createEditor(loaded.doc, { draft: loaded.draft, requireDraft: true });
+  installEditor(store);
+  P.syncRegistry(store, loaded, 0);
+});
+
+describe('load', () => {
+  it('opens the imported project at its newest version, with every version listed', () => {
+    expect(P.projects.getState().current).toBe('q1');
+    expect(P.projects.getState().items.map((p) => p.id)).toEqual(['q1']);
+    expect(editor().getState().draft).toBeNull();
+    expect(describe_(editor().getState().doc)).toBe('v2');
+    expect(versions.getState().list.map((v) => [v.n, v.note])).toEqual([
+      [2, 'two'],
+      [1, 'one'],
+    ]);
+  });
+
+  it('an empty Registry starts with the example as the first project', async () => {
+    const fresh = inProcess();
+    P.setRegistryClient(registryClient(fresh.transport));
+    try {
+      const { loaded } = await P.bootRegistry({});
+      expect(loaded.id).toBe('p1');
+      expect(loaded.doc).toEqual(exampleDoc());
+      expect(loaded.versions.map((v) => v.n)).toEqual([1]);
+    } finally {
+      P.setRegistryClient(registryClient(r.transport));
+      await P.refreshProjects();
+      P.projects.setState({ current: 'q1' });
+    }
+  });
+});
+
+describe('the draft', () => {
+  it('autosaves an open draft to the Registry from the revision it read', async () => {
+    const st = editor().getState();
+    st.startDraft();
+    st.edit((d) => void (d.harness.description = 'drafting'));
+    await P.flushRegistry();
+    const d = await other.getDraft('q1');
+    expect(describe_(d.doc as unknown as WorkflowFile)).toBe('drafting');
+    expect((await other.getProject('q1')).draftChanged).toBe(true);
+    // A reload opens the same draft over the newest version.
+    const back = await P.readProject('q1');
+    expect(describe_(back.doc)).toBe('drafting');
+    expect(describe_(back.draft!.base)).toBe('v2');
+  });
+
+  it('a conflict re-reads the draft and says so; it never overwrites', async () => {
+    const now = await other.getDraft('q1');
+    await other.saveDraft('q1', now.revision, { ...(now.doc as unknown as WorkflowFile), harness: { ...(now.doc as unknown as WorkflowFile).harness, description: 'theirs' } });
+    editor().getState().edit((d) => void (d.harness.description = 'mine'));
+    await P.flushRegistry();
+    expect(describe_((await other.getDraft('q1')).doc as unknown as WorkflowFile)).toBe('theirs');
+    expect(describe_(editor().getState().doc)).toBe('theirs');
+    expect(editor().getState().draft).not.toBeNull();
+    expect(toast()).toMatch(/changed somewhere else.*not saved/);
+    // From the revision read again, the next change saves.
+    editor().getState().edit((d) => void (d.harness.description = 'mine again'));
+    await P.flushRegistry();
+    expect(describe_((await other.getDraft('q1')).doc as unknown as WorkflowFile)).toBe('mine again');
+  });
+
+  it('Discard draft resets the Registry draft to the newest version', async () => {
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+    expect(describe_(editor().getState().doc)).toBe('v2');
+    const p = await other.getProject('q1');
+    expect(p.draftChanged).toBe(false);
+    expect(r.sent.at(-1)?.type).toBe('draft.reset');
+  });
+
+  it('Save version publishes the draft with the note changeSummary gives', async () => {
+    const st = editor().getState();
+    st.startDraft();
+    const base = editor().getState().doc;
+    st.edit((d) => void (d.workflows[0]!.description = 'shipped'));
+    st.commitDraft();
+    const saved = editor().getState().doc;
+    await P.flushRegistry();
+    const list = await other.listVersions('q1');
+    expect(list.map((v) => v.version)).toEqual([3, 2, 1]);
+    expect(list[0]!.note).toBe(changeSummary(base, saved));
+    expect(versions.getState().list[0]).toMatchObject({ n: 3, note: list[0]!.note, hash: list[0]!.hash });
+    expect((await other.getProject('q1')).draftChanged).toBe(false);
+  });
+
+  it('opens an earlier version as a draft: that doc is saved as the draft', async () => {
+    expect(openAsDraft(1)).toBe(true);
+    await P.flushRegistry();
+    const d = (await other.getDraft('q1')).doc as unknown as WorkflowFile;
+    expect(describe_(d)).toBe('v1');
+    expect(d.harness.version).toBe(editor().getState().draft!.base.harness.version);
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+    expect((await other.getProject('q1')).draftChanged).toBe(false);
+  });
+});
+
+describe('projects', () => {
+  let made = '';
+  it('creates a blank project and opens it; switching back keeps both', async () => {
+    made = (await P.createProject('Data pipeline'))!;
+    expect(made).toBe('data-pipeline');
+    expect(P.projects.getState().current).toBe(made);
+    expect(editor().getState().doc.workflows.map((w) => w.id)).toEqual(['main']);
+    expect(versions.getState().list.map((v) => v.n)).toEqual([1]);
+    expect(await P.openProject('q1')).toBe(true);
+    expect(describe_(editor().getState().doc)).toBe('v2');
+    expect(versions.getState().list.map((v) => v.n)).toEqual([3, 2, 1]);
+    expect(P.projectDoc(made)?.harness.name).toBe('data-pipeline');
+  });
+
+  it('refuses to switch while a draft is open, but opens another project\'s run', async () => {
+    editor().getState().startDraft();
+    expect(await P.openProject(made)).toBe(false);
+    expect(P.projects.getState().current).toBe('q1');
+    void P.openProjectAt(made, { screen: 'run', rid: 'r-1' });
+    expect(P.projects.getState().current).toBe('q1');
+    expect(editor().getState().route).toMatchObject({ screen: 'run', rid: 'r-1' });
+    editor().getState().discardDraft();
+  });
+
+  it('deletes only a project that is not open', async () => {
+    await P.deleteProject('q1');
+    expect(toast()).toMatch(/Open another project/);
+    await P.deleteProject(made);
+    expect(P.projects.getState().items.map((p) => p.id)).toEqual(['q1']);
+    expect(P.projectDoc(made)).toBeUndefined();
+    await expect(other.getProject(made)).rejects.toThrow(/deleted/);
+  });
+});
+
+describe('when the Registry can\'t be reached', () => {
+  it('boot fails plainly, with nothing taken from this browser', async () => {
+    r.down(true);
+    try {
+      await expect(P.bootRegistry({ storage: memoryStorage({}) })).rejects.toThrow(/can't be reached/);
+    } finally {
+      r.down(false);
+    }
+  });
+
+  it('an autosave says the change was not saved, and Try again saves it', async () => {
+    editor().getState().startDraft();
+    r.down(true);
+    editor().getState().edit((d) => void (d.harness.description = 'offline'));
+    await P.flushRegistry();
+    const t = editor().getState().ui.toast!;
+    expect(t.text).toMatch(/not saved.*can't be reached/);
+    expect(t.action?.label).toBe('Try again');
+    r.down(false);
+    t.action!.run();
+    await P.flushRegistry();
+    expect(describe_((await other.getDraft('q1')).doc as unknown as WorkflowFile)).toBe('offline');
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+  });
+});

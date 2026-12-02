@@ -5,10 +5,11 @@
  * the net below, and speed is a benchmark's question (engine thread, `npm run bench`), not a test's.
  * The move limits are the fake world's, so a run that never ends is reported as stuck, not waited on.
  */
+import { checkRunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { checkRun, drive, explain, genWorkflow, MemLog, profile, rng, trouble } from '@flowbench/testkit';
 import type { MakeRun } from '@flowbench/testkit';
-import { engine, makeRun, missing } from '../sut.js';
+import { engine, engineErrors, makeRun, missing, runOf } from '../sut.js';
 import { compile, ofType, scenario } from '../support/plans.js';
 
 /** A safety net for a hang, never a measure of speed. */
@@ -79,4 +80,25 @@ describe.skipIf(!makeRun)(`the engine at scale${makeRun ? '' : ` (${missing('@fl
     expect(statuses(res.events), 'a fold is a pure function of the log').toEqual(once);
     expect(E.fold(res.events).seq, 'the fold read the whole log').toBe(res.events.length);
   }, NET);
+});
+
+/**
+ * Bounds on what comes from outside (design review F8, 2026-12-02; owners: contracts and engine
+ * core). Both fail today and are marked so: when the bound lands they pass, `it.fails` turns red,
+ * and the mark comes off.
+ */
+describe.skipIf(!makeRun)(`bounds on outside input${makeRun ? '' : ` (${missing('@flowbench/engine')})`}`, () => {
+  it.fails('F8: a list of 6,000 items is a legitimate input: the run never faults on it (it works, or halts naming a limit)', async () => {
+    const c = scenario('copies');
+    const res = await drive({ seed: 6000, plan: c.plan, workflow: c.workflow, makeRun: runOf, items: [6000, 6000], maxMoves: 300 });
+    expect(engineErrors.splice(0), 'the engine reported a fault').toEqual([]);
+    expect(ofType(res.events, 'RunFaulted'), 'faulted on a long list').toEqual([]);
+  }, NET);
+
+  it.fails('F8: a plan whose nested workflow runs itself is refused before it starts', () => {
+    const c = scenario('copies');
+    const plan = structuredClone(c.plan);
+    for (const wf of Object.values(plan.workflows)) for (const s of Object.values(wf.steps)) if (s.kind === 'workflow') s.workflow = wf.id;
+    expect(checkRunPlan(plan, c.workflow).ok).toBe(false);
+  });
 });

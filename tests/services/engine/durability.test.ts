@@ -34,14 +34,19 @@ function same(e: Effect): EffectResult | undefined {
   }
 }
 
-/** Run to the end, approving every gate; crash when the log reaches `crashAt` events. */
-async function toEnd(c: Compiled, crashAt?: number): Promise<{ h: Held; crashed: boolean }> {
+/**
+ * Run to the end, approving every gate; crash when the log reaches `crashAt` events. With
+ * `between`, the crash comes right after the world carried out an effect and before the engine
+ * could record it: the side effect happened, the log does not know (design review F4).
+ */
+async function toEnd(c: Compiled, crashAt?: number, between = false): Promise<{ h: Held; crashed: boolean }> {
   const h = await hold(runOf, c, { override: same });
   let crashed = false;
   for (let i = 0; i < 2000 && h.open().ended === undefined; i++) {
     if (crashAt !== undefined && !crashed && h.events().length >= crashAt) {
       crashed = true;
-      await h.crash();
+      if (between) h.world.step(([...p]) => p.sort((a, b) => a.id.localeCompare(b.id))[0]); // nothing waiting: a plain crash
+      await h.crash(); // no settle first: an answer given just now is never recorded
       continue;
     }
     const o = h.open();
@@ -63,6 +68,22 @@ const effectsDone = (events: readonly LogEvent[], kind: Effect['kind']): Effect[
     const input = asked.get(e.id);
     return input?.kind === kind ? [input] : [];
   });
+};
+
+/**
+ * Effect kinds a worker must make safe to do twice, each proven by a "twice" test in
+ * tests/services/workers.
+ */
+const SAFE_TO_REPEAT = ['commit', 'worktree', 'snapshot', 'save', 'integrate', 'files', 'gather', 'list', 'work', 'check'];
+/**
+ * Real work the spec does run again today: a turn or a script whose result was lost with the
+ * engine (spec §5). The tests show it happens (an agent turn done twice after such a crash); whether
+ * it may is decision D6 for assaf. Take a kind off this list when the decision says it must not.
+ */
+const REDONE_BY_SPEC_TODAY = ['turn', 'script'];
+const kindOfJson = (k: string): string => {
+  const v: unknown = JSON.parse(k);
+  return typeof v === 'object' && v !== null && 'kind' in v && typeof v.kind === 'string' ? v.kind : 'unknown';
 };
 
 describe.skipIf(!makeRun)(`durability${makeRun ? '' : ` (${missing('@flowbench/engine')})`}`, () => {
@@ -87,6 +108,33 @@ describe.skipIf(!makeRun)(`durability${makeRun ? '' : ` (${missing('@flowbench/e
           expect(new Set(done).size, `${where}: ${kind} done twice`).toBe(done.length);
         }
       }
+    });
+
+  for (const name of ['mini', 'copies', 'feature-lab-v8'] as const)
+    it(`${name}: a crash between an effect's work and its record reaches the same outcome; what is done again is only work the workers must make safe to repeat`, async () => {
+      const c = scenario(name);
+      const plain = await toEnd(c);
+      const want = outcomeOf(plain.h.events());
+      const n = plain.h.events().length;
+      const step = Math.max(1, Math.floor(n / Number(process.env['FB_CRASH_POINTS'] ?? 25)));
+      const again = new Map<string, number>();
+      for (let at = 2; at < n; at += step) {
+        const { h, crashed } = await toEnd(c, at, true);
+        if (!crashed) continue;
+        const where = `${name}, crash after the world's move at event ${String(at)}`;
+        const r = checkRun({ events: h.events(), plan: c.plan, definition: c.file });
+        expect(r.violations, `${where}:\n${explain(r.violations)}`).toEqual([]);
+        expect(outcomeOf(h.events()), where).toEqual(want);
+        const seen = new Map<string, number>();
+        for (const { effect } of h.world.carriedOut) {
+          const k = JSON.stringify(effect);
+          seen.set(k, (seen.get(k) ?? 0) + 1);
+        }
+        for (const [k, times] of seen) if (times > 1) again.set(kindOfJson(k), (again.get(kindOfJson(k)) ?? 0) + 1);
+      }
+      // at least once (spec §5: Resume or a crash gives up what was in flight): each kind done again
+      // must be one the worker suites prove safe to repeat (workers/*.test.ts, "twice" tests)
+      for (const kind of again.keys()) expect([...SAFE_TO_REPEAT, ...REDONE_BY_SPEC_TODAY], `${name}: ${kind} was carried out twice`).toContain(kind);
     });
 
   it('a crash while a person’s answer is being written keeps the answer, or none, never half', async () => {

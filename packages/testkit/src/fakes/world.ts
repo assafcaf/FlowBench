@@ -103,6 +103,12 @@ export class World {
   pending: Pending[] = [];
   /** Every effect handed to a worker, in order (including ones later given up). */
   performed: Array<{ id: string; effect: Effect }> = [];
+  /**
+   * Every effect the world carried out, in order: its side effect happened, whether or not the
+   * engine lived to record it (design review F4). An effect carried out twice is the same work done
+   * twice in the world, which the log alone cannot show.
+   */
+  carriedOut: Array<{ id: string; effect: Effect }> = [];
   private version = 0;
   constructor(
     private r: Rng,
@@ -182,7 +188,10 @@ export class World {
     this.pending.splice(this.pending.indexOf(p), 1);
     const a = this.answer(p.effect);
     if (a instanceof Error) p.reject(a);
-    else p.resolve(a);
+    else {
+      this.carriedOut.push({ id: p.id, effect: structuredClone(p.effect) });
+      p.resolve(a);
+    }
     return true;
   }
 

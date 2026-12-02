@@ -6,7 +6,7 @@ import { runScript, scriptEnv, type MachineTools } from './script.js';
 import { settle } from './fail.js';
 import { Workspace, type RunPlace } from './workspace.js';
 
-/** A note, as its sender wrote it, into the live session of the turn `to` is taking now (ADR-0017). */
+/** A note, as its sender wrote it, into the live session of the turn `to` is taking now (ADR-0018). */
 function deliver(ws: Workspace, takes: ReadonlyMap<string, (text: string) => boolean>, e: Extract<EffectInput, { kind: 'deliver' }>): EffectResult {
   const text = ws.read(e.file, e.cwd);
   if (text === undefined || !text.trim()) return { kind: 'deliver', delivered: false, why: `The note ${e.file} is not there.` };
@@ -29,7 +29,7 @@ export interface NodeWorkersOptions {
 export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Workspace } {
   const ws = new Workspace(o.place);
   const env = scriptEnv(o.machine ?? process.env, o.env);
-  // the live sessions that take words now: each turn's own, while it runs (ADR-0017)
+  // the live sessions that take words now: each turn's own, while it runs (ADR-0018)
   const takes = new Map<string, (text: string) => boolean>();
   return {
     workspace: ws,

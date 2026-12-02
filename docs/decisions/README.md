@@ -21,10 +21,10 @@ Each file here records one decision: its context, what was decided, what follows
 | [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
 | [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
 | [0013-the-registry-keeps-projects-drafts-and-versions.md](0013-the-registry-keeps-projects-drafts-and-versions.md) | The Registry keeps projects, one shared draft each, and frozen versions, in its own database; two writers meet by optimistic concurrency | Accepted |
-| [0014-an-agent-asks-only-through-a-declared-question-file.md](0014-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
-| [0015-abandon-restart-and-continue-are-engine-commands.md](0015-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
-| [0016-join-first-cancels-what-began.md](0016-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
-| [0017-messages-between-agents-go-through-the-engine.md](0017-messages-between-agents-go-through-the-engine.md) | Messages between agents go through the engine | Accepted |
+| [0015-an-agent-asks-only-through-a-declared-question-file.md](0015-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
+| [0016-abandon-restart-and-continue-are-engine-commands.md](0016-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
+| [0017-join-first-cancels-what-began.md](0017-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
+| [0018-messages-between-agents-go-through-the-engine.md](0018-messages-between-agents-go-through-the-engine.md) | Messages between agents go through the engine | Accepted |
 
 ## Decisions to write next
 

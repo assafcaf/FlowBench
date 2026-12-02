@@ -17,6 +17,7 @@ import { runPlanOf, type RunPlan } from './plan.js';
 import { resolveTargets } from './targets/config.js';
 import { ADAPTERS } from './targets/index.js';
 import { emitExecShared } from './targets/shared.js';
+import { must } from '../fault.js';
 
 export { Model } from './model.js';
 export { writeJson, tag, Tagged, treeHash } from './files.js';
@@ -27,7 +28,7 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   const parsed = parseWorkflow(input);
   if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
   const file = parsed.value;
-  const diagnostics = validateWorkflow(file, { targets: opts.targets });
+  const diagnostics = validateWorkflow(file, opts.targets === undefined ? {} : { targets: opts.targets });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
 
   const targets = resolveTargets(file, opts.targets);
@@ -48,19 +49,18 @@ export function compile(input: unknown, opts: CompileOptions): CompileResult {
   if (targets.some((t) => t.orchestration === 'exec')) files.push(...emitExecShared(m));
   // each target's own layer
   for (const t of targets) {
-    const a = ADAPTERS[t.id];
-    if (a) files.push(...a.emit(m, { perms, target: t }));
+    files.push(...ADAPTERS[t.id].emit(m, { perms, target: t }));
   }
   const config = emitConfig(m);
   if (config) files.push(config);
   const { manifest, tagged } = buildManifest(m, { sourceHash: src, compilerVersion: opts.compilerVersion, kitVersion }, perms);
   const ids = targets.map((t) => t.id);
-  files.push(...emitManifest(tagged), emitReadme(m, perms, targets.map((t) => ({ id: t.id, readme: ADAPTERS[t.id]?.readme }))), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
+  files.push(...emitManifest(tagged), emitReadme(m, perms, targets.map((t) => ({ id: t.id, readme: ADAPTERS[t.id].readme }))), ...emitVersions(m), emitHarnessJson(file), emitDressedWorkflow(file));
 
   // kit files, copied as they are
   for (const path of Object.keys(opts.kit.files).sort()) {
     if (files.some((f) => f.path === path)) continue;
-    const k = opts.kit.files[path]!;
+    const k = must(opts.kit.files[path], 'opts.kit.files[path]');
     files.push(entryOf(path, new LineWriter().add(k.content, O.kit(path)), k.executable));
   }
   files.push(emitGitattributes(files));
@@ -87,7 +87,7 @@ export { RUN_PLAN_FORMAT, PLAN_MERGE_TRIES, runPlanOf, type RunPlan, type PlanWf
 export function runPlan(input: unknown, opts: { targets?: CompileOptions['targets'] } = {}): { ok: true; plan: RunPlan } | { ok: false; diagnostics: CompileResult['diagnostics'] } {
   const parsed = parseWorkflow(input);
   if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
-  const diagnostics = validateWorkflow(parsed.value, { targets: opts.targets });
+  const diagnostics = validateWorkflow(parsed.value, opts.targets === undefined ? {} : { targets: opts.targets });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
   return { ok: true, plan: runPlanOf(new Model(parsed.value)) };
 }

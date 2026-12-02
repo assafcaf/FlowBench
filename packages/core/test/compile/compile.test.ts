@@ -8,6 +8,7 @@ import { parse as parseYaml } from 'yaml';
 import type { FileEntry, Manifest, WorkflowFile } from '@flowbench/schema';
 import { canonicalJson, compile, coversAllLines, sha256Hex, sourceHash, validate, withoutLayout } from '../../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from '../kit-stub.js';
+import { must } from '../../src/fault.js';
 
 const FIXTURES = fileURLToPath(new URL('../../../../fixtures/', import.meta.url));
 const load = (rel: string): WorkflowFile => JSON.parse(readFileSync(FIXTURES + rel, 'utf8')) as WorkflowFile;
@@ -15,7 +16,7 @@ const opts = { kit: KIT_STUB, compilerVersion: COMPILER_VERSION };
 const run = (f: unknown = load('pad-like/workflow.json')) => {
   const r = compile(f, opts);
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-  return { ...r, tree: r.tree!, manifest: r.manifest! };
+  return { ...r, tree: must(r.tree, 'r.tree'), manifest: must(r.manifest, 'r.manifest') };
 };
 const file = (files: FileEntry[], path: string) => {
   const f = files.find((x) => x.path === path);
@@ -25,7 +26,7 @@ const file = (files: FileEntry[], path: string) => {
 const front = (content: string): Record<string, unknown> => {
   const m = /^---\n([\s\S]*?)\n---\n/.exec(content);
   if (!m) throw new Error('no frontmatter');
-  return parseYaml(m[1]!) as Record<string, unknown>;
+  return parseYaml(must(m[1], 'm[1]')) as Record<string, unknown>;
 };
 const hashOf = (files: FileEntry[]) => sha256Hex(files.map((f) => `${f.path}\0${f.executable ? 755 : 644}\0${f.sha256}\n`).join(''));
 
@@ -42,7 +43,7 @@ describe('compile', () => {
     expect(r.ok).toBe(false);
     expect(r.tree).toBeUndefined();
     expect(r.diagnostics.map((d) => d.rule)).toContain('C22');
-    expect(compile({ format: 'nope' }, opts).diagnostics[0]!.rule).toBe('S0');
+    expect(must(compile({ format: 'nope' }, opts).diagnostics[0], 'compile({ format: \'nope\' }, opts).diagnostics[0]').rule).toBe('S0');
   });
 
   it('compiles a file with only warnings', () => {
@@ -56,7 +57,7 @@ describe('compile', () => {
     const b = run();
     expect(b.tree).toEqual(a.tree);
     const moved = load('pad-like/workflow.json');
-    moved.workflows[0]!.layout = { positions: { start: { x: 999, y: 1 } } };
+    must(moved.workflows[0], 'moved.workflows[0]').layout = { positions: { start: { x: 999, y: 1 } } };
     const rev = (v: unknown): unknown =>
       Array.isArray(v) ? v.map(rev) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).reverse().map(([k, x]) => [k, rev(x)])) : v;
     const reordered = rev(moved);
@@ -137,24 +138,24 @@ describe('compile', () => {
     for (const f of agents) {
       const fm = front(f.content);
       for (const k of Object.keys(fm)) expect(allowed, `${f.path}: ${k}`).toContain(k);
-      expect(fm.name).toBe(f.path.replace(/^.*\/(.*)\.md$/, '$1'));
-      expect(typeof fm.description).toBe('string');
-      expect(['sonnet', 'opus', 'haiku', 'inherit']).toContain(fm.model);
-      if (fm.tools !== undefined) expect(fm.tools).toMatch(/^[A-Za-z_]+(, [A-Za-z_]+)*$/);
+      expect(fm['name']).toBe(f.path.replace(/^.*\/(.*)\.md$/, '$1'));
+      expect(typeof fm['description']).toBe('string');
+      expect(['sonnet', 'opus', 'haiku', 'inherit']).toContain(fm['model']);
+      if (fm['tools'] !== undefined) expect(fm['tools']).toMatch(/^[A-Za-z_]+(, [A-Za-z_]+)*$/);
     }
     const owner = front(file(tree.files, 'payload/claude/agents/owner.md').content);
-    expect(owner.isolation).toBe('worktree');
+    expect(owner['isolation']).toBe('worktree');
     // the message to owners is a forward note (run channel), so owner needs no SendMessage
-    expect(owner.tools).not.toContain('SendMessage');
-    const hooks = owner.hooks as { PreToolUse: Array<{ matcher: string; hooks: Array<{ type: string; command: string }> }> };
-    expect(hooks.PreToolUse[0]!.matcher).toBe('Edit|Write');
-    const cmd = hooks.PreToolUse[0]!.hooks[0]!.command;
+    expect(owner['tools']).not.toContain('SendMessage');
+    const hooks = owner['hooks'] as { PreToolUse: Array<{ matcher: string; hooks: Array<{ type: string; command: string }> }> };
+    expect(must(hooks.PreToolUse[0], 'hooks.PreToolUse[0]').matcher).toBe('Edit|Write');
+    const cmd = must(must(hooks.PreToolUse[0], 'hooks.PreToolUse[0]').hooks[0], 'hooks.PreToolUse[0].hooks[0]').command;
     // reads .cwd from the hook input JSON without jq, and runs the script there
     expect(cmd).toContain(`grep -o '"cwd"`);
     expect(cmd).not.toContain('jq');
     expect(cmd).toContain('export FLOWBENCH_CWD="$cwd"; cd "$cwd"; bash "$CLAUDE_PROJECT_DIR/.flowbench/scripts/no-main-branch.sh" >&2 || exit 2');
     // the tools its definition gives, nothing added for the platform
-    expect(front(file(tree.files, 'payload/claude/agents/planner.md').content).tools).toBe('Read, Grep, Glob, Write');
+    expect(front(file(tree.files, 'payload/claude/agents/planner.md').content)['tools']).toBe('Read, Grep, Glob, Write');
   });
 
   it('emits the library skills only: no command, orchestrator, job file or CLAUDE.md block (docs/engine.md)', () => {
@@ -175,15 +176,15 @@ describe('compile', () => {
     expect(file(tree.files, 'payload/flowbench/manifest.json').content).toBe(file(tree.files, 'manifest.json').content);
     expect(manifest.harness).toEqual({ name: 'ship', version: '0.1.0', sourceHash: tree.sourceHash, compilerVersion: '0.1.0', kitVersion: '0.0.0-stub' });
     expect(manifest.entries).toEqual([{ trigger: 'start', command: '/ship', skill: 'ship', workflow: 'ship' }]);
-    const build = manifest.workflows.find((w) => w.id === 'build')!;
+    const build = must(manifest.workflows.find((w) => w.id === 'build'), 'manifest.workflows.find((w) => w.id === \'build\')');
     expect(build.stages).toEqual([['start'], ['write-tests'], ['implement'], ['run-tests'], ['finish']]);
     expect(build.loops).toEqual([{ connection: 'n7', from: 'run-tests', to: 'implement', maxAttempts: 3, counter: 'loops/build.n7.count', onExhausted: 'halt' }]);
     expect(build.steps.find((s) => s.id === 'implement')).toMatchObject({ depth: 1, agent: 'owner' });
-    expect(new RegExp(build.steps.find((s) => s.id === 'implement')!.reportLine).test('REPORT implement-2 DONE branch=worktree-x')).toBe(true);
+    expect(new RegExp(must(build.steps.find((s) => s.id === 'implement'), 'build.steps.find((s) => s.id === \'implement\')').reportLine).test('REPORT implement-2 DONE branch=worktree-x')).toBe(true);
     expect(manifest.scripts.map((x) => [x.name, x.runtime])).toEqual([['run-tests', 'bash'], ['diff-stat', 'bash'], ['spec-lint', 'node'], ['no-main-branch', 'bash']]);
-    expect(manifest.artifacts.find((a) => a.name === 'task-list')!.items).toBe('^- T[0-9]+:');
-    expect(new RegExp(build.steps.find((s) => s.id === 'run-tests')!.reportLine).test('VERDICT FAIL build.run-tests exit=1')).toBe(true);
-    const ship = manifest.workflows.find((w) => w.id === 'ship')!;
+    expect(must(manifest.artifacts.find((a) => a.name === 'task-list'), 'manifest.artifacts.find((a) => a.name === \'task-list\')').items).toBe('^- T[0-9]+:');
+    expect(new RegExp(must(build.steps.find((s) => s.id === 'run-tests'), 'build.steps.find((s) => s.id === \'run-tests\')').reportLine).test('VERDICT FAIL build.run-tests exit=1')).toBe(true);
+    const ship = must(manifest.workflows.find((w) => w.id === 'ship'), 'manifest.workflows.find((w) => w.id === \'ship\')');
     expect(ship.gates.map((g) => g.decisions)).toEqual([
       [{ decision: 'approve', connection: 'r3', to: 'plan', advances: true }, { decision: 'reject', connection: 'r4', to: 'spec', advances: false }],
       [{ decision: 'approve', connection: 'r10', to: 'done', advances: true }, { decision: 'reject', connection: 'r11', to: 'build', advances: false }],
@@ -196,8 +197,8 @@ describe('compile', () => {
 
   it('a multi-word gate decision ("not-merged") validates, compiles and lands in the manifest and the GATE line', () => {
     const f = load('pad-like/workflow.json');
-    const ship = f.workflows.find((w) => w.id === 'ship')!;
-    const gate = ship.steps.find((s) => s.id === 'approve-change')!;
+    const ship = must(f.workflows.find((w) => w.id === 'ship'), 'f.workflows.find((w) => w.id === \'ship\')');
+    const gate = must(ship.steps.find((s) => s.id === 'approve-change'), 'ship.steps.find((s) => s.id === \'approve-change\')');
     if (gate.kind !== 'gate') throw new Error('approve-change is not a gate');
     gate.decisions = ['merged', 'not-merged'];
     for (const c of ship.connections) {
@@ -206,12 +207,12 @@ describe('compile', () => {
     }
     expect(validate(f).filter((d) => d.level === 'error')).toEqual([]);
     const { manifest } = run(f);
-    const g = manifest.workflows.find((w) => w.id === 'ship')!.gates.find((x) => x.step === 'approve-change')!;
+    const g = must(must(manifest.workflows.find((w) => w.id === 'ship'), 'manifest.workflows.find((w) => w.id === \'ship\')').gates.find((x) => x.step === 'approve-change'), 'manifest.workflows.find((w) => w.id === \'ship\').gates.find((x) => x.step === ...');
     expect(g.decisions).toEqual([
       { decision: 'merged', connection: 'r10', to: 'done', advances: true },
       { decision: 'not-merged', connection: 'r11', to: 'build', advances: false },
     ]);
-    const line = manifest.workflows.find((w) => w.id === 'ship')!.steps.find((s) => s.id === 'approve-change')!.reportLine;
+    const line = must(must(manifest.workflows.find((w) => w.id === 'ship'), 'manifest.workflows.find((w) => w.id === \'ship\')').steps.find((s) => s.id === 'approve-change'), 'manifest.workflows.find((w) => w.id === \'ship\').steps.find((s) => s.id === \'a...').reportLine;
     expect(new RegExp(line).test('GATE ship.approve-change not-merged')).toBe(true);
     expect(new RegExp(line).test('GATE ship.approve-change not')).toBe(false);
     // a bad decision name is refused by the schema, with the same rule as port names
@@ -222,14 +223,14 @@ describe('compile', () => {
   it('writes a settings fragment that runs scripts only through fb.sh, plus the agents permissions', () => {
     const { tree, manifest } = run();
     const s = JSON.parse(file(tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]>; worktree: unknown };
-    expect(s.permissions.allow![0]).toBe('Bash(bash .flowbench/bin/fb.sh *)');
-    for (const sc of manifest.scripts) expect(s.permissions.allow!.join(' ')).not.toContain(sc.file);
-    expect(s.permissions.allow).toContain('Bash(git branch --show-current)');
-    expect(s.permissions.allow).toContain('Bash(git commit *)');
-    expect(s.permissions.deny).toEqual(['Edit(.flowbench/**)', 'Write(.flowbench/**)', 'Bash(git push *)']);
-    expect(manifest.permissions.deny).toEqual(s.permissions.deny);
+    expect(must(s.permissions['allow'], 's.permissions[\'allow\']')[0]).toBe('Bash(bash .flowbench/bin/fb.sh *)');
+    for (const sc of manifest.scripts) expect(must(s.permissions['allow'], 's.permissions[\'allow\']').join(' ')).not.toContain(sc.file);
+    expect(s.permissions['allow']).toContain('Bash(git branch --show-current)');
+    expect(s.permissions['allow']).toContain('Bash(git commit *)');
+    expect(s.permissions['deny']).toEqual(['Edit(.flowbench/**)', 'Write(.flowbench/**)', 'Bash(git push *)']);
+    expect(manifest.permissions.deny).toEqual(s.permissions['deny']);
     expect(s.worktree).toEqual({ baseRef: 'head' });
-    expect(manifest.permissions.allow).toEqual(s.permissions.allow);
+    expect(manifest.permissions.allow).toEqual(s.permissions['allow']);
   });
 
   it('bakes compile params in and points target params at fb.sh config', () => {
@@ -256,7 +257,7 @@ describe('compile', () => {
     expect(dressed.target).toBe('.flowbench/workflow.json');
     const lock = JSON.parse(file(tree.files, 'harness.lock.json').content) as Record<string, string>;
     expect(lock).toMatchObject({ name: 'ship', version: '0.1.0', sourceHash: tree.sourceHash, compilerVersion: '0.1.0', kitVersion: '0.0.0-stub' });
-    expect(lock.treeHash).toBe(hashOf(tree.files.filter((f) => f.path !== 'harness.lock.json')));
+    expect(lock['treeHash']).toBe(hashOf(tree.files.filter((f) => f.path !== 'harness.lock.json')));
     const origins = JSON.parse(file(tree.files, 'origins.json').content) as Record<string, unknown>;
     for (const f of tree.files) {
       if (f.path === 'origins.json' || f.sources.every((o) => o.kind === 'kit')) expect(origins[f.path]).toBeUndefined();
@@ -287,7 +288,7 @@ describe('compile', () => {
     const paths = tree.files.map((x) => x.path);
     expect(paths).toContain('payload/claude/agents/fb-owner.md');
     expect(paths).toContain('payload/claude/skills/fb-write-plan/SKILL.md');
-    expect(front(file(tree.files, 'payload/claude/agents/fb-planner.md').content).skills).toEqual(['fb-write-plan']);
+    expect(front(file(tree.files, 'payload/claude/agents/fb-planner.md').content)['skills']).toEqual(['fb-write-plan']);
   });
 
   it('compiles v2 and changes only what the change touches', () => {
@@ -332,14 +333,14 @@ describe('compile · review round 2', () => {
 
   it('denies edits to the harness files fb.sh runs, and lets worktree owners merge (2, 6)', () => {
     const s = JSON.parse(file(run().tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]> };
-    for (const r of ['Edit(.flowbench/**)', 'Write(.flowbench/**)']) expect(s.permissions.deny).toContain(r);
-    expect(s.permissions.allow).toContain('Bash(git merge *)');
+    for (const r of ['Edit(.flowbench/**)', 'Write(.flowbench/**)']) expect(s.permissions['deny']).toContain(r);
+    expect(s.permissions['allow']).toContain('Bash(git merge *)');
     // no worktree agent: no merge rule, the deny rules stay
     const f = load('pad-like/workflow.json');
     for (const a of f.library.agents) delete a.workspace;
     const t = JSON.parse(file(run(f).tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]> };
-    expect(t.permissions.allow).not.toContain('Bash(git merge *)');
-    expect(t.permissions.deny).toContain('Edit(.flowbench/**)');
+    expect(t.permissions['allow']).not.toContain('Bash(git merge *)');
+    expect(t.permissions['deny']).toContain('Edit(.flowbench/**)');
   });
 
 });
@@ -347,7 +348,7 @@ describe('compile · review round 2', () => {
 describe('started workflows and sub-workflows', () => {
   it('gives every started workflow its own command; one people start can also run as a block', () => {
     const f = load('pad-like/workflow.json');
-    const sub = f.workflows[1]!;
+    const sub = must(f.workflows[1], 'f.workflows[1]');
     const t = sub.steps.find((s) => s.kind === 'trigger') as { on: string; command?: string; id: string };
     t.on = 'manual';
     t.command = 'build-alone';
@@ -361,8 +362,8 @@ describe('started workflows and sub-workflows', () => {
 describe('copies of a nested workflow', () => {
   // The build block runs once per task: the engine walks one copy per item.
   const f = load('pad-like/workflow.json') as unknown as { workflows: Array<{ id: string; connections: Array<Record<string, unknown>> }> };
-  const c = f.workflows.find((w) => w.id === 'ship')!.connections.find((x) => x.id === 'r6')!;
+  const c = must(must(f.workflows.find((w) => w.id === 'ship'), 'f.workflows.find((w) => w.id === \'ship\')').connections.find((x) => x['id'] === 'r6'), 'f.workflows.find((w) => w.id === \'ship\').connections.find((x) => x[\'id\'] === ...');
   Object.assign(c, { kind: 'dispatch', forEach: 'tasks', fanOut: 3 });
   const res = compile(f, opts);
-  it('compiles', () => expect(res.ok, JSON.stringify(res.diagnostics)).toBe(true));
+  it('compiles', () => { expect(res.ok, JSON.stringify(res.diagnostics)).toBe(true); });
 });

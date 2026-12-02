@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DressPlan, TargetSnapshot } from '@flowbench/schema';
 import { BASE_DIR, LEGACY_BASE_DIR, baseKeyOf, basePath, blockBegin, blockEnd, diffTrees, planDress, planIsNoop, planUndress, sha256Hex } from '../../src/index.js';
 import { actions, apply, repo, tree } from './helpers.js';
+import { must } from '../../src/fault.js';
 
 const A = '.claude/agents/planner.md';
 const mergeOf = (p: DressPlan, path: string) => p.lock.merges?.find((m) => m.path === path);
@@ -40,8 +41,8 @@ describe('managed policy (one test per row)', () => {
     const h2 = tree({ version: '2.0.0', managed: { [A]: v2 } });
     const p = planDress(h2, t);
     expect(p.steps[0]).toMatchObject({ action: 'merge' });
-    expect(p.steps[0]!.content).toBe(v2.replace('line 1', 'line 1 (mine)'));
-    expect(p.lock.files[0]!.sha256).toBe(sha256Hex(v2));
+    expect(must(p.steps[0], 'p.steps[0]').content).toBe(v2.replace('line 1', 'line 1 (mine)'));
+    expect(must(p.lock.files[0], 'p.lock.files[0]').sha256).toBe(sha256Hex(v2));
     const after = apply(t, p, h2);
     expect(after.base[A]).toBe(v2);
     // the merged file still counts as edited: a re-dress keeps it
@@ -53,8 +54,8 @@ describe('managed policy (one test per row)', () => {
     const h2 = tree({ version: '2.0.0', managed: { [A]: v2 } });
     const p = planDress(h2, t);
     expect(actions(p)).toEqual({ [A]: 'conflict', [A + '.flowbench-new']: 'create' });
-    expect(p.steps.find((s) => s.path.endsWith('.flowbench-new'))!.content).toBe(v2);
-    expect(p.lock.files[0]!.sha256).toBe(sha256Hex(v1)); // old entry kept: merge again next time
+    expect(must(p.steps.find((s) => s.path.endsWith('.flowbench-new')), 'p.steps.find((s) => s.path.endsWith(\'.flowbench-new\'))').content).toBe(v2);
+    expect(must(p.lock.files[0], 'p.lock.files[0]').sha256).toBe(sha256Hex(v1)); // old entry kept: merge again next time
     const after = apply(t, p, h2);
     expect(after.files[A]).toBe(t.files[A]);
     expect(after.base[A]).toBe(v1);
@@ -68,7 +69,7 @@ describe('managed policy (one test per row)', () => {
     const after = apply(t, p, h2);
     expect(after.files[A]).toBe(v2);
     expect(after.files[A + '.bak']).toBe(t.files[A]);
-    expect(after.lock!.files[0]!.sha256).toBe(sha256Hex(v2));
+    expect(must(must(after.lock, 'after.lock').files[0], 'after.lock.files[0]').sha256).toBe(sha256Hex(v2));
   });
   it('exists, not in lock (foreign) → conflict; --force → backup', () => {
     const h = tree({ managed: { [A]: v1 } });
@@ -76,7 +77,7 @@ describe('managed policy (one test per row)', () => {
     const p = planDress(h, t);
     // the harness version goes beside it, as for a conflict on an edited file; the lock does not take it over
     expect(actions(p)).toEqual({ [A]: 'conflict', [A + '.flowbench-new']: 'create' });
-    expect(p.steps.find((s) => s.path === A)!.reason).toContain(`its version goes beside it as ${A}.flowbench-new`);
+    expect(must(p.steps.find((s) => s.path === A), 'p.steps.find((s) => s.path === A)').reason).toContain(`its version goes beside it as ${A}.flowbench-new`);
     expect(p.lock.files).toEqual([]);
     const after = apply(t, p, h);
     expect(after.files[A]).toBe('my own planner\n');
@@ -118,16 +119,16 @@ describe('once policy', () => {
     t.files[C] = 'tracker=github\n';
     const p = planDress(h, t, { set: { tracker: 'jira' } });
     expect(actions(p)).toEqual({ [C]: 'keep' });
-    expect(p.lock.files).toEqual(t.lock!.files);
+    expect(p.lock.files).toEqual(must(t.lock, 't.lock').files);
   });
   it('present, and the harness has keys it lacks → merge: those keys appended with their notes, every line of yours kept', () => {
     const h = tree({ configEnv: '# Values for ship.\n\n# The tests\ntest_command=npm test\n\n# Starts the game\ngame_command=\n\n# Lints\nlint=npm run lint\n' });
     const t = dressed(h);
     t.files[C] = '# Values for ship.\n\n# The tests\ntest_command=pnpm test\n';
     const p = planDress(h, t, { set: { lint: 'eslint .' } });
-    expect(p.steps[0]).toMatchObject({ path: C, action: 'merge', policy: 'once', reason: expect.stringContaining('game_command, lint') });
-    expect(p.steps[0]!.content).toBe('# Values for ship.\n\n# The tests\ntest_command=pnpm test\n\n# Starts the game\ngame_command=\n\n# Lints\nlint=eslint .\n');
-    expect(p.lock.files[0]).toMatchObject({ path: C, sha256: sha256Hex(p.steps[0]!.content!) });
+    expect(p.steps[0]).toMatchObject({ path: C, action: 'merge', policy: 'once', reason: expect.stringContaining('game_command, lint') as unknown });
+    expect(must(p.steps[0], 'p.steps[0]').content).toBe('# Values for ship.\n\n# The tests\ntest_command=pnpm test\n\n# Starts the game\ngame_command=\n\n# Lints\nlint=eslint .\n');
+    expect(p.lock.files[0]).toMatchObject({ path: C, sha256: sha256Hex(must(must(p.steps[0], 'p.steps[0]').content, 'p.steps[0].content')) });
   });
 });
 
@@ -137,9 +138,9 @@ describe('json-merge policy (settings.json)', () => {
   it('unions permissions (yours first), adds missing keys, never changes scalars, records additions', () => {
     const user = { model: 'sonnet', permissions: { allow: ['Read', 'Bash(npm test)'] } };
     const p = planDress(tree({ settings: ours }), repo({ [S]: JSON.stringify(user, null, 2) + '\n' }));
-    const step = p.steps.find((s) => s.path === S)!;
+    const step = must(p.steps.find((s) => s.path === S), 'p.steps.find((s) => s.path === S)');
     expect(step.action).toBe('update');
-    expect(JSON.parse(step.content!)).toEqual({
+    expect(JSON.parse(must(step.content, 'step.content'))).toEqual({
       model: 'sonnet',
       permissions: { allow: ['Read', 'Bash(npm test)', 'Bash(fb.sh *)'], deny: ['Bash(rm -rf *)'] },
       env: { FB: '1' },
@@ -159,7 +160,7 @@ describe('json-merge policy (settings.json)', () => {
   it('absent = {} → create, lock says created', () => {
     const p = planDress(tree({ settings: ours }), repo());
     expect(p.steps[0]).toMatchObject({ path: S, action: 'create' });
-    expect(JSON.parse(p.steps[0]!.content!)).toEqual(ours);
+    expect(JSON.parse(must(must(p.steps[0], 'p.steps[0]').content, 'p.steps[0].content'))).toEqual(ours);
     expect(mergeOf(p, S)).toMatchObject({ created: true });
   });
   it('not JSON → blocker', () => {
@@ -172,7 +173,7 @@ describe('json-merge policy (settings.json)', () => {
     const t = dressed(tree({ settings: ours }), { [S]: JSON.stringify(user, null, 2) + '\n' });
     const ours2 = { permissions: { allow: ['Read'], deny: ['Bash(rm -rf *)'] }, model: 'opus', env: { FB: '1' } };
     const p = planDress(tree({ version: '2.0.0', settings: ours2 }), t);
-    expect(JSON.parse(p.steps[0]!.content!).permissions.allow).toEqual(['Read']);
+    expect((JSON.parse(must(must(p.steps[0], 'p.steps[0]').content, 'p.steps[0].content')) as { permissions: { allow: unknown } }).permissions.allow).toEqual(['Read']);
     expect((mergeOf(p, S) as { added: Array<{ pointer: string }> }).added.map((a) => a.pointer)).not.toContain('/permissions/allow/-');
   });
   it('undress restores the original bytes (format too) when nothing else changed', () => {
@@ -193,11 +194,11 @@ describe('json-merge policy (settings.json)', () => {
   it('undress keeps the user’s later edits and then only reformats', () => {
     const orig = '{\n  "permissions": {\n    "allow": ["Bash(ls:*)"]\n  }\n}\n';
     const d = dressed(tree({ settings: ours }), { [S]: orig });
-    const v = JSON.parse(d.files[S]!);
+    const v = JSON.parse(must(d.files[S], 'd.files[S]')) as { permissions: { allow: string[] } };
     v.permissions.allow.push('Bash(git:*)');
     d.files[S] = JSON.stringify(v, null, 2) + '\n';
     const back = apply(d, planUndress(d), undefined, true);
-    expect(JSON.parse(back.files[S]!)).toEqual({ permissions: { allow: ['Bash(ls:*)', 'Bash(git:*)'] } });
+    expect(JSON.parse(must(back.files[S], 'back.files[S]'))).toEqual({ permissions: { allow: ['Bash(ls:*)', 'Bash(git:*)'] } });
   });
 });
 
@@ -210,7 +211,7 @@ describe('md-block policy (CLAUDE.md)', () => {
   });
   it('no markers → append after the user text', () => {
     const p = planDress(tree({ claudeMd: 'ours\n' }), repo({ 'CLAUDE.md': '# My repo\n' }));
-    expect(p.steps[0]!.content).toBe('# My repo\n\n' + block('ours\n'));
+    expect(must(p.steps[0], 'p.steps[0]').content).toBe('# My repo\n\n' + block('ours\n'));
   });
   it('markers present → replace only between them', () => {
     const cur = '# Mine\n\n' + block('old\n') + '\n## After\nkeep me\n';
@@ -262,7 +263,7 @@ describe('lines policy (.gitattributes)', () => {
     const again = planDress(h, once);
     expect(ga(again)).toMatchObject({ action: 'skip' });
     expect(planIsNoop(again, once, h)).toBe(true);
-    expect(again.lock.gitattributes).toEqual(once.lock!.gitattributes);
+    expect(again.lock.gitattributes).toEqual(must(once.lock, 'once.lock').gitattributes);
   });
 
   it('undress removes our lines, and the file when we created it', () => {
@@ -277,7 +278,7 @@ describe('lines policy (.gitattributes)', () => {
 
   it('a lock without gitattributes (older dress) reads fine and the harness adds them', () => {
     const old = dressed(tree({ managed: { [A]: v1 }, gitignore: '.work/\n' }));
-    expect(old.lock!.gitattributes).toBeUndefined();
+    expect(must(old.lock, 'old.lock').gitattributes).toBeUndefined();
     expect(planUndress(old).steps.some((s) => s.path === '.gitattributes')).toBe(false);
     const p = planDress(h, old);
     expect(ga(p)).toMatchObject({ action: 'create' });
@@ -431,7 +432,7 @@ describe('several targets', () => {
     expect(p.lock.format).toBe('flowbench.lock/v2');
     expect(p.lock.targets).toEqual(['claude', 'codex']);
     expect(Object.fromEntries(p.lock.files.map((f) => [f.path, f.owner]))).toEqual({ [A]: 'claude', '.codex/rules/flowbench.rules': 'codex', '.flowbench/agents/planner.md': 'shared' });
-    expect(p.lock.merges!.map((m) => [m.path, m.policy, m.owner])).toEqual([
+    expect(must(p.lock.merges, 'p.lock.merges').map((m) => [m.path, m.policy, m.owner])).toEqual([
       ['.claude/settings.json', 'json-merge', 'claude'],
       ['.codex/hooks.json', 'json-merge', 'codex'],
       ['AGENTS.md', 'md-block', 'shared'],
@@ -448,8 +449,8 @@ describe('several targets', () => {
     const one = apply(d, p, claudeOnly);
     expect(one.files['AGENTS.md']).toBe(user['AGENTS.md']);
     expect(one.files['.codex/hooks.json']).toBe(user['.codex/hooks.json']);
-    expect(one.lock!.targets).toEqual(['claude']);
-    expect(one.lock!.merges!.map((m) => m.path)).toEqual(['.claude/settings.json', 'CLAUDE.md']);
+    expect(must(one.lock, 'one.lock').targets).toEqual(['claude']);
+    expect(must(must(one.lock, 'one.lock').merges, 'one.lock.merges').map((m) => m.path)).toEqual(['.claude/settings.json', 'CLAUDE.md']);
     const back = apply(d, planUndress(d), undefined, true);
     expect(back.files).toEqual(user);
     expect(back.base).toEqual({});
@@ -466,8 +467,8 @@ describe('several targets', () => {
   it('reads a v1 lock (settings + claudeMd) as merges owned by Claude', () => {
     const h = tree({ settings: { permissions: { allow: ['Bash(fb.sh *)'] } }, claudeMd: 'ours\n' });
     const d = apply(repo(), planDress(h, repo()), h);
-    const m = d.lock!.merges!;
-    const v1lock = { ...d.lock!, format: 'flowbench.lock/v1' as const, settings: { path: S2, added: (m[0] as unknown as { added: [] }).added, created: true }, claudeMd: { path: 'CLAUDE.md', block: 'pad', sha256: (m[1] as unknown as { sha256: string }).sha256, created: true } };
+    const m = must(must(d.lock, 'd.lock').merges, 'd.lock.merges');
+    const v1lock = { ...must(d.lock, 'd.lock'), format: 'flowbench.lock/v1' as const, settings: { path: S2, added: (m[0] as unknown as { added: [] }).added, created: true }, claudeMd: { path: 'CLAUDE.md', block: 'pad', sha256: (m[1] as unknown as { sha256: string }).sha256, created: true } };
     delete (v1lock as { merges?: unknown }).merges;
     delete (v1lock as { targets?: unknown }).targets;
     const old = { ...d, lock: v1lock };

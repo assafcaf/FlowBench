@@ -6,6 +6,7 @@ import { delegatedPaths } from '../text/delegate.js';
 import { paramRefs } from '../text/params.js';
 import { HOOK_EVENTS, KNOWN_TOOLS, MODEL_ALIASES, MODEL_ID_RE } from './rules.js';
 import { stepAt, type Ctx } from './context.js';
+import { must } from '../fault.js';
 
 export function checkContent(ctx: Ctx): void {
   const { file } = ctx;
@@ -97,7 +98,7 @@ export function checkContent(ctx: Ctx): void {
   file.library.agents.forEach((ag, i) => {
     const at = (tail: string): DiagnosticTarget => ({ entity: { kind: 'agent', name: ag.name }, pointer: `/library/agents/${i}${tail}` });
     // the model Claude Code gets (F14 is Claude's rule; other targets map models, T2)
-    const own = ag.models?.claude;
+    const own = ag.models?.['claude'];
     const model = own ?? ag.model;
     if (ctx.targetIds.includes('claude') && model !== undefined && !MODEL_ALIASES.includes(model) && !MODEL_ID_RE.test(model)) {
       ctx.report('F14', at(own !== undefined ? '/models/claude' : '/model'), `Agent "${ag.name}" uses model "${model}"${own !== undefined ? ' on Claude Code' : ''}. Pick sonnet, opus, haiku, inherit or a claude- model id.`);
@@ -123,7 +124,7 @@ function forwardOf(g: WorkflowGraph, id: Slug): Set<Slug> {
   const seen = new Set<Slug>();
   const queue = (g.succ.get(id) ?? []).filter((c) => c.kind !== 'loop').map((c) => c.to.step);
   while (queue.length) {
-    const v = queue.shift()!;
+    const v = must(queue.shift(), 'queue.shift()');
     if (seen.has(v)) continue;
     seen.add(v);
     for (const c of g.succ.get(v) ?? []) if (c.kind !== 'loop') queue.push(c.to.step);
@@ -157,8 +158,8 @@ function checkParams(ctx: Ctx): void {
     scan(x.description, `The description of skill "${x.name}"`, { ...at, pointer: `/library/skills/${i}/description` });
     scan(x.instructions, `Skill "${x.name}"`, { ...at, pointer: `/library/skills/${i}/instructions` });
   });
-  lib.rules.forEach((x, i) => scan(x.text, `Rule "${x.name}"`, { entity: { kind: 'rule', name: x.name }, pointer: `/library/rules/${i}/text` }));
-  lib.artifacts.forEach((x, i) => scan(x.template, `The template of artifact "${x.name}"`, { entity: { kind: 'artifact', name: x.name }, pointer: `/library/artifacts/${i}/template` }));
+  lib.rules.forEach((x, i) => { scan(x.text, `Rule "${x.name}"`, { entity: { kind: 'rule', name: x.name }, pointer: `/library/rules/${i}/text` }); });
+  lib.artifacts.forEach((x, i) => { scan(x.template, `The template of artifact "${x.name}"`, { entity: { kind: 'artifact', name: x.name }, pointer: `/library/artifacts/${i}/template` }); });
   lib.scripts.forEach((x, i) => {
     const at: DiagnosticTarget = { entity: { kind: 'script', name: x.name }, pointer: `/library/scripts/${i}/body` };
     scan(x.body, `Script "${x.name}"`, at);
@@ -175,9 +176,9 @@ function checkParams(ctx: Ctx): void {
       scan(s.description, `The description of "${s.name}"`, at('/description'));
       if (s.kind === 'agent') {
         scan(s.task, `Task of "${s.name}"`, at('/task'));
-        (s.doneWhen ?? []).forEach((d, j) => scan(d.text, `A done-when of "${s.name}"`, at(`/doneWhen/${j}/text`)));
+        (s.doneWhen ?? []).forEach((d, j) => { scan(d.text, `A done-when of "${s.name}"`, at(`/doneWhen/${j}/text`)); });
       }
-      if (s.kind === 'script' || s.kind === 'check') (s.args ?? []).forEach((x, j) => scan(x, `An argument of "${s.name}"`, at(`/args/${j}`)));
+      if (s.kind === 'script' || s.kind === 'check') (s.args ?? []).forEach((x, j) => { scan(x, `An argument of "${s.name}"`, at(`/args/${j}`)); });
       if (s.kind === 'gate') scan(s.question, `The question of "${s.name}"`, at('/question'));
       if (s.kind === 'end') scan(s.deliver, `What "${s.name}" delivers`, at('/deliver'));
     }

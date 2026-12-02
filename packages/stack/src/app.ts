@@ -1,0 +1,221 @@
+/**
+ * FlowBench on one machine, in one call (docs/cutover-spec.md §1): the Registry, the engine and the
+ * Gateway in this process, and the web app's dev server beside them, its door signed in as one
+ * person. For a person trying FlowBench, and for the UI tests (tests/ui), which drive it like a
+ * person. Wiring only: every rule it relies on is proven where it lives.
+ *
+ * What it makes itself, in the data folders it is given: the engine's service token (shared with
+ * the Gateway) and one person's access token for the web door (APP2). Nothing is kept in a
+ * browser; closing it stops the web server, then the Gateway, the engine and the Registry (APP3).
+ */
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { delimiter, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { acpRunner, findProgram } from '@flowbench/agent-acp';
+import { checkRuntime } from '@flowbench/contracts';
+import { findPython } from '@flowbench/engine-node';
+import { engineConfig, startEngine, type RunningEngine } from '@flowbench/engine-server';
+import { gatewayConfig, startGateway, type RunningGateway } from '@flowbench/gateway';
+import { openRegistry, type Definitions } from '@flowbench/registry';
+import { readRepos } from './start.js';
+import { registryPlans } from './plans.js';
+
+export type Env = Readonly<Record<string, string | undefined>>;
+
+export interface AppDeps {
+  /** The compiler the Registry judges versions with (`definitionsOf(compiler)` from @flowbench/compiler). */
+  definitions: Definitions;
+  /** Where the web app's package is; default this repository's apps/web. */
+  webDir?: string;
+  /** Lines the services log, and failures; default stderr. */
+  report?: (what: string, error?: unknown) => void;
+  /** How long to wait for the web server to answer; default 60 s. */
+  webWaitMs?: number;
+}
+
+export interface RunningApp {
+  urls: { web: string; gateway: string; engine: string };
+  /** The person the web door is signed in as. */
+  person: string;
+  close(): Promise<void>;
+}
+
+/** APP1: the variables startApp reads itself; the rest are the services' own. */
+const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
+const WEB_WAIT_MS = 60_000;
+/** This repository: packages/stack/src → its root. */
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
+
+const secret = (): string => randomBytes(32).toString('base64url');
+
+/** A secret kept in `file` (0600): read when it is there, else made once. */
+async function secretFile(file: string, make: () => string): Promise<string> {
+  try {
+    return (await readFile(file, 'utf8')).trim();
+  } catch {
+    const s = make();
+    await writeFile(file, `${s}\n`, { mode: 0o600, flag: 'wx' });
+    return s;
+  }
+}
+
+/** A free TCP port on 127.0.0.1 (the web server's when FLOWBENCH_WEB_PORT is 0). */
+const freePort = (): Promise<number> =>
+  new Promise((ok, no) => {
+    const s = createServer();
+    s.once('error', no);
+    s.listen(0, '127.0.0.1', () => {
+      const a = s.address();
+      const port = typeof a === 'object' && a !== null ? a.port : 0;
+      s.close(() => {
+        ok(port);
+      });
+    });
+  });
+
+async function answers(url: string, until: number): Promise<void> {
+  for (let i = 0; Date.now() < until && i < 10_000; i++) {
+    try {
+      if ((await fetch(url, { signal: AbortSignal.timeout(2000) })).ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`The web app did not answer at ${url} in time.`);
+}
+
+const stopChild = (c: ChildProcess): Promise<void> =>
+  new Promise((r) => {
+    if (c.exitCode !== null || c.signalCode !== null) {
+      r();
+      return;
+    }
+    c.once('exit', () => {
+      r();
+    });
+    c.kill('SIGTERM');
+  });
+
+/** The default report: one line on stderr. */
+export function toStderr(what: string, error?: unknown): void {
+  const why = error === undefined ? '' : `: ${error instanceof Error ? error.message : JSON.stringify(error)}`;
+  process.stderr.write(`${what}${why}\n`);
+}
+
+/** APP3: stops what started, last first; one that fails is reported and the rest still stop. */
+export async function closeInOrder(closers: Array<() => Promise<void>>, report: (what: string, error?: unknown) => void): Promise<void> {
+  for (const c of closers.splice(0).reverse()) {
+    try {
+      await c();
+    } catch (e) {
+      report('stopping', e);
+    }
+  }
+}
+
+/** Starts FlowBench here; refuses, naming the variable, when the environment cannot run it. */
+export async function startApp(env: Env, deps: AppDeps): Promise<RunningApp> {
+  const report = deps.report ?? toStderr;
+  const runtime = checkRuntime(process.versions.node);
+  if (!runtime.ok) throw new Error(runtime.error.message);
+  for (const name of REQUIRED) if (env[name] === undefined || env[name] === '') throw new Error(`Set ${name}.`);
+  const repos = readRepos(env['FLOWBENCH_ENGINE_REPOS']);
+  const person = env['FLOWBENCH_PERSON'] ?? 'me';
+  const gatewayDir = String(env['FLOWBENCH_GATEWAY_DATA_DIR']);
+  await mkdir(gatewayDir, { recursive: true });
+  await mkdir(String(env['FLOWBENCH_ENGINE_DATA_DIR']), { recursive: true });
+  await mkdir(String(env['FLOWBENCH_REGISTRY_DATA_DIR']), { recursive: true });
+  // APP2: the engine's service token, which the Gateway presents, kept beside the Gateway's data
+  const engineTokenFile = join(gatewayDir, 'engine.token');
+  const engineToken = await secretFile(engineTokenFile, secret);
+
+  const now = (): string => new Date().toISOString();
+  const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions: deps.definitions, now, newId: randomUUID, onError: (e) => { report('registry', e); }, version: '0.1.0' });
+  if (!opened.ok) throw new Error(opened.error.message);
+  const registry = opened.value;
+
+  const closers: Array<() => Promise<void>> = [
+    () => {
+      registry.store.close();
+      return Promise.resolve();
+    },
+  ];
+  const closeAll = (): Promise<void> => closeInOrder(closers, report);
+  try {
+    const ec = engineConfig({ ...env, FLOWBENCH_ENGINE_PORT: env['FLOWBENCH_ENGINE_PORT'] ?? '0', FLOWBENCH_ENGINE_TOKEN_FILE: engineTokenFile }, process.pid, randomBytes(4).toString('hex'), process.platform);
+    if (!ec.ok) throw new Error(ec.error.message);
+    const cfg = ec.value;
+    const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
+      acpRunner({ agent: cfg.agent, servers: cfg.servers, secretsOf, env: process.env, installed: async () => (await findProgram(cfg.agent.command, process.env, process.platform)) !== undefined });
+    const every = (ms: number, f: () => void): (() => void) => {
+      const t = setInterval(f, ms);
+      t.unref();
+      return () => {
+        clearInterval(t);
+      };
+    };
+    const engine: RunningEngine = await startEngine(cfg, {
+      runner: (calls) => make((id) => calls.of(id)).run,
+      runnerReady: () => make(() => new Map()).ready(),
+      token: engineToken,
+      tools: { platform: process.platform, bash: cfg.bash, python: cfg.python ?? findPython() },
+      clock: { ms: () => Date.now(), iso: now },
+      every,
+      posix: process.platform !== 'win32',
+      report,
+    });
+    closers.push(() => engine.close());
+
+    const gc = gatewayConfig({ ...env, FLOWBENCH_GATEWAY_PORT: env['FLOWBENCH_GATEWAY_PORT'] ?? '0', FLOWBENCH_GATEWAY_ENGINE_URL: engine.url, FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: engineTokenFile });
+    if (!gc.ok) throw new Error(gc.error.message);
+    const gateway: RunningGateway = await startGateway(gc.value, {
+      engineToken,
+      plans: registryPlans({ registry: registry.registry, newId: randomUUID, now }),
+      now: () => Date.now(),
+      secret,
+      uuid: randomUUID,
+      every,
+      report,
+    });
+    closers.push(() => gateway.close());
+
+    // APP2: one person's access token for the web door, issued afresh each start
+    const webTokenFile = join(gatewayDir, 'web.token');
+    const webToken = `fbt_${secret()}`;
+    gateway.store.issue(person, webToken, Date.now());
+    await writeFile(webTokenFile, `${webToken}\n`, { mode: 0o600 });
+
+    const asked = Number(env['FLOWBENCH_WEB_PORT'] ?? '5173');
+    const port = asked === 0 ? await freePort() : asked;
+    const webDir = deps.webDir ?? join(ROOT, 'apps', 'web');
+    const vite = join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'vite.cmd' : 'vite');
+    const web = spawn(vite, ['--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
+      cwd: webDir,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: {
+        ...process.env,
+        ...env,
+        FLOWBENCH_GATEWAY_URL: gateway.url,
+        FLOWBENCH_WEB_TOKEN_FILE: webTokenFile,
+        FLOWBENCH_ENGINE_REPOS: JSON.stringify(repos),
+        FLOWBENCH_READ_DIRS: Object.values(repos).join(delimiter),
+      },
+    });
+    web.on('error', (e) => {
+      report('web: the dev server could not start', e);
+    });
+    closers.push(() => stopChild(web));
+    const url = `http://127.0.0.1:${String(port)}`;
+    await answers(url, Date.now() + (deps.webWaitMs ?? WEB_WAIT_MS));
+
+    return { urls: { web: url, gateway: gateway.url, engine: engine.url }, person, close: closeAll };
+  } catch (e) {
+    await closeAll();
+    throw e;
+  }
+}

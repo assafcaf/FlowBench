@@ -1,0 +1,91 @@
+import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { closeInOrder, startApp, toStderr } from '../src/app.js';
+
+const TMP = mkdtempSync(join(tmpdir(), 'fb-app-'));
+afterAll(() => {
+  rmSync(TMP, { recursive: true, force: true });
+});
+const MOCK = fileURLToPath(new URL('../../testkit/src/acp/mock-agent.mjs', import.meta.url));
+const plan = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/dogfood/mini.runplan.json', import.meta.url)), 'utf8')) as unknown;
+const definitions = { compiler: 'test (golden mini plan)', compile: () => Promise.resolve({ runnable: true, plan, harness: `sha256:${'1'.repeat(64)}` }) };
+
+const envOf = (name: string): Record<string, string> => ({
+  FLOWBENCH_ENGINE_DATA_DIR: join(TMP, name, 'engine'),
+  FLOWBENCH_GATEWAY_DATA_DIR: join(TMP, name, 'gateway'),
+  FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, name, 'registry'),
+  FLOWBENCH_ENGINE_REPOS: JSON.stringify({ shop: TMP }),
+  FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath, args: [MOCK], env: {} }),
+  FLOWBENCH_WEB_PORT: '0',
+  FLOWBENCH_CLAUDE: 'off',
+});
+
+describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
+  it('APP1–3: starts the Registry, engine, Gateway and web app; the web door is signed in as the person; close stops them all', async () => {
+    const lines: string[] = [];
+    const app = await startApp(envOf('one'), { definitions, report: (w) => lines.push(w) });
+    try {
+      expect(app.person).toBe('me');
+      const me = await fetch(`${app.urls.web}/__flowbench/gateway/v1/me`, { headers: { 'flowbench-client': 'web' } });
+      expect(me.status).toBe(200);
+      expect(await me.json()).toMatchObject({ person: 'me' });
+      // the Gateway is ready: its store, the engine (with its agent program) and the Registry
+      const ready = await fetch(`${app.urls.gateway}/readyz`);
+      expect(await ready.json()).toMatchObject({ ready: true });
+      // the tokens are files only their owner reads
+      expect(statSync(join(TMP, 'one', 'gateway', 'engine.token')).mode & 0o077).toBe(0);
+      expect(statSync(join(TMP, 'one', 'gateway', 'web.token')).mode & 0o077).toBe(0);
+    } finally {
+      await app.close();
+    }
+    await expect(fetch(`${app.urls.gateway}/livez`)).rejects.toThrow();
+    await expect(fetch(app.urls.web)).rejects.toThrow();
+    // a second start keeps the engine's token and works again
+    const again = await startApp(envOf('one'), { definitions, report: () => undefined });
+    await again.close();
+  });
+
+  it('APP1: refuses an environment it cannot run, naming the variable, and leaves nothing running', async () => {
+    const env = envOf('two');
+    await expect(startApp({ ...env, FLOWBENCH_ENGINE_AGENT: '' }, { definitions })).rejects.toThrow('Set FLOWBENCH_ENGINE_AGENT.');
+    await expect(startApp({ ...env, FLOWBENCH_ENGINE_AGENT: '{' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_ENGINE_AGENT/);
+    await expect(startApp({ ...env, FLOWBENCH_GATEWAY_SESSION_MS: '1' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_GATEWAY_SESSION_MS/);
+    await expect(startApp({ ...env, FLOWBENCH_REGISTRY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_REGISTRY_DATA_DIR/);
+    await expect(startApp(env, { definitions, webDir: join(TMP, 'no-web'), webWaitMs: 500, report: () => undefined })).rejects.toThrow(/did not answer/);
+  });
+
+  it('APP3: one service that fails to stop is reported, and the others still stop; reports go to stderr by default', async () => {
+    const order: string[] = [];
+    const seen: string[] = [];
+    await closeInOrder(
+      [
+        () => {
+          order.push('registry');
+          return Promise.resolve();
+        },
+        () => Promise.reject(new Error('stuck')),
+        () => {
+          order.push('web');
+          return Promise.resolve();
+        },
+      ],
+      (w, e) => seen.push(`${w}: ${e instanceof Error ? e.message : ''}`),
+    );
+    expect(order).toEqual(['web', 'registry']);
+    expect(seen).toEqual(['stopping: stuck']);
+    const write = process.stderr.write.bind(process.stderr);
+    const out: string[] = [];
+    process.stderr.write = ((s: string) => out.push(s) > 0);
+    try {
+      toStderr('a');
+      toStderr('b', new Error('c'));
+      toStderr('d', { e: 1 });
+    } finally {
+      process.stderr.write = write;
+    }
+    expect(out).toEqual(['a\n', 'b: c\n', 'd: {"e":1}\n']);
+  });
+});

@@ -17,8 +17,13 @@
     "coverage": "vitest run --coverage"
   },
   "dependencies": {
+    "@flowbench/agent-acp": "0.1.0",
     "@flowbench/contracts": "0.1.0",
-    "@flowbench/gateway-client": "0.1.0"
+    "@flowbench/engine-node": "0.1.0",
+    "@flowbench/engine-server": "0.1.0",
+    "@flowbench/gateway": "0.1.0",
+    "@flowbench/gateway-client": "0.1.0",
+    "@flowbench/registry": "0.1.0"
   },
   "engines": {
     "node": ">=24.11.0"

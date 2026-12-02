@@ -303,14 +303,23 @@
       "role": "FlowBench on one machine: the same-origin door the web app reaches the Gateway through (it holds the session, the browser holds nothing), and the command that starts the engine, the Gateway and the Registry together. Wiring only.",
       "src": {
         "packages": [
+          "@flowbench/agent-acp",
           "@flowbench/contracts",
-          "@flowbench/gateway-client"
+          "@flowbench/engine-node",
+          "@flowbench/engine-server",
+          "@flowbench/gateway",
+          "@flowbench/gateway-client",
+          "@flowbench/registry"
         ],
         "builtins": [
           "node:child_process",
+          "node:crypto",
           "node:events",
           "node:fs/promises",
-          "node:http"
+          "node:http",
+          "node:net",
+          "node:path",
+          "node:url"
         ]
       },
       "tooling": {
@@ -318,8 +327,14 @@
           "vitest"
         ],
         "builtins": [
+          "node:child_process",
+          "node:crypto",
+          "node:fs",
           "node:http",
-          "node:net"
+          "node:net",
+          "node:os",
+          "node:path",
+          "node:url"
         ]
       }
     },

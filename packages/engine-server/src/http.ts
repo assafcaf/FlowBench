@@ -3,7 +3,6 @@
  * Every request is proven at the door: its token, its contract, its size, its body, its query.
  * Nothing in here decides anything about a run: that is the host's and the engine's.
  */
-import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   CONTRACT_HEADER,
@@ -16,6 +15,7 @@ import {
   HTTP_STATUS,
   Hello,
   RunId,
+  RunLookup,
   RunPageQuery,
   StreamFrom,
   check,
@@ -24,8 +24,8 @@ import {
   readiness,
   welcome,
   type Probe,
-  type ServiceError,
 } from '@flowbench/contracts';
+import { ANSWERED, bearer, digest, error, header, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import type { CommandResult, Idempotent } from './commands.js';
 import type { RunHost } from './host.js';
 import type { StreamHub } from './stream.js';
@@ -42,12 +42,6 @@ export interface ApiOptions {
   probes: () => Promise<Probe[]>;
   report: (what: string, error: unknown) => void;
 }
-
-const digest = (s: string): Buffer => createHash('sha256').update(s).digest();
-
-/** What every path of `handle` gives back: proof that it answered, so no request is left hanging (the type checks every branch). */
-const ANSWERED = Symbol('answered');
-type Answered = typeof ANSWERED;
 
 /** The request handler for `http.createServer`. */
 export function engineApi(o: ApiOptions): (req: IncomingMessage, res: ServerResponse) => void {
@@ -76,9 +70,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   }
 
   // the token: compared in constant time over its digest, so neither its value nor its length leaks
-  const auth = req.headers.authorization ?? '';
-  const given = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : '';
-  if (!timingSafeEqual(digest(given), want)) return send(res, 401, { code: 'refused', message: 'Sign in: this engine answers only the Gateway.', retryable: false });
+  if (!sameSecret(bearer(req), want)) return send(res, 401, { code: 'refused', message: 'Sign in: this engine answers only the Gateway.', retryable: false });
 
   // the contract: the same major, at the same or an older minor
   const contract = header(req, CONTRACT_HEADER);
@@ -88,7 +80,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   if (path === '/v1/hello') {
     if (method !== 'POST') return wrongMethod(res, 'POST');
-    const body = await readBody(req, res);
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
     if (body === ANSWERED) return body;
     const h = check(Hello, body.json);
     if (!h.ok) return error(res, h.error);
@@ -98,7 +90,7 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   if (path === '/v1/commands') {
     if (method !== 'POST') return wrongMethod(res, 'POST');
-    const body = await readBody(req, res);
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
     if (body === ANSWERED) return body;
     const c = check(CommandRequest, body.json);
     if (!c.ok) return error(res, c.error);
@@ -111,6 +103,15 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     const q = check(RunPageQuery, query(url));
     if (!q.ok) return error(res, q.error);
     return send(res, 200, await o.host.list(q.value.after ?? '', q.value.limit));
+  }
+
+  if (path === '/v1/runs/lookup') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const l = check(RunLookup, body.json);
+    if (!l.ok) return error(res, l.error);
+    return send(res, 200, { runs: await o.host.lookup(l.value.runs) });
   }
 
   const m = /^\/v1\/runs\/(?<id>[^/]+)\/(?<what>events|stream)$/.exec(path);
@@ -143,55 +144,3 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
 
   return error(res, fail('not_found', `There is nothing at ${method} ${path}.`).error);
 }
-
-function header(req: IncomingMessage, name: string): string | undefined {
-  const v = req.headers[name];
-  return typeof v === 'string' ? v : undefined;
-}
-
-function query(url: URL): Record<string, string> {
-  return Object.fromEntries(url.searchParams);
-}
-
-/** The JSON body, at most `bodyBytes` (P4); or the proof that a bad one was answered. */
-async function readBody(req: IncomingMessage, res: ServerResponse): Promise<{ json: unknown } | Answered> {
-  const declared = Number(req.headers['content-length'] ?? '0');
-  if (declared > ENGINE_API_LIMITS.bodyBytes) {
-    req.resume();
-    return tooLarge(res);
-  }
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req) {
-    const b = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
-    size += b.length;
-    if (size > ENGINE_API_LIMITS.bodyBytes) return tooLarge(res);
-    chunks.push(b);
-  }
-  try {
-    return { json: JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown };
-  } catch {
-    return error(res, fail('invalid', 'The body is not JSON.').error);
-  }
-}
-
-function tooLarge(res: ServerResponse): Answered {
-  return send(res, 413, { code: 'invalid', message: `The body is larger than ${String(ENGINE_API_LIMITS.bodyBytes)} bytes.`, retryable: false });
-}
-
-function wrongMethod(res: ServerResponse, allow: string): Answered {
-  res.setHeader('allow', allow);
-  return send(res, 405, { code: 'invalid', message: `Use ${allow} here.`, retryable: false });
-}
-
-function error(res: ServerResponse, e: ServiceError): Answered {
-  return send(res, HTTP_STATUS[e.code], e);
-}
-
-function send(res: ServerResponse, status: number, body: unknown): Answered {
-  const text = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store' });
-  res.end(text);
-  return ANSWERED;
-}
-

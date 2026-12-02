@@ -131,6 +131,23 @@ describe('the engine over HTTP', () => {
     }
   });
 
+  it('looks up the runs it is asked about, leaving out a run with no log (the Gateway\'s view of a person\'s runs)', async () => {
+    const e = await engine();
+    try {
+      await e.send(command('start', 'run1', startBody(e.clone.base)));
+      await settled(e, 'run1');
+      const post = (body: unknown) => fetch(`${e.url}/v1/runs/lookup`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: JSON.stringify(body) });
+      const r = await post({ runs: ['nobody', 'run1'] });
+      expect(await r.json()).toMatchObject({ runs: [{ runId: 'run1', status: 'ended', project: 'p1' }] });
+      expect((await post({ runs: [] })).status).toBe(400);
+      expect((await e.get('/v1/runs/lookup')).status).toBe(405);
+      const bad = await fetch(`${e.url}/v1/runs/lookup`, { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT }, body: '{' });
+      expect(bad.status).toBe(400);
+    } finally {
+      await e.close();
+    }
+  });
+
   it('bounds every page: a limit over the bound is refused, never clamped (ES9), and pages go on with next', async () => {
     const e = await engine();
     try {

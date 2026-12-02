@@ -102,6 +102,9 @@ export interface ServiceError {
   details?: Record<string, unknown>;
 }
 
+/** A `ServiceError` as it travels, for a client to prove what a service answered (R4). */
+export const ServiceErrorSchema = z.strictObject({ code: z.enum(ERROR_CODES), message: z.string().min(1), retryable: z.boolean(), details: z.record(z.string(), z.unknown()).optional() });
+
 export type Result<T> = { ok: true; value: T } | { ok: false; error: ServiceError };
 
 export const ok = <T>(value: T): Result<T> => ({ ok: true, value });

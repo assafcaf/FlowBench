@@ -1,0 +1,53 @@
+# Failure modes: the Gateway
+
+Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs/engine-service-spec.md` §6). For each input the Gateway takes, what happens when it is missing, malformed, duplicated, late or out of order; then its failure model.
+
+## Inputs
+
+### Sign-in and sessions
+
+| Case | What happens | Proven by |
+|---|---|---|
+| No session, an unknown one, an ended one | 401 `refused`: "Sign in…". | `identity.test.ts` |
+| A token it did not issue, or a revoked one | 401 `refused`, saying to ask for a new one. Revoking ends the person's sessions. | `identity.test.ts` › "refuses a token it did not issue…" |
+| Malformed sign-in body | 400 `invalid`. | `identity.test.ts` |
+
+### Starting a run
+
+| Case | What happens | Proven by |
+|---|---|---|
+| No idempotency key, or one with spaces | 400 `invalid`, saying how to send one. | `runs.test.ts` |
+| Malformed body (a field missing, a plan sent) | 400 `invalid`: the request names a version, never a plan (strict schema). | `runs.test.ts` |
+| A version the Registry lacks, or one that does not compile | The Registry's refusal; nothing reaches the engine or the person's runs. | `runs.test.ts` › "a version the Registry refuses…" |
+| Duplicated (same key, same request) | The same run and answer; two at once too. | `runs.test.ts` › "keys are scoped by person…" |
+| Same key, another request | 409 `conflict`. | the same |
+| Restarting or continuing someone else's run | 404, as a run that does not exist. | `runs.test.ts` › "another person's run…" |
+| The engine refuses it (no clone of the repository, a bad place) | The engine's refusal; the run lists with no engine record (GA9). | `runs.test.ts` › "a start the engine refuses…" |
+
+### Commands, events, streams
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Another person's run, or none | 404, the same words either way (GA8). | `runs.test.ts` |
+| `start` sent as a command | 400 `invalid`: start is its own request. | `runs.test.ts` |
+| The engine refuses the command | Its refusal, as it gave it. | `runs.test.ts` |
+| A bad `Last-Event-ID` or `after` | 400 `invalid`. | `stream.test.ts`, `runs.test.ts` |
+
+### The engine's answers
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Not JSON, or not engine-api/1.0's shape | `unavailable`, naming the engine and what broke. | `http.test.ts` › "names an engine that answers outside engine-api…" |
+| It refuses the Gateway's token | `unavailable`: the two were given different token files. | the same |
+| It does not answer | `unavailable`, naming its URL; `/readyz` reports `engine` not ready. | `http.test.ts` › "starts while the engine is down…" |
+| Another major at startup | The Gateway refuses to start. | the same |
+
+## Failure model
+
+| Failure | What happens | Status |
+|---|---|---|
+| **Gateway crash** | Its database (WAL, `synchronous = FULL`) keeps tokens, sessions and run owners. A start retried with its key after the crash names the same run; the engine answers it once (ES7). | Built |
+| **Engine down or restarting** | Requests that need it are `unavailable` (retryable); sign-in and `/v1/me` still work; streams end, and the client resumes with `Last-Event-ID`. | Built |
+| **Registry down** | Starts are refused with its answer; everything else works. `/readyz` reports `registry`. | Built (through the `Plans` port) |
+| **Two Gateways on one database** | Not supported: one Gateway per data folder. SQLite serialises their writes, so nothing is lost, but there is no lease. | Open: a server deployment uses a shared database (Postgres) behind the same store. |
+| **Stolen database** | Holds only digests of 256-bit secrets (GA7): no one can sign in with it. | Built |

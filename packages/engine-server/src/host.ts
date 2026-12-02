@@ -9,7 +9,7 @@
  */
 import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type Result, type RunSummary } from '@flowbench/contracts';
 import { EngineFault, Run, type Workers } from '@flowbench/engine';
-import { LeaseLost, type SqliteLogStore } from '@flowbench/engine-node';
+import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
 
@@ -256,16 +256,22 @@ export class RunHost {
   /** Runs by id after `after`, from the store (whoever holds them), with their status. */
   async list(after: string, limit: number): Promise<{ runs: RunSummary[]; next?: string }> {
     const heads = await this.o.store.heads(after, limit + 1);
-    const runs: RunSummary[] = [];
-    for (const h of heads.slice(0, limit)) {
-      const first = checkEvent(h.first);
-      if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
-      const held = this.runs.get(h.run);
-      const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : 'running';
-      runs.push({ runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at });
-    }
+    const runs = heads.slice(0, limit).map((h) => this.summary(h));
     const last = runs.at(-1);
     return heads.length > limit && last !== undefined ? { runs, next: last.runId } : { runs };
+  }
+
+  /** The runs named that have a log, by id (a run never started is left out). */
+  async lookup(runIds: readonly string[]): Promise<RunSummary[]> {
+    return (await this.o.store.headsOf(runIds)).map((h) => this.summary(h));
+  }
+
+  private summary(h: RunHead): RunSummary {
+    const first = checkEvent(h.first);
+    if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
+    const held = this.runs.get(h.run);
+    const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : 'running';
+    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at };
   }
 
   /** The run's events after `after`, at most `limit`, as stored. */

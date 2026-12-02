@@ -1,6 +1,6 @@
 # Assumptions register
 
-This page lists every choice the code makes that neither the workflow nor a contract decides. Each one has a reason and an owner who approves it, as rule R10 of the engineering standard requires. It covers the engine (`packages/engine`, rows E and B), its workers on one machine (`packages/engine-node`, rows W) the engine process (`packages/engine-server`, rows P) and its agent runner (`packages/agent-acp`, rows AC).
+This page lists every choice the code makes that neither the workflow nor a contract decides. Each one has a reason and an owner who approves it, as rule R10 of the engineering standard requires. It covers the engine (`packages/engine`, rows E and B), its workers on one machine (`packages/engine-node`, rows W) the engine process (`packages/engine-server`, rows P), its agent runner (`packages/agent-acp`, rows AC) and the Gateway (`packages/gateway`, rows GA).
 
 **Status:**
 - **Proposed** is waiting for assaf.
@@ -134,6 +134,21 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | AC5 | The agent inherits the engine's environment, plus the variables `FLOWBENCH_ENGINE_AGENT` adds. | It needs the machine's sign-in (`HOME`, its own config) to run at all. The engine keeps no secret in its environment (ADR-0020), so none leaks this way. | Proposed |
 | AC6 | Every permission the agent asks goes to the person; the runner answers none itself. | The engine never judges the workflow's work (assaf, 2026-12-02); what the harness allows on its own is the harness's own settings. | Proposed |
 | AC7 | A turn's own secret params are filled in the text it is sent; any other `{param:…}` stays as the workflow wrote it. | The run plan declares which params are secret and which secret holds each (F22); the engine fills only those. | Proposed |
+
+## The Gateway (`packages/gateway`)
+
+| # | What the Gateway does | Why | Status |
+|---|---|---|---|
+| GA1 | Listens on `127.0.0.1:7430` unless told otherwise. | The Gateway is the one door people use; on a server it is put behind TLS by whoever deploys it. | Proposed |
+| GA2 | A session lasts **12 hours**, then the person signs in again. | A working day. Shorter costs a sign-in mid-task; longer leaves a lost laptop signed in overnight. | Proposed |
+| GA3 | Ended sessions are forgotten **every hour**; an ended one is refused at once regardless. | The sweep only keeps the table small. | Proposed |
+| GA4 | A request body is at most **1 MiB**, as the engine's. | A start carries a version reference, never a plan, so its body is small. | Proposed |
+| GA5 | A page of runs holds at most **100**, 50 when none is named. | One engine lookup per page; a person scrolls their runs, they do not read thousands at once. | Proposed |
+| GA6 | A client's idempotency key is at most **128** printable characters. | With the person (at most 64) and `:` in front it fits the engine's 200. | Proposed |
+| GA7 | Access tokens and session ids are 256 random bits, kept as plain SHA-256, and there is no limit on sign-in attempts. | 256 random bits cannot be guessed, online or from a stolen database, so a slow hash or a rate limit buys nothing. A token is `fbt_…`, so secret scanners can find a leaked one. | Proposed |
+| GA8 | No one shares a run yet: a run is its starter's alone, and another's run answers as one that does not exist. | There are no projects with members yet to share by (handoff GA1); answering alike teaches nothing to someone guessing ids. | Proposed |
+| GA9 | A start is recorded as the person's before the engine answers, so a start the engine refused still lists, with no engine record. | The same key must name the same run on a retry; forgetting it would let a retry start a second run. | Proposed |
+| GA10 | People are names (`assaf`), created by issuing them a token; there is no other list of people. | Enough for one team on one Gateway; single sign-on (OIDC) replaces it later without changing the engine (ADR-0021). | Proposed |
 
 ## The service runtime contract (`packages/contracts/src/service.ts`)
 

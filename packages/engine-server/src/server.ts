@@ -8,9 +8,9 @@
  * close stores.
  */
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { fail, ok, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
+import { urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, makeRunPlace, nodeWorkers, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
@@ -141,10 +141,4 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
         store.close();
       })()),
   };
-}
-
-/** Where a server listens, as a URL; a server bound to a pipe or not listening has none. */
-export function urlOf(address: AddressInfo | string | null): string {
-  if (address === null || typeof address === 'string') throw new Error('The engine is not listening on a TCP port.');
-  return `http://${address.family === 'IPv6' ? `[${address.address}]` : address.address}:${String(address.port)}`;
 }

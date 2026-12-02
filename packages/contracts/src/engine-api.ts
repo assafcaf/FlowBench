@@ -88,6 +88,12 @@ export const RunPageQuery = z.strictObject({ after: RunId.optional(), limit });
 export const RunPage = z.strictObject({ runs: z.array(RunSummary).max(ENGINE_API_LIMITS.page), next: RunId.optional() });
 export type RunPage = z.infer<typeof RunPage>;
 
+/** `POST /v1/runs/lookup`: the summaries of the runs named (the Gateway's view of a person's own runs). A run with no log is left out. */
+export const RunLookup = z.strictObject({ runs: z.array(RunId).min(1).max(ENGINE_API_LIMITS.page) });
+export type RunLookup = z.infer<typeof RunLookup>;
+export const RunLookupAnswer = z.strictObject({ runs: z.array(RunSummary).max(ENGINE_API_LIMITS.page) });
+export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
+
 /** `GET /v1/runs/<id>/events`: events with seq above `after`, at most `limit`. */
 export const EventPageQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit });
 export type EventPageQuery = z.infer<typeof EventPageQuery>;

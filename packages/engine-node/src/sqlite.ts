@@ -224,6 +224,25 @@ export class SqliteLogStore implements LogStore {
     );
   }
 
+  /** The head of each of `runIds` that has a log, by id; a run with no log is left out. */
+  headsOf(runIds: readonly string[]): Promise<RunHead[]> {
+    return settle(() =>
+      runIds.length === 0
+        ? []
+        : this.db
+            .prepare(
+              `SELECT f.run AS run, f.body AS first, l.type AS lastType, l.seq AS seq
+                 FROM events f JOIN events l ON l.run = f.run AND l.seq = (SELECT MAX(seq) FROM events WHERE run = f.run)
+                WHERE f.seq = 1 AND f.run IN (${runIds.map(() => '?').join(', ')}) ORDER BY f.run`,
+            )
+            .all(...runIds)
+            .map((row) => {
+              const h = proven(HeadRow, row, 'a run head');
+              return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, seq: h.seq };
+            }),
+    );
+  }
+
   /** Runs that have not ended or faulted: the ones some engine must hold. */
   unfinished(): Promise<string[]> {
     return settle(() =>

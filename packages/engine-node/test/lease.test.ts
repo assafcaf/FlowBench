@@ -93,6 +93,12 @@ describe('run leases (ES11, ES12)', () => {
     ]);
     expect(heads[0]?.first).toEqual(ev(1));
     expect((await a.heads('r2', 10)).map((h) => h.run)).toEqual(['r3']);
+    // the heads of named runs: those with a log, by id; none named, none read
+    expect((await a.headsOf(['r3', 'r9', 'r1'])).map((h) => [h.run, h.seq])).toEqual([
+      ['r1', 3],
+      ['r3', 1],
+    ]);
+    expect(await a.headsOf([])).toEqual([]);
     a.close();
   });
 

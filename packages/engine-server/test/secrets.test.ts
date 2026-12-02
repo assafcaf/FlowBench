@@ -1,7 +1,8 @@
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SECRET_MAX_BYTES, readSecretFile, redact, redactDeep, secretsIn } from '../src/index.js';
+import { SECRET_MAX_BYTES } from '@flowbench/service-node';
+import { redact, redactDeep, secretsIn } from '../src/index.js';
 import { tmp } from './support.js';
 
 const posix = process.platform !== 'win32';
@@ -35,21 +36,6 @@ describe('secrets as files (ES18)', () => {
       symlinkSync(secret(d, 'real', 'v'), join(d, 'link'));
       await expect(s.read('link')).rejects.toThrow(/not a regular file/);
     }
-  });
-
-  it.runIf(posix)('refuses a secret others can read, saying how to fix it, never what it holds', async () => {
-    const d = tmp();
-    const p = secret(d, 'open', 'hunter2', 0o644);
-    const err = readSecretFile(p, true);
-    await expect(err).rejects.toThrow(`chmod 600 ${p}`);
-    await expect(err).rejects.not.toThrow(/hunter2/);
-    expect(await readSecretFile(p, false)).toBe('hunter2');
-  });
-
-  it('names a file it cannot read for another reason', async () => {
-    const d = tmp();
-    secret(d, 'f', 'v');
-    await expect(readSecretFile(join(d, 'f', 'under'), posix)).rejects.toThrow(posix ? /cannot be read \(ENOTDIR\)/ : /does not exist/);
   });
 
   it('replaces every value read, the longest first, in text and in any JSON value', () => {

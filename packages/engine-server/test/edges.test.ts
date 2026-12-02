@@ -1,6 +1,5 @@
 import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, checkEvent, type EngineEvent } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { urlOf } from '../src/index.js';
 import { TOKEN, clone, command, engine, reported, settled, startBody, tmp } from './support.js';
 
 const auth = { authorization: `Bearer ${TOKEN}`, 'flowbench-contract': ENGINE_API_CONTRACT };
@@ -94,12 +93,5 @@ describe('the engine at its edges', () => {
     } finally {
       await b.close();
     }
-  });
-
-  it('names where it listens, and refuses an address that is not TCP', () => {
-    expect(urlOf({ address: '::1', family: 'IPv6', port: 1 })).toBe('http://[::1]:1');
-    expect(urlOf({ address: '127.0.0.1', family: 'IPv4', port: 2 })).toBe('http://127.0.0.1:2');
-    expect(() => urlOf('/tmp/pipe')).toThrow('not listening on a TCP port');
-    expect(() => urlOf(null)).toThrow('not listening on a TCP port');
   });
 });

@@ -1,6 +1,6 @@
 # The engine service (`engine-api/1`) and the Gateway (`gateway/1`)
 
-The engine core (`docs/engine-spec.md`) runs one run in memory against a `LogStore` and `Workers`. This page specifies the **process** that hosts it (`packages/engine-server`) and the **Gateway** in front of it (`packages/gateway`). Rules are numbered `ES…` (engine service) and `GW…` (Gateway); each names the test that proves it (rule R9, D1), as `file` › "test name". A rule marked **Open** is not built yet and names the piece that builds it. Choices nobody else decides are in `docs/assumptions.md` under **P** (process) and **GA** (Gateway). Decisions are ADR-0017 to ADR-0023.
+The engine core (`docs/engine-spec.md`) runs one run in memory against a `LogStore` and `Workers`. This page specifies the **process** that hosts it (`packages/engine-server`) and the **Gateway** in front of it (`packages/gateway`). Rules are numbered `ES…` (engine service) and `GW…` (Gateway); each names the test that proves it (rule R9, D1), as `file` › "test name". A rule marked **Open** is not built yet and names the piece that builds it. Choices nobody else decides are in `docs/assumptions.md` under **P** (process) and **GA** (Gateway). Decisions are ADR-0017 to ADR-0023. What every service process on Node shares (the HTTP door, secret files, request fingerprints) is `packages/service-node`.
 
 ```
 web ─┐                       ┌──────────── engine process (one per data dir) ─────────────┐
@@ -46,6 +46,7 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 | `POST /v1/hello` | `Hello` → `HelloAnswer` |
 | `POST /v1/commands` | `CommandRequest` → `CommandAnswer` (`{runId, seq}`) or a `ServiceError` |
 | `GET /v1/runs?after=&limit=` | `RunPage`: runs by id, each with its status, seq, project, workflow |
+| `POST /v1/runs/lookup` | `RunLookup` (`{runs}`, 1 to 1000 ids) → `RunLookupAnswer`: the summaries of those that have a log, by id (the Gateway's view of a person's runs) |
 | `GET /v1/runs/<id>/events?after=&limit=` | `EventPage`: events after `after`, at most `limit` (≤ 1000) |
 | `GET /v1/runs/<id>/stream` | Server-sent events, `event: engine`, `id:` its seq, `data:` the stored event as the log holds it, from `Last-Event-ID` (or `?after=`) on |
 
@@ -87,20 +88,31 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 | ES23 | The person's words go into the running turn when the agent says it takes them (`_session/steering`), and a notice says when they did not land. Stop cancels the session and ends the agent's process after 2 s (AC3); the turn ends as stopped. An agent that exits mid-turn fails it with its exit code and the last lines it wrote on stderr. | `runner.test.ts`; `agent-acp/test/process.test.ts` |
 | ES24 | `/readyz`'s `runner` check passes only when the agent's program can be found here. | `runner.test.ts` › "says whether it can start an agent here"; `program.test.ts` |
 
-## 6. The Gateway (`gateway/1.0`, ADR-0021 and ADR-0022)
+## 6. The Gateway (`gateway/1.0`, `packages/gateway`, ADR-0021)
 
-**Open: every GW rule is built by the Gateway PR that follows the engine service.**
+The Gateway is how a person's client (web, CLI, MCP) reaches FlowBench: `contracts/src/gateway-api.ts`. It decides who a request is and what they may touch; everything about a run is the engine's, passed on as the engine answered. Choices it makes on its own are rows **GA** in `docs/assumptions.md`; its failure model is `docs/failure-modes/gateway.md`.
 
+| Path | What |
+|---|---|
+| `GET /livez`, `GET /readyz` | Probes, no session: checks `store`, `engine` (its `/readyz`), `registry`. |
+| `POST /v1/hello` | The contract handshake. |
+| `POST /v1/sign-in` | `{token}` → `{session, person, expiresAt}`. |
+| `GET /v1/me`, `POST /v1/sign-out` | Who the session is; end it. |
+| `GET /v1/runs?before&limit`, `POST /v1/runs` | The person's runs, newest first; start a run of a published version. |
+| `GET /v1/runs/<id>`, `GET …/events`, `GET …/stream`, `POST …/commands` | One of the person's runs; its events; its stream (`Last-Event-ID`); a command to it. |
+
+Every request but the probes names `flowbench-contract: gateway/1.0`; every POST but sign-in and sign-out carries `idempotency-key`; a client may name itself in `flowbench-client`.
 
 | # | Rule | Proven by |
 |---|---|---|
-| GW1 | Every client (web, CLI, MCP) reaches the services only through the Gateway. The Gateway proves its runtime and configuration (prefix `FLOWBENCH_GATEWAY_`) like the engine, and answers `/livez` and `/readyz` (checks: its store, the engine's `/readyz`, the Registry). | `gateway/test/config.test.ts`, `gateway/test/http.test.ts` |
-| GW2 | **Sign-in.** Every request but the probes and `POST /v1/sign-in` carries a session token. A person signs in with an access token issued to them (`flowbench-gateway token create <person>`); the Gateway keeps only its SHA-256, and answers with a session (random 256-bit id, kept as a hash, expiring after `SESSION_MS`). | `gateway/test/identity.test.ts` |
-| GW3 | The Gateway fills `by` on every command with the signed-in person; a client cannot set it. | `identity.test.ts` › "a client cannot act as someone else" |
-| GW4 | A run belongs to the person who started it. A person sees and acts only on their own runs; another's run is `not_found` (GA1: no project membership exists yet to share by). | `gateway/test/runs.test.ts` |
-| GW5 | **Starting a run** takes the project, version, workflow, place and inputs. The Gateway asks the Registry for `version.plan`; a version that does not compile is refused there. It names the run (a random id), records its owner, and sends `start` to the engine with the client's idempotency key, scoped to the person. | `runs.test.ts` › "start asks the Registry, then the engine" |
-| GW6 | Client idempotency keys are required on every command and scoped by person (`<person>:<key>`), so two people's keys never meet. | `runs.test.ts` › "keys are scoped by person" |
-| GW7 | The run stream is passed through from the engine with the client's `Last-Event-ID`, for runs the person may see. | `gateway/test/stream.test.ts` |
+| GW1 | Every client reaches the services only through the Gateway. It proves its configuration (prefix `FLOWBENCH_GATEWAY_`, by name, never by value), says hello to the engine before it listens (another major: it refuses to start; an engine not up yet: it starts and `/readyz` says so), and answers `/livez` and `/readyz` (store, engine, Registry). **Open (with the Registry, #86):** the process entry point (`main.ts`) that wires `Plans` to the Registry in-process. | `gateway/test/config.test.ts`; `gateway/test/http.test.ts` › "answers the probes…", "starts while the engine is down…", "names its own database on /readyz…" |
+| GW2 | **Sign-in.** A person signs in with an access token issued to them (`npm run token -w @flowbench/gateway -- create <person>`, printed once); the Gateway keeps only its SHA-256, and answers with a session (256 random bits, kept as its SHA-256) that ends after `SESSION_MS` (GA2) or at sign-out. Revoking a person's tokens ends their sessions. Every request but the probes, hello and sign-in needs a live session (401 otherwise). | `identity.test.ts`; `tokens.test.ts`; `cli.test.ts`; `store.test.ts` › "keeps tokens and sessions only as digests…" |
+| GW3 | The Gateway fills `by` on every command with the signed-in person and the client's name; a client cannot set it. | `identity.test.ts` › "a client cannot act as someone else…" |
+| GW4 | A run belongs to the person who started it. A person sees and acts only on their own runs; another's run answers exactly as a run that does not exist (`not_found`, GA6), and a start cannot restart or continue it. | `runs.test.ts` › "another person's run is not there for you…" |
+| GW5 | **Starting a run** names the project, version, place, bindings, inputs, params and secret names. The Gateway asks the Registry for `version.plan`; a refusal there is the answer, and nothing reaches the engine. The plan, its hash, its harness and its root come from the Registry, never from the client. The Gateway names the run (`run-<uuid>`), records its owner, and sends `start` to the engine. | `runs.test.ts` › "start asks the Registry…", "a version the Registry refuses…", "a start the engine refuses…" |
+| GW6 | Idempotency keys are required on every command and start, and scoped by person (`<person>:<key>`), so two people's keys never meet. The same key and start answer the same run (two at once too); the same key with another start is `conflict`. | `runs.test.ts` › "keys are scoped by person…" |
+| GW7 | The run stream is passed through from the engine from the client's `Last-Event-ID`, for the run's owner, at the client's pace; shutdown ends every stream it passes. | `stream.test.ts` |
+| GW8 | Every engine answer is proven against `engine-api/1.0` before it is used; one that breaks it, an engine that does not answer, or one that refuses the Gateway's service token is `unavailable`, naming the engine, never the person's fault. | `http.test.ts` › "names an engine that answers outside engine-api…" |
 
 ## 7. Failure model
 

@@ -11,17 +11,17 @@
  *
  * Keys are kept for `KEY_DAYS` (P11) and then forgotten.
  */
-import { createHash } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { fail, type CommandAnswer, type CommandRequest, type Result, type ServiceError } from '@flowbench/contracts';
+import { FINGERPRINT_DEPTH, fingerprint as fingerprintOf } from '@flowbench/service-node';
 import { z } from 'zod';
 
 /** P11: a key is remembered for 7 days; a client retries within minutes, never days. */
 export const KEY_DAYS = 7;
 /** How deep a request body may nest before it is refused (R5): the fingerprint walks it. */
-export const BODY_DEPTH = 64;
+export const BODY_DEPTH = FINGERPRINT_DEPTH;
 
 const SCHEMA_VERSION = '1';
 
@@ -36,25 +36,9 @@ const Answer = z.union([
 
 export type CommandResult = Result<CommandAnswer>;
 
-/**
- * The fingerprint of a request: what it asks, not who sent it when. Keys in objects are sorted,
- * so two equal bodies written in another key order are the same request.
- */
+/** The fingerprint of a command: what it asks (type, run, body), not who sent it when. */
 export function fingerprint(req: Pick<CommandRequest, 'type' | 'runId' | 'body'>): string {
-  return `sha256:${createHash('sha256').update(canonical({ type: req.type, runId: req.runId, body: req.body }, 0)).digest('hex')}`;
-}
-
-function canonical(v: unknown, depth: number): string {
-  if (depth > BODY_DEPTH) throw new RangeError(`A request body nests deeper than ${String(BODY_DEPTH)} levels.`);
-  if (Array.isArray(v)) return `[${v.map((x: unknown) => canonical(x, depth + 1)).join(',')}]`;
-  if (typeof v === 'object' && v !== null) {
-    const keys = Object.keys(v).sort();
-    const o = v as Record<string, unknown>;
-    return `{${keys.map((k) => `${JSON.stringify(k)}:${canonical(o[k], depth + 1)}`).join(',')}}`;
-  }
-  // a body left out is undefined, which JSON.stringify would answer with undefined: it fingerprints as null
-  if (v === undefined) return 'null';
-  return JSON.stringify(v);
+  return fingerprintOf({ type: req.type, runId: req.runId, body: req.body });
 }
 
 /** The database of keys and answers. */

@@ -1,0 +1,179 @@
+/**
+ * What the Gateway decides (docs/engine-service-spec.md §6): who a request is (GW2), that it acts
+ * as that person and no one else (GW3), that a person reaches only their own runs (GW4), how a run
+ * starts from a published version (GW5), and that idempotency keys are the person's own (GW6).
+ * Everything about a run itself is the engine's: the Gateway passes its answers on.
+ */
+import {
+  ENGINE_API_LIMITS,
+  fail,
+  ok,
+  type CommandAnswer,
+  type EventPage,
+  type Me,
+  type MyRun,
+  type MyRunPage,
+  type Result,
+  type RunCommand,
+  type SessionAnswer,
+  type StartRequest,
+} from '@flowbench/contracts';
+import { fingerprint } from '@flowbench/service-node';
+import type { EngineClient } from './engine.js';
+import type { Plans } from './plans.js';
+import type { GatewayStore, RunRecord } from './store.js';
+
+export interface GatewayOptions {
+  store: GatewayStore;
+  engine: EngineClient;
+  plans: Plans;
+  /** ms since the epoch. */
+  now: () => number;
+  /** A new secret: 256 random bits, URL-safe (a session id). */
+  secret: () => string;
+  /** A new run id. */
+  runId: () => string;
+  /** A new request id. */
+  requestId: () => string;
+  sessionMs: number;
+}
+
+/** Who acts: the signed-in person, and the client they act through. */
+export interface Acting {
+  person: string;
+  client: string;
+}
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+export class Gateway {
+  constructor(private readonly d: GatewayOptions) {}
+
+  /* ─────────── identity (GW2) ─────────── */
+
+  signIn(token: string): Result<SessionAnswer> {
+    const person = this.d.store.tokenOwner(token);
+    if (person === undefined) return fail('refused', 'This access token was not issued by this Gateway, or it was revoked. Ask whoever runs the Gateway for a new one.');
+    const session = this.d.secret();
+    const expiresAt = this.d.now() + this.d.sessionMs;
+    this.d.store.openSession(session, person, expiresAt);
+    return ok({ session, person, expiresAt: iso(expiresAt) });
+  }
+
+  /** The person a session is, while it lasts. */
+  who(session: string): Result<Me> {
+    const s = session === '' ? undefined : this.d.store.session(session, this.d.now());
+    if (s === undefined) return fail('refused', 'Sign in: this request has no session, or its session has ended.');
+    return ok({ person: s.person, expiresAt: iso(s.expiresAt) });
+  }
+
+  signOut(session: string): void {
+    this.d.store.closeSession(session);
+  }
+
+  /** Forget sessions that have ended (a timer calls it). */
+  sweep(): number {
+    return this.d.store.forgetSessions(this.d.now());
+  }
+
+  /* ─────────── runs (GW4, GW5, GW6) ─────────── */
+
+  /** The person's runs, newest first, each with where the engine has it. */
+  async runs(person: string, before: string | undefined, limit: number): Promise<Result<MyRunPage>> {
+    const rows = this.d.store.runsOf(person, before, limit + 1);
+    const page = rows.slice(0, limit);
+    const found = await this.d.engine.lookup(page.map((r) => r.run));
+    if (!found.ok) return found;
+    const byId = new Map(found.value.map((s) => [s.runId, s]));
+    const runs: MyRun[] = page.map((r) => ({ runId: r.run, project: r.project, version: r.version, createdAt: iso(r.createdAt), engine: byId.get(r.run) ?? null }));
+    const last = page.at(-1);
+    return ok(rows.length > limit && last !== undefined ? { runs, next: last.run } : { runs });
+  }
+
+  /** One of the person's runs. */
+  async run(person: string, runId: string): Promise<Result<MyRun>> {
+    const r = this.own(person, runId);
+    if (!r.ok) return r;
+    const found = await this.d.engine.lookup([runId]);
+    if (!found.ok) return found;
+    return ok({ runId, project: r.value.project, version: r.value.version, createdAt: iso(r.value.createdAt), engine: found.value[0] ?? null });
+  }
+
+  /**
+   * Start a run of a published version (GW5). The same key and request answer the same run;
+   * the same key for another request is a conflict (GW6).
+   */
+  async start(by: Acting, key: string, req: StartRequest): Promise<Result<CommandAnswer>> {
+    // a proven start request nests a few levels at most, well inside the fingerprint's bound
+    const fp = fingerprint(req);
+    // a run it builds on must be the person's own, like any run they act on
+    for (const other of [req.restartOf, req.continues?.run]) {
+      if (other === undefined) continue;
+      const mine = this.own(by.person, other);
+      if (!mine.ok) return mine;
+    }
+    const plan = await this.d.plans.plan(req.project, req.version);
+    if (!plan.ok) return plan;
+    const scoped = scope(by.person, key);
+    const rec = this.d.store.claim(scoped, { run: this.d.runId(), person: by.person, fingerprint: fp, project: req.project, version: req.version, createdAt: this.d.now() });
+    if (rec.fingerprint !== fp) return reused(key);
+    const p = plan.value;
+    return this.d.engine.command({
+      id: this.d.requestId(),
+      type: 'start',
+      v: 1,
+      at: iso(this.d.now()),
+      by,
+      idempotencyKey: scoped,
+      runId: rec.run,
+      body: {
+        plan: p.plan,
+        project: p.project,
+        version: p.version,
+        versionHash: p.hash,
+        harness: p.harness,
+        workflow: p.root,
+        place: req.place,
+        bindings: req.bindings,
+        inputs: req.inputs,
+        params: req.params,
+        secrets: req.secrets,
+        ...(req.restartOf !== undefined ? { restartOf: req.restartOf } : {}),
+        ...(req.continues !== undefined ? { continues: req.continues } : {}),
+      },
+    });
+  }
+
+  /** A command to one of the person's runs, as them (GW3). */
+  async command(by: Acting, key: string, runId: string, c: RunCommand): Promise<Result<CommandAnswer>> {
+    const r = this.own(by.person, runId);
+    if (!r.ok) return r;
+    return this.d.engine.command({ id: this.d.requestId(), type: c.type, v: 1, at: iso(this.d.now()), by, idempotencyKey: scope(by.person, key), runId, body: c.body });
+  }
+
+  async events(person: string, runId: string, after: number, limit: number): Promise<Result<EventPage>> {
+    const r = this.own(person, runId);
+    if (!r.ok) return r;
+    return this.d.engine.events(runId, after, Math.min(limit, ENGINE_API_LIMITS.page));
+  }
+
+  /** The run's event stream from `after` (GW7), for its owner. */
+  async stream(person: string, runId: string, after: number, signal: AbortSignal): Promise<Result<Response>> {
+    const r = this.own(person, runId);
+    if (!r.ok) return r;
+    return this.d.engine.stream(runId, after, signal);
+  }
+
+  /** The run, when it is the person's; another's run and no run answer alike (GW4: nothing to learn by asking). */
+  private own(person: string, runId: string): Result<RunRecord> {
+    const r = this.d.store.run(runId);
+    return r?.person === person ? ok(r) : fail('not_found', `You have no run ${runId}.`);
+  }
+}
+
+/** A client's key as the engine keeps it: the person's own (GW6). */
+const scope = (person: string, key: string): string => `${person}:${key}`;
+
+function reused(key: string): Result<never> {
+  return fail('conflict', `The idempotency key "${key}" was used for another request. Use a new key for a new request.`);
+}

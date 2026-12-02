@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+import { GATEWAY_LIMITS } from '@flowbench/contracts';
+import { TablePlans, V1, newKey, settled, startOf, world } from './support.js';
+
+type Started = { runId: string; seq: number };
+
+describe('a person\'s runs (GW4, GW5, GW6)', () => {
+  it('start asks the Registry for the version\'s plan, then the engine, as the person; the run is theirs', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const r = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { inputs: { ticket: 'T-1' } }) });
+      expect(r).toEqual({ status: 200, body: { runId: expect.stringMatching(/^run-/) as string, seq: expect.any(Number) as number } });
+      expect(w.plans.asked).toEqual([['p1', 1]]);
+      const runId = (r.body as Started).runId;
+      await settled(w, runId);
+      const first = (await w.call(`/v1/runs/${runId}/events?limit=1`, { session })).body as { events: Array<Record<string, unknown>> };
+      // the engine was given the Registry's plan, hash and harness, never anything the client sent in their place
+      expect(first.events[0]).toMatchObject({ type: 'RunStarted', project: 'p1', version: 1, versionHash: V1.hash, harness: V1.harness, workflow: 'main', inputs: { ticket: 'T-1' } });
+      const one = await w.call(`/v1/runs/${runId}`, { session });
+      expect(one).toMatchObject({ status: 200, body: { runId, project: 'p1', version: 1, createdAt: '2026-12-02T10:00:00.000Z', engine: { runId, status: 'ended' } } });
+      expect(await w.call('/v1/runs', { session })).toMatchObject({ status: 200, body: { runs: [{ runId, engine: { status: 'ended' } }] } });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('another person\'s run is not there for you: no list entry, no events, no stream, no commands', async () => {
+    const w = await world();
+    try {
+      const assaf = await w.signIn('assaf');
+      const dana = await w.signIn('dana');
+      const runId = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key: newKey(), body: startOf(w.base) })).body as Started).runId;
+      await settled(w, runId);
+      expect(await w.call('/v1/runs', { session: dana })).toEqual({ status: 200, body: { runs: [] } });
+      const none = { status: 404, body: { code: 'not_found', message: `You have no run ${runId}.`, retryable: false } };
+      expect(await w.call(`/v1/runs/${runId}`, { session: dana })).toEqual(none);
+      expect(await w.call(`/v1/runs/${runId}/events`, { session: dana })).toEqual(none);
+      expect(await w.call(`/v1/runs/${runId}/stream`, { session: dana })).toEqual(none);
+      expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session: dana, key: newKey(), body: { type: 'stop', body: {} } })).toEqual(none);
+      // a run that does not exist answers the same: asking teaches nothing
+      expect(await w.call('/v1/runs/run-nobody', { session: dana })).toMatchObject({ status: 404, body: { message: 'You have no run run-nobody.' } });
+      // nor can a start build on it
+      expect(await w.call('/v1/runs', { method: 'POST', session: dana, key: newKey(), body: startOf(w.base, { restartOf: runId }) })).toEqual(none);
+      expect(await w.call('/v1/runs', { method: 'POST', session: dana, key: newKey(), body: startOf(w.base, { continues: { run: runId, commit: 'a'.repeat(40), carry: ['write'] } }) })).toEqual(none);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('keys are scoped by person: the same key from two people starts two runs; a retry answers the same run; another request with the key is refused', async () => {
+    const w = await world();
+    try {
+      const assaf = await w.signIn('assaf');
+      const dana = await w.signIn('dana');
+      const body = startOf(w.base);
+      const a1 = await w.call('/v1/runs', { method: 'POST', session: assaf, key: 'same', body });
+      const a2 = await w.call('/v1/runs', { method: 'POST', session: assaf, key: 'same', body });
+      expect(a2).toEqual(a1);
+      const d1 = await w.call('/v1/runs', { method: 'POST', session: dana, key: 'same', body: startOf(w.base) });
+      expect(d1.status).toBe(200);
+      expect((d1.body as Started).runId).not.toBe((a1.body as Started).runId);
+      expect(await w.call('/v1/runs', { method: 'POST', session: assaf, key: 'same', body: startOf(w.base) })).toMatchObject({ status: 409, body: { code: 'conflict', message: expect.stringContaining('"same" was used for another request') as string } });
+      // two at once with one key: one run
+      const k = newKey();
+      const twice = startOf(w.base);
+      const [x, y] = await Promise.all([w.call('/v1/runs', { method: 'POST', session: assaf, key: k, body: twice }), w.call('/v1/runs', { method: 'POST', session: assaf, key: k, body: twice })]);
+      expect(x).toEqual(y);
+      for (const r of [a1, d1, x]) await settled(w, (r.body as Started).runId);
+      expect(((await w.call('/v1/runs', { session: assaf })).body as { runs: unknown[] }).runs).toHaveLength(2);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a version the Registry refuses is refused, and nothing reaches the engine or the person\'s runs', async () => {
+    const w = await world({ plans: new TablePlans([]) });
+    try {
+      const session = await w.signIn('assaf');
+      expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) })).toMatchObject({ status: 404, body: { message: 'Project p1 has no version 1.' } });
+      expect(await w.call('/v1/runs', { session })).toEqual({ status: 200, body: { runs: [] } });
+      expect((await w.engine.host.list('', 10)).runs).toEqual([]);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('a start the engine refuses is the engine\'s answer, and the run shows with no engine record', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const r = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: { ...startOf(w.base), place: { repo: 'other', base: w.base, branch: 'b' } } });
+      expect(r).toMatchObject({ status: 422, body: { code: 'refused' } });
+      expect(await w.call('/v1/runs', { session })).toMatchObject({ status: 200, body: { runs: [{ project: 'p1', engine: null }] } });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('lists newest first, a page at a time; a cursor that is not yours gives an empty page', async () => {
+    const w = await world();
+    try {
+      const session = await w.signIn('assaf');
+      const ids: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const id = ((await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) })).body as Started).runId;
+        await settled(w, id);
+        ids.push(id);
+      }
+      const first = (await w.call('/v1/runs?limit=2', { session })).body as { runs: Array<{ runId: string }>; next: string };
+      expect(first.runs.map((r) => r.runId)).toEqual([ids[2], ids[1]]);
+      expect(first.next).toBe(ids[1]);
+      const second = (await w.call(`/v1/runs?limit=2&before=${first.next}`, { session })).body as { runs: Array<{ runId: string }>; next?: string };
+      expect(second.runs.map((r) => r.runId)).toEqual([ids[0]]);
+      expect(second.next).toBeUndefined();
+      const dana = await w.signIn('dana');
+      expect(await w.call(`/v1/runs?before=${ids[1] ?? ''}`, { session: dana })).toEqual({ status: 200, body: { runs: [] } });
+      expect((await w.call(`/v1/runs?limit=${String(GATEWAY_LIMITS.page + 1)}`, { session })).status).toBe(400);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('passes a command to the person\'s run and the engine\'s refusal back; every command needs its key, and start is not one', async () => {
+    const w = await world({ hold: true });
+    try {
+      const session = await w.signIn('assaf');
+      const runId = ((await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) })).body as Started).runId;
+      expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, body: { type: 'stop', body: {} } })).toMatchObject({ status: 400, body: { message: expect.stringContaining('idempotency-key') as string } });
+      expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: 'has space', body: { type: 'stop', body: {} } })).toMatchObject({ status: 400 });
+      expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'start', body: {} } })).toMatchObject({ status: 400, body: { message: expect.stringContaining('a command type is one of answer') as string } });
+      expect(await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'retry', body: { inst: 'main:nope' } } })).toMatchObject({ status: 404, body: { message: 'No step main:nope in this run.' } });
+      expect((await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'stop', body: {} } })).status).toBe(200);
+      expect((await w.call(`/v1/runs/${runId}/commands`, { session })).status).toBe(405);
+      expect((await w.call(`/v1/runs/${runId}/events`, { method: 'POST', session })).status).toBe(405);
+      expect((await w.call(`/v1/runs/${runId}/events?after=-1`, { session })).status).toBe(400);
+      expect((await w.call('/v1/runs', { method: 'POST', session, body: startOf(w.base) })).status).toBe(400);
+      expect((await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: { project: 'p1' } })).status).toBe(400);
+      expect((await w.call('/v1/runs', { method: 'DELETE', session })).status).toBe(405);
+      expect((await w.call('/v1/runs/bad%20id', { session })).status).toBe(400);
+      expect((await w.call('/v1/nothing', { session })).status).toBe(404);
+      await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'abandon', body: { why: 'done' } } });
+      await settled(w, runId);
+    } finally {
+      await w.close();
+    }
+  });
+});

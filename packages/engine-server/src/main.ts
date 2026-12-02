@@ -12,7 +12,7 @@ import { acpRunner, findProgram } from '@flowbench/agent-acp';
 import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig } from './config.js';
-import { readSecretFile } from './secrets.js';
+import { readSecretFile } from '@flowbench/service-node';
 import { startEngine, type Every } from './server.js';
 
 const EX_CONFIG = 78;

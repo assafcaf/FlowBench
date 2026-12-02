@@ -1,0 +1,100 @@
+/**
+ * The Gateway as a process (GW1): it opens its own database, says hello to the engine, then
+ * listens. Shutdown stops listening, ends every stream, then closes the database. Nothing here
+ * reads `process`: the composition root (`main.ts`) passes in the configuration, the engine's
+ * token, the plans, the clock and the randomness, so all of it is tested in one process.
+ */
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import type { Probe } from '@flowbench/contracts';
+import { urlOf } from '@flowbench/service-node';
+import type { GatewayConfig } from './config.js';
+import { EngineClient } from './engine.js';
+import { Gateway } from './gateway.js';
+import { gatewayApi } from './http.js';
+import type { Plans } from './plans.js';
+import { GatewayStore } from './store.js';
+
+/** The file of the Gateway's database inside its data folder. */
+export const DATABASE_FILE = 'gateway.db';
+/** GA3: ended sessions are forgotten every hour. */
+export const SWEEP_MS = 60 * 60 * 1000;
+
+export interface GatewayDeps {
+  /** The engine's service token (read from its file by the composition root). */
+  engineToken: string;
+  plans: Plans;
+  now: () => number;
+  /** 256 random bits, URL-safe. */
+  secret: () => string;
+  /** A random UUID. */
+  uuid: () => string;
+  /** Run `f` every `ms`; the answer stops it. */
+  every: (ms: number, f: () => void) => () => void;
+  report: (what: string, error: unknown) => void;
+}
+
+export interface RunningGateway {
+  url: string;
+  gateway: Gateway;
+  store: GatewayStore;
+  close(): Promise<void>;
+}
+
+export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<RunningGateway> {
+  const store = new GatewayStore(join(cfg.dataDir, DATABASE_FILE));
+  try {
+    const engine = new EngineClient(cfg.engineUrl, d.engineToken);
+    // an engine of another major is a setup to fix before anyone signs in; one that is not up yet shows on /readyz
+    const hello = await engine.hello();
+    if (!hello.ok && hello.error.code !== 'unavailable') throw new Error(`The engine at ${cfg.engineUrl} cannot be used: ${hello.error.message}`);
+    if (!hello.ok) d.report('The engine does not answer yet; the Gateway starts and reports it on /readyz', new Error(hello.error.message));
+    const gateway = new Gateway({ store, engine, plans: d.plans, now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
+    const storeProbe = (): Probe => {
+      try {
+        gateway.sweep();
+        return { name: 'store', ok: true };
+      } catch (e) {
+        return { name: 'store', ok: false, reason: `The Gateway database failed: ${e instanceof Error ? e.message : String(e)}` };
+      }
+    };
+    const streams = new Set<AbortController>();
+    const server = createServer(gatewayApi({ gateway, streams, report: d.report, probes: async () => [storeProbe(), await engine.ready(), await d.plans.ready()] }));
+    const stopSweep = d.every(SWEEP_MS, () => {
+      try {
+        gateway.sweep();
+      } catch (e) {
+        d.report('Could not forget ended sessions', e);
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(cfg.port, cfg.host, () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    let closing: Promise<void> | undefined;
+    return {
+      url: urlOf(server.address()),
+      gateway,
+      store,
+      close: () =>
+        (closing ??= (async () => {
+          stopSweep();
+          const stopped = new Promise<void>((resolve) => {
+            server.close(() => {
+              resolve();
+            });
+          });
+          for (const s of streams) s.abort();
+          server.closeAllConnections();
+          await stopped;
+          store.close();
+        })()),
+    };
+  } catch (e) {
+    store.close();
+    throw e;
+  }
+}

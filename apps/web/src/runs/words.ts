@@ -93,12 +93,15 @@ export function count(n: number): string {
   return `${(n / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
 }
 
-/** "12.4k tokens", as the agent's harness reported them. */
-export const tokensWord = (t: Tokens): string => `${count(t.total)} tokens`;
+/**
+ * "4.8k tokens in · 2.3k out", as the agent's harness reported them. Reads from the cache are left to the
+ * tooltip: they are most of the count and little of the cost, so one total would mislead.
+ */
+export const tokensWord = (t: Tokens): string => `${count(t.input + (t.cacheWrite ?? 0))} tokens in · ${count(t.output)} out`;
 
 /** The breakdown, for a tooltip: what was new input, written, read from the cache. */
 export function tokensTitle(t: Tokens, costUsd?: number): string {
-  const parts = [`${count(t.input)} in`, `${count(t.output)} out`];
+  const parts = [`${count(t.input)} new in`, `${count(t.output)} out`];
   if (t.cacheRead) parts.push(`${count(t.cacheRead)} read from cache`);
   if (t.cacheWrite) parts.push(`${count(t.cacheWrite)} written to cache`);
   return `Tokens as the agent's harness reports them: ${parts.join(', ')}${costUsd !== undefined ? ` · about $${costUsd.toFixed(costUsd < 0.1 ? 3 : 2)}` : ''}`;

@@ -226,11 +226,13 @@ export function engineIO(ctx: RunCtx, rid: string, live: Live, plan: RunPlan, ag
       delete a.since;
       save(x);
     },
-    missing: (key, paths) => {
+    missing: (key, paths, kept) => {
       const a = rec(rid).engine?.agents[key];
       const since = a?.since ? Date.parse(a.since) - 2000 : 0;
       return paths.filter((p) => {
-        return unwritten(stamp(where(a, p)), a?.outs && p in a.outs ? a.outs[p]! : undefined, since);
+        const cur = stamp(where(a, p));
+        if (kept && cur) return false;
+        return unwritten(cur, a?.outs && p in a.outs ? a.outs[p]! : undefined, since);
       });
     },
     cwdOf: (key) => {

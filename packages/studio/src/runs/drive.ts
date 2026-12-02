@@ -119,8 +119,9 @@ export interface DriveIO {
   runFiles: string;
   /** An instance starts afresh, where it works (its worktree made): its outputs as they are now; only a change from this counts as written. */
   begin(key: string, paths: string[]): void;
-  /** The outputs (filled paths) an instance has not written (changed) since it began. */
-  missing(key: string, paths: string[]): string[];
+  /** The outputs (filled paths) an instance has not written (changed) since it began. `kept`: a
+   *  file there from an earlier try counts too (a try a loop sent back may find nothing to change). */
+  missing(key: string, paths: string[], kept?: boolean): string[];
   /** The folder an instance works in (its worktree), if it has its own. */
   cwdOf(key: string): string | undefined;
   /** Commit what an instance left in its worktree; the branch it is on. */
@@ -622,6 +623,9 @@ const atRunFiles = (io: DriveIO, text: string): string => text.split(`.work/runs
 /** How often a failed output check goes back to the agent (its own output, as is) before the step halts. */
 export const CHECK_TRIES = 2;
 
+/** How often an agent may ask the very same question in a row (answered each time) before its step halts. */
+export const SAME_ASKS = 3;
+
 /**
  * One agent instance until its work is done: a new session with its brief, or its session
  * continued (after an answer, a Retry, a restart). Nothing of the engine's reaches it: only the
@@ -680,6 +684,18 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     return halt(io, s.key, why, { inst: key });
   };
   let checked = 0;
+  /** The person's answers that changed nothing: the same question back, again and again, halts. */
+  let asked = '';
+  let same = 0;
+  const ask = async (q: string): Promise<Outcome | undefined> => {
+    same = q === asked ? same + 1 : 0;
+    asked = q;
+    if (same >= SAME_ASKS - 1) return stop(`${who} asked the same thing ${SAME_ASKS} times; it stops here so it does not go round in circles`);
+    const a = await answer(q);
+    if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
+    say = a;
+    return undefined;
+  };
   for (;;) {
     if (io.signal.aborted) return { k: 'stopped' };
     const end = await io.agent({ key, step: s.name, agent: s.agent, prompt: first, ...(item !== undefined ? { item } : {}), ...(wt ? { cwd: wt.dir } : {}), fresh, ...(say !== undefined && !fresh ? { say } : {}), ...(s.needs?.length ? { needs: s.needs } : {}) });
@@ -689,19 +705,18 @@ async function instance(io: DriveIO, pause: Pause, s: PlanAgent, key: string, pr
     if (end.stopReason && end.stopReason !== 'end_turn') return stop(`${who} ${STOP_WORDS[end.stopReason] ?? `stopped (${end.stopReason})`}`);
     if (end.error) return stop(end.error);
     const last = (end.last ?? end.text).trim();
-    const missing = io.missing(key, outputs);
+    // a try a loop sent back keeps what it wrote before when it finds nothing to change
+    const missing = io.missing(key, outputs, loop !== undefined && !asksSomething(last));
     if (missing.length) {
       const q = asksSomething(last) ? last : `${who} ended without writing ${missing.map((p) => p.split('/').pop()).join(', ')}.${last ? `\n\n${last}` : ''}`;
-      const a = await answer(q);
-      if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
-      say = a;
+      const o = await ask(q);
+      if (o) return o;
       continue;
     }
     // every output is there, but it asks the person something and its step may ask: their answer first
     if (s.canAsk && asksSomething(last)) {
-      const a = await answer(last);
-      if (a === undefined) return io.signal.aborted ? { k: 'stopped' } : { k: 'waiting' };
-      say = a;
+      const o = await ask(last);
+      if (o) return o;
       continue;
     }
     // every output is there: the checks that prove them, run here, never by the agent

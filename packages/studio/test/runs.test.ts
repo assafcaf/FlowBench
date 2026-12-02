@@ -569,7 +569,7 @@ describe('runs walked by the engine', () => {
     }
     const h = (await s.runs.view(s.rid)).run.items.find((i) => isOpen(i))!;
     expect(h).toMatchObject({ kind: 'halt', key: 'main.approve' });
-    expect(h.answers[0]).toMatchObject({ id: 'retry', consequence: 'Back to Design for one more try' });
+    expect(h.answers[0]).toMatchObject({ id: 'retry', consequence: 'Back to Design · 3 more tries' });
     const n = s.ag.newSessions.length;
     await s.runs.answer(s.rid, h.id, 'retry');
     await s.runs.idle();

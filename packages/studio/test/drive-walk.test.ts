@@ -168,6 +168,30 @@ describe('engine walk (in-memory fb.sh)', () => {
     expect(f.calls.filter((c) => c.key === 'ship.spec')[1]).toMatchObject({ fresh: false, say: 'Write it to the path you were given.' });
   });
 
+  it('the same question back three times in a row, answered each time, halts the step instead of going round', async () => {
+    const f = make({ agent: () => done('I think I am finished.'), missing: (_k, paths) => paths });
+    let asked = 0;
+    f.io.ask = async () => {
+      asked++;
+      return 'Banana';
+    };
+    expect(await drive(f.io)).toEqual({ k: 'halted' });
+    expect(asked).toBe(2);
+    expect(f.state.halted).toMatchObject({ key: 'ship.spec', reason: 'spec-writer asked the same thing 3 times; it stops here so it does not go round in circles' });
+  });
+
+  it('a try a loop sent back keeps what it wrote before when it finds nothing to change', async () => {
+    let runs = 0;
+    const f = make({ script: (args) => (args[0] === 'check' ? runs++ > 0 : true), missing: (k, paths, _f, kept) => (k.startsWith('build.implement.') && runs > 0 && !kept ? paths : []) });
+    await drive(f.io);
+    f.answerGate('ship.approve-spec', 'approve');
+    // the owners sent back find nothing to change: their outputs stand, no question, the check runs again
+    expect(await drive(f.io)).toEqual({ k: 'waiting' });
+    expect(f.calls.filter((c) => c.key === 'build.implement.1')).toHaveLength(2);
+    expect([...f.questions.keys()].filter((k) => k.startsWith('build.implement.'))).toEqual([]);
+    expect(runs).toBe(2);
+  });
+
   it('a failed output check goes back to the agent as its own output, at most twice, then halts', async () => {
     const f = make({ script: (args) => (args[2] === 'ship.spec.spec-lint' ? { code: 0, stdout: 'spec.md: behaviour 2 has no example\nSCRIPT FAILED ship.spec.spec-lint exit=1\n', stderr: '' } : true) });
     expect(await drive(f.io)).toEqual({ k: 'halted' });

@@ -237,8 +237,10 @@ export function mergeItems(record: RunRecord, m: Manifest, fb: FbState, waits: W
     const it = waitItem(record.rid, m, w, fb);
     if (record.driver === 'engine' && it.asks === ORCHESTRATOR) it.asks = 'the run'; // no orchestrator: the app halted it
     // an exhausted loop's Retry gives it one more try from its target, not the halted step again
-    const back = w.kind === 'halt' ? record.engine?.halts[w.key]?.loop?.resets[0] : undefined;
-    if (back) it.answers = it.answers.map((a) => (a.id === 'retry' ? { ...a, consequence: `Back to ${stepOf(m, back).name} for one more try` } : a));
+    const loop = w.kind === 'halt' ? record.engine?.halts[w.key]?.loop : undefined;
+    const back = loop?.resets[0];
+    // the loop's count starts over: as many tries again as it had
+    if (back) it.answers = it.answers.map((a) => (a.id === 'retry' ? { ...a, consequence: `Back to ${stepOf(m, back).name} · ${loop.max === 1 ? 'one more try' : `${loop.max} more tries`}` } : a));
     // an answered item with this id is the same wait only while the run has not taken the answer:
     // a gate asked again within the same second (a fast loop) gets an id of its own
     const byId = items.find((i) => i.id === it.id);

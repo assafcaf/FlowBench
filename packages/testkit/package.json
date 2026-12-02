@@ -1,0 +1,27 @@
+{
+  "name": "@flowbench/testkit",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "Test tools for every FlowBench service, written against the contracts and specs: seeded workflow generator, stress profiles, a neutral invariant oracle over run event logs, a mock ACP agent and scripted fakes",
+  "exports": {
+    ".": "./src/index.ts",
+    "./mock-agent": "./src/acp/mock-agent.mjs"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "*",
+    "@flowbench/core": "*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@agentclientprotocol/sdk": "*"
+  }
+}

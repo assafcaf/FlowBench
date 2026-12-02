@@ -1,0 +1,469 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "feature-lab",
+    "version": "0.1.7",
+    "description": "Feature with review: plan a feature, implement its tasks in parallel with tests, review, and ask a human to ship."
+  },
+  "library": {
+    "agents": [
+      {
+        "name": "planner",
+        "description": "Turns a feature request and its constraints into a plan and a task list",
+        "system": "You are a pragmatic software planner. You read the feature request and the constraints file, study the repository, and write a short plan (plan.md) plus a task list (tasks.md) with exactly one small, independently implementable task per line. Respect every constraint. When you get reviewer feedback, revise the plan and tasks to address it.",
+        "model": "haiku"
+      },
+      {
+        "name": "implementer",
+        "description": "Implements one task in the code",
+        "system": "You are a careful software engineer. You implement exactly the one task you are given, with tests, keeping the change minimal and consistent with the codebase. If you receive a test failure report, fix the cause.",
+        "model": "haiku",
+        "workspace": "worktree"
+      },
+      {
+        "name": "reviewer",
+        "description": "Reviews the plan and the resulting diffs",
+        "system": "You are a thorough code reviewer. You compare the changes against the plan, look for bugs, missing pieces and constraint violations, and write a clear review with a recommendation.",
+        "model": "haiku"
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "constraints",
+        "description": "Markdown file with the constraints the feature must respect",
+        "format": "markdown"
+      },
+      {
+        "name": "tasks",
+        "description": "tasks.md: one implementation task per line",
+        "format": "markdown",
+        "path": ".work/runs/{run}/tasks.md",
+        "items": "^\\S.*$"
+      },
+      {
+        "name": "request",
+        "description": "What to build, in words",
+        "format": "markdown"
+      },
+      {
+        "name": "plan",
+        "description": "plan.md: the implementation plan",
+        "format": "markdown",
+        "path": ".work/runs/{run}/plan.md"
+      },
+      {
+        "name": "diff",
+        "description": "The code change made for one task",
+        "format": "diff",
+        "path": ".work/runs/{run}/diff-{item}.md"
+      },
+      {
+        "name": "report",
+        "description": "Test failure report",
+        "format": "markdown",
+        "path": ".work/runs/{run}/test-report-{item}-{attempt}.md"
+      },
+      {
+        "name": "review",
+        "description": "review.md: the reviewer's findings on the plan and the diffs",
+        "format": "markdown",
+        "path": ".work/runs/{run}/review.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "run-tests",
+        "description": "Runs npm test; exit 0 = pass. Writes the output tail to the report path on failure.",
+        "runtime": "bash",
+        "body": "#!/usr/bin/env bash\nset -o pipefail\nreport=\"${1:-}\"\nout=$(npm test 2>&1)\ncode=$?\necho \"$out\" | tail -n 80\nif [ $code -ne 0 ] && [ -n \"$report\" ]; then\n  mkdir -p \"$(dirname \"$report\")\"\n  { echo \"# npm test failed (exit $code)\"; echo; echo '```'; echo \"$out\" | tail -n 200; echo '```'; } > \"$report\"\nfi\nexit $code\n"
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Main",
+      "description": "",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "manual",
+          "command": "feature-lab",
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            },
+            {
+              "name": "constraints",
+              "artifact": "constraints"
+            }
+          ],
+          "argumentHint": "<what to build> <constraints.md>"
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "request"
+            }
+          ]
+        },
+        {
+          "id": "planner",
+          "kind": "agent",
+          "name": "Planner",
+          "agent": "planner",
+          "task": "Read the request and the constraints file. Write plan.md (approach, affected areas, risks) and tasks.md with exactly one small, independently implementable task per line. If the reviewer or the human sent feedback, revise both to address it.",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            },
+            {
+              "name": "constraints",
+              "artifact": "constraints"
+            },
+            {
+              "name": "review_notes",
+              "artifact": "review",
+              "required": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            },
+            {
+              "name": "tasks",
+              "artifact": "tasks"
+            }
+          ]
+        },
+        {
+          "id": "implement-task",
+          "kind": "workflow",
+          "name": "Implement task",
+          "workflow": "implement-task",
+          "inputs": [
+            {
+              "name": "task",
+              "artifact": "tasks"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "diff",
+              "artifact": "diff"
+            }
+          ]
+        },
+        {
+          "id": "review",
+          "kind": "agent",
+          "name": "Review",
+          "agent": "reviewer",
+          "task": "Read plan.md and the diffs from every task. Check that the changes implement the plan, respect the constraints, and have no obvious bugs or gaps. Write review.md with findings and a ship / don't-ship recommendation. Ask the human if something is ambiguous; message the planner if the plan itself looks wrong.",
+          "canAskHuman": true,
+          "inputs": [
+            {
+              "name": "plan",
+              "artifact": "plan"
+            },
+            {
+              "name": "diff",
+              "artifact": "diff"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "review",
+              "artifact": "review"
+            }
+          ]
+        },
+        {
+          "id": "ship-it",
+          "kind": "gate",
+          "name": "Ship it?",
+          "question": "Read review.md. Ship this feature? On reject, say what the planner should change.",
+          "inputs": [
+            {
+              "name": "review",
+              "artifact": "review"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "planner",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "constraints"
+          },
+          "to": {
+            "step": "planner",
+            "port": "constraints"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "planner",
+            "port": "plan"
+          },
+          "to": {
+            "step": "review",
+            "port": "plan"
+          }
+        },
+        {
+          "id": "c5",
+          "kind": "handoff",
+          "from": {
+            "step": "implement-task",
+            "port": "diff"
+          },
+          "to": {
+            "step": "review",
+            "port": "diff"
+          }
+        },
+        {
+          "id": "c6",
+          "kind": "after",
+          "from": {
+            "step": "implement-task"
+          },
+          "to": {
+            "step": "review"
+          }
+        },
+        {
+          "id": "c7",
+          "kind": "handoff",
+          "from": {
+            "step": "review",
+            "port": "review"
+          },
+          "to": {
+            "step": "ship-it",
+            "port": "review"
+          }
+        },
+        {
+          "id": "c9",
+          "kind": "loop",
+          "from": {
+            "step": "ship-it",
+            "port": "reject"
+          },
+          "to": {
+            "step": "planner",
+            "port": "request"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "c10",
+          "kind": "handoff",
+          "from": {
+            "step": "ship-it",
+            "port": "approve"
+          },
+          "to": {
+            "step": "done",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c8",
+          "kind": "message",
+          "from": {
+            "step": "review",
+            "port": "review"
+          },
+          "to": {
+            "step": "planner",
+            "port": "review_notes"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "dispatch",
+          "from": {
+            "step": "planner",
+            "port": "tasks"
+          },
+          "to": {
+            "step": "implement-task",
+            "port": "task"
+          },
+          "forEach": "tasks",
+          "fanOut": 2,
+          "join": "all"
+        }
+      ],
+      "layout": {
+        "positions": {
+          "start": {
+            "x": 0,
+            "y": 0
+          },
+          "done": {
+            "x": 552,
+            "y": 0
+          },
+          "planner": {
+            "x": 320,
+            "y": -13
+          },
+          "implement-task": {
+            "x": 792,
+            "y": -13
+          },
+          "review": {
+            "x": 1032,
+            "y": -13
+          },
+          "ship-it": {
+            "x": 1272,
+            "y": -13
+          }
+        }
+      }
+    },
+    {
+      "id": "implement-task",
+      "name": "Implement task",
+      "description": "Implement one task from tasks.md until npm test passes.",
+      "steps": [
+        {
+          "id": "start",
+          "kind": "trigger",
+          "name": "Start",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "task",
+              "artifact": "tasks"
+            }
+          ]
+        },
+        {
+          "id": "implement",
+          "kind": "agent",
+          "name": "Implement",
+          "agent": "implementer",
+          "task": "Change the code to complete your one task (and add or update tests for it). Write a summary of the change and its diff. If a test failure report came back, fix what it shows.",
+          "inputs": [
+            {
+              "name": "task",
+              "artifact": "tasks"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "diff",
+              "artifact": "diff"
+            }
+          ]
+        },
+        {
+          "id": "tests",
+          "kind": "check",
+          "name": "npm test passes?",
+          "script": "run-tests",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "done",
+          "kind": "end",
+          "name": "Done",
+          "inputs": [
+            {
+              "name": "diff",
+              "artifact": "diff"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "task"
+          },
+          "to": {
+            "step": "implement",
+            "port": "task"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "implement",
+            "port": "diff"
+          },
+          "to": {
+            "step": "tests",
+            "port": "in"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "tests",
+            "port": "pass"
+          },
+          "to": {
+            "step": "done",
+            "port": "diff"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "loop",
+          "from": {
+            "step": "tests",
+            "port": "fail"
+          },
+          "to": {
+            "step": "implement",
+            "port": "task"
+          },
+          "maxAttempts": 2
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

@@ -1,0 +1,200 @@
+#!/usr/bin/env node
+/* global setTimeout, clearTimeout, AbortController */
+/**
+ * A mock ACP agent: a real process that speaks the Agent Client Protocol over stdio (JSON-RPC 2.0,
+ * one JSON message per line), so the agent worker, the app and the CLI can be tested end to end
+ * without a model and at no cost. It never calls a network.
+ *
+ * What it does on each prompt comes from a behaviour script (JSON), given by the path in
+ * FB_MOCK_SCRIPT or as the first argument:
+ *
+ *   {
+ *     "record": "/tmp/x/transcript.jsonl",        // every message it gets, one JSON per line
+ *     "rules": [                                   // first rule whose `match` finds the first prompt
+ *       { "match": "Write note", "turns": [ {…turn…}, {…turn…} ] }
+ *     ],
+ *     "default": [ { "write": "outputs" } ]        // turns when no rule matches
+ *   }
+ *
+ * A session's n-th prompt plays turn n (the last turn repeats). A turn:
+ *
+ *   say        text it streams as agent_message_chunk (default "Done.")
+ *   write      "outputs" = every path in the brief's "Writes:" list; or [{ "path", "text" }]
+ *   ask        a question: streams it and ends the turn without writing anything
+ *   stop       stop reason: end_turn (default), max_tokens, max_turn_requests, refusal, cancelled
+ *   usage      { inputTokens, outputTokens, … } on the prompt response, plus a usage_update
+ *   context    { used, size } sent as usage_update mid-turn
+ *   permission a tool title: asks session/request_permission first and records the outcome
+ *   delayMs    waits before answering (Stop and cancel cut it short)
+ *   hang       never answers until cancelled (then stopReason "cancelled")
+ *   crash      exits the process with this code in the middle of the turn
+ *   error      answers the prompt with a JSON-RPC error with this message
+ *   tool       emits a tool_call with this title (and its completion)
+ */
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join } from 'node:path';
+import { createInterface } from 'node:readline';
+
+const scriptPath = process.env.FB_MOCK_SCRIPT ?? process.argv[2];
+const script = scriptPath ? JSON.parse(readFileSync(scriptPath, 'utf8')) : {};
+const sessions = new Map();
+const pending = new Map();
+let nextId = 1;
+let sessionN = 0;
+
+const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
+const record = (entry) => {
+  if (!script.record) return;
+  mkdirSync(dirname(script.record), { recursive: true });
+  appendFileSync(script.record, `${JSON.stringify({ at: new Date().toISOString(), pid: process.pid, ...entry })}\n`);
+};
+const request = (method, params) =>
+  new Promise((resolve, reject) => {
+    const id = `m${nextId++}`;
+    pending.set(id, { resolve, reject });
+    send({ id, method, params });
+  });
+const update = (sessionId, u) => send({ method: 'session/update', params: { sessionId, update: u } });
+const text = (prompt) => (Array.isArray(prompt) ? prompt.map((b) => (b?.type === 'text' ? b.text : '')).join('\n') : String(prompt ?? ''));
+
+/** Paths a brief asks to be written: the code spans on the lines under "Writes:". */
+export function outputsOf(brief) {
+  const out = [];
+  let inWrites = false;
+  for (const line of brief.split('\n')) {
+    if (/^\s*Writes:\s*$/.test(line)) {
+      inWrites = true;
+      continue;
+    }
+    if (inWrites && /^\S/.test(line) && !line.startsWith('-')) inWrites = false;
+    if (inWrites && line.trim().startsWith('-')) {
+      const spans = [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+      const path = spans.reverse().find((s) => /[/.]/.test(s) && !s.startsWith('^'));
+      if (path && !path.includes('*')) out.push(path);
+    }
+  }
+  return out;
+}
+
+function turnsFor(first) {
+  for (const r of script.rules ?? []) if (new RegExp(r.match, 's').test(first)) return r.turns;
+  return script.default ?? [{ write: 'outputs' }];
+}
+
+const sleep = (ms, signal) =>
+  new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
+
+async function prompt(id, params) {
+  const s = sessions.get(params.sessionId);
+  if (!s) return send({ id, error: { code: -32602, message: `no session ${params.sessionId}` } });
+  const body = text(params.prompt);
+  s.n++;
+  if (s.n === 1) s.first = body;
+  const turns = turnsFor(s.first);
+  const t = turns[Math.min(s.n - 1, turns.length - 1)] ?? {};
+  const ctl = new AbortController();
+  s.ctl = ctl;
+  record({ kind: 'prompt', sessionId: params.sessionId, n: s.n, cwd: s.cwd, prompt: body, meta: s.meta ?? null, mcpServers: s.mcpServers ?? [], env: { FLOWBENCH_AGENT: process.env.FLOWBENCH_AGENT ?? null } });
+
+  if (t.crash !== undefined) {
+    update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working…' } });
+    setTimeout(() => process.exit(t.crash), 5);
+    return;
+  }
+  if (t.error) return send({ id, error: { code: -32603, message: t.error } });
+  if (t.context) update(params.sessionId, { sessionUpdate: 'usage_update', used: t.context.used, size: t.context.size });
+  if (t.tool) {
+    update(params.sessionId, { sessionUpdate: 'tool_call', toolCallId: `t${s.n}`, title: t.tool, kind: 'other', status: 'in_progress' });
+    update(params.sessionId, { sessionUpdate: 'tool_call_update', toolCallId: `t${s.n}`, status: 'completed' });
+  }
+  if (t.permission) {
+    try {
+      const r = await request('session/request_permission', {
+        sessionId: params.sessionId,
+        toolCall: { toolCallId: `p${s.n}`, title: t.permission, kind: 'execute', status: 'pending' },
+        options: [
+          { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
+          { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+        ],
+      });
+      record({ kind: 'permission', sessionId: params.sessionId, outcome: r?.outcome ?? null });
+    } catch (e) {
+      record({ kind: 'permission', sessionId: params.sessionId, error: String(e?.message ?? e) });
+    }
+  }
+  if (t.delayMs) await sleep(t.delayMs, ctl.signal);
+  if (t.hang && !ctl.signal.aborted) await new Promise((resolve) => ctl.signal.addEventListener('abort', resolve, { once: true }));
+  if (ctl.signal.aborted) {
+    record({ kind: 'cancelled', sessionId: params.sessionId, n: s.n });
+    return send({ id, result: { stopReason: 'cancelled' } });
+  }
+
+  const words = t.ask ?? t.say ?? 'Done.';
+  update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: words } });
+  if (!t.ask) {
+    const files = t.write === 'outputs' || t.write === undefined ? outputsOf(s.first).map((p) => ({ path: p, text: `written by the mock agent, turn ${s.n}\n- item one\n- item two\n` })) : t.write === false ? [] : t.write;
+    for (const f of files) {
+      const p = isAbsolute(f.path) ? f.path : join(s.cwd ?? process.cwd(), f.path);
+      mkdirSync(dirname(p), { recursive: true });
+      writeFileSync(p, f.text ?? '');
+    }
+    if (files.length) record({ kind: 'wrote', sessionId: params.sessionId, files: files.map((f) => f.path) });
+  }
+  if (t.usage) update(params.sessionId, { sessionUpdate: 'usage_update', used: (t.usage.inputTokens ?? 0) + (t.usage.outputTokens ?? 0), size: 200000 });
+  send({ id, result: { stopReason: t.stop ?? 'end_turn', ...(t.usage ? { usage: { totalTokens: (t.usage.inputTokens ?? 0) + (t.usage.outputTokens ?? 0), ...t.usage } } : {}) } });
+}
+
+const handlers = {
+  initialize: (p) => ({ protocolVersion: p?.protocolVersion ?? 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: false, audio: false, embeddedContext: true }, mcpCapabilities: { http: true, sse: false } }, agentInfo: { name: 'flowbench-mock-agent', version: '1.0.0' }, authMethods: [] }),
+  authenticate: () => ({}),
+  'session/new': (p) => {
+    const sessionId = `mock-${process.pid}-${++sessionN}`;
+    sessions.set(sessionId, { n: 0, cwd: p?.cwd, meta: p?._meta, mcpServers: p?.mcpServers });
+    record({ kind: 'session', sessionId, cwd: p?.cwd ?? null, meta: p?._meta ?? null, mcpServers: p?.mcpServers ?? [] });
+    return { sessionId, configOptions: [] };
+  },
+  'session/load': (p) => {
+    if (!sessions.has(p.sessionId)) sessions.set(p.sessionId, { n: 0, cwd: p?.cwd, meta: p?._meta, mcpServers: p?.mcpServers });
+    return {};
+  },
+  'session/resume': (p) => handlers['session/load'](p),
+  'session/set_config_option': () => ({ configOptions: [] }),
+  'session/set_mode': () => ({}),
+};
+
+createInterface({ input: process.stdin }).on('line', (line) => {
+  if (!line.trim()) return;
+  let m;
+  try {
+    m = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (m.method === undefined && m.id !== undefined) {
+    const w = pending.get(m.id);
+    pending.delete(m.id);
+    if (w && m.error) w.reject(new Error(m.error.message));
+    else if (w) w.resolve(m.result);
+    return;
+  }
+  if (m.method === 'session/prompt') return void prompt(m.id, m.params);
+  if (m.method === 'session/cancel') {
+    sessions.get(m.params?.sessionId)?.ctl?.abort();
+    return;
+  }
+  const h = handlers[m.method];
+  if (m.id === undefined) return;
+  if (!h) return send({ id: m.id, error: { code: -32601, message: `method not found: ${m.method}` } });
+  try {
+    send({ id: m.id, result: h(m.params) });
+  } catch (e) {
+    send({ id: m.id, error: { code: -32603, message: String(e?.message ?? e) } });
+  }
+});
+process.stdin.on('end', () => process.exit(0));

@@ -26,6 +26,28 @@ export const SIGNALLED_CODE = 1;
 /** The variables a script gets from the machine (W17); the rest it gets only when the run's project sets them. */
 export const PASSED_ENV = ['PATH', 'HOME', 'USERPROFILE', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TZ', 'TMPDIR', 'TEMP', 'TMP', 'SystemRoot', 'SYSTEMROOT', 'ComSpec', 'PATHEXT', 'WINDIR', 'TERM'] as const;
 
+/** The bash script that hands a script its arguments through the environment (see exactCommand). */
+export const EXACT_ARGS_SH = join(import.meta.dirname, 'exact-args.sh');
+
+/**
+ * The command and environment with which a script gets its arguments exactly as given (W17).
+ *
+ * On Windows, Git Bash's runtime (MSYS) re-parses the command line a Windows process gives it with
+ * its own rules: it expands globs and braces, and reads quotes and apostrophes its own way, so
+ * `{run}`, `"q"` or `it's` would not reach the script as given. There a bash script is started
+ * through EXACT_ARGS_SH with its arguments in the environment (FLOWBENCH_ARG_1.., FLOWBENCH_ARGC),
+ * which reaches bash untouched, and `MSYS=noglob` keeps the script's own path from being globbed.
+ * A project's own MSYS settings are kept. Everywhere else, and for any other interpreter, the
+ * command line is exact already.
+ */
+export function exactCommand(command: readonly [string, ...string[]], args: readonly string[], env: Readonly<Record<string, string>>, tools: MachineTools): { argv: [string, ...string[]]; env: Record<string, string> } {
+  if (tools.platform !== 'win32' || command[0] !== tools.bash) return { argv: [...command, ...args], env: { ...env } };
+  const msys = env['MSYS'];
+  const passed: Record<string, string> = { FLOWBENCH_ARGC: String(args.length) };
+  for (const [i, a] of args.entries()) passed[`FLOWBENCH_ARG_${String(i + 1)}`] = `x${a}`; // the x keeps an empty argument from being an empty variable
+  return { argv: [tools.bash, EXACT_ARGS_SH, ...command.slice(1)], env: { ...env, ...passed, MSYS: msys === undefined || msys === '' ? 'noglob' : `${msys} noglob` } };
+}
+
 /** The environment a script runs with: the passed variables of `machine`, then the project's own. */
 export function scriptEnv(machine: NodeJS.ProcessEnv, project: Readonly<Record<string, string>> = {}): Record<string, string> {
   const env: Record<string, string> = {};
@@ -236,8 +258,13 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
   const argv = interpreter(abs, o.tools);
   if (!Array.isArray(argv)) throw new Error(argv.why);
   const cwd = e.kind === 'check' && e.cwd !== undefined ? e.cwd : ws.place.checkout;
-  const args = e.args.map((a) => ws.atRunFiles(a, cwd));
-  const r = await run([...argv, ...args], cwd, { signal, env: o.env, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
+  const exact = exactCommand(
+    argv,
+    e.args.map((a) => ws.atRunFiles(a, cwd)),
+    o.env,
+    o.tools,
+  );
+  const r = await run(exact.argv, cwd, { signal, env: exact.env, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
   if (signal.aborted) throw new Error('Stopped.');
   if (e.kind === 'check') return { kind: 'check', passed: r.code === 0, output: r.output };
   const report = e.report !== undefined ? ws.read(e.report) : undefined;

@@ -1,5 +1,5 @@
 /**
- * The engine as the Gateway reaches it (`engine-api/1.0`, ADR-0021): every request with the service
+ * The engine as the Gateway reaches it (`engine-api/1.0`, ADR-0022): every request with the service
  * token and the contract header, every answer proven before it is used (R4). A refusal the engine
  * gives travels on as it is; an engine that does not answer is `unavailable`, naming its URL.
  */

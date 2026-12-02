@@ -8,7 +8,7 @@
  * App, CLI and reporting cases live in e2e/scenarios.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { checkRun, explain, type Effect, type EffectResult, type LogEvent } from '@flowbench/testkit';
+import { checkRun, explain, watchOf, type Effect, type EffectResult, type LogEvent } from '@flowbench/testkit';
 import { makeRun, missing, runOf } from '../sut.js';
 import { hold, requested, untilPerson, type Held, first, last, nth } from '../support/harness.js';
 import { compile, holds, ofType, scenario, type Compiled } from '../support/plans.js';
@@ -20,8 +20,6 @@ type TurnAsked = Extract<LogEvent, { type: 'EffectRequested' }> & { input: Extra
 const outputsOf = (e: Effect): string[] => (e.kind === 'turn' ? e.outputs : []);
 /** A turn that wrote every output it was asked for. */
 const turnDone = (e: Effect, extra: Partial<TurnResult> = {}): TurnResult => ({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(outputsOf(e).map((p) => [p, `v1:${p}`])), ...extra });
-/** The instance an effect is for, when it names one. */
-const instOf = (e: Effect): string | undefined => ('inst' in e ? e.inst : undefined);
 
 /** Answer whatever asks, with this policy, until the run ends or `stop` holds. */
 async function play(h: Held, o: { gate?: (inst: string, n: number) => { answer: string; comment?: string }; question?: string; retry?: boolean; stop?: (h: Held) => boolean; limit?: number } = {}) {
@@ -53,18 +51,6 @@ async function play(h: Held, o: { gate?: (inst: string, n: number) => { answer: 
  * The first N-1 go to the person as questions; the Nth halts the step instead of asking again.
  * Counted on the halted instance alone, between its first question and the halt.
  */
-function sameCauseCount(h: Held, inst: string, limit: number) {
-  const ev = h.events();
-  const asks = ofType(ev, 'AskedPerson').filter((q) => q.inst === inst && q.kind === 'question');
-  const turnIds = new Set(ofType(ev, 'EffectRequested').filter((r) => r.input.kind === 'turn' && instOf(r.input) === inst).map((r) => r.id));
-  const ended = ofType(ev, 'EffectDone').filter((d) => turnIds.has(d.id));
-  expect(asks.length, `${inst}: questions to the person`).toBe(limit - 1);
-  expect(ended.length, `${inst}: turns that ended without the output`).toBe(limit);
-  const halt = ofType(ev, 'Halted').filter((x) => x.inst === inst);
-  expect(halt, `${inst}: one halt`).toHaveLength(1);
-  expect(first(halt, 'a halt').seq).toBeGreaterThan(last(asks, 'a question').seq);
-}
-
 const turns = (events: readonly LogEvent[], inst: RegExp): TurnAsked[] => ofType(events, 'EffectRequested').filter((e): e is TurnAsked => e.input.kind === 'turn' && inst.test(e.input.inst));
 const promptOf = (e: TurnAsked): string => `${e.input.prompt}\n${e.input.say ?? ''}`;
 
@@ -125,24 +111,33 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     holds(c, h.events());
   });
 
-  it('S07 (P): an agent that ends without writing its output, asking in new words each time, halts at the plan\u2019s limit', async () => {
-    // the cause is the instance and the output it left unwritten, never the agent's words
-    // the limit is set in the plan here, so the test reads no default of the engine's own
-    const limit = 3;
-    const plan = { ...structuredClone(mini.plan), policy: { sameAsks: limit, checkTries: 2 } };
+  it('S07 (P, E3): an agent that ends without its output, asking in new words each time, halts at once naming the output; its words ask nothing', async () => {
+    // decision E3: an agent asks only by writing its question file anew, never by how its reply reads,
+    // so words cannot go round in circles; a missing output halts the step, naming it
     let n = 0;
-    const h = await hold(M, mini, { plan, override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: `I could not write it (${String(++n)}). Which file did you mean?`, hashes: Object.fromEntries(e.outputs.map((p) => [p, null])) } : undefined) });
-    await play(h, { question: '?', stop: (x) => x.open().halted.length > 0, limit: 200 });
-    expect(h.open().halted, 'it halts').toHaveLength(1);
-    sameCauseCount(h, nth(h.open().halted, 0, 'one'), limit);
+    const h = await hold(M, mini, { override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: `I could not write it (${String(++n)}). Which file did you mean?`, hashes: Object.fromEntries(e.outputs.map((p) => [p, null])) } : undefined) });
+    await play(h, { stop: (x) => x.open().halted.length > 0, limit: 200 });
+    const inst = nth(h.open().halted, 0, 'one');
+    expect(ofType(h.events(), 'AskedPerson').filter((q) => q.kind === 'question'), 'words alone ask nothing').toEqual([]);
+    expect(turns(h.events(), /main:write/), 'one turn, then the halt').toHaveLength(1);
+    expect(last(ofType(h.events(), 'Halted').filter((x) => x.inst === inst), 'a halt').why).toContain('note.md');
   });
 
-  it('S07 (P): the limit is the plan\u2019s, never the engine\u2019s: sameAsks 5', async () => {
-    const plan = { ...structuredClone(mini.plan), policy: { sameAsks: 5, checkTries: 2 } };
-    const h = await hold(M, mini, { plan, override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', hashes: Object.fromEntries(e.outputs.map((p) => [p, null])) } : undefined) });
-    await play(h, { question: '?', stop: (x) => x.open().halted.length > 0, limit: 300 });
-    expect(h.open().halted, 'it halts').toHaveLength(1);
-    sameCauseCount(h, nth(h.open().halted, 0, 'one'), 5);
+  it('S07 (E3): the same question file is asked once; written again unchanged it asks nothing, so the step cannot go round', async () => {
+    // the plan lets the step ask through a question file; the agent writes the same question every turn
+    const plan = structuredClone(mini.plan);
+    const wf = plan.workflows[mini.workflow];
+    const write = wf?.steps['write'];
+    if (write?.kind !== 'agent') throw new Error('mini has no agent step "write"');
+    write.canAsk = true;
+    write.brief.question = '.work/runs/{run}/question.md';
+    const h = await hold(M, mini, { plan, override: (e) => (e.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Which file did you mean?', hashes: Object.fromEntries(e.outputs.map((p) => [p, p.endsWith('question.md') ? 'the-same-question' : null])) } : undefined) });
+    await play(h, { question: 'note.md, as the brief says.', stop: (x) => x.open().halted.length > 0, limit: 200 });
+    const asks = ofType(h.events(), 'AskedPerson').filter((q) => q.kind === 'question');
+    expect(asks, 'asked once').toHaveLength(1);
+    expect(first(asks, 'the question').show, 'the file is shown beside the reply').toEqual([expect.stringMatching(/question\.md$/)]);
+    expect(h.open().halted, 'then it halts on the missing output').toHaveLength(1);
+    holds({ ...mini, plan }, h.events());
   });
 
   it('S09 (P, RC5): a merge conflict halts naming the files; nothing is redone until Retry; Retry redoes it on the run branch', async () => {
@@ -268,9 +263,23 @@ describe.skipIf(!makeRun)(`regression scenarios (engine)${makeRun ? '' : ` (${mi
     const wf = copyThenAsk();
     const c = compile(wf, 'copy-then-ask');
     let asked = false;
-    const h = await hold(M, c, { items: [2, 2], override: (e) => (e.kind === 'turn' && /:explain$/.test(e.inst) && !asked ? ((asked = true), { kind: 'turn', stopReason: 'end_turn', last: 'Which tone: formal or casual?', hashes: Object.fromEntries(e.outputs.map((p) => [p, null])) }) : e.kind === 'turn' ? turnDone(e) : undefined) });
+    // it asks by writing its question file (E3); every other turn writes its outputs and leaves that file alone
+    const w = watchOf(c.plan);
+    const h = await hold(M, c, {
+      items: [2, 2],
+      override: (e) => {
+        if (e.kind !== 'turn') return undefined;
+        if (/:explain$/.test(e.inst) && !asked) {
+          asked = true;
+          return { kind: 'turn', stopReason: 'end_turn', last: 'Which tone: formal or casual?', hashes: Object.fromEntries(e.outputs.map((p) => [p, w.question(p) ? 'q:tone' : null])) };
+        }
+        const done = turnDone(e);
+        return { ...done, hashes: Object.fromEntries(Object.entries(done.hashes).map(([p, v]) => [p, w.question(p) ? null : v])) };
+      },
+    });
     await play(h);
     expect(h.open().ended).toBe('success');
+    expect(ofType(h.events(), 'AskedPerson').filter((q) => q.kind === 'question'), 'the later step did ask').toHaveLength(1);
     const checks = ofType(h.events(), 'EffectRequested').flatMap((e) => (e.input.kind === 'script' ? [e.input.inst] : []));
     expect(new Set(checks).size, `each copy's check ran once: ${checks.join(', ')}`).toBe(checks.length);
     holds(c, h.events());

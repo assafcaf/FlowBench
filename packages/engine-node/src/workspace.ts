@@ -1,7 +1,7 @@
 /**
  * The workspace worker: files and git for one run, one git move at a time (docs/engine-spec.md §5).
  *
- * A run works only in a folder the engine owns (ADR-0019, docs/engine-service-spec.md ES16): its
+ * A run works only in a folder the engine owns (ADR-0020, docs/engine-service-spec.md ES16): its
  * run files (what a plan names `.work/runs/<run>/…`) in `files`, its checkout on the run branch in
  * `checkout`, and one worktree per instance attempt under `worktrees`. Nothing is written into the
  * person's own working folder. A plan path that names the run's files means `files`, wherever the
@@ -30,13 +30,13 @@ export interface RunPlace {
   base: string;
 }
 
-/** The layout of a run's own folder (ADR-0019): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
+/** The layout of a run's own folder (ADR-0020): `<dir>/files`, `<dir>/checkout`, `<dir>/wt`. */
 export function runPlaceIn(dir: string, runId: string, base: string): RunPlace {
   return { runId, files: join(dir, 'files'), checkout: join(dir, 'checkout'), worktrees: join(dir, 'wt'), base };
 }
 
 /**
- * Make the run's own folder from the repository's clone (ADR-0019): the checkout is a git
+ * Make the run's own folder from the repository's clone (ADR-0020): the checkout is a git
  * worktree of `clone` on `branch`, started at `base`. Asked again (a restart), it answers the
  * folder already made after proving it is on `branch`. A `branch` that already exists in the clone
  * is taken only when it still points at `base` (a start cut off by a crash); any other is refused,

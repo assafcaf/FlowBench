@@ -1,5 +1,5 @@
 /** Hold one engine run in a test: start it, answer its effects one by one, look at its log. */
-import { CALM, MemLog, World, openOf, pinFor, rng, settle as settleRun, type Effect, type EffectResult, type EngineRun, type LogEvent, type MakeRun, type Trouble } from '@flowbench/testkit';
+import { CALM, MemLog, World, openOf, pinFor, rng, watchOf, settle as settleRun, type Effect, type EffectResult, type EngineRun, type LogEvent, type MakeRun, type Trouble } from '@flowbench/testkit';
 import type { RunPlanContract } from '@flowbench/contracts';
 import { ofType, paramsOf, type Compiled } from './plans.js';
 
@@ -21,6 +21,7 @@ export async function hold(makeRun: MakeRun, c: Compiled, o: { seed?: number; tr
   const runId = o.runId ?? 'r1';
   const log = new MemLog();
   const world = new World(rng(o.seed ?? 1), o.trouble ?? CALM, o.items ?? [3, 3], o.override);
+  world.watch = watchOf(o.plan ?? c.plan);
   let clock = Date.parse('2026-12-02T09:00:00Z');
   const now = () => new Date((clock += 1000)).toISOString();
   const h: Held = {

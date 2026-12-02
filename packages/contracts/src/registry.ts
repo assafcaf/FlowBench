@@ -1,0 +1,240 @@
+/**
+ * The Registry contract, `registry/1.1` (docs/registry-spec.md): what every client and service
+ * may ask the Registry, and what it answers. The Registry keeps projects, their one shared draft,
+ * and their published versions (frozen, with the run plan they compile to, or the problems that
+ * stop them compiling). The catalog is a read of the newest version of every project: nobody
+ * writes it.
+ *
+ * Every body here is proven at the boundary (R4) by the Registry, and every answer can be proven
+ * by the client with the schema in `RegistryAnswers`.
+ */
+import { z } from 'zod';
+import { RunPlanSchema } from './runplan.js';
+
+/** The contract this file defines (ADR-0003: a minor only adds, a major breaks). */
+export const REGISTRY_CONTRACT = 'registry/1.1';
+/** The service name in a hello. */
+export const REGISTRY_SERVICE = 'registry';
+/** The one event stream the Registry writes: every change of every project, in one order (G13). */
+export const REGISTRY_STREAM = 'registry';
+
+/**
+ * The bounds the Registry is proven against (rule R5; each is an assumption in docs/assumptions.md).
+ * Reaching one is a refusal that names it, never a silent cut.
+ */
+export const REGISTRY_LIMITS = {
+  /** G1: a workflow document, as JSON text in UTF-8. */
+  docBytes: 4 * 1024 * 1024,
+  /** G1: how deep a workflow document's JSON may nest. */
+  docDepth: 64,
+  /** G2: items in one page of a list. */
+  page: 100,
+  /** G3: versions one project may hold. */
+  versions: 10_000,
+  /** G4: versions one import may bring. */
+  importVersions: 200,
+  /** G5: a project's display name. */
+  nameChars: 200,
+  /** G5: a version's note. */
+  noteChars: 2_000,
+  /** G6: problems kept for a version that does not compile, and the length of each. */
+  problems: 50,
+  problemChars: 2_000,
+  /** G7: an idempotency key. */
+  keyChars: 200,
+} as const;
+
+/** The page size when a list names none (G2). */
+export const DEFAULT_PAGE = 50;
+
+/** A project's id: lower-case letters, digits and dashes, starting with a letter or digit, 1 to 64 long (G5). Never reused (G8). */
+export const ProjectId = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/, 'a project id is 1 to 64 lower-case letters, digits or dashes, not starting with a dash');
+export type ProjectId = z.infer<typeof ProjectId>;
+
+/** How many changes a project has had. Every change adds one; a write names the revision it read (G12). */
+export const Revision = z.number().int().min(1);
+/** A version number: v1, v2, … with no gaps, never reused. */
+export const VersionNumber = z.number().int().min(1).max(REGISTRY_LIMITS.versions);
+/** A document's identity: SHA-256 over its canonical JSON (G10). */
+export const DocHash = z.string().regex(/^sha256:[0-9a-f]{64}$/, 'a hash is "sha256:" and 64 lower-case hex digits');
+/** A moment, in UTC, as ISO 8601 with milliseconds. */
+export const Instant = z.iso.datetime({ offset: false, precision: 3 });
+const Name = z.string().trim().min(1).max(REGISTRY_LIMITS.nameChars);
+const Note = z.string().max(REGISTRY_LIMITS.noteChars);
+const Limit = z.number().int().min(1).max(REGISTRY_LIMITS.page).default(DEFAULT_PAGE);
+
+/**
+ * A workflow document (`flowbench.workflow/v1`) as the Registry proves it: the outer shape every
+ * reader relies on. A draft may be unfinished, so the full workflow schema and the compile rules
+ * are the compiler's to judge, at publish (the Registry's `Definitions` port). Every other field
+ * is kept exactly as sent.
+ */
+export const WorkflowDocument = z.looseObject({
+  format: z.literal('flowbench.workflow/v1'),
+  harness: z.looseObject({ name: z.string() }),
+  library: z.looseObject({}),
+  workflows: z.array(z.unknown()),
+  root: z.string().min(1),
+});
+export type WorkflowDocument = z.infer<typeof WorkflowDocument>;
+
+/** Why a version does not compile: one compiler finding, in its words (G6). */
+export const Problem = z.strictObject({
+  message: z.string().min(1).max(REGISTRY_LIMITS.problemChars),
+  where: z.string().max(REGISTRY_LIMITS.problemChars).optional(),
+});
+export type Problem = z.infer<typeof Problem>;
+
+/* ─────────── commands: they change state; each carries an idempotency key ─────────── */
+
+/** Make a project: its first version (v1) is `doc`, and its draft starts there. */
+export const CreateProject = z.strictObject({ project: ProjectId, name: Name, doc: WorkflowDocument, note: Note });
+/** Replace the project's draft with `doc`, if nobody changed the project since `expectedRevision`. */
+export const SaveDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, doc: WorkflowDocument });
+/** Freeze the draft as the next version. Refused when the draft equals the newest version (G11). */
+export const PublishVersion = z.strictObject({ project: ProjectId, expectedRevision: Revision, note: Note });
+/** Set the draft to what version `version` holds (discard a draft, or start from an earlier version). */
+export const ResetDraft = z.strictObject({ project: ProjectId, expectedRevision: Revision, version: VersionNumber });
+export const RenameProject = z.strictObject({ project: ProjectId, expectedRevision: Revision, name: Name });
+/** Retire a project (G8): it leaves every list, its id is never reused, and its versions are kept. */
+export const DeleteProject = z.strictObject({ project: ProjectId, expectedRevision: Revision });
+/**
+ * Bring a project from elsewhere (the browser storage of the old app, once) with its history: each
+ * version keeps its number, time and note. Numbers rise strictly; the draft starts on the newest.
+ */
+export const ImportProject = z.strictObject({
+  project: ProjectId,
+  name: Name,
+  versions: z
+    .array(z.strictObject({ version: VersionNumber, at: Instant, note: Note, doc: WorkflowDocument }))
+    .min(1)
+    .max(REGISTRY_LIMITS.importVersions),
+  draft: WorkflowDocument,
+});
+
+export const RegistryCommands = {
+  'project.create': CreateProject,
+  'draft.save': SaveDraft,
+  'version.publish': PublishVersion,
+  'draft.reset': ResetDraft,
+  'project.rename': RenameProject,
+  'project.delete': DeleteProject,
+  'project.import': ImportProject,
+} as const;
+export type RegistryCommandType = keyof typeof RegistryCommands;
+
+/* ─────────── queries: they change nothing ─────────── */
+
+const OfProject = z.strictObject({ project: ProjectId });
+const OfVersion = z.strictObject({ project: ProjectId, version: VersionNumber });
+
+export const RegistryQueries = {
+  /** Live projects in id order, a page at a time: `after` is the last id of the page before. */
+  'project.list': z.strictObject({ after: ProjectId.optional(), limit: Limit }),
+  'project.get': OfProject,
+  'draft.get': OfProject,
+  /** Versions newest first: `before` is the last number of the page before. */
+  'version.list': z.strictObject({ project: ProjectId, before: VersionNumber.optional(), limit: Limit }),
+  'version.get': OfVersion,
+  /** The proven run plan of a version that compiles (what the engine starts a run with). */
+  'version.plan': OfVersion,
+  /** Every live project at its newest version, in id order (what Find and MCP search). */
+  'catalog.list': z.strictObject({ after: ProjectId.optional(), limit: Limit }),
+  /** The Registry's events after `after` (0 = from the start), in order. */
+  'events.read': z.strictObject({ after: z.number().int().min(0), limit: Limit }),
+} as const;
+export type RegistryQueryType = keyof typeof RegistryQueries;
+
+/* ─────────── answers ─────────── */
+
+export const ProjectSummary = z.strictObject({
+  project: ProjectId,
+  name: Name,
+  revision: Revision,
+  /** The newest version. */
+  latest: VersionNumber,
+  /** The version the draft started from (the newest, unless reset to an earlier one). */
+  basedOn: VersionNumber,
+  /** True when the draft differs from the newest version (by hash). */
+  draftChanged: z.boolean(),
+  createdAt: Instant,
+  updatedAt: Instant,
+});
+export type ProjectSummary = z.infer<typeof ProjectSummary>;
+
+export const Draft = z.strictObject({ project: ProjectId, revision: Revision, basedOn: VersionNumber, hash: DocHash, doc: WorkflowDocument, savedAt: Instant });
+export type Draft = z.infer<typeof Draft>;
+
+export const VersionSummary = z.strictObject({
+  project: ProjectId,
+  version: VersionNumber,
+  hash: DocHash,
+  note: Note,
+  publishedAt: Instant,
+  /** Who published it: the person when one acted, else the client. */
+  by: z.string().min(1),
+  /** True when it compiled to a run plan; a version that is not runnable keeps its problems instead. */
+  runnable: z.boolean(),
+  /** The compiler that judged it, as the Definitions port names itself. */
+  compiler: z.string().min(1),
+});
+export type VersionSummary = z.infer<typeof VersionSummary>;
+
+export const PublishedVersion = z.strictObject({ ...VersionSummary.shape, doc: WorkflowDocument, problems: z.array(Problem).max(REGISTRY_LIMITS.problems) });
+export type PublishedVersion = z.infer<typeof PublishedVersion>;
+
+/**
+ * What a run starts from: the version's plan, proven again on the way out, the hash of the document
+ * it pins, and (1.1) the hash of the compiled harness the plan runs with, as the compiler gave it when
+ * the version was published (`StartRun.harness`, finding F3).
+ */
+export const VersionPlan = z.strictObject({ project: ProjectId, version: VersionNumber, hash: DocHash, harness: DocHash, root: z.string().min(1), plan: RunPlanSchema });
+export type VersionPlan = z.infer<typeof VersionPlan>;
+
+export const CatalogEntry = z.strictObject({ project: ProjectId, name: Name, version: VersionNumber, hash: DocHash, runnable: z.boolean(), doc: WorkflowDocument });
+export type CatalogEntry = z.infer<typeof CatalogEntry>;
+
+/** A page of a list. `next` is the cursor of the page after it (pass it as `after` or `before`); no `next`, no more. */
+const pageOf = <T extends z.ZodType, C extends z.ZodType>(item: T, cursor: C) => z.strictObject({ items: z.array(item).max(REGISTRY_LIMITS.page), next: cursor.optional() });
+
+/* ─────────── events: past tense, one stream, seq with no gaps ─────────── */
+
+const EventBase = { id: z.string().min(1), v: z.literal(1), at: Instant, stream: z.literal(REGISTRY_STREAM), seq: z.number().int().min(1), causation: z.string().optional() };
+const ev = <T extends string, B extends z.ZodRawShape>(type: T, body: B) => z.strictObject({ ...EventBase, type: z.literal(type), body: z.strictObject({ project: ProjectId, revision: Revision, ...body }) });
+
+export const RegistryEvent = z.discriminatedUnion('type', [
+  ev('ProjectCreated', { name: Name, version: VersionNumber, hash: DocHash }),
+  ev('ProjectImported', { name: Name, versions: z.number().int().min(1), latest: VersionNumber, hash: DocHash }),
+  ev('DraftSaved', { hash: DocHash }),
+  ev('VersionPublished', { version: VersionNumber, hash: DocHash, runnable: z.boolean() }),
+  ev('DraftReset', { version: VersionNumber, hash: DocHash }),
+  ev('ProjectRenamed', { name: Name }),
+  ev('ProjectDeleted', {}),
+]);
+export type RegistryEvent = z.infer<typeof RegistryEvent>;
+export type RegistryEventType = RegistryEvent['type'];
+
+/** What each request answers when it succeeds; a client proves the answer with it (R4). */
+export const RegistryAnswers = {
+  'project.create': ProjectSummary,
+  'draft.save': ProjectSummary,
+  'version.publish': VersionSummary,
+  'draft.reset': ProjectSummary,
+  'project.rename': ProjectSummary,
+  'project.delete': z.strictObject({ project: ProjectId, revision: Revision }),
+  'project.import': ProjectSummary,
+  'project.list': pageOf(ProjectSummary, ProjectId),
+  'project.get': ProjectSummary,
+  'draft.get': Draft,
+  'version.list': pageOf(VersionSummary, VersionNumber),
+  'version.get': PublishedVersion,
+  'version.plan': VersionPlan,
+  'catalog.list': pageOf(CatalogEntry, ProjectId),
+  'events.read': z.strictObject({ items: z.array(RegistryEvent).max(REGISTRY_LIMITS.page), last: z.number().int().min(0) }),
+} as const satisfies Record<RegistryCommandType | RegistryQueryType, z.ZodType>;
+
+export type RegistryRequestType = RegistryCommandType | RegistryQueryType;
+export type RegistryAnswer<T extends RegistryRequestType> = z.infer<(typeof RegistryAnswers)[T]>;
+
+export const isRegistryCommand = (type: string): type is RegistryCommandType => Object.hasOwn(RegistryCommands, type);
+export const isRegistryQuery = (type: string): type is RegistryQueryType => Object.hasOwn(RegistryQueries, type);

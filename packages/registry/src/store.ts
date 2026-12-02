@@ -1,0 +1,109 @@
+/**
+ * The Registry's store contract (ADR-0011). The Registry decides; the store keeps. Every write is
+ * one change, done whole or not at all, with its preconditions checked inside the same
+ * transaction: the idempotency key is new, and the project is still at the revision the change was
+ * worked out from. That is what makes two Registry processes on one store safe (failure model,
+ * docs/failure-modes/registry.md).
+ *
+ * The contract is asynchronous so that a server store (Postgres) fits behind it unchanged; the
+ * local store (SQLite through better-sqlite3, ADR-0010) answers at once.
+ */
+import type { Probe, Problem, RegistryEvent, RunPlanContract, WorkflowDocument } from '@flowbench/contracts';
+
+/** A project as the store keeps it: its summary and where its draft stands. The draft's document is read on its own. */
+export interface ProjectRow {
+  project: string;
+  name: string;
+  revision: number;
+  latest: number;
+  latestHash: string;
+  basedOn: number;
+  draftHash: string;
+  savedAt: string;
+  createdAt: string;
+  updatedAt: string;
+  /** When it was retired (G8), or null while it is live. */
+  deletedAt: string | null;
+}
+
+/** What a version compiled to: a run plan, or the problems that stop it. */
+/** `harness` is the compiled harness's content hash, `sha256:<hex>`, as the compiler gives it. */
+export type Compiled = { runnable: true; plan: RunPlanContract; harness: string } | { runnable: false; problems: [Problem, ...Problem[]] };
+
+/** A version without its document: what a list shows. */
+export interface VersionHead {
+  project: string;
+  version: number;
+  hash: string;
+  note: string;
+  publishedAt: string;
+  by: string;
+  compiler: string;
+  runnable: boolean;
+}
+
+export interface VersionRow extends VersionHead {
+  doc: WorkflowDocument;
+  compiled: Compiled;
+}
+
+/** A live project at its newest version, for the catalog. */
+export interface CatalogRow {
+  project: ProjectRow;
+  doc: WorkflowDocument;
+  runnable: boolean;
+}
+
+/** An event before the store gives it its place in the stream. */
+export type EventToWrite = RegistryEvent extends infer E ? (E extends RegistryEvent ? Omit<E, 'seq'> : never) : never;
+
+/** The answer a command gave, kept under its idempotency key with the hash of the request that made it. */
+export interface Recalled {
+  requestHash: string;
+  answer: unknown;
+}
+
+/** One change, done whole. */
+export interface Write {
+  key: string;
+  requestHash: string;
+  /** What the command answers; kept under `key`, so the same request again gets the same answer. */
+  answer: unknown;
+  /** The revision the change was worked out from, or 'new' when the project must not exist yet. */
+  expected: number | 'new';
+  /** The project as it is after the change. */
+  project: ProjectRow;
+  /** The draft's document after the change, when the change sets it. */
+  draft?: { doc: WorkflowDocument; text: string };
+  /** Versions the change adds, each with its document's text as sent. */
+  versions: ReadonlyArray<{ row: VersionRow; text: string }>;
+  event: EventToWrite;
+}
+
+export type WriteOutcome =
+  | { kind: 'written'; seq: number }
+  /** The key was used already: what it answered, and the hash of the request that used it. */
+  | { kind: 'replay'; recalled: Recalled }
+  /** `expected` was 'new' and a project with that id exists, or existed (G8). */
+  | { kind: 'taken' }
+  /** The project is no longer at `expected`. */
+  | { kind: 'stale'; revision: number };
+
+export interface RegistryStore {
+  recall(key: string): Promise<Recalled | undefined>;
+  /** A project, live or retired. */
+  project(project: string): Promise<ProjectRow | undefined>;
+  /** Live projects in id order, after `after`, at most `limit`. */
+  projects(after: string | undefined, limit: number): Promise<ProjectRow[]>;
+  draft(project: string): Promise<WorkflowDocument | undefined>;
+  version(project: string, version: number): Promise<VersionRow | undefined>;
+  /** Versions newest first, below `before`, at most `limit`. */
+  versions(project: string, before: number | undefined, limit: number): Promise<VersionHead[]>;
+  catalog(after: string | undefined, limit: number): Promise<CatalogRow[]>;
+  /** Events after seq `after`, in order, at most `limit`. */
+  events(after: number, limit: number): Promise<RegistryEvent[]>;
+  write(change: Write): Promise<WriteOutcome>;
+  /** Whether the store can do its work now (readiness). */
+  check(): Promise<Probe>;
+  close(): void;
+}

@@ -1,4 +1,4 @@
-# ADR-0016: Messages between agents go through the engine
+# ADR-0017: Messages between agents go through the engine
 
 - **Status:** Accepted
 - **Date:** 2026-12-02

@@ -38,7 +38,7 @@ export interface InstState {
   attempt: number;
   /** Done in the run this one continues, not here (F6): where its work is. */
   carried?: { run: string; commit: string };
-  /** Messages it sent or dropped, as `<to>|<hash>` (ADR-0016): one note is delivered once. */
+  /** Messages it sent or dropped, as `<to>|<hash>` (ADR-0017): one note is delivered once. */
   sent?: Set<string>;
   /** The message its deliver effect carries. */
   sending?: { to: InstanceId; file: string; hash: string };

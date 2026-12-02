@@ -543,6 +543,8 @@ export interface Slot {
   give(): void;
   /** False when the walk ends meanwhile (everything else waits too). */
   take(): Promise<boolean>;
+  /** Whether taking a place now has to wait for one. */
+  full(): boolean;
 }
 
 /** Run instances with at most `max` at once, in order; `first`: start no more after the first DONE. */
@@ -577,6 +579,7 @@ async function pool<T>(pause: Pause, n: number, max: number, run: (i: number, sl
         release();
       },
       take: async () => held || (held = await acquire()),
+      full: () => !held && free === 0,
     };
     if (!(await slot.take())) return;
     try {
@@ -892,7 +895,10 @@ async function copies(io: DriveIO, pause: Pause, s: PlanWorkflow, c: NonNullable
         if (o.k === 'halted') {
           const at = `${key}|${copy}`;
           slot.give(); // a halted copy does not work: the next copy may start in its place
-          if ((await pause.wait(io.retried(at), () => io.unwait(at))) === undefined || !(await slot.take())) break;
+          if ((await pause.wait(io.retried(at), () => io.unwait(at))) === undefined) break;
+          // retried: it works again once a place is free, as many at once as the workflow says
+          if (slot.full()) io.notice(`${s.name} ${n} waits for a free place: ${c.max} work at once.`);
+          if (!(await slot.take())) break;
         } else if (o.k !== 'again') break;
         o = await walk(io, pause, s.workflow, undefined, undefined, { copy, ...(item ? { item } : {}) });
       }

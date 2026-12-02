@@ -49,6 +49,7 @@ function cleanRepo(over: Record<string, string> = {}): string {
     'eslint.config.js': "const STANDARD_FILES = ['packages/a/**/*.ts'];\n",
     'docs/stack.md': `| Package | Version |\n|---|---|\n| \`node\` | \`${NODE_MINIMUM}\` |\n| \`vitest\` | \`5.1.2\` |\n| \`zod\` | \`4.6.7\` |\n`,
     '.nvmrc': `${NODE_MINIMUM}\n`,
+    '.npmrc': '# no install scripts\nignore-scripts=true\n',
     '.github/workflows/ci.yml': `jobs:\n  gate:\n    strategy:\n      matrix:\n        node: ['${NODE_MINIMUM}', '99.0.0']\n`,
     'docs/decisions/README.md': '| [0001-record-decisions.md](0001-record-decisions.md) | x | Accepted |\n',
     'docs/decisions/0001-record-decisions.md': ADR,
@@ -73,7 +74,7 @@ function run(args: string[], root: string): { code: number; out: string; err: st
 describe('the checks on a whole tree', () => {
   it('pass a clean tree and say so', () => {
     const r = run([], cleanRepo());
-    expect(r).toEqual({ code: 0, out: 'architecture: clean\ndecisions: clean\nstack: clean\n', err: '' });
+    expect(r).toEqual({ code: 0, out: 'architecture: clean\ndecisions: clean\nstack: clean\nwaiting for assaf: 0 decisions and 0 assumptions.\n', err: '' });
   });
 
   it('report findings and exit 1', () => {
@@ -139,6 +140,24 @@ describe('the checks on a whole tree', () => {
     expect(() => run(['architecture'], cleanRepo({ 'architecture.json': '{ not json' }))).toThrow(/not valid JSON/);
     expect(() => run(['architecture'], cleanRepo({ 'architecture.json': json({ standard: {}, rootTooling: [], legacyCycles: [], extra: 1 }) }))).toThrow(/not what the checks expect/);
     expect(() => run(['stack'], cleanRepo({ 'package.json': json({ name: 'root', version: '0.0.0', workspaces: ['packages/**'] }) }))).toThrow(/is not of the form <dir>\/\*/);
+  });
+});
+
+describe('install scripts and approvals', () => {
+  it('wants .npmrc to turn install scripts off', () => {
+    expect(run(['stack'], cleanRepo({ '.npmrc': 'ignore-scripts=false\n' })).out).toMatch(/TS4 {2}\.npmrc: does not say "ignore-scripts=true"/);
+    const none = cleanRepo();
+    rmSync(join(none, '.npmrc'));
+    expect(run(['stack'], none).out).toMatch(/TS4 {2}\.npmrc: is missing/);
+  });
+
+  it('lists what waits for assaf: Proposed decisions and assumptions', () => {
+    const root = cleanRepo({
+      'docs/decisions/0002-next.md': ADR.replace('ADR-0001: Record decisions', 'ADR-0002: Next').replace('**Status:** Accepted', '**Status:** Proposed').replace('**Decided by:** assaf', '**Decided by:** waiting for assaf'),
+      'docs/decisions/README.md': '| [0001-record-decisions.md](0001-record-decisions.md) | x | Accepted |\n| [0002-next.md](0002-next.md) | x | Proposed |\n',
+      'docs/assumptions.md': '| # | What | Why | Status |\n|---|---|---|---|\n| E1 | a | b | Proposed |\n| E2 | a | b | Approved |\n| W3 | a | b | Proposed. The most important. |\n',
+    });
+    expect(run(['decisions'], root).out).toBe('decisions: clean\nwaiting for assaf: 1 decision (ADR-0002) and 2 assumptions (E1, W3).\n');
   });
 });
 

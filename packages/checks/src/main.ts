@@ -4,7 +4,7 @@
  * A fault in the checker exits 2 (it is thrown as a CheckFault and caught in cli.ts), so a broken checker is never read as a clean tree.
  */
 import { formatFindings } from './findings.js';
-import { CHECKS, notYetPresent, runCheck, type CheckName } from './run.js';
+import { CHECKS, notYetPresent, runCheck, waiting, type CheckName } from './run.js';
 
 /** Where the output goes; the command line passes the process streams, the tests a buffer. */
 export interface Out {
@@ -31,6 +31,11 @@ export function main(args: readonly string[], root: string, io: Out): number {
       failed = true;
       io.out(`${name}: ${String(findings.length)} finding${findings.length === 1 ? '' : 's'}\n${formatFindings(findings)}\n`);
     }
+  }
+  if (names.includes('decisions')) {
+    const w = waiting(root);
+    const list = (xs: readonly string[]): string => (xs.length > 0 ? ` (${xs.join(', ')})` : '');
+    io.out(`waiting for assaf: ${String(w.decisions.length)} decision${w.decisions.length === 1 ? '' : 's'}${list(w.decisions)} and ${String(w.assumptions.length)} assumption${w.assumptions.length === 1 ? '' : 's'}${list(w.assumptions)}.\n`);
   }
   for (const dir of notYetPresent(root)) io.out(`note: ${dir} is in architecture.json but not in this tree yet.\n`);
   return failed ? 1 : 0;

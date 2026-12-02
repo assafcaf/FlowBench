@@ -6,11 +6,12 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE_MINIMUM } from '@flowbench/contracts';
 import { checkCycles, checkPackage, workspaceGraph } from './architecture.js';
-import { checkDecisions } from './decisions.js';
+import { checkDecisions, waitingFor, type Waiting } from './decisions.js';
 import type { Finding } from './findings.js';
 import { checkJoined } from './joined.js';
 import type { StandardPackage } from './policy.js';
-import { checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
+import { checkNpmrc, checkPins, checkRegister, checkRuntimeFacts, ciNodeMatrix, parseRegister } from './stack.js';
+import { checkTrace } from './trace.js';
 import { asManifest, decisionFiles, readManifest, readPolicy, readText, sourceFiles, workspaceDirs } from './tree.js';
 
 export const CHECKS = ['architecture', 'decisions', 'stack'] as const;
@@ -43,8 +44,16 @@ export function architecture(root: string): Finding[] {
   return out;
 }
 
+/** The trace tables the gate checks, when they exist. */
+export const TRACE_TABLES = ['tests/scenarios/TRACE.md'] as const;
+
 export function decisions(root: string): Finding[] {
-  return checkDecisions(decisionFiles(root), readText(root, 'docs/decisions/README.md'));
+  const out = checkDecisions(decisionFiles(root), readText(root, 'docs/decisions/README.md'));
+  for (const t of TRACE_TABLES) {
+    const table = readText(root, t);
+    if (table !== undefined) out.push(...checkTrace(t, table, (p) => readText(root, p)));
+  }
+  return out;
 }
 
 export function stack(root: string): Finding[] {
@@ -74,6 +83,7 @@ export function stack(root: string): Finding[] {
   if (register === undefined) out.push({ rule: 'TS2', where: 'docs/stack.md', message: 'is missing. Every pinned dependency has a row there.' });
   const rows = parseRegister(register ?? '');
   out.push(...checkRegister(pinned, rows, RUNTIME_ROWS));
+  out.push(...checkNpmrc(readText(root, '.npmrc')));
   const ci = readText(root, '.github/workflows/ci.yml');
   out.push(
     ...checkRuntimeFacts({
@@ -101,4 +111,9 @@ export function runCheck(name: CheckName, root: string): Finding[] {
 /** The policy's packages that are not in this tree yet: printed, so an absence is never silent. */
 export function notYetPresent(root: string): string[] {
   return presentStandard(root).absent;
+}
+
+/** What waits for assaf's approval: printed with the decisions check. */
+export function waiting(root: string): Waiting {
+  return waitingFor(decisionFiles(root), readText(root, 'docs/assumptions.md'));
 }

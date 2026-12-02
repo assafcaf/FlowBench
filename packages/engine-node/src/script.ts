@@ -247,7 +247,12 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOpt
         if (failed !== undefined) fail(failed);
         else done({ code: timedOut ? TIMED_OUT_CODE : code, output: out.value(), timedOut });
       };
-      if (file) file.end(finish);
+      // the file may fail after the command ends (it opens asynchronously): its end says how it went
+      if (file)
+        file.end((e?: Error | null) => {
+          if (e) failed ??= e;
+          finish();
+        });
       else finish();
     };
     file?.on('error', (e) => {

@@ -16,7 +16,9 @@
     "shots": "node test/editor/shots.mjs"
   },
   "dependencies": {
+    "@flowbench/contracts": "*",
     "@flowbench/core": "*",
+    "@flowbench/gateway-client": "*",
     "@flowbench/kit": "*",
     "@flowbench/schema": "*",
     "@xyflow/react": "^12.12.1",
@@ -27,6 +29,8 @@
   },
   "devDependencies": {
     "@flowbench/cli": "*",
+    "@flowbench/service-node": "*",
+    "@flowbench/stack": "*",
     "@flowbench/studio": "*",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

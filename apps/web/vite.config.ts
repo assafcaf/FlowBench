@@ -57,10 +57,40 @@ function claudePanel(): Plugin {
   };
 }
 
+/**
+ * The web app's door to the Gateway (docs/cutover-spec.md §2): with FLOWBENCH_GATEWAY_URL and
+ * FLOWBENCH_WEB_TOKEN_FILE set, `/__flowbench/gateway/*` is passed to the Gateway with the person's
+ * session, which only this server holds. Loaded through Vite like the panel (workspace TS sources).
+ */
+function gatewayDoor(): Plugin {
+  return {
+    name: 'flowbench-gateway-door',
+    apply: 'serve',
+    configureServer(server) {
+      const gateway = process.env.FLOWBENCH_GATEWAY_URL;
+      const tokenFile = process.env.FLOWBENCH_WEB_TOKEN_FILE;
+      if (!gateway || !tokenFile) return;
+      let door: Promise<(req: unknown, res: unknown, next: (e?: unknown) => void) => void> | undefined;
+      server.middlewares.use((req, res, next) => {
+        if (!req.url?.startsWith('/__flowbench/gateway')) return next();
+        door ??= Promise.all([server.ssrLoadModule('@flowbench/stack'), server.ssrLoadModule('@flowbench/service-node')]).then(([stack, node]) =>
+          stack.gatewayDoor({
+            prefix: '/__flowbench/gateway',
+            gateway: gateway.replace(/\/$/, ''),
+            token: () => node.readSecretFile(tokenFile, process.platform !== 'win32'),
+            report: (what: string, e: unknown) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`),
+          }),
+        );
+        door.then((d) => d(req, res, next)).catch(next);
+      });
+    },
+  };
+}
+
 // The web app runs @flowbench/core in the browser. Workspace packages export their TS sources,
 // so Vite compiles them with the app; `.js` specifiers in core resolve to the `.ts` files.
 export default defineConfig({
-  plugins: [react(), claudePanel()],
+  plugins: [react(), gatewayDoor(), claudePanel()],
   base: './',
   build: { outDir: 'dist', chunkSizeWarningLimit: 1500 },
   // Saved Claude panel chats are data, not source: writing them must never reload the page.

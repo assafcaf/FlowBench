@@ -1,0 +1,52 @@
+// TEMPORARY diagnostic (never merged): how a stop races a starting bash script on Windows.
+import { spawn, execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { EXACT_ARGS_SH } from '../src/script.js';
+
+const BASH = process.env['FLOWBENCH_BASH'] ?? 'bash';
+const dir = mkdtempSync(join(tmpdir(), 'diag-'));
+const script = join(dir, 'slow.sh');
+writeFileSync(script, 'sleep 30\n');
+
+function ps(): string {
+  try {
+    return execFileSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'sleep|bash|sh.exe' } | Select-Object ProcessId,ParentProcessId,Name,CommandLine | Format-Table -AutoSize | Out-String -Width 300"], { encoding: 'utf8' });
+  } catch (e) {
+    return String(e);
+  }
+}
+
+async function once(i: number, delay: number, mode: string): Promise<void> {
+  const t0 = Date.now();
+  const env: Record<string, string> = { ...(process.env as Record<string, string>), FLOWBENCH_ARGC: '0', MSYS: 'noglob' };
+  const p = spawn(BASH, [EXACT_ARGS_SH, script], { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env });
+  let tSpawn = -1, tExit = -1, tClose = -1, tKillEnd = -1, killCode: number | null = null, killOut = '';
+  p.on('spawn', () => (tSpawn = Date.now() - t0));
+  p.stdout.on('data', () => {});
+  p.stderr.on('data', () => {});
+  const kill = () => {
+    const k = spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true });
+    k.stdout.on('data', (d: Buffer) => (killOut += d.toString()));
+    k.stderr.on('data', (d: Buffer) => (killOut += d.toString()));
+    k.on('close', (c) => { tKillEnd = Date.now() - t0; killCode = c; });
+  };
+  if (mode === 'sync') kill();
+  else setTimeout(kill, delay);
+  p.on('exit', () => (tExit = Date.now() - t0));
+  const closed = new Promise<void>((r) => p.on('close', () => { tClose = Date.now() - t0; r(); }));
+  const r = await Promise.race([closed.then(() => 'closed'), new Promise((r) => setTimeout(() => r('HUNG'), 8000))]);
+  console.log(`#${i} mode=${mode} delay=${delay} spawn=${tSpawn} exit=${tExit} close=${tClose} killEnd=${tKillEnd} killCode=${killCode} ${r} | ${killOut.replace(/\s+/g, ' ').trim()}`);
+  if (r === 'HUNG') {
+    console.log(ps());
+    p.stdout.destroy(); p.stderr.destroy();
+    try { execFileSync('taskkill', ['/F', '/IM', 'sleep.exe']); } catch { /* none */ }
+  }
+}
+
+for (let i = 0; i < 60; i++) {
+  const mode = i % 3 === 0 ? 'sync' : 'delay';
+  await once(i, mode === 'sync' ? 0 : (i * 7) % 120, mode);
+}
+console.log('final processes:\n' + ps());

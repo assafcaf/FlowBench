@@ -1,0 +1,399 @@
+/**
+ * The engine at run time: one run's log, its state, its workers.
+ *
+ * - A command (start, answer, retry, stop, resume) is checked against the state and becomes events.
+ * - The pump folds what is appended, asks `decide` for the next action, appends it, and goes on
+ *   until there is nothing to do; then it hands each new effect to a worker.
+ * - A worker's answer is appended as `EffectDone` / `EffectFailed`, and the pump runs again.
+ *
+ * Nothing is kept beside the log: after a crash, `open` folds it again and appends `Resumed`,
+ * which gives up what was in flight; the scheduler asks for it again.
+ */
+import { Answer, ContractError, Message, Progress, Retry, StartRun, check, checkResult, checkRunPlan, checkEvent, type StartRunInput, type EffectInput, type EffectResult, type PlanRoute, type PlanStep, type EngineEvent, type EngineEventBody, type InstanceId, type ServiceError } from '@flowbench/contracts';
+import { decide, wentBack } from './decide.js';
+import { EngineFault } from './fault.js';
+import { parseInst } from './ids.js';
+import { apply, emptyState, inFlight, type RunState } from './state.js';
+
+/** Where a run's events are kept: append-only, in order. */
+export interface LogStore {
+  load(runId: string): Promise<EngineEvent[]>;
+  append(runId: string, events: EngineEvent[]): Promise<void>;
+}
+
+/** What a worker gets with an effect. */
+export interface WorkerCtx {
+  runId: string;
+  id: string;
+  /** Stop, or the engine letting go of the run: end the work. */
+  signal: AbortSignal;
+  /** Report what happens while it works (recorded in the log, in order). */
+  progress(p: Exclude<Progress, { kind: 'permission' }>): void;
+  /** Ask the person for a permission inside the work: resolves with the option they chose, or undefined when it can no longer be answered. */
+  permission(p: Omit<Extract<Progress, { kind: 'permission' }>, 'kind' | 'item'>): Promise<string | undefined>;
+  /** Words the person sends while it works (steering); return false when they cannot be taken now. */
+  onMessage(take: (text: string) => boolean): void;
+}
+
+/** Who does an effect: an agent turn, a script, git. */
+export interface Workers {
+  perform(effect: EffectInput, ctx: WorkerCtx): Promise<EffectResult>;
+}
+
+export interface EngineOptions {
+  log: LogStore;
+  workers: Workers;
+  /** The clock (ISO 8601). The engine reads no clock of its own (engineering standard R7). */
+  now: () => string;
+  /** Called after each append (the gateway streams these). */
+  onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
+  /**
+   * Something went wrong outside any command: the log could not be written after a worker
+   * answered, or the engine found a fault. Required: no error is ever dropped (R6).
+   */
+  onError: (runId: string, error: unknown) => void;
+  /** The most actions one pump may take; defaults to MAX_ACTIONS. Tests lower it to prove the bound. */
+  maxActions?: number;
+}
+
+function refuse(code: ServiceError['code'], message: string): never {
+  throw new ContractError(code, message);
+}
+
+/** A command's body, proven against its contract, or refused as invalid. */
+function proven<T>(r: { ok: true; value: T } | { ok: false; error: ServiceError }): T {
+  if (!r.ok) throw new ContractError(r.error.code, r.error.message, r.error.details);
+  return r.value;
+}
+
+/** The most actions one pump may take (bound B1, docs/assumptions.md). Reaching it is a fault, never a silent stop. */
+export const MAX_ACTIONS = 10_000;
+
+/** One run, driven. */
+export class Run {
+  readonly state: RunState = emptyState();
+  private log: EngineEvent[] = [];
+  private running = new Map<string, AbortController>();
+  /** Permission items waiting for the person, by item: the worker's resolver. */
+  private asks = new Map<string, (v: string | undefined) => void>();
+  /** A working effect's steering hook, by instance. */
+  private steer = new Map<InstanceId, (text: string) => boolean>();
+  private busy: Promise<void> = Promise.resolve();
+  private closed = false;
+  /** Effects whose worker waits for the person's answer to a permission (it cannot go on by itself). */
+  private blocked = new Set<string>();
+  /** Who waits for the workers to be done (`settled`): told each time one finishes or blocks. */
+  private waiters: Array<() => void> = [];
+
+  constructor(
+    readonly runId: string,
+    private readonly o: EngineOptions,
+  ) {}
+
+  /** Read the log, prove every line of it, and fold it; a run that was working when the engine went down gives up what was in flight. */
+  open(): Promise<void> {
+    return this.serial(() => this.openNow());
+  }
+
+  private async openNow(): Promise<void> {
+    const lines = await this.o.log.load(this.runId);
+    if (this.log.length || this.state.seq) throw new EngineFault(this.runId, 'open was called on a run that is already open.');
+    for (const [i, line] of lines.entries()) {
+      const r = checkEvent(line);
+      if (!r.ok) throw new EngineFault(this.runId, `line ${String(i + 1)} of the log is not a valid event: ${r.error.message}`);
+      if (line.seq !== i + 1) throw new EngineFault(this.runId, `line ${String(i + 1)} of the log has seq ${String(line.seq)}.`);
+      if (i === 0 && line.type !== 'RunStarted') throw new EngineFault(this.runId, `the log starts with ${line.type}, not RunStarted.`);
+      if (line.type === 'RunStarted') {
+        if (i !== 0) throw new EngineFault(this.runId, `line ${String(i + 1)} starts the run a second time.`);
+        const plan = checkRunPlan(line.plan, line.workflow);
+        if (!plan.ok) throw new EngineFault(this.runId, `the plan in its log does not hold: ${plan.error.message}`);
+      }
+      apply(this.state, line);
+      this.log.push(line);
+    }
+    if (this.state.runId && !this.state.ended && !this.state.stopped && !this.state.faulted && inFlight(this.state).length) await this.commit([{ type: 'Resumed' }]);
+    await this.pumpNow();
+  }
+
+  get events(): readonly EngineEvent[] {
+    return this.log;
+  }
+
+  /* ─────────── commands: each proven against its contract, then against the state ─────────── */
+
+  start(cmd: Omit<StartRunInput, 'runId'>): Promise<void> {
+    return this.serial(() => this.startNow(cmd));
+  }
+
+  private async startNow(cmd: Omit<StartRunInput, 'runId'>): Promise<void> {
+    if (this.state.runId) refuse('conflict', `Run ${this.runId} has already started.`);
+    const c = proven(check(StartRun, { ...cmd, runId: this.runId }));
+    // the parsed plan is the run's own copy: a caller that changes its object later changes nothing here
+    const plan = proven(checkRunPlan(c.plan, c.workflow));
+    await this.commit([{ type: 'RunStarted', runId: this.runId, plan, versionHash: c.versionHash, ...(c.version !== undefined ? { version: c.version } : {}), workflow: c.workflow, inputs: c.inputs, params: c.params }]);
+    await this.pumpNow();
+  }
+
+  answer(cmd: Answer & { by?: string }): Promise<void> {
+    return this.serial(() => this.answerNow(cmd));
+  }
+
+  private async answerNow(cmd: Answer & { by?: string }): Promise<void> {
+    const c = proven(check(Answer, { item: cmd.item, answer: cmd.answer, ...(cmd.comment !== undefined ? { comment: cmd.comment } : {}) }));
+    this.running_();
+    const it = this.state.items.get(c.item);
+    if (!it) return refuse('not_found', `Nothing asks ${c.item}.`);
+    if (it.answered) refuse('conflict', 'This was answered already.');
+    if (it.kind !== 'question' && !it.answers.includes(c.answer)) refuse('invalid', `"${c.answer}" is not an answer here: ${it.answers.join(', ')}.`);
+    if (it.commentOn.includes(c.answer) && !c.comment?.trim()) refuse('invalid', `"${c.answer}" needs a comment.`);
+    await this.commit([{ type: 'Answered', item: c.item, answer: c.answer, ...(c.comment !== undefined ? { comment: c.comment } : {}), ...(cmd.by ? { by: cmd.by } : {}) }]);
+    const back = this.asks.get(c.item);
+    this.asks.delete(c.item);
+    back?.(c.answer);
+    await this.pumpNow();
+  }
+
+  /** The person's Retry on a halted instance: it works again; a loop out of tries gets one more. */
+  retry(cmd: Retry): Promise<void> {
+    return this.serial(() => this.retryNow(cmd));
+  }
+
+  private async retryNow(cmd: Retry): Promise<void> {
+    const c = proven(check(Retry, cmd));
+    this.running_();
+    const st = this.state.insts.get(c.inst);
+    if (!st) return refuse('not_found', `No step ${c.inst} in this run.`);
+    if (st.status !== 'halted') refuse('conflict', 'Only a halted step can be retried.');
+    const evs: EngineEventBody[] = [{ type: 'RetryPressed', inst: c.inst, ...(c.note !== undefined ? { note: c.note } : {}) }];
+    const lk = st.halt?.loop;
+    if (lk !== undefined) {
+      const p = parseInst(c.inst);
+      const sc = this.state.scopes.get(p.scope);
+      if (!sc) throw new EngineFault(this.runId, `${c.inst} halted on a loop, but its scope ${p.scope} is not open.`);
+      const step = this.state.plan.workflows[sc.workflow]?.steps[p.step];
+      const l = step ? loopsOf(step).find((x) => `${p.scope}|${x.key}` === lk) : undefined;
+      if (!l) throw new EngineFault(this.runId, `${c.inst} halted on the loop ${lk}, which its step does not have.`);
+      evs.push(wentBack(sc, l, lk, 1, c.inst, c.note));
+    }
+    await this.commit(evs);
+    await this.pumpNow();
+  }
+
+  /** The person's words to an agent while it works. */
+  message(cmd: Message & { by?: string }): Promise<void> {
+    return this.serial(async () => {
+      const c = proven(check(Message, { inst: cmd.inst, text: cmd.text }));
+      this.running_();
+      const take = this.steer.get(c.inst);
+      if (!take?.(c.text)) refuse('conflict', 'It is not working now; your words can go with an answer or a Retry.');
+      await this.commit([{ type: 'Messaged', inst: c.inst, text: c.text, ...(cmd.by ? { by: cmd.by } : {}) }]);
+    });
+  }
+
+  stop(): Promise<void> {
+    return this.serial(() => this.stopNow());
+  }
+
+  private async stopNow(): Promise<void> {
+    if (!this.state.runId || this.state.ended || this.state.faulted) refuse('conflict', 'The run is not running.');
+    if (this.state.stopped) return;
+    await this.commit([{ type: 'Stopped' }]);
+    for (const c of this.running.values()) c.abort();
+    this.dropAsks();
+  }
+
+  resume(): Promise<void> {
+    return this.serial(() => this.resumeNow());
+  }
+
+  private async resumeNow(): Promise<void> {
+    if (!this.state.stopped) refuse('conflict', 'The run is not stopped.');
+    await this.commit([{ type: 'Resumed' }]);
+    await this.pumpNow();
+  }
+
+  /** A command that acts on the run's work needs a run that has started and not ended or faulted. */
+  private running_(): void {
+    if (!this.state.runId) refuse('conflict', 'The run has not started.');
+    if (this.state.ended) refuse('conflict', 'The run has ended.');
+    if (this.state.faulted !== undefined) refuse('conflict', `The run stopped on an engine fault: ${this.state.faulted}`);
+  }
+
+  /** Permissions nobody can answer now are answered "no" to their workers (the fold has expired their items). */
+  private dropAsks(): void {
+    for (const [item, back] of this.asks) {
+      if (this.state.items.get(item)?.answered) {
+        this.asks.delete(item);
+        back(undefined);
+      }
+    }
+  }
+
+  /* ─────────── the pump ─────────── */
+
+  private async commit(bodies: EngineEventBody[]): Promise<EngineEvent[]> {
+    const at = this.o.now();
+    const evs: EngineEvent[] = bodies.map((b, i) => ({ ...b, seq: this.state.seq + i + 1, at }));
+    await this.o.log.append(this.runId, evs);
+    for (const e of evs) {
+      apply(this.state, e);
+      this.log.push(e);
+    }
+    this.o.onEvents?.(this.runId, evs);
+    return evs;
+  }
+
+  /** This engine lets go of the run (shutdown, or another engine takes it): it writes nothing more and its workers are told to stop. */
+  close(): void {
+    this.closed = true;
+    for (const c of this.running.values()) c.abort();
+    for (const back of this.asks.values()) back(undefined);
+    this.asks.clear();
+    this.wake();
+  }
+
+  /** Every change to the run goes through here, one at a time, in order. */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const next = this.busy.then(() => (this.closed ? refuse('unavailable', 'This engine no longer runs the run.') : fn()));
+    // the queue goes on whatever one change did; the change's own caller gets its error
+    this.busy = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  /** Decide and append until there is nothing to do, then start the new effects. */
+  pump(): Promise<void> {
+    return this.serial(() => this.pumpNow());
+  }
+
+  private async pumpNow(): Promise<void> {
+    const max = this.o.maxActions ?? MAX_ACTIONS;
+    let done = false;
+    for (let i = 0; i < max; i++) {
+      const evs = decide(this.state);
+      if (!evs.length) {
+        done = true;
+        break;
+      }
+      await this.commit(evs);
+    }
+    if (!done) {
+      // bound B1: the scheduler did not come to rest; the run stops here, said in its log
+      const last = this.log.at(-1);
+      const why = `the scheduler took ${String(max)} actions without coming to rest (the last was ${last ? `${last.type} at seq ${String(last.seq)}` : 'none'}).`;
+      await this.commit([{ type: 'RunFaulted', why }]);
+      throw new EngineFault(this.runId, why);
+    }
+    if (this.state.stopped) return;
+    for (const ef of inFlight(this.state)) if (!this.running.has(ef.id)) this.dispatch(ef.id, ef.input);
+  }
+
+  private dispatch(id: string, input: EffectInput): void {
+    const ctl = new AbortController();
+    this.running.set(id, ctl);
+    const inst = 'inst' in input ? input.inst : undefined;
+    const live = () => !this.closed && !ctl.signal.aborted && this.running.has(id);
+    const fault = (e: unknown) => {
+      if (!this.closed) this.o.onError(this.runId, e);
+    };
+    const ctx: WorkerCtx = {
+      runId: this.runId,
+      id,
+      signal: ctl.signal,
+      progress: (p) => {
+        // a report that breaks the contract is the worker's bug: it is told at once, and nothing is recorded
+        proven(check(Progress, p));
+        if (live()) this.serial(() => this.record(id, p)).catch(fault);
+      },
+      permission: (p) => {
+        const body = { kind: 'permission' as const, item: 'pending', ...p };
+        proven(check(Progress, body));
+        return new Promise<string | undefined>((done) => {
+          const resolve = (v: string | undefined) => {
+            this.blocked.delete(id);
+            done(v);
+          };
+          if (!live()) {
+            resolve(undefined);
+            return;
+          }
+          this.serial(async () => {
+            const item = `perm${String(this.state.seq + 1)}`;
+            if (!(await this.record(id, { ...body, item }))) {
+              resolve(undefined);
+              return;
+            }
+            this.asks.set(item, resolve);
+            this.blocked.add(id);
+            this.wake();
+          }).catch((e: unknown) => {
+            resolve(undefined);
+            fault(e);
+          });
+        });
+      },
+      onMessage: (take) => {
+        if (inst !== undefined) this.steer.set(inst, take);
+      },
+    };
+    const answered = (ev: EngineEventBody) =>
+      this.serial(async () => {
+        this.running.delete(id);
+        if (inst !== undefined) this.steer.delete(inst);
+        if (this.closed) return;
+        // an answer that comes after Stop or a restart is for an effect given up: it is not recorded
+        const ef = this.state.effects.get(id);
+        if (!ctl.signal.aborted && ef && !ef.abandoned && !ef.result && ef.error === undefined) await this.commit([ev]);
+        this.dropAsks();
+        await this.pumpNow();
+      });
+    this.o.workers
+      .perform(input, ctx)
+      .then(
+        (result): EngineEventBody => {
+          // a worker's answer is an input from outside: proven against the effect it answers (R4)
+          const r = checkResult(input, result);
+          return r.ok ? { type: 'EffectDone', id, result: r.value } : { type: 'EffectFailed', id, error: `The worker's answer broke its contract: ${r.error.message}` };
+        },
+        (e: unknown): EngineEventBody => ({ type: 'EffectFailed', id, error: e instanceof Error && e.message ? e.message : `The worker failed: ${String(e)}` }),
+      )
+      .then(answered)
+      .catch(fault)
+      .finally(() => {
+        this.wake();
+      });
+  }
+
+  /** A worker's report, while its effect is still the one in flight; false when it is not. */
+  private async record(id: string, p: Progress): Promise<boolean> {
+    const ef = this.state.effects.get(id);
+    if (!ef || ef.result || ef.error !== undefined || ef.abandoned || this.state.stopped) return false;
+    await this.commit([{ type: 'EffectProgress', id, progress: p }]);
+    return true;
+  }
+
+  private wake(): void {
+    const w = this.waiters;
+    this.waiters = [];
+    for (const f of w) f();
+  }
+
+  /**
+   * Resolves when the scheduler has nothing to do and every worker still at work waits on the
+   * person. It waits on the engine's own signals (a worker finishing or blocking), never on a timer (R8).
+   */
+  async settled(): Promise<void> {
+    for (;;) {
+      await this.busy;
+      if (this.closed || [...this.running.keys()].every((id) => this.blocked.has(id))) return;
+      await new Promise<void>((r) => this.waiters.push(r));
+    }
+  }
+}
+
+function loopsOf(step: PlanStep): Array<Extract<PlanRoute, { loop: unknown }>['loop']> {
+  const rs: PlanRoute[] = step.kind === 'gate' ? Object.values(step.routes) : step.kind === 'script' || step.kind === 'check' ? [step.pass, step.fail] : [];
+  return rs.flatMap((r) => ('loop' in r ? [r.loop] : []));
+}

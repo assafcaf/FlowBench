@@ -1,0 +1,290 @@
+{
+  "format": "flowbench.runplan/v1",
+  "workflows": {
+    "main": {
+      "id": "main",
+      "name": "Feature",
+      "stages": [
+        [
+          "start"
+        ],
+        [
+          "research"
+        ],
+        [
+          "design"
+        ],
+        [
+          "approve-design"
+        ],
+        [
+          "implement"
+        ],
+        [
+          "quality"
+        ],
+        [
+          "review"
+        ],
+        [
+          "verdict"
+        ],
+        [
+          "approve-change"
+        ],
+        [
+          "done"
+        ]
+      ],
+      "steps": {
+        "start": {
+          "id": "start",
+          "key": "main.start",
+          "name": "Start",
+          "kind": "trigger"
+        },
+        "research": {
+          "id": "research",
+          "key": "main.research",
+          "name": "Research",
+          "kind": "agent",
+          "agent": "researcher",
+          "me": "research",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "brief": {
+            "text": "Research how leading products solve the request. Report: patterns that work (with sources), human-facing details (states, words, where actions live), anti-patterns, and a recommended minimal approach for FlowBench.\n\nReads:\n- request (request: what to build, in words): `.work/runs/{run}/request.md`\n\nWrites:\n- research (research: how leading products solve this: patterns, anti-patterns, sources): `.work/runs/{run}/research.md`",
+            "outputs": [
+              ".work/runs/{run}/research.md"
+            ],
+            "checks": [],
+            "params": []
+          },
+          "talksTo": []
+        },
+        "design": {
+          "id": "design",
+          "key": "main.design",
+          "name": "Design",
+          "kind": "agent",
+          "agent": "architect",
+          "me": "design",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "brief": {
+            "text": "Design the change from the request and the research. Then split it into independent tasks (tasks.md), each owning its own files.\n\nReads:\n- request (request: what to build, in words): `.work/runs/{run}/request.md`\n- research (research: how leading products solve this: patterns, anti-patterns, sources): `.work/runs/{run}/research.md`\n\nWrites:\n- design (design: the design: what changes, where, how it is tested, and its UI in words): `.work/runs/{run}/design.md`\n- tasks (task-list: independent build tasks, one per line, each owning its own files): `.work/runs/{run}/tasks.md`; one item per line matching `^- `\n\nDone when:\n- A person approved the design",
+            "outputs": [
+              ".work/runs/{run}/design.md",
+              ".work/runs/{run}/tasks.md"
+            ],
+            "checks": [],
+            "params": []
+          },
+          "talksTo": []
+        },
+        "approve-design": {
+          "id": "approve-design",
+          "key": "main.approve-design",
+          "name": "Approve design",
+          "kind": "gate",
+          "question": "Build this design?",
+          "answers": [
+            "approve",
+            "reject"
+          ],
+          "commentOn": [
+            "reject"
+          ],
+          "show": [
+            ".work/runs/{run}/tasks.md",
+            ".work/runs/{run}/design.md"
+          ],
+          "ask": "tech-lead",
+          "routes": {
+            "approve": {
+              "go": {
+                "skip": []
+              }
+            },
+            "reject": {
+              "loop": {
+                "key": "main.c6",
+                "max": 3,
+                "resets": [
+                  "main.design",
+                  "main.approve-design"
+                ],
+                "to": "design",
+                "exhausted": "halt"
+              }
+            }
+          }
+        },
+        "implement": {
+          "id": "implement",
+          "key": "main.implement",
+          "name": "Implement",
+          "kind": "agent",
+          "agent": "implementer",
+          "me": "implement-<n>",
+          "canAsk": false,
+          "worktree": true,
+          "commit": true,
+          "items": {
+            "list": ".work/runs/{run}/tasks.md",
+            "match": "^- ",
+            "max": 4,
+            "first": false
+          },
+          "brief": {
+            "text": "Build your one task from the design, with its tests, in your worktree. Write what you changed and how you tested it.\n\nReads:\n- design (design: the design: what changes, where, how it is tested, and its UI in words): `.work/runs/{run}/design.md`\n\nWrites:\n- change (change: what one task changed and how it was tested): `.work/runs/{run}/change-{item}.md`",
+            "outputs": [
+              ".work/runs/{run}/change-{item}.md"
+            ],
+            "checks": [],
+            "params": []
+          },
+          "talksTo": []
+        },
+        "quality": {
+          "id": "quality",
+          "key": "main.quality",
+          "name": "Quality gate",
+          "kind": "check",
+          "script": "quality-gate",
+          "args": [
+            ".work/runs/{run}/quality-report.md"
+          ],
+          "timeout": 1800,
+          "tries": [],
+          "pass": {
+            "go": {
+              "skip": []
+            }
+          },
+          "fail": {
+            "loop": {
+              "key": "main.c8",
+              "max": 3,
+              "resets": [
+                "main.implement",
+                "main.quality"
+              ],
+              "to": "implement",
+              "exhausted": "halt"
+            }
+          },
+          "failReport": "quality-report.md"
+        },
+        "review": {
+          "id": "review",
+          "key": "main.review",
+          "name": "Review",
+          "kind": "agent",
+          "agent": "reviewer",
+          "me": "review",
+          "canAsk": false,
+          "worktree": false,
+          "commit": false,
+          "brief": {
+            "text": "Review the integrated change on the run branch against the design, the rules and the tests. End with VERDICT: PASS or VERDICT: FAIL.\n\nReads:\n- change (change: what one task changed and how it was tested): `.work/runs/{run}/change-*.md` (one per item)\n- design (design: the design: what changes, where, how it is tested, and its UI in words): `.work/runs/{run}/design.md`\n\nWrites:\n- review (review: the reviewer's findings, ending with VERDICT: PASS or VERDICT: FAIL): `.work/runs/{run}/review.md`",
+            "outputs": [
+              ".work/runs/{run}/review.md"
+            ],
+            "checks": [],
+            "params": []
+          },
+          "talksTo": []
+        },
+        "verdict": {
+          "id": "verdict",
+          "key": "main.verdict",
+          "name": "Review passed?",
+          "kind": "check",
+          "script": "review-verdict",
+          "args": [
+            ".work/runs/{run}/review.md"
+          ],
+          "tries": [],
+          "pass": {
+            "go": {
+              "skip": []
+            }
+          },
+          "fail": {
+            "loop": {
+              "key": "main.c11",
+              "max": 2,
+              "resets": [
+                "main.implement",
+                "main.quality",
+                "main.review",
+                "main.verdict"
+              ],
+              "to": "implement",
+              "exhausted": "halt"
+            }
+          }
+        },
+        "approve-change": {
+          "id": "approve-change",
+          "key": "main.approve-change",
+          "name": "Approve change",
+          "kind": "gate",
+          "question": "Ship this change?",
+          "answers": [
+            "approve",
+            "reject"
+          ],
+          "commentOn": [
+            "reject"
+          ],
+          "show": [
+            ".work/runs/{run}/review.md"
+          ],
+          "ask": "tech-lead",
+          "routes": {
+            "approve": {
+              "go": {
+                "skip": []
+              }
+            },
+            "reject": {
+              "loop": {
+                "key": "main.c13",
+                "max": 2,
+                "resets": [
+                  "main.implement",
+                  "main.quality",
+                  "main.review",
+                  "main.verdict",
+                  "main.approve-change"
+                ],
+                "to": "implement",
+                "exhausted": "halt"
+              }
+            }
+          }
+        },
+        "done": {
+          "id": "done",
+          "key": "main.done",
+          "name": "Done",
+          "kind": "end",
+          "result": "success",
+          "deliver": "Open a pull request from the run branch, with the design and the review as its description."
+        }
+      },
+      "isRoot": true
+    }
+  },
+  "entries": [
+    {
+      "command": "feature",
+      "workflow": "main",
+      "trigger": "start"
+    }
+  ]
+}

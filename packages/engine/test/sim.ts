@@ -1,0 +1,293 @@
+/**
+ * The deterministic simulator (docs/engine-spec.md §Proof): a run driven by fake workers and a
+ * fake person, every choice from one seeded random source, so a failing seed replays exactly.
+ *
+ * Effects wait in a pool; the simulator answers one at a time in a random order (any interleaving
+ * of parallel work), answers questions and gates, presses Retry, Stop and Resume, and crashes the
+ * engine (a new Run from the same log). After each move it checks the invariants.
+ */
+import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
+import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
+import { Run, fold, instId, parseInst, type WorkerCtx } from '../src/index.js';
+import { MemLog, clock, present } from './support.js';
+import { ACTIVE, TERMINAL, apply, emptyState, inFlight, type RunState } from '../src/state.js';
+
+export function rng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export { MemLog } from './support.js';
+
+interface Pending {
+  input: EffectInput;
+  id: string;
+  signal: AbortSignal;
+  resolve: (r: EffectResult) => void;
+  reject: (e: Error) => void;
+}
+
+export interface SimOptions {
+  seed: number;
+  plan: RunPlan;
+  workflow: string;
+  /** How likely each kind of trouble is (0..1). */
+  trouble?: number;
+  /** Stop, Resume and crashes. */
+  chaos?: boolean;
+  maxMoves?: number;
+}
+
+export interface SimResult {
+  events: EngineEvent[];
+  ended?: string;
+  /** Why the simulation stopped without an end (the person gave up on a halt). */
+  left?: string;
+  moves: number;
+}
+
+export class InvariantError extends Error {}
+
+export async function simulate(o: SimOptions): Promise<SimResult> {
+  const r = rng(o.seed);
+  const pick = <T>(xs: T[]): T => present(xs[Math.floor(r() * xs.length)], 'something to pick');
+  const trouble = o.trouble ?? 0.15;
+  const log = new MemLog();
+  const now = clock();
+  // an error the engine reports outside a command fails the simulation (R6: nothing is dropped)
+  const faults: unknown[] = [];
+  const onError = (_run: string, e: unknown) => {
+    faults.push(e);
+  };
+  const files = new Map<string, number>();
+  const pending: Pending[] = [];
+  let version = 0;
+  const workers = {
+    perform: async (input: EffectInput, ctx: WorkerCtx): Promise<EffectResult> => {
+      if (input.kind === 'turn') {
+        ctx.progress({ kind: 'text', text: 'Working on it.' });
+        ctx.onMessage(() => true);
+        // now and then a turn needs the person's leave to use a tool, and goes on only if given
+        if (r() < trouble) {
+          const ok = await ctx.permission({ title: 'Bash: npm test', options: [{ id: 'allow', label: 'Allow' }, { id: 'deny', label: 'Deny' }] });
+          if (ok !== 'allow') return { kind: 'turn', stopReason: 'end_turn', last: 'I was not allowed to run the tests.', ...(input.session ? { session: input.session } : {}), hashes: hashes(input.outputs) };
+        }
+      }
+      return new Promise<EffectResult>((resolve, reject) => {
+        pending.push({ input, id: ctx.id, signal: ctx.signal, resolve, reject });
+        ctx.signal.addEventListener('abort', () => {
+          reject(new Error('stopped'));
+        });
+      });
+    },
+  };
+  const hashes = (paths: string[]) => Object.fromEntries(paths.map((p) => [p, files.has(p) ? String(files.get(p)) : null]));
+  const answer = (input: EffectInput): EffectResult => {
+    switch (input.kind) {
+      case 'commit':
+      case 'files':
+        return { kind: input.kind };
+      case 'worktree':
+        return { kind: 'worktree', dir: `/wt/${input.inst}`, branch: `b/${input.inst}` };
+      case 'snapshot':
+        return { kind: 'snapshot', hashes: hashes(input.paths) };
+      case 'turn': {
+        const x = r();
+        if (x < trouble * 0.1) return { kind: 'turn', stopReason: 'max_tokens', last: '', hashes: hashes(input.outputs) };
+        if (x < trouble * 0.5) return { kind: 'turn', stopReason: 'end_turn', last: 'Which way should I go?', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
+        if (x < trouble) return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: input.session ?? `s-${input.inst}`, hashes: hashes(input.outputs) };
+        for (const p of input.outputs) files.set(p, ++version);
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: input.session ?? `s-${input.inst}-${version}`, hashes: hashes(input.outputs), tokens: { input: 10, output: 5 } };
+      }
+      case 'check':
+        return { kind: 'check', passed: r() > trouble, output: 'check output' };
+      case 'script':
+        return { kind: 'script', passed: r() > trouble * (input.check ? 3 : 0.5), output: 'line 1\nline 2' };
+      case 'list':
+        return { kind: 'list', lines: r() < trouble * 0.1 ? null : Array.from({ length: 1 + Math.floor(r() * 4) }, (_, i) => `- item ${i + 1}`) };
+      case 'save':
+        return { kind: 'save', branch: `b/${input.inst}` };
+      case 'integrate':
+        return r() < trouble * 0.3 ? { kind: 'integrate', ok: false, branch: input.branches[0] ?? 'b', files: ['src/a.ts'] } : { kind: 'integrate', ok: true };
+      case 'gather':
+        return { kind: 'gather', ok: true };
+      case 'work':
+        return { kind: 'work', branch: 'run', commits: 3, dirty: 0 };
+    }
+  };
+
+  let run = new Run('sim', { log, workers, now, onError });
+  await run.open();
+  // every repository value a brief names, as the Repos service would give them
+  const params: Record<string, string> = {};
+  for (const wf of Object.values(o.plan.workflows)) for (const st of Object.values(wf.steps)) if (st.kind === 'agent') for (const p of st.brief.params) params[p.name] = `<${p.name}>`;
+  await run.start({ plan: o.plan, versionHash: 'h', workflow: o.workflow, params });
+  let moves = 0;
+  let retries = 0;
+  const max = o.maxMoves ?? 3000;
+  for (; moves < max; moves++) {
+    await idle(run);
+    if (faults.length) throw new InvariantError(`the engine reported: ${String(faults[0])}`);
+    const s = run.state;
+    if (moves % 25 === 0 || s.ended) check(run, log, pending);
+    if (s.ended) return { events: log.of('sim'), ended: s.ended.result, moves };
+    const live = pending.filter((p) => !p.signal.aborted);
+    const open = [...s.items.values()].filter((i) => !i.answered);
+    const halted = [...s.insts.values()].filter((i) => i.status === 'halted');
+    const x = r();
+    if (o.chaos && x < 0.02 && !s.stopped) {
+      await run.stop();
+      continue;
+    }
+    if (s.stopped) {
+      await run.resume();
+      continue;
+    }
+    if (o.chaos && x < 0.04) {
+      // the engine goes down: what was in flight is lost with it
+      run.close();
+      pending.splice(0);
+      run = new Run('sim', { log, workers, now, onError });
+      await run.open();
+      continue;
+    }
+    const can: Array<() => Promise<void>> = [];
+    if (live.length)
+      can.push(() => {
+        const p = pick(live);
+        pending.splice(pending.indexOf(p), 1);
+        if (r() < trouble * 0.05) p.reject(new Error('the worker could not do it'));
+        else p.resolve(answer(p.input));
+        return Promise.resolve();
+      });
+    if (open.length)
+      can.push(async () => {
+        const it = pick(open);
+        const a = it.kind === 'question' ? 'Go on.' : pick(it.answers);
+        await run.answer({ item: it.id, answer: a, ...(it.commentOn.includes(a) ? { comment: 'Please fix it.' } : {}) });
+      });
+    if (halted.length && retries < 40)
+      can.push(async () => {
+        retries++;
+        await run.retry({ inst: pick(halted).id, ...(r() < 0.5 ? { note: 'Try again.' } : {}) });
+      });
+    if (!can.length) {
+      check(run, log, pending);
+      if (halted.length) return { events: log.of('sim'), left: `halted: ${halted.map((h) => `${h.id} (${h.halt?.why})`).join('; ')}`, moves };
+      (globalThis as { simStuck?: RunState }).simStuck = s;
+      throw new InvariantError(`Stuck: nothing to do, nobody asked, nothing halted.\n${dump(s)}`);
+    }
+    await pick(can)();
+  }
+  throw new InvariantError(`No end after ${max} moves.\n${dump(run.state)}`);
+}
+
+/**
+ * Let every answer a fake worker gave reach the run. Promise callbacks are microtasks, and the
+ * event loop runs all of them before the next macrotask (setImmediate): a guarantee of the
+ * language, not a wait on time. Then the run's queue is drained.
+ */
+async function idle(run: Run): Promise<void> {
+  await new Promise((r) => setImmediate(r));
+  await run.pump();
+}
+
+function dump(s: RunState): string {
+  return [...s.insts.values()].map((i) => `${i.id} ${i.status}${i.holds ? ' (holds)' : ''}${i.effect ? ` fx=${i.effect}` : ''} phase=${i.phase ?? ''}`).join('\n');
+}
+
+/* ─────────── invariants ─────────── */
+
+function maxOf(s: RunState, group: string): number {
+  const p = parseInst(group);
+  const sc = s.scopes.get(p.scope);
+  const st = sc ? s.plan.workflows[sc.workflow]?.steps[p.step] : undefined;
+  if (st?.kind === 'agent' && st.items) return Math.max(1, st.items.max);
+  if (st?.kind === 'workflow' && st.copies) return Math.max(1, st.copies.max);
+  return Infinity;
+}
+
+function stageOf(wf: PlanWf, id: string): number {
+  return wf.stages.findIndex((x) => x.includes(id));
+}
+
+/** Every invariant, checked over the whole log by folding it again event by event. */
+export function check(run: Run, log: MemLog, pending: Pending[]): void {
+  const evs = log.runs.get('sim') ?? [];
+  const s = emptyState();
+  const done = new Set<string>();
+  const asked = new Set<string>();
+  function fail(m: string): never {
+    throw new InvariantError(m);
+  }
+  for (const e of evs) {
+    // I5 stage order: a step is made ready only when every earlier stage of its scope is through
+    if (e.type === 'InstanceReady') {
+      const p = parseInst(e.inst);
+      const sc = s.scopes.get(p.scope);
+      const wf = sc ? s.plan.workflows[sc.workflow] : undefined;
+      // I2 only steps of the plan run
+      if (!wf?.steps[p.step]) fail(`I2: ${e.inst} is not a step of its workflow`);
+      const at = stageOf(wf, p.step);
+      const owner = instId(p.scope, p.step);
+      if (p.n === undefined && !s.forced.has(owner) && at > 0)
+        for (const [i, stage] of wf.stages.slice(0, at).entries()) {
+          if (i === 0) continue;
+          for (const id of stage) {
+            const st = s.insts.get(instId(p.scope, id))?.status ?? 'pending';
+            if (!TERMINAL.has(st)) fail(`I5: ${e.inst} started while ${id} (stage ${String(i)}) is ${st}`);
+          }
+        }
+    }
+    if (e.type === 'EffectRequested') {
+      // a turn told something goes into the session it was in
+      if (e.input.kind === 'turn' && !e.input.fresh && !e.input.session) fail(`I10: ${e.inst} continued with no session`);
+      if (asked.has(e.id)) fail(`I4: effect ${e.id} asked twice`);
+      asked.add(e.id);
+    }
+    if (e.type === 'EffectDone' || e.type === 'EffectFailed') {
+      // I4 each effect is answered once, and only one that was asked
+      if (!asked.has(e.id)) fail(`I4: ${e.id} answered but never asked`);
+      if (done.has(e.id)) fail(`I4: ${e.id} answered twice`);
+      done.add(e.id);
+    }
+    // I9 what waits on the person or is halted moves only when the person acts (or a loop or jump takes it back)
+    if ('inst' in e && e.inst && e.type !== 'RetryPressed') {
+      const st = s.insts.get(e.inst)?.status;
+      if ((st === 'waiting-person' || st === 'halted') && e.type !== 'StepSkipped') fail(`I9: ${e.type} on ${e.inst} while it is ${st}`);
+    }
+    // I3 a loop never goes round more often than the workflow allows
+    if (e.type === 'LoopWentBack' && e.count > e.max) fail(`I3: ${e.loop} went back ${e.count} times, max ${e.max}`);
+    apply(s, e);
+    // I11 nothing stays asked of the person for an instance that is done or skipped
+    for (const it of s.items.values()) if (!it.answered && TERMINAL.has(s.insts.get(it.inst)?.status ?? 'pending')) fail(`I11: ${it.id} is still open on ${it.inst}, which is ${s.insts.get(it.inst)?.status}`);
+    // I1 never more at once than the workflow allows
+    for (const [g, set] of s.slots) if (set.size > maxOf(s, g)) fail(`I1: ${g} has ${set.size} at once, max ${maxOf(s, g)}`);
+    // I6 a holder is a live instance
+    for (const set of s.slots.values()) for (const id of set) if (!ACTIVE.has(s.insts.get(id)?.status ?? 'pending')) fail(`I6: ${id} holds a place while ${s.insts.get(id)?.status}`);
+  }
+  // I7 the state is the fold of the log, nothing else
+  const again = fold(evs);
+  if (JSON.stringify(view(again)) !== JSON.stringify(view(run.state))) fail('I7: the run state is not the fold of its log');
+  // I12 the indexes are exactly what they index: every instance under its scope, every scope under its opener's
+  const byScope = new Map<string, string[]>();
+  for (const id of run.state.insts.keys()) byScope.set(parseInst(id).scope, [...(byScope.get(parseInst(id).scope) ?? []), id]);
+  for (const [sc, ids] of run.state.inScope) if (ids.size && JSON.stringify([...ids].sort()) !== JSON.stringify((byScope.get(sc) ?? []).sort())) fail(`I12: the index of scope ${sc} is not its instances`);
+  for (const [sc, ids] of byScope) if ((run.state.inScope.get(sc)?.size ?? 0) !== ids.length) fail(`I12: scope ${sc} has instances the index lacks`);
+  for (const sc of run.state.scopes.values())
+    if (sc.opener !== undefined && !run.state.kids.get(parseInst(sc.opener).scope)?.has(sc.id)) fail(`I12: scope ${sc.id} is not under its opener's scope`);
+  for (const [, ids] of run.state.kids) for (const id of ids) if (!run.state.scopes.has(id)) fail(`I12: the index names scope ${id}, which is gone`);
+  // I8 an effect in flight has a worker (no silent wait)
+  if (!run.state.stopped)
+    for (const ef of inFlight(run.state)) if (!pending.some((p) => p.id === ef.id && !p.signal.aborted) && ![...run.state.items.values()].some((i) => i.effect === ef.id && !i.answered)) fail(`I8: effect ${ef.id} (${ef.input.kind}) has no worker`);
+}
+
+function view(s: RunState) {
+  return { seq: s.seq, insts: [...s.insts.values()].map((i) => [i.id, i.status, i.phase ?? '']), loops: [...s.loops], slots: [...s.slots].map(([g, x]) => [g, [...x]]) };
+}

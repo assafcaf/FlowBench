@@ -1,0 +1,68 @@
+import type { PlanStep, PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
+import { rng } from './sim.js';
+
+/** A random plan: stages of agents (some per item, some in worktrees), checks and gates that loop back, nested workflows in place or as copies. */
+export function generate(seed: number): RunPlan {
+  const r = rng(seed);
+  const n = (a: number, b: number) => a + Math.floor(r() * (b - a + 1));
+  const workflows: Record<string, PlanWf> = {};
+  const make = (id: string, depth: number): void => {
+    const steps: Record<string, PlanStep> = {};
+    const stages: string[][] = [['start']];
+    steps['start'] = { id: 'start', key: `${id}.start`, name: 'Start', kind: 'trigger' };
+    const order: string[] = [];
+    const count = n(2, depth ? 3 : 5);
+    for (let i = 0; i < count; i++) {
+      const sid = `s${i}`;
+      const key = `${id}.${sid}`;
+      const x = r();
+      const earlier = order.filter((o) => steps[o]?.kind === 'agent');
+      const loopTo = earlier.length ? earlier[Math.floor(r() * earlier.length)] : undefined;
+      const resets = loopTo ? order.slice(order.indexOf(loopTo)).map((o) => `${id}.${o}`) : [];
+      // out of tries: halt, or go on at a step the workflow names (an earlier one, or the end)
+      const exhausted = r() < 0.6 ? ('halt' as const) : r() < 0.5 ? (earlier[0] ?? 'end') : 'end';
+      const lp = loopTo ? { loop: { key: `${id}.l${i}`, max: n(1, 2), resets, to: loopTo, exhausted } } : { go: { skip: [] } };
+      if (x < 0.45 || !order.length) {
+        const items = r() < 0.3 ? { list: `.work/runs/{run}/${sid}.list`, max: n(1, 3), first: r() < 0.2 } : undefined;
+        steps[sid] = {
+          id: sid,
+          key,
+          name: `Agent ${sid}`,
+          kind: 'agent',
+          agent: `a-${sid}`,
+          me: sid,
+          canAsk: r() < 0.3,
+          worktree: r() < 0.3,
+          commit: r() < 0.3,
+          ...(items ? { items } : {}),
+          brief: { text: `Do ${sid} for {run} item {item}.`, outputs: [`.work/runs/{run}/${id}-{copy}-${sid}-{item}.md`], checks: r() < 0.3 ? [{ name: 'lint', script: 'lint', args: [] }] : [], params: [] },
+          talksTo: [],
+        };
+      } else if (x < 0.6) {
+        steps[sid] = { id: sid, key, name: `Check ${sid}`, kind: 'check', script: 'verify', args: [], tries: [], pass: { go: { skip: [] } }, fail: lp };
+      } else if (x < 0.75) {
+        steps[sid] = { id: sid, key, name: `Gate ${sid}`, kind: 'gate', question: 'Good?', answers: ['approve', 'reject'], commentOn: ['reject'], show: [], routes: { approve: { go: { skip: [] } }, reject: lp } };
+      } else if (x < 0.85) {
+        steps[sid] = { id: sid, key, name: `Script ${sid}`, kind: 'script', script: 'build', args: [], tries: [], pass: { go: { skip: [] } }, fail: { halt: true } };
+      } else if (depth < 2) {
+        const child = `${id}-w${i}`;
+        make(child, depth + 1);
+        const copies = r() < 0.6 ? { runner: 'r', me: sid, skill: child, max: n(1, 3), first: r() < 0.15, gather: r() < 0.3 ? [{ out: `.work/runs/{run}/${child}.md`, tpl: 'x' }] : [], ...(r() < 0.6 ? { items: { list: `.work/runs/{run}/${child}.list`, max: n(1, 3), first: false } } : {}) } : undefined;
+        steps[sid] = { id: sid, key, name: `Flow ${sid}`, kind: 'workflow', workflow: child, copyIn: [], ...(copies ? { copies } : {}) };
+      } else {
+        steps[sid] = { id: sid, key, name: `Script ${sid}`, kind: 'script', script: 'build', args: [], tries: [], pass: { go: { skip: [] } }, fail: { halt: true } };
+      }
+      order.push(sid);
+      // sometimes two steps share a stage (they work side by side)
+      const last = stages.at(-1);
+      if (stages.length > 1 && r() < 0.25 && steps[sid].kind === 'agent' && last) last.push(sid);
+      else stages.push([sid]);
+    }
+    steps['end'] = { id: 'end', key: `${id}.end`, name: 'End', kind: 'end', result: 'success' };
+    stages.push(['end']);
+    workflows[id] = { id, name: id, stages, steps, isRoot: depth === 0 };
+  };
+  make('main', 0);
+  return { format: 'flowbench.runplan/v1', workflows, entries: [{ command: 'go', workflow: 'main', trigger: 'start' }] };
+}
+

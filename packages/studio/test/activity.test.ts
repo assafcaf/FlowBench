@@ -122,6 +122,22 @@ describe('which expected files the run wrote', () => {
     expect(steps[0]!.made).toEqual(['.work/runs/R/spec.md', 'new.ts']);
     expect(steps[1]!.made).toBeUndefined();
   });
+
+  it("a copy's output is found where its agent worked, with its attempt filled in", async () => {
+    const { mkdtempSync, mkdirSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { withMade } = await import('../src/runs/manager.js');
+    const dir = mkdtempSync(join(tmpdir(), 'fb-made-'));
+    const wt = join(dir, '.work/wt/R/build.2.implement-1');
+    mkdirSync(join(wt, 'reports'), { recursive: true });
+    writeFileSync(join(wt, 'reports/test-report-2-1.md'), 'ok');
+    const rows = [{ key: 'build.implement', name: 'Implement', kind: 'agent', depth: 0, outputs: ['reports/test-report-2-{attempt}.md'] }];
+    const [row] = withMade({ folder: dir, startedAt: '2026-06-01T00:00:00Z' }, rows, (k) => (k === 'build.implement' ? wt : undefined));
+    expect(row!.outputs).toEqual(['reports/test-report-2-1.md']);
+    expect(row!.made).toEqual(['reports/test-report-2-1.md']);
+    expect(withMade({ folder: dir, startedAt: '2026-06-01T00:00:00Z' }, rows)[0]!.made).toEqual([]);
+  });
 });
 
 describe('tool calls that mention flowbench are ordinary work', () => {

@@ -109,6 +109,14 @@ export function tokensTitle(t: Tokens, costUsd?: number, run = false): string {
   return `${whose}: ${parts.join(', ')}${costUsd !== undefined ? ` · about $${costUsd.toFixed(costUsd < 0.1 ? 3 : 2)}` : ''}`;
 }
 
+/** "38k of 200k in context": how full an agent's context is now, as its harness reports it during a turn. */
+export const contextWord = (c: { used: number; size: number }): string => `${count(c.used)} of ${count(c.size)} in context`;
+export const CONTEXT_TITLE = "Tokens in this agent's context right now, of what its model can hold. It updates while the agent works; the totals in and out come when its turn ends.";
+
+/** An agent working now, with what its harness said about its context. */
+export const liveContext = (l: { state: string; context?: { used: number; size: number } }): { used: number; size: number } | undefined =>
+  l.context && (l.state === 'running' || l.state === 'waiting') ? l.context : undefined;
+
 export const agoWord = (iso: string, now: number): string => `Last update ${duration(now - Date.parse(iso))} ago`;
 
 /** File sizes: "820 B", "12 KB", "1.4 MB". */

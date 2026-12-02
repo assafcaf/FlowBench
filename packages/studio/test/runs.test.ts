@@ -287,6 +287,8 @@ function fakeAgent(): FakeAgent {
             mkdirSync(dirname(f), { recursive: true });
             writeFileSync(f, 'Done.\n');
           }
+          // its harness says how full its context is, mid-turn
+          await ctx.update({ sessionUpdate: 'usage_update', used: 3200, size: 200000 });
           await ctx.say('Done.');
         }
       } finally {
@@ -533,6 +535,8 @@ describe('runs walked by the engine', () => {
     // each agent's tokens as its harness reports them, and the run's together
     expect(run.lanes.find((l) => l.id === 'e-main.design')!.tokens).toEqual({ input: 100, output: 20, cacheRead: 1000, cacheWrite: 50, total: 1170 });
     expect(run.tokens).toEqual({ input: 100, output: 20, cacheRead: 1000, cacheWrite: 50, total: 1170 });
+    // and, live during the turn, how full its context was
+    expect(run.lanes.find((l) => l.id === 'e-main.design')!.context).toEqual({ used: 3200, size: 200000 });
     expect(globalThis.__flowbenchBusy).toBe(0);
   });
 

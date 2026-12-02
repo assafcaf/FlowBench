@@ -28,7 +28,7 @@ import { sendsOnEnter } from './keys';
 import { baseName, changedFiles, doingNow, lastMessage } from './present';
 import { actionOf, actionsWords } from './readable';
 import { Markdown } from '../ui/Markdown';
-import { agentHint, BLOCK_STATE, between, clock, runEnd, isFinished, runVoiceName, tokensTitle, tokensWord, triesWord } from './words';
+import { agentHint, BLOCK_STATE, between, clock, runEnd, isFinished, runVoiceName, tokensTitle, tokensWord, triesWord, contextWord, CONTEXT_TITLE, liveContext } from './words';
 import {
   activePath,
   ancestors,
@@ -42,6 +42,7 @@ import {
   nameOf,
   levelWords,
   nextOf,
+  placeOf,
   scopeAt,
   settlePath,
   stepOfLane,
@@ -78,16 +79,13 @@ const engineOf = (run: RunView) => run.driver === 'engine';
 export function Workspace(p: WorkspaceProps) {
   const { doc, root, run, now } = p;
   // Until you move, the page follows the work down into the nested workflow at work.
-  const [chosen, setPath] = useState<Level[] | undefined>();
+  // A request linked from the Inbox: the page opens where it is answered, a copy's own too.
+  const [linked] = useState(() => (p.item ? placeOf(doc, root, run, p.item) : undefined));
+  const [chosen, setPath] = useState<Level[] | undefined>(() => (linked?.path.length ? linked.path : undefined));
   const auto = useMemo(() => (chosen ? undefined : activePath(doc, root, run)), [chosen, doc, root, run]);
   const path = chosen ?? auto ?? [];
   const scope = useMemo(() => scopeAt(doc, root, run, path), [doc, root, run, path]);
-  const [picked, setPicked] = useState<Sel | undefined>(() => {
-    const it = p.item ? run.items.find((i) => i.id === p.item) : undefined;
-    const l = it?.lane ? (run.lanes ?? []).find((x) => x.id === it.lane) : undefined;
-    const id = l ? l.key.split('.')[1] : it?.key?.startsWith(`${root.id}.`) ? it.key.split('.')[1] : undefined;
-    return id && root.steps.some((s) => s.id === id) ? { step: id, ...(l ? { lane: l.id } : {}) } : undefined;
-  });
+  const [picked, setPicked] = useState<Sel | undefined>(() => (linked ? { step: linked.step, ...(linked.lane ? { lane: linked.lane } : {}) } : undefined));
   // A selection that no longer exists at this level falls back to what needs you or works; never
   // to a nested workflow itself (its steps are in the list, under it).
   const valid = picked && ('voice' in picked || 'talk' in picked || scope.wf.steps.some((s) => s.id === picked.step && s.kind !== 'workflow'));
@@ -117,6 +115,14 @@ export function Workspace(p: WorkspaceProps) {
     const st = l ? stepOfLane(scope, l) : undefined;
     if (st) setPicked({ step: st, lane });
   };
+  /** Go to where a request is answered: its level (a copy too), its step, its agent. */
+  const openPlace = (id: string): boolean => {
+    const at = placeOf(doc, root, run, id);
+    if (!at) return false;
+    setPath(at.path);
+    setPicked({ step: at.step, ...(at.lane ? { lane: at.lane } : {}) });
+    return true;
+  };
   // Ask: a side talk, in the middle like any agent. About the request you were looking at, if any.
   const ask = (o: { tid?: string; item?: NeedsItem }) => {
     const back = 'talk' in sel ? sel.back : sel;
@@ -129,7 +135,7 @@ export function Workspace(p: WorkspaceProps) {
       <RunBand scope={scope} selected={stepId} onPick={(id) => pickAt(scope.path, id)} onPath={up} />
       <div className="fb-rcols">
         <StepTree doc={doc} root={root} run={run} scope={scope} sel={sel} onPick={pickAt} onSel={setPicked} onOpen={open} talks={p.talks} onAsk={ask} engine={engineOf(run)} />
-        <Middle {...p} onTalk={ask} scope={scope} sel={sel} step={step} onLane={pickLane} onSel={setPicked} onAsk={ask} />
+        <Middle {...p} onTalk={ask} scope={scope} sel={sel} step={step} onLane={pickLane} onSel={setPicked} onAsk={ask} onPlace={openPlace} />
         {step ? <Status scope={scope} step={step} now={now} onFile={p.onFile} onPick={(id) => pickAt(scope.path, id)} /> : <RunStatus run={run} now={now} />}
       </div>
     </div>
@@ -401,6 +407,8 @@ function LaneFoot({ lane, lines, now }: { lane: Lane; lines: TranscriptLine[]; n
     return (
       <p className="fb-lnow">
         <Icon name="running" size={14} className="x-g is-pulse" /> {doing.now}
+        {liveContext(lane) ? <span className="x-t" title={CONTEXT_TITLE}> · {contextWord(liveContext(lane)!)}</span> : null}
+        {lane.tokens ? <span className="x-t" title={tokensTitle(lane.tokens)}> · {tokensWord(lane.tokens)} so far</span> : null}
       </p>
     );
   if (lane.state !== 'done' && lane.state !== 'failed') return null;
@@ -427,7 +435,7 @@ function LaneFoot({ lane, lines, now }: { lane: Lane; lines: TranscriptLine[]; n
   );
 }
 
-type MiddleProps = WorkspaceProps & { scope: Scope; sel: Sel; step: Step | undefined; onLane: (lane: string) => void; onSel: (s: Sel) => void; onAsk: (o: { tid?: string; item?: NeedsItem }) => void };
+type MiddleProps = WorkspaceProps & { scope: Scope; sel: Sel; step: Step | undefined; onLane: (lane: string) => void; onSel: (s: Sel) => void; onAsk: (o: { tid?: string; item?: NeedsItem }) => void; onPlace: (id: string) => boolean };
 
 function Middle(p: MiddleProps) {
   const { scope, sel, step, run, now } = p;
@@ -447,6 +455,7 @@ function Middle(p: MiddleProps) {
   const elsewhere = run.items.filter(isOpen).filter((i) => !items.includes(i));
   /** Go to where a request is answered: its agent, or its step (a gate, a halt), else the run. */
   const openItem = (i: NeedsItem) => {
+    if (p.onPlace(i.id)) return;
     if (i.lane) return p.onLane(i.lane);
     const id = i.key?.split('.')[1];
     if (id && scope.wf.steps.some((s) => s.id === id) && i.key?.startsWith(`${scope.wf.id}.`)) p.onSel({ step: id });
@@ -467,7 +476,8 @@ function Middle(p: MiddleProps) {
     body = shown.length ? <Story lines={shown} steps={run.steps} names={names} onOpen={p.onLane} /> : <EmptyState inline icon="chats">Nothing said yet.</EmptyState>;
     to = { kind: 'run' };
   } else if (lane) {
-    const own = items.filter((i) => i.lane === lane.id);
+    // its own questions, and what its step asks (a halt of the step it works for has no agent)
+    const own = items.filter((i) => i.lane === lane.id || (!i.lane && !!i.key && (i.key === `${scope.wf.id}.${step.id}` || i.key.startsWith(`${scope.wf.id}.${step.id}.`))));
     body = (
       <>
         <div className="fb-lhead">
@@ -1016,6 +1026,7 @@ function Status({ scope, step, now, onFile, onPick }: { scope: Scope; step: Step
               <li key={n.lane.id}>
                 <span className="x-an">{nameOf(n.lane, scope.run.lanes)}</span>
                 {n.lane.tools ? ` · ${n.lane.tools} tools` : ''}
+                {liveContext(n.lane) ? <span title={CONTEXT_TITLE}>{` · ${contextWord(liveContext(n.lane)!)}`}</span> : null}
                 {n.lane.tokens ? <span title={tokensTitle(n.lane.tokens)}>{` · ${tokensWord(n.lane.tokens)}`}</span> : null}
                 {n.kids.length ? ` · started ${n.kids.length}` : ''}
               </li>

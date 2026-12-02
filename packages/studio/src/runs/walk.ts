@@ -14,6 +14,7 @@ import { drive } from './drive.js';
 import { adoptLegacyCopy } from './engine.js';
 import { engineIO, engineOf, forgetKeys, milestone } from './engine-io.js';
 import { dirOf } from './files.js';
+import { git } from './git.js';
 import { pinnedDefinition, renderProtocol } from './protocol.js';
 import { needsProblem, repoSettings } from './needs.js';
 import { newLive, type Live, type RunCtx } from './records.js';
@@ -180,6 +181,10 @@ export function createEngineDriver(ctx: RunCtx) {
     } else {
       const res = await state(r, ['step', r.runId, key, 'start']);
       if (res.code !== 0) throw new RunError(409, fbMessage(res.stderr) || 'The run could not be retried.', res.stderr);
+      // a merge conflict: that work again, from the run branch as it is now, unless a person merged it meanwhile
+      const redo = (h?.redo ?? []).filter((k) => !mergedIn(r, e.agents[k]?.branch));
+      for (const k of redo) if (k !== key) await state(r, ['step', r.runId, k, 'start']);
+      if (redo.length) forgetKeys(rec(rid), redo);
     }
     const x = rec(rid);
     const ex = engineOf(x);
@@ -245,4 +250,10 @@ export function createEngineDriver(ctx: RunCtx) {
   }
 
   return { startDrive, kick, answerAgent, answerGate, retryHalt, messageAgent };
+}
+
+/** A branch already merged into the run's checkout (a person merged it by hand). */
+function mergedIn(r: RunRecord, branch: string | undefined): boolean {
+  if (!branch) return false;
+  return git(dirOf(r), ['merge-base', '--is-ancestor', branch, 'HEAD']).code === 0;
 }

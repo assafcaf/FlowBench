@@ -1,6 +1,6 @@
 /** Token counts as a person reads them. */
 import { describe, expect, it } from 'vitest';
-import { count, tokensTitle, tokensWord } from '../../src/runs/words';
+import { contextWord, count, liveContext, tokensTitle, tokensWord } from '../../src/runs/words';
 
 describe('tokens', () => {
   it('short counts, and a breakdown for the tooltip', () => {
@@ -9,5 +9,14 @@ describe('tokens', () => {
     const t = { input: 100, output: 2400, cacheRead: 40_000, cacheWrite: 3000, total: 45_500 };
     expect(tokensWord(t)).toBe('3.1k tokens in · 2.4k out');
     expect(tokensTitle(t, 0.0131)).toBe("Tokens as the agent's harness reports them: 100 new in, 2.4k out, 40k read from cache, 3k written to cache · about $0.013");
+  });
+});
+
+describe('an agent context, live', () => {
+  it('says how full it is while the agent works, nothing once it is done', () => {
+    expect(contextWord({ used: 38400, size: 200000 })).toBe('38k of 200k in context');
+    expect(liveContext({ state: 'running', context: { used: 1, size: 2 } })).toEqual({ used: 1, size: 2 });
+    expect(liveContext({ state: 'done', context: { used: 1, size: 2 } })).toBeUndefined();
+    expect(liveContext({ state: 'running' })).toBeUndefined();
   });
 });

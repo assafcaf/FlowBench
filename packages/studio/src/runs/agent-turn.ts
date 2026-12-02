@@ -184,6 +184,14 @@ export async function runAgent(ctx: RunCtx, rid: string, agent: AgentSpec, live:
         touch(ev.name);
         return;
       }
+      case 'usage': {
+        // live during a turn: how full the agent's context is (its harness's own count)
+        if (ev.used === undefined || !ev.size) return;
+        const l = rec(rid).lanes?.find((q) => q.id === a.lane);
+        if (l) l.context = { used: ev.used, size: ev.size };
+        touch();
+        return;
+      }
       case 'session': {
         const y = rec(rid);
         const b = engineOf(y).agents[c.key];

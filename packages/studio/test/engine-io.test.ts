@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { asksSomething } from '../src/runs/drive.js';
-import { stamp, unwritten } from '../src/runs/engine-io.js';
+import { oneAtATime, stamp, unwritten } from '../src/runs/engine-io.js';
 
 describe('an output written this try', () => {
   const dir = mkdtempSync(join(tmpdir(), 'fb-out-'));
@@ -50,5 +50,26 @@ describe('a turn that asks', () => {
     expect(asksSomething('Which colour should I use? Once you answer, I\'ll rewrite colour.md.')).toBe(true);
     expect(asksSomething('I looked at the repo and wrote nothing.')).toBe(false);
     expect(asksSomething('See https://x.test/a?b=1 for the list.')).toBe(false);
+  });
+});
+
+describe('git moves in one repo', () => {
+  it('run one at a time, in the order asked, even when one fails; other repos are not held up', async () => {
+    const log: string[] = [];
+    const move = (name: string, ms: number, fail = false) => async () => {
+      log.push(`${name} start`);
+      await new Promise((r) => setTimeout(r, ms));
+      log.push(`${name} end`);
+      if (fail) throw new Error(name);
+      return name;
+    };
+    const a = oneAtATime('/repo', move('a', 30, true));
+    const b = oneAtATime('/repo', move('b', 5));
+    const c = oneAtATime('/other', move('c', 5));
+    await expect(a).rejects.toThrow('a');
+    expect(await b).toBe('b');
+    expect(await c).toBe('c');
+    expect(log.indexOf('b start')).toBeGreaterThan(log.indexOf('a end'));
+    expect(log.indexOf('c end')).toBeLessThan(log.indexOf('a end'));
   });
 });

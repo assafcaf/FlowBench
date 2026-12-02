@@ -33,6 +33,8 @@ describe("the engine's milestone lines", () => {
     expect(marksOf(ms('wait', 'ship.approve-spec', ['gate', 'Build this spec?', '--answers', 'approve,reject', '--ask', 'the tech lead']), steps)).toEqual([{ text: 'Asked the tech lead: Build this spec?', tone: 'ask' }]);
     expect(marksOf(ms('gate', 'ship.approve-spec', ['reject', 'too broad']), steps)).toEqual([{ text: 'Approve spec: reject', tone: 'failed' }]);
     expect(marksOf(ms('integrate', undefined, ['wt-a', 'wt-b']), steps)).toEqual([{ text: 'Merged wt-a, wt-b', tone: 'done' }]);
+    // a merge that conflicted never reads as merged
+    expect(marksOf(ms('integrate', undefined, ['wt-a'], { ok: false }), steps)).toEqual([{ text: 'Could not merge wt-a', tone: 'failed' }]);
   });
   it('a move that is no milestone folds with the actions, by what it does', () => {
     expect(actionOf(ms('script', 'ship.lint', ['--timeout', '600', 'lint']))).toMatchObject({ kind: 'run', text: 'Ran script ship.lint' });

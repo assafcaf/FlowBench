@@ -1,6 +1,6 @@
 /** The run plan contract: each kind of broken plan is refused by name (the compiler's own plans: @flowbench/engine test/runplan.test.ts). */
 import { describe, expect, it } from 'vitest';
-import { EMPTY_PLAN, checkRunPlan, type RunPlanContract } from '../src/index.js';
+import { EMPTY_PLAN, PLAN_LIMITS, checkRunPlan, type RunPlanContract } from '../src/index.js';
 
 /** A small valid plan to break, one way per test. */
 function base(): RunPlanContract {
@@ -78,4 +78,55 @@ describe('checkRunPlan', () => {
       breakIt(p);
       expect(refused(p)).toMatch(why);
     });
+});
+
+describe('checkRunPlan: nesting (finding F8, bound B4)', () => {
+  const nest = (p: RunPlanContract, from: string, to: string) => {
+    const wf = p.workflows[from];
+    if (!wf) throw new Error(`no ${from}`);
+    wf.steps['n'] = { id: 'n', key: `${from}.n`, name: 'Nested', kind: 'workflow', workflow: to, copyIn: [] };
+    wf.stages.push(['n']);
+  };
+  const flow = (id: string): RunPlanContract['workflows'][string] => ({ id, name: id, isRoot: false, stages: [['start']], steps: { start: { id: 'start', key: `${id}.start`, name: 'Start', kind: 'trigger' } } });
+
+  it('refuses a workflow that runs itself', () => {
+    const p = base();
+    nest(p, 'main', 'main');
+    expect(refused(p)).toMatch(/the workflow main runs itself \(main → main\)/);
+  });
+  it('refuses a cycle through other workflows, even one the root never reaches', () => {
+    const p = base();
+    p.workflows['a'] = flow('a');
+    p.workflows['b'] = flow('b');
+    nest(p, 'a', 'b');
+    nest(p, 'b', 'a');
+    expect(refused(p)).toMatch(/runs itself \(a → b → a\)/);
+  });
+  it(`passes nesting ${String(PLAN_LIMITS.depth)} deep and refuses one deeper`, () => {
+    const chain = (n: number) => {
+      const p = base();
+      let prev = 'main';
+      for (let i = 1; i < n; i++) {
+        p.workflows[`w${String(i)}`] = flow(`w${String(i)}`);
+        nest(p, prev, `w${String(i)}`);
+        prev = `w${String(i)}`;
+      }
+      return p;
+    };
+    expect(refused(chain(PLAN_LIMITS.depth))).toBe('');
+    expect(refused(chain(PLAN_LIMITS.depth + 1))).toMatch(new RegExp(`nested ${String(PLAN_LIMITS.depth + 1)} deep from main; the most is ${String(PLAN_LIMITS.depth)}`));
+  });
+  it('a shared nested workflow is not a cycle', () => {
+    const p = base();
+    p.workflows['a'] = flow('a');
+    p.workflows['b'] = flow('b');
+    nest(p, 'main', 'a');
+    nest(p, 'b', 'a');
+    const m = p.workflows['main'];
+    if (m) {
+      m.steps['n2'] = { id: 'n2', key: 'main.n2', name: 'Nested 2', kind: 'workflow', workflow: 'b', copyIn: [] };
+      m.stages.push(['n2']);
+    }
+    expect(refused(p)).toBe('');
+  });
 });

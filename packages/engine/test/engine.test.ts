@@ -1,5 +1,5 @@
 /** What the engine does, case by case: each test names the rule it holds (docs/engine-spec.md). */
-import type { EffectInput, EffectResult, EngineEvent } from '@flowbench/contracts';
+import { PLAN_LIMITS, type EffectInput, type EffectResult, type EngineEvent } from '@flowbench/contracts';
 import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { fold, type Run } from '../src/index.js';
@@ -397,6 +397,22 @@ describe('item steps', () => {
     const d = await drive(planOf([agent('a', { items: { list: 'l.md', max: 1, first: false } })], [['a']]), (i) => (i.kind === 'list' ? { kind: 'list', lines: [] } : undefined));
     expect(why(d, 'main:a')).toBe('The list l.md has no items.');
   });
+  it('halt when the list is longer than a step may run (F8, bound B3), and run once it is shorter', async () => {
+    let lines = Array.from({ length: PLAN_LIMITS.items + 1 }, (_, i) => `- ${String(i)}`);
+    const d = await drive(planOf([agent('a', { brief: { text: 'Do {line}.', outputs: [], checks: [], params: [] }, items: { list: 'l.md', max: 1, first: false } })], [['a']]), (i) => (i.kind === 'list' ? { kind: 'list', lines } : undefined));
+    expect(why(d, 'main:a')).toBe(`The list l.md has more than ${String(PLAN_LIMITS.items)} items, the most one step runs.`);
+    expect(d.seen.find((i) => i.kind === 'list')).toMatchObject({ max: PLAN_LIMITS.items });
+    expect(d.run.state.faulted).toBeUndefined();
+    lines = lines.slice(0, 2);
+    await d.run.retry({ inst: 'main:a' });
+    await d.run.settled();
+    expect(d.run.state.ended?.result).toBe('success');
+  });
+  it('runs a list of the most items a step may run without a fault (F8)', async () => {
+    const d = await drive(planOf([agent('a', { brief: { text: 'Do {line}.', outputs: [], checks: [], params: [] }, items: { list: 'l.md', max: 100, first: false } })], [['a']]), (i) => (i.kind === 'list' ? { kind: 'list', lines: Array.from({ length: PLAN_LIMITS.items }, (_, n) => `- ${String(n)}`) } : undefined));
+    expect(d.run.state.faulted).toBeUndefined();
+    expect(d.run.state.ended?.result).toBe('success');
+  }, 60_000);
   it('in worktrees, merge every item\'s branch when all are done', async () => {
     const d = await drive(planOf([agent('a', { worktree: true, items: { list: 'l.md', max: 2, first: false } })], [['a']]));
     const merge = d.seen.find((i) => i.kind === 'integrate' && i.inst === 'main:a');

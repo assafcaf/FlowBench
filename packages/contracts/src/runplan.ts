@@ -11,8 +11,12 @@ import { fail, issuesText, ok, type Result } from './envelope.js';
 
 export const RUN_PLAN_FORMAT = 'flowbench.runplan/v1';
 
-/** Upper bounds the engine is proven against (the compiler's own limits are lower or equal). */
-export const PLAN_LIMITS = { loopMax: 100, groupMax: 100, policyMax: 100 } as const;
+/**
+ * Upper bounds the engine is proven against (the compiler's own limits are lower or equal).
+ * - `items`: the most items one list may hold (assumption B3). A longer list halts its step, naming the limit.
+ * - `depth`: the most workflows nested one in another, the root included (assumption B4).
+ */
+export const PLAN_LIMITS = { loopMax: 100, groupMax: 100, policyMax: 100, items: 1000, depth: 8 } as const;
 
 const id = z.string().regex(/^[A-Za-z0-9_-]+$/, 'an id is letters, digits, "-" or "_"');
 const text = z.string();
@@ -184,8 +188,35 @@ export function checkRunPlan(input: unknown, root: string): Result<RunPlanContra
       if (s.kind === 'agent' && s.startedBy !== undefined) step(s.startedBy, `${where} startedBy`);
     }
   }
+  problems.push(...nesting(plan, root));
   if (problems.length) return fail('invalid', `The run plan is not valid: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? `; and ${problems.length - 5} more` : ''}.`, { problems: problems.length });
   return ok(plan);
+}
+
+/**
+ * Nested workflows form no cycle (a workflow that runs itself, directly or through others, would
+ * open scopes without end), and no chain from the root is deeper than PLAN_LIMITS.depth.
+ */
+function nesting(plan: RunPlanContract, root: string): string[] {
+  const kids = (wf: string): string[] => Object.values(plan.workflows[wf]?.steps ?? {}).flatMap((s) => (s.kind === 'workflow' && s.workflow in plan.workflows ? [s.workflow] : []));
+  const problems: string[] = [];
+  // depth-first from every workflow, so a cycle the root never reaches is refused too
+  const done = new Set<string>();
+  const walk = (wf: string, path: string[]): void => {
+    if (path.includes(wf)) {
+      problems.push(`the workflow ${wf} runs itself (${[...path.slice(path.indexOf(wf)), wf].join(' → ')})`);
+      return;
+    }
+    if (done.has(wf)) return;
+    for (const k of kids(wf)) walk(k, [...path, wf]);
+    done.add(wf);
+  };
+  for (const wf of Object.keys(plan.workflows)) walk(wf, []);
+  if (problems.length) return problems;
+  // no cycle: the longest chain from the root is finite, and is measured
+  const depth = (wf: string): number => 1 + Math.max(0, ...kids(wf).map(depth));
+  if (root in plan.workflows && depth(root) > PLAN_LIMITS.depth) problems.push(`workflows are nested ${String(depth(root))} deep from ${root}; the most is ${String(PLAN_LIMITS.depth)}`);
+  return problems;
 }
 
 /* The plan's parts, as the engine reads them (equal to @flowbench/core's compiler types). */

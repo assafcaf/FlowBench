@@ -10,7 +10,7 @@
  * The engine runs the workflow as defined: it never retries, redoes or reorders what the workflow
  * did not ask for. When an agent falls short it follows the run plan's policy (defaults below).
  */
-import type { EffectInput, EngineEventBody, InstanceId, PlanAgent, PlanEnd, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, ScopeId } from '@flowbench/contracts';
+import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type ScopeId } from '@flowbench/contracts';
 import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { TERMINAL, idleScope, type InstState, type RunState, type ScopeState } from './state.js';
@@ -271,7 +271,7 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st
 
 /** Read an item list (one line per item). */
 function listOf(s: RunState, sc: ScopeState, st: InstState, plan: PlanItems): Ev {
-  return effect(st.id, { kind: 'list', inst: st.id, list: filled(s, sc, plan.list), ...(plan.match !== undefined ? { match: plan.match } : {}) });
+  return effect(st.id, { kind: 'list', inst: st.id, list: filled(s, sc, plan.list), ...(plan.match !== undefined ? { match: plan.match } : {}), max: PLAN_LIMITS.items });
 }
 
 /** The items a step runs over: from its list (`'ask'`: read it first), or, in a copy per item over the same list, its item alone. */
@@ -281,6 +281,8 @@ function itemsOf(s: RunState, sc: ScopeState, items: PlanItems, st: InstState): 
   if (st.lines === undefined) return 'ask';
   if (st.lines === null) return { why: `The list ${list} is not there.` };
   if (!st.lines.length) return { why: `The list ${list} has no items.` };
+  // bound B3: a list over the limit halts its step (Retry reads it again once it is shorter)
+  if (st.lines.length > PLAN_LIMITS.items) return { why: `The list ${list} has more than ${String(PLAN_LIMITS.items)} items, the most one step runs.` };
   return st.lines.map((line, i) => ({ n: i + 1, line }));
 }
 

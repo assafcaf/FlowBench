@@ -10,7 +10,7 @@
  */
 import { z } from 'zod';
 import { check, fail, ok, type Result } from './envelope.js';
-import { RunPlanSchema } from './runplan.js';
+import { PLAN_LIMITS, RunPlanSchema } from './runplan.js';
 
 export const ENGINE_CONTRACT = 'engine/1.0';
 
@@ -99,8 +99,8 @@ export const EffectInput = z.discriminatedUnion('kind', [
     report: nonEmpty.optional(),
     try: z.number().int().positive(),
   }),
-  /** An item list, one line per item. */
-  z.strictObject({ kind: z.literal('list'), inst, list: nonEmpty, match: nonEmpty.optional() }),
+  /** An item list, one line per item: the worker reads at most `max` + 1 lines, so a list over the limit is seen as one. */
+  z.strictObject({ kind: z.literal('list'), inst, list: nonEmpty, match: nonEmpty.optional(), max: z.number().int().positive().max(PLAN_LIMITS.items) }),
   /** Files a nested workflow or copy starts from. */
   z.strictObject({ kind: z.literal('files'), inst, copy: z.array(z.strictObject({ from: nonEmpty, to: nonEmpty })), write: z.array(z.strictObject({ to: nonEmpty, text: str })) }),
   /** Commit an instance's work in its worktree; answers its branch. */
@@ -122,7 +122,7 @@ export const EffectResult = z.union([
   z.strictObject({ kind: z.literal('turn'), stopReason: nonEmpty, last: str, session: nonEmpty.optional(), error: nonEmpty.optional(), hashes, tokens: tokens.optional() }),
   z.strictObject({ kind: z.literal('check'), passed: z.boolean(), output: str }),
   z.strictObject({ kind: z.literal('script'), passed: z.boolean(), output: str, report: str.optional() }),
-  z.strictObject({ kind: z.literal('list'), lines: z.array(str).nullable() }),
+  z.strictObject({ kind: z.literal('list'), lines: z.array(str).max(PLAN_LIMITS.items + 1).nullable() }),
   z.strictObject({ kind: z.literal('files') }),
   z.strictObject({ kind: z.literal('save'), branch: nonEmpty.nullable() }),
   z.strictObject({ kind: z.literal('integrate'), ok: z.literal(true) }),

@@ -184,11 +184,14 @@ describe('reading the tree', () => {
   });
 
   it('faults at its bounds, and on a package that is a file', () => {
-    const deep = cleanRepo({ [`packages/a/src/${Array.from({ length: WALK_LIMITS.depth + 1 }, (_, i) => `d${String(i)}`).join('/')}/x.ts`]: '' });
-    expect(() => sourceFiles(deep, 'packages/a')).toThrow(/nested deeper than/);
-    const many: Record<string, string> = {};
-    for (let i = 0; i <= WALK_LIMITS.files; i += 1) many[`packages/a/src/f${String(i)}.ts`] = '';
-    expect(() => sourceFiles(cleanRepo(many), 'packages/a')).toThrow(/more than 5000 code files/);
+    // small bounds, so the test writes a handful of files on every platform; the real bounds are WALK_LIMITS
+    const small = { depth: 2, files: 5 };
+    expect(WALK_LIMITS).toEqual({ depth: 16, files: 5000 });
+    const deep = cleanRepo({ 'packages/a/src/d0/d1/d2/x.ts': '' });
+    expect(() => sourceFiles(deep, 'packages/a', small)).toThrow(/nested deeper than 2 folders/);
+    expect(sourceFiles(cleanRepo({ 'packages/a/src/d0/x.ts': '' }), 'packages/a', small).length).toBe(4);
+    const many = cleanRepo({ 'packages/a/src/f0.ts': '', 'packages/a/src/f1.ts': '', 'packages/a/src/f2.ts': '' });
+    expect(() => sourceFiles(many, 'packages/a', small)).toThrow(/more than 5 code files/);
     expect(() => sourceFiles(cleanRepo({ 'packages/file': 'x' }), 'packages/file')).toThrow(/is not a folder/);
   });
 

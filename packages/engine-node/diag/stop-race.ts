@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { EXACT_ARGS_SH } from '../src/script.js';
 
 const BASH = process.env['FLOWBENCH_BASH'] ?? 'bash';
+const STRAT = process.env['STRAT'] ?? 'taskkill';
+console.log('strategy', STRAT);
 const dir = mkdtempSync(join(tmpdir(), 'diag-'));
 const script = join(dir, 'slow.sh');
 writeFileSync(script, 'sleep 30\n');
@@ -27,6 +29,16 @@ async function once(i: number, delay: number, mode: string): Promise<void> {
   p.stdout.on('data', () => {});
   p.stderr.on('data', () => {});
   const kill = () => {
+    if (mode !== 'sync' && STRAT === 'msys') {
+      const listing = execFileSync(BASH, ['-c', 'ps -l'], { encoding: 'utf8' });
+      const rows = listing.split('\n').slice(1).map((l) => l.trim().split(/\s+/));
+      const me = rows.find((r) => r[3] === String(p.pid) || r[0] === String(p.pid));
+      killOut += `[root row: ${me ? me.join(' ') : 'none'}] `;
+      if (i < 3) console.log(listing);
+      if (me && me[2] === me[0]) {
+        try { execFileSync(BASH, ['-c', `kill -KILL -- -${me[2]}`]); killOut += '[group killed] '; } catch (e) { killOut += `[group kill failed ${String(e)}] `; }
+      }
+    }
     const k = spawn('taskkill', ['/pid', String(p.pid), '/T', '/F'], { windowsHide: true });
     k.stdout.on('data', (d: Buffer) => (killOut += d.toString()));
     k.stderr.on('data', (d: Buffer) => (killOut += d.toString()));
@@ -45,7 +57,7 @@ async function once(i: number, delay: number, mode: string): Promise<void> {
   }
 }
 
-for (let i = 0; i < 60; i++) {
+for (let i = 0; i < 30; i++) {
   const mode = i % 3 === 0 ? 'sync' : 'delay';
   await once(i, mode === 'sync' ? 0 : (i * 7) % 120, mode);
 }

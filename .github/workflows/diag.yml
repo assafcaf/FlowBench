@@ -20,4 +20,4 @@ jobs:
       - shell: bash
         run: |
           export FLOWBENCH_BASH="$(cygpath -w /usr/bin/bash)"
-          npx tsx packages/engine-node/diag/stop-race.ts
+          STRAT=msys npx tsx packages/engine-node/diag/stop-race.ts

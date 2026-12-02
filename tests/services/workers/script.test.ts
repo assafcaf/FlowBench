@@ -88,8 +88,8 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
   it('runs only the script as dressed: one edited after the lock, or one the manifest does not name, is never run (W10)', async () => {
     const r = checkout({ ok: 'touch "$PWD/RAN-OK"' });
     const w = await W({ root: r.root });
-    r.write('.flowbench/scripts/ok', `#!/usr/bin/env bash\ntouch "$PWD/RAN-EDITED"\n`, 0o755);
-    r.write('.flowbench/scripts/extra', `#!/usr/bin/env bash\ntouch "$PWD/RAN-EXTRA"\n`, 0o755);
+    r.write('.flowbench/scripts/ok.sh', `#!/usr/bin/env bash\ntouch "$PWD/RAN-EDITED"\n`, 0o755);
+    r.write('.flowbench/scripts/extra.sh', `#!/usr/bin/env bash\ntouch "$PWD/RAN-EXTRA"\n`, 0o755);
     for (const name of ['ok', 'extra']) {
       const passed = await perform(w, script(name), recorder().ctx).then(
         (x) => x.passed,
@@ -104,8 +104,8 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
   // test fails by its own timeout on the `gone` line.
   it('a script past its time limit is killed with everything it started, and does not pass', async () => {
     const r = checkout({ slow: LINGERS });
-    const alive = holders(join(r.root, '.work-alive'));
-    const passed = perform(await W({ root: r.root }), script('slow', [join(r.root, '.work-alive')], { timeout: 1 }), recorder().ctx).then(
+    const alive = await holders(r.root);
+    const passed = perform(await W({ root: r.root }), script('slow', [alive.path], { timeout: 1 }), recorder().ctx).then(
       (x) => x.passed,
       () => false,
     );
@@ -116,9 +116,9 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
 
   it('Stop kills a running script and everything it started; the effect settles', async () => {
     const r = checkout({ long: LINGERS });
-    const alive = holders(join(r.root, '.work-alive'));
+    const alive = await holders(r.root);
     const rec = recorder();
-    const settled = perform(await W({ root: r.root }), script('long', [join(r.root, '.work-alive')]), rec.ctx).then(
+    const settled = perform(await W({ root: r.root }), script('long', [alive.path]), rec.ctx).then(
       (x) => (x.passed ? 'passed' : 'failed'),
       () => 'failed',
     );

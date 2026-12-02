@@ -4,8 +4,9 @@
  * own repositories, settings or global git config.
  */
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -75,17 +76,44 @@ export function makeRepo(files: Record<string, string | { text: string; mode: nu
 }
 
 /**
- * Whether processes are still alive, known without waiting on time (R8). A named pipe is made at
- * `path`; a process proves it is alive by holding its write end open (`exec 3>"$path"` in a script,
- * which children inherit). The kernel closes a process's files when it exits, so the reader sees the
- * end of the pipe exactly when the last holder is gone: a signal, not a guess.
- *   - `opened` resolves when the first holder opened the pipe (the work has started);
- *   - `gone` resolves when every holder has exited. If one outlives what should have killed it,
- *     `gone` never resolves and the test fails by its own timeout, naming the line it waited on.
- * Opening a pipe's read end blocks until a writer comes, so the read side is opened at once, here.
+ * Whether processes are still alive, known without waiting on time (R8). A pipe is made for the
+ * test; a process proves it is alive by holding it open for writing (`exec 3>"$path"` in a script,
+ * which its children inherit). The operating system closes a process's files when it exits, so the
+ * reading side sees the end exactly when the last holder is gone: a signal, not a guess.
+ *   - on Linux and macOS the pipe is a FIFO in `dir`;
+ *   - on Windows it is a named pipe (`\\.\pipe\...`), served here; Git Bash opens it as a file.
+ * `path` is what the script opens; `opened` resolves when the first holder opened it (the work has
+ * started); `gone` resolves when every holder has exited. If one outlives what should have killed
+ * it, `gone` never resolves and the test fails by its own timeout, naming the line it waited on.
  */
-export function holders(path: string): { opened: Promise<void>; gone: Promise<void> } {
+export async function holders(dir: string): Promise<{ path: string; opened: Promise<void>; gone: Promise<void> }> {
+  if (process.platform === 'win32') {
+    const path = `\\\\.\\pipe\\fb-alive-${randomUUID()}`;
+    let openedNow: () => void = () => undefined;
+    let goneNow: () => void = () => undefined;
+    const opened = new Promise<void>((resolve) => {
+      openedNow = resolve;
+    });
+    const gone = new Promise<void>((resolve) => {
+      goneNow = resolve;
+    });
+    const server = createServer((c) => {
+      openedNow();
+      server.close(); // one holder handle, shared by everything the script starts
+      c.on('data', () => undefined); // a holder may write; only the end matters
+      c.once('close', () => {
+        goneNow();
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(path, resolve);
+    });
+    return { path, opened, gone };
+  }
+  const path = join(dir, '.work-alive');
   execFileSync('mkfifo', [path]);
+  // opening a FIFO's read end blocks until a writer comes, so the stream opens it now, off the main thread
   const s = createReadStream(path);
   const opened = new Promise<void>((resolve, reject) => {
     s.once('open', () => {
@@ -100,17 +128,18 @@ export function holders(path: string): { opened: Promise<void>; gone: Promise<vo
     });
     s.once('error', reject);
   });
-  return { opened, gone };
+  return { path, opened, gone };
 }
 
 /**
  * Dress a repository as publishing a workflow does (fb-sh-contract.md 2-2; assumptions W2, W10):
- * `.work/` is ignored, each script is a file under `.flowbench/scripts/`, named in
+ * `.work/` is ignored, each script is a bash file under `.flowbench/scripts/` (`<name>.sh`: the
+ * extension picks what runs it, on every machine, W19), named in
  * `.flowbench/manifest.json` and locked by its SHA-256 in `.flowbench/lock.json`. Then commit.
  */
 export function dress(r: Repo, scripts: Readonly<Record<string, string>> = {}): void {
   r.write('.gitignore', '.work/\n');
-  const files = Object.entries(scripts).map(([name, body]) => ({ name, file: `.flowbench/scripts/${name}`, text: `#!/usr/bin/env bash\n${body}\n` }));
+  const files = Object.entries(scripts).map(([name, body]) => ({ name, file: `.flowbench/scripts/${name}.sh`, text: `#!/usr/bin/env bash\n${body}\n` }));
   for (const f of files) r.write(f.file, f.text, 0o755);
   r.write('.flowbench/manifest.json', JSON.stringify({ scripts: files.map((f) => ({ name: f.name, file: f.file })) }));
   r.write('.flowbench/lock.json', JSON.stringify({ files: files.map((f) => ({ path: f.file, sha256: createHash('sha256').update(f.text).digest('hex') })) }));

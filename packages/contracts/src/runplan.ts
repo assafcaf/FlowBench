@@ -49,6 +49,11 @@ const Brief = z.strictObject({
   checks: z.array(z.strictObject({ name: z.string().min(1), script: z.string().min(1), args: z.array(text) })),
   /** `secret`: the workflow lets a secret value reach the prompt here (finding F22); any other param must be plain. */
   params: z.array(z.strictObject({ name: z.string().min(1), optional: z.boolean().optional(), secret: z.boolean().optional() })),
+  /**
+   * Where the agent writes a question for the person (decision E3, 2026-12-02). The agent asks only
+   * by writing this file: the engine never reads its reply for a "?". A step without one never asks.
+   */
+  question: z.string().min(1).optional(),
 });
 
 const Agent = z.strictObject({
@@ -56,6 +61,7 @@ const Agent = z.strictObject({
   kind: z.literal('agent'),
   agent: z.string().min(1),
   me: z.string().min(1),
+  /** Whether the step may ask the person; it asks only through `brief.question`, which it then must name. */
   canAsk: z.boolean(),
   worktree: z.boolean(),
   commit: z.boolean(),
@@ -273,6 +279,10 @@ function placeholders(plan: RunPlanContract): string[] {
         const base = ['run', 'attempt', ...copy, ...(st.items ? ['item'] : [])];
         field(st.brief.text, 'brief', ['run', 'attempt', 'param', ...copy, ...perItem], true);
         for (const o of st.brief.outputs) field(o, 'output', base);
+        if (st.brief.question !== undefined) field(st.brief.question, 'question file', base);
+        // asking is declared once: a step that may ask names its question file, and only such a step has one
+        if (st.canAsk !== (st.brief.question !== undefined)) problems.push(st.canAsk ? `${where} may ask the person, but names no question file to ask through` : `${where} names a question file, but may not ask the person`);
+        if (st.brief.question !== undefined && st.brief.outputs.includes(st.brief.question)) problems.push(`${where} names ${st.brief.question} as both an output and its question file`);
         for (const c of st.brief.checks) for (const a of c.args) field(a, `check ${c.name}`, base);
         if (st.items) field(st.items.list, 'item list', ['run', ...copy]);
         // a brief run per item names its item, or the agent could not tell which one is its own

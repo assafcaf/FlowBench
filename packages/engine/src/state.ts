@@ -58,9 +58,10 @@ export interface InstState {
   checkTries: number;
   /** What the next turn tells its session (the person's answer). */
   say?: string;
-  sameAsks: number;
   lastCause?: string;
   asked?: string;
+  /** The cause (`question:<hash>`) of the last question its agent wrote (decision E3); a Retry keeps it, so a file left as it was is never asked again. */
+  lastQuestion?: string;
   note?: string;
   // steps with items or copies
   lines?: string[] | null;
@@ -102,6 +103,8 @@ export interface EffectState {
   error?: string;
   /** In flight when the run stopped or the engine restarted: given up; the scheduler asks again. */
   abandoned?: boolean;
+  /** Handed to its worker (a turn or a script, decision D6): it may have done part of its work. */
+  started?: boolean;
 }
 
 export interface RunState {
@@ -279,7 +282,7 @@ export function fold(events: Iterable<EngineEvent>): RunState {
 /** A failed check's output goes back to the agent as written, up to its last this many characters (assumption F21a). */
 export const CHECK_SAY = 4000;
 
-const fresh = (id: InstanceId, attempt: number, status: Status = 'ready'): InstState => ({ id, status, attempt, checkTries: 0, sameAsks: 0, tries: 0 });
+const fresh = (id: InstanceId, attempt: number, status: Status = 'ready'): InstState => ({ id, status, attempt, checkTries: 0, tries: 0 });
 
 function release(s: RunState, st: InstState): void {
   if (!st.holds) return;
@@ -461,6 +464,14 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.error = b.error;
       break;
     }
+    case 'EffectStarted': {
+      const ef = liveEffect(s, e, b.id);
+      if (!ef) break;
+      if (!STARTED_KINDS.has(ef.input.kind)) broken(s, e, `starts ${b.id}, a ${ef.input.kind}, which is redone safely and never marked started`);
+      if (ef.started) broken(s, e, `starts ${b.id} a second time`);
+      ef.started = true;
+      break;
+    }
     case 'EffectProgress': {
       const ef = liveEffect(s, e, b.id);
       if (!ef) break;
@@ -486,8 +497,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'waiting-person';
       st.asked = b.item;
       const cause = b.cause ?? b.question;
-      st.sameAsks = cause === st.lastCause ? st.sameAsks + 1 : 0;
       st.lastCause = cause;
+      if (cause.startsWith('question:')) st.lastQuestion = cause;
       break;
     }
     case 'Answered': {
@@ -565,7 +576,6 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'ready';
       st.phase = 'retried';
       st.checkTries = 0;
-      st.sameAsks = 0;
       delete st.lastCause;
       if (b.note !== undefined) st.note = b.note;
       // continued in its session when there is something to tell it; otherwise it starts afresh
@@ -607,7 +617,9 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       s.stopped = false;
       // what Stop ended works again: the scheduler asks for its work again below
       for (const st of s.insts.values()) if (st.status === 'stopped') st.status = 'working';
-      // what was in flight is given up: the scheduler asks again (a turn starts afresh from its brief)
+      // what was in flight is given up: the scheduler asks again (a turn starts afresh from its brief);
+      // but a turn or a script that had begun when the engine went down may have done part of its
+      // work, so its step halts and the person decides (decision D6): it is never redone on its own
       for (const ef of s.effects.values()) {
         if (ef.result || ef.error || ef.abandoned) continue;
         ef.abandoned = true;
@@ -615,6 +627,12 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         const st = ef.inst ? s.insts.get(ef.inst) : undefined;
         if (!st || st.effect !== ef.id) continue;
         delete st.effect;
+        // only a turn or a script is ever marked started (the fold refuses any other)
+        if (b.crash && ef.started && (ef.input.kind === 'turn' || ef.input.kind === 'script')) {
+          st.phase = 'failed';
+          st.error = halfDone(ef.input);
+          continue;
+        }
         st.phase = ef.input.kind === 'turn' ? 'resumed' : `${ef.input.kind}:again`;
         if (ef.input.kind === 'turn') delete st.session;
       }
@@ -629,6 +647,16 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       break;
   }
   return s;
+}
+
+/** The effects that act outside the engine's control and may not be redone safely (decision D6). */
+export const STARTED_KINDS: ReadonlySet<EffectInput['kind']> = new Set(['turn', 'script']);
+
+/** Why a step halts when its turn or script may have half-run (decision D6). */
+function halfDone(i: Extract<EffectInput, { kind: 'turn' | 'script' }>): string {
+  return i.kind === 'turn'
+    ? `${i.step} was working when the engine stopped, so its turn may have done part of its work. Look at what it left, then Retry runs the step again from its brief.`
+    : `The script ${i.script} was running when the engine stopped, so it may have done part of its work. Look at what it left, then Retry runs it again.`;
 }
 
 /** The instance an effect's answer is for: it must still be waiting for exactly that effect. */

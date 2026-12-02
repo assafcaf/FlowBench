@@ -4,7 +4,7 @@ import type { PlanWf, RunPlanContract as RunPlan } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { fold, type Run } from '../src/index.js';
 import { MemLog, plainResult, present, runWith, PIN } from './support.js';
-import { agent, planOf } from './plans.js';
+import { agent, asking, planOf } from './plans.js';
 
 /** A run whose workers answer at once, from `answer` (default: every output written, every check and script passes). */
 async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, number>) => EffectResult | undefined = () => undefined, params: Record<string, string> = {}) {
@@ -27,7 +27,8 @@ async function drive(plan: RunPlan, answer: (i: EffectInput, files: Map<string, 
       const hashes = (ps: string[]) => Object.fromEntries(ps.map((p) => [p, files.has(p) ? String(files.get(p)) : null]));
       switch (i.kind) {
         case 'turn':
-          for (const p of i.outputs) files.set(p, ++v);
+          // it writes its work; it asks (writes its question file) only where a test says so
+          for (const p of i.outputs) if (!p.endsWith('.q.md')) files.set(p, ++v);
           return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: i.session ?? `s-${i.inst}`, hashes: hashes(i.outputs) };
         case 'snapshot':
           return { kind: 'snapshot', hashes: hashes(i.paths) };
@@ -93,44 +94,52 @@ describe('engine', () => {
     expect(d.run.state.insts.get('main:a')?.status).toBe('halted');
   });
 
-  it('asks the person when outputs are missing, and their answer goes into the same session', async () => {
+  it('asks the person when the agent writes its question file, and their answer goes into the same session (E3)', async () => {
     let first = true;
-    const d = await drive(planOf([agent('a')], [['a']]), (i) => {
+    const d = await drive(planOf([asking('a')], [['a']]), (i) => {
       if (i.kind === 'turn' && first) {
         first = false;
-        return { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', session: 's1', hashes: { 'out/a.md': null } };
+        return { kind: 'turn', stopReason: 'end_turn', last: 'Which file?', session: 's1', hashes: { 'out/a.md': null, 'out/a.q.md': 'h1' } };
       }
       return undefined;
     });
     const item = present([...d.run.state.items.values()][0], 'a question');
-    expect(item.question).toBe('Which file?');
+    expect(item).toMatchObject({ question: 'Which file?', show: ['out/a.q.md'] });
     await d.run.answer({ item: item.id, answer: 'reply', comment: 'The first one.' });
     await d.settle();
     const turns = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
-    if (!turns[1]) throw new Error(d.run.events.map((e) => JSON.stringify(e).slice(0, 160)).join('\n'));
     expect(turns[1]).toMatchObject({ fresh: false, say: 'The first one.', session: 's1' });
     expect(d.run.state.ended).toBeDefined();
   });
 
-  it('counts a missing output as the same cause however the agent words its question, and halts on the policy (E2, E6; test suite S07)', async () => {
+  it('a "?" in the reply asks nothing: an agent that writes neither its outputs nor its question halts at once, naming what is missing (E3)', async () => {
     let n = 0;
-    const d = await drive(planOf([agent('a')], [['a']]), (i) => {
+    const d = await drive(planOf([asking('a')], [['a']]), (i) => {
       if (i.kind !== 'turn') return undefined;
       n++;
-      return { kind: 'turn', stopReason: 'end_turn', last: `I could not write it (${String(n)}). Which file did you mean?`, session: 's1', hashes: { 'out/a.md': null } };
+      return { kind: 'turn', stopReason: 'end_turn', last: 'I could not write it. Which file did you mean?', session: 's1', hashes: { 'out/a.md': null, 'out/a.q.md': null } };
     });
-    for (let asked = 0; asked < 10; asked++) {
-      const open = [...d.run.state.items.values()].find((x) => !x.answered);
-      if (!open) break;
-      await d.run.answer({ item: open.id, answer: 'reply', comment: 'The one in out/.' });
-      await d.settle();
-    }
-    // sameAsks 3: the person is asked twice; the third ending the same way halts
-    expect(d.run.state.items.size).toBe(2);
-    expect(n).toBe(3);
-    const a = d.run.state.insts.get('main:a');
-    expect(a?.status).toBe('halted');
-    expect(a?.halt?.why).toMatch(/ended 3 times without writing a\.md/);
+    expect(d.run.state.items.size).toBe(0);
+    expect(n).toBe(1);
+    expect(d.run.state.insts.get('main:a')?.halt?.why).toBe('a-a ended without writing a.md.\n\nI could not write it. Which file did you mean?');
+    // Retry with a note goes on in the same session
+    await d.run.retry({ inst: 'main:a', note: 'The one in out/.' });
+    await d.settle();
+    const turns = d.seen.filter((i): i is Extract<EffectInput, { kind: 'turn' }> => i.kind === 'turn');
+    expect(turns[1]).toMatchObject({ say: 'The one in out/.', session: 's1' });
+  });
+
+  it('a question file left as it was is not asked again: not after an answer, not after a Retry (E3)', async () => {
+    const d = await drive(planOf([asking('a')], [['a']]), (i) => (i.kind === 'turn' ? { kind: 'turn', stopReason: 'end_turn', last: 'Hm.', session: 's1', hashes: { 'out/a.md': null, 'out/a.q.md': 'h1' } } : undefined));
+    const item = present([...d.run.state.items.values()][0], 'a question');
+    await d.run.answer({ item: item.id, answer: 'reply', comment: 'Go on.' });
+    await d.settle();
+    expect(d.run.state.items.size).toBe(1);
+    expect(d.run.state.insts.get('main:a')?.status).toBe('halted');
+    await d.run.retry({ inst: 'main:a', note: 'Try again.' });
+    await d.settle();
+    expect(d.run.state.items.size).toBe(1);
+    expect(d.run.state.insts.get('main:a')?.status).toBe('halted');
   });
 
   it('a gate that rejects goes back through its loop with the comment, then halts when out of tries; Retry gives one more', async () => {

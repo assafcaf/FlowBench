@@ -240,6 +240,12 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('EffectDone'), id: nonEmpty, result: EffectResult }),
   /** The worker could not do it (not the step's failure: the platform's). */
   z.strictObject({ type: z.literal('EffectFailed'), id: nonEmpty, error: nonEmpty }),
+  /**
+   * A turn or a script was handed to its worker (decision D6): from here on it may have done part of
+   * its work. One that was started when the engine went down is never redone on its own: its step
+   * halts and the person decides. An effect asked for and never started is redone.
+   */
+  z.strictObject({ type: z.literal('EffectStarted'), id: nonEmpty }),
   z.strictObject({ type: z.literal('EffectProgress'), id: nonEmpty, progress: Progress }),
   /** The person's words for a working agent, recorded before they are handed to it. */
   z.strictObject({ type: z.literal('Messaged'), inst, text: nonEmpty, by: nonEmpty.optional() }),
@@ -275,7 +281,8 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('RetryPressed'), inst, note: str.optional() }),
   z.strictObject({ type: z.literal('ScopeEnded'), scope: nonEmpty, result: nonEmpty }),
   z.strictObject({ type: z.literal('Stopped') }),
-  z.strictObject({ type: z.literal('Resumed') }),
+  /** `crash`: the engine opened a run that was working when it went down (not a person's Resume after Stop). */
+  z.strictObject({ type: z.literal('Resumed'), crash: z.literal(true).optional() }),
   z.strictObject({ type: z.literal('RunEnded'), result: nonEmpty, notice: nonEmpty }),
   /** The engine broke one of its own rules (a bug): the run stops here and says what was found. Nothing moves it on. */
   z.strictObject({ type: z.literal('RunFaulted'), why: nonEmpty }),

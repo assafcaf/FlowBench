@@ -13,7 +13,7 @@ import { Answer, ContractError, ENGINE_CONTRACT, Message, Progress, Retry, Start
 import { decide, wentBack } from './decide.js';
 import { EngineFault, must } from './fault.js';
 import { parseInst } from './ids.js';
-import { apply, emptyState, inFlight, type RunState } from './state.js';
+import { STARTED_KINDS, apply, emptyState, inFlight, type RunState } from './state.js';
 
 /** Where a run's events are kept: append-only, in order. */
 export interface LogStore {
@@ -132,7 +132,7 @@ export class Run {
       apply(this.state, ev);
       this.log.push(ev);
     }
-    if (this.state.runId && !this.state.ended && !this.state.stopped && !this.state.faulted && inFlight(this.state).length) await this.commit([{ type: 'Resumed' }]);
+    if (this.state.runId && !this.state.ended && !this.state.stopped && !this.state.faulted && inFlight(this.state).length) await this.commit([{ type: 'Resumed', crash: true }]);
     await this.pumpNow();
   }
 
@@ -379,7 +379,12 @@ export class Run {
     for (const [id, c] of this.running) if (this.state.effects.get(id)?.abandoned) c.abort();
     this.dropAsks();
     if (this.state.stopped) return;
-    for (const ef of inFlight(this.state)) if (!this.running.has(ef.id)) this.dispatch(ef.id, ef.input);
+    const go = inFlight(this.state).filter((ef) => !this.running.has(ef.id));
+    // a turn or a script is recorded as started before its worker gets it (decision D6): after a
+    // crash, the log says whether it may have done part of its work
+    const starting = go.filter((ef) => STARTED_KINDS.has(ef.input.kind) && !ef.started);
+    if (starting.length) await this.commit(starting.map((ef) => ({ type: 'EffectStarted', id: ef.id })));
+    for (const ef of go) this.dispatch(ef.id, ef.input);
   }
 
   private dispatch(id: string, input: EffectInput): void {

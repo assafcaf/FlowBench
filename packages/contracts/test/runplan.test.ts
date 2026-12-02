@@ -144,6 +144,7 @@ describe('checkRunPlan: placeholders (finding F13)', () => {
 
   it('passes each placeholder where it is filled', () => {
     expect(refused(withAgent(items, { text: 'Do {line} (item {item}, try {attempt}) with `{param:cmd}` in {run}.', outputs: ['out/{run}/{item}-{attempt}.md'], params: [{ name: 'cmd' }] }))).toBe('');
+    expect(refused(withAgent({ ...items, canAsk: true }, { text: 'Do {line}.', question: '.work/runs/{run}/questions/a-{item}.md' }))).toBe('');
     // braces in prose that name no placeholder are the author's text
     expect(refused(withAgent({}, { text: 'Write JSON like {"a": 1} and {name}.' }))).toBe('');
   });
@@ -154,6 +155,10 @@ describe('checkRunPlan: placeholders (finding F13)', () => {
     ['an unknown placeholder in a path', () => withAgent({}, { outputs: ['out/{atempt}.md'] }), /output has \{atempt\}/],
     ['a param the brief does not declare', () => withAgent({}, { text: 'Run {param:cmd}.' }), /has \{param:cmd\}, which its brief does not declare/],
     ['a param in a path', () => withAgent({}, { outputs: ['{param:dir}/x.md'], params: [{ name: 'dir' }] }), /output has \{param:dir\}/],
+    ['a step that may ask with no question file (E3)', () => withAgent({ canAsk: true }), /main\.a may ask the person, but names no question file to ask through/],
+    ['a question file on a step that may not ask', () => withAgent({}, { question: 'q.md' }), /main\.a names a question file, but may not ask the person/],
+    ['a question file that is also an output', () => withAgent({ canAsk: true }, { outputs: ['q.md'], question: 'q.md' }), /names q\.md as both an output and its question file/],
+    ['{item} in the question file outside a step run per item', () => withAgent({ canAsk: true }, { question: 'q/{item}.md' }), /question file has \{item\}/],
     ['a per-item brief that names no item', () => withAgent(items, { text: 'Do it.' }), /runs per item, but its brief names neither \{item\} nor \{line\}/],
     [
       'an unknown placeholder in a script argument',

@@ -9,7 +9,7 @@
 import type { EffectInput, EffectResult, EngineEvent, EngineEventBody, PlanWf, RunPlanContract, StartRunInput } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { EngineFault, expand, fold, proveEvents, type Workers } from '../src/index.js';
-import { agent, planOf } from './plans.js';
+import { agent, asking, planOf } from './plans.js';
 import { MemLog, plainResult, present, reported, runWith, PIN } from './support.js';
 
 const at = '2026-01-01T00:00:00.000Z';
@@ -62,6 +62,9 @@ describe('the fold places every event, or faults (F10)', () => {
     ['an end of a scope that is not open', [started, { type: 'ScopeEnded', scope: 'main/x', result: 'done' }], /ends main\/x, which is not open/],
     ['a scope ended twice', [started, { type: 'ScopeEnded', scope: 'main', result: 'done' }, { type: 'ScopeEnded', scope: 'main', result: 'done' }], /ends main, which ended already/],
     ['a Stop of a stopped run', [started, { type: 'Stopped' }, { type: 'Stopped' }], /stops a run that is stopped/],
+    ['a start of an effect never asked', [started, { type: 'EffectStarted', id: 'fx3' }], /never asked for/],
+    ['a turn started twice', [started, ready, asked(), { type: 'EffectStarted', id: 'fx3' }, { type: 'EffectStarted', id: 'fx3' }], /starts fx3 a second time/],
+    ['a start of an effect that is redone safely', [started, { type: 'EffectRequested', id: 'fx2', input: { kind: 'work' } }, { type: 'EffectStarted', id: 'fx2' }], /starts fx2, a work, which is redone safely/],
     ['a run ended twice', [started, { type: 'RunEnded', result: 'done', notice: 'x' }, { type: 'RunEnded', result: 'done', notice: 'x' }], /ends a run that has ended/],
   ];
   for (const [what, bodies, why] of cases)
@@ -120,7 +123,7 @@ describe('a write the store refuses lets go of the run (F11)', () => {
     const workers: Workers = { perform: (i) => Promise.resolve(plainResult(i)) };
     const run = runWith('f11', { log, workers });
     await run.open();
-    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
+    await run.start({ plan: planOf([asking('a')], [['a']]), ...PIN, workflow: 'main' });
     await run.settled();
     const item = present([...run.state.items.values()][0], 'a question');
     log.broken = true;
@@ -149,7 +152,7 @@ describe('a write the store refuses lets go of the run (F11)', () => {
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
+    await run.start({ plan: planOf([asking('a')], [['a']]), ...PIN, workflow: 'main' });
     log.broken = true;
     finish({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: {} });
     await run.settled();
@@ -181,7 +184,7 @@ describe("the person's words are recorded before an agent gets them (F12)", () =
       },
     });
     await run.open();
-    await run.start({ plan: planOf([agent('a')], [['a']]), ...PIN, workflow: 'main' });
+    await run.start({ plan: planOf([asking('a')], [['a']]), ...PIN, workflow: 'main' });
     await atWork;
     return { run, log };
   };
@@ -399,5 +402,84 @@ describe('Stop is a status, not a flag beside one (G8)', () => {
     await run.settled();
     expect(turns).toBe(2);
     expect(run.state.ended).toBeDefined();
+  });
+});
+
+describe('a turn or a script that may have half-run is never redone on its own (D6)', () => {
+  /** Workers that never answer an effect of these kinds: the engine "goes down" while they work. `reached` resolves when one is with its worker. */
+  const crashed = async (p: RunPlanContract, id: string, kinds: ReadonlyArray<EffectInput['kind']> = ['turn', 'script']) => {
+    const log = new MemLog();
+    let reached: () => void = () => undefined;
+    const atWork = new Promise<void>((r) => {
+      reached = r;
+    });
+    const hang: Workers = {
+      perform: (i) => {
+        if (!kinds.includes(i.kind)) return Promise.resolve(plainResult(i));
+        reached();
+        return new Promise<EffectResult>(() => undefined);
+      },
+    };
+    const first = runWith(id, { log, workers: hang });
+    await first.open();
+    await first.start({ plan: p, ...PIN, workflow: 'main' });
+    await atWork;
+    // the engine went down: a new one opens the same log
+    const seen: EffectInput[] = [];
+    const again = runWith(id, {
+      log,
+      workers: {
+        perform: (i) => {
+          seen.push(i);
+          return Promise.resolve(plainResult(i));
+        },
+      },
+    });
+    await again.open();
+    await again.settled();
+    return { first, again, seen };
+  };
+
+  it('a turn is recorded as started before its worker gets it', async () => {
+    const { first } = await crashed(plan, 'd6a');
+    expect(first.events.slice(-2).map((e) => e.type)).toEqual(['EffectRequested', 'EffectStarted']);
+  });
+
+  it('a turn started when the engine went down halts its step, saying so; Retry runs it again', async () => {
+    const { again, seen } = await crashed(plan, 'd6b');
+    expect(again.events.find((e) => e.type === 'Resumed')).toMatchObject({ crash: true });
+    expect(again.state.insts.get('main:a')?.halt?.why).toBe('a was working when the engine stopped, so its turn may have done part of its work. Look at what it left, then Retry runs the step again from its brief.');
+    expect(seen.filter((i) => i.kind === 'turn')).toEqual([]);
+    await again.retry({ inst: 'main:a' });
+    await again.settled();
+    expect(seen.filter((i) => i.kind === 'turn')).toHaveLength(1);
+  });
+
+  it('a script or check step started when the engine went down halts too', async () => {
+    for (const kind of ['script', 'check'] as const) {
+      const p = planOf([{ id: 's', key: 'main.s', name: 'Build', kind, script: 'build.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { halt: true } }], [['s']]);
+      const { again, seen } = await crashed(p, `d6-${kind}`);
+      expect(again.state.insts.get('main:s')?.halt?.why).toBe('The script build.sh was running when the engine stopped, so it may have done part of its work. Look at what it left, then Retry runs it again.');
+      expect(seen).toEqual([]);
+    }
+  });
+
+  it("a check of an agent's outputs only reads them: it is never marked started, and it runs again by itself", async () => {
+    const checked = planOf([agent('a', { brief: { text: 'Do a.', outputs: [], checks: [{ name: 'lint', script: 'lint.sh', args: [] }], params: [] } })], [['a']]);
+    const { first, again, seen } = await crashed(checked, 'd6e', ['check']);
+    expect(first.events.filter((e) => e.type === 'EffectStarted').length).toBe(1); // the turn's
+    expect(again.state.insts.get('main:a')?.halt).toBeUndefined();
+    expect(seen.map((i) => i.kind)).toContain('check');
+  });
+
+  it('a turn asked for and not yet started is asked for again: nothing of it ran', () => {
+    const s = fold(logOf(started, ready, asked(), { type: 'Resumed', crash: true }));
+    expect(s.insts.get('main:a')).toMatchObject({ phase: 'resumed' });
+    expect(s.insts.get('main:a')?.error).toBeUndefined();
+  });
+
+  it("a person's Resume after Stop runs a started turn again: they stopped it themselves", () => {
+    const s = fold(logOf(started, ready, asked(), { type: 'EffectStarted', id: 'fx3' }, { type: 'Stopped' }, { type: 'Resumed' }));
+    expect(s.insts.get('main:a')).toMatchObject({ phase: 'resumed', status: 'working' });
   });
 });

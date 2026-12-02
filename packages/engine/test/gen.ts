@@ -30,6 +30,7 @@ export function generate(seed: number): RunPlan {
       };
       if (x < 0.45 || !order.length) {
         const items = r() < 0.3 ? { list: `.work/runs/{run}/${sid}.list`, max: n(1, 3), first: r() < 0.2 } : undefined;
+        const canAsk = r() < 0.3;
         steps[sid] = {
           id: sid,
           key,
@@ -37,11 +38,11 @@ export function generate(seed: number): RunPlan {
           kind: 'agent',
           agent: `a-${sid}`,
           me: sid,
-          canAsk: r() < 0.3,
+          canAsk,
           worktree: r() < 0.3,
           commit: r() < 0.3,
           ...(items ? { items } : {}),
-          brief: { text: items ? `Do ${sid} for {run}, item {item}: {line}.` : `Do ${sid} for {run}.`, outputs: [`.work/runs/{run}/${id}-${inCopy ? '{copy}-' : ''}${sid}${items ? '-{item}' : ''}.md`], checks: r() < 0.3 ? [{ name: 'lint', script: 'lint', args: [] }] : [], params: [] },
+          brief: { text: items ? `Do ${sid} for {run}, item {item}: {line}.` : `Do ${sid} for {run}.`, outputs: [`.work/runs/{run}/${id}-${inCopy ? '{copy}-' : ''}${sid}${items ? '-{item}' : ''}.md`], checks: r() < 0.3 ? [{ name: 'lint', script: 'lint', args: [] }] : [], params: [], ...(canAsk ? { question: `.work/runs/{run}/questions/${id}-${inCopy ? '{copy}-' : ''}${sid}${items ? '-{item}' : ''}.md` } : {}) },
           talksTo: [],
         };
       } else if (x < 0.6) {

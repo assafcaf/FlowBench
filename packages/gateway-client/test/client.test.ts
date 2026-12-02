@@ -1,3 +1,4 @@
+import { GATEWAY_CONTRACT } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
 import { GatewayClient, type Fetch } from '../src/client.js';
 
@@ -38,7 +39,7 @@ describe('GatewayClient (GC1–GC6)', () => {
     const r = await c.command('run-1', 'k1', 'stop', {});
     expect(r).toEqual({ ok: true, value: { runId: 'run-1', seq: 1 } });
     expect(seen[0]?.url).toBe('http://g/v1/runs/run-1/commands');
-    expect(header(seen[0], 'flowbench-contract')).toBe('gateway/1.0');
+    expect(header(seen[0], 'flowbench-contract')).toBe(GATEWAY_CONTRACT);
     expect(header(seen[0], 'flowbench-client')).toBe('mcp');
     expect(header(seen[0], 'authorization')).toBe('Bearer s1');
     expect(header(seen[0], 'idempotency-key')).toBe('k1');

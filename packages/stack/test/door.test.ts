@@ -1,3 +1,4 @@
+import { GATEWAY_CONTRACT } from '@flowbench/contracts';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -88,7 +89,7 @@ describe('the web door (DOOR1–DOOR4)', () => {
     expect(s?.url).toBe('/v1/runs/r/commands?x=1');
     expect(s?.body).toBe('{"type":"stop","body":{}}');
     expect(s?.headers['authorization']).toBe('Bearer s1');
-    expect(s?.headers['flowbench-contract']).toBe('gateway/1.0');
+    expect(s?.headers['flowbench-contract']).toBe(GATEWAY_CONTRACT);
     expect(s?.headers['idempotency-key']).toBe('k1');
     expect(s?.headers['flowbench-client']).toBe('web');
     expect(s?.headers['cookie']).toBeUndefined();

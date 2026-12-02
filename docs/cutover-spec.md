@@ -62,12 +62,12 @@ Each is kept working through studio until its service lands, or is named here as
 | Continue a run on a newer version | the engine (carry finished steps into a new run) | the app and `continue_run` say it is not available yet; Restart starts the run over |
 | Start from a dressed repository alone, or from a workflow file | the Registry (publish first) | runs start from a saved project version; the MCP `start_run` says so |
 
-### One command: `startApp(env, {definitions})` (packages/stack `app.ts`)
+### One command: `startApp(env)` (packages/stack `app.ts`)
 
 The Registry, the engine and the Gateway in one process, and the web app's dev server beside them.
 It reads the services' own variables (`FLOWBENCH_ENGINE_*`, `FLOWBENCH_GATEWAY_*`,
 `FLOWBENCH_REGISTRY_*`), plus `FLOWBENCH_WEB_PORT` (0: a free port) and `FLOWBENCH_PERSON`
-(default `me`). The caller passes the compiler the Registry judges versions with.
+(default `me`). It opens the Compiler on this repository's kit for the Registry (a caller may pass other `definitions`), and the Gateway serves the Registry at `/v1/registry`.
 
 | # | Rule | Tests |
 |---|---|---|
@@ -75,8 +75,7 @@ It reads the services' own variables (`FLOWBENCH_ENGINE_*`, `FLOWBENCH_GATEWAY_*
 | APP2 | It makes the engine's service token once (0600, kept) and a fresh access token for the person each start (0600); the web door signs in with it. | `packages/stack/test/app.test.ts` › APP1–3 |
 | APP3 | `close()` stops the web server, the Gateway, the engine and the Registry, last first; one that fails is reported and the rest still stop. | `packages/stack/test/app.test.ts` › APP3 |
 
-Until the Gateway serves `/v1/registry` (P4), the web app's projects need that route; runs need a
-published version in the Registry.
+A run needs a published, runnable version in the Registry.
 
 ### MCP run tools
 

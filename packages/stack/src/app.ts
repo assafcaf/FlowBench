@@ -15,18 +15,20 @@ import { createServer } from 'node:net';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acpRunner, findProgram } from '@flowbench/agent-acp';
+import { definitionsOf, openCompiler } from '@flowbench/compiler';
 import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig, startEngine, type RunningEngine } from '@flowbench/engine-server';
 import { gatewayConfig, issueToken, startGateway, type RunningGateway } from '@flowbench/gateway';
+import { KIT } from '@flowbench/kit';
 import { openRegistry, type Definitions } from '@flowbench/registry';
 import { readRepos } from './start.js';
 
 export type Env = Readonly<Record<string, string | undefined>>;
 
 export interface AppDeps {
-  /** The compiler the Registry judges versions with (`definitionsOf(compiler)` from @flowbench/compiler). */
-  definitions: Definitions;
+  /** The compiler the Registry judges versions with; default the Compiler on this repository's kit. */
+  definitions?: Definitions;
   /** Where the web app's package is; default this repository's apps/web. */
   webDir?: string;
   /** Lines the services log, and failures; default stderr. */
@@ -117,7 +119,7 @@ export async function closeInOrder(closers: Array<() => Promise<void>>, report: 
 }
 
 /** Starts FlowBench here; refuses, naming the variable, when the environment cannot run it. */
-export async function startApp(env: Env, deps: AppDeps): Promise<RunningApp> {
+export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp> {
   const report = deps.report ?? toStderr;
   const runtime = checkRuntime(process.versions.node);
   if (!runtime.ok) throw new Error(runtime.error.message);
@@ -133,7 +135,13 @@ export async function startApp(env: Env, deps: AppDeps): Promise<RunningApp> {
   const engineToken = await secretFile(engineTokenFile, secret);
 
   const now = (): string => new Date().toISOString();
-  const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions: deps.definitions, now, newId: randomUUID, onError: (e) => { report('registry', e); }, version: '0.1.0' });
+  let definitions = deps.definitions;
+  if (definitions === undefined) {
+    const compiler = openCompiler({ nodeVersion: process.versions.node, env, kit: KIT, onError: report.bind(undefined, 'compiler'), version: '0.1.0' });
+    if (!compiler.ok) throw new Error(compiler.error.message);
+    definitions = definitionsOf(compiler.value);
+  }
+  const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions, now, newId: randomUUID, onError: report.bind(undefined, 'registry'), version: '0.1.0' });
   if (!opened.ok) throw new Error(opened.error.message);
   const registry = opened.value;
 

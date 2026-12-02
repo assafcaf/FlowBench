@@ -374,11 +374,13 @@
       "src": {
         "packages": [
           "@flowbench/agent-acp",
+          "@flowbench/compiler",
           "@flowbench/contracts",
           "@flowbench/engine-node",
           "@flowbench/engine-server",
           "@flowbench/gateway",
           "@flowbench/gateway-client",
+          "@flowbench/kit",
           "@flowbench/registry"
         ],
         "builtins": [

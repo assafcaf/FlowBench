@@ -189,6 +189,8 @@ describe('run (docs/engine.md)', () => {
     expect(readFileSync(join(repo, '.work/engine/fb.sh'), 'utf8')).toBe(ENGINE.content);
     // the repo carries only the entry point, never the engine
     expect(readFileSync(join(repo, '.flowbench/bin/fb.sh'), 'utf8')).not.toContain('FB_KIT_VERSION');
+    // a run itself starts on the engine service, not here
+    expect(fb('run', repo, '/ship', 'a', 'note')).toMatchObject({ code: 1, err: [expect.stringMatching(/engine service now: start \/ship from the app's Run dialog, or with the MCP tool start_run\. Your input was not used\./)] });
   });
 });
 

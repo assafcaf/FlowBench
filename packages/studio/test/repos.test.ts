@@ -24,7 +24,7 @@ function setup(envDirs: string[] = []) {
     asked.push(title);
     return answers.shift();
   };
-  const mk = () => createRunManager({ root, readDirs: envDirs, agent: () => ({ agent: agentOf('claude')! }), recents: cfg, repos: cfg });
+  const mk = () => createRunManager({ readDirs: envDirs, agent: () => ({ agent: agentOf('claude')! }), recents: cfg, repos: cfg });
   const runs = mk();
   return { root, cfg, runs, repos: createRepos(runs, { pick }), answers, asked, mk };
 }

@@ -6,8 +6,7 @@
   "type": "module",
   "description": "The local server behind the editor's agent panel: an Agent Client Protocol client that runs Claude Code, Codex or Gemini CLI with the flowbench tools on the open workflow",
   "exports": {
-    ".": "./src/index.ts",
-    "./terminal": "./src/runs/terminal.ts"
+    ".": "./src/index.ts"
   },
   "files": [
     "src",

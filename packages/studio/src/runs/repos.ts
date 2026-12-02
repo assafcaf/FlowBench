@@ -145,7 +145,6 @@ export function createRepos(runs: RunManager, o: { pick?: PickFolder } = {}) {
 
     /** Add a folder the person picks on their computer. */
     async addExisting(): Promise<{ ok: true; cancelled: true } | { ok: true; path: string; text: string }> {
-      runs.init();
       const p = await ask('Choose a repository folder for FlowBench to run workflows in', suggestedPlace());
       if (!p) return { ok: true, cancelled: true };
       if (tooWide(p)) throw new RunError(400, `${p} is a whole drive or your home folder. Pick the repository's own folder.`);
@@ -166,7 +165,6 @@ export function createRepos(runs: RunManager, o: { pick?: PickFolder } = {}) {
 
     /** A new repository from scratch: a new folder, git on main, a README and a first commit. */
     create(b: Record<string, unknown>): { ok: true; path: string; text: string } {
-      runs.init();
       const name = typeof b.name === 'string' ? b.name.trim() : '';
       const place = typeof b.place === 'string' ? b.place : '';
       if (!REPO_NAME.test(name) || RESERVED.test(name) || /\.$/.test(name)) throw new RunError(400, 'Name it with letters, digits, dots, dashes or underscores, starting with a letter or digit.');
@@ -195,7 +193,6 @@ export function createRepos(runs: RunManager, o: { pick?: PickFolder } = {}) {
 
     /** Make a folder in the list a git repository: git init on main, and a first commit of what is there. */
     init(folder: string): { ok: true; text: string } {
-      runs.init();
       const dir = runs.known(folder);
       if (!dir) throw new RunError(400, 'That folder is not open to FlowBench.');
       if (gitInfo(dir).repo) throw new RunError(409, `${basename(dir)} is a git repository already.`);
@@ -212,8 +209,7 @@ export function createRepos(runs: RunManager, o: { pick?: PickFolder } = {}) {
       const real = isAbsolute(folder) ? realPath(folder) : '';
       const mine = runs.repos.repos().find((p) => isAbsolute(p) && inside(realPath(p), real) && inside(real, realPath(p)));
       if (!mine) throw new RunError(400, 'Only a repo added here can be taken off the list. Others come from FLOWBENCH_READ_DIRS.');
-      const open = runs.openIn(realPath(mine));
-      if (open) throw new RunError(409, `${plural(open.count, 'run')} ${open.count === 1 ? 'is' : 'are'} open in ${basename(real)}. Finish or delete ${open.count === 1 ? 'it' : 'them'} first.`);
+      if (runs.isBusy(realPath(mine))) throw new RunError(409, `A run is being prepared in ${basename(real)}. Wait for it first.`);
       runs.repos.removeRepo(mine);
       return { ok: true, text: `${basename(real)} is off the list. Its folder is untouched.` };
     },

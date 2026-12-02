@@ -1,8 +1,8 @@
 /**
- * Runs, live (design §4, Live updates). One EventSource on /runs/stream, opened when the app
- * loads, keeps the run summaries; the run page's view (GET /runs/<rid>) is refetched on each
- * `summary` for its run and gets `line` events appended. `reduceRuns` is the pure part.
- * Nothing here copies step state: the server reads it from the run folder.
+ * Runs, live (docs/cutover-spec.md). Runs come from the Gateway: the list is read every few
+ * seconds, and the open run's page follows its own event stream, folded in the browser
+ * (runs-client). The studio's /runs/stream carries only the Run dialog's launch progress.
+ * `reduceRuns` is the pure part. Nothing here keeps a copy that must persist.
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
@@ -320,7 +320,7 @@ export function startRuns(deps: StreamDeps): void {
     const es = new EventSource(STREAM);
     es.onmessage = (m) => {
       const e = parseEvent(String(m.data));
-      if (e?.type === 'launch') runsStore().setState(reduceRuns(runsStore().getState(), e));
+      if (e) runsStore().setState(reduceRuns(runsStore().getState(), e));
     };
   }
 }

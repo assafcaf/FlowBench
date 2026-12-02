@@ -23,8 +23,7 @@
   "dependencies": {
     "@flowbench/core": "*",
     "@flowbench/kit": "*",
-    "@flowbench/schema": "*",
-    "@flowbench/studio": "*"
+    "@flowbench/schema": "*"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

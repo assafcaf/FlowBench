@@ -364,11 +364,5 @@
     "@flowbench/engine-server",
     "vitest"
   ],
-  "legacyCycles": [
-    [
-      "@flowbench/cli",
-      "@flowbench/mcp",
-      "@flowbench/studio"
-    ]
-  ]
+  "legacyCycles": []
 }

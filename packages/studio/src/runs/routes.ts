@@ -1,13 +1,15 @@
 /**
- * The `/runs…` endpoints under BASE (design §3.4). Local-only like the rest of the studio server
- * (http.ts checks before it gets here); errors are `{ok:false, error}` in plain words.
+ * The `/runs…` endpoints under BASE (design §3.4): the repositories a run may start in, and the Run
+ * dialog's launch (plan, then dress, commit, preflight and start through the engine service). Runs
+ * themselves are read and steered through the Gateway (docs/cutover-spec.md). Local-only like the
+ * rest of the studio server (http.ts checks before it gets here); errors are `{ok:false, error}` in
+ * plain words.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Launcher } from './launch.js';
 import type { Repos } from './repos.js';
 import { RunError } from './common.js';
 import type { RunManager } from './manager.js';
-import { TalkError } from './talks.js';
 import type { RunEvent } from './types.js';
 
 export const PING_MS = 15_000;
@@ -43,7 +45,7 @@ export async function runsRoute(
   repos?: Repos,
 ): Promise<boolean> {
   if (url !== `${base}/runs` && !url.startsWith(`${base}/runs/`)) return false;
-  const rest = url.slice(`${base}/runs`.length); // "", "/folders", "/stream", "/<rid>", "/<rid>/answer"…
+  const rest = url.slice(`${base}/runs`.length); // "/folders…", "/stream", "/launch…"
   const method = req.method ?? 'GET';
   const body = async (): Promise<Record<string, unknown>> => {
     const t = await readBody();
@@ -55,6 +57,7 @@ export async function runsRoute(
   const project = new URL(req.url ?? '', 'http://x').searchParams.get('project') || undefined;
   try {
     if (method === 'POST') crossSite(req);
+    // the Run dialog's launch progress (dress, commit, preflight, start)
     if (rest === '/stream' && method === 'GET') {
       res.statusCode = 200;
       res.setHeader('content-type', 'text/event-stream; charset=utf-8');
@@ -78,7 +81,6 @@ export async function runsRoute(
       return true;
     }
     if (rest === '/folders' && method === 'GET') {
-      await runs.settle();
       const place = repos?.suggestedPlace(project);
       json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos ? { canAdd: true } : {}), ...(place ? { place } : {}) });
       return true;
@@ -113,114 +115,22 @@ export async function runsRoute(
         return true;
       }
     }
-    if (rest === '' && method === 'GET') {
-      json(res, 200, { ok: true, runs: await runs.list(project, new URL(req.url ?? '', 'http://x').searchParams.get('q') ?? undefined) });
-      return true;
-    }
-    if (rest === '' && method === 'POST') {
-      const b = await body();
-      const inputs = b.inputs && typeof b.inputs === 'object' ? (b.inputs as Record<string, unknown>) : {};
-      json(res, 200, { ok: true, rid: await runs.start(String(b.folder ?? ''), String(b.command ?? ''), inputs) });
-      return true;
-    }
     if (launcher && rest === '/folders/fix' && method === 'POST') {
       json(res, 200, launcher.fixFolder(await body()));
       return true;
     }
     if (launcher && rest === '/launch/plan' && method === 'POST') {
-      const b = await body();
-      // a finished run whose state was not worked out since the server started is not "open"
-      await runs.settle();
-      json(res, 200, { ok: true, plan: launcher.plan(b) });
+      json(res, 200, { ok: true, plan: launcher.plan(await body()) });
       return true;
     }
     if (launcher && rest === '/launch' && method === 'POST') {
       json(res, 200, await launcher.launch(await body()));
       return true;
     }
-    // Talks: /<rid>/talks, /<rid>/talks/<tid>, /<rid>/talks/<tid>/(permission|apply|stop)
-    const tm = rest.match(/^\/([^/]+)\/talks(?:\/([0-9a-f]{8})(?:\/(permission|apply|stop))?)?$/);
-    if (tm) {
-      const rid = decodeURIComponent(tm[1]!);
-      const tid = tm[2];
-      const act = tm[3];
-      const t = runs.talks;
-      if (!tid && method === 'GET') json(res, 200, { ok: true, talks: t.list(rid) });
-      else if (!tid && method === 'POST') {
-        const b = await body();
-        json(res, 200, { ok: true, tid: await t.open(rid, b.text, b.about) });
-      } else if (tid && !act && method === 'GET') json(res, 200, { ok: true, ...t.get(rid, tid) });
-      else if (tid && method === 'POST') {
-        const b = await body();
-        if (!act) await t.say(rid, tid, b.text);
-        else if (act === 'permission') t.permission(rid, tid, b.option);
-        else if (act === 'apply') await t.apply(rid, tid, b.action);
-        else await t.stop(rid, tid);
-        json(res, 200, { ok: true });
-      } else json(res, 404, { ok: false, error: 'Not found.' });
-      return true;
-    }
-    const m = rest.match(/^\/([^/]+)(?:\/(file|lines|answer|stop|resume|abandon|message|restart|delete))?$/);
-    if (!m) {
-      json(res, 404, { ok: false, error: 'Not found.' });
-      return true;
-    }
-    const rid = decodeURIComponent(m[1]!);
-    const action = m[2];
-    if (!action && method === 'GET') {
-      json(res, 200, { ok: true, ...(await runs.view(rid)) });
-      return true;
-    }
-    if (action === 'file' && method === 'GET') {
-      const path = new URL(req.url ?? '', 'http://x').searchParams.get('path');
-      const text = runs.file(rid, path);
-      if (typeof text !== 'string') {
-        json(res, 200, text); // a folder: {ok, dir: true, files}
-        return true;
-      }
-      res.statusCode = 200;
-      res.setHeader('content-type', 'text/plain; charset=utf-8');
-      res.setHeader('cache-control', 'no-store');
-      res.end(text);
-      return true;
-    }
-    if (action === 'lines' && method === 'GET') {
-      const q = new URL(req.url ?? '', 'http://x').searchParams;
-      json(res, 200, { ok: true, ...runs.earlier(rid, q.get('lane') ?? '', Number(q.get('have')) || 0) });
-      return true;
-    }
-    if (action === 'delete' && method === 'GET') {
-      json(res, 200, { ok: true, plan: runs.planDelete(rid) });
-      return true;
-    }
-    if (action === 'delete' && method === 'POST') {
-      const b = await body();
-      json(res, 200, { ok: true, ...(await runs.remove(rid, { branches: b.branches })) });
-      return true;
-    }
-    if (action === 'restart' && method === 'POST') {
-      await body();
-      json(res, 200, { ok: true, rid: await runs.restart(rid) });
-      return true;
-    }
-    if (method === 'POST' && action) {
-      const b = await body();
-      if (action === 'message') {
-        json(res, 200, { ok: true, sent: await runs.message(rid, b.text, b.now, b.lane) });
-        return true;
-      }
-      if (action === 'answer') await runs.answer(rid, String(b.item ?? ''), String(b.answer ?? ''), typeof b.comment === 'string' ? b.comment : undefined);
-      else if (action === 'stop') await runs.stop(rid);
-      else if (action === 'resume') await runs.resume(rid);
-      else if (action === 'abandon') await runs.abandon(rid, b.reason);
-      json(res, 200, { ok: true });
-      return true;
-    }
     json(res, 404, { ok: false, error: 'Not found.' });
     return true;
   } catch (e) {
-    if (e instanceof TalkError) json(res, e.status, { ok: false, error: e.message });
-    else if (e instanceof RunError) {
+    if (e instanceof RunError) {
       const plan = (e as RunError & { plan?: unknown }).plan;
       json(res, e.status, { ok: false, error: e.message, ...(e.output ? { output: e.output } : {}), ...(plan ? { plan } : {}) });
     }

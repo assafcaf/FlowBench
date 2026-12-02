@@ -480,7 +480,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       'Start a workflow run, the same way the app does; the run shows in the app at once. Two ways:\n' +
       '- In a dressed repo (list_repos): pass `repo` and, when it has more than one workflow, `command`.\n' +
       '- From an app project (find_workflow names them): pass `repo`, `project` and `workflow`; it runs that project\'s newest saved version, the way the app\'s Run does.\n' +
-      '- From a workflow file: pass `repo` and `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools). The app compiles it, checks the repo, dresses it, commits exactly what the dress wrote, runs preflight and starts. Use dryRun first to see the six stages and the files it would write.\n' +
+      '- From a workflow file: pass `repo`, `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools) and dryRun: the app compiles it, checks the repo and lists the six stages and the files a dress would write. A run itself starts only from a saved version of an app project.\n' +
       "`inputs` fills the Trigger's inputs by port (list_repos names them); `input` is enough when it has one. Each run works in its own git worktree on its own branch.",
     input: {
       repo: z.string().describe('The repo: a name or a path from list_repos.'),
@@ -524,17 +524,19 @@ export const RUN_TOOLS: RunToolDef[] = [
       }
       // From a workflow file: plan (compile, check, dress, commit, preflight, start), then launch.
       let doc: WorkflowFile;
+      let version: number | undefined;
       const source = file ?? `project ${fromProject}`;
       if (fromProject) {
         const p = (await catalog(c)).projects.find((x) => x.id === fromProject);
         if (!p) throw new RunToolError(`The app has no project ${fromProject}. find_workflow lists them.`);
         if (p.version === undefined) throw new RunToolError(`${p.name} has no saved version yet: save one in the app first.`);
         doc = p.doc;
+        version = p.version;
       } else doc = readWorkflowFile(ctx, file!);
       const withCommand = (doc.workflows ?? []).filter((w) => w.steps.some((st) => st.kind === 'trigger' && (st as { command?: string }).command));
       const wfId = s(a, 'workflow') ?? (withCommand.length === 1 ? withCommand[0]!.id : undefined);
       if (!wfId) throw new RunToolError(`${source} has ${withCommand.length} workflows with a command: pass workflow.`, { workflows: withCommand.map((w) => w.id) });
-      const body = { workflow: wfId, doc, folder: repo.path, ...(s(a, 'project') ? { project: s(a, 'project') } : {}) };
+      const body = { workflow: wfId, doc, folder: repo.path, ...(s(a, 'project') ? { project: s(a, 'project') } : {}), ...(version !== undefined ? { version } : {}) };
       const { plan } = await c.post<{ plan: LaunchPlan }>('/runs/launch/plan', body);
       const stages = plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}${x.output ? `\n${cut(x.output, 1500)}` : ''}`);
       const inputs = fill(plan.inputs);

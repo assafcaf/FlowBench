@@ -4,7 +4,7 @@ The Registry keeps what people design: projects, the one shared draft of each, a
 
 - **Contract:** `packages/contracts/src/registry.ts`.
 - **Service:** `packages/registry` (`Registry.handle`, `SqliteRegistryStore`, `openRegistry`).
-- **Decision:** ADR-0013. **Failure modes:** `docs/failure-modes/registry.md`. **Assumptions:** G1–G15 in `docs/assumptions.md`.
+- **Decision:** ADR-0013. **Failure modes:** `docs/failure-modes/registry.md`. **Assumptions:** G1–G16 in `docs/assumptions.md`.
 
 ## 1. What it keeps, and what it does not
 
@@ -40,7 +40,7 @@ Every request is an envelope (`RequestEnvelope`), proven first. Its `type` names
 | `catalog.list` | Every live project at its newest version |
 | `events.read` | The events after a seq, in order |
 
-Refusals use the one `ServiceError` shape. `invalid`: the request breaks the contract. `not_found`: no such project or version, or the project was deleted. `conflict`: the project moved on since the caller read it, so read again (retryable). `refused`: an id is taken, the draft has nothing new to publish, a bound is reached, a key was reused, or a version doesn't compile. `unavailable`: the store or the compiler failed; nothing was changed. `incompatible`: another major, or another body version.
+Refusals use the one `ServiceError` shape. `invalid`: the request breaks the contract. `not_found`: no such project or version, or the project was deleted. `conflict`: the project moved on since the caller read it; read again, then decide (not retryable as sent). `refused`: an id is taken, the draft has nothing new to publish, a bound is reached, a key was reused, or a version doesn't compile. `unavailable`: the store or the compiler failed; nothing was changed. `incompatible`: another major, or another body version.
 
 ## 3. States
 

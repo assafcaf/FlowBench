@@ -8,18 +8,18 @@ Each file here records one decision: its context, what was decided, what follows
 
 | File | Decision | Status |
 |---|---|---|
-| [0001-record-architecture-decisions.md](0001-record-architecture-decisions.md) | Record architecture decisions | Proposed |
+| [0001-record-architecture-decisions.md](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted |
 | [0002-run-state-is-an-event-log.md](0002-run-state-is-an-event-log.md) | A run's state is a fold over an append-only event log, with one scheduler | Accepted |
 | [0003-services-talk-through-versioned-contracts.md](0003-services-talk-through-versioned-contracts.md) | Services talk only through versioned contracts | Accepted |
 | [0004-engine-runs-as-its-own-process-first.md](0004-engine-runs-as-its-own-process-first.md) | The engine runs as its own process first; other services stay modules in one process | Accepted |
 | [0005-fb-sh-is-not-a-state-store.md](0005-fb-sh-is-not-a-state-store.md) | fb.sh is retired as a state store | Accepted |
 | [0006-run-policy-is-in-the-run-plan.md](0006-run-policy-is-in-the-run-plan.md) | Run policy lives in the run plan | Accepted |
-| [0007-the-engine-reads-only-a-proven-run-plan.md](0007-the-engine-reads-only-a-proven-run-plan.md) | The engine reads only a proven run plan, and does not depend on the compiler | Proposed |
+| [0007-the-engine-reads-only-a-proven-run-plan.md](0007-the-engine-reads-only-a-proven-run-plan.md) | The engine reads only a proven run plan, and does not depend on the compiler | Accepted |
 | [0008-each-service-owns-its-data.md](0008-each-service-owns-its-data.md) | Each service owns its data, and config comes from the environment | Accepted |
 | [0009-node-24-lts-is-the-minimum.md](0009-node-24-lts-is-the-minimum.md) | Node 24 LTS is the minimum runtime, and CI also runs the current LTS | Accepted |
 | [0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md](0010-the-engine-log-store-is-sqlite-via-better-sqlite3.md) | The engine's local log store is SQLite through better-sqlite3, behind the LogStore contract | Accepted |
-| [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Proposed |
-| [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Proposed |
+| [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
+| [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
 | [0013-the-registry-keeps-projects-drafts-and-versions.md](0013-the-registry-keeps-projects-drafts-and-versions.md) | The Registry keeps projects, one shared draft each, and frozen versions, in its own database; two writers meet by optimistic concurrency | Proposed |
 
 ## Decisions to write next

@@ -78,7 +78,7 @@ describe('the draft', () => {
     const again = await r.send('draft.save', { project: 'mini', expectedRevision: 1, doc: changed(doc(), 'two') });
     expect(again.ok).toBe(false);
     if (!again.ok) {
-      expect(again.error).toMatchObject({ code: 'conflict', retryable: true, details: { revision: 2 } });
+      expect(again.error).toMatchObject({ code: 'conflict', retryable: false, details: { revision: 2 } });
       expect(again.error.message).toContain('you read revision 1, it is now at 2');
     }
     expect((await r.must('draft.get', { project: 'mini' })).doc.harness['description']).toBe('one');

@@ -26,6 +26,14 @@ export const inCopyDir = (p: string): string => {
   return rel === undefined || rel.startsWith(COPY_DIR) ? p : p.slice(0, p.length - rel.length) + COPY_DIR + rel;
 };
 
+/**
+ * Where a copy per item finds its own item: a file holding its one line, in its own folder, named
+ * as the block's list is (`.work/runs/{run}/tasks.md` → `.work/runs/{run}/copies/{copy}/tasks.md`).
+ * The engine writes it there (the plan's `copies.own`), and the copy's steps read it there, so the
+ * item reaches its agents only through a file their brief names (finding F1).
+ */
+export const ownList = (list: string): string => `.work/runs/{run}/${COPY_DIR}${list.slice(list.lastIndexOf('/') + 1)}`;
+
 /** The merged file of a path in a copy's folder: the same path without the copy's folder. */
 export const outOfCopyDir = (p: string): string => p.replace(`/${COPY_DIR}`, '/');
 

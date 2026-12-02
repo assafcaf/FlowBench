@@ -1,0 +1,277 @@
+/**
+ * The workspace worker: files and git for one run, one git move at a time (docs/engine-spec.md §5).
+ *
+ * A run has two places: the repo's main checkout (`folder`), which holds the run's own files under
+ * `.work/runs/<run>/`, and the run checkout (`checkout`) on the run branch, where its work lands.
+ * An agent in a worktree works in its own folder; a run file is always read and written in
+ * `folder`, wherever the agent works.
+ *
+ * Nothing here guesses: a git command that fails, a file that cannot be read for any reason but
+ * its absence, or a folder that is not there, is an error naming what failed (standard R6).
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import type { EffectInput, EffectResult } from '@flowbench/contracts';
+import { asError, settle, unlessAbsent } from './fail.js';
+import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
+
+export interface RunPlace {
+  runId: string;
+  /** The repo's main checkout: run files live in `.work/runs/<run>/` here. */
+  folder: string;
+  /** The run checkout, on the run branch. */
+  checkout: string;
+  /** The commit the run branch started from: what the run committed is counted from here. */
+  base: string;
+}
+
+/**
+ * The items of a list file (assumption W6): a JSON array when the file is one, else the lines
+ * that match `match`, else markdown list lines. A `match` that is not a valid regular expression
+ * is an error, never ignored.
+ */
+export function itemsIn(text: string, match?: string, max = Number.POSITIVE_INFINITY): string[] {
+  // one more than the most is enough for the engine to say the list is too long (B3); reading stops there
+  const room = max + 1;
+  const t = text.trim();
+  if (match === undefined && t.startsWith('[')) {
+    let a: unknown;
+    try {
+      a = JSON.parse(t);
+    } catch {
+      a = undefined; // a list that starts with "[" but is not JSON is read as lines
+    }
+    if (Array.isArray(a)) return a.slice(0, room).map((x) => (typeof x === 'string' ? x : JSON.stringify(x)));
+  }
+  let rx = /^\s*(?:[-*+]|\d+[.)])\s+\S/;
+  if (match !== undefined) {
+    try {
+      rx = new RegExp(match);
+    } catch (e) {
+      throw new Error(`The item pattern ${match} is not a valid regular expression: ${asError(e).message}`, { cause: e });
+    }
+  }
+  const items: string[] = [];
+  for (const l of text.split(/\r?\n/)) {
+    if (items.length >= room) break;
+    if (rx.test(l)) items.push(l.trim());
+  }
+  return items;
+}
+
+/** A file's content hash; null when it is not there or empty (assumption E4: an empty file is not written work). */
+export function hashOf(abs: string): string | null {
+  return (
+    unlessAbsent(() => {
+      const st = statSync(abs);
+      return st.isFile() && st.size > 0 ? createHash('sha256').update(readFileSync(abs)).digest('hex') : null;
+    }) ?? null
+  );
+}
+
+/**
+ * Commit everything in a folder (the engine never asks an agent to commit) and say its branch.
+ * Commits are the repository's own: its configured identity. With none, git's error is the answer (W3).
+ */
+export async function commitAll(dir: string, message: string, git: Git = machineGit): Promise<string | null> {
+  await gitOk(git, dir, ['add', '-A'], `Could not stage the work in ${dir}`);
+  // `diff --quiet` answers by its exit code: 0 nothing staged, 1 something staged; anything else is a failure
+  const staged = await git(dir, ['diff', '--cached', '--quiet']);
+  if (staged.code === 1) await gitOk(git, dir, ['commit', '-q', '-m', message], `Could not commit in ${dir}`);
+  else if (staged.code !== 0) throw new Error(`Could not read what is staged in ${dir}: ${gitSaid(staged)}`);
+  const b = (await gitOk(git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+  return b && b !== 'HEAD' ? b : null;
+}
+
+export class Workspace {
+  private queue: Promise<unknown> = Promise.resolve();
+
+  /** `git`: what runs git (this machine's, bounded by GIT_TIMEOUT_MS, unless a test stands in for it). */
+  constructor(
+    readonly place: RunPlace,
+    private readonly git: Git = machineGit,
+  ) {
+    for (const [what, dir] of [
+      ['main checkout', place.folder],
+      ['run checkout', place.checkout],
+    ] as const)
+      if (!existsSync(dir)) throw new Error(`The run's ${what} ${dir} is not there.`);
+  }
+
+  /** The run's own files, as a path prefix in plans and briefs. */
+  get runRel(): string {
+    return `.work/runs/${this.place.runId}/`;
+  }
+
+  get runDir(): string {
+    return join(this.place.folder, '.work', 'runs', this.place.runId);
+  }
+
+  /** Where a plan path is: a run file in the main checkout, anything else where the work happens. Never outside them (W1). */
+  where(p: string, cwd?: string): string {
+    if (cwd !== undefined && !existsSync(cwd)) throw new Error(`The folder ${cwd} is not there.`);
+    const base = /^\.work[\\/]runs[\\/]/.test(p) ? this.place.folder : (cwd ?? this.place.checkout);
+    const abs = resolve(base, p);
+    const rel = relative(base, abs);
+    if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${p} is outside the run's folders.`);
+    return abs;
+  }
+
+  /** Run file paths in a text, as an agent or a script in another folder reaches them (assumption W16). */
+  atRunFiles(text: string): string {
+    return text.split(this.runRel).join(`${this.runDir.replace(/\\/g, '/')}/`);
+  }
+
+  /** A file's text, or undefined when it is not there. Any other failure to read it is an error. */
+  read(p: string, cwd?: string): string | undefined {
+    const abs = this.where(p, cwd);
+    return unlessAbsent(() => readFileSync(abs, 'utf8'));
+  }
+
+  write(p: string, text: string, cwd?: string): void {
+    const abs = this.where(p, cwd);
+    mkdirSync(dirname(abs), { recursive: true });
+    writeFileSync(abs, text);
+  }
+
+  /** One git move at a time in this repo. The caller gets each move's error; the queue goes on. */
+  private one<T>(f: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(f);
+    this.queue = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  /** The effects this worker does; a turn, a script and a check belong to the other workers. */
+  perform(e: Exclude<EffectInput, { kind: 'turn' | 'script' | 'check' }>): Promise<EffectResult> {
+    switch (e.kind) {
+      case 'commit':
+        return this.one(async () => {
+          await commitAll(this.place.checkout, e.message, this.git);
+          return { kind: 'commit' } as const;
+        });
+      case 'worktree':
+        return this.one(() => this.worktree(e.inst, e.attempt));
+      case 'snapshot':
+        return settle(() => ({ kind: 'snapshot', hashes: this.hashes(e.paths, e.cwd) }));
+      case 'files':
+        return settle(() => this.files(e.copy, e.write));
+      case 'save':
+        return this.one(async () => ({ kind: 'save', branch: await commitAll(e.cwd, e.message, this.git) }) as const);
+      case 'integrate':
+        return this.one(() => this.integrate(e.branches));
+      case 'gather':
+        return settle(() => this.gather(e.out, e.tpl, e.copies));
+      case 'list':
+        return settle(() => {
+          const text = this.read(e.list);
+          return { kind: 'list', lines: text === undefined ? null : itemsIn(text, e.match, e.max) };
+        });
+      case 'work':
+        return this.one(() => this.work());
+    }
+  }
+
+  hashes(paths: readonly string[], cwd?: string): Record<string, string | null> {
+    return Object.fromEntries(paths.map((p) => [p, hashOf(this.where(p, cwd))]));
+  }
+
+  /**
+   * The git worktree of one attempt of an instance (W2): `.work/wt/<run>/<instance>-a<attempt>` on
+   * branch `flowbench/<run>-<instance>-a<attempt>`, from the run checkout's HEAD. Asked again for
+   * the same attempt (after a crash or a Resume), it answers the worktree already made, never a
+   * second one (review F4). A folder there that is not that worktree is an error naming it.
+   */
+  async worktree(inst: string, attempt: number): Promise<EffectResult> {
+    const slug = `${inst.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')}-a${String(attempt)}`;
+    const dir = join(this.place.folder, '.work', 'wt', this.place.runId, slug);
+    const branch = `flowbench/${this.place.runId}-${slug}`;
+    if (existsSync(dir)) {
+      const on = (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
+      if (on !== branch) throw new Error(`${dir} is there but is not the worktree of ${inst} (attempt ${String(attempt)}): it is on ${on}, not ${branch}.`);
+      return { kind: 'worktree', dir, branch };
+    }
+    mkdirSync(dirname(dir), { recursive: true });
+    await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
+    return { kind: 'worktree', dir, branch };
+  }
+
+  /** The files a nested workflow or copy starts from. A file to copy that is not there is an error (assumption W5). */
+  files(copy: ReadonlyArray<{ from: string; to: string }>, write: ReadonlyArray<{ to: string; text: string }>): EffectResult {
+    for (const c of copy) {
+      const text = this.read(c.from);
+      if (text === undefined) throw new Error(`${c.from} is not there to copy to ${c.to}.`);
+      this.write(c.to, text);
+    }
+    for (const w of write) this.write(w.to, w.text);
+    return { kind: 'files' };
+  }
+
+  /** Merge each branch into the run branch; a conflict is aborted and named, never resolved for anyone (W4, E10). */
+  async integrate(branches: readonly string[]): Promise<EffectResult> {
+    const co = this.place.checkout;
+    const git = this.git;
+    if ((await git(co, ['symbolic-ref', '-q', 'HEAD'])).code !== 0) throw new Error(`The run checkout ${co} is not on a branch. Check out the run branch first.`);
+    // a merge left half done is this worker's own, cut off by a crash (only the engine writes the run checkout): undo it first (W4, review F4)
+    if (await this.merging()) await gitOk(git, co, ['merge', '--abort'], `Could not undo the merge a stopped engine left in ${co}`);
+    for (const b of branches) {
+      if ((await git(co, ['rev-parse', '--verify', '--quiet', `${b}^{commit}`])).code !== 0) throw new Error(`There is no branch "${b}" to integrate.`);
+      const m = await git(co, ['merge', '--no-ff', '--no-edit', '-q', '-m', `flowbench ${this.place.runId}: integrate ${b}`, b]);
+      if (m.code === 0) continue;
+      const files = (await gitOk(git, co, ['diff', '--name-only', '--diff-filter=U'], `Could not list the conflicts of ${b}`)).split(/\r?\n/).filter(Boolean);
+      // git may refuse a merge before it starts one (an untracked file in the way, say): then there is nothing to undo
+      if (await this.merging()) await gitOk(git, co, ['merge', '--abort'], `Could not undo the merge of ${b}`);
+      if (!files.length) throw new Error(`Could not merge ${b}: ${gitSaid(m)}`);
+      return { kind: 'integrate', ok: false, branch: b, files };
+    }
+    return { kind: 'integrate', ok: true };
+  }
+
+  /** Whether the run checkout is in the middle of a merge: `MERGE_HEAD` is there (exit 0) or not (exit 1). */
+  private async merging(): Promise<boolean> {
+    const r = await this.git(this.place.checkout, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+    if (r.code === 0) return true;
+    if (r.code === 1) return false;
+    throw new Error(`Could not tell whether ${this.place.checkout} is merging: ${gitSaid(r)}`);
+  }
+
+  /**
+   * What each copy wrote (`tpl` with `{n}`), merged into `out` in copy order: a JSON array, or
+   * sections under each item. A copy that wrote nothing is named, and nothing is merged (W7).
+   */
+  gather(out: string, tpl: string, copies: ReadonlyArray<{ n: number; line?: string | undefined }>): EffectResult {
+    const rel = (p: string) => (p.startsWith('.work/') ? p : `${this.runRel}${p.replace(/^\.\//, '')}`);
+    if (!tpl.includes('{n}')) return { kind: 'gather', ok: false, error: `"${tpl}" has no {n} for the copy number.` };
+    const json = out.endsWith('.json');
+    const parts: string[] = [];
+    const missing: string[] = [];
+    for (const c of copies) {
+      const path = rel(tpl.split('{n}').join(String(c.n)));
+      const text = this.read(path);
+      if (text === undefined) {
+        missing.push(path);
+        continue;
+      }
+      const item = (c.line ?? '').replace(/^[-*+]\s+/, '').replace(/^\d+[.)]\s+/, '');
+      parts.push(json ? text.trim() : `## ${item || `Item ${String(c.n)}`}\n\n${text.replace(/\s+$/, '')}\n`);
+    }
+    if (missing.length) return { kind: 'gather', ok: false, error: `Nothing to merge from ${missing.slice(0, 3).join(', ')}${missing.length > 3 ? ` and ${String(missing.length - 3)} more` : ''}: the copy did not write it.` };
+    this.write(rel(out), json ? `[\n${parts.join(',\n')}\n]\n` : parts.join('\n'));
+    return { kind: 'gather', ok: true };
+  }
+
+  /** What the repository holds as the run ends: the branch, commits since the run's base, uncommitted files (W8). */
+  async work(): Promise<EffectResult> {
+    const co = this.place.checkout;
+    const dirty = (await gitOk(this.git, co, ['status', '--porcelain', '--untracked-files=all'], `Could not read the state of ${co}`))
+      .split(/\r?\n/)
+      .filter((l) => l.trim() && !/ \.work\//.test(l)).length;
+    const b = (await gitOk(this.git, co, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${co}`)).trim();
+    if (!b || b === 'HEAD') return { kind: 'work', dirty };
+    const commits = Number((await gitOk(this.git, co, ['rev-list', '--count', `${this.place.base}..HEAD`], `Could not count the commits since ${this.place.base}`)).trim());
+    return { kind: 'work', branch: b, dirty, commits };
+  }
+}

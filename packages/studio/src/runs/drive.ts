@@ -598,7 +598,7 @@ async function pool<T>(pause: Pause, n: number, max: number, run: (i: number, sl
 /** The items of a list, numbered; in a copy per item, its parent's item list holds only that item. */
 function readItems(io: DriveIO, items: PlanItems, scope?: Scope): Array<{ n: number; line: string }> | undefined {
   const list = fill(items.list, io.runId);
-  if (scope?.item && scope.item.list === list) return [{ n: scope.item.n, line: scope.item.line }];
+  if (scope?.item && (scope.item.list === list || scope.item.own === list)) return [{ n: scope.item.n, line: scope.item.line }];
   const text = io.read(list);
   return text === undefined ? undefined : itemsIn(text, items.match).map((line, i) => ({ n: i + 1, line }));
 }
@@ -617,12 +617,10 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   }
   const ownRetry = retry ?? (await retryFor(io, s.key));
   if (!s.items) {
-    const brief = await briefFor(io, s);
-    if (typeof brief !== 'string') return halt(io, s.key, brief.missing);
-    // in a copy per item, the item is its agents' input, said the way an item step's is; where the
-    // brief names the parent's whole list, it names the copy's own (its item alone)
     const it = scope?.item;
-    const text = it ? `${brief.split(atRunFiles(io, it.list)).join(atRunFiles(io, it.own))}\n\nItem ${it.n}: ${it.line}` : brief;
+    // in a copy per item, its agents read their item in the copy's own file, which the brief names
+    const text = await briefFor(io, s, undefined, it?.line);
+    if (typeof text !== 'string') return halt(io, s.key, text.missing);
     const o = await instance(io, pause, s, s.key, text, it?.line, ownRetry); // a copy's agent is told apart by its item
     if (o.k !== 'done') return o;
     if (s.worktree) return integrate(io, s, [s.key]);
@@ -633,9 +631,9 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
   const runItem = async ({ n, line }: { n: number; line: string }): Promise<Outcome> => {
     const key = `${s.key}.${n}`;
     const r = ownRetry ?? (await retryFor(io, key));
-    const brief = await briefFor(io, s, n);
+    const brief = await briefFor(io, s, n, line);
     if (typeof brief !== 'string') return halt(io, s.key, brief.missing, { inst: key });
-    return instance(io, pause, s, key, `${brief}\n\nItem ${n}: ${line}`, line, r, n);
+    return instance(io, pause, s, key, brief, line, r, n);
   };
   if (!items) return halt(io, s.key, `The list ${fill(s.items.list, io.runId)} is not there.`);
   if (!items.length) return halt(io, s.key, `The list ${fill(s.items.list, io.runId)} has no items.`);
@@ -660,8 +658,9 @@ async function agentStep(io: DriveIO, pause: Pause, wf: PlanWf, s: PlanAgent, re
 }
 
 /** A step's brief with the run's values in: `{run}`, `{item}`, its repository values (`{param:…}`), run paths as the agent reaches them. */
-async function briefFor(io: DriveIO, s: PlanAgent, item?: number): Promise<string | { missing: string }> {
-  let text = fill(s.brief.text, io.runId, item);
+async function briefFor(io: DriveIO, s: PlanAgent, item?: number, line?: string): Promise<string | { missing: string }> {
+  // the item reaches the agent only where its brief names it ({line}); no words of the engine's own
+  let text = fill(s.brief.text, io.runId, item).split('{line}').join(line ?? '');
   for (const p of s.brief.params) {
     const r = await io.fb(['config', p.name]);
     const v = r.code === 0 ? r.stdout.trim() : '';

@@ -10,11 +10,11 @@
  * The engine runs the workflow as defined: it never retries, redoes or reorders what the workflow
  * did not ask for. When an agent falls short it follows the run plan's policy (defaults below).
  */
-import type { EffectInput, EngineEventBody, InstanceId, PlanAgent, PlanEnd, PlanGate, PlanItems, PlanLoop, PlanRoute, PlanScript, PlanStep, PlanWf, PlanWorkflow, ScopeId } from '@flowbench/contracts';
+import { PLAN_LIMITS, type EffectInput, type EngineEventBody, type InstanceId, type PlanAgent, type PlanEnd, type PlanGate, type PlanItems, type PlanLoop, type PlanRoute, type PlanScript, type PlanStep, type PlanWf, type PlanWorkflow, type ScopeId } from '@flowbench/contracts';
 import { must } from './fault.js';
 import { childScope, instId, label, parseInst } from './ids.js';
 import { TERMINAL, idleScope, type InstState, type RunState, type ScopeState } from './state.js';
-import { STOP_WORDS, asksSomething, fill, lastLines, times } from './text.js';
+import { STOP_WORDS, asksSomething, expand, lastLines, times } from './text.js';
 
 /** Defaults of the run plan's policy: how often a failed output check goes back to the agent (its output as is) before the step halts. */
 export const CHECK_TRIES = 2;
@@ -199,26 +199,23 @@ function place(s: RunState, st: InstState, group: InstanceId, max: number): Ev[]
 
 /* ─────────── text the step gets ─────────── */
 
-/** The copy a scope runs as (`2`, `2-1`), or undefined. */
-const copyOf = (sc: ScopeState): string | undefined => sc.copy?.id;
-
-function filled(s: RunState, sc: ScopeState, t: string, item?: number, attempt?: number): string {
-  let out = fill(t, s.runId, item, copyOf(sc));
-  if (attempt !== undefined) out = out.replace(/\{attempt\}/g, String(attempt));
-  for (const [k, v] of Object.entries(s.params)) out = out.split(`{param:${k}}`).join(v);
-  return out;
+/** A field of the plan filled where it is used: the run, the scope's copy, and what the instance adds (its item, line, try). */
+function filled(s: RunState, sc: ScopeState, t: string, more: { item?: number; line?: string; attempt?: number } = {}): string {
+  return expand(t, { run: s.runId, ...(sc.copy ? { copy: sc.copy.id } : {}), ...more, params: s.params });
 }
 
 /* ─────────── agent steps ─────────── */
 
-function brief(s: RunState, sc: ScopeState, p: PlanAgent, n?: number, line?: string): string | { missing: string } {
-  for (const x of p.brief.params) if (!x.optional && !s.params[x.name]) return { missing: `${x.name} is not set for this repository.` };
-  let text = filled(s, sc, p.brief.text, n).replace(/\{param:[A-Za-z0-9_-]+\}/g, '');
-  const it = sc.copy;
-  if (n !== undefined && line !== undefined) return `${text}\n\nItem ${n}: ${line}`;
-  // in a copy per item, the item is its agents' input, said the way an item step's is
-  if (it?.line !== undefined && it.list && it.own) text = `${text.split(it.list).join(it.own)}\n\nItem ${it.n}: ${it.line}`;
-  return text;
+/**
+ * The brief as the workflow wrote it, its placeholders filled: the item and the copy reach the
+ * agent only where the brief names them (`{item}`, `{line}`, or the copy's own files). The engine
+ * adds no words of its own (finding F1).
+ */
+function brief(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: number, line?: string): string | { missing: string } {
+  for (const x of p.brief.params) if (!x.optional && !s.params[x.name] && s.secrets[x.name] === undefined) return { missing: `${x.name} is not set for this repository.` };
+  const ln = line ?? sc.copy?.line;
+  // a secret stays `{param:<name>}`: the worker fills it from the secret store, so its value never enters the log
+  return expand(p.brief.text, { run: s.runId, ...(sc.copy ? { copy: sc.copy.id } : {}), ...(n !== undefined ? { item: n } : {}), ...(ln !== undefined ? { line: ln } : {}), attempt: st.attempt, params: s.params, keep: new Set(Object.keys(s.secrets)) });
 }
 
 /** An item step: its list, then one instance per item, at most `max` at once. */
@@ -271,16 +268,19 @@ function itemStep(s: RunState, sc: ScopeState, p: PlanAgent, plan: PlanItems, st
 
 /** Read an item list (one line per item). */
 function listOf(s: RunState, sc: ScopeState, st: InstState, plan: PlanItems): Ev {
-  return effect(st.id, { kind: 'list', inst: st.id, list: filled(s, sc, plan.list), ...(plan.match !== undefined ? { match: plan.match } : {}) });
+  return effect(st.id, { kind: 'list', inst: st.id, list: filled(s, sc, plan.list), ...(plan.match !== undefined ? { match: plan.match } : {}), max: PLAN_LIMITS.items });
 }
 
 /** The items a step runs over: from its list (`'ask'`: read it first), or, in a copy per item over the same list, its item alone. */
 function itemsOf(s: RunState, sc: ScopeState, items: PlanItems, st: InstState): Array<{ n: number; line: string }> | 'ask' | { why: string } {
   const list = filled(s, sc, items.list);
-  if (sc.copy?.list === list && sc.copy.line !== undefined) return [{ n: sc.copy.n, line: sc.copy.line }];
+  // the copy's item, where the step reads the block's list or the copy's own one
+  if ((sc.copy?.list === list || sc.copy?.own === list) && sc.copy.line !== undefined) return [{ n: sc.copy.n, line: sc.copy.line }];
   if (st.lines === undefined) return 'ask';
   if (st.lines === null) return { why: `The list ${list} is not there.` };
   if (!st.lines.length) return { why: `The list ${list} has no items.` };
+  // bound B3: a list over the limit halts its step (Retry reads it again once it is shorter)
+  if (st.lines.length > PLAN_LIMITS.items) return { why: `The list ${list} has more than ${String(PLAN_LIMITS.items)} items, the most one step runs.` };
   return st.lines.map((line, i) => ({ n: i + 1, line }));
 }
 
@@ -295,18 +295,24 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   if (st.phase === 'failed') return [{ type: 'Halted', inst: st.id, why: st.error ?? 'It could not be done.' }];
   const single = n === undefined;
   const who = label(st.id, p.agent);
-  const outputs = p.brief.outputs.map((o) => filled(s, sc, o, n));
+  const at = { ...(n !== undefined ? { item: n } : {}), attempt: st.attempt };
+  const outputs = p.brief.outputs.map((o) => filled(s, sc, o, at));
   const cwd = st.cwd ? { cwd: st.cwd } : {};
   if (single && st.phase === 'integrate:done' && st.last?.kind === 'integrate') return integrated(s, p, st, st.last);
   // a repository value the brief needs and nobody set: said before any work starts
-  const b = brief(s, sc, p, n, line);
+  const b = brief(s, sc, p, st, n, line);
   if (typeof b !== 'string') return [{ type: 'Halted', inst: st.id, why: b.missing }];
   if (single && p.commit && !st.committed) return [effect(st.id, { kind: 'commit', message: `${sc.workflow}: before ${p.name}` })];
-  if (p.worktree && !st.cwd) return [effect(st.id, { kind: 'worktree', inst: st.id })];
+  if (p.worktree && !st.cwd) return [effect(st.id, { kind: 'worktree', inst: st.id, attempt: st.attempt })];
   // after the worktree: what a checkout holds is not this try's work
   const baseline = st.baseline;
   if (!baseline) return [effect(st.id, { kind: 'snapshot', inst: st.id, paths: outputs, ...cwd })];
-  if (st.checkTries > policy(s).checkTries && st.last?.kind === 'check' && !st.last.passed) return [{ type: 'Halted', inst: st.id, why: lastLines(st.last.output) || 'Its check failed.' }];
+  const lastCheck = st.last?.kind === 'check' && !st.last.passed ? st.last : undefined;
+  // a failed check that printed nothing has nothing to tell the agent: the engine adds no words of its own (finding F1)
+  if (lastCheck && (st.checkTries > policy(s).checkTries || st.say === undefined)) {
+    const c = must(p.brief.checks[st.check ?? 0], s.runId, `the check that failed at ${st.id}`);
+    return [{ type: 'Halted', inst: st.id, why: lastLines(lastCheck.output) || `The check ${c.name} failed and printed nothing, so there is nothing to send back to ${who}.` }];
+  }
   const t = st.turn;
   if (!t || st.say !== undefined || st.note !== undefined) {
     const say = st.say ?? st.note;
@@ -316,6 +322,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
     const fresh = session === undefined || say === undefined;
     const feedback = fresh ? (s.feedback.get(instId(sc.id, p.id)) ?? '') : '';
     const prompt = [b, feedback, ...(fresh && st.note ? [st.note] : [])].filter(Boolean).join('\n\n');
+    const needs = p.needs ?? [];
+    const bound = s.bindings.filter((x) => needs.some((nd) => nd.capability === x.capability));
+    const secret = Object.entries(s.secrets).filter(([name]) => b.includes(`{param:${name}}`));
     return [
       effect(st.id, {
         kind: 'turn',
@@ -326,7 +335,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         prompt,
         ...(session !== undefined && say !== undefined ? { say, session } : {}),
         ...(item !== undefined ? { item } : {}),
-        ...(p.needs?.length ? { needs: p.needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
+        ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
+        ...(bound.length ? { bindings: bound } : {}),
+        ...(secret.length ? { secrets: secret.map(([param, name]) => ({ param, secret: name })) } : {}),
         outputs,
         ...cwd,
       }),
@@ -359,7 +370,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   // the checks that prove the outputs, run where it worked, by the engine
   const ci = st.check ?? 0;
   const c = p.brief.checks[ci];
-  if (c) return [effect(st.id, { kind: 'check', inst: st.id, name: c.name, script: c.script, args: c.args.map((x) => filled(s, sc, x, n)), ...cwd })];
+  if (c) return [effect(st.id, { kind: 'check', inst: st.id, name: c.name, script: c.script, args: c.args.map((x) => filled(s, sc, x, at)), ...cwd })];
   if (p.worktree && !st.saved) return [effect(st.id, { kind: 'save', inst: st.id, message: `${p.name}${n !== undefined ? ` · ${String(n)}` : ''}`, cwd: must(st.cwd, s.runId, `the worktree of ${st.id}`) })];
   if (single && p.worktree) return [effect(st.id, { kind: 'integrate', inst: st.id, branches: [st.branch ?? ''] })];
   return [{ type: 'InstanceDone', inst: st.id, ...(st.branch ? { branch: st.branch } : {}) }];
@@ -383,7 +394,7 @@ function integrated(s: RunState, p: PlanAgent, st: InstState, r: Extract<NonNull
 
 function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: InstState): Ev[] | undefined {
   if (st.effect) return undefined;
-  const at = (t: string) => filled(s, sc, t, undefined, st.attempt);
+  const at = (t: string) => filled(s, sc, t, { attempt: st.attempt });
   if (st.phase !== 'script:done' || st.last?.kind !== 'script') {
     return [
       effect(st.id, {
@@ -400,7 +411,8 @@ function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: Inst
     ];
   }
   const r = st.last;
-  if (r.passed) return route(s, sc, wf, p.pass, st.id, undefined, '');
+  // a pass route that halts is the workflow's own stop (finding F2: a halt always says why)
+  if (r.passed) return route(s, sc, wf, p.pass, st.id, undefined, `${p.name} passed, and the workflow stops here`);
   const why = lastLines(r.output) || `${p.script} failed`;
   if (p.kind === 'script') return [{ type: 'Halted', inst: st.id, why }];
   return route(s, sc, wf, p.fail, st.id, r.report ?? why, why);
@@ -479,7 +491,7 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
     const pl = place(s, m, st.id, c.max);
     if (pl === null) continue;
     if (pl) return pl;
-    const evs = copy(s, sc, p, st, m, n, line, list);
+    const evs = copy(s, sc, p, c, st, m, n, line, list);
     if (evs?.length) return evs;
   }
   const over = items.every(({ n }) => TERMINAL.has(s.insts.get(instId(sc.id, p.id, n))?.status ?? 'pending'));
@@ -492,7 +504,7 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
         kind: 'gather',
         inst: st.id,
         out: filled(s, sc, g.out),
-        tpl: g.tpl,
+        tpl: filled(s, sc, g.tpl),
         copies: done().map(({ n, line }) => ({ n, ...(line !== undefined ? { line } : {}) })),
       }),
     ];
@@ -500,19 +512,20 @@ function copies(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<Pla
 }
 
 /** One copy, holding its place: its files, its scope, and what to do when it ends or only waits. */
-function copy(s: RunState, sc: ScopeState, p: PlanWorkflow, owner: InstState, m: InstState, n: number, line: string | undefined, list: string | undefined): Ev[] | undefined {
+function copy(s: RunState, sc: ScopeState, p: PlanWorkflow, c: NonNullable<PlanWorkflow['copies']>, owner: InstState, m: InstState, n: number, line: string | undefined, list: string | undefined): Ev[] | undefined {
   if (m.effect) return undefined;
   const scopeId: ScopeId = childScope(owner.id, n);
   const open = s.scopes.get(scopeId);
   const id = sc.copy ? `${sc.copy.id}-${n}` : String(n);
-  // the copy's own item list (assumption E14): the item alone, where the copy's steps read their list
-  const own = line !== undefined && list ? { to: `${fill(`.work/runs/{run}/copies/${id}/`, s.runId)}${list.slice(list.lastIndexOf('/') + 1)}`, text: `${line}\n` } : undefined;
+  // the copy's own item list, where the plan says (the proven plan names one for a copy per item): the item alone
+  const ownAt = c.own;
+  const own = line !== undefined && list ? { to: expand(must(ownAt, s.runId, `the own item file of ${owner.id}`), { run: s.runId, copy: id }), text: `${line}\n` } : undefined;
   if (!open) {
     if (m.phase !== 'files:done' && (p.copyIn.length || own)) {
       const copyIn: Array<{ from: string; to: string }> = [];
       const write: Array<{ to: string; text: string }> = [];
       for (const ci of p.copyIn) {
-        const to = fill(ci.to.split('{copy}').join(id), s.runId);
+        const to = expand(ci.to, { run: s.runId, copy: id });
         const from = filled(s, sc, ci.from);
         // the copy's input: the item alone where the block's input is the item list
         if (line !== undefined && from === list) write.push({ to, text: `${line}\n` });

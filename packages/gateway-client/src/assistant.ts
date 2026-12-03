@@ -1,6 +1,6 @@
 /**
  * A person's client of the Assistant (`assistant-api/1.0`, docs/assistant-spec.md), reached through
- * the Gateway under `/v1/assistant` (ADR-0030): the web app through its door, the CLI and MCP with
+ * the Gateway under `/v1/assistant` (ADR-0027): the web app through its door, the CLI and MCP with
  * their own session. Every answer is proven against the contract before it is used (R4).
  *
  * It decides nothing: which profiles exist and what a conversation's agent may do are the

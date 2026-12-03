@@ -10,7 +10,7 @@ import { Ref, type AssistantEvent, type Conversation, type Result } from '@flowb
 import type { Talk, TalkLine } from '@flowbench/schema';
 import { ServerError } from '../server/http';
 
-/** The profile Ask opens; the Assistant's configuration says what it gets (ADR-0031). */
+/** The profile Ask opens; the Assistant's configuration says what it gets (ADR-0029). */
 export const ASK_PROFILE = 'run-ask';
 /** The door the dev server serves to the Gateway (packages/stack, `gatewayDoor`). */
 const DOOR = '/__flowbench/gateway';

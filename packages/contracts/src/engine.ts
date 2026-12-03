@@ -174,7 +174,7 @@ export const EffectInput = z.discriminatedUnion('kind', [
   /** What the repository holds as the run ends. */
   z.strictObject({ kind: z.literal('work') }),
   /**
-   * A message connection (ADR-0018): the note at `file`, written by `inst`, into the live session of
+   * A message connection (ADR-0019): the note at `file`, written by `inst`, into the live session of
    * `to`'s turn now in flight. The worker delivers it as written, or says it could not.
    */
   z.strictObject({ kind: z.literal('deliver'), inst, to: inst, file: nonEmpty, cwd: nonEmpty.optional() }),
@@ -286,7 +286,7 @@ export const EngineEventBody = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('Messaged'), inst, text: nonEmpty, by: nonEmpty.optional(), key: nonEmpty.optional() }),
   /** The agent could not take the words just recorded (its turn ended as they arrived): they never reached it. */
   z.strictObject({ type: z.literal('MessageNotTaken'), inst, why: nonEmpty }),
-  /** A message connection's note (`hash`: what the file held) reached `to`'s live session (ADR-0018). */
+  /** A message connection's note (`hash`: what the file held) reached `to`'s live session (ADR-0019). */
   z.strictObject({ type: z.literal('MessageDelivered'), inst, to: inst, file: nonEmpty, hash: nonEmpty }),
   /** It did not: `to` was not working then, or its session could not take it. A message never starts a step. */
   z.strictObject({ type: z.literal('MessageDropped'), inst, to: inst, file: nonEmpty, hash: nonEmpty, why: nonEmpty }),

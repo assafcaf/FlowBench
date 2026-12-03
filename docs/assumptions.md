@@ -11,7 +11,7 @@ This page lists every choice the code makes that neither the workflow nor a cont
 
 Every row that was Proposed was read against the core principles: platform behaviour depends only on the platform; the engine adds no words of its own to an agent's prompt; the engine runs exactly what the workflow defines and never judges or makes up for its design; designs are generic, services are decoupled, and nothing depends on an outside service. Each row that passed is marked approved, with a note when the reason needs one. E8's wording now matches the code. No row conflicted with a principle, so none was rejected and none was sent to assaf.
 
-E2, E3, E6, E11 and E23 were not decided in that review: #93 rewrote them (asking through a question file, ADR-0015; `join: first` and a crash mid-effect, ADR-0017), and their status is the one shown here. W1, W2, W13 and W16 take theirs from #89 (the run's files outside the checkout, ADR-0019).
+E2, E3, E6, E11 and E23 were not decided in that review: #93 rewrote them (asking through a question file, ADR-0016; `join: first` and a crash mid-effect, ADR-0018), and their status is the one shown here. W1, W2, W13 and W16 take theirs from #89 (the run's files outside the checkout, ADR-0019).
 
 ## Policy defaults (a workflow can set these in its plan)
 

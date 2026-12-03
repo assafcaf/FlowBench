@@ -113,7 +113,7 @@ describe('the place a run is pinned to', () => {
   });
 });
 
-describe('a note to an agent at work (ADR-0018)', () => {
+describe('a note to an agent at work (ADR-0019)', () => {
   it("goes into the live session of the receiver's turn, as written; or says why it could not", async () => {
     const place = repo();
     const heard: string[] = [];

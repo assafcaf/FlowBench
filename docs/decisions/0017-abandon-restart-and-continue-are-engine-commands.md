@@ -1,4 +1,4 @@
-# ADR-0016: Abandon, Restart and Continue are engine commands, and every command takes an idempotency key
+# ADR-0017: Abandon, Restart and Continue are engine commands, and every command takes an idempotency key
 
 - **Status:** Accepted
 - **Date:** 2026-12-02

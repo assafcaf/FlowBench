@@ -9,6 +9,18 @@ updates:
       interval: weekly
     versioning-strategy: increase
     open-pull-requests-limit: 5
+    # Only these three majors are skipped; their minor and patch updates still come, and so does
+    # every update of every other dependency. Lift each ignore when its condition holds:
+    # - @types/node: when the Node floor in package.json engines moves to 26 (types track the floor).
+    # - typescript: when typescript-eslint supports TypeScript 7 (npm ci fails with ERESOLVE until then).
+    # - @xyflow/react: after the web cut-over (#101) lands; 13 changes the canvas change-handler API.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@xyflow/react"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

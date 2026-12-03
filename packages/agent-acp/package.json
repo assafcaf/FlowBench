@@ -1,0 +1,28 @@
+{
+  "name": "@flowbench/agent-acp",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "Runs one agent turn for the engine through the Agent Client Protocol: any ACP agent, started as configured, with the servers the run bound, its permissions asked of the person, and the person's words taken into the live session",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.0",
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/engine-node": "0.1.0",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

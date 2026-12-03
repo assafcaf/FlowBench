@@ -23,6 +23,8 @@ export interface PlanBrief {
   checks: Array<{ name: string; script: string; args: string[] }>;
   /** Repository values the text names (`{param:<name>}`); `secret`: a secret value may reach the prompt here (the compiler sets none yet). */
   params: Array<{ name: string; optional?: boolean; secret?: boolean }>;
+  /** Where the step writes a question for the person (decision E3); only a step that may ask has one. */
+  question?: string;
 }
 
 const code = (x: string) => '`' + x + '`';
@@ -94,6 +96,10 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   }
   if (writes.length) parts.push(['Writes:', ...writes].join('\n'));
 
+  // the one way this step asks the person: a file it writes (decision E3); the engine never reads its reply for a question
+  const question = s.canAskHuman ? m.questionPath(wf, s.id) : undefined;
+  if (question) parts.push(`Asking: when you need the person to decide something before you can finish, write your question to ${code(question)} and end your turn. Their answer comes back to you here.`);
+
   if (s.doneWhen?.length) parts.push(['Done when:', ...s.doneWhen.map((d) => `- ${endDot(oneLine(prose(d.text))).replace(/\.$/, '')}`)].join('\n'));
 
   const stepRules = (s.rules ?? []).map((r) => m.rules.get(r)).filter((r) => r !== undefined && !m.rulesForAgent(s.agent).includes(r));
@@ -103,5 +109,5 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   const skills = (s.skills ?? []).map((k) => m.skills.get(k)).filter((k) => k !== undefined);
   if (skills.length) parts.push(`Skills: ${skills.map((k) => code(`${m.ns}${k.name}`)).join(', ')}`);
 
-  return { text: parts.filter(Boolean).join('\n\n'), outputs, checks, params: [...params.values()] };
+  return { text: parts.filter(Boolean).join('\n\n'), outputs, checks, params: [...params.values()], ...(question ? { question } : {}) };
 }

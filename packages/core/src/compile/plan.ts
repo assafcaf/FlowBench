@@ -82,6 +82,7 @@ export interface PlanAgent extends PlanBase {
   startedBy?: Slug;
   /** Steps it talks to while both run (live messages, peers). */
   talksTo: Slug[];
+  sends?: Array<{ to: Slug; file: string }>;
   /** Kinds of outside tool it needs (needs/index.ts): the engine gives it the servers of the plugin the repo picked. */
   needs?: Need[];
 }
@@ -241,7 +242,26 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
     ...(by ? { startedBy: by.id } : {}),
     talksTo: m.liveWith(wf, s.id),
     ...(needsOf(s).length ? { needs: needsOf(s) } : {}),
+    ...(sendsOf(m, info, s).length ? { sends: sendsOf(m, info, s) } : {}),
   };
+}
+
+/**
+ * Its message connections the engine delivers (ADR-0019): a note to another agent step of the
+ * workflow that runs once, when both may be working (the same stage). A note to a later step is
+ * read from its file when that step runs (its brief names it); one to an earlier step only waits.
+ */
+function sendsOf(m: Model, info: WfInfo, s: AgentStep): Array<{ to: Slug; file: string }> {
+  const wf = info.wf.id;
+  const out: Array<{ to: Slug; file: string }> = [];
+  for (const c of m.messagesFrom(wf, s.id)) {
+    if (m.messageMode(wf, c) !== 'live' || c.to.step === s.id) continue;
+    const to = info.g.byId.get(c.to.step);
+    if (to?.kind !== 'agent' || m.itemized(wf, to.id) || c.from.port === undefined) continue;
+    const file = m.outPaths(wf, s.id, c.from.port)[0]?.path;
+    if (file && !out.some((x) => x.to === c.to.step && x.file === file)) out.push({ to: c.to.step, file });
+  }
+  return out;
 }
 
 /** The run-relative templates numbered per try in some texts (`{attempt}`). */

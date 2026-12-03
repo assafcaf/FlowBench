@@ -144,6 +144,7 @@ describe('checkRunPlan: placeholders (finding F13)', () => {
 
   it('passes each placeholder where it is filled', () => {
     expect(refused(withAgent(items, { text: 'Do {line} (item {item}, try {attempt}) with `{param:cmd}` in {run}.', outputs: ['out/{run}/{item}-{attempt}.md'], params: [{ name: 'cmd' }] }))).toBe('');
+    expect(refused(withAgent({ ...items, canAsk: true }, { text: 'Do {line}.', question: '.work/runs/{run}/questions/a-{item}.md' }))).toBe('');
     // braces in prose that name no placeholder are the author's text
     expect(refused(withAgent({}, { text: 'Write JSON like {"a": 1} and {name}.' }))).toBe('');
   });
@@ -154,6 +155,14 @@ describe('checkRunPlan: placeholders (finding F13)', () => {
     ['an unknown placeholder in a path', () => withAgent({}, { outputs: ['out/{atempt}.md'] }), /output has \{atempt\}/],
     ['a param the brief does not declare', () => withAgent({}, { text: 'Run {param:cmd}.' }), /has \{param:cmd\}, which its brief does not declare/],
     ['a param in a path', () => withAgent({}, { outputs: ['{param:dir}/x.md'], params: [{ name: 'dir' }] }), /output has \{param:dir\}/],
+    ['a message to a step that is not an agent', () => withAgent({ sends: [{ to: 'check', file: 'n.md' }] }), /main\.a sends a message to check, which is not another agent step of its workflow run once/],
+    ['a message to itself', () => withAgent({ sends: [{ to: 'a', file: 'n.md' }] }), /sends a message to a, which is not another agent step/],
+    ['a message to nothing', () => withAgent({ sends: [{ to: 'ghost', file: 'n.md' }] }), /sends a message to ghost/],
+    ['{item} in a message file outside a step run per item', () => withAgent({ sends: [{ to: 'check', file: 'n/{item}.md' }] }), /message to check has \{item\}/],
+    ['a step that may ask with no question file (E3)', () => withAgent({ canAsk: true }), /main\.a may ask the person, but names no question file to ask through/],
+    ['a question file on a step that may not ask', () => withAgent({}, { question: 'q.md' }), /main\.a names a question file, but may not ask the person/],
+    ['a question file that is also an output', () => withAgent({ canAsk: true }, { outputs: ['q.md'], question: 'q.md' }), /names q\.md as both an output and its question file/],
+    ['{item} in the question file outside a step run per item', () => withAgent({ canAsk: true }, { question: 'q/{item}.md' }), /question file has \{item\}/],
     ['a per-item brief that names no item', () => withAgent(items, { text: 'Do it.' }), /runs per item, but its brief names neither \{item\} nor \{line\}/],
     [
       'an unknown placeholder in a script argument',

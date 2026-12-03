@@ -1,0 +1,214 @@
+/**
+ * What the Gateway tests share: a real engine process's server (engine-server) on a real git clone,
+ * a Registry stand-in that answers `version.plan` from a table, a clock moved by hand, and a
+ * Gateway started in front of them with two people who may sign in.
+ */
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
+import { startEngine, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
+import { afterEach, expect } from 'vitest';
+import { startGateway, type GatewayConfig, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
+
+export const tmp = (prefix = 'fb-gw-'): string => mkdtempSync(join(tmpdir(), prefix));
+const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
+
+export const ENGINE_TOKEN = 'the-engine-service-token-of-thirty-two-chars';
+export const TOKENS = { assaf: 'access-token-of-assaf-0123456789abcdef', dana: 'access-token-of-dana-0123456789abcdefgh' } as const;
+
+/** A clone with one commit on main; its base. */
+export function clone(): { dir: string; base: string } {
+  const dir = tmp('fb-gw-clone-');
+  git(dir, 'init', '-q', '-b', 'main');
+  git(dir, 'config', 'user.email', 't@t');
+  git(dir, 'config', 'user.name', 't');
+  writeFileSync(join(dir, 'README.md'), 'hello\n');
+  git(dir, 'add', '-A');
+  git(dir, 'commit', '-qm', 'base');
+  return { dir, base: git(dir, 'rev-parse', 'HEAD').trim() };
+}
+
+const agent = (id: string): PlanAgent => ({ id, key: `main.${id}`, name: id, kind: 'agent', agent: `a-${id}`, me: id, canAsk: false, worktree: false, commit: false, brief: { text: `Do ${id}.`, outputs: [`${id}.md`], checks: [], params: [] }, talksTo: [] });
+
+export function plan(steps: readonly PlanStep[] = [agent('write')]): RunPlanContract {
+  const all: Record<string, PlanStep> = { start: { id: 'start', key: 'main.start', name: 'Start', kind: 'trigger' }, end: { id: 'end', key: 'main.end', name: 'End', kind: 'end', result: 'success' } };
+  for (const s of steps) all[s.id] = s;
+  return { format: 'flowbench.runplan/v1', workflows: { main: { id: 'main', name: 'Main', stages: [['start'], ...steps.map((s) => [s.id]), ['end']], steps: all, isRoot: true } }, entries: [] };
+}
+
+/** A version of project `p1` that runs. */
+export const V1: RunnableVersion = { project: 'p1', version: 1, hash: `sha256:${'1'.repeat(64)}`, harness: `sha256:${'0'.repeat(64)}`, root: 'main', plan: plan() };
+
+/**
+ * A Registry stand-in: `version.plan` from a table (a version it lacks is refused as the Registry
+ * refuses it); any other request is answered by `answer`, which a test sets. Every request it is
+ * handed is kept, to see what the Gateway sent.
+ */
+export class TableRegistry implements RegistryPort {
+  requests: RequestEnvelope[] = [];
+  readiness: Result<Readiness> = ok({ service: 'registry', version: '0.1.0', ready: true, checks: [{ name: 'store', ok: true }] });
+  answer: (r: RequestEnvelope) => Result<unknown> = (r) => fail('invalid', `The stand-in has no answer for ${r.type}.`);
+  constructor(readonly table: RunnableVersion[] = [V1]) {}
+  /** The (project, version) pairs asked for a plan. */
+  get asked(): Array<[string, number]> {
+    return this.requests.filter((r) => r.type === 'version.plan').map((r) => [(r.body as PlanAsk).project, (r.body as PlanAsk).version]);
+  }
+  handle(r: RequestEnvelope): Promise<Result<unknown>> {
+    this.requests.push(r);
+    if (r.type !== 'version.plan') return Promise.resolve(this.answer(r));
+    const b = r.body as PlanAsk;
+    const v = this.table.find((x) => x.project === b.project && x.version === b.version);
+    return Promise.resolve(v === undefined ? fail('not_found', `Project ${b.project} has no version ${String(b.version)}.`) : ok(v));
+  }
+  ready(): Promise<Result<Readiness>> {
+    return Promise.resolve(this.readiness);
+  }
+}
+
+interface PlanAsk {
+  project: string;
+  version: number;
+}
+
+/** The engine's agent runner, as engine-server takes it. */
+type TurnRunner = ReturnType<EngineDeps['runner']>;
+type TurnCall = Parameters<TurnRunner>[0];
+type TurnEnd = Awaited<ReturnType<TurnRunner>>;
+
+/** A clock tests move by hand. */
+export class TestClock {
+  t = Date.UTC(2026, 11, 2, 10);
+}
+
+/** Errors a service reported; each test ends with none unless it takes them. */
+export const reported: Array<{ what: string; error: unknown }> = [];
+afterEach(() => {
+  expect(reported.splice(0)).toEqual([]);
+});
+
+/** A runner that writes each output it is asked for, or waits for its turn to be stopped when `hold` is set. */
+export function runner(o: { hold?: boolean; calls?: TurnCall[] } = {}): TurnRunner {
+  let n = 0;
+  return (c: TurnCall): Promise<TurnEnd> => {
+    o.calls?.push(c);
+    if (o.hold === true) {
+      return new Promise((_, reject) => {
+        c.ctx.signal.addEventListener('abort', () => {
+          reject(new Error('Stopped.'));
+        });
+      });
+    }
+    writeFileSync(join(c.cwd, `${c.step}.md`), `${c.step}, write ${String((n += 1))}\n`);
+    return Promise.resolve({ stopReason: 'end_turn', last: 'Done.', session: 's1' });
+  };
+}
+
+export interface World {
+  engine: RunningEngine;
+  gw: RunningGateway;
+  registry: TableRegistry;
+  /** The engine's data folder (runs/<id>/files holds a run's own files). */
+  engineData: string;
+  clock: TestClock;
+  base: string;
+  /** Sign `person` in; their session. */
+  signIn(person: keyof typeof TOKENS): Promise<string>;
+  /** A request to the Gateway with its contract header, as the session (if any). */
+  call(path: string, init?: { method?: string; session?: string; key?: string; body?: unknown; headers?: Record<string, string> }): Promise<{ status: number; body: unknown }>;
+  close(): Promise<void>;
+}
+
+let keys = 0;
+/** A fresh idempotency key. */
+export const newKey = (): string => `key-${String((keys += 1))}`;
+
+export async function world(o: { hold?: boolean; registry?: TableRegistry; gateway?: Partial<GatewayConfig>; timers?: Array<() => void> } = {}): Promise<World> {
+  const c = clone();
+  const data = tmp();
+  const engine = await startEngine(
+    {
+      dataDir: join(data, 'engine'),
+      host: '127.0.0.1',
+      port: 0,
+      tokenFile: join(data, 'token'),
+      secretsDir: join(data, 'secrets'),
+      repos: { demo: c.dir },
+      leaseMs: 30_000,
+      turnDeadlineMs: 60_000,
+      effectDeadlineMs: 60_000,
+      shutdownMs: 10_000,
+      bash: process.env['FLOWBENCH_BASH'] ?? 'bash',
+      python: undefined,
+      instance: 'engine-A',
+      agent: { command: 'agent', args: [], env: {} },
+      servers: {},
+    },
+    {
+      runner: () => runner({ hold: o.hold === true }),
+      runnerReady: () => Promise.resolve({ name: 'runner', ok: true }),
+      token: ENGINE_TOKEN,
+      tools: { platform: process.platform, bash: process.env['FLOWBENCH_BASH'] ?? 'bash', python: null },
+      clock: { ms: () => Date.UTC(2026, 11, 2, 10), iso: () => new Date(Date.UTC(2026, 11, 2, 10)).toISOString() },
+      every: () => () => undefined,
+      posix: process.platform !== 'win32',
+      report: (what, error) => reported.push({ what, error }),
+    },
+  );
+  const registry = o.registry ?? new TableRegistry();
+  const clock = new TestClock();
+  let ids = 0;
+  const gw = await startGateway(
+    { dataDir: join(data, 'gateway'), host: '127.0.0.1', port: 0, engineUrl: engine.url, engineTokenFile: join(data, 'token'), sessionMs: 60 * 60 * 1000, shutdownMs: 10_000, ...o.gateway },
+    {
+      engineToken: ENGINE_TOKEN,
+      registry,
+      now: () => clock.t,
+      secret: () => `secret-${String((ids += 1))}-${'s'.repeat(40)}`,
+      uuid: () => `00000000-0000-4000-8000-${String((ids += 1)).padStart(12, '0')}`,
+      every: (_ms, f) => {
+        o.timers?.push(f);
+        return () => undefined;
+      },
+      report: (what, error) => reported.push({ what, error }),
+    },
+  );
+  for (const [person, token] of Object.entries(TOKENS)) gw.store.issue(person, token, clock.t);
+  const call: World['call'] = async (path, init = {}) => {
+    const headers: Record<string, string> = { [CONTRACT_HEADER]: GATEWAY_CONTRACT, ...init.headers };
+    if (init.session !== undefined) headers['authorization'] = `Bearer ${init.session}`;
+    if (init.key !== undefined) headers[IDEMPOTENCY_HEADER] = init.key;
+    const r = await fetch(`${gw.url}${path}`, { method: init.method ?? 'GET', headers, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}) });
+    const text = await r.text();
+    return { status: r.status, body: text === '' ? undefined : (JSON.parse(text) as unknown) };
+  };
+  return {
+    engine,
+    gw,
+    registry,
+    engineData: join(data, 'engine'),
+    clock,
+    base: c.base,
+    async signIn(person) {
+      const r = await call('/v1/sign-in', { method: 'POST', body: { token: TOKENS[person] } });
+      expect(r.status).toBe(200);
+      return (r.body as { session: string }).session;
+    },
+    call,
+    async close() {
+      await gw.close();
+      await engine.close();
+    },
+  };
+}
+
+/** A start request for V1 on the clone. */
+export const startOf = (base: string, extra: Record<string, unknown> = {}): Record<string, unknown> => ({ project: 'p1', version: 1, place: { repo: 'demo', base, branch: `fb/${newKey()}` }, ...extra });
+
+/** Wait until the engine has settled the run (R8: on its own signal). */
+export async function settled(w: World, runId: string): Promise<void> {
+  const run = w.engine.host.get(runId);
+  if (run === undefined) throw new Error(`run ${runId} is not open in the engine`);
+  await run.settled();
+}

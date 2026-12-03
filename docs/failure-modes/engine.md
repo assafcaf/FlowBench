@@ -2,7 +2,7 @@
 
 Rules D3 and A6 of `docs/engineering-standard.md`. For each input the engine takes, this page says what happens when it is missing, malformed, duplicated, late or out of order. Then it gives the service's failure model: crash, restart, duplicate process, and partition.
 
-What is written here is what the code does today (`packages/engine`, PR #81), checked against `src/runtime.ts` and `docs/engine-spec.md`. A row marked **Open** is not built yet; the piece that builds it is named. A row marked **No test yet** is a finding: the behaviour is in the code, but no test proves it (rule R9).
+What is written here is what the code does today (`packages/engine`, PR #81, and the engine process `packages/engine-server`), checked against `src/runtime.ts`, `docs/engine-spec.md` and `docs/engine-service-spec.md`. A row marked **Open** is not built yet; the piece that builds it is named. A row marked **No test yet** is a finding: the behaviour is in the code, but no test proves it (rule R9).
 
 ## Inputs
 
@@ -23,7 +23,7 @@ What is written here is what the code does today (`packages/engine`, PR #81), ch
 | Missing field | Refused as `invalid` by the command's schema, naming the field. | `commands.test.ts` |
 | Malformed | The same: refused as `invalid`. A gate answer that is not one of its answers, or a missing required comment, is refused as `invalid`. | `commands.test.ts`; the missing comment in `engine.test.ts`. **No test yet** for an answer outside the gate's answers. |
 | Duplicated | Refused by the state, not done twice: a second `answer` is `conflict` ("answered already"); `retry` on an instance that is no longer halted is `conflict`; a second `stop` does nothing. | `commands.test.ts` |
-| Duplicated with an idempotency key | **Open (P4).** The envelope carries `idempotencyKey`, and the engine process must answer a repeated key with the first answer, not a refusal. | — |
+| Duplicated with an idempotency key | The engine process answers a repeated key and request with the first answer (refusals too) without doing it again; the same key for another request is `conflict`; two at once share one execution (ES7). After a crash between the append and the answer, the retried key is found in the run's log and answers ok, writing nothing. | `engine-server/test/idempotency.test.ts` › "after a crash between the log and the keys database…" |
 | Late (the item expired, the run ended or faulted) | Refused as `not_found` or `conflict`, naming why. | `commands.test.ts` |
 | Out of order (`resume` on a running run, `message` to a step not working) | Refused as `conflict`. | `commands.test.ts` |
 
@@ -41,7 +41,7 @@ What is written here is what the code does today (`packages/engine`, PR #81), ch
 
 | Case | What happens | Proven by |
 |---|---|---|
-| Missing (the worker never answers) | The effect stays in flight and is visible as such (I8). Stop aborts it. **Open (P4):** a deadline per effect kind, reaching which is a named failure, not a silent wait. | Simulator (I8) |
+| Missing (the worker never answers) | The effect stays in flight and is visible as such (I8). Stop aborts it. In the engine process every effect has a deadline (4 h for a turn, 2 h for anything else, P3, P12): reaching it stops the work and fails the effect naming the deadline (ES17). | Simulator (I8); `engine-server/test/guard.test.ts` |
 | Malformed | `checkResult` against the effect it answers: recorded as `EffectFailed` ("broke its contract"). | `boundary.test.ts` |
 | Duplicated | Recorded at most once: an effect already answered ignores a second answer (I4). | Simulator (I4) |
 | Late (after Stop, or after a restart gave it up) | Not recorded. | `engine.test.ts` ("Stop gives up what is in flight"), simulator |
@@ -60,9 +60,23 @@ What is written here is what the code does today (`packages/engine`, PR #81), ch
 
 | Failure | What happens | State |
 |---|---|---|
-| **Crash** | The log is the only truth. On `open`, the run is folded from the log and what was in flight is given up and asked again (E11). | Built (core). The process (P4) must open every unfinished run at startup. |
+| **Crash** | The log is the only truth. On `open`, the run is folded from the log and what was in flight is given up and asked again (E11). The process opens every unfinished run it can lease before it listens (ES2); another process takes over a crashed one's runs once their leases run out (ES14). | Built (`host.test.ts`) |
 | **Restart** | The same as a crash. | Built (core) |
-| **Two engine processes on one store** | **Open (P4).** The store must refuse a second writer for a run (a lock or a lease), so two schedulers never act on one log. | Open |
-| **Partition from a worker or the agent runner** | The effect stays in flight (I8); `/readyz` must report the runner as not ready. | Open (P4: readiness checks) |
-| **Store full or unwritable** | An append fails, and the commit fails with it; nothing is folded that was not written. **Open (P4):** report it on `/readyz` and as a named fault. | Partly built |
+| **Two engine processes on one store** | Each run has a fenced lease in the store; every append checks it in its own transaction, so a process without the lease never writes, even once (ADR-0021, ES11–ES13). A command for a run held elsewhere is `unavailable`, naming the holder. | Built (`lease.test.ts`, `host.test.ts`, `host-commands.test.ts`) |
+| **Partition from a worker or the agent runner** | The effect stays in flight (I8) until its deadline (ES17). An agent process that ends fails its turn naming its exit code (ES23). `/readyz` reports `runner` not ready when the agent's program cannot be found (ES24). | Built |
+| **Store full or unwritable** | An append fails, and the commit fails with it; nothing is folded that was not written. The run closes; the process reports it, opens it again from its log (at most 3 times in 10 minutes, P9), and names it on `/readyz` past that. A store that fails to list or renew is named on `/readyz` until it works again. | Built (`reopen.test.ts`, `host-commands.test.ts`) |
 | **Clock jumps** | The engine reads no clock (R7); times come from `EngineOptions.now`. Order comes from `seq`, never from time. | Built |
+
+## The engine process's inputs (`packages/engine-server`)
+
+| Input | Missing | Malformed | Duplicated | Late or out of order | Proven by |
+|---|---|---|---|---|---|
+| A request | — | Wrong token 401; no or foreign contract 400 `incompatible`; body over 1 MiB 413; not JSON or not the contract 400 `invalid` | A repeated idempotency key: the first answer (ES7) | — | `http.test.ts`, `edges.test.ts` |
+| A run file request (ES25) | The root of a run with no folder yet: empty; another path: `not_found` | A path with `..`, an empty or `.` part, `\`, or absolute: 400 `invalid`; a link leading out: `invalid`, and left out of a listing | — | `after` names where a page goes on; paths are in order | `files.test.ts` |
+| A delete (ES26) | A run with no log: its folder, if any, goes; answers `lines: 0` | A run id that is not one: 400 `invalid`; `branches` not `true` or `false`: 400; a log line that is not an event: `refused`, nothing removed | Asked again: removes nothing more, says so | A run not ended: `conflict`; a folder or branch that cannot go: `refused`, log kept | `delete.test.ts` |
+| An import part (ES27) | A first part that is not this run's `RunImported`: the whole log is refused on `last` | Not an `import/0` part: 400 `invalid`; a part past the next seq: 400 naming `next`; a whole log `checkImported` refuses: 400, every line dropped | The same part: nothing changes; a line that differs, or more after the last: `conflict` | A run that ran here: `conflict`; commands to it: `conflict`; never swept or leased | `import.test.ts` |
+| A configuration variable | Required ones refused by name | Refused by name, never by value; an unknown one under the prefix too | — | — | `config.test.ts` |
+| A secret file | The effect fails naming the secret, before the worker starts | A link, a folder, an empty or large file, or one others can read: refused, naming why | — | Read at use, so a changed file counts from the next turn | `secrets.test.ts`, `guard.test.ts` |
+| A stored line served to a client | — | Proven before it leaves; a bad one fails the request (500, reported) or ends the stream | — | — | `edges.test.ts`, `stream.test.ts` |
+| A worker message (`worker/1`) | A call never answered: the effect deadline | Fails the call it names, or is reported when it names none | A second `perform` of one call is one call | A message for a closed call is dropped | `channel.test.ts` |
+

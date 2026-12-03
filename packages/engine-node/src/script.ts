@@ -299,7 +299,7 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
   const cwd = e.kind === 'check' && e.cwd !== undefined ? e.cwd : ws.place.checkout;
   const exact = exactCommand(
     argv,
-    e.args.map((a) => ws.atRunFiles(a)),
+    e.args.map((a) => ws.atRunFiles(a, cwd)),
     o.env,
     o.tools,
   );

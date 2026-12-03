@@ -218,9 +218,148 @@
           "node:path"
         ]
       }
+    },
+    "packages/agent-acp": {
+      "name": "@flowbench/agent-acp",
+      "role": "Runs one agent turn for the engine through the Agent Client Protocol: any ACP agent named in configuration, the tool servers a run bound, permissions asked of the person, the person's words into the live session, Stop. Knows no agent by name.",
+      "src": {
+        "packages": [
+          "@agentclientprotocol/sdk",
+          "@flowbench/contracts",
+          "@flowbench/engine-node",
+          "zod"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:fs/promises",
+          "node:path",
+          "node:stream"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@agentclientprotocol/sdk",
+          "@flowbench/contracts",
+          "@flowbench/engine-node",
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:stream",
+          "node:url"
+        ]
+      }
+    },
+    "packages/service-node": {
+      "name": "@flowbench/service-node",
+      "role": "What every service process on Node shares: the HTTP door (JSON bodies within a bound, answers, the error envelope, bearer tokens compared in constant time), secret files read on use, and request fingerprints. No service's own rules.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs/promises",
+          "node:http",
+          "node:net"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/contracts",
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:http",
+          "node:net",
+          "node:os",
+          "node:path"
+        ]
+      }
+    },
+    "packages/engine-server": {
+      "name": "@flowbench/engine-server",
+      "role": "The engine as its own process (ADR-0020): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
+      "src": {
+        "packages": [
+          "@flowbench/agent-acp",
+          "@flowbench/contracts",
+          "@flowbench/engine",
+          "@flowbench/engine-node",
+          "@flowbench/service-node",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs",
+          "node:fs/promises",
+          "node:http",
+          "node:net",
+          "node:os",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/service-node",
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:events",
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path",
+          "node:readline",
+          "node:stream",
+          "node:url"
+        ]
+      }
+    },
+    "packages/gateway": {
+      "name": "@flowbench/gateway",
+      "role": "How people reach FlowBench (ADR-0024): access tokens and sessions, each person to their own runs, runs started from published versions through the Registry, the engine's answers and events passed through. It keeps who may do what; everything about a run is the engine's.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/service-node",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:events",
+          "node:fs",
+          "node:http",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/engine-server",
+          "@flowbench/service-node",
+          "better-sqlite3",
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
     }
   },
   "rootTooling": [
+    "@flowbench/engine-server",
     "vitest"
   ],
   "legacyCycles": [

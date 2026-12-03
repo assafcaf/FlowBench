@@ -5,7 +5,7 @@
  */
 import { EMPTY_PLAN, type Binding, type RunPlace, type EffectInput, type EffectResult, type EngineEvent, type EngineEventBody, type InstanceId, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, must } from './fault.js';
-import { childScope, openerOf, parseInst, scopeChain, within } from './ids.js';
+import { childScope, opened, openerOf, parseInst, scopeChain, within } from './ids.js';
 
 /** Where one instance is. Exactly one at a time. */
 export type Status =
@@ -24,9 +24,11 @@ export type Status =
   | 'halted'
   | 'done'
   /** A branch not taken. */
-  | 'skipped';
+  | 'skipped'
+  /** Begun, then stopped because `join: first` was met by another item or copy. */
+  | 'cancelled';
 
-export const TERMINAL: ReadonlySet<Status> = new Set(['done', 'skipped']);
+export const TERMINAL: ReadonlySet<Status> = new Set(['done', 'skipped', 'cancelled']);
 /** Statuses that want the machine: ready to start, waiting for a place, or at work. */
 export const ACTIVE: ReadonlySet<Status> = new Set(['ready', 'waiting-slot', 'working']);
 
@@ -34,6 +36,12 @@ export interface InstState {
   id: InstanceId;
   status: Status;
   attempt: number;
+  /** Done in the run this one continues, not here (F6): where its work is. */
+  carried?: { run: string; commit: string };
+  /** Messages it sent or dropped, as `<to>|<hash>` (ADR-0019): one note is delivered once. */
+  sent?: Set<string>;
+  /** The message its deliver effect carries. */
+  sending?: { to: InstanceId; file: string; hash: string };
   /** The item or copy line it runs for. */
   line?: string;
   /** Holds a place in its group (items of a step, copies of a block). */
@@ -58,9 +66,10 @@ export interface InstState {
   checkTries: number;
   /** What the next turn tells its session (the person's answer). */
   say?: string;
-  sameAsks: number;
   lastCause?: string;
   asked?: string;
+  /** The cause (`question:<hash>`) of the last question its agent wrote (decision E3); a Retry keeps it, so a file left as it was is never asked again. */
+  lastQuestion?: string;
   note?: string;
   // steps with items or copies
   lines?: string[] | null;
@@ -102,6 +111,8 @@ export interface EffectState {
   error?: string;
   /** In flight when the run stopped or the engine restarted: given up; the scheduler asks again. */
   abandoned?: boolean;
+  /** Handed to its worker (a turn or a script, decision D6): it may have done part of its work. */
+  started?: boolean;
 }
 
 export interface RunState {
@@ -147,7 +158,15 @@ export interface RunState {
   stopped: boolean;
   /** The engine broke one of its own rules: what it found. The run moves no further. */
   faulted?: string;
-  ended?: { result: string; notice: string };
+  ended?: { result: string; notice: string; by?: string; why?: string };
+  /** The run this one restarts, if any (F6). */
+  restartOf?: string;
+  /** The run this one goes on from (F6): its steps in `carry` are recorded as carried, not run. */
+  continues?: { run: string; commit: string; carry: ReadonlySet<InstanceId> };
+  /** Steps carried so far: one carried and then reset by a loop runs for real. */
+  carried: Set<InstanceId>;
+  /** Idempotency keys of the commands in the log, with the event each wrote. */
+  keys: Map<string, EngineEventBody['type']>;
   /** The root's end, waiting for what the repository holds (the `work` effect). */
   rootEnd?: string;
 }
@@ -180,6 +199,8 @@ export function emptyState(): RunState {
     inScope: new Map(),
     kids: new Map(),
     stopped: false,
+    carried: new Set(),
+    keys: new Map(),
   };
 }
 
@@ -279,7 +300,7 @@ export function fold(events: Iterable<EngineEvent>): RunState {
 /** A failed check's output goes back to the agent as written, up to its last this many characters (assumption F21a). */
 export const CHECK_SAY = 4000;
 
-const fresh = (id: InstanceId, attempt: number, status: Status = 'ready'): InstState => ({ id, status, attempt, checkTries: 0, sameAsks: 0, tries: 0 });
+const fresh = (id: InstanceId, attempt: number, status: Status = 'ready'): InstState => ({ id, status, attempt, checkTries: 0, tries: 0 });
 
 function release(s: RunState, st: InstState): void {
   if (!st.holds) return;
@@ -317,7 +338,7 @@ function wake(s: RunState, id: InstanceId): void {
   for (const sc of scopeChain(parseInst(id).scope)) {
     const op = openerOf(sc);
     const m = op ? s.insts.get(op) : undefined;
-    if (m && parseInst(m.id).n !== undefined && !m.holds && m.status !== 'done' && m.status !== 'skipped') m.status = 'ready';
+    if (m && parseInst(m.id).n !== undefined && !m.holds && !TERMINAL.has(m.status)) m.status = 'ready';
   }
 }
 
@@ -326,6 +347,11 @@ export function apply(s: RunState, e: EngineEvent): RunState {
   if (b.type !== 'RunStarted' && !s.runId) broken(s, e, 'comes before the run started');
   if (e.seq !== s.seq + 1) broken(s, e, `follows seq ${String(s.seq)}`);
   s.seq = e.seq;
+  // a command's idempotency key is used once (the runtime answers a repeat without writing)
+  if ('key' in b && b.key !== undefined) {
+    if (s.keys.has(b.key)) broken(s, e, `uses the key ${b.key}, which was used already`);
+    s.keys.set(b.key, b.type);
+  }
   switch (b.type) {
     case 'RunStarted': {
       if (s.runId) broken(s, e, 'starts a run that has started');
@@ -341,7 +367,19 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       s.inputs = { ...b.inputs };
       s.params = { ...b.params };
       s.secrets = { ...b.secrets };
+      if (b.restartOf !== undefined) s.restartOf = b.restartOf;
+      if (b.continues) s.continues = { run: b.continues.run, commit: b.continues.commit, carry: new Set(b.continues.carry) };
       putScope(s, { id: b.workflow, workflow: b.workflow });
+      break;
+    }
+    case 'InstanceCarried': {
+      scopeOpen(s, e, b.inst);
+      const c = s.continues;
+      if (!c || !c.carry.has(b.inst) || c.run !== b.run || c.commit !== b.commit) broken(s, e, `carries ${b.inst}, which the run was not started to carry from ${b.run}`);
+      if (s.carried.has(b.inst)) broken(s, e, `carries ${b.inst} a second time`);
+      if (s.insts.has(b.inst)) broken(s, e, `carries ${b.inst}, which is in the run already`);
+      s.carried.add(b.inst);
+      putInst(s, { ...fresh(b.inst, s.attempts.get(b.inst) ?? 0, 'done'), carried: { run: b.run, commit: b.commit } });
       break;
     }
     case 'ScopeOpened':
@@ -359,6 +397,30 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       // what it asked is no longer needed (`join: first` was met without it)
       for (const it of s.items.values()) if (!it.answered && (it.inst === b.inst || within(it.inst, childScope(b.inst)))) it.answered = { answer: 'expired', by: 'engine' };
       delete st.asked;
+      break;
+    }
+    case 'Cancelled': {
+      const st = instOf(s, e, b.inst);
+      if (TERMINAL.has(st.status)) broken(s, e, `cancels ${b.inst}, which is ${st.status}`);
+      // it, and everything inside it (a copy's whole scope), stops at once: its effects are given up
+      // (the runtime tells their workers to stop) and what it asked is no longer needed
+      const todo = [opened(b.inst)];
+      const all = [st];
+      for (let sc = todo.pop(); sc !== undefined; sc = todo.pop()) {
+        for (const id of s.inScope.get(sc) ?? []) {
+          const x = s.insts.get(id);
+          if (x && !TERMINAL.has(x.status)) all.push(x);
+        }
+        for (const k of s.kids.get(sc) ?? []) todo.push(k);
+      }
+      for (const x of all) {
+        release(s, x);
+        giveUp(s, x);
+        x.status = 'cancelled';
+        delete x.halt;
+        delete x.asked;
+      }
+      for (const it of s.items.values()) if (!it.answered && (it.inst === b.inst || within(it.inst, opened(b.inst)))) it.answered = { answer: 'expired', by: 'engine' };
       break;
     }
     case 'InstanceReady': {
@@ -397,6 +459,11 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         st.phase = b.input.kind;
         if (st.status === 'ready') st.status = 'working';
         if (b.input.kind === 'script') st.tries = b.input.try;
+        if (b.input.kind === 'deliver') {
+          const hash = st.turn?.hashes[b.input.file];
+          if (!hash) broken(s, e, `delivers ${b.input.file}, which the turn of ${st.id} did not write`);
+          st.sending = { to: b.input.to, file: b.input.file, hash };
+        }
         if (b.input.kind === 'turn') {
           // what the turn answers is judged afresh: its outputs, then each check
           if (b.input.fresh) delete st.session;
@@ -461,6 +528,23 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.error = b.error;
       break;
     }
+    case 'MessageDelivered':
+    case 'MessageDropped': {
+      const st = instOf(s, e, b.inst);
+      const k = `${b.to}|${b.hash}`;
+      if (st.sent?.has(k)) broken(s, e, `sends ${b.file} to ${b.to} a second time`);
+      (st.sent ??= new Set()).add(k);
+      delete st.sending;
+      break;
+    }
+    case 'EffectStarted': {
+      const ef = liveEffect(s, e, b.id);
+      if (!ef) break;
+      if (!STARTED_KINDS.has(ef.input.kind)) broken(s, e, `starts ${b.id}, a ${ef.input.kind}, which is redone safely and never marked started`);
+      if (ef.started) broken(s, e, `starts ${b.id} a second time`);
+      ef.started = true;
+      break;
+    }
     case 'EffectProgress': {
       const ef = liveEffect(s, e, b.id);
       if (!ef) break;
@@ -486,8 +570,8 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'waiting-person';
       st.asked = b.item;
       const cause = b.cause ?? b.question;
-      st.sameAsks = cause === st.lastCause ? st.sameAsks + 1 : 0;
       st.lastCause = cause;
+      if (cause.startsWith('question:')) st.lastQuestion = cause;
       break;
     }
     case 'Answered': {
@@ -565,7 +649,6 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       st.status = 'ready';
       st.phase = 'retried';
       st.checkTries = 0;
-      st.sameAsks = 0;
       delete st.lastCause;
       if (b.note !== undefined) st.note = b.note;
       // continued in its session when there is something to tell it; otherwise it starts afresh
@@ -607,7 +690,9 @@ export function apply(s: RunState, e: EngineEvent): RunState {
       s.stopped = false;
       // what Stop ended works again: the scheduler asks for its work again below
       for (const st of s.insts.values()) if (st.status === 'stopped') st.status = 'working';
-      // what was in flight is given up: the scheduler asks again (a turn starts afresh from its brief)
+      // what was in flight is given up: the scheduler asks again (a turn starts afresh from its brief);
+      // but a turn or a script that had begun when the engine went down may have done part of its
+      // work, so its step halts and the person decides (decision D6): it is never redone on its own
       for (const ef of s.effects.values()) {
         if (ef.result || ef.error || ef.abandoned) continue;
         ef.abandoned = true;
@@ -615,6 +700,12 @@ export function apply(s: RunState, e: EngineEvent): RunState {
         const st = ef.inst ? s.insts.get(ef.inst) : undefined;
         if (!st || st.effect !== ef.id) continue;
         delete st.effect;
+        // only a turn or a script is ever marked started (the fold refuses any other)
+        if (b.crash && ef.started && (ef.input.kind === 'turn' || ef.input.kind === 'script')) {
+          st.phase = 'failed';
+          st.error = halfDone(ef.input);
+          continue;
+        }
         st.phase = ef.input.kind === 'turn' ? 'resumed' : `${ef.input.kind}:again`;
         if (ef.input.kind === 'turn') delete st.session;
       }
@@ -622,13 +713,31 @@ export function apply(s: RunState, e: EngineEvent): RunState {
     }
     case 'RunEnded':
       if (s.ended) broken(s, e, 'ends a run that has ended');
-      s.ended = { result: b.result, notice: b.notice };
+      s.ended = { result: b.result, notice: b.notice, ...(b.by !== undefined ? { by: b.by } : {}), ...(b.why !== undefined ? { why: b.why } : {}) };
+      // a run given up gives up what is in flight: the runtime tells each worker to stop (F6)
+      for (const ef of s.effects.values()) {
+        if (ef.result || ef.error || ef.abandoned) continue;
+        ef.abandoned = true;
+        expire(s, ef.id);
+        const st = ef.inst ? s.insts.get(ef.inst) : undefined;
+        if (st?.effect === ef.id) delete st.effect;
+      }
       break;
     case 'RunFaulted':
       s.faulted = b.why;
       break;
   }
   return s;
+}
+
+/** The effects that act outside the engine's control and may not be redone safely (decision D6). */
+export const STARTED_KINDS: ReadonlySet<EffectInput['kind']> = new Set(['turn', 'script']);
+
+/** Why a step halts when its turn or script may have half-run (decision D6). */
+function halfDone(i: Extract<EffectInput, { kind: 'turn' | 'script' }>): string {
+  return i.kind === 'turn'
+    ? `${i.step} was working when the engine stopped, so its turn may have done part of its work. Look at what it left, then Retry runs the step again from its brief.`
+    : `The script ${i.script} was running when the engine stopped, so it may have done part of its work. Look at what it left, then Retry runs it again.`;
 }
 
 /** The instance an effect's answer is for: it must still be waiting for exactly that effect. */

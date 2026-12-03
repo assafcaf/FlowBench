@@ -1,0 +1,114 @@
+/**
+ * The Gateway's API, `gateway/1.1` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
+ * issued to them and gets a session; every request after that carries the session. The Gateway
+ * fills who acts, keeps each person to their own runs, starts a run from a published version,
+ * and passes the engine's answers and events through.
+ *
+ * The engine's own commands (`EngineCommands`) are the commands a person may send, but `start`,
+ * which is a request of its own: the person names a version, never a plan.
+ */
+import { z } from 'zod';
+import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
+import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
+
+export const GATEWAY_CONTRACT = 'gateway/1.1';
+export const GATEWAY_SERVICE = 'gateway';
+
+/** The header a request names its idempotency key in (every POST but sign-in, GW6). */
+export const IDEMPOTENCY_HEADER = 'idempotency-key';
+/** The header a client names itself in (`web`, `cli`, `mcp`…); it is recorded as the actor's client. */
+export const CLIENT_HEADER = 'flowbench-client';
+
+/** Bounds of the API (rule R5). Each is an assumption in docs/assumptions.md (GA rows). */
+export const GATEWAY_LIMITS = {
+  /** GA4: a request body. */
+  bodyBytes: 1024 * 1024,
+  /** GA5: runs in one page. */
+  page: 100,
+  defaultPage: 50,
+  /** GA6: a client's idempotency key. With the person's name in front it fits the engine's 200. */
+  keyChars: 128,
+} as const;
+
+/** A person's name: lower-case letters, digits, `.`, `_`, `-`, 1 to 64 long (it prefixes their idempotency keys). */
+export const Person = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, 'a person is 1 to 64 lower-case letters, digits, ".", "_" or "-", starting with a letter or digit');
+export type Person = z.infer<typeof Person>;
+
+/** A client's idempotency key: printable, no spaces, at most `keyChars`. */
+export const ClientKey = z.string().regex(/^[\x21-\x7e]+$/, 'an idempotency key is printable characters with no spaces').max(GATEWAY_LIMITS.keyChars);
+/** A client's name, as `CLIENT_HEADER` gives it. */
+export const ClientName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a client name is 1 to 40 lower-case letters, digits or "-", starting with a letter');
+
+/** `POST /v1/sign-in`: the access token issued to the person. */
+export const SignIn = z.strictObject({ token: z.string().min(1).max(512) });
+export type SignIn = z.infer<typeof SignIn>;
+/** A session: what every request after sign-in carries as `Authorization: Bearer <session>`. */
+export const SessionAnswer = z.strictObject({ session: z.string().min(1), person: Person, expiresAt: z.iso.datetime() });
+export type SessionAnswer = z.infer<typeof SessionAnswer>;
+/** `GET /v1/me`: who the session is. */
+export const Me = z.strictObject({ person: Person, expiresAt: z.iso.datetime() });
+export type Me = z.infer<typeof Me>;
+
+/**
+ * `POST /v1/runs`: start a run of a published version (GW5). The plan, its hash and its harness
+ * come from the Registry, never from the client. A run it restarts or continues must be the
+ * person's own.
+ */
+export const StartRequest = z.strictObject({
+  project: z.string().min(1).max(64),
+  version: z.number().int().positive(),
+  /** The workflow to start: one the plan can start on its own (a root workflow). The version's root when it names none. */
+  workflow: z.string().min(1).max(200).optional(),
+  place: RunPlace,
+  bindings: z.array(Binding).default([]),
+  inputs: StartRun.shape.inputs,
+  params: StartRun.shape.params,
+  secrets: StartRun.shape.secrets,
+  restartOf: RunId.optional(),
+  continues: StartRun.shape.continues,
+});
+export type StartRequest = z.infer<typeof StartRequest>;
+export type StartRequestInput = z.input<typeof StartRequest>;
+
+/** The engine commands a person sends to a run: every one but `start`. */
+export type RunCommandType = Exclude<EngineCommandType, 'start'>;
+const RUN_COMMANDS = Object.keys(EngineCommands).filter((t): t is RunCommandType => t !== 'start');
+export const isRunCommand = (type: string): type is RunCommandType => (RUN_COMMANDS as string[]).includes(type);
+
+/** `POST /v1/runs/<id>/commands`: one command to the person's run. The body is the engine's to prove. */
+export const RunCommand = z.strictObject({
+  type: z.string().refine(isRunCommand, { error: `a command type is one of ${RUN_COMMANDS.join(', ')}` }),
+  body: z.unknown(),
+});
+export type RunCommand = z.infer<typeof RunCommand>;
+
+/** A person's run as the Gateway lists it: what it started, and where the engine has it (none yet: the start did not reach the engine). */
+export const MyRun = z.strictObject({
+  runId: RunId,
+  /** Project and version: absent only for an imported run whose old files named none (GW12). */
+  project: z.string().min(1).optional(),
+  version: z.number().int().positive().optional(),
+  createdAt: z.iso.datetime(),
+  /** An imported run (GW12, `import/0`): a record of an old run, never run here. */
+  imported: z.literal(true).optional(),
+  engine: RunSummary.nullable(),
+});
+export type MyRun = z.infer<typeof MyRun>;
+
+/** `GET /v1/runs`: the person's runs, newest first; `before` is the `next` of the page before. */
+export const MyRunPageQuery = z.strictObject({
+  before: RunId.optional(),
+  limit: z.coerce.number().int().min(1).max(GATEWAY_LIMITS.page).default(GATEWAY_LIMITS.defaultPage),
+});
+export const MyRunPage = z.strictObject({ runs: z.array(MyRun).max(GATEWAY_LIMITS.page), next: RunId.optional() });
+export type MyRunPage = z.infer<typeof MyRunPage>;
+
+/**
+ * A call to the Registry through the Gateway (`POST /v1/registry`, gateway/1.1, GW9): the request's
+ * type, its contract revision and its body. The Gateway fills the rest of the Registry's envelope
+ * (its id, time, who acts and the person's own idempotency key), so a client cannot name another
+ * actor. The Registry proves the body by the schema of its type.
+ */
+export const RegistryCall = z.strictObject({ type: z.string().min(1).max(100), v: z.literal(1), body: z.unknown() });
+export type RegistryCall = z.infer<typeof RegistryCall>;

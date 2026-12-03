@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Workspace, commitAll, hashOf, itemsIn } from '../src/index.js';
+import { Workspace, commitAll, git, hashOf, itemsIn, makeRunPlace, removeRunPlace, runPlaceIn, type Git } from '../src/index.js';
 import { repo, sh, tmp } from './support.js';
 
 describe('items of a list (W6)', () => {
@@ -69,18 +69,24 @@ describe('git', () => {
 describe('the workspace', () => {
   it('refuses a place whose folders are not there', () => {
     const p = repo();
-    expect(() => new Workspace({ ...p, checkout: join(p.dir, 'nope') })).toThrow(/The run's run checkout .* is not there/);
-    expect(() => new Workspace({ ...p, folder: join(p.dir, 'nope') })).toThrow(/The run's main checkout .* is not there/);
+    expect(() => new Workspace({ ...p, checkout: join(p.dir, 'nope') })).toThrow(/The run checkout .* is not there/);
   });
 
-  it('keeps run files in the main checkout and everything inside the run', () => {
+  it('keeps run files in the run\'s own folder and everything inside the run (W1, W16)', () => {
     const p = repo();
     const ws = new Workspace(p);
     expect(ws.where('.work/runs/r1/x.md', join(p.dir, '.flowbench'))).toBe(join(p.dir, '.work', 'runs', 'r1', 'x.md'));
     expect(ws.where('a.md')).toBe(join(p.dir, 'a.md'));
     expect(() => ws.where('../out.md')).toThrow(/outside the run's folders/);
     expect(() => ws.where('a.md', join(p.dir, 'gone'))).toThrow(/is not there/);
-    expect(ws.atRunFiles('see .work/runs/r1/plan.md')).toBe(`see ${join(p.dir, '.work', 'runs', 'r1').replace(/\\/g, '/')}/plan.md`);
+    expect(() => ws.where('.work/runs/r2/x.md')).toThrow(/names another run's files/);
+    expect(ws.where('./.work/runs/r1/y.md')).toBe(join(p.files, 'y.md'));
+    // relative to where the agent or script works: never an absolute path of this machine
+    expect(ws.atRunFiles('see .work/runs/r1/plan.md', p.dir)).toBe('see .work/runs/r1/plan.md');
+    expect(ws.atRunFiles('see .work/runs/r1/plan.md', join(p.dir, '.work', 'wt', 'r1', 'x-a1'))).toBe('see ../../../runs/r1/plan.md');
+    expect(ws.atRunFiles('see .work/runs/r1/plan.md', p.files)).toBe('see ./plan.md');
+    const own = runPlaceIn(join(p.dir, 'data', 'r1'), 'r1', p.base);
+    expect(own).toEqual({ runId: 'r1', files: join(p.dir, 'data', 'r1', 'files'), checkout: join(p.dir, 'data', 'r1', 'checkout'), worktrees: join(p.dir, 'data', 'r1', 'wt'), base: p.base });
     expect(ws.runRel).toBe('.work/runs/r1/');
   });
 
@@ -236,5 +242,90 @@ describe('the workspace', () => {
     const good = ws.perform({ kind: 'commit', message: 'after' });
     await expect(bad).rejects.toThrow();
     await expect(good).resolves.toEqual({ kind: 'commit' });
+  });
+});
+
+describe("the run's own folder (ADR-0022)", () => {
+  /** A clone on `main` with one commit; the run's folder somewhere else, as the engine's data dir would hold it. */
+  function clone(): { clone: string; base: string; dir: string } {
+    const p = repo();
+    sh(p.dir, 'checkout', '-q', 'main');
+    return { clone: p.dir, base: p.base, dir: join(tmp('fb-data-'), 'runs', 'r1') };
+  }
+
+  it('makes the checkout as a worktree of the clone on the run branch, from the base, and the files folder beside it', async () => {
+    const c = clone();
+    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    expect(place).toEqual(runPlaceIn(c.dir, 'r1', c.base));
+    expect(sh(place.checkout, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('flowbench/r1');
+    expect(sh(place.checkout, 'rev-parse', 'HEAD').trim()).toBe(c.base);
+    expect(existsSync(place.files)).toBe(true);
+    // the person's own working folder is untouched: still on main, nothing new in it
+    expect(sh(c.clone, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+    expect(sh(c.clone, 'status', '--porcelain').trim()).toBe('');
+  });
+
+  it('answers the same folder when asked again, and refuses one on another branch', async () => {
+    const c = clone();
+    const a = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    expect(await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' })).toEqual(a);
+    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'other' })).rejects.toThrow(/is on flowbench\/r1, not the run branch other/);
+  });
+
+  it('takes a branch left at the base by a cut-off start, and refuses one that moved', async () => {
+    const c = clone();
+    sh(c.clone, 'branch', 'flowbench/r1', c.base);
+    expect((await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' })).checkout).toBe(join(c.dir, 'checkout'));
+    const d = clone();
+    sh(d.clone, 'checkout', '-qb', 'theirs');
+    writeFileSync(join(d.clone, 'x.md'), 'x');
+    sh(d.clone, 'add', '-A');
+    sh(d.clone, 'commit', '-qm', 'x');
+    sh(d.clone, 'checkout', '-q', 'main');
+    await expect(makeRunPlace(d.clone, d.dir, 'r1', { base: d.base, branch: 'theirs' })).rejects.toThrow(/already exists .* and has moved/);
+  });
+
+  it('refuses a clone that is not there, a base it lacks, and a base that is not a full id', async () => {
+    const c = clone();
+    await expect(makeRunPlace(join(c.clone, 'gone'), c.dir, 'r1', { base: c.base, branch: 'b' })).rejects.toThrow(/clone .* is not there/);
+    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: 'f'.repeat(40), branch: 'b' })).rejects.toThrow(/has no commit/);
+    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: 'HEAD', branch: 'b' })).rejects.toThrow(/only from a full commit id/);
+  });
+
+  it('names a failure to tell whether the branch exists', async () => {
+    const c = clone();
+    const fake: Git = (cwd, args) => (args[0] === 'rev-parse' && args.includes(`refs/heads/b`) ? Promise.resolve({ code: 128, stdout: '', stderr: 'broken' }) : git(cwd, args));
+    await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'b' }, fake)).rejects.toThrow(/Could not tell whether .* has a branch b: broken/);
+  });
+
+  it('removes the folder and the worktrees git knows of, keeping branches unless they are named (ES26)', async () => {
+    const c = clone();
+    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    const ws = new Workspace(place);
+    await ws.worktree('main:write', 1);
+    expect(await removeRunPlace(c.clone, c.dir, [])).toEqual({ files: true, branches: [] });
+    expect(existsSync(c.dir)).toBe(false);
+    // git forgot the worktrees, and the branches stay, holding the run's work
+    expect(sh(c.clone, 'worktree', 'list', '--porcelain')).not.toContain(c.dir);
+    expect(sh(c.clone, 'branch', '--list', 'flowbench/*').trim().split('\n').length).toBe(2);
+    // asked again with the branches: no folder now, both branches go, a branch already gone is passed by
+    expect(await removeRunPlace(c.clone, c.dir, ['flowbench/r1', 'flowbench/r1-main-write-a1', 'flowbench/never'])).toEqual({ files: false, branches: ['flowbench/r1', 'flowbench/r1-main-write-a1'] });
+    expect(sh(c.clone, 'branch', '--list', 'flowbench/*').trim()).toBe('');
+    expect(sh(c.clone, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+  });
+
+  it('refuses branches with no clone, names a branch git will not delete, and still removes a folder with no clone', async () => {
+    const c = clone();
+    await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    await expect(removeRunPlace(undefined, c.dir, ['flowbench/r1'])).rejects.toThrow(/no clone of the run's repository, so it cannot delete its branches \(flowbench\/r1\)/);
+    expect(existsSync(c.dir)).toBe(true);
+    // the branch the clone has checked out cannot be deleted: named, with what git said
+    await expect(removeRunPlace(c.clone, c.dir, ['main'])).rejects.toThrow(/Could not delete the branch main: /);
+    const fake: Git = (cwd, args) => (args[0] === 'rev-parse' ? Promise.resolve({ code: 128, stdout: '', stderr: 'broken' }) : git(cwd, args));
+    await expect(removeRunPlace(c.clone, c.dir, ['flowbench/r1'], fake)).rejects.toThrow(/Could not tell whether .* has a branch flowbench\/r1: broken/);
+    const d = clone();
+    mkdirSync(join(d.dir, 'files'), { recursive: true });
+    expect(await removeRunPlace(undefined, d.dir, [])).toEqual({ files: true, branches: [] });
+    expect(await removeRunPlace(join(d.clone, 'gone'), d.dir, [])).toEqual({ files: false, branches: [] });
   });
 });

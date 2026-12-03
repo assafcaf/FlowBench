@@ -1,0 +1,29 @@
+{
+  "name": "@flowbench/gateway",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "How people reach FlowBench: sign-in with access tokens, sessions, each person's own runs, runs started from published versions, the engine's answers and events passed through",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "token": "tsx src/cli.ts token",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/service-node": "0.1.0",
+    "better-sqlite3": "13.2.0",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

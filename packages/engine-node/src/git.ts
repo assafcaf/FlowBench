@@ -22,8 +22,12 @@ export interface GitResult {
   stderr: string;
 }
 
-/** What runs a git command in a folder. The workspace takes one, so a test can stand in for a git that fails. */
-export type Git = (cwd: string, args: GitArgs) => Promise<GitResult>;
+/**
+ * What runs a git command in a folder. The workspace takes one, so a test can stand in for a git
+ * that fails. `signal`: the effect was given up (Stop, or `join: first` met by another copy): end
+ * git at once.
+ */
+export type Git = (cwd: string, args: GitArgs, signal?: AbortSignal) => Promise<GitResult>;
 
 /** How a git process ended. */
 export interface GitEnd {
@@ -33,6 +37,8 @@ export interface GitEnd {
   timedOut: boolean;
   /** It printed past its bound and was ended. */
   overflowed: boolean;
+  /** Its effect was given up, and it was ended. */
+  stopped?: boolean;
   status: number | null;
   signal: NodeJS.Signals | null;
   stdout: string;
@@ -43,6 +49,7 @@ export interface GitEnd {
 export function gitResult(end: GitEnd, cwd: string, args: GitArgs, bounds: { timeoutMs: number; outputLimit: number }): GitResult {
   const what = `git ${args[0]} in ${cwd}`;
   if (end.startError !== undefined) throw new Error(`${what} could not run: ${end.startError.message}`);
+  if (end.stopped === true) throw new Error('Stopped.');
   if (end.timedOut) throw new Error(`${what} ran past ${String(bounds.timeoutMs / 1000)} s and was ended.`);
   if (end.overflowed) throw new Error(`${what} printed more than ${String(bounds.outputLimit)} bytes and was ended.`);
   if (end.status === null) throw new Error(`${what} was ended by ${end.signal ?? 'a signal Node did not name'}.`);
@@ -53,8 +60,12 @@ export function gitResult(end: GitEnd, cwd: string, args: GitArgs, bounds: { tim
  * Run git without blocking, within `bounds` (this machine's git uses GIT_TIMEOUT_MS and
  * GIT_OUTPUT_LIMIT). Past a bound, git is killed and the command fails saying which bound.
  */
-export function runGit(cwd: string, args: GitArgs, bounds: { timeoutMs: number; outputLimit: number }, ctl: ProcessControl = machineControl): Promise<GitResult> {
+export function runGit(cwd: string, args: GitArgs, bounds: { timeoutMs: number; outputLimit: number; signal?: AbortSignal }, ctl: ProcessControl = machineControl): Promise<GitResult> {
   return new Promise((done, fail) => {
+    if (bounds.signal?.aborted === true) {
+      fail(new Error('Stopped.'));
+      return;
+    }
     // its own process group, so ending it ends what it started too (a hook, an alias)
     const p = spawn('git', args, { cwd, windowsHide: true, detached: ctl.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
     const out: Buffer[] = [];
@@ -63,11 +74,13 @@ export function runGit(cwd: string, args: GitArgs, bounds: { timeoutMs: number; 
     let startError: Error | undefined;
     let timedOut = false;
     let overflowed = false;
+    let stopped = false;
     let settled = false;
     const answer = (f: () => GitResult) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      bounds.signal?.removeEventListener('abort', onAbort);
       try {
         done(f());
       } catch (e) {
@@ -100,18 +113,23 @@ export function runGit(cwd: string, args: GitArgs, bounds: { timeoutMs: number; 
       timedOut = true;
       stop();
     }, bounds.timeoutMs);
+    const onAbort = () => {
+      stopped = true;
+      stop();
+    };
+    bounds.signal?.addEventListener('abort', onAbort);
     p.on('error', (e) => {
       startError ??= e;
     });
     // 'close' comes after 'error' too (Node ends every spawned process with it), once its output has ended
     p.on('close', (status, signal) => {
-      answer(() => gitResult({ ...(startError !== undefined ? { startError } : {}), timedOut, overflowed, status, signal, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }, cwd, args, bounds));
+      answer(() => gitResult({ ...(startError !== undefined ? { startError } : {}), timedOut, overflowed, stopped, status, signal, stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') }, cwd, args, bounds));
     });
   });
 }
 
 /** This machine's git, bounded by GIT_TIMEOUT_MS and GIT_OUTPUT_LIMIT. */
-export const git: Git = (cwd, args) => runGit(cwd, args, { timeoutMs: GIT_TIMEOUT_MS, outputLimit: GIT_OUTPUT_LIMIT });
+export const git: Git = (cwd, args, signal) => runGit(cwd, args, { timeoutMs: GIT_TIMEOUT_MS, outputLimit: GIT_OUTPUT_LIMIT, ...(signal !== undefined ? { signal } : {}) });
 
 /** The last line of a text, or the text when it has one line. */
 const lastLine = (t: string): string => t.trim().replace(/^[\s\S]*\n/, '');

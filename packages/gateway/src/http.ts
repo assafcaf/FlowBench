@@ -1,0 +1,273 @@
+/**
+ * The Gateway's HTTP API (`gateway/1.1`, docs/engine-service-spec.md §6): `node:http`, no
+ * framework (ADR-0020). Every request is proven at the door: its contract, its session, its key,
+ * its size, its body, its query. What a request may do is the `Gateway`'s to decide.
+ */
+import { once } from 'node:events';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  CLIENT_HEADER,
+  CONTRACT_HEADER,
+  ClientKey,
+  ClientName,
+  EventPageQuery,
+  GATEWAY_CONTRACT,
+  GATEWAY_LIMITS,
+  GATEWAY_SERVICE,
+  HEALTH_PATHS,
+  Hello,
+  IDEMPOTENCY_HEADER,
+  MyRunPageQuery,
+  RegistryCall,
+  RunCommand,
+  RunDeleteQuery,
+  ImportPart,
+  RunFilesQuery,
+  RunId,
+  SignIn,
+  StartRequest,
+  StreamFrom,
+  check,
+  fail,
+  ok,
+  readiness,
+  welcome,
+  type Probe,
+  type Result,
+} from '@flowbench/contracts';
+import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
+import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
+
+export const GATEWAY_VERSION = '0.1.0';
+
+/** A client that names none. */
+export const DEFAULT_CLIENT = 'api';
+
+export interface ApiOptions {
+  gateway: Gateway;
+  /** Readiness checks: the store, the engine, the Registry. */
+  probes: () => Promise<Probe[]>;
+  /** Streams being passed through, so shutdown can end them. */
+  streams: Set<AbortController>;
+  report: (what: string, error: unknown) => void;
+}
+
+/** The request handler for `http.createServer`. */
+export function gatewayApi(o: ApiOptions): (req: IncomingMessage, res: ServerResponse) => void {
+  return (req, res) => {
+    handle(o, req, res).catch((e: unknown) => {
+      o.report(`${req.method ?? '?'} ${req.url ?? '?'}`, e);
+      if (!res.headersSent) send(res, 500, { code: 'unavailable', message: 'The Gateway failed while answering. It is in the Gateway log; try again.', retryable: true });
+      else res.destroy();
+    });
+  };
+}
+
+async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse): Promise<Answered> {
+  const url = new URL(req.url ?? '/', 'http://gateway');
+  const path = url.pathname;
+  const method = req.method ?? 'GET';
+
+  // GW1: the probes need no session and no contract
+  if (path === HEALTH_PATHS.live && method === 'GET') return send(res, 200, { live: true });
+  if (path === HEALTH_PATHS.ready && method === 'GET') {
+    const r = readiness(GATEWAY_SERVICE, GATEWAY_VERSION, await o.probes());
+    if (!r.ok) throw new Error(r.error.message);
+    return send(res, r.value.ready ? 200 : 503, r.value);
+  }
+
+  // the contract: the same major, at the same or an older minor
+  const contract = header(req, CONTRACT_HEADER);
+  if (contract === undefined) return error(res, fail('incompatible', `Name your contract in the ${CONTRACT_HEADER} header; this Gateway speaks ${GATEWAY_CONTRACT}.`).error);
+  const hello = welcome({ service: GATEWAY_SERVICE, contract, client: 'a client', capabilities: [] }, GATEWAY_CONTRACT);
+  if (!hello.ok) return error(res, hello.error);
+
+  if (path === '/v1/hello') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const h = check(Hello, body.json);
+    if (!h.ok) return error(res, h.error);
+    const a = welcome(h.value, GATEWAY_CONTRACT);
+    return send(res, a.ok ? 200 : 400, a);
+  }
+
+  if (path === '/v1/sign-in') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const s = check(SignIn, body.json);
+    if (!s.ok) return error(res, s.error);
+    return reply(res, o.gateway.signIn(s.value.token), 401);
+  }
+
+  // GW2: everything else is a signed-in person's
+  const session = bearer(req);
+  const named = header(req, CLIENT_HEADER);
+  const client = named === undefined ? ok(DEFAULT_CLIENT) : check(ClientName, named);
+  const me = o.gateway.who(session);
+  if (!me.ok) {
+    // GW13: a turn's grant acts for its person on the project's draft, and on nothing else
+    const granted = o.gateway.grantee(session);
+    if (!granted.ok) return send(res, 401, me.error);
+    if (!client.ok) return error(res, client.error);
+    return asGranted(o, req, res, path, method, { person: granted.value, client: client.value });
+  }
+  const person = me.value.person;
+  if (!client.ok) return error(res, client.error);
+  const by: Acting = { person, client: client.value };
+
+  if (path === '/v1/me') {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    return send(res, 200, me.value);
+  }
+
+  if (path === '/v1/sign-out') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    o.gateway.signOut(session);
+    return send(res, 200, { signedOut: true });
+  }
+
+  // GW9: the Registry, as the person
+  if (path === '/v1/registry') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const key = optionalKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const call = check(RegistryCall, body.json);
+    if (!call.ok) return error(res, call.error);
+    return reply(res, await o.gateway.registry(by, key.value, call.value));
+  }
+
+  if (path === '/v1/runs') {
+    if (method === 'GET') {
+      const q = check(MyRunPageQuery, query(url));
+      if (!q.ok) return error(res, q.error);
+      return reply(res, await o.gateway.runs(person, q.value.before, q.value.limit));
+    }
+    if (method !== 'POST') return wrongMethod(res, 'GET, POST');
+    const key = idempotencyKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const start = check(StartRequest, body.json);
+    if (!start.ok) return error(res, start.error);
+    return reply(res, await o.gateway.start(by, key.value, start.value));
+  }
+
+  if (path === '/v1/runs/import') {
+    // GW12: one part of an imported run (import/0), as the person's
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const key = idempotencyKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const part = check(ImportPart, body.json);
+    if (!part.ok) return error(res, part.error);
+    return reply(res, await o.gateway.importPart(by, part.value));
+  }
+
+  const m = /^\/v1\/runs\/(?<id>[^/]+)(?:\/(?<what>events|stream|commands|files))?$/.exec(path);
+  const id = m?.groups?.['id'];
+  if (id === undefined) return error(res, fail('not_found', `There is nothing at ${method} ${path}.`).error);
+  const run = check(RunId, decodeURIComponent(id));
+  if (!run.ok) return error(res, run.error);
+  const what = m?.groups?.['what'];
+
+  if (what === 'commands') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const key = idempotencyKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const c = check(RunCommand, body.json);
+    if (!c.ok) return error(res, c.error);
+    return reply(res, await o.gateway.command(by, key.value, run.value, c.value));
+  }
+
+  if (what === undefined && method === 'DELETE') {
+    // GW11: delete an ended run of the person's own
+    const q = check(RunDeleteQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.remove(person, run.value, q.value.branches));
+  }
+  if (method !== 'GET') return wrongMethod(res, what === undefined ? 'GET, DELETE' : 'GET');
+  if (what === undefined) return reply(res, await o.gateway.run(person, run.value));
+  if (what === 'files') {
+    const q = check(RunFilesQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.files(person, run.value, q.value));
+  }
+  if (what === 'events') {
+    const q = check(EventPageQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.events(person, run.value, q.value.after, q.value.limit));
+  }
+  // GW7: the stream, passed through from where the client left off
+  const from = check(StreamFrom, header(req, 'last-event-id') ?? url.searchParams.get('after') ?? '0');
+  if (!from.ok) return error(res, from.error);
+  return passStream(o, res, await openStream(o, person, run.value, from.value));
+}
+
+/** An idempotency key, when the request names one (a Registry query needs none). */
+function optionalKey(req: IncomingMessage): Result<string | undefined> {
+  const named = header(req, IDEMPOTENCY_HEADER);
+  return named === undefined ? ok(undefined) : check(ClientKey, named);
+}
+
+/** A request made with a grant (GW13): only `POST /v1/registry` for a call in `GRANT_CALLS`. */
+async function asGranted(o: ApiOptions, req: IncomingMessage, res: ServerResponse, path: string, method: string, by: Acting): Promise<Answered> {
+  const only = `A grant reaches only the project draft: POST /v1/registry with ${[...GRANT_CALLS].join(' or ')}.`;
+  if (path !== '/v1/registry' || method !== 'POST') return send(res, 403, fail('refused', only).error);
+  const key = optionalKey(req);
+  if (!key.ok) return error(res, key.error);
+  const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+  if (body === ANSWERED) return body;
+  const call = check(RegistryCall, body.json);
+  if (!call.ok) return error(res, call.error);
+  if (!GRANT_CALLS.has(call.value.type)) return send(res, 403, fail('refused', only).error);
+  return reply(res, await o.gateway.registry(by, key.value, call.value));
+}
+
+/** The engine's stream, opened for the run's owner, with the controller that ends it. */
+async function openStream(o: ApiOptions, person: string, runId: string, after: number): Promise<{ ctl: AbortController; up: Result<Response> }> {
+  const ctl = new AbortController();
+  return { ctl, up: await o.gateway.stream(person, runId, after, ctl.signal) };
+}
+
+async function passStream(o: ApiOptions, res: ServerResponse, s: { ctl: AbortController; up: Result<Response> }): Promise<Answered> {
+  if (!s.up.ok) return error(res, s.up.error);
+  const body = s.up.value.body;
+  if (body === null) return error(res, fail('unavailable', 'The engine opened the stream with no body. Try again.').error);
+  o.streams.add(s.ctl);
+  res.on('close', () => {
+    s.ctl.abort();
+  });
+  res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' });
+  try {
+    for await (const chunk of body) {
+      // the client's pace sets the engine's: nothing piles up here
+      if (!res.write(chunk)) await once(res, 'drain', { signal: s.ctl.signal });
+    }
+    res.end();
+  } catch (e) {
+    // the client left, or shutdown ended it: not a fault. Anything else is the link to the engine
+    if (!s.ctl.signal.aborted) o.report('A stream from the engine broke', e);
+    res.destroy();
+  } finally {
+    o.streams.delete(s.ctl);
+  }
+  return ANSWERED;
+}
+
+function idempotencyKey(req: IncomingMessage): Result<string> {
+  const k = header(req, IDEMPOTENCY_HEADER);
+  if (k === undefined) return fail('invalid', `Send an ${IDEMPOTENCY_HEADER} header: a new one for each new request, the same one when you retry.`);
+  return check(ClientKey, k);
+}
+
+function reply<T>(res: ServerResponse, r: Result<T>, refusedStatus?: number): Answered {
+  if (r.ok) return send(res, 200, r.value);
+  return refusedStatus !== undefined && r.error.code === 'refused' ? send(res, refusedStatus, r.error) : error(res, r.error);
+}

@@ -33,11 +33,12 @@ describe('an agent turn', () => {
       { ...turn, item: '- one', needs: [{ capability: 'tracker', optional: false }] },
       ctx(),
     );
-    expect(got?.text).toBe(`Read ${ws.runDir.replace(/\\/g, '/')}/plan.md.`);
+    // run files are named relative to where the agent works, never by an absolute path (W16)
+    expect(got?.text).toBe('Read .work/runs/r1/plan.md.');
     expect(got?.session).toBeUndefined();
     expect(got?.item).toBe('- one');
     expect(got?.needs).toEqual([{ capability: 'tracker', optional: false }]);
-    expect(got?.readDirs).toEqual([p.dir]);
+    expect(got?.readDirs).toEqual([p.dir, p.files]);
     expect(r).toEqual({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's1', tokens: { input: 1, output: 2 }, hashes: { 'out.md': hashOf(join(p.dir, 'out.md')) } });
   });
 

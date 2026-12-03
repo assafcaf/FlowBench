@@ -1,0 +1,204 @@
+/**
+ * What an ACP agent's session updates mean for the engine's live story (`Progress`). Pure: a
+ * `Story` takes each update in order and says what to report. Text is gathered and reported in
+ * whole pieces (when a tool call starts, when the agent switches between thinking and talking, and
+ * when the turn ends), never one event per streamed chunk, so the run log holds sentences, not
+ * tokens (R5). A tool call is reported once, when it ends.
+ */
+import type { Progress } from '@flowbench/contracts';
+
+/** A report the engine records (a permission is asked another way). */
+export type Report = Exclude<Progress, { kind: 'permission' }>;
+
+/** The most text one piece holds; a longer one is cut at the start, saying so (P15). */
+export const TEXT_LIMIT = 64 * 1024;
+
+interface Call {
+  title?: string;
+  kind?: string;
+  detail?: string;
+  tool?: string;
+  paths: string[];
+  ended: boolean;
+}
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.length > 0 ? v : undefined);
+const num = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+/** The text of a content block, when it is text. */
+export function textOf(c: unknown): string {
+  return isObj(c) && c['type'] === 'text' && typeof c['text'] === 'string' ? c['text'] : '';
+}
+
+/** Whether an update belongs to a subagent the agent started (Claude Code's `parentToolUseId`). */
+function nested(u: Obj): boolean {
+  const meta = u['_meta'];
+  const cc = isObj(meta) ? meta['claudeCode'] : undefined;
+  return isObj(cc) && typeof cc['parentToolUseId'] === 'string';
+}
+
+/** What a tool call ran or touched, from its raw input. */
+export function detailOf(raw: unknown): string | undefined {
+  if (!isObj(raw)) return undefined;
+  for (const k of ['command', 'file_path', 'path']) {
+    const v = str(raw[k]);
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
+
+/** Titles an agent sends before it knows a call's input, or for no tool in particular. */
+const PLACEHOLDER = new Set(['Terminal', 'Tool', 'Unknown Tool', 'Task', '']);
+
+/** A tool line's words: the agent's title when it says something; else what it ran or touched; else the tool's name or kind. */
+export function callName(c: { title?: string; kind?: string; detail?: string; tool?: string }): string {
+  const t = c.title?.trim() ?? '';
+  if (!PLACEHOLDER.has(t)) return t;
+  const kind = c.kind !== undefined && c.kind !== 'other' ? c.kind.charAt(0).toUpperCase() + c.kind.slice(1) : 'Tool';
+  if (c.detail !== undefined) return c.kind === 'execute' ? `Ran ${c.detail}` : `${kind} ${c.detail}`;
+  if (c.tool !== undefined) return c.tool;
+  return t || kind;
+}
+
+/** Why a call failed, in its own words: the last lines of its text output, at most 300 characters. */
+function errorOf(content: unknown): string | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const parts: string[] = [];
+  for (const b of content) if (isObj(b) && b['type'] === 'content') parts.push(textOf(b['content']));
+  const lines = parts.join('\n').split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.length > 0);
+  if (lines.length === 0) return undefined;
+  const tail = lines.slice(-3).join('\n');
+  return tail.length > 300 ? `…${tail.slice(-299)}` : tail;
+}
+
+/** The story of one turn, update by update. */
+export class Story {
+  private said = '';
+  private thought = '';
+  /** What the agent said since its last tool call: at the end, its last message. */
+  private sinceTool = '';
+  private readonly calls = new Map<string, Call>();
+
+  /** The reports one session update makes, in order. */
+  take(update: unknown): Report[] {
+    if (!isObj(update)) return [];
+    switch (update['sessionUpdate']) {
+      case 'agent_message_chunk': {
+        const t = textOf(update['content']);
+        if (t === '' || nested(update)) return [];
+        const out = this.flushThought();
+        this.said = bounded(this.said + t);
+        this.sinceTool = bounded(this.sinceTool + t);
+        return out;
+      }
+      case 'agent_thought_chunk': {
+        const t = textOf(update['content']);
+        if (t === '' || nested(update)) return [];
+        const out = this.flushSaid();
+        this.thought = bounded(this.thought + t);
+        return out;
+      }
+      case 'tool_call':
+      case 'tool_call_update':
+        return this.call(update);
+      case 'plan': {
+        const entries = Array.isArray(update['entries']) ? update['entries'] : [];
+        const e = entries.flatMap((x) => (isObj(x) && typeof x['content'] === 'string' && typeof x['status'] === 'string' ? [{ content: x['content'], status: x['status'] }] : []));
+        return [{ kind: 'plan', entries: e }];
+      }
+      case 'usage_update': {
+        const used = num(update['used']);
+        const size = num(update['size']);
+        if (used === undefined && size === undefined) return [];
+        return [{ kind: 'usage', ...(used !== undefined ? { used } : {}), ...(size !== undefined ? { size } : {}) }];
+      }
+      default:
+        return [];
+    }
+  }
+
+  /** What is still gathered, at the end of the turn. */
+  end(): Report[] {
+    return [...this.flushThought(), ...this.flushSaid()];
+  }
+
+  /** The agent's last message: what it said after its last tool call. */
+  last(): string {
+    return this.sinceTool.trim();
+  }
+
+  private call(u: Obj): Report[] {
+    const id = str(u['toolCallId']);
+    if (id === undefined) return [];
+    const c = this.calls.get(id) ?? { paths: [], ended: false };
+    this.calls.set(id, c);
+    const title = str(u['title']);
+    if (title !== undefined) c.title = title;
+    const kind = str(u['kind']);
+    if (kind !== undefined) c.kind = kind;
+    const detail = detailOf(u['rawInput']);
+    if (detail !== undefined) c.detail = detail;
+    const meta = u['_meta'];
+    const cc = isObj(meta) ? meta['claudeCode'] : undefined;
+    const tool = isObj(cc) ? str(cc['toolName']) : undefined;
+    if (tool !== undefined) c.tool = tool;
+    const locations = Array.isArray(u['locations']) ? u['locations'] : [];
+    for (const l of locations) if (isObj(l) && typeof l['path'] === 'string' && !c.paths.includes(l['path'])) c.paths.push(l['path']);
+    const out = nested(u) ? [] : [...this.flushThought(), ...this.flushSaid()];
+    if (!nested(u)) this.sinceTool = '';
+    const status = u['status'];
+    if (c.ended || (status !== 'completed' && status !== 'failed')) return out;
+    // one line per call: a late repeat of its end (a hook's result) is not a second line
+    c.ended = true;
+    if (nested(u)) return out;
+    const ok = status === 'completed';
+    const error = ok ? undefined : (errorOf(u['content']) ?? 'failed');
+    out.push({
+      kind: 'tool',
+      name: callName(c),
+      ok,
+      ...(c.tool !== undefined ? { tool: c.tool } : {}),
+      ...(c.kind !== undefined ? { act: c.kind } : {}),
+      ...(c.paths.length > 0 ? { paths: [...c.paths] } : {}),
+      ...(error !== undefined ? { error } : {}),
+    });
+    return out;
+  }
+
+  private flushSaid(): Report[] {
+    const t = this.said.trim();
+    this.said = '';
+    return t === '' ? [] : [{ kind: 'text', text: t }];
+  }
+
+  private flushThought(): Report[] {
+    const t = this.thought.trim();
+    this.thought = '';
+    return t === '' ? [] : [{ kind: 'text', text: t, thought: true }];
+  }
+}
+
+/** Text kept within TEXT_LIMIT, its end kept. */
+function bounded(t: string): string {
+  return t.length <= TEXT_LIMIT ? t : `…${t.slice(-(TEXT_LIMIT - 1))}`;
+}
+
+/** A turn's tokens as ACP reports them on the prompt's answer (`usage`); undefined when it gives none. */
+export function tokensOf(u: unknown): { input: number; output: number; cacheRead?: number; cacheWrite?: number } | undefined {
+  if (!isObj(u)) return undefined;
+  const input = num(u['inputTokens']);
+  const output = num(u['outputTokens']);
+  if (input === undefined || output === undefined) return undefined;
+  const cacheRead = num(u['cachedReadTokens']);
+  const cacheWrite = num(u['cachedWriteTokens']);
+  return { input, output, ...(cacheRead !== undefined ? { cacheRead } : {}), ...(cacheWrite !== undefined ? { cacheWrite } : {}) };
+}
+
+/** The current value of the session's model option (category "model"), as the agent names it. */
+export function modelOf(options: unknown): string | undefined {
+  if (!Array.isArray(options)) return undefined;
+  for (const o of options) if (isObj(o) && o['category'] === 'model' && typeof o['currentValue'] === 'string' && o['currentValue'] !== '') return o['currentValue'];
+  return undefined;
+}

@@ -49,6 +49,11 @@ const Brief = z.strictObject({
   checks: z.array(z.strictObject({ name: z.string().min(1), script: z.string().min(1), args: z.array(text) })),
   /** `secret`: the workflow lets a secret value reach the prompt here (finding F22); any other param must be plain. */
   params: z.array(z.strictObject({ name: z.string().min(1), optional: z.boolean().optional(), secret: z.boolean().optional() })),
+  /**
+   * Where the agent writes a question for the person (decision E3, 2026-12-02). The agent asks only
+   * by writing this file: the engine never reads its reply for a "?". A step without one never asks.
+   */
+  question: z.string().min(1).optional(),
 });
 
 const Agent = z.strictObject({
@@ -56,6 +61,7 @@ const Agent = z.strictObject({
   kind: z.literal('agent'),
   agent: z.string().min(1),
   me: z.string().min(1),
+  /** Whether the step may ask the person; it asks only through `brief.question`, which it then must name. */
   canAsk: z.boolean(),
   worktree: z.boolean(),
   commit: z.boolean(),
@@ -64,6 +70,12 @@ const Agent = z.strictObject({
   startedBy: id.optional(),
   talksTo: z.array(id),
   needs: z.array(z.strictObject({ capability: z.string().min(1), optional: z.boolean() })).optional(),
+  /**
+   * Its message connections (ADR-0019): when its turn wrote `file` anew, the engine delivers it to
+   * `to` (an agent step of the same workflow) if that step is working then; else it is dropped. A
+   * message never starts a step.
+   */
+  sends: z.array(z.strictObject({ to: id, file: z.string().min(1) })).optional(),
 });
 
 const Script = z.strictObject({
@@ -189,6 +201,10 @@ export function checkRunPlan(input: unknown, root: string): Result<RunPlanContra
       }
       if (s.kind === 'workflow' && !(s.workflow in plan.workflows)) problems.push(`${where} runs the workflow ${s.workflow}, which is not in the plan`);
       if (s.kind === 'agent' && s.startedBy !== undefined) step(s.startedBy, `${where} startedBy`);
+      for (const m of s.kind === 'agent' ? (s.sends ?? []) : []) {
+        const to = wf.steps[m.to];
+        if (to?.kind !== 'agent' || to.items !== undefined || m.to === sKey) problems.push(`${where} sends a message to ${m.to}, which is not another agent step of its workflow run once`);
+      }
     }
   }
   problems.push(...nesting(plan, root));
@@ -273,6 +289,11 @@ function placeholders(plan: RunPlanContract): string[] {
         const base = ['run', 'attempt', ...copy, ...(st.items ? ['item'] : [])];
         field(st.brief.text, 'brief', ['run', 'attempt', 'param', ...copy, ...perItem], true);
         for (const o of st.brief.outputs) field(o, 'output', base);
+        if (st.brief.question !== undefined) field(st.brief.question, 'question file', base);
+        for (const m of st.sends ?? []) field(m.file, `message to ${m.to}`, base);
+        // asking is declared once: a step that may ask names its question file, and only such a step has one
+        if (st.canAsk !== (st.brief.question !== undefined)) problems.push(st.canAsk ? `${where} may ask the person, but names no question file to ask through` : `${where} names a question file, but may not ask the person`);
+        if (st.brief.question !== undefined && st.brief.outputs.includes(st.brief.question)) problems.push(`${where} names ${st.brief.question} as both an output and its question file`);
         for (const c of st.brief.checks) for (const a of c.args) field(a, `check ${c.name}`, base);
         if (st.items) field(st.items.list, 'item list', ['run', ...copy]);
         // a brief run per item names its item, or the agent could not tell which one is its own

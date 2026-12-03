@@ -23,15 +23,21 @@ Each file here records one decision: its context, what was decided, what follows
 | [0013-the-registry-keeps-projects-drafts-and-versions.md](0013-the-registry-keeps-projects-drafts-and-versions.md) | The Registry keeps projects, one shared draft each, and frozen versions, in its own database; two writers meet by optimistic concurrency | Accepted |
 | [0014-the-compiler-is-a-stateless-service.md](0014-the-compiler-is-a-stateless-service.md) | The Compiler is a stateless service with a versioned contract, and dressing is a plan of effects | Accepted |
 | [0015-the-library-keeps-shared-entities-projects-keep-copies.md](0015-the-library-keeps-shared-entities-projects-keep-copies.md) | The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses | Accepted |
+| [0016-an-agent-asks-only-through-a-declared-question-file.md](0016-an-agent-asks-only-through-a-declared-question-file.md) | An agent asks the person only through a declared question file | Accepted |
+| [0017-abandon-restart-and-continue-are-engine-commands.md](0017-abandon-restart-and-continue-are-engine-commands.md) | Abandon, Restart and Continue are engine commands, and every command takes an idempotency key | Accepted |
+| [0018-join-first-cancels-what-began.md](0018-join-first-cancels-what-began.md) | `join: first` cancels what began, and a turn or script that may have half-run is never redone on its own | Accepted |
+| [0019-messages-between-agents-go-through-the-engine.md](0019-messages-between-agents-go-through-the-engine.md) | Messages between agents go through the engine | Accepted |
+| [0020-the-engine-process-is-plain-node-http.md](0020-the-engine-process-is-plain-node-http.md) | The engine process serves plain `node:http`, holds its runs under leases, and owns one data folder | Proposed |
+| [0021-one-writer-per-run-by-fenced-leases.md](0021-one-writer-per-run-by-fenced-leases.md) | One writer per run, by fenced leases checked in the append's own transaction | Proposed |
+| [0022-run-files-live-in-a-platform-workspace.md](0022-run-files-live-in-a-platform-workspace.md) | A run works in a folder the engine owns, never in the person's checkout | Proposed |
+| [0023-secrets-are-files-read-on-use.md](0023-secrets-are-files-read-on-use.md) | Secrets are files the engine reads on use, and their values never reach the log | Proposed |
+| [0024-the-engine-answers-only-the-gateway.md](0024-the-engine-answers-only-the-gateway.md) | The engine answers only the Gateway, which signs people in and fills who acts | Proposed |
+| [0025-workers-speak-a-versioned-message-contract.md](0025-workers-speak-a-versioned-message-contract.md) | Workers speak `worker/1`, a versioned message contract any channel can carry | Proposed |
+| [0026-agents-are-configured-acp-programs.md](0026-agents-are-configured-acp-programs.md) | The engine reaches every agent through ACP, as a program named in configuration | Proposed |
 
 ## Decisions to write next
 
 The independent design review (PR #85, gap G7) found decisions the code already makes that have no ADR yet. Each one is written by the piece that owns it:
 
-- How the engine reads that an agent asks the person (assumption E3).
-- Where a run's files live, and how a nested workflow's item reaches its agent.
-- Abandon, Restart and Continue: what each does to a run and its log.
-- Messages to an agent while it works.
-- The worker contract: what a worker may do, and how it answers.
+- How a nested workflow's item reaches its agent. (Where a run's files live: ADR-0022. The worker contract: ADR-0025.)
 - Identity: run, step, copy and attempt ids.
-- What `join: first` does to the work still running.

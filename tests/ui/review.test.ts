@@ -8,10 +8,10 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { RUN_LIMIT_MS } from './support/app.js';
-import { STACK, skipReason, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
+import { skipReason, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
 
 const ANSWER = 'The gate sent the note back twice; its last feedback asked for the moon.';
-const skip = skipReason({ real: false }) ?? (STACK === 'legacy' ? 'Review reads the engine log through the Gateway: the services stack only' : undefined);
+const skip = skipReason({ real: false });
 const s = useSuite('review', {
   repos: { notes: { 'README.md': '# Notes\n' } },
   mock: {
@@ -20,7 +20,7 @@ const s = useSuite('review', {
   },
 });
 
-describe.skipIf(skip !== undefined)(`review a run on ${STACK}`, () => {
+describe.skipIf(skip !== undefined)('review a run', () => {
   it('a finished run: ran as written, the loop worth a look, the steps; Show; Talk it through', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(WORKFLOWS, 'mini.json'));

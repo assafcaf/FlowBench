@@ -14,6 +14,7 @@ import {
   EventPage,
   GATEWAY_CONTRACT,
   IDEMPOTENCY_HEADER,
+  ImportAnswer,
   Me,
   MyRun,
   MyRunPage,
@@ -25,6 +26,7 @@ import {
   fail,
   ok,
   type EngineEvent,
+  type ImportPart,
   type RegistryRequestType,
   type RegistryAnswer,
   type Result,
@@ -87,6 +89,15 @@ export class GatewayClient {
   /** One command to a run (answer, retry, message, stop, resume, abandon). */
   command(runId: string, key: string, type: RunCommandType, body: Record<string, unknown>): Promise<Result<CommandAnswer>> {
     return this.call('POST', `/v1/runs/${encodeURIComponent(runId)}/commands`, CommandAnswer, { type, body }, key);
+  }
+
+  /**
+   * PROPOSED (docs/cutover-spec.md §6, CONV7): one part of an old run's imported log. The Gateway
+   * has no such route yet; until it does, it answers `not_found` and the caller says the import is
+   * not served. The key is the part's own (`import:<runId>:<from>`), so a part sent again is one.
+   */
+  importRun(part: ImportPart): Promise<Result<ImportAnswer>> {
+    return this.call('POST', '/v1/runs/import', ImportAnswer, part, `import:${part.runId}:${String(part.from)}`);
   }
 
   /** The run's events after `after`, each proven as a log line (R4). */

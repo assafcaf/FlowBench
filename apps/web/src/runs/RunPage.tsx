@@ -212,8 +212,10 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       void loadView(rid);
     }
   };
-  const primary =
-    run.state === 'running' ? (
+  // an imported run of the old engine is read only (docs/cutover-spec.md §6, CONV5): no action but copying its id
+  const primary = run.imported
+    ? null
+    : run.state === 'running' ? (
       <Button kind="primary" disabled={busy} title="Keeps the work; you can resume it" onClick={() => void act(() => stopRun(rid), 'The run did not stop.')}>
         <Icon name="stop" size={14} /> Stop
       </Button>
@@ -227,10 +229,14 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       label="More for this run"
       items={[
         { label: 'Copy run id', run: () => copyText(run.runId, () => toast(`Copied ${run.runId}`)) },
-        ...(newer ? [{ label: `Continue on v${newer.n}…`, run: () => setHist('update') }] : []),
-        { label: 'Restart from scratch…', run: () => setHist('restart') },
-        ...(isFinished(run.state) ? [] : [{ label: 'Abandon…', danger: true, run: () => setAbandon({}) }]),
-        { label: 'Delete…', danger: true, run: () => setHist('delete') },
+        ...(run.imported
+          ? []
+          : [
+              ...(newer ? [{ label: `Continue on v${newer.n}…`, run: () => setHist('update') }] : []),
+              { label: 'Restart from scratch…', run: () => setHist('restart') },
+              ...(isFinished(run.state) ? [] : [{ label: 'Abandon…', danger: true, run: () => setAbandon({}) }]),
+              { label: 'Delete…', danger: true, run: () => setHist('delete') },
+            ]),
       ]}
     />
   );

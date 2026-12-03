@@ -14,7 +14,7 @@
 import { z } from 'zod';
 import { Person } from './gateway-api.js';
 
-export const ASSISTANT_CONTRACT = 'assistant-api/1.1';
+export const ASSISTANT_CONTRACT = 'assistant-api/1.2';
 export const ASSISTANT_SERVICE = 'assistant-api';
 
 /** The header the Gateway names the acting person in. The Assistant trusts it only with the service token. */
@@ -228,7 +228,8 @@ export const AssistantEvent = z.discriminatedUnion('type', [
   z.strictObject({ ...head, type: z.literal('answered'), question: QuestionId, option: z.string().min(1).max(ASSISTANT_LIMITS.idChars).nullable(), by: AnsweredBy }),
   /** A note from the service or the agent (a session that could not go on, a bound reached). */
   z.strictObject({ ...head, type: z.literal('notice'), text: short }),
-  z.strictObject({ ...head, type: z.literal('turn.ended'), outcome: TurnOutcome, stopReason: short.optional(), error: short.optional(), tokens: Tokens.optional(), model: short.optional() }),
+  /** 1.2: `agent`, the agent's own name for itself (ACP `agentInfo`), when it gave one. */
+  z.strictObject({ ...head, type: z.literal('turn.ended'), outcome: TurnOutcome, stopReason: short.optional(), error: short.optional(), tokens: Tokens.optional(), model: short.optional(), agent: short.optional() }),
 ]);
 export type AssistantEvent = z.infer<typeof AssistantEvent>;
 export type AssistantEventType = AssistantEvent['type'];

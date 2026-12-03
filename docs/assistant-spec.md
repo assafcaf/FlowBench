@@ -1,4 +1,4 @@
-# The Assistant service (`packages/assistant`, `assistant-api/1.1`)
+# The Assistant service (`packages/assistant`, `assistant-api/1.2`)
 
 The Assistant is where a person talks with an agent: the editor's Assistant, Ask on a run, a run's review. Each of these is a **conversation** with any ACP agent, kept in the Assistant's own database, one turn at a time. People reach it only through the Gateway (ADR-0027). What a conversation gets (its instructions, its tool servers) is configuration, never code (ADR-0029).
 
@@ -6,7 +6,7 @@ The Assistant is where a person talks with an agent: the editor's Assistant, Ask
 
 | In | From | Proven by |
 |---|---|---|
-| Requests under `/v1/...` | The Gateway only: service token (`Authorization: Bearer`), `flowbench-contract: assistant-api/1.1` (a 1.0 client is still served), the person in `flowbench-person` (ADR-0028) | `assistant-api.ts` schemas; `http.ts` |
+| Requests under `/v1/...` | The Gateway only: service token (`Authorization: Bearer`), `flowbench-contract: assistant-api/1.2` (a 1.0 client is still served), the person in `flowbench-person` (ADR-0028) | `assistant-api.ts` schemas; `http.ts` |
 | A turn's grant | The Gateway, in `flowbench-grant` on `POST …/turns` (1–4096 printable characters, AA9) | `http.ts` |
 | The agent's updates, questions and end | The agent over ACP (stdio), through the `TurnRunner` port | `acp.ts` (`Translator`) |
 | Configuration | `FLOWBENCH_ASSISTANT_*` (§4) | `config.ts` |
@@ -43,7 +43,7 @@ The Assistant is where a person talks with an agent: the editor's Assistant, Ask
 3. The profile's tool servers are bound: `{param:ref|person|conversation|grantFile|modeFile}` filled from the conversation. A param it lacks fails the turn naming it. A profile with a `gate` writes the turn's mode (`ask` or `edit`, from the message) to `modes/<turn>`; `turn.started` says the mode.
 4. The runner resumes the conversation's ACP session, else loads it (its replay is not reported), else starts a new one and says so. A new session with `via: prompt` is told the instructions first.
 5. Updates become events: words in whole pieces (live as `delta` frames meanwhile), each tool call once running and once ended (a bound server's call names its server, tool and the start of its answer), plans, notices. A permission the agent asks goes through the profile's policy (AS14–AS16) and, when the person must decide, is a `question`, answered by the person, their deadline, Stop or the turn's end.
-6. The turn ends `done`, `failed` (with the reason), `stopped` or `interrupted`. The grant and the mode file are removed and the conversation is `idle` again.
+6. The turn ends `done`, `failed` (with the reason), `stopped` or `interrupted`; `turn.ended` carries what the agent reports of it: tokens, model, and (1.2) the agent's own name for itself. The grant and the mode file are removed and the conversation is `idle` again.
 
 ## 4. Configuration
 
@@ -101,7 +101,7 @@ The Gateway (`packages/gateway/src/assistant.ts`) serves `/v1/assistant/...` to 
 | # | Rule | Tests | Why not tested |
 |---|---|---|---|
 | GWA1 | The person is the one the Gateway signed in, never one the client names; the request goes on with the service token, the contract and the client's idempotency key. | `packages/gateway/test/assistant.test.ts` › acts as the signed-in person: their conversations only, their turns, their stream | — |
-| GWA2 | Every answer is proven against `assistant-api/1.1` before it is passed on; a broken answer, or an Assistant that does not answer, is `unavailable` naming it; a stream is passed through at the client's pace. | `packages/gateway/test/assistant.test.ts` › proves what it passes on, and names what it cannot reach; `packages/gateway/test/assistant-link.test.ts` › refuses answers the contract does not allow, and passes a proven refusal on; `packages/gateway/test/assistant-link.test.ts` › a stream that breaks is reported and ended | — |
+| GWA2 | Every answer is proven against `assistant-api/1.2` before it is passed on; a broken answer, or an Assistant that does not answer, is `unavailable` naming it; a stream is passed through at the client's pace. | `packages/gateway/test/assistant.test.ts` › proves what it passes on, and names what it cannot reach; `packages/gateway/test/assistant-link.test.ts` › refuses answers the contract does not allow, and passes a proven refusal on; `packages/gateway/test/assistant-link.test.ts` › a stream that breaks is reported and ended | — |
 | GWA3 | A 401 from the Assistant is the Gateway's setup (`unavailable`), not the person's fault. A Gateway with no Assistant answers 404 saying so. The Assistant's readiness is one of the Gateway's. | `packages/gateway/test/assistant.test.ts` › fault; `packages/gateway/test/assistant.test.ts` › a Gateway with no Assistant says so | — |
 | GWA5 | `GET` and `DELETE /v1/assistant/read-grants` pass on as the signed-in person; the answer is proven as `ReadGrants`. | `packages/gateway/test/assistant.test.ts` › proves what it passes on, and names what it cannot reach | — |
 | GWA4 | Each new turn carries a grant the Gateway mints for the signed-in person (GW13): one hour, kept only as a digest, reaching only `draft.get` and `draft.save` at `POST /v1/registry`. A grant header the client sends is never passed on. | `packages/gateway/test/assistant.test.ts` › gives each turn a grant of the person | — |

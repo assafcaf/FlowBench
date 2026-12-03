@@ -11,6 +11,7 @@ import { Markdown } from '../ui/Markdown';
 import { assistantStatus } from './client';
 import { attachmentLabel, MAX_FILES, pastedName, readAttachment, type Attachment } from './attach';
 import { chatStore, toolSummary, useChat, type Ask, type ChatMessage } from './chat';
+import { tokenCount } from './fold';
 import { Icon } from '../ui/Icon';
 import { PermissionButtons } from '../ui/PermissionPrompt';
 import './claude.css';
@@ -125,12 +126,22 @@ function Message({ m }: { m: ChatMessage }) {
       ))}
       {m.asks?.map((a) => <PermissionAsk key={a.id} p={a} />)}
       {m.error ? <p className="x-err">{m.error}</p> : null}
-      {!m.running && m.changed ? (
+      {!m.running && (m.changed || m.tokens) ? (
         <p className="x-foot">
-          Changed the draft ·{' '}
-          <button type="button" className="fb-link" onClick={() => editor().getState().undo()}>
-            Undo
-          </button>
+          {m.changed ? (
+            <>
+              Changed the draft ·{' '}
+              <button type="button" className="fb-link" onClick={() => editor().getState().undo()}>
+                Undo
+              </button>
+            </>
+          ) : null}
+          {m.tokens ? (
+            <span title={`What this answer used, as the agent reports it: ${String(m.tokens.input)} tokens in, ${String(m.tokens.output)} out${m.model ? ` (${m.model})` : ''}`}>
+              {m.changed ? ' · ' : ''}
+              {tokenCount(m.tokens.input + m.tokens.output)} tokens
+            </span>
+          ) : null}
         </p>
       ) : null}
     </div>
@@ -171,6 +182,8 @@ export function ClaudePanel() {
     setFileNote(notes.length ? notes.join(' ') : null);
   };
   const messages = useChat((s) => s.messages);
+  /** The agent that answered last, by its own name. */
+  const agent = [...messages].reverse().find((m) => m.agent !== undefined)?.agent;
   const running = useChat((s) => s.running);
   const [text, setText] = useState('');
   const list = useRef<HTMLDivElement>(null);
@@ -223,8 +236,8 @@ export function ClaudePanel() {
       }}
     >
       <header>
-        <h2>
-          <Icon name="assistant" /> Assistant
+        <h2 title={agent ? `The Assistant runs ${agent}` : undefined}>
+          <Icon name="assistant" /> Assistant{agent ? <span className="x-who"> · {agent}</span> : null}
         </h2>
         <a className="fb-btn is-quiet is-small" href="#/settings" title="Assistant settings: which coding agent and model it runs" aria-label="Assistant settings">
           <Icon name="settings" />

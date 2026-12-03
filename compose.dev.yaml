@@ -36,7 +36,8 @@ services:
     develop: { watch: *dev-watch }
 
   assistant:
-    command: ["node", "node_modules/tsx/dist/cli.mjs", "watch", "--clear-screen=false", "packages/assistant/src/main.ts"]
+    # the editor's instructions first, as compose.yaml does
+    command: ["sh", "-c", "node --import tsx packages/stack/src/editor-main.ts /data/assistant/editor.md /repos && exec node node_modules/tsx/dist/cli.mjs watch --clear-screen=false packages/assistant/src/main.ts"]
     develop: { watch: *dev-watch }
 
   gateway:

@@ -1,20 +1,16 @@
 /**
- * One turn of the panel as an Agent Client Protocol client. The local server starts the chosen
- * agent (agents.ts) over stdio, initializes it, opens or resumes a session with the flowbench
- * tools as an MCP server, sends the person's message, and maps the agent's updates to panel
- * events. Nothing here is specific to one agent.
+ * One turn as an Agent Client Protocol client (Find's agent ask, find.ts). The local server starts
+ * the chosen agent (agents.ts) over stdio, initializes it, opens or resumes a session, sends the
+ * message, and maps the agent's updates to events. Nothing here is specific to one agent. The
+ * editor's Assistant runs on the Assistant service (packages/assistant), not here.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
-import { fileURLToPath } from 'node:url';
-import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type ContentBlock, type InitializeResponse, type McpServer, type NewSessionRequest, type NewSessionResponse, type SessionConfigOption, type SessionNotification, type Stream, type ToolCallUpdate } from '@agentclientprotocol/sdk';
+import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type ContentBlock, type InitializeResponse, type NewSessionRequest, type NewSessionResponse, type SessionConfigOption, type SessionNotification, type Stream, type ToolCallUpdate } from '@agentclientprotocol/sdk';
 import type { AgentLaunch, AgentSpec } from './agents.js';
 import type { StudioEvent } from './events.js';
-import { folderOf, readGuard } from './paths.js';
 import type { Tokens } from '@flowbench/schema';
-
-export const BRIDGE = fileURLToPath(new URL('../bin/mcp-bridge.mjs', import.meta.url));
 
 /** What a session was opened with; a stored session resumes only when all of it matches. */
 export interface SessionKey {
@@ -43,24 +39,12 @@ export interface AcpTurn {
   resume?: { sessionId: string; key: SessionKey };
   /** Sent instead of `prompt` when the session could not be resumed and a new one was opened (it lacks the context `prompt` assumes). */
   freshPrompt?: ContentBlock[];
-  /** Where the flowbench tools are served for this turn; absent = no MCP servers. */
-  mcpUrl?: string;
-  /** More MCP servers for this session (a run step's needs, runs/needs.ts), made once the agent said what it takes; a throw ends the turn with that message. */
-  extraServers?: (init: InitializeResponse) => McpServer[];
   /** Added to the agent process's environment (a run: `agent.runEnv`). */
   env?: Record<string, string>;
   /** Replaces `agent.launch()` (a run's step: `agent.step(...)`); null = it is not installed. */
   launch?: AgentLaunch | null;
   /** Replaces `agent.sessionMeta(...)` for session/new and session/resume (a run: `agent.runMeta()`). */
   sessionMeta?: Record<string, unknown>;
-  /** panel (default): flowbench tools and reads inside readDirs are answered here, the rest asks.
-   *  ask: every permission request asks, with the tool's command or path as `detail`.
-   *  reads: reads inside readDirs are answered here; the rest asks, with `detail` (a talk beside a run). */
-  permissions?: 'panel' | 'ask' | 'reads';
-  /** The panel: reads outside readDirs are asked in the panel (Allow once, Always allow the
-   *  folder, Deny) instead of refused. `allowed` = folders the person always allowed (read each
-   *  time), `files` = files the person named in the message (open without asking). */
-  readAsk?: { allowed: () => string[]; files: string[]; remember: (dir: string) => void };
   emit: (e: StudioEvent) => void;
   /** Unique per turn; prefixes permission ids. */
   turnId?: string;
@@ -120,7 +104,7 @@ function pathsOf(t: ToolCallUpdate): string[] {
   return [...new Set(out)];
 }
 
-/** The `permission` event, with the tool's command or path verbatim when permissions are 'ask'. */
+/** The `permission` event, with the tool's command or path verbatim. */
 export type PermissionEvent = Extract<StudioEvent, { type: 'permission' }> & { detail?: string };
 
 /** What a tool call would run or touch, from its raw input (command, file_path or path). */
@@ -152,17 +136,6 @@ export function toolTitle(kind?: string, detail?: string): string {
   return detail ? `${k} ${detail}` : k;
 }
 
-/**
- * A call of the flowbench MCP tools (by tool name: `mcp__flowbench__…`, or a title naming the
- * flowbench MCP server), never a call that merely mentions "flowbench": reading
- * `.flowbench/jobs/…` or running `.flowbench/bin/fb.sh` is ordinary work, shown and asked like any.
- */
-export const isFlowbench = (t: ToolCallUpdate): boolean => {
-  const tool = (t._meta as { claudeCode?: { toolName?: unknown } } | undefined)?.claudeCode?.toolName;
-  const name = (t as { name?: string }).name;
-  return [tool, name, t.title].some((x) => typeof x === 'string' && (/^mcp__flowbench__/.test(x) || /\(flowbench MCP Server\)$/i.test(x)));
-};
-
 export function friendlyError(e: unknown, agent: AgentSpec): string {
   const err = e as { code?: number; message?: string; data?: unknown };
   const msg = String(err?.message ?? e);
@@ -180,12 +153,6 @@ async function initialize(agent: ClientContext): Promise<InitializeResponse> {
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
     clientInfo: { name: 'flowbench-editor', version: '0.2.0' },
   });
-}
-
-/** The flowbench tools as the agent can take them: HTTP if it can, else the stdio bridge. */
-export function mcpServerFor(init: InitializeResponse, url: string): McpServer {
-  if (init.agentCapabilities?.mcpCapabilities?.http) return { type: 'http', name: 'flowbench', url, headers: [] };
-  return { name: 'flowbench', command: process.execPath, args: [BRIDGE, url], env: [] };
 }
 
 /** The input of an Agent (Task) tool call: it has a prompt and a subagent type or a description. */
@@ -241,17 +208,6 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     emit({ type: 'done', ok: false, error: `${t.agent.name} is not installed on this machine. Install it with: ${t.agent.install}` });
     return;
   }
-  const guardNow = () => readGuard([...t.readDirs, ...(t.readAsk?.allowed() ?? [])], t.cwd, t.readAsk?.files ?? []);
-  /** Folders allowed once in this turn (Allow once covers the rest of the turn's reads there). */
-  const onceDirs: string[] = [];
-  let readQueue: Promise<void> = Promise.resolve();
-  const readTurnstile = (): Promise<() => void> => {
-    let done!: () => void;
-    const mine = new Promise<void>((r) => (done = r));
-    const before = readQueue;
-    readQueue = readQueue.then(() => mine);
-    return before.then(() => done);
-  };
   let sessionId: string | undefined;
   let replaying = false;
   let permN = 0;
@@ -305,7 +261,6 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
         case 'tool_call':
         case 'tool_call_update': {
           const c = u as unknown as ToolCallUpdate;
-          if (isFlowbench(c)) break; // the flowbench tools report themselves, with their checks
           const seen = toolLines.get(c.toolCallId) ?? {};
           if (c.title) seen.title = c.title;
           if (c.kind) seen.kind = c.kind;
@@ -343,47 +298,9 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
     })
     .onRequest(methods.client.session.requestPermission, async ({ params }) => {
       const call = params.toolCall;
-      const allow = params.options.find((o) => o.kind === 'allow_once') ?? params.options.find((o) => o.kind.startsWith('allow'));
-      const reject = params.options.find((o) => o.kind === 'reject_once') ?? params.options.find((o) => o.kind.startsWith('reject'));
-      const panel = t.permissions === undefined || t.permissions === 'panel';
-      const reads = panel || t.permissions === 'reads';
-      // The flowbench tools only touch the open workflow (and Undo takes them back).
-      if (panel && isFlowbench(call) && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
-      // Reads: inside the open folders only.
-      if (reads && (call.kind === 'read' || call.kind === 'search') && reject) {
-        const paths = pathsOf(call);
-        // One read question at a time (the panel shows one per answer): a second read waits for the
-        // first answer, which may already open its folder.
-        const release = await readTurnstile();
-        try {
-          const open = readGuard([...guardNow().dirs, ...onceDirs], t.cwd, t.readAsk?.files ?? []);
-          const outside = paths.filter((p) => open.check('Read', { file_path: p }).behavior !== 'allow');
-          const ok = paths.length > 0 && outside.length === 0;
-          if (ok && allow) return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
-          if (!ok && t.readAsk && allow && outside.length) {
-            // Outside the open folders: the person decides, once or for good, for the folder it is in.
-            const dir = folderOf(outside[0]!);
-            const id = `${t.turnId ?? 't'}-${++permN}`;
-            const shown = outside.length === 1 ? outside[0]! : outside.join(', ');
-            emit({ type: 'permission', id, title: `read ${shown}`, kind: 'read', detail: shown, folder: dir, options: [{ optionId: 'once', name: 'Allow this time', kind: 'allow_once' }, { optionId: 'always', name: 'Always allow this folder', kind: 'allow_always' }, { optionId: 'deny', name: 'Deny', kind: 'reject_once' }] });
-            const choice = await t.askPermission(id);
-            emit({ type: 'permission-done', id, ...(choice ? { optionId: choice } : {}) });
-            if (choice === 'always') for (const p of outside) t.readAsk.remember(folderOf(p));
-            if (choice === 'once') for (const p of outside) onceDirs.push(folderOf(p));
-            if (choice === 'once' || choice === 'always') return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
-            return reject ? { outcome: { outcome: 'selected' as const, optionId: reject.optionId } } : { outcome: { outcome: 'cancelled' as const } };
-          }
-          if (!ok) {
-            emit({ type: 'notice', text: `Refused a read outside the open folders${paths.length ? `: ${paths.join(', ')}` : ''}.` });
-            return { outcome: { outcome: 'selected' as const, optionId: reject.optionId } };
-          }
-        } finally {
-          release();
-        }
-      }
-      // Anything else: the person decides in the panel.
+      // The person decides, with what the tool would run or touch.
       const id = `${t.turnId ?? 't'}-${++permN}`;
-      const detail = panel ? undefined : detailOf(call);
+      const detail = detailOf(call);
       const ev: PermissionEvent = { type: 'permission', id, title: call.title ?? 'A tool', ...(call.kind ? { kind: call.kind } : {}), options: params.options.map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind })), ...(detail ? { detail } : {}) };
       emit(ev);
       const choice = await t.askPermission(id);
@@ -426,13 +343,12 @@ export async function runAcpTurn(t: AcpTurn): Promise<void> {
   try {
     const init = await race(initialize(agentCx));
     const caps = init.agentCapabilities ?? {};
-    const mcpServers = [...(t.mcpUrl ? [mcpServerFor(init, t.mcpUrl)] : []), ...(t.extraServers?.(init) ?? [])];
-    const meta = t.sessionMeta ?? t.agent.sessionMeta?.({ readDirs: t.readDirs, ...(t.readAsk ? { read: true } : {}) });
+    const meta = t.sessionMeta ?? t.agent.sessionMeta?.({ readDirs: t.readDirs });
     const extraDirs = t.readDirs.filter((d) => d !== t.cwd);
     // no instructions (a run's agent step): the session gets nothing of ours
     const systemPrompt = t.instructions && caps.sessionCapabilities?.systemPrompt ? { mode: 'append', content: [{ type: 'text' as const, text: t.instructions }] } : undefined;
     const key: SessionKey = { agent: t.agent.id, ...(t.model ? { model: t.model } : {}), cwd: t.cwd, instructions: hashOf(t.instructions + '\n' + t.readDirs.join('\n')) };
-    const base = { cwd: t.cwd, mcpServers, ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}), ...(systemPrompt ? { systemPrompt } : {}), ...(meta ? { _meta: meta } : {}) };
+    const base = { cwd: t.cwd, mcpServers: [], ...(extraDirs.length ? { additionalDirectories: extraDirs } : {}), ...(systemPrompt ? { systemPrompt } : {}), ...(meta ? { _meta: meta } : {}) };
 
     let configOptions: SessionConfigOption[] | null | undefined;
     let resumed = false;

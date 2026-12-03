@@ -2,7 +2,7 @@
 export { claudeMiddleware, BASE, STUDIO_VERSION, type HandlerOptions } from './http.js';
 export { readGuard, readDirsFrom, realPath, inside, READ_TOOLS, type ReadGuard, type Decision } from './paths.js';
 export type { StudioEvent, PermissionOptionView } from './events.js';
-export { runAcpTurn, probeAgent, modelOption, mcpServerFor, sameKey, hashOf, friendlyError, detailOf, toolTitle, BRIDGE, type AcpTurn, type SessionKey, type PermissionEvent } from './acp.js';
+export { runAcpTurn, probeAgent, modelOption, sameKey, hashOf, friendlyError, detailOf, toolTitle, type AcpTurn, type SessionKey, type PermissionEvent } from './acp.js';
 export { AGENTS, agentOf, agentStatus, onPath, type AgentId, type AgentSpec, type AgentStatus, type AgentLaunch } from './agents.js';
 export { configStore, DEFAULT_CONFIG, MAX_RECENT, type PanelConfig, type ConfigStore } from './config.js';
 export type { LaunchStage, StageState, LaunchStep, LaunchPlan, RunEvent } from './runs/types.js';

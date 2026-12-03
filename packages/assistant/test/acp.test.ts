@@ -178,6 +178,7 @@ describe('acpTurns', () => {
   it('starts the agent in the conversation\'s folder and tells a new session the instructions first', async () => {
     const f = fakeAgent({
       model: 'opus',
+      info: { name: 'claude-agent-acp', title: 'Claude Code', version: '1' },
       usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15, cachedReadTokens: 3 },
       prompt: async ({ sessionId, client }) => {
         await update(client, sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Done.' } });
@@ -186,7 +187,7 @@ describe('acpTurns', () => {
     });
     const c = call({ instructions: { text: 'You help with workflows.', via: 'prompt' }, servers: [{ type: 'stdio', name: 'fb', command: 'fb-mcp', args: [], env: {} }] });
     const end = await run(f, c);
-    expect(end).toEqual({ stopReason: 'end_turn', tokens: { input: 10, output: 5, cacheRead: 3 }, model: 'opus' });
+    expect(end).toEqual({ stopReason: 'end_turn', tokens: { input: 10, output: 5, cacheRead: 3 }, model: 'opus', agent: 'Claude Code' });
     expect(f.log.launches).toEqual([
       { command: 'agent-/data/conversations/c1', args: ['--in', '/data/conversations/c1', '--say', ''], cwd: '/data/conversations/c1', env: { PATH: '/bin', WORK: '/data/conversations/c1/w', TOLD: '' } },
     ]);

@@ -1,5 +1,5 @@
 /**
- * A person's client of the Assistant (`assistant-api/1.1`, docs/assistant-spec.md), reached through
+ * A person's client of the Assistant (`assistant-api/1.2`, docs/assistant-spec.md), reached through
  * the Gateway under `/v1/assistant` (ADR-0027): the web app through its door, the CLI and MCP with
  * their own session. Every answer is proven against the contract before it is used (R4).
  *

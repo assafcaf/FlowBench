@@ -18,6 +18,8 @@ const ENTRY = readFileSync(fileURLToPath(new URL('../../kit/files/payload/flowbe
 const KIT = readFileSync(RUN_KIT_SH, 'utf8');
 const never = new AbortController().signal;
 const env = scriptEnv(process.env);
+/** A path as the kit gives it to bash: `/` separators on Windows too (FLOWBENCH_ROOT). */
+const bashPath = (p: string): string => p.replaceAll('\\', '/');
 
 /**
  * A scripts-only workflow's script, as authors write them for the harness contract: it takes only
@@ -118,8 +120,8 @@ describe('the run kit (ADR-0034)', () => {
     const co = place.checkout;
     expect(fb(ws, co, ['config', 'quoted'])).toMatchObject({ code: 0, out: 'a b\n' });
     expect(fb(ws, co, ['config', 'nope'])).toMatchObject({ code: 2, err: expect.stringContaining('"nope" is not set in .flowbench/config.env') as string });
-    expect(fb(ws, co, ['path', 'run-1', 'spec.md'])).toMatchObject({ code: 0, out: `${co}/.work/runs/run-1/spec.md\n` });
-    expect(fb(ws, co, ['path', 'run-1', '.work/runs/run-1/spec.md']).out).toBe(`${co}/.work/runs/run-1/spec.md\n`);
+    expect(fb(ws, co, ['path', 'run-1', 'spec.md'])).toMatchObject({ code: 0, out: `${bashPath(co)}/.work/runs/run-1/spec.md\n` });
+    expect(fb(ws, co, ['path', 'run-1', '.work/runs/run-1/spec.md']).out).toBe(`${bashPath(co)}/.work/runs/run-1/spec.md\n`);
     expect(fb(ws, co, ['put', 'run-1', 'deep/x.md'], 'x\n')).toMatchObject({ code: 0, out: 'PUT deep/x.md\n' });
     expect(readFileSync(join(place.files, 'deep', 'x.md'), 'utf8')).toBe('x\n');
     expect(fb(ws, co, ['path', 'run-2', 'spec.md'])).toMatchObject({ code: 2, err: expect.stringContaining('is not this run') as string });
@@ -172,9 +174,9 @@ describe('the run kit (ADR-0034)', () => {
     });
     await w.perform({ kind: 'turn', inst: 'main:a', agent: 'a', step: 'a', fresh: true, prompt: 'Go.', outputs: [] }, ctxOf(place, 'flowbench/run-1'));
     expect(existsSync(join(place.checkout, ...RUN_KIT_PATH.split('/')))).toBe(true);
-    expect(present(calls[0], 'a turn').env).toEqual({ FLOWBENCH_ROOT: place.checkout, FLOWBENCH_RUN: 'run-1' });
+    expect(present(calls[0], 'a turn').env).toEqual({ FLOWBENCH_ROOT: bashPath(place.checkout), FLOWBENCH_RUN: 'run-1' });
     // an agent's own call to fb.sh, with what its process gets, reaches the run
-    expect(fb(w.workspace, place.checkout, ['path', 'run-1', 'a.md']).out).toBe(`${place.checkout}/.work/runs/run-1/a.md\n`);
+    expect(fb(w.workspace, place.checkout, ['path', 'run-1', 'a.md']).out).toBe(`${bashPath(place.checkout)}/.work/runs/run-1/a.md\n`);
     // the turn itself still names run files by a path relative to where it works (ADR-0022)
     const t = await runTurn(w.workspace, (call) => Promise.resolve({ stopReason: 'end_turn', last: call.text }), { kind: 'turn', inst: 'main:b', agent: 'a', step: 'b', fresh: true, prompt: 'Read .work/runs/run-1/a.md.', outputs: [] }, ctxOf(place, 'flowbench/run-1'));
     expect(t).toMatchObject({ last: 'Read ../files/a.md.' });

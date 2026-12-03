@@ -69,6 +69,9 @@ const Row = z.object({
 const KeyRow = z.object({ fingerprint: z.string().min(1), answer: z.string().min(1) });
 const BodyRow = z.object({ body: z.string().min(1) });
 
+/** AA14: the folders one person may always allow. */
+export const READ_GRANTS_MAX = 1000;
+
 export class StoreFault extends Error {
   constructor(message: string) {
     super(message);
@@ -270,16 +273,20 @@ export class AssistantStore {
 
   /** The folders a person told the Assistant it may always read (AS16), in the order they were given. */
   readGrants(person: string): string[] {
-    const rows: unknown = this.db.prepare('SELECT folder FROM read_grants WHERE person = ? ORDER BY at, folder LIMIT 1000').all(person);
+    const rows: unknown = this.db.prepare('SELECT folder FROM read_grants WHERE person = ? ORDER BY at, folder LIMIT ?').all(person, READ_GRANTS_MAX);
     return proven(z.array(z.object({ folder: z.string().min(1) })), rows, 'the read grants').map((r) => r.folder);
   }
 
-  /** Remember a folder the person always allows; a second time changes nothing. At most 1000 per person. */
-  grantRead(person: string, folder: string, at: number): void {
-    this.atomically(() => {
-      const n = proven(z.object({ n: z.number() }), this.db.prepare('SELECT COUNT(*) AS n FROM read_grants WHERE person = ?').get(person), 'a count').n;
-      if (n >= 1000) throw new StoreFault(`${person} already allows 1000 folders; forget one first.`);
+  /**
+   * Remember a folder the person always allows; a second time changes nothing. At most
+   * `READ_GRANTS_MAX` per person (AA14): past that it answers false and keeps nothing.
+   */
+  grantRead(person: string, folder: string, at: number): boolean {
+    return this.atomically(() => {
+      const n = proven(z.object({ n: z.number() }), this.db.prepare('SELECT COUNT(*) AS n FROM read_grants WHERE person = ? AND folder <> ?').get(person, folder), 'a count').n;
+      if (n >= READ_GRANTS_MAX) return false;
       this.db.prepare('INSERT OR IGNORE INTO read_grants (person, folder, at) VALUES (?, ?, ?)').run(person, folder, at);
+      return true;
     });
   }
 

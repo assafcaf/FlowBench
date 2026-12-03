@@ -1,6 +1,7 @@
 /** A profile's permissions in a turn (AS14–AS16): edit mode, reads, allowed servers, and what is kept. */
 import { describe, expect, it } from 'vitest';
 import type { Profiles } from '../src/config.js';
+import { READ_GRANTS_MAX } from '../src/store.js';
 import { T0, must, world, type World } from './support.js';
 
 const msg = (text: string, mode: 'ask' | 'edit' = 'ask') => ({ text, attachments: [], mode });
@@ -23,7 +24,7 @@ describe('a profile\'s permissions in a turn', () => {
     expect(w.assistant.profiles()).toEqual([{ name: 'editor', description: 'Edits a workflow.', reads: { folders: ['/repos'], asks: true }, modes: true }]);
   });
 
-  it('starts an ask turn read-only, asks once to open edit mode, and goes on in edit mode on yes (AS15)', async () => {
+  it('starts an ask turn read-only, asks once to open edit mode, and goes on in edit mode on yes (AS14)', async () => {
     const { w, id } = setup();
     must(w.assistant.send('assaf', 's1', id, msg('add a step')));
     const t = await w.runner.next();
@@ -71,7 +72,7 @@ describe('a profile\'s permissions in a turn', () => {
     await w.hub.when('turn.ended', e.call.turn);
   });
 
-  it('reads in the open folders run; elsewhere the person decides, once or always for its folder (AS16)', async () => {
+  it('reads in the open folders run; elsewhere the person decides, once or always for its folder (AS15, AS16)', async () => {
     const { w, id } = setup();
     w.files.links.set('/link', '/repos/real');
     must(w.assistant.send('assaf', 's1', id, msg('build it from /home/assaf/notes.md')));
@@ -111,6 +112,25 @@ describe('a profile\'s permissions in a turn', () => {
     n.finish();
     await w.hub.when('turn.ended', n.call.turn);
     expect(w.clock.t).toBe(T0);
+  });
+
+  it('keeps always for the turn only, saying so, once the person allows as many folders as kept (AS16)', async () => {
+    const { w, id } = setup();
+    for (let i = 0; i < READ_GRANTS_MAX; i++) expect(w.store.grantRead('assaf', `/f/${String(i)}`, T0)).toBe(true);
+    // a folder already kept is kept again
+    expect(w.store.grantRead('assaf', '/f/0', T0)).toBe(true);
+    must(w.assistant.send('assaf', 's1', id, msg('look')));
+    const t = await w.runner.next();
+    const read = t.ask({ title: 'Read', options: OPTIONS, paths: ['/full/a.md'], toolKind: 'read' });
+    const q = await w.hub.when('question');
+    if (q.type !== 'question') throw new Error('not a question');
+    must(w.assistant.answer('assaf', 'a1', id, { question: q.question, option: 'always' }));
+    expect(await read).toBe('a');
+    expect(await w.hub.when('notice')).toMatchObject({ text: expect.stringContaining('/full is allowed for this turn only') as unknown });
+    expect(await t.ask({ title: 'Read', options: OPTIONS, paths: ['/full/b.md'], toolKind: 'read' })).toBe('a');
+    t.finish();
+    await w.hub.when('turn.ended');
+    expect(must(w.assistant.readGrants('assaf')).folders).toHaveLength(READ_GRANTS_MAX);
   });
 
   it('refuses a read outside the open folders, saying so, when the profile does not ask', async () => {

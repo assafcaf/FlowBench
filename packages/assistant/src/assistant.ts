@@ -40,7 +40,7 @@ import type { Files } from './files.js';
 import { dirname, isAbsolute, join } from 'node:path';
 import { EDIT_OPTIONS, READ_OPTIONS, decide, optionOf, pathsInMessage } from './policy.js';
 import { bindServers } from './servers.js';
-import { StoreFault, type AssistantStore, type ConversationRecord, type NewEvent } from './store.js';
+import { READ_GRANTS_MAX, StoreFault, type AssistantStore, type ConversationRecord, type NewEvent } from './store.js';
 import type { Ask, TurnEnd, TurnRunner, Update } from './turns.js';
 
 /** Where events go once they are stored, and live words. */
@@ -478,7 +478,11 @@ export class Assistant {
         case 'read': {
           const folder = q.toolKind === 'search' ? d.folder : dirname(d.folder);
           const choice = await question({ title: `Read ${d.shown}`, detail: d.shown, options: READ_OPTIONS, kind: 'read', folder });
-          if (choice === 'always') this.d.store.grantRead(c.person, folder, this.d.now());
+          if (choice === 'always' && !this.d.store.grantRead(c.person, folder, this.d.now())) {
+            // AA14: the person's list is full: allowed for this turn only, and said so
+            once.push(folder);
+            write([{ type: 'notice', ...head(), text: `${folder} is allowed for this turn only: you already always allow ${String(READ_GRANTS_MAX)} folders. Forget one to keep another.` }]);
+          }
           if (choice === 'once') once.push(folder);
           return choice === 'once' || choice === 'always' ? optionOf(q, 'allow') : optionOf(q, 'reject');
         }

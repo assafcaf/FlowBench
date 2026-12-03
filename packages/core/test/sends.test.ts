@@ -1,4 +1,4 @@
-/** Message connections the engine delivers (ADR-0018): a note to an agent step working beside it. */
+/** Message connections the engine delivers (ADR-0019): a note to an agent step working beside it. */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -23,7 +23,7 @@ function withNote(): WorkflowFile {
   return f;
 }
 
-describe('message connections in the run plan (ADR-0018)', () => {
+describe('message connections in the run plan (ADR-0019)', () => {
   it('a note to an agent step in the same stage is one the engine delivers', () => {
     const r = runPlan(withNote());
     if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));

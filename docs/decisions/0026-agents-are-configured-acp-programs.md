@@ -1,4 +1,4 @@
-# ADR-0025: The engine reaches every agent through ACP, as a program named in configuration
+# ADR-0026: The engine reaches every agent through ACP, as a program named in configuration
 
 - **Status:** Proposed
 - **Date:** 2026-12-02
@@ -12,7 +12,7 @@ The platform must run any harness (Claude Code, Codex, Gemini CLI, Pi) and injec
 
 - `packages/agent-acp` runs one turn through the Agent Client Protocol and knows no agent by name.
 - The agent is configuration (`FLOWBENCH_ENGINE_AGENT`): its program, arguments, environment and session `_meta`, with `{agent}`, `{cwd}` and `{roleFile}` filled per turn. For example, Claude Code is `{"command": "claude-agent-acp", "env": {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}, "meta": {"claudeCode": {"options": {"settingSources": ["project"], "agent": "{agent}"}}}}`.
-- Tool servers are configuration too (`FLOWBENCH_ENGINE_SERVERS`), and a turn gets exactly the ones its run bound; `{param:…}` in their environment or headers is filled from the turn's secrets for that call only (ADR-0022).
+- Tool servers are configuration too (`FLOWBENCH_ENGINE_SERVERS`), and a turn gets exactly the ones its run bound; `{param:…}` in their environment or headers is filled from the turn's secrets for that call only (ADR-0023).
 - Every permission the agent asks goes to the person; the person's words go into the live session where the agent says it can take them (`_session/steering`); Stop cancels the session and ends the process after a grace.
 
 ## Consequences

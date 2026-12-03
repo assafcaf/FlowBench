@@ -1,5 +1,5 @@
 /**
- * Secrets as files (ADR-0022, rule ES18, finding F22): one file per secret in the engine's secrets
+ * Secrets as files (ADR-0023, rule ES18, finding F22): one file per secret in the engine's secrets
  * folder, read by name when a worker uses it (`readSecretFile`, service-node), and redacted from
  * everything that leaves the engine.
  */

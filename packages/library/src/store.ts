@@ -1,5 +1,5 @@
 /**
- * The Library's store contract (ADR-0027). The Library decides; the store keeps. Every write is one
+ * The Library's store contract (ADR-0015). The Library decides; the store keeps. Every write is one
  * change, done whole or not at all, with its preconditions checked inside the same transaction: the
  * idempotency key is new, the entity is still at the revision the change was worked out from, and a
  * new entity's name is free and the Library has room for it (L3). That is what makes two Library

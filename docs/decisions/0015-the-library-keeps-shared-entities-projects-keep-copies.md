@@ -1,4 +1,4 @@
-# ADR-0027: The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses
+# ADR-0015: The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses
 
 - **Status:** Proposed
 - **Date:** 2026-12-02

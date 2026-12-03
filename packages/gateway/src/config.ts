@@ -29,7 +29,7 @@ const Schema = z.object({
     const url = new URL(u);
     return url.pathname === '/' && url.search === '' && url.username === '' && url.password === '';
   }, { error: 'must be an http(s) URL with no path, query or credentials' }),
-  /** The file that holds the engine's service token (ADR-0023). */
+  /** The file that holds the engine's service token (ADR-0024). */
   FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: absolute,
   FLOWBENCH_GATEWAY_SESSION_MS: ms(60_000, 30 * 24 * 60 * 60 * 1000).default(DEFAULT_SESSION_MS),
   FLOWBENCH_GATEWAY_SHUTDOWN_MS: ms(100, 600_000).default(DEFAULT_SHUTDOWN_MS),

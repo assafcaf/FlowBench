@@ -353,7 +353,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
   }
   if (t.stopReason !== 'end_turn') return [{ type: 'Halted', inst: st.id, why: `${who} ${STOP_WORDS[t.stopReason] ?? `stopped (${t.stopReason})`}` }];
   if (t.error) return [{ type: 'Halted', inst: st.id, why: t.error }];
-  // its messages first (ADR-0018): each note it wrote anew goes to its receiver if that one works now
+  // its messages first (ADR-0019): each note it wrote anew goes to its receiver if that one works now
   const sent = st.sending;
   if (sent && st.last?.kind === 'deliver') {
     const r = st.last;
@@ -414,6 +414,9 @@ function integrated(s: RunState, p: PlanAgent, st: InstState, r: Extract<NonNull
 
 /* ─────────── scripts and checks ─────────── */
 
+/** A path the plan gives relative to the run's own folder, as a plan path (`.work/runs/{run}/…`); one already under `.work/` is taken as it is. */
+const runFile = (p: string): string => (p.startsWith('.work/') ? p : `.work/runs/{run}/${p.replace(/^\.\//, '')}`);
+
 function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: InstState): Ev[] | undefined {
   if (st.effect) return undefined;
   const at = (t: string) => filled(s, sc, t, { attempt: st.attempt });
@@ -427,7 +430,8 @@ function script(s: RunState, sc: ScopeState, wf: PlanWf, p: PlanScript, st: Inst
         ...(p.timeout ? { timeout: p.timeout } : {}),
         ...(p.stdout ? { stdout: at(p.stdout) } : {}),
         check: p.kind === 'check',
-        ...(p.failReport ? { report: at(p.failReport) } : {}),
+        // the plan names the report in the run's own folder, as a gather's files are (W7): a worker reads it there
+        ...(p.failReport ? { report: at(runFile(p.failReport)) } : {}),
         try: st.attempt,
       }),
     ];

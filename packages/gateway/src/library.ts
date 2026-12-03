@@ -1,5 +1,5 @@
 /**
- * The Library as the Gateway reaches it (`library/1.0`, ADR-0027; docs/library-spec.md §6): one
+ * The Library as the Gateway reaches it (`library/1.0`, ADR-0015; docs/library-spec.md §6): one
  * call, `handle(request)`, and its readiness, the same port as the Registry's. The composition root
  * passes the Library opened in-process today (ADR-0004); the Gateway does not depend on the Library
  * package (architecture.json).

@@ -40,7 +40,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0030-agent-tools-edit-the-shared-draft-through-the-gateway.md](0030-agent-tools-edit-the-shared-draft-through-the-gateway.md) | An agent's workflow tools edit the project's shared draft through the Gateway, as one person | Accepted |
 | [0031-the-web-app-reaches-the-gateway-through-a-same-origin-door.md](0031-the-web-app-reaches-the-gateway-through-a-same-origin-door.md) | The web app reaches the Gateway through a door on its own origin, and holds no credential | Accepted |
 | [0032-each-service-process-is-its-own-container.md](0032-each-service-process-is-its-own-container.md) | Each service process is its own container image; one compose file runs them all | Accepted |
-| [0033-the-run-dialog-goes-through-the-gateway-with-a-launch-grant.md](0033-the-run-dialog-goes-through-the-gateway-with-a-launch-grant.md) | The Run dialog goes through the Gateway, which passes each request on with a launch grant | Proposed |
+| [0033-the-run-dialog-goes-through-the-gateway-with-a-launch-grant.md](0033-the-run-dialog-goes-through-the-gateway-with-a-launch-grant.md) | The Run dialog goes through the Gateway, which passes each request on with a launch grant | Accepted |
 
 ## Decisions to write next
 

@@ -12,7 +12,7 @@ import { Icon } from '../ui/Icon';
 import { copyText } from '../ui/CopyButton';
 import { editor } from '../store/editor';
 import { readVersionDoc } from '../store/projects';
-import { href, projectScope, runHref, runsHref } from '../store/route';
+import { href, projectScope, reviewHref, runHref, runsHref } from '../store/route';
 import { errorText } from '../server/http';
 import { useServerAction } from '../server/useServerAction';
 import { abandonRun, answerItem, resumeRun, stopRun, type NeedsItem, type RunView } from './api';
@@ -28,6 +28,7 @@ import { useVersions, versionOf } from '../store/versions';
 import { Workspace } from './Workspace';
 import { runName } from './history';
 import { TalkPanel } from './TalkPanel';
+import { RunReview } from './RunReview';
 import { Transcript, VOICE_EVENT } from './Transcript';
 import { OUT_WORD, pendingOf } from './outputs';
 import { settle, workflowOf, type RunWithVersion } from './graph';
@@ -143,7 +144,7 @@ function useLinkedRequest(item: string | undefined, run: RunView | undefined) {
   }, [item, ready]);
 }
 
-export function RunPage({ rid, item }: { rid: string; item?: string }) {
+export function RunPage({ rid, item, review }: { rid: string; item?: string; review?: boolean }) {
   useEffect(() => {
     void loadView(rid);
     return () => closeView();
@@ -177,6 +178,8 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
     return n ? `#${n}` : undefined;
   };
   const [busy, setBusy] = useState(false);
+  /** The step the review's Show pointed at: the workspace opens there. */
+  const [shown, setShown] = useState<string | undefined>();
   /** The talk panel: closed, or open on a talk / about an item / new (`n` re-focuses on each open). */
   const [talk, setTalk] = useState<{ tid?: string; about?: string; n: number } | null>(null);
   const talkAbout = (item: NeedsItem) => setTalk((t) => ({ about: item.id, n: (t?.n ?? 0) + 1 }));
@@ -325,13 +328,31 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
                 <Icon name="folder" size={14} /> Files<span className="x-count"> · {run.files.length}</span>
               </Button>
             ) : null}
+            {(isFinished(run.state) || run.state === 'stopped' || review) && !run.imported ? (
+              <Button
+                aria-pressed={!!review}
+                title={review ? 'Back to the run' : 'Look back at what ran: held to its definition, each step, what stood out'}
+                onClick={() => (location.hash = review ? runHref(rid, run.project) : reviewHref(rid, run.project))}
+              >
+                <Icon name="outline" size={14} /> Review
+              </Button>
+            ) : null}
             {primary}
             {menu}
           </>
         }
       />
-      {run.note && !open.length ? <p className="fb-rnote">{run.note}</p> : null}
-      {doc && root ? (
+      {run.note && !open.length && !review ? <p className="fb-rnote">{run.note}</p> : null}
+      {review ? (
+        <RunReview
+          run={run}
+          lines={view?.lines ?? []}
+          onShow={(step) => {
+            setShown(step);
+            location.hash = runHref(rid, run.project);
+          }}
+        />
+      ) : doc && root ? (
         <Workspace
           doc={doc}
           root={root}
@@ -342,6 +363,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
           talks={talks}
           now={now}
           item={item}
+          show={shown}
           onFile={setFile}
           onAbandon={(it) => setAbandon({ item: it })}
         />

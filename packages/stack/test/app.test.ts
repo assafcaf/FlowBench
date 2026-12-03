@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 import { closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
@@ -103,7 +103,9 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     await expect(fetch(`${app.urls.gateway}/livez`)).rejects.toThrow();
     await expect(fetch(app.urls.web)).rejects.toThrow();
     // a second start keeps the engine's token and works again
-    const again = await startApp(envOf('one'), { definitions, report: () => undefined });
+    // with the Gateway's host and the folders the editor reads named
+    const again = await startApp({ ...envOf('one'), FLOWBENCH_GATEWAY_HOST: '127.0.0.1', FLOWBENCH_READ_DIRS: [SHOP, ''].join(delimiter) }, { definitions, report: () => undefined });
+    expect(readFileSync(join(TMP, 'one', 'gateway', 'assistant', 'editor.md'), 'utf8')).toContain(`Files in ${SHOP}, and files`);
     await again.close();
   });
 

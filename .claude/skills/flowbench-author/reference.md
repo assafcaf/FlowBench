@@ -73,8 +73,8 @@ you add it (F1 until it exists); F12 says "not connected after it yet" until the
 - **Feedback:** a gate's loop carries the reviewer's words. A check's loop carries its failure
   report: put `"{{out.fail}}"` in the check's `args` and the script gets the path to write the
   report to (with a `report` artifact type in the Library, `fail` carries it). Without that, the
-  last lines of the script's output are the feedback. The retried step reads it with
-  `fb.sh feedback <run> <loop>`; no extra input is needed.
+  last lines of the script's output are the feedback. The engine gives it to the retried step
+  with its prompt; no extra input is needed.
 
 ```json
 { "id": "tests", "kind": "check", "name": "Tests pass?", "script": "run-tests", "args": ["{{out.fail}}"] }
@@ -102,6 +102,14 @@ you add it (F1 until it exists); F12 says "not connected after it yet" until the
 `{{name}}` in text must be a param. Two scopes, pick one: `compile` (needs `value`; baked in, also
 in script bodies) or `target` (per repository; prose says where to read it, and a script body
 reads it with `bash .flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
+
+## What a script may ask of its run
+
+A script gets its arguments exactly as written; a run path (`.work/runs/<run>/…`) names the run's
+file from wherever the step works. Through `bash .flowbench/bin/fb.sh` it may ask `config <name>`,
+`default-branch`, `path <run> <relpath>` (where a run file is) and `put <run> <relpath>` (write
+stdin there). `.work/runs/<run>/run.env` holds the run's `run`, `repo`, `branch` and `base`. The
+engine runs everything else (steps, gates, loops, commits): `fb.sh` refuses those calls.
 
 ## MCP results
 

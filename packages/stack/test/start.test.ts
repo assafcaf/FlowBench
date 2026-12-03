@@ -46,7 +46,7 @@ function gateway(starts: Array<{ status: number; json: unknown }>) {
   return { fetch, calls };
 }
 
-const spec = (dir: string) => ({ dir, project: 'p1', version: 3, inputs: { request: 'tea' }, params: { lang: 'ts' } });
+const spec = (dir: string) => ({ dir, project: 'p1', version: 3, inputs: { request: 'tea' }, params: { lang: 'ts' }, bindings: [{ capability: 'tracker', servers: ['jira'] }] });
 
 describe('FLOWBENCH_ENGINE_REPOS (readRepos)', () => {
   it('reads names to paths; nothing set is no repositories', () => {
@@ -73,7 +73,7 @@ describe('starting a run through the Gateway (engineStart)', () => {
     const start = engineStart({ gateway: 'http://gw', keeper, repos: { other: TMP, shop: link }, random: () => 'abcdef012345', key: () => 'k1', fetch: g.fetch });
     expect(await start({ ...spec(dir), workflow: 'main' })).toBe('run-1');
     const call = g.calls.find((c) => c.url === 'http://gw/v1/runs');
-    expect(call?.body).toEqual({ project: 'p1', version: 3, place: { repo: 'shop', base: head, branch: 'flowbench/run-abcdef012345' }, inputs: { request: 'tea' }, params: { lang: 'ts' }, workflow: 'main' });
+    expect(call?.body).toEqual({ project: 'p1', version: 3, place: { repo: 'shop', base: head, branch: 'flowbench/run-abcdef012345' }, inputs: { request: 'tea' }, params: { lang: 'ts' }, bindings: [{ capability: 'tracker', servers: ['jira'] }], workflow: 'main' });
     expect(call?.headers).toMatchObject({ authorization: 'Bearer s1', 'idempotency-key': 'k1' });
   });
 

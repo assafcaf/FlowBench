@@ -41,7 +41,11 @@ const Items = z.strictObject({
 
 const Base = { id, key: z.string().min(1), name: z.string().min(1) };
 
-const Trigger = z.strictObject({ ...Base, kind: z.literal('trigger') });
+/**
+ * A trigger: where a workflow starts. `inputs` (ADR-0036): where each of its outputs is written,
+ * so the engine writes a run's start inputs (`StartRun.inputs`, by port) there before any step.
+ */
+const Trigger = z.strictObject({ ...Base, kind: z.literal('trigger'), inputs: z.array(z.strictObject({ port: id, path: z.string().min(1) })).optional() });
 
 const Brief = z.strictObject({
   text,

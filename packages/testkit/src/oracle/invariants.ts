@@ -255,11 +255,12 @@ export function checkRun(input: OracleInput): OracleReport {
         break;
       }
       case 'WaitingForSlot':
-        if (inst) setStatus(inst, 'waiting-slot', seq, ['ready', 'waiting-slot']);
+        if (inst) setStatus(inst, 'waiting-slot', seq, ['ready', 'waiting-slot', 'waiting-person']);
         groupMax.set(e.group, e.max);
         break;
       case 'SlotTaken': {
-        if (inst) setStatus(inst, 'working', seq, ['ready', 'waiting-slot', 'working']);
+        // a copy that gave its place back while it waited on the person takes one again when it goes on
+        if (inst) setStatus(inst, 'working', seq, ['ready', 'waiting-slot', 'working', 'waiting-person']);
         const g = holders.get(e.group) ?? new Set<string>();
         if (inst && g.has(inst)) bad('honest-status', seq, `${inst} takes a place in ${e.group} it already holds`);
         if (inst) g.add(inst);
@@ -270,7 +271,8 @@ export function checkRun(input: OracleInput): OracleReport {
       }
       case 'SlotGiven':
         if (inst && holders.get(e.group)?.delete(inst) !== true) bad('honest-status', seq, `${inst} gives up a place in ${e.group} it does not hold`);
-        if (inst && statuses.get(inst) === 'working') statuses.set(inst, 'ready');
+        // engine-spec, Places: SlotGiven is only for a copy whose work all waits on the person
+        if (inst && (statuses.get(inst) === 'working' || statuses.get(inst) === 'ready')) statuses.set(inst, 'waiting-person');
         break;
       case 'EffectRequested': {
         const id = e.id;

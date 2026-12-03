@@ -12,8 +12,8 @@
  * its absence, or a folder that is not there, is an error naming what failed (standard R6).
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, promises as fsp, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
 import { git as machineGit, gitOk, gitSaid, type Git } from './git.js';
@@ -140,12 +140,41 @@ export function hashOf(abs: string): string | null {
  */
 export async function commitAll(dir: string, message: string, git: Git = machineGit): Promise<string | null> {
   await gitOk(git, dir, ['add', '-A'], `Could not stage the work in ${dir}`);
+  // `.work/` is the platform's own folder in every checkout (the link to the run's files, the run
+  // kit), never the work, also in a repository that does not ignore it: it goes back to what HEAD has
+  await gitOk(git, dir, ['reset', '-q', '--', '.work'], `Could not keep .work/ out of the commit in ${dir}`);
   // `diff --quiet` answers by its exit code: 0 nothing staged, 1 something staged; anything else is a failure
   const staged = await git(dir, ['diff', '--cached', '--quiet']);
   if (staged.code === 1) await gitOk(git, dir, ['commit', '-q', '-m', message], `Could not commit in ${dir}`);
   else if (staged.code !== 0) throw new Error(`Could not read what is staged in ${dir}: ${gitSaid(staged)}`);
   const b = (await gitOk(git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
   return b && b !== 'HEAD' ? b : null;
+}
+
+/** The run kit (ADR-0035): what a harness's `.flowbench/bin/fb.sh` hands its calls to in an engine run. */
+export const RUN_KIT_SH = join(import.meta.dirname, 'run-kit.sh');
+/** Where the run kit sits in the run checkout: where the harness's entry point looks with FLOWBENCH_ROOT set. */
+export const RUN_KIT_PATH = '.work/engine/fb.sh';
+
+/** What the run kit is told of its run, in the run's own files (`run.env`): `key=value` lines. */
+export interface RunFacts {
+  repo: string;
+  branch: string;
+  base: string;
+}
+
+/** A path as bash on this machine reads it: Git Bash takes `D:/x`, and a backslash is no separator to bash. */
+const forBash = (p: string): string => (sep === '\\' ? p.split(sep).join('/') : p);
+
+/** Write `text` to `file` unless it holds it already (a side file, then a rename: a reader never sees half). */
+function writeIfChanged(file: string, text: string, mode?: number): void {
+  const had = unlessAbsent(() => readFileSync(file, 'utf8'));
+  if (had === text) return;
+  mkdirSync(dirname(file), { recursive: true });
+  const tmp = `${file}.${String(process.pid)}.tmp`;
+  writeFileSync(tmp, text);
+  if (mode !== undefined) chmodSync(tmp, mode);
+  renameSync(tmp, file);
 }
 
 export class Workspace {
@@ -168,6 +197,42 @@ export class Workspace {
   /** The run's own files, as a path prefix in plans and briefs. */
   get runRel(): string {
     return `.work/runs/${this.place.runId}/`;
+  }
+
+  /**
+   * `.work/runs/<run>` in `dir` (the run checkout, or a worktree of it) as a link to the run's own
+   * files (ADR-0035), so a path the workflow writes as `.work/runs/<run>/…` names the same file from
+   * every folder a step works in, exactly as written. Asked again, it proves the link is that one;
+   * anything else there is an error naming it. A junction on Windows (no rights needed), a symbolic
+   * link elsewhere.
+   */
+  linkRunFiles(dir: string): void {
+    const at = join(dir, '.work', 'runs', this.place.runId);
+    const st = unlessAbsent(() => lstatSync(at));
+    if (st !== undefined) {
+      // the link made before, or the run's files themselves (a layout that keeps them in the checkout)
+      if ((st.isSymbolicLink() || st.isDirectory()) && realpathSync(at) === realpathSync(this.place.files)) return;
+      throw new Error(`${at} is there but is not the link to run ${this.place.runId}'s files (${this.place.files}). Move it away; a run's files are the engine's.`);
+    }
+    mkdirSync(dirname(at), { recursive: true });
+    symlinkSync(resolve(this.place.files), at, 'junction');
+  }
+
+  /**
+   * Put the run kit in the run checkout (ADR-0035): the kit at RUN_KIT_PATH, the run's facts in its
+   * own files (`run.env`: run, repo, branch, base), and the link to those files. Done before the
+   * run's first effect and again after a restart; each part is written only when it changed.
+   */
+  prepareKit(kit: string, facts: RunFacts): void {
+    writeIfChanged(join(this.place.checkout, ...RUN_KIT_PATH.split('/')), kit, 0o755);
+    for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base]] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
+    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.base}\n`);
+    this.linkRunFiles(this.place.checkout);
+  }
+
+  /** The variables every script and agent of the run gets (ADR-0035): where its run checkout is, and which run it is. */
+  get kitEnv(): Record<string, string> {
+    return { FLOWBENCH_ROOT: forBash(this.place.checkout), FLOWBENCH_RUN: this.place.runId };
   }
 
   /**
@@ -277,10 +342,13 @@ export class Workspace {
     if (existsSync(dir)) {
       const on = (await gitOk(this.git, dir, ['rev-parse', '--abbrev-ref', 'HEAD'], `Could not read the branch of ${dir}`)).trim();
       if (on !== branch) throw new Error(`${dir} is there but is not the worktree of ${inst} (attempt ${String(attempt)}): it is on ${on}, not ${branch}.`);
+      this.linkRunFiles(dir);
       return { kind: 'worktree', dir, branch };
     }
     mkdirSync(dirname(dir), { recursive: true });
     await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
+    // the run's files by the path the workflow writes, from this worktree too (ADR-0035)
+    this.linkRunFiles(dir);
     return { kind: 'worktree', dir, branch };
   }
 

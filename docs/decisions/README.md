@@ -42,6 +42,9 @@ Each file here records one decision: its context, what was decided, what follows
 | [0032-each-service-process-is-its-own-container.md](0032-each-service-process-is-its-own-container.md) | Each service process is its own container image; one compose file runs them all | Accepted |
 | [0033-the-run-dialog-goes-through-the-gateway-with-a-launch-grant.md](0033-the-run-dialog-goes-through-the-gateway-with-a-launch-grant.md) | The Run dialog goes through the Gateway, which passes each request on with a launch grant | Accepted |
 | [0034-assistant-settings-and-find-are-the-assistant-services.md](0034-assistant-settings-and-find-are-the-assistant-services.md) | Assistant settings and Find's rerank are the Assistant service's, through the Gateway | Proposed |
+| [0035-a-step-reaches-its-run-as-the-harness-contract-writes-it.md](0035-a-step-reaches-its-run-as-the-harness-contract-writes-it.md) | A step reaches its run as the harness contract writes it: arguments as written, run files linked, the run kit | Accepted |
+| [0036-start-inputs-are-written-where-the-trigger-says.md](0036-start-inputs-are-written-where-the-trigger-says.md) | A run's start inputs are written where its trigger says, before any step | Accepted |
+| [0037-a-run-binds-each-need-to-the-plugin-its-repository-picks.md](0037-a-run-binds-each-need-to-the-plugin-its-repository-picks.md) | A run binds each need to the servers of the plugin its repository picks; a session names them by the need | Accepted |
 
 ## Decisions to write next
 

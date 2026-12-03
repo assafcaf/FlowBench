@@ -13,7 +13,7 @@ function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> = 
 }
 
 function call(c: ReturnType<typeof ctx>, extra: Partial<TurnCall> = {}): TurnCall {
-  return { runId: 'r1', inst: 'main:write', agent: 'writer', step: 'write', cwd: '/runs/r1/checkout', text: 'Write {param:token} into the notes.', brief: 'You write notes.', readDirs: ['/runs/r1/checkout', '/runs/r1/files'], ctx: c, ...extra };
+  return { runId: 'r1', inst: 'main:write', agent: 'writer', step: 'write', cwd: '/runs/r1/checkout', text: 'Write {param:token} into the notes.', brief: 'You write notes.', readDirs: ['/runs/r1/checkout', '/runs/r1/files'], env: {}, ctx: c, ...extra };
 }
 
 describe('the harness an agent reads', () => {
@@ -194,13 +194,18 @@ describe('the tool servers of a turn', () => {
   const init = (http: boolean) => ({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http } } });
   const secrets = new Map([['token', 's3cr3t']]);
 
-  it('gives exactly the bound servers, once each, with their secrets filled', () => {
+  it('gives exactly the bound servers, each named for its capability, with their secrets filled', () => {
     expect(serversFor(servers, {}, init(true), secrets)).toEqual([]);
     const both = serversFor(servers, { bindings: [{ capability: 'a', servers: ['web', 'tracker'] }, { capability: 'b', servers: ['web'] }] }, init(true), secrets);
     expect(both).toEqual([
-      { type: 'http', name: 'web', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
-      { name: 'tracker', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] },
+      { type: 'http', name: 'a', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
+      { name: 'a-2', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] },
+      { type: 'http', name: 'b', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
     ]);
+  });
+
+  it('names a server for the capability whichever plugin the repo picked, so the harness\'s mcp__<capability>__* tools are the ones it gets', () => {
+    expect(serversFor(servers, { bindings: [{ capability: 'issues', servers: ['tracker'] }] }, init(true), secrets)).toEqual([{ name: 'issues', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] }]);
   });
 
   it('refuses a server it does not have, one the agent cannot reach, and one whose secret the step does not name', () => {

@@ -1,0 +1,39 @@
+# ADR-0035: A step reaches its run as the harness contract writes it
+
+- **Status:** Accepted
+- **Date:** 2026-12-03
+- **Decided by:** the coordinator, on assaf's standing delegation (2026-12-02), after a real run of a dressed harness on the engine in Docker halted at its first Build script. It meets the core principles: the engine runs exactly what the workflow defines (a script's arguments are no longer rewritten), the same rule holds for every workflow and nothing in it is tuned to one, and it adds no words of the platform's own to any agent call.
+- **Supersedes:** the part of ADR-0022 that rewrote run paths in a script's arguments.
+
+## Context
+
+A compiled harness and the scripts people write for it rely on a contract the compiler and the authoring reference promise (`skills/flowbench-author/reference.md`, `docs/fb-sh-contract.md`):
+
+- an artifact's path is `.work/runs/{run}/…`, and a script gets it as an argument (`{{in.x}}`, `{{out.x}}`);
+- a script or an agent reads a repository value with `bash .flowbench/bin/fb.sh config <name>` (the compiler writes that line into agent definitions itself), and a script may ask for the default branch, a run file's path, or write a run file with `fb.sh default-branch`, `fb.sh path <run> <rel>` and `fb.sh put <run> <rel>`;
+- the run's facts (its branch and base) are in `run.env` in the run's folder.
+
+ADR-0022 moved a run's files out of every checkout, into the engine's own `<data>/runs/<run>/files`, and rewrote run paths in prompts and script arguments to a path relative to where the step works (`../files/x`). A script that checks its argument is a run path (`case "$1" in *.work/runs/*/*)`) then refused every call, so every Build script of a real harness halted. And `.flowbench/bin/fb.sh` hands its calls to `<main checkout>/.work/engine/fb.sh`, which no engine run put in place: the clone's `.work/engine/` is the person's folder, and the run checkout had none.
+
+Both are contract mismatches between what the compiler emits and what the engine provides, so they are the platform's to fix, never the workflow's.
+
+## Decision
+
+1. **A script's and a check's arguments are passed exactly as the plan gives them.** The engine rewrites nothing.
+2. **`.work/runs/<run>/` names the run's own files from every folder a step works in.** The engine puts a link `.work/runs/<run>` → `<data>/runs/<run>/files` in the run checkout and in each worktree it makes (a junction on Windows, which needs no rights; a symbolic link elsewhere). The files stay where ADR-0022 put them. A commit the engine makes never takes `.work/` (it is reset out of the index after `git add -A`), so the link never enters the run branch, also in a repository that does not ignore `.work/`.
+3. **The run kit.** The engine writes a small platform script to `<run checkout>/.work/engine/fb.sh` and gives every script and agent process of the run `FLOWBENCH_ROOT` (the run checkout) and `FLOWBENCH_RUN` (the run id). The dressed entry point already prefers `FLOWBENCH_ROOT` over the clone, so `bash .flowbench/bin/fb.sh …` reaches the kit from the checkout and from any worktree. The kit answers only what a step's own code may ask of its run: `config`, `default-branch`, `path`, `put`. Anything else (`step`, `gate`, `check`, `attempt`, …) is refused with exit 2 and a sentence saying the engine does it: in an engine run the engine starts steps, records answers and keeps loops. `path` and `put` refuse another run and any path outside the run.
+4. **`run.env`** in the run's files holds `run`, `repo`, `branch` and `base`, one `key=value` per line, written before the run's first effect.
+5. Agent prompts keep ADR-0022's relative run paths: the agent is told the file by a path relative to where it works, which needs no link and no absolute path. Either path names the same file.
+
+## Consequences
+
+- A dressed harness's scripts run unchanged on the engine; a regression e2e (`tests/e2e/engine-run.test.ts`) dresses a repository, publishes the workflow through the Registry, runs it through the Gateway and the engine with an agent process, and passes Build.
+- The person's clone still gains nothing but the run's branch refs: the kit and the links live in the engine's run folder.
+- `fb.sh feedback` is refused in an engine run: the engine gives a retried step its feedback in its prompt (docs/engine-spec.md). The authoring reference says so.
+- Removing a run folder removes the links with it; they never point anywhere but that run's own files.
+
+## Alternatives considered
+
+- **Keep rewriting and ask authors to accept `../files/x`**: it breaks every harness written to the documented contract, and it is the platform changing what the workflow passes.
+- **Run files back inside the checkout (`<checkout>/.work/runs/<run>/`)**: works from the checkout, not from a worktree, and moves files of runs already on disk.
+- **Install the old bash engine as the kit**: it would answer `step`, `gate` and the rest by writing state no one reads, so a script calling them would seem to work and do nothing.

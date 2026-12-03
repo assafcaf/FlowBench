@@ -54,7 +54,7 @@ function claudePanel(): Plugin {
 type Middleware = (req: unknown, res: unknown, next: (e?: unknown) => void) => void;
 type Wired = {
   door: Middleware;
-  start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string>; continues?: { run: string; commit: string; carry: string[]; base: string } }) => Promise<string>;
+  start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string>; bindings: Array<{ capability: string; servers: string[] }>; continues?: { run: string; commit: string; carry: string[]; base: string } }) => Promise<string>;
   /** What continuing a run reads through the Gateway (docs/runs-update.md). */
   engine: EngineReader;
   /** ADR-0033: the Run dialog's routes passed on by the Gateway, with FLOWBENCH_WEB_LAUNCHER_KEY_FILE. */

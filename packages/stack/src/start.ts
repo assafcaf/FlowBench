@@ -8,6 +8,8 @@
  *   path is this folder (START1). A folder it does not list cannot run, and the answer says so.
  * - `base` is the folder's commit now (the dress commit, when there was one) (START2).
  * - `branch` is a new run branch, `flowbench/run-<12 hex>`, so runs never share one (START3).
+ * - The run's bindings are what the studio read from the repository's own picks
+ *   (`use_<need>` in `.flowbench/config.env`), for every need of the version (START6).
  * - A run that continues another (docs/runs-update.md) starts from the commit the studio made for
  *   it (the new version's dress with the old run's work merged in), and names the old run, its
  *   branch's head and the instances it carries (START4).
@@ -40,6 +42,8 @@ export interface StartSpec {
   version: number;
   inputs: Record<string, string>;
   params: Record<string, string>;
+  /** START6: the capabilities the run's steps need, bound to the servers of the plugins the repo picked. */
+  bindings: Array<{ capability: string; servers: string[] }>;
   /** START5: the workflow to start (a root one); the version's root when none is named. */
   workflow?: string;
   /** START4: continue `run`: start from `base`, carrying `carry` (instances done there, their work at `commit`). */
@@ -113,6 +117,7 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
       place: { repo, base, branch: `flowbench/run-${o.random()}` },
       inputs: s.inputs,
       params: s.params,
+      bindings: s.bindings,
       ...(s.workflow !== undefined ? { workflow: s.workflow } : {}),
       ...(c ? { continues: { run: c.run, commit: c.commit, carry: c.carry } } : {}),
     };

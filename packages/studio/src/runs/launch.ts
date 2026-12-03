@@ -12,7 +12,7 @@ import { basename, join } from 'node:path';
 import type { EngineAgent, EngineEvent } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
-import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, baseCopies, envValue, basePath, compile, lockChanged, planDress, runPlan, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
+import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, runBindings, baseCopies, envValue, basePath, compile, lockChanged, planDress, runPlan, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
@@ -121,6 +121,8 @@ export type EngineStart = (o: {
   version: number;
   inputs: Record<string, string>;
   params: Record<string, string>;
+  /** The capabilities the run's steps need, bound to the servers of the plugins the repo picked (engine/1 `Binding`). */
+  bindings: Array<{ capability: string; servers: string[] }>;
   /** The workflow the person ran (a root one). */
   workflow?: string;
   /** A run that continues another: start from `base`, carrying `carry` (done in `run`, its work at `commit`). */
@@ -538,6 +540,14 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
         if ('error' in base) return stop('start', base.error, base.fix, base.output);
         continues = { run: a.cont.run, commit: a.cont.commit, carry: a.cont.carry, base: base.commit };
       }
+      // every need the version's steps have, bound to the plugin the repo picks (use_<need> in config.env)
+      const cfgNow = join(dir, CONFIG_PATH);
+      const cfgRead = existsSync(cfgNow) ? readFileSync(cfgNow, 'utf8') : '';
+      const picks = runBindings(kept.body.doc, (k) => envValue(cfgRead, k));
+      const missed = picks.missing[0];
+      if (missed) return stop('start', `A step needs a ${missed.capability}, and ${a.plan.folderName} picks none.`, `Set ${missed.key} in ${CONFIG_PATH} to ${missed.choices.length ? missed.choices.join(' or ') : 'a Library plugin that provides it'}, then Run again.`);
+      const wrongPick = picks.wrong[0];
+      if (wrongPick) return stop('start', `${wrongPick.key}=${wrongPick.value} names no Library plugin with a server that provides a ${wrongPick.need}.`, `Set ${wrongPick.key} in ${CONFIG_PATH} to ${wrongPick.choices.length ? wrongPick.choices.join(' or ') : 'a Library plugin that provides it'}, then Run again.`);
       let rid: string;
       try {
         rid = await start({
@@ -546,6 +556,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
           version,
           inputs: Object.fromEntries(Object.entries(inputs).filter((e): e is [string, string] => typeof e[1] === 'string')),
           params: a.cont ? { ...a.cont.params, ...settings } : settings,
+          bindings: picks.bindings,
           workflow: kept.body.workflow,
           ...(continues ? { continues } : {}),
         });

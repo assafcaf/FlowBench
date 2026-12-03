@@ -111,3 +111,14 @@
 
 - `dispatch` is gone, with its launcher contract (`.flowbench/targets/<t>/launch.sh`), session folders and REPORT parsing: every run is walked by the platform's engine, which starts each agent itself over ACP. The compiler emits no launchers, job files or orchestrator skills, and puts no block in CLAUDE.md or AGENTS.md.
 - `preflight` no longer checks an exec target's launcher; it still checks its permission file, its CLI and the trust it needs.
+
+## In an engine run (ADR-0035)
+
+The FlowBench engine runs the workflow itself, so in its runs `.flowbench/bin/fb.sh` reaches the **run kit** (`packages/engine-node/src/run-kit.sh`, put at `<run checkout>/.work/engine/fb.sh`; the engine sets `FLOWBENCH_ROOT` and `FLOWBENCH_RUN` for every script and agent process). It answers only what a step's own code asks of its run:
+
+- `config <name>` prints the value from the caller's `.flowbench/config.env` (exit 2 with the fix when it is not set).
+- `default-branch` prints origin/HEAD, else `main` or `master` when it exists, else config.env `FLOWBENCH_DEFAULT_BRANCH` (exit 1 when none).
+- `path <run> <relpath>` prints `<run checkout>/.work/runs/<run>/<relpath>`; `put <run> <relpath>` writes stdin there → `PUT <relpath>`. Both take only this run (`FLOWBENCH_RUN`) and a relative path with no `..`; a path may be given with its `.work/runs/<run>/` prefix.
+- Anything else (`step`, `gate`, `check`, `script`, `attempt`, `feedback`, …) exits 2 saying the engine does it.
+
+`.work/runs/<run>/` names the run's own files from the run checkout and from every worktree (a link the engine makes), so a script's arguments are passed exactly as written. `run.env` in the run's files holds `run`, `repo`, `branch` and `base`.

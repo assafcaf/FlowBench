@@ -83,13 +83,14 @@ describe('continuing a run (START4)', () => {
     const g = gateway();
     const start = engineStart({ gateway: 'http://gw', keeper: g.keeper, repos: { cont: dir }, random: () => 'f'.repeat(12), key: () => 'k9', fetch: g.fetch });
     // no commit in the folder: a continue never reads its HEAD
-    expect(await start({ dir, project: 'p1', version: 3, inputs: {}, params: {}, continues: { run: 'r1', commit: C, carry: ['main:start'], base: M } })).toBe('run-9');
+    expect(await start({ dir, project: 'p1', version: 3, inputs: {}, params: {}, bindings: [], continues: { run: 'r1', commit: C, carry: ['main:start'], base: M } })).toBe('run-9');
     expect(g.calls.find((c) => c.what === 'POST /v1/runs')?.body).toEqual({
       project: 'p1',
       version: 3,
       place: { repo: 'cont', base: M, branch: `flowbench/run-${'f'.repeat(12)}` },
       inputs: {},
       params: {},
+      bindings: [],
       continues: { run: 'r1', commit: C, carry: ['main:start'] },
     });
   });

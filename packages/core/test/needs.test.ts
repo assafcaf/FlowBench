@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { parse as parseYaml } from 'yaml';
 import type { FileEntry, Manifest, PluginDef, WorkflowFile } from '@flowbench/schema';
-import { compile, needHint, needKey, needsIn, planDress, runPlan, sourceHash, stepTools, validate } from '../src/index.js';
+import { compile, needHint, needKey, needsIn, planDress, runBindings, runPlan, sourceHash, stepTools, validate } from '../src/index.js';
 import { envValue } from '../src/dress/text.js';
 import { COMPILER_VERSION, KIT_STUB } from './kit-stub.js';
 import { apply, repo } from './dress/helpers.js';
@@ -100,6 +100,16 @@ describe('needs', () => {
     expect(picked('trello').wrong).toEqual([{ need: 'tracker', value: 'trello', choices: ['jira', 'linear'] }]);
     const other = must(must(base().workflows[0], 'base().workflows[0]').steps.find((s) => s.kind === 'agent' && s.agent !== 'planner'), 'base().workflows[0].steps.find((s) => s.kind === \'agent\' && s.agent !== \'plan...');
     expect(stepTools(f, other, () => 'jira').servers).toEqual([]);
+  });
+
+  it("binds a run's needs to the repo's picks: the picked plugin's servers, nothing for an optional need left open, and says what is missing or wrong", () => {
+    const pick = (f: WorkflowFile, v: string | undefined) => runBindings(f, (k) => (k === needKey('tracker') ? v : undefined));
+    expect(pick(withNeed(), 'jira')).toEqual({ bindings: [{ capability: 'tracker', servers: ['atlassian'] }], missing: [], wrong: [] });
+    expect(pick(withNeed(), ' linear ').bindings).toEqual([{ capability: 'tracker', servers: ['linear'] }]);
+    expect(pick(withNeed(), '').missing.map((x) => x.key)).toEqual(['use_tracker']);
+    expect(pick(withNeed([JIRA, LINEAR], true), undefined)).toEqual({ bindings: [], missing: [], wrong: [] });
+    expect(pick(withNeed(), 'trello').wrong).toEqual([{ need: 'tracker', key: 'use_tracker', value: 'trello', choices: ['jira', 'linear'] }]);
+    expect(pick(base(), 'jira')).toEqual({ bindings: [], missing: [], wrong: [] });
   });
 
   it('dress writes the pick from --use, keeps it on a re-dress, and changes it when asked again', () => {

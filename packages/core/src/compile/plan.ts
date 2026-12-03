@@ -8,7 +8,7 @@
  * `{attempt}` (a number `fb.sh next-path` gives). The engine fills them in.
  */
 import { RUN_PLAN_FORMAT } from '@flowbench/contracts';
-import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, WorkflowStep } from '@flowbench/schema';
+import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, TriggerStep, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf } from '../graph/index.js';
 import { needsOf, type Need } from '../needs/index.js';
 import { briefOf, type PlanBrief } from './brief.js';
@@ -62,6 +62,8 @@ interface PlanBase {
 
 export interface PlanTrigger extends PlanBase {
   kind: 'trigger';
+  /** Where each output is written (path templates): the engine writes the run's start inputs there, by port, before any step (ADR-0036). */
+  inputs?: Array<{ port: string; path: string }>;
 }
 
 export interface PlanAgent extends PlanBase {
@@ -200,7 +202,7 @@ function planStep(m: Model, info: WfInfo, s: Step): PlanStep {
   const base = { id: s.id, key: keyOf(wf, s.id), name: s.name };
   switch (s.kind) {
     case 'trigger':
-      return { ...base, kind: 'trigger' };
+      return triggerPlan(m, info, s, base);
     case 'agent':
       return agentPlan(m, info, s, base);
     case 'script':
@@ -214,6 +216,18 @@ function planStep(m: Model, info: WfInfo, s: Step): PlanStep {
     case 'end':
       return endPlan(m, s, base);
   }
+}
+
+/** A trigger people start a run with names where each start input goes (ADR-0036); one only a block calls gets its inputs from that block. */
+function triggerPlan(m: Model, info: WfInfo, s: TriggerStep, base: PlanBase): PlanTrigger {
+  if (s.on === 'called') return { ...base, kind: 'trigger' };
+  const wf = info.wf.id;
+  const inputs: Array<{ port: string; path: string }> = [];
+  for (const p of must(info.ports.get(s.id), 'info.ports.get(s.id)').outputs) {
+    const path = m.outPaths(wf, s.id, p.name)[0]?.path;
+    if (path) inputs.push({ port: p.name, path });
+  }
+  return { ...base, kind: 'trigger', ...(inputs.length ? { inputs } : {}) };
 }
 
 function itemsOf(m: Model, wf: Slug, disp: Connection): PlanItems | undefined {

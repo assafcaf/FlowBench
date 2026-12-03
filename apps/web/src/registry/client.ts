@@ -51,11 +51,17 @@ export class RegistryError extends Error {
 
 const ServiceErrorShape = z.object({ code: z.enum(ERROR_CODES), message: z.string().min(1), retryable: z.boolean(), details: z.record(z.string(), z.unknown()).optional() });
 
-const unreachable = (why: string) =>
-  new RegistryError({ code: 'unavailable', message: `The Registry can't be reached (${why}). Your work is not being saved. Check that the FlowBench server is running, then try again.`, retryable: true }, true);
+const unreachable = (service: string, why: string) =>
+  new RegistryError(
+    { code: 'unavailable', message: `The ${service} can't be reached (${why}). ${service === 'Registry' ? 'Your work is not being saved. ' : ''}Check that the FlowBench server is running, then try again.`, retryable: true },
+    true,
+  );
 
-/** The app's transport: POST to the door, JSON both ways. */
-export function fetchTransport(url = REGISTRY_DOOR, f: typeof fetch = (...a) => fetch(...a)): Transport {
+/**
+ * The app's transport: POST to the door, JSON both ways. `service` names who did not answer (the
+ * Library's door speaks the same envelope, docs/library-spec.md §6).
+ */
+export function fetchTransport(url = REGISTRY_DOOR, f: typeof fetch = (...a) => fetch(...a), service = 'Registry'): (request: { type: string; v: 1; body: unknown }, idempotencyKey?: string) => Promise<unknown> {
   return async (request, idempotencyKey) => {
     let res: Response;
     try {
@@ -65,17 +71,17 @@ export function fetchTransport(url = REGISTRY_DOOR, f: typeof fetch = (...a) => 
         body: JSON.stringify(request),
       });
     } catch (e) {
-      throw unreachable(e instanceof Error ? e.message : 'no answer');
+      throw unreachable(service, e instanceof Error ? e.message : 'no answer');
     }
     let json: unknown;
     try {
       json = await res.json();
     } catch {
-      throw unreachable(`it answered ${res.status} without JSON`);
+      throw unreachable(service, `it answered ${res.status} without JSON`);
     }
     if (res.ok) return json;
     const err = ServiceErrorShape.safeParse(json);
-    if (!err.success) throw unreachable(`it answered ${res.status}`);
+    if (!err.success) throw unreachable(service, `it answered ${res.status}`);
     throw new RegistryError(err.data);
   };
 }

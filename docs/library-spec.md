@@ -85,6 +85,8 @@ The web app today keeps the Library only inside each project's document, and pus
 | `PUT /catalog` from the browser, `.flowbench/catalog.json` | Nothing: `find.workflows` reads the Registry's catalog |
 | Plugin gallery hard-coded in the app | Unchanged for now; seeding it as Library entities is later work |
 
+In the web app (apps/web/src/library/service.ts, Shared.tsx): every Library tab has "From the Library" (`entity.list`; adding copies `entity.get` into the draft under a free name), and an entity page shows its copy's standing from `entity.match` as glyph + word (Up to date, vN available, Changed here, Not in the Library) with one action: "Save to the Library" (`entity.create`, or `entity.publish` naming the revision `entity.get` read) or "Use vN". A copy with problems shows them instead: the Library keeps only valid entities (L4). Tests: apps/web/test/registry/library.test.ts.
+
 ## 7. Rules and the tests that prove them
 
 | Rule | What holds | Tests | Not tested because |

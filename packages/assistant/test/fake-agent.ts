@@ -17,6 +17,8 @@ export interface Script {
   loadFails?: boolean;
   /** The current value of its model option; none when absent. */
   model?: string;
+  /** What it calls itself at initialize; none when absent. */
+  info?: { name: string; title?: string; version: string };
   /** The prompt's work (updates, permission requests); answers its stop reason. */
   prompt?: (s: { sessionId: string; client: FakeClient; blocks: ContentBlock[]; log: Log }) => Promise<string>;
   /** The usage it answers a prompt with. */
@@ -92,6 +94,7 @@ export function fakeAgent(script: Script = {}): Fake {
         sessionCapabilities: caps.resume === true ? { resume: {} } : {},
       },
       authMethods: [],
+      ...(script.info !== undefined ? { agentInfo: script.info } : {}),
     }))
     .onRequest(methods.agent.session.new, ({ params }) => {
       log.news.push({ cwd: params.cwd, mcpServers: params.mcpServers, ...(params._meta !== undefined && params._meta !== null ? { _meta: params._meta } : {}) });

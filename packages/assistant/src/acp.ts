@@ -303,7 +303,8 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
     if (isStopped()) throw new Error('Stopped.');
     const tokens = tokensOf((done as { usage?: unknown }).usage);
     const model = modelOf(options);
-    return { stopReason: done.stopReason, ...(tokens !== undefined ? { tokens } : {}), ...(model !== undefined ? { model } : {}) };
+    const agent = init.agentInfo?.title ?? init.agentInfo?.name;
+    return { stopReason: done.stopReason, ...(tokens !== undefined ? { tokens } : {}), ...(model !== undefined ? { model } : {}), ...(agent !== undefined && agent !== '' ? { agent } : {}) };
   } catch (e) {
     if (isStopped()) throw new Error('Stopped.', { cause: e });
     const why = await conn.explain(e);

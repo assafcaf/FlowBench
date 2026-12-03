@@ -25,7 +25,7 @@ volumes: engine · assistant · gateway · registry · library · web · keys ·
 |---|---|---|---|
 | `keys` (runs once) | `gateway` | `keys` (service tokens, 0600) | no |
 | `engine` | `engine` | `engine` (run log, leases, run workspaces) | no |
-| `assistant` | `assistant` | `assistant` (conversations) | no |
+| `assistant` | `assistant` | `assistant` (conversations, the editor's instructions); `/repos` read-only, which the editor reads without asking. Its editor profile runs the workflow tools, which edit a project's draft through the Gateway as the person | no |
 | `gateway` | `gateway` | `gateway`, `registry`, `library` (one each) | 127.0.0.1:7430 |
 | `web` | `web` | `web` (build cache) | 127.0.0.1:5180 |
 
@@ -41,6 +41,28 @@ volumes: engine · assistant · gateway · registry · library · web · keys ·
 `docker compose logs -f engine` follows one service; `docker compose restart engine` restarts one
 without touching the others; `docker compose down` stops all and keeps every volume;
 `docker compose down -v` also deletes the data.
+
+## Dev mode: edits apply without a rebuild
+
+```
+docker compose -f compose.yaml -f compose.dev.yaml up --watch
+```
+
+(or `... watch` to watch without the logs). Same services, images and volumes, but:
+
+- `docker compose watch` copies every file you change under `packages/`, `apps/`, `skills/` and
+  `examples/` into the running containers. It watches on your machine, so it works on Windows,
+  where file events do not cross a bind mount, and the containers keep their own Linux
+  `node_modules` (never synced).
+- The engine, the Assistant and the Gateway run under `tsx watch`: a change to a file one of them
+  imports restarts just that service (a few seconds). The engine's runs survive its restart, as
+  they survive any engine restart (leases and its volume).
+- The web app is Vite's dev server: the page hot-reloads.
+- A change to `package.json` or `package-lock.json` rebuilds the images (new dependencies).
+- `git pull` is an edit like any other: the changed files are copied and the services restart.
+
+Needs Docker Desktop 4.24 or later (compose 2.22+). `npm run docker:dev-smoke` proves it: an edit
+to a Gateway file restarts the Gateway and reaches the web container, with no rebuild. CI runs it.
 
 ## Notes
 

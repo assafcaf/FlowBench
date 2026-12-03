@@ -1,5 +1,5 @@
 /**
- * The Assistant's HTTP API (`assistant-api/1.1`, docs/assistant-spec.md §3): `node:http`, no
+ * The Assistant's HTTP API (`assistant-api/1.2`, docs/assistant-spec.md §3): `node:http`, no
  * framework (ADR-0020). Every request is proven at the door: the service token (only the Gateway
  * calls it), the contract, the person the Gateway names, the key, the size, the body and the query.
  * What a request may do is the `Assistant`'s to decide.

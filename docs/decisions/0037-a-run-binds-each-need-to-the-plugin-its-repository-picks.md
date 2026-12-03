@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Decided by:** the coordinator, on assaf's standing delegation (2026-12-02), after a real run of a dressed harness on the engine in Docker started with no tracker although its repository picks one. It meets the core principles: the repository's own pick decides (the workflow names a kind of tool, never a vendor), the rule holds for any capability and any plugin, and the engine adds no words of its own to any agent call.
+- **Decided by:** the coordinator, on assaf's standing delegation (2026-12-02), after a real run of a dressed harness on the engine in Docker started with no tracker although its repository picks one. It meets the core principles: the repository's own pick decides (the workflow names a kind of tool, never a vendor), the rule holds for any capability and any plugin, and the engine adds no words of its own to any agent call. Confirmed by the independent reviewer, 2026-12-03.
 
 ## Context
 

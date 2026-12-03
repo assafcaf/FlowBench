@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-03
-- **Decided by:** the coordinator, on assaf's standing delegation (2026-12-02), after the first agent of a real run had to ask for the request it was started with. It meets the core principles: what the person typed reaches the workflow as the workflow defines it (the trigger's output port and its artifact path), the same rule holds for every workflow, and the engine adds nothing to any agent call.
+- **Decided by:** the coordinator, on assaf's standing delegation (2026-12-02), after the first agent of a real run had to ask for the request it was started with. It meets the core principles: what the person typed reaches the workflow as the workflow defines it (the trigger's output port and its artifact path), the same rule holds for every workflow, and the engine adds nothing to any agent call. Confirmed by the independent reviewer, 2026-12-03.
 
 ## Context
 

@@ -1,8 +1,8 @@
 # ADR-0014: The Compiler is a stateless service with a versioned contract, and dressing is a plan of effects
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** waiting for assaf. Written by the Compiler service piece, on the coordinator's brief (2026-12-02: the compiler and dress as their own service, deterministic, golden tests, consumed by the Registry and the engine).
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-02. It meets the core principles: the service keeps no state and owns no data, its answer depends only on the request and the platform's own versions, and the applier carries out the effects without deciding anything. Written by the Compiler service piece, on the coordinator's brief (2026-12-02).
 
 ## Context
 

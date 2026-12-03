@@ -21,8 +21,8 @@ Each file here records one decision: its context, what was decided, what follows
 | [0011-no-dependency-runs-an-install-script.md](0011-no-dependency-runs-an-install-script.md) | No dependency runs an install script | Accepted |
 | [0012-stored-events-evolve-only-by-adding.md](0012-stored-events-evolve-only-by-adding.md) | Stored events evolve only by adding, and every log names its contract version | Accepted |
 | [0013-the-registry-keeps-projects-drafts-and-versions.md](0013-the-registry-keeps-projects-drafts-and-versions.md) | The Registry keeps projects, one shared draft each, and frozen versions, in its own database; two writers meet by optimistic concurrency | Accepted |
-| [0014-the-compiler-is-a-stateless-service.md](0014-the-compiler-is-a-stateless-service.md) | The Compiler is a stateless service with a versioned contract, and dressing is a plan of effects | Proposed |
-| [0015-the-library-keeps-shared-entities-projects-keep-copies.md](0015-the-library-keeps-shared-entities-projects-keep-copies.md) | The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses | Proposed |
+| [0014-the-compiler-is-a-stateless-service.md](0014-the-compiler-is-a-stateless-service.md) | The Compiler is a stateless service with a versioned contract, and dressing is a plan of effects | Accepted |
+| [0015-the-library-keeps-shared-entities-projects-keep-copies.md](0015-the-library-keeps-shared-entities-projects-keep-copies.md) | The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses | Accepted |
 
 ## Decisions to write next
 

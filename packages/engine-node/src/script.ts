@@ -264,9 +264,9 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
     o.env,
     o.tools,
   );
-  const r = await run(exact.argv, cwd, { signal, env: exact.env, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
+  const r = await run(exact.argv, cwd, { signal, env: exact.env, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(ws.inRun(e.stdout)) } : {}) });
   if (signal.aborted) throw new Error('Stopped.');
   if (e.kind === 'check') return { kind: 'check', passed: r.code === 0, output: r.output };
-  const report = e.report !== undefined ? ws.read(e.report) : undefined;
+  const report = e.report !== undefined ? ws.read(ws.inRun(e.report)) : undefined;
   return { kind: 'script', passed: r.code === 0, output: r.output, ...(report !== undefined ? { report } : {}) };
 }

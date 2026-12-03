@@ -1,8 +1,8 @@
 # ADR-0032: Each service process is its own container image; one compose file runs them all
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
-- **Decided by:** proposed by the Docker piece, 2026-12-03 (assaf asked "can we wrap with docker, not sure if each service should be a container or all at the same one"); settled by the coordinator under assaf's standing delegation
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: Docker is one more way to run the same code (the npm previews stay, so it adds no required dependency); each service keeps its own volume, so no service reaches another's data; only the Gateway and the web door are published, so the engine and the Assistant still answer only the Gateway; images are pinned by digest and built from the lockfile; nothing in it touches what a workflow defines or what an agent is told.
 
 ## Context
 

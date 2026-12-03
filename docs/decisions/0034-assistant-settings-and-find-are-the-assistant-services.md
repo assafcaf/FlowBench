@@ -1,8 +1,8 @@
 # ADR-0034: Assistant settings and Find's rerank are the Assistant service's; the Run dialog asks the engine which harness it runs
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
-- **Decided by:** assaf asked for every screen to work on containers, in every aspect; the coordinator settles the record on his standing delegation of 2026-12-02.
+- **Decided by:** assaf asked for every screen to work on containers, in every aspect; the independent reviewer accepted the record on his standing delegation, 2026-12-03. It meets the core principles: the agent check sends no prompt and spends no tokens, a browser never names a program a server starts, a person's model lives in the service that runs the turn rather than in a browser, and the Run dialog checks against the engine's own configuration, one source.
 
 ## Context
 

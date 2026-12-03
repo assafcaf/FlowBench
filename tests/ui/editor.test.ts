@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { skipReason, STACK, unexpected, useSuite, WORKFLOWS } from './support/suite.js';
+import { skipReason, unexpected, useSuite, WORKFLOWS } from './support/suite.js';
 
 const skip = skipReason({ real: false });
 const s = useSuite('editor', {
@@ -13,7 +13,7 @@ const s = useSuite('editor', {
   mock: { default: [{ write: 'outputs', text: 'A first draft.\n', usage: { inputTokens: 250, outputTokens: 50 } }] },
 });
 
-describe.skipIf(skip !== undefined)(`build in the editor, then run, on ${STACK}`, () => {
+describe.skipIf(skip !== undefined)('build in the editor, then run', () => {
   it('new workflow → agent + gate on wires → save → run → reject → approve', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(WORKFLOWS, 'mini.json'));

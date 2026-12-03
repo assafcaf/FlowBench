@@ -4,7 +4,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { skipReason, STACK, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
+import { skipReason, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
 
 const NOTE = 'Make it about the moon, and say "lunar" once.';
 const skip = skipReason({ real: false });
@@ -13,7 +13,7 @@ const s = useSuite('gate-loop', {
   mock: { default: [{ write: 'outputs', text: 'A note.\n', usage: { inputTokens: 500, outputTokens: 100 } }] },
 });
 
-describe.skipIf(skip !== undefined)(`gate reject loop on ${STACK}`, () => {
+describe.skipIf(skip !== undefined)('gate reject loop', () => {
   it('reject with a note → the writer gets the note → approve → done', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(WORKFLOWS, 'mini.json'));

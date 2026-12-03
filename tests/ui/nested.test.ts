@@ -6,7 +6,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { skipReason, STACK, UI_WORKFLOWS, unexpected, useSuite } from './support/suite.js';
+import { skipReason, UI_WORKFLOWS, unexpected, useSuite } from './support/suite.js';
 
 const skip = skipReason({ real: false });
 const s = useSuite('nested', {
@@ -22,7 +22,7 @@ const s = useSuite('nested', {
   },
 });
 
-describe.skipIf(skip !== undefined)(`nested in nested, in copies, on ${STACK}`, () => {
+describe.skipIf(skip !== undefined)('nested in nested, in copies', () => {
   it('two copies, each with a nested polish loop, then the gate', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(UI_WORKFLOWS, 'nested-polish.json'));

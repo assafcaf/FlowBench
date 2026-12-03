@@ -6,9 +6,8 @@ tokens each agent used. Every scenario starts its own app, browser and throwaway
 the files run in parallel.
 
 ```sh
-npm run ui                                  # every scenario (mock agent, the stack this checkout has)
+npm run ui                                  # every scenario (mock agent)
 npm run ui -- copies                         # one file
-FB_UI_STACK=services npm run ui              # the app on the new services (@flowbench/stack)
 FB_UI_AGENT=real npm run ui                  # a real Claude Code agent: only scenarios marked real run
 FB_UI_STRESS_RUNS=10 npm run ui -- stress    # 30 runs at once instead of 6
 ```
@@ -28,22 +27,19 @@ for `tests/e2e`. Without it the suite skips and says why.
 | `nested.test.ts` | ui/nested-polish | A nested workflow inside a nested workflow, in parallel copies, with its own check loop (S34). |
 | `editor.test.ts` | built on screen | New workflow → an agent and a gate put on wires with the + → Save version → Run → Reject → Approve. |
 | `stop-resume.test.ts` | mini | Live context while an agent works (S20); Stop cancels over ACP and nothing reads as running (S05, S35); Resume redoes the step. |
-| `review.test.ts` | mini | A run whose gate sent the writer back twice: Review says it ran as written, notes the loop with its last feedback, lists the steps; Show opens the step; Talk it through gets the Assistant's own agent's answer (it alone got the review). Services stack only. |
+| `review.test.ts` | mini | A run whose gate sent the writer back twice: Review says it ran as written, notes the loop with its last feedback, lists the steps; Show opens the step; Talk it through gets the Assistant's own agent's answer (it alone got the review). |
 | `stress.test.ts` | copies | 3 people start 2 runs each at once on 3 repositories (S08, S11): every run keeps its limit, uses the same tokens, and finishes. |
 
 ## How it is built
 
 | Part | Job |
 |---|---|
-| `support/stack.ts` | Starts the app: `legacy` (the web dev server with the studio runs server) or `services` (`@flowbench/stack` `startApp`). The agent is the testkit's mock ACP agent unless `FB_UI_AGENT=real`. |
+| `support/stack.ts` | Starts the app through `@flowbench/stack` `startApp`, with its own data folders and repositories. The agent is the testkit's mock ACP agent unless `FB_UI_AGENT=real`. |
 | `support/app.ts` | Page objects: `App` (import, New workflow, Run dialog), `Editor` (+ on a wire, Save version), `RunPage` (steps, copies, cards, Stop/Resume, workers and tokens). `SELECTORS` lists every hook the suite relies on. |
 | `support/agent.ts` | The mock agent's behaviour script (turns per rule, `times` per rule) and its record. |
 | `support/facts.ts` | Facts from the agent's own record, such as the most turns at once. |
 | `support/repo.ts` | Throwaway git repositories and facts read from git. |
-| `support/suite.ts` | One stack per file; `KNOWN` page errors and `KNOWN_FAILS` scenarios per stack, each naming its reported defect. |
+| `support/suite.ts` | One app per file; `BY_DESIGN` lists the errors a browser logs while the app works as designed (every other one fails the scenario). |
 
 No test waits on a timer: every wait is on something the page or a process signals, with a limit
 that fails loudly and says what the run showed (and a screenshot in `screenshots/<file>/`).
-
-The legacy stack keeps its state inside the checkout (`.flowbench/`), so the suite refuses to run
-where that folder holds a person's own data. Run it in a checkout kept for tests.

@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { skipReason, STACK, unexpected, useSuite, WORKFLOWS } from './support/suite.js';
+import { skipReason, unexpected, useSuite, WORKFLOWS } from './support/suite.js';
 
 const skip = skipReason({ real: false });
 const s = useSuite('stop-resume', {
@@ -19,7 +19,7 @@ const s = useSuite('stop-resume', {
   },
 });
 
-describe.skipIf(skip !== undefined)(`stop and resume on ${STACK}`, () => {
+describe.skipIf(skip !== undefined)('stop and resume', () => {
   it('live context while working → Stop → stopped → Resume → done', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(WORKFLOWS, 'mini.json'));

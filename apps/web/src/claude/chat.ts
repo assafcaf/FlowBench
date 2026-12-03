@@ -1,281 +1,268 @@
 /**
  * The Assistant's conversation, kept apart from the workflow store (it is not part of the
- * document and never undone). The agent may change the workflow only after the person presses
- * Edit (draft.tsx): the turn is sent with mode "edit" and every `doc` event lands in the draft
- * through `applyAgent`, so one Undo takes back the whole turn. Without Edit it is read-only.
+ * document and never undone). The chat is a conversation on the Assistant service (client.ts),
+ * profile `editor`, about the open project: the service keeps it, so a reload, another tab or
+ * another machine finds it (History lists the project's chats, newest first).
  *
- * Chats are saved per workflow (keyed by harness name) on the local server, mirrored to
- * localStorage, and restored on load, so a reload of the editor (a Vite full reload when files
- * in the workspace change, a git pull, closing the tab) keeps the conversation, and the next
- * message resumes the same agent session (when the agent, model and instructions are unchanged). The store itself also survives hot updates.
+ * A turn is sent with mode "edit" while a draft is open, else "ask" (the agent asks to open edit
+ * mode before it changes anything; "open" starts the draft here first). The agent's flowbench
+ * tools change the project's Registry draft; when such a call ends, the draft is read again and
+ * shown (store/projects.ts `showAssistantDraft`), every change of a turn as one undo step.
  */
-import { KEYS, readText, writeText } from '../storage';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
+import type { AssistantEvent } from '@flowbench/contracts';
+import { KEYS, readText, writeText } from '../storage';
 import { currentWorkflow, editor, type EditorState } from '../store/editor';
-import { answerPermission as defaultAnswer, runTurn as defaultRunTurn, type PermissionOptionView, type SessionKey, type StudioEvent, type TurnRequest } from './client';
-import { chatBackend, type ChatBackend, type ChatMeta, type SavedChat } from './saved';
+import { projects, flushRegistry, showAssistantDraft } from '../store/projects';
+import { backoff, value } from '../runs/talks';
+import { allEvents, contextLine, doorPort, EDITOR_PROFILE, isRef, newKey, toWire, type AssistantPort } from './client';
+import { changesDraft, Fold, type ChatMessage } from './fold';
 import type { Attachment } from './attach';
 
-export type ToolKind = 'edit' | 'look' | 'read';
+export { toolKind, toolSummary, toolText, type Ask, type ChatMessage, type ToolKind, type ToolLine } from './fold';
 
-export interface ToolLine {
+/** One of the project's chats, for History. */
+export interface ChatMeta {
   id: string;
-  name: string;
-  ok: boolean;
-  text: string;
-  kind?: ToolKind;
-  /** Errors left after this call (edits and checks). */
-  errors?: number;
-}
-
-export interface ChatMessage {
-  id: number;
-  role: 'you' | 'claude';
-  text: string;
-  /** Names of the files sent with this message. */
-  files?: string[];
-  tools: ToolLine[];
-  error?: string;
-  /** The turn changed the workflow (offer Undo). */
-  changed?: boolean;
-  /** What the turn cost, when the agent reports it. */
-  costUsd?: number;
-  /** A question from the agent before it runs a tool. */
-  /** kind "edit-mode": locked, and the agent wants to change the workflow (open edit mode?). */
-  /** kind "read": a read outside the open folders; `detail` = the path, `folder` = what "always" opens. */
-  permission?: { id: string; title: string; kind?: string; options: PermissionOptionView[]; detail?: string; folder?: string; answer?: string };
-  /** Short notes from the agent or the server (a refused read, a compaction). */
-  notices?: string[];
-  running?: boolean;
+  title: string;
+  updatedAt: number;
 }
 
 export interface ChatState {
   open: boolean;
-  /** Claude-only layout: the panel takes the whole screen right of the sidebar. */
+  /** Assistant-only layout: the panel takes the whole screen right of the sidebar. */
   full: boolean;
   available: boolean | null;
   readDirs: string[];
   messages: ChatMessage[];
-  sessionId?: string;
-  /** What the agent session was opened with (the server resumes it only if this still matches). */
-  session?: SessionKey;
-  /** The agent the panel runs, from the settings page. */
-  agentName?: string;
-  /** The saved chat this is (created on the first message). */
+  /** The conversation this is (made on the first message). */
   chatId?: string;
-  /** The workflow key it is saved under (harness name). */
-  chatKey?: string;
-  createdAt?: number;
-  /** Older chats of this workflow, newest first. */
+  /** The project (Registry id) the chat is about. */
+  project?: string;
+  /** The project's chats, newest first. */
   history: ChatMeta[];
   running: boolean;
   setOpen: (v: boolean) => void;
   setFull: (v: boolean) => void;
-  setAvailable: (v: boolean, readDirs?: string[], agentName?: string) => void;
+  setAvailable: (v: boolean, readDirs?: string[]) => void;
   /** Answer the agent's question (undefined = cancel). */
   answer: (id: string, optionId: string | undefined) => Promise<void>;
-  /** Load the saved chat of the open workflow (on start, and when another workflow opens). */
+  /** Load the open project's newest chat (on start, and when another project opens). */
   restore: () => Promise<void>;
   openChat: (id: string) => Promise<void>;
   send: (text: string, attachments?: Attachment[]) => Promise<void>;
-  stop: () => void;
-  /** New chat: forget the conversation (it stays in the history). */
-  reset: () => Promise<void>;
+  stop: () => Promise<void>;
+  /** New chat: the next message starts a new conversation (this one stays in History). */
+  reset: () => void;
+}
+
+export interface ChatDeps {
+  editorApi?: () => StoreApi<EditorState>;
+  assistant?: AssistantPort;
+  /** The open project's Registry id. */
+  project?: () => string | undefined;
+  /** Shows the Registry's draft after the agent changed it; true when the canvas changed. */
+  showDraft?: (turn: string) => Promise<boolean>;
+  /** Sends the person's changes still waiting, so the agent reads the draft they see. */
+  flush?: () => Promise<void>;
+  /** How long to wait before opening a dropped stream again. */
+  wait?: (ms: number) => Promise<void>;
 }
 
 const OPEN_KEY = KEYS.assistantOpen;
 const FULL_KEY = KEYS.assistantFull;
 
-const READS = new Set(['Read', 'Glob', 'Grep']);
-const LOOKS = new Set(['describe', 'validate', 'list_library', 'list_examples', 'get_example', 'get_schema', 'compile_preview', 'explain_rule', 'diff']);
-export const toolKind = (name: string, acpKind?: string): ToolKind =>
-  READS.has(name) || acpKind === 'read' || acpKind === 'search' ? 'read' : LOOKS.has(name) || (acpKind !== undefined && acpKind !== 'edit') ? 'look' : 'edit';
+const said = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+/** A chat's title: the start of its first message (the service would take the context line). */
+export const titleOf = (text: string): string => text.replace(/\s+/g, ' ').trim().slice(0, 80) || 'New chat';
+const metaOf = (c: { id: string; title: string; updatedAt: string }): ChatMeta => ({ id: c.id, title: c.title, updatedAt: Date.parse(c.updatedAt) });
 
-/** A short line for a tool call: what it did, or why it was refused. */
-export function toolText(e: Extract<StudioEvent, { type: 'tool' }>): string {
-  const label = e.name.replace(/_/g, ' ');
-  if (!e.ok) return `${label}: ${e.error ?? 'refused'}`;
-  const checks = e.valid === undefined ? '' : e.valid ? (e.warnings ? ` · valid, ${e.warnings} warning${e.warnings > 1 ? 's' : ''}` : ' · valid') : ` · ${e.errors} error${e.errors === 1 ? '' : 's'} left`;
-  return `${e.did ?? label}${checks}`;
-}
-
-const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** One line for all of a turn's tool calls, e.g. "✎ 14 edits · 2 reads · 0 errors left". */
-export function toolSummary(tools: ToolLine[]): string {
-  const edits = tools.filter((t) => t.ok && (t.kind ?? toolKind(t.name)) === 'edit').length;
-  const reads = tools.filter((t) => t.ok && (t.kind ?? toolKind(t.name)) === 'read').length;
-  const looks = tools.filter((t) => t.ok && (t.kind ?? toolKind(t.name)) === 'look').length;
-  const refused = tools.filter((t) => !t.ok).length;
-  const lastChecked = [...tools].reverse().find((t) => t.ok && t.errors !== undefined);
-  const parts = [
-    edits ? `✎ ${plural(edits, 'edit')}` : '',
-    reads ? plural(reads, 'read') : '',
-    looks && !edits ? plural(looks, 'check') : '',
-    refused ? plural(refused, 'refused call') : '',
-    lastChecked ? (lastChecked.errors ? `${plural(lastChecked.errors, 'error')} left` : '0 errors left') : '',
-  ].filter(Boolean);
-  return parts.join(' · ') || plural(tools.length, 'tool call');
-}
-
-const pref = readText;
-const setPref = writeText;
-
-const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
-const titleOf = (messages: ChatMessage[]) => (messages.find((m) => m.role === 'you')?.text ?? 'New chat').replace(/\s+/g, ' ').slice(0, 80);
-/** The key a workflow's chats are saved under: its harness name. */
-export const keyOf = (s: Pick<EditorState, 'doc'>): string => s.doc.harness?.name || 'workflow';
-
-export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runTurn?: typeof defaultRunTurn; backend?: ChatBackend; answerPermission?: typeof defaultAnswer } = {}): StoreApi<ChatState> {
-  const answerFn = opts.answerPermission ?? defaultAnswer;
+export function createChat(opts: ChatDeps = {}): StoreApi<ChatState> {
   const ed = opts.editorApi ?? editor;
-  const run = opts.runTurn ?? defaultRunTurn;
-  const backend = opts.backend ?? chatBackend();
-  let n = 0;
-  let turns = 0;
-  let abort: AbortController | undefined;
+  const port = (): AssistantPort => opts.assistant ?? doorPort();
+  const project = opts.project ?? (() => projects.getState().current || undefined);
+  const showDraft = opts.showDraft ?? showAssistantDraft;
+  const flush = opts.flush ?? flushRegistry;
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let fold = new Fold();
+  let follow: AbortController | undefined;
 
   return createStore<ChatState>()((set, get) => {
-    const patchLast = (fn: (m: ChatMessage) => ChatMessage) =>
-      set((s) => ({ messages: s.messages.map((m, i) => (i === s.messages.length - 1 ? fn(m) : m)) }));
+    const show = () => set({ messages: fold.messages() });
 
-    /** Save the conversation (not while a message is half streamed, unless `force`). */
-    const save = async () => {
-      const s = get();
-      if (!s.messages.length || !s.chatId) return;
-      const key = keyOf(ed().getState());
-      const chat: SavedChat = {
-        id: s.chatId,
-        title: titleOf(s.messages),
-        ...(s.sessionId ? { sessionId: s.sessionId } : {}),
-        ...(s.session ? { session: s.session } : {}),
-        createdAt: s.createdAt ?? Date.now(),
-        updatedAt: Date.now(),
-        messages: s.messages.map((m) => ({ ...m, running: false, ...(m.permission && !m.permission.answer ? { permission: { ...m.permission, answer: '(not answered)' } } : {}) })),
-      };
-      const previous = s.chatKey && s.chatKey !== key ? s.chatKey : undefined;
-      set({ chatKey: key });
-      await backend.save(key, chat, previous);
-      const list = await backend.load(key).then((r) => r.list).catch(() => get().history);
-      set({ history: list });
+    const refreshHistory = async (ref: string) => {
+      const page = await value(port().conversations({ profile: EDITOR_PROFILE, ref, limit: 50 }));
+      if (get().project === ref) set({ history: page.conversations.map(metaOf) });
     };
 
-    const adopt = (c: SavedChat | null, history: ChatMeta[], key: string) => {
-      const messages = (c?.messages ?? []) as ChatMessage[];
-      n = Math.max(0, ...messages.map((m) => m.id));
-      set({
-        messages,
-        sessionId: c?.sessionId,
-        session: c?.session,
-        chatId: c?.id,
-        chatKey: key,
-        createdAt: c?.createdAt,
-        history,
-      });
+    /** What a live event asks of the page: edit mode opened elsewhere, a change to show. */
+    const react = (e: AssistantEvent, previews: Promise<void>[], mine: Fold) => {
+      if (e.type === 'mode' && e.mode === 'edit' && !ed().getState().draft) ed().getState().startDraft();
+      if (e.type === 'tool' && changesDraft(e))
+        previews.push(
+          showDraft(e.turn).then(
+            (changed) => {
+              if (changed && fold === mine) {
+                fold.markChanged(e.turn);
+                show();
+              }
+            },
+            () => undefined,
+          ),
+        );
+    };
+
+    /** Follows the conversation's events until `turn` ends (any turn, when not named). */
+    const followTurn = async (id: string, turn?: string) => {
+      follow?.abort();
+      const ctl = new AbortController();
+      follow = ctl;
+      const mine = fold;
+      const previews: Promise<void>[] = [];
+      set({ running: true });
+      const it = port().stream(id, mine.last, ctl.signal, (n) => wait(backoff(n)));
+      try {
+        for (let r = await it.next(); ; r = await it.next()) {
+          if (fold !== mine) return;
+          if (r.done === true) {
+            if (!r.value.ok && !ctl.signal.aborted) {
+              mine.fail(r.value.error.message);
+              show();
+            }
+            return;
+          }
+          const item = r.value;
+          if (item.kind === 'delta') {
+            mine.delta(item.delta);
+            show();
+            continue;
+          }
+          const e = item.event;
+          mine.push(e);
+          show();
+          react(e, previews, mine);
+          if (e.type === 'turn.ended' && (turn === undefined || e.turn === turn)) {
+            ctl.abort();
+            await it.return({ ok: true, value: null });
+            return;
+          }
+        }
+      } finally {
+        await Promise.all(previews);
+        if (follow === ctl) {
+          follow = undefined;
+          set({ running: false });
+          const ref = get().project;
+          if (ref) void refreshHistory(ref).catch(() => undefined);
+        }
+      }
+    };
+
+    /** Shows a conversation's events, and follows it when a turn is still going. */
+    const adopt = async (id: string) => {
+      follow?.abort();
+      follow = undefined;
+      const events = await allEvents(port(), id);
+      fold = new Fold(events);
+      set({ chatId: id, messages: fold.messages(), running: false });
+      if (fold.running) void followTurn(id).catch(() => undefined);
     };
 
     return {
-      open: pref(OPEN_KEY) === 'open',
-      full: pref(FULL_KEY) === 'full',
+      open: readText(OPEN_KEY) === 'open',
+      full: readText(FULL_KEY) === 'full',
       available: null,
       readDirs: [],
       messages: [],
       history: [],
       running: false,
       setOpen: (open) => {
-        setPref(OPEN_KEY, open ? 'open' : 'closed');
+        writeText(OPEN_KEY, open ? 'open' : 'closed');
         set({ open });
       },
       setFull: (full) => {
-        setPref(FULL_KEY, full ? 'full' : 'side');
+        writeText(FULL_KEY, full ? 'full' : 'side');
         set({ full });
       },
-      setAvailable: (available, readDirs = [], agentName) => set({ available, readDirs, ...(agentName ? { agentName } : {}) }),
+      setAvailable: (available, readDirs = []) => set({ available, readDirs }),
       answer: async (id, optionId) => {
         // Opening edit mode from the answer: the draft opens first, so the edits that follow land in it.
-        const asked = get().messages.find((m) => m.permission?.id === id)?.permission;
+        const asked = fold.ask(id);
         if (asked?.kind === 'edit-mode' && optionId === 'open' && !ed().getState().draft) ed().getState().startDraft();
-        set((s) => ({ messages: s.messages.map((m) => (m.permission?.id === id ? { ...m, permission: { ...m.permission, answer: optionId ?? '(cancelled)' } } : m)) }));
-        await answerFn(id, optionId).catch(() => undefined);
+        fold.answer(id, optionId ?? '(cancelled)');
+        show();
+        const chat = get().chatId;
+        if (!chat) return;
+        try {
+          await value(port().answer(newKey(), chat, { question: id, option: optionId ?? null }));
+        } catch (e) {
+          fold.note(`The answer did not reach the assistant. ${said(e)}`);
+          show();
+        }
       },
       restore: async () => {
         if (get().running) return;
-        const key = keyOf(ed().getState());
-        const r = await backend.load(key);
+        const ref = project();
+        if (!isRef(ref)) return;
+        const page = await value(port().conversations({ profile: EDITOR_PROFILE, ref, limit: 50 }));
         if (get().running) return;
-        adopt(r.current, r.list, key);
+        set({ project: ref, history: page.conversations.map(metaOf) });
+        const newest = page.conversations[0];
+        if (newest) return adopt(newest.id);
+        follow?.abort();
+        fold = new Fold();
+        set({ chatId: undefined, messages: [] });
       },
       openChat: async (id) => {
         if (get().running) return;
-        const key = keyOf(ed().getState());
-        const c = await backend.get(key, id);
-        if (!c) return;
-        await backend.setCurrent(key, id);
-        adopt(c, get().history, key);
+        await adopt(id);
       },
-      stop: () => abort?.abort(),
-      reset: async () => {
-        abort?.abort();
-        const key = keyOf(ed().getState());
-        set({ messages: [], sessionId: undefined, session: undefined, chatId: undefined, createdAt: undefined, running: false });
-        await backend.setCurrent(key, null).catch(() => undefined);
+      stop: async () => {
+        const chat = get().chatId;
+        if (!chat || !get().running) return;
+        try {
+          await value(port().stop(newKey(), chat));
+        } catch (e) {
+          // The service could not be told: stop following here, so the panel is free again.
+          follow?.abort();
+          follow = undefined;
+          fold.fail(`Not stopped: ${said(e)}`);
+          set({ running: false, messages: fold.messages() });
+        }
+      },
+      reset: () => {
+        follow?.abort();
+        follow = undefined;
+        fold = new Fold();
+        set({ messages: [], chatId: undefined, running: false });
       },
       send: async (text, attachments = []) => {
         const msg = text.trim();
         if (!msg || get().running) return;
         const st = ed().getState();
-        const turn = `${Date.now()}-${++turns}`;
-        const sel = st.ui.selection;
-        if (!get().chatId) set({ chatId: newId(), createdAt: Date.now() });
-        const req: TurnRequest = {
-          message: msg,
-          doc: st.doc,
-          mode: st.draft ? 'edit' : 'ask',
-          ...(get().sessionId && get().session ? { resume: { sessionId: get().sessionId!, key: get().session! } } : {}),
-          context: { workflow: currentWorkflow(st), selection: sel },
-          ...(attachments.length ? { attachments } : {}),
-        };
-        set((s) => ({
-          running: true,
-          messages: [
-            ...s.messages,
-            { id: ++n, role: 'you', text: msg, tools: [], ...(attachments.length ? { files: attachments.map((a) => a.name) } : {}) },
-            { id: ++n, role: 'claude', text: '', tools: [], running: true },
-          ],
-        }));
-        void save().catch(() => undefined);
-        abort = new AbortController();
-        const onEvent = (e: StudioEvent) => {
-          if (e.type === 'session') {
-            set({ sessionId: e.id, session: { agent: e.agent, ...(e.model ? { model: e.model } : {}), cwd: e.cwd, instructions: e.instructions } });
-            void save().catch(() => undefined);
-          } else if (e.type === 'text') patchLast((m) => ({ ...m, text: m.text + e.text }));
-          else if (e.type === 'tool')
-            patchLast((m) => ({
-              ...m,
-              tools: [...m.tools, { id: e.id, name: e.name, ok: e.ok, text: toolText(e), kind: toolKind(e.name, e.kind), ...(e.errors !== undefined ? { errors: e.errors } : e.valid ? { errors: 0 } : {}) }],
-            }));
-          else if (e.type === 'doc') {
-            ed().getState().applyAgent(e.doc, turn);
-            patchLast((m) => ({ ...m, changed: true }));
-          } else if (e.type === 'permission') patchLast((m) => ({ ...m, permission: { id: e.id, title: e.title, ...(e.kind ? { kind: e.kind } : {}), options: e.options, ...(e.detail ? { detail: e.detail } : {}), ...(e.folder ? { folder: e.folder } : {}) } }));
-          else if (e.type === 'permission-done') patchLast((m) => (m.permission?.id === e.id && !m.permission.answer ? { ...m, permission: { ...m.permission, answer: e.optionId ?? '(cancelled)' } } : m));
-          else if (e.type === 'usage') {
-            if (e.costUsd !== undefined) patchLast((m) => ({ ...m, costUsd: e.costUsd }));
-          } else if (e.type === 'notice') patchLast((m) => ({ ...m, notices: [...(m.notices ?? []), e.text] }));
-          else if (e.type === 'done') patchLast((m) => ({ ...m, running: false, ...(e.costUsd !== undefined ? { costUsd: e.costUsd } : {}), ...(e.ok ? {} : { error: e.error ?? 'The assistant stopped.' }) }));
-        };
+        const mode = st.draft ? 'edit' : 'ask';
+        const mine = fold;
+        mine.pending(msg, attachments.map((a) => a.name));
+        set({ running: true, messages: mine.messages() });
         try {
-          await run(req, onEvent, abort.signal);
+          const ref = project();
+          if (!isRef(ref)) throw new Error('Open a project first: a chat is about one project.');
+          if (mode === 'edit') await flush();
+          let chat = get().chatId;
+          if (!chat || get().project !== ref) {
+            const c = await value(port().create(newKey(), { profile: EDITOR_PROFILE, ref, title: titleOf(msg) }));
+            chat = c.id;
+            set({ chatId: chat, project: ref, history: [metaOf(c), ...get().history.filter((h) => h.id !== c.id)] });
+          }
+          const context = contextLine(msg, { workflow: currentWorkflow(st), selection: st.ui.selection, mode });
+          const t = await value(port().send(newKey(), chat, { text: context + msg, attachments: attachments.map(toWire), mode }));
+          if (fold !== mine) return;
+          await followTurn(chat, t.turn);
         } catch (e) {
-          const aborted = abort.signal.aborted;
-          patchLast((m) => ({ ...m, error: aborted ? 'Stopped.' : (e as Error).message }));
-        } finally {
-          patchLast((m) => ({ ...m, running: false, text: m.text.trim() }));
-          set({ running: false });
-          abort = undefined;
-          await save().catch(() => undefined);
+          if (fold !== mine) return;
+          mine.fail(said(e));
+          set({ running: false, messages: mine.messages() });
         }
       },
     };
@@ -283,12 +270,13 @@ export function createChat(opts: { editorApi?: () => StoreApi<EditorState>; runT
 }
 
 // One store for the app. Kept across hot updates of this module, so editing code while the
-// dev server runs does not wipe the conversation.
+// dev server runs does not drop the conversation.
 const hot = import.meta.hot;
 let chat: StoreApi<ChatState> | undefined = hot?.data?.chat as StoreApi<ChatState> | undefined;
-if (hot) hot.dispose((data: { chat?: StoreApi<ChatState> }) => {
-  data.chat = chat;
-});
+if (hot)
+  hot.dispose((data: { chat?: StoreApi<ChatState> }) => {
+    data.chat = chat;
+  });
 export function chatStore(): StoreApi<ChatState> {
   chat ??= createChat();
   return chat;

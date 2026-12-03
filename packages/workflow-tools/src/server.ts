@@ -10,6 +10,7 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { checkRuntime, type Result } from '@flowbench/contracts';
 import { toolsConfig, withArgs } from './config.js';
 import { gatewayDrafts, grantFromFile } from './gateway.js';
+import { modeFromFile } from './mode.js';
 import { DRAFT_FILE, draftTools, runTool, type ToolLoopOptions } from './tools.js';
 import type { ToolSet } from './toolset.js';
 
@@ -66,7 +67,7 @@ export async function startTools(tools: ToolSet, machine: Machine, transport: Tr
   if (!c.ok) return c;
   const cfg = c.value;
   const drafts = gatewayDrafts({ url: cfg.gatewayUrl, grant: grantFromFile(cfg.grantFile, machine.platform !== 'win32'), timeoutMs: cfg.timeoutMs });
-  const server = buildServer({ tools, drafts, project: cfg.project, readOnly: cfg.readOnly });
+  const server = buildServer({ tools, drafts, project: cfg.project, readOnly: cfg.readOnly, ...(cfg.modeFile !== undefined ? { editing: modeFromFile(cfg.modeFile) } : {}) });
   await server.connect(transport);
   return { ok: true, value: { project: cfg.project, readOnly: cfg.readOnly, close: () => server.close() } };
 }

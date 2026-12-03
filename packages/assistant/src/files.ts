@@ -4,13 +4,31 @@
  * instructions it reads, and the grant files of running turns (`grants/<turn>`, owner-only, removed
  * when the turn ends). Asynchronous throughout: it runs on the serving path (A7).
  */
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { mkdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import type { SendMessage } from '@flowbench/contracts';
 import type { PromptBlock } from './turns.js';
 
 /** AA7: a profile's instructions file is at most 256 KiB. */
 export const INSTRUCTIONS_MAX_BYTES = 256 * 1024;
+
+/** `p` resolved: the longest part of it that exists, through its links, then the rest as given (bounded by the path's depth). */
+export async function realOf(p: string): Promise<string> {
+  const tail: string[] = [];
+  let cur = resolve(p);
+  for (let i = 0; i < 4096; i += 1) {
+    try {
+      const r = await realpath(cur);
+      return tail.length === 0 ? r : join(r, ...tail.reverse());
+    } catch {
+      const up = dirname(cur);
+      if (up === cur) break;
+      tail.push(basename(cur));
+      cur = up;
+    }
+  }
+  return resolve(p);
+}
 
 export interface Files {
   /** The conversation's folder, made when missing. */
@@ -21,6 +39,11 @@ export interface Files {
   /** Keep a grant for one turn; answers its file. */
   grant(turn: string, grant: string): Promise<string>;
   dropGrant(turn: string): Promise<void>;
+  /** Write a turn's mode for its gated tool server to read (`ask` or `edit`); answers its file. */
+  mode(turn: string, mode: 'ask' | 'edit'): Promise<string>;
+  dropMode(turn: string): Promise<void>;
+  /** A path with every link in it resolved, as far as it exists (the rest kept as given). */
+  real(path: string): Promise<string>;
   remove(conversation: string): Promise<void>;
 }
 
@@ -75,6 +98,14 @@ export function diskFiles(dataDir: string): Files {
       return path;
     },
     dropGrant: (turn) => rm(grantOf(turn), { force: true }),
+    mode: async (turn, mode) => {
+      await mkdir(join(dataDir, 'modes'), { recursive: true });
+      const path = join(dataDir, 'modes', turn);
+      await writeFile(path, mode);
+      return path;
+    },
+    dropMode: (turn) => rm(join(dataDir, 'modes', turn), { force: true }),
+    real: realOf,
     remove: (c) => rm(folderOf(c), { recursive: true, force: true }),
   };
 }

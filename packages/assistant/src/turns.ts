@@ -4,6 +4,7 @@
  * starts it, gives it the prompt, reports what it does as `Update`s and asks the person through
  * `ask`. `acp.ts` is the one implementation; tests pass in fakes that speak the same port.
  */
+import type { Json } from '@flowbench/agent-acp';
 import type { AssistantEvent } from '@flowbench/contracts';
 
 /** A block of the person's message as the agent gets it. */
@@ -22,15 +23,27 @@ export type Update =
   | { kind: 'session'; session: string; resumed: boolean }
   /** A piece of what the agent says (`thought`: its reasoning), as it streams. */
   | { kind: 'say'; text: string; thought: boolean; parent?: string }
-  | { kind: 'tool'; call: string; title: string; status: ToolEvent['status']; toolKind?: string; parent?: string; error?: string }
+  /** `server`/`tool`: the bound tool server and its tool, when the call is one of theirs; `result`: its text answer once it ended. */
+  | { kind: 'tool'; call: string; title: string; status: ToolEvent['status']; toolKind?: string; parent?: string; error?: string; server?: string; tool?: string; result?: string }
   | { kind: 'plan'; entries: PlanEvent['entries'] }
   | { kind: 'notice'; text: string };
 
-/** A question to the person, as the agent asks it. */
+/**
+ * The agent asks before it acts: what it wants to do, as the runner read it from the request. The
+ * Assistant decides what happens (its profile's permissions): allowed at once, refused, or asked of
+ * the person, with the agent's options or its own. The answer is one of `options`' ids, or null.
+ */
 export interface Ask {
   title: string;
   detail?: string;
   options: Array<{ id: string; label: string; kind?: string }>;
+  /** The tool's kind, as the agent names it (`read`, `search`, `edit`, `execute`, …). */
+  toolKind?: string;
+  /** The files or folders the call names (its locations and path arguments), as given. */
+  paths: string[];
+  /** The bound tool server and its tool, when the call is one of theirs. */
+  server?: string;
+  tool?: string;
 }
 
 export interface TurnCall {
@@ -44,6 +57,8 @@ export interface TurnCall {
   /** The profile's instructions, and how the agent is told them. */
   instructions: { text: string; via: 'prompt' | 'meta' } | undefined;
   servers: BoundServer[];
+  /** The profile's `_meta`, merged over the agent's own for this session. */
+  meta?: Record<string, Json>;
   signal: AbortSignal;
   report: (u: Update) => void;
   /** Ask the person; resolves with an option id, or null when no option was chosen. */

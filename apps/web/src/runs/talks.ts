@@ -82,7 +82,7 @@ export function linesOf(events: readonly AssistantEvent[]): TalkLine[] {
       open = { line, turn: e.turn, thought: e.thought, ...(e.parent ? { parent: e.parent } : {}) };
       continue;
     }
-    if (e.type === 'session' || e.type === 'plan' || e.type === 'question' || e.type === 'answered') continue;
+    if (e.type === 'session' || e.type === 'plan' || e.type === 'question' || e.type === 'answered' || e.type === 'mode') continue;
     open = undefined;
     if (e.type === 'turn.started') out.push({ at: e.at, kind: 'you', text: e.text });
     else if (e.type === 'notice') out.push({ at: e.at, kind: 'notice', text: e.text });

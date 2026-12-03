@@ -3,6 +3,7 @@
  * timers fired by hand, a clock moved by hand, and an Assistant built from them on a store in
  * memory. Nothing waits on time (R8): a test waits on what the code signals.
  */
+import type { ServerDefs } from '@flowbench/agent-acp';
 import type { AssistantEvent, SendMessage } from '@flowbench/contracts';
 import { afterEach, expect } from 'vitest';
 import { Assistant, type Publisher } from '../src/assistant.js';
@@ -117,6 +118,21 @@ export class MemoryFiles implements Files {
     this.grants.delete(turn);
     return Promise.resolve();
   }
+  readonly modes = new Map<string, string>();
+  mode(turn: string, mode: 'ask' | 'edit'): Promise<string> {
+    this.modes.set(turn, mode);
+    return Promise.resolve(`/data/modes/${turn}`);
+  }
+  dropMode(turn: string): Promise<void> {
+    this.modes.delete(turn);
+    return Promise.resolve();
+  }
+  /** Links: `links[path]` is where a path really is. */
+  readonly links = new Map<string, string>();
+  real(path: string): Promise<string> {
+    for (const [from, to] of this.links) if (path === from || path.startsWith(`${from}/`)) return Promise.resolve(to + path.slice(from.length));
+    return Promise.resolve(path);
+  }
   remove(c: string): Promise<void> {
     this.removed.push(c);
     return this.failRemove === undefined ? Promise.resolve() : Promise.reject(this.failRemove);
@@ -152,6 +168,18 @@ export class Recorder implements Publisher {
       else this.waiting.push({ test, go });
     });
   }
+  /** Resolves once the `n`th (from 1) event of `type` was published. */
+  nth(type: AssistantEvent['type'], n: number): Promise<AssistantEvent> {
+    const find = (): AssistantEvent | undefined => this.events.filter((e) => e.type === type)[n - 1];
+    return new Promise((resolve) => {
+      const go = (): void => {
+        const e = find();
+        if (e !== undefined) resolve(e);
+      };
+      if (find() !== undefined) go();
+      else this.waiting.push({ test: () => find() !== undefined, go });
+    });
+  }
   types(): string[] {
     return this.events.map((e) => e.type);
   }
@@ -165,8 +193,8 @@ export class Recorder implements Publisher {
 }
 
 export const PROFILES: Profiles = {
-  editor: { description: 'The editor Assistant.', instructions: '/etc/flowbench/editor.md', via: 'prompt', servers: ['workflow'], needsRef: true },
-  ask: { description: 'Ask anything.', via: 'prompt', servers: [], needsRef: false },
+  editor: { description: 'The editor Assistant.', instructions: '/etc/flowbench/editor.md', via: 'prompt', servers: ['workflow'], needsRef: true, allow: [] },
+  ask: { description: 'Ask anything.', via: 'prompt', servers: [], needsRef: false, allow: [] },
 };
 
 export const T0 = Date.UTC(2026, 11, 2, 10);
@@ -181,7 +209,7 @@ export interface World {
   clock: { t: number };
 }
 
-export function world(o: { maxTurns?: number; store?: AssistantStore; profiles?: Profiles } = {}): World {
+export function world(o: { maxTurns?: number; store?: AssistantStore; profiles?: Profiles; servers?: ServerDefs } = {}): World {
   const store = o.store ?? new AssistantStore(':memory:');
   const runner = new Driven();
   const files = new MemoryFiles();
@@ -195,7 +223,7 @@ export function world(o: { maxTurns?: number; store?: AssistantStore; profiles?:
     runner: runner.run,
     files,
     profiles: o.profiles ?? PROFILES,
-    servers: { workflow: { type: 'stdio', command: 'wf-tools', args: ['--project', '{param:ref}'], env: { GRANT: '{param:grantFile}', WHO: '{param:person}' } } },
+    servers: o.servers ?? { workflow: { type: 'stdio', command: 'wf-tools', args: ['--project', '{param:ref}'], env: { GRANT: '{param:grantFile}', WHO: '{param:person}' } } },
     maxTurns: o.maxTurns ?? 4,
     turnDeadlineMs: 3_600_000,
     questionDeadlineMs: 1_800_000,

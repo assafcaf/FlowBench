@@ -1,8 +1,9 @@
 /**
  * The tool servers of one turn: exactly the ones its conversation's profile names, each as
  * configured, with `{param:<name>}` in its arguments, environment, URL and headers filled for this
- * turn only: `ref` (what the conversation is about), `person`, `conversation`, and `grantFile` (the
- * file holding the person-scoped grant the Gateway passed for this turn). A placeholder with no value
+ * turn only: `ref` (what the conversation is about), `person`, `conversation`, `grantFile` (the
+ * file holding the person-scoped grant the Gateway passed for this turn) and `modeFile` (the file
+ * holding the turn's mode, `ask` or `edit`, which changes when the person opens edit mode). A placeholder with no value
  * fails the turn, naming it: a server never starts with half its configuration.
  */
 import type { ServerDefs } from '@flowbench/agent-acp';
@@ -11,7 +12,7 @@ import type { BoundServer } from './turns.js';
 const PARAM = /\{param:([A-Za-z0-9_.-]+)\}/g;
 
 /** What a turn fills in its tool servers' configuration. */
-export const PARAMS = ['ref', 'person', 'conversation', 'grantFile'] as const;
+export const PARAMS = ['ref', 'person', 'conversation', 'grantFile', 'modeFile'] as const;
 export type ParamName = (typeof PARAMS)[number];
 
 export function bindServers(defs: ServerDefs, names: readonly string[], values: { [K in ParamName]?: string }): BoundServer[] {

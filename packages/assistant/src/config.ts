@@ -36,13 +36,26 @@ const ms = (min: number, max: number) => z.coerce.number().int().min(min).max(ma
  * own `_meta` (`via: "meta"`: `{instructions}` in `AgentCommand.meta` is filled with its text).
  * `servers`: the tool servers its turns bind, by name. `needsRef`: a conversation of it must say
  * what it is about.
+ *
+ * What its agent may do without asking the person (docs/assistant-spec.md AS14–AS16):
+ * - `allow`: the tool servers (of `servers`) whose calls need no question.
+ * - `reads`: reads inside `folders` (and the conversation's own folder, the folders the person always
+ *   allowed, and paths named in the message) need no question; elsewhere they are asked (`ask`) or refused.
+ * - `gate`: a tool server whose calls change something; in an `ask` turn each call of it but the
+ *   `reads` tools is asked first (`edit-mode`), and the person's yes turns the turn into `edit`.
+ * - `meta`: merged over the agent's `_meta` for this profile's sessions (its tools, its settings).
  */
+const ServerName = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 export const Profile = z.strictObject({
   description: z.string().min(1).max(500),
   instructions: absolute.optional(),
   via: z.enum(['prompt', 'meta']).default('prompt'),
-  servers: z.array(z.string().regex(/^[A-Za-z0-9_-]{1,64}$/)).max(32).default([]),
+  servers: z.array(ServerName).max(32).default([]),
   needsRef: z.boolean().default(false),
+  allow: z.array(ServerName).max(32).default([]),
+  reads: z.strictObject({ folders: z.array(absolute).max(100), ask: z.boolean() }).optional(),
+  gate: z.strictObject({ server: ServerName, reads: z.array(z.string().min(1).max(200)).max(200) }).optional(),
+  meta: z.record(z.string(), z.json()).optional(),
 });
 export type Profile = z.infer<typeof Profile>;
 export const Profiles = z.record(ProfileName, Profile).refine((p) => Object.keys(p).length > 0 && Object.keys(p).length <= 100, { error: 'must name 1 to 100 profiles' });
@@ -124,6 +137,13 @@ export function assistantConfig(env: Readonly<Record<string, string | undefined>
   }
   for (const [name, p] of Object.entries(c.FLOWBENCH_ASSISTANT_PROFILES)) {
     for (const s of p.servers) if (!Object.hasOwn(c.FLOWBENCH_ASSISTANT_SERVERS, s)) problems.push({ name: 'FLOWBENCH_ASSISTANT_PROFILES', problem: `profile "${name}" binds the tool server "${s}", which FLOWBENCH_ASSISTANT_SERVERS does not name` });
+    // AS-C5: what is allowed or gated is a server the profile binds; anything else would never match
+    for (const s of [...p.allow, ...(p.gate !== undefined ? [p.gate.server] : [])]) if (!p.servers.includes(s)) problems.push({ name: 'FLOWBENCH_ASSISTANT_PROFILES', problem: `profile "${name}" allows or gates the tool server "${s}", which it does not bind` });
+    // AS-C6: a gated server learns the turn's mode from {param:modeFile}; without it, its changes are never held back
+    if (p.gate !== undefined) {
+      const d = c.FLOWBENCH_ASSISTANT_SERVERS[p.gate.server];
+      if (d !== undefined && !JSON.stringify(d).includes('{param:modeFile}')) problems.push({ name: 'FLOWBENCH_ASSISTANT_PROFILES', problem: `profile "${name}" gates the tool server "${p.gate.server}", whose configuration has no {param:modeFile}` });
+    }
     // AS-C2: instructions told through _meta need a place there, or they would be dropped without a word
     if (p.via === 'meta' && p.instructions !== undefined && !meta.has('instructions')) problems.push({ name: 'FLOWBENCH_ASSISTANT_PROFILES', problem: `profile "${name}" gives its instructions through the agent's _meta, and FLOWBENCH_ASSISTANT_AGENT's meta has no {instructions}` });
   }

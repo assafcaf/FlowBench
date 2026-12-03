@@ -69,6 +69,9 @@ const Row = z.object({
 const KeyRow = z.object({ fingerprint: z.string().min(1), answer: z.string().min(1) });
 const BodyRow = z.object({ body: z.string().min(1) });
 
+/** AA14: the folders one person may always allow. */
+export const READ_GRANTS_MAX = 1000;
+
 export class StoreFault extends Error {
   constructor(message: string) {
     super(message);
@@ -140,6 +143,13 @@ export class AssistantStore {
           fingerprint TEXT NOT NULL,
           answer      TEXT NOT NULL,
           PRIMARY KEY (person, key)
+        ) WITHOUT ROWID;
+        -- added with assistant-api/1.1; a table a schema-1 database lacks is made on open (additive)
+        CREATE TABLE IF NOT EXISTS read_grants (
+          person TEXT    NOT NULL,
+          folder TEXT    NOT NULL,
+          at     INTEGER NOT NULL,
+          PRIMARY KEY (person, folder)
         ) WITHOUT ROWID;
       `);
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
@@ -259,6 +269,30 @@ export class AssistantStore {
 
   remember(person: string, key: string, fingerprint: string, answer: string): void {
     this.db.prepare('INSERT INTO keys (person, key, fingerprint, answer) VALUES (?, ?, ?, ?)').run(person, key, fingerprint, answer);
+  }
+
+  /** The folders a person told the Assistant it may always read (AS16), in the order they were given. */
+  readGrants(person: string): string[] {
+    const rows: unknown = this.db.prepare('SELECT folder FROM read_grants WHERE person = ? ORDER BY at, folder LIMIT ?').all(person, READ_GRANTS_MAX);
+    return proven(z.array(z.object({ folder: z.string().min(1) })), rows, 'the read grants').map((r) => r.folder);
+  }
+
+  /**
+   * Remember a folder the person always allows; a second time changes nothing. At most
+   * `READ_GRANTS_MAX` per person (AA14): past that it answers false and keeps nothing.
+   */
+  grantRead(person: string, folder: string, at: number): boolean {
+    return this.atomically(() => {
+      const n = proven(z.object({ n: z.number() }), this.db.prepare('SELECT COUNT(*) AS n FROM read_grants WHERE person = ? AND folder <> ?').get(person, folder), 'a count').n;
+      if (n >= READ_GRANTS_MAX) return false;
+      this.db.prepare('INSERT OR IGNORE INTO read_grants (person, folder, at) VALUES (?, ?, ?)').run(person, folder, at);
+      return true;
+    });
+  }
+
+  /** Forget a folder the person allowed; one they never allowed changes nothing. */
+  forgetRead(person: string, folder: string): void {
+    this.db.prepare('DELETE FROM read_grants WHERE person = ? AND folder = ?').run(person, folder);
   }
 
   /** Run `f` in one transaction (a decision and the writes it makes). */

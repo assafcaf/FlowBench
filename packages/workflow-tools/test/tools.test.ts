@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { fail } from '@flowbench/contracts';
-import { DRAFT_MOVED, ONLY_THE_DRAFT, READ_ONLY, draftTools, runTool, type ToolLoopOptions } from '../src/index.js';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { ASK_MODE, DRAFT_MOVED, ONLY_THE_DRAFT, READ_ONLY, draftTools, modeFromFile, runTool, type ToolLoopOptions } from '../src/index.js';
 import { DOC, FAKE_TOOLS, FakeDrafts } from './support.js';
 
 const loop = (drafts: FakeDrafts, extra: Partial<ToolLoopOptions> = {}): ToolLoopOptions => ({ tools: FAKE_TOOLS, drafts, project: 'demo', readOnly: false, newKey: () => 'k1', ...extra });
@@ -46,6 +49,26 @@ describe('the tool loop over the shared draft', () => {
     expect(d.reads).toBe(0);
     expect(await runTool(o, 'describe', { file: 'workflow.json' })).toEqual({ ok: true, doc: DOC });
     expect(d.saves).toHaveLength(0);
+  });
+
+  it('edits only while the turn\'s mode file says edit, and reads in any mode (WT16)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'fb-tools-mode-'));
+    try {
+      const file = join(dir, 'mode');
+      const d = new FakeDrafts();
+      const o = loop(d, { editing: modeFromFile(file) });
+      // no file yet: read only
+      expect(await runTool(o, 'rename', { file: 'workflow.json', name: 'x' })).toEqual({ ok: false, error: ASK_MODE });
+      writeFileSync(file, 'ask');
+      expect(await runTool(o, 'rename', { file: 'workflow.json', name: 'x' })).toEqual({ ok: false, error: ASK_MODE });
+      expect(d.reads).toBe(0);
+      expect((await runTool(o, 'describe', { file: 'workflow.json' })).ok).toBe(true);
+      writeFileSync(file, 'edit\n');
+      expect((await runTool(o, 'rename', { file: 'workflow.json', name: 'x' })).ok).toBe(true);
+      expect(d.saves).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('read tools, refused edits and edits that change nothing never save (WT7)', async () => {

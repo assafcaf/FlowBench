@@ -5,7 +5,7 @@
 import { methods, type InitializeResponse } from '@agentclientprotocol/sdk';
 import type { AgentCommand } from '@flowbench/agent-acp';
 import { describe, expect, it } from 'vitest';
-import { Translator, acpTurns, contentOf, mcpServers } from '../src/acp.js';
+import { Translator, acpTurns, contentOf, mcpServers, merge, pathsOf, resultOf, serverToolOf } from '../src/acp.js';
 import type { Ask, TurnCall, Update } from '../src/turns.js';
 import { fakeAgent, update, type Fake, type Script } from './fake-agent.js';
 
@@ -321,8 +321,9 @@ describe('acpTurns', () => {
         { id: 'allow', label: 'Allow', kind: 'allow_once' },
         { id: 'deny', label: 'deny', kind: 'reject_once' },
       ],
+      paths: [],
     });
-    expect(c.asked[3]).toEqual({ title: 'A tool', options: [{ id: 'ok', label: 'OK', kind: 'allow_once' }] });
+    expect(c.asked[3]).toEqual({ title: 'A tool', options: [{ id: 'ok', label: 'OK', kind: 'allow_once' }], paths: [] });
     expect(outcomes).toEqual([{ outcome: 'selected', optionId: 'allow' }, { outcome: 'cancelled' }, { outcome: 'cancelled' }]);
   });
 
@@ -372,5 +373,72 @@ describe('acpTurns', () => {
       },
     });
     await expect(turns(call({ servers: [{ type: 'http', name: 'web', url: 'https://x.example', headers: {} }] }))).rejects.toThrow('the agent went away');
+  });
+});
+
+describe('a bound tool server\'s calls', () => {
+  it('are named by server and tool, from Claude Code\'s tool name or the title, only for servers the turn bound', () => {
+    expect(serverToolOf({ _meta: { claudeCode: { toolName: 'mcp__flowbench__add_step' } } }, ['flowbench'])).toEqual({ server: 'flowbench', tool: 'add_step' });
+    expect(serverToolOf({ title: 'mcp__flowbench__describe' }, ['flowbench'])).toEqual({ server: 'flowbench', tool: 'describe' });
+    expect(serverToolOf({ title: 'validate (flowbench MCP Server)' }, ['flowbench'])).toEqual({ server: 'flowbench', tool: 'validate' });
+    expect(serverToolOf({ title: 'mcp__other__x' }, ['flowbench'])).toBeUndefined();
+    expect(serverToolOf({ title: 'Read /a' }, ['flowbench'])).toBeUndefined();
+    expect(serverToolOf({}, ['flowbench'])).toBeUndefined();
+  });
+
+  it('name their paths, and keep the start of their answer', () => {
+    expect(pathsOf({ locations: [{ path: '/a' }, { line: 3 }, 'x'], rawInput: { file_path: '/b', path: '/a', pattern: '*' } })).toEqual(['/a', '/b']);
+    expect(pathsOf({ rawInput: 'ls' })).toEqual([]);
+    expect(resultOf({ content: [{ type: 'content', content: { type: 'text', text: ' {"ok":true} ' } }, { type: 'diff' }] })).toBe('{"ok":true}');
+    expect(resultOf({ content: [], rawOutput: 'plain' })).toBe('plain');
+    expect(resultOf({ rawOutput: { ok: false } })).toBe('{"ok":false}');
+    expect(resultOf({ rawOutput: null })).toBeUndefined();
+    const long = resultOf({ rawOutput: 'x'.repeat(3000) }) ?? '';
+    expect(long).toHaveLength(2000);
+    expect(long.endsWith('…')).toBe(true);
+  });
+
+  it('are reported with their server, tool and answer when they end', () => {
+    const t = new Translator(['flowbench']);
+    const meta = { _meta: { claudeCode: { toolName: 'mcp__flowbench__validate' } } };
+    expect(t.take({ sessionUpdate: 'tool_call', toolCallId: 'v1', title: 'validate', status: 'pending', ...meta })).toEqual([{ kind: 'tool', call: 'v1', title: 'validate', status: 'running', server: 'flowbench', tool: 'validate' }]);
+    expect(t.take({ sessionUpdate: 'tool_call_update', toolCallId: 'v1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '{"ok":true,"valid":true}' } }] })).toEqual([
+      { kind: 'tool', call: 'v1', title: 'validate', status: 'completed', server: 'flowbench', tool: 'validate', result: '{"ok":true,"valid":true}' },
+    ]);
+  });
+
+  it('merge the profile\'s agent settings over the agent\'s own, object by object', () => {
+    expect(merge(undefined, undefined)).toBeUndefined();
+    expect(merge({ a: 1 }, undefined)).toEqual({ a: 1 });
+    expect(merge(undefined, { a: 1 })).toEqual({ a: 1 });
+    expect(merge({ claudeCode: { options: { settingSources: ['project'], model: 'm' } }, x: [1] }, { claudeCode: { options: { tools: ['Read'], settingSources: [] } }, x: [2] })).toEqual({
+      claudeCode: { options: { settingSources: [], model: 'm', tools: ['Read'] } },
+      x: [2],
+    });
+  });
+
+  it('a session takes the profile\'s agent settings, and a permission says what the call touches', async () => {
+    const f = fakeAgent({
+      prompt: async ({ sessionId, client }) => {
+        await client.request(methods.client.session.requestPermission, {
+          sessionId,
+          toolCall: { toolCallId: 'r1', title: 'Read /etc/x', kind: 'read', locations: [{ path: '/etc/x' }], _meta: { claudeCode: { toolName: 'Read' } } },
+          options: [{ optionId: 'ok', name: 'OK', kind: 'allow_once' }],
+        });
+        await client.request(methods.client.session.requestPermission, {
+          sessionId,
+          toolCall: { toolCallId: 'e1', title: 'add_step', _meta: { claudeCode: { toolName: 'mcp__flowbench__add_step' } } },
+          options: [{ optionId: 'ok', name: 'OK', kind: 'allow_once' }],
+        });
+        return 'end_turn';
+      },
+    });
+    const agent: AgentCommand = { ...AGENT, meta: { claudeCode: { options: { settingSources: ['project'] } } } };
+    const c = call({ meta: { claudeCode: { options: { tools: ['Read'] } } }, servers: [{ type: 'stdio', name: 'flowbench', command: 'fb', args: [], env: {} }], answer: () => 'ok' });
+    await run(f, c, agent);
+    expect(f.log.news[0]?._meta).toEqual({ claudeCode: { options: { settingSources: ['project'], tools: ['Read'] } } });
+    expect(c.asked[0]).toMatchObject({ toolKind: 'read', paths: ['/etc/x'] });
+    expect(c.asked[0]?.server).toBeUndefined();
+    expect(c.asked[1]).toMatchObject({ server: 'flowbench', tool: 'add_step', paths: [] });
   });
 });

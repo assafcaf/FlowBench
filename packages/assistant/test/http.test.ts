@@ -118,6 +118,15 @@ describe('the Assistant over HTTP', () => {
     expect(await u.call('POST', '/v1/profiles')).toMatchObject({ status: 405 });
   });
 
+  it('lists and forgets the folders a person let the Assistant read', async () => {
+    const u = await up();
+    expect(await u.call('GET', '/v1/read-grants')).toEqual({ status: 200, json: { folders: [] } });
+    expect(await u.call('DELETE', '/v1/read-grants?folder=%2Frepos%2Fa')).toEqual({ status: 200, json: { folders: [] } });
+    expect(await u.call('DELETE', '/v1/read-grants')).toMatchObject({ status: 400 });
+    expect(await u.call('POST', '/v1/read-grants')).toMatchObject({ status: 405 });
+    expect(await u.call('GET', '/v1/read-grants', { person: null })).toMatchObject({ status: 400 });
+  });
+
   it('makes, lists, reads and deletes conversations, each with a key', async () => {
     const u = await up();
     expect(await u.call('POST', '/v1/conversations', { body: { profile: 'ask' } })).toMatchObject({ status: 400, json: { code: 'invalid' } });
@@ -150,7 +159,7 @@ describe('the Assistant over HTTP', () => {
     const t = await u.runner.next();
     expect(u.files.grants.get(t.call.turn)).toBe('grant-abc');
     expect(t.call.servers).toEqual([{ type: 'stdio', name: 'workflow', command: 'wf', args: ['p1'], env: {} }]);
-    const asked = t.ask({ title: 'Allow?', options: [{ id: 'y', label: 'Yes' }] });
+    const asked = t.ask({ title: 'Allow?', options: [{ id: 'y', label: 'Yes' }], paths: [] });
     const live = frames(`${u.a.url}/v1/conversations/${id}/stream`, hdr({ 'last-event-id': '0' }), (f) => f.some((x) => x.event === 'assistant' && (x.data as { type?: string }).type === 'turn.ended'));
     // the question is stored: answer it
     for (;;) {

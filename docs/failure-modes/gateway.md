@@ -44,6 +44,22 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | The engine refuses the command | Its refusal, as it gave it. | `runs.test.ts` |
 | A bad `Last-Event-ID` or `after` | 400 `invalid`. | `stream.test.ts`, `runs.test.ts` |
 
+### A run's files (`GET /v1/runs/<id>/files`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Another person's run | 404, as a run that does not exist. | `runs.test.ts` › "serves a run's own files…" |
+| A path leading out, a missing file | The engine's `invalid` or `not_found`, passed on. | the same |
+
+### Deleting a run (`DELETE /v1/runs/<id>`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Another person's run, or one already deleted | 404, as a run that does not exist. | `runs.test.ts` › "deletes an ended run…" |
+| A run not ended, a branch that cannot go | The engine's `conflict` or `refused`, passed on; the Gateway marks nothing. | `delete.test.ts` |
+| The start key of a deleted run sent again | 409 `conflict`: a new key starts a new run. | `runs.test.ts` |
+| A schema 1 database | Read as schema 2 once, in one transaction, keeping every run. | `store.test.ts` |
+
 ### The engine's answers
 
 | Case | What happens | Proven by |

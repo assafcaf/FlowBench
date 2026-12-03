@@ -101,6 +101,12 @@ export class StreamHub {
     }
   }
 
+  /** End every stream of one run (it was deleted). */
+  end(runId: string): void {
+    for (const s of this.subs.get(runId) ?? []) s.res.end();
+    this.subs.delete(runId);
+  }
+
   /** End every stream (shutdown). */
   close(): void {
     clearInterval(this.beat);

@@ -11,14 +11,14 @@ import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
 
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
 
 /** The SHA-256 hex digest a secret is kept and looked up by. */
 export const keep = (secret: string): string => createHash('sha256').update(secret).digest('hex');
 
 const PersonRow = z.object({ person: z.string().min(1) });
 const SessionRow = z.object({ person: z.string().min(1), expires_at: z.number().int() });
-const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1), version: z.number().int(), created_at: z.number().int() });
+const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1), version: z.number().int(), created_at: z.number().int(), deleted_at: z.number().int().nullable() });
 const NRow = z.object({ n: z.number().int() });
 
 /** A run as the Gateway recorded its start. */
@@ -29,6 +29,8 @@ export interface RunRecord {
   project: string;
   version: number;
   createdAt: number;
+  /** When its owner deleted it (ES26); the record stays, so its start key never starts it again. */
+  deletedAt?: number;
 }
 
 function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
@@ -37,7 +39,7 @@ function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
   return r.data;
 }
 
-const record = (r: z.infer<typeof RunRow>): RunRecord => ({ run: r.run, person: r.person, fingerprint: r.fingerprint, project: r.project, version: r.version, createdAt: r.created_at });
+const record = (r: z.infer<typeof RunRow>): RunRecord => ({ run: r.run, person: r.person, fingerprint: r.fingerprint, project: r.project, version: r.version, createdAt: r.created_at, ...(r.deleted_at !== null ? { deletedAt: r.deleted_at } : {}) });
 
 export class GatewayStore {
   private readonly db: Database.Database;
@@ -72,10 +74,17 @@ export class GatewayStore {
           fingerprint TEXT    NOT NULL,
           project     TEXT    NOT NULL,
           version     INTEGER NOT NULL,
-          created_at  INTEGER NOT NULL
+          created_at  INTEGER NOT NULL,
+          deleted_at  INTEGER
         );
         CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
       `);
+      // schema 1 → 2: a run can be deleted (ES26); one transaction, so it is done once or not at all
+      this.db.transaction(() => {
+        const v1 = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
+        if (v1 !== '1') return;
+        this.db.exec(`ALTER TABLE runs ADD COLUMN deleted_at INTEGER; UPDATE meta SET v = '${SCHEMA_VERSION}' WHERE k = 'schema';`);
+      }).immediate();
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (v !== SCHEMA_VERSION) throw new Error(`The Gateway database ${path} has schema ${v}; this Gateway reads schema ${SCHEMA_VERSION}.`);
     } catch (e) {
@@ -150,6 +159,11 @@ export class GatewayStore {
     return row === undefined ? undefined : record(proven(RunRow, row, 'a run'));
   }
 
+  /** Mark the run deleted at `at` (ES26); a run already marked keeps its first time. */
+  markDeleted(run: string, at: number): void {
+    this.db.prepare('UPDATE runs SET deleted_at = ? WHERE run = ? AND deleted_at IS NULL').run(at, run);
+  }
+
   /** The person's runs, newest first, older than `before` (a run of theirs), at most `limit`. */
   runsOf(person: string, before: string | undefined, limit: number): RunRecord[] {
     let below = Number.MAX_SAFE_INTEGER;
@@ -160,7 +174,7 @@ export class GatewayStore {
       below = proven(NRow, row, 'a run number').n;
     }
     return this.db
-      .prepare('SELECT * FROM runs WHERE person = ? AND n < ? ORDER BY n DESC LIMIT ?')
+      .prepare('SELECT * FROM runs WHERE person = ? AND n < ? AND deleted_at IS NULL ORDER BY n DESC LIMIT ?')
       .all(person, below, limit)
       .map((r) => record(proven(RunRow, r, 'a run')));
   }

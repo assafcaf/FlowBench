@@ -20,6 +20,8 @@ import {
   MyRunPageQuery,
   RegistryCall,
   RunCommand,
+  RunDeleteQuery,
+  RunFilesQuery,
   RunId,
   SignIn,
   StartRequest,
@@ -161,7 +163,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return reply(res, await o.gateway.start(by, key.value, start.value));
   }
 
-  const m = /^\/v1\/runs\/(?<id>[^/]+)(?:\/(?<what>events|stream|commands))?$/.exec(path);
+  const m = /^\/v1\/runs\/(?<id>[^/]+)(?:\/(?<what>events|stream|commands|files))?$/.exec(path);
   const id = m?.groups?.['id'];
   if (id === undefined) return error(res, fail('not_found', `There is nothing at ${method} ${path}.`).error);
   const run = check(RunId, decodeURIComponent(id));
@@ -179,8 +181,19 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return reply(res, await o.gateway.command(by, key.value, run.value, c.value));
   }
 
-  if (method !== 'GET') return wrongMethod(res, 'GET');
+  if (what === undefined && method === 'DELETE') {
+    // GW11: delete an ended run of the person's own
+    const q = check(RunDeleteQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.remove(person, run.value, q.value.branches));
+  }
+  if (method !== 'GET') return wrongMethod(res, what === undefined ? 'GET, DELETE' : 'GET');
   if (what === undefined) return reply(res, await o.gateway.run(person, run.value));
+  if (what === 'files') {
+    const q = check(RunFilesQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.files(person, run.value, q.value));
+  }
   if (what === 'events') {
     const q = check(EventPageQuery, query(url));
     if (!q.ok) return error(res, q.error);

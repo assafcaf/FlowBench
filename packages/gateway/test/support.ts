@@ -109,6 +109,8 @@ export interface World {
   engine: RunningEngine;
   gw: RunningGateway;
   registry: TableRegistry;
+  /** The engine's data folder (runs/<id>/files holds a run's own files). */
+  engineData: string;
   clock: TestClock;
   base: string;
   /** Sign `person` in; their session. */
@@ -186,6 +188,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
     engine,
     gw,
     registry,
+    engineData: join(data, 'engine'),
     clock,
     base: c.base,
     async signIn(person) {

@@ -83,4 +83,21 @@ describe('engine database (SQLite)', () => {
     await expect(s.append('r1', [ev(1)])).rejects.toThrow();
     await expect(s.load('r1')).rejects.toThrow();
   });
+
+  it('removes a finished run whole, and refuses one that has not finished (ES26)', async () => {
+    const s = new SqliteLogStore(':memory:', { owner: 'A' });
+    await s.acquire('r1', 0, 1e12);
+    await s.append('r1', [ev(1), { ...ev(2), type: 'RunFaulted', why: 'x' } as unknown as EngineEvent]);
+    await s.acquire('r2', 0, 1e12);
+    await s.append('r2', [ev(1)]);
+    expect(await s.remove('r2')).toEqual({ open: 'Stopped' });
+    expect(await seqs(s, 'r2')).toEqual([1]);
+    expect(await s.remove('r1')).toEqual({ removed: 2 });
+    expect(await s.load('r1')).toEqual([]);
+    expect(await s.holder('r1')).toBeUndefined();
+    // the engine that held it finds no lease: it lets go on its next renewal
+    expect(await s.renew('r1', 1, 1000)).toEqual({ held: false, lease: undefined });
+    expect(await s.remove('r1')).toEqual({ removed: 0 });
+    s.close();
+  });
 });

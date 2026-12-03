@@ -15,6 +15,7 @@ import {
   HTTP_STATUS,
   Hello,
   RunId,
+  RunDeleteQuery, RunFilesQuery,
   RunLookup,
   RunPageQuery,
   StreamFrom,
@@ -27,6 +28,7 @@ import {
 } from '@flowbench/contracts';
 import { ANSWERED, bearer, digest, error, header, query, readBody, sameSecret, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import type { CommandResult, Idempotent } from './commands.js';
+import { runFiles } from './files.js';
 import type { RunHost } from './host.js';
 import type { StreamHub } from './stream.js';
 
@@ -36,6 +38,8 @@ export interface ApiOptions {
   host: RunHost;
   hub: StreamHub;
   idempotent: Idempotent;
+  /** The folder of a run's own files (ADR-0022). */
+  filesOf: (runId: string) => string;
   /** The service token the Gateway presents (ADR-0024). */
   token: string;
   /** Readiness checks besides the host's own (the agent runner). */
@@ -114,13 +118,33 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     return send(res, 200, { runs: await o.host.lookup(l.value.runs) });
   }
 
-  const m = /^\/v1\/runs\/(?<id>[^/]+)\/(?<what>events|stream)$/.exec(path);
+  const one = /^\/v1\/runs\/(?<id>[^/]+)$/.exec(path)?.groups?.['id'];
+  if (one !== undefined && one !== 'lookup') {
+    // ES26: delete an ended run, by its id; asked again, it removes nothing more
+    if (method !== 'DELETE') return wrongMethod(res, 'DELETE');
+    const run = check(RunId, decodeURIComponent(one));
+    if (!run.ok) return error(res, run.error);
+    const q = check(RunDeleteQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    const r = await o.host.remove(run.value, q.value.branches);
+    return r.ok ? send(res, 200, r.value) : error(res, r.error);
+  }
+
+  const m = /^\/v1\/runs\/(?<id>[^/]+)\/(?<what>events|stream|files)$/.exec(path);
   const id = m?.groups?.['id'];
   const what = m?.groups?.['what'];
   if (id !== undefined && what !== undefined) {
     if (method !== 'GET') return wrongMethod(res, 'GET');
     const run = check(RunId, decodeURIComponent(id));
     if (!run.ok) return error(res, run.error);
+    if (what === 'files') {
+      // ES25: a run this engine has a log of, its own files only
+      const q = check(RunFilesQuery, query(url));
+      if (!q.ok) return error(res, q.error);
+      if ((await o.host.lookup([run.value])).length === 0) return error(res, fail('not_found', `There is no run ${run.value}.`).error);
+      const r = await runFiles(o.filesOf(run.value), q.value.path, q.value.after);
+      return r.ok ? send(res, 200, r.value) : error(res, r.error);
+    }
     if (what === 'events') {
       const q = check(EventPageQuery, query(url));
       if (!q.ok) return error(res, q.error);

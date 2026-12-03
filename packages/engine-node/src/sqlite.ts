@@ -47,6 +47,7 @@ const SchemaRow = z.object({ v: z.string() });
 const BodyRow = z.object({ body: z.string() });
 const SeqRow = z.object({ seq: z.number().int().nonnegative() });
 const RunRow = z.object({ run: z.string() });
+const TypeRow = z.object({ type: z.string().min(1) });
 const LeaseRow = z.object({ run: z.string().min(1), owner: z.string().min(1), until: z.number().int(), fence: z.number().int().positive() });
 
 const HeadRow = z.object({ run: z.string().min(1), first: z.string(), lastType: z.string().min(1), seq: z.number().int().positive() });
@@ -277,6 +278,29 @@ export class SqliteLogStore implements LogStore {
         return { held: true, lease };
       })
       .immediate();
+  }
+
+  /**
+   * Remove an ended or faulted run's log and lease (ES26), in one IMMEDIATE transaction: answers
+   * how many lines went (0 when it had none), or the type of its last line when the run has not
+   * finished, which removes nothing. A finished run takes no more lines, so an engine that still
+   * holds it loses nothing: its next renewal finds no lease and lets go.
+   */
+  remove(runId: string): Promise<{ removed: number } | { open: string }> {
+    return settle(() =>
+      this.db
+        .transaction((): { removed: number } | { open: string } => {
+          const row: unknown = this.db.prepare('SELECT type FROM events WHERE run = ? ORDER BY seq DESC LIMIT 1').get(runId);
+          if (row !== undefined) {
+            const { type } = proven(TypeRow, row, `the last line of run ${runId}`);
+            if (!(FINAL as readonly string[]).includes(type)) return { open: type };
+          }
+          const removed = this.db.prepare('DELETE FROM events WHERE run = ?').run(runId).changes;
+          this.db.prepare('DELETE FROM leases WHERE run = ?').run(runId);
+          return { removed };
+        })
+        .immediate(),
+    );
   }
 
   /** The runs it holds, by id. */

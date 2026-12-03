@@ -1,5 +1,5 @@
 /**
- * The engine as the Gateway reaches it (`engine-api/1.0`, ADR-0024): every request with the service
+ * The engine as the Gateway reaches it (`engine-api/1.1`, ADR-0024): every request with the service
  * token and the contract header, every answer proven before it is used (R4). A refusal the engine
  * gives travels on as it is; an engine that does not answer is `unavailable`, naming its URL.
  */
@@ -10,6 +10,8 @@ import {
   ENGINE_API_SERVICE,
   EventPage,
   HEALTH_PATHS,
+  RunDeleted,
+  RunFilesAnswer,
   RunLookupAnswer,
   ServiceErrorSchema,
   check,
@@ -18,13 +20,14 @@ import {
   type CommandRequest,
   type Probe,
   type Result,
+  type RunFilesQuery,
   type RunSummary,
 } from '@flowbench/contracts';
 import { z } from 'zod';
 
 /** What the client sends: a method, maybe a body, headers and a stop signal. */
 interface Req {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'DELETE';
   body?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -76,6 +79,23 @@ export class EngineClient {
     if (!r.ok) return r;
     const a = check(EventPage, r.value);
     return a.ok ? a : this.broken('an event page', a.error.message);
+  }
+
+  /** A file or folder of the run's own files (ES25). */
+  async files(run: string, q: RunFilesQuery): Promise<Result<RunFilesAnswer>> {
+    const query = new URLSearchParams({ path: q.path, ...(q.after !== undefined ? { after: q.after } : {}) });
+    const r = await this.call(`/v1/runs/${encodeURIComponent(run)}/files?${query.toString()}`, { method: 'GET' });
+    if (!r.ok) return r;
+    const a = check(RunFilesAnswer, r.value);
+    return a.ok ? a : this.broken('a run file', a.error.message);
+  }
+
+  /** Delete an ended run (ES26): its folder, its branches when `branches`, then its log. */
+  async remove(run: string, branches: boolean): Promise<Result<RunDeleted>> {
+    const r = await this.call(`/v1/runs/${encodeURIComponent(run)}?branches=${String(branches)}`, { method: 'DELETE' });
+    if (!r.ok) return r;
+    const a = check(RunDeleted, r.value);
+    return a.ok ? a : this.broken('a deleted run', a.error.message);
   }
 
   /** The run's event stream from seq `after`: the open response, whose body the caller passes on. */
@@ -133,7 +153,7 @@ export class EngineClient {
   }
 
   private broken(what: string, why: string): Result<never> {
-    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.0 does not allow: ${why}.`);
+    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.1 does not allow: ${why}.`);
   }
 }
 

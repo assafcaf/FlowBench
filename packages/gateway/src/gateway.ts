@@ -17,8 +17,11 @@ import {
   type MyRun,
   type MyRunPage,
   type RegistryCall,
+  type RunFilesAnswer,
+  type RunFilesQuery,
   type Result,
   type RunCommand,
+  type RunDeleted,
   type SessionAnswer,
   type StartRequest,
 } from '@flowbench/contracts';
@@ -123,9 +126,17 @@ export class Gateway {
     }
     const plan = await this.d.plans.plan(req.project, req.version);
     if (!plan.ok) return plan;
+    // only a workflow the plan can start on its own: a nested one runs inside its parent, never alone
+    const workflow = req.workflow ?? plan.value.root;
+    if (plan.value.plan.workflows[workflow]?.isRoot !== true) {
+      const startable = Object.values(plan.value.plan.workflows).filter((w) => w.isRoot).map((w) => w.id).join(', ');
+      return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own. Start one of: ${startable}.`);
+    }
     const scoped = scope(by.person, key);
     const rec = this.d.store.claim(scoped, { run: this.d.runId(), person: by.person, fingerprint: fp, project: req.project, version: req.version, createdAt: this.d.now() });
     if (rec.fingerprint !== fp) return reused(key);
+    // a key whose run was deleted never starts it again (ES26)
+    if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new run.`);
     const p = plan.value;
     return this.d.engine.command({
       id: this.d.requestId(),
@@ -141,7 +152,7 @@ export class Gateway {
         version: p.version,
         versionHash: p.hash,
         harness: p.harness,
-        workflow: p.root,
+        workflow,
         place: req.place,
         bindings: req.bindings,
         inputs: req.inputs,
@@ -164,6 +175,28 @@ export class Gateway {
     const r = this.own(person, runId);
     if (!r.ok) return r;
     return this.d.engine.events(runId, after, Math.min(limit, ENGINE_API_LIMITS.page));
+  }
+
+  /** A file or folder of the run's own files, for its owner (GW10). */
+  async files(person: string, runId: string, q: RunFilesQuery): Promise<Result<RunFilesAnswer>> {
+    const r = this.own(person, runId);
+    if (!r.ok) return r;
+    return this.d.engine.files(runId, q);
+  }
+
+  /**
+   * Delete one of the person's runs once it has ended (GW11, ES26): the engine removes its folder,
+   * its branches when `branches`, then its log; the Gateway then keeps only that it was deleted.
+   * A run the engine has no log of (a start that never landed) is deleted here alone. Asked again,
+   * it is a run the person no longer has.
+   */
+  async remove(person: string, runId: string, branches: boolean): Promise<Result<RunDeleted>> {
+    const r = this.own(person, runId);
+    if (!r.ok) return r;
+    const gone = await this.d.engine.remove(runId, branches);
+    if (!gone.ok) return gone;
+    this.d.store.markDeleted(runId, this.d.now());
+    return gone;
   }
 
   /** The run's event stream from `after` (GW7), for its owner. */
@@ -216,7 +249,7 @@ export class Gateway {
   /** The run, when it is the person's; another's run and no run answer alike (GW4: nothing to learn by asking). */
   private own(person: string, runId: string): Result<RunRecord> {
     const r = this.d.store.run(runId);
-    return r?.person === person ? ok(r) : fail('not_found', `You have no run ${runId}.`);
+    return r?.person === person && r.deletedAt === undefined ? ok(r) : fail('not_found', `You have no run ${runId}.`);
   }
 }
 

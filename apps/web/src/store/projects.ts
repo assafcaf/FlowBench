@@ -269,6 +269,42 @@ export function syncRegistry(store: StoreApi<EditorState>, loaded: Loaded, delay
   });
 }
 
+/**
+ * The Assistant's tools changed the Registry's draft (they act as the person, through the
+ * Gateway): read it and show it on the canvas. Every change of one `turn` folds into one undo
+ * step (`applyAgent`), and the doc shown is what the Registry holds, so autosave does not write
+ * it back. Waits for writes already sent; a change of the person's still waiting is sent first (a
+ * conflict re-reads, as always). Resolves true when the canvas changed.
+ */
+export async function showAssistantDraft(turn: string): Promise<boolean> {
+  if (pending) {
+    clearTimeout(timer);
+    saveNow();
+  }
+  let shown = false;
+  const job = async (): Promise<void> => {
+    const p = open;
+    if (!p || !editor().getState().draft) return;
+    const d = await client.getDraft(p.id);
+    const st = editor().getState();
+    // The draft closed meanwhile: nothing to show it in (a later save conflicts and re-reads).
+    if (d.revision === p.revision || !st.draft || open !== p) return;
+    const doc = fromDoc(d.doc);
+    p.revision = d.revision;
+    serverDoc = doc;
+    applying = true;
+    try {
+      st.applyAgent(doc, turn);
+    } finally {
+      applying = false;
+    }
+    shown = editor().getState().doc === doc;
+  };
+  const again = (): void => void showAssistantDraft(turn);
+  await enqueue(job, "The assistant's change could not be shown", again);
+  return shown;
+}
+
 /** Sends a change still waiting for its 300 ms and waits for every write sent. */
 export async function flushRegistry(): Promise<void> {
   if (pending) {

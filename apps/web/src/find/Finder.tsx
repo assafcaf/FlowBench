@@ -18,7 +18,7 @@ import { addWorkflow } from '../store/ops';
 import { href, workflowHref } from '../store/route';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
-import { claudeStatus } from '../claude/client';
+import { assistantStatus } from '../claude/client';
 import { BASE, call, send } from '../server/http';
 import { catalogEntries } from './catalog';
 import './find.css';
@@ -89,7 +89,7 @@ function FinderDialog() {
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
-    void claudeStatus().then((s) => setAgent(s.available ? (s.agentName ?? 'the assistant') : null));
+    void assistantStatus().then((s) => setAgent(s.available ? 'the assistant' : null));
     return () => stop.current?.abort();
   }, []);
 

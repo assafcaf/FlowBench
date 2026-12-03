@@ -28,6 +28,9 @@ describe('the command line over the environment (WT15)', () => {
     const r = withArgs({ FLOWBENCH_TOOLS_PROJECT: 'old', OTHER: 'kept' }, ['--project', 'demo', '--gateway=http://gw:1', '--grant-file', '/g', '--read-only']);
     expect(r).toEqual({ ok: true, value: { OTHER: 'kept', FLOWBENCH_TOOLS_PROJECT: 'demo', FLOWBENCH_TOOLS_GATEWAY_URL: 'http://gw:1', FLOWBENCH_TOOLS_GRANT_FILE: '/g', FLOWBENCH_TOOLS_READ_ONLY: 'true' } });
     expect(withArgs({}, [])).toEqual({ ok: true, value: {} });
+    const m = withArgs(BASE, ['--mode-file', '/run/mode']);
+    expect(m.ok && toolsConfig(m.value)).toMatchObject({ ok: true, value: { modeFile: '/run/mode' } });
+    expect(toolsConfig({ ...BASE, FLOWBENCH_TOOLS_MODE_FILE: 'mode' }).ok).toBe(false);
   });
 
   it('refuses an unknown argument by its position, never echoing it, and a flag with no value by its name', () => {

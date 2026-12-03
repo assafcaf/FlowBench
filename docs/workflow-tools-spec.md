@@ -14,7 +14,7 @@ Who starts it: the Assistant service, once per conversation, from its profile co
 
 ```
 FLOWBENCH_TOOLS_GATEWAY_URL=http://127.0.0.1:7430 \
-  tsx packages/mcp/src/draft-main.ts --project {ref} --grant-file {grantFile} [--read-only]
+  tsx packages/mcp/src/draft-main.ts --project {ref} --grant-file {grantFile} [--mode-file {modeFile}] [--read-only]
 ```
 
 The command lives in `packages/mcp` because the tools it binds are not under the strict compiler yet (ADR-0030). Everything it relies on is in this package, behind two ports:
@@ -62,6 +62,7 @@ The Gateway scopes the idempotency key by person (GW6) and passes the call to th
 | `FLOWBENCH_TOOLS_PROJECT` | `--project` | The Registry's project id (1–64 lower-case letters, digits, `-`) | required |
 | `FLOWBENCH_TOOLS_GRANT_FILE` | `--grant-file` | Absolute path of the file holding the person's grant for this conversation | required |
 | `FLOWBENCH_TOOLS_READ_ONLY` | `--read-only` | `true`/`1`: every edit tool refuses | `false` |
+| `FLOWBENCH_TOOLS_MODE_FILE` | `--mode-file` | Absolute path of the file holding the turn's mode (`ask` or `edit`), written by the Assistant (WT16) | none: edits follow `--read-only` alone |
 | `FLOWBENCH_TOOLS_TIMEOUT_MS` | — | How long one Gateway request may take (WTA3) | `30000` |
 
 ## 5. Rules
@@ -83,6 +84,7 @@ The Gateway scopes the idempotency key by person (GW6) and passes the call to th
 | WT13 | The grant is read from its file on each call (ADR-0023); a file that cannot be used sends nothing. A Gateway that does not answer is `unavailable`. No answer or error holds the grant (SE2). | `packages/workflow-tools/test/gateway.test.ts` › reads the grant from its file on each call; `packages/workflow-tools/test/gateway.test.ts` › a Gateway that does not answer, or hangs up | — |
 | WT14 | Starting proves the Node version and the configuration before anything connects; a problem is named by variable, never by value, and the process exits 78. | `packages/workflow-tools/test/server.test.ts` › refuses an old Node, a bad argument or a bad configuration; `packages/workflow-tools/test/server.test.ts` › serves the tools over the Gateway as the person; `packages/mcp/test/draft-tools.test.ts` › exits 78 on a bad configuration | — |
 | WT15 | The configuration is read under `FLOWBENCH_TOOLS_` (a misspelt variable is refused); flags set their variables; an unknown argument is refused by its position, never echoed. | `packages/workflow-tools/test/config.test.ts` › fills every default; `packages/workflow-tools/test/config.test.ts` › refuses what is missing, misspelt; `packages/workflow-tools/test/config.test.ts` › sets the variables its flags name; `packages/workflow-tools/test/config.test.ts` › refuses an unknown argument by its position | — |
+| WT16 | With a mode file, an edit tool reads it before anything else and runs only while it says `edit`; a missing or unreadable file, or any other text, refuses the edit with a plain message. Read tools run in any mode. | `packages/workflow-tools/test/tools.test.ts` › edits only while the turn's mode file says edit; `packages/workflow-tools/test/config.test.ts` › sets the variables its flags name | — |
 
 ## 6. Failure model
 

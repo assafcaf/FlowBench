@@ -1,5 +1,5 @@
 /**
- * The Gateway's HTTP API (`gateway/1.2`, docs/engine-service-spec.md §6): `node:http`, no
+ * The Gateway's HTTP API (`gateway/1.3`, docs/engine-service-spec.md §6): `node:http`, no
  * framework (ADR-0020). Every request is proven at the door: its contract, its session, its key,
  * its size, its body, its query. What a request may do is the `Gateway`'s to decide.
  */
@@ -127,6 +127,11 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   if (path === '/v1/me') {
     if (method !== 'GET') return wrongMethod(res, 'GET');
     return send(res, 200, me.value);
+  }
+
+  if (path === '/v1/engine/agent') {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    return reply(res, await o.gateway.engineAgent());
   }
 
   if (path === '/v1/sign-out') {

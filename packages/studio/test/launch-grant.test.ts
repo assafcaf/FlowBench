@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { mintLaunchGrant } from '@flowbench/service-node';
 import { afterAll, describe, expect, it } from 'vitest';
-import { ADD_REPO_HOW, agentOf, claudeMiddleware, configStore, createRepos, createRunManager, realPath, type LaunchGrants } from '../src/index.js';
+import { ADD_REPO_HOW, claudeMiddleware, configStore, createRepos, createRunManager, realPath, type LaunchGrants } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-grant-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
@@ -20,7 +20,7 @@ const T = Date.UTC(2026, 11, 3, 12);
 function middleware() {
   const folder = join(TMP, 'repo');
   mkdirSync(folder, { recursive: true });
-  const runs = createRunManager({ readDirs: [folder], agent: () => ({ agent: agentOf('claude')! }) });
+  const runs = createRunManager({ readDirs: [folder] });
   const grants: LaunchGrants = { key: () => Promise.resolve(KEY), person: () => Promise.resolve('assaf'), now: () => T };
   return claudeMiddleware({ readDirs: [folder], config: configStore(join(TMP, 'cfg')), runs, repos: createRepos(runs, { pick: () => Promise.resolve(undefined) }), grants });
 }

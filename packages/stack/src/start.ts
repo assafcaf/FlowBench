@@ -18,7 +18,7 @@
  */
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
-import type { EngineEvent, MyRun, Result } from '@flowbench/contracts';
+import type { EngineAgent, EngineEvent, MyRun, Result } from '@flowbench/contracts';
 import { GatewayClient, type Fetch } from '@flowbench/gateway-client';
 import type { SessionKeeper } from './door.js';
 
@@ -151,6 +151,8 @@ export interface EngineRuns {
   run(runId: string): Promise<EngineRunFacts>;
   /** RUNS3: a published version's document, from the Registry. */
   version(project: string, version: number): Promise<unknown>;
+  /** RUNS4: the harness target the engine's agent reads (ES28), so a plan checks against the agent that runs. */
+  agent(): Promise<EngineAgent>;
 }
 
 /** A page of events, and of runs, while reading. */
@@ -192,6 +194,9 @@ export function engineRuns(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repos' 
     },
     async version(project, version) {
       return (await ask((c) => c.versionGet(project, version))).doc;
+    },
+    agent() {
+      return ask((c) => c.engineAgent());
     },
   };
 }

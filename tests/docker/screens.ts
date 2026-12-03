@@ -277,6 +277,9 @@ async function screens(a: AssistantClient, runId: string): Promise<void> {
           check(true, 'the Run dialog lists the repository through the Gateway');
           await shows(q, 'FLOWBENCH_ENGINE_REPOS');
           check(true, 'the Run dialog says how to add a repository on containers');
+          await q.locator('[data-folder="/repos/notes"]').first().click();
+          await shows(q, 'v1 compiles');
+          check(true, 'the plan compiles for the harness the engine\'s agent reads, as the engine says through the Gateway');
           await q.keyboard.press('Escape');
           await q.getByRole('button', { name: 'Inbox', exact: true }).first().click();
           await shows(q, 'Nothing needs you.');

@@ -12,7 +12,7 @@ import type { EngineEvent } from '@flowbench/contracts';
 import { runPlan } from '@flowbench/core';
 import type { WorkflowFile } from '@flowbench/schema';
 import { afterAll, describe, expect, it, vi } from 'vitest';
-import { agentOf, configStore, createLauncher, createRunManager, realPath, shellFb, type EngineReader, type EngineStart, type Fb, type LaunchPlan } from '../src/index.js';
+import { configStore, createLauncher, createRunManager, realPath, shellFb, type EngineReader, type EngineStart, type Fb, type LaunchPlan } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-continue-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
@@ -129,7 +129,7 @@ function log(o: { branch: string; done: string[]; more?: Array<Record<string, un
 const preflightOnly: Fb = async (at, args, stdin) => (args[0] === 'preflight' ? shellFb(at, args, stdin) : { code: 2, stdout: '', stderr: 'no' });
 
 function setup(d: string, read: Partial<{ events: EngineEvent[]; dir?: string; continuedAs?: string; fail: string; doc: unknown }>) {
-  const runs = createRunManager({ readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), fb: preflightOnly, streams: new Set(), recents: configStore(join(TMP, `root${String(++n)}`)) });
+  const runs = createRunManager({ readDirs: [d], fb: preflightOnly, streams: new Set(), recents: configStore(join(TMP, `root${String(++n)}`)) });
   const started: Array<Parameters<EngineStart>[0]> = [];
   const start: EngineStart = (s) => {
     started.push(s);
@@ -138,6 +138,7 @@ function setup(d: string, read: Partial<{ events: EngineEvent[]; dir?: string; c
   const engine: EngineReader = {
     run: () => (read.fail !== undefined ? Promise.reject(new Error(read.fail)) : Promise.resolve({ events: read.events ?? [], ...('dir' in read ? (read.dir !== undefined ? { dir: read.dir } : {}) : { dir: d }), ...(read.continuedAs !== undefined ? { continuedAs: read.continuedAs } : {}) })),
     version: () => Promise.resolve(read.doc ?? MINI),
+    agent: () => Promise.resolve({ target: 'claude' }),
   };
   return { runs, launcher: createLauncher(runs, { start, engine }), started };
 }
@@ -217,7 +218,7 @@ describe('CONT2: what the plan refuses', () => {
     await dressed(d);
     runBranch(d, 'flowbench/run-d');
     const events = log({ branch: 'flowbench/run-d', done: ['start', 'write'] });
-    const runs = createRunManager({ readDirs: [d], agent: () => ({ agent: agentOf('claude')! }), fb: preflightOnly, streams: new Set(), recents: configStore(join(TMP, 'rootx')) });
+    const runs = createRunManager({ readDirs: [d], fb: preflightOnly, streams: new Set(), recents: configStore(join(TMP, 'rootx')) });
     expect((await createLauncher(runs, {}).plan({ ...cont(next), folder: d })).update?.blocked).toMatch(/not connected/);
     expect((await setup(d, { fail: 'No such run.' }).launcher.plan({ ...cont(next), folder: d })).update?.blocked).toBe('The run could not be read: No such run.');
     expect((await setup(d, { events, dir: undefined }).launcher.plan({ ...cont(next), folder: d })).update?.blocked).toMatch(/does not know the run's repository r/);

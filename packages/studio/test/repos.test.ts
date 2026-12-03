@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { agentOf, configStore, createRepos, createRunManager, realPath, type PickFolder } from '../src/index.js';
+import { configStore, createRepos, createRunManager, realPath, type PickFolder } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-repos-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
@@ -24,7 +24,7 @@ function setup(envDirs: string[] = []) {
     asked.push(title);
     return answers.shift();
   };
-  const mk = () => createRunManager({ readDirs: envDirs, agent: () => ({ agent: agentOf('claude')! }), recents: cfg, repos: cfg });
+  const mk = () => createRunManager({ readDirs: envDirs, recents: cfg, repos: cfg });
   const runs = mk();
   return { root, cfg, runs, repos: createRepos(runs, { pick }), answers, asked, mk };
 }

@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { agentOf, claudeMiddleware, configStore, createRunManager, realPath, type RunEvent } from '../src/index.js';
+import { claudeMiddleware, configStore, createRunManager, realPath, type RunEvent } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-runs-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
@@ -26,8 +26,7 @@ function setup() {
   mkdirSync(join(folder, '.flowbench'), { recursive: true });
   writeFileSync(join(folder, '.flowbench', 'manifest.json'), JSON.stringify(MANIFEST));
   const streams = new Set<(e: RunEvent) => void>();
-  const claude = agentOf('claude')!;
-  const runs = createRunManager({ readDirs: [folder], agent: () => ({ agent: claude }), streams });
+  const runs = createRunManager({ readDirs: [folder], streams });
   return { folder, runs, streams };
 }
 

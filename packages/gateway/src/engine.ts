@@ -1,5 +1,5 @@
 /**
- * The engine as the Gateway reaches it (`engine-api/1.1`, ADR-0024): every request with the service
+ * The engine as the Gateway reaches it (`engine-api/1.2`, ADR-0024): every request with the service
  * token and the contract header, every answer proven before it is used (R4). A refusal the engine
  * gives travels on as it is; an engine that does not answer is `unavailable`, naming its URL.
  */
@@ -8,6 +8,7 @@ import {
   CommandAnswer,
   ENGINE_API_CONTRACT,
   ENGINE_API_SERVICE,
+  EngineAgent,
   EventPage,
   HEALTH_PATHS,
   ImportAnswer,
@@ -65,6 +66,14 @@ export class EngineClient {
     if (!r.ok) return r;
     const a = check(CommandAnswer, r.value);
     return a.ok ? a : this.broken('a command', a.error.message);
+  }
+
+  /** What the engine's agent needs of a workflow (ES28): the harness target it reads. */
+  async agent(): Promise<Result<EngineAgent>> {
+    const r = await this.call('/v1/agent', { method: 'GET' });
+    if (!r.ok) return r;
+    const a = check(EngineAgent, r.value);
+    return a.ok ? a : this.broken('its agent', a.error.message);
   }
 
   /** The summaries of the runs named that the engine has a log of. */
@@ -163,7 +172,7 @@ export class EngineClient {
   }
 
   private broken(what: string, why: string): Result<never> {
-    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.1 does not allow: ${why}.`);
+    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.2 does not allow: ${why}.`);
   }
 }
 

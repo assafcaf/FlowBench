@@ -9,13 +9,14 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import type { EngineEvent } from '@flowbench/contracts';
+import type { EngineAgent, EngineEvent } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
 import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, baseCopies, envValue, basePath, compile, lockChanged, planDress, runPlan, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
+import { AGENTS } from '../agents.js';
 import { commitPaths, defaultBranch, git, gitInfo, isRunBranch, type GitInfo } from './git.js';
 import { NO_ENGINE, paramsFor, preflightArgs, RunError } from './common.js';
 import type { RunManager } from './manager.js';
@@ -134,7 +135,15 @@ export type EngineStart = (o: {
 export interface EngineReader {
   run(runId: string): Promise<{ events: EngineEvent[]; dir?: string; continuedAs?: string }>;
   version(project: string, version: number): Promise<unknown>;
+  /** The harness target the engine's agent reads (ES28). */
+  agent(): Promise<EngineAgent>;
 }
+
+/** What the engine said its agent reads, why it could not say, or nothing when there is no engine. */
+type Harness = EngineAgent | { error: string } | undefined;
+
+/** A target's name as people know it (the agent that reads it), else its id. */
+const targetName = (target: string): string => AGENTS.find((a) => a.target === target)?.name ?? target;
 
 /** What a continue launch carries into the engine's start. */
 interface Continuing {
@@ -152,7 +161,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     for (const [k, v] of plans) if (now() - v.at > PLAN_TTL_MS) plans.delete(k);
   };
 
-  function analyse(body: LaunchBody): Analysis {
+  function analyse(body: LaunchBody, harness: Harness): Analysis {
     const doc = body.doc;
     const steps: LaunchStep[] = STAGES.map((stage) => ({ stage, state: 'todo', text: '' }));
     const at = (s: LaunchStage) => steps[STAGES.indexOf(s)]!;
@@ -188,10 +197,14 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       return finish();
     }
     const targets: string[] = resolveTargets(doc).map((t) => t.id);
-    // the harness the run's agent reads: its own target's files (Claude Code's agents, or the exec layer Codex and Pi read)
-    const runner = runs.agent().agent;
-    if (!targets.includes(runner.target ?? 'claude')) {
-      fail('compile', `Running with ${runner.step ? runner.name : 'Claude Code'} needs the ${runner.step ? runner.name : 'Claude Code'} target.`, 'Add it in Project settings.');
+    // the harness the engine's agent reads (ES28): its own target's files (Claude Code's agents, or the exec layer Codex and Pi read)
+    if (harness !== undefined && 'error' in harness) {
+      fail('compile', `The engine could not say which agent runs: ${harness.error}`, 'Check that FlowBench is running, then look again.');
+      return finish();
+    }
+    if (harness !== undefined && !targets.includes(harness.target)) {
+      const name = targetName(harness.target);
+      fail('compile', `The engine runs ${name}, so ${v} needs the ${name} target.`, 'Add it in Project settings, save a version, then Run.');
       return finish();
     }
     const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets });
@@ -326,9 +339,23 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     return finish(g, dp);
   }
 
+  /**
+   * The harness target the engine's agent reads, asked of the engine through the Gateway each
+   * time (one source: its own configuration). No engine: no check here, the start stage refuses.
+   */
+  async function harnessOfEngine(): Promise<Harness> {
+    if (!o.engine) return undefined;
+    try {
+      return await o.engine.agent();
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
   /** The plan as asked: the token also names the project and version, so two asks of one repo never share it. */
   async function analyseAll(body: LaunchBody): Promise<Analysis> {
-    const a = body.continues !== undefined ? await analyseContinue(body, body.continues) : analyse(body);
+    const harness = await harnessOfEngine();
+    const a = body.continues !== undefined ? await analyseContinue(body, body.continues, harness) : analyse(body, harness);
     a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, body.project ?? '', body.version ?? 0])).digest('hex');
     return a;
   }
@@ -340,7 +367,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
    * old run's instances folded from its log). The token also covers the carry and the old
    * branch's head, so what was confirmed is what is carried.
    */
-  async function analyseContinue(body: LaunchBody, runId: string): Promise<Analysis> {
+  async function analyseContinue(body: LaunchBody, runId: string, harness: Harness): Promise<Analysis> {
     const u: UpdatePlan = { from: { rid: runId, runId }, rows: [], carried: 0, dirty: 0 };
     const refuse = (a: Analysis, why: string): Analysis => {
       u.blocked ??= why;
@@ -351,18 +378,18 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.force ?? []])).digest('hex');
       return a;
     };
-    if (!o.engine) return refuse(analyse(body), NO_ENGINE);
+    if (!o.engine) return refuse(analyse(body, harness), NO_ENGINE);
     let facts: Awaited<ReturnType<EngineReader['run']>>;
     try {
       facts = await o.engine.run(runId);
     } catch (e) {
-      return refuse(analyse(body), `The run could not be read: ${(e as Error).message}`);
+      return refuse(analyse(body, harness), `The run could not be read: ${(e as Error).message}`);
     }
     const state = fold(facts.events);
     if (state.version !== undefined) u.from.version = state.version;
-    if (!facts.dir) return refuse(analyse(body), `This server does not know the run's repository ${state.place?.repo ?? ''}. Add it to FLOWBENCH_ENGINE_REPOS, then look again.`);
+    if (!facts.dir) return refuse(analyse(body, harness), `This server does not know the run's repository ${state.place?.repo ?? ''}. Add it to FLOWBENCH_ENGINE_REPOS, then look again.`);
     const b: LaunchBody = { ...body, folder: facts.dir, workflow: state.workflow };
-    const a = analyse(b);
+    const a = analyse(b, harness);
     a.body = b;
     const finished = state.faulted !== undefined || state.ended !== undefined;
     const why = whyNotContinue({ state: finished ? 'done' : 'stopped', working: !state.stopped && inFlight(state).length > 0, continuedAs: facts.continuedAs, version: state.version, branch: state.place?.branch }, body.version ?? 0);

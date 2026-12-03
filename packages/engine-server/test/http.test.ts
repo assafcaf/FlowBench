@@ -31,6 +31,22 @@ describe('the engine over HTTP', () => {
     }
   });
 
+  it('says which harness its agent reads, from its configuration (ES28)', async () => {
+    const claude = await engine();
+    try {
+      expect(await claude.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude' } });
+    } finally {
+      await claude.close();
+    }
+    const codex = await engine({ cfg: { agent: { command: 'codex-acp', args: [], env: {}, target: 'codex' } } });
+    try {
+      expect(await codex.get('/v1/agent')).toEqual({ status: 200, body: { target: 'codex' } });
+      expect((await fetch(`${codex.url}/v1/agent`)).status).toBe(401);
+    } finally {
+      await codex.close();
+    }
+  });
+
   it('answers the probes without a token, and names a failing readiness check', async () => {
     const e = await engine({ ready: { name: 'runner', ok: false, reason: 'No agent is installed.' } });
     try {

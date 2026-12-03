@@ -17,7 +17,6 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { LAUNCH_GRANT_HEADER, LAUNCH_ROUTES } from '@flowbench/contracts';
 import { checkLaunchGrant } from '@flowbench/service-node';
-import { agentOf } from './agents.js';
 import { configStore, type ConfigStore } from './config.js';
 import { readDirsFrom } from './paths.js';
 import { createLauncher, type EngineReader, type EngineStart, type Launcher } from './runs/launch.js';
@@ -122,11 +121,6 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       readDirs,
       recents: config,
       repos: config,
-      agent: () => {
-        const c = config.load();
-        const model = c.models[c.agent];
-        return { agent: agentOf(c.agent)!, ...(model ? { model } : {}) };
-      },
     });
   const launcher = opts.launcher ?? createLauncher(runs, { ...(opts.start ? { start: opts.start } : {}), ...(opts.engine ? { engine: opts.engine } : {}) });
   const repos = opts.repos ?? createRepos(runs);

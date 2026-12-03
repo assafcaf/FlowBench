@@ -110,7 +110,8 @@ to a Gateway file restarts the Gateway and reaches the web container, with no re
 - **Windows line endings.** The engine works in its own checkout inside its volume. Keep
   `core.autocrlf=false` in repositories whose scripts must stay LF, as for the dev previews.
 - **Another agent.** `FLOWBENCH_ENGINE_AGENT` and `FLOWBENCH_ASSISTANT_AGENT` take any ACP agent
-  (ADR-0026). Its program must be in the image (the lockfile's agents are).
+  (ADR-0026). Name the harness the engine's agent reads with `"target"` (`codex` or `pi`; default
+  `claude`): the Run dialog checks each version compiles for it (ADR-0034). Its program must be in the image (the lockfile's agents are).
 - **Behind a TLS-inspecting proxy.** Build with the proxy's CA as a build secret:
   `docker build --secret id=ca,src=<ca.pem> ...` (npm trusts it while installing).
 - **Smoke test.** `npm run docker:smoke` builds the images, runs one real run end to end through

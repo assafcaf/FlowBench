@@ -10,6 +10,7 @@
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { fail, ok, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
+import { harnessOf } from '@flowbench/agent-acp';
 import { urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
@@ -104,7 +105,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
   await host.sweep();
 
-  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, agent: { target: harnessOf(cfg.agent) }, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

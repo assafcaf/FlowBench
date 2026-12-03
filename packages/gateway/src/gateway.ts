@@ -12,6 +12,7 @@ import {
   isRegistryCommand,
   ok,
   type CommandAnswer,
+  type EngineAgent,
   type EventPage,
   type Me,
   type MyRun,
@@ -114,6 +115,11 @@ export class Gateway {
   /** Forget sessions and grants that have ended (a timer calls it). */
   sweep(): number {
     return this.d.store.forgetSessions(this.d.now()) + this.d.store.forgetGrants(this.d.now());
+  }
+
+  /** GW15: what the engine's agent needs of a workflow (ES28), for any signed-in person. */
+  engineAgent(): Promise<Result<EngineAgent>> {
+    return this.d.engine.agent();
   }
 
   /* ─────────── runs (GW4, GW5, GW6) ─────────── */

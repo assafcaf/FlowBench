@@ -57,6 +57,7 @@ Each is kept working through studio until its service lands, or is named here as
 | Repositories on this machine: list, add, create, fix, dress, preflight | a Repos service | studio routes, unchanged; a repository must be named in `FLOWBENCH_ENGINE_REPOS` to run |
 | Run files (reports, lists, copies) | a Gateway route over the engine's run folder | the Files tab says files are not served yet |
 | Delete a run | engine retention (not specified) | the delete action is hidden |
+| Runs the old engine made | an import route in the engine and the Gateway (§6, Converting old runs) | `@flowbench/run-import` converts them (`--out`); the Gateway does not take them yet |
 | Talks beside a run, Review | Assistant service | Ask and Review say they are not connected yet |
 | Search runs by words | Insights | search over the runs the page holds |
 | Continue a run on a newer version | the engine (carry finished steps into a new run) | the app and `continue_run` say it is not available yet; Restart starts the run over |
@@ -102,4 +103,58 @@ What stays in the studio, and why:
 
 `flowbench run <repo> <command>` no longer walks a run in the terminal: it says to start the run from the app or with MCP `start_run`. `flowbench run <repo>` still puts `fb.sh` in place.
 
-Still to do: old runs under `.work/runs` and the old records in `.flowbench/runs/` stay on disk, unread. A one-time conversion into engine logs (`flowbench runs import`) is not written yet.
+### Converting old runs
+
+Runs the studio engine made stay on disk: studio records in `<app>/.flowbench/runs/<rid>.json` (with `<rid>.ndjson` and talks), and fb.sh run folders in `<repo>/.work/runs/<runId>/`. `@flowbench/run-import` reads them and turns each into an **imported run**: a log the run page reads, and that nothing can resume.
+
+**Not engine events.** An old run has no plan hash, no harness sha256, no base commit and no effect ids. A `RunStarted`, `InstanceDone` or `Answered` written for it would make those up. The engine's fold would then place it as a run it can resume, stop or answer. So an imported log is a separate proposed contract, `import/0` (`packages/contracts/src/imported.ts`):
+
+- one `RunImported` fact holds everything the old files prove, and `lost`, which lists in words what they hold that is not carried;
+- then its transcript follows in `ImportedLines` chunks of at most 500 lines.
+
+`EngineEventBody` is unchanged. Adding to it is the engine owner's call (ADR-0012).
+
+**Where the plan comes from.** The plan is the run's own `definition.json`, compiled by today's compiler (`openCompiler({kit: KIT}).value.plan(doc)`).
+
+- When the plan compiles, the page shows every step of the root workflow in the plan's order and with its names. Each status and time still comes from the old files.
+- When it does not compile (no `definition.json`, not JSON, not a `flowbench.workflow/v1` document, refused, or the compiler failed), `plan` says why. The rows are only the keys the old files name, and the page says the list is not the whole workflow.
+
+A plan is never made up.
+
+**What is carried, and what is not:**
+
+| Carried (from) | Not carried (named in `lost`) |
+|---|---|
+| Each step's status (`steps/<key>.status`), its last start and end (log.md), its gate decision and comment (`gates/`) | Agent and script lanes: who worked, their tools, tokens and plans per lane |
+| How it ended (log.md `Run finished`, `ABANDONED`, the `abandoned` file), the halt reason when it never ended | Each transcript line's details: paths touched, errors, plans (only what it said is kept) |
+| Questions and their answers: the record's items (who: `you`/`elsewhere`, when, comment); for a folder alone, open waits (`waits/`) and gate decisions (`elsewhere`) | Loop counts as tries (the old files do not keep each loop's limit) |
+| The transcript (`<rid>.ndjson`, the newest 5,000 lines); for a folder alone, log.md's lines as milestones | Copies of a nested workflow per item (shown as step rows `<key>.<n>`) |
+| Project, version, harness hash, title, request, n, cost, tokens, branch (`STEP … done: branch=`), restart and continue links | Run files (they stay on disk; their count is said), talks (their count is said), a folder `FLOWBENCH_ENGINE_REPOS` does not name |
+
+**How it gets in (proposed for P4).** `POST /v1/runs/import` on the Gateway takes `ImportPart` bodies, each at most the body bound:
+
+- body: `{runId, from, events, last}`;
+- key: `import:<runId>:<from>`;
+- answer: `ImportAnswer {runId, seq}`.
+
+The Gateway records the importing person as the run's owner and passes the part to an engine import route. Only the engine appends, so it stays the only writer of its log. It proves the whole log with `checkImported`, keeps it read only and never schedules it. The client is `GatewayClient.importRun`, and the command is `npm run import -w @flowbench/run-import -- <app folder> (--out <dir> | --gateway <url> --token-file <file>)`. With `--out` it writes each log to `<dir>/<runId>.import.ndjson`. With `--gateway` it signs in as the person and sends the parts. Until the route exists, the Gateway answers `not_found`, and the command says so and stops. Old files are never moved or changed.
+
+| # | Rule | Tests |
+|---|---|---|
+| CONV1 | Old runs are found and read as they were left: every studio record (with its run folder, transcript and talk count), then every run folder under a repository `FLOWBENCH_ENGINE_REPOS` names that no record names (matched by real path). A record that is not one, or a file that cannot be read, is said, never guessed. | `packages/run-import/test/disk.test.ts`, `convert.test.ts` › CONV1 |
+| CONV2 | The plan is the run's `definition.json` compiled now, or none with why; rows, end and questions are only what the old files say; a run whose files do not say when it started, or that breaks a bound, is refused, saying why. | `packages/run-import/test/convert.test.ts` › CONV2 |
+| CONV3 | An imported log holds when `RunImported` is first at seq 1, its lines follow in order with no gap or repeat, exactly as many as it said, and nothing else. | `packages/contracts/test/imported.test.ts`, `packages/run-view/test/imported.test.ts` › CONV3 |
+| CONV4 | One rid, one run id: `imported-` and the rid, every character outside letters, digits and "-" written `_xx`, so two rids never share one and each id is a valid `RunId`. | `packages/run-import/test/convert.test.ts` › CONV4 |
+| CONV5 | An imported run is read only. `RunFold` refuses its log, and a client tells it apart by its first line (`isImportedStart`) and reads it with `importedView`. The view marks the run `imported` and shows nothing open: an unanswered question is `expired`, and an unfinished run reads `stopped` with a note that says it cannot go on. The web run page offers no action on it but copying its id. The engine (proposed) answers every command with `IMPORTED_READ_ONLY`. | `packages/run-view/test/imported.test.ts` › CONV5 |
+| CONV6 | Everything not carried is named in `lost` (at most 100 entries). This covers lanes, line details, loops, copies, run files, talks, an unnamed repository, unreadable lines and questions, cut texts and dropped old lines. | `packages/run-import/test/convert.test.ts` › CONV6 |
+| CONV7 | The command writes the logs, or sends them in parts within the body bound with a key per part. Any refused run ends it with 1, and a Gateway without the route ends it with 2 after saying so. | `packages/run-import/test/cli.test.ts`, `packages/gateway-client/test/client.test.ts` › CONV7 |
+
+**Questions for P4 (engine and Gateway):**
+
+1. Is `import/0` acceptable as a second kind of log in the engine store? The alternative is adding `RunImported` and `ImportedLines` to `EngineEventBody`. Either way, the runtime's "the log starts with RunStarted" rule and the fold must refuse to schedule or resume an imported run.
+2. Which engine route appends a part? The proposal is `POST /v1/runs/import` with the service token, idempotent per key, all or nothing per part. A run counts as present only once `last` is in.
+3. How does an imported run show in `RunSummary`/`MyRun`? Options are a status `imported` or a flag. The run list (W4) must be able to tell it apart without reading its log.
+4. Does the ownership table take the importing person as owner? Old runs name no person. Are imports limited to an operator?
+5. Should `GET /v1/runs/<id>/events` serve the imported log as is? The Gateway client today proves every line with `checkEvent`, so it would need `checkImported` for these runs.
+6. Should run files (P4's files route) cover an imported run's old folder, or stay on disk only, as now?
+

@@ -6,9 +6,10 @@
  * parts (tested). Nothing here is kept in the browser beyond the open page.
  */
 import { AssistantClient } from '@flowbench/gateway-client';
-import { Ref, type AssistantEvent, type Conversation, type Result } from '@flowbench/contracts';
+import { Ref, type AssistantEvent, type Conversation, type Result, type SendMessageInput } from '@flowbench/contracts';
 import type { Talk, TalkLine } from '@flowbench/schema';
 import { ServerError } from '../server/http';
+import { REVIEW_PROFILE } from './review';
 
 /** The profile Ask opens; the Assistant's configuration says what it gets (ADR-0029). */
 export const ASK_PROFILE = 'run-ask';
@@ -118,6 +119,19 @@ export async function eventsOf(id: string, after = 0): Promise<AssistantEvent[]>
 export async function listTalks(rid: string): Promise<Talk[]> {
   const page = await value(assistant().conversations({ profile: ASK_PROFILE, limit: 100 }));
   return page.conversations.filter((c) => aboutOf(rid, c.ref).mine).map((c) => talkOf(rid, c));
+}
+
+/** This run's review talks ("Talk it through"), most recent first. */
+export async function listReviewTalks(rid: string): Promise<Talk[]> {
+  const page = await value(assistant().conversations({ profile: REVIEW_PROFILE, ref: refOf(rid), limit: 20 }));
+  return page.conversations.filter((c) => c.ref === refOf(rid)).map((c) => talkOf(rid, c));
+}
+
+/** A new review talk about the run, with its first message and what it attaches; answers its id. */
+export async function openReviewTalk(rid: string, m: SendMessageInput): Promise<string> {
+  const c = await value(assistant().create(key(), { profile: REVIEW_PROFILE, ref: refOf(rid), title: 'Looking back at the run' }));
+  await value(assistant().send(key(), c.id, m));
+  return c.id;
 }
 
 /** A new talk about the run (and a card), with its first message; answers its id. */

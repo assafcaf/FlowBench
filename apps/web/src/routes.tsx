@@ -164,7 +164,7 @@ export function Routes() {
       screen = <RunsPage />;
       break;
     case 'run':
-      screen = <RunPage rid={route.rid} {...(route.item ? { item: route.item } : {})} />;
+      screen = <RunPage rid={route.rid} {...(route.item ? { item: route.item } : {})} {...(route.review ? { review: true } : {})} />;
       break;
     case 'notfound':
       screen = <NotFound />;

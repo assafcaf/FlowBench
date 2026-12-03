@@ -9,7 +9,8 @@
     ".": "./src/index.ts"
   },
   "files": [
-    "src"
+    "src",
+    "profiles"
   ],
   "scripts": {
     "test": "vitest run",

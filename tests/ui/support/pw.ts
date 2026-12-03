@@ -23,11 +23,14 @@ export interface Locator {
   press(key: string): Promise<void>;
   allInnerTexts(): Promise<string[]>;
   evaluateAll<R>(fn: (els: Element[]) => R): Promise<R>;
+  getByText(text: string | RegExp): Locator;
 }
 
 export interface Page {
   goto(url: string): Promise<unknown>;
   url(): string;
+  reload(): Promise<unknown>;
+  waitForURL(url: RegExp | ((u: URL) => boolean), o?: { timeout?: number }): Promise<void>;
   locator(selector: string): Locator;
   waitForFunction<A>(fn: (arg: A) => boolean, arg: A, o?: { timeout?: number; polling?: number }): Promise<unknown>;
   screenshot(o: { path: string; fullPage?: boolean }): Promise<unknown>;

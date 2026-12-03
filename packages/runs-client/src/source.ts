@@ -5,7 +5,7 @@
  * theirs. Nothing is copied or stored in the browser.
  */
 import type { GatewayClient } from '@flowbench/gateway-client';
-import { RunFold, importedView } from '@flowbench/run-view';
+import { ReviewFold, RunFold, importedView, type RunReview } from '@flowbench/run-view';
 import type { EngineEvent, ImportedEvent, MyRun, Result, RunCommandType, RunDeleted, RunFilesAnswer } from '@flowbench/contracts';
 import type { RunSummary, RunView, TranscriptLine } from '@flowbench/schema/runs';
 
@@ -173,6 +173,22 @@ export class RunsSource {
     const m = page.runs.find((r) => r.runId === runId);
     if (!m) throw new RunsError('This run is not one of yours, or it does not exist.', 'not_found');
     return this.hold(m);
+  }
+
+  /**
+   * A look back at a run (docs/run-view-spec.md §Review): its whole log read again from the start
+   * into a review of its own, so the page's fold is left as it is. Nothing is kept. An imported
+   * run has no engine log to hold it to.
+   */
+  async review(runId: string): Promise<RunReview> {
+    const h = this.held.get(runId) ?? (await this.find(runId));
+    if (h.old) throw new RunsError('This run was imported from the old app: it has no engine log to review.', 'refused');
+    const f = new ReviewFold();
+    for (;;) {
+      const page = unwrap(await this.gw.events(runId, f.seq, EVENT_PAGE));
+      for (const e of page.events) f.apply(e);
+      if (page.events.length === 0 || f.seq >= page.last) return f.review();
+    }
   }
 
   /** The fold that holds a run (after `get`). */

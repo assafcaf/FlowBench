@@ -48,19 +48,21 @@ export interface RunningApp {
 
 /** APP1: the variables startApp reads itself; the rest are the services' own. */
 const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_LIBRARY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
+/** This repository: packages/stack/src → its root. */
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 /**
  * The kinds of conversation the web app opens when the configuration names none (configuration,
- * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run.
+ * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run. A
+ * run's review is told to read only and to leave the workflow's design to the person
+ * (`profiles/run-review.md`); it is the Assistant's own agent, never one of the run's.
  */
 export const DEFAULT_PROFILES = {
   'run-ask': { description: 'Questions about a run, beside it', needsRef: true },
-  'run-review': { description: 'A review of a run that ended', needsRef: true },
+  'run-review': { description: 'A look back at a run, with the person', needsRef: true, instructions: join(ROOT, 'packages', 'stack', 'profiles', 'run-review.md') },
   editor: { description: 'The editor\'s Assistant, about a project', needsRef: true },
 } as const;
 /** How long the web dev server may take to answer; `FLOWBENCH_WEB_WAIT_MS` changes it. */
 const WEB_WAIT_MS = 120_000;
-/** This repository: packages/stack/src → its root. */
-const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 
 /** A free TCP port on 127.0.0.1 (the web server's when FLOWBENCH_WEB_PORT is 0). */
 const freePort = (): Promise<number> =>

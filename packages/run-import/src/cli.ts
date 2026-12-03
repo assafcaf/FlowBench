@@ -4,8 +4,9 @@
  * it, and either writes each imported log to `<dir>/<runId>.import.ndjson` (to read or keep) or
  * sends it to the Gateway's import route as the person the access token names.
  *
- * The Gateway has no import route yet (a proposal for P4): until it has, it answers `not_found`
- * and this says so, sends nothing more, and leaves every old file where it is.
+ * The Gateway takes the parts at `POST /v1/runs/import` (GW12). A Gateway without the route answers
+ * `not_found`: this says so, sends nothing more, and leaves every old file where it is. A run
+ * imported before is said and skipped, so the command can run again after a partial import.
  */
 import type { ImportPart, ImportAnswer, Result } from '@flowbench/contracts';
 import { oldRunToEvents } from './convert.js';
@@ -95,12 +96,18 @@ export async function importOldRuns(argv: readonly string[], repos: Readonly<Rec
         continue;
       }
       let sent = true;
+      let before = false;
       for (const part of parts.value) {
         const r = await send(part);
         if (r.ok) continue;
         if (r.error.code === 'not_found') {
-          d.say('The Gateway does not take imported runs yet (POST /v1/runs/import is proposed in docs/cutover-spec.md §6). Nothing more is sent; the old files are unchanged.');
+          d.say('This Gateway does not take imported runs (POST /v1/runs/import, gateway/1.1). Nothing more is sent; the old files are unchanged.');
           return 2;
+        }
+        // its id is a run already: imported by an earlier pass, so nothing is sent again
+        if (r.error.code === 'conflict' && part.from === 1) {
+          before = true;
+          break;
         }
         refused++;
         sent = false;
@@ -108,6 +115,10 @@ export async function importOldRuns(argv: readonly string[], repos: Readonly<Rec
         break;
       }
       if (!sent) continue;
+      if (before) {
+        d.say(`Already imported: ${run.rid} as ${runId}.`);
+        continue;
+      }
     }
     d.say(`Imported ${run.rid} as ${runId} (${String(lost)} things not carried, listed in the run).`);
   }

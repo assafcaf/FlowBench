@@ -64,6 +64,7 @@ function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, 
       await new Promise<void>((r) => (signal.aborted ? r() : signal.addEventListener('abort', () => r(), { once: true })));
       return ok(null);
     },
+    importedEvents: () => Promise.resolve(ok({ events: [], last: 0 })),
     files: (_id, path) => {
       if (path === '') return Promise.resolve(ok({ kind: 'folder' as const, path: '', entries: [{ path: 'out', kind: 'folder' as const, size: 0, mtime: AT }, { path: 'spec.md', kind: 'file' as const, size: 5, mtime: AT }], next: 'spec.md' }));
       if (path === 'missing') return Promise.resolve(fail('not_found', 'No such file in the run.'));

@@ -78,7 +78,13 @@ describe('the import command (CONV7)', () => {
   it('CONV7: a Gateway with no import route: says so, sends nothing more, ends with 2', async () => {
     const { d, said } = deps({ gateway: () => Promise.resolve(ok(() => Promise.resolve(fail('not_found', 'no route')))) });
     expect(await importOldRuns(['app', '--gateway', 'http://g', '--token-file', 't'], {}, d)).toBe(2);
-    expect(said.at(-1)).toMatch(/^The Gateway does not take imported runs yet/);
+    expect(said.at(-1)).toMatch(/^This Gateway does not take imported runs/);
+  });
+
+  it('CONV7: a run imported before is said and skipped, so the command can run again', async () => {
+    const { d, said } = deps({ find: () => Promise.resolve({ runs: [folderRun({ dir: miniFolder({ definition: undefined }) })], problems: [] }), gateway: () => Promise.resolve(ok(() => Promise.resolve(fail('conflict', 'That id is a run already.')))) });
+    expect(await importOldRuns(['app', '--gateway', 'http://g', '--token-file', 't'], {}, d)).toBe(0);
+    expect(said).toContain('Already imported: a1b2c3-20260105-1000-ab12 as imported-a1b2c3-20260105-1000-ab12.');
   });
 
   it('CONV7: a part the Gateway refuses, or a sign-in it refuses, is said', async () => {
@@ -161,7 +167,7 @@ describe('the command on this machine (CONV7)', () => {
     writeFileSync(tokenFile, 'secret-token\n');
     expect(await importOldRuns([app, '--gateway', url, '--token-file', tokenFile], { notes: repo }, d.value)).toBe(2);
     expect(asked).toEqual(['POST /v1/sign-in ', 'POST /v1/runs/import Bearer s1']);
-    expect(said.at(-1)).toMatch(/does not take imported runs yet/);
+    expect(said.at(-1)).toMatch(/does not take imported runs/);
     // a refused sign-in
     const bad = await d.value.gateway('http://127.0.0.1:1', tokenFile);
     expect(bad.ok).toBe(false);

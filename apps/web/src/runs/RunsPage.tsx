@@ -73,7 +73,8 @@ function RunRow({ r, items, now, byRid, onAct }: { r: RunSummary; items: NeedsIt
         label={`More for ${runName(r)}`}
         className="x-more"
         items={[
-          { label: 'Restart from scratch…', run: () => onAct({ kind: 'restart', run: r }) },
+          // an imported run is a record of the old app: it can only be deleted
+          ...(r.imported ? [] : [{ label: 'Restart from scratch…', run: () => onAct({ kind: 'restart', run: r }) }]),
           { label: 'Delete…', danger: true, run: () => onAct({ kind: 'delete', run: r }) },
         ]}
       />

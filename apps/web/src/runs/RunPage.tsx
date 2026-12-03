@@ -213,7 +213,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       void loadView(rid);
     }
   };
-  // an imported run of the old engine is read only (docs/cutover-spec.md §6, CONV5): no action but copying its id
+  // an imported run of the old engine is read only (docs/cutover-spec.md §6, CONV5): it can only be copied by id or deleted
   const primary = run.imported
     ? null
     : run.state === 'running' ? (
@@ -231,7 +231,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
       items={[
         { label: 'Copy run id', run: () => copyText(run.runId, () => toast(`Copied ${run.runId}`)) },
         ...(run.imported
-          ? []
+          ? [{ label: 'Delete…', danger: true, run: () => setHist('delete') }]
           : [
               ...(newer ? [{ label: `Continue on v${newer.n}…`, run: () => setHist('update') }] : []),
               { label: 'Restart from scratch…', run: () => setHist('restart') },

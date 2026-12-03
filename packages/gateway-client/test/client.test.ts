@@ -125,6 +125,18 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect([seen[2]?.url, seen[2]?.init.method]).toEqual(['http://g/v1/runs/run-1?branches=true', 'DELETE']);
   });
 
+  it("reads an imported run's lines, each proven as a stored import/0 line", async () => {
+    const line = { type: 'ImportedLines', from: 0, lines: [{ at: '2026-01-05T10:01:00Z', kind: 'text', text: 'Done.' }], seq: 2, at: AT };
+    const answers = [json(200, { runId: 'old-1', events: [line], last: 2 }), json(200, { runId: 'old-1', events: [{ type: 'Nope', seq: 1, at: AT }], last: 1 }), json(404, { code: 'not_found', message: 'No such run.', retryable: false })];
+    const { f, seen } = fake(() => answers.shift() ?? json(500, {}));
+    const c = new GatewayClient({ url: 'http://g', client: 'web', fetch: f });
+    expect(await c.importedEvents('old-1', 1, 10)).toMatchObject({ ok: true, value: { events: [{ type: 'ImportedLines', seq: 2 }], last: 2 } });
+    expect(seen[0]?.url).toBe('http://g/v1/runs/old-1/events?after=1&limit=10');
+    const broken = await c.importedEvents('old-1');
+    expect(!broken.ok && broken.error.message).toContain('imported run old-1');
+    expect(await c.importedEvents('old-1')).toMatchObject({ ok: false, error: { code: 'not_found' } });
+  });
+
   it("the Library's Find goes through the door's /v1/library, keyless", async () => {
     const { f, seen } = fake(() => json(200, { items: [], searched: 0, complete: true }));
     const c = new GatewayClient({ url: 'http://g', client: 'mcp', fetch: f });

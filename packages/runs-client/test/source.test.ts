@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ok, fail, type EngineEvent, type EngineEventBody, type MyRun, type Result } from '@flowbench/contracts';
-import { RunsSource, backoff, backoffMs, type Gateway } from '../src/source.js';
+import { IMPORT_CONTRACT, ok, fail, type EngineEvent, type EngineEventBody, type ImportedEvent, type MyRun, type Result } from '@flowbench/contracts';
+import { READ_ONLY, RunsSource, backoff, backoffMs, type Gateway } from '../src/source.js';
 import { agent, logOf, planOf, started } from './support.js';
 
 const plan = planOf([agent('design')], [['design']]);
@@ -31,6 +31,10 @@ function fakeGateway(logs: Record<string, { mine: Partial<MyRun>; events: Engine
     async *stream(id, after): AsyncGenerator<EngineEvent, Result<null>> {
       for (const e of logs[id]?.events ?? []) if (e.seq > after - 1) yield e;
       return Promise.resolve(ok(null));
+    },
+    importedEvents: (id, after, limit) => {
+      const all = (logs[id]?.events ?? []) as unknown as ImportedEvent[];
+      return Promise.resolve(ok({ events: all.filter((e) => e.seq > (after ?? 0)).slice(0, limit ?? page), last: all.length }));
     },
     files: (_id, path) => Promise.resolve(path === 'missing' ? fail('not_found', 'No such file.') : ok({ kind: 'file' as const, path: path ?? '', size: 2, mtime: AT, text: 'hi' })),
     deleteRun: (runId, branches) => Promise.resolve(runId === 'run-busy' ? fail('conflict', 'It is still going. Abandon it first, then delete it.') : ok({ runId, removed: { lines: 2, files: true, branches: branches ? [`flowbench/${runId}`] : [] } })),
@@ -172,6 +176,20 @@ describe('runs from the Gateway (source.ts)', () => {
     await s.restart('run-1');
     expect(f.starts[0]).toMatchObject({ version: 5, workflow: 'main' });
     await expect(s.restart('run-2')).rejects.toThrow(/names no saved version/);
+  });
+
+  it('an imported run is read once, whole, from its own lines: listed (also with no project), shown, never followed or changed', async () => {
+    const start = { type: 'RunImported', contract: IMPORT_CONTRACT, runId: 'old-1', from: { kind: 'studio', rid: 'a-r1', runId: 'r1', folder: '/repos/notes' }, repo: 'notes', workflow: 'Mini', workflowId: 'main', command: '/mini', startedAt: '2026-01-05T10:00:00Z', end: 'done', result: 'success', steps: [], items: [], lines: 0, lost: [], plan: { compiled: false, why: 'gone' } };
+    const lines = [{ ...start, seq: 1, at: AT }] as unknown as EngineEvent[];
+    const f = fakeGateway({ 'old-1': { mine: { imported: true, project: undefined, version: undefined }, events: lines }, 'run-1': { mine: {}, events: log } });
+    const s = new RunsSource(f.gw);
+    const all = await s.list('p1');
+    expect(all.map((r) => [r.runId, r.state]).sort()).toEqual([['old-1', 'done'], ['r1', 'running']]);
+    expect((await s.get('old-1')).run).toMatchObject({ runId: 'old-1', imported: { from: 'studio', plan: 'gone' } });
+    await s.follow('old-1', new AbortController().signal, () => undefined, () => undefined);
+    await expect(s.restart('old-1')).rejects.toThrow(READ_ONLY);
+    await expect(s.answer('old-1', 'x', 'y')).rejects.toThrow(READ_ONLY);
+    expect(f.pages).toEqual([0]);
   });
 
   it('a run that has not started cannot start again', async () => {

@@ -26,6 +26,8 @@ import {
   SessionAnswer,
   check,
   checkEvent,
+  checkImportedLine,
+  type ImportedEvent,
   fail,
   ok,
   type EngineEvent,
@@ -114,6 +116,21 @@ export class GatewayClient {
     for (const line of r.value.events) {
       const e = checkEvent(line);
       if (!e.ok) return this.broken(`an event of ${runId}: ${e.error.message}`);
+      events.push(e.value);
+    }
+    return ok({ events, last: r.value.last });
+  }
+
+  /** An imported run's lines after `after` (GW12, `import/0`), each proven as a stored line: they are not engine events. */
+  async importedEvents(runId: string, after = 0, limit?: number): Promise<Result<{ events: ImportedEvent[]; last: number }>> {
+    const q = new URLSearchParams({ after: String(after) });
+    if (limit !== undefined) q.set('limit', String(limit));
+    const r = await this.call('GET', `/v1/runs/${encodeURIComponent(runId)}/events?${q.toString()}`, EventPage);
+    if (!r.ok) return r;
+    const events: ImportedEvent[] = [];
+    for (const line of r.value.events) {
+      const e = checkImportedLine(line);
+      if (!e.ok) return this.broken(`a line of the imported run ${runId}: ${e.error.message}`);
       events.push(e.value);
     }
     return ok({ events, last: r.value.last });

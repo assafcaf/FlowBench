@@ -57,20 +57,24 @@ describe('finding old runs on disk (CONV1)', () => {
     const found = await findOldRuns(app, { notes: link, gone: join(tmp(), 'missing') });
     expect(found.problems).toEqual(['d1b2c3-bad.json: the record is not a run record (v 1).']);
     const byRid = new Map(found.runs.map((r) => [r.rid, r]));
-    expect([...byRid.keys()].sort()).toEqual(['a1b2c3-r1', 'b1b2c3-r9', 'c1b2c3-x', 'f1b2c3-r9', ridOf(repo, 'r2')].sort());
+    // a run folder no record names is named by the folder as the disk spells it (on Windows that can differ from realpathSync's)
+    const r2 = found.runs.find((r) => r.kind === 'folder' && r.runId === 'r2');
+    expect(r2?.rid).toBe(ridOf(realpathSync.native(r2?.folder ?? '.'), 'r2'));
+    expect([...byRid.keys()].sort()).toEqual(['a1b2c3-r1', 'b1b2c3-r9', 'c1b2c3-x', 'f1b2c3-r9', r2?.rid].sort());
     expect(byRid.get('a1b2c3-r1')).toMatchObject({ kind: 'studio', runId: 'r1', folder: repo, repo: 'notes', talks: 2, transcript: TRANSCRIPT });
     expect(byRid.get('a1b2c3-r1')?.dir?.log).toBe(MINI_LOG);
     expect(byRid.get('b1b2c3-r9')?.dir).toBeUndefined();
     expect(byRid.get('b1b2c3-r9')?.repo).toBeUndefined();
     expect(byRid.get('c1b2c3-x')?.dir).toBeUndefined();
-    expect(byRid.get(ridOf(repo, 'r2'))).toMatchObject({ kind: 'folder', runId: 'r2', repo: 'notes', talks: 0 });
+    expect(r2).toMatchObject({ kind: 'folder', runId: 'r2', repo: 'notes', talks: 0 });
     expect(byRid.get('f1b2c3-r9')?.dir?.log).toBe(MINI_LOG);
     expect(ridOf('/repos/notes', 'r1')).toMatch(/^[0-9a-f]{6}-r1$/);
   });
 
   it('CONV1: an app folder with no records, and files it cannot read, are said', async () => {
     expect(await findOldRuns(tmp())).toEqual({ runs: [], problems: [] });
-    if (process.getuid?.() === 0) return; // root reads everything
+    // root reads everything, and Windows has no unreadable mode
+    if (process.getuid?.() === 0 || process.platform === 'win32') return;
     const app = tmp();
     const repo = tmp();
     const recs = join(app, '.flowbench', 'runs');

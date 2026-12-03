@@ -5,8 +5,8 @@
  * theirs. Nothing is copied or stored in the browser.
  */
 import type { GatewayClient } from '@flowbench/gateway-client';
-import { RunFold } from '@flowbench/run-view';
-import type { EngineEvent, MyRun, Result, RunCommandType, RunDeleted, RunFilesAnswer } from '@flowbench/contracts';
+import { RunFold, importedView } from '@flowbench/run-view';
+import type { EngineEvent, ImportedEvent, MyRun, Result, RunCommandType, RunDeleted, RunFilesAnswer } from '@flowbench/contracts';
 import type { RunSummary, RunView, TranscriptLine } from '@flowbench/schema/runs';
 
 /** The newest runs the list holds: two pages of the Gateway's. */
@@ -18,7 +18,10 @@ const EVENT_PAGE = 1000;
 /** A run file's path as `files` takes it: relative to the run's files (`.work/runs/<run>/` in front and a trailing `/` dropped). */
 export const runPath = (path: string): string => path.replace(/^\.work\/runs\/[^/]+\/?/, '').replace(/\/+$/, '');
 
-export type Gateway = Pick<GatewayClient, 'me' | 'runs' | 'events' | 'command' | 'start' | 'stream' | 'files' | 'deleteRun'>;
+export type Gateway = Pick<GatewayClient, 'me' | 'runs' | 'events' | 'importedEvents' | 'command' | 'start' | 'stream' | 'files' | 'deleteRun'>;
+
+/** What an imported run answers to anything that would change it. */
+export const READ_ONLY = 'This run was imported from the old app: it is a record, read only. Start a new run of its workflow instead.';
 
 export class RunsError extends Error {
   constructor(
@@ -43,6 +46,8 @@ interface Held {
   started?: Started;
   /** One catch-up at a time per run. */
   busy?: Promise<void> | undefined;
+  /** An imported run (GW12): its lines, and its page once whole; `RunFold` never sees it. */
+  old?: { lines: ImportedEvent[]; page?: { run: RunView; lines: TranscriptLine[] } };
 }
 
 /** The wait before the `n`th try (1, 2, …): 2 s, doubling, at most a minute. */
@@ -76,7 +81,7 @@ export class RunsSource {
     let h = this.held.get(mine.runId);
     if (!h) {
       const viewer = await this.me();
-      h = { fold: new RunFold(viewer !== undefined ? { viewer } : {}), mine };
+      h = { fold: new RunFold(viewer !== undefined ? { viewer } : {}), mine, ...(mine.imported === true ? { old: { lines: [] } } : {}) };
       this.held.set(mine.runId, h);
     } else h.mine = mine;
     return h;
@@ -86,6 +91,10 @@ export class RunsSource {
   private catchUp(h: Held): Promise<void> {
     h.busy ??= (async () => {
       try {
+        if (h.old) {
+          await this.catchUpOld(h.mine.runId, h.old);
+          return;
+        }
         for (;;) {
           const page = unwrap(await this.gw.events(h.mine.runId, h.fold.seq, EVENT_PAGE));
           for (const e of page.events) this.fold(h, e);
@@ -96,6 +105,17 @@ export class RunsSource {
       }
     })();
     return h.busy;
+  }
+
+  /** An imported run is read once, whole: it never changes. */
+  private async catchUpOld(runId: string, old: NonNullable<Held['old']>): Promise<void> {
+    if (old.page) return;
+    for (;;) {
+      const page = unwrap(await this.gw.importedEvents(runId, old.lines.length, EVENT_PAGE));
+      old.lines.push(...page.events);
+      if (page.events.length === 0 || old.lines.length >= page.last) break;
+    }
+    old.page = importedView(old.lines);
   }
 
   /** The person's newest runs, each caught up; `project` keeps that project's. */
@@ -111,9 +131,15 @@ export class RunsSource {
     const out: RunSummary[] = [];
     await Promise.all(
       mine
-        .filter((m) => m.engine !== null && (project === undefined || m.project === project))
+        // an imported run that named no project shows in every project's list (with the runs from before projects)
+        .filter((m) => m.engine !== null && (project === undefined || m.project === project || (m.imported === true && m.project === undefined)))
         .map(async (m) => {
           const h = await this.hold(m);
+          if (h.old) {
+            await this.catchUp(h);
+            if (h.old.page) out.push(h.old.page.run);
+            return;
+          }
           // a finished run's summary does not change: read it once
           if (h.fold.seq === 0 || !FINISHED.has(h.fold.summary().state)) await this.catchUp(h);
           out.push(h.fold.summary());
@@ -136,6 +162,7 @@ export class RunsSource {
   async get(runId: string): Promise<{ run: RunView; lines: TranscriptLine[] }> {
     const h = this.held.get(runId) ?? (await this.find(runId));
     await this.catchUp(h);
+    if (h.old?.page) return h.old.page;
     const v = h.fold.view();
     const as = this.continuedAs(runId);
     return as === undefined ? v : { ...v, run: { ...v.run, continuedAs: as } };
@@ -159,6 +186,8 @@ export class RunsSource {
    */
   async follow(runId: string, signal: AbortSignal, changed: (e: EngineEvent) => void, onLink: (s: 'open' | 'lost') => void): Promise<void> {
     const h = this.held.get(runId) ?? (await this.find(runId));
+    // an imported run never changes: there is nothing to follow
+    if (h.old) return;
     const it = this.gw.stream(runId, h.fold.seq, signal, onLink, this.wait);
     for (;;) {
       const next = await it.next();
@@ -181,6 +210,7 @@ export class RunsSource {
   /** Starts the run again from the start: the same version, place, bindings and inputs; the old one is linked. */
   async restart(runId: string): Promise<string> {
     const h = this.held.get(runId) ?? (await this.find(runId));
+    if (h.old) throw new RunsError(READ_ONLY, 'refused');
     if (!h.started) await this.catchUp(h);
     const s = h.started;
     if (!s) throw new RunsError('This run has not started yet, so it cannot start again.', 'refused');
@@ -198,6 +228,7 @@ export class RunsSource {
   /** The fold of a run, caught up when nothing is held yet. */
   private async held_(runId: string): Promise<RunFold> {
     const h = this.held.get(runId) ?? (await this.find(runId));
+    if (h.old) throw new RunsError(READ_ONLY, 'refused');
     if (h.fold.seq === 0) await this.catchUp(h);
     return h.fold;
   }

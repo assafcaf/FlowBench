@@ -57,7 +57,7 @@ Each is kept working through studio until its service lands, or is named here as
 | Repositories on this machine: list, add, create, fix, dress, preflight | a Repos service | studio routes, unchanged; a repository must be named in `FLOWBENCH_ENGINE_REPOS` to run |
 | Run files (reports, lists, copies) | restored: the engine's `GET /v1/runs/<id>/files` through the Gateway (engine-api 1.1); the Files tab and MCP `read_run_file` read it, paths relative to the run's files (`runPath`) | — |
 | Delete a run | restored: the engine's `DELETE /v1/runs/<id>?branches=` through the Gateway; a run that has not ended is refused (abandon it first). The run page's Delete and MCP `delete_run` use it | — |
-| Runs the old engine made | an import route in the engine and the Gateway (§6, Converting old runs) | `@flowbench/run-import` converts them (`--out`); the Gateway does not take them yet |
+| Runs the old engine made | restored: `npm run import -w @flowbench/run-import -- <app folder> --gateway <url> --token-file <file>` sends each one to `POST /v1/runs/import` (GW12) once; a run imported before is skipped. They list with the person's runs (one that named no project shows in every project), read only: their page and Delete, nothing else | — |
 | Talks beside a run, Review | Assistant service | Ask and Review say they are not connected yet |
 | Search runs by words | Insights | search over the runs the page holds |
 | Continue a run on a newer version | restored (docs/runs-update.md "On the engine service"): the studio's launch plans the carry with `planContinue` (@flowbench/run-view) from the old run's log and both versions, merges the old run's branch into the new dress, and starts through the Gateway with `continues`; the engine records `InstanceCarried` | — |

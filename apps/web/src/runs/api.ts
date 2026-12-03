@@ -119,7 +119,8 @@ export const restartRun = async (rid: string, _f: Fetch = fetch): Promise<string
 /** What Delete removes, from what the run says of itself (the engine deletes its log, its folder and, when asked, its branches). */
 export async function planDelete(rid: string, _f: Fetch = fetch): Promise<DeletePlan> {
   const { run } = await runsSource().get(rid);
-  const ended = run.state === 'done' || run.state === 'failed' || run.state === 'abandoned';
+  // an imported run is a record: it deletes whatever its old end, and its branches are never touched (GW12)
+  const ended = run.imported !== undefined || run.state === 'done' || run.state === 'failed' || run.state === 'abandoned';
   return {
     rid,
     runId: run.runId,
@@ -128,7 +129,7 @@ export async function planDelete(rid: string, _f: Fetch = fetch): Promise<Delete
     ...(ended ? {} : { blocked: 'The run is still going. Abandon it first, then delete it.' }),
     runFiles: `runs/${run.runId}`,
     worktrees: [],
-    branches: run.branch ? [{ name: run.branch, merged: false, pushed: false }] : [],
+    branches: run.branch && !run.imported ? [{ name: run.branch, merged: false, pushed: false }] : [],
   };
 }
 /** Deletes an ended run: its log and folder, and its branches only when asked. */

@@ -14,7 +14,7 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tests/e2e && tsc -p tests/services",
-    "lint": "eslint .",
+    "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js .",
     "test": "vitest run --config vitest.workspace.ts",
     "golden": "vitest run --config vitest.workspace.ts --passWithNoTests golden",
     "golden:update": "UPDATE_GOLDEN=1 vitest run --config vitest.workspace.ts --passWithNoTests golden",

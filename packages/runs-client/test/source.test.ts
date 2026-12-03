@@ -165,6 +165,16 @@ describe('runs from the Gateway (source.ts)', () => {
     await expect(idle.message('run-1', 'hi')).rejects.toThrow(/No agent is working/);
   });
 
+  it('Restart of an imported run takes the version its start names, and refuses one that names none', async () => {
+    const bare = { ...(started(plan) as Record<string, unknown>) };
+    delete bare.version;
+    const f = fakeGateway({ 'run-1': { mine: { version: undefined }, events: logOf([{ ...started(plan), version: 5 } as EngineEventBody]) }, 'run-2': { mine: { version: undefined }, events: logOf([bare as EngineEventBody]) } });
+    const s = new RunsSource(f.gw);
+    await s.restart('run-1');
+    expect(f.starts[0]).toMatchObject({ version: 5, workflow: 'main' });
+    await expect(s.restart('run-2')).rejects.toThrow(/names no saved version/);
+  });
+
   it('a run that has not started cannot start again', async () => {
     const s = new RunsSource(fakeGateway({ 'run-1': { mine: {}, events: [] } }).gw);
     await expect(s.restart('run-1')).rejects.toThrow(/has not started/);

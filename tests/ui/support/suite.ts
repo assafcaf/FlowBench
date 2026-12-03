@@ -102,9 +102,20 @@ export const KNOWN: Readonly<Record<StackKind, readonly { re: RegExp; why: strin
   services: [],
 };
 
-/** The errors the page logged that no known defect explains. */
+/**
+ * Answers the browser logs as errors although they are the app working as designed. Not defects:
+ * nothing here is ever removed for a fix.
+ */
+export const BY_DESIGN: readonly { re: RegExp; why: string }[] = [
+  {
+    re: /^POST \/__flowbench\/gateway\/v1\/registry → 422: .*"code":"refused".*is taken/,
+    why: 'two people pick the same new project id at once: ids are never reused, so the Registry refuses and the web retries the next id (P5, makeProject)',
+  },
+];
+
+/** The errors the page logged that no known defect and no by-design answer explains. */
 export function unexpected(errors: readonly string[]): string[] {
-  return errors.filter((e) => !KNOWN[STACK].some((k) => k.re.test(e)));
+  return errors.filter((e) => ![...KNOWN[STACK], ...BY_DESIGN].some((k) => k.re.test(e)));
 }
 
 /**

@@ -25,10 +25,15 @@ const s = useSuite('stress', {
   },
 });
 
-/** The records of one run: sessions whose prompts name the run's own files (its id, in its repository's folder). */
+/**
+ * The records of one run. Services: the session works in the run's own checkout, named by the run's
+ * id. Legacy: the prompt names the run's own files (its short id, in its repository's folder).
+ */
 function ofRun(records: readonly MockRecord[], run: RunPage): MockRecord[] {
   const short = run.id.replace(/^[0-9a-f]+-/, '');
-  const mine = new Set(records.filter((r) => r.kind === 'prompt' && r.prompt?.includes(short) === true && r.prompt.includes(run.repo)).map((r) => r.sessionId));
+  const ours = (r: MockRecord): boolean =>
+    STACK === 'services' ? (r.cwd ?? '').split(/[\\/]/).includes(run.id) : r.prompt?.includes(short) === true && r.prompt.includes(run.repo);
+  const mine = new Set(records.filter((r) => r.kind === 'prompt' && ours(r)).map((r) => r.sessionId));
   return records.filter((r) => mine.has(r.sessionId));
 }
 

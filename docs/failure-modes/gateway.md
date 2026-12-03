@@ -70,6 +70,14 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | An id that is already another run | 409 `conflict`. | the same |
 | A log the engine refuses whole | Its `invalid` passed on; the Gateway keeps no record of the run. | the same |
 
+### A turn's grant (GW13)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| A grant on any route but `POST /v1/registry`, or for any call but `draft.get` and `draft.save` | 403 `refused`, naming what a grant may do. | `grants.test.ts` |
+| An expired grant, or one whose person's tokens were revoked | 401, as a request with no session. | the same |
+| A save with no key | 400, as for a person. | the same |
+
 ### The engine's answers
 
 | Case | What happens | Proven by |

@@ -16,3 +16,6 @@
 **/screenshots
 tests/ui/screenshots
 *.log
+# the engine's tool servers are mounted at run time, never built in (docs/docker.md "Tool servers")
+docker/tools
+docker/tools.env

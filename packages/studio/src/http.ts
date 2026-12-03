@@ -12,10 +12,15 @@
  * The editor's Assistant is the Assistant service, through the Gateway (docs/assistant-spec.md):
  * its turns, questions, saved conversations and read grants are no longer served here. Only
  * requests from this machine are served: the server spends the person's agent usage, so it must
- * never answer the network.
+ * never answer the network. The one exception is the Run dialog's routes passed on by the Gateway
+ * (ADR-0033): a request that carries a launch grant signed with this server's launch key, made for
+ * exactly that request, for the person this server acts as. That is how the Run dialog works where
+ * the page and this server are not on one machine's loopback (containers, a server).
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { LAUNCH_GRANT_HEADER, LAUNCH_ROUTES } from '@flowbench/contracts';
+import { checkLaunchGrant } from '@flowbench/service-node';
 import { probeAgent } from './acp.js';
 import { agentOf, agentStatus } from './agents.js';
 import { configStore, type ConfigStore } from './config.js';
@@ -37,7 +42,7 @@ export interface HandlerOptions {
   /** Folders runs start in, which the Assistant reads without asking; default FLOWBENCH_READ_DIRS.
    *  The Assistant asks before reading anywhere else (folders always allowed live in the config). */
   readDirs?: string[];
-  /** Agent settings; default the repository's .flowbench/config.json. */
+  /** Agent settings; default `.flowbench/config.json` under FLOWBENCH_STUDIO_DIR, else the repository. */
   config?: ConfigStore;
   /** For tests: replaces probeAgent. */
   probe?: typeof probeAgent;
@@ -53,6 +58,39 @@ export interface HandlerOptions {
   repos?: Repos;
   /** For tests: replaces the agent turn of a search rerank. */
   ask?: Ask;
+  /** ADR-0033: take the Run dialog's routes from the Gateway, with a launch grant. Unset: only this machine is served. */
+  grants?: LaunchGrants;
+}
+
+/** What checking a launch grant needs: the key shared with the Gateway, and who this server acts as. */
+export interface LaunchGrants {
+  /** The launch key (read from its file on use). */
+  key: () => Promise<string>;
+  /** The person this server starts runs as (its own session's). */
+  person: () => Promise<string>;
+  now?: () => number;
+}
+
+/** The routes the Gateway may pass on, under `${BASE}/runs` (gateway/1.2 `LAUNCH_ROUTES`). */
+const passed = (method: string, route: string): boolean => (method === 'GET' || method === 'POST') && LAUNCH_ROUTES[method].includes(route);
+
+/**
+ * ADR-0033: undefined when the request may be served as the Gateway's; else why not. The grant
+ * must be signed with the launch key, made for this method and path, still alive, and name the
+ * person this server acts as.
+ */
+async function grantProblem(req: IncomingMessage, grants: LaunchGrants | undefined): Promise<string | undefined> {
+  const grant = req.headers[LAUNCH_GRANT_HEADER];
+  if (typeof grant !== 'string' || grants === undefined) return 'The agent panel only answers this machine.';
+  const method = req.method ?? 'GET';
+  const path = (req.url ?? '').slice(BASE.length);
+  const route = path.split('?')[0]!;
+  if (!route.startsWith('/runs/') || !passed(method, route.slice('/runs'.length))) return 'A launch grant reaches only the Run dialog.';
+  const c = checkLaunchGrant(await grants.key(), grant, { method, path }, (grants.now ?? Date.now)());
+  if (!c.ok) return c.why;
+  const me = await grants.person();
+  if (c.person !== me) return `This server prepares runs for ${me} only.`;
+  return undefined;
 }
 
 const isLocal = (req: IncomingMessage): boolean => {
@@ -83,7 +121,8 @@ function json(res: ServerResponse, code: number, v: unknown): void {
 export function claudeMiddleware(opts: HandlerOptions = {}) {
   const probe = opts.probe ?? probeAgent;
   const readDirs = opts.readDirs ?? readDirsFrom(process.env.FLOWBENCH_READ_DIRS);
-  const config = opts.config ?? configStore(REPO_DIR);
+  // FLOWBENCH_STUDIO_DIR: where the settings live when the checkout is not writable (a container keeps them on its data volume)
+  const config = opts.config ?? configStore(process.env.FLOWBENCH_STUDIO_DIR ?? REPO_DIR);
   const runs =
     opts.runs ??
     createRunManager({
@@ -108,7 +147,21 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
   return async (req: IncomingMessage, res: ServerResponse, next: Next): Promise<void> => {
     const url = (req.url ?? '').split('?')[0]!;
     if (!url.startsWith(BASE)) return next();
-    if (!isLocal(req)) return json(res, 403, { ok: false, error: 'The agent panel only answers this machine.' });
+    const local = isLocal(req);
+    // whether the page may add a repo here: off this machine it may not, and saying so reveals nothing
+    if (!local && url === `${BASE}/runs/folders/adding` && req.method === 'GET') return json(res, 200, { ok: true });
+    if (!local) {
+      let problem: string | undefined;
+      try {
+        problem = await grantProblem(req, opts.grants);
+      } catch (e) {
+        return json(res, 503, { ok: false, error: `The launch grant could not be checked: ${(e as Error).message}` });
+      }
+      if (problem !== undefined) return json(res, 403, { ok: false, error: problem });
+      // only the Run dialog's routes get here (grantProblem)
+      await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos, { remote: true });
+      return;
+    }
 
     if (url === `${BASE}/status` && req.method === 'GET') {
       const c = config.load();

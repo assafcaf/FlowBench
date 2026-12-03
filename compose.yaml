@@ -43,13 +43,20 @@ services:
       FLOWBENCH_ENGINE_TOKEN_FILE: /data/keys/engine.token
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}
       FLOWBENCH_ENGINE_AGENT: ${FLOWBENCH_ENGINE_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}}}}
+      # tool servers runs may bind, by name (docs/docker.md "Tool servers"); their programs can live in /tools
       FLOWBENCH_ENGINE_SERVERS: ${FLOWBENCH_ENGINE_SERVERS:-{}}
       ANTHROPIC_API_KEY:
       CLAUDE_CODE_OAUTH_TOKEN:
+    # the tool servers' own settings (a tracker's URL, its token…), as KEY=value lines; optional
+    env_file:
+      - path: ${FLOWBENCH_TOOLS_ENV:-./docker/tools.env}
+        required: false
     volumes:
       - engine:/data/engine
       - keys:/data/keys:ro
       - ${FLOWBENCH_REPOS_DIR:?Set FLOWBENCH_REPOS_DIR to the folder that holds your repositories (see .env.example)}:/repos
+      # programs and files the tool servers need that the image does not carry, read-only
+      - ${FLOWBENCH_TOOLS_DIR:-./docker/tools}:/tools:ro
 
   assistant:
     build: { <<: *build, target: assistant }
@@ -91,6 +98,9 @@ services:
       FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: /data/keys/assistant.token
       FLOWBENCH_WEB_TOKEN_FILE: /data/web-token/web.token
       FLOWBENCH_PERSON: ${FLOWBENCH_PERSON:-me}
+      # the Run dialog: passed to the web app's server with a grant per request, signed with the launch key (ADR-0033)
+      FLOWBENCH_GATEWAY_LAUNCHER_URL: http://web:5173/__flowbench/claude
+      FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE: /data/keys/launcher.key
     volumes:
       - gateway:/data/gateway
       - registry:/data/registry
@@ -106,16 +116,23 @@ services:
     init: true
     restart: unless-stopped
     depends_on:
+      keys: { condition: service_completed_successfully }
       gateway: { condition: service_healthy }
     environment:
       FLOWBENCH_GATEWAY_URL: http://gateway:7430
       FLOWBENCH_WEB_TOKEN_FILE: /data/web-token/web.token
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}
+      # ADR-0033: the Run dialog's requests come from the Gateway (as http://web:5173), each with a grant checked with this key
+      FLOWBENCH_WEB_LAUNCHER_KEY_FILE: /data/keys/launcher.key
+      FLOWBENCH_WEB_ALLOWED_HOSTS: web
+      # the studio's settings and recent repositories, on the web volume (the image's /app is not written)
+      FLOWBENCH_STUDIO_DIR: /data/web/studio
       ANTHROPIC_API_KEY:
       CLAUDE_CODE_OAUTH_TOKEN:
     volumes:
       - web:/data/web
       - web-token:/data/web-token:ro
+      - keys:/data/keys:ro
       - ${FLOWBENCH_REPOS_DIR:?Set FLOWBENCH_REPOS_DIR to the folder that holds your repositories (see .env.example)}:/repos
     ports:
       - 127.0.0.1:${FLOWBENCH_WEB_PUBLISH:-5180}:5173

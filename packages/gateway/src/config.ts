@@ -38,6 +38,13 @@ const Schema = z.object({
   }, { error: 'must be an http(s) URL with no path, query or credentials' }).optional(),
   /** The file that holds the Assistant's service token; given exactly when the URL is. */
   FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: absolute.optional(),
+  /** GW14: the launcher's base URL (the web app's `/__flowbench/claude`): http or https, a path, no query or credentials; absent: no Run dialog through this Gateway. */
+  FLOWBENCH_GATEWAY_LAUNCHER_URL: z.url({ protocol: /^https?$/ }).refine((u) => {
+    const url = new URL(u);
+    return url.search === '' && url.hash === '' && url.username === '' && url.password === '';
+  }, { error: 'must be an http(s) URL with no query or credentials' }).optional(),
+  /** The file that holds the key launch grants are signed with (ADR-0033); given exactly when the URL is. */
+  FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE: absolute.optional(),
   FLOWBENCH_GATEWAY_SESSION_MS: ms(60_000, 30 * 24 * 60 * 60 * 1000).default(DEFAULT_SESSION_MS),
   FLOWBENCH_GATEWAY_SHUTDOWN_MS: ms(100, 600_000).default(DEFAULT_SHUTDOWN_MS),
 });
@@ -51,6 +58,8 @@ export interface GatewayConfig {
   engineTokenFile: string;
   /** The Assistant, when this Gateway has one. */
   assistant?: { url: string; tokenFile: string };
+  /** The launcher (ADR-0033), when this Gateway passes the Run dialog on. */
+  launcher?: { url: string; keyFile: string };
   sessionMs: number;
   shutdownMs: number;
 }
@@ -65,6 +74,12 @@ export function gatewayConfig(env: Readonly<Record<string, string | undefined>>)
     const missing = aUrl === undefined ? 'FLOWBENCH_GATEWAY_ASSISTANT_URL' : 'FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE';
     return fail('invalid', `The configuration is not valid: ${missing}: is required when the other Assistant setting is given.`, { problems: [{ name: missing, problem: 'is required when the other Assistant setting is given' }] });
   }
+  const lUrl = c.FLOWBENCH_GATEWAY_LAUNCHER_URL;
+  const lKey = c.FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE;
+  if ((lUrl === undefined) !== (lKey === undefined)) {
+    const missing = lUrl === undefined ? 'FLOWBENCH_GATEWAY_LAUNCHER_URL' : 'FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE';
+    return fail('invalid', `The configuration is not valid: ${missing}: is required when the other launcher setting is given.`, { problems: [{ name: missing, problem: 'is required when the other launcher setting is given' }] });
+  }
   return {
     ok: true,
     value: {
@@ -74,6 +89,7 @@ export function gatewayConfig(env: Readonly<Record<string, string | undefined>>)
       engineUrl: new URL(c.FLOWBENCH_GATEWAY_ENGINE_URL).origin,
       engineTokenFile: c.FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE,
       ...(aUrl !== undefined && aToken !== undefined ? { assistant: { url: new URL(aUrl).origin, tokenFile: aToken } } : {}),
+      ...(lUrl !== undefined && lKey !== undefined ? { launcher: { url: lUrl.replace(/\/+$/, ''), keyFile: lKey } } : {}),
       sessionMs: c.FLOWBENCH_GATEWAY_SESSION_MS,
       shutdownMs: c.FLOWBENCH_GATEWAY_SHUTDOWN_MS,
     },

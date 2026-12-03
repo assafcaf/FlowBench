@@ -491,8 +491,12 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
   const route = async (r: PW) => {
     const req = r.request();
     const url = new URL(req.url());
-    const path = url.pathname.replace(/^.*\/__flowbench\/claude\/runs/, '');
+    // ADR-0033: the page asks the Gateway (/v1/launch…), which passes the request to the studio's /runs…
+    const path = url.pathname.replace(/^.*\/__flowbench\/(claude\/runs|gateway\/v1\/launch)/, '');
     const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
+    if (path === '/stream') return r.fulfill({ status: 200, contentType: 'text/event-stream', body: ': connected\n\n' });
+    // adding a repo is asked of this machine's own server; the stub offers none
+    if (path === '/folders/adding') return json({ ok: true });
     if (path === '/folders')
       return json({
         ok: true,
@@ -565,6 +569,7 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
     };
   });
   await ctx.route('**/__flowbench/claude/runs**', stub.route);
+  await ctx.route('**/__flowbench/gateway/v1/launch**', stub.route);
   const p = await ctx.newPage();
   p.on('pageerror', (e: Error) => errors.push(String(e)));
   p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));

@@ -43,6 +43,9 @@ export async function runsRoute(
   readBody: () => Promise<string>,
   launcher?: Launcher,
   repos?: Repos,
+  /** ADR-0033: passed on by the Gateway. Adding a new folder stays with this machine's own page: the
+   *  folder picker opens here, and only someone at this machine can answer it. */
+  o: { remote?: boolean } = {},
 ): Promise<boolean> {
   if (url !== `${base}/runs` && !url.startsWith(`${base}/runs/`)) return false;
   const rest = url.slice(`${base}/runs`.length); // "/folders…", "/stream", "/launch…"
@@ -81,8 +84,14 @@ export async function runsRoute(
       return true;
     }
     if (rest === '/folders' && method === 'GET') {
+      const place = o.remote ? undefined : repos?.suggestedPlace(project);
+      json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos && !o.remote ? { canAdd: true } : {}), ...(place ? { place } : {}) });
+      return true;
+    }
+    // whether this machine's page may add a repo, and where a new one goes (the list itself may come through the Gateway)
+    if (rest === '/folders/adding' && method === 'GET' && !o.remote) {
       const place = repos?.suggestedPlace(project);
-      json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos ? { canAdd: true } : {}), ...(place ? { place } : {}) });
+      json(res, 200, { ok: true, ...(repos ? { canAdd: true } : {}), ...(place ? { place } : {}) });
       return true;
     }
     // Add a repo (repos.ts): the computer's own folder picker says where; the browser never does.

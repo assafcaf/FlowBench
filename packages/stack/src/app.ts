@@ -5,7 +5,8 @@
  * person. Wiring only: every rule it relies on is proven where it lives.
  *
  * What it makes itself, in the data folders it is given: the engine's and the Assistant's service
- * tokens (shared with the Gateway) and one person's access token for the web door (APP2). The
+ * tokens (shared with the Gateway), the launch key the Gateway signs the Run dialog's grants with
+ * (ADR-0033), and one person's access token for the web door (APP2). The
  * Assistant (docs/assistant-spec.md) runs the engine's agent, with the profiles below unless
  * `FLOWBENCH_ASSISTANT_PROFILES` names others. Nothing is kept in a
  * browser; closing it stops the web server, then the Gateway, the engine and the Registry (APP3).
@@ -239,8 +240,15 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     });
     closers.push(() => assistant.close());
 
+    // ADR-0033: the Gateway passes the Run dialog to the web app's server, which it signs grants for with the launch key
+    const asked = Number(env['FLOWBENCH_WEB_PORT'] ?? '5173');
+    const port = asked === 0 ? await freePort() : asked;
+    const launcherKeyFile = join(gatewayDir, 'launcher.key');
+    const launcherKey = await secretFile(launcherKeyFile, secret);
     const gc = gatewayConfig({
       ...env,
+      FLOWBENCH_GATEWAY_LAUNCHER_URL: `http://127.0.0.1:${String(port)}/__flowbench/claude`,
+      FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE: launcherKeyFile,
       FLOWBENCH_GATEWAY_PORT: String(gatewayPort),
       FLOWBENCH_GATEWAY_ENGINE_URL: engine.url,
       FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: engineTokenFile,
@@ -254,6 +262,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
       registry: registry.registry,
       library: library.library,
       assistantToken,
+      launcherKey,
       now: () => Date.now(),
       secret,
       uuid: randomUUID,
@@ -269,8 +278,6 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const webToken = issued.value;
     await writeFile(webTokenFile, `${webToken}\n`, { mode: 0o600 });
 
-    const asked = Number(env['FLOWBENCH_WEB_PORT'] ?? '5173');
-    const port = asked === 0 ? await freePort() : asked;
     const webDir = deps.webDir ?? join(ROOT, 'apps', 'web');
     // vite's own script under this Node: no shell, no .cmd shim (Windows refuses to spawn those)
     const vite = join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
@@ -283,6 +290,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
         ...env,
         FLOWBENCH_GATEWAY_URL: gateway.url,
         FLOWBENCH_WEB_TOKEN_FILE: webTokenFile,
+        FLOWBENCH_WEB_LAUNCHER_KEY_FILE: launcherKeyFile,
         FLOWBENCH_VITE_CACHE_DIR: join(gatewayDir, 'vite-cache'),
         FLOWBENCH_ENGINE_REPOS: JSON.stringify(repos),
         FLOWBENCH_READ_DIRS: Object.values(repos).join(delimiter),

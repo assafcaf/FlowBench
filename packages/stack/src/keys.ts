@@ -21,8 +21,8 @@ export async function secretFile(file: string, make: () => string): Promise<stri
   }
 }
 
-/** The service tokens the containers share, by file name in the keys folder. */
-export const SERVICE_TOKENS = ['engine.token', 'assistant.token'] as const;
+/** The service secrets the containers share, by file name in the keys folder: two service tokens and the launch key (ADR-0033). */
+export const SERVICE_TOKENS = ['engine.token', 'assistant.token', 'launcher.key'] as const;
 
 /** KEYS1: makes each service token in `dir` that is not there yet (the folder 0700); answers the files made. */
 export async function ensureKeys(dir: string, make: () => string = secret): Promise<string[]> {

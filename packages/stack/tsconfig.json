@@ -1,4 +1,6 @@
 {
   "extends": "../../tsconfig.strict.json",
+  "//": "docker-images-main.ts runs on the host with Node's own type stripping (no tsx), so it imports its sibling by its .ts name.",
+  "compilerOptions": { "allowImportingTsExtensions": true },
   "include": ["src", "test", "vitest.config.ts"]
 }

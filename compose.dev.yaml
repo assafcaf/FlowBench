@@ -1,7 +1,8 @@
 # Dev mode (docs/docker.md): the same services, images and volumes as compose.yaml, but a source
 # edit on this machine reaches the containers without a rebuild:
 #
-#   docker compose -f compose.yaml -f compose.dev.yaml watch
+#   npm run docker:dev     # docker compose -f compose.yaml -f compose.dev.yaml up --watch, removing
+#                          # the old images each rebuild leaves (docs/docker.md "Old images")
 #
 # `docker compose watch` copies each changed file into the running containers (it watches on this
 # machine, so it works where file events do not cross a bind mount, as on Windows). Inside, each

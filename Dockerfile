@@ -13,6 +13,9 @@ ARG NODE_IMAGE=node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd
 ARG TOOLS_IMAGE=node:24.23.0-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
 
 FROM ${NODE_IMAGE} AS base
+# every FlowBench image carries this label, so a rebuild's old, untagged images can be removed
+# without touching any other project's (`npm run docker:prune`, docs/docker.md "Old images", ADR-0039)
+LABEL io.flowbench.project="flowbench"
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false \
     NPM_CONFIG_AUDIT=false
@@ -31,6 +34,9 @@ RUN --mount=type=cache,target=/root/.npm \
 #    agent panel): git, bash, Python 3, OpenSSH, CA certificates. The full Debian node image has
 #    them all, so this build installs no system package: every byte is pinned by the digest.
 FROM ${TOOLS_IMAGE} AS tools
+# every FlowBench image carries this label, so a rebuild's old, untagged images can be removed
+# without touching any other project's (`npm run docker:prune`, docs/docker.md "Old images", ADR-0039)
+LABEL io.flowbench.project="flowbench"
 WORKDIR /app
 ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false \

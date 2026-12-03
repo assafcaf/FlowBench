@@ -36,7 +36,8 @@ volumes: engine · assistant · gateway · registry · library · web · keys ·
    - `FLOWBENCH_REPOS_DIR`: the folder holding your repositories (Windows: `D:/programing/FlowBench/repos`).
    - `FLOWBENCH_ENGINE_REPOS`: each repository by name at `/repos/<folder>`, for example `{"mini-repo":"/repos/mini-repo"}`.
    - `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`.
-3. `docker compose up -d --build --wait`, then open http://127.0.0.1:5180.
+3. `npm run docker:up` (`docker compose up -d --build --wait`, then the old images are removed:
+   see "Old images"), then open http://127.0.0.1:5180.
 
 `docker compose logs -f engine` follows one service; `docker compose restart engine` restarts one
 without touching the others; `docker compose down` stops all and keeps every volume;
@@ -81,10 +82,11 @@ container: point its command at `/tools/…` or at a program the image has (`nod
 ## Dev mode: edits apply without a rebuild
 
 ```
-docker compose -f compose.yaml -f compose.dev.yaml up --watch
+npm run docker:dev
 ```
 
-(or `... watch` to watch without the logs). Same services, images and volumes, but:
+(`docker compose -f compose.yaml -f compose.dev.yaml up --watch`, plus removing the old images each
+rebuild leaves: see "Old images"). Same services, images and volumes, but:
 
 - `docker compose watch` copies every file you change under `packages/`, `apps/`, `skills/` and
   `examples/` into the running containers. It watches on your machine, so it works on Windows,
@@ -99,6 +101,24 @@ docker compose -f compose.yaml -f compose.dev.yaml up --watch
 
 Needs Docker Desktop 4.24 or later (compose 2.22+). `npm run docker:dev-smoke` proves it: an edit
 to a Gateway file restarts the Gateway and reaches the web container, with no rebuild. CI runs it.
+
+## Old images
+
+A rebuild moves each tag (`flowbench/engine:local`…) to the new image and leaves the old one
+untagged; Docker keeps it until told otherwise. Every FlowBench image carries the label
+`io.flowbench.project=flowbench` (the Dockerfile sets it), and the repository removes exactly
+FlowBench's untagged images that no container uses (ADR-0039):
+
+| Command | What it does |
+|---|---|
+| `npm run docker:up` | `docker compose up -d --build --wait`, then removes the old images |
+| `npm run docker:dev` | dev mode (`up --watch`); after every rebuild, once compose has restarted the services, removes the old images |
+| `npm run docker:prune` | removes the old images now (`docker image prune -f --filter label=io.flowbench.project=flowbench`) |
+| `npm run docker:prune -- --unlabelled` | also removes old images built before the label (they set `FLOWBENCH_` variables); once per machine |
+
+Tagged images, other projects' images, any image a container still uses, containers, volumes and
+the build cache are never touched. They need Node (24 or later) and the docker CLI on the machine;
+no `npm ci` is needed. Extra arguments go to compose: `npm run docker:up -- engine`.
 
 ## Notes
 

@@ -62,7 +62,7 @@ interface PlanBase {
 
 export interface PlanTrigger extends PlanBase {
   kind: 'trigger';
-  /** Where each output is written (path templates): the engine writes the run's start inputs there, by port, before any step (ADR-0035). */
+  /** Where each output is written (path templates): the engine writes the run's start inputs there, by port, before any step (ADR-0036). */
   inputs?: Array<{ port: string; path: string }>;
 }
 
@@ -218,7 +218,7 @@ function planStep(m: Model, info: WfInfo, s: Step): PlanStep {
   }
 }
 
-/** A trigger people start a run with names where each start input goes (ADR-0035); one only a block calls gets its inputs from that block. */
+/** A trigger people start a run with names where each start input goes (ADR-0036); one only a block calls gets its inputs from that block. */
 function triggerPlan(m: Model, info: WfInfo, s: TriggerStep, base: PlanBase): PlanTrigger {
   if (s.on === 'called') return { ...base, kind: 'trigger' };
   const wf = info.wf.id;

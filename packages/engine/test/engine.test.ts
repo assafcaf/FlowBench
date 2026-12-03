@@ -496,7 +496,7 @@ describe('nested workflows', () => {
   });
 });
 
-describe('start inputs (ADR-0035)', () => {
+describe('start inputs (ADR-0036)', () => {
   /** The plan with its trigger naming where its outputs go. */
   const withInputs = (): RunPlan => {
     const p = planOf([agent('a')], [['a']]);

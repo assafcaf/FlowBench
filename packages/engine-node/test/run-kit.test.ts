@@ -1,5 +1,5 @@
 /**
- * ADR-0034: a step reaches its run as the harness contract writes it. In a run folder the engine
+ * ADR-0035: a step reaches its run as the harness contract writes it. In a run folder the engine
  * owns (ADR-0022), a script gets its arguments exactly as the plan gives them, `.work/runs/<run>/…`
  * names the run's own files from the run checkout and every worktree, and the harness's
  * `.flowbench/bin/fb.sh` reaches the run kit (config, default-branch, path, put).
@@ -83,7 +83,7 @@ function fb(ws: Workspace, cwd: string, args: string[], input = ''): { code: num
   }
 }
 
-describe('a script gets its arguments as the workflow wrote them (ADR-0034)', () => {
+describe('a script gets its arguments as the workflow wrote them (ADR-0035)', () => {
   it('a run path reaches the script unchanged and names the run file; fb.sh answers path, config, default-branch and put', async () => {
     const { place, ws } = await run();
     const r = await runScript(ws, { kind: 'script', inst: 'main:b', script: 'build', args: ['.work/runs/run-1/build.md'], check: false, report: '.work/runs/run-1/build.md', try: 1 }, never, { env, tools: TOOLS });
@@ -105,7 +105,7 @@ describe('a script gets its arguments as the workflow wrote them (ADR-0034)', ()
   });
 });
 
-describe('the run kit (ADR-0034)', () => {
+describe('the run kit (ADR-0035)', () => {
   it('is in the run checkout, with the run facts in run.env and the link to the run files', async () => {
     const { c, place } = await run();
     expect(readFileSync(join(place.checkout, ...RUN_KIT_PATH.split('/')), 'utf8')).toBe(KIT);

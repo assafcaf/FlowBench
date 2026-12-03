@@ -298,7 +298,7 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
   if (!Array.isArray(argv)) throw new Error(argv.why);
   const cwd = e.kind === 'check' && e.cwd !== undefined ? e.cwd : ws.place.checkout;
   // the arguments exactly as the plan gives them: a run path the workflow writes as
-  // `.work/runs/<run>/…` names the run's file from where the script works (ADR-0034)
+  // `.work/runs/<run>/…` names the run's file from where the script works (ADR-0035)
   const exact = exactCommand(argv, e.args, { ...o.env, ...ws.kitEnv }, o.tools);
   const r = await run(exact.argv, cwd, { signal, env: exact.env, stopByInput: exact.stopByInput, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
   if (signal.aborted) throw new Error('Stopped.');

@@ -83,7 +83,7 @@ function scope(s: RunState, sc: ScopeState): Ev[] | undefined {
     const st = must(wf.steps[p.step], s.runId, `the step ${p.step} a loop jumped to`);
     if (!TERMINAL.has(s.insts.get(id)?.status ?? 'pending')) return step(s, sc, wf, st) ?? [];
   }
-  // the run's start inputs are written where its triggers say, before any step (ADR-0035)
+  // the run's start inputs are written where its triggers say, before any step (ADR-0036)
   if (sc.id === s.workflow) {
     const evs = startInputs(s, sc, wf);
     if (evs !== 'done') return evs;
@@ -105,7 +105,7 @@ function scope(s: RunState, sc: ScopeState): Ev[] | undefined {
 }
 
 /**
- * The root workflow's start inputs (ADR-0035): each trigger that names where its outputs go, and
+ * The root workflow's start inputs (ADR-0036): each trigger that names where its outputs go, and
  * was given an input for one of them, writes those files as its own instance, before any step. An
  * input the plan names no file for is kept in the log only; a trigger given none does nothing.
  * Answers 'done' when every such trigger is done; else its next action, or undefined to wait.

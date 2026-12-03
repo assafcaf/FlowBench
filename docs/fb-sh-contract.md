@@ -112,7 +112,7 @@
 - `dispatch` is gone, with its launcher contract (`.flowbench/targets/<t>/launch.sh`), session folders and REPORT parsing: every run is walked by the platform's engine, which starts each agent itself over ACP. The compiler emits no launchers, job files or orchestrator skills, and puts no block in CLAUDE.md or AGENTS.md.
 - `preflight` no longer checks an exec target's launcher; it still checks its permission file, its CLI and the trust it needs.
 
-## In an engine run (ADR-0034)
+## In an engine run (ADR-0035)
 
 The FlowBench engine runs the workflow itself, so in its runs `.flowbench/bin/fb.sh` reaches the **run kit** (`packages/engine-node/src/run-kit.sh`, put at `<run checkout>/.work/engine/fb.sh`; the engine sets `FLOWBENCH_ROOT` and `FLOWBENCH_RUN` for every script and agent process). It answers only what a step's own code asks of its run:
 

@@ -1,4 +1,4 @@
-# ADR-0035: A run's start inputs are written where its trigger says, before any step
+# ADR-0036: A run's start inputs are written where its trigger says, before any step
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

@@ -31,7 +31,7 @@ export interface TurnCall {
   secrets?: Array<{ param: string; secret: string }>;
   /** Folders the agent may read besides its own (the run's files live in the main checkout). */
   readDirs: string[];
-  /** Variables the agent's process gets on top of the runner's own: the run kit's (ADR-0034), so the harness's fb.sh reaches its run. */
+  /** Variables the agent's process gets on top of the runner's own: the run kit's (ADR-0035), so the harness's fb.sh reaches its run. */
   env: Record<string, string>;
   ctx: WorkerCtx;
 }

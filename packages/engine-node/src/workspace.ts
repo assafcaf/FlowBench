@@ -151,7 +151,7 @@ export async function commitAll(dir: string, message: string, git: Git = machine
   return b && b !== 'HEAD' ? b : null;
 }
 
-/** The run kit (ADR-0034): what a harness's `.flowbench/bin/fb.sh` hands its calls to in an engine run. */
+/** The run kit (ADR-0035): what a harness's `.flowbench/bin/fb.sh` hands its calls to in an engine run. */
 export const RUN_KIT_SH = join(import.meta.dirname, 'run-kit.sh');
 /** Where the run kit sits in the run checkout: where the harness's entry point looks with FLOWBENCH_ROOT set. */
 export const RUN_KIT_PATH = '.work/engine/fb.sh';
@@ -201,7 +201,7 @@ export class Workspace {
 
   /**
    * `.work/runs/<run>` in `dir` (the run checkout, or a worktree of it) as a link to the run's own
-   * files (ADR-0034), so a path the workflow writes as `.work/runs/<run>/…` names the same file from
+   * files (ADR-0035), so a path the workflow writes as `.work/runs/<run>/…` names the same file from
    * every folder a step works in, exactly as written. Asked again, it proves the link is that one;
    * anything else there is an error naming it. A junction on Windows (no rights needed), a symbolic
    * link elsewhere.
@@ -219,7 +219,7 @@ export class Workspace {
   }
 
   /**
-   * Put the run kit in the run checkout (ADR-0034): the kit at RUN_KIT_PATH, the run's facts in its
+   * Put the run kit in the run checkout (ADR-0035): the kit at RUN_KIT_PATH, the run's facts in its
    * own files (`run.env`: run, repo, branch, base), and the link to those files. Done before the
    * run's first effect and again after a restart; each part is written only when it changed.
    */
@@ -230,7 +230,7 @@ export class Workspace {
     this.linkRunFiles(this.place.checkout);
   }
 
-  /** The variables every script and agent of the run gets (ADR-0034): where its run checkout is, and which run it is. */
+  /** The variables every script and agent of the run gets (ADR-0035): where its run checkout is, and which run it is. */
   get kitEnv(): Record<string, string> {
     return { FLOWBENCH_ROOT: forBash(this.place.checkout), FLOWBENCH_RUN: this.place.runId };
   }
@@ -347,7 +347,7 @@ export class Workspace {
     }
     mkdirSync(dirname(dir), { recursive: true });
     await gitOk(this.git, this.place.checkout, ['worktree', 'add', '-b', branch, dir, 'HEAD'], `Could not make a worktree for ${inst}`);
-    // the run's files by the path the workflow writes, from this worktree too (ADR-0034)
+    // the run's files by the path the workflow writes, from this worktree too (ADR-0035)
     this.linkRunFiles(dir);
     return { kind: 'worktree', dir, branch };
   }

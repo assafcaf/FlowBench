@@ -1,4 +1,4 @@
-# ADR-0036: A run binds each need to the plugin its repository picks
+# ADR-0037: A run binds each need to the plugin its repository picks
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

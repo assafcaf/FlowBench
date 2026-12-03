@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The run kit: what a dressed harness's `.flowbench/bin/fb.sh` hands its calls to in a run of the
-# FlowBench engine (ADR-0034). The engine puts this file in its run checkout at
+# FlowBench engine (ADR-0035). The engine puts this file in its run checkout at
 # `.work/engine/fb.sh`, and gives every script and agent of the run FLOWBENCH_ROOT (that checkout)
 # and FLOWBENCH_RUN (the run id). The entry point passes FLOWBENCH_HARNESS (the caller's
 # `.flowbench` folder).

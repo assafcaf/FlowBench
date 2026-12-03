@@ -9,10 +9,11 @@ updates:
       interval: weekly
     versioning-strategy: increase
     open-pull-requests-limit: 5
-    # Major bumps that need their own piece of work, not a bot PR:
-    # - @types/node tracks the Node floor in package.json engines (24), not the newest Node.
-    # - typescript 7 (the native port) has no typescript-eslint support yet.
-    # - @xyflow/react 13 changes the change-handler API the canvas uses.
+    # Only these three majors are skipped; their minor and patch updates still come, and so does
+    # every update of every other dependency. Lift each ignore when its condition holds:
+    # - @types/node: when the Node floor in package.json engines moves to 26 (types track the floor).
+    # - typescript: when typescript-eslint supports TypeScript 7 (npm ci fails with ERESOLVE until then).
+    # - @xyflow/react: after the web cut-over (#101) lands; 13 changes the canvas change-handler API.
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]

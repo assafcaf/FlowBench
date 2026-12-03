@@ -76,7 +76,7 @@ export function generate(seed: number): RunPlan {
       if (stages.length > 1 && r() < 0.25 && steps[sid].kind === 'agent' && last) last.push(sid);
       else stages.push([sid]);
     }
-    // message connections between agent steps run once (ADR-0018): most often within a stage, where both may be working
+    // message connections between agent steps run once (ADR-0019): most often within a stage, where both may be working
     const once = order.filter((o) => { const st = steps[o]; return st?.kind === 'agent' && !st.items; });
     for (const from of once) {
       const st = steps[from];

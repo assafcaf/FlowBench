@@ -14,7 +14,7 @@ function secret(dir: string, name: string, text: string, mode = 0o600): string {
   return p;
 }
 
-describe('secret files (ADR-0022)', () => {
+describe('secret files (ADR-0023)', () => {
   it('reads a secret without its last line ending', async () => {
     const d = tmp();
     expect(await readSecretFile(secret(d, 't', 'abc123\r\n'), posix)).toBe('abc123');

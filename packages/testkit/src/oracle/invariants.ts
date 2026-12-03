@@ -119,7 +119,7 @@ export function checkRun(input: OracleInput): OracleReport {
   let carry = new Set<string>();
   /** Instances whose started turn or script was lost in a crash: never redone without Retry (D6). */
   const noRedo = new Set<string>();
-  /** Notes sent between agents, once per sender, receiver and version (ADR-0018). */
+  /** Notes sent between agents, once per sender, receiver and version (ADR-0019). */
   const notesSent = new Set<string>();
   /** Deliveries a worker made and no MessageDelivered/MessageDropped has reported yet. */
   const deliveries = new Map<string, number>();

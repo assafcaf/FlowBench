@@ -659,7 +659,7 @@ describe('a command with a key is written once (idempotency, P4)', () => {
   });
 });
 
-describe('messages between agents go through the engine (ADR-0018)', () => {
+describe('messages between agents go through the engine (ADR-0019)', () => {
   const note = '.work/runs/{run}/a-to-b.md';
   const filledNote = '.work/runs/m1/a-to-b.md';
   const pair = (stages: string[][]) => planOf([agent('a', { sends: [{ to: 'b', file: note }] }), agent('b')], stages);

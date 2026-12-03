@@ -2,11 +2,11 @@
  * The Assistant's files (src/files.ts), on a real disk in a temporary folder: conversation folders,
  * the message as prompt blocks with attached files saved, safe names, instructions, and grants.
  */
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { INSTRUCTIONS_MAX_BYTES, diskFiles, safeName } from '../src/files.js';
+import { INSTRUCTIONS_MAX_BYTES, diskFiles, realOf, safeName } from '../src/files.js';
 
 const made: string[] = [];
 function tmp(): string {
@@ -73,6 +73,7 @@ describe('diskFiles', () => {
         { kind: 'file', name: 'report.pdf', data: b64('second') },
         { kind: 'file', name: 'evil?.bin', data: b64('third') },
       ],
+      mode: 'ask',
     });
     const dir = join(data, 'conversations', 'c1', 'attachments', 't1');
     expect(blocks).toEqual([
@@ -91,7 +92,7 @@ describe('diskFiles', () => {
   it('a message with no attachments is its text alone, and saves nothing', async () => {
     const data = tmp();
     const f = diskFiles(data);
-    expect(await f.prompt('c1', 't1', { text: 'Hi.', attachments: [] })).toEqual([{ type: 'text', text: 'Hi.' }]);
+    expect(await f.prompt('c1', 't1', { text: 'Hi.', attachments: [], mode: 'ask' })).toEqual([{ type: 'text', text: 'Hi.' }]);
     expect(existsSync(join(data, 'conversations', 'c1', 'attachments'))).toBe(false);
   });
 
@@ -111,6 +112,26 @@ describe('diskFiles', () => {
     mkdirSync(folder);
     await expect(f.instructions(folder)).rejects.toThrow('is not a file of at most');
     await expect(f.instructions(join(data, 'missing.md'))).rejects.toThrow();
+  });
+
+  it('writes a turn\'s mode, changes it, and drops it', async () => {
+    const data = tmp();
+    const f = diskFiles(data);
+    const path = await f.mode('t1', 'ask');
+    expect(readFileSync(path, 'utf8')).toBe('ask');
+    await f.mode('t1', 'edit');
+    expect(readFileSync(path, 'utf8')).toBe('edit');
+    await f.dropMode('t1');
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('resolves a path through its links, as far as it exists', async () => {
+    const data = realpathSync(tmp());
+    mkdirSync(join(data, 'real'));
+    symlinkSync(join(data, 'real'), join(data, 'link'));
+    expect(await realOf(join(data, 'link', 'not', 'yet.md'))).toBe(join(data, 'real', 'not', 'yet.md'));
+    expect(await realOf(join(data, 'link'))).toBe(join(data, 'real'));
+    expect(await realOf('/no-such-root-dir/x')).toBe('/no-such-root-dir/x');
   });
 
   it('writes a grant owner-only for one turn, and drops it', async () => {

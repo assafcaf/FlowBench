@@ -141,6 +141,13 @@ export class AssistantStore {
           answer      TEXT NOT NULL,
           PRIMARY KEY (person, key)
         ) WITHOUT ROWID;
+        -- added with assistant-api/1.1; a table a schema-1 database lacks is made on open (additive)
+        CREATE TABLE IF NOT EXISTS read_grants (
+          person TEXT    NOT NULL,
+          folder TEXT    NOT NULL,
+          at     INTEGER NOT NULL,
+          PRIMARY KEY (person, folder)
+        ) WITHOUT ROWID;
       `);
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (v !== SCHEMA_VERSION) throw new StoreFault(`The Assistant database ${path} has schema ${v}; this Assistant reads schema ${SCHEMA_VERSION}.`);
@@ -259,6 +266,26 @@ export class AssistantStore {
 
   remember(person: string, key: string, fingerprint: string, answer: string): void {
     this.db.prepare('INSERT INTO keys (person, key, fingerprint, answer) VALUES (?, ?, ?, ?)').run(person, key, fingerprint, answer);
+  }
+
+  /** The folders a person told the Assistant it may always read (AS16), in the order they were given. */
+  readGrants(person: string): string[] {
+    const rows: unknown = this.db.prepare('SELECT folder FROM read_grants WHERE person = ? ORDER BY at, folder LIMIT 1000').all(person);
+    return proven(z.array(z.object({ folder: z.string().min(1) })), rows, 'the read grants').map((r) => r.folder);
+  }
+
+  /** Remember a folder the person always allows; a second time changes nothing. At most 1000 per person. */
+  grantRead(person: string, folder: string, at: number): void {
+    this.atomically(() => {
+      const n = proven(z.object({ n: z.number() }), this.db.prepare('SELECT COUNT(*) AS n FROM read_grants WHERE person = ?').get(person), 'a count').n;
+      if (n >= 1000) throw new StoreFault(`${person} already allows 1000 folders; forget one first.`);
+      this.db.prepare('INSERT OR IGNORE INTO read_grants (person, folder, at) VALUES (?, ?, ?)').run(person, folder, at);
+    });
+  }
+
+  /** Forget a folder the person allowed; one they never allowed changes nothing. */
+  forgetRead(person: string, folder: string): void {
+    this.db.prepare('DELETE FROM read_grants WHERE person = ? AND folder = ?').run(person, folder);
   }
 
   /** Run `f` in one transaction (a decision and the writes it makes). */

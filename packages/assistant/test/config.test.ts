@@ -36,7 +36,7 @@ describe('assistantConfig', () => {
         tokenFile: '/srv/assistant/token',
         agent: { command: 'claude-agent-acp', args: [], env: {} },
         servers: {},
-        profiles: { editor: { description: 'Helps edit a workflow.', via: 'prompt', servers: [], needsRef: false } },
+        profiles: { editor: { description: 'Helps edit a workflow.', via: 'prompt', servers: [], needsRef: false, allow: [] } },
         maxTurns: DEFAULT_MAX_TURNS,
         turnDeadlineMs: DEFAULT_TURN_DEADLINE_MS,
         questionDeadlineMs: DEFAULT_QUESTION_DEADLINE_MS,
@@ -62,7 +62,7 @@ describe('assistantConfig', () => {
     if (!r.ok) throw new Error(r.error.message);
     expect(r.value).toMatchObject({ host: '0.0.0.0', port: 0, maxTurns: 2, turnDeadlineMs: 5000, questionDeadlineMs: 2000, shutdownMs: 100 });
     expect(r.value.servers).toEqual({ fb: { type: 'stdio', command: 'fb-mcp', args: [], env: {} } });
-    expect(r.value.profiles['editor']).toEqual({ description: 'Edits.', instructions: '/srv/editor.md', via: 'prompt', servers: ['fb'], needsRef: true });
+    expect(r.value.profiles['editor']).toEqual({ description: 'Edits.', instructions: '/srv/editor.md', via: 'prompt', servers: ['fb'], needsRef: true, allow: [] });
   });
 
   it('refuses a misspelt variable of its own', () => {
@@ -140,5 +140,27 @@ describe('assistantConfig placeholders', () => {
     expect(problem(env({ FLOWBENCH_ASSISTANT_SERVERS: JSON.stringify(bad) }))).toMatch(/server "wf" names \{param:refs\}/);
     const good = { wf: { type: 'stdio', command: 'wf', args: ['{param:ref}', '{param:person}', '{param:conversation}'], env: { G: '{param:grantFile}' } } };
     expect(assistantConfig(env({ FLOWBENCH_ASSISTANT_SERVERS: JSON.stringify(good) })).ok).toBe(true);
+  });
+});
+
+describe('assistantConfig permissions', () => {
+  const servers = JSON.stringify({ fb: { type: 'stdio', command: 'fb', args: ['--mode-file', '{param:modeFile}'] }, other: { type: 'stdio', command: 'o' } });
+
+  it('takes what a profile allows, reads and gates, and its agent settings', () => {
+    const editor = { description: 'Edits.', servers: ['fb'], allow: ['fb'], reads: { folders: ['/repos'], ask: true }, gate: { server: 'fb', reads: ['describe'] }, meta: { claudeCode: { options: { tools: ['Read'] } } } };
+    const r = assistantConfig(env({ FLOWBENCH_ASSISTANT_SERVERS: servers, FLOWBENCH_ASSISTANT_PROFILES: JSON.stringify({ editor }) }));
+    expect(r.ok && r.value.profiles['editor']).toEqual({ ...editor, via: 'prompt', needsRef: false });
+  });
+
+  it('refuses allowing or gating a server the profile does not bind (AS-C5)', () => {
+    const p = { editor: { description: 'Edits.', servers: ['fb'], allow: ['other'] } };
+    expect(problem(env({ FLOWBENCH_ASSISTANT_SERVERS: servers, FLOWBENCH_ASSISTANT_PROFILES: JSON.stringify(p) }))).toMatch(/allows or gates the tool server "other", which it does not bind/);
+  });
+
+  it('refuses gating a server that cannot learn the turn\'s mode (AS-C6), and read folders that are not absolute', () => {
+    const p = { editor: { description: 'Edits.', servers: ['other'], gate: { server: 'other', reads: [] } } };
+    expect(problem(env({ FLOWBENCH_ASSISTANT_SERVERS: servers, FLOWBENCH_ASSISTANT_PROFILES: JSON.stringify(p) }))).toMatch(/gates the tool server "other", whose configuration has no \{param:modeFile\}/);
+    const q = { editor: { description: 'Edits.', reads: { folders: ['repos'], ask: false } } };
+    expect(problem(env({ FLOWBENCH_ASSISTANT_PROFILES: JSON.stringify(q) }))).toContain('FLOWBENCH_ASSISTANT_PROFILES');
   });
 });

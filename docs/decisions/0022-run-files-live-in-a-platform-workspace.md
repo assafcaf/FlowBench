@@ -1,8 +1,8 @@
 # ADR-0022: A run works in a folder the engine owns, never in the person's checkout
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** the coordinator for assaf, 2026-12-02 ("run files in a platform-owned workspace"); written by the engine service piece (P4)
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: the run never touches the person's own checkout; run paths are rewritten to the same file relative to where the agent works, adding no words of the platform's own.
 
 ## Context
 

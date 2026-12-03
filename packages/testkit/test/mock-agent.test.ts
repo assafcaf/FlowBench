@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { describe, expect, it } from 'vitest';
 import { MOCK_AGENT, connect, mockLaunch, mockScript, transcript } from '../src/acp/client.js';
-import { outputsOf } from '../src/acp/mock-agent.mjs';
+import { outputsOf, questionPathOf } from '../src/acp/mock-agent.mjs';
 
 const BRIEF = ['Write the note.', '', 'Reads:', '- topics (topics: one per line): `.work/runs/r1/topics.md`', '', 'Writes:', '- note (note: a short note): `.work/runs/r1/note.md`', '- list (list): `.work/runs/r1/items.md`; one item per line matching `^- `', '', 'Done when:', '- it exists'].join('\n');
 
@@ -55,6 +55,51 @@ describe('mock ACP agent', () => {
     const b = await session({ rules: [{ match: 'refuse me', turns: [{ stop: 'refusal' }] }], default: [{ stop: 'max_tokens', write: false }] });
     expect((await b.prompt('anything else')).stopReason).toBe('max_tokens');
     b.c.close();
+  });
+
+  it('writes a question to the file the brief names for asking, and nothing else', async () => {
+    const brief = `${BRIEF}\n\nAsking: when you need the person to decide something before you can finish, write your question to \`../files/questions/write.md\` and end your turn.`;
+    expect(questionPathOf(brief)).toBe('../files/questions/write.md');
+    expect(questionPathOf(BRIEF)).toBeUndefined();
+    const { c, cwd, prompt } = await session({ default: [{ ask: 'Formal or casual?' }] });
+    await prompt(brief);
+    expect(readFileSync(join(cwd, '../files/questions/write.md'), 'utf8')).toBe('Formal or casual?\n');
+    expect(existsSync(join(cwd, '.work/runs/r1/note.md'))).toBe(false);
+    c.close();
+  });
+
+  it('writes the text a turn gives in every output', async () => {
+    const { c, cwd, prompt } = await session({ default: [{ write: 'outputs', text: 'One. Two. Three.\n' }] });
+    await prompt(BRIEF);
+    expect(readFileSync(join(cwd, '.work/runs/r1/note.md'), 'utf8')).toBe('One. Two. Three.\n');
+    c.close();
+  });
+
+  it('serves a rule with `times` to that many sessions, then the next rule (across processes)', async () => {
+    const script = { rules: [{ match: 'Write the note', times: 1, turns: [{ stop: 'refusal' as const, write: false as const }] }, { match: 'Write the note', turns: [{ stop: 'max_tokens' as const, write: false as const }] }] };
+    const a = await session(script);
+    expect((await a.prompt(BRIEF)).stopReason).toBe('refusal');
+    expect((await a.prompt('again')).stopReason).toBe('refusal'); // the session keeps its rule
+    a.c.close();
+    // a new process, sharing the record: the first rule is used up
+    const b = mockLaunch(a.s.path);
+    const c = connect(b, a.cwd);
+    await c.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    const { sessionId } = await c.request<{ sessionId: string }>('session/new', { cwd: a.cwd, mcpServers: [] });
+    expect((await c.request<{ stopReason: string }>('session/prompt', { sessionId, prompt: [{ type: 'text', text: BRIEF }] })).stopReason).toBe('max_tokens');
+    c.close();
+  });
+
+  it('resumes a session in a new process where the last one left it, as a real agent does', async () => {
+    const { c, s, cwd, prompt, sessionId } = await session({ default: [{ ask: 'Apple or pear?' }, { write: 'outputs', text: 'Pear.\n' }] });
+    await prompt(BRIEF);
+    c.close();
+    const d = connect(mockLaunch(s.path), cwd);
+    await d.request('initialize', { protocolVersion: 1, clientCapabilities: {} });
+    await d.request('session/load', { sessionId, cwd, mcpServers: [] });
+    await d.request('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Pear.' }] });
+    expect(readFileSync(join(cwd, '.work/runs/r1/note.md'), 'utf8')).toBe('Pear.\n');
+    d.close();
   });
 
   it('hangs until cancelled, then answers cancelled', async () => {

@@ -132,7 +132,7 @@ function setup(folders: string[], at?: string) {
 const body = (folder: string, doc: WorkflowFile = MINI, version = 4) => ({ project: 'p1', workflow: 'main', version, doc, folder });
 const stage = (p: LaunchPlan, s: string) => p.steps.find((x) => x.stage === s)!;
 
-describe('POST /runs/launch/plan', () => {
+describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles and git: slow on Windows CI
   it('plans a clean repo in six stages and writes nothing', async () => {
     const d = repo();
     const { launcher } = setup([d]);

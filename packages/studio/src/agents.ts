@@ -98,7 +98,29 @@ export function onPath(cmd: string, now = Date.now()): string | null {
   return path;
 }
 
+/**
+ * FLOWBENCH_AGENT_ACP names another ACP agent process for Claude's slot, as JSON
+ * `{"command": "...", "args": ["..."]}` (the new engine's FLOWBENCH_ENGINE_AGENT, same shape).
+ * The UI end-to-end tests start the testkit's mock agent this way. A value that is not that shape
+ * is refused loudly at the first launch, never ignored.
+ */
+export function agentOverride(raw: string | undefined): AgentLaunch | null {
+  if (raw === undefined || raw === '') return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    throw new Error('FLOWBENCH_AGENT_ACP is not JSON: it must be {"command": "...", "args": ["..."]}.');
+  }
+  const o = v as { command?: unknown; args?: unknown };
+  if (!v || typeof v !== 'object' || typeof o.command !== 'string' || !o.command || (o.args !== undefined && (!Array.isArray(o.args) || o.args.some((a) => typeof a !== 'string'))))
+    throw new Error('FLOWBENCH_AGENT_ACP must be {"command": "...", "args": ["..."]}.');
+  return { command: o.command, args: (o.args as string[] | undefined) ?? [] };
+}
+
 function claudeLaunch(): AgentLaunch | null {
+  const override = agentOverride(process.env.FLOWBENCH_AGENT_ACP);
+  if (override) return override;
   try {
     const pkg = require.resolve('@agentclientprotocol/claude-agent-acp/package.json');
     const entry = join(dirname(pkg), 'dist', 'index.js');

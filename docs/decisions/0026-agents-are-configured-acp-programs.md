@@ -1,8 +1,8 @@
 # ADR-0026: The engine reaches every agent through ACP, as a program named in configuration
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the engine service piece (P4), 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: any agent through ACP, named in configuration; the engine knows no agent by name, answers no permission itself and adds nothing to the prompt.
 
 ## Context
 

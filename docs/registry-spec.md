@@ -138,7 +138,7 @@ Each browser's storage is imported once with `project.import`, keyed by a hash o
 | REG32 | What the store gives back that does not hold is a fault, never passed on. | `packages/registry/test/refusals.test.ts` › what the store gives back that does not hold is a fault, never passed on (REG32) | — |
 | REG33 | Everything survives a restart. | `packages/registry/test/store.test.ts` › keeps everything across a restart (REG33) | — |
 | REG34 | Two Registries on one file never lose a change or a seq (G12, G13). | `packages/registry/test/store.test.ts` › two Registries on one file never lose a change or a seq (REG34, G12, G13) | — |
-| REG35 | A database of another schema, or of another service, is refused (G9, ADR-0008). | `packages/registry/test/store.test.ts` › refuses a database of another schema, or of another service (REG35, G9) | — |
+| REG35 | A database of another schema, or of another service, is refused (G9, ADR-0008). | `packages/registry/test/store.test.ts` › refuses a database of another schema (REG35, G9); `packages/registry/test/store.test.ts` › refuses a database of another service (REG35, G9) | — |
 | REG36 | A row in a shape the Registry does not write is a `RegistryStoreError` naming it. | `packages/registry/test/store.test.ts` › a row in a shape it does not write is a RegistryStoreError naming it (REG36) | — |
 | REG37 | Stored text that is not JSON, or not a document, is named. | `packages/registry/test/store.test.ts` › text that is not JSON, or not a document, is named (REG37) | — |
 | REG38 | A version whose runnable flag and kept plan disagree is named. | `packages/registry/test/store.test.ts` › a version whose runnable flag and kept plan disagree is named (REG38) | — |

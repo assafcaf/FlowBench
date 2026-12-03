@@ -58,6 +58,9 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm run gate
+      - name: UI end-to-end runs (tests/ui, Playwright and the mock agent)
+        if: runner.os == 'Linux'
+        run: npm run ui
 
   audit:
     name: dependency audit

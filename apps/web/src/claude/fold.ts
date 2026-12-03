@@ -56,6 +56,11 @@ export interface ChatMessage {
   /** Short notes from the agent or the service (a refused read, a bound reached). */
   notices?: string[];
   running?: boolean;
+  /** What the answer used, as the agent reports it (input and output tokens). */
+  tokens?: { input: number; output: number };
+  /** The agent that answered, by its own name, and its model. */
+  agent?: string;
+  model?: string;
 }
 
 const READS = new Set(['Read', 'Glob', 'Grep']);
@@ -290,6 +295,9 @@ export class Fold {
         r.live = '';
         m.text = r.stored.trim();
         m.tools = m.tools.map((t) => (t.running ? { ...t, running: false } : t));
+        if (e.tokens !== undefined) m.tokens = { input: e.tokens.input, output: e.tokens.output };
+        if (e.agent !== undefined) m.agent = e.agent;
+        if (e.model !== undefined) m.model = e.model;
         if (e.outcome === 'failed') m.error = e.error ?? 'The assistant stopped.';
         else if (e.outcome === 'stopped') m.error = 'Stopped.';
         else if (e.outcome === 'interrupted') m.error = 'The Assistant stopped while it answered.';
@@ -316,4 +324,12 @@ export class Fold {
     this.order.push(rec);
     return rec;
   }
+}
+
+/** A token count for a glance: 950, 1.2k, 34k, 1.5M. */
+export function tokenCount(n: number): string {
+  if (n < 1000) return String(n);
+  if (n < 10_000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+  if (n < 1_000_000) return `${String(Math.round(n / 1000))}k`;
+  return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
 }

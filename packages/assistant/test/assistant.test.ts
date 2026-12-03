@@ -112,9 +112,9 @@ describe('a turn (AS4–AS8)', () => {
     expect(t.call.servers).toEqual([{ type: 'stdio', name: 'workflow', command: 'wf-tools', args: ['--project', 'p1'], env: { GRANT: '/data/grants/t-id2', WHO: 'assaf' } }]);
     expect(w.files.grants.get('t-id2')).toBe('grant-123');
     t.report({ kind: 'session', session: 's-1', resumed: false });
-    t.finish({ stopReason: 'end_turn', tokens: { input: 10, output: 5 }, model: 'small' });
+    t.finish({ stopReason: 'end_turn', tokens: { input: 10, output: 5 }, model: 'small', agent: 'Claude Code' });
     const end = await w.hub.when('turn.ended');
-    expect(end).toMatchObject({ outcome: 'done', stopReason: 'end_turn', tokens: { input: 10, output: 5 }, model: 'small' });
+    expect(end).toMatchObject({ outcome: 'done', stopReason: 'end_turn', tokens: { input: 10, output: 5 }, model: 'small', agent: 'Claude Code' });
     // the grant lived only as long as the turn
     expect(w.files.grants.size).toBe(0);
     expect(must(w.assistant.get('assaf', id))).toMatchObject({ state: 'idle', last: 3 });

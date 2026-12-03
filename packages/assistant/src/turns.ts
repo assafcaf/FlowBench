@@ -69,6 +69,8 @@ export interface TurnEnd {
   stopReason: string;
   tokens?: { input: number; output: number; cacheRead?: number; cacheWrite?: number };
   model?: string;
+  /** The agent's name for itself (ACP `agentInfo.title`, else `name`). */
+  agent?: string;
 }
 
 /** Runs one turn to its end; rejects with an Error that says why when it cannot. */

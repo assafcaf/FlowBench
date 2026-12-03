@@ -527,6 +527,7 @@ export class Assistant {
           ...(end.error !== undefined ? { error: clip(end.error) } : {}),
           ...(r?.tokens !== undefined ? { tokens: r.tokens } : {}),
           ...(r?.model !== undefined ? { model: clip(r.model) } : {}),
+          ...(r?.agent !== undefined ? { agent: clip(r.agent) } : {}),
         },
       ],
       { state: 'idle', turn: null },

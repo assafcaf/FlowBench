@@ -1,7 +1,7 @@
 /** A conversation's events fold into the panel's messages: words once, tools as lines, questions, endings. */
 import { describe, expect, it } from 'vitest';
 import type { AssistantEvent } from '@flowbench/contracts';
-import { Fold, readResult, toolLine, toolSummary, toolText, type ToolLine } from '../../src/claude/fold';
+import { Fold, readResult, tokenCount, toolLine, toolSummary, toolText, type ToolLine } from '../../src/claude/fold';
 import { AT, type EventBody } from './fake';
 
 let seq = 0;
@@ -36,8 +36,8 @@ describe('folding events into messages', () => {
     f.push(ev({ type: 'session', session: 's', resumed: false }));
     f.push(ev({ type: 'plan', entries: [] }));
     f.push(ev({ type: 'mode', mode: 'edit' }));
-    f.push(ev({ type: 'turn.ended', outcome: 'done' }));
-    expect(f.messages()[1]).toEqual({ id: 't1:claude', role: 'claude', text: 'Adding the gate. Finished.', tools: [], running: false });
+    f.push(ev({ type: 'turn.ended', outcome: 'done', tokens: { input: 1200, output: 80, cacheRead: 900 }, agent: 'Claude Code', model: 'opus' }));
+    expect(f.messages()[1]).toEqual({ id: 't1:claude', role: 'claude', text: 'Adding the gate. Finished.', tools: [], running: false, tokens: { input: 1200, output: 80 }, agent: 'Claude Code', model: 'opus' });
     expect(f.running).toBe(false);
     // An event already folded, or of an unknown turn, changes nothing.
     const again = f.messages();
@@ -149,5 +149,11 @@ describe('tool lines', () => {
     expect(toolSummary([t('describe'), t('validate', true, 1)])).toBe('2 checks · 1 error left');
     expect(toolSummary([t('Read notes', true, undefined, 'read')])).toBe('1 read');
     expect(toolSummary([{ ...t('add_step'), running: true }])).toBe('1 tool call');
+  });
+});
+
+describe('tokenCount', () => {
+  it('reads at a glance', () => {
+    expect([950, 1000, 1280, 34_400, 1_000_000, 1_540_000].map(tokenCount)).toEqual(['950', '1k', '1.3k', '34k', '1M', '1.5M']);
   });
 });

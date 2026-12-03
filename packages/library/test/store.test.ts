@@ -50,13 +50,17 @@ describe('the database file', () => {
     b.store.close();
   });
 
-  it('refuses a database of another schema, or of another service (LIB37, L9)', () => {
+  // one claim each: every test here writes real database files with full fsync, so each stays small
+  it('refuses a database of another schema (LIB37, L9)', () => {
     const path = file();
     new SqliteLibraryStore(path).close();
     const db = raw(path);
     db.prepare(`UPDATE meta SET v = '2' WHERE k = 'schema'`).run();
     db.close();
     expect(() => new SqliteLibraryStore(path)).toThrow(`has schema 2; this Library reads schema ${SCHEMA_VERSION}`);
+  });
+
+  it('refuses a database of another service (LIB37, L9)', () => {
     const other = file();
     new SqliteLibraryStore(other).close();
     const db2 = raw(other);

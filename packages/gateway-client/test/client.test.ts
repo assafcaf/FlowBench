@@ -46,6 +46,16 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect(JSON.parse(bodyOf(seen[0]))).toEqual({ type: 'stop', body: {} });
   });
 
+  it('GC2 (proposed, CONV7): an imported run part goes to /v1/runs/import with its own key', async () => {
+    const { f, seen } = fake(() => json(200, { runId: 'imported-x', seq: 2 }));
+    const c = new GatewayClient({ url: 'http://g', client: 'cli', fetch: f });
+    const part = { runId: 'imported-x', from: 1, events: [{ type: 'ImportedLines' as const, from: 0, lines: [{ at: AT, kind: 'text' as const, text: 'x' }] }], last: true };
+    expect(await c.importRun(part)).toEqual({ ok: true, value: { runId: 'imported-x', seq: 2 } });
+    expect(seen[0]?.url).toBe('http://g/v1/runs/import');
+    expect(header(seen[0], 'idempotency-key')).toBe('import:imported-x:1');
+    expect(JSON.parse(bodyOf(seen[0]))).toEqual(part);
+  });
+
   it('GC1: a door in front holds the session: none is sent', async () => {
     const { f, seen } = fake(() => json(200, { person: 'ana', expiresAt: AT }));
     const c = new GatewayClient({ url: '/door', client: 'web', fetch: f });

@@ -2,3 +2,4 @@
 export { RunFold, statusOf, haltItemId, haltInstOf, HALT_RETRY, HALT_ABANDON, REPLY, type RunFoldOptions, type EngineCommandFor } from './fold.js';
 export { RunViewFault, VIEW_LIMITS, type RunViewFaultCode, type ViewLimits } from './fault.js';
 export { planContinue, whyNotContinue, type CarryInput, type CarryInst, type CarryPlan, type CarryRow, type CarrySide, type HarnessFile } from './carry.js';
+export { importedView, UNFINISHED } from './imported.js';

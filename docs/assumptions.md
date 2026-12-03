@@ -254,7 +254,20 @@ These are choices the tests make where no contract decides yet. A service that a
 | W7 | **A message goes only to an agent that is working** (the lane's, else the first at work); with none, it is refused saying so. | The engine takes words only during a turn (ADR-0016); an answer to a question goes through the item instead. | Proposed |
 | W8 | **MCP reads runs through the app's door** (client `mcp`), not with a token of its own; an item to answer is named `<runId>:<item>`. | One sign-in per machine, and MCP shows exactly the runs the app shows. Run ids hold no ":" (`RunId`). | Proposed |
 | W9 | **`wait_for_run` without a run looks at the list every 3 s;** with a run it follows the run's stream. | The Gateway has no stream of every run. | Proposed |
-| W10 | **Runs of the old engine are not shown** after the cut-over; their files stay under `.work/runs` until a converter reads them. | Showing two engines' runs side by side would need two run pages; history is kept on disk, not lost. | Proposed |
+| W10 | **Runs of the old engine are not shown** after the cut-over until they are imported (IM1); their files stay under `.work/runs`. | Showing two engines' runs side by side would need two run pages; history is kept on disk, not lost. | Proposed |
+
+## Imported runs (`packages/run-import`, `packages/contracts/src/imported.ts`, docs/cutover-spec.md §6)
+
+| # | What an imported run is | Why | Status |
+|---|---|---|---|
+| IM1 | **An old run becomes one `RunImported` fact and `ImportedLines` chunks (`import/0`), not engine events.** | An old run has no plan hash, harness sha256, base commit or effect ids; engine events made for it would be invented, and the fold would treat it as resumable. | Proposed |
+| IM2 | **The plan is the run's own `definition.json` compiled by today's compiler; when it does not compile, the page shows only the keys the old files name and says why.** | The compiler that made the old plan is gone; today's is the only truthful one, and never one made up. A definition that compiled then may not compile now. | Proposed |
+| IM3 | **At most 5,000 step rows and 5,000 questions** per imported run; more is refused. | The same as the run view's item bound (V4); an old run past it is a problem to see, not to cut silently. | Proposed |
+| IM4 | **At most 5,000 transcript lines, the newest kept, in chunks of 500;** the rest is counted in `lost`. | Old transcripts were unbounded; the newest lines say how the run ended. 500 lines of 8 KB fit well under a request (GA4). | Proposed |
+| IM5 | **A text is at most 8,192 characters;** a longer one is cut and counted. | Agents' messages can be long; the bound keeps one part inside a request. | Proposed |
+| IM6 | **The scan reads files of at most 32 MiB and lists at most 1,000 run files per run.** | A transcript past that is a broken file, not a run; the old run page listed at most as many files. | Proposed |
+| IM7 | **The person who imports owns the imported runs;** gate answers in a run folder with no record are by `elsewhere`. | Old runs name no person; the folder does not say who decided. | Proposed |
+| IM8 | **An imported run left unfinished reads `stopped` and is marked `imported`;** nothing can resume, answer, stop, restart, continue or delete it from the run page. | The schema has no state for a run that will never go on; the marker, not the state, keeps actions away. | Proposed |
 
 ## The Library (`packages/library`, `packages/contracts/src/library.ts`)
 

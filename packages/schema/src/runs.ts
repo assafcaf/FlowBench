@@ -104,6 +104,8 @@ export interface RunSummary {
   continuedAs?: string;        // the rid that continues this one on a newer version
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
   driver?: 'engine';           // the app walks the run itself (docs/engine.md): each agent step is its own session, no orchestrator
+  /** A run the retired studio engine made, imported to be read (docs/cutover-spec.md §6): nothing can resume, answer, stop or restart it. */
+  imported?: { from: 'studio' | 'folder'; folder: string; lost: string[]; plan?: string };   // plan: why its definition gave no plan, when it did not
 }
 
 /**

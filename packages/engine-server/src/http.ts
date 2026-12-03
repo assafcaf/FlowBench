@@ -15,7 +15,7 @@ import {
   HTTP_STATUS,
   Hello,
   RunId,
-  RunDeleteQuery, RunFilesQuery,
+  EngineImport, checkImportedLine, RunDeleteQuery, RunFilesQuery,
   RunLookup,
   RunPageQuery,
   StreamFrom,
@@ -118,8 +118,19 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     return send(res, 200, { runs: await o.host.lookup(l.value.runs) });
   }
 
+  if (path === '/v1/runs/import') {
+    // ES27: one part of an imported run (import/0), kept as a record
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const body = await readBody(req, res, ENGINE_API_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const b = check(EngineImport, body.json);
+    if (!b.ok) return error(res, b.error);
+    const r = await o.host.importPart(b.value.part, b.value.by.person ?? b.value.by.client);
+    return r.ok ? send(res, 200, r.value) : error(res, r.error);
+  }
+
   const one = /^\/v1\/runs\/(?<id>[^/]+)$/.exec(path)?.groups?.['id'];
-  if (one !== undefined && one !== 'lookup') {
+  if (one !== undefined && one !== 'lookup' && one !== 'import') {
     // ES26: delete an ended run, by its id; asked again, it removes nothing more
     if (method !== 'DELETE') return wrongMethod(res, 'DELETE');
     const run = check(RunId, decodeURIComponent(one));
@@ -149,9 +160,10 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
       const q = check(EventPageQuery, query(url));
       if (!q.ok) return error(res, q.error);
       const lines = await o.host.page(run.value, q.value.after, q.value.limit);
-      // what the store gives back is proven before it leaves the engine (R4)
+      // what the store gives back is proven before it leaves the engine (R4): an imported run's lines by import/0
+      const imported = await o.host.imported(run.value);
       const events = lines.map((line, i) => {
-        const e = checkEvent(line);
+        const e = imported ? checkImportedLine(line) : checkEvent(line);
         if (!e.ok) throw new Error(`Run ${run.value}: stored line ${String(i + 1)} after seq ${String(q.value.after)} is not a valid event: ${e.error.message}`);
         return e.value;
       });

@@ -80,8 +80,11 @@ export const RunSummary = z.strictObject({
   status: RunStatus,
   seq: z.number().int().nonnegative(),
   workflow: z.string().min(1),
-  project: z.string().min(1),
+  /** Absent only for an imported run whose old files named none (ES27). */
+  project: z.string().min(1).optional(),
   startedAt: z.iso.datetime({ offset: true }),
+  /** 1.1: an imported run (ES27, `import/0`): a record of an old run, never run here. */
+  imported: z.literal(true).optional(),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
 

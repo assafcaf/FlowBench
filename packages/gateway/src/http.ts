@@ -21,6 +21,7 @@ import {
   RegistryCall,
   RunCommand,
   RunDeleteQuery,
+  ImportPart,
   RunFilesQuery,
   RunId,
   SignIn,
@@ -161,6 +162,18 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const start = check(StartRequest, body.json);
     if (!start.ok) return error(res, start.error);
     return reply(res, await o.gateway.start(by, key.value, start.value));
+  }
+
+  if (path === '/v1/runs/import') {
+    // GW12: one part of an imported run (import/0), as the person's
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const key = idempotencyKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const part = check(ImportPart, body.json);
+    if (!part.ok) return error(res, part.error);
+    return reply(res, await o.gateway.importPart(by, part.value));
   }
 
   const m = /^\/v1\/runs\/(?<id>[^/]+)(?:\/(?<what>events|stream|commands|files))?$/.exec(path);

@@ -610,7 +610,7 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       const zoom = band.locator('.fb-runcanvas .x-zoom');
       const before = await zoom.textContent();
       await band.locator('.fb-runcanvas button[aria-label="Zoom in"]').click();
-      await p.waitForFunction((b) => document.querySelector('.fb-runcanvas .x-zoom')?.textContent !== b, before);
+      await p.waitForFunction((b: string | null) => document.querySelector('.fb-runcanvas .x-zoom')?.textContent !== b, before);
       // (a test script's live tally, "236 of 412", is not in the engine's events yet)
 
       // a question that offers answers: numbered buttons, a suggested one, and your own words

@@ -4,7 +4,7 @@
  * program, arguments, environment and session `_meta`; `{agent}`, `{cwd}` and `{roleFile}` in any
  * of its strings are filled for each turn. A tool server (`ServerDef`) is an MCP server by name;
  * `{param:<name>}` in its environment or headers is filled, for one call only, from the secrets the
- * turn names (ADR-0020), never written anywhere.
+ * turn names (ADR-0023), never written anywhere.
  */
 import { z } from 'zod';
 

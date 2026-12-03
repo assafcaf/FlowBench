@@ -1,4 +1,4 @@
-/** Message connections the engine delivers (ADR-0016): a note to an agent step working beside it. */
+/** Message connections the engine delivers (ADR-0019): a note to an agent step working beside it. */
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -10,8 +10,9 @@ const MINI = fileURLToPath(new URL('../../../examples/dogfood/mini.workflow.json
 /** The mini workflow with a second agent beside the writer, and a note from the writer to it. */
 function withNote(): WorkflowFile {
   const f = JSON.parse(readFileSync(MINI, 'utf8')) as WorkflowFile;
-  const w = f.workflows[0]!;
-  const write = w.steps.find((s) => s.id === 'write')!;
+  const w = f.workflows[0];
+  const write = w?.steps.find((s) => s.id === 'write');
+  if (!w || !write) throw new Error(`${MINI} has no first workflow with a "write" step; this test edits that step`);
   if (write.kind === 'agent') write.outputs = [...(write.outputs ?? []), { name: 'tip', artifact: 'note' }];
   w.steps.splice(2, 0, { id: 'review', kind: 'agent', name: 'Review', agent: 'writer', task: 'Review the request.', inputs: [{ name: 'request', artifact: 'request' }, { name: 'tips', artifact: 'note', required: false }], outputs: [{ name: 'review', artifact: 'note' }] } as never);
   w.connections.push(
@@ -22,7 +23,7 @@ function withNote(): WorkflowFile {
   return f;
 }
 
-describe('message connections in the run plan (ADR-0016)', () => {
+describe('message connections in the run plan (ADR-0019)', () => {
   it('a note to an agent step in the same stage is one the engine delivers', () => {
     const r = runPlan(withNote());
     if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));

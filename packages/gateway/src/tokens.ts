@@ -11,6 +11,21 @@ export const TOKEN_USAGE = 'Usage: flowbench-gateway token create <person> | tok
 /** A new access token: `fbt_` and 256 random bits, URL-safe. The prefix lets a secret scanner find a leaked one. */
 export const accessToken = (random: () => string): string => `fbt_${random()}`;
 
+/**
+ * Issue `person` a new access token, and answer it. Only its digest is kept, so this answer is the
+ * one time it can be read: a launcher or a test hands it on, the command line prints it.
+ */
+export function issueToken(store: GatewayStore, name: string, random: () => string, now: number): Result<string> {
+  const person = check(Person, name);
+  return person.ok ? ok(issue(store, person.value, random, now)) : person;
+}
+
+function issue(store: GatewayStore, person: Person, random: () => string, now: number): string {
+  const token = accessToken(random);
+  store.issue(person, token, now);
+  return token;
+}
+
 /** Do one token command; what to print. */
 export function tokenCommand(args: readonly string[], store: GatewayStore, random: () => string, now: number): Result<string> {
   const [noun, verb, name, ...rest] = args;
@@ -18,9 +33,7 @@ export function tokenCommand(args: readonly string[], store: GatewayStore, rando
   const person = check(Person, name);
   if (!person.ok) return person;
   if (verb === 'create') {
-    const token = accessToken(random);
-    store.issue(person.value, token, now);
-    return ok(`${token}\n\nThe access token of ${person.value}. It is shown only now: give it to them, then forget it.`);
+    return ok(`${issue(store, person.value, random, now)}\n\nThe access token of ${person.value}. It is shown only now: give it to them, then forget it.`);
   }
   if (verb === 'revoke') {
     const n = store.revoke(person.value, now);

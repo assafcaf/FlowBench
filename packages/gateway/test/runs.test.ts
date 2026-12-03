@@ -1,6 +1,8 @@
+import { existsSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_LIMITS } from '@flowbench/contracts';
-import { TablePlans, V1, newKey, settled, startOf, world } from './support.js';
+import { TableRegistry, V1, newKey, plan, settled, startOf, world } from './support.js';
 
 type Started = { runId: string; seq: number };
 
@@ -11,7 +13,7 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       const session = await w.signIn('assaf');
       const r = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { inputs: { ticket: 'T-1' } }) });
       expect(r).toEqual({ status: 200, body: { runId: expect.stringMatching(/^run-/) as string, seq: expect.any(Number) as number } });
-      expect(w.plans.asked).toEqual([['p1', 1]]);
+      expect(w.registry.asked).toEqual([['p1', 1]]);
       const runId = (r.body as Started).runId;
       await settled(w, runId);
       const first = (await w.call(`/v1/runs/${runId}/events?limit=1`, { session })).body as { events: Array<Record<string, unknown>> };
@@ -73,13 +75,79 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
     }
   });
 
+  it("serves a run's own files to its owner only, as the engine answers them (GW10)", async () => {
+    const w = await world();
+    try {
+      const assaf = await w.signIn('assaf');
+      const dana = await w.signIn('dana');
+      const runId = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key: newKey(), body: startOf(w.base) })).body as Started).runId;
+      await settled(w, runId);
+      writeFileSync(join(w.engineData, 'runs', runId, 'files', 'note.md'), 'One. Two. Three.\n');
+      expect(await w.call(`/v1/runs/${runId}/files?path=note.md`, { session: assaf })).toMatchObject({ status: 200, body: { kind: 'file', path: 'note.md', text: 'One. Two. Three.\n' } });
+      expect(await w.call(`/v1/runs/${runId}/files`, { session: assaf })).toMatchObject({ status: 200, body: { kind: 'folder', entries: expect.arrayContaining([expect.objectContaining({ path: 'note.md' })]) as unknown } });
+      expect(await w.call(`/v1/runs/${runId}/files?path=gone.md`, { session: assaf })).toMatchObject({ status: 404 });
+      expect(await w.call(`/v1/runs/${runId}/files?path=../x`, { session: assaf })).toMatchObject({ status: 400, body: { code: 'invalid' } });
+      expect(await w.call(`/v1/runs/${runId}/files?path=note.md`, { session: dana })).toMatchObject({ status: 404, body: { message: `You have no run ${runId}.` } });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('deletes an ended run of its owner only: the engine removes it, its key never starts it again (GW11)', async () => {
+    const w = await world();
+    try {
+      const assaf = await w.signIn('assaf');
+      const dana = await w.signIn('dana');
+      const key = newKey();
+      const body = startOf(w.base);
+      const runId = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key, body })).body as Started).runId;
+      await settled(w, runId);
+      expect(await w.call(`/v1/runs/${runId}`, { method: 'DELETE', session: dana })).toMatchObject({ status: 404, body: { message: `You have no run ${runId}.` } });
+      expect(await w.call(`/v1/runs/${runId}?branches=yes`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 400 });
+      expect(await w.call(`/v1/runs/${runId}?branches=true`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 200, body: { runId, removed: { files: true, branches: [expect.any(String)] } } });
+      expect(existsSync(join(w.engineData, 'runs', runId))).toBe(false);
+      // gone for the person: not in the list, not found, and its key does not start it again
+      expect(((await w.call('/v1/runs', { session: assaf })).body as { runs: unknown[] }).runs).toEqual([]);
+      expect(await w.call(`/v1/runs/${runId}`, { session: assaf })).toMatchObject({ status: 404 });
+      expect(await w.call(`/v1/runs/${runId}`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 404 });
+      expect(await w.call('/v1/runs', { method: 'POST', session: assaf, key, body })).toMatchObject({ status: 409, body: { message: expect.stringContaining('which you deleted') as string } });
+      expect((await w.call(`/v1/runs/${runId}`, { method: 'PUT', session: assaf })).status).toBe(405);
+    } finally {
+      await w.close();
+    }
+  });
+
   it('a version the Registry refuses is refused, and nothing reaches the engine or the person\'s runs', async () => {
-    const w = await world({ plans: new TablePlans([]) });
+    const w = await world({ registry: new TableRegistry([]) });
     try {
       const session = await w.signIn('assaf');
       expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) })).toMatchObject({ status: 404, body: { message: 'Project p1 has no version 1.' } });
       expect(await w.call('/v1/runs', { session })).toEqual({ status: 200, body: { runs: [] } });
       expect((await w.engine.host.list('', 10)).runs).toEqual([]);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('starts the workflow it names when the plan can start it on its own, and refuses a nested one', async () => {
+    const two = plan();
+    const main = two.workflows['main'];
+    if (main === undefined) throw new Error('the test plan has no main');
+    two.workflows['other'] = { ...main, id: 'other', name: 'Other' };
+    two.workflows['inner'] = { ...main, id: 'inner', name: 'Inner', isRoot: false };
+    const w = await world({ registry: new TableRegistry([{ ...V1, plan: two }]) });
+    try {
+      const session = await w.signIn('assaf');
+      const r = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { workflow: 'other' }) });
+      expect(r.status).toBe(200);
+      const runId = (r.body as Started).runId;
+      await settled(w, runId);
+      const first = (await w.call(`/v1/runs/${runId}/events?limit=1`, { session })).body as { events: Array<Record<string, unknown>> };
+      expect(first.events[0]).toMatchObject({ type: 'RunStarted', workflow: 'other' });
+      for (const workflow of ['inner', 'nowhere']) {
+        expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { workflow }) })).toEqual({ status: 400, body: { code: 'invalid', message: `p1 v1 cannot start "${workflow}" on its own. Start one of: main, other.`, retryable: false } });
+      }
+      expect((await w.call('/v1/runs', { session })).body).toMatchObject({ runs: [{ runId }] });
     } finally {
       await w.close();
     }

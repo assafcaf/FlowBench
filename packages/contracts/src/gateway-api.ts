@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.0` (docs/engine-service-spec.md §6, ADR-0021): how a person's
+ * The Gateway's API, `gateway/1.1` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 
-export const GATEWAY_CONTRACT = 'gateway/1.0';
+export const GATEWAY_CONTRACT = 'gateway/1.1';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */
@@ -58,6 +58,8 @@ export type Me = z.infer<typeof Me>;
 export const StartRequest = z.strictObject({
   project: z.string().min(1).max(64),
   version: z.number().int().positive(),
+  /** The workflow to start: one the plan can start on its own (a root workflow). The version's root when it names none. */
+  workflow: z.string().min(1).max(200).optional(),
   place: RunPlace,
   bindings: z.array(Binding).default([]),
   inputs: StartRun.shape.inputs,
@@ -98,3 +100,12 @@ export const MyRunPageQuery = z.strictObject({
 });
 export const MyRunPage = z.strictObject({ runs: z.array(MyRun).max(GATEWAY_LIMITS.page), next: RunId.optional() });
 export type MyRunPage = z.infer<typeof MyRunPage>;
+
+/**
+ * A call to the Registry through the Gateway (`POST /v1/registry`, gateway/1.1, GW9): the request's
+ * type, its contract revision and its body. The Gateway fills the rest of the Registry's envelope
+ * (its id, time, who acts and the person's own idempotency key), so a client cannot name another
+ * actor. The Registry proves the body by the schema of its type.
+ */
+export const RegistryCall = z.strictObject({ type: z.string().min(1).max(100), v: z.literal(1), body: z.unknown() });
+export type RegistryCall = z.infer<typeof RegistryCall>;

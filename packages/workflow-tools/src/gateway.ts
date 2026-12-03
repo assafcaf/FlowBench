@@ -41,7 +41,7 @@ export interface GatewayDraftsOptions {
   timeoutMs: number;
 }
 
-/** A grant read from its file on use (ADR-0020); a file that cannot be used is named, never shown. */
+/** A grant read from its file on use (ADR-0023); a file that cannot be used is named, never shown. */
 export function grantFromFile(path: string, posix: boolean): () => Promise<Result<string>> {
   return async () => {
     try {

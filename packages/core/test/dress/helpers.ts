@@ -1,5 +1,6 @@
 import type { DressPlan, FileEntry, FilePolicy, FileTree, TargetSnapshot } from '@flowbench/schema';
 import { BAK_SUFFIX, baseCopies, lockChanged, sha256Hex } from '../../src/index.js';
+import { must } from '../../src/fault.js';
 
 export function entry(path: string, content: string, policy: FilePolicy, target?: string, executable = false): FileEntry {
   return {
@@ -58,15 +59,15 @@ export function apply(target: TargetSnapshot, plan: DressPlan, harness?: FileTre
   const files = { ...target.files };
   for (const s of plan.steps) {
     if (s.action === 'backup') {
-      files[s.path + BAK_SUFFIX] = files[s.path]!;
-      if (s.content === undefined) delete files[s.path];
+      files[s.path + BAK_SUFFIX] = must(files[s.path], 'files[s.path]');
+      if (s.content === undefined) Reflect.deleteProperty(files, s.path);
       else files[s.path] = s.content;
-    } else if (s.action === 'delete') delete files[s.path];
+    } else if (s.action === 'delete') Reflect.deleteProperty(files, s.path);
     else if (s.content !== undefined && ['create', 'update', 'merge'].includes(s.action)) files[s.path] = s.content;
   }
   const b = baseCopies(undress ? undefined : harness, target, plan);
   const base = { ...target.base, ...b.write };
-  for (const p of b.remove) delete base[p];
+  for (const p of b.remove) Reflect.deleteProperty(base, p);
   const next: TargetSnapshot = { files, base, git: target.git };
   if (!undress) {
     const lock = lockChanged(plan, target) ? plan.lock : target.lock;

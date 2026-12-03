@@ -5,7 +5,7 @@
  * point. It talks to the engine only through the shapes the engine's runtime takes (a log store,
  * workers, the five commands), so it works for any engine that keeps that contract.
  */
-import type { EffectInput, EffectResult, EngineEvent, StartRunInput } from '@flowbench/contracts';
+import type { EffectInput, EffectResult, EngineEvent, RunPlanContract, StartRunInput } from '@flowbench/contracts';
 import type { Rng } from '../rng.js';
 
 /** An event as the log keeps it: the contract's event (engine/1), with its seq and time. */
@@ -84,10 +84,36 @@ export interface Trouble {
   workerFails: number;
   /** A list comes back empty or unreadable. */
   noList: number;
+  /** A live session cannot take a note sent to it (ADR-0019). */
+  dropMessage: number;
 }
 
-export const CALM: Trouble = { ask: 0, missing: 0, badStop: 0, checkFails: 0, scriptFails: 0, conflict: 0, workerFails: 0, noList: 0 };
-export const trouble = (t: number): Trouble => ({ ask: t * 0.4, missing: t * 0.3, badStop: t * 0.1, checkFails: t, scriptFails: t * 0.3, conflict: t * 0.3, workerFails: t * 0.05, noList: t * 0.05 });
+/** Which watched paths are a question file or a note (see `World.watch`). */
+export interface Watch {
+  question(path: string): boolean;
+  note(path: string): boolean;
+}
+
+/**
+ * The question files and notes a plan's agent steps name, as matchers over the paths a turn
+ * watches: each `{…}` placeholder (run, item, attempt, a param) stands for one path segment or part
+ * of one, the rest must match exactly.
+ */
+export function watchOf(plan: RunPlanContract): Watch {
+  const re = (tpl: string) => new RegExp(`^${tpl.split(/\{[^}]+\}/).map((part) => part.replace(/[.*+?^$()|[\]\\]/g, '\\$&')).join('[^/]+')}$`);
+  const questions: RegExp[] = [];
+  const notes: RegExp[] = [];
+  for (const wf of Object.values(plan.workflows))
+    for (const st of Object.values(wf.steps)) {
+      if (st.kind !== 'agent') continue;
+      if (st.brief.question !== undefined) questions.push(re(st.brief.question));
+      for (const m of st.sends ?? []) notes.push(re(m.file));
+    }
+  return { question: (p) => questions.some((q) => q.test(p)), note: (p) => notes.some((n) => n.test(p)) };
+}
+
+export const CALM: Trouble = { ask: 0, missing: 0, badStop: 0, checkFails: 0, scriptFails: 0, conflict: 0, workerFails: 0, noList: 0, dropMessage: 0 };
+export const trouble = (t: number): Trouble => ({ ask: t * 0.4, missing: t * 0.3, badStop: t * 0.1, checkFails: t, scriptFails: t * 0.3, conflict: t * 0.3, workerFails: t * 0.05, noList: t * 0.05, dropMessage: t * 0.1 });
 
 interface Pending {
   id: string;
@@ -118,6 +144,13 @@ export class World {
     /** Answer an effect yourself (return undefined to let the world answer). */
     public override?: (e: Effect, w: World) => EffectResult | Error | undefined,
   ) {}
+
+  /**
+   * Which paths a turn watches are its question file and the notes it sends (decision E3, ADR-0019):
+   * the world writes a question file only when its agent asks, and notes with its work. Set from the
+   * plan with `watchOf`; with none, every watched path is an output.
+   */
+  watch: Watch = { question: () => false, note: () => false };
 
   workers: Workers = {
     perform: (effect, ctx) =>
@@ -156,10 +189,17 @@ export class World {
       case 'turn': {
         const x = r();
         const t = this.t;
+        const questions = e.outputs.filter((p) => this.watch.question(p));
+        const notes = e.outputs.filter((p) => this.watch.note(p));
+        const outputs = e.outputs.filter((p) => !questions.includes(p) && !notes.includes(p));
         if (x < t.badStop) return { kind: 'turn', stopReason: r.pick(['max_tokens', 'refusal'] as const), last: '', hashes: this.hashes(e.outputs) };
-        if (x < t.badStop + t.ask) return { kind: 'turn', stopReason: 'end_turn', last: 'Which one should I take: the first or the second?', hashes: this.hashes(e.outputs) };
+        // it asks only by writing its question file anew (E3); a step with none cannot ask, and its agent just works
+        if (x < t.badStop + t.ask && questions.length) {
+          for (const p of questions) this.files.set(p, ++this.version);
+          return { kind: 'turn', stopReason: 'end_turn', last: 'Which one should I take: the first or the second?', hashes: this.hashes(e.outputs) };
+        }
         if (x < t.badStop + t.ask + t.missing) return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: this.hashes(e.outputs) };
-        for (const p of e.outputs) this.files.set(p, ++this.version);
+        for (const p of [...outputs, ...notes]) this.files.set(p, ++this.version);
         return { kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: this.hashes(e.outputs), tokens: { input: 100, output: 20 } };
       }
       case 'check':
@@ -177,6 +217,9 @@ export class World {
         return { kind: 'gather', ok: true };
       case 'work':
         return { kind: 'work', branch: 'fb/run', commits: 2, dirty: 0 };
+      case 'deliver':
+        // a live session takes a note, unless the world says it could not (ADR-0019)
+        return r.chance(this.t.dropMessage) ? { kind: 'deliver', delivered: false, why: 'The session could not take it.' } : { kind: 'deliver', delivered: true };
     }
   }
 

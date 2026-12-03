@@ -29,7 +29,7 @@ const Schema = z.object({
     const url = new URL(u);
     return url.pathname === '/' && url.search === '' && url.username === '' && url.password === '';
   }, { error: 'must be an http(s) URL with no path, query or credentials' }),
-  /** The file that holds the engine's service token (ADR-0021). */
+  /** The file that holds the engine's service token (ADR-0024). */
   FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: absolute,
   /** The Assistant's base URL (docs/assistant-spec.md §6); absent: this Gateway has no Assistant. */
   FLOWBENCH_GATEWAY_ASSISTANT_URL: z.url({ protocol: /^https?$/ }).refine((u) => {

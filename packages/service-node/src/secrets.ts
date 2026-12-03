@@ -1,5 +1,5 @@
 /**
- * Secret files (ADR-0020, finding F22): a token or a key a service reads when it uses it, never
+ * Secret files (ADR-0023, finding F22): a token or a key a service reads when it uses it, never
  * before and never kept. A secret file must be a regular file (not a link, folder or device), at
  * most `SECRET_MAX_BYTES` long, and on POSIX readable by its owner only. Anything else is refused,
  * naming the file and the reason, never the content.
@@ -18,7 +18,7 @@ export class SecretError extends Error {
 
 /**
  * Read one secret file, proven. `posix` says whether the permission bits mean anything (they do
- * not on Windows, where the folder's ACL is what protects it; ADR-0020).
+ * not on Windows, where the folder's ACL is what protects it; ADR-0023).
  */
 export async function readSecretFile(path: string, posix: boolean): Promise<string> {
   let st;

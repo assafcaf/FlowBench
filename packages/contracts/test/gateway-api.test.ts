@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { ClientKey, GATEWAY_CONTRACT, GATEWAY_LIMITS, Person, RunCommand, ServiceErrorSchema, StartRequest, isRunCommand, parseVersion } from '../src/index.js';
+import { ClientKey, GATEWAY_CONTRACT, GATEWAY_LIMITS, Person, RegistryCall, RunCommand, ServiceErrorSchema, StartRequest, isRunCommand, parseVersion } from '../src/index.js';
 
 const place = { repo: 'demo', base: 'a'.repeat(40), branch: 'b' };
 
-describe('gateway/1.0', () => {
+describe('gateway/1.1', () => {
   it('names itself as a service contract', () => {
-    expect(parseVersion(GATEWAY_CONTRACT)).toEqual({ service: 'gateway', major: 1, minor: 0 });
+    expect(parseVersion(GATEWAY_CONTRACT)).toEqual({ service: 'gateway', major: 1, minor: 1 });
+  });
+
+  it('a Registry call names only its type, revision and body; the Gateway fills the rest', () => {
+    expect(RegistryCall.parse({ type: 'draft.get', v: 1, body: { project: 'p1' } })).toEqual({ type: 'draft.get', v: 1, body: { project: 'p1' } });
+    expect(RegistryCall.safeParse({ type: 'draft.get', v: 1, body: {}, by: { client: 'web', person: 'dana' } }).success).toBe(false);
+    expect(RegistryCall.safeParse({ type: 'draft.get', v: 2, body: {} }).success).toBe(false);
+    expect(RegistryCall.safeParse({ type: '', v: 1, body: {} }).success).toBe(false);
   });
 
   it('a start names a version, never a plan, hash or harness', () => {

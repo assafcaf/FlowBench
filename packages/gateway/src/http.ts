@@ -1,6 +1,6 @@
 /**
- * The Gateway's HTTP API (`gateway/1.0`, docs/engine-service-spec.md §6): `node:http`, no
- * framework (ADR-0017). Every request is proven at the door: its contract, its session, its key,
+ * The Gateway's HTTP API (`gateway/1.1`, docs/engine-service-spec.md §6): `node:http`, no
+ * framework (ADR-0020). Every request is proven at the door: its contract, its session, its key,
  * its size, its body, its query. What a request may do is the `Gateway`'s to decide.
  */
 import { once } from 'node:events';
@@ -18,7 +18,10 @@ import {
   Hello,
   IDEMPOTENCY_HEADER,
   MyRunPageQuery,
+  RegistryCall,
   RunCommand,
+  RunDeleteQuery,
+  RunFilesQuery,
   RunId,
   SignIn,
   StartRequest,
@@ -121,6 +124,19 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return send(res, 200, { signedOut: true });
   }
 
+  // GW9: the Registry, as the person
+  if (path === '/v1/registry') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const named = header(req, IDEMPOTENCY_HEADER);
+    const key = named === undefined ? ok(undefined) : check(ClientKey, named);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const call = check(RegistryCall, body.json);
+    if (!call.ok) return error(res, call.error);
+    return reply(res, await o.gateway.registry(by, key.value, call.value));
+  }
+
   if (path === ASSISTANT_PREFIX || path.startsWith(`${ASSISTANT_PREFIX}/`)) {
     if (o.assistant === undefined) return error(res, fail('not_found', 'This Gateway has no Assistant.').error);
     return o.assistant.forward(req, res, person, url, o.streams);
@@ -142,7 +158,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return reply(res, await o.gateway.start(by, key.value, start.value));
   }
 
-  const m = /^\/v1\/runs\/(?<id>[^/]+)(?:\/(?<what>events|stream|commands))?$/.exec(path);
+  const m = /^\/v1\/runs\/(?<id>[^/]+)(?:\/(?<what>events|stream|commands|files))?$/.exec(path);
   const id = m?.groups?.['id'];
   if (id === undefined) return error(res, fail('not_found', `There is nothing at ${method} ${path}.`).error);
   const run = check(RunId, decodeURIComponent(id));
@@ -160,8 +176,19 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return reply(res, await o.gateway.command(by, key.value, run.value, c.value));
   }
 
-  if (method !== 'GET') return wrongMethod(res, 'GET');
+  if (what === undefined && method === 'DELETE') {
+    // GW11: delete an ended run of the person's own
+    const q = check(RunDeleteQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.remove(person, run.value, q.value.branches));
+  }
+  if (method !== 'GET') return wrongMethod(res, what === undefined ? 'GET, DELETE' : 'GET');
   if (what === undefined) return reply(res, await o.gateway.run(person, run.value));
+  if (what === 'files') {
+    const q = check(RunFilesQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    return reply(res, await o.gateway.files(person, run.value, q.value));
+  }
   if (what === 'events') {
     const q = check(EventPageQuery, query(url));
     if (!q.ok) return error(res, q.error);

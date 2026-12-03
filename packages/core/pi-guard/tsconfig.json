@@ -1,0 +1,5 @@
+{
+  "//": "Pi's guard extension runs inside Pi and is shipped as text (src/compile/targets/pi-guard.generated.ts). It is not core's code, so it keeps the base settings.",
+  "extends": "../../../tsconfig.base.json",
+  "include": ["pi-guard.runtime.ts"]
+}

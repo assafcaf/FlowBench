@@ -71,7 +71,7 @@ const Agent = z.strictObject({
   talksTo: z.array(id),
   needs: z.array(z.strictObject({ capability: z.string().min(1), optional: z.boolean() })).optional(),
   /**
-   * Its message connections (ADR-0016): when its turn wrote `file` anew, the engine delivers it to
+   * Its message connections (ADR-0019): when its turn wrote `file` anew, the engine delivers it to
    * `to` (an agent step of the same workflow) if that step is working then; else it is dropped. A
    * message never starts a step.
    */

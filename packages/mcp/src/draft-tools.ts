@@ -1,6 +1,6 @@
 /**
  * The workflow tools as `@flowbench/workflow-tools` runs them over a project's shared draft
- * (docs/workflow-tools-spec.md, ADR-0024): this package's `TOOLS` and `callTool`, and the S0
+ * (docs/workflow-tools-spec.md, ADR-0030): this package's `TOOLS` and `callTool`, and the S0
  * shape check, behind that package's `ToolSet` port. The binding lives here because this code is
  * not under the strict compiler yet, and the standard package may not import it.
  */

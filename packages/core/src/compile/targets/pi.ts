@@ -13,6 +13,7 @@ import { PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from './caps.js';
 import { bashPrefix } from './exec.js';
 import { GUARD_BODY } from './pi-guard.generated.js';
 import type { TargetAdapter } from './types.js';
+import { must } from '../../fault.js';
 
 /** `--tools` for an agent: its tools mapped (bash always: it runs fb.sh), read-only ones
  *  without edit and write; empty = Pi's default set. */
@@ -37,13 +38,13 @@ export function guardRules(p: Perms): { allow: GuardRule[]; ask: GuardRule[]; de
     const b = bashPrefix(rule);
     if (b) return { tool: 'Bash', tokens: b.tokens, exact: b.exact, rule };
     const f = /^(Read|Edit|Write)(?:\((.*)\))?$/.exec(rule.trim());
-    return f ? { tool: f[1]!, ...(f[2] ? { arg: f[2] } : {}), rule } : undefined;
+    return f ? { tool: must(f[1], 'f[1]'), ...(f[2] ? { arg: f[2] } : {}), rule } : undefined;
   };
   const list = (xs: Perms['allow']) => xs.map((x) => conv(x.rule)).filter((x): x is GuardRule => !!x);
   return { allow: list(p.allow), ask: list(p.ask), deny: list(p.deny) };
 }
 
-/** `.pi/extensions/flowbench-guard.ts`: this head, then the runtime in pi-guard.runtime.ts (the
+/** `.pi/extensions/flowbench-guard.ts`: this head, then the runtime in packages/core/pi-guard/pi-guard.runtime.ts (the
  *  same for every harness; embedded as text by pi-guard.generated.ts). */
 export function emitGuard(m: Model, p: Perms): FileEntry {
   const c = O.compiler('pi-guard');
@@ -52,7 +53,7 @@ export function emitGuard(m: Model, p: Perms): FileEntry {
     (a.hooks ?? [])
       .filter((h) => PI_HOOK_EVENTS.includes(h.event) && m.scripts.has(h.script))
       .map((h) => {
-        const s = m.scripts.get(h.script)!;
+        const s = must(m.scripts.get(h.script), 'm.scripts.get(h.script)');
         return { agent: m.agentName(a.name), event: h.event, ...(h.matcher ? { matcher: h.matcher } : {}), runtime: s.runtime, script: scriptFile(s) };
       }),
   );

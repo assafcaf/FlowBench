@@ -18,6 +18,7 @@ function host(store: SqliteLogStore, clock: TestClock, reports: string[]): RunHo
     store,
     // workers that never answer: every write in these tests is one the test made
     workers: () => ({ perform: () => new Promise<never>(() => undefined) }),
+    clear: () => Promise.resolve({ files: false, branches: [] }),
     clock,
     leaseMs: 30_000,
     report: (what) => reports.push(what),

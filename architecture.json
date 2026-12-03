@@ -67,6 +67,158 @@
         ]
       }
     },
+    "packages/registry": {
+      "name": "@flowbench/registry",
+      "role": "The Registry service: projects, their draft and their published versions with run plans, in its own database. It reaches the compiler only through the Definitions port its composition root passes in.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:buffer",
+          "node:crypto",
+          "node:fs",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/library": {
+      "name": "@flowbench/library",
+      "role": "The Library service: shared agents, skills, plugins, rules, artifact types and scripts, each with frozen versions, and Find, in its own database. It reaches the Registry's catalog, the judge and the ranker only through the ports its composition root passes in.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:buffer",
+          "node:crypto",
+          "node:fs",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/compiler": {
+      "name": "@flowbench/compiler",
+      "role": "The Compiler service: a workflow document to its run plan and harness, and the plan to dress or undress a repository from a snapshot of it. It keeps nothing and reads no clock: the same request, compiler and kit give the same answer. It calls the compiler core (@flowbench/core) and is reached only through the compiler/1.0 contract; the Registry reaches it through its Definitions port.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/core",
+          "@flowbench/schema",
+          "zod"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/schema": {
+      "name": "@flowbench/schema",
+      "role": "The workflow file's contract, flowbench.workflow/v1: its TypeScript types, the zod schema that proves a file's shape (rule S0), and the JSON Schema generated from it. Pure: no I/O.",
+      "src": {
+        "packages": [
+          "zod"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:url"
+        ]
+      }
+    },
+    "packages/core": {
+      "name": "@flowbench/core",
+      "role": "The compiler: validates a workflow (the compile rules), compiles it to a harness file tree and a run plan, plans a dress of a repository, and edits and searches workflows. Pure (R7): it reads no clock, file, process or network; the caller passes the kit and the repository snapshot in. Pi's guard (pi-guard/) is a separate program it ships as text.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/schema",
+          "@noble/hashes",
+          "node-diff3",
+          "yaml"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/checks": {
+      "name": "@flowbench/checks",
+      "role": "The tools that check this standard over the whole tree. They read files and write nothing.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "typescript",
+          "zod"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:module",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path"
+        ]
+      }
+    },
     "packages/agent-acp": {
       "name": "@flowbench/agent-acp",
       "role": "Runs one agent turn for the engine through the Agent Client Protocol: any ACP agent named in configuration, the tool servers a run bound, permissions asked of the person, the person's words into the live session, Stop. Knows no agent by name.",
@@ -130,7 +282,7 @@
     },
     "packages/engine-server": {
       "name": "@flowbench/engine-server",
-      "role": "The engine as its own process (ADR-0017): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
+      "role": "The engine as its own process (ADR-0020): runs held under leases, commands with idempotency keys, the HTTP API and event stream, secrets on use, deadlines, the worker/1 channel. It decides nothing about a run: that is the engine core's.",
       "src": {
         "packages": [
           "@flowbench/agent-acp",
@@ -171,7 +323,7 @@
     },
     "packages/gateway": {
       "name": "@flowbench/gateway",
-      "role": "How people reach FlowBench (ADR-0021): access tokens and sessions, each person to their own runs, runs started from published versions through the Registry, the engine's answers and events passed through. It keeps who may do what; everything about a run is the engine's.",
+      "role": "How people reach FlowBench (ADR-0024): access tokens and sessions, each person to their own runs, runs started from published versions through the Registry, the engine's answers and events passed through. It keeps who may do what; everything about a run is the engine's.",
       "src": {
         "packages": [
           "@flowbench/contracts",
@@ -208,7 +360,7 @@
     },
     "packages/workflow-tools": {
       "name": "@flowbench/workflow-tools",
-      "role": "The workflow-editing tools for any ACP agent, as an MCP server: each call reads the project's shared draft through the Gateway as one person, runs the tool, and saves from the revision it read; a draft that moved is never merged or overwritten. The tools come in through its ToolSet port (ADR-0024); it never imports the Registry.",
+      "role": "The workflow-editing tools for any ACP agent, as an MCP server: each call reads the project's shared draft through the Gateway as one person, runs the tool, and saves from the revision it read; a draft that moved is never merged or overwritten. The tools come in through its ToolSet port (ADR-0030); it never imports the Registry.",
       "src": {
         "packages": [
           "@flowbench/contracts",
@@ -231,32 +383,6 @@
         "builtins": [
           "node:fs",
           "node:http",
-          "node:os",
-          "node:path"
-        ]
-      }
-    },
-    "packages/checks": {
-      "name": "@flowbench/checks",
-      "role": "The tools that check this standard over the whole tree. They read files and write nothing.",
-      "src": {
-        "packages": [
-          "@flowbench/contracts",
-          "typescript",
-          "zod"
-        ],
-        "builtins": [
-          "node:fs",
-          "node:module",
-          "node:path"
-        ]
-      },
-      "tooling": {
-        "packages": [
-          "vitest"
-        ],
-        "builtins": [
-          "node:fs",
           "node:os",
           "node:path"
         ]

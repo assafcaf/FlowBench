@@ -63,9 +63,7 @@ describe.skipIf(!scriptWorker)(`script worker${scriptWorker ? '' : ` (${missing(
     expect(res.output).toContain('it broke');
   });
 
-  // Windows: Git Bash's runtime expands {braces} in the command line it is given, so `{run}` arrives
-  // as `run` (sent to the engine workers; held open until engine-node turns that off for scripts)
-  (process.platform === 'win32' ? it.fails : it)('passes the arguments through exactly: spaces, quotes and braces reach the script unchanged', async () => {
+  it('passes the arguments through exactly: spaces, quotes and braces reach the script unchanged', async () => {
     const r = checkout({ args: 'for a in "$@"; do printf "<%s>\\n" "$a"; done' });
     const args = ['two words', `it's "quoted"`, '{run}', '$HOME', ''];
     const res = await perform(await W({ root: r.root }), script('args', args), recorder().ctx);

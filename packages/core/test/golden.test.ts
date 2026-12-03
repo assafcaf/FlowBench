@@ -12,9 +12,10 @@ import { describe, expect, it } from 'vitest';
 import type { FileEntry } from '@flowbench/schema';
 import { compile, ownerOf, targetOf } from '../src/index.js';
 import { COMPILER_VERSION, KIT_STUB } from './kit-stub.js';
+import { must } from '../src/fault.js';
 
 const FIXTURE = fileURLToPath(new URL('../../../fixtures/pad-like/', import.meta.url));
-const UPDATE = process.env.UPDATE_GOLDEN === '1';
+const UPDATE = process.env['UPDATE_GOLDEN'] === '1';
 const load = (name: string) => JSON.parse(readFileSync(join(FIXTURE, name), 'utf8')) as unknown;
 /** workflow.json is the Claude harness; workflow.targets.json adds `harness.targets` with model
  *  alias maps and one agent's own `models`, compiled for each target set. */
@@ -41,14 +42,14 @@ const isKit = (f: FileEntry) => f.sources.every((s) => s.kind === 'kit');
 function generatedFor(targets?: string[]): FileEntry[] {
   const r = compile(MULTI_SRC, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(targets ? { targets } : {}) });
   if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-  return r.tree!.files.filter((f) => !isKit(f));
+  return must(r.tree, 'r.tree').files.filter((f) => !isKit(f));
 }
 
 for (const set of SETS) {
   describe(set.dir, () => {
     const GOLDEN = join(FIXTURE, set.dir);
     const r = compile(set.src, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, ...(set.targets ? { targets: set.targets } : {}) });
-    const files = r.tree!.files;
+    const files = must(r.tree, 'r.tree').files;
     const generated = files.filter((f) => !isKit(f));
 
     if (UPDATE) {
@@ -70,7 +71,7 @@ for (const set of SETS) {
     it('kit files equal the kit passed in', () => {
       const kit = files.filter(isKit);
       expect(kit.map((f) => f.path).sort()).toEqual(Object.keys(KIT_STUB.files).sort());
-      for (const f of kit) expect(f.content).toBe(KIT_STUB.files[f.path]!.content);
+      for (const f of kit) expect(f.content).toBe(must(KIT_STUB.files[f.path], 'KIT_STUB.files[f.path]').content);
     });
   });
 }
@@ -97,7 +98,7 @@ describe('emitted once', () => {
     for (const f of multi) {
       const owner = ownerOf(targetOf(f.path) ?? f.path);
       if (owner === 'shared') continue;
-      expect(single.get(owner)!.has(f.path), `${f.path} (owner ${owner})`).toBe(true);
+      expect(must(single.get(owner), 'single.get(owner)').has(f.path), `${f.path} (owner ${owner})`).toBe(true);
       for (const [t, files] of single) if (t !== owner) expect(files.has(f.path), `${f.path} (owner ${owner}) in ${t}`).toBe(false);
     }
   });

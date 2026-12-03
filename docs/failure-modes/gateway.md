@@ -24,6 +24,17 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | Restarting or continuing someone else's run | 404, as a run that does not exist. | `runs.test.ts` › "another person's run…" |
 | The engine refuses it (no clone of the repository, a bad place) | The engine's refusal; the run lists with no engine record (GA9). | `runs.test.ts` › "a start the engine refuses…" |
 
+### The Registry (`POST /v1/registry`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| A body naming who acts, an id or a key | 400 `invalid`: only `type`, `v` and `body` are taken (strict schema); the Gateway fills the rest. | `registry.test.ts` › "a client cannot name who acts…" |
+| A command with no idempotency key | 400 `invalid`, saying how to send one; nothing reaches the Registry. | `registry.test.ts` › "a command needs a key…" |
+| A query with a key | Answered; the key is not passed on, since a read has nothing to guard. | the same |
+| Malformed body, a key with spaces, another `v` | 400 `invalid`. | `registry.test.ts` › "is for a signed-in person…" |
+| The Registry refuses | Its refusal, at its status. | `registry.test.ts` › "passes the Registry's refusal on…" |
+| The Registry answers outside `registry/1.1` | 503 `unavailable`, naming the request type; nothing is passed on. | the same; `registry.test.ts` › "refuses a plan the Registry answers outside…" |
+
 ### Commands, events, streams
 
 | Case | What happens | Proven by |
@@ -32,6 +43,22 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | `start` sent as a command | 400 `invalid`: start is its own request. | `runs.test.ts` |
 | The engine refuses the command | Its refusal, as it gave it. | `runs.test.ts` |
 | A bad `Last-Event-ID` or `after` | 400 `invalid`. | `stream.test.ts`, `runs.test.ts` |
+
+### A run's files (`GET /v1/runs/<id>/files`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Another person's run | 404, as a run that does not exist. | `runs.test.ts` › "serves a run's own files…" |
+| A path leading out, a missing file | The engine's `invalid` or `not_found`, passed on. | the same |
+
+### Deleting a run (`DELETE /v1/runs/<id>`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Another person's run, or one already deleted | 404, as a run that does not exist. | `runs.test.ts` › "deletes an ended run…" |
+| A run not ended, a branch that cannot go | The engine's `conflict` or `refused`, passed on; the Gateway marks nothing. | `delete.test.ts` |
+| The start key of a deleted run sent again | 409 `conflict`: a new key starts a new run. | `runs.test.ts` |
+| A schema 1 database | Read as schema 2 once, in one transaction, keeping every run. | `store.test.ts` |
 
 ### The engine's answers
 

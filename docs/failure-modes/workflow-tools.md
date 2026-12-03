@@ -33,7 +33,7 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/workflow-tools`
 | Case | What happens | Proven by |
 |---|---|---|
 | Grant file missing, a link, empty, too long, readable by others | The call answers `unavailable` naming the file and the reason; nothing is sent. | `gateway.test.ts` › "reads the grant from its file on each call…" (and `service-node`'s secret tests) |
-| Grant replaced while running | The next call reads the new one. | By construction (read on each call, ADR-0020) |
+| Grant replaced while running | The next call reads the new one. | By construction (read on each call, ADR-0023) |
 | A variable missing, misspelt, out of range | Refused by name, never by value; the process exits 78. | `config.test.ts`; `draft-tools.test.ts` › "exits 78…" |
 | A stray command-line argument | Refused by its position, never echoed; exit 78. | `config.test.ts` › "refuses an unknown argument…" |
 

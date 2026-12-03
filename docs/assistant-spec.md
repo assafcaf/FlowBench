@@ -1,12 +1,12 @@
 # The Assistant service (`packages/assistant`, `assistant-api/1.0`)
 
-The Assistant is where a person talks with an agent: the editor's Assistant, Ask on a run, a run's review. Each of these is a **conversation** with any ACP agent, kept in the Assistant's own database, one turn at a time. People reach it only through the Gateway (ADR-0025). What a conversation gets (its instructions, its tool servers) is configuration, never code (ADR-0027).
+The Assistant is where a person talks with an agent: the editor's Assistant, Ask on a run, a run's review. Each of these is a **conversation** with any ACP agent, kept in the Assistant's own database, one turn at a time. People reach it only through the Gateway (ADR-0027). What a conversation gets (its instructions, its tool servers) is configuration, never code (ADR-0029).
 
 ## 1. Inputs and outputs
 
 | In | From | Proven by |
 |---|---|---|
-| Requests under `/v1/...` | The Gateway only: service token (`Authorization: Bearer`), `flowbench-contract: assistant-api/1.0`, the person in `flowbench-person` (ADR-0026) | `assistant-api.ts` schemas; `http.ts` |
+| Requests under `/v1/...` | The Gateway only: service token (`Authorization: Bearer`), `flowbench-contract: assistant-api/1.0`, the person in `flowbench-person` (ADR-0028) | `assistant-api.ts` schemas; `http.ts` |
 | A turn's grant | The Gateway, in `flowbench-grant` on `POST …/turns` (1–4096 printable characters, AA9) | `http.ts` |
 | The agent's updates, questions and end | The agent over ACP (stdio), through the `TurnRunner` port | `acp.ts` (`Translator`) |
 | Configuration | `FLOWBENCH_ASSISTANT_*` (§4) | `config.ts` |

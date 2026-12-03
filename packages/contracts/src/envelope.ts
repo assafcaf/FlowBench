@@ -71,6 +71,22 @@ export interface Request<T extends string = string, B = unknown> {
   body: B;
 }
 
+/**
+ * A request as it arrives at a service, proven before anything reads it (R4). The body is proven
+ * next, by the schema of its `type`.
+ */
+export const RequestEnvelope = z.strictObject({
+  id: z.string().min(1).max(200),
+  type: z.string().min(1).max(100),
+  v: z.number().int().min(1),
+  at: z.iso.datetime({ offset: false }),
+  by: Actor,
+  idempotencyKey: z.string().min(1).max(200).optional(),
+  causation: z.string().min(1).max(200).optional(),
+  body: z.unknown(),
+});
+export type RequestEnvelope = z.infer<typeof RequestEnvelope>;
+
 /** A published fact: past tense, never changed once written. `seq` is gap-free per stream. */
 export interface Event<T extends string = string, B = unknown> {
   id: string;

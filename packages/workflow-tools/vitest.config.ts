@@ -1,6 +1,6 @@
 // Engineering standard R9: coverage holds at 95% of lines and 90% of branches, or the run fails.
 // The composition root that binds the real tools and stdio is `packages/mcp/src/draft-main.ts`
-// (ADR-0024), proven by starting that process; everything here is counted.
+// (ADR-0030), proven by starting that process; everything here is counted.
 import { defineConfig } from 'vitest/config';
 
 const slow = process.platform === 'win32';

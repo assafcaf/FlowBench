@@ -7,6 +7,7 @@
  * Paths keep the Model's templates: `{run}` (the run id), `{item}` (an item number), `{copy}`,
  * `{attempt}` (a number `fb.sh next-path` gives). The engine fills them in.
  */
+import { RUN_PLAN_FORMAT } from '@flowbench/contracts';
 import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf } from '../graph/index.js';
 import { needsOf, type Need } from '../needs/index.js';
@@ -14,8 +15,10 @@ import { briefOf, type PlanBrief } from './brief.js';
 import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
 import { MERGE_TRIES, keyOf } from './fbsh.js';
 import { COPY_DIR, gathered, ownList, relRun } from './paths.js';
+import { must } from '../fault.js';
 
-export const RUN_PLAN_FORMAT = 'flowbench.runplan/v1' as const;
+/** The plan's format is the contract's: one constant, so the compiler and the engine name the same format. */
+export { RUN_PLAN_FORMAT };
 
 /** Where an answer, a verdict or a report leads. */
 export type PlanRoute =
@@ -35,7 +38,7 @@ export interface PlanLoop {
   /** The step it goes back to. */
   to: Slug;
   /** Where the run goes when it ran out of tries: a step of this workflow, or a halt. */
-  exhausted: Slug | 'halt';
+  exhausted: Slug; // or 'halt'
 }
 
 /** A list a step runs over, one instance per item. */
@@ -244,7 +247,7 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
 }
 
 /**
- * Its message connections the engine delivers (ADR-0016): a note to another agent step of the
+ * Its message connections the engine delivers (ADR-0019): a note to another agent step of the
  * workflow that runs once, when both may be working (the same stage). A note to a later step is
  * read from its file when that step runs (its brief names it); one to an earlier step only waits.
  */
@@ -280,12 +283,12 @@ function routeOf(m: Model, wf: Slug, id: Slug, port: string, ports: string[]): P
 
 function scriptPlan(m: Model, info: WfInfo, s: ScriptStep, base: PlanBase): PlanScript {
   const wf = info.wf.id;
-  const sc = m.scripts.get(s.script)!;
+  const sc = must(m.scripts.get(s.script), 'm.scripts.get(s.script)');
   const args = m.args(wf, s);
   let stdout: string | undefined;
   for (const [port, how] of Object.entries(s.writes ?? {})) {
     if (how !== 'stdout') continue;
-    const p = m.outPaths(wf, s.id, port)[0]!.path;
+    const p = must(m.outPaths(wf, s.id, port)[0], 'm.outPaths(wf, s.id, port)[0]').path;
     stdout = relRun(p) ?? p;
   }
   return {
@@ -303,10 +306,10 @@ function scriptPlan(m: Model, info: WfInfo, s: ScriptStep, base: PlanBase): Plan
 
 function checkPlan(m: Model, info: WfInfo, s: CheckStep, base: PlanBase): PlanScript {
   const wf = info.wf.id;
-  const sc = m.scripts.get(s.script)!;
+  const sc = must(m.scripts.get(s.script), 'm.scripts.get(s.script)');
   const args = m.args(wf, s);
   const ports = [CHECK_PASS, CHECK_FAIL];
-  const failPath = m.outPaths(wf, s.id, CHECK_FAIL)[0]!.path;
+  const failPath = must(m.outPaths(wf, s.id, CHECK_FAIL)[0], 'm.outPaths(wf, s.id, CHECK_FAIL)[0]').path;
   const rel = relRun(failPath);
   const writesReport = (s.args ?? []).some((x) => /\{\{\s*out\.fail\s*\}\}/.test(x));
   return {
@@ -330,7 +333,7 @@ const showPath = (p: string) => {
 
 function gatePlan(m: Model, info: WfInfo, s: GateStep, base: PlanBase): PlanGate {
   const wf = info.wf.id;
-  const ports = info.ports.get(s.id)!;
+  const ports = must(info.ports.get(s.id), 'info.ports.get(s.id)');
   const show = [...ports.inputs.map((p) => m.inPaths(wf, s.id, p.name)).flat().map((r) => r.path), ...(s.reads ?? []).map((r) => m.readPath(wf, r))];
   const decisions = decisionsOf(s);
   const routes: Record<string, PlanRoute> = {};
@@ -352,7 +355,7 @@ function workflowPlan(m: Model, info: WfInfo, s: WorkflowStep, base: PlanBase): 
   const inner = m.info(s.workflow);
   const copyIn: PlanWorkflow['copyIn'] = [];
   const entry = inner.g.steps.find((x) => x.kind === 'trigger');
-  if (entry && entry.kind === 'trigger' && entry.on !== 'called') {
+  if (entry && entry.on !== 'called') {
     for (const p of inner.ports.get(entry.id)?.outputs ?? []) {
       const from = m.inPaths(wf, s.id, p.name)[0];
       const to = m.outPaths(inner.wf.id, entry.id, p.name)[0];

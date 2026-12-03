@@ -1,5 +1,5 @@
 /**
- * The HTTP door every service shares (`node:http`, no framework, ADR-0017): a JSON body read
+ * The HTTP door every service shares (`node:http`, no framework, ADR-0020): a JSON body read
  * within its bound, JSON answers, the error envelope at its status, and a bearer token compared
  * in constant time. Handlers return `Answered`, so the type checker proves that every path of a
  * handler answered and no request is left hanging.

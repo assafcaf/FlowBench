@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fail, ok, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
 import { urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, makeRunPlace, nodeWorkers, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -51,6 +51,8 @@ export interface RunningEngine {
 const HOUR = 60 * 60 * 1000;
 
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
+  // a run's own folder (ADR-0022): its files, its checkout and its worktrees
+  const runDir = (runId: string): string => join(cfg.dataDir, 'runs', runId);
   const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance });
   const commands = new CommandStore(join(cfg.dataDir, 'commands.db'));
   const calls = new CallSecrets();
@@ -64,7 +66,7 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
       (ready ??= (async () => {
         const clone = cfg.repos[pin.repo];
         if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". Add it to FLOWBENCH_ENGINE_REPOS.`);
-        const place = await makeRunPlace(clone, join(cfg.dataDir, 'runs', runId), runId, { base: pin.base, branch: pin.branch });
+        const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch });
         return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
     return {
@@ -92,13 +94,17 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     onEvents: (id, evs) => {
       hub.publish(id, evs);
     },
+    clear: (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : cfg.repos[repo], runDir(runId), branches),
+    onDeleted: (runId) => {
+      hub.end(runId);
+    },
     admit: (start) => (cfg.repos[start.place.repo] === undefined ? fail('refused', `This engine has no clone of the repository "${start.place.repo}". Add it to FLOWBENCH_ENGINE_REPOS, then start the run again.`) : ok(undefined)),
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
   await host.sweep();
 
-  const server: Server = createServer(engineApi({ host, hub, idempotent, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

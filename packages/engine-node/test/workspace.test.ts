@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { Workspace, commitAll, git, hashOf, itemsIn, makeRunPlace, runPlaceIn, type Git } from '../src/index.js';
+import { Workspace, commitAll, git, hashOf, itemsIn, makeRunPlace, removeRunPlace, runPlaceIn, type Git } from '../src/index.js';
 import { repo, sh, tmp } from './support.js';
 
 describe('items of a list (W6)', () => {
@@ -245,7 +245,7 @@ describe('the workspace', () => {
   });
 });
 
-describe("the run's own folder (ADR-0016)", () => {
+describe("the run's own folder (ADR-0022)", () => {
   /** A clone on `main` with one commit; the run's folder somewhere else, as the engine's data dir would hold it. */
   function clone(): { clone: string; base: string; dir: string } {
     const p = repo();
@@ -296,5 +296,36 @@ describe("the run's own folder (ADR-0016)", () => {
     const c = clone();
     const fake: Git = (cwd, args) => (args[0] === 'rev-parse' && args.includes(`refs/heads/b`) ? Promise.resolve({ code: 128, stdout: '', stderr: 'broken' }) : git(cwd, args));
     await expect(makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'b' }, fake)).rejects.toThrow(/Could not tell whether .* has a branch b: broken/);
+  });
+
+  it('removes the folder and the worktrees git knows of, keeping branches unless they are named (ES26)', async () => {
+    const c = clone();
+    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    const ws = new Workspace(place);
+    await ws.worktree('main:write', 1);
+    expect(await removeRunPlace(c.clone, c.dir, [])).toEqual({ files: true, branches: [] });
+    expect(existsSync(c.dir)).toBe(false);
+    // git forgot the worktrees, and the branches stay, holding the run's work
+    expect(sh(c.clone, 'worktree', 'list', '--porcelain')).not.toContain(c.dir);
+    expect(sh(c.clone, 'branch', '--list', 'flowbench/*').trim().split('\n').length).toBe(2);
+    // asked again with the branches: no folder now, both branches go, a branch already gone is passed by
+    expect(await removeRunPlace(c.clone, c.dir, ['flowbench/r1', 'flowbench/r1-main-write-a1', 'flowbench/never'])).toEqual({ files: false, branches: ['flowbench/r1', 'flowbench/r1-main-write-a1'] });
+    expect(sh(c.clone, 'branch', '--list', 'flowbench/*').trim()).toBe('');
+    expect(sh(c.clone, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
+  });
+
+  it('refuses branches with no clone, names a branch git will not delete, and still removes a folder with no clone', async () => {
+    const c = clone();
+    await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    await expect(removeRunPlace(undefined, c.dir, ['flowbench/r1'])).rejects.toThrow(/no clone of the run's repository, so it cannot delete its branches \(flowbench\/r1\)/);
+    expect(existsSync(c.dir)).toBe(true);
+    // the branch the clone has checked out cannot be deleted: named, with what git said
+    await expect(removeRunPlace(c.clone, c.dir, ['main'])).rejects.toThrow(/Could not delete the branch main: /);
+    const fake: Git = (cwd, args) => (args[0] === 'rev-parse' ? Promise.resolve({ code: 128, stdout: '', stderr: 'broken' }) : git(cwd, args));
+    await expect(removeRunPlace(c.clone, c.dir, ['flowbench/r1'], fake)).rejects.toThrow(/Could not tell whether .* has a branch flowbench\/r1: broken/);
+    const d = clone();
+    mkdirSync(join(d.dir, 'files'), { recursive: true });
+    expect(await removeRunPlace(undefined, d.dir, [])).toEqual({ files: true, branches: [] });
+    expect(await removeRunPlace(join(d.clone, 'gone'), d.dir, [])).toEqual({ files: false, branches: [] });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GatewayStore, TOKEN_USAGE, tokenCommand } from '../src/index.js';
+import { GatewayStore, TOKEN_USAGE, issueToken, tokenCommand } from '../src/index.js';
 
 describe('issuing access tokens (GW2)', () => {
   it('creates a token shown once, which signs its person in, and revokes every token of a person', () => {
@@ -27,5 +27,16 @@ describe('issuing access tokens (GW2)', () => {
     expect(tokenCommand(['token', 'drop', 'a'], store, () => 'r', 0)).toEqual(usage);
     expect(tokenCommand(['token', 'create', 'Not A Person'], store, () => 'r', 0)).toMatchObject({ ok: false, error: { code: 'invalid' } });
     store.close();
+  });
+
+  it('issues a token to a launcher or a test, answered once, for a proven person only', () => {
+    const store = new GatewayStore(':memory:');
+    try {
+      expect(issueToken(store, 'dana', () => 'r'.repeat(43), 5)).toEqual({ ok: true, value: `fbt_${'r'.repeat(43)}` });
+      expect(store.tokenOwner(`fbt_${'r'.repeat(43)}`)).toBe('dana');
+      expect(issueToken(store, 'Not A Person', () => 'r', 5)).toMatchObject({ ok: false, error: { code: 'invalid' } });
+    } finally {
+      store.close();
+    }
   });
 });

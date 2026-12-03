@@ -36,7 +36,7 @@ describe('the Gateway\'s database', () => {
     const raw = new Database(path);
     raw.prepare("UPDATE meta SET v = '9' WHERE k = 'schema'").run();
     raw.close();
-    expect(() => new GatewayStore(path)).toThrow('has schema 9; this Gateway reads schema 1');
+    expect(() => new GatewayStore(path)).toThrow('has schema 9; this Gateway reads schema 2');
     const mem = new GatewayStore(':memory:');
     mem.close();
     const bad = join(dir, 'bad.db');
@@ -47,5 +47,29 @@ describe('the Gateway\'s database', () => {
     const s = new GatewayStore(bad);
     expect(() => s.run('x')).toThrow('holds a run it cannot read');
     s.close();
+  });
+
+  it('reads a schema 1 database as schema 2, keeping its runs, and keeps a deleted run out of the list (ES26)', () => {
+    const path = join(tmp(), 'gateway.db');
+    const raw = new Database(path);
+    raw.exec(`
+      CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      INSERT INTO meta (k, v) VALUES ('schema', '1');
+      CREATE TABLE runs (n INTEGER PRIMARY KEY AUTOINCREMENT, run TEXT NOT NULL UNIQUE, person TEXT NOT NULL, key TEXT NOT NULL UNIQUE, fingerprint TEXT NOT NULL, project TEXT NOT NULL, version INTEGER NOT NULL, created_at INTEGER NOT NULL);
+      INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES ('old', 'assaf', 'assaf:k0', 'f', 'p1', 1, 1);
+    `);
+    raw.close();
+    const s = new GatewayStore(path);
+    s.claim('assaf:k1', { run: 'new', person: 'assaf', fingerprint: 'f', project: 'p1', version: 1, createdAt: 2 });
+    expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new', 'old']);
+    s.markDeleted('old', 7);
+    s.markDeleted('old', 8);
+    expect(s.run('old')).toMatchObject({ run: 'old', deletedAt: 7 });
+    expect(s.runsOf('assaf', undefined, 10).map((r) => r.run)).toEqual(['new']);
+    s.close();
+    // opened again: already schema 2, nothing more to do
+    const again = new GatewayStore(path);
+    expect(again.run('old')?.deletedAt).toBe(7);
+    again.close();
   });
 });

@@ -1,0 +1,182 @@
+{
+  "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
+  "harness": "sha256:939ea3acc210753aab248a679edd7956daf0ea57b022f9a7673053d07e9adaba",
+  "source": "sha256:74ee1bd69c9aa56d486c4c525600c0fb857d76276db122936d300a1f577d36e8",
+  "targets": [
+    "claude"
+  ],
+  "files": [
+    {
+      "path": ".gitattributes",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "cde071587581f41a16790c6e5e99425f0b3a6dc4034f6e1d14ce5a73d77a61bd"
+    },
+    {
+      "path": "README.md",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "57baf14113d3e0d3fe2ad054766764eda3b99a8075e124e45e49602637651016"
+    },
+    {
+      "path": "VERSION",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67"
+    },
+    {
+      "path": "bin/dress.mjs",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "4e00b29d04f7527d5fbd98c91f4f9c8fb60213a1259a39382b72c07339ce8e1e"
+    },
+    {
+      "path": "harness.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "57139a3f43f58e999e60acd0cd5ba28fe41cb36100665b321e81b71b31ec9296"
+    },
+    {
+      "path": "harness.lock.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "8b9be8fd19bf3aebe8cebbe93121954c5f3af3e9a7442eaef11880bd82bbe2a3"
+    },
+    {
+      "path": "install.sh",
+      "policy": "harness-only",
+      "mode": "755",
+      "sha256": "c20763b43884d6dbfb7ca2a6df604bd883579aafaa3c216af86818b680f3748f"
+    },
+    {
+      "path": "manifest.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "d754cf66ca75d4d5ceda2883fbd48d58a746547124f09296482bcb67a5cdbad5"
+    },
+    {
+      "path": "origins.json",
+      "policy": "harness-only",
+      "mode": "644",
+      "sha256": "118554a67de1ebee4c6b9ea5892423253f0477a1219c26af7c7c67dc27b2b2e8"
+    },
+    {
+      "path": "payload/claude/agents/architect.md",
+      "target": ".claude/agents/architect.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "810dd30c2967ee9e16ec8195694aef1cd6a3fb5f0b95ad366a19be1a0d065872"
+    },
+    {
+      "path": "payload/claude/agents/implementer.md",
+      "target": ".claude/agents/implementer.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "a62f9c4131293b20c2f640be6992cdc00789fe50c7a70bd18398667fe7da96a3"
+    },
+    {
+      "path": "payload/claude/agents/researcher.md",
+      "target": ".claude/agents/researcher.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "7c9682d67ccd6ac82593789599521953353bab9b5d6c3351e21d624b27c6ed04"
+    },
+    {
+      "path": "payload/claude/agents/reviewer.md",
+      "target": ".claude/agents/reviewer.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "028eccdbef4412c83dc9b29e4da7288625537ec894a2f52783afda5b607fd84e"
+    },
+    {
+      "path": "payload/flowbench/VERSION",
+      "target": ".flowbench/VERSION",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "e9dd8507f4bf0c6f42458e41aea833ad0bd3f6127272335eee9bf4d58541ed67"
+    },
+    {
+      "path": "payload/flowbench/bin/fb.sh",
+      "target": ".flowbench/bin/fb.sh",
+      "policy": "managed",
+      "mode": "755",
+      "sha256": "d1dba037ddf4b7a95e0e6f1d96d7b7133691d6abc1708c403f5c0836ff010f07"
+    },
+    {
+      "path": "payload/flowbench/manifest.json",
+      "target": ".flowbench/manifest.json",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "d754cf66ca75d4d5ceda2883fbd48d58a746547124f09296482bcb67a5cdbad5"
+    },
+    {
+      "path": "payload/flowbench/rules/justify-with-research.md",
+      "target": ".flowbench/rules/justify-with-research.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "1edc47bfa7eae019c1b24ae942ff5a84e42d3634293493e97d63447d538b63ba"
+    },
+    {
+      "path": "payload/flowbench/rules/minimal-ui.md",
+      "target": ".flowbench/rules/minimal-ui.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "f2e72e50cfe5b1b72506da9977039857162e9ac88f931d9b093ce924d6bcf8fa"
+    },
+    {
+      "path": "payload/flowbench/rules/tests-with-change.md",
+      "target": ".flowbench/rules/tests-with-change.md",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "6b9a430270544c1707ce524a6820579cc30bf9aefd0be98259991748e958bf99"
+    },
+    {
+      "path": "payload/flowbench/scripts/quality-gate.sh",
+      "target": ".flowbench/scripts/quality-gate.sh",
+      "policy": "managed",
+      "mode": "755",
+      "sha256": "91d0ef056ef97f92f427ffd5741bae738e6c038f2ba188b80586c074d4a20bbf"
+    },
+    {
+      "path": "payload/flowbench/scripts/review-verdict.sh",
+      "target": ".flowbench/scripts/review-verdict.sh",
+      "policy": "managed",
+      "mode": "755",
+      "sha256": "b6e71eed766ad487a87b06562e790c2b62344b12d45ac2e02c58066f23834d05"
+    },
+    {
+      "path": "payload/flowbench/workflow.json",
+      "target": ".flowbench/workflow.json",
+      "policy": "managed",
+      "mode": "644",
+      "sha256": "57139a3f43f58e999e60acd0cd5ba28fe41cb36100665b321e81b71b31ec9296"
+    },
+    {
+      "path": "payload/gitattributes.lines",
+      "target": ".gitattributes",
+      "policy": "lines",
+      "mode": "644",
+      "sha256": "989530f63cae410e917c5684a4d799ff9d252d74862d2ebc34268d8a8425d02b"
+    },
+    {
+      "path": "payload/gitignore.lines",
+      "target": ".gitignore",
+      "policy": "lines",
+      "mode": "644",
+      "sha256": "5db8f2e86a6511ccc07d75deb43a7541be1a3eff47437474d20cfad06b69d8b1"
+    },
+    {
+      "path": "payload/settings.json",
+      "target": ".claude/settings.json",
+      "policy": "json-merge",
+      "mode": "644",
+      "sha256": "29a909b616438f4f8036b8e9fc2aa56f2344d974a63ea8c900f1a0f7fd7ba7f3"
+    },
+    {
+      "path": "uninstall.sh",
+      "policy": "harness-only",
+      "mode": "755",
+      "sha256": "175efe506183c12aa41ffc201c63edfc6c23e824097b998ac3c0e547a791df87"
+    }
+  ]
+}

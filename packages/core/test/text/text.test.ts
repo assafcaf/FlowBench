@@ -15,6 +15,7 @@ import {
   substituteParams,
   yamlField,
 } from '../../src/index.js';
+import { must } from '../../src/fault.js';
 
 const o = (id: string, field?: string): Origin => ({ kind: 'step', id, workflow: 'ship', ...(field ? { field } : {}) });
 
@@ -37,7 +38,7 @@ describe('canonicalJson', () => {
       library: { agents: [], skills: [], rules: [], artifacts: [], scripts: [] },
       workflows: [{ id: 'w', name: 'W', description: '', steps: [], connections: [], layout: { positions: { a: { x: 1, y: 2 } } } }] } as WorkflowFile;
     const g = JSON.parse(JSON.stringify(f)) as WorkflowFile;
-    g.workflows[0]!.layout = { positions: { a: { x: 9, y: 9 } } };
+    must(g.workflows[0], 'g.workflows[0]').layout = { positions: { a: { x: 9, y: 9 } } };
     const reordered = { root: f.root, workflows: f.workflows, library: f.library, harness: f.harness, format: f.format } as WorkflowFile;
     expect(sourceHash(g)).toBe(sourceHash(f));
     expect(sourceHash(reordered)).toBe(sourceHash(f));

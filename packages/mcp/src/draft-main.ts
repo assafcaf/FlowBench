@@ -1,5 +1,5 @@
 /**
- * The composition root of the draft tools (docs/workflow-tools-spec.md WT14, ADR-0024): the real
+ * The composition root of the draft tools (docs/workflow-tools-spec.md WT14, ADR-0030): the real
  * tools, the machine, and stdio, handed to `startTools`. Wiring only: every rule it relies on is
  * proven in `@flowbench/workflow-tools`.
  *

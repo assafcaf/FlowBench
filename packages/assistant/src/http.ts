@@ -1,5 +1,5 @@
 /**
- * The Assistant's HTTP API (`assistant-api/1.0`, docs/assistant-spec.md §3): `node:http`, no
+ * The Assistant's HTTP API (`assistant-api/1.2`, docs/assistant-spec.md §3): `node:http`, no
  * framework (ADR-0020). Every request is proven at the door: the service token (only the Gateway
  * calls it), the contract, the person the Gateway names, the key, the size, the body and the query.
  * What a request may do is the `Assistant`'s to decide.
@@ -14,12 +14,15 @@
  *   POST   /v1/conversations/<id>/answers        QuestionAnswer
  *   GET    /v1/conversations/<id>/events         ?after&limit
  *   GET    /v1/conversations/<id>/stream         Last-Event-ID | ?after
+ *   GET    /v1/read-grants                       the folders the person always allows (1.1)
+ *   DELETE /v1/read-grants                       ?folder= forgets one (1.1)
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ASSISTANT_CONTRACT,
   ASSISTANT_LIMITS,
   ASSISTANT_SERVICE,
+  ForgetReadGrant,
   AssistantEventPageQuery,
   ClientKey,
   CONTRACT_HEADER,
@@ -109,6 +112,14 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   if (!who.ok) return error(res, fail('invalid', `Name the acting person in the ${PERSON_HEADER} header: ${who.error.message}`).error);
   const person = who.value;
   const a = o.assistant;
+
+  if (path === '/v1/read-grants') {
+    if (method === 'GET') return reply(res, a.readGrants(person));
+    if (method !== 'DELETE') return wrongMethod(res, 'GET, DELETE');
+    const f = check(ForgetReadGrant, query(url));
+    if (!f.ok) return error(res, f.error);
+    return reply(res, a.forgetRead(person, f.value.folder));
+  }
 
   if (path === '/v1/conversations') {
     if (method === 'GET') {

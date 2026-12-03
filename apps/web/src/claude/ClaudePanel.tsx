@@ -1,33 +1,65 @@
 /**
- * The Assistant: a chat beside the canvas. The coding agent chosen in Assistant settings (Claude
- * Code, Codex, Gemini CLI, over ACP) works on the open project with the flowbench tools (through
- * the local server in packages/studio); each change lands on the canvas as it happens, and one
- * Undo takes back a whole turn. The lock is the header's Edit: before it, the assistant asks first.
+ * The Assistant: a chat beside the canvas, on the Assistant service (chat.ts). Its agent works on
+ * the open project with the flowbench tools, which change the project's draft; each change lands on
+ * the canvas as it happens, and one Undo takes back a whole turn. The lock is the header's Edit:
+ * before it, the assistant asks first.
  */
 import { useEffect, useRef, useState } from 'react';
-import { editor } from '../store/editor';
+import { currentWorkflow, editor, useEditor } from '../store/editor';
+import { errorsOf, useDiagnostics } from '../validate/diagnostics';
+import type { IconName } from '../ui/icons';
+import { useProjects } from '../store/projects';
 import { Markdown } from '../ui/Markdown';
-import { claudeStatus } from './client';
+import { assistantStatus } from './client';
 import { attachmentLabel, MAX_FILES, pastedName, readAttachment, type Attachment } from './attach';
-import { chatStore, toolSummary, useChat, type ChatMessage } from './chat';
+import { chatStore, toolSummary, useChat, type Ask, type ChatMessage } from './chat';
+import { tokenCount } from './fold';
 import { Icon } from '../ui/Icon';
 import { PermissionButtons } from '../ui/PermissionPrompt';
 import './claude.css';
 
-const SUGGESTIONS = [
-  'Explain this workflow in three sentences.',
-  'Add a human approval gate before the end, with a retry loop on reject.',
-  'Fix every error the checks report.',
-];
+/**
+ * The empty chat (ChatGPT, Copilot Chat, Cursor: one mark, one line, a few starters you can send
+ * as they are). Starters follow the open workflow: "Fix" shows only when its checks found errors.
+ */
+function Starters({ disabled, send }: { disabled: boolean; send: (t: string) => void }) {
+  const doc = useEditor((s) => s.doc);
+  const wfId = useEditor(currentWorkflow);
+  const errs = errorsOf(useDiagnostics()).length;
+  const name = doc.workflows.find((w) => w.id === wfId)?.name ?? 'this workflow';
+  const starters: Array<{ icon: IconName; label: string; prompt: string }> = [
+    { icon: 'help', label: `Explain ${name}`, prompt: `Explain the ${name} workflow in three sentences.` },
+    { icon: 'add', label: 'Add an approval before the end', prompt: 'Add a human approval gate before the end, with a retry loop on reject.' },
+    ...(errs ? [{ icon: 'error' as const, label: `Fix ${errs === 1 ? 'the error' : `the ${errs} errors`}`, prompt: 'Fix every error the checks report.' }] : []),
+  ];
+  return (
+    <div className="x-empty is-start">
+      <span className="x-mark" aria-hidden>
+        <Icon name="assistant" size={20} />
+      </span>
+      <p className="x-lead">Ask about this workflow, or describe a change.</p>
+      <ul className="x-suggests" aria-label="Try">
+        {starters.map((x) => (
+          <li key={x.label}>
+            <button type="button" className="x-suggest" disabled={disabled} title={x.prompt} onClick={() => send(x.prompt)}>
+              <Icon name={x.icon} size={14} />
+              {x.label}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** The last part of a folder, for a button ("Always allow .work"). */
 const leaf = (dir: string) => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
 
 /** A read outside the open folders: the path, then Allow this time · Always allow <folder> · Deny. */
-function ReadAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
+function ReadAsk({ p }: { p: Ask }) {
   const path = p.detail ?? p.title.replace(/^read /, '');
   if (p.answer) {
-    const said = p.answer === 'always' ? `allowed, and ${p.folder ? leaf(p.folder) : 'its folder'} from now on` : p.answer === 'once' ? 'allowed' : 'not allowed';
+    const said = p.answer === 'always' ? `allowed, and ${p.folder ? leaf(p.folder) : 'its folder'} from now on` : p.answer === 'once' ? 'allowed' : p.answer === '(not answered)' ? 'not answered' : 'not allowed';
     return (
       <p className="x-note x-readdone" title={path}>
         Read <code>{leaf(path)}</code> · {said}
@@ -60,13 +92,13 @@ function ReadAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
 }
 
 /** The assistant asks before running a tool; the person picks one of its options. */
-function PermissionAsk({ p }: { p: NonNullable<ChatMessage['permission']> }) {
+function PermissionAsk({ p }: { p: Ask }) {
   if (p.kind === 'read') return <ReadAsk p={p} />;
   if (p.answer) {
     const o = p.options.find((x) => x.optionId === p.answer);
     return (
       <p className="x-note">
-        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Draft opened: the changes are in the draft.' : 'Kept view only: nothing was changed.') : <>Asked: {p.title} <Icon name="arrow" size={12} /> {o ? o.name : p.answer}</>}
+        {p.kind === 'edit-mode' ? (p.answer === 'open' ? 'Draft opened: the changes are in the draft.' : 'Kept view only: nothing was changed.') : <>Asked: {p.title} <Icon name="arrow" size={12} /> {o ? o.name : p.answer === '(not answered)' ? 'not answered' : 'cancelled'}</>}
       </p>
     );
   }
@@ -110,7 +142,8 @@ function Message({ m }: { m: ChatMessage }) {
           <ul>
             {m.tools.map((t) => (
               <li key={t.id} className={t.ok ? '' : 'is-bad'}>
-                <Icon name={t.ok ? 'check' : 'close'} size={12} /> {t.text}
+                <Icon name={t.running ? 'running' : t.ok ? 'check' : 'close'} size={12} /> {t.text}
+                {t.running ? '…' : ''}
               </li>
             ))}
           </ul>
@@ -121,9 +154,9 @@ function Message({ m }: { m: ChatMessage }) {
           {n}
         </p>
       ))}
-      {m.permission ? <PermissionAsk p={m.permission} /> : null}
+      {m.asks?.map((a) => <PermissionAsk key={a.id} p={a} />)}
       {m.error ? <p className="x-err">{m.error}</p> : null}
-      {!m.running && (m.changed || m.costUsd !== undefined) ? (
+      {!m.running && (m.changed || m.tokens) ? (
         <p className="x-foot">
           {m.changed ? (
             <>
@@ -133,7 +166,12 @@ function Message({ m }: { m: ChatMessage }) {
               </button>
             </>
           ) : null}
-          {m.costUsd !== undefined ? <span title="What this answer cost, as the coding agent reports it">{m.changed ? ' · ' : ''}${m.costUsd.toFixed(2)}</span> : null}
+          {m.tokens ? (
+            <span title={`What this answer used, as the agent reports it: ${String(m.tokens.input)} tokens in, ${String(m.tokens.output)} out${m.model ? ` (${m.model})` : ''}`}>
+              {m.changed ? ' · ' : ''}
+              {tokenCount(m.tokens.input + m.tokens.output)} tokens
+            </span>
+          ) : null}
         </p>
       ) : null}
     </div>
@@ -142,7 +180,7 @@ function Message({ m }: { m: ChatMessage }) {
 
 export function ClaudePanel() {
   const available = useChat((s) => s.available);
-  const agentName = useChat((s) => s.agentName);
+  const project = useProjects((r) => r.current);
   const [files, setFiles] = useState<Attachment[]>([]);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
@@ -174,6 +212,8 @@ export function ClaudePanel() {
     setFileNote(notes.length ? notes.join(' ') : null);
   };
   const messages = useChat((s) => s.messages);
+  /** The agent that answered last, by its own name. */
+  const agent = [...messages].reverse().find((m) => m.agent !== undefined)?.agent;
   const running = useChat((s) => s.running);
   const [text, setText] = useState('');
   const list = useRef<HTMLDivElement>(null);
@@ -186,11 +226,12 @@ export function ClaudePanel() {
 
   useEffect(() => {
     if (available !== null) return;
-    void claudeStatus().then((v) => {
-      chatStore().getState().setAvailable(v.available, v.readDirs, v.agentName ? `${v.agentName}${v.model ? ` · ${v.model}` : ''}` : undefined);
-      if (v.available) void chatStore().getState().restore().catch(() => undefined);
-    });
+    void assistantStatus().then((v) => chatStore().getState().setAvailable(v.available, v.readDirs));
   }, [available]);
+  // The chat is about the open project: its newest chat, again when another project opens.
+  useEffect(() => {
+    if (available) void chatStore().getState().restore().catch(() => undefined);
+  }, [available, project]);
   useEffect(() => {
     list.current?.scrollTo({ top: list.current.scrollHeight });
   }, [messages]);
@@ -225,8 +266,8 @@ export function ClaudePanel() {
       }}
     >
       <header>
-        <h2 title={agentName ? `The Assistant runs ${agentName}` : undefined}>
-          <Icon name="assistant" /> Assistant{agentName ? <span className="x-who"> · {agentName.split(' · ')[0]}</span> : null}
+        <h2 title={agent ? `The Assistant runs ${agent}` : undefined}>
+          <Icon name="assistant" /> Assistant{agent ? <span className="x-who"> · {agent}</span> : null}
         </h2>
         <a className="fb-btn is-quiet is-small" href="#/settings" title="Assistant settings: which coding agent and model it runs" aria-label="Assistant settings">
           <Icon name="settings" />
@@ -265,7 +306,7 @@ export function ClaudePanel() {
             </ul>
           ) : null}
         </div>
-        <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => void chatStore().getState().reset()} title="New chat: start a new conversation (this one stays in History)" aria-label="New chat">
+        <button type="button" className="fb-btn is-quiet is-small" disabled={!messages.length || running} onClick={() => chatStore().getState().reset()} title="New chat: start a new conversation (this one stays in History)" aria-label="New chat">
           <Icon name="add" />
         </button>
         <button
@@ -285,24 +326,13 @@ export function ClaudePanel() {
       <div className="x-list" ref={list}>
         {available === false ? (
           <div className="x-empty">
-            <p>Start the local server to use the Assistant:</p>
+            <p>The Assistant is not reachable. Start FlowBench to use it:</p>
             <pre>npm run dev</pre>
           </div>
         ) : messages.length ? (
           messages.map((m) => <Message key={m.id} m={m} />)
         ) : (
-          <div className="x-empty">
-            <p>Ask about this project, or describe a change.</p>
-            <ul className="x-suggests" aria-label="Try">
-              {SUGGESTIONS.map((s) => (
-                <li key={s}>
-                  <button type="button" className="x-suggest" disabled={!available} onClick={() => send(s)}>
-                    {s}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <Starters disabled={!available} send={(t) => send(t)} />
         )}
       </div>
       {files.length || fileNote ? (
@@ -364,7 +394,7 @@ export function ClaudePanel() {
               <Icon name="attach" />
             </button>
             {running ? (
-              <button type="button" className="fb-btn is-small x-send" onClick={() => chatStore().getState().stop()} title="Stop" aria-label="Stop">
+              <button type="button" className="fb-btn is-small x-send" onClick={() => void chatStore().getState().stop()} title="Stop" aria-label="Stop">
                 <Icon name="stop" size={14} />
               </button>
             ) : (

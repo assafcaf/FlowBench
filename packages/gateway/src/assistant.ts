@@ -21,6 +21,7 @@ import {
   IDEMPOTENCY_HEADER,
   PERSON_HEADER,
   ProfileList,
+  ReadGrants,
   ServiceErrorSchema,
   TurnAnswer,
   check,
@@ -39,6 +40,7 @@ const Removed = z.strictObject({ conversation: z.string().min(1) });
 /** What each route answers when it succeeds, to prove it before it is passed on. */
 function answerOf(method: string, rest: string): z.ZodType | undefined {
   if (rest === '/profiles') return method === 'GET' ? ProfileList : undefined;
+  if (rest === '/read-grants') return method === 'GET' || method === 'DELETE' ? ReadGrants : undefined;
   if (rest === '/conversations') return method === 'GET' ? ConversationPage : method === 'POST' ? Conversation : undefined;
   const m = /^\/conversations\/[^/]+(?:\/(?<what>turns|stop|answers|events|stream))?$/.exec(rest);
   if (m === null) return undefined;

@@ -48,7 +48,6 @@ export function agentAsk(who: () => { agent: AgentSpec; model?: string }): Ask {
       readDirs: [],
       instructions: FIND_INSTRUCTIONS,
       prompt: [{ type: 'text', text: prompt }],
-      permissions: 'ask',
       askPermission: async () => undefined,
       signal,
       emit: (e) => {

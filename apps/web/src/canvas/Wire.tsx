@@ -19,6 +19,7 @@ import { WireGlyph } from './WireGlyph';
 import type { WireData, WireEdge } from './derive';
 import { rounded, type Pt, type WireIn, type WireRoute } from './route';
 import { hoverWire, useCanvasUi } from './ui';
+import { useCanvasMode } from './mode';
 import { PICKED_KINDS } from '@flowbench/schema';
 
 /** Marker ids defined once in <WireMarkers/>. */
@@ -66,7 +67,8 @@ function midOf(pts: Pt[]): [Pt, number] {
 const nameRoom = (name: string) => name.length * 7.3 + 20;
 
 function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, data, selected }: EdgeProps<WireEdge>) {
-  const hovered = useCanvasUi((s) => s.hover === id);
+  const { readOnly } = useCanvasMode();
+  const hovered = useCanvasUi((s) => s.hover === id) && !readOnly;
   const planned = useContext(RoutesContext).get(id);
   if (!data) return null;
   const { kind, artifact, conn, errors, around, lane, no, vertical, named, intoEnd, loopOut } = data;
@@ -123,11 +125,11 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
   const tries = conn.maxAttempts;
   const lit = hovered || selected;
   // The wire into End keeps its "+" (insert into the flow is always one click away).
-  const plusShown = !vertical && kind !== 'loop' && (lit || !!intoEnd);
+  const plusShown = !readOnly && !vertical && kind !== 'loop' && (lit || !!intoEnd);
   const marked = kind === 'dispatch' || kind === 'message';
   // At rest the type is plain text on the wire, when there is room for it (and for the "+").
   const rest = !lit && !!named && !!artifact && room >= nameRoom(artifact) + (marked ? 80 : 0) + (intoEnd ? 56 : 0);
-  const select = () => editor().getState().select({ kind: 'connection', id });
+  const select = () => (readOnly ? undefined : editor().getState().select({ kind: 'connection', id }));
   return (
     <>
       <BaseEdge id={id} path={path} className={cls} markerEnd={END[kind]} {...(kind === 'message' ? { markerStart: 'url(#fb-dot)' } : {})} interactionWidth={20} />
@@ -178,7 +180,7 @@ function WireView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
           </button>
         ) : null}
       </EdgeLabelRenderer>
-      {selected && kind !== 'loop' && !vertical ? <WireTools id={id} kind={kind} x={lx} y={ly} /> : null}
+      {selected && !readOnly && kind !== 'loop' && !vertical ? <WireTools id={id} kind={kind} x={lx} y={ly} /> : null}
     </>
   );
 }

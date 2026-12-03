@@ -75,6 +75,7 @@ It reads the services' own variables (`FLOWBENCH_ENGINE_*`, `FLOWBENCH_GATEWAY_*
 | APP1 | It refuses an environment it cannot run, naming the variable, and leaves nothing running. | `packages/stack/test/app.test.ts` › APP1 |
 | APP2 | It makes the engine's service token once (0600, kept) and a fresh access token for the person each start (0600); the web door signs in with it. | `packages/stack/test/app.test.ts` › APP1–3 |
 | APP3 | `close()` stops the web server, the Gateway, the engine, the Library and the Registry, last first; one that fails is reported and the rest still stop. | `packages/stack/test/app.test.ts` › APP3 |
+| APP4 | `npm run app` (`packages/stack/src/main.ts`) runs it as one process: it reads `.env.app` in the repository root when there is one (`.env.app.example` lists every variable; `.env` is the containers' file, docs/docker.md), names every missing required variable and exits 78, exits 70 when starting fails after that, prints the web app's and the Gateway's addresses and the person's token file, and stops everything in order on Ctrl+C or SIGTERM (exit 0). Windows has no SIGTERM: stop it with Ctrl+C, or end its whole process tree. | `packages/stack/test/main.test.ts` › npm run app (APP4) |
 
 A run needs a published, runnable version in the Registry.
 
@@ -152,7 +153,7 @@ The Gateway records the importing person as the run's owner and passes the part 
 
 1. Is `import/0` acceptable as a second kind of log in the engine store? The alternative is adding `RunImported` and `ImportedLines` to `EngineEventBody`. Either way, the runtime's "the log starts with RunStarted" rule and the fold must refuse to schedule or resume an imported run.
 2. Which engine route appends a part? The proposal is `POST /v1/runs/import` with the service token, idempotent per key, all or nothing per part. A run counts as present only once `last` is in.
-3. How does an imported run show in `RunSummary`/`MyRun`? Options are a status `imported` or a flag. The run list (W4) must be able to tell it apart without reading its log.
+3. How does an imported run show in `RunSummary`/`MyRun`? Options are a status `imported` or a flag. The run list (WEB4) must be able to tell it apart without reading its log.
 4. Does the ownership table take the importing person as owner? Old runs name no person. Are imports limited to an operator?
 5. Should `GET /v1/runs/<id>/events` serve the imported log as is? The Gateway client today proves every line with `checkEvent`, so it would need `checkImported` for these runs.
 6. Should run files (P4's files route) cover an imported run's old folder, or stay on disk only, as now?

@@ -1,8 +1,13 @@
 /* The Assistant panel's quiet parts (round 3): suggestions as plain text rows, one composer box
    with attach and send inside. Tokens only. Overrides the older rules in ui/app.css. */
-.fb-claude .x-suggests { list-style: none; margin: 0; padding: 0; display: grid; }
-.fb-claude .x-suggests button.x-suggest { width: 100%; padding: var(--sp-2) var(--sp-2); border: 0; border-radius: var(--r-md); background: none; color: var(--fg-2); }
-.fb-claude .x-suggests .x-suggest:hover:not(:disabled) { background: var(--bg-hover); color: var(--fg); }
+.fb-claude .x-empty.is-start { margin: auto 0; justify-items: center; gap: var(--sp-3); text-align: center; }
+.fb-claude .x-empty .x-mark { display: grid; place-items: center; width: var(--h-lg); height: var(--h-lg); border-radius: var(--r-full); background: var(--bg-raised); box-shadow: 0 0 0 1px var(--line); color: var(--fg-2); }
+.fb-claude .x-empty .x-lead { color: var(--fg-2); font: var(--text-body); }
+.fb-claude .x-suggests { list-style: none; margin: var(--sp-1) 0 0; padding: 0; display: flex; flex-wrap: wrap; justify-content: center; gap: var(--sp-2); }
+.fb-claude .x-suggests button.x-suggest { display: inline-flex; align-items: center; gap: var(--sp-1); height: var(--h-md); padding: 0 var(--sp-3); border: 1px solid var(--line); border-radius: var(--r-full); background: var(--bg-raised); color: var(--fg); font: var(--text-caption); cursor: pointer; }
+.fb-claude .x-suggests .x-suggest .fb-icon { color: var(--fg-3); }
+.fb-claude .x-suggests .x-suggest:hover:not(:disabled) { background: var(--bg-hover); border-color: var(--line-strong); }
+.fb-claude .x-suggests .x-suggest:disabled { opacity: .5; cursor: default; }
 
 .fb-claude form.x-compose { display: block; border-top: 0; padding: var(--sp-2) var(--sp-3) var(--sp-3); }
 .fb-claude .x-compose .x-box { display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: var(--r-lg); background: var(--bg-raised); }

@@ -8,7 +8,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { agentOf, claudeMiddleware, configStore, createRunManager, realPath, savedChats, type RunEvent } from '../src/index.js';
+import { agentOf, claudeMiddleware, configStore, createRunManager, realPath, type RunEvent } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-runs-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
@@ -42,7 +42,7 @@ const until = async (f: () => boolean, ms = 3000) => {
 describe('the /runs routes', () => {
   it('serves the folders and the launch stream; the old run routes are gone; posts must be JSON from this site', async () => {
     const s = setup();
-    const mw = claudeMiddleware({ readDirs: [s.folder], config: configStore(join(TMP, 'cfg')), chats: savedChats(join(TMP, 'chats')), runs: s.runs });
+    const mw = claudeMiddleware({ readDirs: [s.folder], config: configStore(join(TMP, 'cfg')), runs: s.runs });
     const server = createServer((req, res) => void mw(req, res, () => res.end('next')));
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
     const port = (server.address() as AddressInfo).port;
@@ -100,7 +100,7 @@ describe('the /runs routes', () => {
   });
 
   it('answers only this machine', async () => {
-    const m = claudeMiddleware({ readDirs: [], config: configStore(join(TMP, 'cfg2')), chats: savedChats(join(TMP, 'chats2')), runs: setup().runs });
+    const m = claudeMiddleware({ readDirs: [], config: configStore(join(TMP, 'cfg2')), runs: setup().runs });
     let code = 0;
     const res = { statusCode: 0, setHeader: () => undefined, end: () => (code = res.statusCode) } as unknown as ServerResponse & { statusCode: number };
     await m({ url: '/__flowbench/claude/runs/folders', method: 'GET', socket: { remoteAddress: '10.0.0.7' } } as unknown as IncomingMessage, res, () => undefined);

@@ -65,6 +65,25 @@ jobs:
         if: runner.os == 'Linux'
         run: npm run ui
 
+  docker:
+    name: images and compose smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: compose.yaml is valid
+        run: FLOWBENCH_REPOS_DIR=/tmp docker compose config --quiet
+      - name: Build the four images, run one real run through the Gateway, restart keeping the volumes (ADR-0032)
+        run: npm run docker:smoke
+      - name: Dev mode, an edit reaches the running services with no rebuild (compose.dev.yaml)
+        run: npm run docker:dev-smoke
+
   audit:
     name: dependency audit
     runs-on: ubuntu-latest

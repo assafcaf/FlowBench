@@ -3,9 +3,9 @@ import { ASSISTANT_CONTRACT, ASSISTANT_LIMITS, AssistantDelta, AssistantEvent, A
 
 const head = { seq: 1, at: '2026-12-02T10:00:00.000Z', conversation: 'c1', turn: 't1' };
 
-describe('assistant-api/1.0', () => {
+describe('assistant-api/1.2', () => {
   it('names itself as a service contract', () => {
-    expect(parseVersion(ASSISTANT_CONTRACT)).toEqual({ service: 'assistant-api', major: 1, minor: 0 });
+    expect(parseVersion(ASSISTANT_CONTRACT)).toEqual({ service: 'assistant-api', major: 1, minor: 2 });
   });
 
   it('a conversation names a profile and maybe a ref, never a path', () => {
@@ -17,7 +17,9 @@ describe('assistant-api/1.0', () => {
   });
 
   it('a message is bounded, and so are its attachments, one by one and together', () => {
-    expect(SendMessage.parse({ text: ' hi ' })).toEqual({ text: 'hi', attachments: [] });
+    expect(SendMessage.parse({ text: ' hi ' })).toEqual({ text: 'hi', attachments: [], mode: 'ask' });
+    expect(SendMessage.parse({ text: 'hi', mode: 'edit' }).mode).toBe('edit');
+    expect(SendMessage.safeParse({ text: 'hi', mode: 'write' }).success).toBe(false);
     expect(SendMessage.safeParse({ text: '   ' }).success).toBe(false);
     expect(SendMessage.safeParse({ text: 'x'.repeat(ASSISTANT_LIMITS.messageChars + 1) }).success).toBe(false);
     const big = { kind: 'file' as const, name: 'a.pdf', data: 'A'.repeat(ASSISTANT_LIMITS.fileAttachmentChars) };

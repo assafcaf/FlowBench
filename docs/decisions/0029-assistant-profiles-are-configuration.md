@@ -1,8 +1,8 @@
 # ADR-0029: What a conversation gets is a profile in configuration
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the Assistant piece, 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: what a conversation gets is configuration, not code. Its instructions are the platform's own chat agent's, not added to any workflow's run.
 
 ## Context
 

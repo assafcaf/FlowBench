@@ -12,24 +12,24 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acpRunner, findProgram } from '@flowbench/agent-acp';
 import { acpTurns, assistantConfig, startAssistant } from '@flowbench/assistant';
-import { definitionsOf, openCompiler } from '@flowbench/compiler';
-import { checkRuntime, type RequestEnvelope } from '@flowbench/contracts';
-import { judgeEntity, rankCatalog } from '@flowbench/core';
+import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig, startEngine, type RunningEngine } from '@flowbench/engine-server';
 import { gatewayConfig, issueToken, startGateway, type RunningGateway } from '@flowbench/gateway';
-import { KIT } from '@flowbench/kit';
-import { openLibrary, type Catalog } from '@flowbench/library';
-import { openRegistry, type Definitions } from '@flowbench/registry';
+import type { Definitions } from '@flowbench/registry';
+import { openFront, type Env } from './front.js';
+import { secret, secretFile } from './keys.js';
+import { editorInstructions, editorProfile, editorServers } from './editor.js';
 import { readRepos } from './start.js';
 
-export type Env = Readonly<Record<string, string | undefined>>;
+export { registryCatalog } from './front.js';
+export type { Env } from './front.js';
 
 export interface AppDeps {
   /** The compiler the Registry judges versions with; default the Compiler on this repository's kit. */
@@ -48,33 +48,45 @@ export interface RunningApp {
 }
 
 /** APP1: the variables startApp reads itself; the rest are the services' own. */
-const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_LIBRARY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
+export const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_LIBRARY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
+/** This repository: packages/stack/src → its root. */
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 /**
  * The kinds of conversation the web app opens when the configuration names none (configuration,
- * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run.
+ * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run. A
+ * run's review is told to read only and to leave the workflow's design to the person
+ * (`profiles/run-review.md`); it is the Assistant's own agent, never one of the run's. The
+ * `editor` profile (editor.ts) is added beside them, with the workflow tools on the project's draft.
  */
 export const DEFAULT_PROFILES = {
   'run-ask': { description: 'Questions about a run, beside it', needsRef: true },
-  'run-review': { description: 'A review of a run that ended', needsRef: true },
-  editor: { description: 'The editor\'s Assistant, about a project', needsRef: true },
+  'run-review': { description: 'A look back at a run, with the person', needsRef: true, instructions: join(ROOT, 'packages', 'stack', 'profiles', 'run-review.md') },
 } as const;
 /** How long the web dev server may take to answer; `FLOWBENCH_WEB_WAIT_MS` changes it. */
 const WEB_WAIT_MS = 120_000;
-/** This repository: packages/stack/src → its root. */
-const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 
-const secret = (): string => randomBytes(32).toString('base64url');
-
-/** A secret kept in `file` (0600): read when it is there, else made once. */
-async function secretFile(file: string, make: () => string): Promise<string> {
-  try {
-    return (await readFile(file, 'utf8')).trim();
-  } catch {
-    const s = make();
-    await writeFile(file, `${s}\n`, { mode: 0o600, flag: 'wx' });
-    return s;
-  }
-}
+/**
+ * A TCP port on 127.0.0.1 held open until `release`, so no other server on this machine takes it
+ * meanwhile (the Gateway's, chosen before the Assistant starts and released just before it listens).
+ */
+const reservePort = (): Promise<{ port: number; release: () => Promise<void> }> =>
+  new Promise((ok, no) => {
+    const s = createServer();
+    s.once('error', no);
+    s.listen(0, '127.0.0.1', () => {
+      const a = s.address();
+      const port = typeof a === 'object' && a !== null ? a.port : 0;
+      ok({
+        port,
+        release: () =>
+          new Promise((r) => {
+            s.close(() => {
+              r();
+            });
+          }),
+      });
+    });
+  });
 
 /** A free TCP port on 127.0.0.1 (the web server's when FLOWBENCH_WEB_PORT is 0). */
 const freePort = (): Promise<number> =>
@@ -114,20 +126,6 @@ const stopChild = (c: ChildProcess): Promise<void> =>
     c.kill('SIGTERM');
   });
 
-/** The compiler core's version, named by the Library's Judge and Ranker. */
-const CORE_VERSION = '0.1.0';
-
-/** The Registry's catalog as the Library reads it: `catalog.list` on the platform's own account. */
-export function registryCatalog(handle: (r: RequestEnvelope) => Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }>, now: () => string): Catalog {
-  return {
-    async page(after, limit) {
-      const r = await handle({ id: randomUUID(), type: 'catalog.list', v: 1, at: now(), by: { client: 'library' }, body: { ...(after !== undefined ? { after } : {}), limit } });
-      if (!r.ok) throw new Error(`The Registry did not give its catalog: ${r.error.message}`);
-      return r.value;
-    },
-  };
-}
-
 /** The default report: one line on stderr. */
 export function toStderr(what: string, error?: unknown): void {
   const why = error === undefined ? '' : `: ${error instanceof Error ? error.message : JSON.stringify(error)}`;
@@ -163,43 +161,17 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
   const engineToken = await secretFile(engineTokenFile, secret);
 
   const now = (): string => new Date().toISOString();
-  let definitions = deps.definitions;
-  if (definitions === undefined) {
-    const compiler = openCompiler({ nodeVersion: process.versions.node, env, kit: KIT, onError: report.bind(undefined, 'compiler'), version: '0.1.0' });
-    if (!compiler.ok) throw new Error(compiler.error.message);
-    definitions = definitionsOf(compiler.value);
-  }
-  const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions, now, newId: randomUUID, onError: report.bind(undefined, 'registry'), version: '0.1.0' });
-  if (!opened.ok) throw new Error(opened.error.message);
-  const registry = opened.value;
-
+  const front = openFront(env, { ...(deps.definitions ? { definitions: deps.definitions } : {}), report, now });
+  const registry = front.registry;
+  const library = front.library;
   const closers: Array<() => Promise<void>> = [
     () => {
-      registry.store.close();
+      front.close();
       return Promise.resolve();
     },
   ];
   const closeAll = (): Promise<void> => closeInOrder(closers, report);
   try {
-    // the Library beside the Registry (docs/library-spec.md §6): Find reads the Registry's catalog
-    const lib = openLibrary({
-      nodeVersion: process.versions.node,
-      env,
-      judge: { judge: `@flowbench/core ${CORE_VERSION}`, check: (k, d) => Promise.resolve(judgeEntity(k, d)) },
-      catalog: registryCatalog((r) => registry.registry.handle(r), now),
-      ranker: { ranker: `@flowbench/core ${CORE_VERSION}`, rank: (q, c, n) => Promise.resolve(rankCatalog(q, c, n)) },
-      now,
-      newId: randomUUID,
-      onError: report.bind(undefined, 'library'),
-      version: '0.1.0',
-    });
-    if (!lib.ok) throw new Error(lib.error.message);
-    const library = lib.value;
-    closers.push(() => {
-      library.store.close();
-      return Promise.resolve();
-    });
-
     const ec = engineConfig({ ...env, FLOWBENCH_ENGINE_PORT: env['FLOWBENCH_ENGINE_PORT'] ?? '0', FLOWBENCH_ENGINE_TOKEN_FILE: engineTokenFile }, process.pid, randomBytes(4).toString('hex'), process.platform);
     if (!ec.ok) throw new Error(ec.error.message);
     const cfg = ec.value;
@@ -224,20 +196,31 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     });
     closers.push(() => engine.close());
 
-    // the Assistant: its own service token (shared with the Gateway) and data, the engine's agent
+    // the Assistant: its own service token (shared with the Gateway) and data, the engine's agent.
+    // The editor's tools reach the draft through the Gateway, which starts after it: its port is chosen first.
+    const held = env['FLOWBENCH_GATEWAY_PORT'] === undefined || env['FLOWBENCH_GATEWAY_PORT'] === '0' ? await reservePort() : undefined;
+    closers.push(() => held?.release() ?? Promise.resolve());
+    const gatewayPort = held?.port ?? Number(env['FLOWBENCH_GATEWAY_PORT']);
     const assistantTokenFile = join(gatewayDir, 'assistant.token');
     const assistantToken = await secretFile(assistantTokenFile, secret);
+    const assistantDir = env['FLOWBENCH_ASSISTANT_DATA_DIR'] ?? join(gatewayDir, 'assistant');
+    await mkdir(assistantDir, { recursive: true });
+    const readDirs = env['FLOWBENCH_READ_DIRS'] !== undefined ? env['FLOWBENCH_READ_DIRS'].split(delimiter).filter((d) => d !== '') : Object.values(repos);
+    const gatewayHost = env['FLOWBENCH_GATEWAY_HOST'] === undefined || env['FLOWBENCH_GATEWAY_HOST'] === '0.0.0.0' ? '127.0.0.1' : env['FLOWBENCH_GATEWAY_HOST'];
+    const editor = { root: ROOT, gatewayUrl: `http://${gatewayHost}:${String(gatewayPort)}`, readDirs };
+    const editorFile = join(assistantDir, 'editor.md');
+    await writeFile(editorFile, await editorInstructions(ROOT, readDirs));
     const ac = assistantConfig({
       ...env,
-      FLOWBENCH_ASSISTANT_DATA_DIR: env['FLOWBENCH_ASSISTANT_DATA_DIR'] ?? join(gatewayDir, 'assistant'),
+      FLOWBENCH_ASSISTANT_DATA_DIR: assistantDir,
       FLOWBENCH_ASSISTANT_PORT: env['FLOWBENCH_ASSISTANT_PORT'] ?? '0',
       FLOWBENCH_ASSISTANT_TOKEN_FILE: assistantTokenFile,
       FLOWBENCH_ASSISTANT_AGENT: env['FLOWBENCH_ASSISTANT_AGENT'] ?? env['FLOWBENCH_ENGINE_AGENT'],
-      FLOWBENCH_ASSISTANT_PROFILES: env['FLOWBENCH_ASSISTANT_PROFILES'] ?? JSON.stringify(DEFAULT_PROFILES),
+      FLOWBENCH_ASSISTANT_SERVERS: env['FLOWBENCH_ASSISTANT_SERVERS'] ?? JSON.stringify(editorServers(editor)),
+      FLOWBENCH_ASSISTANT_PROFILES: env['FLOWBENCH_ASSISTANT_PROFILES'] ?? JSON.stringify({ ...DEFAULT_PROFILES, editor: editorProfile(editor, editorFile) }),
     });
     if (!ac.ok) throw new Error(ac.error.message);
     const acfg = ac.value;
-    await mkdir(acfg.dataDir, { recursive: true });
     const assistant = await startAssistant(acfg, {
       token: assistantToken,
       runner: acpTurns({ agent: acfg.agent, env: process.env }),
@@ -258,13 +241,14 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
 
     const gc = gatewayConfig({
       ...env,
-      FLOWBENCH_GATEWAY_PORT: env['FLOWBENCH_GATEWAY_PORT'] ?? '0',
+      FLOWBENCH_GATEWAY_PORT: String(gatewayPort),
       FLOWBENCH_GATEWAY_ENGINE_URL: engine.url,
       FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: engineTokenFile,
       FLOWBENCH_GATEWAY_ASSISTANT_URL: assistant.url,
       FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: assistantTokenFile,
     });
     if (!gc.ok) throw new Error(gc.error.message);
+    await held?.release();
     const gateway: RunningGateway = await startGateway(gc.value, {
       engineToken,
       registry: registry.registry,

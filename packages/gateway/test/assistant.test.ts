@@ -51,7 +51,7 @@ async function both(token = A_TOKEN, registry?: TableRegistry): Promise<{ w: Wor
       tokenFile: '/unused',
       agent: { command: 'agent', args: [], env: {} },
       servers: { tools: { type: 'stdio', command: 'tools', args: ['--grant-file', '{param:grantFile}'], env: {} } },
-      profiles: { ask: { description: 'Ask anything.', via: 'prompt', servers: [], needsRef: false }, edit: { description: 'Edit the draft.', via: 'prompt', servers: ['tools'], needsRef: true } },
+      profiles: { ask: { description: 'Ask anything.', via: 'prompt', servers: [], needsRef: false, allow: [] }, edit: { description: 'Edit the draft.', via: 'prompt', servers: ['tools'], needsRef: true, allow: [] } },
       maxTurns: 4,
       turnDeadlineMs: 60_000,
       questionDeadlineMs: 60_000,
@@ -130,6 +130,9 @@ describe('the Assistant through the Gateway', () => {
     const { w } = await both();
     const s = await w.signIn('assaf');
     expect(await w.call('/v1/assistant/nothing', { session: s })).toMatchObject({ status: 404 });
+    expect(await w.call('/v1/assistant/read-grants', { session: s })).toMatchObject({ status: 200, body: { folders: [] } });
+    expect(await w.call('/v1/assistant/read-grants?folder=%2Frepos', { method: 'DELETE', session: s })).toMatchObject({ status: 200, body: { folders: [] } });
+    expect(await w.call('/v1/assistant/read-grants', { method: 'POST', session: s })).toMatchObject({ status: 405 });
     expect(await w.call('/v1/assistant/profiles', { method: 'POST', session: s })).toMatchObject({ status: 405 });
     expect(await w.call('/v1/assistant/conversations', { method: 'POST', session: s, key: 'has space', body: {} })).toMatchObject({ status: 400 });
     expect(await w.call('/v1/assistant/conversations', { method: 'POST', session: s, body: { profile: 'ask' } })).toMatchObject({ status: 400, body: { code: 'invalid' } });

@@ -23,6 +23,7 @@ import { positionsOf, spread } from './derive';
 import { CARD, estimateSize, hasRefLine, isPill } from './layout';
 import { refHref } from './RefChip';
 import { useCanvasUi } from './ui';
+import { useCanvasMode } from './mode';
 
 /** The blocks a sub-workflow holds, in reading order (rows, then left to right). */
 function insideOf(doc: WorkflowFile, id: Slug) {
@@ -70,8 +71,12 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const hasIn = step.kind !== 'trigger';
   const hasOut = step.kind !== 'end';
   const decision = step.kind === 'gate' || step.kind === 'check';
-  const doc = useEditor((s) => s.doc);
-  const peek = useCanvasUi((s) => s.peek === id);
+  const mode = useCanvasMode();
+  const editorDoc = useEditor((s) => s.doc);
+  const doc = mode.doc ?? editorDoc;
+  const peekOn = useCanvasUi((s) => s.peek === id);
+  const peek = !mode.readOnly && peekOn;
+  const mark = mode.run?.get(step.id);
   const inside = step.kind === 'workflow' ? doc.workflows.find((w) => w.id === step.workflow)?.steps.length : undefined;
   // A sub-workflow named like its workflow: the peek says what it runs; no echo of the name.
   const main = step.kind === 'workflow' && data.main?.name === step.name && !data.main.missing ? undefined : data.main;
@@ -88,7 +93,7 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
   const missing = main?.missing || refs.some((r) => r.missing);
   return (
     <div
-      className={['fb-block', `k-${step.kind}`, pill ? 'is-pill' : '', decision ? 'is-decision' : '', selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : '', peek ? 'is-peek' : ''].filter(Boolean).join(' ')}
+      className={['fb-block', `k-${step.kind}`, pill ? 'is-pill' : '', decision ? 'is-decision' : '', selected ? 'is-sel' : '', errors ? 'has-err' : warnings ? 'has-warn' : '', stack ? 'is-stacked' : '', peek ? 'is-peek' : '', mark ? `rs-${mark.state}` : ''].filter(Boolean).join(' ')}
       data-step={step.id}
       style={{ height: h, width: w }}
     >
@@ -104,6 +109,12 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
           <TypeIcon kind={{ step: step.kind }} size={16} />
         </span>
         <span className="x-name">{step.name}</span>
+        {mark && mark.state !== 'idle' ? (
+          <span className={`x-rs is-${mark.tone}`} title={mark.badge ? `${mark.word} · ${mark.badge}` : mark.word}>
+            <Icon name={mark.icon} size={14} />
+            <span className="sr">{mark.word}</span>
+          </span>
+        ) : null}
         {errors || warnings ? (
           <span className={`x-badge ${errors ? 'is-err' : 'is-warn'}`}>
             <Icon name={errors ? 'error' : 'warn'} size={14} />
@@ -130,15 +141,16 @@ function BlockNodeView({ id, data, selected }: NodeProps<BlockNodeT>) {
             <button
               type="button"
               className="x-inside nodrag"
-              aria-expanded={peek}
-              aria-label={`${inside} block${inside === 1 ? '' : 's'} inside: peek`}
+              {...(mode.readOnly ? {} : { 'aria-expanded': peek })}
+              aria-label={mode.readOnly ? `Open ${step.name}: ${inside} block${inside === 1 ? '' : 's'}` : `${inside} block${inside === 1 ? '' : 's'} inside: peek`}
               onClick={(e) => {
                 e.stopPropagation();
-                useCanvasUi.getState().setPeek(peek ? null : id);
+                if (mode.readOnly) mode.open?.(id);
+                else useCanvasUi.getState().setPeek(peek ? null : id);
               }}
             >
-              <Icon name="peek" size={14} />
-              {inside} block{inside === 1 ? '' : 's'}
+              <Icon name={mode.readOnly ? 'arrow' : 'peek'} size={14} />
+              {mark?.badge ?? `${inside} block${inside === 1 ? '' : 's'}`}
             </button>
           ) : null}
         </div>

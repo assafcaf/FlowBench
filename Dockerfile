@@ -1,0 +1,101 @@
+# FlowBench services as container images (ADR-0032, docs/docker.md). One Dockerfile, one target
+# per process: gateway (with the Compiler, Registry and Library inside it, ADR-0004), engine (with
+# its workers and their tools: git, bash, Python, the ACP agents), assistant, web. `keys` is the
+# gateway image running the service-token job. Build one: docker build --target engine .
+#
+# Every image runs the TypeScript sources with tsx, as the dev previews do (the workspace packages
+# export their sources), as the unprivileged `node` user (uid 1000), with nothing written outside
+# /data/<service> and /tmp.
+
+# node 24.23.0 (the .nvmrc version), Debian bookworm slim, pinned by its multi-platform index digest
+ARG NODE_IMAGE=node:24.23.0-bookworm-slim@sha256:f3690d9da7fcdea20facb2f14f08cbd0f6e442164d8b4bae44f11e850597b48f
+# the same node on full Debian bookworm (git, Python 3, OpenSSH included), for the images that run agents
+ARG TOOLS_IMAGE=node:24.23.0-bookworm@sha256:cc20f01f0ea153efb1ec65804424f45637920784bba93874171d228c386fcb5f
+
+FROM ${NODE_IMAGE} AS base
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
+    NPM_CONFIG_FUND=false \
+    NPM_CONFIG_AUDIT=false
+WORKDIR /app
+
+# ── the sources and their dependencies, installed exactly from the lockfile, no install scripts
+#    (.npmrc, ADR-0011). An optional build secret `ca` trusts a TLS-inspecting proxy's CA.
+FROM base AS app
+COPY --chown=node:node . .
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=secret,id=ca,required=false \
+    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
+    npm ci && chown -R node:node node_modules
+
+# ── what agents and scripts need on the machine (engine workers, the Assistant, the web app's
+#    agent panel): git, bash, Python 3, OpenSSH, CA certificates. The full Debian node image has
+#    them all, so this build installs no system package: every byte is pinned by the digest.
+FROM ${TOOLS_IMAGE} AS tools
+WORKDIR /app
+ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
+    NPM_CONFIG_FUND=false \
+    NPM_CONFIG_AUDIT=false
+# repositories are bind-mounted from the host and owned by another uid; the container is the boundary
+RUN git config --system safe.directory '*' \
+ && git config --system init.defaultBranch main
+
+# ── the Gateway: the only service people reach (ADR-0024). No git, no agents' tools.
+FROM base AS gateway
+COPY --from=app --chown=node:node /app /app
+RUN mkdir -p /data/gateway /data/registry /data/library /data/web-token /data/keys \
+ && chown -R node:node /data && chmod 700 /data/keys /data/web-token
+USER node
+ENV FLOWBENCH_GATEWAY_HOST=0.0.0.0 \
+    FLOWBENCH_GATEWAY_PORT=7430 \
+    FLOWBENCH_GATEWAY_DATA_DIR=/data/gateway \
+    FLOWBENCH_REGISTRY_DATA_DIR=/data/registry \
+    FLOWBENCH_LIBRARY_DATA_DIR=/data/library
+EXPOSE 7430
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:7430/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+CMD ["node", "--import", "tsx", "packages/stack/src/gateway-main.ts"]
+
+# ── the engine and its workers in one process (ADR-0032): agent turns, scripts, git.
+FROM tools AS engine
+COPY --from=app --chown=node:node /app /app
+RUN mkdir -p /data/engine /data/keys && chown -R node:node /data && chmod 700 /data/keys
+USER node
+ENV PATH=/app/node_modules/.bin:$PATH \
+    HOME=/home/node \
+    FLOWBENCH_ENGINE_HOST=0.0.0.0 \
+    FLOWBENCH_ENGINE_PORT=7431 \
+    FLOWBENCH_ENGINE_DATA_DIR=/data/engine
+EXPOSE 7431
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:7431/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+CMD ["node", "--import", "tsx", "packages/engine-server/src/main.ts"]
+
+# ── the Assistant: a person's conversations with an ACP agent.
+FROM tools AS assistant
+COPY --from=app --chown=node:node /app /app
+RUN mkdir -p /data/assistant /data/keys && chown -R node:node /data && chmod 700 /data/keys
+USER node
+ENV PATH=/app/node_modules/.bin:$PATH \
+    HOME=/home/node \
+    FLOWBENCH_ASSISTANT_HOST=0.0.0.0 \
+    FLOWBENCH_ASSISTANT_PORT=7432 \
+    FLOWBENCH_ASSISTANT_DATA_DIR=/data/assistant
+EXPOSE 7432
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=6 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:7432/livez').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+CMD ["node", "--import", "tsx", "packages/assistant/src/main.ts"]
+
+# ── the web app's server: the editor, the Run dialog, the door to the Gateway.
+FROM tools AS web
+COPY --from=app --chown=node:node /app /app
+RUN mkdir -p /data/web /data/web-token && chown -R node:node /data
+USER node
+ENV PATH=/app/node_modules/.bin:$PATH \
+    HOME=/home/node \
+    FLOWBENCH_WEB_HOST=0.0.0.0 \
+    FLOWBENCH_WEB_PORT=5173 \
+    FLOWBENCH_VITE_CACHE_DIR=/data/web/vite-cache
+EXPOSE 5173
+HEALTHCHECK --interval=10s --timeout=5s --start-period=120s --retries=6 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:5173/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+CMD ["node", "--import", "tsx", "packages/stack/src/web-main.ts"]

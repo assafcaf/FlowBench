@@ -197,6 +197,30 @@ describe('runs from the Gateway (source.ts)', () => {
     await expect(s.restart('run-1')).rejects.toThrow(/has not started/);
   });
 
+  it('a review reads the whole log again from the start, page by page, and leaves the page’s fold as it was', async () => {
+    const whole = logOf([started(plan), { type: 'InstanceDone', inst: 'main:start' }, { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'InstanceDone', inst: 'main:design' }, { type: 'InstanceDone', inst: 'main:end' }, { type: 'ScopeEnded', scope: 'main', result: 'success' }, { type: 'RunEnded', result: 'success', notice: 'Done.' }]);
+    const f = fakeGateway({ 'run-1': { mine: {}, events: whole } });
+    const s = new RunsSource(f.gw);
+    await s.get('run-1');
+    const held = s.foldOf('run-1')?.seq;
+    f.pages.length = 0;
+    const r = await s.review('run-1');
+    expect(f.pages).toEqual([0, 2, 4, 6]);
+    expect(r).toMatchObject({ runId: 'r1', workflow: 'Feature', end: 'done' });
+    expect(r.checks.every((c) => c.ok)).toBe(true);
+    expect(r.steps.map((x) => [x.id, x.state, x.runs])).toEqual([
+      ['design', 'done', 1],
+      ['end', 'done', 1],
+    ]);
+    expect(s.foldOf('run-1')?.seq).toBe(held);
+  });
+
+  it('an imported run has no engine log to review; a run not yours is said so', async () => {
+    const s = new RunsSource(fakeGateway({ 'run-old': { mine: { imported: true }, events: [] } }).gw);
+    await expect(s.review('run-old')).rejects.toMatchObject({ code: 'refused' });
+    await expect(s.review('run-9')).rejects.toThrow(/not one of yours/);
+  });
+
   it('waits longer after each dropped link, up to a minute', () => {
     expect([1, 2, 3, 7, 30].map(backoffMs)).toEqual([2000, 4000, 8000, 60000, 60000]);
     vi.useFakeTimers();

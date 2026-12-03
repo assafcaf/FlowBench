@@ -14,7 +14,7 @@
 import { z } from 'zod';
 import { Person } from './gateway-api.js';
 
-export const ASSISTANT_CONTRACT = 'assistant-api/1.0';
+export const ASSISTANT_CONTRACT = 'assistant-api/1.2';
 export const ASSISTANT_SERVICE = 'assistant-api';
 
 /** The header the Gateway names the acting person in. The Assistant trusts it only with the service token. */
@@ -113,11 +113,21 @@ export type Attachment = z.infer<typeof Attachment>;
 export const AttachmentNote = z.strictObject({ name: fileName, kind: z.enum(['text', 'image', 'file']), chars: z.number().int().nonnegative() });
 export type AttachmentNote = z.infer<typeof AttachmentNote>;
 
+/** 1.1: whether a turn may change what the profile's gated tool server changes. */
+export const TurnMode = z.enum(['ask', 'edit']);
+export type TurnMode = z.infer<typeof TurnMode>;
+
 /** `POST /v1/conversations/<id>/turns`: the person's message, which starts a turn. */
 export const SendMessage = z
   .strictObject({
     text: z.string().trim().min(1).max(ASSISTANT_LIMITS.messageChars),
     attachments: z.array(Attachment).max(ASSISTANT_LIMITS.attachments).default([]),
+    /**
+     * 1.1: whether this turn may change what the profile's gated tool server changes (`edit`), or
+     * only read it (`ask`, the default). In `ask`, a change the agent wants is asked of the person
+     * first (a question of kind `edit-mode`); their yes turns the rest of the turn into `edit`.
+     */
+    mode: TurnMode.default('ask'),
   })
   .refine((m) => m.attachments.reduce((n, a) => n + (a.kind === 'text' ? a.text.length : a.data.length), 0) <= ASSISTANT_LIMITS.attachmentsChars, {
     error: `the attachments together are larger than ${String(ASSISTANT_LIMITS.attachmentsChars)} characters`,
@@ -135,10 +145,26 @@ export const QuestionAnswer = z.strictObject({ question: QuestionId, option: z.s
 export type QuestionAnswer = z.infer<typeof QuestionAnswer>;
 
 /** A profile as a client may list it (`GET /v1/profiles`): its name and what it is for. Never its configuration. */
-export const ProfileView = z.strictObject({ name: ProfileName, description: z.string().min(1).max(500) });
+export const ProfileView = z.strictObject({
+  name: ProfileName,
+  description: z.string().min(1).max(500),
+  /** 1.1: the folders its agent reads without asking, and whether it asks before reading anywhere else (absent: it reads nothing on disk but what a conversation was sent). */
+  reads: z.strictObject({ folders: z.array(z.string().min(1).max(4096)).max(100), asks: z.boolean() }).optional(),
+  /** 1.1: whether its turns can be `ask` or `edit` (it has a gated tool server). */
+  modes: z.boolean().optional(),
+});
 export type ProfileView = z.infer<typeof ProfileView>;
 export const ProfileList = z.strictObject({ profiles: z.array(ProfileView).max(100) });
 export type ProfileList = z.infer<typeof ProfileList>;
+
+/** 1.1 `GET /v1/read-grants`, `DELETE /v1/read-grants?folder=`: the folders a person told the Assistant it may always read. */
+export const ReadGrants = z.strictObject({ folders: z.array(z.string().min(1).max(4096)).max(1000) });
+export type ReadGrants = z.infer<typeof ReadGrants>;
+export const ForgetReadGrant = z.strictObject({ folder: z.string().min(1).max(4096) });
+
+/** 1.1: what a question is about: a permission the agent asked (`permission`), a read outside the open folders (`read`), or a change while the turn may only read (`edit-mode`). */
+export const QuestionKind = z.enum(['permission', 'read', 'edit-mode']);
+export type QuestionKind = z.infer<typeof QuestionKind>;
 
 /* ─────────── events ─────────── */
 
@@ -161,7 +187,9 @@ const head = { seq: z.number().int().positive(), at: iso, conversation: Conversa
 /** One event of a conversation, as stored and as it travels. */
 export const AssistantEvent = z.discriminatedUnion('type', [
   /** The person's message, which started the turn. */
-  z.strictObject({ ...head, type: z.literal('turn.started'), by: Person, text: z.string().min(1).max(ASSISTANT_LIMITS.messageChars), attachments: z.array(AttachmentNote).max(ASSISTANT_LIMITS.attachments) }),
+  z.strictObject({ ...head, type: z.literal('turn.started'), by: Person, text: z.string().min(1).max(ASSISTANT_LIMITS.messageChars), attachments: z.array(AttachmentNote).max(ASSISTANT_LIMITS.attachments), mode: TurnMode.optional() }),
+  /** 1.1: the person opened edit mode during the turn (their yes to an `edit-mode` question). */
+  z.strictObject({ ...head, type: z.literal('mode'), mode: TurnMode }),
   /** The agent session the turn runs in; `resumed`: the conversation's earlier session went on. */
   z.strictObject({ ...head, type: z.literal('session'), session: short, resumed: z.boolean() }),
   /** What the agent said (`thought`: its reasoning, when its harness streams it); `parent`: a subagent's call. */
@@ -169,14 +197,39 @@ export const AssistantEvent = z.discriminatedUnion('type', [
   /** The agent's plan, whole, each time it changes. */
   z.strictObject({ ...head, type: z.literal('plan'), entries: z.array(z.strictObject({ text: short, state: z.enum(['pending', 'running', 'done']) })).max(200) }),
   /** A tool call, when it starts and when it ends (`call` names it across both). */
-  z.strictObject({ ...head, type: z.literal('tool'), call: short, title: short, kind: short.optional(), status: z.enum(['running', 'completed', 'failed']), parent: short.optional(), error: short.optional() }),
+  z.strictObject({
+    ...head,
+    type: z.literal('tool'),
+    call: short,
+    title: short,
+    kind: short.optional(),
+    status: z.enum(['running', 'completed', 'failed']),
+    parent: short.optional(),
+    error: short.optional(),
+    /** 1.1: the profile's tool server and the tool, when the call is one of theirs. */
+    server: short.optional(),
+    tool: short.optional(),
+    /** 1.1: what the tool answered (its text, at most 2000 characters, its start kept), when it ended. */
+    result: short.optional(),
+  }),
   /** The agent asks the person before it acts. */
-  z.strictObject({ ...head, type: z.literal('question'), question: QuestionId, title: short, detail: short.optional(), options: z.array(z.strictObject({ id: z.string().min(1).max(ASSISTANT_LIMITS.idChars), label: short, kind: short.optional() })).min(1).max(20) }),
+  z.strictObject({
+    ...head,
+    type: z.literal('question'),
+    question: QuestionId,
+    title: short,
+    detail: short.optional(),
+    options: z.array(z.strictObject({ id: z.string().min(1).max(ASSISTANT_LIMITS.idChars), label: short, kind: short.optional() })).min(1).max(20),
+    /** 1.1: what it is about (absent: `permission`); `folder`: what "always" opens, for a read. */
+    kind: QuestionKind.optional(),
+    folder: z.string().min(1).max(4096).optional(),
+  }),
   /** The question closed: the option chosen, or none. */
   z.strictObject({ ...head, type: z.literal('answered'), question: QuestionId, option: z.string().min(1).max(ASSISTANT_LIMITS.idChars).nullable(), by: AnsweredBy }),
   /** A note from the service or the agent (a session that could not go on, a bound reached). */
   z.strictObject({ ...head, type: z.literal('notice'), text: short }),
-  z.strictObject({ ...head, type: z.literal('turn.ended'), outcome: TurnOutcome, stopReason: short.optional(), error: short.optional(), tokens: Tokens.optional(), model: short.optional() }),
+  /** 1.2: `agent`, the agent's own name for itself (ACP `agentInfo`), when it gave one. */
+  z.strictObject({ ...head, type: z.literal('turn.ended'), outcome: TurnOutcome, stopReason: short.optional(), error: short.optional(), tokens: Tokens.optional(), model: short.optional(), agent: short.optional() }),
 ]);
 export type AssistantEvent = z.infer<typeof AssistantEvent>;
 export type AssistantEventType = AssistantEvent['type'];

@@ -129,6 +129,38 @@ describe('the draft', () => {
     await P.flushRegistry();
     expect((await other.getProject('q1')).draftChanged).toBe(false);
   });
+
+  it("shows the assistant's changes to the Registry draft as one undo step, and never saves them back", async () => {
+    const st = editor().getState();
+    // Locked: nothing to show the change in.
+    expect(await P.showAssistantDraft('t0')).toBe(false);
+    st.startDraft();
+    const base = editor().getState().doc;
+    // The assistant's tools write the draft as the person (here: another client of the Registry).
+    const agentWrites = async (description: string) => {
+      const now = await other.getDraft('q1');
+      await other.saveDraft('q1', now.revision, { ...(now.doc as unknown as WorkflowFile), harness: { ...(now.doc as unknown as WorkflowFile).harness, description } });
+    };
+    await agentWrites('agent one');
+    expect(await P.showAssistantDraft('t1')).toBe(true);
+    await agentWrites('agent two');
+    expect(await P.showAssistantDraft('t1')).toBe(true);
+    // Nothing new: nothing shown.
+    expect(await P.showAssistantDraft('t1')).toBe(false);
+    expect(describe_(editor().getState().doc)).toBe('agent two');
+    expect(editor().getState().past).toEqual([base]);
+    const writes = r.sent.length;
+    await P.flushRegistry();
+    expect(r.sent.slice(writes).filter((x) => x.type === 'draft.save')).toEqual([]);
+    // One Undo takes the turn back; that is the person's change, saved from the revision read.
+    editor().getState().undo();
+    expect(editor().getState().doc).toBe(base);
+    await P.flushRegistry();
+    expect(describe_((await other.getDraft('q1')).doc as unknown as WorkflowFile)).toBe('v2');
+    expect(toast()).not.toMatch(/changed somewhere else/);
+    editor().getState().discardDraft();
+    await P.flushRegistry();
+  });
 });
 
 describe('projects', () => {

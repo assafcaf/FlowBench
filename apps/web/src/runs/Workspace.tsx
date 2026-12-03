@@ -1,6 +1,6 @@
 /**
  * The run as a workspace (docs/runs-workspace.md): the band with the run's own graph, then three
- * columns. Left: every step of the level in order, of any kind, with the agents at work under it
+ * columns. Left: the steps that ran or run, in order, of any kind, with the agents at work under it
  * at any depth. Middle: the selection itself (an agent's conversation, a script's output, a
  * gate's question). Right: the selected step's status (what it produces, its checks, who works
  * there, its time, what comes next). One message box under the middle names who gets it.
@@ -41,12 +41,12 @@ import {
   laneTree,
   nameOf,
   levelWords,
+  listedSteps,
   nextOf,
   placeOf,
   scopeAt,
   settlePath,
   stepOfLane,
-  stepsInOrder,
   workWords,
   type LaneNode,
   type Level,
@@ -71,6 +71,8 @@ export interface WorkspaceProps {
   onTalk?: (o: { tid?: string; item?: NeedsItem }) => void;
   /** A request linked from the Inbox: its step is selected first. */
   item?: string | undefined;
+  /** A step of the run's own workflow picked elsewhere (the Review's Show): selected first. */
+  show?: string | undefined;
 }
 
 const isOpen = (i: NeedsItem) => !i.answered && !i.expired;
@@ -80,7 +82,7 @@ export function Workspace(p: WorkspaceProps) {
   const { doc, root, run, now } = p;
   // Until you move, the page follows the work down into the nested workflow at work.
   // A request linked from the Inbox: the page opens where it is answered, a copy's own too.
-  const [linked] = useState(() => (p.item ? placeOf(doc, root, run, p.item) : undefined));
+  const [linked] = useState((): { path: Level[]; step: Slug; lane?: string } | undefined => (p.item ? placeOf(doc, root, run, p.item) : p.show !== undefined ? { path: [], step: p.show } : undefined));
   const [chosen, setPath] = useState<Level[] | undefined>(() => (linked?.path.length ? linked.path : undefined));
   const auto = useMemo(() => (chosen ? undefined : activePath(doc, root, run)), [chosen, doc, root, run]);
   const path = chosen ?? auto ?? [];
@@ -132,7 +134,7 @@ export function Workspace(p: WorkspaceProps) {
   };
   return (
     <div className="fb-rws">
-      <RunBand scope={scope} selected={stepId} onPick={(id) => pickAt(scope.path, id)} onPath={up} />
+      <RunBand doc={doc} scope={scope} selected={stepId} onPick={(id) => pickAt(scope.path, id)} onPath={up} />
       <div className="fb-rcols">
         <StepTree doc={doc} root={root} run={run} scope={scope} sel={sel} onPick={pickAt} onSel={setPicked} onOpen={open} talks={p.talks} onAsk={ask} engine={engineOf(run)} />
         <Middle {...p} onTalk={ask} scope={scope} sel={sel} step={step} onLane={pickLane} onSel={setPicked} onAsk={ask} onPlace={openPlace} />
@@ -241,7 +243,7 @@ function StepTree(t: TreeProps) {
     const here = sameLevel(lv, scope.path);
     return (
       <ol className="x-steps" style={{ ['--lv' as string]: depth }}>
-        {stepsInOrder(s).map((x) => {
+        {listedSteps(s, here ? stepId : undefined).map((x) => {
           const b = s.states.get(x.id);
           const state = b?.state ?? 'idle';
           const on = here && stepId === x.id && !laneId;
@@ -1058,7 +1060,7 @@ function RunStatus({ run, now }: { run: RunView; now: number }) {
   return (
     <aside className="fb-rstat" aria-label="The run's status">
       <p className="x-kind">Run</p>
-      <h2 className="x-name">{run.title ?? run.workflow}</h2>
+      <h2 className="x-ask" title={run.title ?? run.workflow}>{run.title ?? run.workflow}</h2>
       <p className="x-quiet">
         {`Started ${clock(run.startedAt, now)} · ${between(run.startedAt, runEnd(run), now)}`}
         {run.tokens ? <span title={tokensTitle(run.tokens, run.costUsd, true)}>{` · ${tokensWord(run.tokens)}`}</span> : null}

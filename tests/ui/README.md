@@ -27,6 +27,7 @@ for `tests/e2e`. Without it the suite skips and says why.
 | `nested.test.ts` | ui/nested-polish | A nested workflow inside a nested workflow, in parallel copies, with its own check loop (S34). |
 | `editor.test.ts` | built on screen | New workflow → an agent and a gate put on wires with the + → Save version → Run → Reject → Approve. |
 | `stop-resume.test.ts` | mini | Live context while an agent works (S20); Stop cancels over ACP and nothing reads as running (S05, S35); Resume redoes the step. |
+| `review.test.ts` | mini | A run whose gate sent the writer back twice: Review says it ran as written, notes the loop with its last feedback, lists the steps; Show opens the step; Talk it through gets the Assistant's own agent's answer (it alone got the review). Services stack only. |
 | `stress.test.ts` | copies | 3 people start 2 runs each at once on 3 repositories (S08, S11): every run keeps its limit, uses the same tokens, and finishes. |
 
 ## How it is built

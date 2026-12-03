@@ -9,7 +9,7 @@ import { Badge } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { chatStore } from '../claude/chat';
-import { claudeStatus, forgetReadDir } from '../claude/client';
+import { assistantStatus, forgetReadDir } from '../claude/client';
 import { cacheModels, cachedModels, loadAgents, saveConfig, testAgent, type AgentId, type AgentStatus, type ModelChoice, type PanelConfig, type TestResult } from '../claude/agents';
 
 type Load = { state: 'loading' } | { state: 'off' } | { state: 'ready'; agents: AgentStatus[]; saved: PanelConfig };
@@ -113,7 +113,7 @@ export function AgentSettings() {
   const [allowed, setAllowed] = useState<string[]>([]);
 
   useEffect(() => {
-    void claudeStatus().then((s) => setAllowed(s.allowedDirs ?? []));
+    void assistantStatus().then((s) => setAllowed(s.allowedDirs));
   }, []);
   useEffect(() => {
     loadAgents()
@@ -154,8 +154,8 @@ export function AgentSettings() {
       setLoad({ ...load, saved });
       setDraft(saved);
       setNote('Saved. The next message uses it.');
-      const s = await claudeStatus();
-      chatStore().getState().setAvailable(s.available, s.readDirs, s.agentName ? `${s.agentName}${s.model ? ` · ${s.model}` : ''}` : undefined);
+      const s = await assistantStatus();
+      chatStore().getState().setAvailable(s.available, s.readDirs);
     } catch (e) {
       setNote(`Not saved: ${(e as Error).message}`);
     }

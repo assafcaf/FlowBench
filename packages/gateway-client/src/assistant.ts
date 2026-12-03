@@ -1,5 +1,5 @@
 /**
- * A person's client of the Assistant (`assistant-api/1.0`, docs/assistant-spec.md), reached through
+ * A person's client of the Assistant (`assistant-api/1.2`, docs/assistant-spec.md), reached through
  * the Gateway under `/v1/assistant` (ADR-0027): the web app through its door, the CLI and MCP with
  * their own session. Every answer is proven against the contract before it is used (R4).
  *
@@ -7,6 +7,7 @@
  * service's configuration. The client carries the request and proves the answer.
  */
 import {
+  ASSISTANT_CONTRACT,
   AssistantDelta,
   AssistantEvent,
   AssistantEventPage,
@@ -17,6 +18,7 @@ import {
   GATEWAY_CONTRACT,
   IDEMPOTENCY_HEADER,
   ProfileList,
+  ReadGrants,
   ServiceErrorSchema,
   TurnAnswer,
   check,
@@ -53,6 +55,16 @@ export class AssistantClient {
     return this.call('GET', '/profiles', ProfileList);
   }
 
+  /** 1.1: the folders the person told the Assistant it may always read. */
+  readGrants(): Promise<Result<ReadGrants>> {
+    return this.call('GET', '/read-grants', ReadGrants);
+  }
+
+  /** 1.1: ask again before reading `folder`; answers the folders left. */
+  forgetReadGrant(key: string, folder: string): Promise<Result<ReadGrants>> {
+    return this.call('DELETE', `/read-grants?${new URLSearchParams({ folder }).toString()}`, ReadGrants, undefined, key);
+  }
+
   /** The person's conversations, newest change first. */
   conversations(q: Partial<ConversationPageQuery> = {}): Promise<Result<ConversationPage>> {
     const s = new URLSearchParams();
@@ -74,7 +86,7 @@ export class AssistantClient {
     return this.call('DELETE', `/conversations/${encodeURIComponent(id)}`, Removed, undefined, key);
   }
 
-  /** The person's message: it starts a turn. */
+  /** The person's message: it starts a turn (`mode`: `ask`, the default, or `edit`). */
   send(key: string, id: string, m: SendMessageInput): Promise<Result<TurnAnswer>> {
     return this.call('POST', `/conversations/${encodeURIComponent(id)}/turns`, TurnAnswer, m, key);
   }
@@ -202,6 +214,6 @@ export class AssistantClient {
   }
 
   private broken(what: string): { ok: false; error: ServiceError } {
-    return fail('unavailable', `The Assistant at ${this.o.url} broke assistant-api/1.0: ${what}.`);
+    return fail('unavailable', `The Assistant at ${this.o.url} broke ${ASSISTANT_CONTRACT}: ${what}.`);
   }
 }

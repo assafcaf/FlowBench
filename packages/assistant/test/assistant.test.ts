@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { AssistantStore } from '../src/store.js';
 import { PROFILES, must, reported, world, type World } from './support.js';
 
-const msg = (text: string) => ({ text, attachments: [] });
+const msg = (text: string, mode: 'ask' | 'edit' = 'ask') => ({ text, attachments: [], mode });
 
 function convo(w: World, person = 'assaf', profile = 'editor', ref: string | null = 'p1'): string {
   return must(w.assistant.create(person, `k-new-${person}-${profile}-${ref ?? 'none'}`, { profile, ...(ref !== null ? { ref } : {}) })).id;
@@ -112,9 +112,9 @@ describe('a turn (AS4–AS8)', () => {
     expect(t.call.servers).toEqual([{ type: 'stdio', name: 'workflow', command: 'wf-tools', args: ['--project', 'p1'], env: { GRANT: '/data/grants/t-id2', WHO: 'assaf' } }]);
     expect(w.files.grants.get('t-id2')).toBe('grant-123');
     t.report({ kind: 'session', session: 's-1', resumed: false });
-    t.finish({ stopReason: 'end_turn', tokens: { input: 10, output: 5 }, model: 'small' });
+    t.finish({ stopReason: 'end_turn', tokens: { input: 10, output: 5 }, model: 'small', agent: 'Claude Code' });
     const end = await w.hub.when('turn.ended');
-    expect(end).toMatchObject({ outcome: 'done', stopReason: 'end_turn', tokens: { input: 10, output: 5 }, model: 'small' });
+    expect(end).toMatchObject({ outcome: 'done', stopReason: 'end_turn', tokens: { input: 10, output: 5 }, model: 'small', agent: 'Claude Code' });
     // the grant lived only as long as the turn
     expect(w.files.grants.size).toBe(0);
     expect(must(w.assistant.get('assaf', id))).toMatchObject({ state: 'idle', last: 3 });
@@ -198,13 +198,13 @@ describe('a turn (AS4–AS8)', () => {
     const store = new AssistantStore(':memory:');
     const before = world({ store });
     const old = convo(before, 'assaf', 'ask', null);
-    const after = world({ store, profiles: { editor: PROFILES['editor'] ?? { description: 'x', via: 'prompt', servers: [], needsRef: false } } });
+    const after = world({ store, profiles: { editor: PROFILES['editor'] ?? { description: 'x', via: 'prompt', servers: [], needsRef: false, allow: [] } } });
     must(after.assistant.send('assaf', 's1', old, msg('hi')));
     expect(await after.hub.when('turn.ended')).toMatchObject({ outcome: 'failed', error: 'This conversation\'s profile "ask" is no longer configured on this Assistant.' });
   });
 
   it('fails naming the param when a tool server needs what the conversation lacks', async () => {
-    const w = world({ profiles: { editor: { description: 'e', via: 'prompt', servers: ['workflow'], needsRef: false } } });
+    const w = world({ profiles: { editor: { description: 'e', via: 'prompt', servers: ['workflow'], needsRef: false, allow: [] } } });
     const id = must(w.assistant.create('assaf', 'k', { profile: 'editor' })).id;
     must(w.assistant.send('assaf', 's1', id, msg('hi'), 'grant'));
     expect(await w.hub.when('turn.ended')).toMatchObject({ outcome: 'failed', error: 'The tool server "workflow" needs {param:ref}, and this conversation has no ref.' });
@@ -225,7 +225,7 @@ describe('questions (AS9)', () => {
     const id = convo(w);
     must(w.assistant.send('assaf', 's1', id, msg('hi'), 'grant'));
     const t = await w.runner.next();
-    const answer = t.ask({ title: 'Run ls?', detail: 'ls -la', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Deny' }] });
+    const answer = t.ask({ title: 'Run ls?', detail: 'ls -la', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Deny' }], paths: [] });
     const q = await w.hub.when('question');
     expect(q).toMatchObject({ question: `${t.call.turn}-q1`, title: 'Run ls?', detail: 'ls -la', options: [{ id: 'allow', label: 'Allow', kind: 'allow_once' }, { id: 'deny', label: 'Deny' }] });
     expect(w.assistant.answer('assaf', 'a0', id, { question: `${t.call.turn}-q1`, option: 'maybe' })).toMatchObject({ ok: false, error: { code: 'invalid' } });
@@ -244,12 +244,12 @@ describe('questions (AS9)', () => {
     const id = convo(w);
     must(w.assistant.send('assaf', 's1', id, msg('hi'), 'grant'));
     const t = await w.runner.next();
-    const a1 = t.ask({ title: 'One?', options: [{ id: 'y', label: 'Yes' }] });
+    const a1 = t.ask({ title: 'One?', options: [{ id: 'y', label: 'Yes' }], paths: [] });
     await w.hub.when('question');
     expect(w.timers.fire(1_800_000)).toBe(1);
     expect(await a1).toBeNull();
-    const a2 = t.ask({ title: 'Two?', options: [{ id: 'y', label: 'Yes' }] });
-    const a3 = t.ask({ title: 'Three?', options: [{ id: 'y', label: 'Yes' }] });
+    const a2 = t.ask({ title: 'Two?', options: [{ id: 'y', label: 'Yes' }], paths: [] });
+    const a3 = t.ask({ title: 'Three?', options: [{ id: 'y', label: 'Yes' }], paths: [] });
     t.finish();
     expect(await a2).toBeNull();
     expect(await a3).toBeNull();
@@ -259,14 +259,14 @@ describe('questions (AS9)', () => {
 
     must(w.assistant.send('assaf', 's2', id, msg('again'), 'grant'));
     const t2 = await w.runner.next();
-    const a4 = t2.ask({ title: 'Four?', options: [{ id: 'y', label: 'Yes' }] });
+    const a4 = t2.ask({ title: 'Four?', options: [{ id: 'y', label: 'Yes' }], paths: [] });
     await w.hub.when('question', t2.call.turn);
     must(w.assistant.stop('assaf', 'st', id));
     expect(await a4).toBeNull();
     expect(await w.hub.when('turn.ended', t2.call.turn)).toMatchObject({ outcome: 'stopped' });
     expect(w.store.events(id, 0, 100).filter((e) => e.type === 'answered' && e.turn === t2.call.turn)).toMatchObject([{ by: 'stop' }]);
     // a question asked after the stop is not asked
-    expect(await t2.ask({ title: 'Late?', options: [{ id: 'y', label: 'Yes' }] })).toBeNull();
+    expect(await t2.ask({ title: 'Late?', options: [{ id: 'y', label: 'Yes' }], paths: [] })).toBeNull();
   });
 });
 
@@ -322,7 +322,7 @@ describe('restart and shutdown (AS11)', () => {
     must(w.assistant.send('assaf', 's1', id, msg('hi'), 'grant'));
     const t = await w.runner.next();
     t.report({ kind: 'session', session: 's-9', resumed: false });
-    void t.ask({ title: 'Allow?', options: [{ id: 'y', label: 'Yes' }] });
+    void t.ask({ title: 'Allow?', options: [{ id: 'y', label: 'Yes' }], paths: [] });
     await w.hub.when('question');
     // the process stops here; a new one opens the same store
     const w2 = world({ store });

@@ -9,9 +9,11 @@
     ".": "./src/index.ts"
   },
   "files": [
-    "src"
+    "src",
+    "profiles"
   ],
   "scripts": {
+    "start": "node --import tsx src/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "coverage": "vitest run --coverage"
@@ -28,7 +30,8 @@
     "@flowbench/gateway-client": "0.1.0",
     "@flowbench/kit": "0.7.0",
     "@flowbench/library": "0.1.0",
-    "@flowbench/registry": "0.1.0"
+    "@flowbench/registry": "0.1.0",
+    "@flowbench/service-node": "0.1.0"
   },
   "engines": {
     "node": ">=24.11.0"

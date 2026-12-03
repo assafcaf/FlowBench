@@ -53,13 +53,17 @@ describe('the database file', () => {
     b.store.close();
   });
 
-  it('refuses a database of another schema, or of another service (REG35, G9)', () => {
+  // one claim each: every test here writes real database files with full fsync, so each stays small
+  it('refuses a database of another schema (REG35, G9)', () => {
     const path = file();
     new SqliteRegistryStore(path).close();
     const db = raw(path);
     db.prepare(`UPDATE meta SET v = '2' WHERE k = 'schema'`).run();
     db.close();
     expect(() => new SqliteRegistryStore(path)).toThrow(`has schema 2; this Registry reads schema ${SCHEMA_VERSION}`);
+  });
+
+  it('refuses a database of another service (REG35, G9)', () => {
     const other = file();
     new SqliteRegistryStore(other).close();
     const db4 = raw(other);

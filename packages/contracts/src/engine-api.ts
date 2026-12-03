@@ -129,6 +129,20 @@ export const RunFilesAnswer = z.discriminatedUnion('kind', [
 ]);
 export type RunFilesAnswer = z.infer<typeof RunFilesAnswer>;
 
+/**
+ * Delete an ended run (ES26, 1.1): `branches=true` also deletes its branches in the clone (the run
+ * branch and each attempt's), which hold its work; without it they are kept.
+ */
+export const RunDeleteQuery = z.strictObject({ branches: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') });
+export type RunDeleteQuery = z.infer<typeof RunDeleteQuery>;
+
+/** What a delete removed: the log's lines, whether the run had a folder, and the branches deleted. A run already gone removes nothing. */
+export const RunDeleted = z.strictObject({
+  runId: RunId,
+  removed: z.strictObject({ lines: z.number().int().nonnegative(), files: z.boolean(), branches: z.array(z.string().min(1)) }),
+});
+export type RunDeleted = z.infer<typeof RunDeleted>;
+
 /** A stream's resume point: `Last-Event-ID` (the last seq the client has) or `?after=`. */
 export const StreamFrom = z.coerce.number().int().nonnegative();
 

@@ -130,6 +130,7 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 | P15 | The process runs its TypeScript through `tsx` (`npm start`) until a build step exists. | Node strips types itself, but not the `.js` import paths the packages use; one runtime for development and the process keeps them the same. | Proposed |
 | P16 | Log lines are JSON on stderr: time, level, what, and an error's message (never its stack, which may hold a value). The only stdout line is `listening`, with the URL and the instance. | A supervisor or a log shipper reads them as they are; the URL is how a launcher finds a port 0 engine. | Proposed |
 | P17 | A run file is shown only whole, when it is at most **256 KiB** of UTF-8 text; a path is at most 1,024 characters. A larger file, or one not UTF-8, is refused with its size. | The run page shows reports, lists and notes, all far smaller; showing the start of a larger file as if it were all of it would mislead. | Proposed |
+| P18 | Deleting a run keeps its branches unless the person asks: they hold the run's work, which may not be merged anywhere else. The Gateway keeps a deleted run's record (id, owner, key, when) for good, so a start key is never reused for the same run. | A branch deleted by mistake is work lost; a record of a few hundred bytes per run is not. | Proposed |
 
 ## The agent runner (`packages/agent-acp`)
 

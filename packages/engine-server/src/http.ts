@@ -15,7 +15,7 @@ import {
   HTTP_STATUS,
   Hello,
   RunId,
-  RunFilesQuery,
+  RunDeleteQuery, RunFilesQuery,
   RunLookup,
   RunPageQuery,
   StreamFrom,
@@ -116,6 +116,18 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     const l = check(RunLookup, body.json);
     if (!l.ok) return error(res, l.error);
     return send(res, 200, { runs: await o.host.lookup(l.value.runs) });
+  }
+
+  const one = /^\/v1\/runs\/(?<id>[^/]+)$/.exec(path)?.groups?.['id'];
+  if (one !== undefined && one !== 'lookup') {
+    // ES26: delete an ended run, by its id; asked again, it removes nothing more
+    if (method !== 'DELETE') return wrongMethod(res, 'DELETE');
+    const run = check(RunId, decodeURIComponent(one));
+    if (!run.ok) return error(res, run.error);
+    const q = check(RunDeleteQuery, query(url));
+    if (!q.ok) return error(res, q.error);
+    const r = await o.host.remove(run.value, q.value.branches);
+    return r.ok ? send(res, 200, r.value) : error(res, r.error);
   }
 
   const m = /^\/v1\/runs\/(?<id>[^/]+)\/(?<what>events|stream|files)$/.exec(path);

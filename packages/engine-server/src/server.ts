@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { fail, ok, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
 import { urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
-import { SqliteLogStore, makeRunPlace, nodeWorkers, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
+import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
 import type { EngineConfig } from './config.js';
 import { CallSecrets, guarded } from './guard.js';
@@ -93,6 +93,10 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     report: d.report,
     onEvents: (id, evs) => {
       hub.publish(id, evs);
+    },
+    clear: (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : cfg.repos[repo], runDir(runId), branches),
+    onDeleted: (runId) => {
+      hub.end(runId);
     },
     admit: (start) => (cfg.repos[start.place.repo] === undefined ? fail('refused', `This engine has no clone of the repository "${start.place.repo}". Add it to FLOWBENCH_ENGINE_REPOS, then start the run again.`) : ok(undefined)),
   });

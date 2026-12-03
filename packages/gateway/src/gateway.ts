@@ -20,6 +20,7 @@ import {
   type RunFilesQuery,
   type Result,
   type RunCommand,
+  type RunDeleted,
   type SessionAnswer,
   type StartRequest,
 } from '@flowbench/contracts';
@@ -130,6 +131,8 @@ export class Gateway {
     const scoped = scope(by.person, key);
     const rec = this.d.store.claim(scoped, { run: this.d.runId(), person: by.person, fingerprint: fp, project: req.project, version: req.version, createdAt: this.d.now() });
     if (rec.fingerprint !== fp) return reused(key);
+    // a key whose run was deleted never starts it again (ES26)
+    if (rec.deletedAt !== undefined) return fail('conflict', `The idempotency key "${key}" started run ${rec.run}, which you deleted. Use a new key to start a new run.`);
     const p = plan.value;
     return this.d.engine.command({
       id: this.d.requestId(),
@@ -177,6 +180,21 @@ export class Gateway {
     return this.d.engine.files(runId, q);
   }
 
+  /**
+   * Delete one of the person's runs once it has ended (GW11, ES26): the engine removes its folder,
+   * its branches when `branches`, then its log; the Gateway then keeps only that it was deleted.
+   * A run the engine has no log of (a start that never landed) is deleted here alone. Asked again,
+   * it is a run the person no longer has.
+   */
+  async remove(person: string, runId: string, branches: boolean): Promise<Result<RunDeleted>> {
+    const r = this.own(person, runId);
+    if (!r.ok) return r;
+    const gone = await this.d.engine.remove(runId, branches);
+    if (!gone.ok) return gone;
+    this.d.store.markDeleted(runId, this.d.now());
+    return gone;
+  }
+
   /** The run's event stream from `after` (GW7), for its owner. */
   async stream(person: string, runId: string, after: number, signal: AbortSignal): Promise<Result<Response>> {
     const r = this.own(person, runId);
@@ -209,7 +227,7 @@ export class Gateway {
   /** The run, when it is the person's; another's run and no run answer alike (GW4: nothing to learn by asking). */
   private own(person: string, runId: string): Result<RunRecord> {
     const r = this.d.store.run(runId);
-    return r?.person === person ? ok(r) : fail('not_found', `You have no run ${runId}.`);
+    return r?.person === person && r.deletedAt === undefined ? ok(r) : fail('not_found', `You have no run ${runId}.`);
   }
 }
 

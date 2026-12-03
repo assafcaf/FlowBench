@@ -7,7 +7,7 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type Result, type RunSummary } from '@flowbench/contracts';
+import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type Result, type RunDeleted, type RunSummary } from '@flowbench/contracts';
 import { EngineFault, Run, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
@@ -37,6 +37,10 @@ export interface HostOptions {
   onEvents?: (runId: string, events: readonly EngineEvent[]) => void;
   /** Whether this engine can run a start as asked (its repository is one it knows): a refusal names why. */
   admit: (start: z.infer<typeof StartBody>) => Result<undefined>;
+  /** Remove a run's own folder and, when named, its branches (ES26); throws a named error when it cannot. */
+  clear: (runId: string, repo: string | undefined, branches: readonly string[]) => Promise<{ files: boolean; branches: string[] }>;
+  /** A run was deleted: its streams end. */
+  onDeleted?: (runId: string) => void;
 }
 
 /** A run that could not be opened again: left closed, named on /readyz (ES15). */
@@ -249,6 +253,56 @@ export class RunHost {
     run.close();
     if (this.runs.get(id) === run) this.runs.delete(id);
     await this.o.store.release(id);
+  }
+
+  /* ─────────── delete (ES26) ─────────── */
+
+  /**
+   * Delete a run that has ended or faulted: its folder, its branches when `withBranches` (the run
+   * branch and each attempt's, read from its own log, never guessed from names), then its log.
+   * The folder goes first, so a delete cut short is asked again and finishes. A run not ended is
+   * refused; a run with no log removes what is left of its folder and nothing else.
+   */
+  async remove(runId: string, withBranches: boolean): Promise<Result<RunDeleted>> {
+    if (this.shuttingDown()) return fail('unavailable', 'The engine is shutting down. Try again when it is back.');
+    const events: EngineEvent[] = [];
+    for (const [i, line] of (await this.o.store.load(runId)).entries()) {
+      const e = checkEvent(line);
+      if (!e.ok) return fail('refused', `Run ${runId} was not deleted: line ${String(i + 1)} of its log is not a valid event (${e.error.message}).`);
+      events.push(e.value);
+    }
+    const last = events.at(-1);
+    if (last !== undefined && last.type !== 'RunEnded' && last.type !== 'RunFaulted') return fail('conflict', `Run ${runId} has not ended. Abandon it first, then delete it.`);
+    const first = events[0];
+    const place = first?.type === 'RunStarted' ? first.place : undefined;
+    const branches = new Set<string>();
+    if (withBranches && place !== undefined) {
+      branches.add(place.branch);
+      for (const e of events) {
+        if (e.type !== 'EffectDone') continue;
+        if (e.result.kind === 'worktree') branches.add(e.result.branch);
+        if (e.result.kind === 'save' && e.result.branch !== null) branches.add(e.result.branch);
+      }
+    }
+    const held = this.runs.get(runId);
+    if (held !== undefined) {
+      held.close();
+      this.runs.delete(runId);
+    }
+    this.broken.delete(runId);
+    this.openFailed.delete(runId);
+    this.reopens.delete(runId);
+    this.o.onDeleted?.(runId);
+    let cleared: { files: boolean; branches: string[] };
+    try {
+      cleared = await this.o.clear(runId, place?.repo, [...branches]);
+    } catch (e) {
+      return fail('refused', `Run ${runId} was not deleted: ${message(e)}`);
+    }
+    const gone = await this.o.store.remove(runId);
+    // a finished run takes no more lines, so it cannot have become open again
+    if ('open' in gone) throw new EngineFault(runId, `its log went on after ${last?.type ?? 'nothing'} with ${gone.open}`);
+    return ok({ runId, removed: { lines: gone.removed, files: cleared.files, branches: cleared.branches } });
   }
 
   /* ─────────── reads ─────────── */

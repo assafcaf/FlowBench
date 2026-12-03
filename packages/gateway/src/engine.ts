@@ -10,6 +10,7 @@ import {
   ENGINE_API_SERVICE,
   EventPage,
   HEALTH_PATHS,
+  RunDeleted,
   RunFilesAnswer,
   RunLookupAnswer,
   ServiceErrorSchema,
@@ -26,7 +27,7 @@ import { z } from 'zod';
 
 /** What the client sends: a method, maybe a body, headers and a stop signal. */
 interface Req {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'DELETE';
   body?: string;
   headers?: Record<string, string>;
   signal?: AbortSignal;
@@ -87,6 +88,14 @@ export class EngineClient {
     if (!r.ok) return r;
     const a = check(RunFilesAnswer, r.value);
     return a.ok ? a : this.broken('a run file', a.error.message);
+  }
+
+  /** Delete an ended run (ES26): its folder, its branches when `branches`, then its log. */
+  async remove(run: string, branches: boolean): Promise<Result<RunDeleted>> {
+    const r = await this.call(`/v1/runs/${encodeURIComponent(run)}?branches=${String(branches)}`, { method: 'DELETE' });
+    if (!r.ok) return r;
+    const a = check(RunDeleted, r.value);
+    return a.ok ? a : this.broken('a deleted run', a.error.message);
   }
 
   /** The run's event stream from seq `after`: the open response, whose body the caller passes on. */

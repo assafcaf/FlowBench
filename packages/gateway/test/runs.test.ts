@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_LIMITS } from '@flowbench/contracts';
@@ -88,6 +88,30 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       expect(await w.call(`/v1/runs/${runId}/files?path=gone.md`, { session: assaf })).toMatchObject({ status: 404 });
       expect(await w.call(`/v1/runs/${runId}/files?path=../x`, { session: assaf })).toMatchObject({ status: 400, body: { code: 'invalid' } });
       expect(await w.call(`/v1/runs/${runId}/files?path=note.md`, { session: dana })).toMatchObject({ status: 404, body: { message: `You have no run ${runId}.` } });
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('deletes an ended run of its owner only: the engine removes it, its key never starts it again (GW11)', async () => {
+    const w = await world();
+    try {
+      const assaf = await w.signIn('assaf');
+      const dana = await w.signIn('dana');
+      const key = newKey();
+      const body = startOf(w.base);
+      const runId = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key, body })).body as Started).runId;
+      await settled(w, runId);
+      expect(await w.call(`/v1/runs/${runId}`, { method: 'DELETE', session: dana })).toMatchObject({ status: 404, body: { message: `You have no run ${runId}.` } });
+      expect(await w.call(`/v1/runs/${runId}?branches=yes`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 400 });
+      expect(await w.call(`/v1/runs/${runId}?branches=true`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 200, body: { runId, removed: { files: true, branches: [expect.any(String)] } } });
+      expect(existsSync(join(w.engineData, 'runs', runId))).toBe(false);
+      // gone for the person: not in the list, not found, and its key does not start it again
+      expect(((await w.call('/v1/runs', { session: assaf })).body as { runs: unknown[] }).runs).toEqual([]);
+      expect(await w.call(`/v1/runs/${runId}`, { session: assaf })).toMatchObject({ status: 404 });
+      expect(await w.call(`/v1/runs/${runId}`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 404 });
+      expect(await w.call('/v1/runs', { method: 'POST', session: assaf, key, body })).toMatchObject({ status: 409, body: { message: expect.stringContaining('which you deleted') as string } });
+      expect((await w.call(`/v1/runs/${runId}`, { method: 'PUT', session: assaf })).status).toBe(405);
     } finally {
       await w.close();
     }

@@ -2,7 +2,7 @@ import type { CommandRequest, EffectResult, EngineEvent } from '@flowbench/contr
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { RunHost } from '../src/index.js';
+import { RunHost, type HostOptions } from '../src/index.js';
 import { TestClock, command, startBody, tmp } from './support.js';
 import { join } from 'node:path';
 
@@ -14,12 +14,14 @@ interface Opts {
   reports?: string[];
   workers?: Workers;
   admit?: boolean;
+  clear?: HostOptions['clear'];
 }
 
 function host(o: Opts): RunHost {
   return new RunHost({
     store: o.store,
     workers: () => o.workers ?? { perform: () => new Promise<never>(() => undefined) },
+    clear: o.clear ?? (() => Promise.resolve({ files: false, branches: [] })),
     clock: o.clock ?? new TestClock(),
     leaseMs: 30_000,
     report: (what) => o.reports?.push(what),

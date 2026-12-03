@@ -12,7 +12,7 @@
  * its absence, or a folder that is not there, is an error naming what failed (standard R6).
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, promises as fsp, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
@@ -62,6 +62,32 @@ export async function makeRunPlace(clone: string, dir: string, runId: string, pi
   } else throw new Error(`Could not tell whether ${clone} has a branch ${pin.branch}: ${gitSaid(had)}`);
   mkdirSync(place.files, { recursive: true });
   return place;
+}
+
+/**
+ * Remove a run's own folder (ES26): its files, its checkout and its worktrees, then the clone's
+ * record of those worktrees. `branches` are deleted from the clone only when named (the person
+ * chose to); a branch git will not delete is an error naming it and what git said, and the run's
+ * log is then kept, so the delete can be asked again. `clone` is undefined when this engine has no
+ * clone of the run's repository: the folder still goes, and a branch asked for is refused.
+ * Answers whether there was a folder and the branches deleted.
+ */
+export async function removeRunPlace(clone: string | undefined, dir: string, branches: readonly string[], git: Git = machineGit): Promise<{ files: boolean; branches: string[] }> {
+  if (clone === undefined && branches.length > 0) throw new Error(`This engine has no clone of the run's repository, so it cannot delete its branches (${branches.join(', ')}). Delete the run keeping its branches.`);
+  const files = existsSync(dir);
+  // not blocking the engine while a large checkout goes
+  await fsp.rm(dir, { recursive: true, force: true, maxRetries: 3 });
+  if (clone === undefined || !existsSync(clone)) return { files, branches: [] };
+  await gitOk(git, clone, ['worktree', 'prune'], `Could not forget the run's worktrees in ${clone}`);
+  const deleted: string[] = [];
+  for (const b of branches) {
+    const had = await git(clone, ['rev-parse', '--verify', '--quiet', `refs/heads/${b}`]);
+    if (had.code === 1) continue;
+    if (had.code !== 0) throw new Error(`Could not tell whether ${clone} has a branch ${b}: ${gitSaid(had)}`);
+    await gitOk(git, clone, ['branch', '-D', '--', b], `Could not delete the branch ${b}`);
+    deleted.push(b);
+  }
+  return { files, branches: deleted };
 }
 
 /**

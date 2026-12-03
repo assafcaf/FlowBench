@@ -1,8 +1,8 @@
 # ADR-0021: One writer per run, by fenced leases checked in the append's own transaction
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the engine service piece (P4), 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: one writer per run, checked inside the append's own transaction, so no run has two histories.
 
 ## Context
 

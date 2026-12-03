@@ -1,8 +1,8 @@
 # ADR-0020: The engine process serves plain `node:http`, holds its runs under leases, and owns one data folder
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the engine service piece (P4), 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: one process with plain node:http, no framework, clock and timers passed in; it owns one data folder (ADR-0008).
 
 ## Context
 

@@ -1,8 +1,8 @@
 # ADR-0024: The engine answers only the Gateway, which signs people in and fills who acts
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the engine service piece (P4), 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: one door for people; the engine trusts only the Gateway.
 
 ## Context
 

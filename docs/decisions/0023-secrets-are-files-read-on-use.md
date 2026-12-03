@@ -1,8 +1,8 @@
 # ADR-0023: Secrets are files the engine reads on use, and their values never reach the log
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the engine service piece (P4), 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: secret values reach only the call that needs them and never the log.
 
 ## Context
 

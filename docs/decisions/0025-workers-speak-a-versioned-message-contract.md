@@ -1,8 +1,8 @@
 # ADR-0025: Workers speak `worker/1`, a versioned message contract any channel can carry
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the engine service piece (P4), 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: a versioned contract between engine and workers, proven on both sides (ADR-0003).
 
 ## Context
 

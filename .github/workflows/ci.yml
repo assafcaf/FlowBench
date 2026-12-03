@@ -1,7 +1,10 @@
 name: ci
 
+# A PR branch runs once, through pull_request; push runs only for main (after a merge).
+# Without the filter every push to a PR branch ran the whole set twice.
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:

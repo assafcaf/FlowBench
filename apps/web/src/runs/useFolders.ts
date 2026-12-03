@@ -24,7 +24,10 @@ export function useFolders({ project, harness, folder }: { project: string; harn
   const [fixNote, setFixNote] = useState<{ path: string; text: string; error?: boolean } | undefined>();
   const stateOf = (f: RunFolder): FolderState => folderState(f, harness);
 
-  const reread = (want: string | undefined) =>
+  /** Reads the rows again. `pick` (after a fix, an add, a new repo) picks `want`; otherwise a row the
+   *  person already picked stays picked while it can still be used: a read that lands late (the
+   *  dialog's first read, twice in development) never replaces their choice. */
+  const reread = (want: string | undefined, pick = true) =>
     readFolders(project).then(
       (r) => {
         const ok = (f: RunFolder) => folderState(f, harness).ok;
@@ -33,14 +36,14 @@ export function useFolders({ project, harness, folder }: { project: string; harn
         setCanAdd(!!r.canAdd);
         setPlace((p) => p ?? r.place);
         const next = (sorted.find((f) => f.path === want && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path;
-        setPath(next);
+        setPath((cur) => (!pick && cur !== undefined && sorted.some((f) => f.path === cur && ok(f)) ? cur : next));
         // a repo just added but blocked (not a git repo yet): its row is shown, its fix next to it
         if (want && !next) document.querySelector<HTMLElement>(`[data-folder="${CSS.escape(want)}"]`)?.scrollIntoView({ block: 'nearest' });
       },
       (e: Error) => setLoadErr(e.message),
     );
   useEffect(() => {
-    void reread(folder);
+    void reread(folder, false);
     // Once, when the dialog opens.
   }, []);
 

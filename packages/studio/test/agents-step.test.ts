@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { agentOf, launcher, tomlString } from '../src/agents.js';
+import { agentOf, agentOverride, launcher, tomlString } from '../src/agents.js';
 import { stepStart } from '../src/runs/agent-turn.js';
 import { pinDefinition } from '../src/runs/protocol.js';
 import type { RunRecord } from '../src/runs/types.js';
@@ -52,5 +52,21 @@ describe("an agent step on each harness: its definition is the harness's own sys
     else expect(body).toBe(`#!/bin/sh\nexec '/opt/pi' '-a' '--append-system-prompt' '/r/it'\\''s.md' '--tools' 'read,grep' "$@"\n`);
     // the same launcher for the same agent: one file
     expect(launcher('/opt/pi', ['-a', '--append-system-prompt', "/r/it's.md", '--tools', 'read,grep'])).toBe(f);
+  });
+});
+
+describe('FLOWBENCH_AGENT_ACP', () => {
+  it('names another ACP agent for Claude\'s slot, as {command, args}', () => {
+    expect(agentOverride(undefined)).toBeNull();
+    expect(agentOverride('')).toBeNull();
+    expect(agentOverride('{"command":"/usr/bin/node","args":["mock.mjs"]}')).toEqual({ command: '/usr/bin/node', args: ['mock.mjs'] });
+    expect(agentOverride('{"command":"agent"}')).toEqual({ command: 'agent', args: [] });
+  });
+
+  it('refuses anything else loudly, never ignoring it', () => {
+    expect(() => agentOverride('node mock.mjs')).toThrow(/not JSON/);
+    expect(() => agentOverride('{"args":[]}')).toThrow(/must be/);
+    expect(() => agentOverride('{"command":"x","args":[1]}')).toThrow(/must be/);
+    expect(() => agentOverride('[]')).toThrow(/must be/);
   });
 });

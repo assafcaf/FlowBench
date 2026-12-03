@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { z } from 'zod';
 import { asError, unlessAbsent } from './fail.js';
-import { killTree, machineControl, type ProcessControl } from './process.js';
+import { KILL_GRACE_MS, killTree, machineControl, type ProcessControl } from './process.js';
 import type { Workspace } from './workspace.js';
 
 /** The most of a script's output kept for the run (its end): 1 MiB of text. */
@@ -37,15 +37,17 @@ export const EXACT_ARGS_SH = join(import.meta.dirname, 'exact-args.sh');
  * `{run}`, `"q"` or `it's` would not reach the script as given. There a bash script is started
  * through EXACT_ARGS_SH with its arguments in the environment (FLOWBENCH_ARG_1.., FLOWBENCH_ARGC),
  * which reaches bash untouched, and `MSYS=noglob` keeps the script's own path from being globbed.
- * A project's own MSYS settings are kept. Everywhere else, and for any other interpreter, the
- * command line is exact already.
+ * A project's own MSYS settings are kept. EXACT_ARGS_SH also ends the script's processes when the
+ * engine closes its input (`stopByInput`, W18), since `taskkill /T` cannot find them. Everywhere
+ * else, and for any other interpreter, the command line is exact already and the process tree is
+ * ended from outside.
  */
-export function exactCommand(command: readonly [string, ...string[]], args: readonly string[], env: Readonly<Record<string, string>>, tools: MachineTools): { argv: [string, ...string[]]; env: Record<string, string> } {
-  if (tools.platform !== 'win32' || command[0] !== tools.bash) return { argv: [...command, ...args], env: { ...env } };
+export function exactCommand(command: readonly [string, ...string[]], args: readonly string[], env: Readonly<Record<string, string>>, tools: MachineTools): { argv: [string, ...string[]]; env: Record<string, string>; stopByInput: boolean } {
+  if (tools.platform !== 'win32' || command[0] !== tools.bash) return { argv: [...command, ...args], env: { ...env }, stopByInput: false };
   const msys = env['MSYS'];
   const passed: Record<string, string> = { FLOWBENCH_ARGC: String(args.length) };
   for (const [i, a] of args.entries()) passed[`FLOWBENCH_ARG_${String(i + 1)}`] = `x${a}`; // the x keeps an empty argument from being an empty variable
-  return { argv: [tools.bash, EXACT_ARGS_SH, ...command.slice(1)], env: { ...env, ...passed, MSYS: msys === undefined || msys === '' ? 'noglob' : `${msys} noglob` } };
+  return { argv: [tools.bash, EXACT_ARGS_SH, ...command.slice(1)], env: { ...env, ...passed, MSYS: msys === undefined || msys === '' ? 'noglob' : `${msys} noglob` }, stopByInput: true };
 }
 
 /** The environment a script runs with: the passed variables of `machine`, then the project's own. */
@@ -172,6 +174,21 @@ export interface RunOptions {
   env: Readonly<Record<string, string>>;
   /** How it is ended when stopped or timed out: the machine's, unless a test stands in for it. */
   control?: ProcessControl;
+  /**
+   * The command ends itself and what it started when its input closes (EXACT_ARGS_SH, W18): then
+   * stopping it closes its input, and only if it is still running KILL_GRACE_MS later is its tree
+   * ended from outside.
+   */
+  stopByInput?: boolean;
+}
+
+/**
+ * A failure of a command's input. Closing an input the command already let go of (EPIPE; EOF on
+ * Windows) means it has ended, which is what closing it asks for; any other failure is the platform's.
+ */
+export function inputFailed(e: Error, fail: (e: Error) => void): void {
+  if ('code' in e && (e.code === 'EPIPE' || e.code === 'EOF')) return;
+  fail(e);
 }
 
 /** Run a command in `cwd`: its exit code and output (only stderr when stdout goes to `toFile`). */
@@ -179,7 +196,10 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOpt
   const ctl = o.control ?? machineControl;
   return new Promise((done, fail) => {
     const [cmd, ...args] = argv;
-    const p = spawn(cmd, args, { cwd, detached: process.platform !== 'win32', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...o.env } });
+    // input is a pipe so that closing it can stop a command that ends itself that way; any other
+    // command finds it closed at once, as it would find an empty input
+    const p = spawn(cmd, args, { cwd, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...o.env } });
+    if (o.stopByInput !== true) p.stdin.end();
     const out = new Tail(OUTPUT_LIMIT);
     let file: ReturnType<typeof createWriteStream> | undefined;
     if (o.toFile !== undefined) {
@@ -192,6 +212,25 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOpt
     const onKillError = (e: Error) => {
       failed ??= e;
     };
+    let exited = false;
+    p.on('exit', () => {
+      exited = true;
+    });
+    p.stdin.on('error', (e) => {
+      inputFailed(e, onKillError);
+    });
+    // end the command and what it started: by closing its input when it ends itself that way, with
+    // the outside end as the backstop; else from outside at once
+    const halt = () => {
+      if (o.stopByInput !== true) {
+        killTree(p.pid, onKillError, ctl);
+        return;
+      }
+      p.stdin.end();
+      ctl.later(KILL_GRACE_MS, () => {
+        if (!exited) killTree(p.pid, onKillError, ctl);
+      });
+    };
     p.stdout.on('data', (d: Buffer) => {
       if (file) file.write(d);
       else out.add(d.toString());
@@ -203,14 +242,14 @@ export function run(argv: readonly [string, ...string[]], cwd: string, o: RunOpt
       o.timeout !== undefined
         ? setTimeout(() => {
             timedOut = true;
-            killTree(p.pid, onKillError, ctl);
+            halt();
           }, o.timeout * 1000)
         : undefined;
     // a stopped command is said to be stopped in its output on every platform (Windows ends it with a code, not a signal)
     let stopped = false;
     const stop = () => {
       stopped = true;
-      killTree(p.pid, onKillError, ctl);
+      halt();
     };
     o.signal.addEventListener('abort', stop);
     // a signal that was already stopped fires no event: end the command now
@@ -264,7 +303,7 @@ export async function runScript(ws: Workspace, e: Extract<EffectInput, { kind: '
     o.env,
     o.tools,
   );
-  const r = await run(exact.argv, cwd, { signal, env: exact.env, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
+  const r = await run(exact.argv, cwd, { signal, env: exact.env, stopByInput: exact.stopByInput, ...(e.kind === 'script' && e.timeout !== undefined ? { timeout: e.timeout } : {}), ...(e.kind === 'script' && e.stdout !== undefined ? { toFile: ws.where(e.stdout) } : {}) });
   if (signal.aborted) throw new Error('Stopped.');
   if (e.kind === 'check') return { kind: 'check', passed: r.code === 0, output: r.output };
   const report = e.report !== undefined ? ws.read(e.report) : undefined;

@@ -85,7 +85,7 @@ The MCP server (packages/mcp `runs.ts`) reads and steers runs the way the web ap
 (`<app>/__flowbench/gateway`, client `mcp`), so it holds no credential and a run's page is the same
 fold. An item to answer is named `<runId>:<item>` (run ids hold no ":"). `wait_for_run` follows the
 run's own stream; without a run it looks at the list every 3 s (the Gateway has no stream of every
-run). Repositories, the catalogue and starting a run stay on the app's own routes.
+run). `find_workflow` ranks with the Library's `find.workflows` and describes each match from the Registry's `catalog.list`, both through the same door (`/v1/library`, `/v1/registry`); the studio's `/catalog` and `.flowbench/catalog.json` are gone. Repositories and starting a run stay on the app's own routes.
 
 ## 6. Retiring the old engine
 
@@ -99,7 +99,6 @@ What stays in the studio, and why:
 | `runs/launch.ts` and `/runs/launch/plan`, `/runs/launch` | The Run dialog's compile, check, dress, commit and preflight on this machine; the start goes only through `EngineStart` (the Gateway). Without it the plan's start stage says the engine service is not connected; a continue (`continues`) reads the old run through `EngineReader` (stack `engineRuns`) and plans what carries (docs/runs-update.md); a version that is not a project's published one cannot start. |
 | `/runs/stream` | Only the launch's progress (`launch` events), which the Run dialog draws live. |
 | `runs/fb.ts` (`shellFb`), `engine.ts` | The harness's preflight runs this FlowBench's `fb.sh`. |
-| `/catalog` | Find reads it until the Library service serves Find. |
 
 `flowbench run <repo> <command>` no longer walks a run in the terminal: it says to start the run from the app or with MCP `start_run`. `flowbench run <repo>` still puts `fb.sh` in place.
 

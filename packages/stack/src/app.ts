@@ -27,6 +27,7 @@ import { gatewayConfig, issueToken, startGateway, type RunningGateway } from '@f
 import { KIT } from '@flowbench/kit';
 import { openLibrary, type Catalog } from '@flowbench/library';
 import { openRegistry, type Definitions } from '@flowbench/registry';
+import { editorInstructions, editorProfile, editorServers } from './editor.js';
 import { readRepos } from './start.js';
 
 export type Env = Readonly<Record<string, string | undefined>>;
@@ -51,12 +52,12 @@ export interface RunningApp {
 const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_LIBRARY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
 /**
  * The kinds of conversation the web app opens when the configuration names none (configuration,
- * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run.
+ * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run; the
+ * `editor` profile (editor.ts) is added beside them, with the workflow tools on the project's draft.
  */
 export const DEFAULT_PROFILES = {
   'run-ask': { description: 'Questions about a run, beside it', needsRef: true },
   'run-review': { description: 'A review of a run that ended', needsRef: true },
-  editor: { description: 'The editor\'s Assistant, about a project', needsRef: true },
 } as const;
 /** How long the web dev server may take to answer; `FLOWBENCH_WEB_WAIT_MS` changes it. */
 const WEB_WAIT_MS = 120_000;
@@ -224,20 +225,29 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     });
     closers.push(() => engine.close());
 
-    // the Assistant: its own service token (shared with the Gateway) and data, the engine's agent
+    // the Assistant: its own service token (shared with the Gateway) and data, the engine's agent.
+    // The editor's tools reach the draft through the Gateway, which starts after it: its port is chosen first.
+    const gatewayPort = env['FLOWBENCH_GATEWAY_PORT'] === undefined || env['FLOWBENCH_GATEWAY_PORT'] === '0' ? await freePort() : Number(env['FLOWBENCH_GATEWAY_PORT']);
     const assistantTokenFile = join(gatewayDir, 'assistant.token');
     const assistantToken = await secretFile(assistantTokenFile, secret);
+    const assistantDir = env['FLOWBENCH_ASSISTANT_DATA_DIR'] ?? join(gatewayDir, 'assistant');
+    await mkdir(assistantDir, { recursive: true });
+    const readDirs = env['FLOWBENCH_READ_DIRS'] !== undefined ? env['FLOWBENCH_READ_DIRS'].split(delimiter).filter((d) => d !== '') : Object.values(repos);
+    const gatewayHost = env['FLOWBENCH_GATEWAY_HOST'] === undefined || env['FLOWBENCH_GATEWAY_HOST'] === '0.0.0.0' ? '127.0.0.1' : env['FLOWBENCH_GATEWAY_HOST'];
+    const editor = { root: ROOT, gatewayUrl: `http://${gatewayHost}:${String(gatewayPort)}`, readDirs };
+    const editorFile = join(assistantDir, 'editor.md');
+    await writeFile(editorFile, await editorInstructions(ROOT, readDirs));
     const ac = assistantConfig({
       ...env,
-      FLOWBENCH_ASSISTANT_DATA_DIR: env['FLOWBENCH_ASSISTANT_DATA_DIR'] ?? join(gatewayDir, 'assistant'),
+      FLOWBENCH_ASSISTANT_DATA_DIR: assistantDir,
       FLOWBENCH_ASSISTANT_PORT: env['FLOWBENCH_ASSISTANT_PORT'] ?? '0',
       FLOWBENCH_ASSISTANT_TOKEN_FILE: assistantTokenFile,
       FLOWBENCH_ASSISTANT_AGENT: env['FLOWBENCH_ASSISTANT_AGENT'] ?? env['FLOWBENCH_ENGINE_AGENT'],
-      FLOWBENCH_ASSISTANT_PROFILES: env['FLOWBENCH_ASSISTANT_PROFILES'] ?? JSON.stringify(DEFAULT_PROFILES),
+      FLOWBENCH_ASSISTANT_SERVERS: env['FLOWBENCH_ASSISTANT_SERVERS'] ?? JSON.stringify(editorServers(editor)),
+      FLOWBENCH_ASSISTANT_PROFILES: env['FLOWBENCH_ASSISTANT_PROFILES'] ?? JSON.stringify({ ...DEFAULT_PROFILES, editor: editorProfile(editor, editorFile) }),
     });
     if (!ac.ok) throw new Error(ac.error.message);
     const acfg = ac.value;
-    await mkdir(acfg.dataDir, { recursive: true });
     const assistant = await startAssistant(acfg, {
       token: assistantToken,
       runner: acpTurns({ agent: acfg.agent, env: process.env }),
@@ -258,7 +268,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
 
     const gc = gatewayConfig({
       ...env,
-      FLOWBENCH_GATEWAY_PORT: env['FLOWBENCH_GATEWAY_PORT'] ?? '0',
+      FLOWBENCH_GATEWAY_PORT: String(gatewayPort),
       FLOWBENCH_GATEWAY_ENGINE_URL: engine.url,
       FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: engineTokenFile,
       FLOWBENCH_GATEWAY_ASSISTANT_URL: assistant.url,

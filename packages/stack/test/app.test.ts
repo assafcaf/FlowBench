@@ -78,7 +78,11 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
       const as = (path: string, init: RequestInit = {}): Promise<Response> => fetch(`${app.urls.web}/__flowbench/gateway/v1/assistant${path}`, { ...init, headers: { ...web, ...(init.headers as Record<string, string> | undefined) } });
       const profiles = await as('/profiles');
       expect(profiles.status).toBe(200);
-      expect(((await profiles.json()) as { profiles: Array<{ name: string }> }).profiles.map((p) => p.name).sort()).toEqual(['editor', 'run-ask', 'run-review']);
+      const views = ((await profiles.json()) as { profiles: Array<{ name: string; reads?: unknown; modes?: boolean }> }).profiles;
+      expect(views.map((p) => p.name).sort()).toEqual(['editor', 'run-ask', 'run-review']);
+      // the editor reads the repositories without asking and asks for elsewhere; its edits follow the turn's mode
+      expect(views.find((p) => p.name === 'editor')).toMatchObject({ reads: { folders: [SHOP], asks: true }, modes: true });
+      expect(readFileSync(join(TMP, 'one', 'gateway', 'assistant', 'editor.md'), 'utf8')).toContain('# How to author a FlowBench workflow');
       const convo = (await (await as('/conversations', { method: 'POST', headers: { 'idempotency-key': 'k-ask' }, body: JSON.stringify({ profile: 'run-ask', ref: runId }) })).json()) as { id: string };
       expect((await as(`/conversations/${convo.id}/turns`, { method: 'POST', headers: { 'idempotency-key': 'k-turn' }, body: JSON.stringify({ text: 'What is it doing?' }) })).status).toBe(200);
       let ended = false;

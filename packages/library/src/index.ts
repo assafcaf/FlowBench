@@ -1,5 +1,5 @@
 /** @flowbench/library: shared agents, skills, plugins, rules, artifact types and scripts with frozen versions, and Find, in the Library's own store. */
-export { Library, LibraryFault, descriptionOf, summaryOf, type LibraryOptions } from './library.js';
+export { Library, LibraryFault, KEY_DAYS, keptSince, descriptionOf, summaryOf, type LibraryOptions } from './library.js';
 export { SqliteLibraryStore, LibraryStoreError, SCHEMA_VERSION, BUSY_TIMEOUT_MS } from './sqlite.js';
 export { PortFault, CATALOG_PAGES, judged, ranked, readCatalog, type Candidate, type Catalog, type Judge, type RankedHit, type Ranker, type Verdict } from './ports.js';
 export { findEntities, snippetOf, wordsOf, WEIGHTS } from './find.js';

@@ -124,13 +124,13 @@ export interface Rig {
 
 let keys = 0;
 
-export function rig(o: { store?: LibraryStore; judge?: ReturnType<typeof testJudge>; catalog?: Catalog; ranker?: ReturnType<typeof testRanker>; ids?: string } = {}): Rig {
+export function rig(o: { store?: LibraryStore; judge?: ReturnType<typeof testJudge>; catalog?: Catalog; ranker?: ReturnType<typeof testRanker>; ids?: string; now?: () => string } = {}): Rig {
   const store = o.store ?? new SqliteLibraryStore(':memory:');
   const judge = o.judge ?? testJudge();
   const catalog = o.catalog ?? catalogOf([]);
   const ranker = o.ranker ?? testRanker();
   const errors: Error[] = [];
-  const library = new Library({ store, judge, catalog, ranker, now: clock(), newId: ids(o.ids), onError: (e) => errors.push(e), version: '0.1.0' });
+  const library = new Library({ store, judge, catalog, ranker, now: o.now ?? clock(), newId: ids(o.ids), onError: (e) => errors.push(e), version: '0.1.0' });
   const send: Rig['send'] = async (type, body, more = {}) => {
     const r = await library.handle(envelope(type, body, more));
     if (!r.ok) return r;

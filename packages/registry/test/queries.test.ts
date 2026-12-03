@@ -36,6 +36,6 @@ describe('queries', () => {
     expect(r.definitions.calls).toBe(before.compiles);
     expect(await r.must('events.read', { after: 0 })).toEqual(before.events);
     expect(await r.must('project.get', { project: 'mini' })).toEqual(before.project);
-    expect(await r.store.recall('q')).toBeUndefined();
+    expect(await r.store.recall('q', '1970-01-01T00:00:00.000Z')).toBeUndefined();
   });
 });

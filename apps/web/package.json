@@ -19,7 +19,7 @@
     "@flowbench/core": "*",
     "@flowbench/kit": "*",
     "@flowbench/schema": "*",
-    "@xyflow/react": "^12.12.1",
+    "@xyflow/react": "^13.0.3",
     "fflate": "^0.8.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

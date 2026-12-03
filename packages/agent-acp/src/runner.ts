@@ -149,7 +149,7 @@ async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise
     command: fillVars(o.agent.command, vars),
     args: o.agent.args.map((a) => fillVars(a, vars)),
     cwd: c.cwd,
-    // the machine's, then the configured agent's, then the run's own (its kit, ADR-0033): the run names its own checkout
+    // the machine's, then the configured agent's, then the run's own (its kit, ADR-0034): the run names its own checkout
     env: { ...definedOf(o.env), ...Object.fromEntries(Object.entries(o.agent.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
   };
   const conn = connect(app, launch);

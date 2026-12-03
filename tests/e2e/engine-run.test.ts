@@ -1,5 +1,5 @@
 /**
- * e2e: a dressed harness runs end to end on the engine (ADR-0033, ADR-0034), the way the app runs
+ * e2e: a dressed harness runs end to end on the engine (ADR-0034, ADR-0035), the way the app runs
  * it: the built CLI dresses a throwaway repository, the whole app (`npm run app`: Registry and its
  * Compiler, engine, Gateway, web door, in its own process) publishes the workflow and starts a run on it, and an agent
  * process (the testkit's mock ACP agent, no model) runs its turns. The workflow's scripts are

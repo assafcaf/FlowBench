@@ -1,4 +1,4 @@
-# ADR-0033: A step reaches its run as the harness contract writes it
+# ADR-0034: A step reaches its run as the harness contract writes it
 
 - **Status:** Accepted
 - **Date:** 2026-12-03

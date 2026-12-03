@@ -25,7 +25,7 @@ export interface NodeWorkersOptions {
   env?: Readonly<Record<string, string>>;
   /** The machine's environment to pass from (default: this process's). */
   machine?: NodeJS.ProcessEnv;
-  /** The run kit's text (ADR-0033); default: the one this package ships (RUN_KIT_SH). */
+  /** The run kit's text (ADR-0034); default: the one this package ships (RUN_KIT_SH). */
   kit?: string;
 }
 
@@ -35,7 +35,7 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
   // the live sessions that take words now: each turn's own, while it runs (ADR-0019)
   const takes = new Map<string, (text: string) => boolean>();
   const kit = o.kit ?? readFileSync(RUN_KIT_SH, 'utf8');
-  // the run kit is put in place before the run's first effect here, and again after a restart (ADR-0033)
+  // the run kit is put in place before the run's first effect here, and again after a restart (ADR-0034)
   let kitReady = false;
   return {
     workspace: ws,

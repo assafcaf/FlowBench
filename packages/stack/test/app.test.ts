@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
+import { DEFAULT_PROFILES, closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'fb-app-'));
 afterAll(() => {
@@ -107,6 +107,13 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     const again = await startApp({ ...envOf('one'), FLOWBENCH_GATEWAY_HOST: '127.0.0.1', FLOWBENCH_READ_DIRS: [SHOP, ''].join(delimiter) }, { definitions, report: () => undefined });
     expect(readFileSync(join(TMP, 'one', 'gateway', 'assistant', 'editor.md'), 'utf8')).toContain(`Files in ${SHOP}, and files`);
     await again.close();
+  });
+
+  it('a run review is told to read only and to leave the workflow to the person; its file is there', () => {
+    const text = readFileSync(DEFAULT_PROFILES['run-review'].instructions, 'utf8');
+    expect(text).toMatch(/Change nothing/);
+    expect(text).toMatch(/do not design changes to it/);
+    expect(text).toMatch(/problem of the platform, not of the\s+workflow/);
   });
 
   it('APP1: refuses an environment it cannot run, naming the variable, and leaves nothing running', async () => {

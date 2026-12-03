@@ -39,7 +39,7 @@ export type Route =
    *  `#/runs` means the open project's; `#/runs/<rid>` opens the run's own project (routes.tsx). */
   | { screen: 'runs' }
   /** `item`: one of its needs-you requests (`…/runs/<rid>/item/<id>`), scrolled to and focused. */
-  | { screen: 'run'; rid: string; item?: string }
+  | { screen: 'run'; rid: string; item?: string; review?: true }
   /** A hash nothing answers: says so instead of showing another page under the wrong URL. */
   | { screen: 'notfound'; path: string; /** Under `#/p/<project>/`: keeps the project's chrome. */ scoped?: boolean };
 
@@ -97,6 +97,7 @@ function parseParts(parts: string[], scoped: boolean): Route {
       return { screen: 'projects' };
     case 'runs':
       if (a && b === 'item' && c && d === undefined) return { screen: 'run', rid: a, item: c };
+      if (a && b === 'review' && c === undefined) return { screen: 'run', rid: a, review: true };
       if (b !== undefined) return nf();
       return a ? { screen: 'run', rid: a } : { screen: 'runs' };
     case 'versions': {
@@ -170,7 +171,7 @@ function inner(r: Route): string {
     case 'runs':
       return 'runs';
     case 'run':
-      return `runs/${encodeURIComponent(r.rid)}${r.item ? `/item/${encodeURIComponent(r.item)}` : ''}`;
+      return `runs/${encodeURIComponent(r.rid)}${r.item ? `/item/${encodeURIComponent(r.item)}` : r.review ? '/review' : ''}`;
     case 'notfound':
       return enc(r.path.split('/'));
     default:
@@ -197,6 +198,8 @@ export function href(r: Route, project: string = scopeOf()): string {
 }
 
 export const runsHref = (project?: string): string => href({ screen: 'runs' }, project);
+/** A run's review (docs/run-view-spec.md §Review). */
+export const reviewHref = (rid: string, project?: string): string => href({ screen: 'run', rid, review: true }, project);
 /** One run, in `project` (default: the open one). */
 export const runHref = (rid: string, project?: string, item?: string): string => href({ screen: 'run', rid, ...(item ? { item } : {}) }, project);
 

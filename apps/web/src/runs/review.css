@@ -1,0 +1,67 @@
+/* Review (docs/run-view-spec.md §Review): a look back at a run. Tokens only. State is glyph + word. */
+
+.fb-review { display: flex; flex-direction: column; gap: var(--sp-6); max-width: 880px; }
+.fb-review h2 { margin: 0 0 var(--sp-2); font: var(--text-heading); color: var(--fg); }
+.fb-review .x-quiet { color: var(--fg-2); margin: 0; }
+.fb-review .x-sum { display: flex; flex-wrap: wrap; gap: var(--sp-1) var(--sp-4); margin: 0; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+
+.fb-rvcard { margin: 0; padding: var(--sp-3) var(--sp-4); background: var(--bg-raised); border-radius: var(--r-lg); }
+.fb-rvcard.is-off { box-shadow: inset 3px 0 0 var(--needs-solid); }
+.fb-rvcard .x-verdict, .fb-rvcard .x-t { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0; color: var(--fg); font-weight: var(--fw-medium); overflow-wrap: anywhere; }
+.fb-rvcard .x-verdict svg, .fb-rvcard .x-t svg { flex: none; margin-top: 2px; color: var(--fg-2); }
+.fb-rvcard:not(.is-off) .x-verdict svg { color: var(--done-fg); }
+.fb-rvcard.is-off .x-verdict svg { color: var(--needs-fg); }
+.fb-rvcard details { margin-top: var(--sp-2); }
+.fb-rvcard summary { cursor: pointer; color: var(--fg-2); font: var(--text-caption); }
+.fb-rvcard summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+
+.fb-rvchecks { list-style: none; margin: var(--sp-2) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.fb-rvchecks .x-c { display: flex; align-items: center; gap: var(--sp-2); }
+.fb-rvchecks .is-ok svg { color: var(--done-fg); }
+.fb-rvchecks .is-off svg { color: var(--needs-fg); }
+.fb-rvchecks .x-n { color: var(--fg-3); font: var(--text-caption); }
+
+.fb-rvnotes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-2); }
+.fb-rvrefs { list-style: none; margin: var(--sp-2) 0 0; padding: 0 0 0 var(--sp-6); display: flex; flex-direction: column; gap: var(--sp-1); color: var(--fg-2); }
+.fb-rvrefs li { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+.fb-rvrefs li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.fb-rvrefs .x-path { font-family: var(--mono); font-size: var(--fs-code); }
+.fb-rvrefs .x-at { margin-left: auto; flex: none; color: var(--fg-3); font: var(--text-caption); font-variant-numeric: tabular-nums; }
+.fb-rvrefs .x-show { flex: none; }
+.fb-rvrefs .x-at + .x-show { margin-left: 0; }
+.fb-rvrefs li > span:first-child + .x-show { margin-left: auto; }
+
+.fb-rvsteps { width: 100%; border-collapse: collapse; background: var(--bg-raised); border-radius: var(--r-lg); overflow: hidden; font-variant-numeric: tabular-nums; }
+.fb-rvsteps th, .fb-rvsteps td { padding: var(--sp-2) var(--sp-4); text-align: right; white-space: nowrap; }
+.fb-rvsteps th:first-child { text-align: left; white-space: normal; font-weight: var(--fw-medium); }
+.fb-rvsteps thead th { color: var(--fg-3); font: var(--text-label); border-bottom: 1px solid var(--line); }
+.fb-rvsteps tbody tr + tr { border-top: 1px solid var(--line); }
+.fb-rvsteps td { color: var(--fg-2); }
+.fb-rvsteps tr.is-not th, .fb-rvsteps tr.is-not td { color: var(--fg-3); }
+.fb-rvsteps .x-st { display: inline-flex; vertical-align: -2px; margin-right: var(--sp-2); color: var(--fg-3); }
+.fb-rvsteps .x-st.is-done { color: var(--done-fg); }
+.fb-rvsteps .x-st.is-failed { color: var(--failed-fg); }
+.fb-rvsteps .x-st.is-needs { color: var(--needs-fg); }
+.fb-rvsteps .x-h { color: var(--fg-2); font-weight: var(--fw-regular); }
+
+.fb-rvtalk { display: flex; align-items: center; gap: var(--sp-4); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.fb-rvtalk p { margin: 0; flex: 1; color: var(--fg-2); }
+.fb-rvtalk strong { color: var(--fg); font-weight: var(--fw-medium); }
+
+@media (max-width: 640px) {
+  .fb-rvsteps th:nth-child(4), .fb-rvsteps td:nth-child(4) { display: none; }
+  .fb-rvsteps th, .fb-rvsteps td { padding: var(--sp-2); }
+  .fb-rvtalk { flex-direction: column; align-items: stretch; }
+  .fb-rvrefs { padding-left: 0; }
+}
+
+/* Talk it through: the review talk, under the review */
+.fb-rvconv { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border: 1px solid var(--line); border-radius: var(--r-lg); }
+.fb-rvconv .x-head { display: flex; align-items: center; gap: var(--sp-2); margin: 0; color: var(--fg); font-weight: var(--fw-medium); }
+.fb-rvconv .x-head .x-t { color: var(--fg-3); font: var(--text-caption); font-weight: var(--fw-regular); }
+.fb-rvconv .x-working { margin: 0; color: var(--fg-2); }
+.fb-rvconv form { display: flex; gap: var(--sp-2); align-items: flex-end; }
+.fb-rvconv textarea { flex: 1; min-height: 2.5em; resize: vertical; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--sp-2); }
+.fb-rvconv textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.fb-rvconv .x-note { margin: 0; color: var(--fg-3); font: var(--text-caption); }
+@media (max-width: 640px) { .fb-rvconv form { flex-direction: column; align-items: stretch; } }

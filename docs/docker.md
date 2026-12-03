@@ -60,9 +60,11 @@ A step that needs an outside tool gets the MCP servers its run binds, as the eng
 name (`FLOWBENCH_ENGINE_SERVERS`, ADR-0026). In compose that takes three settings in `.env`, for
 any workflow:
 
-- `FLOWBENCH_ENGINE_SERVERS`: the servers by name, as JSON. An HTTP server needs nothing more:
-  `{"tracker":{"type":"http","url":"https://tracker.example/mcp","headers":{}}}`.
-  A local one runs in the engine container: `{"tracker":{"type":"stdio","command":"node","args":["/tools/tracker/server.js"],"env":{}}}`
+- `FLOWBENCH_ENGINE_SERVERS`: the servers as JSON, each keyed by the server name its Library plugin
+  gives (a plugin `jira` whose server is `atlassian` needs an `atlassian` entry; the repo's
+  `use_<need>` picks the plugin). An HTTP server needs nothing more:
+  `{"atlassian":{"type":"http","url":"https://tracker.example/mcp","headers":{}}}`.
+  A local one runs in the engine container: `{"atlassian":{"type":"stdio","command":"node","args":["/tools/atlassian/server.js"],"env":{}}}`
   (`npx -y <package>` works too when the network allows it).
 - `FLOWBENCH_TOOLS_DIR` (default `./docker/tools`): a folder mounted read-only at `/tools` in the
   engine, for what a local server needs that the image does not have: its script or build, a config

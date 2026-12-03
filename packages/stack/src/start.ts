@@ -8,9 +8,17 @@
  *   path is this folder (START1). A folder it does not list cannot run, and the answer says so.
  * - `base` is the folder's commit now (the dress commit, when there was one) (START2).
  * - `branch` is a new run branch, `flowbench/run-<12 hex>`, so runs never share one (START3).
+ * - A run that continues another (docs/runs-update.md) starts from the commit the studio made for
+ *   it (the new version's dress with the old run's work merged in), and names the old run, its
+ *   branch's head and the instances it carries (START4).
+ *
+ * `engineRuns` reads what continuing needs through the same session: one run with its events and
+ * the folder of its repository, whether a newer run continues it already, and a version's
+ * document from the Registry (RUNS1–3).
  */
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
+import type { EngineEvent, MyRun, Result } from '@flowbench/contracts';
 import { GatewayClient, type Fetch } from '@flowbench/gateway-client';
 import type { SessionKeeper } from './door.js';
 
@@ -32,6 +40,8 @@ export interface StartSpec {
   version: number;
   inputs: Record<string, string>;
   params: Record<string, string>;
+  /** START4: continue `run`: start from `base`, carrying `carry` (instances done there, their work at `commit`). */
+  continues?: { run: string; commit: string; carry: string[]; base: string };
 }
 
 /** `FLOWBENCH_ENGINE_REPOS`, proven: a JSON object of names to absolute paths. */
@@ -68,25 +78,101 @@ const same = async (a: string, b: string): Promise<boolean> => {
   }
 };
 
+/** A client on the kept session: `call` signs in again once when the Gateway forgot the session. */
+function sessioned(o: Pick<StartOptions, 'gateway' | 'keeper' | 'fetch'>): <T>(call: (c: GatewayClient) => Promise<Result<T>>) => Promise<T> {
+  let current: string | undefined;
+  const client = new GatewayClient({ url: o.gateway, client: 'web', session: () => current, ...(o.fetch ? { fetch: o.fetch } : {}) });
+  return async (call) => {
+    current = await o.keeper.session(false);
+    let r = await call(client);
+    // a session the Gateway forgot: sign in again once (a start keeps its key, so it happens once)
+    if (!r.ok && r.error.code === 'refused' && /session/i.test(r.error.message)) {
+      current = await o.keeper.session(true);
+      r = await call(client);
+    }
+    if (!r.ok) throw new Error(r.error.message);
+    return r.value;
+  };
+}
+
 /** The studio's `start`: answers the new run's id, or throws why it could not start. */
 export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> {
-  const client = new GatewayClient({ url: o.gateway, client: 'web', session: () => current, ...(o.fetch ? { fetch: o.fetch } : {}) });
-  let current: string | undefined;
+  const ask = sessioned(o);
   return async (s) => {
     let repo: string | undefined;
     for (const [name, path] of Object.entries(o.repos)) if (await same(path, s.dir)) repo = name;
     if (repo === undefined) throw new Error(`The engine does not know ${s.dir}. Add it to FLOWBENCH_ENGINE_REPOS (for the engine and this server), then Run again.`);
-    const base = await head(s.dir);
+    const c = s.continues;
+    const base = c?.base ?? (await head(s.dir));
     const key = o.key();
-    const body = { project: s.project, version: s.version, place: { repo, base, branch: `flowbench/run-${o.random()}` }, inputs: s.inputs, params: s.params };
-    current = await o.keeper.session(false);
-    let r = await client.start(key, body);
-    // a session the Gateway forgot: sign in again once, same key (the start happens once)
-    if (!r.ok && r.error.code === 'refused' && /session/i.test(r.error.message)) {
-      current = await o.keeper.session(true);
-      r = await client.start(key, body);
+    const body = {
+      project: s.project,
+      version: s.version,
+      place: { repo, base, branch: `flowbench/run-${o.random()}` },
+      inputs: s.inputs,
+      params: s.params,
+      ...(c ? { continues: { run: c.run, commit: c.commit, carry: c.carry } } : {}),
+    };
+    return (await ask((client) => client.start(key, body))).runId;
+  };
+}
+
+/** One run as continuing reads it (RUNS1). */
+export interface EngineRunFacts {
+  run: MyRun;
+  /** Its whole log, in order. */
+  events: EngineEvent[];
+  /** The folder of its repository here (`FLOWBENCH_ENGINE_REPOS`); undefined when this server does not know it. */
+  dir?: string;
+  /** RUNS2: a newer run of the person's that continues it, when there is one. */
+  continuedAs?: string;
+}
+
+export interface EngineRuns {
+  run(runId: string): Promise<EngineRunFacts>;
+  /** RUNS3: a published version's document, from the Registry. */
+  version(project: string, version: number): Promise<unknown>;
+}
+
+/** A page of events, and of runs, while reading. */
+const PAGE = 1000;
+const RUN_PAGE = 100;
+
+/** What continuing a run reads through the Gateway (RUNS1–3). */
+export function engineRuns(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repos' | 'fetch'>): EngineRuns {
+  const ask = sessioned(o);
+  const events = async (runId: string, after: number, limit: number): Promise<EngineEvent[]> => {
+    const out: EngineEvent[] = [];
+    for (let seq = after; ; ) {
+      const page = await ask((c) => c.events(runId, seq, Math.min(PAGE, limit - out.length)));
+      out.push(...page.events);
+      const last = page.events.at(-1);
+      if (last === undefined || out.length >= limit || last.seq >= page.last) return out;
+      seq = last.seq;
     }
-    if (!r.ok) throw new Error(r.error.message);
-    return r.value.runId;
+  };
+  /** RUNS2: the person's runs newer than this one, newest first, whose start names it; at most one page. */
+  const continuedAs = async (run: MyRun): Promise<string | undefined> => {
+    const page = await ask((c) => c.runs(undefined, RUN_PAGE));
+    for (const r of page.runs) {
+      if (r.createdAt < run.createdAt || r.runId === run.runId) continue;
+      const first = (await events(r.runId, 0, 1))[0];
+      if (first?.type === 'RunStarted' && first.continues?.run === run.runId) return r.runId;
+    }
+    return undefined;
+  };
+  return {
+    async run(runId) {
+      const run = await ask((c) => c.run(runId));
+      const log = await events(runId, 0, Number.MAX_SAFE_INTEGER);
+      const started = log.find((e) => e.type === 'RunStarted');
+      const repo = started?.type === 'RunStarted' ? started.place.repo : undefined;
+      const dir = repo === undefined ? undefined : o.repos[repo];
+      const next = await continuedAs(run);
+      return { run, events: log, ...(dir !== undefined ? { dir } : {}), ...(next !== undefined ? { continuedAs: next } : {}) };
+    },
+    async version(project, version) {
+      return (await ask((c) => c.versionGet(project, version))).doc;
+    },
   };
 }

@@ -1,7 +1,8 @@
 /** The editor Assistant's configuration (src/editor.ts): accepted by the Assistant as it is. */
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { assistantConfig } from '@flowbench/assistant';
 import { afterEach, describe, expect, it } from 'vitest';
 import { READ_TOOLS, TOOLS_SERVER, editorInstructions, editorProfile, editorServers } from '../src/editor.js';
@@ -43,5 +44,30 @@ describe('the editor Assistant on one machine', () => {
     const bare = await editorInstructions(join(root, 'none'), []);
     expect(bare).toContain('Files the person names');
     expect(bare.endsWith('# How to author a FlowBench workflow\n\n')).toBe(true);
+  });
+});
+
+describe('the editor Assistant in the containers (compose.yaml)', () => {
+  /** A variable's default in compose.yaml: `NAME: ${NAME:-<default>}`. */
+  const compose = readFileSync(fileURLToPath(new URL('../../../compose.yaml', import.meta.url)), 'utf8');
+  const fallback = (name: string): string => {
+    const line = compose.split('\n').find((l) => l.trim().startsWith(`${name}: \${${name}:-`)) ?? '';
+    return line.trim().slice(`${name}: \${${name}:-`.length, -1);
+  };
+
+  it('binds the same tools, allowed and gated the same way, and the Assistant accepts it', () => {
+    const r = assistantConfig({
+      FLOWBENCH_ASSISTANT_DATA_DIR: '/data/assistant',
+      FLOWBENCH_ASSISTANT_TOKEN_FILE: '/data/keys/assistant.token',
+      FLOWBENCH_ASSISTANT_AGENT: fallback('FLOWBENCH_ASSISTANT_AGENT'),
+      FLOWBENCH_ASSISTANT_SERVERS: fallback('FLOWBENCH_ASSISTANT_SERVERS'),
+      FLOWBENCH_ASSISTANT_PROFILES: fallback('FLOWBENCH_ASSISTANT_PROFILES'),
+    });
+    if (!r.ok) throw new Error(r.error.message);
+    const ours = editorProfile({ root: '/app', gatewayUrl: 'http://gateway:7430', readDirs: ['/repos'] }, '/data/assistant/editor.md');
+    expect(r.value.profiles['editor']).toMatchObject(ours);
+    const tools = r.value.servers[TOOLS_SERVER];
+    const local = editorServers({ root: '/app', gatewayUrl: 'http://gateway:7430', readDirs: [] })[TOOLS_SERVER] as { args: string[]; env: Record<string, string> };
+    expect(tools?.type === 'stdio' ? { args: tools.args, env: tools.env } : undefined).toEqual({ args: local.args, env: local.env });
   });
 });

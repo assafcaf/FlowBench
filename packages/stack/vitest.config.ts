@@ -1,10 +1,10 @@
 // Engineering standard R9: coverage holds at 95% of lines and 90% of branches, or the run fails.
-// `gateway-main.ts`, `keys-main.ts` and `web-main.ts` are composition roots: proven by starting the real
+// `editor-main.ts`, `gateway-main.ts`, `keys-main.ts` and `web-main.ts` are composition roots: proven by starting the real
 // processes in containers (tests/docker, the compose smoke test), which coverage cannot see.
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    coverage: { provider: 'v8', include: ['src/**/*.ts'], exclude: ['src/gateway-main.ts', 'src/keys-main.ts', 'src/web-main.ts'], thresholds: { lines: 95, branches: 90, functions: 95, statements: 95 } },
+    coverage: { provider: 'v8', include: ['src/**/*.ts'], exclude: ['src/editor-main.ts', 'src/gateway-main.ts', 'src/keys-main.ts', 'src/web-main.ts'], thresholds: { lines: 95, branches: 90, functions: 95, statements: 95 } },
   },
 });

@@ -25,7 +25,7 @@ volumes: engine · assistant · gateway · registry · library · web · keys ·
 |---|---|---|---|
 | `keys` (runs once) | `gateway` | `keys` (service tokens, 0600) | no |
 | `engine` | `engine` | `engine` (run log, leases, run workspaces) | no |
-| `assistant` | `assistant` | `assistant` (conversations) | no |
+| `assistant` | `assistant` | `assistant` (conversations, the editor's instructions); `/repos` read-only, which the editor reads without asking. Its editor profile runs the workflow tools, which edit a project's draft through the Gateway as the person | no |
 | `gateway` | `gateway` | `gateway`, `registry`, `library` (one each) | 127.0.0.1:7430 |
 | `web` | `web` | `web` (build cache) | 127.0.0.1:5180 |
 

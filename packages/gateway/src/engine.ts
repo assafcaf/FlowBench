@@ -10,8 +10,8 @@ import {
   ENGINE_API_SERVICE,
   EventPage,
   HEALTH_PATHS,
+  ImportAnswer,
   RunDeleted,
-  RunImported,
   RunFilesAnswer,
   RunLookupAnswer,
   ServiceErrorSchema,
@@ -22,7 +22,7 @@ import {
   type Probe,
   type Result,
   type RunFilesQuery,
-  type RunImport,
+  type EngineImport,
   type RunSummary,
 } from '@flowbench/contracts';
 import { z } from 'zod';
@@ -92,12 +92,12 @@ export class EngineClient {
     return a.ok ? a : this.broken('a run file', a.error.message);
   }
 
-  /** Keep a finished run's whole log as a record (ES27). */
-  async importRun(run: string, body: RunImport): Promise<Result<RunImported>> {
-    const r = await this.call(`/v1/runs/${encodeURIComponent(run)}/import`, { method: 'POST', body: JSON.stringify(body) });
+  /** One part of an imported run (ES27, `import/0`). */
+  async importPart(body: EngineImport): Promise<Result<ImportAnswer>> {
+    const r = await this.call('/v1/runs/import', { method: 'POST', body: JSON.stringify(body) });
     if (!r.ok) return r;
-    const a = check(RunImported, r.value);
-    return a.ok ? a : this.broken('an imported run', a.error.message);
+    const a = check(ImportAnswer, r.value);
+    return a.ok ? a : this.broken('an imported part', a.error.message);
   }
 
   /** Delete an ended run (ES26): its folder, its branches when `branches`, then its log. */

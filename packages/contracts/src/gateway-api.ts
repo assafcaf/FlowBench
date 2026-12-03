@@ -86,9 +86,12 @@ export type RunCommand = z.infer<typeof RunCommand>;
 /** A person's run as the Gateway lists it: what it started, and where the engine has it (none yet: the start did not reach the engine). */
 export const MyRun = z.strictObject({
   runId: RunId,
-  project: z.string().min(1),
-  version: z.number().int().positive(),
+  /** Project and version: absent only for an imported run whose old files named none (GW12). */
+  project: z.string().min(1).optional(),
+  version: z.number().int().positive().optional(),
   createdAt: z.iso.datetime(),
+  /** An imported run (GW12, `import/0`): a record of an old run, never run here. */
+  imported: z.literal(true).optional(),
   engine: RunSummary.nullable(),
 });
 export type MyRun = z.infer<typeof MyRun>;

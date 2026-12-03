@@ -114,7 +114,7 @@ describe('run leases (ES11, ES12)', () => {
     o.close();
   });
 
-  it('brings a schema-2 database to schema 3 by adding the import table, keeping its runs and leases (ES27)', async () => {
+  it('brings a schema-2 database to schema 3 by adding the import table, keeping its runs and leases; imports a run part by part (ES27)', async () => {
     const path = join(tmp('fb-lease-'), 'engine.db');
     const raw = new Database(path);
     raw.exec(`
@@ -130,10 +130,27 @@ describe('run leases (ES11, ES12)', () => {
     expect((await s.load('r1')).length).toBe(1);
     expect(await s.holder('r1')).toEqual({ run: 'r1', owner: 'A', until: 99, fence: 3 });
     expect(await s.imported('r1')).toBe(false);
-    expect(await s.importRun('r2', [ev(1), ev(2)], 'fp', 'assaf', ev(1).at)).toBe('imported');
-    expect(await s.importRun('r2', [ev(1), ev(2)], 'fp', 'assaf', ev(1).at)).toBe('again');
-    expect(await s.importRun('r2', [ev(1)], 'other', 'assaf', ev(1).at)).toBe('taken');
-    expect(await s.importRun('r1', [ev(1)], 'fp', 'assaf', ev(1).at)).toBe('taken');
+    const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+    const o = (last: boolean, prove: (log: readonly unknown[]) => string | undefined = () => undefined) => ({ by: 'assaf', at: ev(1).at, last, same, prove });
+    expect(await s.importPart('r2', 1, [ev(1)], o(false))).toEqual({ seq: 1 });
+    // not listed until its last part is in
+    expect(await s.headsOf(['r2'])).toEqual([]);
+    expect(await s.importPart('r2', 3, [ev(3)], o(true))).toEqual({ gap: 2 });
+    expect(await s.importPart('r2', 1, [ev(1), ev(2)], o(true))).toEqual({ seq: 2 });
+    expect(await s.importPart('r2', 1, [ev(1), ev(2)], o(true))).toEqual({ seq: 2 });
+    expect(await s.importPart('r2', 2, [{ ...ev(2), at: 'later' }], o(true))).toEqual({ refused: 'differs' });
+    expect(await s.importPart('r2', 3, [ev(3)], o(true))).toEqual({ refused: 'complete' });
+    expect(await s.importPart('r1', 2, [ev(2)], o(true))).toEqual({ refused: 'taken' });
+    expect(await s.imported('r2')).toBe(true);
+    expect(await s.unfinished()).toEqual(['r1']);
+    // a log the proof refuses is dropped whole
+    expect(await s.importPart('r3', 1, [ev(1)], o(true, (log) => `${String(log.length)} line is not enough`))).toEqual({ invalid: '1 line is not enough' });
+    expect(await s.load('r3')).toEqual([]);
+    expect(await s.imported('r3')).toBe(false);
+    // an imported run is removed whatever its last line
+    expect(await s.importPart('r4', 1, [ev(1)], o(false))).toEqual({ seq: 1 });
+    expect(await s.remove('r4')).toEqual({ removed: 1 });
+    expect(await s.imported('r4')).toBe(false);
     expect((await s.headsOf(['r1', 'r2'])).map((h) => [h.run, h.imported])).toEqual([['r1', false], ['r2', true]]);
     s.close();
   });

@@ -64,10 +64,11 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 
 | Case | What happens | Proven by |
 |---|---|---|
-| No key | 400, as for any command. | `runs.test.ts` › "imports a finished run whole…" |
-| A first line with no runId, project or version | 400 before the engine is asked. | the same |
-| A log the engine refuses | Its `invalid` passed on; the Gateway keeps no record of it. | the same |
-| An id that is already a run, or the key with another log | 409 `conflict`. | the same |
+| No key, or a body that is not an `ImportPart` | 400. | `runs.test.ts` › "imports an old run part by part…" |
+| A part from 1 that does not start with this run's `RunImported` | 400 before the engine is asked. | the same |
+| A later part of a run that is not the person's | 404, naming the part from 1. | the same |
+| An id that is already another run | 409 `conflict`. | the same |
+| A log the engine refuses whole | Its `invalid` passed on; the Gateway keeps no record of the run. | the same |
 
 ### The engine's answers
 

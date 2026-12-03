@@ -7,9 +7,8 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type Result, type RunDeleted, type RunImported, type RunSummary } from '@flowbench/contracts';
-import { createHash } from 'node:crypto';
-import { EngineFault, Run, fold, type Workers } from '@flowbench/engine';
+import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type ImportAnswer, type ImportPart, type Result, type RunDeleted, type RunSummary, RunImported, checkImported } from '@flowbench/contracts';
+import { EngineFault, Run, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -261,33 +260,33 @@ export class RunHost {
   /* ─────────── import (ES27) ─────────── */
 
   /**
-   * Keep a finished run's whole log, converted once from an old record: each line proven, in seq
-   * order from 1, a `RunStarted` of this run first, `RunEnded` or `RunFaulted` last, and folded as
-   * the engine folds a log it reads back, so a log the engine could not have written is refused.
-   * It is never leased or run. The same log imported again answers the same; another is `conflict`.
+   * Keep one part of an imported run (`import/0`, ES27): a record of a run the old engine made,
+   * never leased or run here. Each line gets its seq (from `from` on) and the time it was taken.
+   * Sending a part again changes nothing; a part past the next seq names where to go on. With the
+   * last part the whole log must pass `checkImported` and name this run, or none of it is kept.
    */
-  async importRun(runId: string, lines: readonly unknown[], by: string): Promise<Result<RunImported>> {
+  async importPart(part: ImportPart, by: string): Promise<Result<ImportAnswer>> {
     if (this.shuttingDown()) return fail('unavailable', 'The engine is shutting down. Try again when it is back.');
-    const events: EngineEvent[] = [];
-    for (const [i, line] of lines.entries()) {
-      const e = checkEvent(line);
-      if (!e.ok) return fail('invalid', `Line ${String(i + 1)} is not a valid event: ${e.error.message}`);
-      if (e.value.seq !== i + 1) return fail('invalid', `Line ${String(i + 1)} has seq ${String(e.value.seq)}; a log counts from 1, one by one.`);
-      events.push(e.value);
-    }
-    const first = events[0];
-    if (first?.type !== 'RunStarted' || first.runId !== runId) return fail('invalid', `The first line must be the RunStarted of run ${runId}.`);
-    const last = events.at(-1);
-    if (last?.type !== 'RunEnded' && last?.type !== 'RunFaulted') return fail('invalid', `Only a finished run is imported: its last line is ${last?.type ?? 'missing'}, not RunEnded or RunFaulted.`);
-    try {
-      fold(events);
-    } catch (e) {
-      return fail('invalid', `The engine could not have written this log: ${message(e)}`);
-    }
-    const fingerprint = createHash('sha256').update(JSON.stringify(events)).digest('hex');
-    const done = await this.o.store.importRun(runId, events, fingerprint, by, this.o.clock.iso());
-    if (done === 'taken') return fail('conflict', `There is already a run ${runId} here, with another log. Import it under another run id.`);
-    return ok({ runId, lines: events.length });
+    const at = this.o.clock.iso();
+    const lines = part.events.map((body, i) => ({ ...body, seq: part.from + i, at }));
+    const r = await this.o.store.importPart(part.runId, part.from, lines, {
+      by,
+      at,
+      last: part.last,
+      same: (stored, sent) => JSON.stringify(withoutAt(stored)) === JSON.stringify(withoutAt(sent)),
+      prove: (log) => {
+        const c = checkImported(log);
+        if (!c.ok) return c.error.message;
+        return c.value.run.runId === part.runId ? undefined : `its RunImported names run ${c.value.run.runId}, not ${part.runId}.`;
+      },
+    });
+    const id = part.runId;
+    if ('seq' in r) return ok({ runId: id, seq: r.seq });
+    if ('gap' in r) return fail('invalid', `Run ${id} holds ${String(r.gap - 1)} imported lines; send the part from ${String(r.gap)}.`, { next: r.gap });
+    if ('invalid' in r) return fail('invalid', `Run ${id} is not a whole imported run: ${r.invalid} Nothing of it is kept; send it again from the first part.`);
+    if (r.refused === 'taken') return fail('conflict', `Run ${id} ran here; an import never replaces a run. Import it under another id.`);
+    if (r.refused === 'complete') return fail('conflict', `Run ${id} is imported whole; it takes no more lines. Delete it to import it again.`);
+    return fail('conflict', `The part of run ${id} from ${String(part.from)} differs from what the engine holds. Send the same parts each time, or delete the run to import it again.`);
   }
 
   /* ─────────── delete (ES26) ─────────── */
@@ -300,6 +299,12 @@ export class RunHost {
    */
   async remove(runId: string, withBranches: boolean): Promise<Result<RunDeleted>> {
     if (this.shuttingDown()) return fail('unavailable', 'The engine is shutting down. Try again when it is back.');
+    // an imported run is a record (ES27): its log goes, and nothing of a repository is touched
+    if (await this.o.store.imported(runId)) {
+      this.o.onDeleted?.(runId);
+      const gone = await this.o.store.remove(runId);
+      return ok({ runId, removed: { lines: 'removed' in gone ? gone.removed : 0, files: false, branches: [] } });
+    }
     const events: EngineEvent[] = [];
     for (const [i, line] of (await this.o.store.load(runId)).entries()) {
       const e = checkEvent(line);
@@ -356,16 +361,27 @@ export class RunHost {
   }
 
   private summary(h: RunHead): RunSummary {
+    if (h.imported) {
+      const r = check(RunImported, withoutAt(h.first, 'seq'));
+      if (!r.ok) throw new EngineFault(h.run, `the first line of its imported log is not a valid RunImported: ${r.error.message}`);
+      const run = r.value;
+      return { runId: h.run, status: run.end === 'unfinished' ? 'stopped' : 'ended', seq: h.seq, workflow: run.workflow, ...(run.project !== undefined ? { project: run.project } : {}), startedAt: run.startedAt, imported: true };
+    }
     const first = checkEvent(h.first);
     if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
     const held = this.runs.get(h.run);
     const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : 'running';
-    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, ...(h.imported ? { imported: true as const } : {}) };
+    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at };
   }
 
   /** The run's events after `after`, at most `limit`, as stored. */
   page(runId: string, after: number, limit: number): Promise<unknown[]> {
     return this.o.store.page(runId, after, limit);
+  }
+
+  /** Whether the run is an imported one (ES27): its lines are `import/0`, not engine events. */
+  imported(runId: string): Promise<boolean> {
+    return this.o.store.imported(runId);
   }
 
   /** Whether this process holds the run now (the stream is served only by its holder). */
@@ -472,6 +488,13 @@ function apply(run: Run, c: Proven, by: string, key: string): Promise<void> {
     case 'resume':
       return run.resume({ key });
   }
+}
+
+/** A stored line without the fields the engine gave it (`at`, and `seq` when named): what was sent. */
+function withoutAt(line: unknown, ...also: string[]): unknown {
+  if (typeof line !== 'object' || line === null) return line;
+  const drop = new Set(['at', ...also]);
+  return Object.fromEntries(Object.entries(line).filter(([k]) => !drop.has(k)));
 }
 
 function message(e: unknown): string {

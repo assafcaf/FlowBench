@@ -7,7 +7,6 @@
  */
 import {
   ENGINE_API_LIMITS,
-  RunId,
   fail,
   isRegistryCommand,
   ok,
@@ -21,14 +20,15 @@ import {
   type RunFilesQuery,
   type Result,
   type RunCommand,
+  type RunSummary,
   type RunDeleted,
-  type RunImported,
+  type ImportAnswer,
+  type ImportPart,
   type SessionAnswer,
   type StartRequest,
 } from '@flowbench/contracts';
 import { createHash } from 'node:crypto';
 import { fingerprint } from '@flowbench/service-node';
-import { z } from 'zod';
 import type { EngineClient } from './engine.js';
 import type { Plans } from './plans.js';
 import { askRegistry, type RegistryPort } from './registry.js';
@@ -97,7 +97,7 @@ export class Gateway {
     const found = await this.d.engine.lookup(page.map((r) => r.run));
     if (!found.ok) return found;
     const byId = new Map(found.value.map((s) => [s.runId, s]));
-    const runs: MyRun[] = page.map((r) => ({ runId: r.run, project: r.project, version: r.version, createdAt: iso(r.createdAt), engine: byId.get(r.run) ?? null }));
+    const runs: MyRun[] = page.map((r) => myRun(r, byId.get(r.run) ?? null));
     const last = page.at(-1);
     return ok(rows.length > limit && last !== undefined ? { runs, next: last.run } : { runs });
   }
@@ -108,7 +108,7 @@ export class Gateway {
     if (!r.ok) return r;
     const found = await this.d.engine.lookup([runId]);
     if (!found.ok) return found;
-    return ok({ runId, project: r.value.project, version: r.value.version, createdAt: iso(r.value.createdAt), engine: found.value[0] ?? null });
+    return ok(myRun(r.value, found.value[0] ?? null));
   }
 
   /**
@@ -185,23 +185,32 @@ export class Gateway {
   }
 
   /**
-   * Import a finished run's whole log for the person (GW12, ES27): an old run converted once. It
-   * keeps its own id (the one its RunStarted names), and becomes the person's; the engine proves the
-   * log. The same key and log answer the same; the same key with another log is `conflict`, as is
-   * an id that is already another run's.
+   * One part of an imported run (GW12, `import/0`), as the person: the first part (`from` 1, its
+   * RunImported) makes the run theirs, under the id it names; every later part must be a run of
+   * theirs. The engine proves and keeps the parts (ES27). A run the engine refused whole, or one
+   * whose first part it refused, leaves no record here, so it can be sent again.
    */
-  async importRun(by: Acting, key: string, events: readonly unknown[]): Promise<Result<RunImported>> {
-    const head = ImportedHead.safeParse(events[0]);
-    if (!head.success) return fail('invalid', 'The first line must be a RunStarted naming its runId, project and version (a whole number from 1).');
-    const h = head.data;
-    const fp = createHash('sha256').update(JSON.stringify(events)).digest('hex');
-    const rec = this.d.store.claimRun(scope(by.person, key), { run: h.runId, person: by.person, fingerprint: fp, project: h.project, version: h.version, createdAt: this.d.now() });
-    if (rec === undefined) return fail('conflict', `There is already a run ${h.runId}. An imported run keeps its own id, so it cannot be imported twice.`);
-    if (rec.fingerprint !== fp || rec.run !== h.runId) return reused(key);
-    if (rec.deletedAt !== undefined) return fail('conflict', `Run ${rec.run} was imported and then deleted. Import it again under a new run id.`);
-    const done = await this.d.engine.importRun(h.runId, { by, events: [...events] });
-    // a log the engine refused leaves nothing here: the id and the key stay free for a fixed log
-    if (!done.ok && done.error.code !== 'unavailable') this.d.store.unclaim(scope(by.person, key), h.runId);
+  async importPart(by: Acting, part: ImportPart): Promise<Result<ImportAnswer>> {
+    const run = part.runId;
+    const first = part.events[0];
+    if (part.from === 1) {
+      if (first?.type !== 'RunImported' || first.runId !== run) return fail('invalid', `The part from 1 starts with the RunImported of run ${run}.`);
+      const fp = createHash('sha256').update(JSON.stringify(first)).digest('hex');
+      const fresh: RunRecord = { run, person: by.person, fingerprint: fp, ...(first.project !== undefined ? { project: first.project } : {}), ...(first.version !== undefined ? { version: first.version } : {}), createdAt: this.d.now() };
+      const rec = this.d.store.claimRun(scope(by.person, `import:${run}`), fresh);
+      if (rec === undefined) return fail('conflict', `There is already a run ${run}. Import it under another id.`);
+      // an imported run its owner deleted may be imported again: it is a record, its id is its own
+      if (rec.deletedAt !== undefined) this.d.store.revive(run);
+    } else {
+      const mine = this.own(by.person, run);
+      if (!mine.ok) return fail('not_found', `You have no imported run ${run}. Send its part from 1 first.`);
+    }
+    const done = await this.d.engine.importPart({ by, part });
+    if (!done.ok && done.error.code !== 'unavailable') {
+      // a run the engine keeps nothing of is not the person's either
+      const held = await this.d.engine.events(run, 0, 1);
+      if (held.ok && held.value.events.length === 0) this.d.store.unclaim(scope(by.person, `import:${run}`), run);
+    }
     return done;
   }
 
@@ -256,8 +265,17 @@ export class Gateway {
   }
 }
 
-/** What the Gateway reads of an imported log's first line; the engine proves the whole log. */
-const ImportedHead = z.object({ type: z.literal('RunStarted'), runId: RunId, project: z.string().min(1).max(64), version: z.number().int().positive() });
+/** A run as the person sees it: what the Gateway recorded, and where the engine has it. */
+function myRun(r: RunRecord, engine: RunSummary | null): MyRun {
+  return {
+    runId: r.run,
+    ...(r.project !== undefined ? { project: r.project } : {}),
+    ...(r.version !== undefined ? { version: r.version } : {}),
+    createdAt: iso(r.createdAt),
+    ...(engine?.imported === true ? { imported: true as const } : {}),
+    engine,
+  };
+}
 
 /** A client's key as the engine keeps it: the person's own (GW6). */
 const scope = (person: string, key: string): string => `${person}:${key}`;

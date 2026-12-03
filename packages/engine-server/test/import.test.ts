@@ -1,5 +1,5 @@
-/** Importing a finished run's whole log (ES27): proven, folded, kept as a record, never run. */
-import type { EngineEvent } from '@flowbench/contracts';
+/** Importing a run the old engine made (ES27, `import/0`): part by part, kept as a record, never run. */
+import { IMPORT_CONTRACT, type ImportPart } from '@flowbench/contracts';
 import { SqliteLogStore } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
 import { RunHost } from '../src/index.js';
@@ -7,11 +7,11 @@ import { TestClock, command, engine, startBody } from './support.js';
 
 const BASE = 'a'.repeat(40);
 
-function host(store: SqliteLogStore): RunHost {
+function host(store: SqliteLogStore, clock = new TestClock()): RunHost {
   return new RunHost({
     store,
     workers: () => ({ perform: () => new Promise<never>(() => undefined) }),
-    clock: new TestClock(),
+    clock,
     leaseMs: 30_000,
     report: () => undefined,
     admit: () => ({ ok: true, value: undefined }),
@@ -19,69 +19,93 @@ function host(store: SqliteLogStore): RunHost {
   });
 }
 
-/** A finished run's log, as an engine wrote it: started, then given up. */
-async function finished(runId: string): Promise<EngineEvent[]> {
-  const store = new SqliteLogStore(':memory:', { owner: 'old' });
-  const h = host(store);
-  await h.command(command('start', runId, startBody(BASE)));
-  await h.command(command('abandon', runId, { why: 'old run' }));
-  await h.close();
-  return (await store.load(runId)) as EngineEvent[];
-}
+const run = (runId: string, extra: Record<string, unknown> = {}) => ({
+  type: 'RunImported' as const,
+  contract: IMPORT_CONTRACT as typeof IMPORT_CONTRACT,
+  runId,
+  from: { kind: 'folder' as const, rid: 'a1-r1', runId: 'r1', folder: '/r' },
+  workflow: 'deliver',
+  workflowId: 'deliver',
+  command: '/deliver',
+  plan: { compiled: false as const, why: 'no definition.json' },
+  startedAt: '2026-01-05T10:00:00Z',
+  end: 'done' as const,
+  steps: [],
+  items: [],
+  lines: 2,
+  lost: [],
+  ...extra,
+});
+const lines = (from: number, n: number) => ({ type: 'ImportedLines' as const, from, lines: Array.from({ length: n }, (_, i) => ({ at: '2026-01-05T10:00:00Z', kind: 'milestone' as const, text: `line ${String(from + i)}` })) });
+const part = (runId: string, from: number, events: ImportPart['events'], last: boolean): ImportPart => ({ runId, from, events, last });
 
-describe('importing a finished run (ES27)', () => {
-  it('keeps the log whole as a record: listed as imported, never leased, taking no commands', async () => {
-    const log = await finished('r1');
+describe('importing an old run (ES27)', () => {
+  it('takes a run part by part, lists it only when whole, and keeps it as a record that takes no commands', async () => {
+    const store = new SqliteLogStore(':memory:', { owner: 'A' });
+    const clock = new TestClock();
+    const h = host(store, clock);
+    expect(await h.importPart(part('imported-1', 1, [run('imported-1', { project: 'p1', version: 3 }), lines(0, 1)], false), 'assaf')).toEqual({ ok: true, value: { runId: 'imported-1', seq: 2 } });
+    expect(await h.lookup(['imported-1'])).toEqual([]);
+    // the same part again, later: nothing changes
+    clock.t += 60_000;
+    expect(await h.importPart(part('imported-1', 1, [run('imported-1', { project: 'p1', version: 3 }), lines(0, 1)], false), 'assaf')).toEqual({ ok: true, value: { runId: 'imported-1', seq: 2 } });
+    expect(await h.importPart(part('imported-1', 4, [lines(2, 1)], true), 'assaf')).toMatchObject({ ok: false, error: { code: 'invalid', message: 'Run imported-1 holds 2 imported lines; send the part from 3.', details: { next: 3 } } });
+    expect(await h.importPart(part('imported-1', 3, [lines(1, 1)], true), 'assaf')).toEqual({ ok: true, value: { runId: 'imported-1', seq: 3 } });
+    expect(await h.lookup(['imported-1'])).toEqual([{ runId: 'imported-1', status: 'ended', seq: 3, workflow: 'deliver', project: 'p1', startedAt: '2026-01-05T10:00:00Z', imported: true }]);
+    const log = (await store.load('imported-1')) as Array<Record<string, unknown>>;
+    expect(log.map((l) => [l['seq'], l['type']])).toEqual([[1, 'RunImported'], [2, 'ImportedLines'], [3, 'ImportedLines']]);
+    expect(await h.importPart(part('imported-1', 3, [lines(1, 1)], true), 'assaf')).toMatchObject({ ok: true });
+    expect(await h.importPart(part('imported-1', 4, [lines(2, 1)], true), 'assaf')).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining('imported whole') as string } });
+    expect(await h.importPart(part('imported-1', 2, [lines(0, 2)], true), 'assaf')).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining('differs') as string } });
+    // never leased or run, and nothing acts on it
+    await h.sweep();
+    expect(h.holds('imported-1')).toBe(false);
+    expect(await store.holder('imported-1')).toBeUndefined();
+    expect(await h.command(command('stop', 'imported-1', {}))).toMatchObject({ ok: false, error: { code: 'conflict', message: 'Run imported-1 was imported: it is a record of a run and takes no commands.' } });
+    // deleted like any finished run, touching no repository
+    expect(await h.remove('imported-1', true)).toEqual({ ok: true, value: { runId: 'imported-1', removed: { lines: 3, files: false, branches: [] } } });
+    expect(await h.lookup(['imported-1'])).toEqual([]);
+    await h.close();
+  });
+
+  it('a run with no project, and one left unfinished, list as they are', async () => {
+    const h = host(new SqliteLogStore(':memory:', { owner: 'A' }));
+    expect(await h.importPart(part('imported-2', 1, [run('imported-2', { end: 'unfinished', lines: 0 })], true), 'assaf')).toMatchObject({ ok: true });
+    expect(await h.lookup(['imported-2'])).toEqual([{ runId: 'imported-2', status: 'stopped', seq: 1, workflow: 'deliver', startedAt: '2026-01-05T10:00:00Z', imported: true }]);
+    await h.close();
+  });
+
+  it('refuses a log that is not a whole import, keeping none of it, and never replaces a run', async () => {
     const store = new SqliteLogStore(':memory:', { owner: 'A' });
     const h = host(store);
-    expect(await h.importRun('r1', log, 'assaf')).toEqual({ ok: true, value: { runId: 'r1', lines: log.length } });
-    expect(await store.load('r1')).toEqual(log);
-    expect(await h.lookup(['r1'])).toEqual([expect.objectContaining({ runId: 'r1', status: 'ended', imported: true })]);
-    expect(await store.holder('r1')).toBeUndefined();
-    await h.sweep();
-    expect(h.holds('r1')).toBe(false);
-    expect(await h.command(command('abandon', 'r1', { why: 'x' }))).toMatchObject({ ok: false, error: { code: 'conflict', message: 'Run r1 was imported: it is a record of a run and takes no commands.' } });
-    expect(await store.holder('r1')).toBeUndefined();
-    // the same log again answers the same; another log under the same id is refused
-    expect(await h.importRun('r1', log, 'assaf')).toEqual({ ok: true, value: { runId: 'r1', lines: log.length } });
-    const other = await finished('r1');
-    const changed = other.map((e) => (e.type === 'RunEnded' ? { ...e, notice: 'another' } : e));
-    expect(await h.importRun('r1', changed, 'assaf')).toMatchObject({ ok: false, error: { code: 'conflict' } });
-    // a run that ran here is never overwritten by an import
-    await h.command(command('start', 'r2', startBody(BASE)));
-    expect(await h.importRun('r2', await finished('r2'), 'assaf')).toMatchObject({ ok: false, error: { code: 'conflict' } });
-    // deleted, it is gone with its import record
-    expect(await h.remove('r1', false)).toMatchObject({ ok: true, value: { removed: { lines: log.length } } });
-    expect(await store.imported('r1')).toBe(false);
+    expect(await h.importPart(part('imported-3', 1, [run('imported-3'), lines(0, 1)], true), 'assaf')).toMatchObject({ ok: false, error: { code: 'invalid', message: expect.stringMatching(/^Run imported-3 is not a whole imported run: The run said 2 transcript lines; 1 came\. Nothing of it is kept/) as string } });
+    expect(await store.load('imported-3')).toEqual([]);
+    expect(await h.importPart(part('imported-3', 1, [run('other'), lines(0, 2)], true), 'assaf')).toMatchObject({ ok: false, error: { message: expect.stringContaining('names run other, not imported-3') as string } });
+    await h.command(command('start', 'r1', startBody(BASE)));
+    expect(await h.importPart(part('r1', 1, [run('r1'), lines(0, 2)], true), 'assaf')).toMatchObject({ ok: false, error: { code: 'conflict', message: expect.stringContaining('ran here') as string } });
+    await h.close();
+    expect(await h.importPart(part('imported-3', 1, [run('imported-3'), lines(0, 2)], true), 'assaf')).toMatchObject({ ok: false, error: { code: 'unavailable' } });
+  });
+
+  it('a stored first line that is not a RunImported is the engine\'s fault, named', async () => {
+    const store = new SqliteLogStore(':memory:', { owner: 'A' });
+    const h = host(store);
+    await h.importPart(part('imported-4', 1, [run('imported-4', { lines: 0 })], true), 'assaf');
+    const raw = (store as unknown as { db: { prepare(sql: string): { run(...a: unknown[]): void } } }).db;
+    raw.prepare("UPDATE events SET body = '{\"type\":\"RunImported\"}' WHERE run = ?").run('imported-4');
+    await expect(h.lookup(['imported-4'])).rejects.toThrow(/not a valid RunImported/);
     await h.close();
   });
 
-  it('refuses a log the engine could not have written, naming the line', async () => {
-    const log = await finished('r1');
-    const h = host(new SqliteLogStore(':memory:', { owner: 'A' }));
-    const cases: Array<[unknown[], RegExp]> = [
-      [[log[0], { seq: 2, type: 'Nonsense' }], /Line 2 is not a valid event/],
-      [[log[0], ...log.slice(2)], /Line 2 has seq 3/],
-      [log.slice(0, -1), /Only a finished run is imported: its last line is/],
-      [[{ ...log[0], runId: 'r9' }, ...log.slice(1)], /must be the RunStarted of run r1/],
-      [[log[0], { ...(log.at(-1) as EngineEvent), seq: 2 }, { ...(log.at(-1) as EngineEvent), seq: 3 }], /could not have written this log/],
-    ];
-    for (const [lines, why] of cases) expect(await h.importRun('r1', lines, 'assaf')).toMatchObject({ ok: false, error: { code: 'invalid', message: expect.stringMatching(why) as string } });
-    expect(await h.lookup(['r1'])).toEqual([]);
-    await h.close();
-    expect(await h.importRun('r1', log, 'assaf')).toMatchObject({ ok: false, error: { code: 'unavailable' } });
-  });
-
-  it('over HTTP: imports with who imports it, and refuses a body that is not an import', async () => {
-    const log = await finished('old1');
+  it('over HTTP: takes a part with who imports it, and refuses a body that is not one', async () => {
     const e = await engine();
     try {
-      const r = await e.post('/v1/runs/old1/import', { by: { client: 'gateway', person: 'assaf' }, events: log });
-      expect(r).toEqual({ status: 200, body: { runId: 'old1', lines: log.length } });
-      expect(await e.get('/v1/runs/old1/events')).toMatchObject({ status: 200, body: { runId: 'old1', last: log.length } });
-      expect((await e.post('/v1/runs/old1/import', { events: log })).status).toBe(400);
-      expect((await e.get('/v1/runs/old1/import')).status).toBe(405);
-      expect((await e.post('/v1/runs/bad%20id/import', { by: { client: 'g' }, events: log })).status).toBe(400);
+      const p = part('imported-5', 1, [run('imported-5'), lines(0, 2)], true);
+      expect(await e.post('/v1/runs/import', { by: { client: 'gateway', person: 'assaf' }, part: p })).toEqual({ status: 200, body: { runId: 'imported-5', seq: 2 } });
+      expect(await e.get('/v1/runs/imported-5/events')).toMatchObject({ status: 200, body: { runId: 'imported-5', last: 2 } });
+      expect(await e.get('/v1/runs?limit=10')).toMatchObject({ status: 200, body: { runs: [expect.objectContaining({ runId: 'imported-5', imported: true })] } });
+      expect((await e.post('/v1/runs/import', { part: p })).status).toBe(400);
+      expect((await e.get('/v1/runs/import')).status).toBe(405);
     } finally {
       await e.close();
     }

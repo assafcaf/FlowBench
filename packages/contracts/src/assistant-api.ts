@@ -14,7 +14,7 @@
 import { z } from 'zod';
 import { Person } from './gateway-api.js';
 
-export const ASSISTANT_CONTRACT = 'assistant-api/1.2';
+export const ASSISTANT_CONTRACT = 'assistant-api/1.3';
 export const ASSISTANT_SERVICE = 'assistant-api';
 
 /** The header the Gateway names the acting person in. The Assistant trusts it only with the service token. */
@@ -161,6 +161,38 @@ export type ProfileList = z.infer<typeof ProfileList>;
 export const ReadGrants = z.strictObject({ folders: z.array(z.string().min(1).max(4096)).max(1000) });
 export type ReadGrants = z.infer<typeof ReadGrants>;
 export const ForgetReadGrant = z.strictObject({ folder: z.string().min(1).max(4096) });
+
+/** 1.3: a model the agent offers, as the agent names it (ACP's model option). */
+export const ModelChoice = z.strictObject({ value: z.string().min(1).max(200), name: z.string().min(1).max(200), description: z.string().min(1).max(500).optional() });
+export type ModelChoice = z.infer<typeof ModelChoice>;
+
+/**
+ * 1.3 `GET /v1/agent`: the agent the Assistant is configured to run, as it answered when the service
+ * started it, opened a session in an empty folder and closed it (no prompt, so no tokens). A check
+ * that could not start or reach the agent is `ok: false` with why: an answer, not a failed request.
+ */
+export const AgentCheck = z.discriminatedUnion('ok', [
+  z.strictObject({
+    ok: z.literal(true),
+    /** The agent's name for itself (ACP `agentInfo.title`, else `name`). */
+    name: z.string().min(1).max(200),
+    version: z.string().min(1).max(100).optional(),
+    /** The models it offers and the one a new session starts with; null when it offers no choice. */
+    models: z.strictObject({ current: z.string().min(1).max(200), options: z.array(ModelChoice).max(500) }).nullable(),
+    /** How it says it can be signed in (ACP `authMethods`, by name). */
+    signIn: z.array(z.string().min(1).max(200)).max(20),
+    checkedAt: iso,
+  }),
+  z.strictObject({ ok: z.literal(false), error: z.string().min(1).max(2000), checkedAt: iso }),
+]);
+export type AgentCheck = z.infer<typeof AgentCheck>;
+
+/**
+ * 1.3 `GET /v1/settings`, `PUT /v1/settings`: what a person chose for their own conversations.
+ * `model`: the model each new turn's session is set to when the agent offers it; null keeps the agent's own default.
+ */
+export const AssistantSettings = z.strictObject({ model: z.string().min(1).max(200).nullable() });
+export type AssistantSettings = z.infer<typeof AssistantSettings>;
 
 /** 1.1: what a question is about: a permission the agent asked (`permission`), a read outside the open folders (`read`), or a change while the turn may only read (`edit-mode`). */
 export const QuestionKind = z.enum(['permission', 'read', 'edit-mode']);

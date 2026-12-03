@@ -18,8 +18,7 @@ import { addWorkflow } from '../store/ops';
 import { href, workflowHref } from '../store/route';
 import { editThen } from '../ui/editGate';
 import { Icon, TypeIcon } from '../ui/Icon';
-import { assistantStatus } from '../claude/client';
-import { BASE, call, send } from '../server/http';
+import { askAgent, canAsk } from './ask';
 import { catalogEntries } from './catalog';
 import './find.css';
 
@@ -41,12 +40,6 @@ export function finderKeys(e: KeyboardEvent): boolean {
 /* ───────── the agent's picks ───────── */
 
 type Ask = { state: 'idle' } | { state: 'asking'; query: string } | { state: 'done'; query: string; picks: Array<{ key: string; why: string }>; none?: string } | { state: 'error'; query: string; error: string };
-
-async function askAgent(query: string, candidates: Digest[], signal: AbortSignal): Promise<{ picks: Array<{ key: string; why: string }>; none?: string }> {
-  const failed = (status: number) => `The local app answered ${status}.`;
-  const j = await call<{ picks?: Array<{ key: string; why: string }>; none?: string }>(`${BASE}/find`, { ...send('POST', { query, candidates }), signal }, fetch, { ok: 'true', notJson: failed, failed });
-  return { picks: j.picks ?? [], ...(j.none ? { none: j.none } : {}) };
-}
 
 /** What the agent reads: the word matches first, then every other workflow, people-started first. */
 export function candidatesFor(hits: SearchHit[], all: Digest[]): Digest[] {
@@ -89,7 +82,7 @@ function FinderDialog() {
   useEffect(() => {
     input.current?.focus();
     input.current?.select();
-    void assistantStatus().then((s) => setAgent(s.available ? 'the assistant' : null));
+    void canAsk().then((yes) => setAgent(yes ? 'the assistant' : null), () => setAgent(null));
     return () => stop.current?.abort();
   }, []);
 
@@ -128,7 +121,7 @@ function FinderDialog() {
     setAsk({ state: 'asking', query: q });
     askAgent(q, candidatesFor(hits, all), ctl.signal).then(
       (r) => setAsk({ state: 'done', query: q, ...r }),
-      (e: Error) => !ctl.signal.aborted && setAsk({ state: 'error', query: q, error: e.message }),
+      (e: unknown) => !ctl.signal.aborted && setAsk({ state: 'error', query: q, error: e instanceof Error ? e.message : String(e) }),
     );
   };
   const create = () => {

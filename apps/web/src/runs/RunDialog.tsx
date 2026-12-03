@@ -70,7 +70,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  const { folders, canAdd, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create } = useFolders({ project, harness: { name: doc.harness.name, ...(hash ? { hash } : {}) }, ...(folder ? { folder } : {}) });
+  const { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create } = useFolders({ project, harness: { name: doc.harness.name, ...(hash ? { hash } : {}) }, ...(folder ? { folder } : {}) });
   const { plan, planning, phase, note, setNote, look, start, steps } = useLaunchPlan({
     project,
     workflow,
@@ -198,9 +198,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
             <p className="x-quiet">No repositories this app may use yet.</p>
           )}
           {!canAdd ? (
-            <p className="x-foot">
-              Add a repo: start the app with <code>FLOWBENCH_READ_DIRS</code> including it.
-            </p>
+            <p className="x-foot">{addHow ?? 'This server cannot add a repository from here.'}</p>
           ) : creating ? (
             <form
               className="x-new"

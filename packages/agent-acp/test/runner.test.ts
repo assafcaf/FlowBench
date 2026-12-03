@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { methods } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, ServerDefs, acpRunner, canSteer, serversFor, type AcpRunnerOptions } from '../src/index.js';
+import { AgentCommand, ServerDefs, acpRunner, canSteer, harnessOf, serversFor, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -15,6 +15,14 @@ function options(f: ReturnType<typeof fake>, extra: Partial<AcpRunnerOptions> = 
 function call(c: ReturnType<typeof ctx>, extra: Partial<TurnCall> = {}): TurnCall {
   return { runId: 'r1', inst: 'main:write', agent: 'writer', step: 'write', cwd: '/runs/r1/checkout', text: 'Write {param:token} into the notes.', brief: 'You write notes.', readDirs: ['/runs/r1/checkout', '/runs/r1/files'], env: {}, ctx: c, ...extra };
 }
+
+describe('the harness an agent reads', () => {
+  it('is the target the configuration names, else Claude Code\'s', () => {
+    expect(harnessOf(AgentCommand.parse({ command: 'codex-acp', target: 'codex' }))).toBe('codex');
+    expect(harnessOf(AgentCommand.parse({ command: 'claude-agent-acp' }))).toBe('claude');
+    expect(AgentCommand.safeParse({ command: 'x', target: 'Not A Target' }).success).toBe(false);
+  });
+});
 
 describe('one agent turn over ACP', () => {
   it('starts the agent as configured, opens a session with the bound servers, and reports what it does', async () => {

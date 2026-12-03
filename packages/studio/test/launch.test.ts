@@ -10,7 +10,6 @@ import { basename, join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
-  agentOf,
   claudeMiddleware,
   configStore,
   createLauncher,
@@ -18,6 +17,7 @@ import {
   realPath,
   shellFb,
   STAGES,
+  type EngineReader,
   type EngineStart,
   type Fb,
   type LaunchPlan,
@@ -124,7 +124,7 @@ function setup(folders: string[], at?: string) {
   streams.add((e) => events.push(e));
   const calls: string[][] = [];
   const cwds: string[] = [];
-  const runs = createRunManager({ readDirs: folders, agent: () => ({ agent: agentOf('claude')! }), fb: fakeFb(calls, cwds), streams, recents: cfg });
+  const runs = createRunManager({ readDirs: folders, fb: fakeFb(calls, cwds), streams, recents: cfg });
   const engine = fakeStart();
   return { runs, launcher: createLauncher(runs, { start: engine.start }), started: engine.started, cfg, events, calls, cwds, root };
 }
@@ -152,6 +152,21 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
     expect(p.commit).toMatchObject({ message: `Dress with mini 0.1.0 (#${p.harness.hash.slice(0, 8)})`, branch: 'main' });
     expect(p.commit!.paths).toContain('.flowbench/lock.json');
     expect(status(d)).toBe(before);
+  });
+
+  it('checks the version compiles for the harness the engine\'s agent reads, as the engine says (ES28)', async () => {
+    const d = repo();
+    const { runs } = setup([d]);
+    const reader = (agent: () => Promise<{ target: string }>): EngineReader => ({ run: () => Promise.reject(new Error('unused')), version: () => Promise.reject(new Error('unused')), agent });
+    const asked = (agent: () => Promise<{ target: string }>) => createLauncher(runs, { start: fakeStart().start, engine: reader(agent) }).plan(body(d));
+    // MINI compiles for Claude Code only
+    expect(stage(await asked(() => Promise.resolve({ target: 'claude' })), 'compile').state).toBe('done');
+    const codex = await asked(() => Promise.resolve({ target: 'codex' }));
+    expect(codex.ok).toBe(false);
+    expect(stage(codex, 'compile')).toMatchObject({ state: 'failed', text: 'The engine runs Codex, so v4 needs the Codex target.', fix: 'Add it in Project settings, save a version, then Run.' });
+    expect(stage(await asked(() => Promise.resolve({ target: 'later' })), 'compile').text).toBe('The engine runs later, so v4 needs the later target.');
+    const down = await asked(() => Promise.reject(new Error('The Gateway does not answer.')));
+    expect(stage(down, 'compile')).toMatchObject({ state: 'failed', text: 'The engine could not say which agent runs: The Gateway does not answer.' });
   });
 
   it('fails the stage that cannot pass, with its fix, and writes nothing', async () => {

@@ -48,7 +48,7 @@ The run's state is the engine's log now, so the carry is computed from it and th
 | CONT2 | Refused while working, when finished, continued already, on this version, without the engine, branch gone, old version not compiling, nothing finished | continue.test.ts CONT2 |
 | CONT3 | The start: base = vN's dress + the old branch merged, old run's input, `continues` with the old branch head and the carry | continue.test.ts CONT3–4; packages/stack/test/continue.test.ts START4 |
 | CONT4 | A conflict between the run's work and vN stops the start, naming the files | continue.test.ts CONT3–4 |
-| RUNS1–3 | The studio reads the run's log and folder, a newer run that continues it, and a version's document through the Gateway | packages/stack/test/continue.test.ts |
+| RUNS1–4 | The studio reads the run's log and folder, a newer run that continues it, a version's document, and the harness the engine's agent reads, through the Gateway | packages/stack/test/continue.test.ts |
 | LINK | A run continued by another shows "Continued as" (`continuedAs`) | packages/runs-client/test/source.test.ts |
 
 What differs from the fb.sh version:

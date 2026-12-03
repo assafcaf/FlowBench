@@ -14,7 +14,8 @@
  *       { "match": "Write note", "turns": [ {…turn…}, {…turn…} ] },
  *       { "match": "Write note", "times": 1, … }  // serves at most this many sessions, then the next rule does
  *     ],
- *     "default": [ { "write": "outputs" } ]        // turns when no rule matches
+ *     "default": [ { "write": "outputs" } ],       // turns when no rule matches
+ *     "models": ["default", "fast"]               // a model option it offers (the first is current); none when absent
  *   }
  *
  * A session's n-th prompt plays turn n (the last turn repeats), also across processes: a session
@@ -229,6 +230,12 @@ async function prompt(id, params) {
   send({ id, result: { stopReason: t.stop ?? 'end_turn', ...(t.usage ? { usage: { totalTokens: (t.usage.inputTokens ?? 0) + (t.usage.outputTokens ?? 0), ...t.usage } } : {}) } });
 }
 
+/** The model option a session offers (`script.models`, the first current), or none; `set_config_option` records the choice. */
+const modelOptions = (current) =>
+  Array.isArray(script.models) && script.models.length
+    ? [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: current ?? script.models[0], options: script.models.map((m) => ({ value: m, name: m })) }]
+    : [];
+
 const handlers = {
   initialize: (p) => ({ protocolVersion: p?.protocolVersion ?? 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: false, audio: false, embeddedContext: true }, mcpCapabilities: { http: true, sse: false } }, agentInfo: { name: 'flowbench-mock-agent', version: '1.0.0' }, authMethods: [] }),
   authenticate: () => ({}),
@@ -236,7 +243,7 @@ const handlers = {
     const sessionId = `mock-${process.pid}-${++sessionN}`;
     sessions.set(sessionId, { n: 0, cwd: p?.cwd, meta: p?._meta, mcpServers: p?.mcpServers });
     record({ kind: 'session', sessionId, cwd: p?.cwd ?? null, meta: p?._meta ?? null, mcpServers: p?.mcpServers ?? [] });
-    return { sessionId, configOptions: [] };
+    return { sessionId, configOptions: modelOptions() };
   },
   'session/load': (p) => {
     // a real agent keeps its sessions on disk, so a new process resumes where the last one was
@@ -244,7 +251,10 @@ const handlers = {
     return {};
   },
   'session/resume': (p) => handlers['session/load'](p),
-  'session/set_config_option': () => ({ configOptions: [] }),
+  'session/set_config_option': (p) => {
+    record({ kind: 'set', sessionId: p?.sessionId ?? null, configId: p?.configId ?? null, value: p?.value ?? null });
+    return { configOptions: modelOptions(typeof p?.value === 'string' ? p.value : undefined) };
+  },
   'session/set_mode': () => ({}),
 };
 

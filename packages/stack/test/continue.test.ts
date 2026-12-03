@@ -64,6 +64,7 @@ function gateway(o: { forgetOnce?: boolean; contract?: string } = {}) {
     if (one !== undefined && one in RUNS) return json(RUNS[one as keyof typeof RUNS]);
     if (u.pathname === '/v1/runs' && init.method === 'POST') return json({ runId: 'run-9', seq: 1 });
     if (u.pathname === '/v1/runs') return json({ runs: [RUNS.r3, RUNS.r2, RUNS.r1, RUNS.r0] });
+    if (u.pathname === '/v1/engine/agent') return json({ target: 'pi' });
     if (u.pathname === '/v1/registry') {
       const doc = { format: 'flowbench.workflow/v1', harness: { name: 'h' }, library: {}, workflows: [], root: 'main' };
       return json({ project: 'p1', version: 2, hash: `sha256:${'1'.repeat(64)}`, note: '', publishedAt: AT, by: 'ana', runnable: true, compiler: 'c', doc, problems: [] });
@@ -125,5 +126,12 @@ describe('what continuing reads (engineRuns)', () => {
     expect(await runs.version('p1', 2)).toMatchObject({ root: 'main' });
     expect(g.calls.filter((c) => c.what === 'POST /v1/sign-in')).toHaveLength(2);
     expect(g.calls.find((c) => c.what === 'POST /v1/registry')?.body).toEqual({ type: 'version.get', v: 1, body: { project: 'p1', version: 2 } });
+  });
+
+  it('RUNS4: the harness the engine\'s agent reads, as the engine says through the Gateway', async () => {
+    const g = gateway();
+    const runs = engineRuns({ gateway: 'http://gw', keeper: g.keeper, repos: {}, fetch: g.fetch });
+    expect(await runs.agent()).toEqual({ target: 'pi' });
+    expect(g.calls.some((c) => c.what === 'GET /v1/engine/agent')).toBe(true);
   });
 });

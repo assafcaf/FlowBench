@@ -1,5 +1,5 @@
 /**
- * A person's client of the Assistant (`assistant-api/1.2`, docs/assistant-spec.md), reached through
+ * A person's client of the Assistant (`assistant-api/1.3`, docs/assistant-spec.md), reached through
  * the Gateway under `/v1/assistant` (ADR-0027): the web app through its door, the CLI and MCP with
  * their own session. Every answer is proven against the contract before it is used (R4).
  *
@@ -8,6 +8,8 @@
  */
 import {
   ASSISTANT_CONTRACT,
+  AgentCheck,
+  AssistantSettings,
   AssistantDelta,
   AssistantEvent,
   AssistantEventPage,
@@ -63,6 +65,21 @@ export class AssistantClient {
   /** 1.1: ask again before reading `folder`; answers the folders left. */
   forgetReadGrant(key: string, folder: string): Promise<Result<ReadGrants>> {
     return this.call('DELETE', `/read-grants?${new URLSearchParams({ folder }).toString()}`, ReadGrants, undefined, key);
+  }
+
+  /** 1.3: the agent the Assistant runs, checked now (it starts the agent and opens a session; no tokens). */
+  agent(): Promise<Result<AgentCheck>> {
+    return this.call('GET', '/agent', AgentCheck);
+  }
+
+  /** 1.3: what the person chose for their own conversations. */
+  settings(): Promise<Result<AssistantSettings>> {
+    return this.call('GET', '/settings', AssistantSettings);
+  }
+
+  /** 1.3: keep the person's choice; `key`: the same for a retry of this one. */
+  saveSettings(key: string, s: AssistantSettings): Promise<Result<AssistantSettings>> {
+    return this.call('PUT', '/settings', AssistantSettings, s, key);
   }
 
   /** The person's conversations, newest change first. */
@@ -179,7 +196,7 @@ export class AssistantClient {
     return h;
   }
 
-  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
+  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
     const headers = this.headers(key);
     // a POST always carries a body (the Gateway reads one), even a command with nothing to say
     const sent = body ?? (method === 'POST' ? {} : undefined);

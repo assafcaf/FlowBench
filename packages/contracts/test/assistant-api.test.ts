@@ -3,9 +3,9 @@ import { ASSISTANT_CONTRACT, ASSISTANT_LIMITS, AssistantDelta, AssistantEvent, A
 
 const head = { seq: 1, at: '2026-12-02T10:00:00.000Z', conversation: 'c1', turn: 't1' };
 
-describe('assistant-api/1.2', () => {
+describe('assistant-api/1.3', () => {
   it('names itself as a service contract', () => {
-    expect(parseVersion(ASSISTANT_CONTRACT)).toEqual({ service: 'assistant-api', major: 1, minor: 2 });
+    expect(parseVersion(ASSISTANT_CONTRACT)).toEqual({ service: 'assistant-api', major: 1, minor: 3 });
   });
 
   it('a conversation names a profile and maybe a ref, never a path', () => {

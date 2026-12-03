@@ -10,7 +10,7 @@ import { Assistant, type Publisher } from '../src/assistant.js';
 import type { Profiles } from '../src/config.js';
 import type { Files } from '../src/files.js';
 import { AssistantStore } from '../src/store.js';
-import type { Ask, PromptBlock, TurnCall, TurnEnd, TurnRunner, Update } from '../src/turns.js';
+import type { AgentChecker, Ask, CheckFound, PromptBlock, TurnCall, TurnEnd, TurnRunner, Update } from '../src/turns.js';
 
 /** Errors the service reported; each test ends with none unless it takes them. */
 export const reported: Array<{ what: string; error: unknown }> = [];
@@ -66,6 +66,31 @@ export class Driven {
     const h = this.ready.shift();
     if (h !== undefined) return Promise.resolve(h);
     return new Promise((resolve) => this.waiting.push(resolve));
+  }
+}
+
+/** The agent check, answered by the test: each call that reaches it counts as one agent process started. */
+export class Checks {
+  started = 0;
+  found: CheckFound = { ok: true, name: 'Mock agent', version: '1.0.0', models: { current: 'default', options: [{ value: 'default', name: 'Default' }, { value: 'fast', name: 'Fast', description: 'Quicker answers' }] }, signIn: ['Subscription'] };
+  private held: Array<() => void> = [];
+  private holding = false;
+  readonly check: AgentChecker = () => {
+    this.started++;
+    if (!this.holding) return Promise.resolve(this.found);
+    return new Promise((resolve) => {
+      this.held.push(() => {
+        resolve(this.found);
+      });
+    });
+  };
+  /** Checks from now on wait for `release`. */
+  hold(): void {
+    this.holding = true;
+  }
+  release(): void {
+    this.holding = false;
+    for (const r of this.held.splice(0)) r();
   }
 }
 
@@ -207,6 +232,7 @@ export interface World {
   timers: Timers;
   hub: Recorder;
   clock: { t: number };
+  checks: Checks;
 }
 
 export function world(o: { maxTurns?: number; store?: AssistantStore; profiles?: Profiles; servers?: ServerDefs } = {}): World {
@@ -216,11 +242,13 @@ export function world(o: { maxTurns?: number; store?: AssistantStore; profiles?:
   const timers = new Timers();
   const hub = new Recorder();
   const clock = { t: T0 };
+  const checks = new Checks();
   let n = 0;
   const assistant = new Assistant({
     store,
     hub,
     runner: runner.run,
+    check: checks.check,
     files,
     profiles: o.profiles ?? PROFILES,
     servers: o.servers ?? { workflow: { type: 'stdio', command: 'wf-tools', args: ['--project', '{param:ref}'], env: { GRANT: '{param:grantFile}', WHO: '{param:person}' } } },
@@ -232,7 +260,7 @@ export function world(o: { maxTurns?: number; store?: AssistantStore; profiles?:
     after: timers.after,
     report,
   });
-  return { assistant, store, runner, files, timers, hub, clock };
+  return { assistant, store, runner, files, timers, hub, clock, checks };
 }
 
 /** Unwrap a Result a test expects to be ok. */

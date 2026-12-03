@@ -202,3 +202,32 @@ export function modelOf(options: unknown): string | undefined {
   for (const o of options) if (isObj(o) && o['category'] === 'model' && typeof o['currentValue'] === 'string' && o['currentValue'] !== '') return o['currentValue'];
   return undefined;
 }
+
+/** A model the agent offers, as it names it. */
+export interface ModelOption {
+  value: string;
+  name: string;
+  description?: string;
+}
+
+/**
+ * The session's model option (category "model", type "select"): its id, its current value and every
+ * choice, groups flattened. Undefined when the agent offers no model choice.
+ */
+export function modelChoices(options: unknown): { id: string; current: string; options: ModelOption[] } | undefined {
+  if (!Array.isArray(options)) return undefined;
+  const o: unknown = options.find((x: unknown) => isObj(x) && x['category'] === 'model' && x['type'] === 'select');
+  if (!isObj(o) || typeof o['id'] !== 'string' || typeof o['currentValue'] !== 'string' || !Array.isArray(o['options'])) return undefined;
+  const flat: ModelOption[] = [];
+  const add = (c: unknown): void => {
+    if (!isObj(c) || typeof c['value'] !== 'string' || c['value'] === '') return;
+    const name = typeof c['name'] === 'string' && c['name'] !== '' ? c['name'] : c['value'];
+    const d = c['description'];
+    flat.push({ value: c['value'], name, ...(typeof d === 'string' && d !== '' ? { description: d } : {}) });
+  };
+  for (const item of o['options']) {
+    if (isObj(item) && Array.isArray(item['options'])) for (const g of item['options']) add(g);
+    else add(item);
+  }
+  return { id: o['id'], current: o['currentValue'], options: flat };
+}

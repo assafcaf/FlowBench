@@ -59,6 +59,8 @@ export interface TurnCall {
   servers: BoundServer[];
   /** The profile's `_meta`, merged over the agent's own for this session. */
   meta?: Record<string, Json>;
+  /** The model the person chose (AS17): the session is set to it when the agent offers it. */
+  model?: string;
   signal: AbortSignal;
   report: (u: Update) => void;
   /** Ask the person; resolves with an option id, or null when no option was chosen. */
@@ -75,3 +77,10 @@ export interface TurnEnd {
 
 /** Runs one turn to its end; rejects with an Error that says why when it cannot. */
 export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
+
+/** What checking the agent found (`AgentCheck` without its time): a failure is an answer, never a throw. */
+export type CheckFound =
+  | { ok: true; name: string; version?: string; models: { current: string; options: Array<{ value: string; name: string; description?: string }> } | null; signIn: string[] }
+  | { ok: false; error: string };
+/** Starts the configured agent, opens a session, closes it (AS18). */
+export type AgentChecker = () => Promise<CheckFound>;

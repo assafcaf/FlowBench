@@ -57,7 +57,7 @@ async function both(token = A_TOKEN, registry?: TableRegistry): Promise<{ w: Wor
       questionDeadlineMs: 60_000,
       shutdownMs: 1000,
     },
-    { token: A_TOKEN, runner: runner(calls, grants), runnerReady: () => Promise.resolve({ name: 'runner', ok: true }), now: () => Date.UTC(2026, 11, 2, 10), id: () => `id${String(++n)}`, after: () => () => undefined, report: (what, error) => reported.push({ what, error }) },
+    { token: A_TOKEN, runner: runner(calls, grants), check: () => Promise.resolve({ ok: true, name: 'Mock agent', models: null, signIn: [] }), runnerReady: () => Promise.resolve({ name: 'runner', ok: true }), now: () => Date.UTC(2026, 11, 2, 10), id: () => `id${String(++n)}`, after: () => () => undefined, report: (what, error) => reported.push({ what, error }) },
   );
   up.push(a);
   const w = await world({ gateway: { assistant: { url: a.url, tokenFile: '/unused' } }, assistantToken: token, ...(registry !== undefined ? { registry } : {}) });
@@ -133,6 +133,13 @@ describe('the Assistant through the Gateway', () => {
     expect(await w.call('/v1/assistant/read-grants', { session: s })).toMatchObject({ status: 200, body: { folders: [] } });
     expect(await w.call('/v1/assistant/read-grants?folder=%2Frepos', { method: 'DELETE', session: s })).toMatchObject({ status: 200, body: { folders: [] } });
     expect(await w.call('/v1/assistant/read-grants', { method: 'POST', session: s })).toMatchObject({ status: 405 });
+    // 1.3: the agent check and the person's settings pass through, proven; PUT carries its body and key
+    expect(await w.call('/v1/assistant/agent', { session: s })).toMatchObject({ status: 200, body: { ok: true, name: 'Mock agent', models: null, signIn: [] } });
+    expect(await w.call('/v1/assistant/agent', { method: 'POST', session: s })).toMatchObject({ status: 405 });
+    expect(await w.call('/v1/assistant/settings', { method: 'PUT', session: s, key: 'k-set', body: { model: 'fast' } })).toMatchObject({ status: 200, body: { model: 'fast' } });
+    expect(await w.call('/v1/assistant/settings', { session: s })).toMatchObject({ status: 200, body: { model: 'fast' } });
+    expect(await w.call('/v1/assistant/settings', { session: await w.signIn('dana') })).toMatchObject({ status: 200, body: { model: null } });
+    expect(await w.call('/v1/assistant/settings', { method: 'DELETE', session: s })).toMatchObject({ status: 405 });
     expect(await w.call('/v1/assistant/profiles', { method: 'POST', session: s })).toMatchObject({ status: 405 });
     expect(await w.call('/v1/assistant/conversations', { method: 'POST', session: s, key: 'has space', body: {} })).toMatchObject({ status: 400 });
     expect(await w.call('/v1/assistant/conversations', { method: 'POST', session: s, body: { profile: 'ask' } })).toMatchObject({ status: 400, body: { code: 'invalid' } });

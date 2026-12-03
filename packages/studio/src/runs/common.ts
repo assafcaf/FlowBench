@@ -5,7 +5,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Manifest } from '@flowbench/schema';
-import type { AgentSpec } from '../agents.js';
 import type { Fb } from './fb.js';
 import type { RunEvent } from './types.js';
 
@@ -39,8 +38,6 @@ export interface RecentStore {
 export interface RunManagerOptions {
   /** The folders a run may start in (FLOWBENCH_READ_DIRS). */
   readDirs: string[];
-  /** The chosen agent and model (Settings · Agent). */
-  agent: () => { agent: AgentSpec; model?: string };
   fb?: Fb;
   /** Launch progress listeners; default one set shared across module reloads. */
   streams?: Set<(e: RunEvent) => void>;

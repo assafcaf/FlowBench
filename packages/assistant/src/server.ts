@@ -5,6 +5,7 @@
  * reads `process`: the composition root (`main.ts`) passes in the configuration, the token, the
  * turn runner, the clock, the randomness and the timers, so all of it is tested in one process.
  */
+import { mkdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import type { Probe } from '@flowbench/contracts';
@@ -15,13 +16,26 @@ import { diskFiles, type Files } from './files.js';
 import { assistantApi } from './http.js';
 import { AssistantStore } from './store.js';
 import { StreamHub } from './stream.js';
-import type { TurnRunner } from './turns.js';
+import type { AgentChecker, TurnRunner } from './turns.js';
 
 export const DATABASE_FILE = 'assistant.db';
+/** The empty folder an agent check starts the agent in, under the data folder. */
+export const CHECK_FOLDER = 'check';
+
+/** The check's folder under `dataDir`, made when first asked for. */
+export const checkFolder =
+  (dataDir: string): (() => Promise<string>) =>
+  async () => {
+    const d = join(dataDir, CHECK_FOLDER);
+    await mkdir(d, { recursive: true });
+    return d;
+  };
 
 export interface ProcessDeps {
   token: string;
   runner: TurnRunner;
+  /** Starts the configured agent and reads what it offers (AS18; `acpCheck` in `checkFolder`). */
+  check: AgentChecker;
   /** Whether the agent's program can be started here (the `runner` readiness check). */
   runnerReady: () => Promise<Probe>;
   now: () => number;
@@ -50,6 +64,7 @@ export async function startAssistant(cfg: AssistantConfig, d: ProcessDeps): Prom
       store,
       hub,
       runner: d.runner,
+      check: d.check,
       files: d.files ?? diskFiles(cfg.dataDir),
       profiles: cfg.profiles,
       servers: cfg.servers,

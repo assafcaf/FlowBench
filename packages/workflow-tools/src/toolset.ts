@@ -1,6 +1,6 @@
 /**
  * The port the tool loop runs the workflow-editing tools through (docs/workflow-tools-spec.md WT3,
- * ADR-0030). The tools themselves are `@flowbench/mcp`'s (`TOOLS`, `callTool`, `DocStore`), the
+ * ADR-0034). The tools themselves are `@flowbench/mcp`'s (`TOOLS`, `callTool`, `DocStore`), the
  * same ones the CLI and the studio run; that package is older code the strict compiler (R1) does
  * not accept yet, so this package never imports it. Its composition root
  * (`packages/mcp/src/draft-main.ts`) passes the binding in.

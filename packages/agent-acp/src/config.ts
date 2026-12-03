@@ -23,8 +23,20 @@ export const AgentCommand = z.strictObject({
   env: z.record(nonEmpty, z.string()).default({}),
   /** `_meta` for session/new and session/resume (how this agent is told which agent definition to run as). */
   meta: z.record(z.string(), json).optional(),
+  /**
+   * The compile target whose harness files this agent reads (a core `TargetId`: `claude` for
+   * `.claude/agents/`, `codex` or `pi` for the exec layer in `.flowbench/agents/`). Unnamed, it is
+   * `claude` (`harnessOf`). The Run dialog checks the workflow compiles for it (ADR-0034).
+   */
+  target: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a target id is a lowercase word such as "claude", "codex" or "pi"').optional(),
 });
 export type AgentCommand = z.infer<typeof AgentCommand>;
+
+/** The target an agent without one reads: Claude Code's `.claude/agents/`. */
+export const DEFAULT_TARGET = 'claude';
+
+/** The compile target whose harness files this agent reads. */
+export const harnessOf = (a: Pick<AgentCommand, 'target'>): string => a.target ?? DEFAULT_TARGET;
 
 /** One MCP server a run may bind, by the name the bindings use. */
 export const ServerDef = z.discriminatedUnion('type', [

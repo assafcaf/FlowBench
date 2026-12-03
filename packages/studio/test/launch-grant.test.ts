@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { mintLaunchGrant } from '@flowbench/service-node';
 import { afterAll, describe, expect, it } from 'vitest';
-import { agentOf, claudeMiddleware, configStore, createRepos, createRunManager, realPath, type LaunchGrants } from '../src/index.js';
+import { ADD_REPO_HOW, claudeMiddleware, configStore, createRepos, createRunManager, realPath, type LaunchGrants } from '../src/index.js';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-grant-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
@@ -20,7 +20,7 @@ const T = Date.UTC(2026, 11, 3, 12);
 function middleware() {
   const folder = join(TMP, 'repo');
   mkdirSync(folder, { recursive: true });
-  const runs = createRunManager({ readDirs: [folder], agent: () => ({ agent: agentOf('claude')! }) });
+  const runs = createRunManager({ readDirs: [folder] });
   const grants: LaunchGrants = { key: () => Promise.resolve(KEY), person: () => Promise.resolve('assaf'), now: () => T };
   return claudeMiddleware({ readDirs: [folder], config: configStore(join(TMP, 'cfg')), runs, repos: createRepos(runs, { pick: () => Promise.resolve(undefined) }), grants });
 }
@@ -50,6 +50,8 @@ describe('the studio off this machine (ADR-0033)', () => {
     expect(r.body['folders']).toHaveLength(1);
     expect(r.body).not.toHaveProperty('canAdd');
     expect(r.body).not.toHaveProperty('place');
+    // it says how a repository is added here instead (this server's own words)
+    expect(r.body['addHow']).toBe(ADD_REPO_HOW);
     // asked directly from off the machine, adding answers that nothing can be added here
     expect(await ask(m, 'GET', '/__flowbench/claude/runs/folders/adding')).toEqual({ status: 200, body: { ok: true } });
   });

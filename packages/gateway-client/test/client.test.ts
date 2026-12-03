@@ -70,6 +70,7 @@ describe('GatewayClient (GC1–GC6)', () => {
       if (url.includes('/events')) return json(200, { runId: 'run-1', events: [event(1), event(2)], last: 2 });
       if (url.includes('/v1/runs?') || url.endsWith('/v1/runs')) return json(200, url.endsWith('/v1/runs') && seen.at(-1)?.init.method === 'POST' ? { runId: 'run-1', seq: 1 } : { runs: [mine] });
       if (url.endsWith('/v1/runs/run-1')) return json(200, mine);
+      if (url.endsWith('/v1/engine/agent')) return json(200, { target: 'codex' });
       return json(404, { code: 'not_found', message: 'no', retryable: false });
     });
     const c = new GatewayClient({ url: 'http://g', client: 'cli', fetch: f });
@@ -84,6 +85,8 @@ describe('GatewayClient (GC1–GC6)', () => {
     expect((await c.events('run-1')).ok).toBe(true);
     const start = await c.start('k', { project: 'p', version: 1, place: { repo: 'r', base: 'a'.repeat(40), branch: 'b' } });
     expect(start).toEqual({ ok: true, value: { runId: 'run-1', seq: 1 } });
+    expect(await c.engineAgent()).toEqual({ ok: true, value: { target: 'codex' } });
+    expect(seen.at(-1)?.url).toBe('http://g/v1/engine/agent');
   });
 
   it('GC3: Registry requests go through the door as {type, v, body}, keys on commands only', async () => {

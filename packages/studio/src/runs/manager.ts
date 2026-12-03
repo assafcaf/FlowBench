@@ -1,7 +1,6 @@
 /**
  * The studio server's side of runs, now that runs are the engine's (docs/cutover-spec.md): the
- * folders a run may start in (folders.ts), the agent chosen in Settings (its target decides which
- * harness files the launch dresses), the harness's preflight (fb.ts), a hold on a checkout while a
+ * folders a run may start in (folders.ts), the harness's preflight (fb.ts), a hold on a checkout while a
  * launch dresses and commits it, and the launch progress the Run dialog follows.
  */
 import { basename } from 'node:path';
@@ -47,7 +46,6 @@ export function createRunManager(o: RunManagerOptions) {
     },
     recents: o.recents,
     repos: o.repos,
-    agent: o.agent,
     fb: o.fb ?? shellFb,
   };
 }

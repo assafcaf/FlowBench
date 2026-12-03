@@ -385,12 +385,10 @@ copies (`test/skill.test.ts`), and the web app opening the built file
    agent, model, folder, hash of instructions + readable folders — still matches, else `session/new`; sets
    the model through the agent's `category: "model"` config option; sends the message (attachments as
    text/image blocks; instructions as `systemPrompt` when the agent supports it, else ahead of the first
-   message) with `session/prompt`. The flowbench tools reach the agent as an MCP server bound to the open
-   document: Streamable HTTP at `/__flowbench/claude/mcp/<turn token>` (stateless), or the stdio relay
-   `packages/studio/bin/mcp-bridge.mjs` for agents without HTTP MCP. `session/update` maps to panel
-   events (`agent_message_chunk` → text, `tool_call(_update)` → tool lines, `usage_update` → cost);
-   `session/request_permission` is answered automatically for the flowbench tools and for reads inside
-   FLOWBENCH_READ_DIRS (`paths.ts` guard), and otherwise asked in the panel (`POST /permission`). Agent
+   message) with `session/prompt`. (2026-12-03: only Find's agent ask uses it now, with no MCP
+   servers; the editor's Assistant and its workflow tools run on the Assistant service.) `session/update`
+   maps to events (`agent_message_chunk` → text, `tool_call(_update)` → tool lines, `usage_update` → cost);
+   every `session/request_permission` is asked, with the tool's command or path as `detail`. Agent
    specifics live only in `agents.ts` (e.g. Claude Code gets `_meta.claudeCode.options` with no tools or
    read-only tools and no settings). Settings: `GET /agents` (installed? API-key env names), `PUT /config`
    (`.flowbench/config.json`), `POST /agents/test` (initialize + session/new, models, no tokens). Tests:
@@ -423,10 +421,8 @@ orchestrator turn it describes is retired.
 
 `globalThis.__flowbenchBusy` counts turns in flight; `vite.config.ts` does not reload the studio module
 while it is above 0. SSE listeners live in `globalThis.__flowbenchRunStreams`, so open streams keep
-getting events after a reload. `acp.ts` `AcpTurn` gained `mcpUrl?` (absent = no MCP servers),
-`sessionMeta?` (replaces the agent's own) and `permissions?: 'panel' | 'ask'` (ask: no automatic
-answers, the tool's `command` / `file_path` / `path` as `detail` on the permission event); the panel's
-defaults are unchanged. Tests: `packages/studio/test/runs.test.ts` (a fake ACP agent and a fake `Fb`
+getting events after a reload. `acp.ts` `AcpTurn` gained `sessionMeta?` (replaces the agent's own); every permission is asked,
+with the tool's `command` / `file_path` / `path` as `detail` on the permission event. Tests: `packages/studio/test/runs.test.ts` (a fake ACP agent and a fake `Fb`
 over a real temp folder).
 
 ## 12a · Targets (Decided 2026-11-29)

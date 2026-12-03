@@ -126,12 +126,13 @@ describe('diskFiles', () => {
   });
 
   it('resolves a path through its links, as far as it exists', async () => {
-    const data = realpathSync(tmp());
+    // the native realpath, as the code uses: Windows' long names, not 8.3 short ones
+    const data = realpathSync.native(tmp());
     mkdirSync(join(data, 'real'));
-    symlinkSync(join(data, 'real'), join(data, 'link'));
+    symlinkSync(join(data, 'real'), join(data, 'link'), 'junction');
     expect(await realOf(join(data, 'link', 'not', 'yet.md'))).toBe(join(data, 'real', 'not', 'yet.md'));
     expect(await realOf(join(data, 'link'))).toBe(join(data, 'real'));
-    expect(await realOf('/no-such-root-dir/x')).toBe('/no-such-root-dir/x');
+    expect(await realOf(join(data, 'none', 'x'))).toBe(join(data, 'none', 'x'));
   });
 
   it('writes a grant owner-only for one turn, and drops it', async () => {

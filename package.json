@@ -13,13 +13,14 @@
     "apps/*"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tests/e2e && tsc -p tests/services",
+    "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tests/e2e && tsc -p tests/services && tsc -p tests/ui",
     "lint": "node --max-old-space-size=8192 node_modules/eslint/bin/eslint.js .",
     "test": "vitest run --config vitest.workspace.ts",
     "golden": "vitest run --config vitest.workspace.ts --passWithNoTests golden",
     "golden:update": "UPDATE_GOLDEN=1 vitest run --config vitest.workspace.ts --passWithNoTests golden",
     "e2e": "if [ -n \"${FLOWBENCH_SKIP_E2E:-}\" ]; then echo 'e2e: skipped (FLOWBENCH_SKIP_E2E is set)'; elif [ -d tests/e2e ]; then vitest run --root tests/e2e; else echo 'e2e: tests/e2e does not exist yet, skipped'; fi",
     "test:services": "vitest run --root tests/services",
+    "ui": "vitest run --root tests/ui",
     "gate": "npm run check:standard && npm run typecheck && npm run lint && npm test && npm run coverage && npm run golden && npm run e2e && npm run test:services",
     "flowbench": "node packages/cli/dist/cli.js",
     "mcp": "node packages/mcp/dist/server.js",

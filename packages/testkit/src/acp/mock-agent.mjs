@@ -11,16 +11,20 @@
  *   {
  *     "record": "/tmp/x/transcript.jsonl",        // every message it gets, one JSON per line
  *     "rules": [                                   // first rule whose `match` finds the first prompt
- *       { "match": "Write note", "turns": [ {…turn…}, {…turn…} ] }
+ *       { "match": "Write note", "turns": [ {…turn…}, {…turn…} ] },
+ *       { "match": "Write note", "times": 1, … }  // serves at most this many sessions, then the next rule does
  *     ],
  *     "default": [ { "write": "outputs" } ]        // turns when no rule matches
  *   }
  *
- * A session's n-th prompt plays turn n (the last turn repeats). A turn:
+ * A session's n-th prompt plays turn n (the last turn repeats), also across processes: a session
+ * resumed by a new process (session/load) goes on from its last turn, as a real agent's does. A turn:
  *
  *   say        text it streams as agent_message_chunk (default "Done.")
  *   write      "outputs" = every path in the brief's "Writes:" list; or [{ "path", "text" }]
- *   ask        a question: streams it and ends the turn without writing anything
+ *   text       what "outputs" writes in each file (default: a line naming the turn, then a two-item list)
+ *   ask        a question: streams it, writes it to the brief's "Asking:" file when there is one, and
+ *              ends the turn without writing its outputs
  *   stop       stop reason: end_turn (default), max_tokens, max_turn_requests, refusal, cancelled
  *   usage      { inputTokens, outputTokens, … } on the prompt response, plus a usage_update
  *   context    { used, size } sent as usage_update mid-turn
@@ -42,6 +46,26 @@ const pending = new Map();
 let nextId = 1;
 let sessionN = 0;
 
+/** Sessions outlive the process, as a real agent's do: kept beside the record (when there is one). */
+const sessionsFile = script.record ? `${script.record}.sessions.json` : undefined;
+const readStore = () => {
+  try {
+    return sessionsFile ? JSON.parse(readFileSync(sessionsFile, 'utf8')) : {};
+  } catch {
+    return {};
+  }
+};
+const storedSession = (id) => {
+  const v = readStore()[id];
+  return v && typeof v.n === 'number' ? { n: v.n, first: v.first, rule: v.rule } : {};
+};
+const saveSession = (id, s) => {
+  if (!sessionsFile) return;
+  const all = readStore();
+  all[id] = { n: s.n, first: s.first, rule: s.rule };
+  mkdirSync(dirname(sessionsFile), { recursive: true });
+  writeFileSync(sessionsFile, JSON.stringify(all));
+};
 const send = (m) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...m })}\n`);
 const record = (entry) => {
   if (!script.record) return;
@@ -56,6 +80,12 @@ const request = (method, params) =>
   });
 const update = (sessionId, u) => send({ method: 'session/update', params: { sessionId, update: u } });
 const text = (prompt) => (Array.isArray(prompt) ? prompt.map((b) => (b?.type === 'text' ? b.text : '')).join('\n') : String(prompt ?? ''));
+
+/** Where a brief says the agent writes a question for the person ("Asking: … write your question to `path` …"), or undefined. */
+export function questionPathOf(brief) {
+  const line = brief.split('\n').find((l) => /^\s*Asking:/.test(l));
+  return line ? /`([^`]+)`/.exec(line)?.[1] : undefined;
+}
 
 /** Paths a brief asks to be written: the code spans on the lines under "Writes:". */
 export function outputsOf(brief) {
@@ -76,10 +106,28 @@ export function outputsOf(brief) {
   return out;
 }
 
-function turnsFor(first) {
-  for (const r of script.rules ?? []) if (new RegExp(r.match, 's').test(first)) return r.turns;
-  return script.default ?? [{ write: 'outputs' }];
+/**
+ * The rule a new session plays: the first whose `match` finds its first prompt and whose `times`
+ * (how many sessions it may serve, counted across processes) is not used up; -1 = `default`.
+ */
+function ruleFor(first) {
+  const rules = script.rules ?? [];
+  const used = readStore().__rules ?? {};
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    if (!new RegExp(r.match, 's').test(first)) continue;
+    if (r.times !== undefined && (used[i] ?? 0) >= r.times) continue;
+    if (r.times !== undefined && sessionsFile) {
+      const all = readStore();
+      all.__rules = { ...(all.__rules ?? {}), [i]: (used[i] ?? 0) + 1 };
+      writeFileSync(sessionsFile, JSON.stringify(all));
+    }
+    return i;
+  }
+  return -1;
 }
+
+const turnsOf = (rule) => (rule >= 0 ? script.rules[rule].turns : (script.default ?? [{ write: 'outputs' }]));
 
 const sleep = (ms, signal) =>
   new Promise((resolve) => {
@@ -95,8 +143,12 @@ async function prompt(id, params) {
   if (!s) return send({ id, error: { code: -32602, message: `no session ${params.sessionId}` } });
   const body = text(params.prompt);
   s.n++;
-  if (s.n === 1) s.first = body;
-  const turns = turnsFor(s.first);
+  if (s.n === 1) {
+    s.first = body;
+    s.rule = ruleFor(body);
+  }
+  saveSession(params.sessionId, s);
+  const turns = turnsOf(s.rule ?? -1);
   const t = turns[Math.min(s.n - 1, turns.length - 1)] ?? {};
   const ctl = new AbortController();
   s.ctl = ctl;
@@ -137,8 +189,16 @@ async function prompt(id, params) {
 
   const words = t.ask ?? t.say ?? 'Done.';
   update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: words } });
+  // a question goes where the brief says, when it names a place, as a real agent following it does
+  const asking = t.ask ? questionPathOf(s.first ?? '') : undefined;
+  if (asking) {
+    const q = isAbsolute(asking) ? asking : join(s.cwd ?? process.cwd(), asking);
+    mkdirSync(dirname(q), { recursive: true });
+    writeFileSync(q, `${t.ask}\n`);
+    record({ kind: 'wrote', sessionId: params.sessionId, files: [asking] });
+  }
   if (!t.ask) {
-    const files = t.write === 'outputs' || t.write === undefined ? outputsOf(s.first).map((p) => ({ path: p, text: `written by the mock agent, turn ${s.n}\n- item one\n- item two\n` })) : t.write === false ? [] : t.write;
+    const files = t.write === 'outputs' || t.write === undefined ? outputsOf(s.first).map((p) => ({ path: p, text: t.text ?? `written by the mock agent, turn ${s.n}\n- item one\n- item two\n` })) : t.write === false ? [] : t.write;
     for (const f of files) {
       const p = isAbsolute(f.path) ? f.path : join(s.cwd ?? process.cwd(), f.path);
       mkdirSync(dirname(p), { recursive: true });
@@ -160,7 +220,8 @@ const handlers = {
     return { sessionId, configOptions: [] };
   },
   'session/load': (p) => {
-    if (!sessions.has(p.sessionId)) sessions.set(p.sessionId, { n: 0, cwd: p?.cwd, meta: p?._meta, mcpServers: p?.mcpServers });
+    // a real agent keeps its sessions on disk, so a new process resumes where the last one was
+    if (!sessions.has(p.sessionId)) sessions.set(p.sessionId, { n: 0, cwd: p?.cwd, meta: p?._meta, mcpServers: p?.mcpServers, ...storedSession(p.sessionId) });
     return {};
   },
   'session/resume': (p) => handlers['session/load'](p),

@@ -199,8 +199,9 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const asked = Number(env['FLOWBENCH_WEB_PORT'] ?? '5173');
     const port = asked === 0 ? await freePort() : asked;
     const webDir = deps.webDir ?? join(ROOT, 'apps', 'web');
-    const vite = join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'vite.cmd' : 'vite');
-    const web = spawn(vite, ['--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
+    // vite's own script under this Node: no shell, no .cmd shim (Windows refuses to spawn those)
+    const vite = join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
+    const web = spawn(process.execPath, [vite, '--port', String(port), '--strictPort', '--host', '127.0.0.1'], {
       cwd: webDir,
       stdio: 'ignore',
       windowsHide: true,

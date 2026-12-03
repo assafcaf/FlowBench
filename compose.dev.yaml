@@ -1,0 +1,48 @@
+# Dev mode (docs/docker.md): the same services, images and volumes as compose.yaml, but a source
+# edit on this machine reaches the containers without a rebuild:
+#
+#   docker compose -f compose.yaml -f compose.dev.yaml watch
+#
+# `docker compose watch` copies each changed file into the running containers (it watches on this
+# machine, so it works where file events do not cross a bind mount, as on Windows). Inside, each
+# service runs under `tsx watch`, which restarts it when a file it imported changes; the web app's
+# server is Vite's, which hot-reloads the page. A change to package.json or package-lock.json
+# rebuilds the images (new dependencies). node_modules is never synced: each image keeps its own,
+# installed for Linux.
+
+x-dev-watch: &dev-watch
+  - action: sync
+    path: ./packages
+    target: /app/packages
+    ignore: ["**/node_modules/", "**/dist/", "**/coverage/"]
+  - action: sync
+    path: ./apps
+    target: /app/apps
+    ignore: ["**/node_modules/", "**/dist/", "**/coverage/", "**/screenshots/"]
+  - action: sync
+    path: ./skills
+    target: /app/skills
+  - action: sync
+    path: ./examples
+    target: /app/examples
+  - action: rebuild
+    path: ./package.json
+  - action: rebuild
+    path: ./package-lock.json
+
+services:
+  engine:
+    command: ["node", "node_modules/tsx/dist/cli.mjs", "watch", "--clear-screen=false", "packages/engine-server/src/main.ts"]
+    develop: { watch: *dev-watch }
+
+  assistant:
+    command: ["node", "node_modules/tsx/dist/cli.mjs", "watch", "--clear-screen=false", "packages/assistant/src/main.ts"]
+    develop: { watch: *dev-watch }
+
+  gateway:
+    command: ["node", "node_modules/tsx/dist/cli.mjs", "watch", "--clear-screen=false", "packages/stack/src/gateway-main.ts"]
+    develop: { watch: *dev-watch }
+
+  web:
+    # Vite reloads the page itself; its server-side code (the door, the studio) reloads on change
+    develop: { watch: *dev-watch }

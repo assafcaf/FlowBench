@@ -1,0 +1,107 @@
+/**
+ * The dev-mode smoke test (docs/docker.md, compose.dev.yaml): an edit on this machine reaches the
+ * running containers with no rebuild.
+ *
+ * 1. `docker compose -f compose.yaml -f compose.dev.yaml watch`, on the mock agent; the Gateway answers.
+ * 2. A comment is appended to a Gateway source file: `watch` copies it into the containers, and
+ *    `tsx watch` restarts the Gateway (it says `listening` once more) and it answers again.
+ * 3. The web app's container has the edited file too (Vite serves what is there).
+ * 4. The file is put back; everything stops and its volumes are removed.
+ *
+ * Run: npx tsx tests/docker/dev-smoke.ts. Each wait is bounded and names what it waited for.
+ */
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
+const PROJECT = `fbdev${String(process.pid)}`;
+const GATEWAY_PORT = process.env['FB_SMOKE_GATEWAY_PORT'] ?? '17431';
+const WEB_PORT = process.env['FB_SMOKE_WEB_PORT'] ?? '15181';
+/** Building the images and starting: the first wait. */
+const START_LIMIT_MS = 900_000;
+/** From an edit to the restarted service answering. */
+const RELOAD_LIMIT_MS = 120_000;
+const EDITED = join(ROOT, 'packages/gateway/src/index.ts');
+
+function step(what: string): void {
+  process.stdout.write(`\n── ${what}\n`);
+}
+function check(ok: boolean, what: string): void {
+  if (!ok) throw new Error(`Dev smoke test failed: ${what}`);
+  process.stdout.write(`   ✓ ${what}\n`);
+}
+
+const reposDir = mkdtempSync(join(tmpdir(), 'fb-dev-'));
+mkdirSync(join(reposDir, '.mock'));
+writeFileSync(join(reposDir, '.mock', 'script.json'), JSON.stringify({ default: [{ say: 'ok' }] }));
+execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
+chmodSync(reposDir, 0o777);
+const agent = JSON.stringify({ command: 'node', args: ['/app/packages/testkit/src/acp/mock-agent.mjs'], env: { FB_MOCK_SCRIPT: '/repos/.mock/script.json' } });
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  COMPOSE_PROJECT_NAME: PROJECT,
+  FLOWBENCH_REPOS_DIR: reposDir,
+  FLOWBENCH_ENGINE_AGENT: agent,
+  FLOWBENCH_ASSISTANT_AGENT: agent,
+  FLOWBENCH_GATEWAY_PUBLISH: GATEWAY_PORT,
+  FLOWBENCH_WEB_PUBLISH: WEB_PORT,
+};
+const FILES = ['-f', join(ROOT, 'compose.yaml'), '-f', join(ROOT, 'compose.dev.yaml')];
+const compose = (...args: string[]): string => execFileSync('docker', ['compose', ...FILES, ...args], { cwd: ROOT, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+
+/** Waits until `ok()` holds, checking twice a second, at most `limitMs`; the error names `what`. */
+async function until(what: string, limitMs: number, ok: () => Promise<boolean>): Promise<void> {
+  const end = Date.now() + limitMs;
+  while (!(await ok())) {
+    if (Date.now() > end) throw new Error(`${what}: not within ${String(limitMs / 1000)} s`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+const answers = async (): Promise<boolean> => {
+  try {
+    return (await fetch(`http://127.0.0.1:${GATEWAY_PORT}/readyz`, { signal: AbortSignal.timeout(5000) })).ok;
+  } catch {
+    return false;
+  }
+};
+const listened = (): number => compose('logs', '--no-color', 'gateway').split('\n').filter((l) => l.includes('"what":"listening"')).length;
+
+const original = readFileSync(EDITED, 'utf8');
+const watch = spawn('docker', ['compose', ...FILES, 'watch'], { cwd: ROOT, env, stdio: ['ignore', 'inherit', 'inherit'] });
+let failed = false;
+try {
+  step('1. docker compose watch (dev mode)');
+  await until('the Gateway answers in dev mode', START_LIMIT_MS, answers);
+  check(true, 'every service started; the Gateway answers');
+  await until('compose watch is watching', 60_000, () => Promise.resolve(compose('ps', '--format', '{{.Service}}').includes('web')));
+
+  step('2. an edit restarts the Gateway, with no rebuild');
+  const before = listened();
+  const stamp = `dev-smoke ${String(Date.now())}`;
+  writeFileSync(EDITED, `${original}// ${stamp}\n`);
+  await until('the Gateway restarted after the edit', RELOAD_LIMIT_MS, () => Promise.resolve(listened() > before));
+  check(true, `the Gateway restarted (${String(before)} → ${String(listened())} starts)`);
+  await until('the Gateway answers after its restart', RELOAD_LIMIT_MS, answers);
+  check(true, 'the Gateway answers again');
+
+  step('3. the web app has the edit too');
+  check(compose('exec', '-T', 'web', 'cat', '/app/packages/gateway/src/index.ts').includes(stamp), 'the edited file is in the web container');
+} catch (e) {
+  failed = true;
+  process.stderr.write(`\n${e instanceof Error ? e.message : String(e)}\n`);
+  try {
+    process.stderr.write(compose('logs', '--no-color', '--tail', '100'));
+  } catch {
+    /* the logs are a help, not the result */
+  }
+} finally {
+  step('4. put the file back, stop, remove the volumes');
+  writeFileSync(EDITED, original);
+  watch.kill('SIGINT');
+  compose('down', '-v');
+}
+if (failed) process.exitCode = 1;
+else process.stdout.write('\nDev smoke test passed.\n');

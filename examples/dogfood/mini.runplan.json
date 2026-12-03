@@ -23,7 +23,13 @@
           "id": "start",
           "key": "main.start",
           "name": "Start",
-          "kind": "trigger"
+          "kind": "trigger",
+          "inputs": [
+            {
+              "port": "request",
+              "path": ".work/runs/{run}/request.md"
+            }
+          ]
         },
         "write": {
           "id": "write",

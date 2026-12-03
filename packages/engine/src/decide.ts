@@ -83,6 +83,11 @@ function scope(s: RunState, sc: ScopeState): Ev[] | undefined {
     const st = must(wf.steps[p.step], s.runId, `the step ${p.step} a loop jumped to`);
     if (!TERMINAL.has(s.insts.get(id)?.status ?? 'pending')) return step(s, sc, wf, st) ?? [];
   }
+  // the run's start inputs are written where its triggers say, before any step (ADR-0034)
+  if (sc.id === s.workflow) {
+    const evs = startInputs(s, sc, wf);
+    if (evs !== 'done') return evs;
+  }
   for (const stage of wf.stages.slice(1)) {
     // the plan is proven: every id in a stage is a step of its workflow
     const steps = stage.map((id) => must(wf.steps[id], s.runId, `step ${id} of ${wf.id}`)).filter((p) => p.kind !== 'trigger');
@@ -97,6 +102,33 @@ function scope(s: RunState, sc: ScopeState): Ev[] | undefined {
   }
   // every stage is through, and no End was reached: the workflow is done
   return [{ type: 'ScopeEnded', scope: sc.id, result: 'done' }];
+}
+
+/**
+ * The root workflow's start inputs (ADR-0034): each trigger that names where its outputs go, and
+ * was given an input for one of them, writes those files as its own instance, before any step. An
+ * input the plan names no file for is kept in the log only; a trigger given none does nothing.
+ * Answers 'done' when every such trigger is done; else its next action, or undefined to wait.
+ */
+function startInputs(s: RunState, sc: ScopeState, wf: PlanWf): Ev[] | undefined | 'done' {
+  for (const p of Object.values(wf.steps)) {
+    if (p.kind !== 'trigger') continue;
+    const write = (p.inputs ?? []).flatMap((i) => {
+      const text = s.inputs[i.port];
+      return text === undefined ? [] : [{ to: filled(s, sc, i.path), text }];
+    });
+    if (!write.length) continue;
+    const id = instId(sc.id, p.id);
+    const st = s.insts.get(id);
+    if (!st) return [ready(s, id)];
+    if (TERMINAL.has(st.status)) continue;
+    // halted (the files could not be written): only the person moves it, with Retry
+    if (st.status === 'halted' || st.effect) return undefined;
+    if (st.phase === 'failed') return [{ type: 'Halted', inst: id, why: st.error ?? 'Its inputs could not be written.' }];
+    if (st.phase === 'files:done') return [{ type: 'InstanceDone', inst: id }];
+    return [effect(id, { kind: 'files', inst: id, copy: [], write })];
+  }
+  return 'done';
 }
 
 function ready(s: RunState, id: InstanceId, line?: string): Ev {

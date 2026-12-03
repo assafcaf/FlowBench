@@ -34,7 +34,11 @@
  *   crash      exits the process with this code in the middle of the turn
  *   error      answers the prompt with a JSON-RPC error with this message
  *   tool       emits a tool_call with this title (and its completion)
+ *   run        shell commands, as the agent's Bash tool runs them: each with `bash -c` in the session's
+ *              folder and the agent process's environment, in order; the first that fails ends the
+ *              turn there (its words say what failed) without writing its outputs
  */
+import { spawnSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -152,7 +156,7 @@ async function prompt(id, params) {
   const t = turns[Math.min(s.n - 1, turns.length - 1)] ?? {};
   const ctl = new AbortController();
   s.ctl = ctl;
-  record({ kind: 'prompt', sessionId: params.sessionId, n: s.n, cwd: s.cwd, prompt: body, meta: s.meta ?? null, mcpServers: s.mcpServers ?? [], env: { FLOWBENCH_AGENT: process.env.FLOWBENCH_AGENT ?? null } });
+  record({ kind: 'prompt', sessionId: params.sessionId, n: s.n, cwd: s.cwd, prompt: body, meta: s.meta ?? null, mcpServers: s.mcpServers ?? [], env: { FLOWBENCH_AGENT: process.env.FLOWBENCH_AGENT ?? null, FLOWBENCH_ROOT: process.env.FLOWBENCH_ROOT ?? null, FLOWBENCH_RUN: process.env.FLOWBENCH_RUN ?? null } });
 
   if (t.crash !== undefined) {
     update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Working…' } });
@@ -185,6 +189,21 @@ async function prompt(id, params) {
   if (ctl.signal.aborted) {
     record({ kind: 'cancelled', sessionId: params.sessionId, n: s.n });
     return send({ id, result: { stopReason: 'cancelled' } });
+  }
+
+  // what the agent runs itself, as a real agent's Bash tool does: a failure is the agent's, said in its words
+  let failed;
+  for (const cmd of t.run ?? []) {
+    const r = spawnSync(process.env.FB_MOCK_BASH ?? 'bash', ['-c', cmd], { cwd: s.cwd ?? process.cwd(), encoding: 'utf8', env: process.env });
+    record({ kind: 'ran', sessionId: params.sessionId, cmd, code: r.status, stdout: r.stdout, stderr: r.stderr });
+    if (r.status !== 0) {
+      failed = `\`${cmd}\` failed (exit ${r.status}): ${(r.stderr || r.stdout || '').trim()}`;
+      break;
+    }
+  }
+  if (failed !== undefined) {
+    update(params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: failed } });
+    return send({ id, result: { stopReason: 'end_turn' } });
   }
 
   const words = t.ask ?? t.say ?? 'Done.';

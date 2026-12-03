@@ -1,10 +1,11 @@
 /** The workers of one run on this machine, as the engine's `Workers`. */
+import { readFileSync } from 'node:fs';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import type { WorkerCtx, Workers } from '@flowbench/engine';
 import { runTurn, type TurnRunner } from './agent.js';
 import { runScript, scriptEnv, type MachineTools } from './script.js';
-import { settle } from './fail.js';
-import { Workspace, type RunPlace } from './workspace.js';
+import { asError, settle } from './fail.js';
+import { RUN_KIT_SH, Workspace, type RunPlace } from './workspace.js';
 
 /** A note, as its sender wrote it, into the live session of the turn `to` is taking now (ADR-0019). */
 function deliver(ws: Workspace, takes: ReadonlyMap<string, (text: string) => boolean>, e: Extract<EffectInput, { kind: 'deliver' }>): EffectResult {
@@ -24,6 +25,8 @@ export interface NodeWorkersOptions {
   env?: Readonly<Record<string, string>>;
   /** The machine's environment to pass from (default: this process's). */
   machine?: NodeJS.ProcessEnv;
+  /** The run kit's text (ADR-0033); default: the one this package ships (RUN_KIT_SH). */
+  kit?: string;
 }
 
 export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Workspace } {
@@ -31,12 +34,23 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
   const env = scriptEnv(o.machine ?? process.env, o.env);
   // the live sessions that take words now: each turn's own, while it runs (ADR-0019)
   const takes = new Map<string, (text: string) => boolean>();
+  const kit = o.kit ?? readFileSync(RUN_KIT_SH, 'utf8');
+  // the run kit is put in place before the run's first effect here, and again after a restart (ADR-0033)
+  let kitReady = false;
   return {
     workspace: ws,
     perform(e: EffectInput, ctx: WorkerCtx): Promise<EffectResult> {
       // the run was pinned to where it began (RunStarted, finding F3): these workers serve that place only
       if (ctx.pinned.place.base !== o.place.base) {
         return Promise.reject(new Error(`This run began from ${ctx.pinned.place.base}, and the workers here were given a checkout that began from ${o.place.base}.`));
+      }
+      if (!kitReady) {
+        try {
+          ws.prepareKit(kit, { repo: ctx.pinned.place.repo, branch: ctx.pinned.place.branch, base: ctx.pinned.place.base });
+        } catch (err) {
+          return Promise.reject(new Error(`Could not put the run kit in place: ${asError(err).message}`, { cause: err }));
+        }
+        kitReady = true;
       }
       switch (e.kind) {
         case 'turn': {

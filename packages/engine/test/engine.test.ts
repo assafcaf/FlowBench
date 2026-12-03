@@ -495,3 +495,61 @@ describe('nested workflows', () => {
     expect(why(d, 'main:c')).toBe('Could not merge what the copies wrote.');
   });
 });
+
+describe('start inputs (ADR-0034)', () => {
+  /** The plan with its trigger naming where its outputs go. */
+  const withInputs = (): RunPlan => {
+    const p = planOf([agent('a')], [['a']]);
+    const main = present(p.workflows['main'], 'main');
+    main.steps['start'] = { id: 'start', key: 'main.start', name: 'Start', kind: 'trigger', inputs: [{ port: 'request', path: '.work/runs/{run}/request.md' }, { port: 'ticket', path: '.work/runs/{run}/ticket.md' }] };
+    return p;
+  };
+
+  async function started(plan: RunPlan, inputs: Record<string, string>, fail = false) {
+    const seen: EffectInput[] = [];
+    let failing = fail;
+    const workers = {
+      perform: (i: EffectInput): Promise<EffectResult> => {
+        seen.push(i);
+        if (i.kind === 'files' && failing) {
+          failing = false;
+          return Promise.reject(new Error('disk full'));
+        }
+        // every output written
+        if (i.kind === 'turn') return Promise.resolve({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', hashes: Object.fromEntries(i.outputs.map((o) => [o, 'h1'])) });
+        return Promise.resolve(plainResult(i));
+      },
+    };
+    const run = runWith('r1', { log: new MemLog(), workers });
+    await run.open();
+    await run.start({ plan, ...PIN, workflow: 'main', inputs });
+    await run.settled();
+    return { run, seen };
+  }
+
+  it('writes each input given to the file its trigger names, before any step, as written', async () => {
+    const { run, seen } = await started(withInputs(), { request: 'Add slugify.\nWith tests.' });
+    expect(seen[0]).toEqual({ kind: 'files', inst: 'main:start', copy: [], write: [{ to: '.work/runs/r1/request.md', text: 'Add slugify.\nWith tests.' }] });
+    expect(seen.slice(1).some((i) => i.kind === 'files')).toBe(false);
+    expect(run.state.insts.get('main:start')?.status).toBe('done');
+    expect(run.state.ended?.result).toBe('success');
+  });
+
+  it('writes nothing for a trigger given no input, or one whose plan names no file', async () => {
+    const none = await started(withInputs(), {});
+    expect(none.seen.some((i) => i.kind === 'files')).toBe(false);
+    const old = await started(planOf([agent('a')], [['a']]), { request: 'x' });
+    expect(old.seen.some((i) => i.kind === 'files')).toBe(false);
+    expect(old.run.state.ended?.result).toBe('success');
+  });
+
+  it('inputs that cannot be written halt the run before any step; Retry writes them again', async () => {
+    const { run, seen } = await started(withInputs(), { request: 'r', ticket: 't' }, true);
+    expect(run.state.insts.get('main:start')).toMatchObject({ status: 'halted', halt: { why: 'disk full' } });
+    expect(seen.some((i) => i.kind === 'turn')).toBe(false);
+    await run.retry({ inst: 'main:start' });
+    await run.settled();
+    expect(seen.filter((i) => i.kind === 'files')).toHaveLength(2);
+    expect(run.state.ended?.result).toBe('success');
+  });
+});

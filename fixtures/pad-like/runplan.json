@@ -35,7 +35,13 @@
           "id": "start",
           "key": "ship.start",
           "name": "Ship",
-          "kind": "trigger"
+          "kind": "trigger",
+          "inputs": [
+            {
+              "port": "request",
+              "path": ".work/runs/{run}/request.md"
+            }
+          ]
         },
         "spec": {
           "id": "spec",

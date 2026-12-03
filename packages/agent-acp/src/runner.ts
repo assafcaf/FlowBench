@@ -149,7 +149,8 @@ async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise
     command: fillVars(o.agent.command, vars),
     args: o.agent.args.map((a) => fillVars(a, vars)),
     cwd: c.cwd,
-    env: { ...definedOf(o.env), ...Object.fromEntries(Object.entries(o.agent.env).map(([k, v]) => [k, fillVars(v, vars)])) },
+    // the machine's, then the configured agent's, then the run's own (its kit, ADR-0033): the run names its own checkout
+    env: { ...definedOf(o.env), ...Object.fromEntries(Object.entries(o.agent.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);
@@ -256,16 +257,20 @@ export function canSteer(init: InitializeResponse): boolean {
 
 /**
  * The MCP servers of one turn: exactly the ones its bindings name (`RunStarted.bindings`), each as
- * configured, its `{param:…}` filled from the turn's secrets. A server that is not configured, or one
- * the agent cannot reach (HTTP to an agent without HTTP MCP), fails the turn naming it.
+ * configured, its `{param:…}` filled from the turn's secrets. In the session a server goes by its
+ * capability, as the compiled harness allows its tools (`mcp__<capability>__*`, then
+ * `<capability>-2`… for a plugin with more servers: @flowbench/core `needServerName`), whichever
+ * plugin the repository picked. A server that is not configured, or one the agent cannot reach
+ * (HTTP to an agent without HTTP MCP), fails the turn naming it.
  */
 export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings'>, init: InitializeResponse, secrets: ReadonlyMap<string, string>): McpServer[] {
-  const names = [...new Set((c.bindings ?? []).flatMap((b) => b.servers))];
-  return names.map((name): McpServer => {
-    const d = defs[name];
-    if (d === undefined) throw new Error(`The run binds the tool server "${name}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
+  const named = new Map<string, string>();
+  for (const b of c.bindings ?? []) b.servers.forEach((server, i) => named.set(i ? `${b.capability}-${String(i + 1)}` : b.capability, server));
+  return [...named].map(([name, server]): McpServer => {
+    const d = defs[server];
+    if (d === undefined) throw new Error(`The run binds the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
     if (d.type === 'http') {
-      if (init.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error(`The tool server "${name}" is reached over HTTP, and this agent takes only local servers.`);
+      if (init.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error(`The tool server "${server}" is reached over HTTP, and this agent takes only local servers.`);
       return { type: 'http', name, url: d.url, headers: Object.entries(d.headers).map(([k, v]) => ({ name: k, value: fillParams(v, secrets, true) })) };
     }
     return { name, command: d.command, args: d.args, env: Object.entries(d.env).map(([k, v]) => ({ name: k, value: fillParams(v, secrets, true) })) };

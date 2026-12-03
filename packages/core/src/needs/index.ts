@@ -90,6 +90,46 @@ export function needToolPatterns(file: Pick<WorkflowFile, 'library'>, capability
   return Array.from({ length: n }, (_, i) => `mcp__${needServerName(capability, i)}__*`);
 }
 
+/** A run's pin for one need: the servers of the plugin the repo picked (engine/1 `Binding`). */
+export interface NeedBinding {
+  capability: Slug;
+  /** The picked plugin's server names, in its order; the engine names them `needServerName(capability, i)` in a session. */
+  servers: string[];
+}
+
+/** What a repo's picks bind for a run of the file, and the needs that cannot be bound. */
+export interface RunBindings {
+  bindings: NeedBinding[];
+  /** Needs some step requires that the repo has not picked: the run cannot start. */
+  missing: NeedInfo[];
+  /** Picks that name no plugin providing the need, or one with no server. */
+  wrong: Array<{ need: Slug; key: string; value: string; choices: Slug[] }>;
+}
+
+/**
+ * The capability bindings a run of `file` starts with in a repo (engine/1 `StartRun.bindings`),
+ * read from the repo's settings (`setting(key)`: its config.env value): every need of every
+ * workflow the repo picked a plugin for is bound to that plugin's servers. An optional need left
+ * unpicked is left out; a required one is `missing`. Generic: any capability, any plugin.
+ */
+export function runBindings(file: Pick<WorkflowFile, 'library' | 'workflows'>, setting: (key: string) => string | undefined): RunBindings {
+  const out: RunBindings = { bindings: [], missing: [], wrong: [] };
+  for (const n of needsIn(file)) {
+    const v = (setting(n.key) ?? '').trim();
+    if (!v) {
+      if (!n.optional) out.missing.push(n);
+      continue;
+    }
+    const plugin = providersOf(file, n.capability).find((p) => p.name === v);
+    if (!plugin || plugin.servers.length === 0) {
+      out.wrong.push({ need: n.capability, key: n.key, value: v, choices: n.choices });
+      continue;
+    }
+    out.bindings.push({ capability: n.capability, servers: plugin.servers.map((x) => x.name) });
+  }
+  return out;
+}
+
 /** What a station gets in a repo: the picked plugins' servers, and the needs left open or picked wrong. */
 export interface StepTools {
   /** `as`: the name the server goes by in the station's session (needServerName). */

@@ -29,6 +29,8 @@ export interface MockTurn {
   crash?: number;
   error?: string;
   tool?: string;
+  /** Shell commands the agent runs itself (its Bash tool), in its folder; the first that fails ends the turn without its outputs. */
+  run?: string[];
 }
 
 export interface MockScript {

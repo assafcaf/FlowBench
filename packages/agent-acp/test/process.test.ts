@@ -15,18 +15,18 @@ function runner(how: string) {
 describe('an agent as a real process', () => {
   it('starts it in the turn\'s folder with its environment, and reads its words over stdio', async () => {
     const cwd = realpathSync(mkdtempSync(join(tmpdir(), 'fb-acp-')));
-    const end = await runner('ok').run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], ctx: ctx() });
+    const end = await runner('ok').run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], env: {}, ctx: ctx() });
     expect(end).toEqual({ stopReason: 'end_turn', last: `I am writer in ${cwd}`, session: 'p1' });
   });
 
   it('an agent that exits mid-turn fails it with its exit code and its last words on stderr', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'fb-acp-'));
-    await expect(runner('crash').run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], ctx: ctx() })).rejects.toThrow('The agent stopped (exit 3). something broke out of memory');
+    await expect(runner('crash').run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], env: {}, ctx: ctx() })).rejects.toThrow('The agent stopped (exit 3). something broke out of memory');
   });
 
   it('a program that cannot start fails the turn naming it', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'fb-acp-'));
     const r = acpRunner({ agent: AgentCommand.parse({ command: join(cwd, 'no-such-agent') }), servers: {}, secretsOf: () => new Map(), env: process.env, installed: () => Promise.resolve(false) });
-    await expect(r.run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], ctx: ctx() })).rejects.toThrow(/could not be started|stopped/);
+    await expect(r.run({ runId: 'r1', inst: 'main:a', agent: 'writer', step: 'a', cwd, text: 'Go.', brief: 'Go.', readDirs: [cwd], env: {}, ctx: ctx() })).rejects.toThrow(/could not be started|stopped/);
   });
 });

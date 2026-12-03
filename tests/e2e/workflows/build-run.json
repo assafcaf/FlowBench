@@ -1,0 +1,425 @@
+{
+  "format": "flowbench.workflow/v1",
+  "harness": {
+    "name": "build-run",
+    "version": "0.1.0",
+    "description": "A request to a built, tested change, with scripts written for the harness contract."
+  },
+  "params": [
+    {
+      "name": "test_command",
+      "description": "Runs the repository's tests",
+      "scope": "target",
+      "value": "npm test"
+    }
+  ],
+  "library": {
+    "agents": [
+      {
+        "name": "spec-writer",
+        "description": "Turns a request into a spec",
+        "system": "You write a short spec for the request. Read the test command with `bash .flowbench/bin/fb.sh config test_command`.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write",
+          "Bash"
+        ]
+      },
+      {
+        "name": "coder",
+        "description": "Builds the spec",
+        "system": "You build exactly what the spec says.",
+        "model": "haiku",
+        "tools": [
+          "Read",
+          "Write",
+          "Edit",
+          "Bash"
+        ],
+        "workspace": "worktree"
+      }
+    ],
+    "skills": [],
+    "rules": [],
+    "artifacts": [
+      {
+        "name": "request",
+        "description": "What to build",
+        "format": "markdown"
+      },
+      {
+        "name": "spec",
+        "description": "The spec",
+        "format": "markdown",
+        "path": ".work/runs/{run}/spec.md"
+      },
+      {
+        "name": "build-report",
+        "description": "What the build round set up",
+        "format": "markdown",
+        "path": ".work/runs/{run}/build.md"
+      },
+      {
+        "name": "code",
+        "description": "The code",
+        "format": "code",
+        "path": "src/feature.js"
+      },
+      {
+        "name": "report",
+        "description": "Why the tests failed",
+        "format": "markdown",
+        "path": ".work/runs/{run}/tests-fail.md"
+      }
+    ],
+    "scripts": [
+      {
+        "name": "task-build",
+        "description": "Sets up a build round in the run folder",
+        "runtime": "bash",
+        "body": "set -euo pipefail\n# Like a dressed harness's own build script: it takes only paths inside a run's folder.\nspec=\"${1:?usage: task-build <spec path> <report path>}\"\nreport=\"${2:?usage: task-build <spec path> <report path>}\"\nfor p in \"$spec\" \"$report\"; do\n  case \"$p\" in\n    *.work/runs/*/*) ;;\n    *) echo \"usage: task-build <paths in the run folder>, got $p\" >&2; exit 2 ;;\n  esac\ndone\nrun=\"${report##*.work/runs/}\"\nrun=\"${run%%/*}\"\n[ -s \"$spec\" ] || { echo \"no spec at $spec\" >&2; exit 1; }\nenv_file=\"$(bash .flowbench/bin/fb.sh path \"$run\" run.env)\"\nwant=\"$(sed -n 's/^branch=//p' \"$env_file\")\"\nnow=\"$(git rev-parse --abbrev-ref HEAD)\"\n[ \"$now\" = \"$want\" ] || { echo \"on $now, not the run's branch $want\" >&2; exit 1; }\ndefault=\"$(bash .flowbench/bin/fb.sh default-branch)\"\n[ \"$now\" != \"$default\" ] || { echo \"on the default branch $default\" >&2; exit 1; }\nmkdir -p \"$(dirname \"$report\")\"\n{\n  echo \"# Build\"\n  echo \"test_command: $(bash .flowbench/bin/fb.sh config test_command)\"\n  echo \"branch: $now\"\n  echo \"spec: $(head -n 1 \"$spec\")\"\n} >\"$report\"\nprintf 'round 1\\n' | bash .flowbench/bin/fb.sh put \"$run\" rounds/1.md >/dev/null\n"
+      },
+      {
+        "name": "tests-pass",
+        "description": "Runs the repository's tests",
+        "runtime": "bash",
+        "body": "set -euo pipefail\nfail=\"${1:?usage: tests-pass <failure report path>}\"\ncmd=\"$(bash .flowbench/bin/fb.sh config test_command)\"\nif out=\"$(bash -c \"$cmd\" 2>&1)\"; then exit 0; fi\nmkdir -p \"$(dirname \"$fail\")\"\nprintf '%s\\n' \"$out\" >\"$fail\"\nexit 1\n"
+      }
+    ],
+    "plugins": [
+      {
+        "name": "tickets-a",
+        "description": "One tracker: read and move issues",
+        "servers": [
+          {
+            "name": "tickets-a-mcp",
+            "transport": "stdio",
+            "command": "tickets-a-mcp"
+          }
+        ],
+        "provides": [
+          "tracker"
+        ]
+      },
+      {
+        "name": "tickets-b",
+        "description": "Another tracker: read and move issues",
+        "servers": [
+          {
+            "name": "tickets-b-mcp",
+            "transport": "stdio",
+            "command": "tickets-b-mcp"
+          }
+        ],
+        "provides": [
+          "tracker"
+        ]
+      }
+    ]
+  },
+  "workflows": [
+    {
+      "id": "main",
+      "name": "Ship",
+      "description": "Spec, approve, build.",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Ship",
+          "kind": "trigger",
+          "on": "manual",
+          "command": "ship",
+          "outputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ]
+        },
+        {
+          "id": "spec",
+          "name": "Write spec",
+          "kind": "agent",
+          "agent": "spec-writer",
+          "task": "Write the spec for the request.",
+          "inputs": [
+            {
+              "name": "request",
+              "artifact": "request"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            }
+          ]
+        },
+        {
+          "id": "approve",
+          "name": "Approve spec",
+          "kind": "gate",
+          "question": "Build this spec?",
+          "inputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            }
+          ],
+          "decisions": [
+            "approve"
+          ]
+        },
+        {
+          "id": "build",
+          "name": "Build",
+          "kind": "workflow",
+          "workflow": "build",
+          "inputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "build",
+              "artifact": "build-report"
+            },
+            {
+              "name": "code",
+              "artifact": "code"
+            }
+          ]
+        },
+        {
+          "id": "done",
+          "name": "Done",
+          "kind": "end",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "build",
+              "artifact": "build-report"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "c1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "request"
+          },
+          "to": {
+            "step": "spec",
+            "port": "request"
+          }
+        },
+        {
+          "id": "c2",
+          "kind": "handoff",
+          "from": {
+            "step": "spec",
+            "port": "spec"
+          },
+          "to": {
+            "step": "approve",
+            "port": "spec"
+          }
+        },
+        {
+          "id": "c3",
+          "kind": "handoff",
+          "from": {
+            "step": "approve",
+            "port": "approve"
+          },
+          "to": {
+            "step": "build",
+            "port": "spec"
+          }
+        },
+        {
+          "id": "c4",
+          "kind": "handoff",
+          "from": {
+            "step": "build",
+            "port": "build"
+          },
+          "to": {
+            "step": "done",
+            "port": "build"
+          }
+        }
+      ]
+    },
+    {
+      "id": "build",
+      "name": "Build",
+      "description": "Set up, code, test.",
+      "steps": [
+        {
+          "id": "start",
+          "name": "Start build",
+          "kind": "trigger",
+          "on": "called",
+          "outputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            }
+          ]
+        },
+        {
+          "id": "prepare",
+          "name": "Prepare the round",
+          "kind": "script",
+          "script": "task-build",
+          "args": [
+            "{{in.spec}}",
+            "{{out.build}}"
+          ],
+          "inputs": [
+            {
+              "name": "spec",
+              "artifact": "spec"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "build",
+              "artifact": "build-report"
+            }
+          ]
+        },
+        {
+          "id": "code",
+          "name": "Write code",
+          "kind": "agent",
+          "agent": "coder",
+          "task": "Write the code for the spec.",
+          "inputs": [
+            {
+              "name": "build",
+              "artifact": "build-report"
+            }
+          ],
+          "outputs": [
+            {
+              "name": "code",
+              "artifact": "code"
+            }
+          ],
+          "needs": [
+            "tracker"
+          ]
+        },
+        {
+          "id": "tests",
+          "name": "Tests pass?",
+          "kind": "check",
+          "script": "tests-pass",
+          "args": [
+            "{{out.fail}}"
+          ]
+        },
+        {
+          "id": "end",
+          "name": "Build done",
+          "kind": "end",
+          "result": "success",
+          "inputs": [
+            {
+              "name": "code",
+              "artifact": "code"
+            },
+            {
+              "name": "build",
+              "artifact": "build-report"
+            }
+          ]
+        }
+      ],
+      "connections": [
+        {
+          "id": "b1",
+          "kind": "handoff",
+          "from": {
+            "step": "start",
+            "port": "spec"
+          },
+          "to": {
+            "step": "prepare",
+            "port": "spec"
+          }
+        },
+        {
+          "id": "b2",
+          "kind": "handoff",
+          "from": {
+            "step": "prepare",
+            "port": "build"
+          },
+          "to": {
+            "step": "code",
+            "port": "build"
+          }
+        },
+        {
+          "id": "b3",
+          "kind": "handoff",
+          "from": {
+            "step": "code",
+            "port": "code"
+          },
+          "to": {
+            "step": "tests",
+            "port": "in"
+          }
+        },
+        {
+          "id": "b5",
+          "kind": "loop",
+          "from": {
+            "step": "tests",
+            "port": "fail"
+          },
+          "to": {
+            "step": "code",
+            "port": "build"
+          },
+          "maxAttempts": 2
+        },
+        {
+          "id": "b4",
+          "kind": "handoff",
+          "from": {
+            "step": "tests",
+            "port": "pass"
+          },
+          "to": {
+            "step": "end",
+            "port": "code"
+          }
+        },
+        {
+          "id": "b6",
+          "kind": "handoff",
+          "from": {
+            "step": "prepare",
+            "port": "build"
+          },
+          "to": {
+            "step": "end",
+            "port": "build"
+          }
+        }
+      ]
+    }
+  ],
+  "root": "main"
+}

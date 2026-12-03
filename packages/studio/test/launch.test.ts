@@ -201,6 +201,26 @@ describe('POST /runs/launch/plan', { timeout: 60_000 }, () => { // real compiles
 });
 
 describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash preflight: slow on Windows CI
+  it('binds every need to the servers of the plugin the repository picks (use_<need>), for any capability', async () => {
+    const doc = structuredClone(MINI) as unknown as { library: { plugins?: unknown[] }; workflows: Array<{ steps: Array<{ id: string; needs?: unknown[] }> }> };
+    doc.library.plugins = [
+      { name: 'jira', description: 'Jira issues', servers: [{ name: 'atlassian', transport: 'http', url: 'https://mcp.atlassian.com/v2/mcp' }], provides: ['tracker'] },
+      { name: 'linear', description: 'Linear issues', servers: [{ name: 'linear-mcp', transport: 'http', url: 'https://mcp.linear.app/mcp' }, { name: 'linear-docs', transport: 'http', url: 'https://mcp.linear.app/docs' }], provides: ['tracker'] },
+      { name: 'slack', description: 'Slack', servers: [{ name: 'slack-mcp', transport: 'http', url: 'https://slack.example/mcp' }], provides: ['chat'] },
+      { name: 'teams', description: 'Teams', servers: [{ name: 'teams-mcp', transport: 'http', url: 'https://teams.example/mcp' }], provides: ['chat'] },
+    ];
+    const write = doc.workflows[0]!.steps.find((x) => x.id === 'write')!;
+    write.needs = ['tracker', { capability: 'chat', optional: true }];
+    const d = repo();
+    const { launcher, started } = setup([d]);
+    const p = await launcher.plan(body(d, doc as unknown as WorkflowFile));
+    expect(p.settings?.map((x) => x.name)).toEqual(['use_tracker']);
+    const r = await launcher.launch({ token: p.token, inputs: { request: 'Tea.' }, settings: { use_tracker: 'linear' } });
+    expect(r).toEqual({ ok: true, rid: 'run-10000000' });
+    // the optional need the repo did not pick is left out; the picked plugin's servers, in its order
+    expect(started[0]?.bindings).toEqual([{ capability: 'tracker', servers: ['linear-mcp', 'linear-docs'] }]);
+  });
+
   it('dresses, commits exactly the plan paths, preflights and starts on the engine; then plans skip; a changed doc updates', async () => {
     const d = repo();
     const { runs, launcher, started, cfg, events, calls } = setup([d]);
@@ -218,7 +238,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(calls.map((c) => c[0])).toEqual(['preflight']);
 
     // the engine starts the published version, in this repository, with the inputs
-    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {}, workflow: 'main' }]);
+    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {}, bindings: [], workflow: 'main' }]);
 
     // launch events in stage order, each stage ending done
     const ls = events.filter((e): e is Extract<RunEvent, { type: 'launch' }> => e.type === 'launch' && e.token === p.token);

@@ -75,6 +75,12 @@ export class GatewayStore {
           expires_at INTEGER NOT NULL
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions (expires_at);
+        CREATE TABLE IF NOT EXISTS grants (
+          digest     TEXT    PRIMARY KEY,
+          person     TEXT    NOT NULL,
+          expires_at INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS grants_expiry ON grants (expires_at);
         CREATE TABLE IF NOT EXISTS runs (
           n           INTEGER PRIMARY KEY AUTOINCREMENT,
           run         TEXT    NOT NULL UNIQUE,
@@ -133,6 +139,7 @@ export class GatewayStore {
     return this.db.transaction(() => {
       const n = this.db.prepare('UPDATE tokens SET revoked_at = ? WHERE person = ? AND revoked_at IS NULL').run(at, person).changes;
       this.db.prepare('DELETE FROM sessions WHERE person = ?').run(person);
+      this.db.prepare('DELETE FROM grants WHERE person = ?').run(person);
       return n;
     })();
   }
@@ -164,6 +171,24 @@ export class GatewayStore {
   /** Forget sessions that expired by `now`. Answers how many. */
   forgetSessions(now: number): number {
     return this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
+  }
+
+  /* ─────────── grants (GW13) ─────────── */
+
+  /** Keep a grant for `person` until `expiresAt` (its digest only). */
+  issueGrant(grant: string, person: string, expiresAt: number): void {
+    this.db.prepare('INSERT INTO grants (digest, person, expires_at) VALUES (?, ?, ?)').run(keep(grant), person, expiresAt);
+  }
+
+  /** The person of a grant that has not expired at `now`. */
+  grantee(grant: string, now: number): string | undefined {
+    const row: unknown = this.db.prepare('SELECT person FROM grants WHERE digest = ? AND expires_at > ?').get(keep(grant), now);
+    return row === undefined ? undefined : proven(PersonRow, row, 'a grant').person;
+  }
+
+  /** Forget grants that expired by `now`. Answers how many. */
+  forgetGrants(now: number): number {
+    return this.db.prepare('DELETE FROM grants WHERE expires_at <= ?').run(now).changes;
   }
 
   /* ─────────── runs ─────────── */

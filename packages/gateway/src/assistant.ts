@@ -2,7 +2,8 @@
  * The Assistant as the Gateway reaches it (`assistant-api/1.0`, docs/assistant-spec.md §6). A
  * signed-in person's `/v1/assistant/...` request goes to the Assistant service as `/v1/...`, with
  * the service token, the contract, and the person the Gateway proved (GW-AS1). The person never
- * names themselves: the Gateway does. Every answer is proven against the contract before it is
+ * names themselves: the Gateway does. A new turn carries a grant minted for the person (GW13), which
+ * its tool servers use to reach the project's draft as them. Every answer is proven against the contract before it is
  * passed on (R4); a stream is passed through as it comes.
  */
 import { once } from 'node:events';
@@ -12,6 +13,7 @@ import {
   ASSISTANT_LIMITS,
   AssistantEventPage,
   CONTRACT_HEADER,
+  GRANT_HEADER,
   ClientKey,
   Conversation,
   ConversationPage,
@@ -52,6 +54,8 @@ export class AssistantLink {
     private readonly url: string,
     private readonly token: string,
     private readonly report: (what: string, error: unknown) => void,
+    /** GW13: a fresh grant for the person, for one turn's tools. */
+    private readonly mint: (person: string) => string,
   ) {}
 
   /** `/readyz` of the Assistant, as one of the Gateway's readiness checks. */
@@ -84,6 +88,8 @@ export class AssistantLink {
     }
     const last = header(req, 'last-event-id');
     if (last !== undefined) headers['last-event-id'] = last;
+    // GW-AS2: a turn's tools act as the person through a grant of their own, minted here and never by the client
+    if (method === 'POST' && rest.endsWith('/turns')) headers[GRANT_HEADER] = this.mint(person);
     let body: string | undefined;
     if (method === 'POST' && !rest.endsWith('/stop')) {
       const b = await readBody(req, res, ASSISTANT_LIMITS.bodyBytes);

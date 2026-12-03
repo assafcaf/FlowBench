@@ -18,7 +18,7 @@ Conversations belong to people. Only the Gateway signs people in (ADR-0024). The
 ## Consequences
 
 - Anyone holding the service token can act as anyone. The token is a file read on use, never in the environment or a log; the Assistant listens on `127.0.0.1` unless told otherwise (AA1).
-- The Gateway must mint per-turn grants before tools can edit as the person; until it does, profiles that need a grant fail their turns naming it.
+- The Gateway mints a grant for each turn (GW13): an hour long, kept as a digest, reaching only the project draft. A tool that leaks it can do no more than the turn could.
 
 ## Alternatives considered
 

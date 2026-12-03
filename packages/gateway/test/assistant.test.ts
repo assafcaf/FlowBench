@@ -2,12 +2,12 @@
  * The Gateway in front of the Assistant (docs/assistant-spec.md §6): a real Assistant service with
  * a turn runner the test drives, reached only through the Gateway as the signed-in person.
  */
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startAssistant, type RunningAssistant, type TurnCall, type TurnEnd } from '@flowbench/assistant';
 import { afterEach, describe, expect, it } from 'vitest';
-import { newKey, reported, world, type World } from './support.js';
+import { TableRegistry, newKey, reported, world, type World } from './support.js';
 
 const A_TOKEN = 'the-assistant-service-token-0123456789';
 const up: Array<{ close: () => Promise<void> }> = [];
@@ -15,17 +15,33 @@ afterEach(async () => {
   for (const x of up.splice(0).reverse()) await x.close();
 });
 
-/** Turns end as soon as they start, saying what they heard. */
-function runner(calls: TurnCall[]) {
+/** The grants turns were given, and a way to wait until there are n (signalled, never polled: R8). */
+class Grants {
+  readonly seen: string[] = [];
+  private waiting: Array<() => void> = [];
+  add(g: string): void {
+    this.seen.push(g);
+    for (const w of this.waiting.splice(0)) w();
+  }
+  async count(n: number): Promise<string[]> {
+    while (this.seen.length < n) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    return this.seen;
+  }
+}
+
+/** Turns end as soon as they start, saying what they heard; a grant file a tool server was given is read while the turn lives. */
+function runner(calls: TurnCall[], grants: Grants) {
   return (c: TurnCall): Promise<TurnEnd> => {
     calls.push(c);
+    for (const sv of c.servers) if (sv.type === 'stdio' && sv.args[0] === '--grant-file' && sv.args[1] !== undefined) grants.add(readFileSync(sv.args[1], 'utf8'));
     c.report({ kind: 'say', text: `Heard: ${c.prompt.map((b) => (b.type === 'text' ? b.text : '')).join('')}`, thought: false });
     return Promise.resolve({ stopReason: 'end_turn' });
   };
 }
 
-async function both(token = A_TOKEN): Promise<{ w: World; a: RunningAssistant; calls: TurnCall[] }> {
+async function both(token = A_TOKEN, registry?: TableRegistry): Promise<{ w: World; a: RunningAssistant; calls: TurnCall[]; grants: Grants }> {
   const calls: TurnCall[] = [];
+  const grants = new Grants();
   let n = 0;
   const a = await startAssistant(
     {
@@ -34,19 +50,19 @@ async function both(token = A_TOKEN): Promise<{ w: World; a: RunningAssistant; c
       port: 0,
       tokenFile: '/unused',
       agent: { command: 'agent', args: [], env: {} },
-      servers: {},
-      profiles: { ask: { description: 'Ask anything.', via: 'prompt', servers: [], needsRef: false } },
+      servers: { tools: { type: 'stdio', command: 'tools', args: ['--grant-file', '{param:grantFile}'], env: {} } },
+      profiles: { ask: { description: 'Ask anything.', via: 'prompt', servers: [], needsRef: false }, edit: { description: 'Edit the draft.', via: 'prompt', servers: ['tools'], needsRef: true } },
       maxTurns: 4,
       turnDeadlineMs: 60_000,
       questionDeadlineMs: 60_000,
       shutdownMs: 1000,
     },
-    { token: A_TOKEN, runner: runner(calls), runnerReady: () => Promise.resolve({ name: 'runner', ok: true }), now: () => Date.UTC(2026, 11, 2, 10), id: () => `id${String(++n)}`, after: () => () => undefined, report: (what, error) => reported.push({ what, error }) },
+    { token: A_TOKEN, runner: runner(calls, grants), runnerReady: () => Promise.resolve({ name: 'runner', ok: true }), now: () => Date.UTC(2026, 11, 2, 10), id: () => `id${String(++n)}`, after: () => () => undefined, report: (what, error) => reported.push({ what, error }) },
   );
   up.push(a);
-  const w = await world({ gateway: { assistant: { url: a.url, tokenFile: '/unused' } }, assistantToken: token });
+  const w = await world({ gateway: { assistant: { url: a.url, tokenFile: '/unused' } }, assistantToken: token, ...(registry !== undefined ? { registry } : {}) });
   up.push(w);
-  return { w, a, calls };
+  return { w, a, calls, grants };
 }
 
 const idOf = (b: unknown): string => {
@@ -61,7 +77,7 @@ describe('the Assistant through the Gateway', () => {
     const assaf = await w.signIn('assaf');
     const dana = await w.signIn('dana');
     expect(await w.call('/v1/assistant/profiles')).toMatchObject({ status: 401 });
-    expect(await w.call('/v1/assistant/profiles', { session: assaf })).toMatchObject({ status: 200, body: { profiles: [{ name: 'ask' }] } });
+    expect(await w.call('/v1/assistant/profiles', { session: assaf })).toMatchObject({ status: 200, body: { profiles: [{ name: 'ask' }, { name: 'edit' }] } });
     const made = await w.call('/v1/assistant/conversations', { method: 'POST', session: assaf, key: newKey(), body: { profile: 'ask' } });
     expect(made).toMatchObject({ status: 200, body: { profile: 'ask', state: 'idle' } });
     const id = idOf(made.body);
@@ -88,6 +104,26 @@ describe('the Assistant through the Gateway', () => {
     expect(await w.call(`/v1/assistant/conversations/${id}/events?after=0`, { session: assaf })).toMatchObject({ status: 200, body: { last: 3 } });
     expect(await w.call(`/v1/assistant/conversations/${id}/stop`, { method: 'POST', session: assaf, key: newKey() })).toMatchObject({ status: 409 });
     expect(await w.call(`/v1/assistant/conversations/${id}`, { method: 'DELETE', session: assaf, key: newKey() })).toMatchObject({ status: 200, body: { conversation: id } });
+  });
+
+  it('gives each turn a grant of the person\'s own, which reaches their draft and nothing else (GW13)', async () => {
+    const registry = new TableRegistry();
+    const { w, grants } = await both(A_TOKEN, registry);
+    const assaf = await w.signIn('assaf');
+    const turn = async (): Promise<unknown> => {
+      const made = await w.call('/v1/assistant/conversations', { method: 'POST', session: assaf, key: newKey(), body: { profile: 'edit', ref: 'p1' } });
+      // a grant the client names is never passed on: the Gateway mints its own
+      return w.call(`/v1/assistant/conversations/${idOf(made.body)}/turns`, { method: 'POST', session: assaf, key: newKey(), body: { text: 'add a step' }, headers: { 'flowbench-grant': 'forged-grant' } });
+    };
+    expect(await turn()).toMatchObject({ status: 200 });
+    expect(await turn()).toMatchObject({ status: 200 });
+    const [g1, g2] = await grants.count(2);
+    if (g1 === undefined || g2 === undefined) throw new Error('no grants');
+    expect(g1).not.toBe('forged-grant');
+    expect(g1).not.toBe(g2);
+    await w.call('/v1/registry', { method: 'POST', session: g1, body: { type: 'draft.get', v: 1, body: { project: 'p1' } } });
+    expect(registry.requests.at(-1)).toMatchObject({ type: 'draft.get', by: { person: 'assaf' } });
+    expect(await w.call('/v1/runs', { session: g1 })).toMatchObject({ status: 403 });
   });
 
   it('proves what it passes on, and names what it cannot reach', async () => {

@@ -54,6 +54,12 @@ export interface GatewayOptions {
   sessionMs: number;
 }
 
+/** P20: a grant lasts an hour, longer than any one Assistant turn; it is never renewed. */
+export const GRANT_MS = 60 * 60 * 1000;
+
+/** GW13: the only requests a grant may make: the Registry's draft of a project, read and saved. */
+export const GRANT_CALLS: ReadonlySet<string> = new Set(['draft.get', 'draft.save']);
+
 /** Who acts: the signed-in person, and the client they act through. */
 export interface Acting {
   person: string;
@@ -87,9 +93,27 @@ export class Gateway {
     this.d.store.closeSession(session);
   }
 
-  /** Forget sessions that have ended (a timer calls it). */
+  /* ─────────── grants (GW13) ─────────── */
+
+  /**
+   * A grant for one Assistant turn, as `person`: a new 256-bit secret, kept only as its digest,
+   * that lasts `GRANT_MS`. It reaches only the Registry's draft of a project (`GRANT_CALLS`).
+   */
+  mintGrant(person: string): string {
+    const grant = this.d.secret();
+    this.d.store.issueGrant(grant, person, this.d.now() + GRANT_MS);
+    return grant;
+  }
+
+  /** Who a grant acts for, while it lasts. */
+  grantee(grant: string): Result<string> {
+    const p = grant === '' ? undefined : this.d.store.grantee(grant, this.d.now());
+    return p === undefined ? fail('refused', 'Sign in: this request has no session, or its session has ended.') : ok(p);
+  }
+
+  /** Forget sessions and grants that have ended (a timer calls it). */
   sweep(): number {
-    return this.d.store.forgetSessions(this.d.now());
+    return this.d.store.forgetSessions(this.d.now()) + this.d.store.forgetGrants(this.d.now());
   }
 
   /* ─────────── runs (GW4, GW5, GW6) ─────────── */

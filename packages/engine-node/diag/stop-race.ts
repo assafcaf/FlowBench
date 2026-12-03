@@ -23,12 +23,14 @@ function ps(): string {
 async function once(i: number, delay: number, mode: string): Promise<void> {
   const t0 = Date.now();
   const env: Record<string, string> = { ...(process.env as Record<string, string>), FLOWBENCH_ARGC: '0', MSYS: 'noglob' };
-  const p = spawn(BASH, [EXACT_ARGS_SH, script], { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env });
+  const argv = STRAT === 'sentinel' ? [process.execPath, [join(import.meta.dirname, 'sentinel.mjs'), BASH, EXACT_ARGS_SH, script]] as const : [BASH, [EXACT_ARGS_SH, script]] as const;
+  const p = spawn(argv[0], [...argv[1]], { cwd: dir, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env });
   let tSpawn = -1, tExit = -1, tClose = -1, tKillEnd = -1, killCode: number | null = null, killOut = '';
   p.on('spawn', () => (tSpawn = Date.now() - t0));
   p.stdout.on('data', () => {});
   p.stderr.on('data', () => {});
   const kill = () => {
+    if (STRAT === 'sentinel') { p.kill(); killOut += '[sentinel killed]'; return; }
     if (mode !== 'sync' && STRAT === 'msys') {
       const listing = execFileSync(BASH, ['-c', 'ps -l'], { encoding: 'utf8' });
       const rows = listing.split('\n').slice(1).map((l) => l.trim().split(/\s+/));
@@ -49,6 +51,7 @@ async function once(i: number, delay: number, mode: string): Promise<void> {
   p.on('exit', () => (tExit = Date.now() - t0));
   const closed = new Promise<void>((r) => p.on('close', () => { tClose = Date.now() - t0; r(); }));
   const r = await Promise.race([closed.then(() => 'closed'), new Promise((r) => setTimeout(() => r('HUNG'), 8000))]);
+  if (STRAT === 'sentinel' && r === 'closed') { await new Promise((r) => setTimeout(r, 300)); const left = ps(); if (/sleep\.exe/.test(left)) console.log('LEFTOVER sleep after close:\n' + left); }
   console.log(`#${i} mode=${mode} delay=${delay} spawn=${tSpawn} exit=${tExit} close=${tClose} killEnd=${tKillEnd} killCode=${killCode} ${r} | ${killOut.replace(/\s+/g, ' ').trim()}`);
   if (r === 'HUNG') {
     console.log(ps());
@@ -57,8 +60,8 @@ async function once(i: number, delay: number, mode: string): Promise<void> {
   }
 }
 
-for (let i = 0; i < 30; i++) {
+for (let i = 0; i < 45; i++) {
   const mode = i % 3 === 0 ? 'sync' : 'delay';
-  await once(i, mode === 'sync' ? 0 : (i * 7) % 120, mode);
+  await once(i, mode === 'sync' ? 0 : (i * 37) % 900, mode);
 }
 console.log('final processes:\n' + ps());

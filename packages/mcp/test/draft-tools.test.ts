@@ -105,10 +105,11 @@ describe('the draft tools process (stdio)', () => {
       const chunks: Buffer[] = [];
       req.on('data', (c: Buffer) => chunks.push(c));
       req.on('end', () => {
-        seen.push(`${req.method} ${req.url} ${req.headers.authorization} ${req.headers['flowbench-client']}`);
         res.setHeader('content-type', 'application/json');
-        if (req.method === 'PUT') {
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { doc: Doc; expectedRevision: number };
+        const call = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { type: string; body: { doc: Doc; expectedRevision: number } };
+        seen.push(`${req.method} ${req.url} ${call.type} ${req.headers.authorization} ${req.headers['flowbench-client']}`);
+        if (call.type === 'draft.save') {
+          const body = call.body;
           if (body.expectedRevision !== draft.revision) {
             res.statusCode = 409;
             res.end(JSON.stringify({ code: 'conflict', message: 'moved', retryable: false }));
@@ -148,7 +149,7 @@ describe('the draft tools process (stdio)', () => {
     expect(r.isError).toBeFalsy();
     expect(stepIds(draft.doc)).toContain('end2');
     expect(draft.revision).toBe(8);
-    expect(seen).toEqual(['GET /v1/projects/demo/draft Bearer fbg_person assistant-tools', 'PUT /v1/projects/demo/draft Bearer fbg_person assistant-tools']);
+    expect(seen).toEqual(['POST /v1/registry draft.get Bearer fbg_person assistant-tools', 'POST /v1/registry draft.save Bearer fbg_person assistant-tools']);
   });
 
   it('exits 78 on a bad configuration, naming the variable and never its value', () => {

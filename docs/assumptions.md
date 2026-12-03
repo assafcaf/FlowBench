@@ -164,7 +164,7 @@ Each number is cited in the code and tests, so it never changes. They are groupe
 
 | # | What the tool server does | Why | Status |
 |---|---|---|---|
-| WTA1 | Every tool call that names the draft reads it fresh from the Gateway: one `GET` per call, no cache. | The server keeps no state across calls (R11), and the agent sees what others saved at once. One local request per tool call is small next to an agent's turn. | Proposed |
+| WTA1 | Every tool call that names the draft reads it fresh from the Gateway: one `draft.get` per call, no cache. | The server keeps no state across calls (R11), and the agent sees what others saved at once. One local request per tool call is small next to an agent's turn. | Proposed |
 | WTA2 | An answer from the Gateway is at most **5 MiB**, declared or streamed; a longer one is refused, never cut. | The Registry's largest document is 4 MiB (its G1); the rest is room for the draft's envelope. | Proposed |
 | WTA3 | One Gateway request has **30 s** (`FLOWBENCH_TOOLS_TIMEOUT_MS`, 1 s to 10 min). | A draft read or save is one local database call behind the Gateway; 30 s is far past any we expect, and an agent's tool call must never hang. | Proposed |
 | WTA4 | A save that meets `conflict` is never retried or merged by the server; the agent is told the draft changed and to run `describe` again. | The agent decides whether its edit still applies to the newer draft; a silent merge of a graph can join valid edits into an invalid one (ADR-0030). | Proposed |

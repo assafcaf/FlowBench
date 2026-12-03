@@ -89,7 +89,7 @@ describe('starting the tools (WT14)', () => {
     expect(textOf(await client.callTool({ name: 'describe', arguments: { file: 'workflow.json' } }))).toEqual({ ok: true, doc: DOC });
     const edit = await client.callTool({ name: 'rename', arguments: { file: 'workflow.json', name: 'x' } });
     expect(edit.isError).toBe(true);
-    expect(seen).toEqual(['GET /v1/projects/demo/draft Bearer fbg_g']);
+    expect(seen).toEqual(['POST /v1/registry Bearer fbg_g']);
     expect(client.getServerVersion()?.name).toBe(SERVER_NAME);
   });
 });

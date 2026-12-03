@@ -1,7 +1,7 @@
 import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ok, type Result } from '@flowbench/contracts';
+import { GATEWAY_CONTRACT, ok, type Result } from '@flowbench/contracts';
 import { ANSWER_MAX_BYTES, CLIENT_NAME, gatewayDrafts, grantFromFile, type Drafts } from '../src/index.js';
 import { DOC, grantFile, tmp } from './support.js';
 
@@ -59,10 +59,12 @@ describe('the Gateway adapter of the drafts port', () => {
     const r = await drafts(g.url).read('demo');
     expect(r).toEqual({ ok: true, value: { doc: DOC, revision: 4 } });
     const [s] = g.seen;
-    expect(s?.method).toBe('GET');
-    expect(s?.url).toBe('/v1/projects/demo/draft');
+    expect(s?.method).toBe('POST');
+    expect(s?.url).toBe('/v1/registry');
+    expect(JSON.parse(s?.body ?? '')).toEqual({ type: 'draft.get', v: 1, body: { project: 'demo' } });
+    expect(s?.headers['idempotency-key']).toBeUndefined();
     expect(s?.headers['authorization']).toBe(`Bearer ${GRANT}`);
-    expect(s?.headers['flowbench-contract']).toBe('gateway/1.0');
+    expect(s?.headers['flowbench-contract']).toBe(GATEWAY_CONTRACT);
     expect(s?.headers['flowbench-client']).toBe(CLIENT_NAME);
   });
 
@@ -71,12 +73,12 @@ describe('the Gateway adapter of the drafts port', () => {
     const r = await drafts(g.url).save('demo', DOC, 4, 'key-1');
     expect(r).toEqual({ ok: true, value: { revision: 5 } });
     const [s] = g.seen;
-    expect(s?.method).toBe('PUT');
-    expect(s?.url).toBe('/v1/projects/demo/draft');
+    expect(s?.method).toBe('POST');
+    expect(s?.url).toBe('/v1/registry');
     expect(s?.headers['idempotency-key']).toBe('key-1');
     expect(s?.headers['content-type']).toBe('application/json');
     expect(s?.headers['authorization']).toBe(`Bearer ${GRANT}`);
-    expect(JSON.parse(s?.body ?? '')).toEqual({ doc: DOC, expectedRevision: 4 });
+    expect(JSON.parse(s?.body ?? '')).toEqual({ type: 'draft.save', v: 1, body: { project: 'demo', expectedRevision: 4, doc: DOC } });
   });
 
   it('maps 409 to conflict, and passes every other refusal on with its code (WT11)', async () => {
@@ -151,9 +153,9 @@ describe('the Gateway adapter of the drafts port', () => {
     expect(g.seen).toHaveLength(1);
   });
 
-  it('names the project in the path, encoded (WT10)', async () => {
+  it('names the project in the call, as it is (WT10)', async () => {
     const g = await gateway(() => json(200, { revision: 1, doc: DOC }));
     await drafts(g.url).read('a b/c');
-    expect(g.seen[0]?.url).toBe('/v1/projects/a%20b%2Fc/draft');
+    expect(JSON.parse(g.seen[0]?.body ?? '')).toEqual({ type: 'draft.get', v: 1, body: { project: 'a b/c' } });
   });
 });

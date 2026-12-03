@@ -7,7 +7,7 @@ An agent in a conversation edits a FlowBench workflow with the same tools the CL
 | In | Out |
 |---|---|
 | MCP requests on the transport its composition root gives it (stdio): `tools/list`, `tools/call` | Each tool's answer as JSON text; `isError` when the answer is a refusal (`ok: false`) |
-| The configuration: environment under `FLOWBENCH_TOOLS_`, or flags (§4) | `GET` and `PUT` of the draft at the Gateway (§3), as the person |
+| The configuration: environment under `FLOWBENCH_TOOLS_`, or flags (§4) | `draft.get` and `draft.save` through the Gateway's Registry door (§3), as the person |
 | The person's grant: a file, read on each call | Log lines on stderr (the process); stdout carries MCP only |
 
 Who starts it: the Assistant service, once per conversation, from its profile configuration, filling the project id and the path of the conversation's grant file:
@@ -43,16 +43,16 @@ Drafts.save(project, doc, revision read, fresh key)
   └ other ───────────────────────────────────────────────────► "The edit was not saved: …"
 ```
 
-## 3. The Gateway's draft routes (expected contract, `gateway/1.0`)
+## 3. The Gateway's Registry door (`POST /v1/registry`, GW9)
 
-These routes are not in the Gateway yet; the Gateway thread adds them. This is what the adapter sends and what it accepts. Each call carries `authorization: Bearer <grant>`, `flowbench-contract: gateway/1.0` and `flowbench-client: assistant-tools`.
+The adapter reaches the draft through the Gateway's Registry door, as the person. Each call is `POST {gateway}/v1/registry` with `authorization: Bearer <grant>`, `flowbench-contract` (`GATEWAY_CONTRACT`), `flowbench-client: assistant-tools` and a JSON body `RegistryCall`.
 
-| Route | Request | 200 answer (proven, extra fields allowed) | Refusals |
+| Call | Body | 200 answer (proven, extra fields allowed) | Refusals |
 |---|---|---|---|
-| `GET /v1/projects/{project}/draft` | — | The Registry's `Draft`: at least `{revision: int ≥ 1, doc: object}` | `404 not_found` (no such project, or the person may not see it); `401` (grant ended) |
-| `PUT /v1/projects/{project}/draft` | Header `idempotency-key`; body `{doc, expectedRevision}` | The Registry's `ProjectSummary`: at least `{revision: int ≥ 1}` | `409 conflict` (the draft moved on since `expectedRevision`); `400 invalid`; `422 refused` (a bound, a reused key); `401` |
+| `draft.get` | `{type: 'draft.get', v: 1, body: {project}}` | The Registry's `Draft`: at least `{revision: int ≥ 1, doc: object}` | `404 not_found` (no such project, or the person may not see it); `401` (grant ended) |
+| `draft.save` | `{type: 'draft.save', v: 1, body: {project, expectedRevision, doc}}`, header `idempotency-key` | The Registry's `ProjectSummary`: at least `{revision: int ≥ 1}` | `409 conflict` (the draft moved on since `expectedRevision`); `400 invalid`; `422 refused` (a bound, a reused key); `401` |
 
-The Gateway maps them to `draft.get` and `draft.save` for the person, scoping the idempotency key by person as it does for runs (GW6). A refusal is the `ServiceError` envelope at its status.
+The Gateway scopes the idempotency key by person (GW6) and passes the call to the Registry with the person as who acts. A refusal is the `ServiceError` envelope at its status.
 
 ## 4. Configuration
 
@@ -77,7 +77,7 @@ The Gateway maps them to `draft.get` and `draft.save` for the person, scoping th
 | WT7 | Read tools, refused edits and edits that leave the document as it was never save; tools that take no file never read the draft. | `packages/workflow-tools/test/tools.test.ts` › read tools, refused edits and edits that change nothing never save; `packages/workflow-tools/test/tools.test.ts` › a tool that takes no file never reads the draft | — |
 | WT8 | A draft that cannot be read, or an edit that cannot be saved for any reason but `conflict`, is the tool's answer, with the refusal's message and code. | `packages/workflow-tools/test/tools.test.ts` › a draft that cannot be read, or not saved | — |
 | WT9 | A draft that is not a workflow the tools can read (S0) is refused before any tool runs, naming at most five findings. | `packages/workflow-tools/test/tools.test.ts` › a draft that is not a workflow the tools can read; `packages/mcp/test/draft-tools.test.ts` › refuses a draft that is not a workflow | — |
-| WT10 | The adapter calls `GET`/`PUT {gateway}/v1/projects/{project}/draft` (project encoded) with the grant, contract and client headers; a save sends `{doc, expectedRevision}` and its idempotency key. | `packages/workflow-tools/test/gateway.test.ts` › reads the draft as the person; `packages/workflow-tools/test/gateway.test.ts` › saves with the revision read and the idempotency key; `packages/workflow-tools/test/gateway.test.ts` › names the project in the path, encoded | — |
+| WT10 | The adapter calls `POST {gateway}/v1/registry` with `draft.get` or `draft.save` for the project, with the grant, contract and client headers; a save sends `{project, expectedRevision, doc}` and its idempotency key. | `packages/workflow-tools/test/gateway.test.ts` › reads the draft as the person; `packages/workflow-tools/test/gateway.test.ts` › saves with the revision read and the idempotency key; `packages/workflow-tools/test/gateway.test.ts` › names the project in the call, as it is | — |
 | WT11 | A refusal travels on with its code (409 is `conflict`); a refused grant (401) is `refused`, telling what to do, and never shows the grant. | `packages/workflow-tools/test/gateway.test.ts` › maps 409 to conflict; `packages/workflow-tools/test/gateway.test.ts` › a refused grant is refused | — |
 | WT12 | Every answer is proven before it is used (R4) and read up to its bound (R5); a wrong shape, a body that is not JSON, a malformed refusal or an answer too long is `unavailable`, naming the Gateway. | `packages/workflow-tools/test/gateway.test.ts` › proves every answer; `packages/workflow-tools/test/gateway.test.ts` › refuses an answer longer than its bound | — |
 | WT13 | The grant is read from its file on each call (ADR-0023); a file that cannot be used sends nothing. A Gateway that does not answer is `unavailable`. No answer or error holds the grant (SE2). | `packages/workflow-tools/test/gateway.test.ts` › reads the grant from its file on each call; `packages/workflow-tools/test/gateway.test.ts` › a Gateway that does not answer, or hangs up | — |

@@ -1,6 +1,7 @@
 /**
- * The `Drafts` port over HTTP: the Gateway's draft routes, called as the person whose grant this
- * server was given (docs/workflow-tools-spec.md §3, WT8–WT13). Every answer is proven before it is
+ * The `Drafts` port over HTTP: the Gateway's Registry door (`POST /v1/registry`, `draft.get` and
+ * `draft.save`), called as the person whose grant this server was given (docs/workflow-tools-spec.md
+ * §3, WT8–WT13). Every answer is proven before it is
  * used (R4), a refusal travels on with its code, and the grant is read from its file on each call
  * and never written into an answer, an error or a log (SE2).
  */
@@ -9,6 +10,7 @@ import {
   CONTRACT_HEADER,
   GATEWAY_CONTRACT,
   IDEMPOTENCY_HEADER,
+  type RegistryCall,
   ServiceErrorSchema,
   check,
   fail,
@@ -27,9 +29,9 @@ export const CLIENT_NAME = 'assistant-tools';
 export const ANSWER_MAX_BYTES = 5 * 1024 * 1024;
 
 const Revision = z.number().int().min(1);
-/** `GET …/draft`: the Registry's `Draft`, of which the tools need the revision and the document. */
+/** `draft.get`: the Registry's `Draft`, of which the tools need the revision and the document. */
 export const DraftAnswer = z.looseObject({ revision: Revision, doc: z.record(z.string(), z.unknown()) });
-/** `PUT …/draft`: the Registry's `ProjectSummary`, of which the tools need the new revision. */
+/** `draft.save`: the Registry's `ProjectSummary`, of which the tools need the new revision. */
 export const SaveAnswer = z.looseObject({ revision: Revision });
 
 export interface GatewayDraftsOptions {
@@ -53,18 +55,16 @@ export function grantFromFile(path: string, posix: boolean): () => Promise<Resul
 }
 
 export function gatewayDrafts(o: GatewayDraftsOptions): Drafts {
-  const at = (project: string): string => `${o.url}/v1/projects/${encodeURIComponent(project)}/draft`;
-
   return {
     async read(project: string): Promise<Result<DraftRead>> {
-      const r = await call(o, 'GET', at(project), {});
+      const r = await call(o, { type: 'draft.get', v: 1, body: { project } }, {});
       if (!r.ok) return r;
       const a = check(DraftAnswer, r.value);
       return a.ok ? ok({ doc: a.value.doc, revision: a.value.revision }) : broken(o.url, 'a draft', a.error.message);
     },
 
     async save(project: string, doc: Doc, expectedRevision: number, idempotencyKey: string): Promise<Result<{ revision: number }>> {
-      const r = await call(o, 'PUT', at(project), { [IDEMPOTENCY_HEADER]: idempotencyKey, 'content-type': 'application/json' }, JSON.stringify({ doc, expectedRevision }));
+      const r = await call(o, { type: 'draft.save', v: 1, body: { project, expectedRevision, doc } }, { [IDEMPOTENCY_HEADER]: idempotencyKey });
       if (!r.ok) return r;
       const a = check(SaveAnswer, r.value);
       return a.ok ? ok({ revision: a.value.revision }) : broken(o.url, 'a save', a.error.message);
@@ -72,16 +72,16 @@ export function gatewayDrafts(o: GatewayDraftsOptions): Drafts {
   };
 }
 
-async function call(o: GatewayDraftsOptions, method: 'GET' | 'PUT', url: string, headers: Record<string, string>, body?: string): Promise<Result<unknown>> {
+async function call(o: GatewayDraftsOptions, request: RegistryCall, headers: Record<string, string>): Promise<Result<unknown>> {
   const g = await o.grant();
   if (!g.ok) return g;
   let res: Response;
   try {
-    res = await fetch(url, {
-      method,
-      headers: { ...headers, authorization: `Bearer ${g.value}`, [CONTRACT_HEADER]: GATEWAY_CONTRACT, [CLIENT_HEADER]: CLIENT_NAME },
+    res = await fetch(`${o.url}/v1/registry`, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json', authorization: `Bearer ${g.value}`, [CONTRACT_HEADER]: GATEWAY_CONTRACT, [CLIENT_HEADER]: CLIENT_NAME },
       signal: AbortSignal.timeout(o.timeoutMs),
-      ...(body !== undefined ? { body } : {}),
+      body: JSON.stringify(request),
     });
   } catch (e) {
     return fail('unavailable', `The Gateway at ${o.url} does not answer: ${message(e)}. Try again.`);

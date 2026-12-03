@@ -17,7 +17,7 @@ Two facts constrain where the code lives:
 
 - `packages/workflow-tools` (under the standard) is the tool server: each tool call reads the draft through a `Drafts` port, runs the tool against an in-memory store holding it, and, when an edit tool changed the document, saves it from the revision it read, with a fresh idempotency key.
 - A save that meets `conflict` is answered to the agent as a tool error telling it to run `describe` again. The server never merges and never overwrites.
-- The `Drafts` adapter calls the Gateway (`GET`/`PUT /v1/projects/{project}/draft`) with the person's grant for this conversation, read from a file on each call (ADR-0023). It never reaches the Registry directly.
+- The `Drafts` adapter calls the Gateway (its Registry door, `POST /v1/registry` with `draft.get` and `draft.save`) with the person's grant for this conversation, read from a file on each call (ADR-0023). It never reaches the Registry directly.
 - The tools reach the server through a `ToolSet` port (tools, `call`, `parse`). The binding of `@flowbench/mcp`'s tools to that port (`packages/mcp/src/draft-tools.ts`), and the stdio composition root (`packages/mcp/src/draft-main.ts`), live in `packages/mcp`, which is not under the standard. The standard package depends only on `contracts`, `service-node`, the MCP SDK and zod.
 
 ## Consequences

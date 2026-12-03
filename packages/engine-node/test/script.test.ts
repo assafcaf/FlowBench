@@ -2,7 +2,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { EXACT_ARGS_SH, OUTPUT_LIMIT, exactCommand, type MachineTools, PASSED_ENV, PYTHON_NAMES, Workspace, findPython, interpreter, run, runScript, scriptEnv, scriptFile } from '../src/index.js';
+import { EXACT_ARGS_SH, KILL_GRACE_MS, OUTPUT_LIMIT, type ProcessControl, inputFailed, machineControl, exactCommand, type MachineTools, PASSED_ENV, PYTHON_NAMES, Workspace, findPython, interpreter, run, runScript, scriptEnv, scriptFile } from '../src/index.js';
 import { BASH, TOOLS, dress, repo, tmp } from './support.js';
 
 const never = new AbortController().signal;
@@ -31,14 +31,15 @@ describe('arguments reach a script exactly', () => {
   const odd = ['{run}', '*.md', 'a b', '"q"', "it's", '{a,b}', '', 'back\\slash', 'line\nbreak', '$HOME'];
 
   it('elsewhere, and for any interpreter but bash, the arguments go on the command line as they are', () => {
-    expect(exactCommand(['/bin/bash', '/s.sh'], ['a'], { PATH: '/b' }, { ...win, platform: 'linux', bash: '/bin/bash' })).toEqual({ argv: ['/bin/bash', '/s.sh', 'a'], env: { PATH: '/b' } });
-    expect(exactCommand(['node', '/s.mjs'], ['a'], { PATH: '/b' }, win)).toEqual({ argv: ['node', '/s.mjs', 'a'], env: { PATH: '/b' } });
+    expect(exactCommand(['/bin/bash', '/s.sh'], ['a'], { PATH: '/b' }, { ...win, platform: 'linux', bash: '/bin/bash' })).toEqual({ argv: ['/bin/bash', '/s.sh', 'a'], env: { PATH: '/b' }, stopByInput: false });
+    expect(exactCommand(['node', '/s.mjs'], ['a'], { PATH: '/b' }, win)).toEqual({ argv: ['node', '/s.mjs', 'a'], env: { PATH: '/b' }, stopByInput: false });
   });
 
   it('on Windows, a bash script gets its arguments through the environment, and Git Bash globs nothing', () => {
     expect(exactCommand(['C:/bash.exe', 'C:/s.sh'], ['{run}', "it's"], { PATH: '/b' }, win)).toEqual({
       argv: ['C:/bash.exe', EXACT_ARGS_SH, 'C:/s.sh'],
       env: { PATH: '/b', FLOWBENCH_ARGC: '2', FLOWBENCH_ARG_1: 'x{run}', FLOWBENCH_ARG_2: "xit's", MSYS: 'noglob' },
+      stopByInput: true,
     });
     expect(exactCommand(['C:/bash.exe', 'C:/s.sh'], [], { MSYS: '' }, win).env).toEqual({ FLOWBENCH_ARGC: '0', MSYS: 'noglob' });
     expect(exactCommand(['C:/bash.exe', 'C:/s.sh'], [], { MSYS: 'winsymlinks:nativestrict' }, win).env['MSYS']).toBe('winsymlinks:nativestrict noglob');
@@ -50,9 +51,9 @@ describe('arguments reach a script exactly', () => {
     const show = join(d, 'show.sh');
     writeFileSync(show, 'for a in "$@"; do printf \'[%s]\\n\' "$a"; done; env | grep -c "^FLOWBENCH_" || true\n');
     const c = exactCommand([BASH, show], odd, env, { ...win, bash: BASH });
-    const r = await run(c.argv, d, { signal: never, env: c.env });
+    const r = await run(c.argv, d, { signal: never, env: c.env, stopByInput: c.stopByInput });
     expect(r.output).toBe(`${odd.map((a) => `[${a}]\n`).join('')}0\n`);
-    const bad = await run(c.argv, d, { signal: never, env: { ...c.env, FLOWBENCH_ARGC: '1; rm' } });
+    const bad = await run(c.argv, d, { signal: never, env: { ...c.env, FLOWBENCH_ARGC: '1; rm' }, stopByInput: c.stopByInput });
     expect(bad).toMatchObject({ code: 127, output: 'exact-args.sh: FLOWBENCH_ARGC is not a whole number: 1; rm\n' });
   });
 
@@ -174,6 +175,10 @@ describe('running a command', () => {
     expect(r.output).toMatch(/\nStopped\.\n$/);
   });
 
+  it('a command finds its input empty and closed', async () => {
+    expect((await run([BASH, '-c', 'cat; echo done'], tmp(), { signal: never, env })).output).toBe('done\n');
+  });
+
   it('a command that cannot start is an error, never an exit code', async () => {
     await expect(run(['/no/such/program'], tmp(), { signal: never, env })).rejects.toThrow(/\/no\/such\/program could not start/);
   });
@@ -224,3 +229,102 @@ describe('a script step', () => {
     expect(await runScript(ws, { kind: 'check', inst: 'main:a', name: 'n', script: 'bin', args: [] }, never, { env, tools: TOOLS })).toEqual({ kind: 'check', passed: true, output: 'self\n' });
   });
 });
+
+describe('stopping a bash script through its hand-off script (W18)', () => {
+  // the hand-off script runs on every platform, so this proves on Linux what Windows relies on:
+  // Windows cannot find the processes a Git Bash script started, so the hand-off script ends them
+  const win: MachineTools = { platform: 'win32', bash: BASH, python: null };
+  /** A bash script, started through the hand-off script, that leaves `sleep 30` running and records its pid. */
+  function leaver(body: string): { argv: [string, ...string[]]; env: Record<string, string>; stopByInput: boolean; dir: string; pid: string } {
+    const dir = tmp();
+    const script = join(dir, 'leave.sh');
+    writeFileSync(script, `sleep 30 >/dev/null 2>&1 </dev/null &\necho $! > pid\n${body}`);
+    return { ...exactCommand([BASH, script], [], env, win), dir, pid: join(dir, 'pid') };
+  }
+  /** Whether bash's process `pid` is running (bash's own pids: Git Bash's are not Windows'). A killed process a container's init never reaps stays a zombie: that is ended. */
+  const alive = async (pid: string) => (await run([BASH, '-c', `kill -0 ${pid} 2>/dev/null || exit 1; ! grep -q '^State:[[:space:]]*Z' /proc/${pid}/status 2>/dev/null`], tmp(), { signal: never, env })).code === 0;
+
+  it('a stop at once (as the engine may, while the script is still starting) ends the script and all it started', async () => {
+    const c = leaver('wait\n');
+    const stop = new AbortController();
+    const p = run(c.argv, c.dir, { signal: stop.signal, env: c.env, stopByInput: true });
+    stop.abort();
+    const r = await p;
+    expect(r).toMatchObject({ stopped: true, output: '\nStopped.\n' });
+    const pid = unlessMissing(c.pid);
+    if (pid !== undefined) expect(await alive(pid)).toBe(false);
+  });
+
+  it('a script past its time is ended with all it started, and says so without the shell\'s job notice', async () => {
+    const c = leaver('wait\n');
+    const r = await run(c.argv, c.dir, { signal: never, env: c.env, stopByInput: true, timeout: 1 });
+    expect(r).toMatchObject({ timedOut: true, code: 124, output: '\nTimed out after 1s.\n' });
+    expect(await alive(readFileSync(c.pid, 'utf8').trim())).toBe(false);
+  });
+
+  it('a script that ends on its own gives its exit code, and what it left running is left, as on POSIX', async () => {
+    const c = leaver('echo bye\nexit 3\n');
+    const r = await run(c.argv, c.dir, { signal: never, env: c.env, stopByInput: true });
+    expect(r).toEqual({ code: 3, output: 'bye\n', timedOut: false, stopped: false });
+    const pid = readFileSync(c.pid, 'utf8').trim();
+    expect(await alive(pid)).toBe(true);
+    await run([BASH, '-c', `kill ${pid}`], tmp(), { signal: never, env });
+  });
+
+  it('a command that does not end when its input closes is ended from outside after the grace time', async () => {
+    const waits: number[] = [];
+    const ctl: ProcessControl = {
+      ...machineControl,
+      later: (ms, f) => {
+        waits.push(ms);
+        f();
+      },
+    };
+    const stop = new AbortController();
+    const p = run([BASH, '-c', 'sleep 30'], tmp(), { signal: stop.signal, env, stopByInput: true, control: ctl });
+    stop.abort();
+    expect(await p).toMatchObject({ stopped: true });
+    // the backstop's wait, then (on POSIX) the outside end's own wait before SIGKILL
+    expect(waits[0]).toBe(KILL_GRACE_MS);
+  });
+
+  it('a command that ended by the grace time is not ended again', async () => {
+    const asked: string[] = [];
+    let backstop: (() => void) | undefined;
+    const ctl: ProcessControl = {
+      ...machineControl,
+      signalGroup: (pid, s) => asked.push(`${s} ${String(pid)}`),
+      taskkill: (pid) => asked.push(`taskkill ${String(pid)}`),
+      later: (_ms, f) => {
+        backstop = f;
+      },
+    };
+    const c = leaver('wait\n');
+    const stop = new AbortController();
+    const p = run(c.argv, c.dir, { signal: stop.signal, env: c.env, stopByInput: true, control: ctl });
+    stop.abort();
+    expect(await p).toMatchObject({ stopped: true });
+    expect(backstop).toBeDefined();
+    backstop?.();
+    expect(asked).toEqual([]);
+  });
+
+  it('an input the command already let go of is not a failure; any other failure of it is', () => {
+    const errors: Error[] = [];
+    const coded = (code: string) => Object.assign(new Error(code), { code });
+    inputFailed(coded('EPIPE'), (e) => errors.push(e));
+    inputFailed(coded('EOF'), (e) => errors.push(e));
+    inputFailed(new Error('no code'), (e) => errors.push(e));
+    inputFailed(coded('EACCES'), (e) => errors.push(e));
+    expect(errors.map((e) => e.message)).toEqual(['no code', 'EACCES']);
+  });
+});
+
+/** A file's text, trimmed; undefined when it was never written. */
+function unlessMissing(path: string): string | undefined {
+  try {
+    return readFileSync(path, 'utf8').trim();
+  } catch {
+    return undefined;
+  }
+}

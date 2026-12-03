@@ -17,6 +17,7 @@ import { ENTITY, type EntityKind } from '../ui/types';
 import { useDiagnostics } from '../validate/diagnostics';
 import { DeleteEntity, EntityBody, editEntity } from './EntityForm';
 import { problemsOf, UsedIn } from './Relations';
+import { LibraryStanding } from './Shared';
 import './library.css';
 
 export { referencedBy, referencesOf } from './Relations';
@@ -53,13 +54,16 @@ function EntityHead({ kind, e, edit }: { kind: EntityKind; e: AnyEntity; edit: b
           <div className="x-meta">{blurb}</div>
         ) : null}
       </div>
-      {problems.length ? (
-        <div className="x-acts">
+      <div className="x-acts">
+        {problems.length ? (
           <Badge tone={errors ? 'failed' : 'needs'} title={problems.map((d) => d.message).join('\n')}>
             {errors ? `${errors} error${errors > 1 ? 's' : ''}` : `${problems.length} warning${problems.length > 1 ? 's' : ''}`}
           </Badge>
-        </div>
-      ) : null}
+        ) : (
+          // a copy with problems is fixed here first; the Library keeps only valid entities (L4)
+          <LibraryStanding kind={kind} e={e} />
+        )}
+      </div>
     </header>
   );
 }

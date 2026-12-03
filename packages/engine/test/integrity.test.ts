@@ -107,6 +107,22 @@ describe('what the engine writes is proven by the contract it is read with (F2)'
     await again.open();
     expect(again.state.insts.get('main:c')?.status).toBe('halted');
   });
+
+  it("a check's report is read from the run's own folder, where the plan names it (W24)", async () => {
+    const plan = planOf([{ id: 'c', key: 'main.c', name: 'Notes', kind: 'check', script: 'c.sh', args: [], tries: [], pass: { go: { skip: [] } }, fail: { halt: true }, failReport: 'reports/check-{attempt}.md' }], [['c']]);
+    const asked: EffectInput[] = [];
+    const workers: Workers = {
+      perform: (i) => {
+        asked.push(i);
+        return Promise.resolve(plainResult(i));
+      },
+    };
+    const run = runWith('w24', { log: new MemLog(), workers });
+    await run.open();
+    await run.start({ plan, ...PIN, workflow: 'main' });
+    await run.settled();
+    expect(asked.find((i) => i.kind === 'script')).toMatchObject({ report: '.work/runs/w24/reports/check-1.md' });
+  });
 });
 
 /** A store that refuses writes while `broken` is set. */

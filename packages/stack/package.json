@@ -28,7 +28,8 @@
     "@flowbench/gateway-client": "0.1.0",
     "@flowbench/kit": "0.7.0",
     "@flowbench/library": "0.1.0",
-    "@flowbench/registry": "0.1.0"
+    "@flowbench/registry": "0.1.0",
+    "@flowbench/service-node": "0.1.0"
   },
   "engines": {
     "node": ">=24.11.0"

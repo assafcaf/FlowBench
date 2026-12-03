@@ -1,0 +1,18 @@
+# Only the sources go into an image (Dockerfile, ADR-0032): no installed modules, builds, run data,
+# local settings or secrets.
+**/node_modules
+**/dist
+**/coverage
+**/*.tsbuildinfo
+**/.work
+**/.flowbench
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.github
+**/playwright-report
+**/test-results
+**/screenshots
+tests/ui/screenshots
+*.log

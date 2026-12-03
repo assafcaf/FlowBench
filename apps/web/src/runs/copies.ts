@@ -10,8 +10,8 @@ import type { BlockState } from './graph';
 /** The copies of a block (its key `<wf>.<step>`), when it ran any. */
 export const copySetOf = (run: Pick<RunView, 'copies'>, key: string): CopySet | undefined => run.copies?.find((c) => c.key === key);
 
-/** The pass shown first: the latest. */
-export const lastPass = (set: CopySet): CopyPass => set.passes[set.passes.length - 1]!;
+/** The pass shown first: the latest; a set that has no pass yet (it just started) shows an empty one. */
+export const lastPass = (set: CopySet): CopyPass => set.passes.at(-1) ?? { n: 1, copies: [] };
 
 /** "3" in a key of copy "3": `wf.3.step` → `wf.step`; `wf.3-2.step` → `wf.2.step`; other keys untouched. */
 export function unscope(key: string, copy: string): string | undefined {

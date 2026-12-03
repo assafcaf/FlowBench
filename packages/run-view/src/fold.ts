@@ -76,6 +76,8 @@ interface LaneRec {
   plan?: PlanEntry[];
   turns: Map<string, RawTokens>;
   context?: { used: number; size: number };
+  /** A script's log in the run's files once it ended: its stdout file, or the report it wrote when it failed. */
+  log?: string;
 }
 
 interface ItemRec {
@@ -111,6 +113,8 @@ export class RunFold {
   private readonly laneOf = new Map<InstanceId, string>();
   /** Which lane each effect works for, and its turn's tokens so far. */
   private readonly effectLane = new Map<string, string>();
+  /** The files each instance has written so far, as its effects answered (a turn's hashes, a script's stdout and report). */
+  private readonly made = new Map<InstanceId, Set<string>>();
   private readonly items = new Map<string, ItemRec>();
   /** The latest halt item of each instance. */
   private readonly haltOf = new Map<InstanceId, string>();
@@ -444,6 +448,7 @@ export class RunFold {
 
   private effectDone(e: Extract<EngineEvent, { type: 'EffectDone' }>): void {
     const r = e.result;
+    this.wrote(e.id, r);
     if (r.kind === 'commit') {
       const ef = this.core.effects.get(e.id);
       if (ef?.input.kind === 'commit') this.push({ at: e.at, kind: 'milestone', text: `commit "${ef.input.message}"`, verb: 'commit', fields: [ef.input.message], ok: true });
@@ -466,7 +471,24 @@ export class RunFold {
     if (r.kind === 'script') {
       lane.result = r.passed ? 'passed' : 'failed';
       lane.failed = !r.passed;
+      const input = this.core.effects.get(e.id)?.input;
+      const log = input?.kind === 'script' ? (input.stdout ?? (r.report !== undefined ? input.report : undefined)) : undefined;
+      if (log !== undefined) lane.log = log;
     }
+  }
+
+  /** What an effect's answer says its instance wrote: each watched file a turn left in place, a script's stdout file, and its report when it gave one. */
+  private wrote(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
+    const input = this.core.effects.get(id)?.input;
+    if (input?.kind !== 'turn' && input?.kind !== 'script') return;
+    const paths = input.kind === 'turn' && r.kind === 'turn' ? Object.keys(r.hashes).filter((p) => r.hashes[p] !== null) : input.kind === 'script' && r.kind === 'script' ? [...(input.stdout !== undefined ? [input.stdout] : []), ...(r.report !== undefined && input.report !== undefined ? [input.report] : [])] : [];
+    if (!paths.length) return;
+    let set = this.made.get(input.inst);
+    if (!set) {
+      room(this.made.size, this.limits.places, 'The instances that wrote files');
+      this.made.set(input.inst, (set = new Set()));
+    }
+    for (const p of paths) set.add(p);
   }
 
   private putTurn(lane: LaneRec, effect: string, t: RawTokens): void {
@@ -836,6 +858,7 @@ export class RunFold {
       ...(l.kind === 'agent' ? { tools: l.tools } : {}),
       ...(l.result !== undefined ? { result: l.result } : {}),
       ...(l.copy !== undefined ? { copy: l.copy } : {}),
+      ...(l.log !== undefined ? { log: l.log } : {}),
       ...(l.plan ? { plan: l.plan.map((x) => ({ ...x })) } : {}),
       ...(tokens ? { tokens } : {}),
       ...(l.context ? { context: { ...l.context } } : {}),
@@ -899,6 +922,8 @@ export class RunFold {
     const rec = this.insts.get(inst);
     const tries = this.tries.get(inst);
     const outs = outputPaths(outputs, { run: this.core.runId, ...(n !== undefined ? { item: n } : {}), ...(copy !== undefined ? { copy } : {}) });
+    const wrote = this.made.get(inst);
+    const made = wrote ? outs.filter((o) => wrote.has(o)) : [];
     return {
       key,
       name: p.name,
@@ -911,6 +936,7 @@ export class RunFold {
       ...(tries && status !== 'done' ? { tries: { ...tries } } : {}),
       ...(st?.answer ? { gate: { decision: st.answer.answer, ...(st.answer.comment !== undefined ? { comment: st.answer.comment } : {}) } } : {}),
       ...(outs.length ? { outputs: outs } : {}),
+      ...(made.length ? { made } : {}),
     };
   }
 

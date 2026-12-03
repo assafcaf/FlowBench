@@ -610,29 +610,23 @@ function AgentRow({ n, now, onPick }: { n: LaneNode; now: number; onPick: () => 
   );
 }
 
-/** A script's own view: its command, its output so far (the log's last lines), read again while it runs. */
+/** A script's own view: its command, its last line while it runs, then its log's last lines. */
 function ScriptView({ scope, step, now }: { scope: Scope; step: Step; now: number }) {
   const own = `${scope.wf.id}.${step.id}`;
   const lane = [...(scope.run.lanes ?? [])].reverse().find((l) => l.kind === 'script' && l.key === own);
   const [text, setText] = useState<string | undefined>();
   const running = lane?.state === 'running';
-  // a copy's files are in its own folder (docs/runs-copies.md), never the run's
-  const copy = scope.copies ? `copies/${scope.copies.copy.id}/` : '';
-  const path = `.work/runs/${scope.run.runId}/${copy}output/${lane?.key ?? own}.log`;
+  // its log is a file in the run's own files once it ended (the engine names it); while it runs, its last line shows
+  const path = lane?.log;
   useEffect(() => {
+    if (path === undefined) return setText(undefined);
     let live = true;
-    const read = () =>
-      readRunFile(scope.run.rid, path)
-        .then((f) => live && !f.dir && setText(f.text))
-        .catch(() => live && setText(undefined));
-    void read();
-    if (!running) return () => void (live = false);
-    const t = setInterval(read, 3000);
-    return () => {
-      live = false;
-      clearInterval(t);
-    };
-  }, [scope.run.rid, path, running]);
+    readRunFile(scope.run.rid, path).then(
+      (f) => live && !f.dir && setText(f.text),
+      () => live && setText(undefined),
+    );
+    return () => void (live = false);
+  }, [scope.run.rid, path]);
   const tail = (text ?? '').split(/\r?\n/).filter((l) => !/^::progress\b/.test(l)).slice(-40);
   const cmd = lane ? `${lane.who}${lane.title ? ` ${lane.title}` : ''}` : 'script' in step ? step.script : '';
   return (

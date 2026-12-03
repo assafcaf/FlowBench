@@ -184,7 +184,9 @@ export class RunsSource {
     if (!h.started) await this.catchUp(h);
     const s = h.started;
     if (!s) throw new RunsError('This run has not started yet, so it cannot start again.', 'refused');
-    const a = unwrap(await this.gw.start(crypto.randomUUID(), { project: s.project, version: h.mine.version, place: s.place, bindings: s.bindings, inputs: s.inputs, params: s.params, secrets: s.secrets, restartOf: runId }));
+    const version = h.mine.version ?? s.version;
+    if (version === undefined) throw new RunsError('This run names no saved version, so it cannot start again.', 'refused');
+    const a = unwrap(await this.gw.start(crypto.randomUUID(), { project: s.project, version, workflow: s.workflow, place: s.place, bindings: s.bindings, inputs: s.inputs, params: s.params, secrets: s.secrets, restartOf: runId }));
     return a.runId;
   }
 

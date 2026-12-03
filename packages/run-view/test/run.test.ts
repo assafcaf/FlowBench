@@ -145,6 +145,19 @@ describe('RV7 a halt is the run note while it waits', () => {
   });
 });
 
+describe('the files a step wrote, and a script\'s log', () => {
+  it('an output a turn left in place is made; a script\'s stdout is its log and made; a failed check\'s report is its log', async () => {
+    const p = planOf([agent('design'), script('tests', 'script', go, go, { stdout: '.work/runs/{run}/out/tests.log' }), script('lint', 'check', go, go, { failReport: 'reports/lint.md' })], [['design'], ['tests'], ['lint']]);
+    const d = await drive(p, { answer: (i) => (i.kind === 'script' ? { kind: 'script', passed: i.inst !== 'main:lint', output: '', ...(i.inst === 'main:lint' ? { report: 'x' } : {}) } : undefined) });
+    const v = viewOf(d).run;
+    const id = v.runId;
+    expect(row(v, 'main.design').made).toEqual([`.work/runs/${id}/design.md`]);
+    expect(row(v, 'main.tests').made).toEqual([`.work/runs/${id}/out/tests.log`]);
+    expect(v.lanes.find((l) => l.key === 'main.tests')?.log).toBe(`.work/runs/${id}/out/tests.log`);
+    expect(v.lanes.find((l) => l.key === 'main.lint')?.log).toBe(`.work/runs/${id}/reports/lint.md`);
+  });
+});
+
 describe('RV8 tokens are summed from every turn', () => {
   it('RV8: finished turns count their result, a turn under way its usage so far', async () => {
     const d = await drive(planOf([agent('design'), agent('build')], [['design'], ['build']]));

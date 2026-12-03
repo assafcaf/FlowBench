@@ -259,7 +259,8 @@ async function refreshList(): Promise<void> {
     st.setState({ live: 'lost', ...(st.getState().loaded ? {} : { loaded: true, error: (e as Error).message, offline: true }) });
     return;
   }
-  if (!st.getState().loaded) {
+  // the first read, or the first since a read failed (under load a read can fail once): the list is taken whole, and the page is back
+  if (!st.getState().loaded || st.getState().offline) {
     st.setState({ runs: runs.sort(newestFirst), loaded: true, error: undefined, offline: false, live: 'open' });
     await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
     return;

@@ -142,6 +142,7 @@ async function startServices(o: StackOptions): Promise<Stack> {
     FLOWBENCH_ENGINE_DATA_DIR: data('engine'),
     FLOWBENCH_GATEWAY_DATA_DIR: data('gateway'),
     FLOWBENCH_REGISTRY_DATA_DIR: data('registry'),
+    FLOWBENCH_LIBRARY_DATA_DIR: data('library'),
     FLOWBENCH_ENGINE_REPOS: JSON.stringify(repos),
     FLOWBENCH_WEB_PORT: '0',
     ...(agent ? { FLOWBENCH_ENGINE_AGENT: JSON.stringify({ ...agent, env: { FB_MOCK_SCRIPT: o.mockScript ?? '' } }) } : {}),

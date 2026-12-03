@@ -1,11 +1,11 @@
 /** The SQLite store: durable, one writer at a time, proven on the way back (docs/failure-modes/registry.md, "The store"). */
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SCHEMA_VERSION, SqliteRegistryStore, RegistryStoreError } from '../src/index.js';
-import { changed, doc, rig } from './support.js';
+import { changed, clock, doc, rig } from './support.js';
 
 const dirs: string[] = [];
 function file(): string {
@@ -65,6 +65,47 @@ describe('the database file', () => {
     expect(() => new SqliteRegistryStore(path)).toThrow(`has schema 1; this Registry reads schema ${SCHEMA_VERSION}`);
   });
 
+
+  /** A file as the schema 1 Registry left it: the same tables, keys without the time they were given. */
+  function asSchema1(path: string): void {
+    const db = raw(path);
+    db.exec(`DROP INDEX requests_at; ALTER TABLE requests DROP COLUMN at; UPDATE meta SET v = '1' WHERE k = 'schema';`);
+    db.close();
+  }
+
+  it('upgrades a schema 1 file in place when it is given the clock, keeping a copy (REG60, G9)', async () => {
+    const path = file();
+    const now = clock();
+    const a = rig({ store: new SqliteRegistryStore(path), now });
+    const made = await a.send('project.create', { project: 'mini', name: 'Mini', doc: doc(), note: '' }, { key: 'k-1' });
+    a.store.close();
+    asSchema1(path);
+
+    const b = rig({ store: new SqliteRegistryStore(path, { now }), now });
+    expect(existsSync(`${path}.schema-1.bak`)).toBe(true);
+    await b.must('project.get', { project: 'mini' });
+    // the key kept from schema 1 is still replayed: the same request gets the same answer
+    expect(await b.send('project.create', { project: 'mini', name: 'Mini', doc: doc(), note: '' }, { key: 'k-1' })).toEqual(made);
+    b.store.close();
+    const db = raw(path);
+    expect(db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get()).toEqual({ v: SCHEMA_VERSION });
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE at = ''`).get()).toEqual({ n: 0 });
+    db.close();
+
+    // opened again: nothing to do, and an existing copy is never overwritten
+    asSchema1(path);
+    new SqliteRegistryStore(path, { now }).close();
+    new SqliteRegistryStore(path, { now }).close();
+  });
+
+  it('still refuses a schema it does not know, even with the clock (REG60, G9)', () => {
+    const path = file();
+    new SqliteRegistryStore(path).close();
+    const db = raw(path);
+    db.prepare(`UPDATE meta SET v = '9' WHERE k = 'schema'`).run();
+    db.close();
+    expect(() => new SqliteRegistryStore(path, { now: clock() })).toThrow(`has schema 9; this Registry reads schema ${SCHEMA_VERSION}`);
+  });
   it('refuses a database of another service (REG35, G9)', () => {
     const other = file();
     new SqliteRegistryStore(other).close();

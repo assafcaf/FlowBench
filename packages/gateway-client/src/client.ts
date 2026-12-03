@@ -15,6 +15,7 @@ import {
   GATEWAY_CONTRACT,
   IDEMPOTENCY_HEADER,
   ImportAnswer,
+  LibraryAnswers,
   Me,
   MyRun,
   MyRunPage,
@@ -27,6 +28,7 @@ import {
   ok,
   type EngineEvent,
   type ImportPart,
+  type LibraryAnswer,
   type RegistryRequestType,
   type RegistryAnswer,
   type Result,
@@ -159,6 +161,14 @@ export class GatewayClient {
   /** The body is the contract's `project.import` (proven by the Registry). */
   projectImport(key: string, body: unknown): Promise<Result<RegistryAnswer<'project.import'>>> {
     return this.reg('project.import', RegistryAnswers['project.import'], body, key);
+  }
+
+  /**
+   * The Library's Find through the Gateway's door, `POST /v1/library` (docs/library-spec.md §6):
+   * the workflows of every live project, or of one, at its newest version, that fit the words.
+   */
+  findWorkflows(body: { query: string; project?: string; limit?: number }): Promise<Result<LibraryAnswer<'find.workflows'>>> {
+    return this.call('POST', '/v1/library', LibraryAnswers['find.workflows'], { type: 'find.workflows', v: 1, body });
   }
 
   private reg<S extends z.ZodType>(type: RegistryType, schema: S, body: unknown, key?: string): Promise<Result<z.infer<S>>> {

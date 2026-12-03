@@ -4,8 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { ok, type EngineEvent, type EngineEventBody, type MyRun, type PlanGate, type PlanStep, type Result, type RunPlanContract } from '@flowbench/contracts';
-import type { Gateway } from '@flowbench/runs-client';
-import { callRunTool, createClient, type RunsCtx } from '../src/runs.js';
+import { callRunTool, createClient, type Door, type RunsCtx } from '../src/runs.js';
 
 const AT = '2026-12-02T10:00:00.000Z';
 const design: PlanStep = { id: 'design', key: 'main.design', name: 'Design', kind: 'agent', agent: 'a-design', me: 'design', canAsk: false, worktree: false, commit: false, brief: { text: 'Do design.', outputs: [], checks: [], params: [] }, talksTo: [] };
@@ -23,11 +22,26 @@ const working = (runId: string) =>
   logOf([startedOf(runId), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'EffectRequested', id: 'e1', inst: 'main:design', input: { kind: 'turn', inst: 'main:design', agent: 'a-design', step: 'main.design', fresh: true, prompt: 'Do design.', outputs: [] } }]);
 
 /** A Gateway holding these logs; `later` is appended to a run's log once its stream is opened. */
-function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, EngineEventBody[]> = {}) {
+const feature = { format: 'flowbench.workflow/v1', harness: { name: 'Feature' }, library: {}, root: 'main', workflows: [{ id: 'main', name: 'Ship a feature', description: 'Plan, build and ship a small feature.', steps: [{ id: 'start', kind: 'trigger', name: 'Start', command: 'feature' }, { id: 'end', kind: 'end', name: 'End' }], connections: [] }] };
+type Catalog = Array<{ project: string; name: string; version: number; doc: unknown }>;
+
+/** A Gateway holding these logs; `later` is appended to a run's log once its stream is opened. */
+function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, EngineEventBody[]> = {}, projects: Catalog = [{ project: 'p1', name: 'Feature', version: 4, doc: feature }]) {
   const commands: Array<{ runId: string; type: string; body: unknown }> = [];
   const starts: unknown[] = [];
   const mine = (id: string): MyRun => ({ runId: id, project: 'p1', version: 3, createdAt: AT, engine: { runId: id, status: 'running', seq: 1, workflow: 'main', project: 'p1', startedAt: AT } });
-  const gw: Gateway = {
+  const asked: unknown[] = [];
+  const gw: Door = {
+    catalogList: (body) => {
+      const at = projects.findIndex((p) => p.project === body?.after) + 1;
+      const page = projects.slice(at, at + 1).map((p) => ({ ...p, hash: `sha256:${'1'.repeat(64)}`, runnable: true }));
+      return Promise.resolve(ok({ items: page, ...(at + 1 < projects.length ? { next: page[0]!.project } : {}) }) as never);
+    },
+    findWorkflows: (body) => {
+      asked.push(body);
+      const hits = projects.filter((p) => body.project === undefined || p.project === body.project).map((p) => ({ project: p.project, projectName: p.name, version: p.version, workflow: 'main', name: 'Ship a feature', score: 2, coverage: 1, reasons: [{ label: 'Name', marks: ['ship'] }] }));
+      return Promise.resolve(ok({ items: hits, searched: projects.length, complete: true }));
+    },
     me: () => Promise.resolve(ok({ person: 'ana', expiresAt: AT })),
     runs: () => Promise.resolve(ok({ runs: Object.keys(logs).map(mine) })),
     events: (id, after) => {
@@ -51,11 +65,11 @@ function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, 
       return ok(null);
     },
   };
-  return { gw, commands, starts };
+  return { gw, commands, starts, asked };
 }
 
-const ctx = (gateway: Gateway): RunsCtx => ({ cwd: '/', url: 'http://app.test', gateway });
-const tool = (gateway: Gateway, name: string, args: Record<string, unknown> = {}) => {
+const ctx = (gateway: Door): RunsCtx => ({ cwd: '/', url: 'http://app.test', gateway });
+const tool = (gateway: Door, name: string, args: Record<string, unknown> = {}) => {
   const c = ctx(gateway);
   return callRunTool(createClient(c), c, name, args);
 };
@@ -120,7 +134,6 @@ describe('run tools on the Gateway', () => {
     const update = () => ({ from: { rid: 'run-a', runId: 'run-a' }, rows: [{ key: 'main.design', name: 'Design', depth: 0, fate: 'again', was: 'done', why: 'its instructions', own: true }, { key: 'main.ok', name: 'Review', depth: 0, fate: 'todo' }], carried: 1, startsAt: 'Design', dirty: 0, ...(st.blocked !== undefined ? { blocked: st.blocked } : {}) });
     const client = {
       ...base,
-      get: <T,>(path: string): Promise<T> => Promise.resolve((path === '/catalog' ? { projects: [{ id: 'p1', name: 'Feature', version: 4, doc: { workflows: [] } }], at: null } : {}) as T),
       post: <T,>(path: string, body?: unknown): Promise<T> => {
         posts.push({ path, body });
         if (path === '/runs/launch/plan') return Promise.resolve({ plan: { token: 't1', ok: st.blocked === undefined, steps: [{ stage: 'start', state: st.blocked === undefined ? 'todo' : 'failed', text: st.blocked ?? 'Continues run-a' }], update: update() } } as T);
@@ -129,11 +142,29 @@ describe('run tools on the Gateway', () => {
     };
     const dry = await callRunTool(client, c, 'continue_run', { run: 'run-a', dryRun: true, keep: ['main.design'] });
     expect(dry).toMatchObject({ ok: true, to: 'v4', picksUpAt: 'Design', carried: 1, steps: ['again main.design (Design) · its instructions · keepable'] });
-    expect(posts[0]).toEqual({ path: '/runs/launch/plan', body: { project: 'p1', version: 4, workflow: 'main', doc: { workflows: [] }, folder: 'shop', continues: 'run-a', force: ['main.design'] } });
+    expect(posts[0]).toEqual({ path: '/runs/launch/plan', body: { project: 'p1', version: 4, workflow: 'main', doc: feature, folder: 'shop', continues: 'run-a', force: ['main.design'] } });
     expect(await callRunTool(client, c, 'continue_run', { run: 'run-a' })).toMatchObject({ ok: true, rid: 'run-c', continues: 'run-a', carried: 1, picksUpAt: 'Design' });
     expect(posts.at(-1)).toEqual({ path: '/runs/launch', body: { token: 't1', inputs: {} } });
     st.blocked = 'The run is finished. Start a new run instead.';
     expect(await callRunTool(client, c, 'continue_run', { run: 'run-a' })).toMatchObject({ ok: false, error: st.blocked });
+  });
+
+  it("find_workflow ranks by the Library's Find and describes each match from the Registry's catalog", async () => {
+    const f = fakeGateway({}, {}, [
+      { project: 'p1', name: 'Feature', version: 4, doc: feature },
+      { project: 'p2', name: 'Other', version: 1, doc: feature },
+    ]);
+    const r = await tool(f.gw, 'find_workflow', { query: 'ship a feature', limit: 3 });
+    expect(r).toMatchObject({ ok: true, matches: [{ key: 'p1/main', project: 'p1', version: 4, workflow: 'main', command: '/feature', wordsMatched: '100%', why: ['Name'] }, { key: 'p2/main', project: 'p2', version: 1 }] });
+    expect(f.asked).toEqual([{ query: 'ship a feature', limit: 3 }]);
+    expect(await tool(f.gw, 'find_workflow', { query: 'ship', project: 'p2' })).toMatchObject({ ok: true, matches: [{ key: 'p2/main' }] });
+    expect(f.asked.at(-1)).toEqual({ query: 'ship', limit: 5, project: 'p2' });
+    expect(await tool(f.gw, 'find_workflow', { query: 'ship', project: 'nope' })).toMatchObject({ ok: false, error: 'The app has no project nope.' });
+    // the Library refusing is said, not hidden
+    f.gw.findWorkflows = () => Promise.resolve({ ok: false, error: { code: 'unavailable', message: 'Down.', retryable: true } });
+    expect(await tool(f.gw, 'find_workflow', { query: 'ship' })).toMatchObject({ ok: false, error: 'The Library could not search: Down.' });
+    // no saved workflows
+    expect(await tool(fakeGateway({}, {}, []).gw, 'find_workflow', { query: 'ship' })).toMatchObject({ ok: true, matches: [], note: expect.stringContaining('no saved workflows') as string });
   });
 
   it('wait_for_run answers at once when the run already needs someone, else follows its stream', async () => {

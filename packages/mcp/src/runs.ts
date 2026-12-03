@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { parseWorkflow, type FolderInfo, type Lane, type LaunchPlan, type LaunchStep, type NeedsItem, type StepRow, type RunState, type RunSummary, type RunView, type TranscriptLine, type WorkflowFile } from '@flowbench/schema';
-import { buildIndex, digestText, entriesOf, type SearchEntry } from '@flowbench/core';
+import { buildIndex, digestText, entriesOf } from '@flowbench/core';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { RunsError, RunsSource, type Gateway } from '@flowbench/runs-client';
 
@@ -50,8 +50,8 @@ export interface RunsCtx {
   /** The app's address; default FLOWBENCH_URL, else found on localhost. */
   url?: string;
   fetch?: typeof fetch;
-  /** The Gateway to read runs from; default the app's door. Tests pass a fake. */
-  gateway?: Gateway;
+  /** The Gateway to read runs, the catalog and Find from; default the app's door. Tests pass a fake. */
+  gateway?: Door;
 }
 
 export interface Client {
@@ -61,7 +61,12 @@ export interface Client {
   post<T>(path: string, body?: unknown): Promise<T>;
   /** The person's runs, through the app's door to the Gateway. */
   runs(): Promise<RunsSource>;
+  /** The Gateway itself, through the app's door: the Registry's catalog and the Library's Find. */
+  door(): Promise<Door>;
 }
+
+/** What the run tools ask the Gateway: runs, and the Registry's catalog and the Library's Find. */
+export type Door = Gateway & Pick<GatewayClient, 'catalogList' | 'findWorkflows'>;
 
 const notRunning = (tried: string[]) =>
   new RunToolError(
@@ -73,6 +78,7 @@ export function createClient(ctx: RunsCtx): Client {
   let found: string | undefined = ctx.url ?? process.env.FLOWBENCH_URL?.replace(/\/+$/, '');
   const fixed = !!found;
   let source: { at: string; s: RunsSource } | undefined;
+  let door: { at: string; d: Door } | undefined;
 
   async function probe(u: string): Promise<boolean> {
     try {
@@ -117,6 +123,13 @@ export function createClient(ctx: RunsCtx): Client {
     return j as T;
   }
 
+  async function doorOf(): Promise<Door> {
+    if (ctx.gateway) return ctx.gateway;
+    const at = await url();
+    if (door?.at !== at) door = { at, d: new GatewayClient({ url: `${at}${DOOR}`, client: 'mcp', fetch: (u, init) => f(u, init) }) };
+    return door.d;
+  }
+
   return {
     url,
     get: async (path) => jsonOf(await call(path)),
@@ -127,11 +140,12 @@ export function createClient(ctx: RunsCtx): Client {
       return r.text();
     },
     post: async (path, body = {}) => jsonOf(await call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })),
+    door: doorOf,
     async runs() {
-      if (ctx.gateway) return (source ??= { at: '', s: new RunsSource(ctx.gateway) }).s;
-      const at = await url();
+      const d = await doorOf();
+      const at = door?.at ?? '';
       // the app moved: its runs are read afresh from the new address
-      if (source?.at !== at) source = { at, s: new RunsSource(new GatewayClient({ url: `${at}${DOOR}`, client: 'mcp', fetch: (u, init) => f(u, init) })) };
+      if (source?.at !== at) source = { at, s: new RunsSource(d) };
       return source.s;
     },
   };
@@ -255,10 +269,24 @@ const view = (c: Client, rid: string): Promise<{ run: RunView; lines: Transcript
 /** The words of a run the list's search looks in (the app's own search, apps/web runs/api.ts). */
 const searchText = (r: RunSummary): string => [r.title, r.workflow, r.folderName, r.branch, `is:${r.state}`, r.command].filter(Boolean).join(' ').toLowerCase();
 
-/* ───────── the app's catalogue (packages/studio/src/find.ts) ───────── */
+/* ───────── the Registry's catalog: every project at its newest version ───────── */
 
-interface CatalogProject { id: string; name: string; version?: number; doc: WorkflowFile }
-const catalog = async (c: Client) => (await c.get<{ projects: CatalogProject[]; at: string | null }>('/catalog'));
+interface CatalogProject { id: string; name: string; version: number; doc: WorkflowFile }
+/** At most this many pages of 100 projects are read (the Library's Find reads at most 1,000, L15). */
+const CATALOG_PAGES = 10;
+async function catalog(c: Client): Promise<{ projects: CatalogProject[] }> {
+  const d = await c.door();
+  const projects: CatalogProject[] = [];
+  let after: string | undefined;
+  for (let i = 0; i < CATALOG_PAGES; i++) {
+    const r = await d.catalogList({ limit: 100, ...(after !== undefined ? { after } : {}) });
+    if (!r.ok) throw new RunToolError(`The app's projects could not be read: ${r.error.message}`);
+    for (const e of r.value.items) projects.push({ id: e.project, name: e.name, version: e.version, doc: e.doc as unknown as WorkflowFile });
+    after = r.value.next;
+    if (after === undefined) break;
+  }
+  return { projects };
+}
 
 function readWorkflowFile(ctx: RunsCtx, file: string): WorkflowFile {
   try {
@@ -304,42 +332,47 @@ export const RUN_TOOLS: RunToolDef[] = [
     run: async (c, ctx, a) => {
       const file = s(a, 'file');
       const only = s(a, 'project');
+      const limit = typeof a.limit === 'number' ? a.limit : 5;
+      const query = String(a.query);
+      // the app's projects: the Registry's catalog for what each workflow is, the Library's Find for the ranking
       let projects: CatalogProject[] = [];
+      let found: Array<{ project: string; workflow: string; version: number; coverage: number; why: string[] }> = [];
       let appError: string | undefined;
       try {
         projects = (await catalog(c)).projects;
+        if (only && !projects.some((p) => p.id === only)) throw new RunToolError(`The app has no project ${only}.`);
+        const r = await (await c.door()).findWorkflows({ query, limit, ...(only ? { project: only } : {}) });
+        if (!r.ok) throw new RunToolError(`The Library could not search: ${r.error.message}`);
+        found = r.value.items.map((h) => ({ project: h.project, workflow: h.workflow, version: h.version, coverage: h.coverage, why: h.reasons.map((x) => (x.snippet ? `${x.label}: ${x.snippet}` : x.label)) }));
       } catch (e) {
-        if (!file) throw e;
+        if (!file || (only && e instanceof RunToolError && e.message.startsWith('The app has no project'))) throw e;
         appError = (e as Error).message;
       }
-      if (only) {
-        projects = projects.filter((p) => p.id === only);
-        if (!projects.length) throw new RunToolError(`The app has no project ${only}.`);
-      }
-      const entries: SearchEntry[] = projects.flatMap((p) => entriesOf(p.doc, { prefix: `${p.id}/`, project: { id: p.id, name: p.name } }));
-      if (file) entries.push(...entriesOf(readWorkflowFile(ctx, file), { prefix: 'file/' }));
-      if (!entries.length) return { matches: [], note: 'The app has no workflows yet (it sends them when it is open in a browser).' };
-      const ix = buildIndex(entries);
-      const hits = ix.search(String(a.query), { limit: typeof a.limit === 'number' ? a.limit : 5 });
-      const ver = new Map(projects.map((p) => [p.id, p.version]));
+      if (only) projects = projects.filter((p) => p.id === only);
+      const appIx = buildIndex(projects.flatMap((p) => entriesOf(p.doc, { prefix: `${p.id}/`, project: { id: p.id, name: p.name } })));
+      const digests = new Map(appIx.all().map((d) => [d.key, d]));
+      const fileIx = file ? buildIndex(entriesOf(readWorkflowFile(ctx, file), { prefix: 'file/' })) : undefined;
+      if (!digests.size && !fileIx?.all().length) return { matches: [], note: 'The app has no saved workflows yet.' };
+      const appMatches = found.flatMap((h) => {
+        const d = digests.get(`${h.project}/${h.workflow}`);
+        return d ? [{ key: d.key, digest: d, coverage: h.coverage, why: h.why, project: h.project, version: h.version }] : [];
+      });
+      const fileMatches = (fileIx?.search(query, { limit }) ?? []).map((h) => ({ key: h.key, digest: h.digest, coverage: h.coverage, why: h.reasons.map((r) => (r.snippet ? `${r.label}: ${r.snippet}` : r.label)), project: undefined, version: undefined }));
+      const hits = [...appMatches, ...fileMatches].sort((x, y) => y.coverage - x.coverage).slice(0, limit);
       const shown = new Set(hits.map((h) => h.key));
       const strong = hits.filter((h) => h.coverage >= 0.5).length;
-      const others = strong >= 2 ? [] : ix.all().filter((d) => d.startable && !shown.has(d.key)).slice(0, 15);
+      const others = strong >= 2 ? [] : [...appIx.all(), ...(fileIx?.all() ?? [])].filter((d) => d.startable && !shown.has(d.key)).slice(0, 15);
       return {
-        matches: hits.map((h) => {
-          const pid = h.entry.project?.id;
-          const v = pid ? ver.get(pid) : undefined;
-          return {
-            key: h.key,
-            ...(pid ? { project: pid, version: v ?? null } : { file }),
-            workflow: h.digest.workflow,
-            name: h.digest.name,
-            ...(h.digest.command ? { command: h.digest.command } : { runs: 'only as a block inside another workflow' }),
-            wordsMatched: `${Math.round(h.coverage * 100)}%`,
-            why: h.reasons.map((r) => (r.snippet ? `${r.label}: ${r.snippet}` : r.label)),
-            summary: digestText(h.digest),
-          };
-        }),
+        matches: hits.map((h) => ({
+          key: h.key,
+          ...(h.project !== undefined ? { project: h.project, version: h.version } : { file }),
+          workflow: h.digest.workflow,
+          name: h.digest.name,
+          ...(h.digest.command ? { command: h.digest.command } : { runs: 'only as a block inside another workflow' }),
+          wordsMatched: `${Math.round(h.coverage * 100)}%`,
+          why: h.why,
+          summary: digestText(h.digest),
+        })),
         ...(others.length ? { others: others.map((d) => digestText(d)) } : {}),
         ...(appError ? { app: `Not searched: ${appError}` } : {}),
         next: 'Pick by meaning from these keys only. To run one, ask the person, then start_run with repo, project and workflow (a file match: repo, file and workflow).',

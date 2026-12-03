@@ -11,7 +11,6 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   agentOf,
-  catalogStore,
   claudeMiddleware,
   configStore,
   createLauncher,
@@ -26,6 +25,7 @@ import {
 } from '../src/index.js';
 import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import type { Door } from '@flowbench/mcp';
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), 'fb-launch-')));
 afterAll(() => rmSync(TMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })); // Windows may still hold a file briefly
@@ -485,21 +485,25 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
     await client.close();
   });
 
-  it('find_workflow searches the projects the app sent; start_run runs one by project and workflow', async () => {
+  it("find_workflow searches the Registry's projects through the Library; start_run runs one by project and workflow", async () => {
     const { Client } = await import('@modelcontextprotocol/sdk/client/index.js');
     const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
     const { createServer: mcpServer, createClient } = await import('@flowbench/mcp');
     const d = repo();
     const s = setup([d]);
-    const mw = claudeMiddleware({ readDirs: [d], config: s.cfg, runs: s.runs, launcher: s.launcher, catalog: catalogStore(mkdtempSync(join(TMP, 'cat-'))) });
+    const mw = claudeMiddleware({ readDirs: [d], config: s.cfg, runs: s.runs, launcher: s.launcher });
     const srv = createServer((req, res) => void mw(req, res, () => res.end('next')));
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     const url = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
     try {
-      const put = await fetch(`${url}/__flowbench/claude/catalog`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projects: [{ id: 'notes', name: 'mini', version: 2, doc: MINI }, { id: 'draft', name: 'Draft', doc: MINI }] }) });
-      expect(put.status).toBe(200);
+      // the Gateway as MCP reaches it: the Registry's catalog and the Library's Find
+      const hit = { project: 'notes', projectName: 'mini', version: 2, workflow: 'main', name: 'mini', score: 1, coverage: 0.6, reasons: [{ label: 'Description', marks: ['note'] }] };
+      const gateway = {
+        catalogList: () => Promise.resolve({ ok: true as const, value: { items: [{ project: 'notes', name: 'mini', version: 2, hash: `sha256:${'1'.repeat(64)}`, runnable: true, doc: MINI }] } }),
+        findWorkflows: () => Promise.resolve({ ok: true as const, value: { items: [hit], searched: 1, complete: true } }),
+      } as unknown as Door;
       const [a, b] = InMemoryTransport.createLinkedPair();
-      await mcpServer({ cwd: TMP }, { runs: createClient({ cwd: TMP, url }) }).connect(a);
+      await mcpServer({ cwd: TMP }, { runs: createClient({ cwd: TMP, url, gateway }) }).connect(a);
       const client = new Client({ name: 't', version: '0' });
       await client.connect(b);
       const tool = async (name: string, args: Record<string, unknown> = {}) => JSON.parse((((await client.callTool({ name, arguments: args })).content as Array<{ text: string }>)[0]!.text)) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -515,7 +519,7 @@ describe('the MCP run tools', { timeout: 60_000 }, () => {
       r = await tool('start_run', { repo: d, project: 'notes', workflow: 'main', dryRun: true });
       expect(r).toMatchObject({ ok: true, command: '/mini', dress: 'new' });
       r = await tool('start_run', { repo: d, project: 'draft', workflow: 'main', dryRun: true });
-      expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no saved version') });
+      expect(r).toMatchObject({ ok: false, error: expect.stringContaining('no project draft') });
       await client.close();
     } finally {
       srv.close();

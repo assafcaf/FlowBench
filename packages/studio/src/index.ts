@@ -16,4 +16,4 @@ export { git, gitInfo, commitPaths, type GitInfo } from './runs/git.js';
 export { shellFb, stopTree, FB_TIMEOUT_MS, type Fb, type FbOptions, type FbResult } from './runs/fb.js';
 export { ENGINE, ENGINE_PATH, ENTRY, installEngine, mainCheckout, delegates } from './runs/engine.js';
 export { runsRoute, crossSite } from './runs/routes.js';
-export { catalogStore, findRoute, agentAsk, validProjects, FIND_INSTRUCTIONS, type Catalog, type CatalogProject, type CatalogStore, type Ask } from './find.js';
+export { findRoute, agentAsk, FIND_INSTRUCTIONS, type Ask } from './find.js';

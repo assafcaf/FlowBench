@@ -113,6 +113,15 @@ describe('GatewayClient (GC1–GC6)', () => {
     ]);
   });
 
+  it("the Library's Find goes through the door's /v1/library, keyless", async () => {
+    const { f, seen } = fake(() => json(200, { items: [], searched: 0, complete: true }));
+    const c = new GatewayClient({ url: 'http://g', client: 'mcp', fetch: f });
+    expect(await c.findWorkflows({ query: 'ship it', limit: 5 })).toEqual({ ok: true, value: { items: [], searched: 0, complete: true } });
+    expect(seen[0]?.url).toBe('http://g/v1/library');
+    expect(JSON.parse(bodyOf(seen[0]))).toEqual({ type: 'find.workflows', v: 1, body: { query: 'ship it', limit: 5 } });
+    expect(header(seen[0], 'idempotency-key')).toBeUndefined();
+  });
+
   it('GC4: a refusal travels as the Gateway said it; anything else is unavailable, naming the Gateway', async () => {
     const answers: Array<() => Response | Promise<Response>> = [
       () => json(409, { code: 'conflict', message: 'moved on', retryable: false, details: { revision: 2 } }),

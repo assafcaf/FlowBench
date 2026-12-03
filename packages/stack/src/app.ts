@@ -48,7 +48,7 @@ export interface RunningApp {
 }
 
 /** APP1: the variables startApp reads itself; the rest are the services' own. */
-const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_LIBRARY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
+export const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_LIBRARY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
 /** This repository: packages/stack/src → its root. */
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 /**

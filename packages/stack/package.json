@@ -13,6 +13,7 @@
     "profiles"
   ],
   "scripts": {
+    "start": "node --import tsx src/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "coverage": "vitest run --coverage"

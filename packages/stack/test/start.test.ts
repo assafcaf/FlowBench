@@ -71,9 +71,9 @@ describe('starting a run through the Gateway (engineStart)', () => {
     const g = gateway([{ status: 200, json: { runId: 'run-1', seq: 1 } }]);
     const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
     const start = engineStart({ gateway: 'http://gw', keeper, repos: { other: TMP, shop: link }, random: () => 'abcdef012345', key: () => 'k1', fetch: g.fetch });
-    expect(await start(spec(dir))).toBe('run-1');
+    expect(await start({ ...spec(dir), workflow: 'main' })).toBe('run-1');
     const call = g.calls.find((c) => c.url === 'http://gw/v1/runs');
-    expect(call?.body).toEqual({ project: 'p1', version: 3, place: { repo: 'shop', base: head, branch: 'flowbench/run-abcdef012345' }, inputs: { request: 'tea' }, params: { lang: 'ts' } });
+    expect(call?.body).toEqual({ project: 'p1', version: 3, place: { repo: 'shop', base: head, branch: 'flowbench/run-abcdef012345' }, inputs: { request: 'tea' }, params: { lang: 'ts' }, workflow: 'main' });
     expect(call?.headers).toMatchObject({ authorization: 'Bearer s1', 'idempotency-key': 'k1' });
   });
 

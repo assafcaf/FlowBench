@@ -108,6 +108,7 @@ export default tseslint.config(
       'test-results/**',
       '.work/**',
       '.demo/**',
+      '.claude/**',
     ],
   },
   js.configs.recommended,

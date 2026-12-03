@@ -218,7 +218,7 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     expect(calls.map((c) => c[0])).toEqual(['preflight']);
 
     // the engine starts the published version, in this repository, with the inputs
-    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {} }]);
+    expect(started).toEqual([{ dir: d, project: 'p1', version: 4, inputs: { request: 'A note about tea.' }, params: {}, workflow: 'main' }]);
 
     // launch events in stage order, each stage ending done
     const ls = events.filter((e): e is Extract<RunEvent, { type: 'launch' }> => e.type === 'launch' && e.token === p.token);

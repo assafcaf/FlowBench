@@ -55,13 +55,13 @@ Each is kept working through studio until its service lands, or is named here as
 | Feature | Where it goes | Until then |
 |---|---|---|
 | Repositories on this machine: list, add, create, fix, dress, preflight | a Repos service | studio routes, unchanged; a repository must be named in `FLOWBENCH_ENGINE_REPOS` to run |
-| Run files (reports, lists, copies) | a Gateway route over the engine's run folder | the Files tab says files are not served yet |
-| Delete a run | engine retention (not specified) | the delete action is hidden |
+| Run files (reports, lists, copies) | restored: the engine's `GET /v1/runs/<id>/files` through the Gateway (engine-api 1.1); the Files tab and MCP `read_run_file` read it, paths relative to the run's files (`runPath`) | — |
+| Delete a run | restored: the engine's `DELETE /v1/runs/<id>?branches=` through the Gateway; a run that has not ended is refused (abandon it first). The run page's Delete and MCP `delete_run` use it | — |
 | Runs the old engine made | an import route in the engine and the Gateway (§6, Converting old runs) | `@flowbench/run-import` converts them (`--out`); the Gateway does not take them yet |
 | Talks beside a run, Review | Assistant service | Ask and Review say they are not connected yet |
 | Search runs by words | Insights | search over the runs the page holds |
 | Continue a run on a newer version | restored (docs/runs-update.md "On the engine service"): the studio's launch plans the carry with `planContinue` (@flowbench/run-view) from the old run's log and both versions, merges the old run's branch into the new dress, and starts through the Gateway with `continues`; the engine records `InstanceCarried` | — |
-| Start from a dressed repository alone, or from a workflow file | the Registry (publish first) | runs start from a saved project version; the MCP `start_run` says so |
+| Start from a dressed repository alone, or from a workflow file | the Registry (publish first) | runs start from a saved project version; the MCP `start_run` says so. The workflow the person picked goes as `StartRequest.workflow`, so a non-root workflow starts itself |
 
 ### One command: `startApp(env)` (packages/stack `app.ts`)
 

@@ -11,10 +11,11 @@ import { Badge, Button, EmptyState, Menu, PageHead, TabPanel, Tabs } from '../ui
 import { Icon } from '../ui/Icon';
 import { copyText } from '../ui/CopyButton';
 import { editor } from '../store/editor';
+import { readVersionDoc } from '../store/projects';
 import { href, projectScope, runHref, runsHref } from '../store/route';
 import { errorText } from '../server/http';
 import { useServerAction } from '../server/useServerAction';
-import { abandonRun, answerItem, readRunFile, resumeRun, stopRun, type NeedsItem, type RunView } from './api';
+import { abandonRun, answerItem, resumeRun, stopRun, type NeedsItem, type RunView } from './api';
 import type { WorkflowFile } from '@flowbench/schema';
 import { Dialog, FileViewer } from './FileViewer';
 import { NeedsCard } from './NeedsCard';
@@ -168,7 +169,7 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   const vrun = view?.run;
   // the versions kept here are the open project's: another project's run (or one with no project) draws from its own pinned definition
   const ownVersion = (r: { project?: string; version?: number } | undefined) => (r?.version !== undefined && r.project && r.project === projectScope() ? versionOf(versions, r.version) : undefined);
-  const pinnedDoc = usePinned(rid, vrun?.runId, !!vrun && !ownVersion(vrun));
+  const pinnedDoc = usePinned(vrun?.project, vrun?.version, !!vrun && !ownVersion(vrun));
   const latest = versions[0];
   const all = useRuns((s) => s.runs);
   const numOf = (r: string): string | undefined => {
@@ -405,27 +406,22 @@ export function RunPage({ rid, item }: { rid: string; item?: string }) {
   );
 }
 
-/** The workflow a run is pinned to (`definition.json` in its run folder), read once when `want`. */
-function usePinned(rid: string, runId: string | undefined, want: boolean): WorkflowFile | undefined {
+/** The workflow a run is pinned to (its project's saved version, from the Registry), read once when `want`. */
+function usePinned(project: string | undefined, version: number | undefined, want: boolean): WorkflowFile | undefined {
   const [doc, setDoc] = useState<WorkflowFile | undefined>();
   useEffect(() => {
-    if (!want || !runId) return;
+    if (!want || !project || version === undefined) return;
     let live = true;
-    readRunFile(rid, `.work/runs/${runId}/definition.json`).then(
-      (f) => {
-        if (!live || f.dir) return;
-        try {
-          const d = JSON.parse(f.text) as WorkflowFile;
-          if (Array.isArray(d.workflows) && d.workflows.length) setDoc(d);
-        } catch {
-          /* not a definition: the page keeps the step list */
-        }
+    readVersionDoc(project, version).then(
+      (d) => {
+        if (live && Array.isArray(d.workflows) && d.workflows.length) setDoc(d);
       },
+      // not readable (gone, or not yours): the page keeps the step list
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [rid, runId, want]);
+  }, [project, version, want]);
   return doc;
 }

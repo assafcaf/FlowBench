@@ -3,7 +3,7 @@
  * runs source over a fake Gateway holding hand-written engine logs, as the engine writes them.
  */
 import { describe, expect, it } from 'vitest';
-import { ok, type EngineEvent, type EngineEventBody, type MyRun, type PlanGate, type PlanStep, type Result, type RunPlanContract } from '@flowbench/contracts';
+import { ok, fail, type EngineEvent, type EngineEventBody, type MyRun, type PlanGate, type PlanStep, type Result, type RunPlanContract } from '@flowbench/contracts';
 import { callRunTool, createClient, type Door, type RunsCtx } from '../src/runs.js';
 
 const AT = '2026-12-02T10:00:00.000Z';
@@ -64,6 +64,13 @@ function fakeGateway(logs: Record<string, EngineEvent[]>, later: Record<string, 
       await new Promise<void>((r) => (signal.aborted ? r() : signal.addEventListener('abort', () => r(), { once: true })));
       return ok(null);
     },
+    files: (_id, path) => {
+      if (path === '') return Promise.resolve(ok({ kind: 'folder' as const, path: '', entries: [{ path: 'out', kind: 'folder' as const, size: 0, mtime: AT }, { path: 'spec.md', kind: 'file' as const, size: 5, mtime: AT }], next: 'spec.md' }));
+      if (path === 'missing') return Promise.resolve(fail('not_found', 'No such file in the run.'));
+      return Promise.resolve(ok({ kind: 'file' as const, path: path ?? '', size: 30_000, mtime: AT, text: 'x'.repeat(30_000) }));
+    },
+    deleteRun: (runId, branches) =>
+      Promise.resolve(runId === 'run-b' ? fail('conflict', 'The run is still going. Abandon it first, then delete it.') : ok({ runId, removed: { lines: 4, files: true, branches: branches ? ['flowbench/run-x'] : [] } })),
   };
   return { gw, commands, starts, asked };
 }
@@ -106,7 +113,7 @@ describe('run tools on the Gateway', () => {
     expect(f.commands).toEqual([{ runId: 'run-a', type: 'answer', body: { item: 'ask3', answer: 'approve' } }]);
   });
 
-  it('stop, resume, abandon, restart and message are engine commands; files say they are not there yet', async () => {
+  it('stop, resume, abandon, restart and message are engine commands', async () => {
     const f = fakeGateway({ 'run-a': asking('run-a'), 'run-b': working('run-b') });
     expect(await tool(f.gw, 'stop_run', { run: 'run-b' })).toMatchObject({ ok: true });
     expect(await tool(f.gw, 'resume_run', { run: 'run-b' })).toMatchObject({ ok: true });
@@ -122,7 +129,17 @@ describe('run tools on the Gateway', () => {
     ]);
     expect(await tool(f.gw, 'restart_run', { run: 'run-a' })).toMatchObject({ ok: true, rid: 'run-new', restartOf: 'run-a' });
     expect(f.starts).toEqual([expect.objectContaining({ project: 'p1', version: 3, restartOf: 'run-a', inputs: { request: 'Add CSV export' } })]);
-    expect(await tool(f.gw, 'read_run_file', { run: 'run-a', path: 'x.md' })).toMatchObject({ ok: false, error: expect.stringContaining('not served yet') });
+  });
+
+  it('read_run_file reads a file in parts or a folder; delete_run deletes an ended run, refused while it goes', async () => {
+    const f = fakeGateway({ 'run-a': asking('run-a'), 'run-b': working('run-b') });
+    expect(await tool(f.gw, 'read_run_file', { run: 'run-a' })).toMatchObject({ ok: true, folder: ['out/', 'spec.md'], more: true });
+    const one = await tool(f.gw, 'read_run_file', { run: 'run-a', path: '.work/runs/run-a/spec.md' });
+    expect(one).toMatchObject({ ok: true, path: 'spec.md', size: 30_000, more: 10_000 });
+    expect(await tool(f.gw, 'read_run_file', { run: 'run-a', path: 'spec.md', offset: 20_000 })).not.toHaveProperty('more');
+    expect(await tool(f.gw, 'read_run_file', { run: 'run-a', path: 'missing' })).toMatchObject({ ok: false, error: 'No such file in the run.' });
+    expect(await tool(f.gw, 'delete_run', { run: 'run-a', branches: true })).toMatchObject({ ok: true, removed: { events: 4, files: true, branches: ['flowbench/run-x'] } });
+    expect(await tool(f.gw, 'delete_run', { run: 'run-b' })).toMatchObject({ ok: false, error: expect.stringContaining('Abandon it first') });
   });
 
   it('continue_run plans through the launch (dry run first), then launches it; keep goes as force', async () => {

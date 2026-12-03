@@ -70,6 +70,11 @@ export interface Loaded {
   versions: SavedVersion[];
 }
 
+/** One saved version's workflow, from the Registry (a run of another project draws from it). */
+export async function readVersionDoc(project: string, version: number): Promise<WorkflowFile> {
+  return fromDoc((await client.getVersion(project, version)).doc);
+}
+
 async function readVersions(id: string): Promise<SavedVersion[]> {
   const heads = await client.listVersions(id);
   return Promise.all(

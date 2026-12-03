@@ -113,6 +113,18 @@ describe('GatewayClient (GC1–GC6)', () => {
     ]);
   });
 
+  it('reads run files and deletes a run (engine-api/1.1)', async () => {
+    const answers = [json(200, { kind: 'file', path: 'output/a.log', size: 2, mtime: AT, text: 'hi' }), json(200, { kind: 'folder', path: '', entries: [], next: 'b' }), json(200, { runId: 'run-1', removed: { lines: 3, files: true, branches: [] } })];
+    const { f, seen } = fake(() => answers.shift() ?? json(500, {}));
+    const c = new GatewayClient({ url: 'http://g', client: 'web', fetch: f });
+    expect(await c.files('run-1', 'output/a.log')).toMatchObject({ ok: true, value: { kind: 'file', text: 'hi' } });
+    expect(seen[0]?.url).toBe('http://g/v1/runs/run-1/files?path=output%2Fa.log');
+    expect(await c.files('run-1', '', 'a')).toMatchObject({ ok: true, value: { kind: 'folder', next: 'b' } });
+    expect(seen[1]?.url).toBe('http://g/v1/runs/run-1/files?path=&after=a');
+    expect(await c.deleteRun('run-1', true)).toEqual({ ok: true, value: { runId: 'run-1', removed: { lines: 3, files: true, branches: [] } } });
+    expect([seen[2]?.url, seen[2]?.init.method]).toEqual(['http://g/v1/runs/run-1?branches=true', 'DELETE']);
+  });
+
   it("the Library's Find goes through the door's /v1/library, keyless", async () => {
     const { f, seen } = fake(() => json(200, { items: [], searched: 0, complete: true }));
     const c = new GatewayClient({ url: 'http://g', client: 'mcp', fetch: f });

@@ -23,7 +23,7 @@ import { z } from 'zod';
 import { parseWorkflow, type FolderInfo, type Lane, type LaunchPlan, type LaunchStep, type NeedsItem, type StepRow, type RunState, type RunSummary, type RunView, type TranscriptLine, type WorkflowFile } from '@flowbench/schema';
 import { buildIndex, digestText, entriesOf } from '@flowbench/core';
 import { GatewayClient } from '@flowbench/gateway-client';
-import { RunsError, RunsSource, type Gateway } from '@flowbench/runs-client';
+import { RunsError, RunsSource, runPath, type Gateway } from '@flowbench/runs-client';
 
 /* ───────── the app's shapes: @flowbench/schema's runs types, as the server answers with them ───────── */
 
@@ -37,6 +37,8 @@ export const LIST_EVERY_MS = 3000;
 export const PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179];
 const FINISHED: RunState[] = ['done', 'failed', 'abandoned'];
 const TEXT_MAX = 600;
+/** How much of a run file one read_run_file answers. */
+const FILE_CUT = 20_000;
 
 export class RunToolError extends Error {
   constructor(message: string, readonly extra: Record<string, unknown> = {}) {
@@ -700,13 +702,31 @@ export const RUN_TOOLS: RunToolDef[] = [
   {
     name: 'read_run_file',
     title: 'Read a run file',
-    description: "A file the run wrote. Not served yet on the new engine: it says so, and where the files are (the run's branch).",
-    input: { run: RID, path: z.string(), offset: z.number().int().min(0).optional().describe('Characters to skip.') },
+    description: "A file the run wrote (as text), or a folder's entries. path is relative to the run's files (get_run lists them; .work/runs/<run>/ in front is dropped); leave it empty for the top folder. Long files are cut: offset reads on.",
+    input: { run: RID, path: z.string().optional(), offset: z.number().int().min(0).optional().describe('Characters to skip.') },
     readOnly: true,
     run: async (c, _ctx, a) => {
-      await ridOf(c, String(a.run ?? ''));
-      // the Gateway does not serve a run's files yet (docs/cutover-spec.md §5)
-      throw new RunToolError("A run's files are not served yet. They are on the run's branch (get_run gives it) in its repository.");
+      const rid = await ridOf(c, String(a.run ?? ''));
+      const path = runPath(s(a, 'path') ?? '');
+      const f = await runsOf(c, (src) => src.files(rid, path));
+      if (f.kind === 'folder') return { rid, path: f.path, folder: f.entries.map((e) => (e.kind === 'folder' ? `${e.path}/` : e.path)), ...(f.next !== undefined ? { more: true } : {}) };
+      const from = typeof a.offset === 'number' ? a.offset : 0;
+      const text = f.text.slice(from, from + FILE_CUT);
+      const rest = f.text.length - from - text.length;
+      return { rid, path: f.path, size: f.size, text, ...(rest > 0 ? { more: rest, next: `offset ${from + text.length} reads on.` } : {}) };
+    },
+  },
+  {
+    name: 'delete_run',
+    title: 'Delete a run',
+    description: 'Delete an ended run for good: its record and files, and with branches true its run branch too. A run still going is refused: abandon_run it first. Ask the person before calling this.',
+    input: { run: RID, branches: z.boolean().optional().describe("Also delete the run's branch (default false: it stays).") },
+    readOnly: false,
+    destructive: true,
+    run: async (c, _ctx, a) => {
+      const rid = await ridOf(c, String(a.run ?? ''));
+      const r = await runsOf(c, (src) => src.delete(rid, a.branches === true));
+      return { rid, did: 'Deleted.', removed: { events: r.removed.lines, files: r.removed.files, branches: r.removed.branches } };
     },
   },
   {

@@ -11,6 +11,7 @@ import { Icon } from '../ui/Icon';
 import { runHref } from '../store/route';
 import { editor } from '../store/editor';
 import { deleteRun, planDelete, restartRun, type DeletePlan, type RunSummary } from './api';
+import { loadRuns } from './store';
 import { Dialog } from './FileViewer';
 import { branchWord, runName } from './history';
 import { isFinished } from './words';
@@ -67,6 +68,8 @@ export function DeleteDialog({ run, onClose, onDeleted }: { run: RunSummary; onC
   const go = () =>
     call(async () => {
       const r = await deleteRun(run.rid, branches);
+      // the list reads again at once, so the run leaves it now
+      void loadRuns();
       onClose();
       onDeleted?.();
       toast(r.errors.length ? `Deleted ${runName(run)}. Not removed: ${r.errors.join('; ')}` : `Deleted ${runName(run)}.`);

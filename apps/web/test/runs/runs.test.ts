@@ -13,7 +13,7 @@ import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, runVoiceName } from '../../src/runs/words';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
-import { launch, listFolders, parseEvent, planLaunch, readRunFile, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
+import { launch, listFolders, parseEvent, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
 import type { Talk } from '../../src/runs/api';
 import { runsBusy } from '../../vite.config';
@@ -460,8 +460,11 @@ describe('Run dialog', () => {
 });
 
 describe('run files', () => {
-  it('run files are not served by the new engine yet, and say so', async () => {
-    await expect(readRunFile('r', 'a.json')).rejects.toThrow(/not served/);
+  it("names a run file from the run's folder: an older path's .work/runs/<run>/ goes", () => {
+    expect(runPath('.work/runs/run-1/output/a.log')).toBe('output/a.log');
+    expect(runPath('.work/runs/run-1/')).toBe('');
+    expect(runPath('spec.md')).toBe('spec.md');
+    expect(runPath('out/')).toBe('out');
   });
   it('every POST says it is JSON', async () => {
     const seen: Array<string | null> = [];

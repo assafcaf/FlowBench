@@ -764,7 +764,6 @@ describe.skipIf(!pw)('Runs screens', () => {
       await p.goBack();
 
       // the run page: the gate card, one primary on the view
-      // (the evidence it names is a run file, not served yet: docs/cutover-spec.md §5)
       await row.first().click();
       const card = p.locator('section.fb-needs.is-gate');
       await card.waitFor();
@@ -857,7 +856,15 @@ describe.skipIf(!pw)('Run history', () => {
         await p.getByText('No run matches.').waitFor();
         await p.getByRole('button', { name: 'Clear the search' }).click();
         await p.locator('.fb-runrow', { hasText: 'Rename the billing' }).waitFor();
-        // (Delete is hidden until the engine keeps runs for a set time: docs/cutover-spec.md §5)
+        // Delete an ended run: the dialog says what goes, the branch stays unless ticked, then it leaves the list
+        const li1 = p.locator('.fb-runli', { hasText: 'Rename the billing module' });
+        await li1.hover();
+        await li1.getByRole('button', { name: /More for/ }).click();
+        await p.getByRole('menuitem', { name: 'Delete…' }).click();
+        const del = p.locator('.fb-rdlg', { has: p.locator('h2', { hasText: /^Delete / }) });
+        await del.getByRole('button', { name: 'Delete run' }).click();
+        await li1.waitFor({ state: 'detached', timeout: 15_000 });
+        expect(gw.runs.some((r) => r.runId === 'h-1')).toBe(false);
 
         // Restart from scratch: one confirm, then the new run opens; it starts the same version and inputs again, linked
         const li2 = p.locator('.fb-runli', { hasText: 'Paginate the audit log' });

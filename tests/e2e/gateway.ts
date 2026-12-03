@@ -23,6 +23,8 @@ export interface EngineRun {
   createdAt: string;
   run: Run;
   log: EngineEvent[];
+  /** The files its turns wrote (path → order written). */
+  files: ReadonlyMap<string, number>;
   /** Waits until the workers have answered every effect they do not hold. */
   settle(): Promise<void>;
 }
@@ -121,7 +123,7 @@ export async function engineRun(o: { runId: string; project: string; version?: n
     if (errors.length) throw new Error(`the engine reported: ${errors.map(String).join('; ')}`);
   };
   await settle();
-  return { runId: o.runId, project: o.project, version: o.version ?? 1, createdAt: log[0]?.at ?? new Date().toISOString(), run, log, settle };
+  return { runId: o.runId, project: o.project, version: o.version ?? 1, createdAt: log[0]?.at ?? new Date().toISOString(), run, log, files, settle };
 }
 
 /** The open item of a kind in a run's log (its id), for a test to answer. */
@@ -175,7 +177,24 @@ export async function gatewayRuns(ctx: any, st: GatewayState): Promise<void> {
     const r = st.runs.find((x) => x.runId === decodeURIComponent(m?.[1] ?? ''));
     const rest = m?.[2] ?? '';
     if (!r) return refuse('not_found', 'This run is not one of yours, or it does not exist.', 404);
+    if (rest === '' && req.method() === 'DELETE') {
+      if (status(r) !== 'ended') return refuse('conflict', 'The run has not ended. Abandon it first, then delete it.', 409);
+      st.runs.splice(st.runs.indexOf(r), 1);
+      return json({ runId: r.runId, removed: { lines: r.log.length, files: false, branches: url.searchParams.get('branches') === 'true' ? [`flowbench/${r.runId}`] : [] } });
+    }
     if (rest === '') return json(mine(r));
+    // the run's files: what its turns wrote (as one line each); a folder lists them
+    if (rest === '/files') {
+      const want = url.searchParams.get('path') ?? '';
+      // what its turns wrote, and the files a question shows (the agent wrote those too)
+      const shown = r.log.flatMap((e) => (e.type === 'AskedPerson' ? e.show : []));
+      const own = [...r.files.keys(), ...shown].map((p) => p.replace(/^\.work\/runs\/[^/]+\//, ''));
+      const at = new Date().toISOString();
+      if (own.includes(want)) return json({ kind: 'file', path: want, size: 12, mtime: at, text: `# ${want}\n` });
+      const under = own.filter((p) => want === '' || p.startsWith(`${want}/`));
+      if (under.length) return json({ kind: 'folder', path: want, entries: under.map((p) => ({ path: p, kind: 'file', size: 12, mtime: at })) });
+      return refuse('not_found', `The run has no file ${want}.`, 404);
+    }
     if (rest === '/events') {
       const after = Number(url.searchParams.get('after') ?? '0');
       const limit = Number(url.searchParams.get('limit') ?? '1000');

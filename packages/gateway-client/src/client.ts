@@ -16,6 +16,8 @@ import {
   IDEMPOTENCY_HEADER,
   ImportAnswer,
   LibraryAnswers,
+  RunDeleted,
+  RunFilesAnswer,
   Me,
   MyRun,
   MyRunPage,
@@ -164,6 +166,20 @@ export class GatewayClient {
   }
 
   /**
+   * A file of the run's own, or a folder's entries a page at a time (engine-api/1.1). `path` is
+   * relative to the run's files; a file over the bound or not UTF-8 is refused with its size.
+   */
+  files(runId: string, path = '', after?: string): Promise<Result<RunFilesAnswer>> {
+    const q = new URLSearchParams({ path, ...(after !== undefined ? { after } : {}) });
+    return this.call('GET', `/v1/runs/${encodeURIComponent(runId)}/files?${q.toString()}`, RunFilesAnswer);
+  }
+
+  /** Deletes a run that ended; its branches go too only when `branches` (a run still going is refused: abandon it first). */
+  deleteRun(runId: string, branches: boolean): Promise<Result<RunDeleted>> {
+    return this.call('DELETE', `/v1/runs/${encodeURIComponent(runId)}?branches=${String(branches)}`, RunDeleted);
+  }
+
+  /**
    * The Library's Find through the Gateway's door, `POST /v1/library` (docs/library-spec.md §6):
    * the workflows of every live project, or of one, at its newest version, that fit the words.
    */
@@ -249,7 +265,7 @@ export class GatewayClient {
     return h;
   }
 
-  private async call<S extends z.ZodType>(method: 'GET' | 'POST', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
+  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'DELETE', path: string, schema: S, body?: unknown, key?: string): Promise<Result<z.infer<S>>> {
     const headers = this.headers(key);
     if (body !== undefined) headers['content-type'] = 'application/json';
     let res: Response;

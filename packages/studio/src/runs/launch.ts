@@ -120,6 +120,8 @@ export type EngineStart = (o: {
   version: number;
   inputs: Record<string, string>;
   params: Record<string, string>;
+  /** The workflow the person ran (a root one). */
+  workflow?: string;
   /** A run that continues another: start from `base`, carrying `carry` (done in `run`, its work at `commit`). */
   continues?: { run: string; commit: string; carry: string[]; base: string };
 }) => Promise<string>;
@@ -517,6 +519,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
           version,
           inputs: Object.fromEntries(Object.entries(inputs).filter((e): e is [string, string] => typeof e[1] === 'string')),
           params: a.cont ? { ...a.cont.params, ...settings } : settings,
+          workflow: kept.body.workflow,
           ...(continues ? { continues } : {}),
         });
       } catch (e) {

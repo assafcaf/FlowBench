@@ -6,7 +6,7 @@
  */
 import type { GatewayClient } from '@flowbench/gateway-client';
 import { RunFold } from '@flowbench/run-view';
-import type { EngineEvent, MyRun, Result, RunCommandType } from '@flowbench/contracts';
+import type { EngineEvent, MyRun, Result, RunCommandType, RunDeleted, RunFilesAnswer } from '@flowbench/contracts';
 import type { RunSummary, RunView, TranscriptLine } from '@flowbench/schema/runs';
 
 /** The newest runs the list holds: two pages of the Gateway's. */
@@ -15,7 +15,10 @@ export const LIST_PAGES = 2;
 const EVENT_PAGE = 1000;
 
 /** What the source needs of the Gateway (the client, or a fake in tests). */
-export type Gateway = Pick<GatewayClient, 'me' | 'runs' | 'events' | 'command' | 'start' | 'stream'>;
+/** A run file's path as `files` takes it: relative to the run's files (`.work/runs/<run>/` in front and a trailing `/` dropped). */
+export const runPath = (path: string): string => path.replace(/^\.work\/runs\/[^/]+\/?/, '').replace(/\/+$/, '');
+
+export type Gateway = Pick<GatewayClient, 'me' | 'runs' | 'events' | 'command' | 'start' | 'stream' | 'files' | 'deleteRun'>;
 
 export class RunsError extends Error {
   constructor(
@@ -195,6 +198,18 @@ export class RunsSource {
     const h = this.held.get(runId) ?? (await this.find(runId));
     if (h.fold.seq === 0) await this.catchUp(h);
     return h.fold;
+  }
+
+  /** A file of the run's own (as text), or a folder's entries; `path` is relative to the run's files. */
+  async files(runId: string, path = '', after?: string): Promise<RunFilesAnswer> {
+    return unwrap(await this.gw.files(runId, path, after));
+  }
+
+  /** Deletes a run that ended (a run still going is refused: abandon it first); it leaves the list. */
+  async delete(runId: string, branches: boolean): Promise<RunDeleted> {
+    const r = unwrap(await this.gw.deleteRun(runId, branches));
+    this.held.delete(runId);
+    return r;
   }
 
   /** The person's answer to an item, as the engine command its kind takes (gate, question, permission, halt). */

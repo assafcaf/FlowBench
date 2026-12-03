@@ -32,6 +32,8 @@ function fakeGateway(logs: Record<string, { mine: Partial<MyRun>; events: Engine
       for (const e of logs[id]?.events ?? []) if (e.seq > after - 1) yield e;
       return Promise.resolve(ok(null));
     },
+    files: (_id, path) => Promise.resolve(path === 'missing' ? fail('not_found', 'No such file.') : ok({ kind: 'file' as const, path: path ?? '', size: 2, mtime: AT, text: 'hi' })),
+    deleteRun: (runId, branches) => Promise.resolve(runId === 'run-busy' ? fail('conflict', 'It is still going. Abandon it first, then delete it.') : ok({ runId, removed: { lines: 2, files: true, branches: branches ? [`flowbench/${runId}`] : [] } })),
   };
   return { gw, commands, starts, pages };
 }
@@ -39,6 +41,15 @@ function fakeGateway(logs: Record<string, { mine: Partial<MyRun>; events: Engine
 const log = logOf([started(plan, { request: 'Add CSV export\nmore' }), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }]);
 
 describe('runs from the Gateway (source.ts)', () => {
+  it('reads a run file, and deletes an ended run (a running one is refused)', async () => {
+    const s = new RunsSource(fakeGateway({ 'run-1': { mine: {}, events: log } }).gw);
+    expect(await s.files('run-1', 'output/a.log')).toMatchObject({ kind: 'file', text: 'hi' });
+    await expect(s.files('run-1', 'missing')).rejects.toMatchObject({ code: 'not_found' });
+    await s.list();
+    expect(await s.delete('run-1', true)).toEqual({ runId: 'run-1', removed: { lines: 2, files: true, branches: ['flowbench/run-1'] } });
+    await expect(s.delete('run-busy', false)).rejects.toThrow('Abandon it first');
+  });
+
   it('the list catches each run up page by page, folds its summary, and keeps a project’s', async () => {
     const f = fakeGateway({ 'run-1': { mine: {}, events: log }, 'run-0': { mine: { project: 'other' }, events: log }, 'run-x': { mine: { engine: null }, events: [] } });
     const s = new RunsSource(f.gw);

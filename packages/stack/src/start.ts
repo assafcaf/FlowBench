@@ -40,6 +40,8 @@ export interface StartSpec {
   version: number;
   inputs: Record<string, string>;
   params: Record<string, string>;
+  /** START5: the workflow to start (a root one); the version's root when none is named. */
+  workflow?: string;
   /** START4: continue `run`: start from `base`, carrying `carry` (instances done there, their work at `commit`). */
   continues?: { run: string; commit: string; carry: string[]; base: string };
 }
@@ -111,6 +113,7 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
       place: { repo, base, branch: `flowbench/run-${o.random()}` },
       inputs: s.inputs,
       params: s.params,
+      ...(s.workflow !== undefined ? { workflow: s.workflow } : {}),
       ...(c ? { continues: { run: c.run, commit: c.commit, carry: c.carry } } : {}),
     };
     return (await ask((client) => client.start(key, body))).runId;

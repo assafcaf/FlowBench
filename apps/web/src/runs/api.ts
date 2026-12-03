@@ -5,7 +5,7 @@
 import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
 import { GatewayClient } from '@flowbench/gateway-client';
-import { RunsSource } from '@flowbench/runs-client';
+import { RunsSource, runPath } from '@flowbench/runs-client';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
@@ -108,19 +108,47 @@ export const stopRun = (rid: string, _f: Fetch = fetch): Promise<void> => runsSo
 export const resumeRun = (rid: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'resume', {});
 /** The same version and place, from the start; the old run stays, linked. */
 export const restartRun = async (rid: string, _f: Fetch = fetch): Promise<string> => runsSource().restart(rid);
-const NO_DELETE = 'Runs are kept by the engine; deleting one is not available yet.';
-export const planDelete = (_rid: string, _f: Fetch = fetch): Promise<DeletePlan> => Promise.reject(new ServerError(NO_DELETE, 501));
-export const deleteRun = (_rid: string, _branches: boolean, _f: Fetch = fetch): Promise<{ removed: string[]; kept: string[]; errors: string[] }> => Promise.reject(new ServerError(NO_DELETE, 501));
+/** What Delete removes, from what the run says of itself (the engine deletes its log, its folder and, when asked, its branches). */
+export async function planDelete(rid: string, _f: Fetch = fetch): Promise<DeletePlan> {
+  const { run } = await runsSource().get(rid);
+  const ended = run.state === 'done' || run.state === 'failed' || run.state === 'abandoned';
+  return {
+    rid,
+    runId: run.runId,
+    folderName: run.folderName,
+    ...(run.n !== undefined ? { n: run.n } : {}),
+    ...(ended ? {} : { blocked: 'The run is still going. Abandon it first, then delete it.' }),
+    runFiles: `runs/${run.runId}`,
+    worktrees: [],
+    branches: run.branch ? [{ name: run.branch, merged: false, pushed: false }] : [],
+  };
+}
+/** Deletes an ended run: its log and folder, and its branches only when asked. */
+export async function deleteRun(rid: string, branches: boolean, _f: Fetch = fetch): Promise<{ removed: string[]; kept: string[]; errors: string[] }> {
+  const r = await runsSource().delete(rid, branches);
+  return { removed: [...(r.removed.files ? ['its files'] : []), ...r.removed.branches], kept: [], errors: [] };
+}
 export const abandonRun = (rid: string, reason: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'abandon', { why: reason });
 
 /** A run file as text, or a folder (the server lists its files as JSON). */
 export type RunFile = { dir: false; text: string } | { dir: true; files: Array<{ path: string; size: number; mtime: string }> };
 
-/** One file of the run (at most 256 KB, the server says), or a folder's files. A file comes back
- *  as text/plain; a folder as application/json `{ok, dir: true, files}`. */
-/** Run files move to the engine's run folder; the Gateway does not serve them yet (docs/cutover-spec.md §5). */
-export function readRunFile(_rid: string, _path: string, _f: Fetch = fetch): Promise<RunFile> {
-  return Promise.reject(new ServerError('Run files are not served by the new engine yet.', 501));
+export { runPath };
+
+/** One file of the run (at most 256 KB; a larger or non-text one is refused, saying so), or a folder's files (every page). */
+export async function readRunFile(rid: string, path: string, _f: Fetch = fetch): Promise<RunFile> {
+  const p = runPath(path);
+  let a = await runsSource().files(rid, p);
+  if (a.kind === 'file') return { dir: false, text: a.text };
+  const files: Array<{ path: string; size: number; mtime: string }> = [];
+  for (let i = 0; i < 20; i++) {
+    for (const e of a.entries) if (e.kind === 'file') files.push({ path: e.path, size: e.size, mtime: e.mtime });
+    if (a.kind !== 'folder' || a.next === undefined) break;
+    const more = await runsSource().files(rid, p, a.next);
+    if (more.kind !== 'folder') break;
+    a = more;
+  }
+  return { dir: true, files };
 }
 
 /** The studio's stream: it carries only the Run dialog's launch progress (runs come from the Gateway). */

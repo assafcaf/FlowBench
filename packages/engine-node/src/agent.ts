@@ -50,10 +50,12 @@ export type TurnRunner = (c: TurnCall) => Promise<TurnEnd>;
 
 export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<EffectInput, { kind: 'turn' }>, ctx: WorkerCtx): Promise<EffectResult> {
   const cwd = e.cwd ?? ws.place.checkout;
-  const brief = ws.atRunFiles(e.prompt, cwd);
+  // the brief and the person's words go to the agent exactly as the engine wrote them: a run path
+  // (`.work/runs/<run>/…`) names the run's files from wherever the agent works (ADR-0035)
+  const brief = e.prompt;
   // a session goes on only when the effect names one and words to tell it (the engine's rule, W12)
   const goOn = !e.fresh && e.session !== undefined && e.say !== undefined ? { session: e.session, say: e.say } : undefined;
-  const text = goOn === undefined ? brief : ws.atRunFiles(goOn.say, cwd);
+  const text = goOn === undefined ? brief : goOn.say;
   const end = await runner({
     runId: ws.place.runId,
     inst: e.inst,

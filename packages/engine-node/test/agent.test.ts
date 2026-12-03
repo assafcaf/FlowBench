@@ -33,7 +33,7 @@ describe('an agent turn', () => {
       { ...turn, item: '- one', needs: [{ capability: 'tracker', optional: false }] },
       ctx(),
     );
-    // run files are named relative to where the agent works, never by an absolute path (W16)
+    // the brief as the engine wrote it: a run path stays a run path (ADR-0035, W16)
     expect(got?.text).toBe('Read .work/runs/r1/plan.md.');
     expect(got?.session).toBeUndefined();
     expect(got?.item).toBe('- one');

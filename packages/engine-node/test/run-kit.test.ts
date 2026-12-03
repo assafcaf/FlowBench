@@ -177,8 +177,10 @@ describe('the run kit (ADR-0035)', () => {
     expect(present(calls[0], 'a turn').env).toEqual({ FLOWBENCH_ROOT: bashPath(place.checkout), FLOWBENCH_RUN: 'run-1' });
     // an agent's own call to fb.sh, with what its process gets, reaches the run
     expect(fb(w.workspace, place.checkout, ['path', 'run-1', 'a.md']).out).toBe(`${bashPath(place.checkout)}/.work/runs/run-1/a.md\n`);
-    // the turn itself still names run files by a path relative to where it works (ADR-0022)
+    // the brief and the person's words reach the agent exactly as written: no path of the platform's own (ADR-0035, W16)
     const t = await runTurn(w.workspace, (call) => Promise.resolve({ stopReason: 'end_turn', last: call.text }), { kind: 'turn', inst: 'main:b', agent: 'a', step: 'b', fresh: true, prompt: 'Read .work/runs/run-1/a.md.', outputs: [] }, ctxOf(place, 'flowbench/run-1'));
-    expect(t).toMatchObject({ last: 'Read ../files/a.md.' });
+    expect(t).toMatchObject({ last: 'Read .work/runs/run-1/a.md.' });
+    const said = await runTurn(w.workspace, (call) => Promise.resolve({ stopReason: 'end_turn', last: `${call.brief}|${call.text}` }), { kind: 'turn', inst: 'main:b', agent: 'a', step: 'b', fresh: false, session: 's1', say: 'Fix .work/runs/run-1/a.md.', prompt: 'Read .work/runs/run-1/a.md.', outputs: [] }, ctxOf(place, 'flowbench/run-1'));
+    expect(said).toMatchObject({ last: 'Read .work/runs/run-1/a.md.|Fix .work/runs/run-1/a.md.' });
   });
 });

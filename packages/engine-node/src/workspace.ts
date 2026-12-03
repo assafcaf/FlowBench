@@ -5,8 +5,8 @@
  * run files (what a plan names `.work/runs/<run>/…`) in `files`, its checkout on the run branch in
  * `checkout`, and one worktree per instance attempt under `worktrees`. Nothing is written into the
  * person's own working folder. A plan path that names the run's files means `files`, wherever the
- * agent works; a prompt reaches them by a path relative to where the agent works, never an
- * absolute one (W16).
+ * agent works; in the checkout and in every worktree `.work/runs/<run>` is a link to them, so a
+ * prompt and a script's arguments name them exactly as the workflow wrote them (ADR-0035, W16).
  *
  * Nothing here guesses: a git command that fails, a file that cannot be read for any reason but
  * its absence, or a folder that is not there, is an error naming what failed (standard R6).
@@ -249,16 +249,6 @@ export class Workspace {
     const rel = relative(base, abs);
     if (rel.startsWith('..') || isAbsolute(rel)) throw new Error(`${p} is outside the run's folders.`);
     return abs;
-  }
-
-  /**
-   * The run's file paths in a text (a brief, a script's arguments), as an agent or a script working
-   * in `cwd` reaches them: relative to `cwd`, so no absolute path of this machine is ever put in
-   * a prompt (W16).
-   */
-  atRunFiles(text: string, cwd: string): string {
-    const rel = relative(cwd, this.place.files).replace(/\\/g, '/');
-    return text.split(this.runRel).join(rel === '' ? './' : `${rel}/`);
   }
 
   /** A file's text, or undefined when it is not there. Any other failure to read it is an error. */

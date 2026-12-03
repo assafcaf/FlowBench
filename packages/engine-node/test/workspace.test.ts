@@ -81,10 +81,6 @@ describe('the workspace', () => {
     expect(() => ws.where('a.md', join(p.dir, 'gone'))).toThrow(/is not there/);
     expect(() => ws.where('.work/runs/r2/x.md')).toThrow(/names another run's files/);
     expect(ws.where('./.work/runs/r1/y.md')).toBe(join(p.files, 'y.md'));
-    // relative to where the agent or script works: never an absolute path of this machine
-    expect(ws.atRunFiles('see .work/runs/r1/plan.md', p.dir)).toBe('see .work/runs/r1/plan.md');
-    expect(ws.atRunFiles('see .work/runs/r1/plan.md', join(p.dir, '.work', 'wt', 'r1', 'x-a1'))).toBe('see ../../../runs/r1/plan.md');
-    expect(ws.atRunFiles('see .work/runs/r1/plan.md', p.files)).toBe('see ./plan.md');
     const own = runPlaceIn(join(p.dir, 'data', 'r1'), 'r1', p.base);
     expect(own).toEqual({ runId: 'r1', files: join(p.dir, 'data', 'r1', 'files'), checkout: join(p.dir, 'data', 'r1', 'checkout'), worktrees: join(p.dir, 'data', 'r1', 'wt'), base: p.base });
     expect(ws.runRel).toBe('.work/runs/r1/');

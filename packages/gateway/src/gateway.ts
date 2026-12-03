@@ -119,6 +119,12 @@ export class Gateway {
     }
     const plan = await this.d.plans.plan(req.project, req.version);
     if (!plan.ok) return plan;
+    // only a workflow the plan can start on its own: a nested one runs inside its parent, never alone
+    const workflow = req.workflow ?? plan.value.root;
+    if (plan.value.plan.workflows[workflow]?.isRoot !== true) {
+      const startable = Object.values(plan.value.plan.workflows).filter((w) => w.isRoot).map((w) => w.id).join(', ');
+      return fail('invalid', `${req.project} v${String(req.version)} cannot start "${workflow}" on its own. Start one of: ${startable}.`);
+    }
     const scoped = scope(by.person, key);
     const rec = this.d.store.claim(scoped, { run: this.d.runId(), person: by.person, fingerprint: fp, project: req.project, version: req.version, createdAt: this.d.now() });
     if (rec.fingerprint !== fp) return reused(key);
@@ -137,7 +143,7 @@ export class Gateway {
         version: p.version,
         versionHash: p.hash,
         harness: p.harness,
-        workflow: p.root,
+        workflow,
         place: req.place,
         bindings: req.bindings,
         inputs: req.inputs,

@@ -58,6 +58,8 @@ export type Me = z.infer<typeof Me>;
 export const StartRequest = z.strictObject({
   project: z.string().min(1).max(64),
   version: z.number().int().positive(),
+  /** The workflow to start: one the plan can start on its own (a root workflow). The version's root when it names none. */
+  workflow: z.string().min(1).max(200).optional(),
   place: RunPlace,
   bindings: z.array(Binding).default([]),
   inputs: StartRun.shape.inputs,

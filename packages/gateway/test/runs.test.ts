@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_LIMITS } from '@flowbench/contracts';
-import { TableRegistry, V1, newKey, settled, startOf, world } from './support.js';
+import { TableRegistry, V1, newKey, plan, settled, startOf, world } from './support.js';
 
 type Started = { runId: string; seq: number };
 
@@ -80,6 +80,30 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base) })).toMatchObject({ status: 404, body: { message: 'Project p1 has no version 1.' } });
       expect(await w.call('/v1/runs', { session })).toEqual({ status: 200, body: { runs: [] } });
       expect((await w.engine.host.list('', 10)).runs).toEqual([]);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('starts the workflow it names when the plan can start it on its own, and refuses a nested one', async () => {
+    const two = plan();
+    const main = two.workflows['main'];
+    if (main === undefined) throw new Error('the test plan has no main');
+    two.workflows['other'] = { ...main, id: 'other', name: 'Other' };
+    two.workflows['inner'] = { ...main, id: 'inner', name: 'Inner', isRoot: false };
+    const w = await world({ registry: new TableRegistry([{ ...V1, plan: two }]) });
+    try {
+      const session = await w.signIn('assaf');
+      const r = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { workflow: 'other' }) });
+      expect(r.status).toBe(200);
+      const runId = (r.body as Started).runId;
+      await settled(w, runId);
+      const first = (await w.call(`/v1/runs/${runId}/events?limit=1`, { session })).body as { events: Array<Record<string, unknown>> };
+      expect(first.events[0]).toMatchObject({ type: 'RunStarted', workflow: 'other' });
+      for (const workflow of ['inner', 'nowhere']) {
+        expect(await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base, { workflow }) })).toEqual({ status: 400, body: { code: 'invalid', message: `p1 v1 cannot start "${workflow}" on its own. Start one of: main, other.`, retryable: false } });
+      }
+      expect((await w.call('/v1/runs', { session })).body).toMatchObject({ runs: [{ runId }] });
     } finally {
       await w.close();
     }

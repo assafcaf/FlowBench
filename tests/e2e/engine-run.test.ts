@@ -191,6 +191,10 @@ describe('a dressed harness runs end to end on the engine', { timeout: 180_000 }
     for (const r of coder) expect(r.mcpServers).toEqual([{ name: 'tracker', command: 'tickets-b-mcp', args: ['--site', 'shop'], env: [] }]);
     for (const r of sessions.filter((x) => x.prompt?.includes('Write the code') !== true)) expect(r.mcpServers).toEqual([]);
 
+    // every prompt names run files as the workflow wrote them: no path the platform made up (ADR-0038)
+    for (const r of sessions) expect(r.prompt ?? '').not.toContain('../files');
+    expect(sessions.some((r) => r.prompt?.includes(`.work/runs/${runId}/`) === true)).toBe(true);
+
     // the code reached the run branch; nothing of .work/ was committed; the person's checkout is as it was
     expect(git(repo, 'show', 'flowbench/run-e2e:src/feature.js')).toBe('export const flag = true;\n');
     expect(git(repo, 'log', '--name-only', '--format=', `${base}..flowbench/run-e2e`).split('\n').filter((l) => l.startsWith('.work'))).toEqual([]);

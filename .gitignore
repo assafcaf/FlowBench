@@ -14,4 +14,8 @@ test-results/
 .flowbench/catalog.json
 .flowbench/.ui-tests
 tests/ui/screenshots/
+
+# docker compose: local settings and the default repositories folder (docs/docker.md)
 .env
+/repos/
+.env.app

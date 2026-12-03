@@ -1,6 +1,6 @@
 /**
  * `npm run app`: FlowBench on this machine as one process (docs/cutover-spec.md §1, APP4). It reads
- * the environment (and `.env` in the repository root, when there is one), starts everything with
+ * the environment (and `.env.app` in the repository root, when there is one; containers use `.env`), starts everything with
  * `startApp`, says where the web app is, and stops it all in order on Ctrl+C or SIGTERM. Wiring only:
  * every rule it relies on is proven where it lives.
  *
@@ -26,7 +26,7 @@ async function main(): Promise<void> {
   }
   const missing = REQUIRED.filter((name) => (process.env[name] ?? '') === '');
   if (missing.length > 0) {
-    toStderr(`Set ${missing.join(', ')} (see .env.example).`);
+    toStderr(`Set ${missing.join(', ')} (see .env.app.example).`);
     process.exitCode = EX_CONFIG;
     return;
   }

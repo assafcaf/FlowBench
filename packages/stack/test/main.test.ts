@@ -53,7 +53,7 @@ describe('npm run app (APP4)', { timeout: 120_000 }, () => {
   it('refuses to start without its variables, naming each, with exit code 78 (APP4)', async () => {
     const p = start({ FLOWBENCH_ENGINE_DATA_DIR: join(TMP, 'x') });
     expect(await p.ended).toBe(78);
-    expect(p.err).toContain('Set FLOWBENCH_GATEWAY_DATA_DIR, FLOWBENCH_REGISTRY_DATA_DIR, FLOWBENCH_LIBRARY_DATA_DIR, FLOWBENCH_ENGINE_AGENT (see .env.example).');
+    expect(p.err).toContain('Set FLOWBENCH_GATEWAY_DATA_DIR, FLOWBENCH_REGISTRY_DATA_DIR, FLOWBENCH_LIBRARY_DATA_DIR, FLOWBENCH_ENGINE_AGENT (see .env.app.example).');
   });
 
   it('a start that fails after that ends with exit code 70, saying why (APP4)', async () => {

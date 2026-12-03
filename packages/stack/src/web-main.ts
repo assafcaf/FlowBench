@@ -1,0 +1,40 @@
+/**
+ * The web app's process in a container (ADR-0032, the `web` image): the web app's server (Vite)
+ * in apps/web, its door on the Gateway (`FLOWBENCH_GATEWAY_URL`, `FLOWBENCH_WEB_TOKEN_FILE`), on
+ * `FLOWBENCH_WEB_HOST`:`FLOWBENCH_WEB_PORT` (default 0.0.0.0:5173: the container's own network;
+ * the compose file publishes it on the host's loopback only). The folders runs start in are the
+ * engine's repositories (`FLOWBENCH_ENGINE_REPOS`), as in `startApp`. Signals pass to the server;
+ * its exit code is this process's. Wiring only: proven by the compose smoke test (tests/docker).
+ */
+import { spawn } from 'node:child_process';
+import { delimiter, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readRepos } from './start.js';
+
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
+
+let repos: Record<string, string>;
+try {
+  repos = readRepos(process.env['FLOWBENCH_ENGINE_REPOS']);
+} catch (e) {
+  process.stderr.write(`${e instanceof Error ? e.message : String(e)}\n`);
+  process.exit(78);
+}
+const host = process.env['FLOWBENCH_WEB_HOST'] ?? '0.0.0.0';
+const port = process.env['FLOWBENCH_WEB_PORT'] ?? '5173';
+const web = spawn(process.execPath, [join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', port, '--strictPort', '--host', host], {
+  cwd: join(ROOT, 'apps', 'web'),
+  stdio: 'inherit',
+  env: { ...process.env, BROWSER: 'none', FLOWBENCH_READ_DIRS: process.env['FLOWBENCH_READ_DIRS'] ?? Object.values(repos).join(delimiter) },
+});
+for (const s of ['SIGTERM', 'SIGINT'] as const)
+  process.on(s, () => {
+    web.kill(s);
+  });
+web.on('exit', (code, signal) => {
+  process.exitCode = code ?? (signal === null ? 70 : 0);
+});
+web.on('error', (e) => {
+  process.stderr.write(`The web app's server could not start: ${e.message}\n`);
+  process.exitCode = 70;
+});

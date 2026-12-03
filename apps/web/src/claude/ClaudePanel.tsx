@@ -326,8 +326,7 @@ export function ClaudePanel() {
       <div className="x-list" ref={list}>
         {available === false ? (
           <div className="x-empty">
-            <p>The Assistant is not reachable. Start FlowBench to use it:</p>
-            <pre>npm run dev</pre>
+            <p>The Assistant service does not answer. Check that FlowBench is running, then reload this page.</p>
           </div>
         ) : messages.length ? (
           messages.map((m) => <Message key={m.id} m={m} />)
@@ -372,7 +371,7 @@ export function ClaudePanel() {
             value={text}
             rows={2}
             aria-label="Message"
-            placeholder={available === false ? 'Start npm run dev to use the Assistant' : 'Ask, describe a change, or paste a file path'}
+            placeholder={available === false ? 'The Assistant service does not answer' : 'Ask, describe a change, or paste a file path'}
             disabled={available === false}
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => {

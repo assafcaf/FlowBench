@@ -17,6 +17,10 @@ export interface Script {
   loadFails?: boolean;
   /** The current value of its model option; none when absent. */
   model?: string;
+  /** Other models it offers beside `model`, in a group (as Claude Code groups them). */
+  moreModels?: string[];
+  /** How it says it can be signed in. */
+  authMethods?: string[];
   /** What it calls itself at initialize; none when absent. */
   info?: { name: string; title?: string; version: string };
   /** The prompt's work (updates, permission requests); answers its stop reason. */
@@ -39,6 +43,8 @@ export interface Log {
   /** Every prompt, with all its content blocks. */
   prompts: ContentBlock[][];
   cancelled: string[];
+  /** Every session/set_config_option: the option and the value. */
+  set: Array<{ configId: string; value: string }>;
   closed: number;
   /** Resolves once `test` holds of the log (checked whenever the fake records something). */
   when: (test: (l: Log) => boolean) => Promise<void>;
@@ -72,6 +78,7 @@ export function fakeAgent(script: Script = {}): Fake {
     loaded: [],
     prompts: [],
     cancelled: [],
+    set: [],
     closed: 0,
     when: (test) =>
       new Promise<void>((go) => {
@@ -83,7 +90,20 @@ export function fakeAgent(script: Script = {}): Fake {
   const exited = new Promise<never>((_, reject) => (fail = reject));
   exited.catch(() => undefined);
   const caps = script.caps ?? {};
-  const options = script.model === undefined ? [] : [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: script.model, options: [{ value: script.model, name: script.model }] }];
+  let current = script.model;
+  const options = (): unknown[] =>
+    current === undefined
+      ? []
+      : [
+          {
+            id: 'model',
+            name: 'Model',
+            category: 'model',
+            type: 'select',
+            currentValue: current,
+            options: [{ value: script.model, name: script.model }, ...(script.moreModels === undefined ? [] : [{ group: 'more', name: 'More', options: script.moreModels.map((m) => ({ value: m, name: m.toUpperCase(), description: `The ${m} model` })) }])],
+          },
+        ];
   const app = agentApp({ name: 'fake' })
     .onRequest(methods.agent.initialize, () => ({
       protocolVersion: 1,
@@ -93,19 +113,19 @@ export function fakeAgent(script: Script = {}): Fake {
         promptCapabilities: { image: caps.image === true },
         sessionCapabilities: caps.resume === true ? { resume: {} } : {},
       },
-      authMethods: [],
+      authMethods: (script.authMethods ?? []).map((n) => ({ id: n.toLowerCase(), name: n })),
       ...(script.info !== undefined ? { agentInfo: script.info } : {}),
     }))
     .onRequest(methods.agent.session.new, ({ params }) => {
       log.news.push({ cwd: params.cwd, mcpServers: params.mcpServers, ...(params._meta !== undefined && params._meta !== null ? { _meta: params._meta } : {}) });
       changed();
-      return { sessionId: `s${String(log.news.length)}`, configOptions: options as never };
+      return { sessionId: `s${String(log.news.length)}`, configOptions: options() as never };
     })
     .onRequest(methods.agent.session.resume, ({ params }) => {
       if (script.resumeFails === true) throw new RequestError(-32002, 'no such session');
       log.resumed.push(params.sessionId);
       changed();
-      return { configOptions: options as never };
+      return { configOptions: options() as never };
     })
     .onRequest(methods.agent.session.load, async ({ params, client }) => {
       if (script.loadFails === true) throw new RequestError(-32002, 'no such session');
@@ -113,7 +133,14 @@ export function fakeAgent(script: Script = {}): Fake {
       changed();
       // a load replays the history: none of it is this turn's
       await update(client, params.sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old words' } });
-      return { configOptions: options as never };
+      return { configOptions: options() as never };
+    })
+    .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
+      const value = String(params.value);
+      log.set.push({ configId: params.configId, value });
+      current = value;
+      changed();
+      return { configOptions: options() as never };
     })
     .onNotification(methods.agent.session.cancel, ({ params }) => {
       log.cancelled.push(params.sessionId);

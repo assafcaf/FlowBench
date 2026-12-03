@@ -105,6 +105,18 @@ describe('the Gateway over HTTP (GW1)', () => {
 });
 
 describe('the engine as the Gateway reaches it', () => {
+  it('passes on which harness the engine\'s agent reads, to a signed-in person only (GW15)', async () => {
+    const w = await world();
+    try {
+      expect((await w.call('/v1/engine/agent')).status).toBe(401);
+      const s = await w.signIn('assaf');
+      expect(await w.call('/v1/engine/agent', { session: s })).toEqual({ status: 200, body: { target: 'claude' } });
+      expect((await w.call('/v1/engine/agent', { session: s, method: 'POST', body: {} })).status).toBe(405);
+    } finally {
+      await w.close();
+    }
+  });
+
   it('names an engine that answers outside engine-api, or refuses the service token, without blaming the person', async () => {
     let answer: (res: ServerResponse) => void = (res) => res.end();
     const e = await fakeEngine((_req, res) => {
@@ -115,7 +127,7 @@ describe('the engine as the Gateway reaches it', () => {
     try {
       answer = (res) => res.writeHead(200).end('not json');
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('its answer is not JSON') as string } });
-      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.1 does not allow: its answer is not JSON') as string } });
+      expect(await client.hello()).toMatchObject({ ok: false, error: { message: expect.stringContaining('hello with something engine-api/1.2 does not allow: its answer is not JSON') as string } });
       answer = json(200, { runs: [{ nope: 1 }] });
       expect(await client.lookup(['r1'])).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('a lookup') as string } });
       expect(await client.lookup([])).toEqual({ ok: true, value: [] });
@@ -133,6 +145,8 @@ describe('the engine as the Gateway reaches it', () => {
       answer = (res) => res.writeHead(502).end('<html>');
       expect(await client.events('r1', 0, 10)).toMatchObject({ ok: false, error: { message: expect.stringContaining('HTTP 502') as string } });
       expect(await client.ready()).toEqual({ name: 'engine', ok: false, reason: `The engine at ${e.url} is not ready (HTTP 502).` });
+      answer = json(200, { target: '' });
+      expect(await client.agent()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('its agent') as string } });
     } finally {
       await e.close();
     }

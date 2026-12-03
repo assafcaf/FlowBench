@@ -151,6 +151,12 @@ export class AssistantStore {
           at     INTEGER NOT NULL,
           PRIMARY KEY (person, folder)
         ) WITHOUT ROWID;
+        -- added with assistant-api/1.3 (additive, made on open like read_grants)
+        CREATE TABLE IF NOT EXISTS settings (
+          person TEXT    PRIMARY KEY,
+          model  TEXT,
+          at     INTEGER NOT NULL
+        ) WITHOUT ROWID;
       `);
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (v !== SCHEMA_VERSION) throw new StoreFault(`The Assistant database ${path} has schema ${v}; this Assistant reads schema ${SCHEMA_VERSION}.`);
@@ -293,6 +299,18 @@ export class AssistantStore {
   /** Forget a folder the person allowed; one they never allowed changes nothing. */
   forgetRead(person: string, folder: string): void {
     this.db.prepare('DELETE FROM read_grants WHERE person = ? AND folder = ?').run(person, folder);
+  }
+
+  /** What the person chose for their conversations (AS17); nothing chosen is a null model. */
+  settings(person: string): { model: string | null } {
+    const row: unknown = this.db.prepare('SELECT model FROM settings WHERE person = ?').get(person);
+    if (row === undefined) return { model: null };
+    return { model: proven(z.object({ model: z.string().min(1).nullable() }), row, 'the settings').model };
+  }
+
+  /** Keep the person's choice; a null model is the agent's own default. */
+  saveSettings(person: string, model: string | null, at: number): void {
+    this.db.prepare('INSERT INTO settings (person, model, at) VALUES (?, ?, ?) ON CONFLICT (person) DO UPDATE SET model = excluded.model, at = excluded.at').run(person, model, at);
   }
 
   /** Run `f` in one transaction (a decision and the writes it makes). */

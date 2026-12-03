@@ -11,9 +11,9 @@ import { randomUUID } from 'node:crypto';
 import { findProgram } from '@flowbench/agent-acp';
 import { checkRuntime } from '@flowbench/contracts';
 import { readSecretFile } from '@flowbench/service-node';
-import { acpTurns } from './acp.js';
+import { acpCheck, acpTurns } from './acp.js';
 import { assistantConfig } from './config.js';
-import { startAssistant } from './server.js';
+import { checkFolder, startAssistant } from './server.js';
 
 const EX_CONFIG = 78;
 const EX_SOFTWARE = 70;
@@ -48,6 +48,7 @@ async function main(): Promise<void> {
   const assistant = await startAssistant(cfg, {
     token,
     runner: acpTurns({ agent: cfg.agent, env: process.env }),
+    check: acpCheck({ agent: cfg.agent, env: process.env, cwd: checkFolder(cfg.dataDir) }),
     runnerReady: async () =>
       (await findProgram(cfg.agent.command, process.env, process.platform)) !== undefined
         ? { name: 'runner', ok: true }

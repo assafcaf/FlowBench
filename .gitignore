@@ -22,3 +22,4 @@ tests/ui/screenshots/
 /docker/tools/*
 !/docker/tools/README.md
 /docker/tools.env
+tests/docker/screens/

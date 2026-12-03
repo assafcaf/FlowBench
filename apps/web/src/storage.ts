@@ -13,7 +13,6 @@ export const KEYS = {
   layout: 'flowbench.layout',
   assistantOpen: 'flowbench.claude',
   assistantFull: 'flowbench.claude.full',
-  agentModels: 'flowbench.agent-models',
   talkWidth: 'flowbench.talk.width',
   talkWide: 'flowbench.talk.wide',
   lastCompile: 'flowbench.lastCompile.v1',

@@ -14,6 +14,8 @@ export function useFolders({ project, harness, folder }: { project: string; harn
   const [folders, setFolders] = useState<RunFolder[] | undefined>();
   const [canAdd, setCanAdd] = useState(false);
   const [place, setPlace] = useState<string | undefined>();
+  /** The server's words for adding a repository where this page cannot add one. */
+  const [addHow, setAddHow] = useState<string | undefined>();
   /** The new-repository form, when open: its name and any error. */
   const [creating, setCreating] = useState<{ name: string; error?: string } | undefined>();
   const [adding, setAdding] = useState<'add' | 'place' | 'new' | undefined>();
@@ -34,6 +36,7 @@ export function useFolders({ project, harness, folder }: { project: string; harn
         const sorted = folderOrder(r.folders, ok);
         setFolders(sorted);
         setCanAdd(!!r.canAdd);
+        setAddHow(r.addHow);
         setPlace((p) => p ?? r.place);
         const next = (sorted.find((f) => f.path === want && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path;
         setPath((cur) => (!pick && cur !== undefined && sorted.some((f) => f.path === cur && ok(f)) ? cur : next));
@@ -106,5 +109,5 @@ export function useFolders({ project, harness, folder }: { project: string; harn
     }
   };
 
-  return { folders, canAdd, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create };
+  return { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create };
 }

@@ -10,8 +10,8 @@
  * `STOP_GRACE_MS` later.
  */
 import { client, methods, PROTOCOL_VERSION, type ContentBlock, type InitializeResponse, type McpServer, type NewSessionRequest } from '@agentclientprotocol/sdk';
-import { STOP_GRACE_MS, callName, detailOf, modelOf, spawnAgent, textOf, tokensOf, type AgentCommand, type Connect, type Json, type Launch } from '@flowbench/agent-acp';
-import type { BoundServer, PromptBlock, TurnCall, TurnEnd, TurnRunner, Update } from './turns.js';
+import { STOP_GRACE_MS, callName, detailOf, modelChoices, modelOf, spawnAgent, textOf, tokensOf, type AgentCommand, type Connect, type Json, type Launch } from '@flowbench/agent-acp';
+import type { AgentChecker, BoundServer, PromptBlock, TurnCall, TurnEnd, TurnRunner, Update } from './turns.js';
 
 export interface AcpTurnOptions {
   agent: AgentCommand;
@@ -295,6 +295,14 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
       resumed = false;
     }
     const sid = sessionId;
+    // AS17: the person's model, when the agent offers it and the session is not on it already
+    const choice = c.model === undefined ? undefined : modelChoices(options);
+    if (c.model !== undefined && choice !== undefined && choice.current !== c.model) {
+      if (choice.options.some((m) => m.value === c.model)) {
+        const set = await race(conn.agent.request(methods.agent.session.setConfigOption, { sessionId: sid, configId: choice.id, value: c.model }));
+        options = set.configOptions;
+      } else c.report({ kind: 'notice', text: `This agent no longer offers the model you chose (${c.model}), so it uses ${choice.current}. Choose another in Assistant settings.` });
+    }
     c.report({ kind: 'session', session: sid, resumed });
     // a new session is told the profile's instructions first, when they go in the prompt
     const lead: PromptBlock[] = !resumed && c.instructions?.via === 'prompt' ? [{ type: 'text', text: c.instructions.text }] : [];
@@ -313,6 +321,61 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
     c.signal.removeEventListener('abort', onStop);
     if (!isStopped()) conn.close();
   }
+}
+
+/** AA16: how long a check waits for the agent to start, initialize and open a session. */
+export const CHECK_DEADLINE_MS = 60_000;
+
+/**
+ * The agent, checked (AS18): started in `cwd` (an empty folder), initialized, a session opened and
+ * the process closed. No prompt is sent, so no tokens are spent. Never throws: a failure is the answer.
+ */
+export function acpCheck(o: AcpTurnOptions & { cwd: () => Promise<string>; deadlineMs?: number }): AgentChecker {
+  const connect = o.connect ?? spawnAgent;
+  return async () => {
+    let conn: ReturnType<Connect> | undefined;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const cwd = await o.cwd();
+      const vars: Vars = { cwd, instructions: '' };
+      const app = client({ name: 'flowbench-assistant' }).onNotification(methods.client.session.update, () => undefined);
+      const command = fillVars(o.agent.command, vars);
+      conn = connect(app, {
+        command,
+        args: o.agent.args.map((a) => fillVars(a, vars)),
+        cwd,
+        env: { ...definedOf(o.env), ...Object.fromEntries(Object.entries(o.agent.env).map(([k, v]) => [k, fillVars(v, vars)])) },
+      });
+      const c = conn;
+      const ms = o.deadlineMs ?? CHECK_DEADLINE_MS;
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`The agent did not answer within ${String(Math.round(ms / 1000))} seconds.`));
+        }, ms);
+      });
+      const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, c.exited, late]);
+      const init = await race(c.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-assistant', version: '0.1.0' } }));
+      const meta = o.agent.meta === undefined ? undefined : Object.fromEntries(Object.entries(o.agent.meta).map(([k, v]) => [k, fillJson(v, vars)]));
+      const r = await race(c.agent.request(methods.agent.session.new, { cwd, mcpServers: [], ...(meta !== undefined ? { _meta: meta } : {}) }));
+      const models = modelChoices(r.configOptions);
+      const name = init.agentInfo?.title ?? init.agentInfo?.name ?? command;
+      const version = init.agentInfo?.version;
+      return {
+        ok: true,
+        name: (name === '' ? command : name).slice(0, 200),
+        ...(version !== undefined && version !== '' ? { version: version.slice(0, 100) } : {}),
+        models: models === undefined || models.current === '' ? null : { current: models.current, options: models.options.slice(0, 500) },
+        signIn: (init.authMethods ?? []).map((m) => m.name).filter((n) => n !== '').slice(0, 20),
+      };
+    } catch (e) {
+      const why = conn === undefined ? e : await conn.explain(e);
+      const text = message(why).slice(0, 2000);
+      return { ok: false, error: text === '' ? 'The agent could not be started.' : text };
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      conn?.close();
+    }
+  };
 }
 
 function definedOf(env: Readonly<Record<string, string | undefined>>): Record<string, string> {

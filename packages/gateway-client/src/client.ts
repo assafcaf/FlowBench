@@ -18,6 +18,7 @@ import {
   LibraryAnswers,
   RunDeleted,
   RunFilesAnswer,
+  EngineAgent,
   Me,
   MyRun,
   MyRunPage,
@@ -72,6 +73,11 @@ export class GatewayClient {
 
   me(): Promise<Result<Me>> {
     return this.call('GET', '/v1/me', Me);
+  }
+
+  /** What the engine's agent needs of a workflow (gateway/1.3, GW15): the harness target it reads. */
+  engineAgent(): Promise<Result<EngineAgent>> {
+    return this.call('GET', '/v1/engine/agent', EngineAgent);
   }
 
   /** The person's runs, newest first; `before` is the page before's `next`. */

@@ -18,7 +18,7 @@ import { createServer } from 'node:net';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acpRunner, findProgram } from '@flowbench/agent-acp';
-import { acpTurns, assistantConfig, startAssistant } from '@flowbench/assistant';
+import { acpCheck, acpTurns, assistantConfig, checkFolder, startAssistant } from '@flowbench/assistant';
 import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig, startEngine, type RunningEngine } from '@flowbench/engine-server';
@@ -56,12 +56,14 @@ const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '
  * The kinds of conversation the web app opens when the configuration names none (configuration,
  * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run. A
  * run's review is told to read only and to leave the workflow's design to the person
- * (`profiles/run-review.md`); it is the Assistant's own agent, never one of the run's. The
+ * (`profiles/run-review.md`); it is the Assistant's own agent, never one of the run's. Find's
+ * "Ask the assistant" is one tool-less turn over the workflows it sends (`profiles/find.md`). The
  * `editor` profile (editor.ts) is added beside them, with the workflow tools on the project's draft.
  */
 export const DEFAULT_PROFILES = {
   'run-ask': { description: 'Questions about a run, beside it', needsRef: true },
   'run-review': { description: 'A look back at a run, with the person', needsRef: true, instructions: join(ROOT, 'packages', 'stack', 'profiles', 'run-review.md') },
+  find: { description: 'Picks the workflows that fit a use case, from the ones Find sends', needsRef: false, instructions: join(ROOT, 'packages', 'stack', 'profiles', 'find.md') },
 } as const;
 /** How long the web dev server may take to answer; `FLOWBENCH_WEB_WAIT_MS` changes it. */
 const WEB_WAIT_MS = 120_000;
@@ -225,6 +227,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const assistant = await startAssistant(acfg, {
       token: assistantToken,
       runner: acpTurns({ agent: acfg.agent, env: process.env }),
+      check: acpCheck({ agent: acfg.agent, env: process.env, cwd: checkFolder(acfg.dataDir) }),
       runnerReady: async () =>
         (await findProgram(acfg.agent.command, process.env, process.platform)) !== undefined ? { name: 'runner', ok: true } : { name: 'runner', ok: false, reason: `The agent program "${acfg.agent.command}" is not installed on this machine.` },
       now: () => Date.now(),

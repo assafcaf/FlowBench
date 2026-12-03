@@ -83,6 +83,13 @@ jobs:
         run: npm run docker:smoke
       - name: Dev mode, an edit reaches the running services with no rebuild (compose.dev.yaml)
         run: npm run docker:dev-smoke
+      - name: Playwright, global as in dev containers (the screens test loads it through NODE_PATH)
+        run: |
+          npm i -g playwright@1.63.0
+          npx --yes playwright@1.63.0 install --with-deps chromium
+          echo "NODE_PATH=$(npm root -g)" >> "$GITHUB_ENV"
+      - name: Every screen in a browser against the stack, failing on any dev-server message or error
+        run: npm run docker:screens
 
   audit:
     name: dependency audit

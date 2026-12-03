@@ -474,16 +474,16 @@ select.fb-input { padding-right: var(--sp-1); }
 .fb-settings code { font-family: var(--mono); font-size: var(--fs-sm); }
 .fb-agent { border: 0; border-radius: var(--r-lg); background: var(--bg-raised); padding: var(--sp-3) var(--sp-4); margin: 0 0 12px; }
 .fb-agent.is-on { box-shadow: var(--sel-bar), inset 0 0 0 1px var(--line-strong); }
-.fb-agent.is-missing { opacity: .85; }
-.fb-agent .x-pick { display: flex; align-items: center; gap: var(--sp-3); cursor: pointer; margin: 0 0 8px; }
-.fb-agent .x-pick input { margin: 0; }
+.fb-agent .x-pick { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 8px; }
 .fb-agent .x-name { font-weight: var(--fw-strong); font-size: var(--fs-lg); }
 .fb-agent .x-vendor { color: var(--fg-3); font-size: var(--fs-sm); }
 .fb-agent .x-state { margin-left: auto; }
 .fb-agent .fb-dl { font-size: var(--fs-md); gap: var(--sp-2) var(--sp-3); }
 .fb-agent .fb-dl dt { color: var(--fg-2); }
 .fb-agent .fb-dl dd { margin: 0; }
-.fb-agent select.fb-input { max-width: 420px; }
+.fb-settings .x-model { margin: var(--sp-4) 0 0; }
+.fb-settings .x-model h3 { margin: 0 0 4px; font-size: var(--fs-md); }
+.fb-settings .x-model select.fb-input { max-width: 420px; }
 .fb-agent .x-acts { display: flex; align-items: center; gap: var(--sp-3); margin-top: 10px; font-size: var(--fs-md); }
 .fb-agent .x-ok { color: var(--done-fg); display: inline-flex; align-items: center; gap: var(--sp-1); }
 .fb-agent .x-err { color: var(--failed-fg); display: inline-flex; align-items: center; gap: var(--sp-1); }

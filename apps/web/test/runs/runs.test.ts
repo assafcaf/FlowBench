@@ -379,7 +379,7 @@ describe('Run button', () => {
   const v = { n: 4, doc };
   it('runs the saved version; says why it cannot, in words', () => {
     expect(runBlocker({ version: v, workflow: doc.root })).toBeUndefined();
-    expect(runBlocker({ offline: true, version: v, workflow: doc.root })).toBe('Runs need the local app (npm run dev)');
+    expect(runBlocker({ offline: true, version: v, workflow: doc.root })).toBe('The runs service does not answer. Check that FlowBench is running');
     expect(runBlocker({ workflow: doc.root })).toBe('Save a version to run it');
     const sub = doc.workflows.find((w) => w.steps.some((s) => s.kind === 'trigger' && s.on === 'called'));
     expect(sub).toBeDefined();

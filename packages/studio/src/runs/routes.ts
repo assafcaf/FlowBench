@@ -45,7 +45,7 @@ export async function runsRoute(
   repos?: Repos,
   /** ADR-0033: passed on by the Gateway. Adding a new folder stays with this machine's own page: the
    *  folder picker opens here, and only someone at this machine can answer it. */
-  o: { remote?: boolean } = {},
+  o: { remote?: boolean; addHow?: string } = {},
 ): Promise<boolean> {
   if (url !== `${base}/runs` && !url.startsWith(`${base}/runs/`)) return false;
   const rest = url.slice(`${base}/runs`.length); // "/folders…", "/stream", "/launch…"
@@ -85,7 +85,8 @@ export async function runsRoute(
     }
     if (rest === '/folders' && method === 'GET') {
       const place = o.remote ? undefined : repos?.suggestedPlace(project);
-      json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos && !o.remote ? { canAdd: true } : {}), ...(place ? { place } : {}) });
+      // how a repo is added where this page cannot add one: this server's own words (its configuration says where repositories come from)
+      json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos && !o.remote ? { canAdd: true } : {}), ...(place ? { place } : {}), ...(o.addHow !== undefined ? { addHow: o.addHow } : {}) });
       return true;
     }
     // whether this machine's page may add a repo, and where a new one goes (the list itself may come through the Gateway)

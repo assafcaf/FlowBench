@@ -11,6 +11,7 @@ import {
   ENGINE_API_LIMITS,
   ENGINE_API_SERVICE,
   EventPageQuery,
+  type EngineAgent,
   HEALTH_PATHS,
   HTTP_STATUS,
   Hello,
@@ -42,6 +43,8 @@ export interface ApiOptions {
   filesOf: (runId: string) => string;
   /** The service token the Gateway presents (ADR-0024). */
   token: string;
+  /** ES28: what the engine's agent needs of a workflow (`GET /v1/agent`), from its configuration. */
+  agent: EngineAgent;
   /** Readiness checks besides the host's own (the agent runner). */
   probes: () => Promise<Probe[]>;
   report: (what: string, error: unknown) => void;
@@ -100,6 +103,11 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     if (!c.ok) return error(res, c.error);
     const answer: CommandResult = await o.idempotent.run(c.value, () => o.host.command(c.value));
     return answer.ok ? send(res, 200, answer.value) : error(res, answer.error);
+  }
+
+  if (path === '/v1/agent') {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    return send(res, 200, o.agent);
   }
 
   if (path === '/v1/runs') {

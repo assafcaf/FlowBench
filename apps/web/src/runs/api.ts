@@ -42,10 +42,10 @@ export const runsSource = (): RunsSource => (source ??= new RunsSource(new Gatew
 /** A failed call, in plain words (the server's own `error` when it sent one): the app's one ServerError. */
 export { ServerError as RunsError } from '../server/http';
 
-const NO_ANSWER = 'The FlowBench server does not answer. Runs work with npm run dev.';
+const NO_ANSWER = 'The FlowBench server does not answer. Check that FlowBench is running, then try again.';
 const RUNS_CALL: CallOptions = {
   unreachable: NO_ANSWER,
-  notJson: (status) => (status === 404 || (status >= 200 && status < 300) ? 'This server has no runs. Runs work with npm run dev.' : `The server answered ${status}.`),
+  notJson: (status) => (status === 404 || (status >= 200 && status < 300) ? 'This server does not prepare repositories for runs. Open FlowBench where it runs its services.' : `The server answered ${status}.`),
 };
 /** A call to this machine's server (adding a folder). */
 const call = <T>(path: string, init: RequestInit | undefined, fetchFn: Fetch): Promise<T> => serverCall<T>(`${RUNS}${path}`, init, fetchFn, RUNS_CALL);
@@ -68,9 +68,9 @@ export const searchRuns = async (project: string | undefined, q: string, _f: Fet
 /** The folders the server may use, this project's recent ones first. */
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;
 /** The rows, whether repos can be added here, and where a new one goes by default. */
-export const readFolders = async (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string }> => {
-  const [list, adding] = await Promise.all([launchCall<{ folders: RunFolder[] }>(`/folders${inProject(project)}`, undefined, f), addingHere(project, f)]);
-  return { folders: list.folders, ...adding };
+export const readFolders = async (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string; addHow?: string }> => {
+  const [list, adding] = await Promise.all([launchCall<{ folders: RunFolder[]; addHow?: unknown }>(`/folders${inProject(project)}`, undefined, f), addingHere(project, f)]);
+  return { folders: list.folders, ...adding, ...(typeof list.addHow === 'string' && list.addHow !== '' ? { addHow: list.addHow } : {}) };
 };
 /** Whether this machine's server lets the page add a repo, and where a new one goes; nothing when the page is not on its machine. */
 const addingHere = async (project: string | undefined, f: Fetch): Promise<{ canAdd?: boolean; place?: string }> => {

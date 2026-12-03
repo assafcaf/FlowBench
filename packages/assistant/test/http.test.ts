@@ -5,7 +5,7 @@ import { ASSISTANT_CONTRACT, ASSISTANT_LIMITS, CONTRACT_HEADER, GRANT_HEADER, ID
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AssistantConfig } from '../src/config.js';
 import { startAssistant, type RunningAssistant } from '../src/server.js';
-import { Driven, MemoryFiles, PROFILES, T0, Timers, report, reported } from './support.js';
+import { Checks, Driven, MemoryFiles, PROFILES, T0, Timers, report, reported } from './support.js';
 
 const TOKEN = 'the-assistant-service-token-0123456789';
 const open: RunningAssistant[] = [];
@@ -19,6 +19,7 @@ interface Up {
   files: MemoryFiles;
   timers: Timers;
   ready: { probe: Probe };
+  checks: Checks;
   call: (method: string, path: string, o?: { body?: unknown; key?: string; person?: string | null; headers?: Record<string, string>; token?: string; raw?: string }) => Promise<{ status: number; json: unknown }>;
 }
 
@@ -27,6 +28,7 @@ async function up(dataDir = mkdtempSync(join(tmpdir(), 'fb-as-http-')), heartbea
   const files = new MemoryFiles();
   const timers = new Timers();
   const ready = { probe: { name: 'runner', ok: true } as Probe };
+  const checks = new Checks();
   let n = 0;
   const cfg: AssistantConfig = {
     dataDir,
@@ -41,7 +43,7 @@ async function up(dataDir = mkdtempSync(join(tmpdir(), 'fb-as-http-')), heartbea
     questionDeadlineMs: 1_800_000,
     shutdownMs: 1000,
   };
-  const a = await startAssistant(cfg, { token: TOKEN, runner: runner.run, runnerReady: () => Promise.resolve(ready.probe), now: () => T0, id: () => `id${String(++n)}`, after: timers.after, report, files, ...(heartbeatMs !== undefined ? { heartbeatMs } : {}) });
+  const a = await startAssistant(cfg, { token: TOKEN, runner: runner.run, check: checks.check, runnerReady: () => Promise.resolve(ready.probe), now: () => T0, id: () => `id${String(++n)}`, after: timers.after, report, files, ...(heartbeatMs !== undefined ? { heartbeatMs } : {}) });
   open.push(a);
   const call: Up['call'] = async (method, path, o = {}) => {
     const headers: Record<string, string> = { authorization: `Bearer ${o.token ?? TOKEN}`, [CONTRACT_HEADER]: ASSISTANT_CONTRACT, 'content-type': 'application/json', ...o.headers };
@@ -51,7 +53,7 @@ async function up(dataDir = mkdtempSync(join(tmpdir(), 'fb-as-http-')), heartbea
     const text = await r.text();
     return { status: r.status, json: text === '' ? undefined : (JSON.parse(text) as unknown) };
   };
-  return { a, runner, files, timers, ready, call };
+  return { a, runner, files, timers, ready, checks, call };
 }
 
 /** Frames of an SSE stream, read until `until` holds of what was read. */
@@ -116,6 +118,21 @@ describe('the Assistant over HTTP', () => {
     expect(await u.call('POST', '/v1/hello', { raw: '{' })).toMatchObject({ status: 400 });
     expect(await u.call('GET', '/v1/hello')).toMatchObject({ status: 405 });
     expect(await u.call('POST', '/v1/profiles')).toMatchObject({ status: 405 });
+  });
+
+  it('checks the agent, and keeps the person\'s model with a key (1.3)', async () => {
+    const u = await up();
+    expect(await u.call('GET', '/v1/agent')).toEqual({ status: 200, json: { ...u.checks.found, checkedAt: new Date(T0).toISOString() } });
+    expect(await u.call('POST', '/v1/agent')).toMatchObject({ status: 405 });
+    expect(await u.call('GET', '/v1/settings')).toEqual({ status: 200, json: { model: null } });
+    expect(await u.call('PUT', '/v1/settings', { body: { model: 'fast' } })).toMatchObject({ status: 400, json: { code: 'invalid' } });
+    expect(await u.call('PUT', '/v1/settings', { body: { model: 'fast', extra: 1 }, key: 'k0' })).toMatchObject({ status: 400 });
+    expect(await u.call('PUT', '/v1/settings', { body: { model: '' }, key: 'k0' })).toMatchObject({ status: 400 });
+    expect(await u.call('PUT', '/v1/settings', { body: { model: 'fast' }, key: 'k1' })).toEqual({ status: 200, json: { model: 'fast' } });
+    expect(await u.call('GET', '/v1/settings')).toEqual({ status: 200, json: { model: 'fast' } });
+    expect(await u.call('GET', '/v1/settings', { person: 'dana' })).toEqual({ status: 200, json: { model: null } });
+    expect(await u.call('GET', '/v1/settings', { person: null })).toMatchObject({ status: 400 });
+    expect(await u.call('POST', '/v1/settings')).toMatchObject({ status: 405 });
   });
 
   it('lists and forgets the folders a person let the Assistant read', async () => {

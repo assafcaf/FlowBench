@@ -413,7 +413,8 @@
           "@flowbench/gateway-client",
           "@flowbench/kit",
           "@flowbench/library",
-          "@flowbench/registry"
+          "@flowbench/registry",
+          "@flowbench/service-node"
         ],
         "builtins": [
           "node:child_process",

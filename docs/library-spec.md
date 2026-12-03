@@ -59,7 +59,7 @@ An entity has two states: **live** and **retired**. One function moves it, `Libr
 ## 4. Concurrency, idempotency and order
 
 - **Optimistic concurrency (L12).** `entity.publish` and `entity.retire` name the revision they read (`expectedRevision`). The store checks it inside the write's transaction; when it no longer holds, the answer is `conflict` with the revision now. Nothing is merged or overwritten.
-- **Idempotency (L7).** A command's answer is kept under its key, in the same transaction as the change. The same key and request get the first answer, done once; the same key with another request is refused.
+- **Idempotency (L7).** A command's answer is kept under its key, in the same transaction as the change. The same key and request get the first answer, done once; the same key with another request is refused. A key is kept 7 days (`KEY_DAYS`, as the engine's P11); after that it names a new request.
 - **One stream (L13).** Every change writes one event in the same transaction, with the next gap-free seq.
 - **The ports.** The Library depends only on contracts. Its composition root passes in three ports, and the Library proves each answer:
   - **Judge** `check(kind, definition)` → `{ok: true}` or `{ok: false, problems}`. A definition is kept only when the Judge passes it: a shared entity must be whole on its own (L4). `judgeEntity` in core judges the kind's schema, and for a plugin F22 and F23.
@@ -156,4 +156,7 @@ In the web app (apps/web/src/library/service.ts, Shared.tsx): every Library tab 
 | LIB63 | The contract: a definition keeps every field it is sent; only its name is proven. | `packages/contracts/test/library.test.ts` › only its name is proven (LIB63) | — |
 | LIB64 | The contract: kinds are the six collections of a document library; names keep the library form. | `packages/contracts/test/library.test.ts` › names keep the library form (LIB64) | — |
 | LIB65 | The contract: searches are bounded: words, hits and a default. (L14) | `packages/contracts/test/library.test.ts` › searches are bounded: words, hits and a default (LIB65, L14) | — |
+| LIB67 | A key is kept 7 days, then forgotten: the same request replays until then, and afterwards the key names a new request (L7, P11). | `packages/library/test/refusals.test.ts` › a key is kept 7 days, then forgotten, as the engine keeps its own (LIB67, L7, P11) | — |
+| LIB68 | The age is worked out from the clock the Library is given; a clock that is not ISO 8601 is a fault (L7). | `packages/library/test/refusals.test.ts` › the age is worked out from the clock it is given, and a clock that is not ISO 8601 is a fault (LIB68, L7) | — |
+| LIB69 | A schema 1 file is upgraded in place when the Library is opened with its clock: a copy is kept as `<file>.schema-1.bak`, the data is unchanged, and a key kept from schema 1 replays for 7 more days; a schema it does not know is still refused (L9). | `packages/library/test/store.test.ts` › upgrades a schema 1 file in place when it is given the clock, keeping a copy (LIB69, L9); `packages/library/test/store.test.ts` › still refuses a schema it does not know, even with the clock (LIB69, L9) | — |
 | LIB66 | The contract: events are past tense facts of one stream. | `packages/contracts/test/library.test.ts` › events are past tense facts of one stream (LIB66) | — |

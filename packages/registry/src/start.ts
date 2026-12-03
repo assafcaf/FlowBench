@@ -50,7 +50,7 @@ export function openRegistry(i: StartInput): Result<OpenedRegistry> {
   const database = join(config.value.FLOWBENCH_REGISTRY_DATA_DIR, DATABASE_FILE);
   let store: SqliteRegistryStore;
   try {
-    store = new SqliteRegistryStore(database);
+    store = new SqliteRegistryStore(database, { now: i.now });
   } catch (e) {
     return fail('unavailable', `The Registry cannot open its database ${database}: ${String(e)}`);
   }

@@ -1,7 +1,7 @@
 /** What the Library refuses, and how it says so (docs/failure-modes/library.md, "Requests"). */
 import { LIBRARY_CONTRACT, LIBRARY_LIMITS } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { Library, SqliteLibraryStore, type LibraryStore } from '../src/index.js';
+import { KEY_DAYS, Library, SqliteLibraryStore, keptSince, type LibraryStore } from '../src/index.js';
 import { catalogOf, changed, clock, entity, envelope, ids, refused, rig, testJudge, testRanker } from './support.js';
 
 const create = (r: ReturnType<typeof rig>, name = 'architect') => r.must('entity.create', { kind: 'agent', definition: entity('agent', name), note: '' });
@@ -124,7 +124,7 @@ describe('the state', () => {
     const row = await r.store.entity('agent', 'architect');
     if (row === undefined) throw new Error('no row');
     const at = { ...row, revision: 2, latest: LIBRARY_LIMITS.versions, latestHash: `sha256:${'b'.repeat(64)}` };
-    const out = await r.store.write({ key: 'jump', requestHash: 'h', answer: null, expected: 1, entity: at, event: { id: 'x', v: 1, at: row.createdAt, stream: 'library', type: 'EntityRetired', body: { kind: 'agent', name: 'architect', revision: 2 } } });
+    const out = await r.store.write({ key: 'jump', requestHash: 'h', answer: null, at: row.createdAt, since: '1970-01-01T00:00:00.000Z', expected: 1, entity: at, event: { id: 'x', v: 1, at: row.createdAt, stream: 'library', type: 'EntityRetired', body: { kind: 'agent', name: 'architect', revision: 2 } } });
     expect(out.kind).toBe('written');
     const e = await refused(r.send('entity.publish', { kind: 'agent', name: 'architect', expectedRevision: 2, definition: changed(entity('agent', 'architect'), 'one more'), note: '' }));
     expect(e).toMatchObject({ code: 'refused' });
@@ -159,6 +159,31 @@ describe('idempotency', () => {
     await r.must('entity.create', { kind: 'agent', definition: entity('agent', 'architect'), note: '' }, { key: 'k' });
     const e = await refused(r.send('entity.create', { kind: 'agent', definition: entity('agent', 'reviewer'), note: '' }, { key: 'k' }));
     expect(e).toMatchObject({ code: 'refused', message: 'The idempotency key "k" was used for a different request. Use a new key for a new request.' });
+  });
+
+  it('a key is kept 7 days, then forgotten, as the engine keeps its own (LIB67, L7, P11)', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    let t = Date.UTC(2026, 11, 2, 9, 0, 0);
+    const r = rig({ now: () => new Date(t).toISOString() });
+    const body = { kind: 'agent', definition: entity('agent', 'architect'), note: '' };
+    const first = await r.must('entity.create', body, { key: 'k' });
+    const other = { kind: 'agent', definition: entity('agent', 'reviewer'), note: '' };
+    // exactly KEY_DAYS later the key still holds: the same request replays, another is refused
+    t += KEY_DAYS * DAY;
+    expect(await r.must('entity.create', body, { key: 'k' })).toEqual(first);
+    expect((await refused(r.send('entity.create', other, { key: 'k' }))).code).toBe('refused');
+    // a moment later it is forgotten: the key names a new request, done once
+    t += 1;
+    await r.must('entity.create', other, { key: 'k' });
+    expect((await r.must('events.read', { after: 0 })).items).toHaveLength(2);
+    const kept = await r.store.recall('k', '1970-01-01T00:00:00.000Z');
+    expect(kept?.answer).toMatchObject({ name: 'reviewer' });
+  });
+
+  it('the age is worked out from the clock it is given, and a clock that is not ISO 8601 is a fault (LIB68, L7)', () => {
+    expect(KEY_DAYS).toBe(7);
+    expect(keptSince('2026-12-09T09:00:00.000Z')).toBe('2026-12-02T09:00:00.000Z');
+    expect(() => keptSince('yesterday')).toThrow('now() gave "yesterday", which is not an ISO 8601 time.');
   });
 
   it('a request that lands while another works is settled inside the write: replayed, taken, full, stale or refused (LIB29)', async () => {

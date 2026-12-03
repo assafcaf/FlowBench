@@ -155,7 +155,7 @@ const fates = (p: LaunchPlan) => Object.fromEntries((p.update?.rows ?? []).map((
 const startText = (p: LaunchPlan) => p.steps.find((s) => s.stage === 'start')?.text;
 
 // real compiles, dresses and git: slower than the default 5 s on Windows runners
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 90_000 });
 
 describe('CONT1: what carries over, against real compiles', () => {
   it('a changed agent definition runs that step again, and what follows; the steps before it carry', async () => {

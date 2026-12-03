@@ -1,11 +1,11 @@
 /** The SQLite store: durable, one writer at a time, proven on the way back (docs/failure-modes/library.md, "The store"). */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LibraryStoreError, SCHEMA_VERSION, SqliteLibraryStore } from '../src/index.js';
-import { changed, entity, rig } from './support.js';
+import { changed, clock, entity, rig } from './support.js';
 
 const dirs: string[] = [];
 function file(): string {
@@ -53,13 +53,56 @@ describe('the database file', () => {
   // one claim each: every test here writes real database files with full fsync, so each stays small
   it('refuses a database of another schema (LIB37, L9)', () => {
     const path = file();
-    new SqliteLibraryStore(path).close();
+    // a file the schema 1 Library wrote: its requests table has no `at` column (G7 and L7 now keep keys 7 days)
+    mkdirSync(dirname(path), { recursive: true });
     const db = raw(path);
-    db.prepare(`UPDATE meta SET v = '2' WHERE k = 'schema'`).run();
+    db.exec(`CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL); INSERT INTO meta (k, v) VALUES ('schema', '1'), ('service', 'library');
+      CREATE TABLE requests (key TEXT PRIMARY KEY, request_hash TEXT NOT NULL, answer TEXT NOT NULL) WITHOUT ROWID;`);
     db.close();
-    expect(() => new SqliteLibraryStore(path)).toThrow(`has schema 2; this Library reads schema ${SCHEMA_VERSION}`);
+    expect(() => new SqliteLibraryStore(path)).toThrow(`has schema 1; this Library reads schema ${SCHEMA_VERSION}`);
   });
 
+
+  /** A file as the schema 1 Library left it: the same tables, keys without the time they were given. */
+  function asSchema1(path: string): void {
+    const db = raw(path);
+    db.exec(`DROP INDEX requests_at; ALTER TABLE requests DROP COLUMN at; UPDATE meta SET v = '1' WHERE k = 'schema';`);
+    db.close();
+  }
+
+  it('upgrades a schema 1 file in place when it is given the clock, keeping a copy (LIB69, L9)', async () => {
+    const path = file();
+    const now = clock();
+    const a = rig({ store: new SqliteLibraryStore(path), now });
+    const made = await a.send('entity.create', { kind: 'agent', definition: entity('agent', 'architect'), note: '' }, { key: 'k-1' });
+    a.store.close();
+    asSchema1(path);
+
+    const b = rig({ store: new SqliteLibraryStore(path, { now }), now });
+    expect(existsSync(`${path}.schema-1.bak`)).toBe(true);
+    await b.must('entity.get', { kind: 'agent', name: 'architect' });
+    // the key kept from schema 1 is still replayed: the same request gets the same answer
+    expect(await b.send('entity.create', { kind: 'agent', definition: entity('agent', 'architect'), note: '' }, { key: 'k-1' })).toEqual(made);
+    b.store.close();
+    const db = raw(path);
+    expect(db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get()).toEqual({ v: SCHEMA_VERSION });
+    expect(db.prepare(`SELECT COUNT(*) AS n FROM requests WHERE at = ''`).get()).toEqual({ n: 0 });
+    db.close();
+
+    // opened again: nothing to do, and an existing copy is never overwritten
+    asSchema1(path);
+    new SqliteLibraryStore(path, { now }).close();
+    new SqliteLibraryStore(path, { now }).close();
+  });
+
+  it('still refuses a schema it does not know, even with the clock (LIB69, L9)', () => {
+    const path = file();
+    new SqliteLibraryStore(path).close();
+    const db = raw(path);
+    db.prepare(`UPDATE meta SET v = '9' WHERE k = 'schema'`).run();
+    db.close();
+    expect(() => new SqliteLibraryStore(path, { now: clock() })).toThrow(`has schema 9; this Library reads schema ${SCHEMA_VERSION}`);
+  });
   it('refuses a database of another service (LIB37, L9)', () => {
     const other = file();
     new SqliteLibraryStore(other).close();
@@ -143,7 +186,7 @@ describe('what the store gives back is proven (R4)', () => {
     const db = raw(path);
     const key = (db.prepare('SELECT key FROM requests').get() as { key: string }).key;
     db.close();
-    await expect(s.recall(key)).rejects.toThrow('a kept answer that is not JSON');
+    await expect(s.recall(key, '1970-01-01T00:00:00.000Z')).rejects.toThrow('a kept answer that is not JSON');
     const r = rig({ store: s });
     const e = await r.send('entity.create', { kind: 'rule', definition: entity('rule', 'minimal-ui'), note: '' }, { key });
     expect(e.ok ? '' : e.error.code).toBe('unavailable');
@@ -154,8 +197,8 @@ describe('what the store gives back is proven (R4)', () => {
     const s = new SqliteLibraryStore(':memory:');
     const entityRow = { kind: 'agent' as const, name: 'ghost', description: '', revision: 2, latest: 1, latestHash: 'h', createdAt: 't', updatedAt: 't', retiredAt: null };
     const event = { id: 'e', v: 1 as const, at: '2026-12-02T09:00:00.000Z', stream: 'library' as const, type: 'EntityRetired' as const, body: { kind: 'agent' as const, name: 'ghost', revision: 2 } };
-    await expect(s.write({ key: 'a', requestHash: 'h', answer: null, expected: 1, entity: entityRow, event })).rejects.toThrow('The agent ghost is not in the database, so it cannot change from revision 1.');
-    await expect(s.write({ key: 'b', requestHash: 'h', answer: null, expected: 'new', entity: entityRow, event })).rejects.toThrow('A new entity (agent ghost) must come with its first version.');
+    await expect(s.write({ key: 'a', requestHash: 'h', answer: null, at: event.at, since: '1970-01-01T00:00:00.000Z', expected: 1, entity: entityRow, event })).rejects.toThrow('The agent ghost is not in the database, so it cannot change from revision 1.');
+    await expect(s.write({ key: 'b', requestHash: 'h', answer: null, at: event.at, since: '1970-01-01T00:00:00.000Z', expected: 'new', entity: entityRow, event })).rejects.toThrow('A new entity (agent ghost) must come with its first version.');
     s.close();
   });
 });

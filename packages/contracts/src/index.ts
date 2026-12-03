@@ -9,4 +9,6 @@ export * from './engine-api.js';
 export * from './worker.js';
 export * from './gateway-api.js';
 export * from './library.js';
+export * from './imported.js';
+export * from './import-api.js';
 export * from './assistant-api.js';

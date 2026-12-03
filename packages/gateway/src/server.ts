@@ -65,7 +65,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
     };
     const streams = new Set<AbortController>();
     if (cfg.assistant !== undefined && d.assistantToken === undefined) throw new Error('The configuration names an Assistant, and no Assistant service token was passed in.');
-    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, d.report) : undefined;
+    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, d.report, (p) => gateway.mintGrant(p)) : undefined;
     const server = createServer(
       gatewayApi({
         gateway,

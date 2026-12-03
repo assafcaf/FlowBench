@@ -18,7 +18,7 @@ export const keep = (secret: string): string => createHash('sha256').update(secr
 
 const PersonRow = z.object({ person: z.string().min(1) });
 const SessionRow = z.object({ person: z.string().min(1), expires_at: z.number().int() });
-const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1), version: z.number().int(), created_at: z.number().int(), deleted_at: z.number().int().nullable() });
+const RunRow = z.object({ n: z.number().int(), run: z.string().min(1), person: z.string().min(1), fingerprint: z.string().min(1), project: z.string().min(1).nullable(), version: z.number().int().nullable(), created_at: z.number().int(), deleted_at: z.number().int().nullable() });
 const NRow = z.object({ n: z.number().int() });
 
 /** A run as the Gateway recorded its start. */
@@ -26,8 +26,9 @@ export interface RunRecord {
   run: string;
   person: string;
   fingerprint: string;
-  project: string;
-  version: number;
+  /** Absent only for an imported run whose old files named none (GW12). */
+  project?: string;
+  version?: number;
   createdAt: number;
   /** When its owner deleted it (ES26); the record stays, so its start key never starts it again. */
   deletedAt?: number;
@@ -39,7 +40,15 @@ function proven<T>(schema: z.ZodType<T>, row: unknown, what: string): T {
   return r.data;
 }
 
-const record = (r: z.infer<typeof RunRow>): RunRecord => ({ run: r.run, person: r.person, fingerprint: r.fingerprint, project: r.project, version: r.version, createdAt: r.created_at, ...(r.deleted_at !== null ? { deletedAt: r.deleted_at } : {}) });
+const record = (r: z.infer<typeof RunRow>): RunRecord => ({
+  run: r.run,
+  person: r.person,
+  fingerprint: r.fingerprint,
+  ...(r.project !== null ? { project: r.project } : {}),
+  ...(r.version !== null ? { version: r.version } : {}),
+  createdAt: r.created_at,
+  ...(r.deleted_at !== null ? { deletedAt: r.deleted_at } : {}),
+});
 
 export class GatewayStore {
   private readonly db: Database.Database;
@@ -66,24 +75,49 @@ export class GatewayStore {
           expires_at INTEGER NOT NULL
         ) WITHOUT ROWID;
         CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions (expires_at);
+        CREATE TABLE IF NOT EXISTS grants (
+          digest     TEXT    PRIMARY KEY,
+          person     TEXT    NOT NULL,
+          expires_at INTEGER NOT NULL
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS grants_expiry ON grants (expires_at);
         CREATE TABLE IF NOT EXISTS runs (
           n           INTEGER PRIMARY KEY AUTOINCREMENT,
           run         TEXT    NOT NULL UNIQUE,
           person      TEXT    NOT NULL,
           key         TEXT    NOT NULL UNIQUE,
           fingerprint TEXT    NOT NULL,
-          project     TEXT    NOT NULL,
-          version     INTEGER NOT NULL,
+          project     TEXT,
+          version     INTEGER,
           created_at  INTEGER NOT NULL,
           deleted_at  INTEGER
         );
         CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
       `);
-      // schema 1 → 2: a run can be deleted (ES26); one transaction, so it is done once or not at all
+      // schema 1 → 2: a run can be deleted (GW11), and an imported one may name no project or
+      // version (GW12). SQLite cannot drop NOT NULL in place, so the table is copied whole, in one
+      // transaction: done once or not at all, keeping every run and its number.
       this.db.transaction(() => {
         const v1 = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
         if (v1 !== '1') return;
-        this.db.exec(`ALTER TABLE runs ADD COLUMN deleted_at INTEGER; UPDATE meta SET v = '${SCHEMA_VERSION}' WHERE k = 'schema';`);
+        this.db.exec(`
+          CREATE TABLE runs_2 (
+            n           INTEGER PRIMARY KEY AUTOINCREMENT,
+            run         TEXT    NOT NULL UNIQUE,
+            person      TEXT    NOT NULL,
+            key         TEXT    NOT NULL UNIQUE,
+            fingerprint TEXT    NOT NULL,
+            project     TEXT,
+            version     INTEGER,
+            created_at  INTEGER NOT NULL,
+            deleted_at  INTEGER
+          );
+          INSERT INTO runs_2 (n, run, person, key, fingerprint, project, version, created_at) SELECT n, run, person, key, fingerprint, project, version, created_at FROM runs;
+          DROP TABLE runs;
+          ALTER TABLE runs_2 RENAME TO runs;
+          CREATE INDEX IF NOT EXISTS runs_person ON runs (person, n);
+          UPDATE meta SET v = '${SCHEMA_VERSION}' WHERE k = 'schema';
+        `);
       }).immediate();
       const v = proven(z.object({ v: z.string() }), this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (v !== SCHEMA_VERSION) throw new Error(`The Gateway database ${path} has schema ${v}; this Gateway reads schema ${SCHEMA_VERSION}.`);
@@ -105,6 +139,7 @@ export class GatewayStore {
     return this.db.transaction(() => {
       const n = this.db.prepare('UPDATE tokens SET revoked_at = ? WHERE person = ? AND revoked_at IS NULL').run(at, person).changes;
       this.db.prepare('DELETE FROM sessions WHERE person = ?').run(person);
+      this.db.prepare('DELETE FROM grants WHERE person = ?').run(person);
       return n;
     })();
   }
@@ -138,6 +173,24 @@ export class GatewayStore {
     return this.db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now).changes;
   }
 
+  /* ─────────── grants (GW13) ─────────── */
+
+  /** Keep a grant for `person` until `expiresAt` (its digest only). */
+  issueGrant(grant: string, person: string, expiresAt: number): void {
+    this.db.prepare('INSERT INTO grants (digest, person, expires_at) VALUES (?, ?, ?)').run(keep(grant), person, expiresAt);
+  }
+
+  /** The person of a grant that has not expired at `now`. */
+  grantee(grant: string, now: number): string | undefined {
+    const row: unknown = this.db.prepare('SELECT person FROM grants WHERE digest = ? AND expires_at > ?').get(keep(grant), now);
+    return row === undefined ? undefined : proven(PersonRow, row, 'a grant').person;
+  }
+
+  /** Forget grants that expired by `now`. Answers how many. */
+  forgetGrants(now: number): number {
+    return this.db.prepare('DELETE FROM grants WHERE expires_at <= ?').run(now).changes;
+  }
+
   /* ─────────── runs ─────────── */
 
   /**
@@ -148,9 +201,34 @@ export class GatewayStore {
     return this.db.transaction(() => {
       this.db
         .prepare('INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (key) DO NOTHING')
-        .run(fresh.run, fresh.person, key, fresh.fingerprint, fresh.project, fresh.version, fresh.createdAt);
+        .run(fresh.run, fresh.person, key, fresh.fingerprint, fresh.project ?? null, fresh.version ?? null, fresh.createdAt);
       return record(proven(RunRow, this.db.prepare('SELECT * FROM runs WHERE key = ?').get(key), 'a run'));
     })();
+  }
+
+  /**
+   * Record an imported run (ES27) under the person's key: the record made before for this key, the
+   * new one, or undefined when the run id is already another record's.
+   */
+  claimRun(key: string, fresh: RunRecord): RunRecord | undefined {
+    return this.db.transaction(() => {
+      // DO NOTHING on either uniqueness: the key, or the run id
+      this.db
+        .prepare('INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
+        .run(fresh.run, fresh.person, key, fresh.fingerprint, fresh.project ?? null, fresh.version ?? null, fresh.createdAt);
+      const row: unknown = this.db.prepare('SELECT * FROM runs WHERE key = ?').get(key);
+      return row === undefined ? undefined : record(proven(RunRow, row, 'a run'));
+    })();
+  }
+
+  /** An imported run deleted and now imported again by its owner (GW12): it is theirs again. */
+  revive(run: string): void {
+    this.db.prepare('UPDATE runs SET deleted_at = NULL WHERE run = ?').run(run);
+  }
+
+  /** Forget the record `claimRun` made for this key and run, when the engine refused the log. */
+  unclaim(key: string, run: string): void {
+    this.db.prepare('DELETE FROM runs WHERE key = ? AND run = ?').run(key, run);
   }
 
   /** The run, if the Gateway started it. */

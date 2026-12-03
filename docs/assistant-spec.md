@@ -96,8 +96,9 @@ The Gateway (`packages/gateway/src/assistant.ts`) serves `/v1/assistant/...` to 
 | GWA1 | The person is the one the Gateway signed in, never one the client names; the request goes on with the service token, the contract and the client's idempotency key. | `packages/gateway/test/assistant.test.ts` › acts as the signed-in person: their conversations only, their turns, their stream | — |
 | GWA2 | Every answer is proven against `assistant-api/1.0` before it is passed on; a broken answer, or an Assistant that does not answer, is `unavailable` naming it; a stream is passed through at the client's pace. | `packages/gateway/test/assistant.test.ts` › proves what it passes on, and names what it cannot reach; `packages/gateway/test/assistant-link.test.ts` › refuses answers the contract does not allow, and passes a proven refusal on; `packages/gateway/test/assistant-link.test.ts` › a stream that breaks is reported and ended | — |
 | GWA3 | A 401 from the Assistant is the Gateway's setup (`unavailable`), not the person's fault. A Gateway with no Assistant answers 404 saying so. The Assistant's readiness is one of the Gateway's. | `packages/gateway/test/assistant.test.ts` › fault; `packages/gateway/test/assistant.test.ts` › a Gateway with no Assistant says so | — |
+| GWA4 | Each new turn carries a grant the Gateway mints for the signed-in person (GW13): one hour, kept only as a digest, reaching only `draft.get` and `draft.save` at `POST /v1/registry`. A grant header the client sends is never passed on. | `packages/gateway/test/assistant.test.ts` › gives each turn a grant of the person | — |
 
-**Not yet:** the grant. The Gateway forwards no `flowbench-grant` today; minting a person-scoped grant per turn, which the workflow tools send to the Gateway's Registry door (`docs/workflow-tools-spec.md` §3), belongs to the Gateway's own piece. Until then a profile whose servers need `{param:grantFile}` fails its turns naming the param (AS7).
+The workflow tools send that grant as their bearer token (`docs/workflow-tools-spec.md` §3), so an agent edits the project's draft as the person and can do nothing else with it.
 
 ## 7. Failure model
 

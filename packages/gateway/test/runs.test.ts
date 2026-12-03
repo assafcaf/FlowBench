@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { GATEWAY_LIMITS } from '@flowbench/contracts';
+import { GATEWAY_LIMITS, IMPORT_CONTRACT } from '@flowbench/contracts';
 import { TableRegistry, V1, newKey, plan, settled, startOf, world } from './support.js';
 
 type Started = { runId: string; seq: number };
@@ -112,6 +112,58 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       expect(await w.call(`/v1/runs/${runId}`, { method: 'DELETE', session: assaf })).toMatchObject({ status: 404 });
       expect(await w.call('/v1/runs', { method: 'POST', session: assaf, key, body })).toMatchObject({ status: 409, body: { message: expect.stringContaining('which you deleted') as string } });
       expect((await w.call(`/v1/runs/${runId}`, { method: 'PUT', session: assaf })).status).toBe(405);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('imports an old run part by part as the person\'s, under its own id; a refused one leaves nothing (GW12)', async () => {
+    const w = await world();
+    try {
+      const assaf = await w.signIn('assaf');
+      const dana = await w.signIn('dana');
+      const run = (runId: string, extra: Record<string, unknown> = {}) => ({
+        type: 'RunImported',
+        contract: IMPORT_CONTRACT,
+        runId,
+        from: { kind: 'studio', rid: 'a1', runId: 'r1', folder: '/r' },
+        workflow: 'deliver',
+        workflowId: 'deliver',
+        command: '/deliver',
+        plan: { compiled: false, why: 'no definition.json' },
+        startedAt: '2026-01-05T10:00:00Z',
+        end: 'done',
+        steps: [],
+        items: [],
+        lines: 1,
+        lost: [],
+        ...extra,
+      });
+      const lines = { type: 'ImportedLines', from: 0, lines: [{ at: '2026-01-05T10:00:00Z', kind: 'milestone', text: 'run started' }] };
+      const send = (session: string, body: unknown) => w.call('/v1/runs/import', { method: 'POST', session, key: newKey(), body });
+      expect(await send(assaf, { runId: 'imported-1', from: 1, events: [run('imported-1', { project: 'p1', version: 2 })], last: false })).toEqual({ status: 200, body: { runId: 'imported-1', seq: 1 } });
+      expect(await send(dana, { runId: 'imported-1', from: 2, events: [lines], last: true })).toMatchObject({ status: 404, body: { message: 'You have no imported run imported-1. Send its part from 1 first.' } });
+      expect(await send(assaf, { runId: 'imported-1', from: 2, events: [lines], last: true })).toEqual({ status: 200, body: { runId: 'imported-1', seq: 2 } });
+      expect(await w.call('/v1/runs/imported-1', { session: assaf })).toMatchObject({ status: 200, body: { runId: 'imported-1', project: 'p1', version: 2, imported: true, engine: { status: 'ended', imported: true } } });
+      expect(await w.call('/v1/runs/imported-1/events', { session: assaf })).toMatchObject({ status: 200, body: { events: [expect.objectContaining({ type: 'RunImported' }), expect.objectContaining({ type: 'ImportedLines' })] } });
+      expect(await w.call('/v1/runs/imported-1/commands', { method: 'POST', session: assaf, key: newKey(), body: { type: 'stop', body: {} } })).toMatchObject({ status: 409, body: { message: expect.stringContaining('was imported') as string } });
+      // the same id by another person, and a first part that is not this run's start
+      expect(await send(dana, { runId: 'imported-1', from: 1, events: [run('imported-1'), lines], last: true })).toMatchObject({ status: 409, body: { message: 'There is already a run imported-1. Import it under another id.' } });
+      expect(await send(assaf, { runId: 'imported-9', from: 1, events: [lines], last: true })).toMatchObject({ status: 400, body: { message: 'The part from 1 starts with the RunImported of run imported-9.' } });
+      // a run with no project lists as it is; a log the engine refuses whole leaves no record
+      expect(await send(dana, { runId: 'imported-2', from: 1, events: [run('imported-2', { lines: 0 })], last: true })).toMatchObject({ status: 200 });
+      expect(((await w.call('/v1/runs', { session: dana })).body as { runs: unknown[] }).runs).toEqual([expect.objectContaining({ runId: 'imported-2', imported: true })]);
+      expect(((await w.call('/v1/runs', { session: dana })).body as { runs: Array<Record<string, unknown>> }).runs[0]).not.toHaveProperty('project');
+      expect(await send(dana, { runId: 'imported-3', from: 1, events: [run('imported-3', { lines: 5 })], last: true })).toMatchObject({ status: 400, body: { message: expect.stringContaining('Nothing of it is kept') as string } });
+      expect(await w.call('/v1/runs/imported-3', { session: dana })).toMatchObject({ status: 404 });
+      expect(await send(assaf, { runId: 'imported-3', from: 1, events: [run('imported-3'), lines], last: true })).toMatchObject({ status: 200 });
+      // deleted, its owner may import it again
+      expect((await w.call('/v1/runs/imported-1', { method: 'DELETE', session: assaf })).status).toBe(200);
+      expect(await w.call('/v1/runs/imported-1', { session: assaf })).toMatchObject({ status: 404 });
+      expect(await send(assaf, { runId: 'imported-1', from: 1, events: [run('imported-1'), lines], last: true })).toEqual({ status: 200, body: { runId: 'imported-1', seq: 2 } });
+      expect(await w.call('/v1/runs/imported-1', { session: assaf })).toMatchObject({ status: 200 });
+      expect((await w.call('/v1/runs/import', { method: 'POST', session: assaf, body: { runId: 'x', from: 1, events: [run('x')], last: true } })).status).toBe(400);
+      expect((await w.call('/v1/runs/import', { session: assaf })).status).toBe(405);
     } finally {
       await w.close();
     }

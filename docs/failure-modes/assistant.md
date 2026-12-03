@@ -13,6 +13,8 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/assistant` (`do
 | Another person's conversation | 404, as one that does not exist (AS2). | `assistant.test.ts` › "belong to the person who made them…" |
 | Malformed body, an attachment too large, too many, or past 40 MiB together | 400 `invalid`, naming the bound; a body past 48 MiB is refused before it is read whole. | `assistant-api.test.ts`; `http.test.ts` › "refuses a body past its bound…" |
 | A grant header that is not 1–4096 printable characters | 400 `invalid`, never echoing it. | `http.ts` (AA9) |
+| A grant a client tries to send through the Gateway | Never passed on: the Gateway mints the turn's grant itself (GWA4). | `gateway/test/assistant.test.ts` › "gives each turn a grant…" |
+| A grant that outlives its hour, or whose person was revoked | The Gateway refuses it (401); the tool's answer is `refused`, telling the agent to tell the person. | `gateway/test/grants.test.ts`; `workflow-tools/test/gateway.test.ts` › "a refused grant is refused…" |
 | No idempotency key on a change | 400 `invalid`, saying how to send one. | `http.test.ts` |
 | Duplicated (same key, same request) | The kept answer, once; two at once too. | `assistant.test.ts` › "the same key and request answer the same…" |
 | Same key, another request | 409 `conflict`. | `assistant.test.ts` › "the same key for another request…" |

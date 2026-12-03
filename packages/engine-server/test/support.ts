@@ -114,6 +114,7 @@ export interface TestEngine extends RunningEngine {
   send(c: CommandRequest, headers?: Record<string, string>): Promise<{ status: number; body: unknown }>;
   get(path: string, headers?: Record<string, string>): Promise<{ status: number; body: unknown }>;
   del(path: string): Promise<{ status: number; body: unknown }>;
+  post(path: string, body: unknown): Promise<{ status: number; body: unknown }>;
 }
 
 export function config(dataDir: string, repos: Record<string, string>, extra: Partial<EngineConfig> = {}): EngineConfig {
@@ -182,6 +183,7 @@ export async function engine(o: { runner?: TurnRunner; dataDir?: string; clone?:
     send: (cmd, h = {}) => call('/v1/commands', { method: 'POST', headers: { ...headers, ...h }, body: JSON.stringify(cmd) }),
     get: (path, h = {}) => call(path, { headers: { ...headers, ...h } }),
     del: (path) => call(path, { method: 'DELETE', headers }),
+    post: (path, body) => call(path, { method: 'POST', headers, body: JSON.stringify(body) }),
   };
 }
 

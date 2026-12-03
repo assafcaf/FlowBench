@@ -60,6 +60,24 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | The start key of a deleted run sent again | 409 `conflict`: a new key starts a new run. | `runs.test.ts` |
 | A schema 1 database | Read as schema 2 once, in one transaction, keeping every run. | `store.test.ts` |
 
+### Importing a run (`POST /v1/runs/import`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| No key, or a body that is not an `ImportPart` | 400. | `runs.test.ts` › "imports an old run part by part…" |
+| A part from 1 that does not start with this run's `RunImported` | 400 before the engine is asked. | the same |
+| A later part of a run that is not the person's | 404, naming the part from 1. | the same |
+| An id that is already another run | 409 `conflict`. | the same |
+| A log the engine refuses whole | Its `invalid` passed on; the Gateway keeps no record of the run. | the same |
+
+### A turn's grant (GW13)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| A grant on any route but `POST /v1/registry`, or for any call but `draft.get` and `draft.save` | 403 `refused`, naming what a grant may do. | `grants.test.ts` |
+| An expired grant, or one whose person's tokens were revoked | 401, as a request with no session. | the same |
+| A save with no key | 400, as for a person. | the same |
+
 ### The engine's answers
 
 | Case | What happens | Proven by |

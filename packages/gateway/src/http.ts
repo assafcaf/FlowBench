@@ -21,6 +21,7 @@ import {
   RegistryCall,
   RunCommand,
   RunDeleteQuery,
+  ImportPart,
   RunFilesQuery,
   RunId,
   SignIn,
@@ -36,7 +37,7 @@ import {
 } from '@flowbench/contracts';
 import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
-import type { Acting, Gateway } from './gateway.js';
+import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
 
 export const GATEWAY_VERSION = '0.1.0';
 
@@ -105,11 +106,17 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
 
   // GW2: everything else is a signed-in person's
   const session = bearer(req);
-  const me = o.gateway.who(session);
-  if (!me.ok) return send(res, 401, me.error);
-  const person = me.value.person;
   const named = header(req, CLIENT_HEADER);
   const client = named === undefined ? ok(DEFAULT_CLIENT) : check(ClientName, named);
+  const me = o.gateway.who(session);
+  if (!me.ok) {
+    // GW13: a turn's grant acts for its person on the project's draft, and on nothing else
+    const granted = o.gateway.grantee(session);
+    if (!granted.ok) return send(res, 401, me.error);
+    if (!client.ok) return error(res, client.error);
+    return asGranted(o, req, res, path, method, { person: granted.value, client: client.value });
+  }
+  const person = me.value.person;
   if (!client.ok) return error(res, client.error);
   const by: Acting = { person, client: client.value };
 
@@ -127,8 +134,7 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   // GW9: the Registry, as the person
   if (path === '/v1/registry') {
     if (method !== 'POST') return wrongMethod(res, 'POST');
-    const named = header(req, IDEMPOTENCY_HEADER);
-    const key = named === undefined ? ok(undefined) : check(ClientKey, named);
+    const key = optionalKey(req);
     if (!key.ok) return error(res, key.error);
     const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
     if (body === ANSWERED) return body;
@@ -156,6 +162,18 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const start = check(StartRequest, body.json);
     if (!start.ok) return error(res, start.error);
     return reply(res, await o.gateway.start(by, key.value, start.value));
+  }
+
+  if (path === '/v1/runs/import') {
+    // GW12: one part of an imported run (import/0), as the person's
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const key = idempotencyKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const part = check(ImportPart, body.json);
+    if (!part.ok) return error(res, part.error);
+    return reply(res, await o.gateway.importPart(by, part.value));
   }
 
   const m = /^\/v1\/runs\/(?<id>[^/]+)(?:\/(?<what>events|stream|commands|files))?$/.exec(path);
@@ -198,6 +216,26 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   const from = check(StreamFrom, header(req, 'last-event-id') ?? url.searchParams.get('after') ?? '0');
   if (!from.ok) return error(res, from.error);
   return passStream(o, res, await openStream(o, person, run.value, from.value));
+}
+
+/** An idempotency key, when the request names one (a Registry query needs none). */
+function optionalKey(req: IncomingMessage): Result<string | undefined> {
+  const named = header(req, IDEMPOTENCY_HEADER);
+  return named === undefined ? ok(undefined) : check(ClientKey, named);
+}
+
+/** A request made with a grant (GW13): only `POST /v1/registry` for a call in `GRANT_CALLS`. */
+async function asGranted(o: ApiOptions, req: IncomingMessage, res: ServerResponse, path: string, method: string, by: Acting): Promise<Answered> {
+  const only = `A grant reaches only the project draft: POST /v1/registry with ${[...GRANT_CALLS].join(' or ')}.`;
+  if (path !== '/v1/registry' || method !== 'POST') return send(res, 403, fail('refused', only).error);
+  const key = optionalKey(req);
+  if (!key.ok) return error(res, key.error);
+  const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+  if (body === ANSWERED) return body;
+  const call = check(RegistryCall, body.json);
+  if (!call.ok) return error(res, call.error);
+  if (!GRANT_CALLS.has(call.value.type)) return send(res, 403, fail('refused', only).error);
+  return reply(res, await o.gateway.registry(by, key.value, call.value));
 }
 
 /** The engine's stream, opened for the run's owner, with the controller that ends it. */

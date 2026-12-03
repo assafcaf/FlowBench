@@ -74,11 +74,11 @@ export interface Rig {
 
 let keys = 0;
 
-export function rig(o: { store?: RegistryStore; definitions?: Definitions & { calls: number }; ids?: string } = {}): Rig {
+export function rig(o: { store?: RegistryStore; definitions?: Definitions & { calls: number }; ids?: string; now?: () => string } = {}): Rig {
   const store = o.store ?? new SqliteRegistryStore(':memory:');
   const definitions = o.definitions ?? goldenDefinitions();
   const errors: Error[] = [];
-  const registry = new Registry({ store, definitions, now: clock(), newId: ids(o.ids), onError: (e) => errors.push(e), version: '0.1.0' });
+  const registry = new Registry({ store, definitions, now: o.now ?? clock(), newId: ids(o.ids), onError: (e) => errors.push(e), version: '0.1.0' });
   const send: Rig['send'] = async (type, body, more = {}) => {
     const r = await registry.handle(envelope(type, body, more));
     if (!r.ok) return r;

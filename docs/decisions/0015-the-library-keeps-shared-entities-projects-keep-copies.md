@@ -1,8 +1,8 @@
 # ADR-0015: The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** waiting for assaf. Proposed by the Library thread on the coordinator's direction (2026-12-02): the Library and Find move out of the web app and browser storage into their own service.
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: the Library owns its data (ADR-0008), depends only on contracts, and a published workflow version stays whole on its own, so no run depends on the Library. Proposed by the Library thread on the coordinator's direction (2026-12-02).
 
 ## Context
 

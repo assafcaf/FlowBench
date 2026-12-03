@@ -92,7 +92,7 @@ describe('run tools on the Gateway', () => {
     expect(f.commands).toEqual([{ runId: 'run-a', type: 'answer', body: { item: 'ask3', answer: 'approve' } }]);
   });
 
-  it('stop, resume, abandon, restart and message are engine commands; files and continue say they are not there yet', async () => {
+  it('stop, resume, abandon, restart and message are engine commands; files say they are not there yet', async () => {
     const f = fakeGateway({ 'run-a': asking('run-a'), 'run-b': working('run-b') });
     expect(await tool(f.gw, 'stop_run', { run: 'run-b' })).toMatchObject({ ok: true });
     expect(await tool(f.gw, 'resume_run', { run: 'run-b' })).toMatchObject({ ok: true });
@@ -109,7 +109,31 @@ describe('run tools on the Gateway', () => {
     expect(await tool(f.gw, 'restart_run', { run: 'run-a' })).toMatchObject({ ok: true, rid: 'run-new', restartOf: 'run-a' });
     expect(f.starts).toEqual([expect.objectContaining({ project: 'p1', version: 3, restartOf: 'run-a', inputs: { request: 'Add CSV export' } })]);
     expect(await tool(f.gw, 'read_run_file', { run: 'run-a', path: 'x.md' })).toMatchObject({ ok: false, error: expect.stringContaining('not served yet') });
-    expect(await tool(f.gw, 'continue_run', { run: 'run-a' })).toMatchObject({ ok: false, error: expect.stringContaining('not available') });
+  });
+
+  it('continue_run plans through the launch (dry run first), then launches it; keep goes as force', async () => {
+    const f = fakeGateway({ 'run-a': asking('run-a') });
+    const c = ctx(f.gw);
+    const base = createClient(c);
+    const posts: Array<{ path: string; body: unknown }> = [];
+    const st: { blocked?: string } = {};
+    const update = () => ({ from: { rid: 'run-a', runId: 'run-a' }, rows: [{ key: 'main.design', name: 'Design', depth: 0, fate: 'again', was: 'done', why: 'its instructions', own: true }, { key: 'main.ok', name: 'Review', depth: 0, fate: 'todo' }], carried: 1, startsAt: 'Design', dirty: 0, ...(st.blocked !== undefined ? { blocked: st.blocked } : {}) });
+    const client = {
+      ...base,
+      get: <T,>(path: string): Promise<T> => Promise.resolve((path === '/catalog' ? { projects: [{ id: 'p1', name: 'Feature', version: 4, doc: { workflows: [] } }], at: null } : {}) as T),
+      post: <T,>(path: string, body?: unknown): Promise<T> => {
+        posts.push({ path, body });
+        if (path === '/runs/launch/plan') return Promise.resolve({ plan: { token: 't1', ok: st.blocked === undefined, steps: [{ stage: 'start', state: st.blocked === undefined ? 'todo' : 'failed', text: st.blocked ?? 'Continues run-a' }], update: update() } } as T);
+        return Promise.resolve({ ok: true, rid: 'run-c' } as T);
+      },
+    };
+    const dry = await callRunTool(client, c, 'continue_run', { run: 'run-a', dryRun: true, keep: ['main.design'] });
+    expect(dry).toMatchObject({ ok: true, to: 'v4', picksUpAt: 'Design', carried: 1, steps: ['again main.design (Design) · its instructions · keepable'] });
+    expect(posts[0]).toEqual({ path: '/runs/launch/plan', body: { project: 'p1', version: 4, workflow: 'main', doc: { workflows: [] }, folder: 'shop', continues: 'run-a', force: ['main.design'] } });
+    expect(await callRunTool(client, c, 'continue_run', { run: 'run-a' })).toMatchObject({ ok: true, rid: 'run-c', continues: 'run-a', carried: 1, picksUpAt: 'Design' });
+    expect(posts.at(-1)).toEqual({ path: '/runs/launch', body: { token: 't1', inputs: {} } });
+    st.blocked = 'The run is finished. Start a new run instead.';
+    expect(await callRunTool(client, c, 'continue_run', { run: 'run-a' })).toMatchObject({ ok: false, error: st.blocked });
   });
 
   it('wait_for_run answers at once when the run already needs someone, else follows its stream', async () => {

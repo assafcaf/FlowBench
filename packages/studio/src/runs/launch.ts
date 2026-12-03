@@ -9,7 +9,10 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, baseCopies, envValue, basePath, compile, lockChanged, planDress, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
+import type { EngineEvent } from '@flowbench/contracts';
+import { fold, inFlight } from '@flowbench/engine';
+import { planContinue, whyNotContinue } from '@flowbench/run-view';
+import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, baseCopies, envValue, basePath, compile, lockChanged, planDress, runPlan, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
@@ -17,6 +20,7 @@ import { commitPaths, defaultBranch, git, gitInfo, isRunBranch, type GitInfo } f
 import { NO_ENGINE, paramsFor, preflightArgs, RunError } from './common.js';
 import type { RunManager } from './manager.js';
 import type { LaunchPlan, LaunchStage, LaunchStep } from './types.js';
+import type { UpdatePlan } from '@flowbench/schema';
 
 export { COMPILER_VERSION };
 export const PLAN_TTL_MS = 10 * 60_000;
@@ -35,7 +39,7 @@ export interface LaunchBody {
   version?: number;
   doc: WorkflowFile;
   folder: string;
-  /** Continue this run on the version sent: not available on the new engine yet (the plan says so). */
+  /** Continue this run (its id) on the version sent (docs/runs-update.md); folder and workflow are the run's. */
   continues?: string;
   /** Step keys kept although they changed (the person's choice on the plan). */
   force?: string[];
@@ -93,6 +97,8 @@ interface Analysis {
   candidates: string[];
   /** Repo settings the person must give before preflight (config.env leaves them empty). */
   settings: string[];
+  /** A launch that continues a run: what its start carries. */
+  cont?: Continuing;
 }
 
 /** A repo setting's value as typed: one line, at most 1000 characters. */
@@ -108,9 +114,36 @@ export function emptySettings(text: string | undefined, want: string[]): string[
  * preflighted here, the run is started by the engine through the Gateway, pinned to the published
  * version. Answers the run id. Without it no run can start, and the plan says so.
  */
-export type EngineStart = (o: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string> }) => Promise<string>;
+export type EngineStart = (o: {
+  dir: string;
+  project: string;
+  version: number;
+  inputs: Record<string, string>;
+  params: Record<string, string>;
+  /** A run that continues another: start from `base`, carrying `carry` (done in `run`, its work at `commit`). */
+  continues?: { run: string; commit: string; carry: string[]; base: string };
+}) => Promise<string>;
 
-export function createLauncher(runs: RunManager, o: { now?: () => number; start?: EngineStart } = {}) {
+/**
+ * What continuing a run reads through the Gateway (@flowbench/stack `engineRuns`): the run's whole
+ * log and the folder of its repository here, a newer run that continues it already, and a
+ * published version's document.
+ */
+export interface EngineReader {
+  run(runId: string): Promise<{ events: EngineEvent[]; dir?: string; continuedAs?: string }>;
+  version(project: string, version: number): Promise<unknown>;
+}
+
+/** What a continue launch carries into the engine's start. */
+interface Continuing {
+  run: string;
+  commit: string;
+  carry: string[];
+  inputs: Record<string, string>;
+  params: Record<string, string>;
+}
+
+export function createLauncher(runs: RunManager, o: { now?: () => number; start?: EngineStart; engine?: EngineReader } = {}) {
   const now = o.now ?? Date.now;
   const plans = new Map<string, { body: LaunchBody; at: number }>();
   const prune = () => {
@@ -286,24 +319,89 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     /* 5 · Preflight, 6 · Start */
     Object.assign(at('preflight'), { text: `Checks the harness for ${plan.workflowName} (PREFLIGHT OK)` });
     if (!o.start) fail('start', NO_ENGINE);
-    else if (body.continues) fail('start', 'Continuing a run on a newer version is not available on the new engine yet.', 'Restart it from scratch instead.');
     else if (!body.project || body.version === undefined) fail('start', 'Only a published version of a project can run.', 'Save a version, then Run again.');
     else Object.assign(at('start'), { text: `Starts ${plan.command}` });
     return finish(g, dp);
   }
 
   /** The plan as asked: the token also names the project and version, so two asks of one repo never share it. */
-  function analyseAll(body: LaunchBody): Analysis {
-    const a = analyse(body);
+  async function analyseAll(body: LaunchBody): Promise<Analysis> {
+    const a = body.continues !== undefined ? await analyseContinue(body, body.continues) : analyse(body);
     a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, body.project ?? '', body.version ?? 0])).digest('hex');
     return a;
   }
 
+  /**
+   * A launch that continues a run on the version sent (docs/runs-update.md): the run's repository
+   * and workflow, the launch stages as for Run, and what carries over (@flowbench/run-view
+   * `planContinue`: the old version's harness compiled here from the Registry's document, the
+   * old run's instances folded from its log). The token also covers the carry and the old
+   * branch's head, so what was confirmed is what is carried.
+   */
+  async function analyseContinue(body: LaunchBody, runId: string): Promise<Analysis> {
+    const u: UpdatePlan = { from: { rid: runId, runId }, rows: [], carried: 0, dirty: 0 };
+    const refuse = (a: Analysis, why: string): Analysis => {
+      u.blocked ??= why;
+      a.plan.update = u;
+      a.plan.ok = false;
+      const start = a.plan.steps[STAGES.indexOf('start')]!;
+      if (start.state !== 'failed') Object.assign(start, { state: 'failed', text: u.blocked });
+      a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.force ?? []])).digest('hex');
+      return a;
+    };
+    if (!o.engine) return refuse(analyse(body), NO_ENGINE);
+    let facts: Awaited<ReturnType<EngineReader['run']>>;
+    try {
+      facts = await o.engine.run(runId);
+    } catch (e) {
+      return refuse(analyse(body), `The run could not be read: ${(e as Error).message}`);
+    }
+    const state = fold(facts.events);
+    if (state.version !== undefined) u.from.version = state.version;
+    if (!facts.dir) return refuse(analyse(body), `This server does not know the run's repository ${state.place?.repo ?? ''}. Add it to FLOWBENCH_ENGINE_REPOS, then look again.`);
+    const b: LaunchBody = { ...body, folder: facts.dir, workflow: state.workflow };
+    const a = analyse(b);
+    a.body = b;
+    const finished = state.faulted !== undefined || state.ended !== undefined;
+    const why = whyNotContinue({ state: finished ? 'done' : 'stopped', working: !state.stopped && inFlight(state).length > 0, continuedAs: facts.continuedAs, version: state.version, branch: state.place?.branch }, body.version ?? 0);
+    if (why) return refuse(a, why);
+    if (!a.tree || !a.dir) return refuse(a, a.plan.steps.find((s) => s.state === 'failed')?.text ?? 'The new version cannot be compared.');
+    // the old version's harness, compiled here as the Run dialog compiles the new one
+    let oldTree: FileTree | undefined;
+    try {
+      const doc = state.version === undefined ? undefined : ((await o.engine.version(state.project, state.version)) as WorkflowFile);
+      const r = doc === undefined ? undefined : compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets: resolveTargets(doc).map((t) => t.id) });
+      oldTree = r?.ok ? r.tree : undefined;
+    } catch {
+      oldTree = undefined;
+    }
+    if (!oldTree) return refuse(a, `v${String(state.version ?? '?')} of the run cannot be compiled here, so the versions cannot be compared. Restart it from scratch instead.`);
+    const next = runPlan(b.doc, { targets: resolveTargets(b.doc).map((t) => t.id) });
+    if (!next.ok) return refuse(a, 'The new version has no run plan.');
+    const carry = planContinue({ old: { plan: state.plan, harness: oldTree.files }, next: { plan: next.plan as unknown as typeof state.plan, harness: a.tree.files }, root: state.workflow, insts: state.insts.values(), ...(body.force ? { force: body.force } : {}) });
+    u.rows = carry.rows;
+    u.carried = carry.carried;
+    if (carry.startsAt !== undefined) u.startsAt = carry.startsAt;
+    if (carry.blocked !== undefined) return refuse(a, carry.blocked);
+    const branch = state.place?.branch ?? '';
+    u.branch = branch;
+    const head = git(a.dir, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]);
+    if (head.code !== 0) return refuse(a, `The run's branch ${branch} is not in ${a.plan.folderName}, so its work cannot come along. Restart it from scratch instead.`);
+    if (!carry.carry.length) return refuse(a, 'Nothing of the run has finished, so nothing carries over. Restart it from scratch instead.');
+    const commit = head.stdout.trim();
+    a.cont = { run: runId, commit, carry: carry.carry, inputs: { ...state.inputs }, params: { ...state.params } };
+    a.plan.update = u;
+    const start = a.plan.steps[STAGES.indexOf('start')]!;
+    if (start.state !== 'failed') start.text = `Continues ${runId} on a new branch, with its work`;
+    a.plan.token = createHash('sha256').update(JSON.stringify([a.plan.token, u, body.force ?? [], commit, carry.carry])).digest('hex');
+    return a;
+  }
+
   /** Dry run: writes nothing; the plan is kept for PLAN_TTL_MS under its token. */
-  function plan(b: Record<string, unknown>): LaunchPlan {
+  async function plan(b: Record<string, unknown>): Promise<LaunchPlan> {
     prune();
     const body = launchBody(b);
-    const a = analyseAll(body);
+    const a = await analyseAll(body);
     plans.set(a.plan.token, { body: a.body, at: now() });
     return a.plan;
   }
@@ -313,7 +411,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     const token = typeof b.token === 'string' ? b.token : '';
     const kept = plans.get(token);
     if (!kept) throw new RunError(409, 'The plan is too old. Look again.');
-    const a = analyseAll(kept.body);
+    const a = await analyseAll(kept.body);
     if (a.plan.token !== token) {
       plans.set(a.plan.token, { body: kept.body, at: now() });
       throw Object.assign(new RunError(409, 'The repo changed since you looked. Look again.'), { plan: a.plan });
@@ -321,10 +419,11 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     const steps = a.plan.steps.map((s) => ({ ...s }));
     const failed = (text: string) => ({ ok: false as const, error: text, steps });
     if (!a.plan.ok) return failed(steps.find((s) => s.state === 'failed')!.text);
-    const command = typeof b.command === 'string' && b.command ? b.command : a.plan.command;
+    const command = !a.cont && typeof b.command === 'string' && b.command ? b.command : a.plan.command;
     const entry = a.manifest!.entries.find((e) => e.workflow === kept.body.workflow && (e.command === command || e.command === `/${command.replace(/^\//, '')}`));
     if (!entry) throw new RunError(400, `This workflow has no command ${command}.`);
-    const inputs: Record<string, unknown> = b.inputs && typeof b.inputs === 'object' && !Array.isArray(b.inputs) ? (b.inputs as Record<string, unknown>) : {};
+    // a continued run keeps the old run's input
+    const inputs: Record<string, unknown> = a.cont ? a.cont.inputs : b.inputs && typeof b.inputs === 'object' && !Array.isArray(b.inputs) ? (b.inputs as Record<string, unknown>) : {};
     const trig = a.manifest!.workflows.find((w) => w.id === entry.workflow)?.steps.find((s) => s.id === entry.trigger);
     for (const p of trig?.outputs ?? []) {
       const v = inputs[p.port];
@@ -403,13 +502,27 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       const project = kept.body.project;
       const version = kept.body.version;
       if (!start || project === undefined || version === undefined) return stop('start', NO_ENGINE);
+      // a continue starts from the new version's dress with the old run's work merged in
+      let continues: { run: string; commit: string; carry: string[]; base: string } | undefined;
+      if (a.cont) {
+        const base = mergeWork(dir, a.cont, `Continue ${a.cont.run} on v${String(version)}: its work`);
+        if ('error' in base) return stop('start', base.error, base.fix, base.output);
+        continues = { run: a.cont.run, commit: a.cont.commit, carry: a.cont.carry, base: base.commit };
+      }
       let rid: string;
       try {
-        rid = await start({ dir, project, version, inputs: Object.fromEntries(Object.entries(inputs).filter((e): e is [string, string] => typeof e[1] === 'string')), params: settings });
+        rid = await start({
+          dir,
+          project,
+          version,
+          inputs: Object.fromEntries(Object.entries(inputs).filter((e): e is [string, string] => typeof e[1] === 'string')),
+          params: a.cont ? { ...a.cont.params, ...settings } : settings,
+          ...(continues ? { continues } : {}),
+        });
       } catch (e) {
         return stop('start', (e as Error).message);
       }
-      set('start', { state: 'done', text: `Run ${rid.slice(4, 10)} started` });
+      set('start', { state: 'done', text: a.cont ? `Run ${rid.slice(4, 10)} continues ${a.cont.run}` : `Run ${rid.slice(4, 10)} started` });
       plans.delete(token);
       runs.recents?.addRecent(project, dir);
       return { ok: true, rid };
@@ -501,3 +614,25 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
 }
 
 export type Launcher = ReturnType<typeof createLauncher>;
+
+/**
+ * The commit a continued run starts from: the repository's head (the new version's dress) with the
+ * old run's branch merged in, made without touching the working tree (`git merge-tree`, then
+ * `git commit-tree`). When the head holds the old work already it is the head itself. A conflict
+ * is refused, naming the files.
+ */
+export function mergeWork(dir: string, c: { commit: string }, message: string): { commit: string } | { error: string; fix: string; output?: string } {
+  const head = git(dir, ['rev-parse', 'HEAD']).stdout.trim();
+  if (git(dir, ['merge-base', '--is-ancestor', c.commit, head]).code === 0) return { commit: head };
+  const tree = git(dir, ['merge-tree', '--write-tree', '--name-only', '--no-messages', head, c.commit]);
+  if (tree.code !== 0) {
+    const files = tree.stdout.split('\n').slice(1).filter(Boolean);
+    return { error: tree.code === 1 ? `The run's work conflicts with the new version in ${listed(files)}` : "The run's work could not be merged", fix: 'Restart it from scratch instead, or merge its branch by hand.', output: (tree.stdout + tree.stderr).trim() };
+  }
+  const made = git(dir, ['commit-tree', tree.stdout.split('\n')[0]!.trim(), '-p', head, '-p', c.commit, '-m', message]);
+  if (made.code !== 0) {
+    const who = /user\.(name|email)|tell me who you are|identity/i.test(made.stderr);
+    return { error: 'git commit-tree failed', fix: who ? 'Set `git user.name` and `user.email`, then Run again.' : 'Fix what git says, then Run again.', output: made.stderr.trim() };
+  }
+  return { commit: made.stdout.trim() };
+}

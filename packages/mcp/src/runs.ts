@@ -717,17 +717,39 @@ export const RUN_TOOLS: RunToolDef[] = [
   {
     name: 'continue_run',
     title: 'Continue a run on a newer version',
-    description: 'Continue an unfinished run on a newer version of its workflow. Not available on the new engine yet: it says so; restart_run starts the run over on its own version.',
+    description:
+      "Continue an unfinished run on a newer version of its workflow (docs/runs-update.md), the way the app's \"Continue on vN\" does: a new, linked run on a new branch with the old run's committed work and the finished steps that still hold (unchanged, and nothing before them changed); every step after a change runs again. The old run stays as it is and can still resume on its own version. " +
+      "It takes the run's project's newest saved version. Use dryRun first: it lists each step as keep, again (with why), new or gone, and where the new run picks up. `keep` keeps steps that changed themselves (their key from the dry run) when the change does not affect their finished work. The run must not be working: stop_run first.",
     input: {
       run: RID,
-      file: z.string().optional().describe('A workflow.json holding the new version (default: the project\'s newest saved version).'),
       keep: z.array(z.string()).optional().describe('Step keys to keep although they changed (from the dry run).'),
       dryRun: z.boolean().optional().describe('Plan only: nothing is written or started.'),
     },
     readOnly: false,
     run: async (c, _ctx, a) => {
-      await ridOf(c, String(a.run ?? ''));
-      throw new RunToolError('Continuing a run on a newer version is not available on the new engine yet. restart_run starts it over on its own version; start_run starts the newer one.');
+      const rid = await ridOf(c, String(a.run ?? ''));
+      const { run: v } = await view(c, rid);
+      // a run is pinned to a published version: it continues on its project's newest one
+      const p = v.project ? (await catalog(c)).projects.find((x) => x.id === v.project) : undefined;
+      if (!p || p.version === undefined) throw new RunToolError(v.project ? `Project ${v.project} has no saved version the app has sent yet: open it in the app first.` : 'This run belongs to no project, so there is no newer version to continue on.');
+      const keep = Array.isArray(a.keep) ? (a.keep as unknown[]).filter((k): k is string => typeof k === 'string') : [];
+      const body = { project: p.id, version: p.version, workflow: v.workflowId, doc: p.doc, folder: v.folder, continues: rid, ...(keep.length ? { force: keep } : {}) };
+      const { plan } = await c.post<{ plan: LaunchPlan }>('/runs/launch/plan', body);
+      const u = plan.update;
+      const shape = {
+        to: `v${String(p.version)}`,
+        ...(u?.blocked ? { blocked: u.blocked } : {}),
+        ...(u?.startsAt ? { picksUpAt: u.startsAt } : {}),
+        carried: u?.carried ?? 0,
+        steps: (u?.rows ?? []).filter((r) => r.fate !== 'todo' || r.why).map((r) => `${r.fate} ${r.key} (${r.name})${r.why ? ` · ${r.why}` : ''}${r.own && r.fate === 'again' ? ' · keepable' : ''}`),
+        stages: plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}`),
+      };
+      if (a.dryRun === true) return { ok: plan.ok, ...shape };
+      if (!plan.ok) throw new RunToolError(u?.blocked ?? 'The run cannot continue.', shape);
+      if (plan.settings?.length) throw new RunToolError(`The repo leaves settings empty that the harness needs (${plan.settings.map((x) => x.name).join(', ')}): continue it from the app, which asks for them.`);
+      const r = await c.post<{ ok: boolean; rid?: string; error?: string; steps?: LaunchStep[] }>('/runs/launch', { token: plan.token, inputs: {} });
+      if (!r.rid) throw new RunToolError(r.error ?? 'The run did not continue.', { stages: (r.steps ?? []).map((x) => `${x.stage}: ${x.state} · ${x.text}`) });
+      return { rid: r.rid, continues: rid, carried: shape.carried, ...(u?.startsAt ? { picksUpAt: u.startsAt } : {}), next: 'wait_for_run follows the new run.' };
     },
   },
   {

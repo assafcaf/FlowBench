@@ -6,7 +6,8 @@
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { STREAM, runsSource, getEarlier, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { STREAM, runsSource, getEarlier, getRun, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { followTalk, getTalk as readTalk } from './talks';
 import { createNotifier, notificationPermission, systemNotify, type Notifier } from './notify';
 
 export interface RunPageView {
@@ -96,13 +97,29 @@ const unlink = (r: RunSummary, rid: string): RunSummary => {
 export const upsertTalk = (talks: Talk[], t: Talk): Talk[] =>
   [t, ...talks.filter((x) => x.id !== t.id)].sort((a, b) => (b.lastAt ?? b.startedAt).localeCompare(a.lastAt ?? a.startedAt));
 
-/** Reads one talk's lines into the view (the stream appends to them after). */
-export async function loadTalk(rid: string, tid: string): Promise<void> {
+/** The talk whose events the page follows now (one at a time: the open one). */
+let talking: { tid: string; stop: AbortController } | undefined;
+
+/** Shows a talk and its lines in the open run's view. */
+function showTalk(rid: string, talk: Talk, lines: TalkLine[]): void {
   const st = runsStore();
-  const { talk, lines } = await getTalk(rid, tid);
   const v = st.getState().view;
   if (v?.rid !== rid) return;
-  st.setState({ view: { ...v, talks: upsertTalk(v.talks ?? [], talk), talkLines: { ...v.talkLines, [tid]: lines } } });
+  st.setState({ view: { ...v, talks: upsertTalk(v.talks ?? [], talk), talkLines: { ...v.talkLines, [talk.id]: lines } } });
+}
+
+/** Reads one talk's lines into the view, then follows its events on the Assistant's stream. */
+export async function loadTalk(rid: string, tid: string): Promise<void> {
+  const { talk, lines, conversation, events } = await readTalk(rid, tid);
+  if (runsStore().getState().view?.rid !== rid) return;
+  showTalk(rid, talk, lines);
+  if (talking?.tid === tid && !talking.stop.signal.aborted) return;
+  talking?.stop.abort();
+  const stop = new AbortController();
+  talking = { tid, stop };
+  void followTalk(rid, conversation, events, stop.signal, (t, l) => {
+    showTalk(rid, t, l);
+  }).catch(() => undefined);
 }
 
 /** What the sidebar badge counts: open items only (no badge at 0). */
@@ -194,7 +211,7 @@ export async function loadView(rid: string): Promise<void> {
     const left: Record<string, number> = {};
     for (const [k, n] of Object.entries(earlier ?? {})) if (n - (older?.[k]?.length ?? 0) > 0) left[k] = n - (older?.[k]?.length ?? 0);
     st.setState({
-      view: { rid, run, lines, ...(last ? { lastEventAt: last } : {}), talks: talks ?? prev?.talks ?? [], ...(prev?.talkLines ? { talkLines: prev.talkLines } : {}), ...(older ? { older } : {}), earlier: left },
+      view: { rid, run, lines, ...(last ? { lastEventAt: last } : {}), talks: talks ? keepRead(talks, prev) : (prev?.talks ?? []), ...(prev?.talkLines ? { talkLines: prev.talkLines } : {}), ...(older ? { older } : {}), earlier: left },
       items,
     });
     notifier?.seen(run.items);
@@ -204,6 +221,9 @@ export async function loadView(rid: string): Promise<void> {
     st.setState({ view: { ...st.getState().view!, error: (e as Error).message } });
   }
 }
+
+/** A talk whose events were read (it has lines) keeps that view: the list alone does not say what it waits on. */
+export const keepRead = (talks: Talk[], prev: RunPageView | null | undefined): Talk[] => talks.map((t) => (prev?.talkLines?.[t.id] ? (prev.talks?.find((p) => p.id === t.id) ?? t) : t));
 
 /** Reads a voice's earlier lines into the view, before the ones it holds. */
 export async function loadEarlier(rid: string, lane: string): Promise<void> {
@@ -220,6 +240,8 @@ export async function loadEarlier(rid: string, lane: string): Promise<void> {
 export function closeView(): void {
   following?.stop.abort();
   following = undefined;
+  talking?.stop.abort();
+  talking = undefined;
   runsStore().setState({ view: null });
 }
 

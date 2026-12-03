@@ -581,6 +581,14 @@ describe('Talk beside a run', () => {
     expect(s.view!.talkLines!.b).toHaveLength(1);
     expect(parseEvent(JSON.stringify({ type: 'talk', rid: 'r1', talk: talk() }))).toBeUndefined();
   });
+  it('a refreshed list keeps the view of a talk whose events were read (what it waits on)', async () => {
+    const { keepRead } = await import('../../src/runs/store');
+    const read = talk({ id: 'a', working: true, permission: { id: 'q1', title: 'Allow?', options: [] } });
+    const listed = [talk({ id: 'a' }), talk({ id: 'b' })];
+    expect(keepRead(listed, { rid: 'r1', lines: [], talks: [read], talkLines: { a: [] } })).toEqual([read, listed[1]]);
+    expect(keepRead(listed, { rid: 'r1', lines: [], talkLines: { a: [] } })).toEqual(listed);
+    expect(keepRead(listed, null)).toEqual(listed);
+  });
 });
 
 describe('Enter sends a message', () => {

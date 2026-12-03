@@ -4,8 +4,10 @@
  * person. For a person trying FlowBench, and for the UI tests (tests/ui), which drive it like a
  * person. Wiring only: every rule it relies on is proven where it lives.
  *
- * What it makes itself, in the data folders it is given: the engine's service token (shared with
- * the Gateway) and one person's access token for the web door (APP2). Nothing is kept in a
+ * What it makes itself, in the data folders it is given: the engine's and the Assistant's service
+ * tokens (shared with the Gateway) and one person's access token for the web door (APP2). The
+ * Assistant (docs/assistant-spec.md) runs the engine's agent, with the profiles below unless
+ * `FLOWBENCH_ASSISTANT_PROFILES` names others. Nothing is kept in a
  * browser; closing it stops the web server, then the Gateway, the engine and the Registry (APP3).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -15,6 +17,7 @@ import { createServer } from 'node:net';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acpRunner, findProgram } from '@flowbench/agent-acp';
+import { acpTurns, assistantConfig, startAssistant } from '@flowbench/assistant';
 import { definitionsOf, openCompiler } from '@flowbench/compiler';
 import { checkRuntime, type RequestEnvelope } from '@flowbench/contracts';
 import { judgeEntity, rankCatalog } from '@flowbench/core';
@@ -38,7 +41,7 @@ export interface AppDeps {
 }
 
 export interface RunningApp {
-  urls: { web: string; gateway: string; engine: string };
+  urls: { web: string; gateway: string; engine: string; assistant: string };
   /** The person the web door is signed in as. */
   person: string;
   close(): Promise<void>;
@@ -46,6 +49,15 @@ export interface RunningApp {
 
 /** APP1: the variables startApp reads itself; the rest are the services' own. */
 const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_LIBRARY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
+/**
+ * The kinds of conversation the web app opens when the configuration names none (configuration,
+ * never code: `FLOWBENCH_ASSISTANT_PROFILES` replaces it whole). Ask on a run is about the run.
+ */
+export const DEFAULT_PROFILES = {
+  'run-ask': { description: 'Questions about a run, beside it', needsRef: true },
+  'run-review': { description: 'A review of a run that ended', needsRef: true },
+  editor: { description: 'The editor\'s Assistant, about a project', needsRef: true },
+} as const;
 /** How long the web dev server may take to answer; `FLOWBENCH_WEB_WAIT_MS` changes it. */
 const WEB_WAIT_MS = 120_000;
 /** This repository: packages/stack/src → its root. */
@@ -212,12 +224,52 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     });
     closers.push(() => engine.close());
 
-    const gc = gatewayConfig({ ...env, FLOWBENCH_GATEWAY_PORT: env['FLOWBENCH_GATEWAY_PORT'] ?? '0', FLOWBENCH_GATEWAY_ENGINE_URL: engine.url, FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: engineTokenFile });
+    // the Assistant: its own service token (shared with the Gateway) and data, the engine's agent
+    const assistantTokenFile = join(gatewayDir, 'assistant.token');
+    const assistantToken = await secretFile(assistantTokenFile, secret);
+    const ac = assistantConfig({
+      ...env,
+      FLOWBENCH_ASSISTANT_DATA_DIR: env['FLOWBENCH_ASSISTANT_DATA_DIR'] ?? join(gatewayDir, 'assistant'),
+      FLOWBENCH_ASSISTANT_PORT: env['FLOWBENCH_ASSISTANT_PORT'] ?? '0',
+      FLOWBENCH_ASSISTANT_TOKEN_FILE: assistantTokenFile,
+      FLOWBENCH_ASSISTANT_AGENT: env['FLOWBENCH_ASSISTANT_AGENT'] ?? env['FLOWBENCH_ENGINE_AGENT'],
+      FLOWBENCH_ASSISTANT_PROFILES: env['FLOWBENCH_ASSISTANT_PROFILES'] ?? JSON.stringify(DEFAULT_PROFILES),
+    });
+    if (!ac.ok) throw new Error(ac.error.message);
+    const acfg = ac.value;
+    await mkdir(acfg.dataDir, { recursive: true });
+    const assistant = await startAssistant(acfg, {
+      token: assistantToken,
+      runner: acpTurns({ agent: acfg.agent, env: process.env }),
+      runnerReady: async () =>
+        (await findProgram(acfg.agent.command, process.env, process.platform)) !== undefined ? { name: 'runner', ok: true } : { name: 'runner', ok: false, reason: `The agent program "${acfg.agent.command}" is not installed on this machine.` },
+      now: () => Date.now(),
+      id: randomUUID,
+      after: (ms, f) => {
+        const t = setTimeout(f, ms);
+        t.unref();
+        return () => {
+          clearTimeout(t);
+        };
+      },
+      report,
+    });
+    closers.push(() => assistant.close());
+
+    const gc = gatewayConfig({
+      ...env,
+      FLOWBENCH_GATEWAY_PORT: env['FLOWBENCH_GATEWAY_PORT'] ?? '0',
+      FLOWBENCH_GATEWAY_ENGINE_URL: engine.url,
+      FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE: engineTokenFile,
+      FLOWBENCH_GATEWAY_ASSISTANT_URL: assistant.url,
+      FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: assistantTokenFile,
+    });
     if (!gc.ok) throw new Error(gc.error.message);
     const gateway: RunningGateway = await startGateway(gc.value, {
       engineToken,
       registry: registry.registry,
       library: library.library,
+      assistantToken,
       now: () => Date.now(),
       secret,
       uuid: randomUUID,
@@ -259,7 +311,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const url = `http://127.0.0.1:${String(port)}`;
     await answers(url, Date.now() + (Number(env['FLOWBENCH_WEB_WAIT_MS'] ?? WEB_WAIT_MS)));
 
-    return { urls: { web: url, gateway: gateway.url, engine: engine.url }, person, close: closeAll };
+    return { urls: { web: url, gateway: gateway.url, engine: engine.url, assistant: assistant.url }, person, close: closeAll };
   } catch (e) {
     await closeAll();
     throw e;

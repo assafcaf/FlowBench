@@ -6,6 +6,7 @@ import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSumma
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { RunsSource, runPath } from '@flowbench/runs-client';
+import * as talks from './talks';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
@@ -62,18 +63,25 @@ export const addFolder = (f: Fetch = fetch): Promise<Picked> => call('/folders/a
 export const pickPlace = (f: Fetch = fetch): Promise<Picked> => call('/folders/place', post({}), f);
 export const newRepo = (name: string, place: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => call('/folders/new', post({ name, place }), f);
 export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await call<{ text: string }>('/folders/remove', post({ folder }), f)).text;
-export const getRun = async (rid: string, _f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => runsSource().get(rid);
+/** The run, from its log, with its talks from the Assistant (none when the Assistant does not answer: the run still shows). */
+export const getRun = async (rid: string, _f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => {
+  const [got, mine] = await Promise.all([runsSource().get(rid), talks.listTalks(rid).catch((): Talk[] | undefined => undefined)]);
+  return { ...got, ...(mine ? { talks: mine } : {}) };
+};
 /** Every line is held from the log, so there are never earlier ones to read. */
 export const getEarlier = (_rid: string, _lane: string, _have: number, _f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> => Promise.resolve({ lines: [], earlier: 0 });
 
-/* Ask (talks beside a run) moves to the Assistant service (docs/cutover-spec.md §5). */
-const NO_ASK = 'Ask is not connected to the new services yet.';
-export const openTalk = (_rid: string, _text: string, _about?: string, _f: Fetch = fetch): Promise<string> => Promise.reject(new ServerError(NO_ASK, 501));
-export const getTalk = (_rid: string, _tid: string, _f: Fetch = fetch): Promise<{ talk: Talk; lines: TalkLine[] }> => Promise.reject(new ServerError(NO_ASK, 501));
-export const sayInTalk = (_rid: string, _tid: string, _text: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError(NO_ASK, 501));
-export const answerTalkPermission = (_rid: string, _tid: string, _option: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError(NO_ASK, 501));
-export const applyTalkAction = (_rid: string, _tid: string, _action: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError(NO_ASK, 501));
-export const stopTalk = (_rid: string, _tid: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError(NO_ASK, 501));
+/* Ask (talks beside a run) is a conversation on the Assistant service, through the door (talks.ts). */
+export const openTalk = (rid: string, text: string, about?: string, _f: Fetch = fetch): Promise<string> => talks.openTalk(rid, text, about);
+export const getTalk = async (rid: string, tid: string, _f: Fetch = fetch): Promise<{ talk: Talk; lines: TalkLine[] }> => {
+  const { talk, lines } = await talks.getTalk(rid, tid);
+  return { talk, lines };
+};
+export const sayInTalk = (_rid: string, tid: string, text: string, _f: Fetch = fetch): Promise<void> => talks.sayInTalk(tid, text);
+export const answerTalkPermission = (_rid: string, tid: string, option: string, _f: Fetch = fetch): Promise<void> => talks.answerTalkPermission(tid, option);
+/** Proposals (Retry with a note, Send to the run, Resume) were the studio's; the Assistant makes none, so there is nothing to apply. */
+export const applyTalkAction = (_rid: string, _tid: string, _action: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError('This talk proposes nothing to apply.', 501));
+export const stopTalk = (_rid: string, tid: string, _f: Fetch = fetch): Promise<void> => talks.stopTalk(tid);
 /** A repo row's fix in the Run dialog: `switch` checks out the default branch, `undress` removes the other harness and commits that. */
 export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init' | 'commit' | 'stash', f: Fetch = fetch, paths?: string[]): Promise<string> =>
   (await call<{ text: string }>('/folders/fix', post({ folder, action, ...(paths ? { paths } : {}) }), f)).text;

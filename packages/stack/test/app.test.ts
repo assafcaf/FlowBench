@@ -37,7 +37,7 @@ const envOf = (name: string): Record<string, string> => ({
 });
 
 describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
-  it('APP1–3: starts the Registry, engine, Gateway and web app; the web door is signed in as the person; close stops them all', async () => {
+  it('APP1–3: starts the Registry, engine, Assistant, Gateway and web app; the web door is signed in as the person; close stops them all', async () => {
     const lines: string[] = [];
     const app = await startApp(envOf('one'), { report: (w) => lines.push(w) });
     try {
@@ -74,10 +74,25 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
         if (!types.includes('EffectDone')) await new Promise((r) => setImmediate(r));
       }
       expect(types).toContain('RunStarted');
+      // the Assistant answers through the door, with the profiles the configuration names, and runs the same agent
+      const as = (path: string, init: RequestInit = {}): Promise<Response> => fetch(`${app.urls.web}/__flowbench/gateway/v1/assistant${path}`, { ...init, headers: { ...web, ...(init.headers as Record<string, string> | undefined) } });
+      const profiles = await as('/profiles');
+      expect(profiles.status).toBe(200);
+      expect(((await profiles.json()) as { profiles: Array<{ name: string }> }).profiles.map((p) => p.name).sort()).toEqual(['editor', 'run-ask', 'run-review']);
+      const convo = (await (await as('/conversations', { method: 'POST', headers: { 'idempotency-key': 'k-ask' }, body: JSON.stringify({ profile: 'run-ask', ref: runId }) })).json()) as { id: string };
+      expect((await as(`/conversations/${convo.id}/turns`, { method: 'POST', headers: { 'idempotency-key': 'k-turn' }, body: JSON.stringify({ text: 'What is it doing?' }) })).status).toBe(200);
+      let ended = false;
+      for (let i = 0; i < 3000 && !ended; i++) {
+        const page = (await (await as(`/conversations/${convo.id}/events?after=0`)).json()) as { events: Array<{ type: string }> };
+        ended = page.events.some((e) => e.type === 'turn.ended');
+        if (!ended) await new Promise((r) => setImmediate(r));
+      }
+      expect(ended).toBe(true);
       // the tokens are files only their owner reads (POSIX modes; Windows has none to check)
       const closed = process.platform === 'win32' ? 0 : 0o077;
       expect(statSync(join(TMP, 'one', 'gateway', 'engine.token')).mode & closed).toBe(0);
       expect(statSync(join(TMP, 'one', 'gateway', 'web.token')).mode & closed).toBe(0);
+      expect(statSync(join(TMP, 'one', 'gateway', 'assistant.token')).mode & closed).toBe(0);
     } finally {
       await app.close();
     }
@@ -95,6 +110,7 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     await expect(startApp({ ...env, FLOWBENCH_GATEWAY_SESSION_MS: '1' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_GATEWAY_SESSION_MS/);
     await expect(startApp({ ...env, FLOWBENCH_REGISTRY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_REGISTRY_DATA_DIR/);
     await expect(startApp({ ...env, FLOWBENCH_LIBRARY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_LIBRARY_DATA_DIR/);
+    await expect(startApp({ ...env, FLOWBENCH_ASSISTANT_PROFILES: '{}' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_ASSISTANT_PROFILES/);
     await expect(startApp({ ...env, FLOWBENCH_WEB_WAIT_MS: '500' }, { definitions, webDir: join(TMP, 'no-web'), report: () => undefined })).rejects.toThrow(/did not answer/);
   });
 

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { closeInOrder, startApp, toStderr } from '../src/app.js';
+import { closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'fb-app-'));
 afterAll(() => {
@@ -29,6 +29,7 @@ const envOf = (name: string): Record<string, string> => ({
   FLOWBENCH_ENGINE_DATA_DIR: join(TMP, name, 'engine'),
   FLOWBENCH_GATEWAY_DATA_DIR: join(TMP, name, 'gateway'),
   FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, name, 'registry'),
+  FLOWBENCH_LIBRARY_DATA_DIR: join(TMP, name, 'library'),
   FLOWBENCH_ENGINE_REPOS: JSON.stringify({ shop: SHOP }),
   FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath, args: [MOCK], env: {} }),
   FLOWBENCH_WEB_PORT: '0',
@@ -56,6 +57,12 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
       const plan1 = await fetch(`${app.urls.web}/__flowbench/gateway/v1/registry`, { method: 'POST', headers: web, body: JSON.stringify({ type: 'version.plan', v: 1, body: { project: 'mini', version: 1 } }) });
       const planned = (await plan1.json()) as { project: string; version: number; harness: string };
       expect([planned.project, planned.version, planned.harness.startsWith('sha256:')]).toEqual(['mini', 1, true]);
+      // the Library is there too, and its Find reads the Registry's catalog
+      const lib = (type: string, body: unknown, key?: string): Promise<Response> =>
+        fetch(`${app.urls.web}/__flowbench/gateway/v1/library`, { method: 'POST', headers: { ...web, ...(key ? { 'idempotency-key': key } : {}) }, body: JSON.stringify({ type, v: 1, body }) });
+      expect(await (await lib('entity.list', { kind: 'agent' })).json()).toMatchObject({ items: [] });
+      const found = (await (await lib('find.workflows', { query: 'mini' })).json()) as { items: Array<{ project: string }> };
+      expect(found.items.map((h) => h.project)).toContain('mini');
       const started = await fetch(`${app.urls.web}/__flowbench/gateway/v1/runs`, { method: 'POST', headers: { ...web, 'idempotency-key': 'k-start' }, body: JSON.stringify({ project: 'mini', version: 1, place: { repo: 'shop', base: git('rev-parse', 'HEAD'), branch: 'flowbench/run-test' }, inputs: { request: 'A note about tea.' }, params: {} }) });
       expect(started.status).toBe(200);
       const { runId } = (await started.json()) as { runId: string };
@@ -87,7 +94,19 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     await expect(startApp({ ...env, FLOWBENCH_ENGINE_AGENT: '{' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_ENGINE_AGENT/);
     await expect(startApp({ ...env, FLOWBENCH_GATEWAY_SESSION_MS: '1' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_GATEWAY_SESSION_MS/);
     await expect(startApp({ ...env, FLOWBENCH_REGISTRY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_REGISTRY_DATA_DIR/);
+    await expect(startApp({ ...env, FLOWBENCH_LIBRARY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_LIBRARY_DATA_DIR/);
     await expect(startApp({ ...env, FLOWBENCH_WEB_WAIT_MS: '500' }, { definitions, webDir: join(TMP, 'no-web'), report: () => undefined })).rejects.toThrow(/did not answer/);
+  });
+
+  it("the Library's catalog is the Registry's catalog.list; a refusal is an error naming the Registry", async () => {
+    const asked: unknown[] = [];
+    const c = registryCatalog((r) => {
+      asked.push(r.body);
+      return Promise.resolve(r.body && (r.body as { after?: string }).after === 'x' ? { ok: false as const, error: { message: 'Down.' } } : { ok: true as const, value: { items: [] } });
+    }, () => '2026-12-03T00:00:00.000Z');
+    expect(await c.page(undefined, 10)).toEqual({ items: [] });
+    await expect(c.page('x', 10)).rejects.toThrow('The Registry did not give its catalog: Down.');
+    expect(asked).toEqual([{ limit: 10 }, { after: 'x', limit: 10 }]);
   });
 
   it('APP3: one service that fails to stop is reported, and the others still stop; reports go to stderr by default', async () => {

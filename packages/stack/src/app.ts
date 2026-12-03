@@ -16,11 +16,13 @@ import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acpRunner, findProgram } from '@flowbench/agent-acp';
 import { definitionsOf, openCompiler } from '@flowbench/compiler';
-import { checkRuntime } from '@flowbench/contracts';
+import { checkRuntime, type RequestEnvelope } from '@flowbench/contracts';
+import { judgeEntity, rankCatalog } from '@flowbench/core';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig, startEngine, type RunningEngine } from '@flowbench/engine-server';
 import { gatewayConfig, issueToken, startGateway, type RunningGateway } from '@flowbench/gateway';
 import { KIT } from '@flowbench/kit';
+import { openLibrary, type Catalog } from '@flowbench/library';
 import { openRegistry, type Definitions } from '@flowbench/registry';
 import { readRepos } from './start.js';
 
@@ -43,7 +45,7 @@ export interface RunningApp {
 }
 
 /** APP1: the variables startApp reads itself; the rest are the services' own. */
-const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
+const REQUIRED = ['FLOWBENCH_ENGINE_DATA_DIR', 'FLOWBENCH_GATEWAY_DATA_DIR', 'FLOWBENCH_REGISTRY_DATA_DIR', 'FLOWBENCH_LIBRARY_DATA_DIR', 'FLOWBENCH_ENGINE_AGENT'] as const;
 /** How long the web dev server may take to answer; `FLOWBENCH_WEB_WAIT_MS` changes it. */
 const WEB_WAIT_MS = 120_000;
 /** This repository: packages/stack/src → its root. */
@@ -100,6 +102,20 @@ const stopChild = (c: ChildProcess): Promise<void> =>
     c.kill('SIGTERM');
   });
 
+/** The compiler core's version, named by the Library's Judge and Ranker. */
+const CORE_VERSION = '0.1.0';
+
+/** The Registry's catalog as the Library reads it: `catalog.list` on the platform's own account. */
+export function registryCatalog(handle: (r: RequestEnvelope) => Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }>, now: () => string): Catalog {
+  return {
+    async page(after, limit) {
+      const r = await handle({ id: randomUUID(), type: 'catalog.list', v: 1, at: now(), by: { client: 'library' }, body: { ...(after !== undefined ? { after } : {}), limit } });
+      if (!r.ok) throw new Error(`The Registry did not give its catalog: ${r.error.message}`);
+      return r.value;
+    },
+  };
+}
+
 /** The default report: one line on stderr. */
 export function toStderr(what: string, error?: unknown): void {
   const why = error === undefined ? '' : `: ${error instanceof Error ? error.message : JSON.stringify(error)}`;
@@ -129,6 +145,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
   await mkdir(gatewayDir, { recursive: true });
   await mkdir(String(env['FLOWBENCH_ENGINE_DATA_DIR']), { recursive: true });
   await mkdir(String(env['FLOWBENCH_REGISTRY_DATA_DIR']), { recursive: true });
+  await mkdir(String(env['FLOWBENCH_LIBRARY_DATA_DIR']), { recursive: true });
   // APP2: the engine's service token, which the Gateway presents, kept beside the Gateway's data
   const engineTokenFile = join(gatewayDir, 'engine.token');
   const engineToken = await secretFile(engineTokenFile, secret);
@@ -152,6 +169,25 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
   ];
   const closeAll = (): Promise<void> => closeInOrder(closers, report);
   try {
+    // the Library beside the Registry (docs/library-spec.md §6): Find reads the Registry's catalog
+    const lib = openLibrary({
+      nodeVersion: process.versions.node,
+      env,
+      judge: { judge: `@flowbench/core ${CORE_VERSION}`, check: (k, d) => Promise.resolve(judgeEntity(k, d)) },
+      catalog: registryCatalog((r) => registry.registry.handle(r), now),
+      ranker: { ranker: `@flowbench/core ${CORE_VERSION}`, rank: (q, c, n) => Promise.resolve(rankCatalog(q, c, n)) },
+      now,
+      newId: randomUUID,
+      onError: report.bind(undefined, 'library'),
+      version: '0.1.0',
+    });
+    if (!lib.ok) throw new Error(lib.error.message);
+    const library = lib.value;
+    closers.push(() => {
+      library.store.close();
+      return Promise.resolve();
+    });
+
     const ec = engineConfig({ ...env, FLOWBENCH_ENGINE_PORT: env['FLOWBENCH_ENGINE_PORT'] ?? '0', FLOWBENCH_ENGINE_TOKEN_FILE: engineTokenFile }, process.pid, randomBytes(4).toString('hex'), process.platform);
     if (!ec.ok) throw new Error(ec.error.message);
     const cfg = ec.value;
@@ -181,6 +217,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     const gateway: RunningGateway = await startGateway(gc.value, {
       engineToken,
       registry: registry.registry,
+      library: library.library,
       now: () => Date.now(),
       secret,
       uuid: randomUUID,

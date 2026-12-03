@@ -398,17 +398,19 @@
     },
     "packages/stack": {
       "name": "@flowbench/stack",
-      "role": "FlowBench on one machine: the same-origin door the web app reaches the Gateway through (it holds the session, the browser holds nothing), and the command that starts the engine, the Gateway and the Registry together. Wiring only.",
+      "role": "FlowBench on one machine: the same-origin door the web app reaches the Gateway through (it holds the session, the browser holds nothing), and the command that starts the engine, the Gateway, the Registry and the Library together. Wiring only.",
       "src": {
         "packages": [
           "@flowbench/agent-acp",
           "@flowbench/compiler",
           "@flowbench/contracts",
+          "@flowbench/core",
           "@flowbench/engine-node",
           "@flowbench/engine-server",
           "@flowbench/gateway",
           "@flowbench/gateway-client",
           "@flowbench/kit",
+          "@flowbench/library",
           "@flowbench/registry"
         ],
         "builtins": [

@@ -64,16 +64,16 @@ Each is kept working through studio until its service lands, or is named here as
 
 ### One command: `startApp(env)` (packages/stack `app.ts`)
 
-The Registry, the engine and the Gateway in one process, and the web app's dev server beside them.
+The Registry, the Library, the engine and the Gateway in one process, and the web app's dev server beside them.
 It reads the services' own variables (`FLOWBENCH_ENGINE_*`, `FLOWBENCH_GATEWAY_*`,
-`FLOWBENCH_REGISTRY_*`), plus `FLOWBENCH_WEB_PORT` (0: a free port) and `FLOWBENCH_PERSON`
-(default `me`); `FLOWBENCH_WEB_WAIT_MS` (default 120 s) bounds the wait for the web server, and each stack keeps its own Vite cache. It opens the Compiler on this repository's kit for the Registry (a caller may pass other `definitions`), and the Gateway serves the Registry at `/v1/registry`.
+`FLOWBENCH_REGISTRY_*`, `FLOWBENCH_LIBRARY_*`), plus `FLOWBENCH_WEB_PORT` (0: a free port) and `FLOWBENCH_PERSON`
+(default `me`); `FLOWBENCH_WEB_WAIT_MS` (default 120 s) bounds the wait for the web server, and each stack keeps its own Vite cache. It opens the Compiler on this repository's kit for the Registry (a caller may pass other `definitions`), and the Gateway serves the Registry at `/v1/registry` and the Library at `/v1/library` (docs/library-spec.md §6: the core's `judgeEntity` judges, the core's `rankCatalog` ranks, and Find reads the Registry's `catalog.list`).
 
 | # | Rule | Tests |
 |---|---|---|
 | APP1 | It refuses an environment it cannot run, naming the variable, and leaves nothing running. | `packages/stack/test/app.test.ts` › APP1 |
 | APP2 | It makes the engine's service token once (0600, kept) and a fresh access token for the person each start (0600); the web door signs in with it. | `packages/stack/test/app.test.ts` › APP1–3 |
-| APP3 | `close()` stops the web server, the Gateway, the engine and the Registry, last first; one that fails is reported and the rest still stop. | `packages/stack/test/app.test.ts` › APP3 |
+| APP3 | `close()` stops the web server, the Gateway, the engine, the Library and the Registry, last first; one that fails is reported and the rest still stop. | `packages/stack/test/app.test.ts` › APP3 |
 
 A run needs a published, runnable version in the Registry.
 

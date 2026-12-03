@@ -61,7 +61,7 @@ services:
     environment:
       FLOWBENCH_ASSISTANT_TOKEN_FILE: /data/keys/assistant.token
       FLOWBENCH_ASSISTANT_AGENT: ${FLOWBENCH_ASSISTANT_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}}}}
-      FLOWBENCH_ASSISTANT_PROFILES: ${FLOWBENCH_ASSISTANT_PROFILES:-{"run-ask":{"description":"Questions about a run, beside it","needsRef":true},"run-review":{"description":"A review of a run that ended","needsRef":true},"editor":{"description":"The editor's Assistant, about a project","needsRef":true}}}
+      FLOWBENCH_ASSISTANT_PROFILES: ${FLOWBENCH_ASSISTANT_PROFILES:-{"run-ask":{"description":"Questions about a run, beside it","needsRef":true},"run-review":{"description":"A look back at a run, with the person","needsRef":true,"instructions":"/app/packages/stack/profiles/run-review.md"},"editor":{"description":"The editor's Assistant, about a project","needsRef":true}}}
       ANTHROPIC_API_KEY:
       CLAUDE_CODE_OAUTH_TOKEN:
     volumes:

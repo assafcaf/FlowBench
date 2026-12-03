@@ -1,4 +1,4 @@
-# The Assistant service (`packages/assistant`, `assistant-api/1.0`)
+# The Assistant service (`packages/assistant`, `assistant-api/1.1`)
 
 The Assistant is where a person talks with an agent: the editor's Assistant, Ask on a run, a run's review. Each of these is a **conversation** with any ACP agent, kept in the Assistant's own database, one turn at a time. People reach it only through the Gateway (ADR-0027). What a conversation gets (its instructions, its tool servers) is configuration, never code (ADR-0029).
 
@@ -6,7 +6,7 @@ The Assistant is where a person talks with an agent: the editor's Assistant, Ask
 
 | In | From | Proven by |
 |---|---|---|
-| Requests under `/v1/...` | The Gateway only: service token (`Authorization: Bearer`), `flowbench-contract: assistant-api/1.0`, the person in `flowbench-person` (ADR-0028) | `assistant-api.ts` schemas; `http.ts` |
+| Requests under `/v1/...` | The Gateway only: service token (`Authorization: Bearer`), `flowbench-contract: assistant-api/1.1` (a 1.0 client is still served), the person in `flowbench-person` (ADR-0028) | `assistant-api.ts` schemas; `http.ts` |
 | A turn's grant | The Gateway, in `flowbench-grant` on `POST …/turns` (1–4096 printable characters, AA9) | `http.ts` |
 | The agent's updates, questions and end | The agent over ACP (stdio), through the `TurnRunner` port | `acp.ts` (`Translator`) |
 | Configuration | `FLOWBENCH_ASSISTANT_*` (§4) | `config.ts` |
@@ -16,13 +16,15 @@ The Assistant is where a person talks with an agent: the editor's Assistant, Ask
 | Answers and refusals (`ServiceError`) | The Gateway, which proves them again before passing them on |
 | Events (`AssistantEvent`), stored gap-free per conversation, and live `delta` frames | `GET …/events` (pages), `GET …/stream` (server-sent events) |
 | Prompts, the answers to the agent's questions, Stop | The agent over ACP |
-| Files: attachments, instructions, a turn's grant | Its data folder only (`conversations/<id>/…`, `grants/<turn>` at 0600) |
+| Files: attachments, instructions, a turn's grant and mode | Its data folder only (`conversations/<id>/…`, `grants/<turn>` at 0600, `modes/<turn>`) |
 
 ## 2. Routes
 
 | Route | Body | Answer |
 |---|---|---|
-| `GET /v1/profiles` | — | `ProfileList` |
+| `GET /v1/profiles` | — | `ProfileList` (1.1: what each reads, and whether its turns have modes) |
+| `GET /v1/read-grants` | — | `ReadGrants`: the folders the person said the Assistant may always read |
+| `DELETE /v1/read-grants?folder=` | — | `ReadGrants` after forgetting that folder (idempotent: no key) |
 | `GET /v1/conversations?profile&ref&before&limit` | — | `ConversationPage`, newest first |
 | `POST /v1/conversations` (idempotency key) | `NewConversation` | `Conversation` |
 | `GET /v1/conversations/<id>` | — | `Conversation` |
@@ -38,10 +40,10 @@ The Assistant is where a person talks with an agent: the editor's Assistant, Ask
 
 1. `send` checks the conversation is the person's and has no turn running, and that the service has room (`maxTurns`). The conversation becomes `running` and `turn.started` is written with the message's text and a note per attachment.
 2. Attachments are saved under the turn's folder; text is put inline, images go as images only to an agent that takes them. The grant, if any, is written to `grants/<turn>`.
-3. The profile's tool servers are bound: `{param:ref|person|conversation|grantFile}` filled from the conversation. A param it lacks fails the turn naming it.
+3. The profile's tool servers are bound: `{param:ref|person|conversation|grantFile|modeFile}` filled from the conversation. A param it lacks fails the turn naming it. A profile with a `gate` writes the turn's mode (`ask` or `edit`, from the message) to `modes/<turn>`; `turn.started` says the mode.
 4. The runner resumes the conversation's ACP session, else loads it (its replay is not reported), else starts a new one and says so. A new session with `via: prompt` is told the instructions first.
-5. Updates become events: words in whole pieces (live as `delta` frames meanwhile), each tool call once running and once ended, plans, notices. A permission the agent asks is a `question`, answered by the person, their deadline, Stop or the turn's end.
-6. The turn ends `done`, `failed` (with the reason), `stopped` or `interrupted`. The grant is removed and the conversation is `idle` again.
+5. Updates become events: words in whole pieces (live as `delta` frames meanwhile), each tool call once running and once ended (a bound server's call names its server, tool and the start of its answer), plans, notices. A permission the agent asks goes through the profile's policy (AS14–AS16) and, when the person must decide, is a `question`, answered by the person, their deadline, Stop or the turn's end.
+6. The turn ends `done`, `failed` (with the reason), `stopped` or `interrupted`. The grant and the mode file are removed and the conversation is `idle` again.
 
 ## 4. Configuration
 
@@ -52,7 +54,7 @@ The Assistant is where a person talks with an agent: the editor's Assistant, Ask
 | `FLOWBENCH_ASSISTANT_TOKEN_FILE` | Absolute path of the service token the Gateway also reads | required |
 | `FLOWBENCH_ASSISTANT_AGENT` | The ACP agent: `AgentCommand` JSON, as the engine's | required |
 | `FLOWBENCH_ASSISTANT_SERVERS` | Tool servers by name (`ServerDefs` JSON) | `{}` |
-| `FLOWBENCH_ASSISTANT_PROFILES` | Profiles by name: `{description, instructions?, via?, servers, needsRef}` | required |
+| `FLOWBENCH_ASSISTANT_PROFILES` | Profiles by name: `{description, instructions?, via?, servers, needsRef, allow?, gate?, reads?, meta?}`. `allow`: bound servers whose calls need no question. `gate: {server, reads}`: that server's tools other than `reads` need edit mode. `reads: {folders, ask}`: folders read without asking, and whether to ask for others (else refuse). `meta`: JSON merged over the agent's `meta` for this profile's sessions | required |
 | `FLOWBENCH_ASSISTANT_MAX_TURNS` | Turns at once across the service (AA2) | `8` |
 | `FLOWBENCH_ASSISTANT_TURN_DEADLINE_MS` | A turn's deadline (AA3) | 1 h |
 | `FLOWBENCH_ASSISTANT_QUESTION_DEADLINE_MS` | A question's deadline (AA4) | 30 min |
@@ -65,9 +67,11 @@ Configuration checks, at start (exit 78, by variable, never by value):
 | ASC1 | A profile names only tool servers that exist. | `packages/assistant/test/config.test.ts` › refuses a profile that binds a server it does not have | — |
 | ASC2 | Instructions given `via: meta` need `{instructions}` in the agent's `meta`. | `packages/assistant/test/config.test.ts` › meta has no {instructions}, and takes them when it has | — |
 | ASC3 | `{instructions}` is refused in the agent's command, arguments and environment. | `packages/assistant/test/config.test.ts` › meta (AS-C3) | — |
-| ASC4 | A tool server's `{param:x}` is one of `ref`, `person`, `conversation`, `grantFile`. | `packages/assistant/test/config.test.ts` › refuses a tool server param no turn fills, and takes the four it does (AS-C4) | — |
+| ASC4 | A tool server's `{param:x}` is one of `ref`, `person`, `conversation`, `grantFile`, `modeFile`. | `packages/assistant/test/config.test.ts` › refuses a tool server param no turn fills, and takes the four it does (AS-C4) | — |
+| ASC5 | `allow` and `gate` name only servers the profile binds. | `packages/assistant/test/config.test.ts` › refuses allowing or gating a server the profile does not bind (AS-C5) | — |
+| ASC6 | A gated server's configuration names `{param:modeFile}`, so it can learn the turn's mode; read folders are absolute. | `packages/assistant/test/config.test.ts` › refuses gating a server that cannot learn the turn's mode (AS-C6) | — |
 
-(In code comments these are AS-C1 to AS-C4.)
+(In code comments these are AS-C1 to AS-C6.)
 
 ## 5. Rules
 
@@ -85,6 +89,9 @@ Configuration checks, at start (exit 78, by variable, never by value):
 | AS10 | Stop ends the running turn as `stopped` (no turn: `conflict`); a turn past its deadline is stopped and fails saying so. | `packages/assistant/test/assistant.test.ts` › Stop ends the turn as stopped; `packages/assistant/test/assistant.test.ts` › a turn past its deadline is stopped and fails saying so | — |
 | AS11 | A restart ends the turns a stopped process left running as `interrupted`, closing their questions; shutdown does the same to running turns and refuses new ones. | `packages/assistant/test/assistant.test.ts` › a restart ends the turns a stopped process left running, closing their questions; `packages/assistant/test/assistant.test.ts` › shutdown stops every turn, each ending interrupted, and refuses new ones | — |
 | AS12 | The stream replays every stored event after the client's last id, then each new one, with no gap and no repeat; at most `streamsPerConversation` streams; a client too far behind is cut and resumes. | `packages/assistant/test/stream.test.ts` › replays the log page by page, then sends each new event once; `packages/assistant/test/stream.test.ts` › cuts off a client too far behind; `packages/assistant/test/http.test.ts` › conversation, and bounds streams per conversation | — |
+| AS14 | A call to a gated server's tool other than its `reads`, in an `ask` turn, asks the person once per turn to open edit mode (`question` of kind `edit-mode`). Open: the turn's mode becomes `edit` (a `mode` event, the mode file rewritten) and the call goes on; anything else refuses it. Calls to an allowed or gated server otherwise need no question. | `packages/assistant/test/permissions.test.ts` › starts an ask turn read-only, asks once to open edit mode; `packages/assistant/test/permissions.test.ts` › keeps the turn read-only when the person says so; `packages/assistant/test/policy.test.ts` › asks to open edit mode for a change while the turn may only read | — |
+| AS15 | With `reads`, a read or search inside the open folders (the profile's, the person's grants, folders allowed once this turn, the conversation's folder, files named in the message; every path resolved through its links) needs no question. Outside them it asks (`question` of kind `read`, naming the folder: once, always, deny) when `ask` is set, else it is refused with a notice. | `packages/assistant/test/permissions.test.ts` › reads in the open folders run; `packages/assistant/test/permissions.test.ts` › refuses a read outside the open folders; `packages/assistant/test/policy.test.ts` › reads inside the open folders and named files run; `packages/assistant/test/files.test.ts` › resolves a path through its links | — |
+| AS16 | "Always" keeps the folder for the person (`read_grants`, at most 1000, then for the turn only with a notice), listed and forgotten at `/v1/read-grants`; "once" lasts the turn. Any other permission is the agent's own question (kind `permission`). | `packages/assistant/test/permissions.test.ts` › once or always for its folder; `packages/assistant/test/permissions.test.ts` › keeps always for the turn only; `packages/assistant/test/policy.test.ts` › finds the agent's own allow and reject options; `packages/assistant/test/http.test.ts` › lists and forgets the folders a person let the Assistant read | — |
 | AS13 | Deleting forgets the conversation, its events and its files, and ends its streams; not while a turn runs. | `packages/assistant/test/assistant.test.ts` › forgets the conversation, its log and its files, and ends its streams | — |
 
 ## 6. Through the Gateway
@@ -94,8 +101,9 @@ The Gateway (`packages/gateway/src/assistant.ts`) serves `/v1/assistant/...` to 
 | # | Rule | Tests | Why not tested |
 |---|---|---|---|
 | GWA1 | The person is the one the Gateway signed in, never one the client names; the request goes on with the service token, the contract and the client's idempotency key. | `packages/gateway/test/assistant.test.ts` › acts as the signed-in person: their conversations only, their turns, their stream | — |
-| GWA2 | Every answer is proven against `assistant-api/1.0` before it is passed on; a broken answer, or an Assistant that does not answer, is `unavailable` naming it; a stream is passed through at the client's pace. | `packages/gateway/test/assistant.test.ts` › proves what it passes on, and names what it cannot reach; `packages/gateway/test/assistant-link.test.ts` › refuses answers the contract does not allow, and passes a proven refusal on; `packages/gateway/test/assistant-link.test.ts` › a stream that breaks is reported and ended | — |
+| GWA2 | Every answer is proven against `assistant-api/1.1` before it is passed on; a broken answer, or an Assistant that does not answer, is `unavailable` naming it; a stream is passed through at the client's pace. | `packages/gateway/test/assistant.test.ts` › proves what it passes on, and names what it cannot reach; `packages/gateway/test/assistant-link.test.ts` › refuses answers the contract does not allow, and passes a proven refusal on; `packages/gateway/test/assistant-link.test.ts` › a stream that breaks is reported and ended | — |
 | GWA3 | A 401 from the Assistant is the Gateway's setup (`unavailable`), not the person's fault. A Gateway with no Assistant answers 404 saying so. The Assistant's readiness is one of the Gateway's. | `packages/gateway/test/assistant.test.ts` › fault; `packages/gateway/test/assistant.test.ts` › a Gateway with no Assistant says so | — |
+| GWA5 | `GET` and `DELETE /v1/assistant/read-grants` pass on as the signed-in person; the answer is proven as `ReadGrants`. | `packages/gateway/test/assistant.test.ts` › proves what it passes on, and names what it cannot reach | — |
 | GWA4 | Each new turn carries a grant the Gateway mints for the signed-in person (GW13): one hour, kept only as a digest, reaching only `draft.get` and `draft.save` at `POST /v1/registry`. A grant header the client sends is never passed on. | `packages/gateway/test/assistant.test.ts` › gives each turn a grant of the person | — |
 
 The workflow tools send that grant as their bearer token (`docs/workflow-tools-spec.md` §3), so an agent edits the project's draft as the person and can do nothing else with it.

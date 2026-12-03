@@ -36,7 +36,7 @@ const sse = (frames: string[]): Response =>
   );
 const frame = (e: unknown, type = 'assistant') => `${type === 'assistant' ? `id: ${String((e as { seq: number }).seq)}\n` : ''}event: ${type}\ndata: ${JSON.stringify(e)}\n\n`;
 
-describe('AssistantClient (assistant-api/1.0 through the Gateway)', () => {
+describe('AssistantClient (assistant-api/1.1 through the Gateway)', () => {
   it('names the Gateway contract and its client, sends the key, and proves each answer', async () => {
     const { f, seen } = fake((s) => {
       if (s.url.endsWith('/profiles')) return json(200, { profiles: [{ name: 'run-ask', description: 'Ask' }] });
@@ -70,6 +70,27 @@ describe('AssistantClient (assistant-api/1.0 through the Gateway)', () => {
     expect([seen[10]?.init.method, seen[10]?.init.body]).toEqual(['DELETE', undefined]);
   });
 
+  it('1.1: sends the turn mode, reads the read grants and forgets one with its key', async () => {
+    const { f, seen } = fake((s) => {
+      if (s.url.includes('/turns')) return json(200, { conversation: 'c1', turn: 't1', seq: 1 });
+      if (s.init.method === 'DELETE') return json(200, { folders: ['/b'] });
+      return json(200, { folders: ['/a b', '/b'] });
+    });
+    const c = new AssistantClient({ url: '/door', client: 'web', fetch: f });
+    expect((await c.send('k1', 'c1', { text: 'change it', mode: 'edit', attachments: [{ kind: 'text', name: 'a.md', text: 'x' }] })).ok).toBe(true);
+    expect(bodyOf(seen[0])).toEqual({ text: 'change it', mode: 'edit', attachments: [{ kind: 'text', name: 'a.md', text: 'x' }] });
+    expect(await c.readGrants()).toEqual({ ok: true, value: { folders: ['/a b', '/b'] } });
+    expect([seen[1]?.init.method, seen[1]?.url]).toEqual(['GET', '/door/v1/assistant/read-grants']);
+    expect(await c.forgetReadGrant('k2', '/a b')).toEqual({ ok: true, value: { folders: ['/b'] } });
+    expect([seen[2]?.init.method, seen[2]?.url, header(seen[2], 'idempotency-key'), seen[2]?.init.body]).toEqual(['DELETE', '/door/v1/assistant/read-grants?folder=%2Fa+b', 'k2', undefined]);
+  });
+
+  it('1.1: a read grants answer outside the contract is refused', async () => {
+    const { f } = fake(() => json(200, { folders: 'x' }));
+    const c = new AssistantClient({ url: '/door', client: 'web', fetch: f });
+    expect(await c.readGrants()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('GET /read-grants') as string } });
+  });
+
   it('a refusal is the service error; anything else is unavailable, naming what broke', async () => {
     const answers = [
       json(404, { code: 'not_found', message: 'No such conversation.', retryable: false }),
@@ -84,7 +105,7 @@ describe('AssistantClient (assistant-api/1.0 through the Gateway)', () => {
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'invalid' } });
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('not JSON') as string } });
-    expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('broke assistant-api/1.0') as string } });
+    expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('broke assistant-api/1.1') as string } });
     const down = new AssistantClient({ url: '/door', client: 'web', fetch: () => Promise.reject(new Error('refused')) });
     expect(await down.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('refused') as string } });
   });

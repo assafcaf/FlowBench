@@ -1,8 +1,8 @@
 # ADR-0028: The Gateway names the person to the Assistant, under the service token
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the Assistant piece, 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: one door for people; the Gateway alone says who acts, and a grant reaches only one turn.
 
 ## Context
 

@@ -1,8 +1,8 @@
 # ADR-0030: An agent's workflow tools edit the project's shared draft through the Gateway, as one person
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the workflow-tools piece, 2026-12-02; waits for assaf
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: an agent edits only through the Registry's contract as the person, and a conflict is never merged or overwritten.
 
 ## Context
 

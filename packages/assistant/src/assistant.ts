@@ -17,6 +17,7 @@ import {
   fail,
   ok,
   type QuestionAnswer,
+  type QuestionKind,
   type AnsweredBy,
   type AssistantEvent,
   type AssistantEventPage,
@@ -24,18 +25,22 @@ import {
   type ConversationPageQuery,
   type NewConversation,
   type ProfileView,
+  type ReadGrants,
   type Result,
   type SendMessage,
   type ServiceError,
+  type TurnMode,
   type TurnOutcome,
 } from '@flowbench/contracts';
 import type { ServerDefs } from '@flowbench/agent-acp';
 import { fingerprint } from '@flowbench/service-node';
 import { z } from 'zod';
-import type { Profiles } from './config.js';
+import type { Profile, Profiles } from './config.js';
 import type { Files } from './files.js';
+import { dirname, isAbsolute, join } from 'node:path';
+import { EDIT_OPTIONS, READ_OPTIONS, decide, optionOf, pathsInMessage } from './policy.js';
 import { bindServers } from './servers.js';
-import { StoreFault, type AssistantStore, type ConversationRecord, type NewEvent } from './store.js';
+import { READ_GRANTS_MAX, StoreFault, type AssistantStore, type ConversationRecord, type NewEvent } from './store.js';
 import type { Ask, TurnEnd, TurnRunner, Update } from './turns.js';
 
 /** Where events go once they are stored, and live words. */
@@ -76,6 +81,8 @@ interface Question {
 interface Live {
   conversation: string;
   turn: string;
+  /** What the turn may change (AS15): its message's mode, `edit` once the person opened edit mode. */
+  mode: TurnMode;
   stop: AbortController;
   why: Why | undefined;
   questions: Map<string, Question>;
@@ -104,7 +111,23 @@ export class Assistant {
 
   /** The profiles a client may start a conversation of. */
   profiles(): ProfileView[] {
-    return Object.entries(this.d.profiles).map(([name, p]) => ({ name, description: p.description }));
+    return Object.entries(this.d.profiles).map(([name, p]) => ({
+      name,
+      description: p.description,
+      ...(p.reads !== undefined ? { reads: { folders: p.reads.folders, asks: p.reads.ask } } : {}),
+      ...(p.gate !== undefined ? { modes: true } : {}),
+    }));
+  }
+
+  /** The folders the person told the Assistant it may always read (AS16). */
+  readGrants(person: string): Result<ReadGrants> {
+    return ok({ folders: this.d.store.readGrants(person) });
+  }
+
+  /** Forget one of them; a folder never allowed changes nothing, so no key is needed (AS16). */
+  forgetRead(person: string, folder: string): Result<ReadGrants> {
+    this.d.store.forgetRead(person, folder);
+    return ok({ folders: this.d.store.readGrants(person) });
   }
 
   /** Turns running now. */
@@ -172,6 +195,7 @@ export class Assistant {
         by: person,
         text: message.text,
         attachments: message.attachments.map((a) => ({ name: a.name, kind: a.kind, chars: a.kind === 'text' ? a.text.length : a.data.length })),
+        mode: message.mode,
       };
       const written = this.d.store.append(id, [started], at, { state: 'running', turn, turns: c.value.turns + 1, ...(!c.value.titled && c.value.turns === 0 ? { title: titleOf(message.text) } : {}) });
       const seq = written.at(-1)?.seq ?? c.value.last;
@@ -270,7 +294,7 @@ export class Assistant {
   /* ─────────── a turn ─────────── */
 
   private begin(c: ConversationRecord, turn: string, message: SendMessage, grant: string | undefined): void {
-    const l: Live = { conversation: c.id, turn, stop: new AbortController(), why: undefined, questions: new Map(), done: Promise.resolve() };
+    const l: Live = { conversation: c.id, turn, mode: message.mode, stop: new AbortController(), why: undefined, questions: new Map(), done: Promise.resolve() };
     this.live.set(c.id, l);
     l.done = this.drive(c, l, message, grant)
       .catch((e: unknown) => {
@@ -339,7 +363,21 @@ export class Assistant {
             write([{ type: 'session', ...head(), session: clip(u.session), resumed: u.resumed }], { session: u.session });
             return;
           case 'tool':
-            write([{ type: 'tool', ...head(), call: clip(u.call), title: clip(u.title), status: u.status, ...(u.toolKind !== undefined ? { kind: clip(u.toolKind) } : {}), ...(u.parent !== undefined ? { parent: clip(u.parent) } : {}), ...(u.error !== undefined ? { error: clip(u.error) } : {}) }]);
+            write([
+              {
+                type: 'tool',
+                ...head(),
+                call: clip(u.call),
+                title: clip(u.title),
+                status: u.status,
+                ...(u.toolKind !== undefined ? { kind: clip(u.toolKind) } : {}),
+                ...(u.parent !== undefined ? { parent: clip(u.parent) } : {}),
+                ...(u.error !== undefined ? { error: clip(u.error) } : {}),
+                ...(u.server !== undefined ? { server: clip(u.server) } : {}),
+                ...(u.tool !== undefined ? { tool: clip(u.tool) } : {}),
+                ...(u.result !== undefined ? { result: clip(u.result) } : {}),
+              },
+            ]);
             return;
           case 'plan':
             write([{ type: 'plan', ...head(), entries: u.entries }]);
@@ -355,7 +393,8 @@ export class Assistant {
       }
     };
 
-    const ask = (q: Ask): Promise<string | null> => {
+    /** A question to the person (AS9); resolves with their option, or null. */
+    const question = (q: { title: string; detail?: string; options: ReadonlyArray<{ id: string; label: string; kind?: string }>; kind: QuestionKind; folder?: string }): Promise<string | null> => {
       flush();
       if (l.stop.signal.aborted) return Promise.resolve(null);
       qn += 1;
@@ -383,7 +422,7 @@ export class Assistant {
           close(null, 'deadline');
         });
         try {
-          write([{ type: 'question', ...head(), question, title: clip(q.title), ...(q.detail !== undefined ? { detail: clip(q.detail) } : {}), options }]);
+          write([{ type: 'question', ...head(), question, title: clip(q.title), ...(q.detail !== undefined ? { detail: clip(q.detail) } : {}), options, ...(q.kind !== 'permission' ? { kind: q.kind } : {}), ...(q.folder !== undefined ? { folder: q.folder.slice(0, 4096) } : {}) }]);
         } catch (e) {
           this.d.report(`Could not write question ${question}`, e);
           open = false;
@@ -396,25 +435,81 @@ export class Assistant {
       });
     };
 
+    // set once the turn's profile and folder are known (before the runner starts, so before any ask)
+    let profile: Profile | undefined;
+    let cwd = '';
+    let modeFile: string | undefined;
+    const once: string[] = [];
+    let editAsked: Promise<boolean> | undefined;
+    const named = pathsInMessage(message.text);
+
+    /** The person opens edit mode, once per turn however many calls want it (AS15). */
+    const openEdit = (server: string): Promise<boolean> => {
+      editAsked ??= question({ title: `Let the agent change what ${server} edits?`, detail: 'This turn may only read. Open edit mode to let the agent make its change.', options: EDIT_OPTIONS, kind: 'edit-mode' }).then(async (choice) => {
+        if (choice !== 'open') return false;
+        l.mode = 'edit';
+        if (modeFile !== undefined) await this.d.files.mode(turn, 'edit');
+        write([{ type: 'mode', ...head(), mode: 'edit' }]);
+        return true;
+      });
+      return editAsked;
+    };
+
+    /** The agent asks before it acts: the profile's permissions decide what reaches the person (AS14). */
+    const ask = async (q: Ask): Promise<string | null> => {
+      flush();
+      const p = profile;
+      if (p === undefined || l.stop.signal.aborted) return null;
+      const real = (x: string): Promise<string> => this.d.files.real(isAbsolute(x) ? x : join(cwd, x));
+      const [paths, files, open] = await Promise.all([
+        Promise.all(q.paths.map(real)),
+        Promise.all(named.map(real)),
+        Promise.all([...(p.reads?.folders ?? []), ...this.d.store.readGrants(c.person), ...once, cwd].map(real)),
+      ]);
+      const d = decide(p, q, { mode: l.mode, open, files, paths });
+      switch (d.act) {
+        case 'answer':
+          if (d.notice !== undefined) write([{ type: 'notice', ...head(), text: clip(d.notice) }]);
+          return d.option;
+        case 'ask':
+          return question({ title: q.title, ...(q.detail !== undefined ? { detail: q.detail } : {}), options: q.options, kind: 'permission' });
+        case 'edit-mode':
+          return (await openEdit(q.server ?? 'the tool')) ? optionOf(q, 'allow') : optionOf(q, 'reject');
+        case 'read': {
+          const folder = q.toolKind === 'search' ? d.folder : dirname(d.folder);
+          const choice = await question({ title: `Read ${d.shown}`, detail: d.shown, options: READ_OPTIONS, kind: 'read', folder });
+          if (choice === 'always' && !this.d.store.grantRead(c.person, folder, this.d.now())) {
+            // AA14: the person's list is full: allowed for this turn only, and said so
+            once.push(folder);
+            write([{ type: 'notice', ...head(), text: `${folder} is allowed for this turn only: you already always allow ${String(READ_GRANTS_MAX)} folders. Forget one to keep another.` }]);
+          }
+          if (choice === 'once') once.push(folder);
+          return choice === 'once' || choice === 'always' ? optionOf(q, 'allow') : optionOf(q, 'reject');
+        }
+      }
+    };
+
     let end: { outcome: TurnOutcome; result?: TurnEnd; error?: string };
     let grantFile: string | undefined;
     try {
-      const profile = this.d.profiles[c.profile];
+      profile = this.d.profiles[c.profile];
       // a conversation outlives a change of configuration: a profile that is gone is said plainly
       if (profile === undefined) throw new Error(`This conversation's profile "${c.profile}" is no longer configured on this Assistant.`);
-      const cwd = await this.d.files.folder(id);
+      cwd = await this.d.files.folder(id);
       const prompt = await this.d.files.prompt(id, turn, message);
       const instructions = profile.instructions === undefined ? undefined : { text: await this.d.files.instructions(profile.instructions), via: profile.via };
       if (grant !== undefined) grantFile = await this.d.files.grant(turn, grant);
-      const servers = bindServers(this.d.servers, profile.servers, { person: c.person, conversation: id, ...(c.ref !== undefined ? { ref: c.ref } : {}), ...(grantFile !== undefined ? { grantFile } : {}) });
+      if (profile.gate !== undefined) modeFile = await this.d.files.mode(turn, l.mode);
+      const servers = bindServers(this.d.servers, profile.servers, { person: c.person, conversation: id, ...(c.ref !== undefined ? { ref: c.ref } : {}), ...(grantFile !== undefined ? { grantFile } : {}), ...(modeFile !== undefined ? { modeFile } : {}) });
       if (l.stop.signal.aborted) throw new Error('Stopped.');
-      const result = await this.d.runner({ conversation: id, turn, cwd, prompt, session: c.session, instructions, servers, signal: l.stop.signal, report, ask });
+      const result = await this.d.runner({ conversation: id, turn, cwd, prompt, session: c.session, instructions, servers, ...(profile.meta !== undefined ? { meta: profile.meta } : {}), signal: l.stop.signal, report, ask });
       end = l.why === undefined ? { outcome: 'done', result } : this.aborted(l.why);
     } catch (e) {
       end = l.why === undefined ? { outcome: 'failed', error: e instanceof Error ? e.message : String(e) } : this.aborted(l.why);
     } finally {
       stopDeadline();
       if (grantFile !== undefined) await this.d.files.dropGrant(turn).catch((e: unknown) => { this.d.report(`Could not remove the grant file of turn ${turn}`, e); });
+      if (modeFile !== undefined) await this.d.files.dropMode(turn).catch((e: unknown) => { this.d.report(`Could not remove the mode file of turn ${turn}`, e); });
     }
     if (l.why === 'bound') buf = undefined;
     else flush();

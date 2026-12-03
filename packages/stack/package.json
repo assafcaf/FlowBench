@@ -9,7 +9,8 @@
     ".": "./src/index.ts"
   },
   "files": [
-    "src"
+    "src",
+    "profiles"
   ],
   "scripts": {
     "start": "node --import tsx src/main.ts",

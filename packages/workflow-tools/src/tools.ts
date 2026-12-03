@@ -18,6 +18,9 @@ export const DISK_ONLY: ReadonlySet<string> = new Set(['diff']);
 /** WT6: what an edit tool answers when the server was started read-only. */
 export const READ_ONLY = 'This conversation can only read the workflow: its tools were started read-only, so nothing was changed. Do not retry. Tell the person what you would change.';
 
+/** WT16: what an edit answers while the turn's mode is not `edit`. */
+export const ASK_MODE = 'This turn may only read the workflow: the person has not switched it to edit mode, so nothing was changed. Do not retry. Tell the person what you would change, and that they can switch to edit mode.';
+
 /** WT5: what an edit answers when the draft moved on since it was read. */
 export const DRAFT_MOVED = 'The draft changed since you read it: someone else saved it meanwhile, so your edit was not saved and nothing was overwritten. Run describe again to see the draft as it is now, then make your change again if it still applies.';
 
@@ -38,6 +41,8 @@ export interface ToolLoopOptions {
   drafts: Drafts;
   project: string;
   readOnly: boolean;
+  /** WT16: whether the turn may edit now, asked before each edit (absent: always). */
+  editing?: () => Promise<boolean>;
   /** A fresh idempotency key per save (default: a random UUID). */
   newKey?: () => string;
 }
@@ -80,6 +85,7 @@ export async function runTool(o: ToolLoopOptions, name: string, args: Record<str
   const t = offered.find((x) => x.name === name);
   if (t === undefined) return { ok: false, error: `There is no tool "${name}".`, validNames: offered.map((x) => x.name) };
   if (!t.readOnly && o.readOnly) return { ok: false, error: READ_ONLY };
+  if (!t.readOnly && o.editing !== undefined && !(await o.editing())) return { ok: false, error: ASK_MODE };
   // tools that take no file (the schema, examples, rule help) never need the draft
   const empty = draftStore({});
   if (!('file' in t.input)) return o.tools.call({ cwd: DRAFT_CWD, store: empty.store }, t.name, args);

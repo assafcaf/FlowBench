@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createEditor } from '../../src/store/editor';
 import { createChat } from '../../src/claude/chat';
-import { memoryBackend } from '../../src/claude/saved';
 import { attachmentLabel, htmlToText, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_TEXT, pastedName, readAttachment } from '../../src/claude/attach';
-import type { TurnRequest } from '../../src/claude/client';
+import type { SendMessageInput } from '@flowbench/contracts';
+import { FakeAssistant } from './fake';
 import { exampleDoc } from '../../src/store/persist';
 
 const file = (name: string, body: string | Uint8Array, type = '') => {
@@ -60,20 +60,14 @@ describe('pastedName', () => {
 
 describe('chat with attachments', () => {
   it('sends the files with the message and lists them on it', async () => {
-    const ed = createEditor(exampleDoc());
-    let sent: TurnRequest | undefined;
-    const chat = createChat({
-      editorApi: () => ed,
-      backend: memoryBackend(),
-      runTurn: async (req, on) => {
-        sent = req;
-        on({ type: 'done', ok: true });
-      },
-    });
+    const a = new FakeAssistant();
+    const chat = createChat({ editorApi: () => createEditor(exampleDoc()), assistant: a.port, project: () => 'p1', flush: async () => undefined, showDraft: async () => false });
     await chat.getState().send('Build this', [{ kind: 'text', name: 'flow.html', text: 'Plan, then build' }]);
-    expect(sent!.attachments).toEqual([{ kind: 'text', name: 'flow.html', text: 'Plan, then build' }]);
+    const sent = () => a.calls.filter((c) => c.call === 'send').map((c) => (c.args[2] as SendMessageInput).attachments);
+    expect(sent()[0]).toEqual([{ kind: 'text', name: 'flow.html', text: 'Plan, then build' }]);
     expect(chat.getState().messages[0]).toMatchObject({ role: 'you', text: 'Build this', files: ['flow.html'] });
     await chat.getState().send('No files');
-    expect(sent!.attachments).toBeUndefined();
+    expect(sent()[1]).toEqual([]);
+    expect(chat.getState().messages[2]?.files).toBeUndefined();
   });
 });

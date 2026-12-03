@@ -1,8 +1,8 @@
 # ADR-0031: The web app reaches the Gateway through a door on its own origin, and holds no credential
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
-- **Decided by:** proposed by the web cut-over piece (P5), 2026-12-02; settled by the coordinator under assaf's standing delegation
+- **Decided by:** the independent reviewer, on assaf's standing delegation, 2026-12-03. It meets the core principles: the browser holds no credential and nothing that must last; the door never reads or changes what it carries.
 
 ## Context
 

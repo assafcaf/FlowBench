@@ -1,10 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
+import { DEFAULT_PROFILES, closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
 
 const TMP = mkdtempSync(join(tmpdir(), 'fb-app-'));
 afterAll(() => {
@@ -78,7 +78,11 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
       const as = (path: string, init: RequestInit = {}): Promise<Response> => fetch(`${app.urls.web}/__flowbench/gateway/v1/assistant${path}`, { ...init, headers: { ...web, ...(init.headers as Record<string, string> | undefined) } });
       const profiles = await as('/profiles');
       expect(profiles.status).toBe(200);
-      expect(((await profiles.json()) as { profiles: Array<{ name: string }> }).profiles.map((p) => p.name).sort()).toEqual(['editor', 'run-ask', 'run-review']);
+      const views = ((await profiles.json()) as { profiles: Array<{ name: string; reads?: unknown; modes?: boolean }> }).profiles;
+      expect(views.map((p) => p.name).sort()).toEqual(['editor', 'run-ask', 'run-review']);
+      // the editor reads the repositories without asking and asks for elsewhere; its edits follow the turn's mode
+      expect(views.find((p) => p.name === 'editor')).toMatchObject({ reads: { folders: [SHOP], asks: true }, modes: true });
+      expect(readFileSync(join(TMP, 'one', 'gateway', 'assistant', 'editor.md'), 'utf8')).toContain('# How to author a FlowBench workflow');
       const convo = (await (await as('/conversations', { method: 'POST', headers: { 'idempotency-key': 'k-ask' }, body: JSON.stringify({ profile: 'run-ask', ref: runId }) })).json()) as { id: string };
       expect((await as(`/conversations/${convo.id}/turns`, { method: 'POST', headers: { 'idempotency-key': 'k-turn' }, body: JSON.stringify({ text: 'What is it doing?' }) })).status).toBe(200);
       let ended = false;
@@ -99,8 +103,17 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
     await expect(fetch(`${app.urls.gateway}/livez`)).rejects.toThrow();
     await expect(fetch(app.urls.web)).rejects.toThrow();
     // a second start keeps the engine's token and works again
-    const again = await startApp(envOf('one'), { definitions, report: () => undefined });
+    // with the Gateway's host and the folders the editor reads named
+    const again = await startApp({ ...envOf('one'), FLOWBENCH_GATEWAY_HOST: '127.0.0.1', FLOWBENCH_READ_DIRS: [SHOP, ''].join(delimiter) }, { definitions, report: () => undefined });
+    expect(readFileSync(join(TMP, 'one', 'gateway', 'assistant', 'editor.md'), 'utf8')).toContain(`Files in ${SHOP}, and files`);
     await again.close();
+  });
+
+  it('a run review is told to read only and to leave the workflow to the person; its file is there', () => {
+    const text = readFileSync(DEFAULT_PROFILES['run-review'].instructions, 'utf8');
+    expect(text).toMatch(/Change nothing/);
+    expect(text).toMatch(/do not design changes to it/);
+    expect(text).toMatch(/problem of the platform, not of the\s+workflow/);
   });
 
   it('APP1: refuses an environment it cannot run, naming the variable, and leaves nothing running', async () => {

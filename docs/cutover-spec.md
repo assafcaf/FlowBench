@@ -153,7 +153,7 @@ The Gateway records the importing person as the run's owner and passes the part 
 
 1. Is `import/0` acceptable as a second kind of log in the engine store? The alternative is adding `RunImported` and `ImportedLines` to `EngineEventBody`. Either way, the runtime's "the log starts with RunStarted" rule and the fold must refuse to schedule or resume an imported run.
 2. Which engine route appends a part? The proposal is `POST /v1/runs/import` with the service token, idempotent per key, all or nothing per part. A run counts as present only once `last` is in.
-3. How does an imported run show in `RunSummary`/`MyRun`? Options are a status `imported` or a flag. The run list (W4) must be able to tell it apart without reading its log.
+3. How does an imported run show in `RunSummary`/`MyRun`? Options are a status `imported` or a flag. The run list (WEB4) must be able to tell it apart without reading its log.
 4. Does the ownership table take the importing person as owner? Old runs name no person. Are imports limited to an operator?
 5. Should `GET /v1/runs/<id>/events` serve the imported log as is? The Gateway client today proves every line with `checkEvent`, so it would need `checkImported` for these runs.
 6. Should run files (P4's files route) cover an imported run's old folder, or stay on disk only, as now?

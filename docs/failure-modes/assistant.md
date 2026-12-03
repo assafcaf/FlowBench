@@ -34,6 +34,9 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/assistant` (`do
 | It never ends the turn | Stopped at the turn's deadline (AA3), failing saying so. | `assistant.test.ts` › "a turn past its deadline…" |
 | It floods updates | Stopped at `eventsPerTurn`; its end still fits. | `assistant.test.ts` › "a turn that writes too many events…" |
 | An update it does not know, a call with no id, a late repeat of a call's end | Ignored. | `acp.test.ts` › "ignores a call with no id…"; "…a late repeat of its end ignored" |
+| A call to a gated server's edit tool in a read-only turn | The person is asked once to open edit mode (AS14); "keep" refuses it and every later one that turn. An agent that does not ask meets the tool's refusal (AA15). | `permissions.test.ts` › "keeps the turn read-only when the person says so…"; `workflow-tools/test/tools.test.ts` › "edits only while the turn's mode file says edit…" |
+| A read outside the open folders, or through a link out of them | Every path is resolved through its links first; outside, the person is asked (or it is refused when the profile does not ask) (AS15). | `permissions.test.ts` › "reads in the open folders run…"; `files.test.ts` › "resolves a path through its links…" |
+| A call that names no server the turn bound | The agent's own question to the person (AA13). | `acp.test.ts` › "are named by server and tool…" |
 | A permission no one answers | Closed with no option at its deadline (AA4); the agent is told it was cancelled. | `assistant.test.ts` › "close with no option at their deadline…" |
 | It takes no images / no HTTP tool servers | Told an image was attached / the turn fails naming the server. | `acp.test.ts` › "sends images as images only…"; "refuses an HTTP tool server…" |
 | A plain `Error` thrown on resume | The SDK answers it as "Internal error"; it is treated as a failed resume (AA10). | `acp.test.ts` › "starts a new session, saying why…" |
@@ -43,7 +46,8 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/assistant` (`do
 | Case | What happens | Proven by |
 |---|---|---|
 | A variable missing, misspelt, out of range, bad JSON | Refused by name, never by value; exit 78. | `config.test.ts`; `process.test.ts` › "refuses a bad configuration…" |
-| A profile naming a missing server; bad `{instructions}` or `{param:…}` use | Refused at start (ASC1–ASC4). | `config.test.ts` |
+| A profile naming a missing server; bad `{instructions}` or `{param:…}` use; allowing or gating a server it does not bind, or gating one with no `{param:modeFile}` | Refused at start (ASC1–ASC6). | `config.test.ts` |
+| A person past 1000 always-read folders | "Always" holds for the turn only, and a notice says the list is full (AA14). | `permissions.test.ts` › "keeps always for the turn only…" |
 | Instructions file missing, a folder, or past 256 KiB | The turn fails naming it; the service keeps running. | `files.test.ts` › "reads instructions, and refuses a file too large and a folder" |
 | A file that cannot be removed on delete | Reported; the conversation is forgotten anyway. | `assistant.test.ts` › "reports files it could not remove" |
 

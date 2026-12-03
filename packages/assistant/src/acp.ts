@@ -60,11 +60,56 @@ function errorOf(content: unknown): string | undefined {
   return tail.length > 300 ? `…${tail.slice(-299)}` : tail;
 }
 
+/**
+ * The bound tool server and tool a call belongs to (AA13): `mcp__<server>__<tool>` as Claude Code
+ * names MCP tools (its `_meta` tool name, or the title), or a title `<tool> (<server> MCP Server)`.
+ * Only servers this turn bound are named; an agent that names its calls otherwise gets none.
+ */
+export function serverToolOf(u: Obj, servers: readonly string[]): { server: string; tool: string } | undefined {
+  const meta = u['_meta'];
+  const cc = isObj(meta) ? meta['claudeCode'] : undefined;
+  for (const name of [isObj(cc) ? str(cc['toolName']) : undefined, str(u['title'])]) {
+    if (name === undefined) continue;
+    const m = /^mcp__([A-Za-z0-9_-]+?)__([A-Za-z0-9_.-]+)$/.exec(name) ?? /^([A-Za-z0-9_.-]+) \(([A-Za-z0-9_-]+) MCP Server\)$/i.exec(name);
+    if (m === null) continue;
+    const [server, tool] = name.startsWith('mcp__') ? [m[1], m[2]] : [m[2], m[1]];
+    if (server !== undefined && tool !== undefined && servers.includes(server)) return { server, tool };
+  }
+  return undefined;
+}
+
+/** The files or folders a call names: its locations and its path arguments. */
+export function pathsOf(u: Obj): string[] {
+  const out: string[] = [];
+  const locations = u['locations'];
+  if (Array.isArray(locations)) for (const l of locations) if (isObj(l) && typeof l['path'] === 'string') out.push(l['path']);
+  const raw = u['rawInput'];
+  if (isObj(raw)) for (const k of ['file_path', 'path', 'absolute_path', 'dir_path', 'notebook_path']) if (typeof raw[k] === 'string') out.push(raw[k]);
+  return [...new Set(out)].slice(0, 50);
+}
+
+/** What a call answered, as text: its content's text (else its raw output), the start kept, at most 2000 characters. */
+export function resultOf(u: Obj): string | undefined {
+  const parts: string[] = [];
+  const content = u['content'];
+  if (Array.isArray(content)) for (const b of content) if (isObj(b) && b['type'] === 'content') parts.push(textOf(b['content']));
+  let t = parts.join('\n').trim();
+  if (t === '') {
+    const raw = u['rawOutput'];
+    t = typeof raw === 'string' ? raw.trim() : raw === undefined || raw === null ? '' : JSON.stringify(raw);
+  }
+  if (t === '') return undefined;
+  return t.length > 2000 ? `${t.slice(0, 1999)}…` : t;
+}
+
 const PLAN_STATE: Record<string, 'pending' | 'running' | 'done'> = { pending: 'pending', in_progress: 'running', completed: 'done' };
 
 /** Session updates as `Update`s: text as it streams, each tool call once when it starts and once when it ends. */
 export class Translator {
-  private readonly calls = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; started: boolean; ended: boolean }>();
+  private readonly calls = new Map<string, { title?: string; kind?: string; detail?: string; tool?: string; mine?: { server: string; tool: string }; started: boolean; ended: boolean }>();
+
+  /** `servers`: the tool servers this turn bound; their calls are named, and their answers kept. */
+  constructor(private readonly servers: readonly string[] = []) {}
 
   take(update: unknown): Update[] {
     if (!isObj(update)) return [];
@@ -103,8 +148,9 @@ export class Translator {
     const cc = isObj(meta) ? meta['claudeCode'] : undefined;
     const tool = isObj(cc) ? str(cc['toolName']) : undefined;
     if (tool !== undefined) c.tool = tool;
+    if (c.mine === undefined) { const m = serverToolOf(u, this.servers); if (m !== undefined) c.mine = m; }
     const out: Update[] = [];
-    const base = { call: id, ...(c.kind !== undefined ? { toolKind: c.kind } : {}), ...p };
+    const base = { call: id, ...(c.kind !== undefined ? { toolKind: c.kind } : {}), ...(c.mine !== undefined ? c.mine : {}), ...p };
     if (!c.started) {
       c.started = true;
       out.push({ kind: 'tool', ...base, title: callName(c).slice(0, 2000), status: 'running' });
@@ -114,7 +160,9 @@ export class Translator {
     // one end per call: a late repeat of its end is not a second line
     c.ended = true;
     const error = status === 'failed' ? (errorOf(u['content']) ?? 'failed') : undefined;
-    out.push({ kind: 'tool', ...base, title: callName(c).slice(0, 2000), status, ...(error !== undefined ? { error } : {}) });
+    // a bound server's answer is kept: its client reads what the tool did (AS15)
+    const result = c.mine !== undefined ? resultOf(u) : undefined;
+    out.push({ kind: 'tool', ...base, title: callName(c).slice(0, 2000), status, ...(error !== undefined ? { error } : {}), ...(result !== undefined ? { result } : {}) });
     return out;
   }
 }
@@ -138,6 +186,22 @@ export function contentOf(prompt: readonly PromptBlock[], images: boolean): Cont
   });
 }
 
+/** The agent's `_meta` with the profile's merged over it: objects key by key, anything else the profile's. */
+export function merge(base: Record<string, Json> | undefined, over: Record<string, Json> | undefined): Record<string, Json> | undefined {
+  if (over === undefined) return base;
+  if (base === undefined) return over;
+  return mergeObj(base, over);
+}
+function mergeObj(base: Record<string, Json>, over: Record<string, Json>): Record<string, Json> {
+  const out: Record<string, Json> = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    const b = out[k];
+    out[k] = isJsonObj(b) && isJsonObj(v) ? mergeObj(b, v) : v;
+  }
+  return out;
+}
+const isJsonObj = (v: Json | undefined): v is { [k: string]: Json } => typeof v === 'object' && v !== null && !Array.isArray(v);
+
 export function acpTurns(o: AcpTurnOptions): TurnRunner {
   const connect = o.connect ?? spawnAgent;
   return (c) => turn(o, connect, c);
@@ -145,7 +209,8 @@ export function acpTurns(o: AcpTurnOptions): TurnRunner {
 
 async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<TurnEnd> {
   const vars: Vars = { cwd: c.cwd, instructions: c.instructions?.via === 'meta' ? c.instructions.text : '' };
-  const words = new Translator();
+  const bound = c.servers.map((x) => x.name);
+  const words = new Translator(bound);
   let sessionId: string | undefined;
   let replaying = false;
 
@@ -157,10 +222,15 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
     .onRequest(methods.client.session.requestPermission, async ({ params }) => {
       const call = params.toolCall;
       const detail = detailOf(call.rawInput);
+      const raw: Obj = { ...call };
+      const mine = serverToolOf(raw, bound);
       const choice = await c.ask({
         title: (call.title ?? 'A tool').slice(0, 2000),
         ...(detail !== undefined ? { detail: detail.slice(0, 2000) } : {}),
         options: params.options.slice(0, 20).map((op) => ({ id: op.optionId, label: op.name.slice(0, 2000) || op.optionId, kind: op.kind })),
+        ...(typeof call.kind === 'string' ? { toolKind: call.kind } : {}),
+        paths: pathsOf(raw),
+        ...(mine !== undefined ? mine : {}),
       });
       return choice !== null && params.options.some((op) => op.optionId === choice) ? { outcome: { outcome: 'selected' as const, optionId: choice } } : { outcome: { outcome: 'cancelled' as const } };
     });
@@ -187,7 +257,8 @@ async function turn(o: AcpTurnOptions, connect: Connect, c: TurnCall): Promise<T
     if (isStopped()) throw new Error('Stopped.');
     const init = await race(conn.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-assistant', version: '0.1.0' } }));
     const caps = init.agentCapabilities ?? {};
-    const meta = o.agent.meta === undefined ? undefined : Object.fromEntries(Object.entries(o.agent.meta).map(([k, v]) => [k, fillJson(v, vars)]));
+    const merged = merge(o.agent.meta, c.meta);
+    const meta = merged === undefined ? undefined : Object.fromEntries(Object.entries(merged).map(([k, v]) => [k, fillJson(v, vars)]));
     const base: NewSessionRequest = { cwd: c.cwd, mcpServers: mcpServers(c.servers, init), ...(meta !== undefined ? { _meta: meta } : {}) };
 
     let options: unknown;

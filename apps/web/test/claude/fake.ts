@@ -3,9 +3,11 @@
  * that follows it (stored events and live deltas) until aborted, and every call recorded. `onSend`
  * and `onAnswer` script what the agent does.
  */
-import { ok, type AssistantEvent, type Conversation, type ProfileView, type QuestionAnswer, type Result, type SendMessageInput } from '@flowbench/contracts';
+import { ok, type AgentCheck, type AssistantEvent, type AssistantSettings, type Conversation, type ProfileView, type QuestionAnswer, type Result, type SendMessageInput } from '@flowbench/contracts';
 import type { AssistantItem } from '@flowbench/gateway-client';
 import type { AssistantPort } from '../../src/claude/client';
+import type { SettingsPort } from '../../src/claude/settings';
+import type { FindPort } from '../../src/find/ask';
 
 export const AT = '2026-12-03T10:00:00.000Z';
 
@@ -23,6 +25,9 @@ export class FakeAssistant {
   readonly logs = new Map<string, Log>();
   profileList: ProfileView[] = [{ name: 'editor', description: 'The editor', reads: { folders: ['/work'], asks: true }, modes: true }];
   grants = ['/home/me/notes', '/home/me/specs'];
+  /** What the agent check answers (assistant-api/1.3), and the person's settings. */
+  check: AgentCheck = { ok: true, name: 'Claude Code', version: '0.9.0', models: { current: 'default', options: [{ value: 'default', name: 'Default' }, { value: 'fast', name: 'Fast', description: 'Quicker' }] }, signIn: ['Subscription'], checkedAt: AT };
+  settings: AssistantSettings = { model: null };
   /** What the agent does with a message (the turn has started). */
   onSend: (turn: string, m: SendMessageInput, conv: string) => void = (turn, _m, conv) => this.push(conv, turn, { type: 'turn.ended', outcome: 'done' });
   onAnswer: (a: QuestionAnswer, conv: string) => void = () => undefined;
@@ -65,7 +70,21 @@ export class FakeAssistant {
     return { ok: false, error: { code: 'unavailable', message: why, retryable: false } };
   }
 
-  readonly port: AssistantPort = {
+  readonly port: AssistantPort & SettingsPort & FindPort = {
+    agent: async () => this.no('agent') ?? ok(this.check),
+    settings: async () => this.no('settings') ?? ok(this.settings),
+    saveSettings: async (key, st) => {
+      this.calls.push({ call: 'saveSettings', args: [key, st] });
+      const refused = this.no<never>('saveSettings');
+      if (refused) return refused;
+      this.settings = st;
+      return ok(st);
+    },
+    remove: async (key, id) => {
+      this.calls.push({ call: 'remove', args: [key, id] });
+      this.logs.delete(id);
+      return ok({ conversation: id });
+    },
     profiles: async () => this.no('profiles') ?? ok({ profiles: this.profileList }),
     readGrants: async () => this.no('readGrants') ?? ok({ folders: this.grants }),
     forgetReadGrant: async (key, folder) => {

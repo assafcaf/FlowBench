@@ -11,6 +11,7 @@
  */
 import {
   ASSISTANT_LIMITS,
+  AssistantSettings,
   Conversation,
   ServiceErrorSchema,
   TurnAnswer,
@@ -18,6 +19,7 @@ import {
   ok,
   type QuestionAnswer,
   type QuestionKind,
+  type AgentCheck,
   type AnsweredBy,
   type AssistantEvent,
   type AssistantEventPage,
@@ -41,7 +43,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { EDIT_OPTIONS, READ_OPTIONS, decide, optionOf, pathsInMessage } from './policy.js';
 import { bindServers } from './servers.js';
 import { READ_GRANTS_MAX, StoreFault, type AssistantStore, type ConversationRecord, type NewEvent } from './store.js';
-import type { Ask, TurnEnd, TurnRunner, Update } from './turns.js';
+import type { AgentChecker, Ask, TurnEnd, TurnRunner, Update } from './turns.js';
 
 /** Where events go once they are stored, and live words. */
 export interface Publisher {
@@ -54,6 +56,8 @@ export interface AssistantDeps {
   store: AssistantStore;
   hub: Publisher;
   runner: TurnRunner;
+  /** Starts the configured agent and reads what it offers (AS18). */
+  check: AgentChecker;
   files: Files;
   profiles: Profiles;
   servers: ServerDefs;
@@ -106,6 +110,7 @@ function dropUndefined(e: z.infer<typeof ServiceErrorSchema>): ServiceError {
 export class Assistant {
   private readonly live = new Map<string, Live>();
   private closing = false;
+  private checking: Promise<Result<AgentCheck>> | undefined;
 
   constructor(private readonly d: AssistantDeps) {}
 
@@ -128,6 +133,33 @@ export class Assistant {
   forgetRead(person: string, folder: string): Result<ReadGrants> {
     this.d.store.forgetRead(person, folder);
     return ok({ folders: this.d.store.readGrants(person) });
+  }
+
+  /**
+   * The configured agent, checked now (AS18). Checks asked while one runs share it, so many people
+   * pressing Check start one agent process.
+   */
+  agent(): Promise<Result<AgentCheck>> {
+    this.checking ??= this.d
+      .check()
+      .then((found): Result<AgentCheck> => ok({ ...found, checkedAt: iso(this.d.now()) }))
+      .finally(() => {
+        this.checking = undefined;
+      });
+    return this.checking;
+  }
+
+  /** What the person chose for their own conversations (AS17). */
+  settings(person: string): Result<AssistantSettings> {
+    return ok(this.d.store.settings(person));
+  }
+
+  /** Keep the person's choice; it applies from their next turn. */
+  saveSettings(person: string, key: string, body: AssistantSettings): Result<AssistantSettings> {
+    return this.once(person, key, { settings: body }, AssistantSettings, () => {
+      this.d.store.saveSettings(person, body.model, this.d.now());
+      return { r: ok(this.d.store.settings(person)) };
+    });
   }
 
   /** Turns running now. */
@@ -502,7 +534,8 @@ export class Assistant {
       if (profile.gate !== undefined) modeFile = await this.d.files.mode(turn, l.mode);
       const servers = bindServers(this.d.servers, profile.servers, { person: c.person, conversation: id, ...(c.ref !== undefined ? { ref: c.ref } : {}), ...(grantFile !== undefined ? { grantFile } : {}), ...(modeFile !== undefined ? { modeFile } : {}) });
       if (l.stop.signal.aborted) throw new Error('Stopped.');
-      const result = await this.d.runner({ conversation: id, turn, cwd, prompt, session: c.session, instructions, servers, ...(profile.meta !== undefined ? { meta: profile.meta } : {}), signal: l.stop.signal, report, ask });
+      const model = this.d.store.settings(c.person).model;
+      const result = await this.d.runner({ conversation: id, turn, cwd, prompt, session: c.session, instructions, servers, ...(profile.meta !== undefined ? { meta: profile.meta } : {}), ...(model !== null ? { model } : {}), signal: l.stop.signal, report, ask });
       end = l.why === undefined ? { outcome: 'done', result } : this.aborted(l.why);
     } catch (e) {
       end = l.why === undefined ? { outcome: 'failed', error: e instanceof Error ? e.message : String(e) } : this.aborted(l.why);

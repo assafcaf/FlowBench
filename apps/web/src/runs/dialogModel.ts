@@ -11,7 +11,7 @@ import type { LaunchPlan, LaunchStage, LaunchStep, RunFolder, StageState } from 
 
 /** Why Run cannot run now, in words (undefined: it can). Checked in this order. */
 export function runBlocker(o: { offline?: boolean; version?: { n: number; doc: WorkflowFile }; workflow: Slug }): string | undefined {
-  if (o.offline) return 'Runs need the local app (npm run dev)';
+  if (o.offline) return 'The runs service does not answer. Check that FlowBench is running';
   if (!o.version || !wfOf(o.version.doc, o.workflow)) return 'Save a version to run it';
   if (!isStarted(o.version.doc, o.workflow)) return 'Add a Trigger to run it';
   if (hasErrors(validate(o.version.doc))) return `v${o.version.n} has errors. Fix them and save a version`;

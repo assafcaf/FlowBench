@@ -2,15 +2,11 @@
  * The HTTP side of the agent panel, as a connect-style middleware (Vite's dev server, or any
  * node http server):
  *
- *   GET  /__flowbench/claude/status   → {ok, version, readDirs, agent, model}
- *   GET  /__flowbench/claude/agents   → {agents: AgentStatus[], config}
- *   GET  /__flowbench/claude/config   → PanelConfig;  PUT body PanelConfig → saved
- *   POST /__flowbench/claude/agents/test  body {agent}  → start it, open a session, list models
  *   GET/POST /__flowbench/claude/runs…  repositories and the Run dialog's launch (runs/routes.ts)
- *   POST     /__flowbench/claude/find     the agent's rerank of a workflow search (find.ts)
  *
- * The editor's Assistant is the Assistant service, through the Gateway (docs/assistant-spec.md):
- * its turns, questions, saved conversations and read grants are no longer served here. Only
+ * Everything else the page once asked here is a service's, through the Gateway: the editor's
+ * Assistant, its settings (the agent, its check, each person's model) and Find's rerank are the
+ * Assistant service's (docs/assistant-spec.md, assistant-api/1.3). Only
  * requests from this machine are served: the server spends the person's agent usage, so it must
  * never answer the network. The one exception is the Run dialog's routes passed on by the Gateway
  * (ADR-0033): a request that carries a launch grant signed with this server's launch key, made for
@@ -21,17 +17,17 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { LAUNCH_GRANT_HEADER, LAUNCH_ROUTES } from '@flowbench/contracts';
 import { checkLaunchGrant } from '@flowbench/service-node';
-import { probeAgent } from './acp.js';
-import { agentOf, agentStatus } from './agents.js';
+import { agentOf } from './agents.js';
 import { configStore, type ConfigStore } from './config.js';
 import { readDirsFrom } from './paths.js';
 import { createLauncher, type EngineReader, type EngineStart, type Launcher } from './runs/launch.js';
 import { createRunManager, type RunManager } from './runs/manager.js';
 import { createRepos, type Repos } from './runs/repos.js';
 import { runsRoute } from './runs/routes.js';
-import { agentAsk, findRoute, type Ask } from './find.js';
 
 export const BASE = '/__flowbench/claude';
+/** How to add a repository on a machine started with `npm run app` or the dev server (the Run dialog says it when it cannot add one itself). */
+export const ADD_REPO_HOW = 'Add a repository by starting FlowBench with FLOWBENCH_READ_DIRS including its folder.';
 export const STUDIO_VERSION = '0.2.0';
 const MAX_BODY = 64 * 1024 * 1024;
 const REPO_DIR = fileURLToPath(new URL('../../../', import.meta.url));
@@ -44,8 +40,6 @@ export interface HandlerOptions {
   readDirs?: string[];
   /** Agent settings; default `.flowbench/config.json` under FLOWBENCH_STUDIO_DIR, else the repository. */
   config?: ConfigStore;
-  /** For tests: replaces probeAgent. */
-  probe?: typeof probeAgent;
   /** The folders runs start in and the launch's preflight; default FLOWBENCH_READ_DIRS, fb.sh through bash. */
   runs?: RunManager;
   /** "Run this workflow" (design-2 §1.3); default one over `runs`. */
@@ -56,8 +50,8 @@ export interface HandlerOptions {
   engine?: EngineReader;
   /** Add a repo from the Run dialog; default the computer's folder picker and config.json. */
   repos?: Repos;
-  /** For tests: replaces the agent turn of a search rerank. */
-  ask?: Ask;
+  /** How a person adds a repository where the page cannot (through the Gateway); default FLOWBENCH_ADD_REPO_HOW, else `ADD_REPO_HOW`. */
+  addHow?: string;
   /** ADR-0033: take the Run dialog's routes from the Gateway, with a launch grant. Unset: only this machine is served. */
   grants?: LaunchGrants;
 }
@@ -119,7 +113,6 @@ function json(res: ServerResponse, code: number, v: unknown): void {
 }
 
 export function claudeMiddleware(opts: HandlerOptions = {}) {
-  const probe = opts.probe ?? probeAgent;
   const readDirs = opts.readDirs ?? readDirsFrom(process.env.FLOWBENCH_READ_DIRS);
   // FLOWBENCH_STUDIO_DIR: where the settings live when the checkout is not writable (a container keeps them on its data volume)
   const config = opts.config ?? configStore(process.env.FLOWBENCH_STUDIO_DIR ?? REPO_DIR);
@@ -137,12 +130,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
     });
   const launcher = opts.launcher ?? createLauncher(runs, { ...(opts.start ? { start: opts.start } : {}), ...(opts.engine ? { engine: opts.engine } : {}) });
   const repos = opts.repos ?? createRepos(runs);
-  const who = () => {
-    const c = config.load();
-    const model = c.models[c.agent];
-    return { agent: agentOf(c.agent)!, ...(model ? { model } : {}) };
-  };
-  const ask = opts.ask ?? agentAsk(who);
+  const addHow = opts.addHow ?? process.env.FLOWBENCH_ADD_REPO_HOW ?? ADD_REPO_HOW;
 
   return async (req: IncomingMessage, res: ServerResponse, next: Next): Promise<void> => {
     const url = (req.url ?? '').split('?')[0]!;
@@ -159,38 +147,11 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       }
       if (problem !== undefined) return json(res, 403, { ok: false, error: problem });
       // only the Run dialog's routes get here (grantProblem)
-      await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos, { remote: true });
+      await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos, { remote: true, addHow });
       return;
     }
 
-    if (url === `${BASE}/status` && req.method === 'GET') {
-      const c = config.load();
-      return json(res, 200, { ok: true, version: STUDIO_VERSION, readDirs, agent: c.agent, agentName: agentOf(c.agent)?.name, model: c.models[c.agent] ?? null });
-    }
-    if (url === `${BASE}/agents` && req.method === 'GET') return json(res, 200, { ok: true, agents: agentStatus(), config: config.load() });
-    if (url === `${BASE}/config`) {
-      if (req.method === 'GET') return json(res, 200, { ok: true, config: config.load() });
-      if (req.method === 'PUT') {
-        try {
-          return json(res, 200, { ok: true, config: config.save(JSON.parse(await readBody(req))) });
-        } catch (e) {
-          return json(res, 400, { ok: false, error: (e as Error).message });
-        }
-      }
-    }
-    if (url === `${BASE}/agents/test` && req.method === 'POST') {
-      let id = '';
-      try {
-        id = String((JSON.parse(await readBody(req)) as { agent?: unknown }).agent ?? '');
-      } catch {
-        /* falls through to unknown agent */
-      }
-      const agent = agentOf(id);
-      if (!agent) return json(res, 400, { ok: false, error: `Unknown agent "${id}".` });
-      return json(res, 200, await probe(agent, readDirs[0] ?? REPO_DIR));
-    }
-    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos)) return;
-    if (await findRoute(BASE, url, req, res, () => readBody(req), { ask, agentName: () => who().agent.name })) return;
+    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos, { addHow })) return;
     return json(res, 404, { ok: false, error: 'Not found.' });
   };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Story, TEXT_LIMIT, callName, detailOf, fillJson, fillParams, fillVars, modelOf, textOf, tokensOf } from '../src/index.js';
+import { Story, TEXT_LIMIT, callName, detailOf, fillJson, fillParams, fillVars, modelChoices, modelOf, textOf, tokensOf } from '../src/index.js';
 
 const said = (text: string, nested = false) => ({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text }, ...(nested ? { _meta: { claudeCode: { parentToolUseId: 'p' } } } : {}) });
 const thought = (text: string, nested = false) => ({ sessionUpdate: 'agent_thought_chunk', content: { type: 'text', text }, ...(nested ? { _meta: { claudeCode: { parentToolUseId: 'p' } } } : {}) });
@@ -84,6 +84,35 @@ describe('what a turn ends with', () => {
     expect(modelOf([{ category: 'mode', currentValue: 'x' }, { category: 'model', currentValue: 'big' }])).toBe('big');
     expect(modelOf([{ category: 'model', currentValue: '' }, 'x'])).toBeUndefined();
     expect(modelOf(undefined)).toBeUndefined();
+  });
+
+  it('lists the models an agent offers, groups flattened, names falling back to the value', () => {
+    const offered = [
+      { category: 'mode', type: 'select', id: 'mode', currentValue: 'ask', options: [] },
+      {
+        category: 'model',
+        type: 'select',
+        id: 'model',
+        currentValue: 'big',
+        options: [
+          { value: 'big', name: 'Big', description: 'The careful one' },
+          { group: 'fast', name: 'Fast', options: [{ value: 'small', name: '' }, { value: '' }, 'x'] },
+          { value: 'mid', name: 'Mid', description: '' },
+        ],
+      },
+    ];
+    expect(modelChoices(offered)).toEqual({
+      id: 'model',
+      current: 'big',
+      options: [
+        { value: 'big', name: 'Big', description: 'The careful one' },
+        { value: 'small', name: 'small' },
+        { value: 'mid', name: 'Mid' },
+      ],
+    });
+    expect(modelChoices([{ category: 'model', type: 'boolean', id: 'm', currentValue: 'a', options: [] }])).toBeUndefined();
+    expect(modelChoices([{ category: 'model', type: 'select', id: 'm', currentValue: 'a' }])).toBeUndefined();
+    expect(modelChoices('nope')).toBeUndefined();
   });
 });
 

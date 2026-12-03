@@ -36,7 +36,7 @@ const sse = (frames: string[]): Response =>
   );
 const frame = (e: unknown, type = 'assistant') => `${type === 'assistant' ? `id: ${String((e as { seq: number }).seq)}\n` : ''}event: ${type}\ndata: ${JSON.stringify(e)}\n\n`;
 
-describe('AssistantClient (assistant-api/1.2 through the Gateway)', () => {
+describe('AssistantClient (assistant-api/1.3 through the Gateway)', () => {
   it('names the Gateway contract and its client, sends the key, and proves each answer', async () => {
     const { f, seen } = fake((s) => {
       if (s.url.endsWith('/profiles')) return json(200, { profiles: [{ name: 'run-ask', description: 'Ask' }] });
@@ -85,6 +85,16 @@ describe('AssistantClient (assistant-api/1.2 through the Gateway)', () => {
     expect([seen[2]?.init.method, seen[2]?.url, header(seen[2], 'idempotency-key'), seen[2]?.init.body]).toEqual(['DELETE', '/door/v1/assistant/read-grants?folder=%2Fa+b', 'k2', undefined]);
   });
 
+  it('1.3: checks the agent, reads the settings and saves them with their key', async () => {
+    const { f, seen } = fake((s) => (s.url.endsWith('/agent') ? json(200, { ok: false, error: 'not signed in', checkedAt: '2026-12-03T10:00:00.000Z' }) : json(200, { model: 'fast' })));
+    const c = new AssistantClient({ url: '/door', client: 'web', fetch: f });
+    expect(await c.agent()).toEqual({ ok: true, value: { ok: false, error: 'not signed in', checkedAt: '2026-12-03T10:00:00.000Z' } });
+    expect([seen[0]?.init.method, seen[0]?.url]).toEqual(['GET', '/door/v1/assistant/agent']);
+    expect(await c.settings()).toEqual({ ok: true, value: { model: 'fast' } });
+    expect(await c.saveSettings('k1', { model: 'fast' })).toEqual({ ok: true, value: { model: 'fast' } });
+    expect([seen[2]?.init.method, seen[2]?.url, header(seen[2], 'idempotency-key'), bodyOf(seen[2])]).toEqual(['PUT', '/door/v1/assistant/settings', 'k1', { model: 'fast' }]);
+  });
+
   it('1.1: a read grants answer outside the contract is refused', async () => {
     const { f } = fake(() => json(200, { folders: 'x' }));
     const c = new AssistantClient({ url: '/door', client: 'web', fetch: f });
@@ -105,7 +115,7 @@ describe('AssistantClient (assistant-api/1.2 through the Gateway)', () => {
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable' } });
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'invalid' } });
     expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('not JSON') as string } });
-    expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('broke assistant-api/1.2') as string } });
+    expect(await c.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('broke assistant-api/1.3') as string } });
     const down = new AssistantClient({ url: '/door', client: 'web', fetch: () => Promise.reject(new Error('refused')) });
     expect(await down.profiles()).toMatchObject({ ok: false, error: { code: 'unavailable', message: expect.stringContaining('refused') as string } });
   });

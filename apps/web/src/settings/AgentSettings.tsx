@@ -1,102 +1,73 @@
 /**
- * Assistant settings (#/settings): which coding agent the Assistant runs and with which model.
- * Coding agents are the ones FlowBench can drive over ACP; each shows whether it is installed here, how it signs in
- * (its own subscription login, or an API key already in the environment), and its models, read
- * from the agent itself by "Test". FlowBench never asks for or stores keys.
+ * Assistant settings (#/settings): the agent the Assistant service runs, checked on demand, the
+ * model you want it to use, and the folders it reads without asking. All of it is the Assistant
+ * service's, through the Gateway (assistant-api/1.3), so the page works wherever FlowBench runs:
+ * one machine, containers or a server. Which agent runs is the service's configuration
+ * (FLOWBENCH_ASSISTANT_AGENT); the model is each person's own. FlowBench never asks for or stores keys.
  */
 import { useEffect, useState } from 'react';
+import type { AgentCheck } from '@flowbench/contracts';
 import { Badge } from '../ui/Chip';
 import { Button } from '../ui/controls';
 import { Icon } from '../ui/Icon';
 import { chatStore } from '../claude/chat';
 import { assistantStatus, forgetReadDir } from '../claude/client';
-import { cacheModels, cachedModels, loadAgents, saveConfig, testAgent, type AgentId, type AgentStatus, type ModelChoice, type PanelConfig, type TestResult } from '../claude/agents';
+import { checkAgent, modelRows, readSettings, saveSettings } from '../claude/settings';
+import { errorText } from '../server/http';
 
-type Load = { state: 'loading' } | { state: 'off' } | { state: 'ready'; agents: AgentStatus[]; saved: PanelConfig };
+type Check = { state: 'checking' } | { state: 'done'; check: AgentCheck } | { state: 'unreachable'; error: string };
+type Saved = { state: 'loading' } | { state: 'ready'; model: string | null } | { state: 'unreachable'; error: string };
 
-function AgentCard({
-  a,
-  chosen,
-  model,
-  models,
-  test,
-  testing,
-  onChoose,
-  onModel,
-  onTest,
-}: {
-  a: AgentStatus;
-  chosen: boolean;
-  model: string | undefined;
-  models: ModelChoice[] | undefined;
-  test: TestResult | undefined;
-  testing: boolean;
-  onChoose: () => void;
-  onModel: (m: string | undefined) => void;
-  onTest: () => void;
-}) {
+const UNREACHABLE = 'The Assistant service does not answer. Check that FlowBench is running, then reload this page.';
+
+function AgentCard({ check, onCheck }: { check: Check; onCheck: () => void }) {
+  const c = check.state === 'done' ? check.check : undefined;
   return (
-    <section className={`fb-agent${chosen ? ' is-on' : ''}${a.installed ? '' : ' is-missing'}`} aria-label={a.name}>
-      <label className="x-pick">
-        <input type="radio" name="agent" checked={chosen} disabled={!a.installed} onChange={onChoose} />
-        <span className="x-name">{a.name}</span>
-        <span className="x-vendor">{a.vendor}</span>
-        <Badge tone={a.installed ? 'done' : 'neutral'} className={`x-state ${a.installed ? 'is-ok' : 'is-off'}`}>
-          {a.installed ? 'Installed' : 'Not installed'}
-        </Badge>
-      </label>
+    <section className="fb-agent is-on" aria-label="The Assistant's agent">
+      <div className="x-pick">
+        <span className="x-name">{c?.ok ? c.name : 'The agent'}</span>
+        {c?.ok && c.version ? <span className="x-vendor">version {c.version}</span> : null}
+        {check.state === 'checking' ? (
+          <Badge className="x-state">Checking…</Badge>
+        ) : c?.ok ? (
+          <Badge tone="done" className="x-state is-ok">
+            Works
+          </Badge>
+        ) : (
+          <Badge tone="failed" className="x-state is-off">
+            Not working
+          </Badge>
+        )}
+      </div>
       <dl className="fb-dl">
-        <dt>Sign-in</dt>
-        <dd>
-          {a.subscription}. To sign in with a subscription, run <code>{a.login}</code> in a terminal once.
-          {a.apiKeys.length ? (
-            <>
-              {' '}
-              An API key is set for the editor (<code>{a.apiKeys.join(', ')}</code>), so it may use that instead.
-            </>
-          ) : null}
-        </dd>
-        {!a.installed ? (
+        {c?.ok ? (
           <>
-            <dt>Install</dt>
-            <dd>
-              <code>{a.install}</code>, then reload this page.
-            </dd>
+            <dt>Sign-in</dt>
+            <dd>{c.signIn.length ? `It signs in with ${c.signIn.join(' or ')}, on the machine the Assistant runs on.` : 'It signs in on the machine the Assistant runs on.'}</dd>
           </>
         ) : null}
-        <dt>Runs</dt>
-        <dd>{a.runs ? `Runs workflows whose harnesses include ${a.name}, and the Assistant.` : 'The Assistant only: it cannot run workflow steps yet.'}</dd>
-        <dt>Model</dt>
+        <dt>Which agent</dt>
         <dd>
-          {models?.length ? (
-            <select className="fb-input" value={model ?? ''} onChange={(e) => onModel(e.target.value || undefined)} aria-label={`${a.name} model`}>
-              <option value="">Its default model</option>
-              {models.map((m) => (
-                <option key={m.value} value={m.value}>
-                  {m.name}
-                  {m.description ? ` · ${m.description}` : ''}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <span className="x-h">{model ? <code>{model}</code> : 'Its default model'}. Press Test to load the models this agent offers you.</span>
-          )}
+          Every person's conversations use it. It is set where the Assistant service is configured, in <code>FLOWBENCH_ASSISTANT_AGENT</code>.
         </dd>
       </dl>
       <div className="x-acts">
-        <Button small disabled={!a.installed || testing} onClick={onTest} title="Start it, open a session and read its models. Uses no tokens.">
-          {testing ? 'Testing…' : 'Test'}
+        <Button small disabled={check.state === 'checking'} onClick={onCheck} title="Start the agent, open a session and read its models. Uses no tokens.">
+          {check.state === 'checking' ? 'Checking…' : 'Check again'}
         </Button>
-        {test ? (
-          test.ok ? (
-            <span className="x-ok" role="status">
-              <Icon name="check" size={14} /> Works{test.version ? ` (version ${test.version})` : ''}{test.models ? `, ${test.models.options.length} models` : ''}.
-            </span>
-          ) : (
-            <span className="x-err" role="alert">
-              <Icon name="error" size={14} /> {test.error}
-            </span>
-          )
+        {check.state === 'unreachable' ? (
+          <span className="x-err" role="alert">
+            <Icon name="error" size={14} /> {check.error}
+          </span>
+        ) : c && !c.ok ? (
+          <span className="x-err" role="alert">
+            <Icon name="error" size={14} /> {c.error}
+          </span>
+        ) : c?.ok ? (
+          <span className="x-ok" role="status">
+            <Icon name="check" size={14} /> Checked {new Date(c.checkedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+            {c.models ? `, ${String(c.models.options.length)} models` : ''}.
+          </span>
         ) : null}
       </div>
     </section>
@@ -104,95 +75,80 @@ function AgentCard({
 }
 
 export function AgentSettings() {
-  const [load, setLoad] = useState<Load>({ state: 'loading' });
-  const [draft, setDraft] = useState<PanelConfig | null>(null);
-  const [models, setModels] = useState(cachedModels);
-  const [tests, setTests] = useState<Partial<Record<AgentId, TestResult>>>({});
-  const [testing, setTesting] = useState<AgentId | null>(null);
+  const [check, setCheck] = useState<Check>({ state: 'checking' });
+  const [saved, setSaved] = useState<Saved>({ state: 'loading' });
+  const [draft, setDraft] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [allowed, setAllowed] = useState<string[]>([]);
 
+  const runCheck = () => {
+    setCheck({ state: 'checking' });
+    checkAgent()
+      .then((c) => setCheck({ state: 'done', check: c }))
+      .catch((e: unknown) => setCheck({ state: 'unreachable', error: errorText(e, UNREACHABLE) }));
+  };
   useEffect(() => {
+    runCheck();
+    readSettings()
+      .then((s) => {
+        setSaved({ state: 'ready', model: s.model });
+        setDraft(s.model);
+      })
+      .catch((e: unknown) => setSaved({ state: 'unreachable', error: errorText(e, UNREACHABLE) }));
     void assistantStatus().then((s) => setAllowed(s.allowedDirs));
   }, []);
-  useEffect(() => {
-    loadAgents()
-      .then((r) => {
-        setLoad({ state: 'ready', agents: r.agents, saved: r.config });
-        setDraft(r.config);
-      })
-      .catch(() => setLoad({ state: 'off' }));
-  }, []);
 
-  if (load.state === 'loading') return <div className="fb-mount fb-settings"><p className="x-h">Looking for coding agents on this machine…</p></div>;
-  if (load.state === 'off' || !draft)
+  if (saved.state === 'unreachable')
     return (
       <div className="fb-mount fb-settings">
-        <p>Assistant settings need the local server. Start the editor with <code>npm run dev</code>.</p>
+        <p role="alert">{saved.error}</p>
       </div>
     );
 
-  const changed = JSON.stringify(draft) !== JSON.stringify(load.saved);
-  const test = async (id: AgentId) => {
-    setTesting(id);
-    try {
-      const r = await testAgent(id);
-      setTests((t) => ({ ...t, [id]: r }));
-      if (r.ok && r.models) {
-        cacheModels(id, r.models.options);
-        setModels(cachedModels());
-      }
-    } catch (e) {
-      setTests((t) => ({ ...t, [id]: { ok: false, error: (e as Error).message } }));
-    } finally {
-      setTesting(null);
-    }
-  };
+  const models = check.state === 'done' && check.check.ok ? check.check.models : null;
+  const rows = modelRows(models, saved.state === 'ready' ? saved.model : null);
+  const changed = saved.state === 'ready' && draft !== saved.model;
   const save = async () => {
     try {
-      const saved = await saveConfig(draft);
-      setLoad({ ...load, saved });
-      setDraft(saved);
-      setNote('Saved. The next message uses it.');
-      const s = await assistantStatus();
-      chatStore().getState().setAvailable(s.available, s.readDirs);
+      const s = await saveSettings({ model: draft });
+      setSaved({ state: 'ready', model: s.model });
+      setDraft(s.model);
+      setNote('Saved. Your next message uses it.');
+      const st = await assistantStatus();
+      chatStore().getState().setAvailable(st.available, st.readDirs);
     } catch (e) {
-      setNote(`Not saved: ${(e as Error).message}`);
+      setNote(`Not saved: ${errorText(e, UNREACHABLE)}`);
     }
   };
 
   return (
     <div className="fb-mount fb-settings">
-      <p className="x-lede">
-        The Assistant runs one of these coding agents on this machine, with its own sign-in.
-      </p>
-      {load.agents.map((a) => (
-        <AgentCard
-          key={a.id}
-          a={a}
-          chosen={draft.agent === a.id}
-          model={draft.models[a.id]}
-          models={models[a.id]}
-          test={tests[a.id]}
-          testing={testing === a.id}
-          onChoose={() => setDraft({ ...draft, agent: a.id })}
-          onModel={(m) => {
-            const next = { ...draft.models };
-            if (m) next[a.id] = m;
-            else delete next[a.id];
-            setDraft({ ...draft, models: next });
-          }}
-          onTest={() => void test(a.id)}
-        />
-      ))}
+      <p className="x-lede">The Assistant runs this coding agent with its own sign-in. The model you pick here is yours: other people keep theirs.</p>
+      <AgentCard check={check} onCheck={runCheck} />
+      <section className="x-model" aria-labelledby="fb-model-h">
+        <h3 id="fb-model-h">Your model</h3>
+        {models === null && check.state === 'done' && check.check.ok ? <p className="x-h">This agent offers no choice of model.</p> : null}
+        <select className="fb-input" value={draft ?? ''} disabled={saved.state !== 'ready' || (models === null && draft === null)} onChange={(e) => setDraft(e.target.value === '' ? null : e.target.value)} aria-label="Model">
+          {rows.map((r) => (
+            <option key={r.value} value={r.value}>
+              {r.label}
+            </option>
+          ))}
+        </select>
+        {models === null && check.state === 'checking' ? <p className="x-h">The models show once the check ends.</p> : null}
+      </section>
       <div className="x-save">
         <Button kind="primary" disabled={!changed} onClick={() => void save()}>
           Save
         </Button>
         {changed ? <span className="x-h">Unsaved changes</span> : null}
-        {note ? <span className="x-h" role="status">{note}</span> : null}
+        {note ? (
+          <span className="x-h" role="status">
+            {note}
+          </span>
+        ) : null}
       </div>
-      <p className="x-h">Saved in <code>.flowbench/config.json</code> on this machine, without keys.</p>
+      <p className="x-h">Kept by the Assistant service for you, without keys.</p>
       <section className="x-files" aria-labelledby="fb-files-h">
         <h3 id="fb-files-h">Files</h3>
         <p className="x-h">The assistant reads what you attach, drop or paste, and any file you name by path. Before it reads anything else, it asks. It never changes files.</p>
@@ -208,7 +164,7 @@ export function AgentSettings() {
                   onClick={() =>
                     void forgetReadDir(d)
                       .then(setAllowed)
-                      .catch((e: Error) => setNote(`Not changed: ${e.message}`))
+                      .catch((e: unknown) => setNote(`Not changed: ${errorText(e, UNREACHABLE)}`))
                   }
                   aria-label={`Ask again before reading ${d}`}
                   title="Ask again before reading this folder"

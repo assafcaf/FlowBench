@@ -5,7 +5,7 @@
 import { methods, type InitializeResponse } from '@agentclientprotocol/sdk';
 import type { AgentCommand } from '@flowbench/agent-acp';
 import { describe, expect, it } from 'vitest';
-import { Translator, acpTurns, contentOf, mcpServers, merge, pathsOf, resultOf, serverToolOf } from '../src/acp.js';
+import { Translator, acpCheck, acpTurns, contentOf, mcpServers, merge, pathsOf, resultOf, serverToolOf } from '../src/acp.js';
 import type { Ask, TurnCall, Update } from '../src/turns.js';
 import { fakeAgent, update, type Fake, type Script } from './fake-agent.js';
 
@@ -441,5 +441,69 @@ describe('a bound tool server\'s calls', () => {
     expect(c.asked[0]).toMatchObject({ toolKind: 'read', paths: ['/etc/x'] });
     expect(c.asked[0]?.server).toBeUndefined();
     expect(c.asked[1]).toMatchObject({ server: 'flowbench', tool: 'add_step', paths: [] });
+  });
+});
+
+describe('the person\'s model (AS17)', () => {
+  it('sets a new session to the model the person chose, when the agent offers it', async () => {
+    const f = fakeAgent({ model: 'default', moreModels: ['fast'], info: { name: 'a', version: '1' } });
+    const end = await run(f, call({ model: 'fast' }));
+    expect(f.log.set).toEqual([{ configId: 'model', value: 'fast' }]);
+    expect(end.model).toBe('fast');
+  });
+
+  it('changes nothing when the session is on that model already, or none was chosen', async () => {
+    const f = fakeAgent({ model: 'default', moreModels: ['fast'] });
+    await run(f, call({ model: 'default' }));
+    await run(f, call());
+    expect(f.log.set).toEqual([]);
+  });
+
+  it('says so and keeps the agent\'s model when the agent no longer offers the one chosen', async () => {
+    const f = fakeAgent({ model: 'default', moreModels: ['fast'] });
+    const c = call({ model: 'retired' });
+    const end = await run(f, c);
+    expect(f.log.set).toEqual([]);
+    expect(end.model).toBe('default');
+    expect(c.reports).toContainEqual({ kind: 'notice', text: 'This agent no longer offers the model you chose (retired), so it uses default. Choose another in Assistant settings.' });
+  });
+});
+
+describe('acpCheck (AS18)', () => {
+  const check = (f: ReturnType<typeof fakeAgent>, deadlineMs?: number) =>
+    acpCheck({ agent: AGENT, env: { PATH: '/bin' }, connect: f.connect, cwd: () => Promise.resolve('/data/check'), ...(deadlineMs !== undefined ? { deadlineMs } : {}) })();
+
+  it('starts the agent in the check folder, opens a session, sends no prompt and closes it', async () => {
+    const f = fakeAgent({ model: 'default', moreModels: ['fast'], authMethods: ['Subscription', 'API key'], info: { name: 'claude-agent-acp', title: 'Claude Code', version: '0.9.0' } });
+    expect(await check(f)).toEqual({
+      ok: true,
+      name: 'Claude Code',
+      version: '0.9.0',
+      models: { current: 'default', options: [{ value: 'default', name: 'default' }, { value: 'fast', name: 'FAST', description: 'The fast model' }] },
+      signIn: ['Subscription', 'API key'],
+    });
+    expect(f.log.launches[0]?.cwd).toBe('/data/check');
+    expect(f.log.news).toEqual([{ cwd: '/data/check', mcpServers: [] }]);
+    expect(f.log.prompts).toEqual([]);
+    expect(f.log.closed).toBe(1);
+  });
+
+  it('names the agent by its command when it does not name itself, and says when it offers no model', async () => {
+    const f = fakeAgent();
+    expect(await check(f)).toEqual({ ok: true, name: 'agent-/data/check', models: null, signIn: [] });
+  });
+
+  it('answers why when the agent\'s process ends, and closes it', async () => {
+    const f = fakeAgent();
+    f.exit(new Error('claude-agent-acp: not signed in'));
+    expect(await check(f)).toEqual({ ok: false, error: 'claude-agent-acp: not signed in' });
+    expect(f.log.closed).toBe(1);
+  });
+
+  it('answers why when the folder cannot be made, starting nothing', async () => {
+    const f = fakeAgent();
+    const r = await acpCheck({ agent: AGENT, env: {}, connect: f.connect, cwd: () => Promise.reject(new Error('EACCES: /data/check')) })();
+    expect(r).toEqual({ ok: false, error: 'EACCES: /data/check' });
+    expect(f.log.launches).toEqual([]);
   });
 });

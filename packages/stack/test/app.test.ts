@@ -79,7 +79,7 @@ describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
       const profiles = await as('/profiles');
       expect(profiles.status).toBe(200);
       const views = ((await profiles.json()) as { profiles: Array<{ name: string; reads?: unknown; modes?: boolean }> }).profiles;
-      expect(views.map((p) => p.name).sort()).toEqual(['editor', 'run-ask', 'run-review']);
+      expect(views.map((p) => p.name).sort()).toEqual(['editor', 'find', 'run-ask', 'run-review']);
       // the editor reads the repositories without asking and asks for elsewhere; its edits follow the turn's mode
       expect(views.find((p) => p.name === 'editor')).toMatchObject({ reads: { folders: [SHOP], asks: true }, modes: true });
       expect(readFileSync(join(TMP, 'one', 'gateway', 'assistant', 'editor.md'), 'utf8')).toContain('# How to author a FlowBench workflow');

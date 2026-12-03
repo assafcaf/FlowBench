@@ -23,6 +23,7 @@
     "ui": "vitest run --root tests/ui",
     "docker:smoke": "tsx tests/docker/smoke.ts",
     "docker:dev-smoke": "tsx tests/docker/dev-smoke.ts",
+    "docker:screens": "tsx tests/docker/screens.ts",
     "gate": "npm run check:standard && npm run typecheck && npm run lint && npm test && npm run coverage && npm run golden && npm run e2e && npm run test:services",
     "flowbench": "node packages/cli/dist/cli.js",
     "mcp": "node packages/mcp/dist/server.js",

@@ -41,6 +41,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0031-the-web-app-reaches-the-gateway-through-a-same-origin-door.md](0031-the-web-app-reaches-the-gateway-through-a-same-origin-door.md) | The web app reaches the Gateway through a door on its own origin, and holds no credential | Accepted |
 | [0032-each-service-process-is-its-own-container.md](0032-each-service-process-is-its-own-container.md) | Each service process is its own container image; one compose file runs them all | Accepted |
 | [0033-the-run-dialog-goes-through-the-gateway-with-a-launch-grant.md](0033-the-run-dialog-goes-through-the-gateway-with-a-launch-grant.md) | The Run dialog goes through the Gateway, which passes each request on with a launch grant | Proposed |
+| [0034-assistant-settings-and-find-are-the-assistant-services.md](0034-assistant-settings-and-find-are-the-assistant-services.md) | Assistant settings and Find's rerank are the Assistant service's, through the Gateway | Proposed |
 
 ## Decisions to write next
 

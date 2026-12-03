@@ -1,5 +1,5 @@
 /**
- * The Assistant's HTTP API (`assistant-api/1.2`, docs/assistant-spec.md §3): `node:http`, no
+ * The Assistant's HTTP API (`assistant-api/1.3`, docs/assistant-spec.md §3): `node:http`, no
  * framework (ADR-0020). Every request is proven at the door: the service token (only the Gateway
  * calls it), the contract, the person the Gateway names, the key, the size, the body and the query.
  * What a request may do is the `Assistant`'s to decide.
@@ -24,6 +24,7 @@ import {
   ASSISTANT_SERVICE,
   ForgetReadGrant,
   AssistantEventPageQuery,
+  AssistantSettings,
   ClientKey,
   CONTRACT_HEADER,
   ConversationId,
@@ -112,6 +113,25 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
   if (!who.ok) return error(res, fail('invalid', `Name the acting person in the ${PERSON_HEADER} header: ${who.error.message}`).error);
   const person = who.value;
   const a = o.assistant;
+
+  // 1.3: the configured agent, checked now (AS18); the same for everyone
+  if (path === '/v1/agent') {
+    if (method !== 'GET') return wrongMethod(res, 'GET');
+    return reply(res, await a.agent());
+  }
+
+  // 1.3: what the person chose for their own conversations (AS17)
+  if (path === '/v1/settings') {
+    if (method === 'GET') return reply(res, a.settings(person));
+    if (method !== 'PUT') return wrongMethod(res, 'GET, PUT');
+    const key = keyOf(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, 64 * 1024);
+    if (body === ANSWERED) return body;
+    const st = check(AssistantSettings, body.json);
+    if (!st.ok) return error(res, st.error);
+    return reply(res, a.saveSettings(person, key.value, st.value));
+  }
 
   if (path === '/v1/read-grants') {
     if (method === 'GET') return reply(res, a.readGrants(person));

@@ -261,34 +261,3 @@ export function launcher(cmd: string, args: string[]): string {
 }
 
 export const agentOf = (id: string): AgentSpec | undefined => AGENTS.find((a) => a.id === id);
-
-export interface AgentStatus {
-  id: AgentId;
-  name: string;
-  vendor: string;
-  subscription: string;
-  installed: boolean;
-  install: string;
-  login: string;
-  /** API-key variables found in the server's environment (names only). */
-  apiKeys: string[];
-  /** It can run a workflow's agent steps; without it, the Assistant only. */
-  runs: boolean;
-  /** Runs need the workflow to target it (its harness files): the target's id. */
-  target?: string;
-}
-
-export function agentStatus(env: NodeJS.ProcessEnv = process.env): AgentStatus[] {
-  return AGENTS.map((a) => ({
-    id: a.id,
-    name: a.name,
-    vendor: a.vendor,
-    subscription: a.subscription,
-    installed: a.launch() !== null,
-    install: a.install,
-    login: a.login,
-    apiKeys: a.apiKeyEnv.filter((k) => !!env[k]),
-    runs: !!a.step,
-    ...(a.target ? { target: a.target } : {}),
-  }));
-}

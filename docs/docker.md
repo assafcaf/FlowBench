@@ -51,6 +51,7 @@ server at `http://web:5173/__flowbench/claude`, with a grant for that one reques
 compose network cannot drive it. The list shows the repositories in `FLOWBENCH_ENGINE_REPOS`; add
 one by cloning it into `FLOWBENCH_REPOS_DIR`, naming it there, and `docker compose up -d` again.
 "Add repo" is not offered in containers: it opens a folder picker on the machine the server runs on.
+The dialog says so itself (`FLOWBENCH_ADD_REPO_HOW`, set by the web container).
 The dress commit is authored as `FlowBench <flowbench@localhost>` unless the repository names its
 own author: `git config user.name …` and `git config user.email …` inside it (its own config wins).
 
@@ -115,6 +116,14 @@ to a Gateway file restarts the Gateway and reaches the web container, with no re
 - **Smoke test.** `npm run docker:smoke` builds the images, runs one real run end to end through
   the Gateway on the mock agent, checks the web door, restarts everything keeping the volumes, and
   removes them. CI runs it on every PR (`docker` job).
+- **Screens test.** `npm run docker:screens` brings the stack up, makes a project and one run
+  through the Gateway, then opens every screen in Chromium (projects, home, editor with its
+  Assistant, library, compile, dress, project settings, versions, runs with the Run dialog and the
+  Inbox, the run, its review, Assistant settings, Find with "Ask the assistant"). It fails on a
+  console error, a failed request, any same-origin answer of 400 or more, or any text that points
+  at a dev server. It needs Playwright through `NODE_PATH`, as `npm run ui` does. Screenshots land
+  in `tests/docker/screens/`. `FB_SCREENS_NO_BUILD=1` skips the build, `FB_SCREENS_KEEP=1` leaves
+  the stack up. CI runs it in the `docker` job.
 
 ## Base images
 

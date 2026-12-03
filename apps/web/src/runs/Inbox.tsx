@@ -130,7 +130,7 @@ function Panel({ at, onClose }: { at: CSSProperties; onClose: () => void }) {
           <div className="x-empty">
             <Icon name="check" size={20} className="x-g" />
             <p className="x-t">{offline ? 'Runs are not reachable here.' : 'Nothing needs you.'}</p>
-            <p className="x-s">{offline ? 'Runs live on the dev server (npm run dev).' : 'When a run asks for a decision, a reply or a permission, it shows here.'}</p>
+            <p className="x-s">{offline ? 'The runs service does not answer. Check that FlowBench is running, then reload this page.' : 'When a run asks for a decision, a reply or a permission, it shows here.'}</p>
             {offline ? null : (
               <a className="fb-link" href={runsHref()}>
                 See this project’s runs

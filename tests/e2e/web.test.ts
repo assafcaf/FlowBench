@@ -124,7 +124,7 @@ describe.skipIf(!pw)('SC9 web flow', () => {
         expect(await p.locator('.fb-head .fb-pill').count()).toBe(0);
         expect(await status.textContent()).not.toMatch(/\d+ errors?/); // warnings are the example's real state
         expect(await runBtn.textContent()).toBe('Run');
-        await p.waitForFunction(() => document.querySelector('.fb-head .x-acts .fb-btn.is-primary')?.getAttribute('title') === 'Runs need the local app (npm run dev)');
+        await p.waitForFunction(() => document.querySelector('.fb-head .x-acts .fb-btn.is-primary')?.getAttribute('title') === 'The runs service does not answer. Check that FlowBench is running');
         expect(await runBtn.isDisabled()).toBe(true);
         expect(await compileBtn.count()).toBe(0);
         await shot('canvas');

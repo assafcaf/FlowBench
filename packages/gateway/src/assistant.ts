@@ -11,6 +11,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ASSISTANT_CONTRACT,
   ASSISTANT_LIMITS,
+  AgentCheck,
+  AssistantSettings,
   AssistantEventPage,
   CONTRACT_HEADER,
   GRANT_HEADER,
@@ -41,6 +43,9 @@ const Removed = z.strictObject({ conversation: z.string().min(1) });
 function answerOf(method: string, rest: string): z.ZodType | undefined {
   if (rest === '/profiles') return method === 'GET' ? ProfileList : undefined;
   if (rest === '/read-grants') return method === 'GET' || method === 'DELETE' ? ReadGrants : undefined;
+  // 1.3: the configured agent, checked; the person's settings
+  if (rest === '/agent') return method === 'GET' ? AgentCheck : undefined;
+  if (rest === '/settings') return method === 'GET' || method === 'PUT' ? AssistantSettings : undefined;
   if (rest === '/conversations') return method === 'GET' ? ConversationPage : method === 'POST' ? Conversation : undefined;
   const m = /^\/conversations\/[^/]+(?:\/(?<what>turns|stop|answers|events|stream))?$/.exec(rest);
   if (m === null) return undefined;
@@ -77,7 +82,7 @@ export class AssistantLink {
     const method = req.method ?? 'GET';
     const schema = answerOf(method, rest);
     if (schema === undefined) {
-      const allowed = ['GET', 'POST', 'DELETE'].filter((m) => answerOf(m, rest) !== undefined);
+      const allowed = ['GET', 'POST', 'PUT', 'DELETE'].filter((m) => answerOf(m, rest) !== undefined);
       if (allowed.length > 0) return wrongMethod(res, allowed.join(', '));
       return error(res, fail('not_found', `There is nothing at ${method} ${url.pathname}.`).error);
     }
@@ -93,7 +98,7 @@ export class AssistantLink {
     // GW-AS2: a turn's tools act as the person through a grant of their own, minted here and never by the client
     if (method === 'POST' && rest.endsWith('/turns')) headers[GRANT_HEADER] = this.mint(person);
     let body: string | undefined;
-    if (method === 'POST' && !rest.endsWith('/stop')) {
+    if ((method === 'POST' && !rest.endsWith('/stop')) || method === 'PUT') {
       const b = await readBody(req, res, ASSISTANT_LIMITS.bodyBytes);
       if (b === ANSWERED) return b;
       body = JSON.stringify(b.json);

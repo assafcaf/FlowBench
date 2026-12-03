@@ -11,6 +11,9 @@ import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRepos } from './start.js';
 
+/** How a person adds a repository to FlowBench on containers: the repositories folder and its names (docs/docker.md). */
+export const ADD_REPO_HOW = 'Add a repository by putting it in FlowBench\'s repositories folder (FLOWBENCH_REPOS_DIR), naming it in FLOWBENCH_ENGINE_REPOS, then running docker compose up -d again.';
+
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 
 let repos: Record<string, string>;
@@ -25,7 +28,13 @@ const port = process.env['FLOWBENCH_WEB_PORT'] ?? '5173';
 const web = spawn(process.execPath, [join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js'), '--port', port, '--strictPort', '--host', host], {
   cwd: join(ROOT, 'apps', 'web'),
   stdio: 'inherit',
-  env: { ...process.env, BROWSER: 'none', FLOWBENCH_READ_DIRS: process.env['FLOWBENCH_READ_DIRS'] ?? Object.values(repos).join(delimiter) },
+  env: {
+    ...process.env,
+    BROWSER: 'none',
+    FLOWBENCH_READ_DIRS: process.env['FLOWBENCH_READ_DIRS'] ?? Object.values(repos).join(delimiter),
+    // the Run dialog's words for adding a repository here (nothing is uploaded or cloned: docs/docker.md)
+    FLOWBENCH_ADD_REPO_HOW: process.env['FLOWBENCH_ADD_REPO_HOW'] ?? ADD_REPO_HOW,
+  },
 });
 for (const s of ['SIGTERM', 'SIGINT'] as const)
   process.on(s, () => {

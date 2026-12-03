@@ -25,6 +25,7 @@
     "flowbench": "node packages/cli/dist/cli.js",
     "mcp": "node packages/mcp/dist/server.js",
     "dev": "npm run dev -w @flowbench/web",
+    "app": "node --env-file-if-exists=.env --import tsx packages/stack/src/main.ts",
     "demo": "node examples/demo/demo.mjs",
     "build": "npm run build -w @flowbench/kit && npm run build -w @flowbench/cli && npm run build -w @flowbench/mcp",
     "coverage": "npm run coverage --workspaces --if-present",

@@ -75,6 +75,7 @@ It reads the services' own variables (`FLOWBENCH_ENGINE_*`, `FLOWBENCH_GATEWAY_*
 | APP1 | It refuses an environment it cannot run, naming the variable, and leaves nothing running. | `packages/stack/test/app.test.ts` › APP1 |
 | APP2 | It makes the engine's service token once (0600, kept) and a fresh access token for the person each start (0600); the web door signs in with it. | `packages/stack/test/app.test.ts` › APP1–3 |
 | APP3 | `close()` stops the web server, the Gateway, the engine, the Library and the Registry, last first; one that fails is reported and the rest still stop. | `packages/stack/test/app.test.ts` › APP3 |
+| APP4 | `npm run app` (`packages/stack/src/main.ts`) runs it as one process: it reads `.env` in the repository root when there is one (`.env.example` lists every variable), names every missing required variable and exits 78, exits 70 when starting fails after that, prints the web app's and the Gateway's addresses and the person's token file, and stops everything in order on Ctrl+C or SIGTERM (exit 0). Windows has no SIGTERM: stop it with Ctrl+C, or end its whole process tree. | `packages/stack/test/main.test.ts` › npm run app (APP4) |
 
 A run needs a published, runnable version in the Registry.
 

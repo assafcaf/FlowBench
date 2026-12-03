@@ -77,6 +77,29 @@ async function secretFile(file: string, make: () => string): Promise<string> {
   }
 }
 
+/**
+ * A TCP port on 127.0.0.1 held open until `release`, so no other server on this machine takes it
+ * meanwhile (the Gateway's, chosen before the Assistant starts and released just before it listens).
+ */
+const reservePort = (): Promise<{ port: number; release: () => Promise<void> }> =>
+  new Promise((ok, no) => {
+    const s = createServer();
+    s.once('error', no);
+    s.listen(0, '127.0.0.1', () => {
+      const a = s.address();
+      const port = typeof a === 'object' && a !== null ? a.port : 0;
+      ok({
+        port,
+        release: () =>
+          new Promise((r) => {
+            s.close(() => {
+              r();
+            });
+          }),
+      });
+    });
+  });
+
 /** A free TCP port on 127.0.0.1 (the web server's when FLOWBENCH_WEB_PORT is 0). */
 const freePort = (): Promise<number> =>
   new Promise((ok, no) => {
@@ -227,7 +250,9 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
 
     // the Assistant: its own service token (shared with the Gateway) and data, the engine's agent.
     // The editor's tools reach the draft through the Gateway, which starts after it: its port is chosen first.
-    const gatewayPort = env['FLOWBENCH_GATEWAY_PORT'] === undefined || env['FLOWBENCH_GATEWAY_PORT'] === '0' ? await freePort() : Number(env['FLOWBENCH_GATEWAY_PORT']);
+    const held = env['FLOWBENCH_GATEWAY_PORT'] === undefined || env['FLOWBENCH_GATEWAY_PORT'] === '0' ? await reservePort() : undefined;
+    closers.push(() => held?.release() ?? Promise.resolve());
+    const gatewayPort = held?.port ?? Number(env['FLOWBENCH_GATEWAY_PORT']);
     const assistantTokenFile = join(gatewayDir, 'assistant.token');
     const assistantToken = await secretFile(assistantTokenFile, secret);
     const assistantDir = env['FLOWBENCH_ASSISTANT_DATA_DIR'] ?? join(gatewayDir, 'assistant');
@@ -275,6 +300,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
       FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: assistantTokenFile,
     });
     if (!gc.ok) throw new Error(gc.error.message);
+    await held?.release();
     const gateway: RunningGateway = await startGateway(gc.value, {
       engineToken,
       registry: registry.registry,

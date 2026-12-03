@@ -125,7 +125,7 @@ The web app today keeps the Library only inside each project's document, and pus
 | LIB34 | What the Library relies on: names the problem without a place when the judge gives none. | `packages/library/test/refusals.test.ts` › names the problem without a place when the judge gives none (LIB34) | — |
 | LIB35 | The store keeps everything across a restart. | `packages/library/test/store.test.ts` › keeps everything across a restart (LIB35) | — |
 | LIB36 | The store two Libraries on one file never lose a change or a seq. (L12, L13) | `packages/library/test/store.test.ts` › two Libraries on one file never lose a change or a seq (LIB36, L12, L13) | — |
-| LIB37 | The store refuses a database of another schema, or of another service. (L9) | `packages/library/test/store.test.ts` › refuses a database of another schema, or of another service (LIB37, L9) | — |
+| LIB37 | The store refuses a database of another schema, or of another service. (L9) | `packages/library/test/store.test.ts` › refuses a database of another schema (LIB37, L9); `packages/library/test/store.test.ts` › refuses a database of another service (LIB37, L9) | — |
 | LIB38 | The store a closed store is not ready, and says why. | `packages/library/test/store.test.ts` › a closed store is not ready, and says why (LIB38) | — |
 | LIB39 | The store a row in a shape it does not write is a LibraryStoreError naming it. | `packages/library/test/store.test.ts` › a row in a shape it does not write is a LibraryStoreError naming it (LIB39) | — |
 | LIB40 | The store text that is not JSON, or not a definition, or another name, is named. | `packages/library/test/store.test.ts` › text that is not JSON, or not a definition, or another name, is named (LIB40) | — |

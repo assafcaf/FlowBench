@@ -26,13 +26,17 @@ while [ "$i" -le "$FLOWBENCH_ARGC" ]; do
   i=$((i + 1))
 done
 unset FLOWBENCH_ARGC name value i
+# From here this shell says nothing: bash reports its jobs' ends ("Killed", "Terminated") on its own
+# stderr at moments it chooses, and none of that may reach the script's output. The script keeps
+# the real stderr (fd 3).
+exec 3>&2 2>/dev/null
 set -m
-"$BASH" "$script" "${args[@]}" </dev/null &
+"$BASH" "$script" "${args[@]}" </dev/null 2>&3 3>&- &
 child=$!
-{ read -r _ || true; kill -KILL -- "-$child" 2>/dev/null || true; } >/dev/null 2>&1 &
+{ read -r _ || true; kill -KILL -- "-$child" || true; } >/dev/null 3>&- &
 watcher=$!
 set +e
-wait "$child" 2>/dev/null # no job notice ("Killed") in the script's output
+wait "$child"
 code=$?
-kill "$watcher" 2>/dev/null
+kill "$watcher"
 exit "$code"

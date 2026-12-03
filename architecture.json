@@ -341,6 +341,7 @@
       },
       "tooling": {
         "packages": [
+          "@flowbench/assistant",
           "@flowbench/contracts",
           "@flowbench/engine-server",
           "@flowbench/service-node",
@@ -356,9 +357,79 @@
           "node:url"
         ]
       }
+    },
+    "packages/workflow-tools": {
+      "name": "@flowbench/workflow-tools",
+      "role": "The workflow-editing tools for any ACP agent, as an MCP server: each call reads the project's shared draft through the Gateway as one person, runs the tool, and saves from the revision it read; a draft that moved is never merged or overwritten. The tools come in through its ToolSet port (ADR-0030); it never imports the Registry.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/service-node",
+          "@modelcontextprotocol/sdk",
+          "zod"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/contracts",
+          "@modelcontextprotocol/sdk",
+          "vitest",
+          "zod"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path"
+        ]
+      }
+    },
+    "packages/assistant": {
+      "name": "@flowbench/assistant",
+      "role": "The Assistant service: each person's conversations with any ACP agent (the editor's Assistant, Ask on a run, a run's review), in its own database, one turn at a time, the agent's questions asked of the person, every event streamed. Reached only through the Gateway; what a conversation gets (instructions, tool servers) is configuration.",
+      "src": {
+        "packages": [
+          "@agentclientprotocol/sdk",
+          "@flowbench/agent-acp",
+          "@flowbench/contracts",
+          "@flowbench/service-node",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs",
+          "node:fs/promises",
+          "node:http",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "@agentclientprotocol/sdk",
+          "@flowbench/contracts",
+          "better-sqlite3",
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:events",
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path",
+          "node:stream",
+          "node:url"
+        ]
+      }
     }
   },
   "rootTooling": [
+    "@flowbench/assistant",
     "@flowbench/engine-server",
     "vitest"
   ],

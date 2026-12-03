@@ -36,6 +36,7 @@ import {
   type Result,
 } from '@flowbench/contracts';
 import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
+import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
 import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
 
 export const GATEWAY_VERSION = '0.1.0';
@@ -50,6 +51,8 @@ export interface ApiOptions {
   /** Streams being passed through, so shutdown can end them. */
   streams: Set<AbortController>;
   report: (what: string, error: unknown) => void;
+  /** The Assistant, when this Gateway has one (docs/assistant-spec.md §6). */
+  assistant?: AssistantLink;
 }
 
 /** The request handler for `http.createServer`. */
@@ -138,6 +141,11 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const call = check(RegistryCall, body.json);
     if (!call.ok) return error(res, call.error);
     return reply(res, await o.gateway.registry(by, key.value, call.value));
+  }
+
+  if (path === ASSISTANT_PREFIX || path.startsWith(`${ASSISTANT_PREFIX}/`)) {
+    if (o.assistant === undefined) return error(res, fail('not_found', 'This Gateway has no Assistant.').error);
+    return o.assistant.forward(req, res, person, url, o.streams);
   }
 
   if (path === '/v1/runs') {

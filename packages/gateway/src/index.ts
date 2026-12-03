@@ -8,3 +8,4 @@ export * from './gateway.js';
 export * from './http.js';
 export * from './server.js';
 export * from './tokens.js';
+export * from './assistant.js';

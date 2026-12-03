@@ -1,0 +1,31 @@
+{
+  "name": "@flowbench/assistant",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "The Assistant as its own service: a person's conversations with any ACP agent (the editor's Assistant, Ask on a run, a run's review), kept in its own database, streamed, with the agent's questions asked of the person",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.0",
+    "@flowbench/agent-acp": "0.1.0",
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/service-node": "0.1.0",
+    "better-sqlite3": "13.2.0",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

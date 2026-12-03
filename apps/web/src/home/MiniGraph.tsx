@@ -85,9 +85,6 @@ export interface MiniGraphProps {
   node?: number;
   /** The largest scale from world units (default 0.5: a thumbnail). */
   maxScale?: number;
-  /** Blocks drawn as one group (a run's later steps): one quiet pill over where they sit, named by
-   *  `label`; wires into the group end at its edge. With `onOpen` the pill is a button. */
-  fold?: { hidden: Set<Slug>; label: string; onOpen?: () => void };
 }
 
 /** The run states a tile can wear (the same words as the run's BlockState). */
@@ -104,7 +101,7 @@ const RUN_GLYPH: Record<RunTileState, IconName | undefined> = {
   stopped: 'stop',
 };
 
-export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, label, states, selected, onPick, pulse, node, fold, maxScale = 0.5 }: MiniGraphProps) {
+export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, label, states, selected, onPick, pulse, node, maxScale = 0.5 }: MiniGraphProps) {
   const NODE = node ?? NODE_DEFAULT;
   const counts = !!states && [...states.values()].some((v) => v.badge);
   const g = useMemo(() => {
@@ -123,38 +120,24 @@ export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, 
     const oy = (height - bh * s) / 2;
     const map = new Map([...at].map(([id, p]) => [id, { x: ox + (p.x - minX) * s, y: oy + (p.y - minY) * s }]));
     // Room for names: tiles further apart than a short word.
-    const xs = [...map].filter(([id]) => !fold?.hidden.has(id)).map(([, p]) => p.x).sort((a, b) => a - b);
+    const xs = [...map.values()].map((p) => p.x).sort((a, b) => a - b);
     const gap = xs.slice(1).reduce((m, x, i) => Math.min(m, x - xs[i]! || Infinity), Infinity);
     // A name gets the room to the next column (about 6.5 px a character at 11 px).
     const chars = Math.floor((Math.min(gap, 140) - 8) / 6.5);
     return { map, names: !!labels && chars >= 10, chars };
-  }, [workflow, width, height, labels, NODE, counts, states, maxScale, fold]);
+  }, [workflow, width, height, labels, NODE, counts, states, maxScale]);
 
   if (!workflow.steps.length) return null;
-  const hidden = fold?.hidden;
-  const group = (() => {
-    const pts = hidden ? [...hidden].map((id) => g.map.get(id)).filter((p): p is { x: number; y: number } => !!p) : [];
-    if (!pts.length) return undefined;
-    const half = (node ?? NODE_DEFAULT) / 2;
-    const x1 = Math.min(...pts.map((p) => p.x)) - half;
-    const x2 = Math.max(x1 + 150, Math.max(...pts.map((p) => p.x)) + half);
-    const y = pts.reduce((m, p) => m + p.y, 0) / pts.length;
-    return { x1, x2: Math.min(x2, width - 4), y };
-  })();
-  const at = (id: Slug) => (hidden?.has(id) && group ? undefined : g.map.get(id));
+  const at = (id: Slug) => g.map.get(id);
   const stepOf = new Map<Slug, Step>(workflow.steps.map((s) => [s.id, s]));
   const half = NODE / 2;
   const pulsing = pulse === null ? undefined : (pulse ?? (states ? [...states].find(([, v]) => v.state === 'running')?.[0] : undefined));
 
   return (
     <svg className={`fb-mini${states ? ' is-run' : ''}`} viewBox={`0 0 ${width} ${height}`} width="100%" height={height} role={onPick ? 'group' : 'img'} aria-label={label ?? `${workflow.steps.length} blocks`} preserveAspectRatio="xMidYMid meet">
-      {workflow.connections.map((c, i) => {
-        if (group && hidden?.has(c.from.step) && hidden.has(c.to.step)) return null;
-        const into = group && hidden?.has(c.to.step) && !hidden.has(c.from.step);
-        // Wires into the later steps end at the group's edge, once per source.
-        if (into && workflow.connections.findIndex((x) => x.from.step === c.from.step && hidden!.has(x.to.step) && !hidden!.has(x.from.step)) !== i) return null;
-        const a = at(c.from.step) ?? (group && hidden?.has(c.from.step) ? { x: group.x1 + NODE / 2, y: group.y } : undefined);
-        const b = at(c.to.step) ?? (into && group ? { x: group.x1 + NODE / 2, y: group.y } : undefined);
+      {workflow.connections.map((c) => {
+        const a = at(c.from.step);
+        const b = at(c.to.step);
         if (!a || !b) return null;
         const m = marks?.wires.get(c.id);
         const st = STROKE[c.kind] ?? STROKE.handoff;
@@ -173,32 +156,7 @@ export function MiniGraph({ workflow, width = 360, height = 120, marks, labels, 
         }
         return <path key={c.id} className={cls} d={d} strokeWidth={st.width} strokeDasharray={st.dash} fill="none" />;
       })}
-      {group && fold ? (
-        <g
-          className="x-fold"
-          {...(fold.onOpen
-            ? {
-                role: 'button',
-                tabIndex: 0,
-                'aria-label': `${fold.label}: show them`,
-                onClick: fold.onOpen,
-                onKeyDown: (e: KeyboardEvent) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    fold.onOpen!();
-                  }
-                },
-              }
-            : {})}
-        >
-          <title>{fold.label}</title>
-          <rect x={group.x1} y={group.y - half} width={group.x2 - group.x1} height={NODE} rx={NODE / 2} />
-          <text className="x-fl" x={(group.x1 + group.x2) / 2} y={group.y + 4} textAnchor="middle">
-            {fold.label}
-          </text>
-        </g>
-      ) : null}
-      {[...g.map].filter(([id]) => !group || !hidden?.has(id)).map(([id, p]) => {
+      {[...g.map].map(([id, p]) => {
         const s = stepOf.get(id)!;
         const meta = STEP[s.kind];
         const m = marks?.steps.get(id);

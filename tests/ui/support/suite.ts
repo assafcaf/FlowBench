@@ -1,21 +1,20 @@
 /**
- * One test file = one stack, one browser, its own repositories and its own mock-agent script. The
+ * One test file = one app, one browser, its own repositories and its own mock-agent script. The
  * files run in parallel (vitest workers), each on its own port and data, so no scenario waits on
  * another.
  */
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, beforeAll, it } from 'vitest';
+import { afterAll, beforeAll } from 'vitest';
 import { agentKind, MockAgent, type AgentKind, type MockScript } from './agent.js';
 import { App } from './app.js';
 import { loadPlaywright } from './pw.js';
 import type { Browser } from './pw.js';
 import { makeRepo, scratch } from './repo.js';
-import { ROOT, stackKind, startStack, type Stack, type StackKind } from './stack.js';
+import { ROOT, startStack, type Stack } from './stack.js';
 
 export const PW = loadPlaywright();
 export const AGENT: AgentKind = agentKind();
-export const STACK: StackKind = stackKind();
 export const SHOTS = join(ROOT, 'tests/ui/screenshots');
 export const WORKFLOWS = join(ROOT, 'tests/scenarios/workflows');
 export const UI_WORKFLOWS = join(ROOT, 'tests/ui/workflows');
@@ -48,7 +47,7 @@ export function useSuite(name: string, o: { repos: Readonly<Record<string, Reado
     const repos: Record<string, string> = {};
     for (const [r, files] of Object.entries(o.repos)) repos[r] = makeRepo(repoDir, r, files);
     const mock = new MockAgent(dir, o.mock ?? {});
-    const stack = await startStack(STACK, { repos: Object.values(repos), dataDir: join(dir, 'data'), agent: AGENT, mockScript: mock.scriptPath });
+    const stack = await startStack({ repos: Object.values(repos), dataDir: join(dir, 'data'), agent: AGENT, mockScript: mock.scriptPath });
     const browser = await PW.pw.chromium.launch();
     const shots = join(SHOTS, name);
     mkdirSync(shots, { recursive: true });
@@ -91,18 +90,6 @@ export function useSuite(name: string, o: { repos: Readonly<Record<string, Reado
 }
 
 /**
- * Defects already reported, by stack: an error the page logs that matches one is left out of
- * `unexpected()`, so a scenario still proves everything else. Each names where it was reported.
- * Remove an entry when its fix lands; on the services stack this list must stay empty.
- */
-export const KNOWN: Readonly<Record<StackKind, readonly { re: RegExp; why: string }[]>> = {
-  legacy: [
-    { re: /\/file\?path=[^ ]*%2Foutput%2F[^ ]*\.check\.log → 404(:|$)/, why: 'legacy run page asks for a check log of a step inside a copy at the run-level path (P7 report 1, old engine only)' },
-  ],
-  services: [],
-};
-
-/**
  * Answers the browser logs as errors although they are the app working as designed. Not defects:
  * nothing here is ever removed for a fix.
  */
@@ -113,24 +100,7 @@ export const BY_DESIGN: readonly { re: RegExp; why: string }[] = [
   },
 ];
 
-/** The errors the page logged that no known defect and no by-design answer explains. */
+/** The errors the page logged that no by-design answer explains. */
 export function unexpected(errors: readonly string[]): string[] {
-  return errors.filter((e) => ![...KNOWN[STACK], ...BY_DESIGN].some((k) => k.re.test(e)));
-}
-
-/**
- * Scenarios a stack is known to fail, with where the defect was reported. Such a scenario runs as
- * `it.fails`: it stays green while the defect is there and turns red the day it is fixed, so the
- * entry is then removed. On the services stack this list must stay empty.
- */
-export const KNOWN_FAILS: Readonly<Record<StackKind, Readonly<Record<string, string>>>> = {
-  legacy: {
-    'first-wins': 'the old engine waits for every copy on join: first and never cancels the others (P7 report 2, fixed by design in the new engine)',
-  },
-  services: {},
-};
-
-/** `it`, or `it.fails` when this stack is known to fail the scenario `name`. */
-export function scenario(name: string): typeof it | typeof it.fails {
-  return KNOWN_FAILS[STACK][name] !== undefined ? it.fails : it;
+  return errors.filter((e) => !BY_DESIGN.some((k) => k.re.test(e)));
 }

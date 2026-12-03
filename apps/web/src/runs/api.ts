@@ -4,7 +4,7 @@
  */
 import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
-import { GatewayClient } from '@flowbench/gateway-client';
+import { GatewayClient, SseParser } from '@flowbench/gateway-client';
 import { RunsSource, runPath } from '@flowbench/runs-client';
 import type { RunReview } from '@flowbench/run-view';
 import * as talks from './talks';
@@ -26,6 +26,15 @@ export const RUNS = `${BASE}/runs`;
 
 /** The door the dev server serves to the Gateway (packages/stack, `gatewayDoor`). */
 export const DOOR = '/__flowbench/gateway';
+/**
+ * ADR-0033: the Run dialog's repository work (the list, a row's fix, the plan, the launch and its
+ * progress) goes through the Gateway, which passes it to the server that prepares repositories with
+ * a grant for that one request. It works wherever the page reaches the Gateway: this machine, a
+ * container, a server. Only adding a new folder talks to this machine's server directly (`RUNS`).
+ */
+export const LAUNCH = `${DOOR}/v1/launch`;
+/** The door takes only requests that name their client. */
+const viaDoor = (init?: RequestInit): RequestInit => ({ ...init, headers: { ...((init?.headers as Record<string, string> | undefined) ?? {}), 'flowbench-client': 'web' } });
 let source: RunsSource | undefined;
 /** The app's one source of runs, through the door. */
 export const runsSource = (): RunsSource => (source ??= new RunsSource(new GatewayClient({ url: DOOR, client: 'web' })));
@@ -38,7 +47,10 @@ const RUNS_CALL: CallOptions = {
   unreachable: NO_ANSWER,
   notJson: (status) => (status === 404 || (status >= 200 && status < 300) ? 'This server has no runs. Runs work with npm run dev.' : `The server answered ${status}.`),
 };
+/** A call to this machine's server (adding a folder). */
 const call = <T>(path: string, init: RequestInit | undefined, fetchFn: Fetch): Promise<T> => serverCall<T>(`${RUNS}${path}`, init, fetchFn, RUNS_CALL);
+/** A Run dialog call through the Gateway. */
+const launchCall = <T>(path: string, init: RequestInit | undefined, fetchFn: Fetch): Promise<T> => serverCall<T>(`${LAUNCH}${path}`, viaDoor(init), fetchFn, RUNS_CALL);
 
 const post = (body?: unknown): RequestInit => send('POST', body ?? {});
 const enc = encodeURIComponent;
@@ -56,14 +68,26 @@ export const searchRuns = async (project: string | undefined, q: string, _f: Fet
 /** The folders the server may use, this project's recent ones first. */
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;
 /** The rows, whether repos can be added here, and where a new one goes by default. */
-export const readFolders = (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string }> => call(`/folders${inProject(project)}`, undefined, f);
+export const readFolders = async (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string }> => {
+  const [list, adding] = await Promise.all([launchCall<{ folders: RunFolder[] }>(`/folders${inProject(project)}`, undefined, f), addingHere(project, f)]);
+  return { folders: list.folders, ...adding };
+};
+/** Whether this machine's server lets the page add a repo, and where a new one goes; nothing when the page is not on its machine. */
+const addingHere = async (project: string | undefined, f: Fetch): Promise<{ canAdd?: boolean; place?: string }> => {
+  try {
+    const a = await call<{ canAdd?: boolean; place?: string }>(`/folders/adding${inProject(project)}`, undefined, f);
+    return { ...(a.canAdd ? { canAdd: true } : {}), ...(a.place ? { place: a.place } : {}) };
+  } catch {
+    return {};
+  }
+};
 
 /* Add a repo: the server opens the computer's folder picker, so these wait until the person answers it. */
 export type Picked = { cancelled: true; path?: undefined; text?: undefined } | { cancelled?: undefined; path: string; text?: string };
 export const addFolder = (f: Fetch = fetch): Promise<Picked> => call('/folders/add', post({}), f);
 export const pickPlace = (f: Fetch = fetch): Promise<Picked> => call('/folders/place', post({}), f);
 export const newRepo = (name: string, place: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => call('/folders/new', post({ name, place }), f);
-export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await call<{ text: string }>('/folders/remove', post({ folder }), f)).text;
+export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await launchCall<{ text: string }>('/folders/remove', post({ folder }), f)).text;
 /** The run, from its log, with its talks from the Assistant (none when the Assistant does not answer: the run still shows). */
 export const getRun = async (rid: string, _f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => {
   const [got, mine] = await Promise.all([runsSource().get(rid), talks.listTalks(rid).catch((): Talk[] | undefined => undefined)]);
@@ -87,17 +111,17 @@ export const applyTalkAction = (_rid: string, _tid: string, _action: string, _f:
 export const stopTalk = (_rid: string, tid: string, _f: Fetch = fetch): Promise<void> => talks.stopTalk(tid);
 /** A repo row's fix in the Run dialog: `switch` checks out the default branch, `undress` removes the other harness and commits that. */
 export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init' | 'commit' | 'stash', f: Fetch = fetch, paths?: string[]): Promise<string> =>
-  (await call<{ text: string }>('/folders/fix', post({ folder, action, ...(paths ? { paths } : {}) }), f)).text;
+  (await launchCall<{ text: string }>('/folders/fix', post({ folder, action, ...(paths ? { paths } : {}) }), f)).text;
 /** The dry run (design-2 §1.2 step 4): writes nothing; a failed stage is `plan.ok: false`, not an error. */
 export const planLaunch = async (body: { project: string; workflow: string; version: number; doc: unknown; folder: string; continues?: string; force?: string[] }, f: Fetch = fetch): Promise<LaunchPlan> =>
-  (await call<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
+  (await launchCall<{ plan: LaunchPlan }>('/launch/plan', post(body), f)).plan;
 
 /** What `POST /runs/launch` answered: started, stopped at a stage, or the repo changed (409, a new plan). */
 export type LaunchAnswer = { ok: true; rid: string } | { ok: false; error: string; steps?: LaunchStep[]; plan?: LaunchPlan };
 
 export async function launch(body: { token: string; inputs: Record<string, string>; command?: string; settings?: Record<string, string> }, f: Fetch = fetch): Promise<LaunchAnswer> {
-  const r = await reach(`${RUNS}/launch`, post(body), f, NO_ANSWER);
-  let j: { ok?: boolean; rid?: string; error?: string; steps?: LaunchStep[]; plan?: LaunchPlan } | undefined;
+  const r = await reach(`${LAUNCH}/launch`, viaDoor(post(body)), f, NO_ANSWER);
+  let j: { ok?: boolean; rid?: string; error?: string; message?: string; steps?: LaunchStep[]; plan?: LaunchPlan } | undefined;
   try {
     j = (await r.json()) as typeof j;
   } catch {
@@ -105,7 +129,7 @@ export async function launch(body: { token: string; inputs: Record<string, strin
   }
   if (!j) throw new ServerError(`The server answered ${r.status}.`, r.status);
   if (r.ok && j.ok !== false && j.rid) return { ok: true, rid: j.rid };
-  return { ok: false, error: j.error ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
+  return { ok: false, error: j.error ?? j.message ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
 }
 
 /** The answer to an item, as the engine command its kind takes. */
@@ -163,8 +187,35 @@ export async function readRunFile(rid: string, path: string, _f: Fetch = fetch):
   return { dir: true, files };
 }
 
-/** The studio's stream: it carries only the Run dialog's launch progress (runs come from the Gateway). */
-export const STREAM = `${RUNS}/stream`;
+/** The launcher's stream, through the Gateway: it carries only the Run dialog's launch progress (runs come from the engine). */
+export const STREAM = `${LAUNCH}/stream`;
+
+/**
+ * Follows the launch progress until `signal` ends it, reconnecting after a break (an EventSource
+ * cannot name its client, which the door asks for). Each `data:` payload goes to `onData`.
+ */
+export async function followLaunches(onData: (data: string) => void, signal: AbortSignal, f: Fetch = fetch, wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<void> {
+  for (let attempt = 0; !signal.aborted; attempt++) {
+    try {
+      const r = await f(STREAM, viaDoor({ headers: { accept: 'text/event-stream' }, signal }));
+      if (r.ok && r.body) {
+        attempt = 0;
+        const parser = new SseParser();
+        const text = new TextDecoder();
+        const reader = r.body.getReader();
+        for (;;) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          for (const ev of parser.push(text.decode(chunk.value, { stream: true }))) onData(ev.data);
+        }
+      } else await r.body?.cancel();
+    } catch {
+      /* a break: try again below */
+    }
+    if (signal.aborted) return;
+    await wait(Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5)));
+  }
+}
 
 /** One SSE `data:` payload as a launch event, or undefined when it is not one. */
 export function parseEvent(data: string): Extract<RunEvent, { type: 'launch' }> | undefined {

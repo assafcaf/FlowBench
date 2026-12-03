@@ -109,6 +109,8 @@ deep.workflows.push(wave, flow('owner-queue', 'Owner queue'));
 for (const scheme of ['light', 'dark']) {
   const p = await page(scheme, deep);
   await p.goto(base + '#/workflow/ship/build/wave/owner-queue');
+  await p.waitForSelector('.fb-side:not(.is-rail) .fb-wftree');
+  await p.click('.fb-side .x-foot button:has-text("Collapse")');
   await p.waitForSelector('.fb-side.is-rail .fb-wfbtn');
   await p.waitForTimeout(400);
   await p.locator('.fb-wfbtn').focus();

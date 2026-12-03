@@ -1,5 +1,5 @@
 /** @flowbench/studio: the local server beside the editor: agent settings, the Run dialog's launch, and Find's rerank. The editor's Assistant is the Assistant service. */
-export { claudeMiddleware, BASE, STUDIO_VERSION, type HandlerOptions } from './http.js';
+export { claudeMiddleware, BASE, STUDIO_VERSION, type HandlerOptions, type LaunchGrants } from './http.js';
 export { readGuard, readDirsFrom, realPath, inside, READ_TOOLS, type ReadGuard, type Decision } from './paths.js';
 export type { StudioEvent, PermissionOptionView } from './events.js';
 export { runAcpTurn, probeAgent, modelOption, sameKey, hashOf, friendlyError, detailOf, toolTitle, type AcpTurn, type SessionKey, type PermissionEvent } from './acp.js';

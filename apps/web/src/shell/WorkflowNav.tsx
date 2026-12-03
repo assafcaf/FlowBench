@@ -202,13 +202,6 @@ export function WorkflowFlyout() {
         <TypeIcon kind={onWf && cur && !isStarted(doc, cur.id) ? { step: 'workflow' } : { entity: 'workflow' }} className="x-g" />
         {errs ? <span className="x-dot" aria-hidden /> : null}
       </button>
-      {onWf && trail.length > 1 ? (
-        <span className="fb-wfdepth" aria-hidden data-label title={`${trail.length - 1} level${trail.length > 2 ? 's' : ''} deep`}>
-          {trail.slice(1).map((id) => (
-            <i key={id} />
-          ))}
-        </span>
-      ) : null}
       {open ? (
         <div ref={pop} className="fb-wfpop" role="dialog" aria-label="Workflows" style={{ top }}>
           <div className="x-ph">Workflows</div>

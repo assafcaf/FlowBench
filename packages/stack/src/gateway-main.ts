@@ -60,11 +60,13 @@ async function main(): Promise<void> {
   const posix = process.platform !== 'win32';
   let engineToken: string;
   let assistantToken: string | undefined;
+  let launcherKey: string | undefined;
   try {
     engineToken = await readSecretFile(cfg.engineTokenFile, posix);
     if (cfg.assistant) assistantToken = await readSecretFile(cfg.assistant.tokenFile, posix);
+    if (cfg.launcher) launcherKey = await readSecretFile(cfg.launcher.keyFile, posix);
   } catch (e) {
-    log('error', 'A service token file (FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE or FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE) cannot be used', e);
+    log('error', 'A service secret file (FLOWBENCH_GATEWAY_ENGINE_TOKEN_FILE, FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE or FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE) cannot be used', e);
     process.exitCode = EX_CONFIG;
     return;
   }
@@ -80,6 +82,7 @@ async function main(): Promise<void> {
   const gateway = await startGateway(cfg, {
     engineToken,
     ...(assistantToken !== undefined ? { assistantToken } : {}),
+    ...(launcherKey !== undefined ? { launcherKey } : {}),
     registry: front.registry.registry,
     library: front.library.library,
     now: () => Date.now(),

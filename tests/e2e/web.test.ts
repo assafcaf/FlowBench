@@ -228,11 +228,11 @@ function deepDoc(): string {
 }
 
 describe.skipIf(!pw)('sidebar workflow tree', () => {
-  it('folded on the canvas: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
+  it('open on the canvas, folded on Collapse: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
     const browser = await pw!.chromium.launch();
     const errors: string[] = [];
     try {
-      // the sidebar folds to a rail on the canvas below 1280 px
+      // the canvas keeps the sidebar as you left it: open, its workflow tree in sight
       const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
       await registryDoor(ctx);
       await ctx.addInitScript((doc: string) => {
@@ -242,6 +242,9 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       const p = await ctx.newPage();
       p.on('pageerror', (e: Error) => errors.push(String(e)));
       await p.goto(base + '#/workflow/ship/build/wave/owner-queue');
+      await p.waitForSelector('.fb-side:not(.is-rail) .fb-wftree');
+      // collapsed, it is the rail: the workflows are one button
+      await p.click('.fb-side .x-foot button:has-text("Collapse")');
       await p.waitForSelector('.fb-side.is-rail .fb-wfbtn');
       // one button, not one identical icon per workflow; it names the open workflow's path
       expect(await p.locator('.fb-side .fb-wfbtn').count()).toBe(1);
@@ -274,6 +277,66 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       // a breadcrumb segment opens its workflow
       await p.click('.fb-ph .x-crumbs a:has-text("Build")');
       await p.waitForFunction(() => location.hash.endsWith('/workflow/ship/build'));
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
+/** Opens a header ⋯ menu; the page may still be settling (the Registry import re-renders it), so it tries again. */
+async function openMenu(p: PW, label: string): Promise<void> {
+  const btn = p.locator(`.fb-ph button[aria-label="${label}"]`);
+  for (let i = 0; i < 5; i++) {
+    await btn.click();
+    if (await p.getByRole('menu').isVisible().catch(() => false)) return;
+    await p.waitForTimeout(300);
+  }
+  throw new Error(`the ${label} menu did not open`);
+}
+
+describe.skipIf(!pw)('delete a workflow from its own page', () => {
+  it('⋯ beside Edit: disabled with the reason when it runs as a block; otherwise asks, deletes into the draft, lands on Home with Undo', async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await registryDoor(ctx);
+      const d = JSON.parse(deepDoc());
+      d.workflows.push({
+        id: 'spare',
+        name: 'Spare',
+        description: '',
+        steps: [
+          { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
+          { id: 'done', kind: 'end', name: 'Done', inputs: [] },
+        ],
+        connections: [],
+        layout: { positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } },
+      });
+      await ctx.addInitScript((doc: string) => {
+        localStorage.clear();
+        localStorage.setItem('flowbench.doc.v1', doc);
+      }, JSON.stringify(d));
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      // Wave runs as a block in Build: the item is there, disabled, and says why
+      await p.goto(base + '#/workflow/ship/build/wave');
+      await openMenu(p, 'Wave: more');
+      const item = p.getByRole('menuitem', { name: 'Delete workflow…' });
+      expect(await item.isDisabled()).toBe(true);
+      expect(await item.getAttribute('title')).toContain('runs as a block in "Build"');
+      await p.keyboard.press('Escape');
+      // Spare runs nowhere: it asks, then goes, and Home offers Undo
+      await p.goto(base + '#/workflow/spare');
+      await openMenu(p, 'Spare: more');
+      await p.getByRole('menuitem', { name: 'Delete workflow…' }).click();
+      await p.getByRole('dialog', { name: 'Delete Spare?' }).getByRole('button', { name: 'Delete workflow' }).click();
+      await p.waitForFunction(() => !location.hash.includes('/workflow/'));
+      await p.getByText('Deleted Spare').waitFor();
+      // gone from the project: the sidebar no longer lists it
+      expect(await p.locator('.fb-side .fb-wftree').getByText('Spare', { exact: true }).count()).toBe(0);
       await ctx.close();
     } finally {
       await browser.close();
@@ -428,8 +491,12 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
   const route = async (r: PW) => {
     const req = r.request();
     const url = new URL(req.url());
-    const path = url.pathname.replace(/^.*\/__flowbench\/claude\/runs/, '');
+    // ADR-0033: the page asks the Gateway (/v1/launch…), which passes the request to the studio's /runs…
+    const path = url.pathname.replace(/^.*\/__flowbench\/(claude\/runs|gateway\/v1\/launch)/, '');
     const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
+    if (path === '/stream') return r.fulfill({ status: 200, contentType: 'text/event-stream', body: ': connected\n\n' });
+    // adding a repo is asked of this machine's own server; the stub offers none
+    if (path === '/folders/adding') return json({ ok: true });
     if (path === '/folders')
       return json({
         ok: true,
@@ -502,6 +569,7 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
     };
   });
   await ctx.route('**/__flowbench/claude/runs**', stub.route);
+  await ctx.route('**/__flowbench/gateway/v1/launch**', stub.route);
   const p = await ctx.newPage();
   p.on('pageerror', (e: Error) => errors.push(String(e)));
   p.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
@@ -561,12 +629,16 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await band.waitFor();
       // the page follows the work into Build: the band shows Build's own graph, with a path back
       expect(await band.locator('.x-crumbs').textContent()).toBe('Run›Build');
-      // the steps list holds the run's steps, with Build's own open in place under it
+      // the steps list holds what ran and what runs, with Build's own open in place under it;
+      // what has not started is on the graph only
       const tree = p.locator('.fb-rtree');
-      expect(await tree.locator('> .x-steps > .x-step > .x-row .x-n, > .x-steps > .x-step > .x-wfrow .x-n').allTextContents()).toEqual(['Ship', 'Write spec', 'Approve spec', 'Plan', 'Build', 'Summarize change', 'Approve change', 'Done']);
+      expect(await tree.locator('> .x-steps > .x-step > .x-row .x-n, > .x-steps > .x-step > .x-wfrow .x-n').allTextContents()).toEqual(['Ship', 'Write spec', 'Approve spec', 'Plan', 'Build']);
       const build = tree.locator('.x-step.is-wf[data-key="ship.build"]');
       expect(await build.locator('.x-car').getAttribute('aria-expanded')).toBe('true');
-      expect(await build.locator('.x-steps .x-step > .x-row .x-n').allTextContents()).toEqual(['Start build', 'Write tests', 'Implement', 'Tests pass?', 'Build done']);
+      expect(await build.locator('.x-steps .x-step > .x-row .x-n').allTextContents()).toEqual(['Start build', 'Write tests', 'Implement']);
+      // the graph is the editor's canvas, read only: every block of Build, each in its run state
+      expect(await band.locator('.fb-runcanvas .fb-block').count()).toBe(5);
+      expect(await band.locator('.fb-runcanvas .fb-block[data-step="implement"]').getAttribute('class')).toContain('rs-running');
       // no page in between: nothing says "runs a workflow of its own"
       expect(await p.locator('.fb-rmid').textContent()).not.toContain('workflow of its own');
       // Implement works: one agent per task, the first done, the two at work named
@@ -591,16 +663,19 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
 
       // a nested workflow's tile in the band goes inside it, no page in between
       await band.locator('.x-crumbs button', { hasText: 'Run' }).click();
-      await band.locator('.fb-mini .x-n', { hasText: 'Build' }).first().click();
+      await band.locator('.fb-runcanvas .fb-block[data-step="build"]').click();
       expect(await band.locator('.x-crumbs').textContent()).toBe('Run›Build');
       expect(await stat.locator('.x-name').textContent()).not.toBe('Build');
 
-      // back to the run: its graph folds later steps into one group, which unfolds on a press
+      // back to the run: its graph draws every block, the ones not started too; it zooms
       await band.locator('.x-crumbs button', { hasText: 'Run' }).click();
-      expect(await band.locator('.x-fold title').textContent()).toBe('Later steps · 1 needs your approval');
+      await band.locator('.fb-runcanvas .fb-block[data-step="approve-change"]').waitFor();
+      expect(await band.locator('.fb-runcanvas .fb-block[data-step="approve-change"]').getAttribute('class')).toContain('rs-idle');
       await bothThemes(p, 'runs-ws-root');
-      await band.locator('.x-fold').click();
-      expect(await band.locator('.x-fold').count()).toBe(0);
+      const zoom = band.locator('.fb-runcanvas .x-zoom');
+      const before = await zoom.textContent();
+      await band.locator('.fb-runcanvas button[aria-label="Zoom in"]').click();
+      await p.waitForFunction((b: string | null) => document.querySelector('.fb-runcanvas .x-zoom')?.textContent !== b, before);
       // (a test script's live tally, "236 of 412", is not in the engine's events yet)
 
       // a question that offers answers: numbered buttons, a suggested one, and your own words
@@ -711,7 +786,7 @@ describe.skipIf(!pw)('Runs screens', () => {
         await p.locator('[data-run-graph]').waitFor();
         // the step that asks is selected; the list and the graph say it needs you
         expect(await p.locator('.fb-rtree .x-step[data-key="ship.approve-spec"] .x-tag').textContent()).toBe('you decide');
-        expect(await p.locator('.fb-rband .fb-mini .x-n.is-run-needs-you').count()).toBe(1);
+        expect(await p.locator('.fb-rband .fb-runcanvas .fb-block.rs-needs-you').count()).toBe(1);
       } finally {
         await browser.close();
       }
@@ -774,12 +849,15 @@ describe.skipIf(!pw)('Runs screens', () => {
       // answer it: it goes to the engine as its answer command, and the card collapses to one line with the outcome
       const item = asked(r, 'gate');
       await card.getByRole('button', { name: 'Approve' }).click();
-      const done = p.locator('.fb-needs.is-done');
-      await done.waitFor();
-      expect(gw.commands).toEqual([{ runId: RID, type: 'answer', body: { item, answer: 'approve' } }]);
+      // The collapsed line shows only while the gate is still the selected step: the engine here
+      // answers Plan's work at once, so the run can move the selection on before that line is ever
+      // drawn. Wait for what lasts (the command, the open card gone), then select the gate again.
+      await expect.poll(() => gw.commands).toEqual([{ runId: RID, type: 'answer', body: { item, answer: 'approve' } }]);
       // the run moves on to Plan; the gate, selected again, keeps its one line
       await p.locator('section.fb-needs').waitFor({ state: 'detached' });
       await p.locator('.fb-rtree .x-step[data-key="ship.approve-spec"] > .x-row').click();
+      const done = p.locator('.fb-needs.is-done');
+      await done.waitFor();
       expect(await done.textContent()).toContain('Approved by you');
     } finally {
       await browser.close();

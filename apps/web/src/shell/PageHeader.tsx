@@ -23,6 +23,7 @@ import { useTrail } from './WorkflowNav';
 import { isStarted, unknownWorkflow } from './wfTree';
 import { useRunTitle } from '../runs/store';
 import { RunButton } from '../runs/RunDialog';
+import { WorkflowMenu } from './WorkflowMenu';
 
 type Crumb = { label: ReactNode; href: string; title?: string };
 
@@ -182,6 +183,7 @@ export function PageHeader() {
           {route.screen === 'workflow' || runsPage ? null : <StatusPill />}
           {/* a run carries its own version; the project's editing state is not its fact */}
           {runsPage ? null : <VersionControls />}
+          {route.screen === 'workflow' ? <WorkflowMenu /> : null}
           {/* the Assistant edits the workflow: it lives on the canvas only */}
           {route.screen === 'workflow' ? <ClaudeToggle /> : null}
           <NextStep route={route} />

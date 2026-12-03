@@ -25,6 +25,7 @@
     "@flowbench/mcp": "*",
     "@flowbench/run-view": "*",
     "@flowbench/schema": "*",
+    "@flowbench/service-node": "*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   }

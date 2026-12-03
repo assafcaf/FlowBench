@@ -2,7 +2,7 @@
    selection and its status side by side. Tokens only (scripts/check-css.mjs). State is glyph + word. */
 
 .fb-run.is-ws { max-width: none; }
-.fb-rws { --ws-h: clamp(420px, calc(100vh - 380px), 820px); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-raised); overflow: hidden; }
+.fb-rws { --ws-h: clamp(420px, calc(100vh - 420px), 820px); --band-h: clamp(200px, 26vh, 340px); display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--bg-raised); overflow: hidden; }
 .fb-rws .x-g { display: inline-flex; flex: none; color: var(--fg-3); }
 .fb-rws .x-g.is-running { color: var(--running-fg); }
 .fb-rws .x-g.is-done { color: var(--done-fg); }
@@ -24,15 +24,27 @@
 .fb-rband .x-sum .is-running { color: var(--running-fg); }
 .fb-rband .x-sum .is-failed { color: var(--failed-fg); }
 .fb-rband .x-refold { font: var(--text-caption); }
-.fb-rband .x-graph { margin-top: var(--sp-1); }
-.fb-mini .x-fold rect { fill: var(--bg-raised); stroke: var(--line-strong); stroke-dasharray: 3 3; }
-.fb-mini .x-fold .x-fl { font: var(--fs-xs) var(--font); fill: var(--fg-2); }
-.fb-mini .x-fold[role="button"] { cursor: pointer; outline: none; }
-.fb-mini .x-fold[role="button"]:hover rect { fill: var(--bg-hover); }
-.fb-mini .x-fold[role="button"]:focus-visible rect { stroke: var(--focus); stroke-dasharray: none; }
+.fb-rband .x-graph { margin: var(--sp-2) calc(-1 * var(--sp-4)) calc(-1 * var(--sp-2)); height: var(--band-h); border-top: 1px solid var(--line); }
+/* The run's graph is the editor's canvas, read only: blocks wear their run state, glyph + word. */
+.fb-runcanvas { height: 100%; }
+.fb-runcanvas .fb-block { cursor: pointer; }
+.fb-runcanvas .fb-block.rs-idle { opacity: .55; }
+.fb-runcanvas .fb-block.rs-idle:hover, .fb-runcanvas .fb-block.rs-idle.is-sel { opacity: 1; }
+.fb-runcanvas .fb-block.rs-running { border-color: var(--running-solid); box-shadow: 0 0 0 1px var(--running-solid); }
+.fb-runcanvas .fb-block.rs-needs-you { border-color: var(--needs-solid); box-shadow: 0 0 0 2px var(--needs-solid); }
+.fb-runcanvas .fb-block.rs-failed, .fb-runcanvas .fb-block.rs-rejected { border-color: var(--failed-solid); }
+.fb-runcanvas .fb-block.is-sel { border-color: var(--fg); box-shadow: 0 0 0 1px var(--fg); }
+.fb-runcanvas .fb-block .x-rs { position: absolute; top: calc(var(--h-sm) / -2); right: calc(var(--h-sm) / -2); z-index: 1; display: grid; place-items: center; width: var(--h-sm); height: var(--h-sm); border-radius: var(--r-full); background: var(--bg-raised); box-shadow: 0 0 0 1px var(--line-strong); color: var(--fg-3); }
+.fb-runcanvas .fb-block .x-pl { display: none; }
+.fb-runcanvas .fb-block .x-rs.is-running { color: var(--running-fg); }
+.fb-runcanvas .fb-block .x-rs.is-done { color: var(--done-fg); }
+.fb-runcanvas .fb-block .x-rs.is-failed { color: var(--failed-fg); }
+.fb-runcanvas .fb-block .x-rs.is-needs { color: var(--needs-fg); }
+.fb-runcanvas .react-flow__handle.fb-h { opacity: 0; pointer-events: none; }
+.fb-runcanvas .fb-cbar.is-bottom { justify-content: flex-start; }
 
 /* ───── three columns ───── */
-.fb-rcols { display: grid; grid-template-columns: 248px minmax(0, 1fr) 300px; height: var(--ws-h); min-height: 0; }
+.fb-rcols { display: grid; grid-template-columns: 240px minmax(0, 1fr) 232px; height: var(--ws-h); min-height: 0; }
 .fb-rcols > * { min-height: 0; overflow-y: auto; }
 
 /* left: the steps, the agents under them */
@@ -116,10 +128,12 @@
 .fb-rgate .x-dec { display: flex; align-items: center; gap: var(--sp-1); margin: 0; color: var(--done-fg); }
 
 /* right: the selected step's status */
-.fb-rstat { padding: var(--sp-4); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--sp-1); }
+.fb-rstat { padding: var(--sp-3) var(--sp-3) var(--sp-4); border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: var(--sp-1); }
 .fb-rstat .x-kind { margin: 0; font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em; }
-.fb-rstat .x-name { display: flex; align-items: center; gap: var(--sp-2); margin: 0; font: var(--text-heading); }
-.fb-rstat .x-sec { margin-top: var(--sp-4); padding-top: var(--sp-3); border-top: 1px solid var(--line); }
+.fb-rstat .x-name { display: flex; align-items: center; gap: var(--sp-1); margin: 0; font: var(--text-body); font-weight: var(--fw-medium); color: var(--fg); overflow-wrap: anywhere; }
+/* the run's own title is what was asked: quiet, a few lines, all of it on hover */
+.fb-rstat .x-ask { margin: 0; font: var(--text-body); color: var(--fg-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
+.fb-rstat .x-sec { margin-top: var(--sp-4); }
 .fb-rstat .x-h { margin: 0 0 var(--sp-2); font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-3); text-transform: uppercase; letter-spacing: .04em; }
 .fb-rstat .x-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--sp-1); font: var(--text-caption); color: var(--fg); }
 .fb-rstat .x-list li { display: flex; align-items: center; gap: var(--sp-1); min-width: 0; }

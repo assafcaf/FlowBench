@@ -12,10 +12,13 @@ test-results/
 .flowbench/config.json
 .flowbench/runs/
 .flowbench/catalog.json
-.flowbench/.ui-tests
 tests/ui/screenshots/
 
 # docker compose: local settings and the default repositories folder (docs/docker.md)
 .env
 /repos/
 .env.app
+# the engine's tool servers in compose (docs/docker.md "Tool servers"): local programs and settings
+/docker/tools/*
+!/docker/tools/README.md
+/docker/tools.env

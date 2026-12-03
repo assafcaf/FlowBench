@@ -7,7 +7,7 @@
  *   it runs once per item, one copy of it). `scopeAt` gives the run as that level sees it.
  * - The agents of a step form a tree: an agent started by an agent sits under it, at any depth.
  *   Finished siblings fold ("researcher ×20 · 1 failed", "+3 done"); what works or failed stays.
- * - Steps that have not started fold into one "later steps" group, except the next ones.
+ * - The step list holds what started; the graph draws the whole workflow.
  */
 import type { Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import type { CopyRow, CopySet, Lane, NeedsItem, RunView } from './api';
@@ -246,43 +246,15 @@ export function nextOf(wf: Workflow, id: Slug): Array<{ step: Step; loop?: { max
   return out;
 }
 
-/* ─────────── later steps: folded into one group ─────────── */
-
-export interface FoldPlan {
-  hidden: Set<Slug>;
-  /** "4 later steps · 1 needs your approval"; "Later steps" when branches, loops or copies make the count unknown. */
-  label: string;
-}
-
-const WAKING = new Set(['handoff', 'dispatch', 'after']);
-const NEVER_FOLD = new Set<BlockState>(['failed', 'blocked', 'needs-you', 'running', 'rejected', 'stopped', 'skipped', 'done']);
+/* ─────────── the step list: what ran and what runs ─────────── */
 
 /**
- * Steps that have not started and are not next fold into one group. Next: an idle step whose
- * waking inputs have all started (all of them where the flow branches); before anything started,
- * what the trigger wakes. Started steps, and those that need you or failed, never fold. Under two steps
- * to fold, nothing folds.
+ * The list on the left holds the steps that started (done, at work, waiting on you, failed,
+ * stopped…), in order; what has not started is on the graph, where the whole workflow is drawn.
+ * The selected step stays listed, so a pick on the graph is never lost from the list.
  */
-export function foldLater(wf: Workflow, states: Map<Slug, BlockRun>, open = false): FoldPlan | undefined {
-  if (open) return undefined;
-  const state = (id: Slug) => states.get(id)?.state ?? 'idle';
-  const started = (id: Slug) => NEVER_FOLD.has(state(id)) || wf.steps.find((s) => s.id === id)?.kind === 'trigger';
-  // Next: every step that wakes it has started (a handoff joins all its inputs).
-  const next = new Set<Slug>();
-  for (const s of wf.steps) {
-    if (started(s.id)) continue;
-    const from = wf.connections.filter((c) => WAKING.has(c.kind) && c.to.step === s.id).map((c) => c.from.step);
-    if (from.length && from.every(started)) next.add(s.id);
-  }
-  const hidden = new Set(wf.steps.filter((s) => !started(s.id) && !next.has(s.id)).map((s) => s.id));
-  if (hidden.size < 2) return undefined;
-  const inside = wf.connections.filter((c) => hidden.has(c.from.step) || hidden.has(c.to.step));
-  const branches = [...hidden].some((id) => new Set(wf.connections.filter((c) => c.from.step === id && WAKING.has(c.kind)).map((c) => c.to.step)).size > 1);
-  const unknown = branches || inside.some((c) => c.kind === 'loop' || (c.kind === 'dispatch' && (c.forEach || (c.fanOut ?? 1) > 1)));
-  const gates = wf.steps.filter((s) => hidden.has(s.id) && s.kind === 'gate').length;
-  const count = [...hidden].filter((id) => wf.steps.find((s) => s.id === id)?.kind !== 'end').length;
-  const head = unknown || !count ? 'Later steps' : `${count} later ${count === 1 ? 'step' : 'steps'}`;
-  return { hidden, label: gates ? `${head} · ${gates} ${gates === 1 ? 'needs' : 'need'} your approval` : head };
+export function listedSteps(s: Scope, keep?: Slug): Step[] {
+  return stepsInOrder(s).filter((x) => x.id === keep || (s.states.get(x.id)?.state ?? 'idle') !== 'idle');
 }
 
 /** Where the page opens: down into the nested workflow at work (that needs you, or runs), level by level. */

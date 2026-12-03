@@ -1,7 +1,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
-import type { EngineReader } from '@flowbench/studio';
+import type { EngineReader, LaunchGrants } from '@flowbench/studio';
 
 /**
  * The Claude panel's local server (packages/studio) on the dev server. It is loaded through
@@ -37,7 +37,7 @@ function claudePanel(): Plugin {
         }
         handler ??= server.ssrLoadModule('@flowbench/studio').then(async (m) => {
           const wired = servicesOn() ? await services(server) : undefined;
-          return m.claudeMiddleware({ ...(model ? { model } : {}), ...(wired ? { start: wired.start, engine: wired.engine } : {}) });
+          return m.claudeMiddleware({ ...(model ? { model } : {}), ...(wired ? { start: wired.start, engine: wired.engine, ...(wired.grants ? { grants: wired.grants } : {}) } : {}) });
         });
         handler.then((h) => h(req, res, next)).catch(next);
       });
@@ -57,6 +57,8 @@ type Wired = {
   start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string>; bindings: Array<{ capability: string; servers: string[] }>; continues?: { run: string; commit: string; carry: string[]; base: string } }) => Promise<string>;
   /** What continuing a run reads through the Gateway (docs/runs-update.md). */
   engine: EngineReader;
+  /** ADR-0033: the Run dialog's routes passed on by the Gateway, with FLOWBENCH_WEB_LAUNCHER_KEY_FILE. */
+  grants?: LaunchGrants;
 };
 const servicesOn = (): boolean => !!process.env.FLOWBENCH_GATEWAY_URL && !!process.env.FLOWBENCH_WEB_TOKEN_FILE;
 let wired: Promise<Wired> | undefined;
@@ -68,7 +70,10 @@ function services(server: ViteDevServer): Promise<Wired> {
     const keeper = stack.sessionKeeper({ gateway, token });
     const repos = stack.readRepos(process.env.FLOWBENCH_ENGINE_REPOS);
     const report = (what: string, e: unknown) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`);
+    const keyFile = process.env.FLOWBENCH_WEB_LAUNCHER_KEY_FILE;
+    const grants: LaunchGrants | undefined = keyFile ? { key: () => node.readSecretFile(keyFile, process.platform !== 'win32'), person: stack.sessionPerson({ gateway, keeper }) } : undefined;
     return {
+      ...(grants ? { grants } : {}),
       door: stack.gatewayDoor({ prefix: '/__flowbench/gateway', gateway, token, keeper, report }),
       start: stack.engineStart({ gateway, keeper, repos, random: () => crypto.randomBytes(6).toString('hex'), key: () => crypto.randomUUID() }),
       engine: stack.engineRuns({ gateway, keeper, repos }),
@@ -99,7 +104,8 @@ export default defineConfig({
   ...(process.env.FLOWBENCH_VITE_CACHE_DIR ? { cacheDir: process.env.FLOWBENCH_VITE_CACHE_DIR } : {}),
   build: { outDir: 'dist', chunkSizeWarningLimit: 1500 },
   // Saved Claude panel chats are data, not source: writing them must never reload the page.
-  server: { watch: { ignored: ['**/.flowbench/**', '**/.work/**'] } },
+  // ADR-0033: the Gateway may reach the launcher by a name of its network (`web` in compose); Vite answers only host names it allows
+  server: { watch: { ignored: ['**/.flowbench/**', '**/.work/**'] }, ...(process.env.FLOWBENCH_WEB_ALLOWED_HOSTS ? { allowedHosts: process.env.FLOWBENCH_WEB_ALLOWED_HOSTS.split(',') } : {}) },
   test: {
     name: 'web',
     environment: 'node',

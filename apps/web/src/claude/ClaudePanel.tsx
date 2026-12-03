@@ -5,7 +5,9 @@
  * before it, the assistant asks first.
  */
 import { useEffect, useRef, useState } from 'react';
-import { editor } from '../store/editor';
+import { currentWorkflow, editor, useEditor } from '../store/editor';
+import { errorsOf, useDiagnostics } from '../validate/diagnostics';
+import type { IconName } from '../ui/icons';
 import { useProjects } from '../store/projects';
 import { Markdown } from '../ui/Markdown';
 import { assistantStatus } from './client';
@@ -16,11 +18,39 @@ import { Icon } from '../ui/Icon';
 import { PermissionButtons } from '../ui/PermissionPrompt';
 import './claude.css';
 
-const SUGGESTIONS = [
-  'Explain this workflow in three sentences.',
-  'Add a human approval gate before the end, with a retry loop on reject.',
-  'Fix every error the checks report.',
-];
+/**
+ * The empty chat (ChatGPT, Copilot Chat, Cursor: one mark, one line, a few starters you can send
+ * as they are). Starters follow the open workflow: "Fix" shows only when its checks found errors.
+ */
+function Starters({ disabled, send }: { disabled: boolean; send: (t: string) => void }) {
+  const doc = useEditor((s) => s.doc);
+  const wfId = useEditor(currentWorkflow);
+  const errs = errorsOf(useDiagnostics()).length;
+  const name = doc.workflows.find((w) => w.id === wfId)?.name ?? 'this workflow';
+  const starters: Array<{ icon: IconName; label: string; prompt: string }> = [
+    { icon: 'help', label: `Explain ${name}`, prompt: `Explain the ${name} workflow in three sentences.` },
+    { icon: 'add', label: 'Add an approval before the end', prompt: 'Add a human approval gate before the end, with a retry loop on reject.' },
+    ...(errs ? [{ icon: 'error' as const, label: `Fix ${errs === 1 ? 'the error' : `the ${errs} errors`}`, prompt: 'Fix every error the checks report.' }] : []),
+  ];
+  return (
+    <div className="x-empty is-start">
+      <span className="x-mark" aria-hidden>
+        <Icon name="assistant" size={20} />
+      </span>
+      <p className="x-lead">Ask about this workflow, or describe a change.</p>
+      <ul className="x-suggests" aria-label="Try">
+        {starters.map((x) => (
+          <li key={x.label}>
+            <button type="button" className="x-suggest" disabled={disabled} title={x.prompt} onClick={() => send(x.prompt)}>
+              <Icon name={x.icon} size={14} />
+              {x.label}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 /** The last part of a folder, for a button ("Always allow .work"). */
 const leaf = (dir: string) => dir.split(/[\\/]/).filter(Boolean).pop() ?? dir;
@@ -302,18 +332,7 @@ export function ClaudePanel() {
         ) : messages.length ? (
           messages.map((m) => <Message key={m.id} m={m} />)
         ) : (
-          <div className="x-empty">
-            <p>Ask about this project, or describe a change.</p>
-            <ul className="x-suggests" aria-label="Try">
-              {SUGGESTIONS.map((s) => (
-                <li key={s}>
-                  <button type="button" className="x-suggest" disabled={!available} onClick={() => send(s)}>
-                    {s}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
+          <Starters disabled={!available} send={(t) => send(t)} />
         )}
       </div>
       {files.length || fileNote ? (

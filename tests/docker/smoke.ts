@@ -8,7 +8,11 @@
  * 3. Through the published Gateway: sign in with the web token the Gateway issued, create the mini
  *    project (the Compiler compiles it inside the Gateway), start v1 on the repository, follow
  *    the events (answering the gate) until the run ends; it must end in success.
- * 4. The web app's door answers as the person (web container → Gateway container).
+ * 4. The web app's door answers as the person (web container → Gateway container), and the Run
+ *    dialog works through it (ADR-0033): the page's requests reach the web container from Docker's
+ *    network, so the studio answers them only as the Gateway passes them on, with a launch grant.
+ *    It lists the repository, plans, dresses, commits and preflights it, and starts a run that ends
+ *    in success; the studio's own route still refuses the page.
  * 5. Down and up again, keeping the volumes: the run, its events and the project are all still
  *    there (each service's data lives in its own volume).
  * 6. Down, removing the volumes.
@@ -111,6 +115,56 @@ async function allEvents(c: GatewayClient, runId: string): Promise<EngineEvent[]
   }
 }
 
+const WEB = (): string => `http://127.0.0.1:${WEB_PORT}`;
+
+/** One Run dialog call, as the page makes it: through the web door, naming its client. */
+async function dialog(method: 'GET' | 'POST', route: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  const r = await fetch(`${WEB()}/__flowbench/gateway/v1/launch${route}`, {
+    method,
+    headers: { 'flowbench-client': 'web', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(120_000),
+  });
+  return { status: r.status, json: (await r.json()) as Record<string, unknown> };
+}
+
+/** 4: the Run dialog end to end through the Gateway; the started run's id. */
+async function runDialog(doc: unknown): Promise<string> {
+  const direct = await fetch(`${WEB()}/__flowbench/claude/runs/folders`);
+  check(direct.status === 403, 'the studio\'s own route still refuses a request from off its machine');
+  const folders = await dialog('GET', '/folders?project=mini');
+  const list = (folders.json['folders'] ?? []) as Array<{ path?: string }>;
+  check(folders.status === 200 && list.some((f) => f.path === '/repos/notes'), `the Run dialog lists the repository through the Gateway (${String(folders.status)} ${JSON.stringify(folders.json).slice(0, 300)})`);
+  check(folders.json['canAdd'] === undefined, 'it offers no adding of folders from off the machine');
+  const adding = await fetch(`${WEB()}/__flowbench/claude/runs/folders/adding`);
+  check(adding.status === 200 && ((await adding.json()) as { canAdd?: boolean }).canAdd === undefined, 'asked directly, the studio says nothing can be added from here');
+  const planned = await dialog('POST', '/launch/plan', { project: 'mini', workflow: 'main', version: 1, doc, folder: '/repos/notes' });
+  const plan = planned.json['plan'] as { ok?: boolean; token?: string; settings?: unknown[] } | undefined;
+  check(planned.status === 200 && plan?.ok === true && typeof plan.token === 'string', `the Run dialog plans the launch (${JSON.stringify(planned.json).slice(0, 600)})`);
+  const launched = await dialog('POST', '/launch', { token: plan?.token, inputs: { request: 'Another note, from the Run dialog.' } });
+  check(launched.status === 200 && launched.json['ok'] === true && typeof launched.json['rid'] === 'string', `the Run dialog dresses, commits, preflights and starts the run (${JSON.stringify(launched.json).slice(0, 1200)})`);
+  return String(launched.json['rid']);
+}
+
+/** Follows a run to its end, answering every question; it must end in success. */
+async function until(c: GatewayClient, runId: string): Promise<void> {
+  const answered = new Set<string>();
+  const events: EngineEvent[] = [];
+  const stream = c.stream(runId, 0, AbortSignal.timeout(RUN_LIMIT_MS));
+  while (openOf(events).ended === undefined) {
+    const next = await stream.next();
+    if (next.done === true) throw new Error(`The stream of ${runId} ended before the run did (${next.value.ok ? 'closed' : next.value.error.message}); last events: ${events.slice(-5).map((e) => e.type).join(', ')}`);
+    events.push(next.value);
+    for (const q of openOf(events).items)
+      if (!answered.has(q.item)) {
+        answered.add(q.item);
+        await c.command(runId, `answer-${runId}-${q.item}`, 'answer', { item: q.item, answer: q.answers.includes('approve') ? 'approve' : (q.answers[0] ?? 'Yes.') });
+      }
+  }
+  await stream.return(ok(null));
+  if (openOf(events).ended !== 'success') throw new Error(`Smoke test failed: run ${runId} ended ${String(openOf(events).ended)}; last events: ${events.slice(-5).map((e) => e.type).join(', ')}`);
+}
+
 async function main(): Promise<void> {
   try {
     step('2. docker compose up --build --wait');
@@ -151,6 +205,9 @@ async function main(): Promise<void> {
     step('4. the web app reaches the Gateway as the person');
     const web = await fetch(`http://127.0.0.1:${WEB_PORT}/__flowbench/gateway/v1/me`, { headers: { 'flowbench-client': 'web' } });
     check(web.status === 200 && ((await web.json()) as { person?: string }).person === 'smoke', 'the web door answers as the person');
+    const runId2 = await runDialog(doc);
+    await until(c, runId2);
+    check(true, `the run the Run dialog started (${runId2}) ended in success`);
 
     step('5. down and up again: every service keeps its data in its own volume');
     compose('down');

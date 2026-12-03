@@ -1,5 +1,5 @@
 /**
- * The Gateway's HTTP API (`gateway/1.1`, docs/engine-service-spec.md §6): `node:http`, no
+ * The Gateway's HTTP API (`gateway/1.2`, docs/engine-service-spec.md §6): `node:http`, no
  * framework (ADR-0020). Every request is proven at the door: its contract, its session, its key,
  * its size, its body, its query. What a request may do is the `Gateway`'s to decide.
  */
@@ -17,6 +17,7 @@ import {
   HEALTH_PATHS,
   Hello,
   IDEMPOTENCY_HEADER,
+  LAUNCH_PREFIX,
   MyRunPageQuery,
   RegistryCall,
   RunCommand,
@@ -38,6 +39,7 @@ import {
 import { ANSWERED, bearer, error, header, query, readBody, send, wrongMethod, type Answered } from '@flowbench/service-node';
 import { ASSISTANT_PREFIX, type AssistantLink } from './assistant.js';
 import { GRANT_CALLS, type Acting, type Gateway } from './gateway.js';
+import type { LauncherLink } from './launcher.js';
 
 export const GATEWAY_VERSION = '0.1.0';
 
@@ -53,6 +55,8 @@ export interface ApiOptions {
   report: (what: string, error: unknown) => void;
   /** The Assistant, when this Gateway has one (docs/assistant-spec.md §6). */
   assistant?: AssistantLink;
+  /** The launcher, when this Gateway passes the Run dialog on (GW14, ADR-0033). */
+  launcher?: LauncherLink;
 }
 
 /** The request handler for `http.createServer`. */
@@ -159,6 +163,12 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
   if (path === ASSISTANT_PREFIX || path.startsWith(`${ASSISTANT_PREFIX}/`)) {
     if (o.assistant === undefined) return error(res, fail('not_found', 'This Gateway has no Assistant.').error);
     return o.assistant.forward(req, res, person, url, o.streams);
+  }
+
+  // GW14: the Run dialog's repository work, as the person, through a grant for that one request
+  if (path === LAUNCH_PREFIX || path.startsWith(`${LAUNCH_PREFIX}/`)) {
+    if (o.launcher === undefined) return error(res, fail('not_found', 'This Gateway has no launcher: set FLOWBENCH_GATEWAY_LAUNCHER_URL and FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE to the web app\'s server and its launch key.').error);
+    return o.launcher.forward(req, res, person, url, o.streams);
   }
 
   if (path === '/v1/runs') {

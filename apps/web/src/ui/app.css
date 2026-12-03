@@ -69,8 +69,6 @@ h1, h2, h3, h4 { margin: 0; font-weight: var(--fw-strong); }
 .fb-side.is-rail .fb-wfbtn { height: var(--h-lg); }
 .fb-side .fb-wfbtn.is-open { background: var(--bg-selected); }
 .fb-side .fb-wfbtn .x-dot { position: absolute; top: 4px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--failed-solid); box-shadow: 0 0 0 2px var(--bg-sunken); }
-.fb-wfdepth { display: flex; justify-content: center; gap: var(--sp-1); padding: var(--sp-0) 0 0; }
-.fb-wfdepth i { width: 4px; height: 4px; border-radius: 50%; background: var(--fg-3); }
 .fb-wfpop { position: fixed; left: 56px; z-index: 60; width: 280px; max-height: 360px; overflow: auto; background: var(--bg-raised); border-radius: var(--r-lg); box-shadow: var(--shadow-float); padding: var(--sp-2); }
 .fb-wfpop .x-ph { font: var(--text-caption); font-weight: var(--fw-medium); color: var(--fg-3); padding: var(--sp-1) var(--sp-2) var(--sp-2); }
 .fb-wfpop .x-wi.is-shared { filter: drop-shadow(1.5px 1.5px 0 var(--bg-raised)) drop-shadow(.5px .5px 0 var(--fg-3)); }

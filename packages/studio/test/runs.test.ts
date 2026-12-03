@@ -103,7 +103,7 @@ describe('the /runs routes', () => {
     const m = claudeMiddleware({ readDirs: [], config: configStore(join(TMP, 'cfg2')), runs: setup().runs });
     let code = 0;
     const res = { statusCode: 0, setHeader: () => undefined, end: () => (code = res.statusCode) } as unknown as ServerResponse & { statusCode: number };
-    await m({ url: '/__flowbench/claude/runs/folders', method: 'GET', socket: { remoteAddress: '10.0.0.7' } } as unknown as IncomingMessage, res, () => undefined);
+    await m({ url: '/__flowbench/claude/runs/folders', method: 'GET', headers: {}, socket: { remoteAddress: '10.0.0.7' } } as unknown as IncomingMessage, res, () => undefined);
     expect(code).toBe(403);
   });
 });

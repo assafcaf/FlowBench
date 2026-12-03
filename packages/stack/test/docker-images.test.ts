@@ -76,7 +76,7 @@ describe('FlowBench images (docker-images)', () => {
       expect(dockerfile.slice(at, next < 0 ? undefined : next)).toContain(label);
     }
     for (const target of ['gateway', 'engine', 'assistant', 'web']) {
-      expect(dockerfile).toMatch(new RegExp(`^FROM (base|tools) AS ${target}$`, 'mu'));
+      expect(dockerfile).toMatch(new RegExp(`^FROM (base|tools) AS ${target}\\r?$`, 'mu'));
     }
   });
 

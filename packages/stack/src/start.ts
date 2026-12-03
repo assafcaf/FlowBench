@@ -120,6 +120,22 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
   };
 }
 
+/** ADR-0033: who this server's session is (`GET /v1/me`), asked once and kept; a failed ask is not kept. */
+export function sessionPerson(o: Pick<StartOptions, 'gateway' | 'keeper' | 'fetch'>): () => Promise<string> {
+  const ask = sessioned(o);
+  let person: Promise<string> | undefined;
+  return () => {
+    if (person === undefined) {
+      const p = ask((c) => c.me()).then((m) => m.person);
+      person = p;
+      p.catch(() => {
+        if (person === p) person = undefined;
+      });
+    }
+    return person;
+  };
+}
+
 /** One run as continuing reads it (RUNS1). */
 export interface EngineRunFacts {
   run: MyRun;

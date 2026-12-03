@@ -15,7 +15,7 @@ describe('service tokens (keys)', () => {
     let n = 0;
     const made = await ensureKeys(dir, () => `t${String(++n)}`);
     expect(made).toEqual(SERVICE_TOKENS.map((f) => join(dir, f)));
-    expect(SERVICE_TOKENS.map((f) => readFileSync(join(dir, f), 'utf8'))).toEqual(['t1\n', 't2\n']);
+    expect(SERVICE_TOKENS.map((f) => readFileSync(join(dir, f), 'utf8'))).toEqual(['t1\n', 't2\n', 't3\n']);
     if (process.platform !== 'win32') {
       for (const f of SERVICE_TOKENS) expect(statSync(join(dir, f)).mode & 0o077).toBe(0);
       expect(statSync(dir).mode & 0o077).toBe(0);

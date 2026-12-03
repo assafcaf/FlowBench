@@ -32,6 +32,16 @@ describe('the Gateway\'s Assistant settings', () => {
     expect(none.ok && none.value.assistant).toBeUndefined();
   });
 
+  it('GW14: takes the launcher\'s URL (with its path, no trailing slash) and key file together, never one alone', () => {
+    const r = gatewayConfig({ ...base, FLOWBENCH_GATEWAY_LAUNCHER_URL: 'http://web:5173/__flowbench/claude/', FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE: '/k' });
+    expect(r.ok && r.value.launcher).toEqual({ url: 'http://web:5173/__flowbench/claude', keyFile: '/k' });
+    expect(JSON.stringify(gatewayConfig({ ...base, FLOWBENCH_GATEWAY_LAUNCHER_URL: 'http://web:5173/x' }))).toContain('FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE');
+    expect(JSON.stringify(gatewayConfig({ ...base, FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE: '/k' }))).toContain('FLOWBENCH_GATEWAY_LAUNCHER_URL');
+    const bad = gatewayConfig({ ...base, FLOWBENCH_GATEWAY_LAUNCHER_URL: 'http://u:hunter2@web:1/x?q=1', FLOWBENCH_GATEWAY_LAUNCHER_KEY_FILE: '/k' });
+    expect(bad.ok).toBe(false);
+    expect(JSON.stringify(bad)).not.toContain('hunter2');
+  });
+
   it('refuses one without the other, and a URL with a path or credentials, never echoing it', () => {
     expect(JSON.stringify(gatewayConfig({ ...base, FLOWBENCH_GATEWAY_ASSISTANT_URL: 'http://127.0.0.1:7432' }))).toContain('FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE');
     expect(JSON.stringify(gatewayConfig({ ...base, FLOWBENCH_GATEWAY_ASSISTANT_TOKEN_FILE: '/a' }))).toContain('FLOWBENCH_GATEWAY_ASSISTANT_URL');

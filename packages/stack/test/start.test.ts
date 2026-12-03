@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { engineStart, readRepos } from '../src/start.js';
+import { engineStart, readRepos, sessionPerson } from '../src/start.js';
 import { sessionKeeper } from '../src/door.js';
 
 const AT = '2026-12-02T10:00:00.000Z';
@@ -103,5 +103,27 @@ describe('starting a run through the Gateway (engineStart)', () => {
     await expect(start(spec(dir))).rejects.toThrow('That version is not runnable.');
     await expect(start(spec(join(TMP, 'unknown')))).rejects.toThrow(/does not know .*FLOWBENCH_ENGINE_REPOS/);
     await expect(start(spec(empty))).rejects.toThrow(/has no commit to start from/);
+  });
+});
+
+describe('who this server acts as (sessionPerson, ADR-0033)', () => {
+  it('asks the Gateway once and keeps the answer; a failed ask is asked again', async () => {
+    let fail = true;
+    const asked: string[] = [];
+    const fetch = (url: string): Promise<Response> => {
+      asked.push(url);
+      if (url.endsWith('/v1/sign-in')) return Promise.resolve(Response.json({ session: 's1', person: 'ana', expiresAt: AT }));
+      if (fail) {
+        fail = false;
+        return Promise.resolve(Response.json({ code: 'unavailable', message: 'down', retryable: true }, { status: 503 }));
+      }
+      return Promise.resolve(Response.json({ person: 'ana', expiresAt: AT }));
+    };
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch });
+    const person = sessionPerson({ gateway: 'http://gw', keeper, fetch });
+    await expect(person()).rejects.toThrow('down');
+    expect(await person()).toBe('ana');
+    expect(await person()).toBe('ana');
+    expect(asked.filter((u) => u.endsWith('/v1/me'))).toHaveLength(2);
   });
 });

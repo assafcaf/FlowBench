@@ -124,7 +124,7 @@ let keys = 0;
 /** A fresh idempotency key. */
 export const newKey = (): string => `key-${String((keys += 1))}`;
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string; launcherKey?: string } = {}): Promise<World> {
   const c = clone();
   const data = tmp();
   const engine = await startEngine(
@@ -164,6 +164,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
     {
       engineToken: ENGINE_TOKEN,
       ...(o.assistantToken !== undefined ? { assistantToken: o.assistantToken } : {}),
+      ...(o.launcherKey !== undefined ? { launcherKey: o.launcherKey } : {}),
       registry,
       ...(o.library ? { library: o.library } : {}),
       now: () => clock.t,

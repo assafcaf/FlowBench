@@ -13,7 +13,7 @@ import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, runVoiceName } from '../../src/runs/words';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
-import { launch, listFolders, parseEvent, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
+import { followLaunches, launch, parseEvent, readFolders, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
 import type { Talk } from '../../src/runs/api';
 import { runsBusy } from '../../vite.config';
@@ -479,12 +479,17 @@ describe('run files', () => {
   it('the list and the folders ask for the project; a launch that the repo outran answers a new plan', async () => {
     const urls: string[] = [];
     const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
-    const f = (async (u: string) => {
+    const clients: Array<string | null> = [];
+    const f = (async (u: string, init?: RequestInit) => {
       urls.push(u);
+      clients.push(new Headers(init?.headers).get('flowbench-client'));
+      if (u.includes('/folders/adding')) return ok({ ok: false, error: 'The agent panel only answers this machine.' }, 403);
       return ok(u.endsWith('/folders?project=p%201') ? { ok: true, folders: [] } : { ok: true, runs: [] });
     }) as typeof fetch;
-    await listFolders('p 1', f);
-    expect(urls.map((u) => u.replace(/^.*\/runs/, ''))).toEqual(['/folders?project=p%201']);
+    // ADR-0033: the list goes through the Gateway (the door takes only a named client); adding is asked of this machine, and its refusal is no error
+    expect(await readFolders('p 1', f)).toEqual({ folders: [] });
+    expect(urls).toEqual(['/__flowbench/gateway/v1/launch/folders?project=p%201', '/__flowbench/claude/runs/folders/adding?project=p%201']);
+    expect(clients).toEqual(['web', null]);
     const again = plan({ token: 't2' });
     expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again }, 409)) as typeof fetch)).toEqual({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again });
     expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'x', steps: [step('commit', 'failed', 'no user')] })) as typeof fetch)).toMatchObject({ ok: false, steps: [{ stage: 'commit' }] });
@@ -599,5 +604,25 @@ describe('Enter sends a message', () => {
     expect(sendsOnEnter({ key: 'Enter', shiftKey: false, altKey: true })).toBe(false);
     expect(sendsOnEnter({ key: 'Enter', shiftKey: false, nativeEvent: { isComposing: true } })).toBe(false);
     expect(sendsOnEnter({ key: 'a', shiftKey: false })).toBe(false);
+  });
+});
+
+describe('launch progress through the Gateway (ADR-0033)', () => {
+  it('reads the stream with a named client, passes each data payload on, and follows again after a break', async () => {
+    const got: string[] = [];
+    const ctl = new AbortController();
+    let calls = 0;
+    const f = (async (u: string, init?: RequestInit) => {
+      calls += 1;
+      expect(u).toBe('/__flowbench/gateway/v1/launch/stream');
+      expect(new Headers(init?.headers).get('flowbench-client')).toBe('web');
+      if (calls === 1) return new Response('data: one\n\n: ping\n\ndata: two\n\n', { headers: { 'content-type': 'text/event-stream' } });
+      if (calls === 2) throw new Error('down');
+      ctl.abort();
+      return new Response('data: three\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }) as typeof fetch;
+    await followLaunches((d) => got.push(d), ctl.signal, f, () => Promise.resolve());
+    expect(got).toEqual(['one', 'two', 'three']);
+    expect(calls).toBe(3);
   });
 });

@@ -20,7 +20,8 @@ export class ServerError extends Error {
 }
 
 /** The answer's common fields: `ok: false` and `error` say the call failed. */
-type Answer = { ok?: boolean; error?: string; output?: string } & Record<string, unknown>;
+/** `message` is a Gateway error's (a request the Gateway refused before passing it on). */
+type Answer = { ok?: boolean; error?: string; message?: string; output?: string } & Record<string, unknown>;
 
 export interface CallOptions {
   /** The message when the server does not answer at all (status 0). Unset: fetch's own error is thrown as is (an abort too). */
@@ -58,7 +59,7 @@ export async function call<T>(url: string, init: RequestInit | undefined, fetchF
     if (!j) throw new ServerError(o.notJson(r.status), r.status);
   } else j = (await r.json()) as Answer;
   const okFails = o.ok === 'true' ? j.ok !== true : o.ok === 'ignore' ? false : j.ok === false;
-  if (!r.ok || okFails) throw new ServerError(j.error ?? (o.failed ?? answered)(r.status), r.status, j.output);
+  if (!r.ok || okFails) throw new ServerError(j.error ?? (typeof j.message === 'string' ? j.message : undefined) ?? (o.failed ?? answered)(r.status), r.status, j.output);
   return j as T;
 }
 

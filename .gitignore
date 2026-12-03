@@ -19,3 +19,7 @@ tests/ui/screenshots/
 .env
 /repos/
 .env.app
+# the engine's tool servers in compose (docs/docker.md "Tool servers"): local programs and settings
+/docker/tools/*
+!/docker/tools/README.md
+/docker/tools.env

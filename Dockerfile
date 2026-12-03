@@ -36,8 +36,12 @@ ENV NPM_CONFIG_UPDATE_NOTIFIER=false \
     NPM_CONFIG_FUND=false \
     NPM_CONFIG_AUDIT=false
 # repositories are bind-mounted from the host and owned by another uid; the container is the boundary
+# a commit the Run dialog makes (the dress) needs an author; a repository's own user.name and
+# user.email win over this system default (docs/docker.md)
 RUN git config --system safe.directory '*' \
- && git config --system init.defaultBranch main
+ && git config --system init.defaultBranch main \
+ && git config --system user.name 'FlowBench' \
+ && git config --system user.email 'flowbench@localhost'
 
 # ── the Gateway: the only service people reach (ADR-0024). No git, no agents' tools.
 FROM base AS gateway
@@ -88,7 +92,7 @@ CMD ["node", "--import", "tsx", "packages/assistant/src/main.ts"]
 # ── the web app's server: the editor, the Run dialog, the door to the Gateway.
 FROM tools AS web
 COPY --from=app --chown=node:node /app /app
-RUN mkdir -p /data/web /data/web-token && chown -R node:node /data
+RUN mkdir -p /data/web /data/web-token /data/keys && chown -R node:node /data && chmod 700 /data/keys
 USER node
 ENV PATH=/app/node_modules/.bin:$PATH \
     HOME=/home/node \

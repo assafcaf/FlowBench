@@ -53,7 +53,13 @@ export class App {
       if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) this.errors.push(m.text());
     });
     page.on('response', (r) => {
-      if (r.status() >= 400) this.errors.push(`${r.request().method()} ${r.url().replace(base, '/')} → ${r.status()}`);
+      if (r.status() < 400) return;
+      const what = `${r.request().method()} ${r.url().replace(base, '/')} → ${String(r.status())}`;
+      // the answer's own words say why; a body that can't be read still leaves the status
+      void r.text().then(
+        (t) => this.errors.push(`${what}: ${t.slice(0, 300)}`),
+        () => this.errors.push(what),
+      );
     });
   }
 
@@ -134,7 +140,13 @@ export class App {
     const id = m?.[2];
     if (project === undefined || id === undefined) throw new Error(`Starting the run opened ${this.page.url()}, not a run page.`);
     const page = new RunPage(this, project, id, o.repo);
-    await this.page.locator(SELECTORS.runStatus).waitFor({ timeout: 30_000 });
+    try {
+      await this.page.locator(SELECTORS.runStatus).waitFor({ timeout: 30_000 });
+    } catch (e) {
+      await this.shot('failed-run-page');
+      const body = (await this.page.locator('body').innerText()).slice(0, 1500);
+      throw new Error(`The run page ${this.page.url()} shows no run status. It says:\n${body}\nPage errors:\n${this.errors.join("\n")}`, { cause: e });
+    }
     return page;
   }
 }

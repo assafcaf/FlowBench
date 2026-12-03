@@ -97,7 +97,7 @@ export function useSuite(name: string, o: { repos: Readonly<Record<string, Reado
  */
 export const KNOWN: Readonly<Record<StackKind, readonly { re: RegExp; why: string }[]>> = {
   legacy: [
-    { re: /\/file\?path=[^ ]*%2Foutput%2F[^ ]*\.check\.log → 404$/, why: 'legacy run page asks for a check log of a step inside a copy at the run-level path (P7 report 1, old engine only)' },
+    { re: /\/file\?path=[^ ]*%2Foutput%2F[^ ]*\.check\.log → 404(:|$)/, why: 'legacy run page asks for a check log of a step inside a copy at the run-level path (P7 report 1, old engine only)' },
   ],
   services: [],
 };

@@ -33,7 +33,7 @@ export interface Page {
   screenshot(o: { path: string; fullPage?: boolean }): Promise<unknown>;
   on(event: 'pageerror', fn: (e: Error) => void): void;
   on(event: 'console', fn: (m: { type(): string; text(): string }) => void): void;
-  on(event: 'response', fn: (r: { status(): number; url(): string; request(): { method(): string } }) => void): void;
+  on(event: 'response', fn: (r: { status(): number; url(): string; request(): { method(): string }; text(): Promise<string> }) => void): void;
   keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> };
   close(): Promise<void>;
 }

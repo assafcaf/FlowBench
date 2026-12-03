@@ -46,6 +46,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0036-start-inputs-are-written-where-the-trigger-says.md](0036-start-inputs-are-written-where-the-trigger-says.md) | A run's start inputs are written where its trigger says, before any step | Accepted |
 | [0037-a-run-binds-each-need-to-the-plugin-its-repository-picks.md](0037-a-run-binds-each-need-to-the-plugin-its-repository-picks.md) | A run binds each need to the servers of the plugin its repository picks; a session names them by the need | Accepted |
 | [0038-agent-prompts-name-run-files-as-the-workflow-wrote-them.md](0038-agent-prompts-name-run-files-as-the-workflow-wrote-them.md) | Agent prompts name run files as the workflow wrote them: no relative rewrite | Accepted |
+| [0039-old-flowbench-images-are-removed-by-their-label.md](0039-old-flowbench-images-are-removed-by-their-label.md) | Old FlowBench images are removed by their label, and only theirs | Proposed |
 
 ## Decisions to write next
 

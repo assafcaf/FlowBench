@@ -4,7 +4,7 @@
 # inside the compose network (ADR-0024).
 #
 #   cp .env.example .env     # name your repositories folder, the repositories, your agent sign-in
-#   docker compose up -d --build --wait
+#   npm run docker:up        # docker compose up -d --build --wait, then removes old FlowBench images
 #   open http://127.0.0.1:5180
 #
 # The npm dev previews (startApp, 5175/5176) are unchanged; this is another way to run the same code.

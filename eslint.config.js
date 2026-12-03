@@ -24,7 +24,7 @@ const SIZE_RULES = [
 
 // Engineering standard R2, R3, R6, R7, R8 (docs/engineering-standard.md): type-aware, strictest
 // rules, zero findings, for every package under the standard. A package joins by adding its globs.
-const STANDARD_FILES = ['packages/schema/**/*.ts', 'packages/core/**/*.ts', 'packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/service-node/**/*.ts', 'packages/engine-server/**/*.ts', 'packages/gateway/**/*.ts', 'packages/agent-acp/**/*.ts', 'packages/registry/**/*.ts', 'packages/compiler/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts', 'packages/gateway-client/**/*.ts', 'packages/stack/**/*.ts', 'packages/runs-client/**/*.ts', 'packages/run-view/**/*.ts'];
+const STANDARD_FILES = ['packages/schema/**/*.ts', 'packages/core/**/*.ts', 'packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/service-node/**/*.ts', 'packages/engine-server/**/*.ts', 'packages/gateway/**/*.ts', 'packages/agent-acp/**/*.ts', 'packages/registry/**/*.ts', 'packages/library/**/*.ts', 'packages/compiler/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts', 'packages/gateway-client/**/*.ts', 'packages/stack/**/*.ts', 'packages/runs-client/**/*.ts', 'packages/run-view/**/*.ts'];
 // Pi's guard extension is a separate program core ships as text, pinned byte for byte by the goldens.
 const STANDARD_IGNORES = ['packages/core/pi-guard/**'];
 const STANDARD = [

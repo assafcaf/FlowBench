@@ -12,3 +12,4 @@ export { compile, resolveTargets, targetConfigs, parseTargetList, isTargetId, pi
 export { modelFor } from './compile/targets/exec.js';
 export * from './search/index.js';
 export { CompilerFault } from './fault.js';
+export { judgeEntity, rankCatalog, type LibraryKind, type JudgeAnswer, type RankCandidate, type RankedWorkflow } from './library/index.js';

@@ -34,6 +34,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0024-workers-speak-a-versioned-message-contract.md](0024-workers-speak-a-versioned-message-contract.md) | Workers speak `worker/1`, a versioned message contract any channel can carry | Proposed |
 | [0025-agents-are-configured-acp-programs.md](0025-agents-are-configured-acp-programs.md) | The engine reaches every agent through ACP, as a program named in configuration | Proposed |
 | [0026-the-web-app-reaches-the-gateway-through-a-same-origin-door.md](0026-the-web-app-reaches-the-gateway-through-a-same-origin-door.md) | The web app reaches the Gateway through a door on its own origin, and holds no credential | Proposed |
+| [0027-the-library-keeps-shared-entities-projects-keep-copies.md](0027-the-library-keeps-shared-entities-projects-keep-copies.md) | The Library keeps shared entities with frozen versions in its own database; a project keeps a copy of each entity it uses | Proposed |
 
 ## Decisions to write next
 

@@ -95,6 +95,34 @@
         ]
       }
     },
+    "packages/library": {
+      "name": "@flowbench/library",
+      "role": "The Library service: shared agents, skills, plugins, rules, artifact types and scripts, each with frozen versions, and Find, in its own database. It reaches the Registry's catalog, the judge and the ranker only through the ports its composition root passes in.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "better-sqlite3",
+          "zod"
+        ],
+        "builtins": [
+          "node:buffer",
+          "node:crypto",
+          "node:fs",
+          "node:path"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
     "packages/compiler": {
       "name": "@flowbench/compiler",
       "role": "The Compiler service: a workflow document to its run plan and harness, and the plan to dress or undress a repository from a snapshot of it. It keeps nothing and reads no clock: the same request, compiler and kit give the same answer. It calls the compiler core (@flowbench/core) and is reached only through the compiler/1.0 contract; the Registry reaches it through its Definitions port.",

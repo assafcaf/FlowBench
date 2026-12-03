@@ -45,7 +45,7 @@ export function architecture(root: string): Finding[] {
 }
 
 /** The trace tables the gate checks, when they exist. */
-export const TRACE_TABLES = ['tests/scenarios/TRACE.md', 'docs/registry-spec.md', 'docs/compiler-spec.md', 'docs/run-view-spec.md'] as const;
+export const TRACE_TABLES = ['tests/scenarios/TRACE.md', 'docs/registry-spec.md', 'docs/compiler-spec.md', 'docs/run-view-spec.md', 'docs/library-spec.md'] as const;
 
 export function decisions(root: string): Finding[] {
   const out = checkDecisions(decisionFiles(root), readText(root, 'docs/decisions/README.md'));

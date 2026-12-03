@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ok, fail, type EngineEvent, type MyRun, type Result } from '@flowbench/contracts';
+import { ok, fail, type EngineEvent, type EngineEventBody, type MyRun, type Result } from '@flowbench/contracts';
 import { RunsSource, backoff, backoffMs, type Gateway } from '../src/source.js';
 import { agent, logOf, planOf, started } from './support.js';
 
@@ -48,6 +48,18 @@ describe('runs from the Gateway (source.ts)', () => {
     // a second read asks only for what is new
     await s.list('p1');
     expect(f.pages).toEqual([0, 2]);
+  });
+
+  it('a run another continues on a newer version says which, in the list and on its page', async () => {
+    const one = logOf([{ ...started(plan), runId: 'run-1' } as EngineEventBody]);
+    const two = logOf([{ ...started(plan), runId: 'run-2', continues: { run: 'run-1', commit: 'c'.repeat(40), carry: ['main:design'] } } as EngineEventBody]);
+    const s = new RunsSource(fakeGateway({ 'run-1': { mine: {}, events: one }, 'run-2': { mine: {}, events: two } }).gw);
+    const all = await s.list();
+    expect(all.find((r) => r.runId === 'run-1')?.continuedAs).toBe('run-2');
+    expect(all.find((r) => r.runId === 'run-2')).toMatchObject({ continues: 'run-1' });
+    expect(all.find((r) => r.runId === 'run-2')?.continuedAs).toBeUndefined();
+    expect((await s.get('run-1')).run.continuedAs).toBe('run-2');
+    expect((await s.get('run-2')).run.continuedAs).toBeUndefined();
   });
 
   it('a run’s page is its fold; one that is not yours is said so', async () => {

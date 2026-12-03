@@ -116,14 +116,26 @@ export class RunsSource {
           out.push(h.fold.summary());
         }),
     );
+    for (const r of out) {
+      const as = this.continuedAs(r.runId);
+      if (as !== undefined) r.continuedAs = as;
+    }
     return out;
+  }
+
+  /** The run held here that continues `runId` on a newer version (its start names it), if any. */
+  private continuedAs(runId: string): string | undefined {
+    for (const [id, h] of this.held) if (h.started?.continues?.run === runId) return id;
+    return undefined;
   }
 
   /** One run's page, caught up. */
   async get(runId: string): Promise<{ run: RunView; lines: TranscriptLine[] }> {
     const h = this.held.get(runId) ?? (await this.find(runId));
     await this.catchUp(h);
-    return h.fold.view();
+    const v = h.fold.view();
+    const as = this.continuedAs(runId);
+    return as === undefined ? v : { ...v, run: { ...v.run, continuedAs: as } };
   }
 
   private async find(runId: string): Promise<Held> {

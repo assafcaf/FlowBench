@@ -120,7 +120,7 @@ export async function runsRoute(
       return true;
     }
     if (launcher && rest === '/launch/plan' && method === 'POST') {
-      json(res, 200, { ok: true, plan: launcher.plan(await body()) });
+      json(res, 200, { ok: true, plan: await launcher.plan(await body()) });
       return true;
     }
     if (launcher && rest === '/launch' && method === 'POST') {

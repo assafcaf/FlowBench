@@ -26,7 +26,7 @@ import { agentOf, agentStatus } from './agents.js';
 import { ChatError, chatStore, validKey, type ChatStore } from './chats.js';
 import { configStore, type ConfigStore } from './config.js';
 import { readDirsFrom } from './paths.js';
-import { createLauncher, type EngineStart, type Launcher } from './runs/launch.js';
+import { createLauncher, type EngineReader, type EngineStart, type Launcher } from './runs/launch.js';
 import { createRunManager, type RunManager } from './runs/manager.js';
 import { createRepos, type Repos } from './runs/repos.js';
 import { runsRoute } from './runs/routes.js';
@@ -64,6 +64,8 @@ export interface HandlerOptions {
   launcher?: Launcher;
   /** The engine's start through the Gateway (docs/cutover-spec.md); unset: no run can start, and the Run dialog says so. */
   start?: EngineStart;
+  /** What continuing a run reads through the Gateway (docs/runs-update.md); unset: a run cannot continue, and the dialog says so. */
+  engine?: EngineReader;
   /** Add a repo from the Run dialog; default the computer's folder picker and config.json. */
   repos?: Repos;
   /** The workflows of every project, as the app last sent them; default .flowbench/catalog.json. */
@@ -170,7 +172,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
         return { agent: agentOf(c.agent)!, ...(model ? { model } : {}) };
       },
     });
-  const launcher = opts.launcher ?? createLauncher(runs, opts.start ? { start: opts.start } : {});
+  const launcher = opts.launcher ?? createLauncher(runs, { ...(opts.start ? { start: opts.start } : {}), ...(opts.engine ? { engine: opts.engine } : {}) });
   const repos = opts.repos ?? createRepos(runs);
   const catalog = opts.catalog ?? catalogStore(REPO_DIR);
   const who = () => {

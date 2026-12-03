@@ -51,8 +51,8 @@ function claudePanel(): Plugin {
           });
         }
         handler ??= server.ssrLoadModule('@flowbench/studio').then(async (m) => {
-          const start = servicesOn() ? (await services(server)).start : undefined;
-          return m.claudeMiddleware({ ...(model ? { model } : {}), ...(start ? { start } : {}) });
+          const wired = servicesOn() ? await services(server) : undefined;
+          return m.claudeMiddleware({ ...(model ? { model } : {}), ...(wired ? { start: wired.start, engine: wired.engine } : {}) });
         });
         handler.then((h) => h(req, res, next)).catch(next);
       });
@@ -67,7 +67,12 @@ function claudePanel(): Plugin {
  * Gateway (FLOWBENCH_ENGINE_REPOS names the repositories). Loaded through Vite like the panel.
  */
 type Middleware = (req: unknown, res: unknown, next: (e?: unknown) => void) => void;
-type Wired = { door: Middleware; start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string> }) => Promise<string> };
+type Wired = {
+  door: Middleware;
+  start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string>; continues?: { run: string; commit: string; carry: string[]; base: string } }) => Promise<string>;
+  /** What continuing a run reads through the Gateway (docs/runs-update.md). */
+  engine: import('@flowbench/studio').EngineReader;
+};
 const servicesOn = (): boolean => !!process.env.FLOWBENCH_GATEWAY_URL && !!process.env.FLOWBENCH_WEB_TOKEN_FILE;
 let wired: Promise<Wired> | undefined;
 function services(server: ViteDevServer): Promise<Wired> {
@@ -76,10 +81,12 @@ function services(server: ViteDevServer): Promise<Wired> {
     const tokenFile = String(process.env.FLOWBENCH_WEB_TOKEN_FILE);
     const token = () => node.readSecretFile(tokenFile, process.platform !== 'win32');
     const keeper = stack.sessionKeeper({ gateway, token });
+    const repos = stack.readRepos(process.env.FLOWBENCH_ENGINE_REPOS);
     const report = (what: string, e: unknown) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`);
     return {
       door: stack.gatewayDoor({ prefix: '/__flowbench/gateway', gateway, token, keeper, report }),
-      start: stack.engineStart({ gateway, keeper, repos: stack.readRepos(process.env.FLOWBENCH_ENGINE_REPOS), random: () => crypto.randomBytes(6).toString('hex'), key: () => crypto.randomUUID() }),
+      start: stack.engineStart({ gateway, keeper, repos, random: () => crypto.randomBytes(6).toString('hex'), key: () => crypto.randomUUID() }),
+      engine: stack.engineRuns({ gateway, keeper, repos }),
     };
   }));
 }

@@ -44,6 +44,13 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | The engine refuses the command | Its refusal, as it gave it. | `runs.test.ts` |
 | A bad `Last-Event-ID` or `after` | 400 `invalid`. | `stream.test.ts`, `runs.test.ts` |
 
+### A run's files (`GET /v1/runs/<id>/files`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| Another person's run | 404, as a run that does not exist. | `runs.test.ts` › "serves a run's own files…" |
+| A path leading out, a missing file | The engine's `invalid` or `not_found`, passed on. | the same |
+
 ### The engine's answers
 
 | Case | What happens | Proven by |

@@ -1,3 +1,5 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { GATEWAY_LIMITS } from '@flowbench/contracts';
 import { TableRegistry, V1, newKey, plan, settled, startOf, world } from './support.js';
@@ -68,6 +70,24 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
       expect(x).toEqual(y);
       for (const r of [a1, d1, x]) await settled(w, (r.body as Started).runId);
       expect(((await w.call('/v1/runs', { session: assaf })).body as { runs: unknown[] }).runs).toHaveLength(2);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it("serves a run's own files to its owner only, as the engine answers them (GW10)", async () => {
+    const w = await world();
+    try {
+      const assaf = await w.signIn('assaf');
+      const dana = await w.signIn('dana');
+      const runId = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key: newKey(), body: startOf(w.base) })).body as Started).runId;
+      await settled(w, runId);
+      writeFileSync(join(w.engineData, 'runs', runId, 'files', 'note.md'), 'One. Two. Three.\n');
+      expect(await w.call(`/v1/runs/${runId}/files?path=note.md`, { session: assaf })).toMatchObject({ status: 200, body: { kind: 'file', path: 'note.md', text: 'One. Two. Three.\n' } });
+      expect(await w.call(`/v1/runs/${runId}/files`, { session: assaf })).toMatchObject({ status: 200, body: { kind: 'folder', entries: expect.arrayContaining([expect.objectContaining({ path: 'note.md' })]) as unknown } });
+      expect(await w.call(`/v1/runs/${runId}/files?path=gone.md`, { session: assaf })).toMatchObject({ status: 404 });
+      expect(await w.call(`/v1/runs/${runId}/files?path=../x`, { session: assaf })).toMatchObject({ status: 400, body: { code: 'invalid' } });
+      expect(await w.call(`/v1/runs/${runId}/files?path=note.md`, { session: dana })).toMatchObject({ status: 404, body: { message: `You have no run ${runId}.` } });
     } finally {
       await w.close();
     }

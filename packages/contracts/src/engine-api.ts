@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.0';
+export const ENGINE_API_CONTRACT = 'engine-api/1.1';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -34,6 +34,10 @@ export const ENGINE_API_LIMITS = {
   streamsPerRun: 64,
   /** P8: events a stream may hold unsent before the engine cuts it off (the client resumes). */
   streamBacklog: 1000,
+  /** P17: a run file served whole, at most this many bytes. */
+  fileBytes: 256 * 1024,
+  /** P17: a run file's path, in characters. */
+  pathChars: 1024,
 } as const;
 
 /** A run's id: letters, digits, `-` and `_`, 1 to 200 long. It is a path segment and a database key, so nothing else. */
@@ -101,6 +105,29 @@ export type EventPageQuery = z.infer<typeof EventPageQuery>;
 /** One event of a run as it travels: the stored line, whole. Proven by the reader with `checkEvent`. */
 export const EventPage = z.strictObject({ runId: RunId, events: z.array(z.unknown()).max(ENGINE_API_LIMITS.page), last: z.number().int().nonnegative() });
 export type EventPage = z.infer<typeof EventPage>;
+
+/**
+ * A path in a run's own files (engine-api/1.1, ES25): relative to its files folder, `/` between
+ * parts, no empty, `.` or `..` part, no `\\`. Empty is the folder itself.
+ */
+export const RunFilePath = z
+  .string()
+  .max(ENGINE_API_LIMITS.pathChars)
+  .refine((p) => p === '' || (!p.startsWith('/') && !/^[A-Za-z]:/.test(p) && !p.includes('\\') && !p.includes('\0') && p.split('/').every((x) => x !== '' && x !== '.' && x !== '..')), 'a run file path is relative to the run\'s files, with "/" between parts and no empty, "." or ".." part');
+
+/** `GET /v1/runs/<id>/files?path=&after=`: a file of the run's own, or a folder's entries by path after `after`. */
+export const RunFilesQuery = z.strictObject({ path: RunFilePath.default(''), after: RunFilePath.optional() });
+export type RunFilesQuery = z.infer<typeof RunFilesQuery>;
+
+export const RunFileEntry = z.strictObject({ path: RunFilePath, kind: z.enum(['file', 'folder']), size: z.number().int().nonnegative(), mtime: z.iso.datetime({ offset: true }) });
+export type RunFileEntry = z.infer<typeof RunFileEntry>;
+
+/** A folder's entries in path order, a page at a time (`next` is the `after` of the next page), or a file's text, whole. */
+export const RunFilesAnswer = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('folder'), path: RunFilePath, entries: z.array(RunFileEntry).max(ENGINE_API_LIMITS.page), next: RunFilePath.optional() }),
+  z.strictObject({ kind: z.literal('file'), path: RunFilePath, size: z.number().int().nonnegative().max(ENGINE_API_LIMITS.fileBytes), mtime: z.iso.datetime({ offset: true }), text: z.string() }),
+]);
+export type RunFilesAnswer = z.infer<typeof RunFilesAnswer>;
 
 /** A stream's resume point: `Last-Event-ID` (the last seq the client has) or `?after=`. */
 export const StreamFrom = z.coerce.number().int().nonnegative();

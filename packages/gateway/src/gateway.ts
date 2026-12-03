@@ -16,6 +16,8 @@ import {
   type MyRun,
   type MyRunPage,
   type RegistryCall,
+  type RunFilesAnswer,
+  type RunFilesQuery,
   type Result,
   type RunCommand,
   type SessionAnswer,
@@ -166,6 +168,13 @@ export class Gateway {
     const r = this.own(person, runId);
     if (!r.ok) return r;
     return this.d.engine.events(runId, after, Math.min(limit, ENGINE_API_LIMITS.page));
+  }
+
+  /** A file or folder of the run's own files, for its owner (GW10). */
+  async files(person: string, runId: string, q: RunFilesQuery): Promise<Result<RunFilesAnswer>> {
+    const r = this.own(person, runId);
+    if (!r.ok) return r;
+    return this.d.engine.files(runId, q);
   }
 
   /** The run's event stream from `after` (GW7), for its owner. */

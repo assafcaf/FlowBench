@@ -1,5 +1,5 @@
 /**
- * The engine as the Gateway reaches it (`engine-api/1.0`, ADR-0024): every request with the service
+ * The engine as the Gateway reaches it (`engine-api/1.1`, ADR-0024): every request with the service
  * token and the contract header, every answer proven before it is used (R4). A refusal the engine
  * gives travels on as it is; an engine that does not answer is `unavailable`, naming its URL.
  */
@@ -10,6 +10,7 @@ import {
   ENGINE_API_SERVICE,
   EventPage,
   HEALTH_PATHS,
+  RunFilesAnswer,
   RunLookupAnswer,
   ServiceErrorSchema,
   check,
@@ -18,6 +19,7 @@ import {
   type CommandRequest,
   type Probe,
   type Result,
+  type RunFilesQuery,
   type RunSummary,
 } from '@flowbench/contracts';
 import { z } from 'zod';
@@ -78,6 +80,15 @@ export class EngineClient {
     return a.ok ? a : this.broken('an event page', a.error.message);
   }
 
+  /** A file or folder of the run's own files (ES25). */
+  async files(run: string, q: RunFilesQuery): Promise<Result<RunFilesAnswer>> {
+    const query = new URLSearchParams({ path: q.path, ...(q.after !== undefined ? { after: q.after } : {}) });
+    const r = await this.call(`/v1/runs/${encodeURIComponent(run)}/files?${query.toString()}`, { method: 'GET' });
+    if (!r.ok) return r;
+    const a = check(RunFilesAnswer, r.value);
+    return a.ok ? a : this.broken('a run file', a.error.message);
+  }
+
   /** The run's event stream from seq `after`: the open response, whose body the caller passes on. */
   async stream(run: string, after: number, signal: AbortSignal): Promise<Result<Response>> {
     const r = await this.fetch(`/v1/runs/${encodeURIComponent(run)}/stream`, { method: 'GET', headers: { 'last-event-id': String(after) }, signal });
@@ -133,7 +144,7 @@ export class EngineClient {
   }
 
   private broken(what: string, why: string): Result<never> {
-    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.0 does not allow: ${why}.`);
+    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.1 does not allow: ${why}.`);
   }
 }
 

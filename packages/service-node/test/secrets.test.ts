@@ -33,7 +33,8 @@ describe('secret files (ADR-0022)', () => {
     }
   });
 
-  it.runIf(posix)('refuses a secret others can read, saying how to fix it, never what it holds', async () => {
+  // on Windows a file's mode bits always read as open to everyone, so asking for POSIX bits refuses it there too
+  it('refuses a secret others can read, saying how to fix it, never what it holds', async () => {
     const d = tmp();
     const p = secret(d, 'open', 'hunter2', 0o644);
     const err = readSecretFile(p, true);
@@ -46,5 +47,7 @@ describe('secret files (ADR-0022)', () => {
     const d = tmp();
     secret(d, 'f', 'v');
     await expect(readSecretFile(join(d, 'f', 'under'), posix)).rejects.toThrow(posix ? /cannot be read \(ENOTDIR\)/ : /does not exist/);
+    // a path no file system can hold fails the same way everywhere
+    await expect(readSecretFile(join(d, 'nul\0name'), posix)).rejects.toThrow(/cannot be read \(ERR_INVALID_ARG_VALUE\)/);
   });
 });

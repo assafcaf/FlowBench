@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
 import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
+import type { EngineReader } from '@flowbench/studio';
 
 /**
  * The Claude panel's local server (packages/studio) on the dev server. It is loaded through
@@ -71,7 +72,7 @@ type Wired = {
   door: Middleware;
   start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string>; continues?: { run: string; commit: string; carry: string[]; base: string } }) => Promise<string>;
   /** What continuing a run reads through the Gateway (docs/runs-update.md). */
-  engine: import('@flowbench/studio').EngineReader;
+  engine: EngineReader;
 };
 const servicesOn = (): boolean => !!process.env.FLOWBENCH_GATEWAY_URL && !!process.env.FLOWBENCH_WEB_TOKEN_FILE;
 let wired: Promise<Wired> | undefined;

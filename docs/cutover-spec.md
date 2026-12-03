@@ -59,7 +59,7 @@ Each is kept working through studio until its service lands, or is named here as
 | Delete a run | engine retention (not specified) | the delete action is hidden |
 | Talks beside a run, Review | Assistant service | Ask and Review say they are not connected yet |
 | Search runs by words | Insights | search over the runs the page holds |
-| Continue a run on a newer version | the engine (carry finished steps into a new run) | the app and `continue_run` say it is not available yet; Restart starts the run over |
+| Continue a run on a newer version | restored (docs/runs-update.md "On the engine service"): the studio's launch plans the carry with `planContinue` (@flowbench/run-view) from the old run's log and both versions, merges the old run's branch into the new dress, and starts through the Gateway with `continues`; the engine records `InstanceCarried` | — |
 | Start from a dressed repository alone, or from a workflow file | the Registry (publish first) | runs start from a saved project version; the MCP `start_run` says so |
 
 ### One command: `startApp(env)` (packages/stack `app.ts`)
@@ -95,7 +95,7 @@ What stays in the studio, and why:
 | Kept | Why |
 |---|---|
 | `runs/folders.ts`, `repos.ts`, `git.ts` and `/runs/folders…` | The Run dialog's repositories (list, add, create, init, remove, fix) until a Repos service exists (§5). |
-| `runs/launch.ts` and `/runs/launch/plan`, `/runs/launch` | The Run dialog's compile, check, dress, commit and preflight on this machine; the start goes only through `EngineStart` (the Gateway). Without it the plan's start stage says the engine service is not connected; a continue says it is not available yet; a version that is not a project's published one cannot start. |
+| `runs/launch.ts` and `/runs/launch/plan`, `/runs/launch` | The Run dialog's compile, check, dress, commit and preflight on this machine; the start goes only through `EngineStart` (the Gateway). Without it the plan's start stage says the engine service is not connected; a continue (`continues`) reads the old run through `EngineReader` (stack `engineRuns`) and plans what carries (docs/runs-update.md); a version that is not a project's published one cannot start. |
 | `/runs/stream` | Only the launch's progress (`launch` events), which the Run dialog draws live. |
 | `runs/fb.ts` (`shellFb`), `engine.ts` | The harness's preflight runs this FlowBench's `fb.sh`. |
 | `/catalog` | Find reads it until the Library service serves Find. |

@@ -29,6 +29,37 @@ It is refused while the run is working (stop it first), when it is finished, alr
 
 MCP: `continue_run` (dry run first; `keep` takes the step keys to keep). See docs/runs-mcp.md.
 
+## On the engine service (2026-12-03)
+
+The run's state is the engine's log now, so the carry is computed from it and the engine does the carrying (ADR-0016). Where each part runs:
+
+- **The rule** is `planContinue` in `@flowbench/run-view` (`src/carry.ts`), pure: the two versions (each its run plan and compiled harness) and the old run's instances as the engine folds them. It answers the dialog's rows and the instances to carry, `StartRun.continues.carry`.
+- **It runs in the studio's launch** (`/runs/launch/plan` with `continues`), the same place that compiles, dresses and preflights the new version, so the Run dialog's "Continue on vN" and the MCP `continue_run` share it. The studio reads the old run's log and the old version's document through the Gateway (`@flowbench/stack` `engineRuns`) and compiles the old version here with the same compiler, as the editor does. Not a Compiler query: the compiler has no run state, and the old run's log is the Gateway's.
+- **The start** dresses and commits vN in the repository, then makes the run's base commit: the repository's head with the old run's branch merged in, built with `git merge-tree` and `git commit-tree`, so the person's checkout is never touched. The engine starts the new run from that commit (`place.base`) on a new branch, with `continues {run, commit: the old branch's head, carry}`, and records each carried step as `InstanceCarried` when its turn comes. The base is not the old branch's head alone: the run must work on vN's harness files, which only the dress has.
+
+| Rule | What | Test |
+|---|---|---|
+| CARRY1 | A step carries only when it is in the new version and unchanged: kind, agent and its definition file, script and its text, nested workflow, inputs and outputs, brief, a gate's question and answers, report line | packages/run-view/test/carry.test.ts "names each kind of change", "a changed agent definition…" |
+| CARRY2 | Every step it waits on over a waking connection carries too; a nested step waits on what its block waits on | carry.test.ts "a change inside makes the block run again…", "a block that changed itself…" |
+| CARRY3 | `force` (Keep) forgives only the step's own change | carry.test.ts "the person keeps a changed step" |
+| CARRY4 | Only done (not a failed script) or skipped work carries; items one by one; a block that carries takes what is inside it | carry.test.ts "only finished work carries" |
+| CARRY5 | Rows keep / again / new / todo / gone and where the run picks up | carry.test.ts "steps added and removed" |
+| CONT1 | The same rule against real compiles, through the launch plan | packages/studio/test/continue.test.ts CONT1 |
+| CONT2 | Refused while working, when finished, continued already, on this version, without the engine, branch gone, old version not compiling, nothing finished | continue.test.ts CONT2 |
+| CONT3 | The start: base = vN's dress + the old branch merged, old run's input, `continues` with the old branch head and the carry | continue.test.ts CONT3–4; packages/stack/test/continue.test.ts START4 |
+| CONT4 | A conflict between the run's work and vN stops the start, naming the files | continue.test.ts CONT3–4 |
+| RUNS1–3 | The studio reads the run's log and folder, a newer run that continues it, and a version's document through the Gateway | packages/stack/test/continue.test.ts |
+| LINK | A run continued by another shows "Continued as" (`continuedAs`) | packages/runs-client/test/source.test.ts |
+
+What differs from the fb.sh version:
+
+- Not carried any more: loop counters, gate answers and comments, feedback, attempt numbers, the run's own files and git records under its id (`refs/pad/...`). The engine's `InstanceCarried` marks a step done and nothing else; a carried check or gate does not replay its route.
+- The dialog no longer counts uncommitted files in the old run's worktree (`dirty` is always 0): that worktree is the engine's.
+- A cancelled item (`join: first`) does not carry.
+- A nested workflow two blocks run carries only under the block that holds (the old rule judged it once for both).
+- A block that changed itself now marks what is inside it as changed in the rows, not only in what carries.
+- The finished trigger carries too, so a run whose only finished step is its trigger still continues, linked. A run with nothing finished at all is refused (the engine needs one carried step); Restart starts it over.
+
 ## Why this shape (research)
 
 - **Temporal** (Worker Versioning): a workflow is *pinned* to the code version it started on, or *auto-upgraded*; replaying old history on new code breaks determinism unless the code is patched by hand. Its answer for long-running work is **Upgrade on Continue-as-New**: the run ends its current execution and a new one starts on the new version, carrying the state it chooses. FlowBench's runs are pinned by default (a run's worktree holds its harness), and continuing is continue-as-new. [Worker Versioning](https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning), [Upgrade on Continue-as-New](https://docs.temporal.io/production-deployment/worker-deployments/worker-versioning/upgrade-on-continue-as-new)
@@ -38,7 +69,7 @@ MCP: `continue_run` (dry run first; `keep` takes the step keys to keep). See doc
 
 Two things none of them do and FlowBench avoids: rewriting a running run's harness in place (its saved progress is keyed by step ids, and an id can mean different work in the new version), and keeping a gate's approval for work that changed (an approval carries only with the steps it approved).
 
-## How "unchanged" is decided (`packages/studio/src/runs/carry.ts`)
+## How "unchanged" is decided (`packages/run-view/src/carry.ts`)
 
 A step is compared by its manifest definition (kind, agent, nested workflow, script, inputs, outputs, report line) and by the text of the files it runs: its job file, its agent's file, its script, and for a gate its question and answers. Names and stages may change freely. A step inherits a change from any step before it over a waking connection (handoff, dispatch, message, after; loops are not "before"), and a nested step from what its workflow step waits on. A workflow step whose inside changed is not done as a whole any more.
 

@@ -41,7 +41,7 @@ RUN git config --system safe.directory '*' \
 
 # ── the Gateway: the only service people reach (ADR-0024). No git, no agents' tools.
 FROM base AS gateway
-COPY --from=app /app /app
+COPY --from=app --chown=node:node /app /app
 RUN mkdir -p /data/gateway /data/registry /data/library /data/web-token /data/keys \
  && chown -R node:node /data && chmod 700 /data/keys /data/web-token
 USER node
@@ -57,7 +57,7 @@ CMD ["node", "--import", "tsx", "packages/stack/src/gateway-main.ts"]
 
 # ── the engine and its workers in one process (ADR-0032): agent turns, scripts, git.
 FROM tools AS engine
-COPY --from=app /app /app
+COPY --from=app --chown=node:node /app /app
 RUN mkdir -p /data/engine /data/keys && chown -R node:node /data && chmod 700 /data/keys
 USER node
 ENV PATH=/app/node_modules/.bin:$PATH \
@@ -72,7 +72,7 @@ CMD ["node", "--import", "tsx", "packages/engine-server/src/main.ts"]
 
 # ── the Assistant: a person's conversations with an ACP agent.
 FROM tools AS assistant
-COPY --from=app /app /app
+COPY --from=app --chown=node:node /app /app
 RUN mkdir -p /data/assistant /data/keys && chown -R node:node /data && chmod 700 /data/keys
 USER node
 ENV PATH=/app/node_modules/.bin:$PATH \
@@ -87,7 +87,7 @@ CMD ["node", "--import", "tsx", "packages/assistant/src/main.ts"]
 
 # ── the web app's server: the editor, the Run dialog, the door to the Gateway.
 FROM tools AS web
-COPY --from=app /app /app
+COPY --from=app --chown=node:node /app /app
 RUN mkdir -p /data/web /data/web-token && chown -R node:node /data
 USER node
 ENV PATH=/app/node_modules/.bin:$PATH \

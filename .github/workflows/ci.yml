@@ -81,6 +81,8 @@ jobs:
         run: FLOWBENCH_REPOS_DIR=/tmp docker compose config --quiet
       - name: Build the four images, run one real run through the Gateway, restart keeping the volumes (ADR-0032)
         run: npm run docker:smoke
+      - name: Dev mode, an edit reaches the running services with no rebuild (compose.dev.yaml)
+        run: npm run docker:dev-smoke
 
   audit:
     name: dependency audit

@@ -844,12 +844,15 @@ describe.skipIf(!pw)('Runs screens', () => {
       // answer it: it goes to the engine as its answer command, and the card collapses to one line with the outcome
       const item = asked(r, 'gate');
       await card.getByRole('button', { name: 'Approve' }).click();
-      const done = p.locator('.fb-needs.is-done');
-      await done.waitFor();
-      expect(gw.commands).toEqual([{ runId: RID, type: 'answer', body: { item, answer: 'approve' } }]);
+      // The collapsed line shows only while the gate is still the selected step: the engine here
+      // answers Plan's work at once, so the run can move the selection on before that line is ever
+      // drawn. Wait for what lasts (the command, the open card gone), then select the gate again.
+      await expect.poll(() => gw.commands).toEqual([{ runId: RID, type: 'answer', body: { item, answer: 'approve' } }]);
       // the run moves on to Plan; the gate, selected again, keeps its one line
       await p.locator('section.fb-needs').waitFor({ state: 'detached' });
       await p.locator('.fb-rtree .x-step[data-key="ship.approve-spec"] > .x-row').click();
+      const done = p.locator('.fb-needs.is-done');
+      await done.waitFor();
       expect(await done.textContent()).toContain('Approved by you');
     } finally {
       await browser.close();

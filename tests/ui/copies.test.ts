@@ -7,7 +7,7 @@
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { maxConcurrentTurns } from './support/facts.js';
-import { skipReason, STACK, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
+import { skipReason, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
 
 const skip = skipReason({ real: false });
 const s = useSuite('copies', {
@@ -22,7 +22,7 @@ const s = useSuite('copies', {
   },
 });
 
-describe.skipIf(skip !== undefined)(`parallel copies with a check loop on ${STACK}`, () => {
+describe.skipIf(skip !== undefined)('parallel copies with a check loop', () => {
   it('three copies, two at a time, each loops once, gate, done', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(WORKFLOWS, 'copies.json'));

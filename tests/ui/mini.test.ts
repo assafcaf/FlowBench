@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AGENT, skipReason, STACK, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
+import { AGENT, skipReason, useSuite, WORKFLOWS, unexpected } from './support/suite.js';
 
 const skip = skipReason({ real: true });
 const s = useSuite('mini', {
@@ -13,7 +13,7 @@ const s = useSuite('mini', {
   mock: { default: [{ say: 'Wrote the note.', write: 'outputs', usage: { inputTokens: 1200, outputTokens: 300 } }] },
 });
 
-describe.skipIf(skip !== undefined)(`mini on ${STACK} with the ${AGENT} agent`, () => {
+describe.skipIf(skip !== undefined)(`mini with the ${AGENT} agent`, () => {
   it('runs write → gate → done through the UI, with tokens and a committed note', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(WORKFLOWS, 'mini.json'));

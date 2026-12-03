@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import type { MockRecord } from './support/agent.js';
 import type { RunPage } from './support/app.js';
 import { maxConcurrentTurns } from './support/facts.js';
-import { skipReason, STACK, unexpected, useSuite, WORKFLOWS } from './support/suite.js';
+import { skipReason, unexpected, useSuite, WORKFLOWS } from './support/suite.js';
 
 const PER_PERSON = Number(process.env['FB_UI_STRESS_RUNS'] ?? 2);
 const PEOPLE = ['ana', 'ben', 'cy'] as const;
@@ -25,19 +25,14 @@ const s = useSuite('stress', {
   },
 });
 
-/**
- * The records of one run. Services: the session works in the run's own checkout, named by the run's
- * id. Legacy: the prompt names the run's own files (its short id, in its repository's folder).
- */
+/** The records of one run: its sessions work in the run's own checkout, named by the run's id. */
 function ofRun(records: readonly MockRecord[], run: RunPage): MockRecord[] {
-  const short = run.id.replace(/^[0-9a-f]+-/, '');
-  const ours = (r: MockRecord): boolean =>
-    STACK === 'services' ? (r.cwd ?? '').split(/[\\/]/).includes(run.id) : r.prompt?.includes(short) === true && r.prompt.includes(run.repo);
+  const ours = (r: MockRecord): boolean => (r.cwd ?? '').split(/[\\/]/).includes(run.id);
   const mine = new Set(records.filter((r) => r.kind === 'prompt' && ours(r)).map((r) => r.sessionId));
   return records.filter((r) => mine.has(r.sessionId));
 }
 
-describe.skipIf(skip !== undefined)(`${PEOPLE.length * PER_PERSON} runs at once on ${STACK}`, () => {
+describe.skipIf(skip !== undefined)(`${PEOPLE.length * PER_PERSON} runs at once`, () => {
   it('every run reaches its gate, keeps its limit, and finishes', async () => {
     const people = await Promise.all(PEOPLE.map(() => s.person()));
     const runs: RunPage[] = (

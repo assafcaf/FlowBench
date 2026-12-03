@@ -5,9 +5,9 @@
  * written appears.
  */
 import { join } from 'node:path';
-import { describe, expect } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { maxConcurrentTurns } from './support/facts.js';
-import { scenario, skipReason, STACK, UI_WORKFLOWS, unexpected, useSuite } from './support/suite.js';
+import { skipReason, UI_WORKFLOWS, unexpected, useSuite } from './support/suite.js';
 
 const skip = skipReason({ real: false });
 const s = useSuite('first-wins', {
@@ -22,8 +22,8 @@ const s = useSuite('first-wins', {
   },
 });
 
-describe.skipIf(skip !== undefined)(`join first on ${STACK}`, () => {
-  scenario('first-wins')('the first copy to finish wins; the others are cancelled and the run goes on', async () => {
+describe.skipIf(skip !== undefined)('join first', () => {
+  it('the first copy to finish wins; the others are cancelled and the run goes on', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(UI_WORKFLOWS, 'first-wins.json'));
     await ui.openWorkflow(project, 'main');

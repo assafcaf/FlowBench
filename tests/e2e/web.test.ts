@@ -285,6 +285,66 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
   });
 });
 
+/** Opens a header ⋯ menu; the page may still be settling (the Registry import re-renders it), so it tries again. */
+async function openMenu(p: PW, label: string): Promise<void> {
+  const btn = p.locator(`.fb-ph button[aria-label="${label}"]`);
+  for (let i = 0; i < 5; i++) {
+    await btn.click();
+    if (await p.getByRole('menu').isVisible().catch(() => false)) return;
+    await p.waitForTimeout(300);
+  }
+  throw new Error(`the ${label} menu did not open`);
+}
+
+describe.skipIf(!pw)('delete a workflow from its own page', () => {
+  it('⋯ beside Edit: disabled with the reason when it runs as a block; otherwise asks, deletes into the draft, lands on Home with Undo', async () => {
+    const browser = await pw!.chromium.launch();
+    const errors: string[] = [];
+    try {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
+      await registryDoor(ctx);
+      const d = JSON.parse(deepDoc());
+      d.workflows.push({
+        id: 'spare',
+        name: 'Spare',
+        description: '',
+        steps: [
+          { id: 'start', kind: 'trigger', name: 'Start', on: 'called', outputs: [] },
+          { id: 'done', kind: 'end', name: 'Done', inputs: [] },
+        ],
+        connections: [],
+        layout: { positions: { start: { x: 0, y: 0 }, done: { x: 320, y: 0 } } },
+      });
+      await ctx.addInitScript((doc: string) => {
+        localStorage.clear();
+        localStorage.setItem('flowbench.doc.v1', doc);
+      }, JSON.stringify(d));
+      const p = await ctx.newPage();
+      p.on('pageerror', (e: Error) => errors.push(String(e)));
+      // Wave runs as a block in Build: the item is there, disabled, and says why
+      await p.goto(base + '#/workflow/ship/build/wave');
+      await openMenu(p, 'Wave: more');
+      const item = p.getByRole('menuitem', { name: 'Delete workflow…' });
+      expect(await item.isDisabled()).toBe(true);
+      expect(await item.getAttribute('title')).toContain('runs as a block in "Build"');
+      await p.keyboard.press('Escape');
+      // Spare runs nowhere: it asks, then goes, and Home offers Undo
+      await p.goto(base + '#/workflow/spare');
+      await openMenu(p, 'Spare: more');
+      await p.getByRole('menuitem', { name: 'Delete workflow…' }).click();
+      await p.getByRole('dialog', { name: 'Delete Spare?' }).getByRole('button', { name: 'Delete workflow' }).click();
+      await p.waitForFunction(() => !location.hash.includes('/workflow/'));
+      await p.getByText('Deleted Spare').waitFor();
+      // gone from the project: the sidebar no longer lists it
+      expect(await p.locator('.fb-side .fb-wftree').getByText('Spare', { exact: true }).count()).toBe(0);
+      await ctx.close();
+    } finally {
+      await browser.close();
+    }
+    expect(errors).toEqual([]);
+  });
+});
+
 /** Unix modes from a zip's central directory (external attributes >> 16), by entry name. */
 function zipModes(buf: Buffer): Map<string, number> {
   const out = new Map<string, number>();
@@ -789,12 +849,15 @@ describe.skipIf(!pw)('Runs screens', () => {
       // answer it: it goes to the engine as its answer command, and the card collapses to one line with the outcome
       const item = asked(r, 'gate');
       await card.getByRole('button', { name: 'Approve' }).click();
-      const done = p.locator('.fb-needs.is-done');
-      await done.waitFor();
-      expect(gw.commands).toEqual([{ runId: RID, type: 'answer', body: { item, answer: 'approve' } }]);
+      // The collapsed line shows only while the gate is still the selected step: the engine here
+      // answers Plan's work at once, so the run can move the selection on before that line is ever
+      // drawn. Wait for what lasts (the command, the open card gone), then select the gate again.
+      await expect.poll(() => gw.commands).toEqual([{ runId: RID, type: 'answer', body: { item, answer: 'approve' } }]);
       // the run moves on to Plan; the gate, selected again, keeps its one line
       await p.locator('section.fb-needs').waitFor({ state: 'detached' });
       await p.locator('.fb-rtree .x-step[data-key="ship.approve-spec"] > .x-row').click();
+      const done = p.locator('.fb-needs.is-done');
+      await done.waitFor();
       expect(await done.textContent()).toContain('Approved by you');
     } finally {
       await browser.close();

@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { skipReason, STACK, UI_WORKFLOWS, useSuite, unexpected } from './support/suite.js';
+import { skipReason, UI_WORKFLOWS, useSuite, unexpected } from './support/suite.js';
 
 const QUESTION = 'Should the note be formal or casual?';
 const ANSWER = 'Casual, please: two short sentences.';
@@ -15,7 +15,7 @@ const s = useSuite('question', {
   mock: { default: [{ ask: QUESTION, usage: { inputTokens: 100, outputTokens: 20 } }, { write: 'outputs', text: 'Hi. Bye.\n', usage: { inputTokens: 200, outputTokens: 40 } }] },
 });
 
-describe.skipIf(skip !== undefined)(`agent question on ${STACK}`, () => {
+describe.skipIf(skip !== undefined)('agent question', () => {
   it('the question shows as a card; the answer reaches the agent; the step finishes', async () => {
     const ui = await s.person();
     const project = await ui.importWorkflow(join(UI_WORKFLOWS, 'ask.json'));

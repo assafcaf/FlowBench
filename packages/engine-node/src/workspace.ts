@@ -161,17 +161,6 @@ export class Workspace {
   }
 
   /**
-   * A path a plan gives relative to the run's own folder (a script's `stdout`, a check's
-   * `failReport`: `copies/1/reports/check-1.md`), as a plan path. One already naming the run's
-   * folder (`.work/runs/<run>/…`) is taken as it is. The compiler writes both in run-relative form,
-   * as `fb.sh` read them (W24).
-   */
-  inRun(p: string): string {
-    const norm = p.replace(/\\/g, '/').replace(/^\.\//, '');
-    return /^\.work\/runs\//.test(norm) ? norm : `${this.runRel}${norm}`;
-  }
-
-  /**
    * The run's file paths in a text (a brief, a script's arguments), as an agent or a script working
    * in `cwd` reaches them: relative to `cwd`, so no absolute path of this machine is ever put in
    * a prompt (W16).

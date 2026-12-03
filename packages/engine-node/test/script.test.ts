@@ -189,17 +189,6 @@ describe('a script step', () => {
     expect(await runScript(ws, step('1'), never, { env, tools: TOOLS })).toMatchObject({ kind: 'script', passed: false });
   });
 
-  it("reads a report and writes stdout in the run's own folder when the plan names them relative to it (W24)", async () => {
-    const p = repo();
-    dress(p.dir, { rep: { file: '.flowbench/scripts/rep.sh', body: 'mkdir -p "$(dirname "$1")"; echo "too short" > "$1"; echo out; exit 1\n' } });
-    const ws = new Workspace(p);
-    const r = await runScript(ws, { kind: 'script', inst: 'main:s', script: 'rep', args: ['.work/runs/r1/copies/1/reports/check-1.md'], check: true, stdout: 'copies/1/out.txt', report: 'copies/1/reports/check-1.md', try: 1 }, never, { env, tools: TOOLS });
-    expect(r).toEqual({ kind: 'script', passed: false, output: '', report: 'too short\n' });
-    expect(readFileSync(join(p.files, 'copies', '1', 'out.txt'), 'utf8')).toBe('out\n');
-    expect(ws.inRun('./copies/1/x.md')).toBe('.work/runs/r1/copies/1/x.md');
-    expect(ws.inRun('.work/runs/r1/x.md')).toBe('.work/runs/r1/x.md');
-  });
-
   it('a check runs where the agent worked', async () => {
     const p = repo();
     mkdirSync(join(p.dir, 'sub', 'notes'), { recursive: true });

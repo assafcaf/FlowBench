@@ -1,32 +1,44 @@
 /**
  * Run tools: drive FlowBench runs from any MCP client (Claude Code on the same machine). They are
- * a thin client of the app's own HTTP API (`/__flowbench/claude/runs…`, packages/studio/src/runs/
- * routes.ts), so a run started here is the run the app shows, with the same checks and refusals.
- * Design and the research behind it: docs/runs-mcp.md.
+ * a thin client of the app running here, so a run started here is the run the app shows, with the
+ * same checks and refusals. Design and the research behind it: docs/runs-mcp.md.
+ *
+ * - Runs are the engine's, read and steered through the Gateway (docs/cutover-spec.md §1): the app's
+ *   door (`/__flowbench/gateway`) signs in as the person and holds the session, so this server holds
+ *   no credential. A run's page is the same fold of its event log the app draws (@flowbench/runs-client).
+ * - Repositories, workflow files and starting a run go through the app's own routes
+ *   (`/__flowbench/claude/runs…`), which dress, commit and preflight, then start through the Gateway.
  *
  * - The app must be running on this machine: FLOWBENCH_URL, else the first app answering on
  *   localhost:5173–5179 (Vite's default port and the next ones it picks).
  * - One tool per action (stop, resume, restart, abandon), named verb_noun, so each carries its own
  *   annotations and a client can allow the read-only ones and ask for the rest.
  * - Answers are short JSON: ids, states and the next useful call; transcripts and files are cut.
- * - `wait_for_run` blocks on the app's event stream until the run needs someone, ends or stops,
- *   so an agent never has to poll.
+ * - `wait_for_run` blocks on the run's own event stream until it needs someone, ends or stops, so
+ *   an agent never has to poll.
  */
 import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { z } from 'zod';
 import { parseWorkflow, type FolderInfo, type Lane, type LaunchPlan, type LaunchStep, type NeedsItem, type StepRow, type RunState, type RunSummary, type RunView, type TranscriptLine, type WorkflowFile } from '@flowbench/schema';
-import { buildIndex, digestText, entriesOf, type SearchEntry } from '@flowbench/core';
+import { buildIndex, digestText, entriesOf } from '@flowbench/core';
+import { GatewayClient } from '@flowbench/gateway-client';
+import { RunsError, RunsSource, runPath, type Gateway } from '@flowbench/runs-client';
 
 /* ───────── the app's shapes: @flowbench/schema's runs types, as the server answers with them ───────── */
 
 /* ───────── the client ───────── */
 
 export const BASE = '/__flowbench/claude';
+/** The app's door to the Gateway (packages/stack door.ts). */
+export const DOOR = '/__flowbench/gateway';
+/** How often `wait_for_run` without a run looks at the list again (there is no stream of every run). */
+export const LIST_EVERY_MS = 3000;
 export const PORTS = [5173, 5174, 5175, 5176, 5177, 5178, 5179];
 const FINISHED: RunState[] = ['done', 'failed', 'abandoned'];
 const TEXT_MAX = 600;
-const FILE_MAX = 30_000; // under Claude Code's 10k-token output warning
+/** How much of a run file one read_run_file answers. */
+const FILE_CUT = 20_000;
 
 export class RunToolError extends Error {
   constructor(message: string, readonly extra: Record<string, unknown> = {}) {
@@ -40,6 +52,8 @@ export interface RunsCtx {
   /** The app's address; default FLOWBENCH_URL, else found on localhost. */
   url?: string;
   fetch?: typeof fetch;
+  /** The Gateway to read runs, the catalog and Find from; default the app's door. Tests pass a fake. */
+  gateway?: Door;
 }
 
 export interface Client {
@@ -47,9 +61,14 @@ export interface Client {
   get<T>(path: string): Promise<T>;
   getText(path: string): Promise<string>;
   post<T>(path: string, body?: unknown): Promise<T>;
-  /** The app's SSE events until `signal` aborts. */
-  stream(onEvent: (e: Record<string, unknown>) => void, signal: AbortSignal): Promise<void>;
+  /** The person's runs, through the app's door to the Gateway. */
+  runs(): Promise<RunsSource>;
+  /** The Gateway itself, through the app's door: the Registry's catalog and the Library's Find. */
+  door(): Promise<Door>;
 }
+
+/** What the run tools ask the Gateway: runs, and the Registry's catalog and the Library's Find. */
+export type Door = Gateway & Pick<GatewayClient, 'catalogList' | 'findWorkflows'>;
 
 const notRunning = (tried: string[]) =>
   new RunToolError(
@@ -60,6 +79,8 @@ export function createClient(ctx: RunsCtx): Client {
   const f = ctx.fetch ?? fetch;
   let found: string | undefined = ctx.url ?? process.env.FLOWBENCH_URL?.replace(/\/+$/, '');
   const fixed = !!found;
+  let source: { at: string; s: RunsSource } | undefined;
+  let door: { at: string; d: Door } | undefined;
 
   async function probe(u: string): Promise<boolean> {
     try {
@@ -104,6 +125,13 @@ export function createClient(ctx: RunsCtx): Client {
     return j as T;
   }
 
+  async function doorOf(): Promise<Door> {
+    if (ctx.gateway) return ctx.gateway;
+    const at = await url();
+    if (door?.at !== at) door = { at, d: new GatewayClient({ url: `${at}${DOOR}`, client: 'mcp', fetch: (u, init) => f(u, init) }) };
+    return door.d;
+  }
+
   return {
     url,
     get: async (path) => jsonOf(await call(path)),
@@ -114,35 +142,13 @@ export function createClient(ctx: RunsCtx): Client {
       return r.text();
     },
     post: async (path, body = {}) => jsonOf(await call(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })),
-    async stream(onEvent, signal) {
-      const r = await call('/runs/stream', { signal, headers: { accept: 'text/event-stream' } });
-      if (!r.ok || !r.body) throw new RunToolError(`FlowBench's event stream answered ${r.status}.`);
-      const reader = r.body.getReader();
-      const dec = new TextDecoder();
-      let buf = '';
-      try {
-        for (;;) {
-          const { value, done } = await reader.read();
-          if (done) return;
-          buf += dec.decode(value, { stream: true });
-          let i: number;
-          while ((i = buf.indexOf('\n\n')) >= 0) {
-            const chunk = buf.slice(0, i);
-            buf = buf.slice(i + 2);
-            const data = chunk.split('\n').filter((l) => l.startsWith('data: ')).map((l) => l.slice(6)).join('\n');
-            if (data) {
-              try {
-                onEvent(JSON.parse(data) as Record<string, unknown>);
-              } catch {
-                /* a line we do not read */
-              }
-            }
-          }
-        }
-      } catch (e) {
-        if (signal.aborted) return;
-        throw e;
-      }
+    door: doorOf,
+    async runs() {
+      const d = await doorOf();
+      const at = door?.at ?? '';
+      // the app moved: its runs are read afresh from the new address
+      if (source?.at !== at) source = { at, s: new RunsSource(d) };
+      return source.s;
     },
   };
 }
@@ -177,9 +183,12 @@ function runRow(s: RunSummary): Record<string, unknown> {
   };
 }
 
+/** An item's id for answer_need: the run's id, ":", the item's own id (a run id holds no ":"). */
+export const itemRef = (i: Pick<NeedsItem, 'id' | 'rid'>): string => (i.id.startsWith(`${i.rid}:`) ? i.id : `${i.rid}:${i.id}`);
+
 export function needRow(i: NeedsItem, run?: RunSummary): Record<string, unknown> {
   return {
-    item: i.id,
+    item: itemRef(i),
     rid: i.rid,
     ...(run ? { run: run.title ?? `${run.workflow} ${run.runId}` } : {}),
     kind: i.kind,
@@ -231,25 +240,55 @@ async function repoOf(c: Client, repo: string, project?: string): Promise<Folder
   throw new RunToolError(`FlowBench cannot run in "${repo}". It may use only these folders (FLOWBENCH_READ_DIRS, and repos added in the Run dialog):`, { repos: names });
 }
 
-/** A run by its rid, its fb.sh run id, or "#n" when one run has that number. */
+/** The Gateway's refusals in the run tools' words (a source error keeps its message). */
+async function runsOf<T>(c: Client, f: (s: RunsSource) => Promise<T>): Promise<T> {
+  try {
+    return await f(await c.runs());
+  } catch (e) {
+    if (e instanceof RunsError) throw new RunToolError(e.message, { code: e.code });
+    throw e;
+  }
+}
+
+const listOf = (c: Client, project?: string): Promise<RunSummary[]> => runsOf(c, (s) => s.list(project));
+
+/** A run by its rid, or "#n" when one run has that number. */
 async function ridOf(c: Client, ref: string): Promise<string> {
   const r = ref.trim();
   if (!r) throw new RunToolError('Pass the run (its rid from list_runs or start_run).');
-  if (/^[0-9a-f]{6}-/.test(r)) return r;
-  const runs = (await c.get<{ runs: RunSummary[] }>('/runs')).runs;
+  const runs = await listOf(c);
   const n = r.match(/^#?(\d+)$/)?.[1];
-  const hits = runs.filter((x) => x.runId === r || (n !== undefined && String(x.n) === n));
+  const hits = runs.filter((x) => x.rid === r || x.runId === r || (n !== undefined && String(x.n) === n));
   if (hits.length === 1) return hits[0]!.rid;
   if (hits.length > 1) throw new RunToolError(`"${ref}" names ${hits.length} runs. Pass the rid.`, { runs: hits.map(runRow) });
+  // an older run than the list holds: the Gateway says whether it is one of yours
+  if (n === undefined) return r;
   throw new RunToolError(`There is no run "${ref}". list_runs shows them.`);
 }
 
-const view = async (c: Client, rid: string) => c.get<{ run: RunView; lines: TranscriptLine[] }>(`/runs/${enc(rid)}`);
+const view = (c: Client, rid: string): Promise<{ run: RunView; lines: TranscriptLine[] }> => runsOf(c, (s) => s.get(rid));
 
-/* ───────── the app's catalogue (packages/studio/src/find.ts) ───────── */
+/** The words of a run the list's search looks in (the app's own search, apps/web runs/api.ts). */
+const searchText = (r: RunSummary): string => [r.title, r.workflow, r.folderName, r.branch, `is:${r.state}`, r.command].filter(Boolean).join(' ').toLowerCase();
 
-interface CatalogProject { id: string; name: string; version?: number; doc: WorkflowFile }
-const catalog = async (c: Client) => (await c.get<{ projects: CatalogProject[]; at: string | null }>('/catalog'));
+/* ───────── the Registry's catalog: every project at its newest version ───────── */
+
+interface CatalogProject { id: string; name: string; version: number; doc: WorkflowFile }
+/** At most this many pages of 100 projects are read (the Library's Find reads at most 1,000, L15). */
+const CATALOG_PAGES = 10;
+async function catalog(c: Client): Promise<{ projects: CatalogProject[] }> {
+  const d = await c.door();
+  const projects: CatalogProject[] = [];
+  let after: string | undefined;
+  for (let i = 0; i < CATALOG_PAGES; i++) {
+    const r = await d.catalogList({ limit: 100, ...(after !== undefined ? { after } : {}) });
+    if (!r.ok) throw new RunToolError(`The app's projects could not be read: ${r.error.message}`);
+    for (const e of r.value.items) projects.push({ id: e.project, name: e.name, version: e.version, doc: e.doc as unknown as WorkflowFile });
+    after = r.value.next;
+    if (after === undefined) break;
+  }
+  return { projects };
+}
 
 function readWorkflowFile(ctx: RunsCtx, file: string): WorkflowFile {
   try {
@@ -295,42 +334,47 @@ export const RUN_TOOLS: RunToolDef[] = [
     run: async (c, ctx, a) => {
       const file = s(a, 'file');
       const only = s(a, 'project');
+      const limit = typeof a.limit === 'number' ? a.limit : 5;
+      const query = String(a.query);
+      // the app's projects: the Registry's catalog for what each workflow is, the Library's Find for the ranking
       let projects: CatalogProject[] = [];
+      let found: Array<{ project: string; workflow: string; version: number; coverage: number; why: string[] }> = [];
       let appError: string | undefined;
       try {
         projects = (await catalog(c)).projects;
+        if (only && !projects.some((p) => p.id === only)) throw new RunToolError(`The app has no project ${only}.`);
+        const r = await (await c.door()).findWorkflows({ query, limit, ...(only ? { project: only } : {}) });
+        if (!r.ok) throw new RunToolError(`The Library could not search: ${r.error.message}`);
+        found = r.value.items.map((h) => ({ project: h.project, workflow: h.workflow, version: h.version, coverage: h.coverage, why: h.reasons.map((x) => (x.snippet ? `${x.label}: ${x.snippet}` : x.label)) }));
       } catch (e) {
-        if (!file) throw e;
+        if (!file || (only && e instanceof RunToolError && e.message.startsWith('The app has no project'))) throw e;
         appError = (e as Error).message;
       }
-      if (only) {
-        projects = projects.filter((p) => p.id === only);
-        if (!projects.length) throw new RunToolError(`The app has no project ${only}.`);
-      }
-      const entries: SearchEntry[] = projects.flatMap((p) => entriesOf(p.doc, { prefix: `${p.id}/`, project: { id: p.id, name: p.name } }));
-      if (file) entries.push(...entriesOf(readWorkflowFile(ctx, file), { prefix: 'file/' }));
-      if (!entries.length) return { matches: [], note: 'The app has no workflows yet (it sends them when it is open in a browser).' };
-      const ix = buildIndex(entries);
-      const hits = ix.search(String(a.query), { limit: typeof a.limit === 'number' ? a.limit : 5 });
-      const ver = new Map(projects.map((p) => [p.id, p.version]));
+      if (only) projects = projects.filter((p) => p.id === only);
+      const appIx = buildIndex(projects.flatMap((p) => entriesOf(p.doc, { prefix: `${p.id}/`, project: { id: p.id, name: p.name } })));
+      const digests = new Map(appIx.all().map((d) => [d.key, d]));
+      const fileIx = file ? buildIndex(entriesOf(readWorkflowFile(ctx, file), { prefix: 'file/' })) : undefined;
+      if (!digests.size && !fileIx?.all().length) return { matches: [], note: 'The app has no saved workflows yet.' };
+      const appMatches = found.flatMap((h) => {
+        const d = digests.get(`${h.project}/${h.workflow}`);
+        return d ? [{ key: d.key, digest: d, coverage: h.coverage, why: h.why, project: h.project, version: h.version }] : [];
+      });
+      const fileMatches = (fileIx?.search(query, { limit }) ?? []).map((h) => ({ key: h.key, digest: h.digest, coverage: h.coverage, why: h.reasons.map((r) => (r.snippet ? `${r.label}: ${r.snippet}` : r.label)), project: undefined, version: undefined }));
+      const hits = [...appMatches, ...fileMatches].sort((x, y) => y.coverage - x.coverage).slice(0, limit);
       const shown = new Set(hits.map((h) => h.key));
       const strong = hits.filter((h) => h.coverage >= 0.5).length;
-      const others = strong >= 2 ? [] : ix.all().filter((d) => d.startable && !shown.has(d.key)).slice(0, 15);
+      const others = strong >= 2 ? [] : [...appIx.all(), ...(fileIx?.all() ?? [])].filter((d) => d.startable && !shown.has(d.key)).slice(0, 15);
       return {
-        matches: hits.map((h) => {
-          const pid = h.entry.project?.id;
-          const v = pid ? ver.get(pid) : undefined;
-          return {
-            key: h.key,
-            ...(pid ? { project: pid, version: v ?? null } : { file }),
-            workflow: h.digest.workflow,
-            name: h.digest.name,
-            ...(h.digest.command ? { command: h.digest.command } : { runs: 'only as a block inside another workflow' }),
-            wordsMatched: `${Math.round(h.coverage * 100)}%`,
-            why: h.reasons.map((r) => (r.snippet ? `${r.label}: ${r.snippet}` : r.label)),
-            summary: digestText(h.digest),
-          };
-        }),
+        matches: hits.map((h) => ({
+          key: h.key,
+          ...(h.project !== undefined ? { project: h.project, version: h.version } : { file }),
+          workflow: h.digest.workflow,
+          name: h.digest.name,
+          ...(h.digest.command ? { command: h.digest.command } : { runs: 'only as a block inside another workflow' }),
+          wordsMatched: `${Math.round(h.coverage * 100)}%`,
+          why: h.why,
+          summary: digestText(h.digest),
+        })),
         ...(others.length ? { others: others.map((d) => digestText(d)) } : {}),
         ...(appError ? { app: `Not searched: ${appError}` } : {}),
         next: 'Pick by meaning from these keys only. To run one, ask the person, then start_run with repo, project and workflow (a file match: repo, file and workflow).',
@@ -364,7 +408,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     name: 'list_runs',
     title: 'List runs',
     description:
-      'Runs, newest first, one short row each: rid, #n and title, workflow, repo, state (running, needs-you, stopped, done, failed, abandoned), the step it is at, how many things wait on a person, cost. Filter by state, or search words (the same search as the app: title, inputs, questions, answers, transcript).',
+      'Runs, newest first, one short row each: rid, #n and title, workflow, repo, state (running, needs-you, stopped, done, failed, abandoned), the step it is at, how many things wait on a person. Filter by state, or search words (the same search as the app: title, workflow, repo, branch, command; is:failed names a state).',
     input: {
       state: z.enum(['running', 'needs-you', 'stopped', 'done', 'failed', 'abandoned', 'unfinished']).optional().describe('Only runs in this state; "unfinished" = running, needs-you or stopped.'),
       q: z.string().optional().describe('Search words, as in the app.'),
@@ -373,10 +417,9 @@ export const RUN_TOOLS: RunToolDef[] = [
     },
     readOnly: true,
     run: async (c, _ctx, a) => {
-      const qs = new URLSearchParams();
-      if (s(a, 'project')) qs.set('project', s(a, 'project')!);
-      if (s(a, 'q')) qs.set('q', s(a, 'q')!);
-      let runs = (await c.get<{ runs: RunSummary[] }>(`/runs${qs.size ? `?${qs}` : ''}`)).runs;
+      let runs = await listOf(c, s(a, 'project'));
+      const words = (s(a, 'q') ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+      if (words.length) runs = runs.filter((r) => words.every((w) => searchText(r).includes(w)));
       const st = s(a, 'state');
       if (st === 'unfinished') runs = runs.filter((r) => !FINISHED.includes(r.state));
       else if (st) runs = runs.filter((r) => r.state === st);
@@ -423,7 +466,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     readOnly: true,
     run: async (c, _ctx, a) => {
       const one = s(a, 'run');
-      const rids = one ? [await ridOf(c, one)] : (await c.get<{ runs: RunSummary[] }>('/runs')).runs.filter((r) => r.open > 0).map((r) => r.rid);
+      const rids = one ? [await ridOf(c, one)] : (await listOf(c)).filter((r) => r.open > 0).map((r) => r.rid);
       const out: Record<string, unknown>[] = [];
       for (const rid of rids) {
         const { run: v } = await view(c, rid);
@@ -444,11 +487,12 @@ export const RUN_TOOLS: RunToolDef[] = [
     },
     readOnly: false,
     run: async (c, _ctx, a) => {
-      const id = String(a.item ?? '');
-      const rid = id.split(':')[0] ?? '';
+      const ref = String(a.item ?? '');
+      const cut_ = ref.indexOf(':');
+      const rid = cut_ > 0 ? ref.slice(0, cut_) : '';
       if (!rid) throw new RunToolError('Pass the item id from list_needs.');
       const { run: v } = await view(c, rid);
-      const it = v.items.find((i) => i.id === id);
+      const it = v.items.find((i) => itemRef(i) === ref);
       if (!it) throw new RunToolError('There is no such item in that run. list_needs shows what is open.');
       if (!isOpen(it)) throw new RunToolError(it.expired ? 'That request expired (its turn ended). list_needs shows what is open.' : `That was answered already: ${it.answered!.label}.`);
       let answer = s(a, 'answer');
@@ -460,7 +504,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       const opt = it.answers.find((o) => o.id === answer) ?? it.answers.find((o) => o.label.toLowerCase() === (answer ?? '').toLowerCase());
       if (!opt) throw new RunToolError(`Pick one of: ${it.answers.map((o) => `${o.id} (${o.label})`).join(', ')}.`);
       if (opt.needsComment && !comment?.trim()) throw new RunToolError(`${opt.label} needs a comment.`);
-      await c.post(`/runs/${enc(rid)}/answer`, { item: id, answer: opt.id, ...(comment !== undefined ? { comment } : {}) });
+      await runsOf(c, (src) => src.answer(rid, it.id, opt.id, comment));
       return { did: `${opt.label}${opt.consequence ? ` · ${opt.consequence}` : ''}`, rid, next: 'wait_for_run waits for what comes next.' };
     },
   },
@@ -471,7 +515,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       'Start a workflow run, the same way the app does; the run shows in the app at once. Two ways:\n' +
       '- In a dressed repo (list_repos): pass `repo` and, when it has more than one workflow, `command`.\n' +
       '- From an app project (find_workflow names them): pass `repo`, `project` and `workflow`; it runs that project\'s newest saved version, the way the app\'s Run does.\n' +
-      '- From a workflow file: pass `repo` and `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools). The app compiles it, checks the repo, dresses it, commits exactly what the dress wrote, runs preflight and starts. Use dryRun first to see the six stages and the files it would write.\n' +
+      '- From a workflow file: pass `repo`, `file` (a flowbench.workflow/v1 workflow.json, e.g. one you built with the authoring tools) and dryRun: the app compiles it, checks the repo and lists the six stages and the files a dress would write. A run itself starts only from a saved version of an app project.\n' +
       "`inputs` fills the Trigger's inputs by port (list_repos names them); `input` is enough when it has one. Each run works in its own git worktree on its own branch.",
     input: {
       repo: z.string().describe('The repo: a name or a path from list_repos.'),
@@ -500,6 +544,8 @@ export const RUN_TOOLS: RunToolDef[] = [
         return out;
       };
       if (!file && !fromProject) {
+        // runs start from a saved version of a project (the engine runs what was published)
+        if (a.dryRun !== true) throw new RunToolError('Runs start from a saved version of a project now: pass project and workflow (find_workflow names them) with repo.');
         if (!repo.dressed) throw new RunToolError(`${repo.name} is not dressed with a harness yet. Pass file (a workflow.json) to dress it and run, or dress it from the app.`);
         const want = s(a, 'command');
         const cmd = want ? repo.commands.find((m) => m.command === want || m.command === `/${want.replace(/^\//, '')}`) : repo.commands.length === 1 ? repo.commands[0] : undefined;
@@ -513,17 +559,19 @@ export const RUN_TOOLS: RunToolDef[] = [
       }
       // From a workflow file: plan (compile, check, dress, commit, preflight, start), then launch.
       let doc: WorkflowFile;
+      let version: number | undefined;
       const source = file ?? `project ${fromProject}`;
       if (fromProject) {
         const p = (await catalog(c)).projects.find((x) => x.id === fromProject);
         if (!p) throw new RunToolError(`The app has no project ${fromProject}. find_workflow lists them.`);
         if (p.version === undefined) throw new RunToolError(`${p.name} has no saved version yet: save one in the app first.`);
         doc = p.doc;
+        version = p.version;
       } else doc = readWorkflowFile(ctx, file!);
       const withCommand = (doc.workflows ?? []).filter((w) => w.steps.some((st) => st.kind === 'trigger' && (st as { command?: string }).command));
       const wfId = s(a, 'workflow') ?? (withCommand.length === 1 ? withCommand[0]!.id : undefined);
       if (!wfId) throw new RunToolError(`${source} has ${withCommand.length} workflows with a command: pass workflow.`, { workflows: withCommand.map((w) => w.id) });
-      const body = { workflow: wfId, doc, folder: repo.path, ...(s(a, 'project') ? { project: s(a, 'project') } : {}) };
+      const body = { workflow: wfId, doc, folder: repo.path, ...(s(a, 'project') ? { project: s(a, 'project') } : {}), ...(version !== undefined ? { version } : {}) };
       const { plan } = await c.post<{ plan: LaunchPlan }>('/runs/launch/plan', body);
       const stages = plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}${x.output ? `\n${cut(x.output, 1500)}` : ''}`);
       const inputs = fill(plan.inputs);
@@ -554,26 +602,28 @@ export const RUN_TOOLS: RunToolDef[] = [
       const change = a.until === 'change';
       const timeout = (typeof a.timeoutSec === 'number' ? a.timeoutSec : 90) * 1000;
       const settled = (r: Pick<RunSummary, 'state' | 'open'>) => r.state !== 'running' || r.open > 0;
-      const answer = async (why: string, which?: string) => {
-        if (!which) return { returned: why, runs: (await c.get<{ runs: RunSummary[] }>('/runs')).runs.filter((r) => !FINISHED.includes(r.state)).map(runRow) };
+      const why = (r: Pick<RunSummary, 'state' | 'open'>) => (FINISHED.includes(r.state) ? 'ended' : r.state === 'stopped' ? 'stopped' : r.open > 0 ? 'needs someone' : 'changed');
+      const answer = async (said: string, which?: string) => {
+        if (!which) return { returned: said, runs: (await listOf(c)).filter((r) => !FINISHED.includes(r.state)).map(runRow) };
         const { run: v } = await view(c, which);
         return {
-          returned: why,
+          returned: said,
           ...runRow(v),
           needsYou: v.items.filter(isOpen).map((i) => needRow(i)),
           lanes: v.lanes.filter((l) => l.state === 'running' || l.state === 'waiting').map(laneLine),
         };
       };
       // Already there?
+      let before: RunSummary[] = [];
       if (rid && !change) {
         const { run: v } = await view(c, rid);
         if (settled(v)) return answer('already', rid);
       }
       if (!rid) {
-        const runs = (await c.get<{ runs: RunSummary[] }>('/runs')).runs;
-        const hit = runs.find((r) => !FINISHED.includes(r.state) && r.open > 0);
+        before = await listOf(c);
+        const hit = before.find((r) => !FINISHED.includes(r.state) && r.open > 0);
         if (hit && !change) return answer('already', hit.rid);
-        if (!runs.some((r) => !FINISHED.includes(r.state))) return { returned: 'nothing running', runs: [] };
+        if (!before.some((r) => !FINISHED.includes(r.state))) return { returned: 'nothing running', runs: [] };
       }
       const ctl = new AbortController();
       const stopOuter = () => ctl.abort();
@@ -583,15 +633,48 @@ export const RUN_TOOLS: RunToolDef[] = [
       const tick = setInterval(() => o.progress?.(Math.round((Date.now() - started) / 1000), 'waiting'), 20_000);
       const timer = setTimeout(() => ctl.abort(), timeout);
       try {
-        await c.stream((e) => {
-          if (hit) return;
-          if (e.type === 'summary') {
-            const r = e.run as RunSummary;
-            if (rid && r.rid !== rid) return;
-            if (change || settled(r)) hit = { why: FINISHED.includes(r.state) ? 'ended' : r.state === 'stopped' ? 'stopped' : r.open > 0 ? 'needs someone' : 'changed', rid: r.rid };
-          } else if (change && e.type === 'activity' && (!rid || e.rid === rid)) hit = { why: 'changed', rid: String(e.rid) };
-          if (hit) ctl.abort();
-        }, ctl.signal);
+        if (rid) {
+          // the run's own stream: each event is folded, then its summary read
+          await runsOf(c, async (src) => {
+            await src.follow(
+              rid,
+              ctl.signal,
+              () => {
+                const r = src.foldOf(rid)?.summary();
+                if (hit || !r) return;
+                if (change || settled(r)) {
+                  hit = { why: why(r), rid };
+                  ctl.abort();
+                }
+              },
+              () => undefined,
+            );
+          });
+        } else {
+          // no stream of every run: the list, looked at again every few seconds
+          const sig = (r: RunSummary) => `${r.state}/${String(r.open)}/${r.current ?? ''}`;
+          const was = new Map(before.map((r) => [r.rid, r]));
+          while (!hit && !ctl.signal.aborted) {
+            await new Promise<void>((done) => {
+              const w = setTimeout(done, LIST_EVERY_MS);
+              ctl.signal.addEventListener('abort', () => {
+                clearTimeout(w);
+                done();
+              }, { once: true });
+            });
+            if (ctl.signal.aborted) break;
+            for (const r of await listOf(c)) {
+              const prev = was.get(r.rid);
+              was.set(r.rid, r);
+              if (prev && sig(prev) === sig(r)) continue;
+              // a change, or a run that came to need someone, stop or end since the last look
+              if (change || (settled(r) && !(prev && settled(prev)))) {
+                hit = { why: why(r), rid: r.rid };
+                break;
+              }
+            }
+          }
+        }
       } finally {
         clearTimeout(timer);
         clearInterval(tick);
@@ -605,27 +688,45 @@ export const RUN_TOOLS: RunToolDef[] = [
     name: 'message_run',
     title: 'Message a run',
     description:
-      "Tell one agent of a run something (a correction, more context, a new priority): it goes straight into that agent's own session (`agent`: a lane id from get_run). A working agent reads it mid-turn and carries on; an idle one answers in a turn of its own. Without `agent` it goes to the one agent at work, and fails when there is none or several. Answers sent or delivered.",
-    input: { run: RID, text: z.string().describe('What to tell it.'), agent: z.string().optional().describe('A lane id from get_run (an agent inside a step). Omit for the one agent at work.'), now: z.boolean().optional() },
+      "Tell an agent of a run something while it works (a correction, more context, a new priority): it goes into that agent's own session (`agent`: a lane id from get_run) and it reads it mid-turn. Without `agent` it goes to the first agent at work. It fails when no agent is working (answer what waits with answer_need instead).",
+    input: { run: RID, text: z.string().describe('What to tell it.'), agent: z.string().optional().describe('A lane id from get_run (an agent inside a step). Omit for the agent at work.') },
     readOnly: false,
     run: async (c, _ctx, a) => {
       const rid = await ridOf(c, String(a.run ?? ''));
-      const r = await c.post<{ sent: string }>(`/runs/${enc(rid)}/message`, { text: String(a.text ?? ''), ...(a.now === true ? { now: true } : {}), ...(s(a, 'agent') ? { lane: s(a, 'agent') } : {}) });
-      return { rid, delivery: r.sent };
+      const text = String(a.text ?? '');
+      if (!text.trim()) throw new RunToolError('Say what to tell it (text).');
+      await runsOf(c, (src) => src.message(rid, text, s(a, 'agent')));
+      return { rid, delivery: 'sent' };
     },
   },
   {
     name: 'read_run_file',
     title: 'Read a run file',
-    description: "A file the run wrote (get_run detail full lists them: spec, plan, review, log.md…), or a folder's listing. Paths are relative to the repo, as get_run gives them. Long files are cut; pass offset to read on.",
-    input: { run: RID, path: z.string(), offset: z.number().int().min(0).optional().describe('Characters to skip.') },
+    description: "A file the run wrote (as text), or a folder's entries. path is relative to the run's files (get_run lists them; .work/runs/<run>/ in front is dropped); leave it empty for the top folder. Long files are cut: offset reads on.",
+    input: { run: RID, path: z.string().optional(), offset: z.number().int().min(0).optional().describe('Characters to skip.') },
     readOnly: true,
     run: async (c, _ctx, a) => {
       const rid = await ridOf(c, String(a.run ?? ''));
-      const text = await c.getText(`/runs/${enc(rid)}/file?path=${enc(String(a.path ?? ''))}`);
-      const off = typeof a.offset === 'number' ? a.offset : 0;
-      const part = text.slice(off, off + FILE_MAX);
-      return { path: a.path, size: text.length, ...(off ? { offset: off } : {}), text: part, ...(off + FILE_MAX < text.length ? { more: `Cut at ${off + FILE_MAX} of ${text.length} characters: pass offset ${off + FILE_MAX} to read on.` } : {}) };
+      const path = runPath(s(a, 'path') ?? '');
+      const f = await runsOf(c, (src) => src.files(rid, path));
+      if (f.kind === 'folder') return { rid, path: f.path, folder: f.entries.map((e) => (e.kind === 'folder' ? `${e.path}/` : e.path)), ...(f.next !== undefined ? { more: true } : {}) };
+      const from = typeof a.offset === 'number' ? a.offset : 0;
+      const text = f.text.slice(from, from + FILE_CUT);
+      const rest = f.text.length - from - text.length;
+      return { rid, path: f.path, size: f.size, text, ...(rest > 0 ? { more: rest, next: `offset ${from + text.length} reads on.` } : {}) };
+    },
+  },
+  {
+    name: 'delete_run',
+    title: 'Delete a run',
+    description: 'Delete an ended run for good: its record and files, and with branches true its run branch too. A run still going is refused: abandon_run it first. Ask the person before calling this.',
+    input: { run: RID, branches: z.boolean().optional().describe("Also delete the run's branch (default false: it stays).") },
+    readOnly: false,
+    destructive: true,
+    run: async (c, _ctx, a) => {
+      const rid = await ridOf(c, String(a.run ?? ''));
+      const r = await runsOf(c, (src) => src.delete(rid, a.branches === true));
+      return { rid, did: 'Deleted.', removed: { events: r.removed.lines, files: r.removed.files, branches: r.removed.branches } };
     },
   },
   {
@@ -637,7 +738,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     idempotent: true,
     run: async (c, _ctx, a) => {
       const rid = await ridOf(c, String(a.run ?? ''));
-      await c.post(`/runs/${enc(rid)}/stop`);
+      await runsOf(c, (src) => src.command(rid, 'stop', {}));
       return { rid, did: 'Stopped. resume_run carries on.' };
     },
   },
@@ -650,7 +751,7 @@ export const RUN_TOOLS: RunToolDef[] = [
     idempotent: true,
     run: async (c, _ctx, a) => {
       const rid = await ridOf(c, String(a.run ?? ''));
-      await c.post(`/runs/${enc(rid)}/resume`);
+      await runsOf(c, (src) => src.command(rid, 'resume', {}));
       return { rid, did: 'Resumed.', next: 'wait_for_run follows it.' };
     },
   },
@@ -662,8 +763,8 @@ export const RUN_TOOLS: RunToolDef[] = [
     readOnly: false,
     run: async (c, _ctx, a) => {
       const rid = await ridOf(c, String(a.run ?? ''));
-      const r = await c.post<{ rid: string }>(`/runs/${enc(rid)}/restart`);
-      return { rid: r.rid, restartOf: rid, next: 'wait_for_run follows the new run.' };
+      const fresh = await runsOf(c, (src) => src.restart(rid));
+      return { rid: fresh, restartOf: rid, next: 'wait_for_run follows the new run.' };
     },
   },
   {
@@ -671,37 +772,29 @@ export const RUN_TOOLS: RunToolDef[] = [
     title: 'Continue a run on a newer version',
     description:
       "Continue an unfinished run on a newer version of its workflow (docs/runs-update.md), the way the app's \"Continue on vN\" does: a new, linked run on a new branch with the old run's committed work and the finished steps that still hold (unchanged, and nothing before them changed); every step after a change runs again. The old run stays as it is and can still resume on its own version. " +
-      "By default it takes the run's project's newest saved version; `file` takes a workflow.json instead. Use dryRun first: it lists each step as keep, again (with why), new or gone, and where the new run picks up. `keep` keeps steps that changed themselves (their key from the dry run) when the change does not affect their finished work. The run must not be working: stop_run first.",
+      "It takes the run's project's newest saved version. Use dryRun first: it lists each step as keep, again (with why), new or gone, and where the new run picks up. `keep` keeps steps that changed themselves (their key from the dry run) when the change does not affect their finished work. The run must not be working: stop_run first.",
     input: {
       run: RID,
-      file: z.string().optional().describe('A workflow.json holding the new version (default: the project\'s newest saved version).'),
       keep: z.array(z.string()).optional().describe('Step keys to keep although they changed (from the dry run).'),
       dryRun: z.boolean().optional().describe('Plan only: nothing is written or started.'),
     },
     readOnly: false,
-    run: async (c, ctx, a) => {
+    run: async (c, _ctx, a) => {
       const rid = await ridOf(c, String(a.run ?? ''));
       const { run: v } = await view(c, rid);
-      const file = s(a, 'file');
-      let doc: WorkflowFile;
-      let version: number | undefined;
-      if (file) doc = readWorkflowFile(ctx, file);
-      else {
-        const p = v.project ? (await catalog(c)).projects.find((x) => x.id === v.project) : undefined;
-        if (!p || p.version === undefined) throw new RunToolError(v.project ? `Project ${v.project} has no saved version the app has sent yet: open it in the app, or pass file.` : 'This run belongs to no project: pass file (the new workflow.json).');
-        doc = p.doc;
-        version = p.version;
-      }
+      // a run is pinned to a published version: it continues on its project's newest one
+      const p = v.project ? (await catalog(c)).projects.find((x) => x.id === v.project) : undefined;
+      if (!p || p.version === undefined) throw new RunToolError(v.project ? `Project ${v.project} has no saved version the app has sent yet: open it in the app first.` : 'This run belongs to no project, so there is no newer version to continue on.');
       const keep = Array.isArray(a.keep) ? (a.keep as unknown[]).filter((k): k is string => typeof k === 'string') : [];
-      const body = { workflow: v.workflowId, doc, folder: v.folder, continues: rid, ...(v.project ? { project: v.project } : {}), ...(version !== undefined ? { version } : {}), ...(keep.length ? { force: keep } : {}) };
+      const body = { project: p.id, version: p.version, workflow: v.workflowId, doc: p.doc, folder: v.folder, continues: rid, ...(keep.length ? { force: keep } : {}) };
       const { plan } = await c.post<{ plan: LaunchPlan }>('/runs/launch/plan', body);
       const u = plan.update;
       const shape = {
+        to: `v${String(p.version)}`,
         ...(u?.blocked ? { blocked: u.blocked } : {}),
         ...(u?.startsAt ? { picksUpAt: u.startsAt } : {}),
         carried: u?.carried ?? 0,
         steps: (u?.rows ?? []).filter((r) => r.fate !== 'todo' || r.why).map((r) => `${r.fate} ${r.key} (${r.name})${r.why ? ` · ${r.why}` : ''}${r.own && r.fate === 'again' ? ' · keepable' : ''}`),
-        ...(u?.dirty ? { uncommittedStay: u.dirty } : {}),
         stages: plan.steps.map((x) => `${x.stage}: ${x.state}${x.text ? ` · ${x.text}` : ''}${x.fix ? ` (fix: ${x.fix})` : ''}`),
       };
       if (a.dryRun === true) return { ok: plan.ok, ...shape };
@@ -723,7 +816,7 @@ export const RUN_TOOLS: RunToolDef[] = [
       const rid = await ridOf(c, String(a.run ?? ''));
       const reason = s(a, 'reason');
       if (!reason) throw new RunToolError('Say why (reason).');
-      await c.post(`/runs/${enc(rid)}/abandon`, { reason });
+      await runsOf(c, (src) => src.command(rid, 'abandon', { why: reason }));
       return { rid, did: 'Abandoned.' };
     },
   },

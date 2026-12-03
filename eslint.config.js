@@ -24,7 +24,7 @@ const SIZE_RULES = [
 
 // Engineering standard R2, R3, R6, R7, R8 (docs/engineering-standard.md): type-aware, strictest
 // rules, zero findings, for every package under the standard. A package joins by adding its globs.
-const STANDARD_FILES = ['packages/schema/**/*.ts', 'packages/core/**/*.ts', 'packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/service-node/**/*.ts', 'packages/engine-server/**/*.ts', 'packages/gateway/**/*.ts', 'packages/agent-acp/**/*.ts', 'packages/registry/**/*.ts', 'packages/library/**/*.ts', 'packages/compiler/**/*.ts', 'packages/workflow-tools/**/*.ts', 'packages/assistant/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts', 'tests/ui/**/*.ts'];
+const STANDARD_FILES = ['packages/schema/**/*.ts', 'packages/core/**/*.ts', 'packages/contracts/**/*.ts', 'packages/engine/**/*.ts', 'packages/engine-node/**/*.ts', 'packages/service-node/**/*.ts', 'packages/engine-server/**/*.ts', 'packages/gateway/**/*.ts', 'packages/agent-acp/**/*.ts', 'packages/registry/**/*.ts', 'packages/library/**/*.ts', 'packages/compiler/**/*.ts', 'packages/workflow-tools/**/*.ts', 'packages/assistant/**/*.ts', 'packages/checks/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts', 'packages/gateway-client/**/*.ts', 'packages/stack/**/*.ts', 'packages/runs-client/**/*.ts', 'packages/run-view/**/*.ts', 'packages/run-import/**/*.ts', 'tests/ui/**/*.ts'];
 // Pi's guard extension is a separate program core ships as text, pinned byte for byte by the goldens.
 const STANDARD_IGNORES = ['packages/core/pi-guard/**'];
 const STANDARD = [
@@ -59,7 +59,7 @@ const STANDARD = [
   },
   {
     // R7: the scheduler and the fold are pure; time and randomness come in from outside
-    files: ['packages/engine/src/**/*.ts'],
+    files: ['packages/engine/src/**/*.ts', 'packages/run-view/src/**/*.ts'],
     rules: {
       'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R7: the engine core reads no clock.' }, { name: 'setInterval', message: 'R7: the engine core reads no clock.' }],
       'no-restricted-syntax': [
@@ -90,7 +90,7 @@ const STANDARD = [
   },
   {
     // R8: a test waits on a condition the code signals, never on time
-    files: ['packages/schema/test/**/*.ts', 'packages/core/test/**/*.ts', 'packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/service-node/test/**/*.ts', 'packages/engine-server/test/**/*.ts', 'packages/gateway/test/**/*.ts', 'packages/agent-acp/test/**/*.ts', 'packages/registry/test/**/*.ts', 'packages/checks/test/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts', 'tests/ui/**/*.test.ts'],
+    files: ['packages/schema/test/**/*.ts', 'packages/core/test/**/*.ts', 'packages/contracts/test/**/*.ts', 'packages/engine/test/**/*.ts', 'packages/engine-node/test/**/*.ts', 'packages/service-node/test/**/*.ts', 'packages/engine-server/test/**/*.ts', 'packages/gateway/test/**/*.ts', 'packages/agent-acp/test/**/*.ts', 'packages/registry/test/**/*.ts', 'packages/checks/test/**/*.ts', 'packages/testkit/**/*.ts', 'tests/services/**/*.ts', 'packages/gateway-client/test/**/*.ts', 'packages/stack/test/**/*.ts', 'packages/runs-client/test/**/*.ts', 'packages/run-view/test/**/*.ts', 'packages/run-import/test/**/*.ts', 'tests/ui/**/*.test.ts'],
     rules: { 'no-restricted-globals': ['error', { name: 'setTimeout', message: 'R8: wait on a condition the code signals, never on time.' }, { name: 'setInterval', message: 'R8: wait on a condition, never on time.' }] },
   },
 ];
@@ -108,6 +108,7 @@ export default tseslint.config(
       'test-results/**',
       '.work/**',
       '.demo/**',
+      '.claude/**',
     ],
   },
   js.configs.recommended,

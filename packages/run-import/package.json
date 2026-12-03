@@ -1,0 +1,29 @@
+{
+  "name": "@flowbench/run-import",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "Runs the retired studio engine made, read from their files and turned into an imported run's log (import/0): what the files prove, and a list of what they do not",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage",
+    "import": "tsx src/main.ts"
+  },
+  "dependencies": {
+    "@flowbench/compiler": "0.1.0",
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/gateway-client": "0.1.0",
+    "@flowbench/kit": "0.7.0"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

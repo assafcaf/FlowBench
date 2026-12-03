@@ -1,6 +1,7 @@
 /// <reference types="vitest/config" />
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
+import type { EngineReader } from '@flowbench/studio';
 
 /**
  * The Claude panel's local server (packages/studio) on the dev server. It is loaded through
@@ -50,8 +51,56 @@ function claudePanel(): Plugin {
             if (res.writableEnded) end();
           });
         }
-        handler ??= server.ssrLoadModule('@flowbench/studio').then((m) => m.claudeMiddleware(model ? { model } : {}));
+        handler ??= server.ssrLoadModule('@flowbench/studio').then(async (m) => {
+          const wired = servicesOn() ? await services(server) : undefined;
+          return m.claudeMiddleware({ ...(model ? { model } : {}), ...(wired ? { start: wired.start, engine: wired.engine } : {}) });
+        });
         handler.then((h) => h(req, res, next)).catch(next);
+      });
+    },
+  };
+}
+
+/**
+ * The web app on the services (docs/cutover-spec.md): with FLOWBENCH_GATEWAY_URL and
+ * FLOWBENCH_WEB_TOKEN_FILE set, `/__flowbench/gateway/*` is passed to the Gateway with the person's
+ * session, which only this server holds, and the Run dialog's start goes to the engine through the
+ * Gateway (FLOWBENCH_ENGINE_REPOS names the repositories). Loaded through Vite like the panel.
+ */
+type Middleware = (req: unknown, res: unknown, next: (e?: unknown) => void) => void;
+type Wired = {
+  door: Middleware;
+  start: (s: { dir: string; project: string; version: number; inputs: Record<string, string>; params: Record<string, string>; continues?: { run: string; commit: string; carry: string[]; base: string } }) => Promise<string>;
+  /** What continuing a run reads through the Gateway (docs/runs-update.md). */
+  engine: EngineReader;
+};
+const servicesOn = (): boolean => !!process.env.FLOWBENCH_GATEWAY_URL && !!process.env.FLOWBENCH_WEB_TOKEN_FILE;
+let wired: Promise<Wired> | undefined;
+function services(server: ViteDevServer): Promise<Wired> {
+  return (wired ??= Promise.all([server.ssrLoadModule('@flowbench/stack'), server.ssrLoadModule('@flowbench/service-node'), import('node:crypto')]).then(([stack, node, crypto]) => {
+    const gateway = String(process.env.FLOWBENCH_GATEWAY_URL).replace(/\/$/, '');
+    const tokenFile = String(process.env.FLOWBENCH_WEB_TOKEN_FILE);
+    const token = () => node.readSecretFile(tokenFile, process.platform !== 'win32');
+    const keeper = stack.sessionKeeper({ gateway, token });
+    const repos = stack.readRepos(process.env.FLOWBENCH_ENGINE_REPOS);
+    const report = (what: string, e: unknown) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`);
+    return {
+      door: stack.gatewayDoor({ prefix: '/__flowbench/gateway', gateway, token, keeper, report }),
+      start: stack.engineStart({ gateway, keeper, repos, random: () => crypto.randomBytes(6).toString('hex'), key: () => crypto.randomUUID() }),
+      engine: stack.engineRuns({ gateway, keeper, repos }),
+    };
+  }));
+}
+
+function gatewayDoor(): Plugin {
+  return {
+    name: 'flowbench-gateway-door',
+    apply: 'serve',
+    configureServer(server) {
+      if (!servicesOn()) return;
+      server.middlewares.use((req, res, next) => {
+        if (!req.url?.startsWith('/__flowbench/gateway')) return next();
+        services(server).then((w) => w.door(req, res, next)).catch(next);
       });
     },
   };
@@ -60,8 +109,10 @@ function claudePanel(): Plugin {
 // The web app runs @flowbench/core in the browser. Workspace packages export their TS sources,
 // so Vite compiles them with the app; `.js` specifiers in core resolve to the `.ts` files.
 export default defineConfig({
-  plugins: [react(), claudePanel()],
+  plugins: [react(), gatewayDoor(), claudePanel()],
   base: './',
+  // several dev servers on one machine (the UI tests start one per stack) each keep their own dependency cache
+  ...(process.env.FLOWBENCH_VITE_CACHE_DIR ? { cacheDir: process.env.FLOWBENCH_VITE_CACHE_DIR } : {}),
   build: { outDir: 'dist', chunkSizeWarningLimit: 1500 },
   // Saved Claude panel chats are data, not source: writing them must never reload the page.
   server: { watch: { ignored: ['**/.flowbench/**', '**/.work/**'] } },

@@ -23,9 +23,11 @@ const draftOpen = (): boolean => {
 function loadExample() {
   if (draftOpen()) return;
   const d = exampleDoc();
-  createProject(d.harness.name, d);
-  editor().getState().navigate({ screen: 'workflow', workflow: d.root });
-  editor().getState().toast('Opened the example as a new project');
+  void createProject(d.harness.name, d).then((id) => {
+    if (!id) return;
+    editor().getState().navigate({ screen: 'workflow', workflow: d.root });
+    editor().getState().toast('Opened the example as a new project');
+  });
 }
 
 export function ProjectSwitcher({ rail }: { rail: boolean }) {
@@ -82,7 +84,8 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
           const st = editor().getState();
           if (!r.ok) return st.toast(r.message);
           if (draftOpen()) return;
-          createProject(r.doc.harness?.name || f.name.replace(/\..*$/, ''), r.doc);
+          const id = await createProject(r.doc.harness?.name || f.name.replace(/\..*$/, ''), r.doc);
+          if (!id) return;
           st.navigate({ screen: 'workflow', workflow: r.doc.root });
           st.toast(`Imported ${f.name} as a new project${r.problems ? `: ${r.problems} schema problem${r.problems > 1 ? 's' : ''} to fix` : ''}`);
         }}
@@ -121,7 +124,7 @@ export function ProjectSwitcher({ rail }: { rail: boolean }) {
                 title={p.id === current ? name : p.name}
                 onClick={() => {
                   setOpen(false);
-                  openProject(p.id);
+                  void openProject(p.id);
                 }}
               >
                 {p.id === current ? <Icon name="check" className="x-mg" /> : <Icon name="project" className="x-mg" />}

@@ -1,5 +1,7 @@
 # The run engine belongs to the platform
 
+> **Superseded.** The studio's in-process engine and the terminal walker described here are retired: runs are the engine service's, reached through the Gateway (docs/engine-service-spec.md, docs/cutover-spec.md §6). This page stays as the history of that design.
+
 How a run behaves depends only on the FlowBench app that runs it. A workflow or a dressed repo
 never changes it (design and plan: the "Platform owns the run engine" doc, 2026-11-30).
 

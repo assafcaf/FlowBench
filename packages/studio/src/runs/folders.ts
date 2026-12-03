@@ -1,17 +1,15 @@
 /**
  * The folders a run may start in: FLOWBENCH_READ_DIRS and the repos added in the app, each with
- * what the Run dialog shows (dressed, git state, commands, the open run).
+ * what the Run dialog shows (dressed, git state, commands).
  */
 import { existsSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import { inside, realPath } from '../paths.js';
-import { lockHarness, readManifest } from './common.js';
+import { lockHarness, readManifest, type RunManagerOptions } from './common.js';
 import { defaultBranchAsync, gitInfoAsync, isRunBranch } from './git.js';
-import { openIn, type RunCtx } from './records.js';
 import type { FolderInfo } from './types.js';
 
-export function createFolders(ctx: RunCtx) {
-  const { o } = ctx;
+export function createFolders(o: Pick<RunManagerOptions, 'readDirs' | 'repos' | 'recents'>) {
   /** The repos added in the app that still exist, real paths. */
   const added = (): string[] => (o.repos?.repos() ?? []).filter((p) => isAbsolute(p) && existsSync(p)).map((p) => realPath(p));
   /** FLOWBENCH_READ_DIRS, then the repos added in the app, each once. */
@@ -57,8 +55,6 @@ export function createFolders(ctx: RunCtx) {
         git: { repo: g.repo, ...(g.branch ? { branch: g.branch } : {}), dirty: g.dirty.length, ...(base ? { base } : {}) },
         commands: [],
       };
-      const open = openIn(ctx, path);
-      if (open) info.open = open;
       const lock = lockHarness(path);
       if (!m) {
         if (lock) info.harness = lock;

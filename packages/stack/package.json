@@ -1,0 +1,36 @@
+{
+  "name": "@flowbench/stack",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "FlowBench on one machine: the same-origin door the web app reaches the Gateway through, and one command that starts the engine, the Gateway and the Registry",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@flowbench/agent-acp": "0.1.0",
+    "@flowbench/assistant": "0.1.0",
+    "@flowbench/compiler": "0.1.0",
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/core": "0.1.0",
+    "@flowbench/engine-node": "0.1.0",
+    "@flowbench/engine-server": "0.1.0",
+    "@flowbench/gateway": "0.1.0",
+    "@flowbench/gateway-client": "0.1.0",
+    "@flowbench/kit": "0.7.0",
+    "@flowbench/library": "0.1.0",
+    "@flowbench/registry": "0.1.0"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

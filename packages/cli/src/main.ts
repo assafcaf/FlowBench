@@ -4,8 +4,6 @@
  */
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { createInterface } from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
 import { compile, diffTrees, hasErrors, normalizeLock, planDress, planIsNoop, planUndress, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, fbBash, hasLegacyBase, installEngine, readTarget } from '@flowbench/kit/node';
@@ -84,10 +82,10 @@ function doctor(repo: string, asJson: boolean, io: IO): number {
 }
 
 /**
- * `flowbench run <repo> [<command> [<input>...]]`: a run started in a terminal is walked by the same
- * engine the app runs (docs/engine.md), in this process: no orchestrator agent, no protocol for the
- * agents to follow. The terminal shows what they say and asks what the app's cards would ask.
- * Without a command it only puts the engine in place.
+ * `flowbench run <repo> [<command> [<input>...]]`: puts this FlowBench's fb.sh in place for the
+ * harness's own checks. Runs are the engine service's now (docs/cutover-spec.md): with a command it
+ * says where a run starts (the app's Run dialog, or the MCP tool start_run) instead of walking one
+ * in this process.
  */
 function runIn(repo: string, command: string | undefined, input: string[], io: IO): number | Promise<number> {
   const snap = readTarget(repo);
@@ -98,7 +96,8 @@ function runIn(repo: string, command: string | undefined, input: string[], io: I
     io.out(`Start a run with: flowbench run ${repo} <command> [input]`);
     return 0;
   }
-  return walkInTerminal(repo, commandOf(command), input.join(' '), io);
+  io.err(`Runs start on FlowBench's engine service now: start ${commandOf(command)} from the app's Run dialog, or with the MCP tool start_run.${input.length ? ' Your input was not used.' : ''}`);
+  return 1;
 }
 
 /**
@@ -108,38 +107,6 @@ function runIn(repo: string, command: string | undefined, input: string[], io: I
 export function commandOf(typed: string): string {
   if (!/^(?:[A-Za-z]:)?[\\/].*[\\/]/.test(typed)) return typed;
   return `/${typed.split(/[\\/]/).pop()}`;
-}
-
-/** Where the app keeps its run records (this FlowBench checkout), so a terminal run shows there too. */
-const RECORDS = fileURLToPath(new URL('../../../', import.meta.url));
-
-async function walkInTerminal(repo: string, command: string, words: string, io: IO): Promise<number> {
-  const { runInTerminal } = await import('@flowbench/studio/terminal');
-  const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: !!process.stdin.isTTY });
-  let closed = false;
-  // a question still waiting when the input ends (a pipe, Ctrl-D) gets no answer, never hangs
-  const ended = new Promise<undefined>((done) =>
-    rl.on('close', () => {
-      closed = true;
-      done(undefined);
-    }),
-  );
-  const ask = async (prompt: string, signal?: AbortSignal): Promise<string | undefined> => {
-    if (closed || signal?.aborted) return undefined;
-    try {
-      return await Promise.race([signal ? rl.question(prompt, { signal }) : rl.question(prompt), ended]);
-    } catch {
-      return undefined;
-    }
-  };
-  try {
-    return await runInTerminal({ root: RECORDS, repo, command, inputs: {}, words, io: { out: io.out, ask } });
-  } catch (e) {
-    io.err(`The run could not start: ${(e as Error).message}`);
-    return 1;
-  } finally {
-    rl.close();
-  }
 }
 
 /** Print the diagnostics that stopped a compile (summary line first) and return 1. */

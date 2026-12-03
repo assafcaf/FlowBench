@@ -24,7 +24,9 @@
   "dependencies": {
     "@flowbench/cli": "*",
     "@flowbench/core": "*",
+    "@flowbench/gateway-client": "0.1.0",
     "@flowbench/kit": "*",
+    "@flowbench/runs-client": "0.1.0",
     "@flowbench/schema": "*",
     "@flowbench/workflow-tools": "*",
     "@modelcontextprotocol/sdk": "^1.32.2",

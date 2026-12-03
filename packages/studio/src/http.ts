@@ -11,8 +11,7 @@
  *   POST /__flowbench/claude/permission  body {id, optionId | null}  answers a `permission` event
  *   *    /__flowbench/claude/mcp/<token>  the flowbench tools for the running turn (MCP over HTTP)
  *   GET/PUT/POST /__flowbench/claude/chats…  saved chats (chats.ts)
- *   GET/POST /__flowbench/claude/runs…  workflow runs from the app (runs/routes.ts)
- *   GET/PUT  /__flowbench/claude/catalog  every project's workflows, for MCP search (find.ts)
+ *   GET/POST /__flowbench/claude/runs…  repositories and the Run dialog's launch (runs/routes.ts)
  *   POST     /__flowbench/claude/find     the agent's rerank of a workflow search (find.ts)
  *
  * Closing the turn request stops the turn. Only requests from this machine are served: the
@@ -26,13 +25,13 @@ import { agentOf, agentStatus } from './agents.js';
 import { ChatError, chatStore, validKey, type ChatStore } from './chats.js';
 import { configStore, type ConfigStore } from './config.js';
 import { readDirsFrom } from './paths.js';
-import { createLauncher, type Launcher } from './runs/launch.js';
+import { createLauncher, type EngineReader, type EngineStart, type Launcher } from './runs/launch.js';
 import { createRunManager, type RunManager } from './runs/manager.js';
 import { createRepos, type Repos } from './runs/repos.js';
 import { runsRoute } from './runs/routes.js';
 import { runTurn, type StudioEvent, type TurnOptions, type TurnRequest } from './session.js';
 import { serveMcp } from './tools-mcp.js';
-import { agentAsk, catalogStore, findRoute, type Ask, type CatalogStore } from './find.js';
+import { agentAsk, findRoute, type Ask } from './find.js';
 
 export const BASE = '/__flowbench/claude';
 export const STUDIO_VERSION = '0.2.0';
@@ -58,14 +57,16 @@ export interface HandlerOptions {
   /** For tests: replaces runTurn / probeAgent. */
   run?: (req: TurnRequest, o: TurnOptions) => Promise<void>;
   probe?: typeof probeAgent;
-  /** Workflow runs; default records in the repository's .flowbench/runs, fb.sh through bash. */
+  /** The folders runs start in and the launch's preflight; default FLOWBENCH_READ_DIRS, fb.sh through bash. */
   runs?: RunManager;
   /** "Run this workflow" (design-2 §1.3); default one over `runs`. */
   launcher?: Launcher;
+  /** The engine's start through the Gateway (docs/cutover-spec.md); unset: no run can start, and the Run dialog says so. */
+  start?: EngineStart;
+  /** What continuing a run reads through the Gateway (docs/runs-update.md); unset: a run cannot continue, and the dialog says so. */
+  engine?: EngineReader;
   /** Add a repo from the Run dialog; default the computer's folder picker and config.json. */
   repos?: Repos;
-  /** The workflows of every project, as the app last sent them; default .flowbench/catalog.json. */
-  catalog?: CatalogStore;
   /** For tests: replaces the agent turn of a search rerank. */
   ask?: Ask;
 }
@@ -159,7 +160,6 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
   const runs =
     opts.runs ??
     createRunManager({
-      root: REPO_DIR,
       readDirs,
       recents: config,
       repos: config,
@@ -169,9 +169,8 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
         return { agent: agentOf(c.agent)!, ...(model ? { model } : {}) };
       },
     });
-  const launcher = opts.launcher ?? createLauncher(runs);
+  const launcher = opts.launcher ?? createLauncher(runs, { ...(opts.start ? { start: opts.start } : {}), ...(opts.engine ? { engine: opts.engine } : {}) });
   const repos = opts.repos ?? createRepos(runs);
-  const catalog = opts.catalog ?? catalogStore(REPO_DIR);
   const who = () => {
     const c = config.load();
     const model = c.models[c.agent];
@@ -248,7 +247,7 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       }
     }
     if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos)) return;
-    if (await findRoute(BASE, url, req, res, () => readBody(req), { catalog, ask, agentName: () => who().agent.name })) return;
+    if (await findRoute(BASE, url, req, res, () => readBody(req), { ask, agentName: () => who().agent.name })) return;
     if (url !== `${BASE}/turn` || req.method !== 'POST') return json(res, 404, { ok: false, error: 'Not found.' });
 
     let body: unknown;

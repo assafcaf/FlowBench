@@ -8,6 +8,7 @@
 import {
   ENGINE_API_LIMITS,
   fail,
+  isLibraryCommand,
   isRegistryCommand,
   ok,
   type CommandAnswer,
@@ -31,6 +32,7 @@ import { createHash } from 'node:crypto';
 import { fingerprint } from '@flowbench/service-node';
 import type { EngineClient } from './engine.js';
 import type { Plans } from './plans.js';
+import { askLibrary, type LibraryPort } from './library.js';
 import { askRegistry, type RegistryPort } from './registry.js';
 import type { GatewayStore, RunRecord } from './store.js';
 
@@ -39,6 +41,8 @@ export interface GatewayOptions {
   engine: EngineClient;
   plans: Plans;
   registry: RegistryPort;
+  /** The Library (docs/library-spec.md §6); without one, `/v1/library` answers that there is none. */
+  library?: LibraryPort;
   /** ms since the epoch. */
   now: () => number;
   /** A new secret: 256 random bits, URL-safe (a session id). */
@@ -277,6 +281,24 @@ export class Gateway {
       at: iso(this.d.now()),
       by,
       // a query only reads, so a key sent with one guards nothing and is not passed on
+      ...(command && key !== undefined ? { idempotencyKey: scope(by.person, key) } : {}),
+      body: call.body,
+    });
+  }
+
+  /* ─────────── the Library (docs/library-spec.md §6) ─────────── */
+
+  /** A Library request as the person, the same way as a Registry request (GW6, GW9). */
+  async library(by: Acting, key: string | undefined, call: RegistryCall): Promise<Result<unknown>> {
+    if (this.d.library === undefined) return fail('unavailable', 'This Gateway has no Library. Start it with one (startApp does).');
+    const command = isLibraryCommand(call.type);
+    if (command && key === undefined) return fail('invalid', `"${call.type}" changes the Library: send an idempotency-key header, a new one for each new request and the same one when you retry.`);
+    return askLibrary(this.d.library, {
+      id: this.d.requestId(),
+      type: call.type,
+      v: call.v,
+      at: iso(this.d.now()),
+      by,
       ...(command && key !== undefined ? { idempotencyKey: scope(by.person, key) } : {}),
       body: call.body,
     });

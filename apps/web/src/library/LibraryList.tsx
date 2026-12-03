@@ -16,6 +16,7 @@ import { COLLECTION, ENTITY, type EntityKind } from '../ui/types';
 import { useDiagnostics } from '../validate/diagnostics';
 import { PluginGallery, pluginFacts } from './plugins';
 import { problemsOf, referencedBy } from './Relations';
+import { FromLibrary } from './Shared';
 import './library.css';
 
 export const LIB_TABS: EntityKind[] = ['agent', 'skill', 'plugin', 'rule', 'artifact', 'script'];
@@ -186,17 +187,24 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
   const [gallery, setGallery] = useState(false);
   const plugins = tab === 'plugin';
   const showGallery = plugins && (gallery || (!rows.length && !q));
+  // the shared Library across projects (docs/library-spec.md §6), opened on demand
+  const [shared, setShared] = useState(false);
   return (
     <div className="fb-page fb-libidx">
       <PageHead
         actions={
-          plugins ? (
-            <Button kind="primary" onClick={() => setGallery(true)} disabled={showGallery}>
-              <Icon name="add" size={14} /> Add plugin
+          <>
+            <Button kind="quiet" onClick={() => setShared(true)} disabled={shared}>
+              <Icon name="library" size={14} /> From the Library
             </Button>
-          ) : (
-            <NewEntity key={tab} kind={tab} />
-          )
+            {plugins ? (
+              <Button kind="primary" onClick={() => setGallery(true)} disabled={showGallery}>
+                <Icon name="add" size={14} /> Add plugin
+              </Button>
+            ) : (
+              <NewEntity key={tab} kind={tab} />
+            )}
+          </>
         }
       />
       <div className="x-filter">
@@ -210,6 +218,7 @@ export function LibraryList({ tab }: { tab: EntityKind }) {
         ) : null}
       </div>
       <TabPanel id="lib" value={tab}>
+        {shared ? <FromLibrary key={tab} kind={tab} onClose={() => setShared(false)} /> : null}
         {showGallery ? <PluginGallery {...(rows.length ? { onClose: () => setGallery(false) } : {})} /> : null}
         {showGallery && !rows.length ? null : rows.length ? (
           <ul className="x-grid">

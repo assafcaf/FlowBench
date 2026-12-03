@@ -13,7 +13,7 @@ import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, runVoiceName } from '../../src/runs/words';
 import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
-import { abandonRun, answerItem, launch, listFolders, messageRun, listRuns, parseEvent, planLaunch, readRunFile, resumeRun, stopRun, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
+import { launch, listFolders, parseEvent, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
 import type { Talk } from '../../src/runs/api';
 import { runsBusy } from '../../vite.config';
@@ -256,9 +256,9 @@ describe('store', () => {
     expect(mergeStep(undefined, { stage: 'start', state: 'todo', text: '' }).length).toBe(1);
     expect(parseEvent(JSON.stringify({ type: 'launch', token: 't', step: { stage: 'check', state: 'done', text: 'clean' } }))?.type).toBe('launch');
   });
-  it('parses stream data and ignores anything else', () => {
-    expect(parseEvent(JSON.stringify({ type: 'summary', run: summary() }))?.type).toBe('summary');
-    expect(parseEvent(JSON.stringify({ type: 'line', rid: 'r', line: { at: 'x', kind: 'text', text: 't' } }))?.type).toBe('line');
+  it('the studio stream carries launch progress only: anything else is ignored', () => {
+    expect(parseEvent(JSON.stringify({ type: 'summary', run: summary() }))).toBeUndefined();
+    expect(parseEvent(JSON.stringify({ type: 'line', rid: 'r', line: { at: 'x', kind: 'text', text: 't' } }))).toBeUndefined();
     expect(parseEvent('not json')).toBeUndefined();
     expect(parseEvent('{"type":"other"}')).toBeUndefined();
   });
@@ -460,14 +460,11 @@ describe('Run dialog', () => {
 });
 
 describe('run files', () => {
-  const res = (body: string, type: string, status = 200) => async () => new Response(body, { status, headers: { 'content-type': type } });
-  it('a file comes back as text, a folder as its files (branching on the content type)', async () => {
-    expect(await readRunFile('r', 'a.json', res('{"ok":true,"dir":true}', 'text/plain; charset=utf-8'))).toEqual({ dir: false, text: '{"ok":true,"dir":true}' });
-    const files = [{ path: '.work/runs/x/changes/change-1.md', size: 12, mtime: '2026-11-30T07:00:00Z' }];
-    expect(await readRunFile('r', '.work/runs/x/changes', res(JSON.stringify({ ok: true, dir: true, files }), 'application/json'))).toEqual({ dir: true, files });
-  });
-  it('an error says the server’s words', async () => {
-    await expect(readRunFile('r', 'nope', res('{"ok":false,"error":"There is no such file."}', 'application/json', 404))).rejects.toThrow('There is no such file.');
+  it("names a run file from the run's folder: an older path's .work/runs/<run>/ goes", () => {
+    expect(runPath('.work/runs/run-1/output/a.log')).toBe('output/a.log');
+    expect(runPath('.work/runs/run-1/')).toBe('');
+    expect(runPath('spec.md')).toBe('spec.md');
+    expect(runPath('out/')).toBe('out');
   });
   it('every POST says it is JSON', async () => {
     const seen: Array<string | null> = [];
@@ -477,11 +474,7 @@ describe('run files', () => {
     }) as typeof fetch;
     await planLaunch({ project: 'p1', workflow: 'main', version: 4, doc: {}, folder: '/w' }, f).catch(() => undefined);
     await launch({ token: 't', inputs: {} }, f);
-    await answerItem('r', { item: 'i', answer: 'approve' }, f);
-    await stopRun('r', f);
-    await resumeRun('r', f);
-    await abandonRun('r', 'why', f);
-    expect(seen).toEqual(Array(6).fill('application/json'));
+    expect(seen).toEqual(Array(2).fill('application/json'));
   });
   it('the list and the folders ask for the project; a launch that the repo outran answers a new plan', async () => {
     const urls: string[] = [];
@@ -490,9 +483,8 @@ describe('run files', () => {
       urls.push(u);
       return ok(u.endsWith('/folders?project=p%201') ? { ok: true, folders: [] } : { ok: true, runs: [] });
     }) as typeof fetch;
-    await listRuns('p 1', f);
     await listFolders('p 1', f);
-    expect(urls.map((u) => u.replace(/^.*\/runs/, ''))).toEqual(['?project=p%201', '/folders?project=p%201']);
+    expect(urls.map((u) => u.replace(/^.*\/runs/, ''))).toEqual(['/folders?project=p%201']);
     const again = plan({ token: 't2' });
     expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again }, 409)) as typeof fetch)).toEqual({ ok: false, error: 'The repo changed since you looked. Look again.', plan: again });
     expect(await launch({ token: 't', inputs: {} }, (async () => ok({ ok: false, error: 'x', steps: [step('commit', 'failed', 'no user')] })) as typeof fetch)).toMatchObject({ ok: false, steps: [{ stage: 'commit' }] });
@@ -554,19 +546,6 @@ describe('Message the run', () => {
     expect(targetValue({ k: 'run', lane: 'a-t1' })).toBe('lane:a-t1');
     expect(targetValue({ k: 'talk', about: 'h1' })).toBe('talk:new');
   });
-  it('posts the text, and now only when asked', async () => {
-    const seen: Array<{ url: string; body: unknown }> = [];
-    const f = (async (url: string, init?: RequestInit) => {
-      seen.push({ url, body: JSON.parse(String(init?.body)) });
-      return new Response(JSON.stringify({ ok: true, sent: 'queued' }), { status: 200, headers: { 'content-type': 'application/json' } });
-    }) as typeof fetch;
-    expect(await messageRun('r 1', 'hi', false, undefined, f)).toBe('queued');
-    await messageRun('r1', 'stop that', true, undefined, f);
-    await messageRun('r1', 'keep the API', false, 'a-t1', f);
-    expect(seen[0]).toMatchObject({ url: expect.stringContaining('/r%201/message'), body: { text: 'hi' } });
-    expect(seen[1]!.body).toEqual({ text: 'stop that', now: true });
-    expect(seen[2]!.body).toEqual({ text: 'keep the API', lane: 'a-t1' });
-  });
 });
 
 describe('Talk beside a run', () => {
@@ -600,7 +579,15 @@ describe('Talk beside a run', () => {
     s = reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line });
     s = reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line });
     expect(s.view!.talkLines!.b).toHaveLength(1);
-    expect(parseEvent(JSON.stringify({ type: 'talk', rid: 'r1', talk: talk() }))?.type).toBe('talk');
+    expect(parseEvent(JSON.stringify({ type: 'talk', rid: 'r1', talk: talk() }))).toBeUndefined();
+  });
+  it('a refreshed list keeps the view of a talk whose events were read (what it waits on)', async () => {
+    const { keepRead } = await import('../../src/runs/store');
+    const read = talk({ id: 'a', working: true, permission: { id: 'q1', title: 'Allow?', options: [] } });
+    const listed = [talk({ id: 'a' }), talk({ id: 'b' })];
+    expect(keepRead(listed, { rid: 'r1', lines: [], talks: [read], talkLines: { a: [] } })).toEqual([read, listed[1]]);
+    expect(keepRead(listed, { rid: 'r1', lines: [], talkLines: { a: [] } })).toEqual(listed);
+    expect(keepRead(listed, null)).toEqual(listed);
   });
 });
 

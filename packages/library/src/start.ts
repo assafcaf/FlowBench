@@ -52,7 +52,7 @@ export function openLibrary(i: StartInput): Result<OpenedLibrary> {
   const database = join(config.value.FLOWBENCH_LIBRARY_DATA_DIR, DATABASE_FILE);
   let store: SqliteLibraryStore;
   try {
-    store = new SqliteLibraryStore(database);
+    store = new SqliteLibraryStore(database, { now: i.now });
   } catch (e) {
     return fail('unavailable', `The Library cannot open its database ${database}: ${String(e)}`);
   }

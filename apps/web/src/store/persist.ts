@@ -1,123 +1,24 @@
-/** Autosave to localStorage, open / save a workflow .json, and the default example. */
+/** What changed between versions, open / save a workflow .json, and the default example. The
+ *  project, its draft and its versions are kept by the Registry (store/projects.ts). */
 import { parseWorkflowText, type WorkflowFile } from '@flowbench/schema';
-import type { StoreApi } from 'zustand/vanilla';
 import example from '../../../../examples/pad-like/workflow.json';
-import type { Draft, EditorState } from './editor';
 
-/** The saved project. While a draft is open this stays the version the draft started from. */
-export const STORAGE_KEY = 'flowbench.doc.v1';
-/** The open assistant draft, if any: `{doc, since}`. */
-export const DRAFT_KEY = 'flowbench.draft.v1';
-/** A project's versions, one per Save version (newest first, the last VERSIONS_MAX). The key carries
- *  the open project's id (setVersionScope). */
-export const versionsKey = (project: string) => `flowbench.history.${project}.v1`;
-export const VERSIONS_MAX = 50;
-let scope = 'p1';
-/** Which project's versions loadVersions and recordVersion read and write. */
-export function setVersionScope(project: string): void {
-  scope = project;
-}
-
-/** The PAD-like example (examples/pad-like/workflow.json), loaded when nothing is saved. */
+/** The PAD-like example (examples/pad-like/workflow.json): the first project of an empty Registry. */
 export const exampleDoc = (): WorkflowFile => structuredClone(example as unknown as WorkflowFile);
 
-function storage(): Storage | undefined {
-  try {
-    return typeof localStorage === 'undefined' ? undefined : localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-const isDoc = (v: unknown): v is WorkflowFile => {
-  const o = v as Partial<WorkflowFile> | null;
-  return !!o && typeof o === 'object' && Array.isArray(o.workflows) && !!o.library && typeof o.root === 'string';
-};
-
-function readJson(key: string): unknown {
-  try {
-    const raw = storage()?.getItem(key);
-    return raw ? (JSON.parse(raw) as unknown) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function writeJson(key: string, v: unknown): void {
-  try {
-    if (v === undefined) storage()?.removeItem(key);
-    else storage()?.setItem(key, JSON.stringify(v));
-  } catch {
-    /* storage full or blocked: the in-memory doc is still the truth */
-  }
-}
-
-/** The saved doc if it is at least a workflow-shaped object; else the example. */
-export function loadDoc(): WorkflowFile {
-  const v = readJson(STORAGE_KEY);
-  return isDoc(v) ? v : exampleDoc();
-}
-
-/** The saved workflow and the assistant draft over it, if one was open when the page closed. */
-export function loadSession(): { doc: WorkflowFile; draft: Draft | null } {
-  const base = loadDoc();
-  const d = readJson(DRAFT_KEY) as { doc?: unknown; since?: unknown } | undefined;
-  if (d && isDoc(d.doc) && typeof d.since === 'number') return { doc: d.doc, draft: { base, since: d.since } };
-  return { doc: base, draft: null };
-}
-
-/** Writes the saved workflow (the draft's base while a draft is open) and the draft, 300 ms
- *  after the last change. Returns the unsubscribe. */
-export function autosave(store: StoreApi<EditorState>, delay = 300): () => void {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  return store.subscribe((st, prev) => {
-    if (st.doc === prev.doc && st.draft === prev.draft) return;
-    if (t) clearTimeout(t);
-    t = setTimeout(() => {
-      const s = store.getState();
-      writeJson(STORAGE_KEY, s.draft ? s.draft.base : s.doc);
-      writeJson(DRAFT_KEY, s.draft ? { doc: s.doc, since: s.draft.since } : undefined);
-    }, delay);
-  });
-}
-
-/* ───────── versions ───────── */
-
-/** One saved state of the project. v1 is where it started; every Save version makes the next one.
- *  Edits inside a draft (Edit … Save version) all land in the one version Update makes. */
+/** One published version of the project, as the Registry keeps it (version.list / version.get).
+ *  v1 is where it started; every Save version makes the next one. */
 export interface SavedVersion {
   id: string;
   /** Its number: v1, v2, … */
   n: number;
-  /** When it was saved (ms). */
+  /** When it was published (ms). */
   at: number;
   /** What changed from the version before, in words. */
   note: string;
+  /** The Registry's hash of its document. */
+  hash: string;
   doc: WorkflowFile;
-}
-
-export function loadVersions(): SavedVersion[] {
-  const v = readJson(versionsKey(scope));
-  return Array.isArray(v) ? (v as SavedVersion[]).filter((x) => x && typeof x.id === 'string' && typeof x.n === 'number' && isDoc(x.doc)) : [];
-}
-
-/** Save the next version (newest first). Returns the new list. */
-export function recordVersion(doc: WorkflowFile, note: string, at = Date.now()): SavedVersion[] {
-  const old = loadVersions();
-  const n = (old[0]?.n ?? 0) + 1;
-  const list = [{ id: `${at}-${Math.random().toString(36).slice(2, 7)}`, n, at, note, doc }, ...old].slice(0, VERSIONS_MAX);
-  writeJson(versionsKey(scope), list);
-  return list;
-}
-
-/** A project with no versions yet starts at v1: what it holds now. */
-export function ensureHistory(doc: WorkflowFile): SavedVersion[] {
-  const list = loadVersions();
-  return list.length ? list : recordVersion(doc, 'Starting point');
-}
-
-export function dropHistory(project: string): void {
-  writeJson(versionsKey(project), undefined);
 }
 
 /** What changed between two versions, in a few words: per workflow and for the Library. */
@@ -157,18 +58,6 @@ export function changeSummary(a: WorkflowFile, b: WorkflowFile): string {
   const settings = (d: WorkflowFile) => JSON.stringify([{ ...d.harness, version: '' }, d.params]);
   if (settings(a) !== settings(b)) parts.push('project settings');
   return parts.length ? parts.join(' · ') : 'Layout only';
-}
-
-/**
- * Save version records the next version: everything changed since Edit, in one (the store bumps
- * `saves` on each Save version that changed something). Discard draft saves nothing (the saved
- * version is still the latest). `onKeep` lets the UI refresh its list.
- */
-export function trackVersions(store: StoreApi<EditorState>, onKeep: (list: SavedVersion[]) => void = () => {}): () => void {
-  return store.subscribe((st, prev) => {
-    const was = prev.draft;
-    if (was && st.saves !== prev.saves && st.doc !== was.base) onKeep(recordVersion(st.doc, changeSummary(was.base, st.doc)));
-  });
 }
 
 /** One change in a draft, as the draft chip's menu lists it: what, in words, and where it is. */

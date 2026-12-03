@@ -4,6 +4,9 @@
  */
 import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
+import { GatewayClient } from '@flowbench/gateway-client';
+import { RunsSource, runPath } from '@flowbench/runs-client';
+import * as talks from './talks';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
@@ -20,6 +23,12 @@ export type RunFolder = FolderInfo;
 
 export const RUNS = `${BASE}/runs`;
 
+/** The door the dev server serves to the Gateway (packages/stack, `gatewayDoor`). */
+export const DOOR = '/__flowbench/gateway';
+let source: RunsSource | undefined;
+/** The app's one source of runs, through the door. */
+export const runsSource = (): RunsSource => (source ??= new RunsSource(new GatewayClient({ url: DOOR, client: 'web' })));
+
 /** A failed call, in plain words (the server's own `error` when it sent one): the app's one ServerError. */
 export { ServerError as RunsError } from '../server/http';
 
@@ -34,11 +43,15 @@ const post = (body?: unknown): RequestInit => send('POST', body ?? {});
 const enc = encodeURIComponent;
 
 const inProject = (project?: string) => (project ? `?project=${enc(project)}` : '');
-/** Every run (`project`: that project's runs plus the runs from before projects). */
-export const listRuns = async (project?: string, f: Fetch = fetch): Promise<RunSummary[]> => (await call<{ runs: RunSummary[] }>(inProject(project), undefined, f)).runs;
-/** The runs a search finds (`is:failed workflow:… repo:… branch:…` and words), each with where it matched. */
-export const searchRuns = async (project: string | undefined, q: string, f: Fetch = fetch): Promise<RunSummary[]> =>
-  (await call<{ runs: RunSummary[] }>(`${inProject(project)}${project ? '&' : '?'}q=${enc(q)}`, undefined, f)).runs;
+/* Runs come from the Gateway, folded in the browser (source.ts). `f` is kept for callers' tests. */
+/** Every run of yours (`project`: that project's). */
+export const listRuns = (project?: string, _f: Fetch = fetch): Promise<RunSummary[]> => runsSource().list(project);
+/** The runs whose title, workflow, repository, branch or state has every word of `q` (`is:failed` names a state). */
+export const searchRuns = async (project: string | undefined, q: string, _f: Fetch = fetch): Promise<RunSummary[]> => {
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const text = (r: RunSummary) => [r.title, r.workflow, r.folderName, r.branch, `is:${r.state}`, r.command].filter(Boolean).join(' ').toLowerCase();
+  return (await runsSource().list(project)).filter((r) => words.every((w) => text(r).includes(w)));
+};
 /** The folders the server may use, this project's recent ones first. */
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;
 /** The rows, whether repos can be added here, and where a new one goes by default. */
@@ -50,27 +63,25 @@ export const addFolder = (f: Fetch = fetch): Promise<Picked> => call('/folders/a
 export const pickPlace = (f: Fetch = fetch): Promise<Picked> => call('/folders/place', post({}), f);
 export const newRepo = (name: string, place: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => call('/folders/new', post({ name, place }), f);
 export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await call<{ text: string }>('/folders/remove', post({ folder }), f)).text;
-export const getRun = (rid: string, f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => call(`/${enc(rid)}`, undefined, f);
-/** One voice's lines before the `have` latest the page holds ('' = the orchestrator), and how many are earlier still. */
-export const getEarlier = (rid: string, lane: string, have: number, f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> =>
-  call(`/${enc(rid)}/lines?lane=${enc(lane)}&have=${have}`, undefined, f);
+/** The run, from its log, with its talks from the Assistant (none when the Assistant does not answer: the run still shows). */
+export const getRun = async (rid: string, _f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => {
+  const [got, mine] = await Promise.all([runsSource().get(rid), talks.listTalks(rid).catch((): Talk[] | undefined => undefined)]);
+  return { ...got, ...(mine ? { talks: mine } : {}) };
+};
+/** Every line is held from the log, so there are never earlier ones to read. */
+export const getEarlier = (_rid: string, _lane: string, _have: number, _f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> => Promise.resolve({ lines: [], earlier: 0 });
 
-/** Starts a talk beside the run, or (with `about`) continues the one about that item. */
-export const openTalk = async (rid: string, text: string, about?: string, f: Fetch = fetch): Promise<string> =>
-  (await call<{ tid: string }>(`/${enc(rid)}/talks`, post({ text, ...(about ? { about } : {}) }), f)).tid;
-export const getTalk = (rid: string, tid: string, f: Fetch = fetch): Promise<{ talk: Talk; lines: TalkLine[] }> => call(`/${enc(rid)}/talks/${enc(tid)}`, undefined, f);
-export const sayInTalk = async (rid: string, tid: string, text: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/talks/${enc(tid)}`, post({ text }), f);
+/* Ask (talks beside a run) is a conversation on the Assistant service, through the door (talks.ts). */
+export const openTalk = (rid: string, text: string, about?: string, _f: Fetch = fetch): Promise<string> => talks.openTalk(rid, text, about);
+export const getTalk = async (rid: string, tid: string, _f: Fetch = fetch): Promise<{ talk: Talk; lines: TalkLine[] }> => {
+  const { talk, lines } = await talks.getTalk(rid, tid);
+  return { talk, lines };
 };
-export const answerTalkPermission = async (rid: string, tid: string, option: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/talks/${enc(tid)}/permission`, post({ option }), f);
-};
-export const applyTalkAction = async (rid: string, tid: string, action: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/talks/${enc(tid)}/apply`, post({ action }), f);
-};
-export const stopTalk = async (rid: string, tid: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/talks/${enc(tid)}/stop`, post(), f);
-};
+export const sayInTalk = (_rid: string, tid: string, text: string, _f: Fetch = fetch): Promise<void> => talks.sayInTalk(tid, text);
+export const answerTalkPermission = (_rid: string, tid: string, option: string, _f: Fetch = fetch): Promise<void> => talks.answerTalkPermission(tid, option);
+/** Proposals (Retry with a note, Send to the run, Resume) were the studio's; the Assistant makes none, so there is nothing to apply. */
+export const applyTalkAction = (_rid: string, _tid: string, _action: string, _f: Fetch = fetch): Promise<void> => Promise.reject(new ServerError('This talk proposes nothing to apply.', 501));
+export const stopTalk = (_rid: string, tid: string, _f: Fetch = fetch): Promise<void> => talks.stopTalk(tid);
 /** A repo row's fix in the Run dialog: `switch` checks out the default branch, `undress` removes the other harness and commits that. */
 export const fixFolder = async (folder: string, action: 'switch' | 'undress' | 'init' | 'commit' | 'stash', f: Fetch = fetch, paths?: string[]): Promise<string> =>
   (await call<{ text: string }>('/folders/fix', post({ folder, action, ...(paths ? { paths } : {}) }), f)).text;
@@ -94,61 +105,69 @@ export async function launch(body: { token: string; inputs: Record<string, strin
   return { ok: false, error: j.error ?? (r.status === 409 ? 'The repo changed since you looked. Look again.' : `The server answered ${r.status}.`), ...(j.steps ? { steps: j.steps } : {}), ...(j.plan ? { plan: j.plan } : {}) };
 }
 
-export const answerItem = async (rid: string, body: { item: string; answer: string; comment?: string }, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/answer`, post(body), f);
+/** The answer to an item, as the engine command its kind takes. */
+export const answerItem = (rid: string, body: { item: string; answer: string; comment?: string }, _f: Fetch = fetch): Promise<void> => runsSource().answer(rid, body.item, body.answer, body.comment);
+/** Words for a working agent (the lane's, else the first that works now). */
+export const messageRun = async (rid: string, text: string, _now = false, lane?: string, _f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> => {
+  await runsSource().message(rid, text, lane);
+  return 'sent';
 };
-/** A message to the run at any time: idle → a turn starts now; working → next turn, or `now` cuts the turn short. */
-export const messageRun = async (rid: string, text: string, now = false, lane?: string, f: Fetch = fetch): Promise<'sent' | 'delivered' | 'queued' | 'interrupted'> =>
-  (await call<{ sent: 'sent' | 'delivered' | 'queued' | 'interrupted' }>(`/${enc(rid)}/message`, post({ text, ...(now ? { now: true } : {}), ...(lane ? { lane } : {}) }), f)).sent;
-export const stopRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/stop`, post(), f);
-};
-export const resumeRun = async (rid: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/resume`, post(), f);
-};
-/** A new run of the same workflow with the same inputs; the old one stays in history, linked. */
-export const restartRun = async (rid: string, f: Fetch = fetch): Promise<string> => (await call<{ rid: string }>(`/${enc(rid)}/restart`, post(), f)).rid;
-export const planDelete = async (rid: string, f: Fetch = fetch): Promise<DeletePlan> => (await call<{ plan: DeletePlan }>(`/${enc(rid)}/delete`, undefined, f)).plan;
-export const deleteRun = async (rid: string, branches: boolean, f: Fetch = fetch): Promise<{ removed: string[]; kept: string[]; errors: string[] }> =>
-  call(`/${enc(rid)}/delete`, post({ branches }), f);
-export const abandonRun = async (rid: string, reason: string, f: Fetch = fetch): Promise<void> => {
-  await call(`/${enc(rid)}/abandon`, post({ reason }), f);
-};
+export const stopRun = (rid: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'stop', {});
+export const resumeRun = (rid: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'resume', {});
+/** The same version and place, from the start; the old run stays, linked. */
+export const restartRun = async (rid: string, _f: Fetch = fetch): Promise<string> => runsSource().restart(rid);
+/** What Delete removes, from what the run says of itself (the engine deletes its log, its folder and, when asked, its branches). */
+export async function planDelete(rid: string, _f: Fetch = fetch): Promise<DeletePlan> {
+  const { run } = await runsSource().get(rid);
+  // an imported run is a record: it deletes whatever its old end, and its branches are never touched (GW12)
+  const ended = run.imported !== undefined || run.state === 'done' || run.state === 'failed' || run.state === 'abandoned';
+  return {
+    rid,
+    runId: run.runId,
+    folderName: run.folderName,
+    ...(run.n !== undefined ? { n: run.n } : {}),
+    ...(ended ? {} : { blocked: 'The run is still going. Abandon it first, then delete it.' }),
+    runFiles: `runs/${run.runId}`,
+    worktrees: [],
+    branches: run.branch && !run.imported ? [{ name: run.branch, merged: false, pushed: false }] : [],
+  };
+}
+/** Deletes an ended run: its log and folder, and its branches only when asked. */
+export async function deleteRun(rid: string, branches: boolean, _f: Fetch = fetch): Promise<{ removed: string[]; kept: string[]; errors: string[] }> {
+  const r = await runsSource().delete(rid, branches);
+  return { removed: [...(r.removed.files ? ['its files'] : []), ...r.removed.branches], kept: [], errors: [] };
+}
+export const abandonRun = (rid: string, reason: string, _f: Fetch = fetch): Promise<void> => runsSource().command(rid, 'abandon', { why: reason });
 
 /** A run file as text, or a folder (the server lists its files as JSON). */
 export type RunFile = { dir: false; text: string } | { dir: true; files: Array<{ path: string; size: number; mtime: string }> };
 
-/** One file of the run (at most 256 KB, the server says), or a folder's files. A file comes back
- *  as text/plain; a folder as application/json `{ok, dir: true, files}`. */
-export async function readRunFile(rid: string, path: string, f: Fetch = fetch): Promise<RunFile> {
-  const r = await reach(`${RUNS}/${enc(rid)}/file?path=${enc(path)}`, undefined, f, 'The FlowBench server does not answer.');
-  const text = await r.text();
-  const isJson = /application\/json/i.test(r.headers.get('content-type') ?? '');
-  if (r.ok && !isJson) return { dir: false, text };
-  let j: { ok?: boolean; error?: string; dir?: boolean; files?: Array<{ path: string; size: number; mtime: string }> } | undefined;
-  try {
-    j = JSON.parse(text) as typeof j;
-  } catch {
-    /* plain text */
+export { runPath };
+
+/** One file of the run (at most 256 KB; a larger or non-text one is refused, saying so), or a folder's files (every page). */
+export async function readRunFile(rid: string, path: string, _f: Fetch = fetch): Promise<RunFile> {
+  const p = runPath(path);
+  let a = await runsSource().files(rid, p);
+  if (a.kind === 'file') return { dir: false, text: a.text };
+  const files: Array<{ path: string; size: number; mtime: string }> = [];
+  for (let i = 0; i < 20; i++) {
+    for (const e of a.entries) if (e.kind === 'file') files.push({ path: e.path, size: e.size, mtime: e.mtime });
+    if (a.kind !== 'folder' || a.next === undefined) break;
+    const more = await runsSource().files(rid, p, a.next);
+    if (more.kind !== 'folder') break;
+    a = more;
   }
-  if (r.ok && j?.dir && Array.isArray(j.files)) return { dir: true, files: j.files };
-  if (r.ok) return { dir: false, text };
-  throw new ServerError(j?.error ?? `The server answered ${r.status}.`, r.status);
+  return { dir: true, files };
 }
 
+/** The studio's stream: it carries only the Run dialog's launch progress (runs come from the Gateway). */
 export const STREAM = `${RUNS}/stream`;
 
-/** One SSE `data:` payload as a RunEvent, or undefined when it is not one. */
-export function parseEvent(data: string): RunEvent | undefined {
+/** One SSE `data:` payload as a launch event, or undefined when it is not one. */
+export function parseEvent(data: string): Extract<RunEvent, { type: 'launch' }> | undefined {
   try {
     const e = JSON.parse(data) as RunEvent;
-    if (e && e.type === 'summary' && e.run?.rid) return e;
-    if (e && e.type === 'line' && e.rid && e.line) return e;
-    if (e && e.type === 'activity' && e.rid && Array.isArray(e.steps) && Array.isArray(e.lanes)) return e;
     if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
-    if (e && e.type === 'removed' && e.rid) return e;
-    if (e && e.type === 'talk' && e.rid && e.talk?.id) return e;
-    if (e && e.type === 'talkline' && e.rid && e.tid && e.line) return e;
   } catch {
     /* a comment or a partial line */
   }

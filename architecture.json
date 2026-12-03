@@ -358,6 +358,141 @@
         ]
       }
     },
+    "packages/run-view": {
+      "name": "@flowbench/run-view",
+      "role": "A run's page from its engine events: a pure fold of the event log into the run shapes the app draws. It runs the engine's own fold (pure, R7) underneath, so it never works out a step's state twice, and takes only the run shapes (types) from schema. No I/O, no clock.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/engine",
+          "@flowbench/schema"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/gateway-client": {
+      "name": "@flowbench/gateway-client",
+      "role": "A person's client of the Gateway (gateway/1.0) for the browser, the CLI and MCP: carries requests, proves every answer against the contract, reads run streams with resume. Decides nothing.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "zod"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": []
+      }
+    },
+    "packages/stack": {
+      "name": "@flowbench/stack",
+      "role": "FlowBench on one machine: the same-origin door the web app reaches the Gateway through (it holds the session, the browser holds nothing), and the command that starts the engine, the Gateway, the Registry, the Library and the Assistant together. Wiring only.",
+      "src": {
+        "packages": [
+          "@flowbench/agent-acp",
+          "@flowbench/assistant",
+          "@flowbench/compiler",
+          "@flowbench/contracts",
+          "@flowbench/core",
+          "@flowbench/engine-node",
+          "@flowbench/engine-server",
+          "@flowbench/gateway",
+          "@flowbench/gateway-client",
+          "@flowbench/kit",
+          "@flowbench/library",
+          "@flowbench/registry"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:crypto",
+          "node:events",
+          "node:fs/promises",
+          "node:http",
+          "node:net",
+          "node:path",
+          "node:url"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:child_process",
+          "node:crypto",
+          "node:fs",
+          "node:http",
+          "node:net",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
+    "packages/runs-client": {
+      "name": "@flowbench/runs-client",
+      "role": "A person's runs through the Gateway as the run page shows them: each log folded by @flowbench/run-view in memory, and the page's actions sent as engine commands. Shared by the web app and MCP; keeps nothing.",
+      "src": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/gateway-client",
+          "@flowbench/run-view",
+          "@flowbench/schema"
+        ],
+        "builtins": []
+      },
+      "tooling": {
+        "packages": [
+          "@flowbench/contracts",
+          "@flowbench/run-view",
+          "vitest"
+        ],
+        "builtins": []
+      }
+    },
+    "packages/run-import": {
+      "name": "@flowbench/run-import",
+      "role": "Runs the retired studio engine made, read from their files (studio records, fb.sh run folders) and turned into an imported run's log (import/0, a proposal): what the files prove and a list of what they do not. The converter is pure; the disk scan only reads; the command sends the log through the Gateway or writes it to a folder.",
+      "src": {
+        "packages": [
+          "@flowbench/compiler",
+          "@flowbench/contracts",
+          "@flowbench/gateway-client",
+          "@flowbench/kit"
+        ],
+        "builtins": [
+          "node:crypto",
+          "node:fs/promises",
+          "node:path",
+          "node:url"
+        ]
+      },
+      "tooling": {
+        "packages": [
+          "vitest"
+        ],
+        "builtins": [
+          "node:fs",
+          "node:http",
+          "node:os",
+          "node:path",
+          "node:url"
+        ]
+      }
+    },
     "packages/workflow-tools": {
       "name": "@flowbench/workflow-tools",
       "role": "The workflow-editing tools for any ACP agent, as an MCP server: each call reads the project's shared draft through the Gateway as one person, runs the tool, and saves from the revision it read; a draft that moved is never merged or overwritten. The tools come in through its ToolSet port (ADR-0030); it never imports the Registry.",
@@ -433,11 +568,5 @@
     "@flowbench/engine-server",
     "vitest"
   ],
-  "legacyCycles": [
-    [
-      "@flowbench/cli",
-      "@flowbench/mcp",
-      "@flowbench/studio"
-    ]
-  ]
+  "legacyCycles": []
 }

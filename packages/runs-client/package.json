@@ -1,0 +1,28 @@
+{
+  "name": "@flowbench/runs-client",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "A person's runs through the Gateway, as the run page shows them: each run's log folded by @flowbench/run-view, kept in memory, and the page's actions as engine commands. Shared by the web app and MCP.",
+  "exports": {
+    ".": "./src/source.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/gateway-client": "0.1.0",
+    "@flowbench/run-view": "0.1.0",
+    "@flowbench/schema": "0.1.0"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
 import type { CopySet, Lane, RunView, StepRow } from '../../src/runs/api';
-import { copyAt, copyRun, copyState, lanesOfCopy, runnerOf, unscope } from '../../src/runs/copies';
+import { copyAt, copyRun, copyState, lanesOfCopy, lastPass, runnerOf, unscope } from '../../src/runs/copies';
 import { blockStates, progressWord } from '../../src/runs/graph';
 import { copyName, holds, kidName, kidsOf, stepKeyOf, voiceGroups, voicesOf } from '../../src/runs/activity';
 
@@ -59,6 +59,10 @@ describe('a copy as it sees the run', () => {
     expect(copyState(c, run)).toBe('running');
     expect(copyState(c, { ...run, state: 'stopped' })).toBe('stopped');
     expect(copyState(c, { ...run, items: [{ id: 'x', rid: 'r', kind: 'halt', key: 'build.2.implement', question: '?', answers: [], show: [], since: '' }] } as unknown as RunView)).toBe('needs-you');
+  });
+  it('a set that has no pass yet (it just started) shows an empty one', () => {
+    expect(lastPass({ ...set, passes: [] })).toEqual({ n: 1, copies: [] });
+    expect(lastPass(set)).toBe(set.passes.at(-1));
   });
   it('counts the block in copies of its latest pass', () => {
     const b = blockStates(doc, 'ship', run).get('build')!;

@@ -104,6 +104,8 @@ export interface RunSummary {
   continuedAs?: string;        // the rid that continues this one on a newer version
   match?: { where: string; text: string };   // on a search: where a word matched, when not on the row
   driver?: 'engine';           // the app walks the run itself (docs/engine.md): each agent step is its own session, no orchestrator
+  /** A run the retired studio engine made, imported to be read (docs/cutover-spec.md §6): nothing can resume, answer, stop or restart it. */
+  imported?: { from: 'studio' | 'folder'; folder: string; lost: string[]; plan?: string };   // plan: why its definition gave no plan, when it did not
 }
 
 /**
@@ -138,6 +140,7 @@ export interface Lane {
   copy?: string;               // the copy it works in ("3"), when it works inside a copy of a nested workflow
   plan?: PlanEntry[];          // its own plan as the agent last sent it (ACP plan updates), when its harness sends one
   tokens?: Tokens;             // what its turns used so far, when its harness reports usage
+  log?: string;                // a script's log in the run's files once it ended (its stdout file, or the report it wrote when it failed)
   context?: { used: number; size: number }; // tokens in its context now, of what its model holds; live during a turn (ACP usage_update)
 }
 

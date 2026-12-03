@@ -13,7 +13,7 @@
  * revision, then writes everything or nothing. A second process on the same file waits for the
  * lock (G9) and then sees the first one's write.
  */
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import Database from 'better-sqlite3';
 import { Problem, RegistryEvent, RunPlanSchema, WorkflowDocument, type Probe } from '@flowbench/contracts';
@@ -115,8 +115,14 @@ export class SqliteRegistryStore implements RegistryStore {
   private readonly db: Database.Database;
   private readonly writeAll: (change: Write) => WriteOutcome;
 
-  /** `path`: the Registry's database file, or `:memory:` (tests). */
-  constructor(private readonly path: string) {
+  /**
+   * `path`: the Registry's database file, or `:memory:` (tests). `opts.now`, the service's clock, lets a
+   * schema 1 file be upgraded in place (G9); without it such a file is refused by name.
+   */
+  constructor(
+    private readonly path: string,
+    opts: { now?: () => string } = {},
+  ) {
     if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path, { timeout: BUSY_TIMEOUT_MS });
     try {
@@ -166,10 +172,11 @@ export class SqliteRegistryStore implements RegistryStore {
           at           TEXT NOT NULL
         ) WITHOUT ROWID;
       `);
-      const schema = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
-      if (schema !== SCHEMA_VERSION) throw new RegistryStoreError(`The Registry database ${path} has schema ${schema}; this Registry reads schema ${SCHEMA_VERSION}.`);
+      let schema = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       const service = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'service'`).get(), 'the service it belongs to').v;
       if (service !== 'registry') throw new RegistryStoreError(`The database ${path} belongs to the ${service} service, not the Registry. Each service keeps its own database.`);
+      if (schema === '1' && opts.now !== undefined) schema = this.upgradeFrom1(path, opts.now());
+      if (schema !== SCHEMA_VERSION) throw new RegistryStoreError(`The Registry database ${path} has schema ${schema}; this Registry reads schema ${SCHEMA_VERSION}.`);
       // After the schema is proven: an older file's tables lack the columns this index names.
       this.db.exec('CREATE INDEX IF NOT EXISTS requests_at ON requests (at)');
     } catch (e) {
@@ -225,6 +232,25 @@ export class SqliteRegistryStore implements RegistryStore {
       return { kind: 'written', seq };
     });
     this.writeAll = (change) => tx.immediate(change);
+  }
+
+  /**
+   * Schema 1 to 2 (G9): request keys gain the time they were given. A key kept from schema 1 counts
+   * from the upgrade, so it is replayed for KEY_DAYS more and then forgotten, as every key is. A copy of
+   * the schema 1 file is kept beside it first (`<file>.schema-1.bak`). Another process that upgraded
+   * first is seen inside the write lock, and nothing is done twice.
+   */
+  private upgradeFrom1(path: string, at: string): string {
+    const copy = `${path}.schema-1.bak`;
+    if (path !== ':memory:' && !existsSync(copy)) this.db.prepare('VACUUM INTO ?').run(copy);
+    const upgrade = this.db.transaction((): void => {
+      if (proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v !== '1') return;
+      this.db.exec(`ALTER TABLE requests ADD COLUMN at TEXT NOT NULL DEFAULT ''`);
+      this.db.prepare('UPDATE requests SET at = ?').run(at);
+      this.db.prepare(`UPDATE meta SET v = ? WHERE k = 'schema'`).run(SCHEMA_VERSION);
+    });
+    upgrade.immediate();
+    return proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
   }
 
   recall(key: string, since: string): Promise<Recalled | undefined> {

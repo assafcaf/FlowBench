@@ -40,8 +40,8 @@ with summaries and, when few words match, `others` (the remaining startable work
 
 ## Where the workflows come from
 
-The app keeps projects in the browser. It sends every project, at its newest saved version, to
-the local server (`PUT /__flowbench/claude/catalog`, kept in `.flowbench/catalog.json`) on load
-and after each save, switch or version; the MCP tool reads it back. The app's own search reads
+Projects live in the Registry. The MCP tool reads every project at its newest saved version from
+the Registry's `catalog.list` and ranks them with the Library's `find.workflows` (docs/library-spec.md
+§6), both through the app's door to the Gateway; nothing is pushed from the browser. The app's own search reads
 only the open project, as it is on screen (a draft included): another project's workflows never
 show there.

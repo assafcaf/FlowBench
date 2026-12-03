@@ -38,6 +38,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0028-the-gateway-names-the-person-to-the-assistant.md](0028-the-gateway-names-the-person-to-the-assistant.md) | The Gateway names the person to the Assistant, under the service token | Proposed |
 | [0029-assistant-profiles-are-configuration.md](0029-assistant-profiles-are-configuration.md) | What a conversation gets is a profile in configuration | Proposed |
 | [0030-agent-tools-edit-the-shared-draft-through-the-gateway.md](0030-agent-tools-edit-the-shared-draft-through-the-gateway.md) | An agent's workflow tools edit the project's shared draft through the Gateway, as one person | Proposed |
+| [0031-the-web-app-reaches-the-gateway-through-a-same-origin-door.md](0031-the-web-app-reaches-the-gateway-through-a-same-origin-door.md) | The web app reaches the Gateway through a door on its own origin, and holds no credential | Proposed |
 
 ## Decisions to write next
 

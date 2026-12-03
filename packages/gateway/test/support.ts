@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { CONTRACT_HEADER, GATEWAY_CONTRACT, IDEMPOTENCY_HEADER, fail, ok, type PlanAgent, type PlanStep, type Readiness, type RequestEnvelope, type Result, type RunPlanContract } from '@flowbench/contracts';
 import { startEngine, type EngineDeps, type RunningEngine } from '@flowbench/engine-server';
 import { afterEach, expect } from 'vitest';
-import { startGateway, type GatewayConfig, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
+import { startGateway, type GatewayConfig, type LibraryPort, type RegistryPort, type RunnableVersion, type RunningGateway } from '../src/index.js';
 
 export const tmp = (prefix = 'fb-gw-'): string => mkdtempSync(join(tmpdir(), prefix));
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -124,7 +124,7 @@ let keys = 0;
 /** A fresh idempotency key. */
 export const newKey = (): string => `key-${String((keys += 1))}`;
 
-export async function world(o: { hold?: boolean; registry?: TableRegistry; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string } = {}): Promise<World> {
+export async function world(o: { hold?: boolean; registry?: TableRegistry; library?: LibraryPort; gateway?: Partial<GatewayConfig>; timers?: Array<() => void>; assistantToken?: string } = {}): Promise<World> {
   const c = clone();
   const data = tmp();
   const engine = await startEngine(
@@ -165,6 +165,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; gatew
       engineToken: ENGINE_TOKEN,
       ...(o.assistantToken !== undefined ? { assistantToken: o.assistantToken } : {}),
       registry,
+      ...(o.library ? { library: o.library } : {}),
       now: () => clock.t,
       secret: () => `secret-${String((ids += 1))}-${'s'.repeat(40)}`,
       uuid: () => `00000000-0000-4000-8000-${String((ids += 1)).padStart(12, '0')}`,

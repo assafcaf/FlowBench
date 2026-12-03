@@ -143,6 +143,19 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     return reply(res, await o.gateway.registry(by, key.value, call.value));
   }
 
+  // the Library, as the person (docs/library-spec.md §6)
+  if (path === '/v1/library') {
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const named = header(req, IDEMPOTENCY_HEADER);
+    const key = named === undefined ? ok(undefined) : check(ClientKey, named);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, GATEWAY_LIMITS.bodyBytes);
+    if (body === ANSWERED) return body;
+    const call = check(RegistryCall, body.json);
+    if (!call.ok) return error(res, call.error);
+    return reply(res, await o.gateway.library(by, key.value, call.value));
+  }
+
   if (path === ASSISTANT_PREFIX || path.startsWith(`${ASSISTANT_PREFIX}/`)) {
     if (o.assistant === undefined) return error(res, fail('not_found', 'This Gateway has no Assistant.').error);
     return o.assistant.forward(req, res, person, url, o.streams);

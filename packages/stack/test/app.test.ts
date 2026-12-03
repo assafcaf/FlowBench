@@ -1,0 +1,159 @@
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, describe, expect, it } from 'vitest';
+import { closeInOrder, registryCatalog, startApp, toStderr } from '../src/app.js';
+
+const TMP = mkdtempSync(join(tmpdir(), 'fb-app-'));
+afterAll(() => {
+  rmSync(TMP, { recursive: true, force: true });
+});
+const SHOP = join(TMP, 'shop');
+mkdirSync(SHOP);
+const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: SHOP, encoding: 'utf8' }).trim();
+git('init', '-q');
+writeFileSync(join(SHOP, 'README.md'), '# Shop\n');
+git('add', '.');
+git('commit', '-qm', 'one');
+const MOCK = fileURLToPath(new URL('../../testkit/src/acp/mock-agent.mjs', import.meta.url));
+const mini = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/dogfood/mini.workflow.json', import.meta.url)), 'utf8')) as unknown;
+const plan = JSON.parse(readFileSync(fileURLToPath(new URL('../../../examples/dogfood/mini.runplan.json', import.meta.url)), 'utf8')) as unknown;
+const definitions = { compiler: 'test (golden mini plan)', compile: () => Promise.resolve({ runnable: true, plan, harness: `sha256:${'1'.repeat(64)}` }) };
+
+// on Windows the engine must be told which bash is Git Bash (the one on PATH may be WSL's)
+const bash: Record<string, string> = process.platform === 'win32' ? { FLOWBENCH_ENGINE_BASH: process.env['FLOWBENCH_BASH'] ?? 'C:\\Program Files\\Git\\bin\\bash.exe' } : {};
+const envOf = (name: string): Record<string, string> => ({
+  ...bash,
+  FLOWBENCH_ENGINE_DATA_DIR: join(TMP, name, 'engine'),
+  FLOWBENCH_GATEWAY_DATA_DIR: join(TMP, name, 'gateway'),
+  FLOWBENCH_REGISTRY_DATA_DIR: join(TMP, name, 'registry'),
+  FLOWBENCH_LIBRARY_DATA_DIR: join(TMP, name, 'library'),
+  FLOWBENCH_ENGINE_REPOS: JSON.stringify({ shop: SHOP }),
+  FLOWBENCH_ENGINE_AGENT: JSON.stringify({ command: process.execPath, args: [MOCK], env: {} }),
+  FLOWBENCH_WEB_PORT: '0',
+  FLOWBENCH_CLAUDE: 'off',
+});
+
+describe('FlowBench on one machine (startApp)', { timeout: 120_000 }, () => {
+  it('APP1–3: starts the Registry, engine, Assistant, Gateway and web app; the web door is signed in as the person; close stops them all', async () => {
+    const lines: string[] = [];
+    const app = await startApp(envOf('one'), { report: (w) => lines.push(w) });
+    try {
+      expect(app.person).toBe('me');
+      const me = await fetch(`${app.urls.web}/__flowbench/gateway/v1/me`, { headers: { 'flowbench-client': 'web' } });
+      expect(me.status).toBe(200);
+      expect(await me.json()).toMatchObject({ person: 'me' });
+      // the Gateway is ready: its store, the engine (with its agent program) and the Registry
+      // the engine is ready too: its agent program is installed
+      expect(await (await fetch(`${app.urls.engine}/readyz`)).json()).toMatchObject({ ready: true });
+      const ready = await fetch(`${app.urls.gateway}/readyz`);
+      expect(await ready.json()).toMatchObject({ ready: true });
+      // a project made through the door is compiled by the Compiler, and its v1 runs on the engine
+      const web = { 'flowbench-client': 'web', 'content-type': 'application/json' };
+      const made = await fetch(`${app.urls.web}/__flowbench/gateway/v1/registry`, { method: 'POST', headers: { ...web, 'idempotency-key': 'k-create' }, body: JSON.stringify({ type: 'project.create', v: 1, body: { project: 'mini', name: 'Mini', doc: mini, note: '' } }) });
+      expect(made.status).toBe(200);
+      const plan1 = await fetch(`${app.urls.web}/__flowbench/gateway/v1/registry`, { method: 'POST', headers: web, body: JSON.stringify({ type: 'version.plan', v: 1, body: { project: 'mini', version: 1 } }) });
+      const planned = (await plan1.json()) as { project: string; version: number; harness: string };
+      expect([planned.project, planned.version, planned.harness.startsWith('sha256:')]).toEqual(['mini', 1, true]);
+      // the Library is there too, and its Find reads the Registry's catalog
+      const lib = (type: string, body: unknown, key?: string): Promise<Response> =>
+        fetch(`${app.urls.web}/__flowbench/gateway/v1/library`, { method: 'POST', headers: { ...web, ...(key ? { 'idempotency-key': key } : {}) }, body: JSON.stringify({ type, v: 1, body }) });
+      expect(await (await lib('entity.list', { kind: 'agent' })).json()).toMatchObject({ items: [] });
+      const found = (await (await lib('find.workflows', { query: 'mini' })).json()) as { items: Array<{ project: string }> };
+      expect(found.items.map((h) => h.project)).toContain('mini');
+      const started = await fetch(`${app.urls.web}/__flowbench/gateway/v1/runs`, { method: 'POST', headers: { ...web, 'idempotency-key': 'k-start' }, body: JSON.stringify({ project: 'mini', version: 1, place: { repo: 'shop', base: git('rev-parse', 'HEAD'), branch: 'flowbench/run-test' }, inputs: { request: 'A note about tea.' }, params: {} }) });
+      expect(started.status).toBe(200);
+      const { runId } = (await started.json()) as { runId: string };
+      // the engine works the run: its first turn reaches the agent program
+      let types: string[] = [];
+      for (let i = 0; i < 300 && !types.includes('EffectDone'); i++) {
+        const page = (await (await fetch(`${app.urls.web}/__flowbench/gateway/v1/runs/${runId}/events?after=0`, { headers: web })).json()) as { events: Array<{ type: string }> };
+        types = page.events.map((e) => e.type);
+        if (!types.includes('EffectDone')) await new Promise((r) => setImmediate(r));
+      }
+      expect(types).toContain('RunStarted');
+      // the Assistant answers through the door, with the profiles the configuration names, and runs the same agent
+      const as = (path: string, init: RequestInit = {}): Promise<Response> => fetch(`${app.urls.web}/__flowbench/gateway/v1/assistant${path}`, { ...init, headers: { ...web, ...(init.headers as Record<string, string> | undefined) } });
+      const profiles = await as('/profiles');
+      expect(profiles.status).toBe(200);
+      expect(((await profiles.json()) as { profiles: Array<{ name: string }> }).profiles.map((p) => p.name).sort()).toEqual(['editor', 'run-ask', 'run-review']);
+      const convo = (await (await as('/conversations', { method: 'POST', headers: { 'idempotency-key': 'k-ask' }, body: JSON.stringify({ profile: 'run-ask', ref: runId }) })).json()) as { id: string };
+      expect((await as(`/conversations/${convo.id}/turns`, { method: 'POST', headers: { 'idempotency-key': 'k-turn' }, body: JSON.stringify({ text: 'What is it doing?' }) })).status).toBe(200);
+      let ended = false;
+      for (let i = 0; i < 3000 && !ended; i++) {
+        const page = (await (await as(`/conversations/${convo.id}/events?after=0`)).json()) as { events: Array<{ type: string }> };
+        ended = page.events.some((e) => e.type === 'turn.ended');
+        if (!ended) await new Promise((r) => setImmediate(r));
+      }
+      expect(ended).toBe(true);
+      // the tokens are files only their owner reads (POSIX modes; Windows has none to check)
+      const closed = process.platform === 'win32' ? 0 : 0o077;
+      expect(statSync(join(TMP, 'one', 'gateway', 'engine.token')).mode & closed).toBe(0);
+      expect(statSync(join(TMP, 'one', 'gateway', 'web.token')).mode & closed).toBe(0);
+      expect(statSync(join(TMP, 'one', 'gateway', 'assistant.token')).mode & closed).toBe(0);
+    } finally {
+      await app.close();
+    }
+    await expect(fetch(`${app.urls.gateway}/livez`)).rejects.toThrow();
+    await expect(fetch(app.urls.web)).rejects.toThrow();
+    // a second start keeps the engine's token and works again
+    const again = await startApp(envOf('one'), { definitions, report: () => undefined });
+    await again.close();
+  });
+
+  it('APP1: refuses an environment it cannot run, naming the variable, and leaves nothing running', async () => {
+    const env = envOf('two');
+    await expect(startApp({ ...env, FLOWBENCH_ENGINE_AGENT: '' }, { definitions })).rejects.toThrow('Set FLOWBENCH_ENGINE_AGENT.');
+    await expect(startApp({ ...env, FLOWBENCH_ENGINE_AGENT: '{' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_ENGINE_AGENT/);
+    await expect(startApp({ ...env, FLOWBENCH_GATEWAY_SESSION_MS: '1' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_GATEWAY_SESSION_MS/);
+    await expect(startApp({ ...env, FLOWBENCH_REGISTRY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_REGISTRY_DATA_DIR/);
+    await expect(startApp({ ...env, FLOWBENCH_LIBRARY_DATA_DIR: 'relative' }, { definitions })).rejects.toThrow(/FLOWBENCH_LIBRARY_DATA_DIR/);
+    await expect(startApp({ ...env, FLOWBENCH_ASSISTANT_PROFILES: '{}' }, { definitions, report: () => undefined })).rejects.toThrow(/FLOWBENCH_ASSISTANT_PROFILES/);
+    await expect(startApp({ ...env, FLOWBENCH_WEB_WAIT_MS: '500' }, { definitions, webDir: join(TMP, 'no-web'), report: () => undefined })).rejects.toThrow(/did not answer/);
+  });
+
+  it("the Library's catalog is the Registry's catalog.list; a refusal is an error naming the Registry", async () => {
+    const asked: unknown[] = [];
+    const c = registryCatalog((r) => {
+      asked.push(r.body);
+      return Promise.resolve(r.body && (r.body as { after?: string }).after === 'x' ? { ok: false as const, error: { message: 'Down.' } } : { ok: true as const, value: { items: [] } });
+    }, () => '2026-12-03T00:00:00.000Z');
+    expect(await c.page(undefined, 10)).toEqual({ items: [] });
+    await expect(c.page('x', 10)).rejects.toThrow('The Registry did not give its catalog: Down.');
+    expect(asked).toEqual([{ limit: 10 }, { after: 'x', limit: 10 }]);
+  });
+
+  it('APP3: one service that fails to stop is reported, and the others still stop; reports go to stderr by default', async () => {
+    const order: string[] = [];
+    const seen: string[] = [];
+    await closeInOrder(
+      [
+        () => {
+          order.push('registry');
+          return Promise.resolve();
+        },
+        () => Promise.reject(new Error('stuck')),
+        () => {
+          order.push('web');
+          return Promise.resolve();
+        },
+      ],
+      (w, e) => seen.push(`${w}: ${e instanceof Error ? e.message : ''}`),
+    );
+    expect(order).toEqual(['web', 'registry']);
+    expect(seen).toEqual(['stopping: stuck']);
+    const write = process.stderr.write.bind(process.stderr);
+    const out: string[] = [];
+    process.stderr.write = ((s: string) => out.push(s) > 0);
+    try {
+      toStderr('a');
+      toStderr('b', new Error('c'));
+      toStderr('d', { e: 1 });
+    } finally {
+      process.stderr.write = write;
+    }
+    expect(out).toEqual(['a\n', 'b: c\n', 'd: {"e":1}\n']);
+  });
+});

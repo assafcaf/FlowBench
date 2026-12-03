@@ -1,12 +1,13 @@
 /**
- * Runs, live (design §4, Live updates). One EventSource on /runs/stream, opened when the app
- * loads, keeps the run summaries; the run page's view (GET /runs/<rid>) is refetched on each
- * `summary` for its run and gets `line` events appended. `reduceRuns` is the pure part.
- * Nothing here copies step state: the server reads it from the run folder.
+ * Runs, live (docs/cutover-spec.md). Runs come from the Gateway: the list is read every few
+ * seconds, and the open run's page follows its own event stream, folded in the browser
+ * (runs-client). The studio's /runs/stream carries only the Run dialog's launch progress.
+ * `reduceRuns` is the pure part. Nothing here keeps a copy that must persist.
  */
 import { createStore, type StoreApi } from 'zustand/vanilla';
 import { useStore } from 'zustand';
-import { STREAM, getEarlier, getRun, getTalk, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { STREAM, runsSource, getEarlier, getRun, listRuns, parseEvent, type LaunchStep, type RunEvent, type NeedsItem, type RunSummary, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { followTalk, getTalk as readTalk } from './talks';
 import { createNotifier, notificationPermission, systemNotify, type Notifier } from './notify';
 
 export interface RunPageView {
@@ -96,13 +97,29 @@ const unlink = (r: RunSummary, rid: string): RunSummary => {
 export const upsertTalk = (talks: Talk[], t: Talk): Talk[] =>
   [t, ...talks.filter((x) => x.id !== t.id)].sort((a, b) => (b.lastAt ?? b.startedAt).localeCompare(a.lastAt ?? a.startedAt));
 
-/** Reads one talk's lines into the view (the stream appends to them after). */
-export async function loadTalk(rid: string, tid: string): Promise<void> {
+/** The talk whose events the page follows now (one at a time: the open one). */
+let talking: { tid: string; stop: AbortController } | undefined;
+
+/** Shows a talk and its lines in the open run's view. */
+function showTalk(rid: string, talk: Talk, lines: TalkLine[]): void {
   const st = runsStore();
-  const { talk, lines } = await getTalk(rid, tid);
   const v = st.getState().view;
   if (v?.rid !== rid) return;
-  st.setState({ view: { ...v, talks: upsertTalk(v.talks ?? [], talk), talkLines: { ...v.talkLines, [tid]: lines } } });
+  st.setState({ view: { ...v, talks: upsertTalk(v.talks ?? [], talk), talkLines: { ...v.talkLines, [talk.id]: lines } } });
+}
+
+/** Reads one talk's lines into the view, then follows its events on the Assistant's stream. */
+export async function loadTalk(rid: string, tid: string): Promise<void> {
+  const { talk, lines, conversation, events } = await readTalk(rid, tid);
+  if (runsStore().getState().view?.rid !== rid) return;
+  showTalk(rid, talk, lines);
+  if (talking?.tid === tid && !talking.stop.signal.aborted) return;
+  talking?.stop.abort();
+  const stop = new AbortController();
+  talking = { tid, stop };
+  void followTalk(rid, conversation, events, stop.signal, (t, l) => {
+    showTalk(rid, t, l);
+  }).catch(() => undefined);
 }
 
 /** What the sidebar badge counts: open items only (no badge at 0). */
@@ -194,15 +211,19 @@ export async function loadView(rid: string): Promise<void> {
     const left: Record<string, number> = {};
     for (const [k, n] of Object.entries(earlier ?? {})) if (n - (older?.[k]?.length ?? 0) > 0) left[k] = n - (older?.[k]?.length ?? 0);
     st.setState({
-      view: { rid, run, lines, ...(last ? { lastEventAt: last } : {}), talks: talks ?? prev?.talks ?? [], ...(prev?.talkLines ? { talkLines: prev.talkLines } : {}), ...(older ? { older } : {}), earlier: left },
+      view: { rid, run, lines, ...(last ? { lastEventAt: last } : {}), talks: talks ? keepRead(talks, prev) : (prev?.talks ?? []), ...(prev?.talkLines ? { talkLines: prev.talkLines } : {}), ...(older ? { older } : {}), earlier: left },
       items,
     });
     notifier?.seen(run.items);
+    followView(rid);
   } catch (e) {
     if (n !== viewing || st.getState().view?.rid !== rid) return;
     st.setState({ view: { ...st.getState().view!, error: (e as Error).message } });
   }
 }
+
+/** A talk whose events were read (it has lines) keeps that view: the list alone does not say what it waits on. */
+export const keepRead = (talks: Talk[], prev: RunPageView | null | undefined): Talk[] => talks.map((t) => (prev?.talkLines?.[t.id] ? (prev.talks?.find((p) => p.id === t.id) ?? t) : t));
 
 /** Reads a voice's earlier lines into the view, before the ones it holds. */
 export async function loadEarlier(rid: string, lane: string): Promise<void> {
@@ -217,6 +238,10 @@ export async function loadEarlier(rid: string, lane: string): Promise<void> {
 }
 
 export function closeView(): void {
+  following?.stop.abort();
+  following = undefined;
+  talking?.stop.abort();
+  talking = undefined;
   runsStore().setState({ view: null });
 }
 
@@ -242,11 +267,67 @@ export interface StreamDeps {
   currentRid: () => string | undefined;
 }
 
-/** Opens the one EventSource (once). Reconnects after a lost stream and refetches what it shows. */
-export function startRuns(deps: StreamDeps): void {
-  if (started || typeof window === 'undefined' || typeof EventSource === 'undefined') return;
-  started = true;
+/** How often the list catches its live runs up (the run page follows its own run's stream). */
+export const LIST_EVERY_MS = 4000;
+
+/** The list read again: each run whose summary moved is a `summary` event, as one stream would give. */
+async function refreshList(): Promise<void> {
   const st = runsStore();
+  const before = st.getState().runs;
+  let runs: RunSummary[];
+  try {
+    runs = await listRuns();
+  } catch (e) {
+    st.setState({ live: 'lost', ...(st.getState().loaded ? {} : { loaded: true, error: (e as Error).message, offline: true }) });
+    return;
+  }
+  // the first read, or the first since a read failed (under load a read can fail once): the list is taken whole, and the page is back
+  if (!st.getState().loaded || st.getState().offline) {
+    st.setState({ runs: runs.sort(newestFirst), loaded: true, error: undefined, offline: false, live: 'open' });
+    await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
+    return;
+  }
+  if (st.getState().live !== 'open') st.setState({ live: 'open' });
+  for (const run of runs) {
+    const prev = before.find((r) => r.rid === run.rid);
+    if (prev && JSON.stringify(prev) === JSON.stringify(run)) continue;
+    const now = st.getState();
+    st.setState(reduceRuns(now, { type: 'summary', run }));
+    if (now.view?.rid !== run.rid && prev && run.open > 0 && run.open < prev.open) void loadItems(run.rid).catch(() => []);
+    void notifier?.summary(prev, run);
+  }
+}
+
+let following: { rid: string; stop: AbortController } | undefined;
+/** The run page follows its run's stream: every event folds into the view at once. */
+export function followView(rid: string): void {
+  if (following?.rid === rid) return;
+  following?.stop.abort();
+  const stop = new AbortController();
+  following = { rid, stop };
+  const st = runsStore();
+  const src = runsSource();
+  const draw = () => {
+    const fold = src.foldOf(rid);
+    const v = st.getState().view;
+    if (!fold || v?.rid !== rid) return;
+    const { run, lines } = fold.view();
+    st.setState({ view: { ...v, run, lines, lastEventAt: run.lastEventAt ?? v.lastEventAt } });
+  };
+  src
+    .follow(rid, stop.signal, draw, (link) => {
+      if (following?.rid === rid) st.setState({ live: link });
+    })
+    .catch((e: unknown) => {
+      const v = st.getState().view;
+      if (v?.rid === rid && !stop.signal.aborted) st.setState({ view: { ...v, error: (e as Error).message } });
+    });
+}
+
+/** Starts reading runs (once): the list now and every LIST_EVERY_MS; the open run's page follows its stream. */
+export function startRuns(deps: StreamDeps): void {
+  if (started || typeof window === 'undefined') return;
+  started = true;
   notifier = createNotifier({
     where: (rid) => ({ visible: document.visibilityState === 'visible', onThatRun: deps.currentRid() === rid, permission: notificationPermission() }),
     toast: deps.toast,
@@ -255,43 +336,16 @@ export function startRuns(deps: StreamDeps): void {
     system: systemNotify,
   });
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && notifier?.visible());
-  void loadRuns();
-  let wait = 2000;
-  const connect = () => {
+  void refreshList();
+  setInterval(() => void refreshList(), LIST_EVERY_MS);
+  // the Run dialog's launch progress (dress, commit, preflight) comes from the studio, which prepares the repository
+  if (typeof EventSource !== 'undefined') {
     const es = new EventSource(STREAM);
-    es.onopen = () => {
-      wait = 2000;
-      const was = st.getState().live;
-      st.setState({ live: 'open' });
-      if (was === 'lost') {
-        void loadRuns();
-        const rid = st.getState().view?.rid;
-        if (rid) void loadView(rid);
-      }
-    };
     es.onmessage = (m) => {
       const e = parseEvent(String(m.data));
-      if (!e) return;
-      const before = st.getState();
-      const prev = e.type === 'summary' ? before.runs.find((r) => r.rid === e.run.rid) : undefined;
-      st.setState(reduceRuns(before, e));
-      if (e.type !== 'summary') return;
-      if (before.view?.rid === e.run.rid) void loadView(e.run.rid);
-      // The Inbox lists each open item: a count that moved without the notifier reading (an
-      // answer given elsewhere) is read here.
-      else if (prev && e.run.open > 0 && e.run.open < prev.open) void loadItems(e.run.rid).catch(() => []);
-      void notifier?.summary(prev, e.run);
+      if (e) runsStore().setState(reduceRuns(runsStore().getState(), e));
     };
-    es.onerror = () => {
-      st.setState({ live: 'lost' });
-      // The browser retries an open stream by itself; a refused one (no server, 404) is closed.
-      if (es.readyState === EventSource.CLOSED) {
-        setTimeout(connect, wait);
-        wait = Math.min(wait * 2, 60000);
-      }
-    };
-  };
-  connect();
+  }
 }
 
 /** The run page's title: its own title ("Add CSV export"), else "Feature · flowbench" (the run id until it is known). */

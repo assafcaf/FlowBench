@@ -13,6 +13,7 @@ import { AssistantLink } from './assistant.js';
 import { EngineClient } from './engine.js';
 import { Gateway } from './gateway.js';
 import { gatewayApi } from './http.js';
+import { libraryProbe, type LibraryPort } from './library.js';
 import { registryPlans, type RegistryPort } from './registry.js';
 import { GatewayStore } from './store.js';
 
@@ -28,6 +29,8 @@ export interface GatewayDeps {
   assistantToken?: string;
   /** The Registry: runs start from its published versions (GW5), and people reach it as themselves (GW9). */
   registry: RegistryPort;
+  /** The Library, reached at `/v1/library` and checked on /readyz; optional. */
+  library?: LibraryPort;
   now: () => number;
   /** 256 random bits, URL-safe. */
   secret: () => string;
@@ -54,7 +57,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
     if (!hello.ok && hello.error.code !== 'unavailable') throw new Error(`The engine at ${cfg.engineUrl} cannot be used: ${hello.error.message}`);
     if (!hello.ok) d.report('The engine does not answer yet; the Gateway starts and reports it on /readyz', new Error(hello.error.message));
     const plans = registryPlans(d.registry, { now: d.now, requestId: d.uuid });
-    const gateway = new Gateway({ store, engine, plans, registry: d.registry, now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
+    const gateway = new Gateway({ store, engine, plans, registry: d.registry, ...(d.library ? { library: d.library } : {}), now: d.now, secret: d.secret, runId: () => `run-${d.uuid()}`, requestId: d.uuid, sessionMs: cfg.sessionMs });
     const storeProbe = (): Probe => {
       try {
         gateway.sweep();
@@ -72,7 +75,7 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
         streams,
         report: d.report,
         ...(assistant !== undefined ? { assistant } : {}),
-        probes: async () => [storeProbe(), await engine.ready(), await plans.ready(), ...(assistant !== undefined ? [await assistant.ready()] : [])],
+        probes: async () => [storeProbe(), await engine.ready(), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready()] : [])],
       }),
     );
     const stopSweep = d.every(SWEEP_MS, () => {

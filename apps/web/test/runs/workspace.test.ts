@@ -1,6 +1,6 @@
 /**
  * The run as a workspace (docs/runs-workspace.md): agents as a tree at any depth, finished
- * siblings folded, the counts direct and in all, later steps folded into one group, levels down
+ * siblings folded, the counts direct and in all, the step list holding what started, levels down
  * into nested workflows and their copies. Fixture: fixtures/pad-like (ship › build).
  */
 import { readFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
 import { blockStates, workflowOf } from '../../src/runs/graph';
 import type { Lane, RunView, StepRow } from '../../src/runs/api';
-import { activePath, countWork, foldLater, foldSiblings, foldWord, laneTree, levelWords, nameOf, nextOf, scopeAt, tileWork, workWords } from '../../src/runs/workspaceModel';
+import { activePath, countWork, foldSiblings, listedSteps, foldWord, laneTree, levelWords, nameOf, nextOf, scopeAt, tileWork, workWords } from '../../src/runs/workspaceModel';
 
 const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
 const ship = workflowOf(doc, 'ship')!;
@@ -63,25 +63,12 @@ describe('who works in a step', () => {
   });
 });
 
-describe('later steps fold into one group', () => {
-  it('keeps what started and what comes next (all of a branch), folds the rest; a loop drops the count', () => {
-    const states = blockStates(doc, 'ship', runOf([row('ship.start', 'done', 'trigger'), row('ship.spec', 'start')]));
-    const f = foldLater(ship, states)!;
-    expect([...f.hidden].sort()).toEqual(['approve-change', 'build', 'done', 'plan', 'summarize']);
-    expect(f.label).toBe('Later steps · 1 needs your approval');
-    // a manual unfold shows them all
-    expect(foldLater(ship, states, true)).toBeUndefined();
-  });
-
-  it('a step whose inputs have not all started is not next (a handoff joins all its inputs)', () => {
-    const steps = ['start', 'spec', 'approve-spec', 'plan'].map((s) => row(`ship.${s}`, 'done', s === 'start' ? 'trigger' : 'agent'));
-    const states = blockStates(doc, 'ship', runOf([...steps, row('ship.build', 'start', 'workflow')]));
-    expect([...foldLater(ship, states)!.hidden].sort()).toEqual(['approve-change', 'done']);
-  });
-
-  it('under two steps to fold, nothing folds', () => {
-    const steps = ['start', 'spec', 'approve-spec', 'plan', 'build'].map((s) => row(`ship.${s}`, 'done'));
-    expect(foldLater(ship, blockStates(doc, 'ship', runOf([...steps, row('ship.summarize', 'start')])))).toBeUndefined();
+describe('the step list holds what started', () => {
+  it('lists started steps in order; idle ones stay on the graph, unless selected', () => {
+    const run = runOf([row('ship.start', 'done', 'trigger'), row('ship.spec', 'start')]);
+    const s = scopeAt(doc, ship, run, []);
+    expect(listedSteps(s).map((x) => x.id)).toEqual(['start', 'spec']);
+    expect(listedSteps(s, 'plan').map((x) => x.id)).toEqual(['start', 'spec', 'plan']);
   });
 });
 

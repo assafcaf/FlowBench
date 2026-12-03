@@ -9,7 +9,7 @@
 import type { Slug, Workflow, WorkflowFile } from '@flowbench/schema';
 import { useMemo, useRef, useState, useEffect } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { addWorkflow, cannotDeleteWorkflow, cannotSwitchStart, moveWorkflow, removeWorkflow, setStartable } from '../store/ops';
+import { addWorkflow, cannotSwitchStart, moveWorkflow, setStartable } from '../store/ops';
 import { useProjects } from '../store/projects';
 import { href, workflowHref } from '../store/route';
 import { compileDoc } from '../preview/compile';
@@ -225,7 +225,7 @@ function WorkflowCard({ node, wf, where, mono, probs }: { node: ForestNode; wf: 
   );
 }
 
-/** A workflow's file actions: start on its own or only as a block, order, delete (each opens the draft). */
+/** A workflow's file actions: start on its own or only as a block, and its order (each opens the draft). */
 function CardMenu({ node, wf }: { node: ForestNode; wf: Workflow }) {
   const doc = useEditor((s) => s.doc);
   const [open, setOpen] = useState(false);
@@ -242,7 +242,6 @@ function CardMenu({ node, wf }: { node: ForestNode; wf: Workflow }) {
     };
   }, [open]);
   const i = doc.workflows.findIndex((w) => w.id === wf.id);
-  const why = cannotDeleteWorkflow(doc, wf.id);
   const noSwitch = cannotSwitchStart(doc, wf.id);
   const act = (fn: () => void) => () => {
     setOpen(false);
@@ -268,21 +267,6 @@ function CardMenu({ node, wf }: { node: ForestNode; wf: Workflow }) {
           <li>
             <button type="button" role="menuitem" disabled={i === doc.workflows.length - 1} onClick={act(() => edit((d) => moveWorkflow(d, wf.id, 1)))}>
               Move down
-            </button>
-          </li>
-          <li>
-            <button
-              type="button"
-              role="menuitem"
-              className="is-danger"
-              disabled={!!why}
-              title={why}
-              onClick={act(() => {
-                edit((d) => removeWorkflow(d, wf.id));
-                editor().getState().toast(`Deleted ${wf.name}`, true);
-              })}
-            >
-              Delete
             </button>
           </li>
         </ul>

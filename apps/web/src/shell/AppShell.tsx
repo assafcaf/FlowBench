@@ -2,8 +2,10 @@
  *  project's runs that need you), Home, Library, Runs, the workflow tree, Compile, Dress, Settings;
  *  Preferences and Collapse at the foot), the page header
  *  (PageHeader: the one owner of project state), the content, picker and toast.
- *  The sidebar is the icon rail on a workflow (the canvas gets the room) and in a narrow window
- *  (below 900 CSS px, so 400% zoom keeps the page); Expand opens it there until you leave. Pages
+ *  The sidebar stays as you left it on every page, the canvas too, so the workflow tree is always
+ *  in sight (Figma's layers, VS Code's explorer); Collapse folds it to the icon rail. In a narrow
+ *  window (below 900 CSS px, so 400% zoom keeps the page) it is the rail; Expand opens it there
+ *  until you leave. Pages
  *  outside a project (Projects, Assistant settings) show no project places, only the way back. */
 import { KEYS, readText, writeText } from '../storage';
 import type { CSSProperties, ReactNode } from 'react';
@@ -217,10 +219,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const screen = useEditor((s) => s.route.screen);
   const [pref, setPref] = useState<string | null>(() => readPref(RAIL_KEY));
   const narrow = useNarrow();
-  // A workflow and a narrow window fold the sidebar; Expand opens it there until the page changes.
+  // A narrow window folds the sidebar; Expand opens it there until the page changes.
   const [opened, setOpened] = useState(false);
   useEffect(() => setOpened(false), [screen, narrow]);
-  const forced = screen === 'workflow' || narrow;
+  const forced = narrow;
   const rail = forced ? !opened : pref === 'rail';
   // The one runs stream, opened when the app loads (live summaries, the badge, notifications).
   // Runs live on the dev server (npm run dev); a static build has no runs server, so it does not

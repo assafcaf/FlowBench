@@ -228,11 +228,11 @@ function deepDoc(): string {
 }
 
 describe.skipIf(!pw)('sidebar workflow tree', () => {
-  it('folded on the canvas: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
+  it('open on the canvas, folded on Collapse: one Workflows button whose flyout names every workflow once; the breadcrumb is the full path', async () => {
     const browser = await pw!.chromium.launch();
     const errors: string[] = [];
     try {
-      // the sidebar folds to a rail on the canvas below 1280 px
+      // the canvas keeps the sidebar as you left it: open, its workflow tree in sight
       const ctx = await browser.newContext({ viewport: { width: 1200, height: 900 }, colorScheme: 'light', deviceScaleFactor: 1 });
       await registryDoor(ctx);
       await ctx.addInitScript((doc: string) => {
@@ -242,6 +242,9 @@ describe.skipIf(!pw)('sidebar workflow tree', () => {
       const p = await ctx.newPage();
       p.on('pageerror', (e: Error) => errors.push(String(e)));
       await p.goto(base + '#/workflow/ship/build/wave/owner-queue');
+      await p.waitForSelector('.fb-side:not(.is-rail) .fb-wftree');
+      // collapsed, it is the rail: the workflows are one button
+      await p.click('.fb-side .x-foot button:has-text("Collapse")');
       await p.waitForSelector('.fb-side.is-rail .fb-wfbtn');
       // one button, not one identical icon per workflow; it names the open workflow's path
       expect(await p.locator('.fb-side .fb-wfbtn').count()).toBe(1);
@@ -561,12 +564,16 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await band.waitFor();
       // the page follows the work into Build: the band shows Build's own graph, with a path back
       expect(await band.locator('.x-crumbs').textContent()).toBe('Run›Build');
-      // the steps list holds the run's steps, with Build's own open in place under it
+      // the steps list holds what ran and what runs, with Build's own open in place under it;
+      // what has not started is on the graph only
       const tree = p.locator('.fb-rtree');
-      expect(await tree.locator('> .x-steps > .x-step > .x-row .x-n, > .x-steps > .x-step > .x-wfrow .x-n').allTextContents()).toEqual(['Ship', 'Write spec', 'Approve spec', 'Plan', 'Build', 'Summarize change', 'Approve change', 'Done']);
+      expect(await tree.locator('> .x-steps > .x-step > .x-row .x-n, > .x-steps > .x-step > .x-wfrow .x-n').allTextContents()).toEqual(['Ship', 'Write spec', 'Approve spec', 'Plan', 'Build']);
       const build = tree.locator('.x-step.is-wf[data-key="ship.build"]');
       expect(await build.locator('.x-car').getAttribute('aria-expanded')).toBe('true');
-      expect(await build.locator('.x-steps .x-step > .x-row .x-n').allTextContents()).toEqual(['Start build', 'Write tests', 'Implement', 'Tests pass?', 'Build done']);
+      expect(await build.locator('.x-steps .x-step > .x-row .x-n').allTextContents()).toEqual(['Start build', 'Write tests', 'Implement']);
+      // the graph is the editor's canvas, read only: every block of Build, each in its run state
+      expect(await band.locator('.fb-runcanvas .fb-block').count()).toBe(5);
+      expect(await band.locator('.fb-runcanvas .fb-block[data-step="implement"]').getAttribute('class')).toContain('rs-running');
       // no page in between: nothing says "runs a workflow of its own"
       expect(await p.locator('.fb-rmid').textContent()).not.toContain('workflow of its own');
       // Implement works: one agent per task, the first done, the two at work named
@@ -591,16 +598,19 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
 
       // a nested workflow's tile in the band goes inside it, no page in between
       await band.locator('.x-crumbs button', { hasText: 'Run' }).click();
-      await band.locator('.fb-mini .x-n', { hasText: 'Build' }).first().click();
+      await band.locator('.fb-runcanvas .fb-block[data-step="build"]').click();
       expect(await band.locator('.x-crumbs').textContent()).toBe('Run›Build');
       expect(await stat.locator('.x-name').textContent()).not.toBe('Build');
 
-      // back to the run: its graph folds later steps into one group, which unfolds on a press
+      // back to the run: its graph draws every block, the ones not started too; it zooms
       await band.locator('.x-crumbs button', { hasText: 'Run' }).click();
-      expect(await band.locator('.x-fold title').textContent()).toBe('Later steps · 1 needs your approval');
+      await band.locator('.fb-runcanvas .fb-block[data-step="approve-change"]').waitFor();
+      expect(await band.locator('.fb-runcanvas .fb-block[data-step="approve-change"]').getAttribute('class')).toContain('rs-idle');
       await bothThemes(p, 'runs-ws-root');
-      await band.locator('.x-fold').click();
-      expect(await band.locator('.x-fold').count()).toBe(0);
+      const zoom = band.locator('.fb-runcanvas .x-zoom');
+      const before = await zoom.textContent();
+      await band.locator('.fb-runcanvas button[aria-label="Zoom in"]').click();
+      await p.waitForFunction((b) => document.querySelector('.fb-runcanvas .x-zoom')?.textContent !== b, before);
       // (a test script's live tally, "236 of 412", is not in the engine's events yet)
 
       // a question that offers answers: numbered buttons, a suggested one, and your own words
@@ -711,7 +721,7 @@ describe.skipIf(!pw)('Runs screens', () => {
         await p.locator('[data-run-graph]').waitFor();
         // the step that asks is selected; the list and the graph say it needs you
         expect(await p.locator('.fb-rtree .x-step[data-key="ship.approve-spec"] .x-tag').textContent()).toBe('you decide');
-        expect(await p.locator('.fb-rband .fb-mini .x-n.is-run-needs-you').count()).toBe(1);
+        expect(await p.locator('.fb-rband .fb-runcanvas .fb-block.rs-needs-you').count()).toBe(1);
       } finally {
         await browser.close();
       }

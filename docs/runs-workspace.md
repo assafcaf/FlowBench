@@ -2,12 +2,14 @@
 
 The run page (`#/p/<project>/runs/<rid>`) shows one run as a workspace: the run's own graph on top,
 then three columns. assaf approved the layout on 2026-12-01 (option A with more room for status, the
-run's own graph, every step kind, subagents at any depth, later steps folded).
+run's own graph, every step kind, subagents at any depth). On 2026-12-03 assaf swapped what the
+graph and the list hold: the graph draws the whole workflow on the editor's own canvas (pan, zoom,
+Fit); the list holds only the steps that ran or run.
 
 ```
 ┌ header: state · branch · version · times                 Files · Stop · ⋯ ┐
 ├ band: Run › Build [Copy 2 of 5 ▾]          ✓ 2 done · Implement running   ┤
-│   ▷──◉──◇──◉──⊞──[ Later steps · 1 needs your approval ]                  │
+│   ▷──◉──◇──◉──⊞──◉──◇──□   (the editor's canvas, read only)   [− 100% + ⤢] │
 ├ steps & agents ─┬ the selection ──────────────────┬ its status ───────────┤
 │ Orchestrator    │ spec-writer › researcher        │ AGENT STEP            │
 │ STEPS           │ …conversation, script output,   │ Write spec            │
@@ -20,27 +22,29 @@ run's own graph, every step kind, subagents at any depth, later steps folded).
 
 ## Parts
 
-- **Band** (`RunBand.tsx`): the version's own graph (`MiniGraph`), each tile with its state and a
-  short line of who works there ("spec-writer · 5 sub", "implementer ×5", a test count). A nested
-  workflow opens in place: the band shows its graph, with crumbs back ("Run › Build") and, when it
-  runs once per item, a copy picker. The page opens on the nested workflow at work (`activePath`).
-- **Later steps** (`foldLater`): past and current steps keep their place; the next ones (every step
-  whose waking inputs have all started, all of them where the flow branches) show in full; the rest
-  fold into one pill over where they sit, so nothing moves as steps unfold. The pill names upcoming
-  gates; the count goes when a loop, a fan-out or a branch makes it unknown. Started, failed,
-  blocked, skipped and needs-you steps never fold. A press unfolds them; "Fold later steps" folds back.
-- **Steps** (left, `StepTree`): every step of the level in run order, of all seven kinds. Under an
+- **Band** (`RunBand.tsx`, `RunCanvas.tsx`): the version's own graph on the editor's canvas
+  (`canvas/BlockNode`, `Wire`, routes), read only: every block of the level, the ones not started
+  dimmed, each wearing its run state as a glyph on its corner (title: the state and a short fact,
+  "2 of 3 done", a test count). Pan, zoom and Fit work as in the editor; nothing drags, connects or
+  selects a wire. A click selects a block; a nested workflow's block opens it (its "Open" or a double
+  click). A nested workflow opens in place: the band shows its graph, with crumbs back ("Run ›
+  Build") and, when it runs once per item, a copy picker. The page opens on the nested workflow at
+  work (`activePath`). `canvas/mode.ts` says how a canvas is shown, so a block looks the same in
+  both places.
+- **Steps** (left, `StepTree`): the steps of the level that ran or run, in run order, of all seven
+  kinds (`listedSteps`); what has not started is on the graph only. The selected step stays listed. Under an
   agent step, its agents; under an agent, the agents it started, at any depth (`laneTree`). With
   four or more siblings, finished ones fold: "researcher ×20 · 1 failed" when all are done, "+3
   done" while others work. A failed one stays in view while siblings work; the selected agent and
   its parents never fold. A nested workflow's steps sit under it in the same list (under each copy
   when it runs once per item), open while the work or your selection is inside, a caret otherwise.
-  Pressing it, or its tile in the band, goes straight inside and selects its step at work: there is
+  Pressing it, or its block in the band, goes straight inside and selects its step at work: there is
   no page in between. Questions you asked (Ask) list at the bottom.
 - **The selection** (middle): an agent's conversation; a script's command and output (read again
   while it runs); a gate's question and answers; a trigger's input; an end's result; an Ask
   conversation. Requests that belong elsewhere show as one line each at the top.
-- **Status** (right): the step's kind and state, how long it worked and how long it waited on you,
+- **Status** (right, narrow, body text like the rest of the app; the run's own title is what was
+  asked, quiet and clamped to four lines): the step's kind and state, how long it worked and how long it waited on you,
   tries, tests so far, the command, who decides, files it produces (with states), checks (rule
   proofs and the steps that judge it), who works here (direct, then per level below), and next.
 - **One message box** with two ways to talk: **To: <who>** (the selected agent, or the run) and

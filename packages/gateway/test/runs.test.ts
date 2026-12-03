@@ -117,6 +117,42 @@ describe('a person\'s runs (GW4, GW5, GW6)', () => {
     }
   });
 
+  it('imports a finished run whole as the person\'s, under its own id, once (GW12)', async () => {
+    const w = await world();
+    try {
+      const assaf = await w.signIn('assaf');
+      const dana = await w.signIn('dana');
+      const ran = ((await w.call('/v1/runs', { method: 'POST', session: assaf, key: newKey(), body: startOf(w.base) })).body as Started).runId;
+      await settled(w, ran);
+      // an old run, converted: the same kind of log under its own id
+      const events = ((await w.engine.host.page(ran, 0, 1000)) as Array<Record<string, unknown>>).map((e) => (e['type'] === 'RunStarted' ? { ...e, runId: 'old-1' } : e));
+      const key = newKey();
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: assaf, key, body: { events } })).toEqual({ status: 200, body: { runId: 'old-1', lines: events.length } });
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: assaf, key, body: { events } })).toEqual({ status: 200, body: { runId: 'old-1', lines: events.length } });
+      expect(await w.call('/v1/runs/old-1', { session: assaf })).toMatchObject({ status: 200, body: { runId: 'old-1', engine: { status: 'ended', imported: true } } });
+      expect(await w.call('/v1/runs/old-1', { session: dana })).toMatchObject({ status: 404 });
+      // the same id again, by anyone, under another key: refused
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: dana, key: newKey(), body: { events } })).toMatchObject({ status: 409, body: { message: expect.stringContaining('There is already a run old-1') as string } });
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: assaf, key, body: { events: events.slice(0, -1) } })).toMatchObject({ status: 409, body: { code: 'conflict' } });
+      expect(await w.call(`/v1/runs/old-1/commands`, { method: 'POST', session: assaf, key: newKey(), body: { type: 'stop', body: {} } })).toMatchObject({ status: 409, body: { message: expect.stringContaining('was imported') as string } });
+      // what the Gateway reads first, and what the engine proves
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: assaf, key: newKey(), body: { events: [{ type: 'Stopped' }, {}] } })).toMatchObject({ status: 400, body: { message: expect.stringContaining('must be a RunStarted') as string } });
+      const bad = events.map((e) => (e['type'] === 'RunStarted' ? { ...e, runId: 'old-2' } : e)).slice(0, -1);
+      const k2 = newKey();
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: assaf, key: k2, body: { events: bad } })).toMatchObject({ status: 400, body: { message: expect.stringContaining('Only a finished run is imported') as string } });
+      // a refused log keeps nothing: the fixed log goes in, even under the same key
+      const good = events.map((e) => (e['type'] === 'RunStarted' ? { ...e, runId: 'old-2' } : e));
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: assaf, key: k2, body: { events: good } })).toMatchObject({ status: 200, body: { runId: 'old-2' } });
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: assaf, body: { events } })).toMatchObject({ status: 400 });
+      expect((await w.call('/v1/runs/import', { session: assaf })).status).toBe(405);
+      // deleted, its id is not imported again
+      expect((await w.call('/v1/runs/old-1', { method: 'DELETE', session: assaf })).status).toBe(200);
+      expect(await w.call('/v1/runs/import', { method: 'POST', session: assaf, key, body: { events } })).toMatchObject({ status: 409, body: { message: expect.stringContaining('imported and then deleted') as string } });
+    } finally {
+      await w.close();
+    }
+  });
+
   it('a version the Registry refuses is refused, and nothing reaches the engine or the person\'s runs', async () => {
     const w = await world({ registry: new TableRegistry([]) });
     try {

@@ -7,6 +7,7 @@
  */
 import {
   ENGINE_API_LIMITS,
+  RunId,
   fail,
   isRegistryCommand,
   ok,
@@ -21,10 +22,13 @@ import {
   type Result,
   type RunCommand,
   type RunDeleted,
+  type RunImported,
   type SessionAnswer,
   type StartRequest,
 } from '@flowbench/contracts';
+import { createHash } from 'node:crypto';
 import { fingerprint } from '@flowbench/service-node';
+import { z } from 'zod';
 import type { EngineClient } from './engine.js';
 import type { Plans } from './plans.js';
 import { askRegistry, type RegistryPort } from './registry.js';
@@ -181,6 +185,27 @@ export class Gateway {
   }
 
   /**
+   * Import a finished run's whole log for the person (GW12, ES27): an old run converted once. It
+   * keeps its own id (the one its RunStarted names), and becomes the person's; the engine proves the
+   * log. The same key and log answer the same; the same key with another log is `conflict`, as is
+   * an id that is already another run's.
+   */
+  async importRun(by: Acting, key: string, events: readonly unknown[]): Promise<Result<RunImported>> {
+    const head = ImportedHead.safeParse(events[0]);
+    if (!head.success) return fail('invalid', 'The first line must be a RunStarted naming its runId, project and version (a whole number from 1).');
+    const h = head.data;
+    const fp = createHash('sha256').update(JSON.stringify(events)).digest('hex');
+    const rec = this.d.store.claimRun(scope(by.person, key), { run: h.runId, person: by.person, fingerprint: fp, project: h.project, version: h.version, createdAt: this.d.now() });
+    if (rec === undefined) return fail('conflict', `There is already a run ${h.runId}. An imported run keeps its own id, so it cannot be imported twice.`);
+    if (rec.fingerprint !== fp || rec.run !== h.runId) return reused(key);
+    if (rec.deletedAt !== undefined) return fail('conflict', `Run ${rec.run} was imported and then deleted. Import it again under a new run id.`);
+    const done = await this.d.engine.importRun(h.runId, { by, events: [...events] });
+    // a log the engine refused leaves nothing here: the id and the key stay free for a fixed log
+    if (!done.ok && done.error.code !== 'unavailable') this.d.store.unclaim(scope(by.person, key), h.runId);
+    return done;
+  }
+
+  /**
    * Delete one of the person's runs once it has ended (GW11, ES26): the engine removes its folder,
    * its branches when `branches`, then its log; the Gateway then keeps only that it was deleted.
    * A run the engine has no log of (a start that never landed) is deleted here alone. Asked again,
@@ -230,6 +255,9 @@ export class Gateway {
     return r?.person === person && r.deletedAt === undefined ? ok(r) : fail('not_found', `You have no run ${runId}.`);
   }
 }
+
+/** What the Gateway reads of an imported log's first line; the engine proves the whole log. */
+const ImportedHead = z.object({ type: z.literal('RunStarted'), runId: RunId, project: z.string().min(1).max(64), version: z.number().int().positive() });
 
 /** A client's key as the engine keeps it: the person's own (GW6). */
 const scope = (person: string, key: string): string => `${person}:${key}`;

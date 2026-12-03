@@ -114,7 +114,31 @@ describe('run leases (ES11, ES12)', () => {
     o.close();
   });
 
-  it('brings a schema-1 database to schema 2 by adding the lease table, keeping its events', async () => {
+  it('brings a schema-2 database to schema 3 by adding the import table, keeping its runs and leases (ES27)', async () => {
+    const path = join(tmp('fb-lease-'), 'engine.db');
+    const raw = new Database(path);
+    raw.exec(`
+      CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      INSERT INTO meta (k, v) VALUES ('schema', '2');
+      CREATE TABLE events (run TEXT NOT NULL, seq INTEGER NOT NULL CHECK (seq > 0), type TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (run, seq)) WITHOUT ROWID;
+      CREATE TABLE leases (run TEXT PRIMARY KEY, owner TEXT NOT NULL, until INTEGER NOT NULL, fence INTEGER NOT NULL CHECK (fence > 0)) WITHOUT ROWID;
+      INSERT INTO leases (run, owner, until, fence) VALUES ('r1', 'A', 99, 3);
+    `);
+    raw.prepare('INSERT INTO events (run, seq, type, at, body) VALUES (?, ?, ?, ?, ?)').run('r1', 1, 'Stopped', ev(1).at, JSON.stringify(ev(1)));
+    raw.close();
+    const s = new SqliteLogStore(path, { owner: 'A' });
+    expect((await s.load('r1')).length).toBe(1);
+    expect(await s.holder('r1')).toEqual({ run: 'r1', owner: 'A', until: 99, fence: 3 });
+    expect(await s.imported('r1')).toBe(false);
+    expect(await s.importRun('r2', [ev(1), ev(2)], 'fp', 'assaf', ev(1).at)).toBe('imported');
+    expect(await s.importRun('r2', [ev(1), ev(2)], 'fp', 'assaf', ev(1).at)).toBe('again');
+    expect(await s.importRun('r2', [ev(1)], 'other', 'assaf', ev(1).at)).toBe('taken');
+    expect(await s.importRun('r1', [ev(1)], 'fp', 'assaf', ev(1).at)).toBe('taken');
+    expect((await s.headsOf(['r1', 'r2'])).map((h) => [h.run, h.imported])).toEqual([['r1', false], ['r2', true]]);
+    s.close();
+  });
+
+  it('brings a schema-1 database to schema 3 by adding the lease and import tables, keeping its events', async () => {
     const path = join(tmp('fb-lease-'), 'engine.db');
     const raw = new Database(path);
     raw.exec(`

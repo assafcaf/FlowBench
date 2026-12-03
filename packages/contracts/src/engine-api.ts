@@ -34,6 +34,10 @@ export const ENGINE_API_LIMITS = {
   streamsPerRun: 64,
   /** P8: events a stream may hold unsent before the engine cuts it off (the client resumes). */
   streamBacklog: 1000,
+  /** P19: an imported run's log, as JSON text in UTF-8 (1.1). */
+  importBytes: 16 * 1024 * 1024,
+  /** P19: the lines of an imported run's log. */
+  importLines: 100_000,
   /** P17: a run file served whole, at most this many bytes. */
   fileBytes: 256 * 1024,
   /** P17: a run file's path, in characters. */
@@ -82,6 +86,8 @@ export const RunSummary = z.strictObject({
   workflow: z.string().min(1),
   project: z.string().min(1),
   startedAt: z.iso.datetime({ offset: true }),
+  /** 1.1: the run was imported whole (ES27): a record only, never run here. */
+  imported: z.literal(true).optional(),
 });
 export type RunSummary = z.infer<typeof RunSummary>;
 
@@ -128,6 +134,19 @@ export const RunFilesAnswer = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('file'), path: RunFilePath, size: z.number().int().nonnegative().max(ENGINE_API_LIMITS.fileBytes), mtime: z.iso.datetime({ offset: true }), text: z.string() }),
 ]);
 export type RunFilesAnswer = z.infer<typeof RunFilesAnswer>;
+
+/**
+ * Import a finished run's whole log (ES27, 1.1): an old run converted once into events. The log is
+ * proven line by line and folded; it must start with `RunStarted` and end with `RunEnded` or
+ * `RunFaulted`. An imported run is a record: never leased, never run, flagged `imported`.
+ */
+/** `by`: who imports it, as the Gateway names them. */
+export const RunImport = z.strictObject({ by: Actor, events: z.array(z.unknown()).min(2).max(ENGINE_API_LIMITS.importLines) });
+export type RunImport = z.infer<typeof RunImport>;
+
+/** What an import answers: the run and how many lines it holds. The same log imported again answers the same. */
+export const RunImported = z.strictObject({ runId: RunId, lines: z.number().int().positive() });
+export type RunImported = z.infer<typeof RunImported>;
 
 /**
  * Delete an ended run (ES26, 1.1): `branches=true` also deletes its branches in the clone (the run

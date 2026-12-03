@@ -15,7 +15,7 @@ import {
   HTTP_STATUS,
   Hello,
   RunId,
-  RunDeleteQuery, RunFilesQuery,
+  RunDeleteQuery, RunFilesQuery, RunImport,
   RunLookup,
   RunPageQuery,
   StreamFrom,
@@ -116,6 +116,20 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
     const l = check(RunLookup, body.json);
     if (!l.ok) return error(res, l.error);
     return send(res, 200, { runs: await o.host.lookup(l.value.runs) });
+  }
+
+  const imp = /^\/v1\/runs\/(?<id>[^/]+)\/import$/.exec(path)?.groups?.['id'];
+  if (imp !== undefined) {
+    // ES27: a finished run's whole log, kept as a record
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const run = check(RunId, decodeURIComponent(imp));
+    if (!run.ok) return error(res, run.error);
+    const body = await readBody(req, res, ENGINE_API_LIMITS.importBytes);
+    if (body === ANSWERED) return body;
+    const b = check(RunImport, body.json);
+    if (!b.ok) return error(res, b.error);
+    const r = await o.host.importRun(run.value, b.value.events, b.value.by.person ?? b.value.by.client);
+    return r.ok ? send(res, 200, r.value) : error(res, r.error);
   }
 
   const one = /^\/v1\/runs\/(?<id>[^/]+)$/.exec(path)?.groups?.['id'];

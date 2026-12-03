@@ -21,6 +21,8 @@ import {
   RegistryCall,
   RunCommand,
   RunDeleteQuery,
+  ENGINE_API_LIMITS,
+  RunImport,
   RunFilesQuery,
   RunId,
   SignIn,
@@ -148,6 +150,18 @@ async function handle(o: ApiOptions, req: IncomingMessage, res: ServerResponse):
     const start = check(StartRequest, body.json);
     if (!start.ok) return error(res, start.error);
     return reply(res, await o.gateway.start(by, key.value, start.value));
+  }
+
+  if (path === '/v1/runs/import') {
+    // GW12: a finished run's whole log, imported once as the person's
+    if (method !== 'POST') return wrongMethod(res, 'POST');
+    const key = idempotencyKey(req);
+    if (!key.ok) return error(res, key.error);
+    const body = await readBody(req, res, ENGINE_API_LIMITS.importBytes);
+    if (body === ANSWERED) return body;
+    const imp = check(RunImport.omit({ by: true }), body.json);
+    if (!imp.ok) return error(res, imp.error);
+    return reply(res, await o.gateway.importRun(by, key.value, imp.value.events));
   }
 
   const m = /^\/v1\/runs\/(?<id>[^/]+)(?:\/(?<what>events|stream|commands|files))?$/.exec(path);

@@ -49,6 +49,7 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 | `POST /v1/runs/lookup` | `RunLookup` (`{runs}`, 1 to 1000 ids) → `RunLookupAnswer`: the summaries of those that have a log, by id (the Gateway's view of a person's runs) |
 | `GET /v1/runs/<id>/events?after=&limit=` | `EventPage`: events after `after`, at most `limit` (≤ 1000) |
 | `DELETE /v1/runs/<id>?branches=` | `RunDeleted` (1.1): delete an ended run (ES26) |
+| `POST /v1/runs/<id>/import` | `RunImport {by, events}` → `RunImported` (1.1): keep a finished run's whole log as a record (ES27) |
 | `GET /v1/runs/<id>/files?path=&after=` | `RunFilesAnswer` (1.1): a folder's entries in path order, a page at a time, or a file's text, whole (ES25) |
 | `GET /v1/runs/<id>/stream` | Server-sent events, `event: engine`, `id:` its seq, `data:` the stored event as the log holds it, from `Last-Event-ID` (or `?after=`) on |
 
@@ -91,6 +92,7 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 | ES24 | `/readyz`'s `runner` check passes only when the agent's program can be found here. | `runner.test.ts` › "says whether it can start an agent here"; `program.test.ts` |
 | ES25 | **Run files (1.1).** A run the engine has a log of serves its own files: paths relative to its files folder (`RunFilePath`: no empty, `.` or `..` part, no `\`, nothing absolute), a folder as its entries in path order (files and folders only; a link only when it stays inside, as what it leads to), at most 1000 a page with `next`, a file as its UTF-8 text, whole. A path leading out (through `..` or a link) is `invalid`; a missing one `not_found`; a file over `fileBytes` (P17) or not UTF-8 is `refused` with its size, never cut short. A run with no folder yet has an empty root. Nothing here writes. | `files.test.ts` |
 | ES26 | **Delete a run (1.1).** Only a run whose log ends in `RunEnded` or `RunFaulted`; any other is `conflict` ("Abandon it first"), removing nothing. The engine closes the run if it holds it, ends its streams, removes its folder and the clone's record of its worktrees, then, only with `branches=true`, the branches its own log names (the run branch and each attempt's; never guessed from names), and last its log and lease in one transaction. A folder or branch that cannot go is `refused`, naming it, and the log is kept, so the delete is asked again. Asked again after it finished, it removes nothing and says so (`lines: 0`). Another engine that held the run lets go on its next renewal. | `delete.test.ts`, `sqlite.test.ts`, `workspace.test.ts` |
+| ES27 | **Import a finished run (1.1).** A whole log, converted once from an old record, is kept only when every line is a valid event, seq runs 1..n, the first line is the `RunStarted` of the run named in the path, the last is `RunEnded` or `RunFaulted`, and the engine's own fold reads it without a fault; anything else is `invalid`, naming the line, and nothing is kept. It is written in one transaction with no lease, recorded in `imports`, listed with `imported: true`, never leased or run, and every command to it is `conflict`. The same log again answers the same; another log under that id, or a run that ran here, is `conflict`. Deleting it (ES26) removes it like any finished run. | `import.test.ts`, `lease.test.ts` |
 
 ## 6. The Gateway (`gateway/1.0`, `packages/gateway`, ADR-0024)
 
@@ -105,6 +107,7 @@ The Gateway is how a person's client (web, CLI, MCP) reaches FlowBench: `contrac
 | `GET /v1/runs?before&limit`, `POST /v1/runs` | The person's runs, newest first; start a run of a published version. |
 | `GET /v1/runs/<id>`, `GET …/events`, `GET …/stream`, `POST …/commands` | One of the person's runs; its events; its stream (`Last-Event-ID`); a command to it. |
 | `GET /v1/runs/<id>/files?path=&after=`, `DELETE /v1/runs/<id>?branches=` | The run's own files (GW10); delete it once it has ended (GW11). |
+| `POST /v1/runs/import` | `{events}` with `idempotency-key`: import a finished run's whole log as the person's (GW12). |
 | `POST /v1/registry` | A Registry request as the person: `{type, v: 1, body}` (`RegistryCall`); the answer is `RegistryAnswers[type]`. |
 
 Every request but the probes names `flowbench-contract: gateway/1.1` (or `gateway/1.0`, which lacks only `/v1/registry`); every POST but sign-in, sign-out and a Registry query carries `idempotency-key`; a client may name itself in `flowbench-client`.
@@ -122,6 +125,7 @@ Every request but the probes names `flowbench-contract: gateway/1.1` (or `gatewa
 | GW9 | **The Registry door.** A person reaches the Registry as themselves: the Gateway builds the envelope (id, time, `by` from the session, the person's own key for a command, as GW6), so a client names only the type, its revision and the body. A command needs a key; a query's key is left out. Every answer is proven by `registry/1.1` before it is passed on; one outside it is `unavailable`. Any signed-in person may use every project (GA11). | `registry.test.ts` |
 | GW10 | A run's own files (ES25) are served to its owner only, as the engine answers them, proven by `engine-api/1.1`; another's run answers as one that does not exist. | `runs.test.ts` › "serves a run's own files…" |
 | GW11 | A person deletes only their own run (ES26), and only `DELETE` with no key: deleting is the same however often it is asked. Once the engine has removed it, the Gateway keeps only that it was deleted: the run leaves the person's list and answers as one they do not have, and the key that started it is `conflict`, never a new start of the same run. | `runs.test.ts` › "deletes an ended run…", `store.test.ts` |
+| GW12 | A person imports a finished run's log (ES27) with an idempotency key; it keeps the id its `RunStarted` names and becomes theirs (project and version from that line). The same key and log answer the same; the key with another log, or an id that is already a run, is `conflict`. A log the engine refuses leaves no record, so a fixed log can be imported under the same id. | `runs.test.ts` › "imports a finished run whole…" |
 
 ## 7. Failure model
 

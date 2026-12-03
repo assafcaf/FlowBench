@@ -19,9 +19,10 @@ import { settle } from './fail.js';
 /**
  * The schema this code writes; a database of another version is refused, never guessed at (W20).
  * Version 2 adds the `leases` table (ES11); a version-1 database is brought to 2 when it opens, by
- * adding that table and nothing else (ADR-0012: stored data evolves only by adding).
+ * adding that table and nothing else (ADR-0012: stored data evolves only by adding). Version 3 adds
+ * the `imports` table (ES27), the same way.
  */
-export const SCHEMA_VERSION = '2';
+export const SCHEMA_VERSION = '3';
 
 /** A run's lease: who may write it, until when (ms since the epoch, by the holder's clock), and how many times it changed hands. */
 export interface Lease {
@@ -50,7 +51,8 @@ const RunRow = z.object({ run: z.string() });
 const TypeRow = z.object({ type: z.string().min(1) });
 const LeaseRow = z.object({ run: z.string().min(1), owner: z.string().min(1), until: z.number().int(), fence: z.number().int().positive() });
 
-const HeadRow = z.object({ run: z.string().min(1), first: z.string(), lastType: z.string().min(1), seq: z.number().int().positive() });
+const HeadRow = z.object({ run: z.string().min(1), first: z.string(), lastType: z.string().min(1), seq: z.number().int().positive(), imported: z.number().int().nullable() });
+const ImportRow = z.object({ fingerprint: z.string().min(1) });
 
 /** A run as a list shows it, from the store alone. */
 export interface RunHead {
@@ -58,6 +60,8 @@ export interface RunHead {
   first: unknown;
   lastType: string;
   seq: number;
+  /** It was imported whole (ES27): a record, never run. */
+  imported: boolean;
 }
 
 /** The event types after which a run does nothing more: it is no one's to hold (engine core). */
@@ -122,13 +126,19 @@ export class SqliteLogStore implements LogStore {
       `);
       this.db.transaction(() => {
         const { v } = proven(SchemaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version');
-        if (v !== '1' && v !== SCHEMA_VERSION) return;
+        if (v !== '1' && v !== '2' && v !== SCHEMA_VERSION) return;
         this.db.exec(`
           CREATE TABLE IF NOT EXISTS leases (
             run   TEXT    PRIMARY KEY,
             owner TEXT    NOT NULL,
             until INTEGER NOT NULL,
             fence INTEGER NOT NULL CHECK (fence > 0)
+          ) WITHOUT ROWID;
+          CREATE TABLE IF NOT EXISTS imports (
+            run         TEXT PRIMARY KEY,
+            fingerprint TEXT NOT NULL,
+            by          TEXT NOT NULL,
+            at          TEXT NOT NULL
           ) WITHOUT ROWID;
           UPDATE meta SET v = '${SCHEMA_VERSION}' WHERE k = 'schema';
         `);
@@ -213,14 +223,14 @@ export class SqliteLogStore implements LogStore {
     return settle(() =>
       this.db
         .prepare(
-          `SELECT f.run AS run, f.body AS first, l.type AS lastType, l.seq AS seq
+          `SELECT f.run AS run, f.body AS first, l.type AS lastType, l.seq AS seq, (SELECT 1 FROM imports i WHERE i.run = f.run) AS imported
              FROM events f JOIN events l ON l.run = f.run AND l.seq = (SELECT MAX(seq) FROM events WHERE run = f.run)
             WHERE f.seq = 1 AND f.run > ? ORDER BY f.run LIMIT ?`,
         )
         .all(after, limit)
         .map((row) => {
           const h = proven(HeadRow, row, 'a run head');
-          return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, seq: h.seq };
+          return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, seq: h.seq, imported: h.imported !== null };
         }),
     );
   }
@@ -232,14 +242,14 @@ export class SqliteLogStore implements LogStore {
         ? []
         : this.db
             .prepare(
-              `SELECT f.run AS run, f.body AS first, l.type AS lastType, l.seq AS seq
+              `SELECT f.run AS run, f.body AS first, l.type AS lastType, l.seq AS seq, (SELECT 1 FROM imports i WHERE i.run = f.run) AS imported
                  FROM events f JOIN events l ON l.run = f.run AND l.seq = (SELECT MAX(seq) FROM events WHERE run = f.run)
                 WHERE f.seq = 1 AND f.run IN (${runIds.map(() => '?').join(', ')}) ORDER BY f.run`,
             )
             .all(...runIds)
             .map((row) => {
               const h = proven(HeadRow, row, 'a run head');
-              return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, seq: h.seq };
+              return { run: h.run, first: JSON.parse(h.first) as unknown, lastType: h.lastType, seq: h.seq, imported: h.imported !== null };
             }),
     );
   }
@@ -297,10 +307,37 @@ export class SqliteLogStore implements LogStore {
           }
           const removed = this.db.prepare('DELETE FROM events WHERE run = ?').run(runId).changes;
           this.db.prepare('DELETE FROM leases WHERE run = ?').run(runId);
+          this.db.prepare('DELETE FROM imports WHERE run = ?').run(runId);
           return { removed };
         })
         .immediate(),
     );
+  }
+
+  /**
+   * Keep a whole run's log as imported (ES27), in one IMMEDIATE transaction: it takes no lease and
+   * no owner, since an imported run is never run. The same log (by `fingerprint`) imported again
+   * answers `again`; a run already here by another log, or run here, answers `taken`.
+   */
+  importRun(runId: string, events: readonly EngineEvent[], fingerprint: string, by: string, at: string): Promise<'imported' | 'again' | 'taken'> {
+    return settle(() =>
+      this.db
+        .transaction((): 'imported' | 'again' | 'taken' => {
+          const had: unknown = this.db.prepare('SELECT fingerprint FROM imports WHERE run = ?').get(runId);
+          if (had !== undefined) return proven(ImportRow, had, `the import of run ${runId}`).fingerprint === fingerprint ? 'again' : 'taken';
+          const { seq } = proven(SeqRow, this.last.get(runId), `the last seq of run ${runId}`);
+          if (seq !== 0) return 'taken';
+          for (const e of events) this.insert.run(runId, e.seq, e.type, e.at, JSON.stringify(e));
+          this.db.prepare('INSERT INTO imports (run, fingerprint, by, at) VALUES (?, ?, ?, ?)').run(runId, fingerprint, by, at);
+          return 'imported';
+        })
+        .immediate(),
+    );
+  }
+
+  /** Whether the run was imported (ES27). */
+  imported(runId: string): Promise<boolean> {
+    return settle(() => this.db.prepare('SELECT 1 FROM imports WHERE run = ?').get(runId) !== undefined);
   }
 
   /** The runs it holds, by id. */

@@ -7,8 +7,9 @@
  * The host keeps nothing a restart needs: the log and the leases are in the store (R11). Its maps
  * are only which `Run` objects are open now.
  */
-import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type Result, type RunDeleted, type RunSummary } from '@flowbench/contracts';
-import { EngineFault, Run, type Workers } from '@flowbench/engine';
+import { ContractError, EngineCommands, StartRun, checkEvent, check, fail, ok, type CommandRequest, type EngineCommandType, type EngineEvent, type Probe, type Result, type RunDeleted, type RunImported, type RunSummary } from '@flowbench/contracts';
+import { createHash } from 'node:crypto';
+import { EngineFault, Run, fold, type Workers } from '@flowbench/engine';
 import { LeaseLost, type RunHead, type SqliteLogStore } from '@flowbench/engine-node';
 import type { CommandResult } from './commands.js';
 import type { z } from 'zod';
@@ -195,6 +196,8 @@ export class RunHost {
     const proven = prove(type, req);
     if (!proven.ok) return proven;
     const by = req.by.person ?? req.by.client;
+    // an imported run is a record: nothing acts on it (ES27)
+    if (await this.o.store.imported(req.runId)) return fail('conflict', `Run ${req.runId} was imported: it is a record of a run and takes no commands.`);
     if (proven.value.type === 'start') {
       const a = this.o.admit(proven.value.body);
       if (!a.ok) return a;
@@ -253,6 +256,38 @@ export class RunHost {
     run.close();
     if (this.runs.get(id) === run) this.runs.delete(id);
     await this.o.store.release(id);
+  }
+
+  /* ─────────── import (ES27) ─────────── */
+
+  /**
+   * Keep a finished run's whole log, converted once from an old record: each line proven, in seq
+   * order from 1, a `RunStarted` of this run first, `RunEnded` or `RunFaulted` last, and folded as
+   * the engine folds a log it reads back, so a log the engine could not have written is refused.
+   * It is never leased or run. The same log imported again answers the same; another is `conflict`.
+   */
+  async importRun(runId: string, lines: readonly unknown[], by: string): Promise<Result<RunImported>> {
+    if (this.shuttingDown()) return fail('unavailable', 'The engine is shutting down. Try again when it is back.');
+    const events: EngineEvent[] = [];
+    for (const [i, line] of lines.entries()) {
+      const e = checkEvent(line);
+      if (!e.ok) return fail('invalid', `Line ${String(i + 1)} is not a valid event: ${e.error.message}`);
+      if (e.value.seq !== i + 1) return fail('invalid', `Line ${String(i + 1)} has seq ${String(e.value.seq)}; a log counts from 1, one by one.`);
+      events.push(e.value);
+    }
+    const first = events[0];
+    if (first?.type !== 'RunStarted' || first.runId !== runId) return fail('invalid', `The first line must be the RunStarted of run ${runId}.`);
+    const last = events.at(-1);
+    if (last?.type !== 'RunEnded' && last?.type !== 'RunFaulted') return fail('invalid', `Only a finished run is imported: its last line is ${last?.type ?? 'missing'}, not RunEnded or RunFaulted.`);
+    try {
+      fold(events);
+    } catch (e) {
+      return fail('invalid', `The engine could not have written this log: ${message(e)}`);
+    }
+    const fingerprint = createHash('sha256').update(JSON.stringify(events)).digest('hex');
+    const done = await this.o.store.importRun(runId, events, fingerprint, by, this.o.clock.iso());
+    if (done === 'taken') return fail('conflict', `There is already a run ${runId} here, with another log. Import it under another run id.`);
+    return ok({ runId, lines: events.length });
   }
 
   /* ─────────── delete (ES26) ─────────── */
@@ -325,7 +360,7 @@ export class RunHost {
     if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
     const held = this.runs.get(h.run);
     const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : 'running';
-    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at };
+    return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at, ...(h.imported ? { imported: true as const } : {}) };
   }
 
   /** The run's events after `after`, at most `limit`, as stored. */

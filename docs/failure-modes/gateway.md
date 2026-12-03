@@ -60,6 +60,15 @@ Rules D3 and A6 of `docs/engineering-standard.md`, for `packages/gateway` (`docs
 | The start key of a deleted run sent again | 409 `conflict`: a new key starts a new run. | `runs.test.ts` |
 | A schema 1 database | Read as schema 2 once, in one transaction, keeping every run. | `store.test.ts` |
 
+### Importing a run (`POST /v1/runs/import`)
+
+| Case | What happens | Proven by |
+|---|---|---|
+| No key | 400, as for any command. | `runs.test.ts` › "imports a finished run whole…" |
+| A first line with no runId, project or version | 400 before the engine is asked. | the same |
+| A log the engine refuses | Its `invalid` passed on; the Gateway keeps no record of it. | the same |
+| An id that is already a run, or the key with another log | 409 `conflict`. | the same |
+
 ### The engine's answers
 
 | Case | What happens | Proven by |

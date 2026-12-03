@@ -153,6 +153,26 @@ export class GatewayStore {
     })();
   }
 
+  /**
+   * Record an imported run (ES27) under the person's key: the record made before for this key, the
+   * new one, or undefined when the run id is already another record's.
+   */
+  claimRun(key: string, fresh: RunRecord): RunRecord | undefined {
+    return this.db.transaction(() => {
+      // DO NOTHING on either uniqueness: the key, or the run id
+      this.db
+        .prepare('INSERT INTO runs (run, person, key, fingerprint, project, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING')
+        .run(fresh.run, fresh.person, key, fresh.fingerprint, fresh.project, fresh.version, fresh.createdAt);
+      const row: unknown = this.db.prepare('SELECT * FROM runs WHERE key = ?').get(key);
+      return row === undefined ? undefined : record(proven(RunRow, row, 'a run'));
+    })();
+  }
+
+  /** Forget the record `claimRun` made for this key and run, when the engine refused the log. */
+  unclaim(key: string, run: string): void {
+    this.db.prepare('DELETE FROM runs WHERE key = ? AND run = ?').run(key, run);
+  }
+
   /** The run, if the Gateway started it. */
   run(run: string): RunRecord | undefined {
     const row: unknown = this.db.prepare('SELECT * FROM runs WHERE run = ?').get(run);

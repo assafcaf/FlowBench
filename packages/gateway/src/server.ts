@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import type { Probe } from '@flowbench/contracts';
 import { urlOf } from '@flowbench/service-node';
 import type { GatewayConfig } from './config.js';
+import { AssistantLink } from './assistant.js';
 import { EngineClient } from './engine.js';
 import { Gateway } from './gateway.js';
 import { gatewayApi } from './http.js';
@@ -24,6 +25,8 @@ export const SWEEP_MS = 60 * 60 * 1000;
 export interface GatewayDeps {
   /** The engine's service token (read from its file by the composition root). */
   engineToken: string;
+  /** The Assistant's service token, when the configuration names an Assistant. */
+  assistantToken?: string;
   /** The Registry: runs start from its published versions (GW5), and people reach it as themselves (GW9). */
   registry: RegistryPort;
   /** The Library, reached at `/v1/library` and checked on /readyz; optional. */
@@ -64,7 +67,17 @@ export async function startGateway(cfg: GatewayConfig, d: GatewayDeps): Promise<
       }
     };
     const streams = new Set<AbortController>();
-    const server = createServer(gatewayApi({ gateway, streams, report: d.report, probes: async () => [storeProbe(), await engine.ready(), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : [])] }));
+    if (cfg.assistant !== undefined && d.assistantToken === undefined) throw new Error('The configuration names an Assistant, and no Assistant service token was passed in.');
+    const assistant = cfg.assistant !== undefined && d.assistantToken !== undefined ? new AssistantLink(cfg.assistant.url, d.assistantToken, d.report) : undefined;
+    const server = createServer(
+      gatewayApi({
+        gateway,
+        streams,
+        report: d.report,
+        ...(assistant !== undefined ? { assistant } : {}),
+        probes: async () => [storeProbe(), await engine.ready(), await plans.ready(), ...(d.library ? [await libraryProbe(d.library)] : []), ...(assistant !== undefined ? [await assistant.ready()] : [])],
+      }),
+    );
     const stopSweep = d.every(SWEEP_MS, () => {
       try {
         gateway.sweep();

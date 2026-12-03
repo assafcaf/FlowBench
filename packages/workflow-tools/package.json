@@ -1,0 +1,28 @@
+{
+  "name": "@flowbench/workflow-tools",
+  "version": "0.1.0",
+  "license": "SEE LICENSE IN LICENSE.md",
+  "private": true,
+  "type": "module",
+  "description": "The FlowBench workflow-editing tools for any ACP agent, as an MCP server that reads and saves a project's shared draft through the Gateway as one person",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "coverage": "vitest run --coverage"
+  },
+  "dependencies": {
+    "@flowbench/contracts": "0.1.0",
+    "@flowbench/service-node": "0.1.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "node": ">=24.11.0"
+  }
+}

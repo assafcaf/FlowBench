@@ -18,7 +18,8 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json"
+    "typecheck": "tsc -p tsconfig.json",
+    "draft-tools": "tsx src/draft-main.ts"
   },
   "dependencies": {
     "@flowbench/cli": "*",
@@ -27,6 +28,7 @@
     "@flowbench/kit": "*",
     "@flowbench/runs-client": "0.1.0",
     "@flowbench/schema": "*",
+    "@flowbench/workflow-tools": "*",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "zod": "^4.6.7"
   },

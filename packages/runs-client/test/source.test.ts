@@ -166,9 +166,8 @@ describe('runs from the Gateway (source.ts)', () => {
   });
 
   it('Restart of an imported run takes the version its start names, and refuses one that names none', async () => {
-    const bare = { ...(started(plan) as Record<string, unknown>) };
-    delete bare.version;
-    const f = fakeGateway({ 'run-1': { mine: { version: undefined }, events: logOf([{ ...started(plan), version: 5 } as EngineEventBody]) }, 'run-2': { mine: { version: undefined }, events: logOf([bare as EngineEventBody]) } });
+    const { version: _v, ...bare } = started(plan) as EngineEventBody & { version?: number };
+    const f = fakeGateway({ 'run-1': { mine: { version: undefined }, events: logOf([{ ...started(plan), version: 5 } as EngineEventBody]) }, 'run-2': { mine: { version: undefined }, events: logOf([bare]) } });
     const s = new RunsSource(f.gw);
     await s.restart('run-1');
     expect(f.starts[0]).toMatchObject({ version: 5, workflow: 'main' });

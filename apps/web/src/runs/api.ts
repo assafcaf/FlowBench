@@ -6,6 +6,7 @@ import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSumma
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
 import { GatewayClient } from '@flowbench/gateway-client';
 import { RunsSource, runPath } from '@flowbench/runs-client';
+import type { RunReview } from '@flowbench/run-view';
 import * as talks from './talks';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
@@ -68,6 +69,8 @@ export const getRun = async (rid: string, _f: Fetch = fetch): Promise<{ run: Run
   const [got, mine] = await Promise.all([runsSource().get(rid), talks.listTalks(rid).catch((): Talk[] | undefined => undefined)]);
   return { ...got, ...(mine ? { talks: mine } : {}) };
 };
+/** A look back at the run (docs/run-view-spec.md §Review), from its whole engine log. */
+export const getReview = (rid: string): Promise<RunReview> => runsSource().review(rid);
 /** Every line is held from the log, so there are never earlier ones to read. */
 export const getEarlier = (_rid: string, _lane: string, _have: number, _f: Fetch = fetch): Promise<{ lines: TranscriptLine[]; earlier: number }> => Promise.resolve({ lines: [], earlier: 0 });
 

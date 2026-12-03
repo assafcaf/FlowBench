@@ -71,6 +71,8 @@ export interface WorkspaceProps {
   onTalk?: (o: { tid?: string; item?: NeedsItem }) => void;
   /** A request linked from the Inbox: its step is selected first. */
   item?: string | undefined;
+  /** A step of the run's own workflow picked elsewhere (the Review's Show): selected first. */
+  show?: string | undefined;
 }
 
 const isOpen = (i: NeedsItem) => !i.answered && !i.expired;
@@ -80,7 +82,7 @@ export function Workspace(p: WorkspaceProps) {
   const { doc, root, run, now } = p;
   // Until you move, the page follows the work down into the nested workflow at work.
   // A request linked from the Inbox: the page opens where it is answered, a copy's own too.
-  const [linked] = useState(() => (p.item ? placeOf(doc, root, run, p.item) : undefined));
+  const [linked] = useState((): { path: Level[]; step: Slug; lane?: string } | undefined => (p.item ? placeOf(doc, root, run, p.item) : p.show !== undefined ? { path: [], step: p.show } : undefined));
   const [chosen, setPath] = useState<Level[] | undefined>(() => (linked?.path.length ? linked.path : undefined));
   const auto = useMemo(() => (chosen ? undefined : activePath(doc, root, run)), [chosen, doc, root, run]);
   const path = chosen ?? auto ?? [];

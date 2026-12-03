@@ -1,8 +1,8 @@
 # ADR-0033: The Run dialog goes through the Gateway, which passes each request on with a launch grant
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
-- **Decided by:** assaf chose the approach (route the Run dialog through the Gateway, keep "only this machine" for everything else, no upload or cloning); the coordinator settles the record on his standing delegation of 2026-12-02.
+- **Decided by:** assaf chose the approach (route the Run dialog through the Gateway, keep "only this machine" for everything else, no upload or cloning); the independent reviewer accepted the record on his standing delegation, 2026-12-03. It meets the core principles: the browser holds no credential (ADR-0031), the launcher keeps no state and answers only requests the Gateway proved, nothing outside is fetched or unpacked, and nothing reaches what a workflow defines or what an agent is told.
 
 ## Context
 

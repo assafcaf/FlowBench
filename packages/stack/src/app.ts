@@ -12,25 +12,24 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { acpRunner, findProgram } from '@flowbench/agent-acp';
 import { acpTurns, assistantConfig, startAssistant } from '@flowbench/assistant';
-import { definitionsOf, openCompiler } from '@flowbench/compiler';
-import { checkRuntime, type RequestEnvelope } from '@flowbench/contracts';
-import { judgeEntity, rankCatalog } from '@flowbench/core';
+import { checkRuntime } from '@flowbench/contracts';
 import { findPython } from '@flowbench/engine-node';
 import { engineConfig, startEngine, type RunningEngine } from '@flowbench/engine-server';
 import { gatewayConfig, issueToken, startGateway, type RunningGateway } from '@flowbench/gateway';
-import { KIT } from '@flowbench/kit';
-import { openLibrary, type Catalog } from '@flowbench/library';
-import { openRegistry, type Definitions } from '@flowbench/registry';
+import type { Definitions } from '@flowbench/registry';
+import { openFront, type Env } from './front.js';
+import { secret, secretFile } from './keys.js';
 import { editorInstructions, editorProfile, editorServers } from './editor.js';
 import { readRepos } from './start.js';
 
-export type Env = Readonly<Record<string, string | undefined>>;
+export { registryCatalog } from './front.js';
+export type { Env } from './front.js';
 
 export interface AppDeps {
   /** The compiler the Registry judges versions with; default the Compiler on this repository's kit. */
@@ -63,19 +62,6 @@ export const DEFAULT_PROFILES = {
 const WEB_WAIT_MS = 120_000;
 /** This repository: packages/stack/src → its root. */
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
-
-const secret = (): string => randomBytes(32).toString('base64url');
-
-/** A secret kept in `file` (0600): read when it is there, else made once. */
-async function secretFile(file: string, make: () => string): Promise<string> {
-  try {
-    return (await readFile(file, 'utf8')).trim();
-  } catch {
-    const s = make();
-    await writeFile(file, `${s}\n`, { mode: 0o600, flag: 'wx' });
-    return s;
-  }
-}
 
 /**
  * A TCP port on 127.0.0.1 held open until `release`, so no other server on this machine takes it
@@ -138,20 +124,6 @@ const stopChild = (c: ChildProcess): Promise<void> =>
     c.kill('SIGTERM');
   });
 
-/** The compiler core's version, named by the Library's Judge and Ranker. */
-const CORE_VERSION = '0.1.0';
-
-/** The Registry's catalog as the Library reads it: `catalog.list` on the platform's own account. */
-export function registryCatalog(handle: (r: RequestEnvelope) => Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }>, now: () => string): Catalog {
-  return {
-    async page(after, limit) {
-      const r = await handle({ id: randomUUID(), type: 'catalog.list', v: 1, at: now(), by: { client: 'library' }, body: { ...(after !== undefined ? { after } : {}), limit } });
-      if (!r.ok) throw new Error(`The Registry did not give its catalog: ${r.error.message}`);
-      return r.value;
-    },
-  };
-}
-
 /** The default report: one line on stderr. */
 export function toStderr(what: string, error?: unknown): void {
   const why = error === undefined ? '' : `: ${error instanceof Error ? error.message : JSON.stringify(error)}`;
@@ -187,43 +159,17 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
   const engineToken = await secretFile(engineTokenFile, secret);
 
   const now = (): string => new Date().toISOString();
-  let definitions = deps.definitions;
-  if (definitions === undefined) {
-    const compiler = openCompiler({ nodeVersion: process.versions.node, env, kit: KIT, onError: report.bind(undefined, 'compiler'), version: '0.1.0' });
-    if (!compiler.ok) throw new Error(compiler.error.message);
-    definitions = definitionsOf(compiler.value);
-  }
-  const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions, now, newId: randomUUID, onError: report.bind(undefined, 'registry'), version: '0.1.0' });
-  if (!opened.ok) throw new Error(opened.error.message);
-  const registry = opened.value;
-
+  const front = openFront(env, { ...(deps.definitions ? { definitions: deps.definitions } : {}), report, now });
+  const registry = front.registry;
+  const library = front.library;
   const closers: Array<() => Promise<void>> = [
     () => {
-      registry.store.close();
+      front.close();
       return Promise.resolve();
     },
   ];
   const closeAll = (): Promise<void> => closeInOrder(closers, report);
   try {
-    // the Library beside the Registry (docs/library-spec.md §6): Find reads the Registry's catalog
-    const lib = openLibrary({
-      nodeVersion: process.versions.node,
-      env,
-      judge: { judge: `@flowbench/core ${CORE_VERSION}`, check: (k, d) => Promise.resolve(judgeEntity(k, d)) },
-      catalog: registryCatalog((r) => registry.registry.handle(r), now),
-      ranker: { ranker: `@flowbench/core ${CORE_VERSION}`, rank: (q, c, n) => Promise.resolve(rankCatalog(q, c, n)) },
-      now,
-      newId: randomUUID,
-      onError: report.bind(undefined, 'library'),
-      version: '0.1.0',
-    });
-    if (!lib.ok) throw new Error(lib.error.message);
-    const library = lib.value;
-    closers.push(() => {
-      library.store.close();
-      return Promise.resolve();
-    });
-
     const ec = engineConfig({ ...env, FLOWBENCH_ENGINE_PORT: env['FLOWBENCH_ENGINE_PORT'] ?? '0', FLOWBENCH_ENGINE_TOKEN_FILE: engineTokenFile }, process.pid, randomBytes(4).toString('hex'), process.platform);
     if (!ec.ok) throw new Error(ec.error.message);
     const cfg = ec.value;

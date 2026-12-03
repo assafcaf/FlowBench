@@ -1,0 +1,77 @@
+/**
+ * The Gateway's process and its in-process modules (ADR-0004): the Compiler, the Registry and the
+ * Library, each opened on its own data folder, so each keeps its own database (ADR-0008). Used by
+ * `startApp` (everything on one machine) and by the Gateway's own process (`gateway-main.ts`,
+ * the container image, ADR-0032). Wiring only: every rule it relies on is proven where it lives.
+ */
+import { randomUUID } from 'node:crypto';
+import { definitionsOf, openCompiler } from '@flowbench/compiler';
+import type { RequestEnvelope } from '@flowbench/contracts';
+import { judgeEntity, rankCatalog } from '@flowbench/core';
+import { KIT } from '@flowbench/kit';
+import { openLibrary, type Catalog, type OpenedLibrary } from '@flowbench/library';
+import { openRegistry, type Definitions, type OpenedRegistry } from '@flowbench/registry';
+
+export type Env = Readonly<Record<string, string | undefined>>;
+
+/** The compiler core's version, named by the Library's Judge and Ranker. */
+const CORE_VERSION = '0.1.0';
+
+/** The Registry's catalog as the Library reads it: `catalog.list` on the platform's own account. */
+export function registryCatalog(handle: (r: RequestEnvelope) => Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }>, now: () => string): Catalog {
+  return {
+    async page(after, limit) {
+      const r = await handle({ id: randomUUID(), type: 'catalog.list', v: 1, at: now(), by: { client: 'library' }, body: { ...(after !== undefined ? { after } : {}), limit } });
+      if (!r.ok) throw new Error(`The Registry did not give its catalog: ${r.error.message}`);
+      return r.value;
+    },
+  };
+}
+
+export interface Front {
+  registry: OpenedRegistry;
+  library: OpenedLibrary;
+  /** Closes the Library's store, then the Registry's. */
+  close(): void;
+}
+
+/**
+ * Opens the Compiler (unless `definitions` is given), the Registry and the Library on `env`; throws
+ * naming the variable when one cannot start, having closed what it opened.
+ */
+export function openFront(env: Env, o: { definitions?: Definitions; report: (what: string, error?: unknown) => void; now: () => string }): Front {
+  let definitions = o.definitions;
+  if (definitions === undefined) {
+    const compiler = openCompiler({ nodeVersion: process.versions.node, env, kit: KIT, onError: o.report.bind(undefined, 'compiler'), version: '0.1.0' });
+    if (!compiler.ok) throw new Error(compiler.error.message);
+    definitions = definitionsOf(compiler.value);
+  }
+  const opened = openRegistry({ nodeVersion: process.versions.node, env, definitions, now: o.now, newId: randomUUID, onError: o.report.bind(undefined, 'registry'), version: '0.1.0' });
+  if (!opened.ok) throw new Error(opened.error.message);
+  const registry = opened.value;
+  // the Library beside the Registry (docs/library-spec.md §6): Find reads the Registry's catalog
+  const lib = openLibrary({
+    nodeVersion: process.versions.node,
+    env,
+    judge: { judge: `@flowbench/core ${CORE_VERSION}`, check: (k, d) => Promise.resolve(judgeEntity(k, d)) },
+    catalog: registryCatalog((r) => registry.registry.handle(r), o.now),
+    ranker: { ranker: `@flowbench/core ${CORE_VERSION}`, rank: (q, c, n) => Promise.resolve(rankCatalog(q, c, n)) },
+    now: o.now,
+    newId: randomUUID,
+    onError: o.report.bind(undefined, 'library'),
+    version: '0.1.0',
+  });
+  if (!lib.ok) {
+    registry.store.close();
+    throw new Error(lib.error.message);
+  }
+  const library = lib.value;
+  return {
+    registry,
+    library,
+    close() {
+      library.store.close();
+      registry.store.close();
+    },
+  };
+}

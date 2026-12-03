@@ -1,0 +1,181 @@
+/**
+ * The compose smoke test (ADR-0032): the shipped compose.yaml, built from this checkout, runs one
+ * real run end to end through the Gateway, the way a person's tools reach it from this machine.
+ *
+ * 1. A fresh git repository and the mock ACP agent's behaviour file go in a folder that becomes
+ *    FLOWBENCH_REPOS_DIR; the engine and the Assistant run the mock agent (no model, no cost).
+ * 2. `docker compose up --build --wait`: every service healthy.
+ * 3. Through the published Gateway: sign in with the web token the Gateway issued, create the mini
+ *    project (the Compiler compiles it inside the Gateway), start v1 on the repository, follow
+ *    the events (answering the gate) until the run ends; it must end in success.
+ * 4. The web app's door answers as the person (web container → Gateway container).
+ * 5. Down and up again, keeping the volumes: the run, its events and the project are all still
+ *    there (each service's data lives in its own volume).
+ * 6. Down, removing the volumes.
+ *
+ * Run: npx tsx tests/docker/smoke.ts (Docker with compose v2). FB_SMOKE_KEEP=1 leaves it up.
+ * Each wait is bounded (compose's --wait, the run's limit); nothing sleeps for a guessed time.
+ */
+import { execFileSync } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ok, type EngineEvent } from '@flowbench/contracts';
+import { GatewayClient } from '@flowbench/gateway-client';
+import { openOf } from '@flowbench/testkit';
+
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
+const PROJECT = `fbsmoke${String(process.pid)}`;
+const GATEWAY_PORT = process.env['FB_SMOKE_GATEWAY_PORT'] ?? '17430';
+const WEB_PORT = process.env['FB_SMOKE_WEB_PORT'] ?? '15180';
+/** The longest a run may take here; past it the test fails, naming where the run was. */
+const RUN_LIMIT_MS = 180_000;
+
+function step(what: string): void {
+  process.stdout.write(`\n── ${what}\n`);
+}
+function check(ok: boolean, what: string): void {
+  if (!ok) throw new Error(`Smoke test failed: ${what}`);
+  process.stdout.write(`   ✓ ${what}\n`);
+}
+
+// 1. the repository the run works in, and the mock agent's script, in the repos folder
+const reposDir = mkdtempSync(join(tmpdir(), 'fb-smoke-'));
+const repo = join(reposDir, 'notes');
+mkdirSync(repo);
+const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=smoke', '-c', 'user.email=smoke@flowbench.invalid', ...args], { cwd: repo, encoding: 'utf8' }).trim();
+git('init', '-q', '-b', 'main');
+writeFileSync(join(repo, 'README.md'), '# Notes\n');
+git('add', '.');
+git('commit', '-qm', 'first');
+const base = git('rev-parse', 'HEAD');
+mkdirSync(join(reposDir, '.mock'));
+writeFileSync(join(reposDir, '.mock', 'script.json'), JSON.stringify({ default: [{ say: 'Wrote the note.', write: 'outputs', usage: { inputTokens: 1200, outputTokens: 300 } }] }));
+// the containers run as uid 1000; the host's user may be another (a CI runner is 1001)
+execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
+chmodSync(reposDir, 0o777);
+
+const agent = JSON.stringify({ command: 'node', args: ['/app/packages/testkit/src/acp/mock-agent.mjs'], env: { FB_MOCK_SCRIPT: '/repos/.mock/script.json' } });
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  COMPOSE_PROJECT_NAME: PROJECT,
+  FLOWBENCH_REPOS_DIR: reposDir,
+  FLOWBENCH_ENGINE_REPOS: JSON.stringify({ notes: '/repos/notes' }),
+  FLOWBENCH_ENGINE_AGENT: agent,
+  FLOWBENCH_ASSISTANT_AGENT: agent,
+  FLOWBENCH_GATEWAY_PUBLISH: GATEWAY_PORT,
+  FLOWBENCH_WEB_PUBLISH: WEB_PORT,
+  FLOWBENCH_PERSON: 'smoke',
+};
+const compose = (...args: string[]): string => execFileSync('docker', ['compose', '-f', join(ROOT, 'compose.yaml'), ...args], { cwd: ROOT, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 });
+
+/** How long the published port may take to reach the Gateway after compose says it is healthy. */
+const PUBLISH_LIMIT_MS = 60_000;
+
+/**
+ * The Gateway's /readyz through the published port. Compose's --wait proves the container healthy
+ * from inside; the host's port forward can lag behind it, so this waits for it, bounded.
+ */
+async function reachable(url: string): Promise<void> {
+  const until = Date.now() + PUBLISH_LIMIT_MS;
+  for (;;) {
+    try {
+      const r = await fetch(`${url}/readyz`, { signal: AbortSignal.timeout(5000) });
+      if (r.ok) return;
+    } catch {
+      /* not forwarded yet */
+    }
+    if (Date.now() > until) throw new Error(`The Gateway did not answer on ${url} within ${String(PUBLISH_LIMIT_MS / 1000)} s of being healthy.`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+async function signedIn(): Promise<GatewayClient> {
+  const url = `http://127.0.0.1:${GATEWAY_PORT}`;
+  await reachable(url);
+  const token = compose('exec', '-T', 'gateway', 'cat', '/data/web-token/web.token').trim();
+  const s = await new GatewayClient({ url, client: 'cli' }).signIn(token);
+  if (!s.ok) throw new Error(`Sign-in refused: ${s.error.message}`);
+  const session = s.value.session;
+  return new GatewayClient({ url, client: 'cli', session: () => session });
+}
+
+async function allEvents(c: GatewayClient, runId: string): Promise<EngineEvent[]> {
+  const out: EngineEvent[] = [];
+  for (;;) {
+    const page = await c.events(runId, out.length, 1000);
+    if (!page.ok) throw new Error(`Events refused: ${page.error.message}`);
+    out.push(...page.value.events);
+    if (page.value.events.length === 0 || out.length >= page.value.last) return out;
+  }
+}
+
+async function main(): Promise<void> {
+  try {
+    step('2. docker compose up --build --wait');
+    compose('up', '-d', '--build', '--wait', '--wait-timeout', '300');
+    check(true, 'every service is healthy');
+
+    step('3. one run end to end through the Gateway');
+    const c = await signedIn();
+    const me = await c.me();
+    check(me.ok && me.value.person === 'smoke', 'the Gateway knows the person its web token names');
+    const doc: unknown = JSON.parse(readFileSync(join(ROOT, 'examples/dogfood/mini.workflow.json'), 'utf8'));
+    const made = await c.projectCreate(`create-${PROJECT}`, { project: 'mini', name: 'Mini', doc, note: 'smoke' });
+    check(made.ok, `the Registry makes the project, compiled by the Compiler${made.ok ? '' : `: ${made.error.message}`}`);
+    const started = await c.start(`start-${PROJECT}`, { project: 'mini', version: 1, place: { repo: 'notes', base, branch: 'flowbench/run-smoke' }, inputs: { request: 'A note about containers.' }, params: {} });
+    if (!started.ok) throw new Error(`The run did not start: ${started.error.message}`);
+    const runId = started.value.runId;
+    check(true, `the engine container started run ${runId}`);
+    // the run's stream (SSE through the Gateway), answering each question, until the run ends
+    const answered = new Set<string>();
+    const events: EngineEvent[] = [];
+    const signal = AbortSignal.timeout(RUN_LIMIT_MS);
+    const stream = c.stream(runId, 0, signal);
+    while (openOf(events).ended === undefined) {
+      const next = await stream.next();
+      if (next.done === true) throw new Error(`The run's stream ended before the run did (${next.value.ok ? 'closed' : next.value.error.message}); last events: ${events.slice(-5).map((e) => e.type).join(', ')}`);
+      events.push(next.value);
+      for (const q of openOf(events).items)
+        if (!answered.has(q.item)) {
+          answered.add(q.item);
+          const a = await c.command(runId, `answer-${q.item}`, 'answer', { item: q.item, answer: q.answers.includes('approve') ? 'approve' : (q.answers[0] ?? 'Yes.') });
+          check(a.ok, `answered the ${q.kind} ${q.item}`);
+        }
+    }
+    await stream.return(ok(null));
+    check(openOf(events).ended === 'success', `the run ended in success (${String(events.length)} events)`);
+    check(events.some((e) => e.type === 'EffectDone'), 'the agent turn ran in the engine container (mock ACP agent)');
+
+    step('4. the web app reaches the Gateway as the person');
+    const web = await fetch(`http://127.0.0.1:${WEB_PORT}/__flowbench/gateway/v1/me`, { headers: { 'flowbench-client': 'web' } });
+    check(web.status === 200 && ((await web.json()) as { person?: string }).person === 'smoke', 'the web door answers as the person');
+
+    step('5. down and up again: every service keeps its data in its own volume');
+    compose('down');
+    compose('up', '-d', '--wait', '--wait-timeout', '300');
+    const again = await signedIn();
+    const kept = await allEvents(again, runId);
+    check(kept.length === events.length && openOf(kept).ended === 'success', 'the engine kept the run and its events');
+    const project = await again.projectGet('mini');
+    check(project.ok, 'the Registry kept the project');
+  } catch (e) {
+    process.stderr.write(`\n${e instanceof Error ? e.message : String(e)}\n`);
+    try {
+      process.stderr.write(compose('logs', '--no-color', '--tail', '200'));
+    } catch {
+      /* the logs are a help, not the result */
+    }
+    process.exitCode = 1;
+  } finally {
+    if (process.env['FB_SMOKE_KEEP'] === '1') process.stdout.write(`\nLeft up as compose project ${PROJECT} (FB_SMOKE_KEEP=1); repos in ${reposDir}.\n`);
+    else {
+      step('6. down, removing the volumes');
+      compose('down', '-v');
+    }
+  }
+}
+
+await main();
+if (process.exitCode === undefined) process.stdout.write('\nSmoke test passed.\n');

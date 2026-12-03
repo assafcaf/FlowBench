@@ -1,7 +1,7 @@
 /** What the Registry refuses, and how it says so (docs/failure-modes/registry.md, "Requests"). */
 import { REGISTRY_CONTRACT, REGISTRY_LIMITS } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { Registry, SqliteRegistryStore, type RegistryStore } from '../src/index.js';
+import { KEY_DAYS, Registry, SqliteRegistryStore, keptSince, type RegistryStore } from '../src/index.js';
 import { changed, clock, doc, envelope, goldenDefinitions, ids, rig } from './support.js';
 
 const create = (r: ReturnType<typeof rig>, project = 'mini') => r.must('project.create', { project, name: 'Mini', doc: doc(), note: '' });
@@ -232,6 +232,32 @@ describe('idempotency (G7)', () => {
     const twin = await refused(r.send('version.publish', { project: 'mini', expectedRevision: 3, note: '' }, { key: 'twin' }));
     expect(twin.message).toContain('was used for a different request');
     expect((await r.must('project.get', { project: 'mini' })).name).toBe('First');
+  });
+
+  it('a key is kept 7 days, then forgotten, as the engine keeps its own (REG58, G7, P11)', async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    let t = Date.UTC(2026, 11, 2, 9, 0, 0);
+    const r = rig({ now: () => new Date(t).toISOString() });
+    await create(r);
+    const save = { project: 'mini', expectedRevision: 1, doc: changed(doc(), 'a') };
+    const first = await r.must('draft.save', save, { key: 'k' });
+    const rename = { project: 'mini', expectedRevision: 2, name: 'Late' };
+    // exactly KEY_DAYS later the key still holds: the same request replays, another is refused
+    t += KEY_DAYS * DAY;
+    expect(await r.must('draft.save', save, { key: 'k' })).toEqual(first);
+    expect((await refused(r.send('project.rename', rename, { key: 'k' }))).code).toBe('refused');
+    // a moment later it is forgotten: the key names a new request, done once
+    t += 1;
+    expect((await r.must('project.rename', rename, { key: 'k' })).name).toBe('Late');
+    expect((await r.must('project.get', { project: 'mini' })).revision).toBe(3);
+    const kept = await r.store.recall('k', '1970-01-01T00:00:00.000Z');
+    expect(kept?.answer).toMatchObject({ name: 'Late' });
+  });
+
+  it('the age is worked out from the clock it is given, and a clock that is not ISO 8601 is a fault (REG59, G7)', () => {
+    expect(KEY_DAYS).toBe(7);
+    expect(keptSince('2026-12-09T09:00:00.000Z')).toBe('2026-12-02T09:00:00.000Z');
+    expect(() => keptSince('yesterday')).toThrow('now() gave "yesterday", which is not an ISO 8601 time.');
   });
 });
 

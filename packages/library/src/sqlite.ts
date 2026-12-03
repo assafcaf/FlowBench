@@ -21,7 +21,7 @@ import { z } from 'zod';
 import type { EntityRow, LibraryStore, Recalled, VersionHead, VersionRow, Write, WriteOutcome } from './store.js';
 
 /** The schema this code writes; a database of another version is refused, never guessed at (L9). */
-export const SCHEMA_VERSION = '1';
+export const SCHEMA_VERSION = '2';
 
 /** How long a write waits for another process's write lock before it fails (L9). */
 export const BUSY_TIMEOUT_MS = 5_000;
@@ -149,19 +149,23 @@ export class SqliteLibraryStore implements LibraryStore {
         CREATE TABLE IF NOT EXISTS requests (
           key          TEXT PRIMARY KEY,
           request_hash TEXT NOT NULL,
-          answer       TEXT NOT NULL
+          answer       TEXT NOT NULL,
+          at           TEXT NOT NULL
         ) WITHOUT ROWID;
       `);
       const schema = proven(MetaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'schema'`).get(), 'its schema version').v;
       if (schema !== SCHEMA_VERSION) throw new LibraryStoreError(`The Library database ${path} has schema ${schema}; this Library reads schema ${SCHEMA_VERSION}.`);
       const service = proven(MetaRow, this.db.prepare(`SELECT v FROM meta WHERE k = 'service'`).get(), 'the service it belongs to').v;
       if (service !== 'library') throw new LibraryStoreError(`The database ${path} belongs to the ${service} service, not the Library. Each service keeps its own database.`);
+      // After the schema is proven: an older file's tables lack the columns this index names.
+      this.db.exec('CREATE INDEX IF NOT EXISTS requests_at ON requests (at)');
     } catch (e) {
       this.db.close();
       throw e;
     }
 
-    const recall = this.db.prepare('SELECT request_hash, answer FROM requests WHERE key = ?');
+    const recall = this.db.prepare('SELECT request_hash, answer FROM requests WHERE key = ? AND at >= ?');
+    const forget = this.db.prepare('DELETE FROM requests WHERE at < ?');
     const revision = this.db.prepare('SELECT revision FROM entities WHERE kind = ? AND name = ?');
     const count = this.db.prepare('SELECT COUNT(*) AS n FROM entities');
     const lastSeq = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS seq FROM events');
@@ -173,10 +177,11 @@ export class SqliteLibraryStore implements LibraryStore {
     );
     const insertVersion = this.db.prepare(`INSERT INTO versions (${HEAD_COLUMNS}, definition) VALUES (@kind, @name, @version, @hash, @note, @publishedAt, @by, @judge, @definition)`);
     const insertEvent = this.db.prepare('INSERT INTO events (seq, id, body) VALUES (?, ?, ?)');
-    const insertRequest = this.db.prepare('INSERT INTO requests (key, request_hash, answer) VALUES (?, ?, ?)');
+    const insertRequest = this.db.prepare('INSERT INTO requests (key, request_hash, answer, at) VALUES (?, ?, ?, ?)');
 
     const tx = this.db.transaction((change: Write): WriteOutcome => {
-      const kept = recall.get(change.key);
+      forget.run(change.since);
+      const kept = recall.get(change.key, change.since);
       if (kept !== undefined) {
         const r = proven(RecallSql, kept, 'the answer kept for a request key');
         return { kind: 'replay', recalled: { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') } };
@@ -201,15 +206,15 @@ export class SqliteLibraryStore implements LibraryStore {
       }
       const seq = proven(SeqSql, lastSeq.get(), 'the last event seq').seq + 1;
       insertEvent.run(seq, change.event.id, JSON.stringify({ ...change.event, seq }));
-      insertRequest.run(change.key, change.requestHash, JSON.stringify(change.answer));
+      insertRequest.run(change.key, change.requestHash, JSON.stringify(change.answer), change.at);
       return { kind: 'written', seq };
     });
     this.writeAll = (change) => tx.immediate(change);
   }
 
-  recall(key: string): Promise<Recalled | undefined> {
+  recall(key: string, since: string): Promise<Recalled | undefined> {
     return settle(() => {
-      const row = this.db.prepare('SELECT request_hash, answer FROM requests WHERE key = ?').get(key);
+      const row = this.db.prepare('SELECT request_hash, answer FROM requests WHERE key = ? AND at >= ?').get(key, since);
       if (row === undefined) return undefined;
       const r = proven(RecallSql, row, 'the answer kept for a request key');
       return { requestHash: r.request_hash, answer: json(z.unknown(), r.answer, 'a kept answer') };

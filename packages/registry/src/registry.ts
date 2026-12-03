@@ -65,6 +65,17 @@ type Failure = { ok: false; error: ReturnType<typeof fail>['error'] };
 type Body<S extends z.ZodType> = z.infer<S>;
 
 /** Something the Registry relies on did not hold (its own store's rows, a hash): loud and named (R6). */
+/** G7: an idempotency key and its answer are kept this many days, as the engine's (P11); a client retries within minutes. */
+export const KEY_DAYS = 7;
+const KEY_MS = KEY_DAYS * 24 * 60 * 60 * 1000;
+
+/** The oldest answer a command asked at `at` may still replay: `KEY_DAYS` before it. `at` comes from `now()`, which must be ISO 8601. */
+export function keptSince(at: string): string {
+  const ms = Date.parse(at);
+  if (!Number.isFinite(ms)) throw new RegistryFault(`now() gave "${at}", which is not an ISO 8601 time.`);
+  return new Date(ms - KEY_MS).toISOString();
+}
+
 export class RegistryFault extends Error {
   constructor(message: string) {
     super(message);
@@ -165,7 +176,7 @@ export class Registry {
     const request = canonicalOf(body.data, '', REQUEST_BOUNDS);
     if (!request.ok) return fail('invalid', `${type}: ${request.where} ${request.problem}.`);
     const act: Act = { type, key: r.idempotencyKey, requestHash: hashText(`${type}\n${request.value.hash}`), by: r.by.person ?? r.by.client, at: this.o.now() };
-    const kept = await this.o.store.recall(act.key);
+    const kept = await this.o.store.recall(act.key, keptSince(act.at));
     if (kept !== undefined) return this.replayed(act, kept.requestHash, kept.answer);
     return then(act, body.data);
   }
@@ -398,8 +409,8 @@ export class Registry {
     return { id: this.o.newId(), v: 1, at: act.at, stream: REGISTRY_STREAM };
   }
 
-  private async write(act: Act, answer: unknown, change: Omit<Write, 'key' | 'requestHash' | 'answer'>): Promise<Result<unknown>> {
-    const out = await this.o.store.write({ ...change, key: act.key, requestHash: act.requestHash, answer });
+  private async write(act: Act, answer: unknown, change: Omit<Write, 'key' | 'requestHash' | 'answer' | 'at' | 'since'>): Promise<Result<unknown>> {
+    const out = await this.o.store.write({ ...change, key: act.key, requestHash: act.requestHash, answer, at: act.at, since: keptSince(act.at) });
     switch (out.kind) {
       case 'written':
         return ok(answer);

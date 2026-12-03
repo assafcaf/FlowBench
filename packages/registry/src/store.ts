@@ -69,6 +69,10 @@ export interface Write {
   requestHash: string;
   /** What the command answers; kept under `key`, so the same request again gets the same answer. */
   answer: unknown;
+  /** When the command was asked (ISO 8601, UTC): the time its key and answer are kept from. */
+  at: string;
+  /** Keys answered before this time are forgotten in the same transaction, and never replayed (G7). */
+  since: string;
   /** The revision the change was worked out from, or 'new' when the project must not exist yet. */
   expected: number | 'new';
   /** The project as it is after the change. */
@@ -90,7 +94,8 @@ export type WriteOutcome =
   | { kind: 'stale'; revision: number };
 
 export interface RegistryStore {
-  recall(key: string): Promise<Recalled | undefined>;
+  /** The answer kept under `key`, when it was given at or after `since` (ISO 8601, UTC); an older one is forgotten (G7). */
+  recall(key: string, since: string): Promise<Recalled | undefined>;
   /** A project, live or retired. */
   project(project: string): Promise<ProjectRow | undefined>;
   /** Live projects in id order, after `after`, at most `limit`. */

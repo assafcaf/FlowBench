@@ -259,12 +259,15 @@ export class Workspace {
   linkWorktrees(signal?: AbortSignal): Promise<void> {
     return this.one(async () => {
       const list = await gitOk(this.git, this.place.checkout, ['worktree', 'list', '--porcelain'], `Could not list the worktrees of ${this.place.checkout}`);
-      const real = (p: string) => unlessAbsent(() => realpathSync(p));
+      // git names a worktree by its long path (`C:/Users/runneradmin/…`), a temp folder may hold a short one
+      // (`RUNNER~1`): the native realpath resolves both to one name; Windows paths compare without case
+      const real = (p: string) => unlessAbsent(() => realpathSync.native(p));
+      const key = (p: string) => (sep === '\\' ? p.toLowerCase() : p);
       const roots = [this.place.checkout, this.place.worktrees].map(real).filter((p): p is string => p !== undefined);
       for (const line of list.split(/\r?\n/)) {
         if (!line.startsWith('worktree ')) continue;
         const dir = real(line.slice('worktree '.length));
-        if (dir === undefined || !roots.some((r) => dir === r || dir.startsWith(r + sep))) continue;
+        if (dir === undefined || !roots.some((r) => key(dir) === key(r) || key(dir).startsWith(key(r) + sep))) continue;
         this.linkRunFiles(dir, { adopt: true });
       }
     }, signal);

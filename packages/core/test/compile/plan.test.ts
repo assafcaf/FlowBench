@@ -62,30 +62,41 @@ describe('no words of our own (docs/engine.md)', () => {
     }
   });
 
-  it('a setting an agent, its rules or its skills name reaches the step as a value, never as a command', () => {
+  it('a setting an agent, its rules or its skills name stays where the workflow wrote it, for the engine to fill: no words of ours', () => {
     const src = structuredClone(SRC) as { params: Array<Record<string, unknown>>; library: { agents: Array<{ name: string; system: string }>; rules: Array<{ name: string; text: string }>; skills: Array<{ name: string; instructions: string }> } };
     src.params.push({ name: 'tracker_key', description: 'The tracker project', scope: 'target', optional: true });
     must(src.library.agents.find((a) => a.name === 'planner'), 'planner').system += '\n\nPlans are for the {{tracker_key}} project.';
     must(src.library.skills.find((k) => k.name === 'write-plan'), 'write-plan').instructions += '\n\nTasks pass `{{test_command}}`.';
     must(src.library.rules.find((r) => r.name === 'tests-first'), 'tests-first').text += ' Run {{test_command}} first.';
+    const files = new Map<string, string>();
     for (const targets of [['claude'], ['codex'], ['pi']] as const) {
       const r = compile(src, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [...targets] });
       if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
-      const defs = must(r.tree, 'r.tree').files.filter((f) => /^payload\/(claude\/agents|claude\/skills|flowbench\/agents|flowbench\/rules)\//.test(f.path));
+      for (const f of must(r.tree, 'r.tree').files) if (f.target) files.set(f.target, f.content);
+      const defs = must(r.tree, 'r.tree').files.filter((f) => /^payload\/(claude\/agents|claude\/skills|agents\/skills|flowbench\/agents|flowbench\/rules)\//.test(f.path));
       for (const f of defs) expect(f.content, f.path).not.toMatch(PROTOCOL);
     }
+    // the placeholder sits exactly where the author wrote {{name}}, and nothing is added around it
+    expect(files.get('.claude/agents/planner.md')).toContain('Plans are for the {param:tracker_key} project.');
+    expect(files.get('.claude/agents/planner.md')).not.toMatch(/differs per repository|tracker_key`/);
+    expect(files.get('.claude/skills/write-plan/SKILL.md')).toContain('Tasks pass `{param:test_command}`.');
+    expect(files.get('.flowbench/rules/tests-first.md')).toContain('Run {param:test_command} first.');
     const p = planOf(src);
     const c = checkRunPlan(p, p.entries[0]?.workflow ?? '');
     expect(c.ok ? '' : c.error.message).toBe('');
-    const plan = must(p.workflows['ship'], 'ship').steps['plan'] as Extract<PlanStep, { kind: 'agent' }>;
-    expect(plan.brief.text).toContain('Repository settings:\n- tracker_key (empty: not used in this repository): {param:tracker_key}\n- test_command: {param:test_command}');
+    const agents = Object.values(p.workflows).flatMap((w) => Object.values(w.steps)).filter((x): x is Extract<PlanStep, { kind: 'agent' }> => x.kind === 'agent');
+    const plan = must(agents.find((x) => x.agent === 'planner'), 'plan');
+    // the brief is unchanged: the values go into the files, and the brief only declares them
+    const before = must(planOf(SRC).workflows['ship'], 'ship').steps['plan'] as typeof plan;
+    expect(plan.brief.text).toBe(before.brief.text);
     expect(plan.brief.params).toEqual(expect.arrayContaining([{ name: 'tracker_key', optional: true }, { name: 'test_command' }]));
-    expect(plan.brief.text).not.toMatch(PROTOCOL);
-    const build = Object.values(p.workflows).flatMap((w) => Object.values(w.steps)).find((s) => s.kind === 'agent' && s.agent.endsWith('owner')) as Extract<PlanStep, { kind: 'agent' }>;
-    expect(build.brief.text).toContain('- test_command: {param:test_command}');
-    // a step whose definitions name no setting gets no such section
-    const spec = must(p.workflows['ship'], 'ship').steps['spec'] as Extract<PlanStep, { kind: 'agent' }>;
-    expect(spec.brief.text).not.toContain('Repository settings:');
+    expect(plan.fills).toEqual(['.agents/skills/write-plan/SKILL.md', '.claude/agents/planner.md', '.claude/skills/write-plan/SKILL.md', '.flowbench/agents/planner.md']);
+    // every file named is one some target emits
+    for (const f of plan.fills ?? []) expect(files.has(f), f).toBe(true);
+    const owner = must(agents.find((x) => x.agent === 'owner'), 'owner');
+    expect(owner.fills).toEqual(['.claude/agents/owner.md', '.flowbench/agents/owner.md', '.flowbench/rules/tests-first.md']);
+    // a step whose agent names no setting fills nothing
+    expect(must(agents.find((x) => x.agent === 'spec-writer'), 'spec').fills).toBeUndefined();
   });
 
   it('adds no tools of its own: an agent gets the tools its definition gives', () => {

@@ -15,7 +15,7 @@ export function emitRule(m: Model, r: RuleDef): FileEntry {
   const sc = r.check ? m.scripts.get(r.check) : undefined;
   if (sc) w.add(yamlField('check', scriptFile(sc)), o('check'));
   w.add('---', O.compiler('frontmatter'));
-  w.add(m.prose(r.text).text.trim(), o('text'));
+  w.add(m.defText(r.text).text.trim(), o('text'));
   return entryOf(`payload/flowbench/rules/${r.name}.md`, w);
 }
 

@@ -13,19 +13,23 @@ A setting named in a step's task already worked differently: the brief keeps it 
 
 ## Decision
 
-1. **The compiler writes no command into an agent's definition.** A target param in an agent's system text, a rule or a skill stays its name (`` `test_command` ``) in that file.
-2. **The brief carries the value.** An agent step whose agent, the agent's rules or the skills of the agent or the step name settings gets a `Repository settings:` section in its brief, one line per setting, `- name: {param:name}` (an optional one says it may be empty), and declares them in `brief.params`. The engine fills them in as it does in the task, and halts the step before a required one is missing.
-3. **A run starts with every setting the workflow uses, as config.env holds it**, plus those the person just gave. A continued run keeps its old values under the current ones.
-4. **Warning F26**: text an agent reads (its system text, rules, skills, a step's task and done-when) that tells it to run `fb.sh`. Scripts still read settings with `bash .flowbench/bin/fb.sh config <name>` (ADR-0035's run kit), so nothing changes for them.
+Pure substitution: the engine puts a value only where the workflow's own text names the setting, and adds nothing around it.
+
+1. **The compiler writes no command and no line of its own into an agent's files.** A target param the author wrote as `{{name}}` in an agent's system text, a rule or a skill becomes `{param:name}` at that very place, and nothing else changes.
+2. **The plan names those files.** An agent step's plan carries `fills`: the dressed paths, for every target, of the files its agent reads that name a setting (its definition, the rules on its agent, the skills of its agent and of the step). Its `brief.params` declares those settings, so a missing required one halts the step before its turn. The brief's text is unchanged: no setting is added to the first message.
+3. **The worker fills them where the agent works, before each turn.** The turn effect carries `fill: {files, params}` (plain values only: a secret never goes to disk and stays a placeholder). The worker replaces each `{param:name}` with its value in those files in the run checkout or the worktree, and marks them skip-worktree, so no commit of the run takes them and the run's branch keeps the harness as dressed. A file a target did not emit is skipped.
+4. **A run starts with every setting the workflow uses, as config.env holds it**, plus those the person just gave. A continued run keeps its old values under the current ones.
+5. **Warning F26**: text an agent reads (its system text, rules, skills, a step's task and done-when) that tells it to run `fb.sh`. The platform cannot substitute a command the author wrote, so it says so; the author rewrites it (a setting as `{{name}}`, a run file by the path the workflow gives it). Scripts still read settings with `bash .flowbench/bin/fb.sh config <name>` (ADR-0035's run kit), unchanged.
 
 ## Consequences
 
 - An agent never needs Bash, a file of the harness or the run kit to know a setting's value.
-- Agent and skill files are the same for every repository; only the brief differs, and the run's log records the values the engine filled in.
+- The harness as dressed is the same for every repository; the values exist only in the run's own checkout and worktrees, and the run's log records them (RunStarted params).
 - A workflow already published with `fb.sh` in agent text shows F26 until its author rewrites the text as `{{name}}`. The platform does not rewrite it: the workflow is the author's.
 
 ## Alternatives considered
 
 - **Give every agent that names a setting the Bash tool and the fb.sh allow rule**: adds tools the definition did not give, and keeps the platform's command in the prompt.
+- **List the values in the brief under a heading of ours**: words of the platform's own in the first message (ADR-0016, ADR-0038).
 - **Fill values into the agent files at dress time**: the files would differ per repository and change when config.env changes, so every edit to a setting would need a re-dress and a commit.
 - **Tell agents to read `.flowbench/config.env`**: still a platform path in the prompt, and still needs a tool the agent may not have.

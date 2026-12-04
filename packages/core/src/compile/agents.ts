@@ -68,8 +68,8 @@ export function emitRole(m: Model, a: AgentDef): FileEntry {
 }
 
 function roleBody(m: Model, a: AgentDef, w: LineWriter): void {
-  // a repository setting stays its name here; each step's brief gives its value (briefOf)
-  w.add(m.prose(a.system).text.trim(), ENTITY(a, 'system'));
+  // a repository setting stays `{param:<name>}` where the workflow named it; the engine fills it in (ADR-0040)
+  w.add(m.defText(a.system).text.trim(), ENTITY(a, 'system'));
 
   const rules = m.rulesForAgent(a.name);
   if (rules.length) {
@@ -77,7 +77,7 @@ function roleBody(m: Model, a: AgentDef, w: LineWriter): void {
     w.add('## Rules', O.compiler('rules'));
     w.blank(O.compiler('rules'));
     for (const r of rules) {
-      w.add(`- ${oneLine(m.prose(r.text).text)} (rule ${r.name})`, O.ent('rule', r.name, 'text'));
+      w.add(`- ${oneLine(m.defText(r.text).text)} (rule ${r.name})`, O.ent('rule', r.name, 'text'));
     }
   }
 

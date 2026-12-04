@@ -230,6 +230,29 @@ export class Workspace {
     this.linkRunFiles(this.place.checkout);
   }
 
+  /**
+   * Put a run's repository settings into the harness files an agent reads (ADR-0040), in `cwd`
+   * (the run checkout or a worktree): each `{param:<name>}` the values name becomes its value,
+   * exactly where the workflow wrote it, and nothing else changes. A file that is not there is
+   * skipped. The filled files are marked skip-worktree, so no commit of the run takes them: the
+   * run's branch keeps the harness as dressed. One git move at a time, like the others.
+   */
+  fill(cwd: string, files: readonly string[], params: Readonly<Record<string, string>>, signal?: AbortSignal): Promise<void> {
+    return this.one(async () => {
+      for (const f of files) {
+        const abs = this.where(f, cwd);
+        const had = unlessAbsent(() => readFileSync(abs, 'utf8'));
+        if (had === undefined) continue;
+        const text = had.replace(/\{param:([A-Za-z0-9_-]+)\}/g, (whole, name: string) => (Object.hasOwn(params, name) ? (params[name] ?? '') : whole));
+        if (text === had) continue;
+        const rel = relative(cwd, abs).split(sep).join('/');
+        const tracked = (await gitOk(this.git, cwd, ['ls-files', '--', rel], `Could not read whether ${rel} is in git in ${cwd}`)).trim() !== '';
+        writeIfChanged(abs, text);
+        if (tracked) await gitOk(this.git, cwd, ['update-index', '--skip-worktree', '--', rel], `Could not keep ${rel} out of the run's commits in ${cwd}`);
+      }
+    }, signal);
+  }
+
   /** The variables every script and agent of the run gets (ADR-0035): where its run checkout is, and which run it is. */
   get kitEnv(): Record<string, string> {
     return { FLOWBENCH_ROOT: forBash(this.place.checkout), FLOWBENCH_RUN: this.place.runId };

@@ -19,7 +19,7 @@ export function emitSkill(m: Model, k: SkillDef, root = 'payload/claude/skills')
   if (k.allowedTools?.length) w.add(yamlField('allowed-tools', k.allowedTools.join(', ')), o('allowedTools'));
   if (k.context === 'fork') w.add(yamlField('context', 'fork'), o('context'));
   w.add('---', c);
-  w.add(m.prose(k.instructions).text.trim(), o('instructions'));
+  w.add(m.defText(k.instructions).text.trim(), o('instructions'));
   const dir = `${root}/${m.ns}${k.name}`;
   const out = [entryOf(`${dir}/SKILL.md`, w)];
   for (const f of k.files ?? []) out.push(entryOf(`${dir}/${f.path}`, new LineWriter().add(f.content, o('files')), f.executable ?? false));

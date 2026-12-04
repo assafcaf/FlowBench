@@ -175,7 +175,10 @@ async function handle(o: ApiOptions, want: Buffer, req: IncomingMessage, res: Se
         if (!e.ok) throw new Error(`Run ${run.value}: stored line ${String(i + 1)} after seq ${String(q.value.after)} is not a valid event: ${e.error.message}`);
         return e.value;
       });
-      return send(res, 200, { runId: run.value, events, last: events.at(-1)?.seq ?? q.value.after });
+      // `last` is the log's last seq (as the Assistant's pages give theirs), so a reader knows whether
+      // more pages follow; read after the page, it is never below the page's own last event
+      const head = (await o.host.lookup([run.value]))[0]?.seq ?? 0;
+      return send(res, 200, { runId: run.value, events, last: Math.max(head, events.at(-1)?.seq ?? q.value.after) });
     }
     // ES10: the stream, served only by the engine that holds the run
     const from = check(StreamFrom, header(req, 'last-event-id') ?? url.searchParams.get('after') ?? '0');

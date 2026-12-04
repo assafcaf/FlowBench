@@ -58,6 +58,13 @@ export const backoff = (n: number): Promise<void> => new Promise<void>((r) => se
 
 const FINISHED = new Set(['done', 'failed', 'abandoned']);
 
+/**
+ * Whether another page follows one that brought the reader to `seq`: the log's last seq is past it,
+ * or the page came full (an engine before engine-api/1.4 named only the page's own last event as
+ * `last`, which read as "nothing more" after the first page of a long run).
+ */
+export const more = (page: { events: readonly unknown[]; last: number }, seq: number): boolean => page.events.length > 0 && (seq < page.last || page.events.length >= EVENT_PAGE);
+
 /** The run's log holds events after `seq` (the list's summary names its last); unknown: assume so. */
 const behind = (m: MyRun, seq: number): boolean => m.engine === null || m.engine.seq > seq;
 
@@ -101,7 +108,7 @@ export class RunsSource {
         for (;;) {
           const page = unwrap(await this.gw.events(h.mine.runId, h.fold.seq, EVENT_PAGE));
           for (const e of page.events) this.fold(h, e);
-          if (page.events.length === 0 || h.fold.seq >= page.last) return;
+          if (!more(page, h.fold.seq)) return;
         }
       } finally {
         h.busy = undefined;
@@ -116,7 +123,7 @@ export class RunsSource {
     for (;;) {
       const page = unwrap(await this.gw.importedEvents(runId, old.lines.length, EVENT_PAGE));
       old.lines.push(...page.events);
-      if (page.events.length === 0 || old.lines.length >= page.last) break;
+      if (!more(page, old.lines.length)) break;
     }
     old.page = importedView(old.lines);
   }
@@ -191,7 +198,7 @@ export class RunsSource {
     for (;;) {
       const page = unwrap(await this.gw.events(runId, f.seq, EVENT_PAGE));
       for (const e of page.events) f.apply(e);
-      if (page.events.length === 0 || f.seq >= page.last) return f.review();
+      if (!more(page, f.seq)) return f.review();
     }
   }
 
@@ -208,6 +215,11 @@ export class RunsSource {
     const h = this.held.get(runId) ?? (await this.find(runId));
     // an imported run never changes: there is nothing to follow
     if (h.old) return;
+    // nor does a finished one, once caught up (its engine no longer holds it, so a stream would only be refused)
+    if (h.fold.seq > 0 && FINISHED.has(h.fold.summary().state)) {
+      await this.catchUp(h);
+      return;
+    }
     const it = this.gw.stream(runId, h.fold.seq, signal, onLink, this.wait);
     for (;;) {
       const next = await it.next();

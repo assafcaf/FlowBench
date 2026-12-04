@@ -37,7 +37,7 @@ mcp ─┘   sign-in, Registry   │   ▲ SSE        │ leases          │ tu
 | `FLOWBENCH_ENGINE_BASH` / `_PYTHON` | The shell and Python scripts run with. On Windows the shell must be named (Git Bash, P13). | `bash` / found on `PATH` |
 | `FLOWBENCH_ENGINE_INSTANCE` | This process's name in leases. | host name + pid + a random suffix |
 
-## 3. The HTTP API (`engine-api/1.3`, `packages/contracts/src/engine-api.ts`)
+## 3. The HTTP API (`engine-api/1.4`, `packages/contracts/src/engine-api.ts`)
 
 Every request except the probes carries `Authorization: Bearer <service token>` and `FlowBench-Contract: engine-api/1.<n>`. A wrong token is 401 with no detail; a contract of another major is 400 `incompatible`, naming what the engine speaks (`welcome`). Bodies are JSON, at most 1 MiB (P4); larger is 413.
 
@@ -48,7 +48,7 @@ Every request except the probes carries `Authorization: Bearer <service token>` 
 | `GET /v1/agent` | `EngineAgent` (1.2): `{target}`, the compile target whose harness files the engine's agent reads (`FLOWBENCH_ENGINE_AGENT`'s `target`, else `claude`) (ES28) |
 | `GET /v1/runs?after=&limit=` | `RunPage`: runs by id, each with its status (`running`, `halted` (1.3: a step halted and waits on Retry or Abandon), `stopped`, `ended`, `faulted`), seq, project, workflow |
 | `POST /v1/runs/lookup` | `RunLookup` (`{runs}`, 1 to 1000 ids) → `RunLookupAnswer`: the summaries of those that have a log, by id (the Gateway's view of a person's runs) |
-| `GET /v1/runs/<id>/events?after=&limit=` | `EventPage`: events after `after`, at most `limit` (≤ 1000) |
+| `GET /v1/runs/<id>/events?after=&limit=` | `EventPage`: events after `after`, at most `limit` (≤ 1000); `last` = the log's last seq (1.4), so a reader reads on while it holds less |
 | `DELETE /v1/runs/<id>?branches=` | `RunDeleted` (1.1): delete an ended run (ES26) |
 | `POST /v1/runs/import` | `EngineImport {by, part}` → `ImportAnswer` (1.1): one part of an imported run, `import/0` (ES27) |
 | `GET /v1/runs/<id>/files?path=&after=` | `RunFilesAnswer` (1.1): a folder's entries in path order, a page at a time, or a file's text, whole (ES25) |
@@ -125,7 +125,7 @@ Every request but the probes names `flowbench-contract: gateway/1.3` (or an olde
 | GW5 | **Starting a run** names the project, version, place, bindings, inputs, params and secret names, and may name the workflow to start: one the plan can start on its own (a root workflow), the version's root when it names none; a nested workflow or one the plan lacks is `invalid`, naming those it can start. The Gateway asks the Registry for `version.plan`; a refusal there is the answer, and nothing reaches the engine. The plan, its hash, its harness and its root come from the Registry, never from the client. The Gateway names the run (`run-<uuid>`), records its owner, and sends `start` to the engine. | `runs.test.ts` › "start asks the Registry…", "starts the workflow it names…", "a version the Registry refuses…", "a start the engine refuses…" |
 | GW6 | Idempotency keys are required on every command and start, and scoped by person (`<person>:<key>`), so two people's keys never meet. The same key and start answer the same run (two at once too); the same key with another start is `conflict`. | `runs.test.ts` › "keys are scoped by person…" |
 | GW7 | The run stream is passed through from the engine from the client's `Last-Event-ID`, for the run's owner, at the client's pace; shutdown ends every stream it passes. | `stream.test.ts` |
-| GW8 | Every engine answer is proven against `engine-api/1.3` before it is used; one that breaks it, an engine that does not answer, or one that refuses the Gateway's service token is `unavailable`, naming the engine, never the person's fault. | `http.test.ts` › "names an engine that answers outside engine-api…" |
+| GW8 | Every engine answer is proven against `engine-api/1.4` before it is used; one that breaks it, an engine that does not answer, or one that refuses the Gateway's service token is `unavailable`, naming the engine, never the person's fault. | `http.test.ts` › "names an engine that answers outside engine-api…" |
 | GW9 | **The Registry door.** A person reaches the Registry as themselves: the Gateway builds the envelope (id, time, `by` from the session, the person's own key for a command, as GW6), so a client names only the type, its revision and the body. A command needs a key; a query's key is left out. Every answer is proven by `registry/1.1` before it is passed on; one outside it is `unavailable`. Any signed-in person may use every project (GA11). | `registry.test.ts` |
 | GW10 | A run's own files (ES25) are served to its owner only, as the engine answers them, proven by `engine-api/1.1`; another's run answers as one that does not exist. | `runs.test.ts` › "serves a run's own files…" |
 | GW11 | A person deletes only their own run (ES26), and only `DELETE` with no key: deleting is the same however often it is asked. Once the engine has removed it, the Gateway keeps only that it was deleted: the run leaves the person's list and answers as one they do not have, and the key that started it is `conflict`, never a new start of the same run. | `runs.test.ts` › "deletes an ended run…", `store.test.ts` |

@@ -1,6 +1,8 @@
 /// <reference types="vitest/config" />
 import { defineConfig, type Plugin, type ViteDevServer } from 'vite';
 import react from '@vitejs/plugin-react';
+import { fileURLToPath } from 'node:url';
+import { watchDirs } from './vite-watch';
 import type { EngineReader, LaunchGrants } from '@flowbench/studio';
 
 /**
@@ -98,7 +100,8 @@ function gatewayDoor(): Plugin {
 // The web app runs @flowbench/core in the browser. Workspace packages export their TS sources,
 // so Vite compiles them with the app; `.js` specifiers in core resolve to the `.ts` files.
 export default defineConfig({
-  plugins: [react(), gatewayDoor(), claudePanel()],
+  // the workspace packages the app compiles from source: watched by folder (vite-watch.ts)
+  plugins: [react(), gatewayDoor(), claudePanel(), watchDirs([fileURLToPath(new URL('../../packages', import.meta.url))])],
   base: './',
   // several dev servers on one machine (the UI tests start one per stack) each keep their own dependency cache
   ...(process.env.FLOWBENCH_VITE_CACHE_DIR ? { cacheDir: process.env.FLOWBENCH_VITE_CACHE_DIR } : {}),

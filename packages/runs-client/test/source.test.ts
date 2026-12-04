@@ -133,12 +133,35 @@ describe('runs from the Gateway (source.ts)', () => {
     await s.list();
     await s.list();
     expect(f.pages).toEqual([0]);
+    // a finished run is not followed: its engine no longer holds it, and nothing more will come
+    let streamed = 0;
     f.gw.stream = async function* (): AsyncGenerator<EngineEvent, Result<null>> {
+      streamed++;
       yield* [];
       return Promise.resolve(fail('not_found', 'No such run.'));
     };
-    await expect(s.follow('run-1', new AbortController().signal, () => undefined, () => undefined)).rejects.toThrow('No such run.');
+    await s.follow('run-1', new AbortController().signal, () => undefined, () => undefined);
+    expect(streamed).toBe(0);
+    const live = fakeGateway({ 'run-2': { mine: {}, events: log } });
+    live.gw.stream = f.gw.stream;
+    await expect(new RunsSource(live.gw).follow('run-2', new AbortController().signal, () => undefined, () => undefined)).rejects.toThrow('No such run.');
     expect(s.foldOf('run-9')).toBeUndefined();
+  });
+
+  it('a long run opens whole the first time, even from an engine whose last named only its page', async () => {
+    const bodies: EngineEventBody[] = [log[0]!, { type: 'InstanceReady', inst: 'main:design', attempt: 1 }];
+    for (let i = 0; i < 1100; i++) bodies.push(i % 2 ? { type: 'Resumed' } : { type: 'Stopped' });
+    bodies.push({ type: 'RunEnded', result: 'success', notice: 'Done.' });
+    const all = logOf(bodies.map((b) => ('seq' in b ? (({ seq: _s, at: _a, ...x }) => x)(b as EngineEvent) : b)) as EngineEventBody[]);
+    const f = fakeGateway({ 'run-1': { mine: {}, events: all } }, 1000);
+    // engine-api/1.3: `last` was the page's own last event
+    f.gw.events = (id, after) => {
+      const page = all.filter((e) => e.seq > (after ?? 0)).slice(0, 1000);
+      return Promise.resolve(ok({ events: page, last: page.at(-1)?.seq ?? after ?? 0 }));
+    };
+    const { run } = await new RunsSource(f.gw).get('run-1');
+    expect(run.state).toBe('done');
+    expect(run.endedAt).toBe(all.at(-1)?.at);
   });
 
   it('follows new events as they come, and a run that is not held is found first', async () => {

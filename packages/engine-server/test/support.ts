@@ -4,7 +4,7 @@
  * outputs, and an engine started on a free port with all of it.
  */
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ENGINE_API_CONTRACT, type CommandRequest, type EngineCommandType, type PlanAgent, type PlanStep, type Probe, type RunPlanContract, type StartRunInput } from '@flowbench/contracts';
@@ -18,8 +18,9 @@ export const sh = (cwd: string, ...args: string[]): string => execFileSync('git'
 export const TOKEN = 'a-service-token-of-thirty-two-chars-or-more';
 
 /** A clone with one commit on main; its base. */
-export function clone(): { dir: string; base: string } {
-  const dir = tmp('fb-clone-');
+export function clone(at?: string): { dir: string; base: string } {
+  const dir = at ?? tmp('fb-clone-');
+  mkdirSync(dir, { recursive: true });
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, 'config', 'user.email', 't@t');
   sh(dir, 'config', 'user.name', 't');
@@ -125,6 +126,7 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
     tokenFile: join(dataDir, 'token'),
     secretsDir: join(dataDir, 'secrets'),
     repos,
+    reposRoot: undefined,
     leaseMs: 30_000,
     turnDeadlineMs: 60_000,
     effectDeadlineMs: 60_000,

@@ -1,5 +1,5 @@
 /**
- * The Gateway's API, `gateway/1.3` (docs/engine-service-spec.md §6, ADR-0024): how a person's
+ * The Gateway's API, `gateway/1.4` (docs/engine-service-spec.md §6, ADR-0024): how a person's
  * client (the web app, the CLI, MCP) reaches FlowBench. A person signs in with an access token
  * issued to them and gets a session; every request after that carries the session. The Gateway
  * fills who acts, keeps each person to their own runs, starts a run from a published version,
@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { Binding, EngineCommands, RunPlace, StartRun } from './engine.js';
 import { RunId, RunSummary, type EngineCommandType } from './engine-api.js';
 
-export const GATEWAY_CONTRACT = 'gateway/1.3';
+export const GATEWAY_CONTRACT = 'gateway/1.4';
 export const GATEWAY_SERVICE = 'gateway';
 
 /** The header a request names its idempotency key in (every POST but sign-in, GW6). */
@@ -24,13 +24,15 @@ export const CLIENT_HEADER = 'flowbench-client';
  * The Run dialog's repository work (gateway/1.2, ADR-0033, GW14): a signed-in person's
  * `<LAUNCH_PREFIX><route>` is passed to the launcher (the server that lists, dresses and preflights
  * repositories) as `/runs<route>`, with a launch grant for that one request in `LAUNCH_GRANT_HEADER`.
- * Only these routes pass; adding a new folder on a machine stays with that machine's own page.
+ * Only these routes pass; adding a folder from elsewhere on a machine stays with that machine's own
+ * page. gateway/1.4 (ADR-0044, GW16): a new repository, or a clone of an https address, made in the
+ * launcher's repositories folder.
  */
 export const LAUNCH_PREFIX = '/v1/launch';
 export const LAUNCH_GRANT_HEADER = 'flowbench-launch-grant';
 export const LAUNCH_ROUTES: Readonly<Record<'GET' | 'POST', readonly string[]>> = {
   GET: ['/folders', '/stream'],
-  POST: ['/folders/fix', '/folders/remove', '/launch/plan', '/launch'],
+  POST: ['/folders/fix', '/folders/remove', '/folders/create', '/folders/clone', '/folders/clone/dismiss', '/launch/plan', '/launch'],
 };
 
 /** Bounds of the API (rule R5). Each is an assumption in docs/assumptions.md (GA rows). */

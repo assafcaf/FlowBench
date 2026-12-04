@@ -73,6 +73,9 @@
 .fb-launch .x-add { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); margin: calc(-1 * var(--sp-2)) 0 0 calc(-1 * var(--sp-2)); }
 .fb-launch .x-add .fb-btn { gap: var(--sp-1); }
 .fb-launch .x-add .x-err, .fb-launch .x-add .x-quiet { margin: 0 0 0 var(--sp-1); font: var(--text-caption); }
+.fb-launch .x-clones { list-style: none; display: flex; flex-direction: column; gap: var(--sp-1); margin: 0; padding: 0; font: var(--text-caption); }
+.fb-launch .x-clones li { display: flex; align-items: center; gap: var(--sp-1); margin: 0; }
+.fb-launch .x-clones li span { flex: 1; min-width: 0; }
 .fb-launch .x-new { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-3); background: var(--bg-sunken); border-radius: var(--r-md); }
 .fb-launch .x-newname { display: flex; flex-direction: column; gap: var(--sp-1); }
 .fb-launch .x-where { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; color: var(--fg-2); font: var(--text-caption); }

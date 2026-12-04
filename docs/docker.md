@@ -34,7 +34,7 @@ volumes: engine · assistant · gateway · registry · library · web · keys ·
 1. Docker Desktop (Windows, macOS) or Docker Engine with compose v2 (Linux).
 2. `cp .env.example .env`, then set:
    - `FLOWBENCH_REPOS_DIR`: the folder holding your repositories (Windows: `D:/programing/FlowBench/repos`).
-   - `FLOWBENCH_ENGINE_REPOS`: each repository by name at `/repos/<folder>`, for example `{"mini-repo":"/repos/mini-repo"}`.
+   - Optional, `FLOWBENCH_ENGINE_REPOS`: a repository under another name than its folder's, at `/repos/<folder>`, for example `{"org/app":"/repos/app"}`. Every git repository in the folder is already one by its folder's name (ADR-0044).
    - `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) or `ANTHROPIC_API_KEY`.
 3. `npm run docker:up` (`docker compose up -d --build --wait`, then the old images are removed:
    see "Old images"), then open http://127.0.0.1:5180.
@@ -49,10 +49,21 @@ The page asks the Gateway, and the Gateway passes each Run dialog request (the l
 repositories, a row's fix, the plan, the launch and its progress) to the web container's studio
 server at `http://web:5173/__flowbench/claude`, with a grant for that one request signed with
 `launcher.key` (ADR-0033). The studio answers nothing else from off its own loopback, so the
-compose network cannot drive it. The list shows the repositories in `FLOWBENCH_ENGINE_REPOS`; add
-one by cloning it into `FLOWBENCH_REPOS_DIR`, naming it there, and `docker compose up -d` again.
-"Add repo" is not offered in containers: it opens a folder picker on the machine the server runs on.
-The dialog says so itself (`FLOWBENCH_ADD_REPO_HOW`, set by the web container).
+compose network cannot drive it.
+
+The list shows every folder in `FLOWBENCH_REPOS_DIR` (mounted at `/repos`, `FLOWBENCH_REPOS_ROOT`
+in the web container and `FLOWBENCH_ENGINE_REPOS_ROOT` in the engine), read each time the dialog
+opens, plus any in `FLOWBENCH_ENGINE_REPOS` (ADR-0044). No restart is needed to add one:
+
+- **Clone a repository…** takes a public https address (GitHub, GitLab…) and an optional folder
+  name. The web container runs `git clone` into a hidden `.cloning-<name>` folder and moves it to
+  `<name>` once it finished; the list shows it cloning, then the repository. A repository that asks
+  to sign in fails with words that say so: put a private one in the folder yourself.
+- **New repository…** makes `<name>` with git on main, a README and a first commit.
+- A folder put in `FLOWBENCH_REPOS_DIR` by hand shows up the next time the dialog opens.
+
+"Add a folder…" (the computer's folder picker) is not offered in containers: it opens a picker on
+the machine the server runs on.
 The dress commit is authored as `FlowBench <flowbench@localhost>` unless the repository names its
 own author: `git config user.name …` and `git config user.email …` inside it (its own config wins).
 

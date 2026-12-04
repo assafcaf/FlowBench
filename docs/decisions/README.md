@@ -51,6 +51,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0041-agents-get-repository-settings-from-the-engine.md](0041-agents-get-repository-settings-from-the-engine.md) | Agents get repository settings from the engine, never from fb.sh | Accepted |
 | [0042-platform-plumbing-never-touches-the-users-definitions.md](0042-platform-plumbing-never-touches-the-users-definitions.md) | Platform plumbing never touches the user's definitions; crossings are compile errors | Accepted |
 | [0043-agents-name-their-harness-and-the-engine-runs-one-agent-per-harness.md](0043-agents-name-their-harness-and-the-engine-runs-one-agent-per-harness.md) | Agents name their harness; the engine runs one ACP agent per harness | Proposed |
+| [0044-repositories-are-added-from-the-app-into-one-folder.md](0044-repositories-are-added-from-the-app-into-one-folder.md) | Repositories are added from the app (new, or cloned from an https address) into one repositories folder every service reads live | Proposed |
 
 ## Decisions to write next
 

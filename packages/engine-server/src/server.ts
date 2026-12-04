@@ -11,7 +11,7 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { fail, ok, planHarnesses, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
 import { agentsByHarness, harnessOf } from '@flowbench/agent-acp';
-import { urlOf } from '@flowbench/service-node';
+import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
@@ -21,6 +21,9 @@ import { RunHost, type Clock } from './host.js';
 import { engineApi } from './http.js';
 import { secretsIn } from './secrets.js';
 import { StreamHub } from './stream.js';
+
+/** How a repository becomes known to the engine. */
+const ADD_IT = 'Add it from the Run dialog, put it in the repositories folder (FLOWBENCH_ENGINE_REPOS_ROOT), or name it in FLOWBENCH_ENGINE_REPOS.';
 
 export interface EngineDeps {
   /** Runs agent turns. It reads the secret values of its call from `calls`. */
@@ -54,6 +57,8 @@ const HOUR = 60 * 60 * 1000;
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
   // a run's own folder (ADR-0022): its files, its checkout and its worktrees
   const runDir = (runId: string): string => join(cfg.dataDir, 'runs', runId);
+  // ADR-0044: a repository by name, from FLOWBENCH_ENGINE_REPOS or the repositories folder, read when asked (one added since this engine started is found)
+  const repoOf = (name: string): string | undefined => repoFolder(cfg.repos, cfg.reposRoot, name);
   // every harness this engine runs an agent for (ADR-0043), the default agent's first
   const harnesses = [...agentsByHarness(cfg.agent, cfg.agents).keys()];
   const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance });
@@ -67,8 +72,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     let ready: Promise<Workers> | undefined;
     const get = (pin: RunPin): Promise<Workers> =>
       (ready ??= (async () => {
-        const clone = cfg.repos[pin.repo];
-        if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". Add it to FLOWBENCH_ENGINE_REPOS.`);
+        const clone = repoOf(pin.repo);
+        if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
         const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch });
         return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
@@ -97,12 +102,12 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     onEvents: (id, evs) => {
       hub.publish(id, evs);
     },
-    clear: (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : cfg.repos[repo], runDir(runId), branches),
+    clear: (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : repoOf(repo), runDir(runId), branches),
     onDeleted: (runId) => {
       hub.end(runId);
     },
     admit: (start) => {
-      if (cfg.repos[start.place.repo] === undefined) return fail('refused', `This engine has no clone of the repository "${start.place.repo}". Add it to FLOWBENCH_ENGINE_REPOS, then start the run again.`);
+      if (repoOf(start.place.repo) === undefined) return fail('refused', `This engine has no clone of the repository "${start.place.repo}". ${ADD_IT} Then start the run again.`);
       // ADR-0043: every harness the plan names has an agent here, or nothing starts
       const missing = planHarnesses(start.plan).filter((h) => !harnesses.includes(h));
       return missing.length === 0 ? ok(undefined) : fail('refused', `This run's workflow runs agents on ${missing.map((h) => `"${h}"`).join(', ')}, and this engine runs none for ${missing.length > 1 ? 'them' : 'it'} (it runs ${harnesses.map((h) => `"${h}"`).join(', ')}). Add ${missing.length > 1 ? 'them' : 'it'} to FLOWBENCH_ENGINE_AGENTS, then start the run again.`);

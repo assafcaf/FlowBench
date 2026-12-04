@@ -25,6 +25,7 @@ import { Confirm, Said, StageRow, type SaveAction } from './LaunchRows';
 import { fixFolder } from './api';
 import { errorText } from '../server/http';
 import { useFolders } from './useFolders';
+import { AddInFolder } from './AddInFolder';
 import { useLaunchPlan } from './useLaunchPlan';
 import { loadRuns, probeRuns, useRuns } from './store';
 import './launch.css';
@@ -70,7 +71,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [settings, setSettings] = useState<Record<string, string>>({});
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
-  const { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create } = useFolders({ project, harness: { name: doc.harness.name, ...(hash ? { hash } : {}) }, ...(folder ? { folder } : {}) });
+  const { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, harness: { name: doc.harness.name, ...(hash ? { hash } : {}) }, ...(folder ? { folder } : {}) });
   const { plan, planning, phase, note, setNote, look, start, steps, replaceFiles } = useLaunchPlan({
     project,
     workflow,
@@ -197,7 +198,9 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
           ) : (
             <p className="x-quiet">No repositories this app may use yet.</p>
           )}
-          {!canAdd ? (
+          {into !== undefined ? (
+            <AddInFolder into={into} clones={clones} adder={adder} setAdder={setAdder} busy={!!adding} locked={phase === 'launching'} addNote={addNote} onAdd={() => void addIn()} onDismiss={(n) => void dismiss(n)} />
+          ) : !canAdd ? (
             <p className="x-foot">{addHow ?? 'This server cannot add a repository from here.'}</p>
           ) : creating ? (
             <form

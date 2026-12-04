@@ -118,6 +118,26 @@ describe('starting a run through the Gateway (engineStart)', () => {
   });
 });
 
+describe('repositories from the repositories folder (ADR-0044)', () => {
+  it('names a repository in the folder by its folder, read at the start, and an explicit name first', async () => {
+    const root = join(TMP, 'root');
+    execFileSync('git', ['init', '-q', join(root, 'placeholder')]);
+    const g = gateway([
+      { status: 200, json: { runId: 'run-a', seq: 1 } },
+      { status: 200, json: { runId: 'run-b', seq: 1 } },
+    ]);
+    const keeper = sessionKeeper({ gateway: 'http://gw', token: () => Promise.resolve('t'), fetch: g.fetch });
+    const start = engineStart({ gateway: 'http://gw', keeper, repos: {}, root, random: () => '2'.repeat(12), key: () => 'k4', fetch: g.fetch });
+    // put there after the server started
+    const { dir } = repo('root/shop');
+    expect(await start(spec(dir))).toBe('run-a');
+    const named = engineStart({ gateway: 'http://gw', keeper, repos: { 'org/shop': dir }, root, random: () => '3'.repeat(12), key: () => 'k5', fetch: g.fetch });
+    expect(await named(spec(dir))).toBe('run-b');
+    const places = g.calls.filter((c) => c.url === 'http://gw/v1/runs').map((c) => (c.body as { place: { repo: string } }).place.repo);
+    expect(places).toEqual(['shop', 'org/shop']);
+  });
+});
+
 describe('who this server acts as (sessionPerson, ADR-0033)', () => {
   it('asks the Gateway once and keeps the answer; a failed ask is asked again', async () => {
     let fail = true;

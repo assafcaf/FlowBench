@@ -58,6 +58,7 @@ const Schema = z.object({
   FLOWBENCH_ENGINE_TOKEN_FILE: absolute,
   FLOWBENCH_ENGINE_SECRETS_DIR: absolute.optional(),
   FLOWBENCH_ENGINE_REPOS: Repos.default({}),
+  FLOWBENCH_ENGINE_REPOS_ROOT: absolute.optional(),
   FLOWBENCH_ENGINE_LEASE_MS: ms(3_000, 600_000).default(DEFAULT_LEASE_MS),
   FLOWBENCH_ENGINE_TURN_DEADLINE_MS: ms(1_000, 7 * 24 * 60 * 60 * 1000).default(DEFAULT_TURN_DEADLINE_MS),
   FLOWBENCH_ENGINE_SHUTDOWN_MS: ms(100, 600_000).default(DEFAULT_SHUTDOWN_MS),
@@ -78,6 +79,8 @@ export interface EngineConfig {
   tokenFile: string;
   secretsDir: string;
   repos: Readonly<Record<string, string>>;
+  /** ADR-0044: the repositories folder; each git repository directly in it is a repository by its folder's name, read when a run names it. */
+  reposRoot: string | undefined;
   leaseMs: number;
   turnDeadlineMs: number;
   shutdownMs: number;
@@ -120,6 +123,7 @@ export function engineConfig(env: Readonly<Record<string, string | undefined>>, 
       tokenFile: c.FLOWBENCH_ENGINE_TOKEN_FILE,
       secretsDir: c.FLOWBENCH_ENGINE_SECRETS_DIR ?? join(c.FLOWBENCH_ENGINE_DATA_DIR, 'secrets'),
       repos: c.FLOWBENCH_ENGINE_REPOS,
+      reposRoot: c.FLOWBENCH_ENGINE_REPOS_ROOT,
       leaseMs: c.FLOWBENCH_ENGINE_LEASE_MS,
       turnDeadlineMs: c.FLOWBENCH_ENGINE_TURN_DEADLINE_MS,
       shutdownMs: c.FLOWBENCH_ENGINE_SHUTDOWN_MS,

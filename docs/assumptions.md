@@ -322,6 +322,16 @@ These are choices the tests make where no contract decides yet. A service that a
 | WEB20 | **An abandoned or failed run waits on nobody:** the run view drops `waiting` once the run ended or faulted, and the page reads every step an abandoned run left under way, waiting or halted as "Abandoned during this step" (a stopped run can go on, so its waits stay). | The engine leaves the instance halted or waiting when the run ends; reading that as "Needs you · waiting" contradicts the run's own state. | Proposed |
 | WEB21 | **A question's answer buttons come only from its question file** (ADR-0016), and among several lists in it, from the one whose items are marked and that sits under a line that asks. | The reply is free text that can hold other lists (topics, next steps); a chip from one of those sends an unrelated answer. The file is what the workflow declared as the question, and nothing is asked of the agent. | Proposed |
 
+## The repositories folder (`packages/studio/src/runs/root-repos.ts`, `packages/service-node/src/repos-folder.ts`, ADR-0044)
+
+| # | What adding a repository does | Why | Status |
+|---|---|---|---|
+| RR1 | **A clone stops after 30 minutes** (`CLONE_MS`) and fails with its own words. | Long enough for a large repository over a slow link; a hung network never holds a name for ever. | Proposed |
+| RR2 | **At most 3 clones at once** (`CLONES_AT_ONCE`); a fourth is refused, saying to wait. | Clones share one container's network and disk; a few at once is all a person adds by hand. | Proposed |
+| RR3 | **An address is https only, at most 2,000 characters, with no name or password in it** (`cloneSource`). | https is what every host offers for public repositories and passes the network policy; other schemes (`ssh`, `file`, `ext::`) reach places the operator did not choose; a token in an address would be kept in the repository's own config. | Proposed |
+| RR4 | **The Run dialog reads the list again every 2 seconds while a clone is under way** (`CLONE_POLL_MS`), and stops when none is. | The clone runs in the background; a read is cheap and bounded to the time a clone takes. | Proposed |
+| RR5 | **A repository in the folder is named by its folder** (`[A-Za-z0-9_][A-Za-z0-9._-]{0,99}`, no Windows device names, no trailing dot); other folders there are left out, and `FLOWBENCH_ENGINE_REPOS` names win. | The name must mean the same folder on every OS and inside every container, and never climb out of the folder. | Proposed |
+
 ## Imported runs (`packages/run-import`, `packages/contracts/src/imported.ts`, docs/cutover-spec.md §6)
 
 | # | What an imported run is | Why | Status |

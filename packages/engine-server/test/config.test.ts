@@ -16,6 +16,7 @@ describe('the engine configuration (ES1)', () => {
       port: DEFAULT_PORT,
       secretsDir: join(root, 'data', 'secrets'),
       repos: {},
+      reposRoot: undefined,
       leaseMs: DEFAULT_LEASE_MS,
       turnDeadlineMs: DEFAULT_TURN_DEADLINE_MS,
       effectDeadlineMs: DEFAULT_EFFECT_DEADLINE_MS,
@@ -38,6 +39,7 @@ describe('the engine configuration (ES1)', () => {
         FLOWBENCH_ENGINE_PORT: '9000',
         FLOWBENCH_ENGINE_SECRETS_DIR: join(root, 's'),
         FLOWBENCH_ENGINE_REPOS: JSON.stringify({ 'org/app': join(root, 'app') }),
+        FLOWBENCH_ENGINE_REPOS_ROOT: join(root, 'repos'),
         FLOWBENCH_ENGINE_LEASE_MS: '5000',
         FLOWBENCH_ENGINE_TURN_DEADLINE_MS: '2000',
         FLOWBENCH_ENGINE_EFFECT_DEADLINE_MS: '3000',
@@ -52,7 +54,7 @@ describe('the engine configuration (ES1)', () => {
       'x',
       'win32',
     );
-    expect(r).toMatchObject({ ok: true, value: { host: '0.0.0.0', port: 9000, secretsDir: join(root, 's'), repos: { 'org/app': join(root, 'app') }, leaseMs: 5000, turnDeadlineMs: 2000, effectDeadlineMs: 3000, shutdownMs: 1000, instance: 'engine-1', bash: 'C:\\Git\\bin\\bash.exe', python: 'python3', servers: { tracker: { type: 'http', url: 'https://t.example/mcp', headers: {} } }, user: 'node' } });
+    expect(r).toMatchObject({ ok: true, value: { host: '0.0.0.0', port: 9000, secretsDir: join(root, 's'), repos: { 'org/app': join(root, 'app') }, reposRoot: join(root, 'repos'), leaseMs: 5000, turnDeadlineMs: 2000, effectDeadlineMs: 3000, shutdownMs: 1000, instance: 'engine-1', bash: 'C:\\Git\\bin\\bash.exe', python: 'python3', servers: { tracker: { type: 'http', url: 'https://t.example/mcp', headers: {} } }, user: 'node' } });
   });
 
   it('refuses what is missing, misspelt, out of range or not absolute, by name and never by value', () => {

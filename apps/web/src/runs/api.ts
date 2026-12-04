@@ -2,7 +2,7 @@
  * Talks to the studio server's runs routes (packages/studio/src/runs, mounted on the Vite dev
  * server under /__flowbench/claude). The shapes it answers with are @flowbench/schema's runs types.
  */
-import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
+import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RepoClone, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
 import { GatewayClient, SseParser } from '@flowbench/gateway-client';
 import { RunsSource, runPath } from '@flowbench/runs-client';
@@ -11,7 +11,7 @@ import * as talks from './talks';
 
 /* ───────── the server's shapes: one definition, in @flowbench/schema (runs.ts) ───────── */
 
-export type { Tokens, RunState, StepStatus, CopyRow, CopyMerge, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan } from '@flowbench/schema';
+export type { Tokens, RunState, StepStatus, CopyRow, CopyMerge, CopyPass, CopySet, AnswerOption, NeedsItem, RunSummary, Lane, Tally, TranscriptLine, TalkAction, TalkLine, TalkPermission, Talk, RunEvent, LaunchStage, StageState, LaunchStep, LaunchPlan, CarryRow, UpdatePlan, FolderInfo, FolderCommand, FolderInput, FileListing, DeletePlan, RepoClone } from '@flowbench/schema';
 
 /** A step row as the page holds it: the server's, plus what the page works out itself. */
 export type StepRow = WireStepRow & {
@@ -68,10 +68,15 @@ export const searchRuns = async (project: string | undefined, q: string, _f: Fet
 };
 /** The folders the server may use, this project's recent ones first. */
 export const listFolders = async (project?: string, f: Fetch = fetch): Promise<RunFolder[]> => (await readFolders(project, f)).folders;
-/** The rows, whether repos can be added here, and where a new one goes by default. */
-export const readFolders = async (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string; addHow?: string }> => {
-  const [list, adding] = await Promise.all([launchCall<{ folders: RunFolder[]; addHow?: unknown }>(`/folders${inProject(project)}`, undefined, f), addingHere(project, f)]);
-  return { folders: list.folders, ...adding, ...(typeof list.addHow === 'string' && list.addHow !== '' ? { addHow: list.addHow } : {}) };
+/** The rows, whether repos can be added here, and where a new one goes by default; `into`: the repositories folder the app adds to (ADR-0044), with its clones. */
+export const readFolders = async (project?: string, f: Fetch = fetch): Promise<{ folders: RunFolder[]; canAdd?: boolean; place?: string; addHow?: string; into?: string; clones?: RepoClone[] }> => {
+  const [list, adding] = await Promise.all([launchCall<{ folders: RunFolder[]; addHow?: unknown; into?: unknown; clones?: RepoClone[] }>(`/folders${inProject(project)}`, undefined, f), addingHere(project, f)]);
+  return {
+    folders: list.folders,
+    ...adding,
+    ...(typeof list.addHow === 'string' && list.addHow !== '' ? { addHow: list.addHow } : {}),
+    ...(typeof list.into === 'string' && list.into !== '' ? { into: list.into, clones: Array.isArray(list.clones) ? list.clones : [] } : {}),
+  };
 };
 /** Whether this machine's server lets the page add a repo, and where a new one goes; nothing when the page is not on its machine. */
 const addingHere = async (project: string | undefined, f: Fetch): Promise<{ canAdd?: boolean; place?: string }> => {
@@ -88,6 +93,13 @@ export type Picked = { cancelled: true; path?: undefined; text?: undefined } | {
 export const addFolder = (f: Fetch = fetch): Promise<Picked> => call('/folders/add', post({}), f);
 export const pickPlace = (f: Fetch = fetch): Promise<Picked> => call('/folders/place', post({}), f);
 export const newRepo = (name: string, place: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => call('/folders/new', post({ name, place }), f);
+/* ADR-0044: add a repository in the repositories folder, through the Gateway (any machine the page is on). */
+/** A new repository there: git on main, a README and a first commit. */
+export const createRepo = (name: string, f: Fetch = fetch): Promise<{ path: string; text: string }> => launchCall('/folders/create', post({ name }), f);
+/** Starts cloning an https address there; the list shows how it goes. */
+export const cloneRepo = (url: string, name: string, f: Fetch = fetch): Promise<{ name: string; text: string }> => launchCall('/folders/clone', post({ url, ...(name.trim() ? { name: name.trim() } : {}) }), f);
+/** Forgets a failed clone. */
+export const dismissClone = (name: string, f: Fetch = fetch): Promise<{ text: string }> => launchCall('/folders/clone/dismiss', post({ name }), f);
 export const removeFolder = async (folder: string, f: Fetch = fetch): Promise<string> => (await launchCall<{ text: string }>('/folders/remove', post({ folder }), f)).text;
 /** The run, from its log, with its talks from the Assistant (none when the Assistant does not answer: the run still shows). */
 export const getRun = async (rid: string, _f: Fetch = fetch): Promise<{ run: RunView; lines: TranscriptLine[]; earlier?: Record<string, number>; talks?: Talk[] }> => {

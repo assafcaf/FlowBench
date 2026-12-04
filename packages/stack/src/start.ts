@@ -22,6 +22,7 @@ import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs/promises';
 import type { EngineAgent, EngineEvent, MyRun, Result } from '@flowbench/contracts';
 import { GatewayClient, type Fetch } from '@flowbench/gateway-client';
+import { repoFolder, reposWith } from '@flowbench/service-node';
 import type { SessionKeeper } from './door.js';
 
 export interface StartOptions {
@@ -29,6 +30,8 @@ export interface StartOptions {
   keeper: SessionKeeper;
   /** `FLOWBENCH_ENGINE_REPOS`: repository name → absolute path of its clone here. */
   repos: Readonly<Record<string, string>>;
+  /** ADR-0044: the repositories folder (`FLOWBENCH_REPOS_ROOT`); each git repository directly in it is known by its folder's name, read on each ask. */
+  root?: string;
   /** 6 random bytes as 12 hex digits. */
   random: () => string;
   /** A new idempotency key. */
@@ -114,8 +117,8 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
   const ask = sessioned(o);
   return async (s) => {
     let repo: string | undefined;
-    for (const [name, path] of Object.entries(o.repos)) if (await same(path, s.dir)) repo = name;
-    if (repo === undefined) throw new Error(`The engine does not know ${s.dir}. Add it to FLOWBENCH_ENGINE_REPOS (for the engine and this server), then Run again.`);
+    for (const [name, path] of Object.entries(reposWith(o.repos, o.root))) if (repo === undefined && (await same(path, s.dir))) repo = name;
+    if (repo === undefined) throw new Error(`The engine does not know ${s.dir}. Put it in the repositories folder, or name it in FLOWBENCH_ENGINE_REPOS (for the engine and this server), then Run again.`);
     const c = s.continues;
     const base = c?.base ?? (await head(s.dir));
     // the branch the base was taken from (run.env base=, as the harness contract says), for scripts; a
@@ -176,7 +179,7 @@ const PAGE = 1000;
 const RUN_PAGE = 100;
 
 /** What continuing a run reads through the Gateway (RUNS1–3). */
-export function engineRuns(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repos' | 'fetch'>): EngineRuns {
+export function engineRuns(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repos' | 'root' | 'fetch'>): EngineRuns {
   const ask = sessioned(o);
   const events = async (runId: string, after: number, limit: number): Promise<EngineEvent[]> => {
     const out: EngineEvent[] = [];
@@ -204,7 +207,7 @@ export function engineRuns(o: Pick<StartOptions, 'gateway' | 'keeper' | 'repos' 
       const log = await events(runId, 0, Number.MAX_SAFE_INTEGER);
       const started = log.find((e) => e.type === 'RunStarted');
       const repo = started?.type === 'RunStarted' ? started.place.repo : undefined;
-      const dir = repo === undefined ? undefined : o.repos[repo];
+      const dir = repo === undefined ? undefined : repoFolder(o.repos, o.root, repo);
       const next = await continuedAs(run);
       return { run, events: log, ...(dir !== undefined ? { dir } : {}), ...(next !== undefined ? { continuedAs: next } : {}) };
     },

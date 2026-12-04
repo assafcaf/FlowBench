@@ -136,6 +136,11 @@ async function runDialog(doc: unknown): Promise<string> {
   const list = (folders.json['folders'] ?? []) as Array<{ path?: string }>;
   check(folders.status === 200 && list.some((f) => f.path === '/repos/notes'), `the Run dialog lists the repository through the Gateway (${String(folders.status)} ${JSON.stringify(folders.json).slice(0, 300)})`);
   check(folders.json['canAdd'] === undefined, 'it offers no adding of folders from off the machine');
+  check(folders.json['into'] === '/repos', `it offers adding repositories in the repositories folder (ADR-0044) (${JSON.stringify(folders.json['into'])})`);
+  const made = await dialog('POST', '/folders/create', { name: 'fresh' });
+  check(made.status === 200 && made.json['ok'] === true, `a new repository is made in the repositories folder through the Gateway (${JSON.stringify(made.json).slice(0, 300)})`);
+  const again = ((await dialog('GET', '/folders?project=mini')).json['folders'] ?? []) as Array<{ path?: string; git?: { repo?: boolean } }>;
+  check(again.some((f) => f.path === '/repos/fresh' && f.git?.repo === true), 'the new repository is listed at once, with no restart');
   const adding = await fetch(`${WEB()}/__flowbench/claude/runs/folders/adding`);
   check(adding.status === 200 && ((await adding.json()) as { canAdd?: boolean }).canAdd === undefined, 'asked directly, the studio says nothing can be added from here');
   const planned = await dialog('POST', '/launch/plan', { project: 'mini', workflow: 'main', version: 1, doc, folder: '/repos/notes' });

@@ -8,6 +8,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Launcher } from './launch.js';
 import type { Repos } from './repos.js';
+import type { RootRepos } from './root-repos.js';
 import { RunError } from './common.js';
 import type { RunManager } from './manager.js';
 import type { RunEvent } from './types.js';
@@ -45,7 +46,7 @@ export async function runsRoute(
   repos?: Repos,
   /** ADR-0033: passed on by the Gateway. Adding a new folder stays with this machine's own page: the
    *  folder picker opens here, and only someone at this machine can answer it. */
-  o: { remote?: boolean; addHow?: string } = {},
+  o: { remote?: boolean; addHow?: string; root?: RootRepos } = {},
 ): Promise<boolean> {
   if (url !== `${base}/runs` && !url.startsWith(`${base}/runs/`)) return false;
   const rest = url.slice(`${base}/runs`.length); // "/folders…", "/stream", "/launch…"
@@ -86,7 +87,21 @@ export async function runsRoute(
     if (rest === '/folders' && method === 'GET') {
       const place = o.remote ? undefined : repos?.suggestedPlace(project);
       // how a repo is added where this page cannot add one: this server's own words (its configuration says where repositories come from)
-      json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos && !o.remote ? { canAdd: true } : {}), ...(place ? { place } : {}), ...(o.addHow !== undefined ? { addHow: o.addHow } : {}) });
+      // ADR-0044: with a repositories folder, the page adds repositories there from anywhere the Gateway lets it
+      const into = o.root ? { into: o.root.root, clones: o.root.clones() } : {};
+      json(res, 200, { ok: true, folders: await runs.folders(project), ...(repos && !o.remote ? { canAdd: true } : {}), ...(place ? { place } : {}), ...into, ...(o.addHow !== undefined && !o.root ? { addHow: o.addHow } : {}) });
+      return true;
+    }
+    if (o.root && rest === '/folders/create' && method === 'POST') {
+      json(res, 200, o.root.create(await body()));
+      return true;
+    }
+    if (o.root && rest === '/folders/clone' && method === 'POST') {
+      json(res, 200, o.root.clone(await body()));
+      return true;
+    }
+    if (o.root && rest === '/folders/clone/dismiss' && method === 'POST') {
+      json(res, 200, o.root.dismiss(await body()));
       return true;
     }
     // whether this machine's page may add a repo, and where a new one goes (the list itself may come through the Gateway)

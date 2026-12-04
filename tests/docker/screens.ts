@@ -275,8 +275,8 @@ async function screens(a: AssistantClient, runId: string): Promise<void> {
           await q.getByRole('button', { name: 'Run', exact: true }).first().click();
           await q.locator('[data-folder="/repos/notes"]').first().waitFor({ state: 'visible', timeout: SCREEN_MS });
           check(true, 'the Run dialog lists the repository through the Gateway');
-          await shows(q, 'FLOWBENCH_ENGINE_REPOS');
-          check(true, 'the Run dialog says how to add a repository on containers');
+          await shows(q, 'Clone a repository…');
+          check(true, 'the Run dialog offers to add a repository in the repositories folder on containers (ADR-0044)');
           await q.locator('[data-folder="/repos/notes"]').first().click();
           await shows(q, 'v1 compiles');
           check(true, 'the plan compiles for the harness the engine\'s agent reads, as the engine says through the Gateway');

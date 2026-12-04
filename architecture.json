@@ -254,16 +254,18 @@
     },
     "packages/service-node": {
       "name": "@flowbench/service-node",
-      "role": "What every service process on Node shares: the HTTP door (JSON bodies within a bound, answers, the error envelope, bearer tokens compared in constant time), secret files read on use, and request fingerprints. No service's own rules.",
+      "role": "What every service process on Node shares: the HTTP door (JSON bodies within a bound, answers, the error envelope, bearer tokens compared in constant time), secret files read on use, request fingerprints, and the repositories folder's names (ADR-0044). No service's own rules.",
       "src": {
         "packages": [
           "@flowbench/contracts"
         ],
         "builtins": [
           "node:crypto",
+          "node:fs",
           "node:fs/promises",
           "node:http",
-          "node:net"
+          "node:net",
+          "node:path"
         ]
       },
       "tooling": {

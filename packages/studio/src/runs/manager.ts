@@ -46,6 +46,7 @@ export function createRunManager(o: RunManagerOptions) {
     },
     recents: o.recents,
     repos: o.repos,
+    root: o.root,
     fb: o.fb ?? shellFb,
   };
 }

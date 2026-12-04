@@ -13,15 +13,18 @@
  * exactly that request, for the person this server acts as. That is how the Run dialog works where
  * the page and this server are not on one machine's loopback (containers, a server).
  */
+import { existsSync, statSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LAUNCH_GRANT_HEADER, LAUNCH_ROUTES } from '@flowbench/contracts';
 import { checkLaunchGrant } from '@flowbench/service-node';
 import { configStore, type ConfigStore } from './config.js';
-import { readDirsFrom } from './paths.js';
+import { readDirsFrom, realPath } from './paths.js';
 import { createLauncher, type EngineReader, type EngineStart, type Launcher } from './runs/launch.js';
 import { createRunManager, type RunManager } from './runs/manager.js';
 import { createRepos, type Repos } from './runs/repos.js';
+import { createRootRepos } from './runs/root-repos.js';
 import { runsRoute } from './runs/routes.js';
 
 export const BASE = '/__flowbench/claude';
@@ -51,6 +54,8 @@ export interface HandlerOptions {
   repos?: Repos;
   /** How a person adds a repository where the page cannot (through the Gateway); default FLOWBENCH_ADD_REPO_HOW, else `ADD_REPO_HOW`. */
   addHow?: string;
+  /** ADR-0044: the repositories folder; default FLOWBENCH_REPOS_ROOT. Unset: none (repositories come from FLOWBENCH_READ_DIRS and the computer's folder picker). */
+  root?: string;
   /** ADR-0033: take the Run dialog's routes from the Gateway, with a launch grant. Unset: only this machine is served. */
   grants?: LaunchGrants;
 }
@@ -111,8 +116,16 @@ function json(res: ServerResponse, code: number, v: unknown): void {
   res.end(JSON.stringify(v));
 }
 
+/** FLOWBENCH_REPOS_ROOT, proven: an absolute folder that exists, as its real path; undefined when unset. */
+export function reposRoot(text: string | undefined): string | undefined {
+  if (text === undefined || text.trim() === '') return undefined;
+  if (!isAbsolute(text) || !existsSync(text) || !statSync(text).isDirectory()) throw new Error(`FLOWBENCH_REPOS_ROOT must be an absolute folder that exists; ${text} is not one.`);
+  return realPath(text);
+}
+
 export function claudeMiddleware(opts: HandlerOptions = {}) {
   const readDirs = opts.readDirs ?? readDirsFrom(process.env.FLOWBENCH_READ_DIRS);
+  const root = reposRoot(opts.root ?? process.env.FLOWBENCH_REPOS_ROOT);
   // FLOWBENCH_STUDIO_DIR: where the settings live when the checkout is not writable (a container keeps them on its data volume)
   const config = opts.config ?? configStore(process.env.FLOWBENCH_STUDIO_DIR ?? REPO_DIR);
   const runs =
@@ -121,7 +134,9 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       readDirs,
       recents: config,
       repos: config,
+      ...(root !== undefined ? { root } : {}),
     });
+  const rootRepos = root !== undefined ? createRootRepos(root) : undefined;
   const launcher = opts.launcher ?? createLauncher(runs, { ...(opts.start ? { start: opts.start } : {}), ...(opts.engine ? { engine: opts.engine } : {}) });
   const repos = opts.repos ?? createRepos(runs);
   const addHow = opts.addHow ?? process.env.FLOWBENCH_ADD_REPO_HOW ?? ADD_REPO_HOW;
@@ -141,11 +156,11 @@ export function claudeMiddleware(opts: HandlerOptions = {}) {
       }
       if (problem !== undefined) return json(res, 403, { ok: false, error: problem });
       // only the Run dialog's routes get here (grantProblem)
-      await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos, { remote: true, addHow });
+      await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos, { remote: true, addHow, ...(rootRepos ? { root: rootRepos } : {}) });
       return;
     }
 
-    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos, { addHow })) return;
+    if (await runsRoute(runs, BASE, url, req, res, () => readBody(req), launcher, repos, { addHow, ...(rootRepos ? { root: rootRepos } : {}) })) return;
     return json(res, 404, { ok: false, error: 'Not found.' });
   };
 }

@@ -42,6 +42,8 @@ services:
     environment:
       FLOWBENCH_ENGINE_TOKEN_FILE: /data/keys/engine.token
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}
+      # ADR-0044: every git repository in /repos is a repository by its folder's name, found when a run names it
+      FLOWBENCH_ENGINE_REPOS_ROOT: /repos
       FLOWBENCH_ENGINE_AGENT: ${FLOWBENCH_ENGINE_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}}}}
       # the agents for the other harnesses a workflow's agents may run on (ADR-0043, docs/docker.md
       # "Codex and Pi"): Codex with its own sandbox off (the container is the sandbox: it has no
@@ -135,6 +137,8 @@ services:
       FLOWBENCH_GATEWAY_URL: http://gateway:7430
       FLOWBENCH_WEB_TOKEN_FILE: /data/web-token/web.token
       FLOWBENCH_ENGINE_REPOS: ${FLOWBENCH_ENGINE_REPOS:-{}}
+      # ADR-0044: the Run dialog lists /repos and adds repositories there (new, or cloned from an https address)
+      FLOWBENCH_REPOS_ROOT: /repos
       # ADR-0033: the Run dialog's requests come from the Gateway (as http://web:5173), each with a grant checked with this key
       FLOWBENCH_WEB_LAUNCHER_KEY_FILE: /data/keys/launcher.key
       FLOWBENCH_WEB_ALLOWED_HOSTS: web

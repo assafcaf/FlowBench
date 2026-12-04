@@ -45,6 +45,8 @@ export interface RunManagerOptions {
   recents?: RecentStore;
   /** Repos added in the app; absent = only readDirs. */
   repos?: RepoStore;
+  /** ADR-0044: the repositories folder (`FLOWBENCH_REPOS_ROOT`): its folders are listed on each ask, and the app adds repositories there. */
+  root?: string;
 }
 
 /** `fb.sh preflight` for one workflow: `--workflow <id>` when the manifest says which workflows use

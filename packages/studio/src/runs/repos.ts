@@ -86,13 +86,13 @@ function tooWide(p: string): boolean {
 }
 
 /** Git can commit here: user.name and user.email are set (or git works them out). */
-function identity(dir: string): string | undefined {
+export function identity(dir: string): string | undefined {
   const r = git(dir, ['var', 'GIT_COMMITTER_IDENT']);
   return r.code === 0 ? undefined : 'Git does not know who you are. Run `git config --global user.name "Your Name"` and `git config --global user.email you@example.com`, then try again.';
 }
 
 /** `git init` on main (git 2.23 has no `init -b`), then a first commit of what is there. */
-function initRepo(dir: string, first: { readme?: string }): void {
+export function initRepo(dir: string, first: { readme?: string }): void {
   const fail = (what: string, r: { stderr: string; stdout: string }) => {
     throw Object.assign(new RunError(409, `${what} failed.`), { output: (r.stderr || r.stdout).trim() });
   };

@@ -3,3 +3,4 @@ export * from './http.js';
 export * from './secrets.js';
 export * from './fingerprint.js';
 export * from './launch-grant.js';
+export * from './repos-folder.js';

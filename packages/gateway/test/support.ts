@@ -135,6 +135,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
       tokenFile: join(data, 'token'),
       secretsDir: join(data, 'secrets'),
       repos: { demo: c.dir },
+      reposRoot: undefined,
       leaseMs: 30_000,
       turnDeadlineMs: 60_000,
       effectDeadlineMs: 60_000,

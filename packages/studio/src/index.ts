@@ -1,5 +1,6 @@
 /** @flowbench/studio: the local server beside the editor that prepares repositories for the Run dialog (until a Repos service exists). The Assistant, its settings and Find's rerank are the Assistant service's. */
-export { claudeMiddleware, BASE, STUDIO_VERSION, ADD_REPO_HOW, type HandlerOptions, type LaunchGrants } from './http.js';
+export { claudeMiddleware, reposRoot, BASE, STUDIO_VERSION, ADD_REPO_HOW, type HandlerOptions, type LaunchGrants } from './http.js';
+export { createRootRepos, cloneSource, gitClone, CLONE_MS, CLONES_AT_ONCE, URL_CHARS, type Cloner, type RootRepos } from './runs/root-repos.js';
 export { readGuard, readDirsFrom, realPath, inside, READ_TOOLS, type ReadGuard, type Decision } from './paths.js';
 export { AGENTS, agentOf, onPath, type AgentId, type AgentSpec, type AgentLaunch } from './agents.js';
 export { configStore, DEFAULT_CONFIG, MAX_RECENT, type PanelConfig, type ConfigStore } from './config.js';

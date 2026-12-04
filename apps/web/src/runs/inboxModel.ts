@@ -43,11 +43,13 @@ const t = (iso: string): number => {
   return Number.isNaN(n) ? 0 : n;
 };
 
-/** The first non-empty line, without Markdown heading or list marks. */
+/** The first non-empty line, without Markdown heading, list, bold or code marks: a one-line preview. */
 export const firstLine = (text: string): string =>
   (text.split('\n').find((l) => l.trim()) ?? '')
     .trim()
-    .replace(/^(#{1,6}\s+|[-*]\s+|>\s+)/, '');
+    .replace(/^(#{1,6}\s+|[-*]\s+|>\s+)/, '')
+    .replace(/\*\*|__|`/g, '')
+    .trim();
 
 /**
  * Project › run › request, newest first. `items` holds the open items of each run that has some

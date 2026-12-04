@@ -13,7 +13,8 @@ import { Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
 import { answerItem, messageRun, openTalk, readRunFile, sayInTalk, stopTalk, type Lane, type NeedsItem, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
 import { loadTalk, markAnswered, useRuns } from './store';
-import { replyTarget } from './needsModel';
+import { momentAfter, momentKey, replyTarget } from './needsModel';
+import { firstLine } from './inboxModel';
 import { talkHint, TalkAsks, TalkLines } from './TalkPanel';
 import { useFollow } from '../ui/useFollow';
 import { copySetOf, copyState, lastPass } from './copies';
@@ -497,7 +498,7 @@ function Middle(p: MiddleProps) {
             <p className="x-h">
               <Icon name="message" size={14} className="x-g" /> Next: {i.step ?? 'a step'} needs you
             </p>
-            <p className="x-q">{i.question.split('\n')[0]}</p>
+            <p className="x-q">{firstLine(i.question)}</p>
             <Button kind="primary" onClick={() => openItem(i)}>
               {i.kind === 'gate' ? 'Review and decide' : 'Open'}
             </Button>
@@ -555,7 +556,7 @@ function Middle(p: MiddleProps) {
                 className="x-row"
                 onClick={() => openItem(i)}
               >
-                <Icon name="message" size={14} /> {i.step ?? 'The run'} needs you <span className="x-q">· {i.question.split('\n')[0]}</span>
+                <Icon name="message" size={14} /> {i.step ?? 'The run'} needs you <span className="x-q">· {firstLine(i.question)}</span>
                 <span className="x-go">Open <Icon name="arrow" size={14} /></span>
               </button>
             </li>
@@ -722,7 +723,7 @@ function Mode({ ask, who, onMessage, onAsk }: { ask: boolean; who?: string | und
 function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; onParent: (l: Lane) => void; onAsk: () => void }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
-  const [said, setSaid] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string } | undefined>();
+  const [receipt, setReceipt] = useState<{ tone: 'ok' | 'wait' | 'failed'; text: string; at: string } | undefined>();
   if (isFinished(run.state))
     return (
       <div className="x-tcompose is-view">
@@ -747,6 +748,11 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
   const who = to.kind === 'lane' ? to.name : to.why ? 'the run' : 'the agent at work';
   // an agent waiting on its question takes no message: what is typed here is its reply
   const asked = replyTarget(run.items, lane?.id);
+  // what the box said about your last send holds only while things stand as they did then: once the
+  // agent picks up the answer, asks again, or the run moves on, the hint speaks of now again
+  const moment = momentKey(run, lane, asked?.item.id);
+  const said = receipt?.at === moment ? receipt : undefined;
+  const setSaid = (s: { tone: 'ok' | 'wait' | 'failed'; text: string }) => setReceipt({ ...s, at: momentAfter(s, moment, run, lane) });
   const send = async () => {
     const t = text.trim();
     if (!t || sending) return;

@@ -14,7 +14,7 @@ import { Markdown } from '../ui/Markdown';
 import { ServerError } from '../server/http';
 import { useServerAction } from '../server/useServerAction';
 import { answerItem, readRunFile, type AnswerOption, type NeedsItem, type RunFile, type StepRow } from './api';
-import { cardView, checkAnswer, needDomId, type CardView } from './needsModel';
+import { cardView, checkAnswer, needDomId, splitAsk, type CardView } from './needsModel';
 import { choicesOf, cleanText, type Choice } from './present';
 import { FolderList } from './FileViewer';
 import { loadView, markAnswered } from './store';
@@ -104,10 +104,11 @@ export function NeedsCard({
   const [comment, setComment] = useState('');
   const { busy, err, setErr, run } = useServerAction();
   const field = useRef<HTMLTextAreaElement>(null);
-  const asked = useQuestionFile(item, v.open);
+  const qfile = useQuestionFile(item, v.open);
   // The answers it offers come from its question file (ADR-0016), never from its reply: a reply can
   // hold other lists (topics, next steps), and a chip from one of those would send an unrelated answer.
-  const offer = asked !== undefined ? choicesOf(asked) : undefined;
+  const offer = qfile !== undefined ? choicesOf(qfile) : undefined;
+  const asked = splitAsk(item.question);
   // The note (or your own reply) is folded until you ask for it, or an answer needs it.
   const [writing, setWriting] = useState(false);
   const [focusNote, setFocusNote] = useState(false);
@@ -179,8 +180,20 @@ export function NeedsCard({
         <div className="x-q is-md">
           <Markdown text={offer ? offer.lead : cleanText(item.question)} />
         </div>
-      ) : (
+      ) : item.kind === 'permission' ? (
+        // a permission's title is a tool's plain words
         <p className="x-q">{item.question}</p>
+      ) : (
+        // a halt's why (and a gate's question): its first line is the heading, the rest (the report a
+        // halt quotes from the agent) is Markdown, drawn as the conversation draws it
+        <>
+          <p className="x-q">{asked.head}</p>
+          {asked.rest ? (
+            <div className="x-q is-md">
+              <Markdown text={asked.rest} />
+            </div>
+          ) : null}
+        </>
       )}
       {item.tool ? (
         <div className="x-tool">

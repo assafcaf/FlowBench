@@ -2,6 +2,7 @@
 import type { AnswerOption, NeedsItem, StepRow } from './api';
 import { primaryOption } from '../ui/permission';
 import { clock } from './words';
+import { cleanText } from './present';
 
 export const SAY_WHAT = 'Say what must change.';
 
@@ -90,4 +91,39 @@ export function replyTarget(items: readonly NeedsItem[], lane?: string): { item:
   if (!item) return undefined;
   const answer = item.answers.find((a) => a.id === 'reply') ?? item.answers.find((a) => a.needsComment);
   return answer ? { item, answer } : { item };
+}
+
+/**
+ * A halt's why or a gate's question, as the card shows it: the first line is the heading (Markdown
+ * marks dropped), the rest is Markdown below it (a halt quotes the agent's last message there).
+ */
+export function splitAsk(text: string): { head: string; rest: string } {
+  const lines = cleanText(text).split(/\r?\n/);
+  const at = lines.findIndex((l) => l.trim());
+  if (at < 0) return { head: '', rest: '' };
+  const head = lines[at]!.trim().replace(/^(#{1,6}\s+|[-*]\s+|>\s+)/, '').replace(/\*\*|__|`/g, '').trim();
+  return { head, rest: lines.slice(at + 1).join('\n').trim() };
+}
+
+type Moment = { state: string; items: ReadonlyArray<{ id: string; answered?: unknown; expired?: boolean }> };
+
+/**
+ * Where the message box stands now: the run's state, the agent's state and the question it waits on.
+ * A note about your last send ("Answered its question", "Delivered") is shown only while this key is
+ * the one it was said at, so it never outlives what it was about.
+ */
+export function momentKey(run: Moment, lane: { id: string; state: string } | undefined, asking: string | undefined): string {
+  const open = run.items.filter((i) => !i.answered && !i.expired).length;
+  return [run.state, lane?.id ?? '', lane?.state ?? '', asking ?? '', open].join('|');
+}
+
+/**
+ * The key a note is said at. Answering a question closes it: the note is about the moment after (that
+ * question answered, the agent still waiting until it picks it up), so it shows at once and goes when
+ * the agent moves on. Any other note is about now.
+ */
+export function momentAfter(s: { tone: string; text: string }, now: string, run: Moment, lane: { id: string; state: string } | undefined): string {
+  if (s.tone !== 'ok' || !s.text.startsWith('Answered ')) return now;
+  const open = run.items.filter((i) => !i.answered && !i.expired).length;
+  return [run.state, lane?.id ?? '', lane?.state ?? '', '', Math.max(0, open - 1)].join('|');
 }

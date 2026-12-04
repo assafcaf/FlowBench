@@ -1,10 +1,11 @@
 /** The Runs list's pure parts: each row's one line, the workflow filter, and what Run starts on. */
 import type { NeedsItem, RunSummary } from './api';
+import { firstLine } from './inboxModel';
 
 /** The row's one line: what it asks when it needs you, else where it is or how it ended. */
 export function rowLine(r: RunSummary, items: NeedsItem[] | undefined): string {
   const q = items?.find((i) => !i.answered && !i.expired);
-  if (q) return `${q.step ? `${q.step}: ` : ''}${q.question.split('\n')[0]}`;
+  if (q) return `${q.step ? `${q.step}: ` : ''}${firstLine(q.question)}`;
   if (r.state === 'needs-you') return r.current ? `${r.current} needs an answer` : 'Needs an answer';
   if (r.note && !r.restartedAs) return r.note; // "Restarted from scratch as …": the row links it already
   if (r.state === 'running' || r.state === 'stopped') return r.current ? `At ${r.current}` : '';

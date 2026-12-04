@@ -113,6 +113,20 @@ describe('RV16 copies: one set per block, a pass per run of it, each copy with i
     }
   });
 
+  it('RV16: a later pass reuses copy ids; each pass\'s copy holds the agents that started while it ran', async () => {
+    const { v } = await rejected();
+    const set = present(v.copies?.[0], 'a copy set');
+    const [one, two] = [present(set.passes[0]?.copies[0], 'pass 1 copy 1'), present(set.passes[1]?.copies[0], 'pass 2 copy 1')];
+    expect(one.id).toBe(two.id);
+    const lanes = v.lanes.filter((l) => l.copy === one.id && l.key === 'one.1.write');
+    expect(lanes.length).toBe(2);
+    const within = (l: (typeof lanes)[number], c: typeof one) => present(l.startedAt, 'lane start') >= present(c.startedAt, 'copy start') && (c.endedAt === undefined || present(l.startedAt, 'lane start') <= c.endedAt);
+    expect(lanes.map((l) => [within(l, one), within(l, two)])).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+  });
+
   it('RV16: a copy whose step halted is blocked, and so is the block when every open copy is', async () => {
     const { plan, workflow } = golden('examples/dogfood/copies.runplan.json');
     const d = await drive(plan, { workflow, answer: (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'Too long.' } : undefined) });

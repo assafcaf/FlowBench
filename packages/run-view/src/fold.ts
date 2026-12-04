@@ -123,6 +123,8 @@ export class RunFold {
   private readonly passes = new Map<InstanceId, PassRec[]>();
   /** When each merge back into the run's branch was asked for (effect id → at). */
   private readonly mergeAsked = new Map<string, string>();
+  /** The copy each worktree branch was made for (branch → copy id). */
+  private readonly branchCopy = new Map<string, string>();
   /** The merges of each copy's work into the run's branch (copy id → merges, in order). */
   private readonly merges = new Map<string, CopyMerge[]>();
   private passCount = 0;
@@ -399,7 +401,7 @@ export class RunFold {
 
   private requested(id: string, input: EffectInput, inst: InstanceId | undefined, at: string): void {
     if (inst === undefined) return;
-    if (input.kind === 'integrate' && this.scopes.get(parseInst(inst).scope)?.copy !== undefined) {
+    if (input.kind === 'integrate') {
       room(this.mergeAsked.size, this.limits.places, 'The merges of the run');
       this.mergeAsked.set(id, at);
     }
@@ -465,13 +467,15 @@ export class RunFold {
       const ef = this.core.effects.get(e.id);
       const branches = ef?.input.kind === 'integrate' ? ef.input.branches : [];
       this.push({ at: e.at, kind: 'milestone', text: `integrate ${branches.join(' ')}`, verb: 'integrate', fields: branches, ok: r.ok, ...(r.ok ? {} : { error: `Conflicts in ${r.files.join(', ')}` }) });
-      // a copy's work merged back (one at a time, by the workspace): its own phase on the copies' timeline
-      const copy = ef?.input.kind === 'integrate' ? this.scopes.get(parseInst(ef.input.inst).scope)?.copy : undefined;
-      const from = this.mergeAsked.get(e.id);
-      if (copy !== undefined && from !== undefined) {
-        const list = this.merges.get(copy) ?? [];
-        list.push({ from, at: e.at, ok: r.ok });
-        this.merges.set(copy, list);
+      if (ef?.input.kind === 'integrate') this.merged(ef.input.inst, branches, e.id, e.at, r);
+    }
+    if (r.kind === 'worktree' || (r.kind === 'save' && r.branch !== null)) {
+      // the copy a branch holds the work of, wherever the merge that lands it is asked for
+      const ef = this.core.effects.get(e.id);
+      const copy = ef && 'inst' in ef.input ? this.scopes.get(parseInst(ef.input.inst).scope)?.copy : undefined;
+      if (copy !== undefined && r.branch) {
+        room(this.branchCopy.size, this.limits.places, 'The branches of the run');
+        this.branchCopy.set(r.branch, copy);
       }
     }
     const lane = this.laneOfEffect(e.id);
@@ -494,6 +498,32 @@ export class RunFold {
   }
 
   /** What an effect's answer says its instance wrote: each watched file a turn left in place, a script's stdout file, and its report when it gave one. */
+  /**
+   * A copy's work merged back into the run's branch: its own phase on the copies' timeline. The
+   * merge may be asked for inside the copy or by a step that lands several copies' branches at
+   * once (they go in order, and a conflict stops the rest); each branch counts for its copy.
+   */
+  private merged(inst: InstanceId, branches: readonly string[], effect: string, at: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
+    const from = this.mergeAsked.get(effect);
+    if (from === undefined || r.kind !== 'integrate') return;
+    const own = this.scopes.get(parseInst(inst).scope)?.copy;
+    const add = (copy: string, ok: boolean) => {
+      const list = this.merges.get(copy) ?? [];
+      list.push({ from, at, ok });
+      this.merges.set(copy, list);
+    };
+    const seen = new Set<string>();
+    for (const b of branches) {
+      const ok = r.ok || b !== r.branch;
+      const copy = this.branchCopy.get(b) ?? own;
+      if (copy !== undefined && !seen.has(copy)) {
+        seen.add(copy);
+        add(copy, ok);
+      }
+      if (!ok) return;
+    }
+  }
+
   private wrote(id: string, r: Extract<EngineEvent, { type: 'EffectDone' }>['result']): void {
     const input = this.core.effects.get(id)?.input;
     if (input?.kind !== 'turn' && input?.kind !== 'script') return;

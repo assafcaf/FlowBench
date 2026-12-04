@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { methods } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, ServerDefs, acpRunner, canSteer, harnessOf, serversFor, type AcpRunnerOptions } from '../src/index.js';
+import { AgentCommand, ServerDefs, acpRunner, agentEnv, canSteer, envRefsOf, harnessOf, serversFor, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -195,8 +195,8 @@ describe('the tool servers of a turn', () => {
   const secrets = new Map([['token', 's3cr3t']]);
 
   it('gives exactly the bound servers, each named for its capability, with their secrets filled', () => {
-    expect(serversFor(servers, {}, init(true), secrets)).toEqual([]);
-    const both = serversFor(servers, { bindings: [{ capability: 'a', servers: ['web', 'tracker'] }, { capability: 'b', servers: ['web'] }] }, init(true), secrets);
+    expect(serversFor(servers, {}, init(true), secrets, {})).toEqual([]);
+    const both = serversFor(servers, { bindings: [{ capability: 'a', servers: ['web', 'tracker'] }, { capability: 'b', servers: ['web'] }] }, init(true), secrets, {});
     expect(both).toEqual([
       { type: 'http', name: 'a', url: 'https://tools.example/mcp', headers: [{ name: 'authorization', value: 'Bearer s3cr3t' }] },
       { name: 'a-2', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] },
@@ -205,13 +205,35 @@ describe('the tool servers of a turn', () => {
   });
 
   it('names a server for the capability whichever plugin the repo picked, so the harness\'s mcp__<capability>__* tools are the ones it gets', () => {
-    expect(serversFor(servers, { bindings: [{ capability: 'issues', servers: ['tracker'] }] }, init(true), secrets)).toEqual([{ name: 'issues', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] }]);
+    expect(serversFor(servers, { bindings: [{ capability: 'issues', servers: ['tracker'] }] }, init(true), secrets, {})).toEqual([{ name: 'issues', command: 'tracker-mcp', args: [], env: [{ name: 'TOKEN', value: 's3cr3t' }] }]);
   });
 
   it('refuses a server it does not have, one the agent cannot reach, and one whose secret the step does not name', () => {
-    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['nope'] }] }, init(true), secrets)).toThrow('this engine has none by that name');
-    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['web'] }] }, init(false), secrets)).toThrow('takes only local servers');
-    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['tracker'] }] }, init(true), new Map())).toThrow('needs the secret param "token"');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['nope'] }] }, init(true), secrets, {})).toThrow('this engine has none by that name');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['web'] }] }, init(false), secrets, {})).toThrow('takes only local servers');
+    expect(() => serversFor(servers, { bindings: [{ capability: 'a', servers: ['tracker'] }] }, init(true), new Map(), {})).toThrow('needs the secret param "token"');
+  });
+
+  it('fills ${NAME} from the engine\'s environment, before secret params; a missing variable fails naming it, never a value', () => {
+    const defs = ServerDefs.parse({
+      gh: { type: 'http', url: 'https://gh.example/mcp', headers: { Authorization: 'Bearer ${GH_TOKEN}', 'X-Both': '${GH_USER}:{param:token}' } },
+      local: { type: 'stdio', command: 'gh-mcp', env: { GITHUB_TOKEN: '${GH_TOKEN}' } },
+    });
+    const env = { GH_TOKEN: 'ghp_x', GH_USER: 'ana' };
+    expect(serversFor(defs, { bindings: [{ capability: 'code', servers: ['gh', 'local'] }] }, init(true), secrets, env)).toEqual([
+      { type: 'http', name: 'code', url: 'https://gh.example/mcp', headers: [{ name: 'Authorization', value: 'Bearer ghp_x' }, { name: 'X-Both', value: 'ana:s3cr3t' }] },
+      { name: 'code-2', command: 'gh-mcp', args: [], env: [{ name: 'GITHUB_TOKEN', value: 'ghp_x' }] },
+    ]);
+    // a secret param's value is never read as a reference to the engine's environment
+    expect(serversFor(defs, { bindings: [{ capability: 'c', servers: ['gh'] }] }, init(true), new Map([['token', '${GH_TOKEN}']]), env)[0]).toMatchObject({ headers: [{ value: 'Bearer ghp_x' }, { value: 'ana:${GH_TOKEN}' }] });
+    for (const bad of [{}, { GH_TOKEN: '' }]) expect(() => serversFor(defs, { bindings: [{ capability: 'c', servers: ['local'] }] }, init(true), secrets, bad)).toThrow('The tool server "local" needs the variable GH_TOKEN');
+    expect(envRefsOf(defs)).toEqual(new Set(['GH_TOKEN', 'GH_USER']));
+  });
+
+  it('an agent inherits the engine\'s environment without the engine\'s own variables or the servers\' secret ones', () => {
+    const defs = ServerDefs.parse({ gh: { type: 'http', url: 'https://gh.example/mcp', headers: { Authorization: 'Bearer ${GH_TOKEN}' } } });
+    const machine = { PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own', GH_TOKEN: 'ghp_x', FLOWBENCH_ENGINE_SERVERS: '{"gh":{"headers":{"Authorization":"Bearer literal"}}}', FLOWBENCH_ENGINE_TOKEN_FILE: '/k', flowbench_other: 'x', GONE: undefined };
+    expect(agentEnv(machine, defs)).toEqual({ PATH: '/bin', HOME: '/home/x', CLAUDE_CODE_OAUTH_TOKEN: 'agent-own' });
   });
 
   it('reads steering support from the agent\'s own words only', () => {

@@ -77,3 +77,17 @@ export function cardView(item: NeedsItem, now: number = Date.now(), primary = tr
 export function checkAnswer(a: Pick<AnswerOption, 'needsComment'>, comment: string): string | undefined {
   return a.needsComment && !comment.trim() ? SAY_WHAT : undefined;
 }
+
+/**
+ * The open question the message box answers: an agent waiting on a question takes no messages
+ * (the engine takes words only while it works), so typed words there are its reply. With `lane`,
+ * that agent's own question; else the run's first open one. Its reply option (the one that takes
+ * words), or undefined when the question only offers fixed answers (pick one on its card).
+ */
+export function replyTarget(items: readonly NeedsItem[], lane?: string): { item: NeedsItem; answer: AnswerOption } | { item: NeedsItem; answer?: undefined } | undefined {
+  const open = items.filter((i) => i.kind === 'question' && !i.answered && !i.expired && (lane === undefined || i.lane === lane));
+  const item = open[0];
+  if (!item) return undefined;
+  const answer = item.answers.find((a) => a.id === 'reply') ?? item.answers.find((a) => a.needsComment);
+  return answer ? { item, answer } : { item };
+}

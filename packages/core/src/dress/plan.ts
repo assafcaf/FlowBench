@@ -296,6 +296,11 @@ function planManaged(ctx: DressCtx): void {
         record();
         return;
       }
+      if (opts.replace?.includes(p)) {
+        step('update', `${reason}; you chose the harness's version: it replaces yours, which stays in git history`, f.content);
+        record();
+        return;
+      }
       step('conflict', reason);
       keepOld();
       steps.push({

@@ -1,6 +1,7 @@
 /**
- * Runs, live (docs/cutover-spec.md). Runs come from the Gateway: the list is read every few
- * seconds, and the open run's page follows its own event stream, folded in the browser
+ * Runs, live (docs/cutover-spec.md). Runs come from the Gateway: the list is read again every few
+ * seconds while runs move, less often while nothing does, never while the page is hidden
+ * (`nextListWait`), and the open run's page follows its own event stream, folded in the browser
  * (runs-client). The studio's /runs/stream carries only the Run dialog's launch progress.
  * `reduceRuns` is the pure part. Nothing here keeps a copy that must persist.
  */
@@ -171,6 +172,7 @@ export async function loadItems(rid: string): Promise<NeedsItem[]> {
 }
 
 export async function loadRuns(): Promise<void> {
+  pollSoon();
   const st = runsStore();
   try {
     const runs = (await listRuns()).sort(newestFirst);
@@ -267,11 +269,58 @@ export interface StreamDeps {
   currentRid: () => string | undefined;
 }
 
-/** How often the list catches its live runs up (the run page follows its own run's stream). */
+/** How often the list catches its live runs up while something moves (the run page follows its own run's stream). */
 export const LIST_EVERY_MS = 4000;
+/** The longest wait between two reads of the list while nothing moves. */
+export const LIST_QUIET_MAX_MS = 60_000;
+/** Runs in these states never move again by themselves. */
+const SETTLED = new Set(['done', 'failed', 'abandoned']);
 
-/** The list read again: each run whose summary moved is a `summary` event, as one stream would give. */
-async function refreshList(): Promise<void> {
+/**
+ * The wait before the next read of the list: every LIST_EVERY_MS while a read just changed
+ * something or after one quiet read; then doubling with each more quiet read (a run that is working but writes nothing new
+ * still gets read, just less often: at most every 16 s; when every run has settled, up to a
+ * minute); after failed reads, the same doubling from LIST_EVERY_MS. A person's own action reads
+ * at once and starts over (`loadRuns`). One read at a time: the next is planned when one ends.
+ */
+export function nextListWait(o: { quiet: number; failures: number; live: boolean }): number {
+  const n = Math.max(o.quiet, o.failures);
+  const cap = o.failures > 0 || !o.live ? LIST_QUIET_MAX_MS : 4 * LIST_EVERY_MS;
+  return Math.min(LIST_EVERY_MS * 2 ** Math.max(0, n - 1), cap);
+}
+
+/** The list's polling: reads in a row without news, reads in a row that failed, the timer. */
+const polling: { quiet: number; failures: number; timer: ReturnType<typeof setTimeout> | undefined; reading: boolean } = { quiet: 0, failures: 0, timer: undefined, reading: false };
+
+/** Reads the list now (unless a read is under way, or the page is hidden), then plans the next read. */
+async function pollList(): Promise<void> {
+  clearTimeout(polling.timer);
+  polling.timer = undefined;
+  if (polling.reading || document.visibilityState === 'hidden') return; // a hidden page reads again when it shows
+  polling.reading = true;
+  let changed: boolean;
+  try {
+    changed = await refreshList();
+    polling.failures = runsStore().getState().live === 'lost' ? polling.failures + 1 : 0;
+  } finally {
+    polling.reading = false;
+  }
+  polling.quiet = changed ? 0 : polling.quiet + 1;
+  const live = runsStore().getState().runs.some((r) => !SETTLED.has(r.state));
+  polling.timer = setTimeout(() => void pollList(), nextListWait({ quiet: polling.quiet, failures: polling.failures, live }));
+}
+
+/** Something happened that may change the list (a run started, answered, deleted): poll fast again. */
+function pollSoon(): void {
+  polling.quiet = 0;
+  if (started && !polling.reading && polling.timer !== undefined) {
+    clearTimeout(polling.timer);
+    polling.timer = setTimeout(() => void pollList(), LIST_EVERY_MS);
+  }
+}
+
+/** The list read again: each run whose summary moved is a `summary` event, as one stream would give. Answers whether anything moved. */
+async function refreshList(): Promise<boolean> {
   const st = runsStore();
   const before = st.getState().runs;
   let runs: RunSummary[];
@@ -279,23 +328,26 @@ async function refreshList(): Promise<void> {
     runs = await listRuns();
   } catch (e) {
     st.setState({ live: 'lost', ...(st.getState().loaded ? {} : { loaded: true, error: (e as Error).message, offline: true }) });
-    return;
+    return false;
   }
   // the first read, or the first since a read failed (under load a read can fail once): the list is taken whole, and the page is back
   if (!st.getState().loaded || st.getState().offline) {
     st.setState({ runs: runs.sort(newestFirst), loaded: true, error: undefined, offline: false, live: 'open' });
     await Promise.all(runs.filter((r) => r.open > 0).map((r) => loadItems(r.rid).catch(() => [])));
-    return;
+    return true;
   }
   if (st.getState().live !== 'open') st.setState({ live: 'open' });
+  let moved = runs.length !== before.length;
   for (const run of runs) {
     const prev = before.find((r) => r.rid === run.rid);
     if (prev && JSON.stringify(prev) === JSON.stringify(run)) continue;
+    moved = true;
     const now = st.getState();
     st.setState(reduceRuns(now, { type: 'summary', run }));
     if (now.view?.rid !== run.rid && prev && run.open > 0 && run.open < prev.open) void loadItems(run.rid).catch(() => []);
     void notifier?.summary(prev, run);
   }
+  return moved;
 }
 
 let following: { rid: string; stop: AbortController } | undefined;
@@ -335,9 +387,14 @@ export function startRuns(deps: StreamDeps): void {
     items: loadItems,
     system: systemNotify,
   });
-  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && notifier?.visible());
-  void refreshList();
-  setInterval(() => void refreshList(), LIST_EVERY_MS);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    notifier?.visible();
+    // back on the page: read now, and fast again
+    polling.quiet = 0;
+    void pollList();
+  });
+  void pollList();
   // the Run dialog's launch progress (dress, commit, preflight) comes from the server that prepares the repository, through the Gateway
   void followLaunches((data) => {
     const e = parseEvent(data);

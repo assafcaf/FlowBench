@@ -247,6 +247,9 @@ export interface LaunchStep {
   note?: string;
   /** The uncommitted files the check names: the dialog offers to commit them or set them aside. */
   dirty?: string[];
+  /** The dress stage's conflicting files that the harness's version can replace: the dialog offers
+   *  to plan again with them in the body's `replace`. */
+  replace?: string[];
 }
 export interface LaunchPlan {
   token: string;

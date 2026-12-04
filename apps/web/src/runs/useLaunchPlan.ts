@@ -19,9 +19,11 @@ export function useLaunchPlan({ project, workflow, version, path, onStarted }: {
   const [failed, setFailed] = useState<LaunchStep[] | undefined>();
   const [note, setNote] = useState<string | undefined>();
   const asked = useRef(0);
+  /** The repo's own files the person chose to replace with the workflow's (the dress stage's offer), for this repo. */
+  const [replace, setReplace] = useState<string[]>([]);
   const heard = useRuns((s) => (plan ? s.launches[plan.token] : undefined));
 
-  const look = async (folder: string | undefined = path) => {
+  const look = async (folder: string | undefined = path, files: string[] = replace) => {
     if (!folder) return;
     const n = ++asked.current;
     setPlanning(true);
@@ -29,7 +31,7 @@ export function useLaunchPlan({ project, workflow, version, path, onStarted }: {
     setFailed(undefined);
     setPhase('plan');
     try {
-      const p = await planLaunch({ project, workflow, version: version.n, doc: version.doc, folder });
+      const p = await planLaunch({ project, workflow, version: version.n, doc: version.doc, folder, ...(files.length ? { replace: files } : {}) });
       if (n === asked.current) setPlan(p);
     } catch (e) {
       if (n !== asked.current) return;
@@ -41,7 +43,8 @@ export function useLaunchPlan({ project, workflow, version, path, onStarted }: {
   };
   useEffect(() => {
     setPlan(undefined);
-    void look(path);
+    setReplace([]);
+    void look(path, []);
     // A new folder: a new plan.
   }, [path]);
 
@@ -68,6 +71,13 @@ export function useLaunchPlan({ project, workflow, version, path, onStarted }: {
     }
   };
 
+  /** Plans again with the dress stage's conflicting files replaced by the workflow's version. */
+  const replaceFiles = async (files: string[]) => {
+    const next = [...new Set([...replace, ...files])].sort();
+    setReplace(next);
+    await look(path, next);
+  };
+
   const steps = !plan ? [] : phase === 'launching' ? liveSteps(plan.steps, heard) : phase === 'failed' ? (failed ?? liveSteps(plan.steps, heard).map((s) => (s.state === 'running' ? { ...s, state: 'failed' as const } : s))) : plan.steps;
-  return { plan, planning, phase, note, setNote, look, start, steps };
+  return { plan, planning, phase, note, setNote, look, start, steps, replaceFiles };
 }

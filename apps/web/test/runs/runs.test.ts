@@ -7,7 +7,7 @@ import { href, inProject, isEditable, parseLocation, parseRoute, runHref, runsHr
 import { RUN_STATE, STEP_STATUS, duration, stepWord, triesWord } from '../../src/runs/words';
 import { createNotifier, endPlan, notifyPlan, openHref, type Where } from '../../src/runs/notify';
 import { initialRuns, listOrder, mergeStep, needWord, openByProject, openCount, projectOpen, projectRuns, reduceRuns, runTitle, type RunsState } from '../../src/runs/store';
-import { SAY_WHAT, cardView, checkAnswer, pastOf } from '../../src/runs/needsModel';
+import { SAY_WHAT, cardView, checkAnswer, pastOf, replyTarget } from '../../src/runs/needsModel';
 import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/listModel';
 import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
@@ -624,5 +624,21 @@ describe('launch progress through the Gateway (ADR-0033)', () => {
     await followLaunches((d) => got.push(d), ctl.signal, f, () => Promise.resolve());
     expect(got).toEqual(['one', 'two', 'three']);
     expect(calls).toBe(3);
+  });
+});
+
+describe('the message box answers an open question (replyTarget)', () => {
+  const q = (id: string, more: Partial<NeedsItem> = {}): NeedsItem => ({ id, rid: 'r1', kind: 'question', question: 'Which?', answers: [{ id: 'reply', label: 'Send', needsComment: true }], show: [], since: '2026-12-04T09:00:00Z', ...more });
+  it("the lane's own open question, with its reply option; else the run's first; none once answered", () => {
+    const items = [q('a', { lane: 'L1' }), q('b', { lane: 'L2' }), { ...q('g'), kind: 'gate' as const }];
+    expect(replyTarget(items, 'L2')).toMatchObject({ item: { id: 'b' }, answer: { id: 'reply' } });
+    expect(replyTarget(items)).toMatchObject({ item: { id: 'a' } });
+    expect(replyTarget(items, 'L3')).toBeUndefined();
+    expect(replyTarget([q('a', { answered: { answer: 'reply', label: 'Send', at: 'x', by: 'you' } }), q('e', { expired: true })])).toBeUndefined();
+  });
+  it('a question with fixed answers only: the box points at its card', () => {
+    const t = replyTarget([q('a', { answers: [{ id: 'yes', label: 'Yes' }, { id: 'no', label: 'No' }] })]);
+    expect(t).toMatchObject({ item: { id: 'a' } });
+    expect(t?.answer).toBeUndefined();
   });
 });

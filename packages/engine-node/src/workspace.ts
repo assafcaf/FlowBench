@@ -166,6 +166,13 @@ export interface RunFacts {
   baseRef?: string | undefined;
 }
 
+/** Whether two paths are one folder (followed through links): by device and file id, so a short (8.3) or long Windows name, a link and its target all agree. */
+function sameFolder(a: string, b: string): boolean {
+  const x = unlessAbsent(() => statSync(a, { bigint: true }));
+  const y = unlessAbsent(() => statSync(b, { bigint: true }));
+  return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
+}
+
 /** A path as bash on this machine reads it: Git Bash takes `D:/x`, and a backslash is no separator to bash. */
 const forBash = (p: string): string => (sep === '\\' ? p.split(sep).join('/') : p);
 
@@ -214,7 +221,7 @@ export class Workspace {
     const st = unlessAbsent(() => lstatSync(at));
     if (st !== undefined) {
       // the link made before, or the run's files themselves (a layout that keeps them in the checkout)
-      if ((st.isSymbolicLink() || st.isDirectory()) && realpathSync(at) === realpathSync(this.place.files)) return;
+      if ((st.isSymbolicLink() || st.isDirectory()) && sameFolder(at, this.place.files)) return;
       if (!o.adopt || !st.isDirectory()) throw new Error(`${at} is there but is not the link to run ${this.place.runId}'s files (${this.place.files}). Move it away; a run's files are the engine's.`);
       this.adopt(at);
     }

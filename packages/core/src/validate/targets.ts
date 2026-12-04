@@ -1,10 +1,11 @@
 /** Target rules T1–T7 (docs/research/harness-targets.md §3.4). */
 import { TARGET_IDS, type AgentDef } from '@flowbench/schema';
 import { CODEX_BUILTIN_SKILLS, CODEX_HOOK_EVENTS, EXEC_REPLACED_TOOLS, PI_BUILTIN_COMMANDS, PI_HOOK_EVENTS, PI_TOOLS } from '../compile/targets/caps.js';
-import { DEFAULT_ORCHESTRATION, isTargetId, resolveTargets, targetConfigs, type ResolvedTarget } from '../compile/targets/config.js';
+import { DEFAULT_ORCHESTRATION, harnessOfAgent, isTargetId, resolveTargets, targetConfigs, type ResolvedTarget } from '../compile/targets/config.js';
 import { bashPrefix, modelFor } from '../compile/targets/exec.js';
 import { stagesOf } from '../graph/index.js';
-import type { Ctx } from './context.js';
+import { needsOf } from '../needs/index.js';
+import { stepAt, type Ctx } from './context.js';
 import { emittedNames } from './references.js';
 import { must } from '../fault.js';
 
@@ -14,7 +15,8 @@ const KNOWN = TARGET_IDS.join(', ');
 
 export function checkTargets(ctx: Ctx): void {
   const file = ctx.file;
-  const configs = targetConfigs(file, ctx.targetIds);
+  // the targets as listed: the ones an agent's harness adds are judged on that agent (below)
+  const configs = targetConfigs(file, ctx.targetIds).slice(0, ctx.listedTargets);
   const seen = new Set<string>();
   configs.forEach((t, i) => {
     const at = { pointer: `/harness/targets/${i}` };
@@ -35,11 +37,31 @@ export function checkTargets(ctx: Ctx): void {
       );
   });
   file.library.agents.forEach((ag, i) => {
+    if (ag.harness !== undefined && !isTargetId(ag.harness))
+      ctx.report('T1', { entity: { kind: 'agent', name: ag.name }, pointer: `/library/agents/${i}/harness` }, `Agent "${ag.name}" runs on "${ag.harness}", which is not a target. Use one of: ${KNOWN}.`);
     for (const k of Object.keys(ag.models ?? {}))
       if (!isTargetId(k))
         ctx.report('T1', { entity: { kind: 'agent', name: ag.name }, pointer: `/library/agents/${i}/models/${k}` }, `Agent "${ag.name}" sets a model for "${k}", which is not a target. Use one of: ${KNOWN}.`);
   });
   for (const t of resolveTargets(file, ctx.targetIds)) if (t.orchestration === 'exec') checkExec(ctx, t);
+  checkHarnessNeeds(ctx);
+}
+
+/** Harnesses whose ACP adapter takes no tool servers in a session (pi-acp 0.0.35 drops them). */
+const NO_TOOL_SERVERS: readonly string[] = ['pi'];
+
+/** T9: a step that needs a kind of tool runs on a harness that can be given its servers. */
+function checkHarnessNeeds(ctx: Ctx): void {
+  for (const { wf, wi, g } of ctx.workflows())
+    for (const s of g.steps) {
+      const needs = needsOf(s);
+      if (s.kind !== 'agent' || !needs.length) continue;
+      const a = ctx.agents.get(s.agent);
+      if (!a) continue; // F1 names it
+      const h = harnessOfAgent(ctx.file, a, ctx.targetIds);
+      if (!NO_TOOL_SERVERS.includes(h)) continue;
+      ctx.report('T9', stepAt(wf, wi, s, '/needs'), `"${s.name}" needs ${needs.map((n) => `a ${n.capability}`).join(' and ')}, but its agent "${a.name}" runs on ${isTargetId(h) ? NAME[h] : h}, which cannot be given tool servers yet. Run "${a.name}" on Claude Code or Codex, or take the needs off the step.`);
+    }
 }
 
 /** What an exec target (Codex, Pi) cannot carry: T2–T5, T7 warnings, T6 errors. */

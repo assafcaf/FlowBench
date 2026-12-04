@@ -188,6 +188,13 @@ export interface AgentDef {
   system: string;
   model?: ModelRef; // default "inherit"
   effort?: Effort; // default: omitted from frontmatter
+  /**
+   * The coding-agent CLI this agent runs on (a target id: "claude", "codex" or "pi"). Absent: the
+   * workflow's first target (`harness.targets`, default Claude Code). The compiler emits that
+   * target's files whether or not `harness.targets` lists it, and the run plan names it for each
+   * of the agent's steps, so the engine starts that CLI for them (ADR-0043).
+   */
+  harness?: string;
   /** Claude Code tool names ("Read", "Bash", "mcp__server__tool"). Omitted = inherit all.
    *  The compiler adds Agent (dispatch), SendMessage (message) and Bash (fb.sh) when the
    *  agent's steps need them, and says so in the origin map. */

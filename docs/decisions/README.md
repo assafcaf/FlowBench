@@ -50,6 +50,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0040-tool-server-tokens-stay-out-of-agents-reach.md](0040-tool-server-tokens-stay-out-of-agents-reach.md) | Tool server tokens come from the engine's environment and stay out of its agents' reach | Proposed |
 | [0041-agents-get-repository-settings-from-the-engine.md](0041-agents-get-repository-settings-from-the-engine.md) | Agents get repository settings from the engine, never from fb.sh | Accepted |
 | [0042-platform-plumbing-never-touches-the-users-definitions.md](0042-platform-plumbing-never-touches-the-users-definitions.md) | Platform plumbing never touches the user's definitions; crossings are compile errors | Accepted |
+| [0043-agents-name-their-harness-and-the-engine-runs-one-agent-per-harness.md](0043-agents-name-their-harness-and-the-engine-runs-one-agent-per-harness.md) | Agents name their harness; the engine runs one ACP agent per harness | Proposed |
 
 ## Decisions to write next
 

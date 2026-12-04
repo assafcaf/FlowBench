@@ -143,6 +143,7 @@ export async function world(o: { hold?: boolean; registry?: TableRegistry; libra
       python: undefined,
       instance: 'engine-A',
       agent: { command: 'agent', args: [], env: {} },
+      agents: {},
       servers: {},
       user: undefined,
     },

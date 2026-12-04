@@ -48,7 +48,7 @@ export const RULE_HELP: Record<string, RuleHelp> = {
   F14: { why: 'Claude Code needs a model it knows.', fix: 'sonnet, opus, haiku, inherit, or a claude-… id.' },
   F15: { why: 'An unknown tool name or hook event does nothing.', fix: 'Use a Claude Code tool name or mcp__server__tool. Warning only.' },
   F16: { why: 'This version has no scheduler.', fix: 'Nothing to do: it compiles as a slash command people start. Warning only.' },
-  T1: { why: 'A harness compiles for claude, codex and pi only, each once; agent models are keyed by those ids.', fix: 'set_harness targets with ids from claude, codex, pi; fix the keys of the agent\'s models.' },
+  T1: { why: 'A harness compiles for claude, codex and pi only, each once; agent models and harnesses name those ids.', fix: 'set_harness targets with ids from claude, codex, pi; fix the keys of the agent\'s models, or its harness.' },
   T2: { why: 'Without a model for a target, that CLI runs the agent on its own default model.', fix: 'Add the agent\'s model to the target\'s models map, or set agent.models.<target>. Warning only.' },
   T3: { why: 'A tool that has no counterpart on a target is dropped there.', fix: 'Accept it, or remove the tool from the agent. Warning only.' },
   T4: { why: 'Some targets cannot enforce some permission rules (path rules on Codex); there the rule is advice in the agent\'s prompt.', fix: 'Accept it, or guard the path another way (a hook script). Warning only.' },
@@ -62,6 +62,7 @@ export const RULE_HELP: Record<string, RuleHelp> = {
   F26: { why: 'The platform does its own plumbing (ADR-0042): the engine runs a rule\'s check after the turn, fills repository settings into the agent\'s files and gives run files by their paths. Text that tells an agent to run fb.sh mixes the platform\'s plumbing into the user\'s intent, and an agent without a shell stops on it.', fix: 'Say only what the agent must do or never do. Put a check script in the rule\'s check field (the engine runs it), name a setting as {{name}}, and a run file by its path.' },
   F27: { why: 'An agent can only do what its tools allow. A command needs Bash; an output or a question for the person needs a way to write a file (Write, Edit or Bash, and Write/Edit are denied in a read-only workspace); extra skills need Skill and peers need SendMessage, which the platform never adds against a denial. A mismatch would only show up mid-run, as an agent that stops.', fix: 'Give the agent the tool, or change the text or the step so it no longer needs it.' },
   T8: { why: 'Plugins compile to .mcp.json and the agent\'s mcpServers, which only Claude Code reads in this version.', fix: 'Accept it (the agent runs without those tools there), or remove that target. Warning only.' },
+  T9: { why: 'The engine gives a step its tool servers through its harness\'s ACP adapter, and Pi\'s (pi-acp) takes none, so the step would run without the tools it needs.', fix: 'Set the agent\'s harness to claude or codex (set_agent harness), or take the needs off the step.' },
   F17: { why: 'A message to a step that may already have finished only waits in the channel.', fix: 'Send it to a step that runs at the same time or later, or make them peers. Warning only.' },
 };
 

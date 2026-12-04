@@ -49,6 +49,18 @@ RUN git config --system safe.directory '*' \
  && git config --system user.name 'FlowBench' \
  && git config --system user.email 'flowbench@localhost'
 
+# ── the ACP agents the engine runs besides Claude Code's (ADR-0043): Codex (codex-acp, which
+#    carries Codex itself) and Pi (pi-acp and Pi), exactly from docker/agents/package-lock.json,
+#    no install scripts (ADR-0011), into /opt/flowbench-agents. Only the engine image takes them.
+FROM ${TOOLS_IMAGE} AS agents
+LABEL io.flowbench.project="flowbench"
+WORKDIR /opt/flowbench-agents
+COPY docker/agents/package.json docker/agents/package-lock.json docker/agents/pi-approved ./
+RUN --mount=type=cache,target=/root/.npm \
+    --mount=type=secret,id=ca,required=false \
+    if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca npm_config_cafile=/run/secrets/ca; fi; \
+    npm ci --ignore-scripts --omit=dev --no-audit --no-fund && chmod 755 pi-approved
+
 # ── the Gateway: the only service people reach (ADR-0024). No git, no agents' tools.
 FROM base AS gateway
 COPY --from=app --chown=node:node /app /app
@@ -68,12 +80,14 @@ CMD ["node", "--import", "tsx", "packages/stack/src/gateway-main.ts"]
 # ── the engine and its workers in one process (ADR-0032): agent turns, scripts, git.
 FROM tools AS engine
 COPY --from=app --chown=node:node /app /app
-RUN mkdir -p /data/engine /data/keys && chown -R node:node /data && chmod 700 /data/keys
+COPY --from=agents /opt/flowbench-agents /opt/flowbench-agents
+# the agents' own homes exist owned by node, so a named volume mounted there (their sign-ins) is node's
+RUN mkdir -p /data/engine /data/keys /home/node/.codex /home/node/.pi && chown -R node:node /data /home/node/.codex /home/node/.pi && chmod 700 /data/keys
 # starts as root and becomes node before it opens anything (ADR-0040): the change of user makes
 # the process undumpable, so its environment (tool server tokens) is not readable by the agents
 # and scripts it starts, which run as node
 USER root
-ENV PATH=/app/node_modules/.bin:$PATH \
+ENV PATH=/app/node_modules/.bin:/opt/flowbench-agents/node_modules/.bin:$PATH \
     HOME=/home/node \
     FLOWBENCH_ENGINE_USER=node \
     FLOWBENCH_ENGINE_HOST=0.0.0.0 \

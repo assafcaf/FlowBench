@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { methods } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, agentsByHarness, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, serversFor, usesRole, type AcpRunnerOptions } from '../src/index.js';
+import { AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, agentsByHarness, harnessClash, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, serversFor, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -267,6 +267,7 @@ describe('the agents an engine serves', () => {
     const main = AgentCommand.parse({ command: 'claude-agent-acp' });
     expect([...agentsByHarness(main, AgentCommands.parse({ codex: { command: 'codex-acp' } })).entries()]).toEqual([['claude', main], ['codex', { command: 'codex-acp', args: [], env: {}, target: 'codex' }]]);
     expect(() => agentsByHarness(main, AgentCommands.parse({ claude: { command: 'other' } }))).toThrow('Two agents run the "claude" harness');
+    expect(harnessClash(main, AgentCommands.parse({ codex: { command: 'codex-acp' } }))).toBeUndefined();
     expect(AgentCommands.safeParse({ codex: { command: 'x', target: 'pi' } }).success).toBe(false);
     expect(AgentCommands.safeParse({ 'Not A Target': { command: 'x' } }).success).toBe(false);
   });

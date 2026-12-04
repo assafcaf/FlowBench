@@ -41,6 +41,8 @@ describe('the engine over HTTP', () => {
     try {
       const r = await plain.send(command('start', 'r1', startBody(c.base, [{ ...agent('write'), harness: 'pi' }])));
       expect(r.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", and this engine runs none for it (it runs "claude"). Add it to FLOWBENCH_ENGINE_AGENTS, then start the run again.' });
+      const two = await plain.send(command('start', 'r3', startBody(c.base, [{ ...agent('write'), harness: 'pi' }, { ...agent('polish'), harness: 'codex' }])));
+      expect(two.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", "codex", and this engine runs none for them (it runs "claude"). Add them to FLOWBENCH_ENGINE_AGENTS, then start the run again.' });
     } finally {
       await plain.close();
     }

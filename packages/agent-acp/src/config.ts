@@ -67,12 +67,16 @@ export type AgentCommands = z.infer<typeof AgentCommands>;
  * others. Two for one harness is an error naming it.
  */
 export function agentsByHarness(main: AgentCommand, more: AgentCommands): ReadonlyMap<string, AgentCommand> {
-  const out = new Map<string, AgentCommand>([[harnessOf(main), main]]);
-  for (const [k, a] of Object.entries(more)) {
-    if (out.has(k)) throw new Error(`Two agents run the "${k}" harness: FLOWBENCH_ENGINE_AGENT's target and FLOWBENCH_ENGINE_AGENTS's "${k}". Keep one.`);
-    out.set(k, { ...a, target: k });
-  }
-  return out;
+  const clash = harnessClash(main, more);
+  if (clash !== undefined) throw new Error(clash);
+  return new Map<string, AgentCommand>([[harnessOf(main), main], ...Object.entries(more).map(([k, a]): [string, AgentCommand] => [k, { ...a, target: k }])]);
+}
+
+/** Why `main` and `more` cannot run together (two agents for one harness), or undefined when they can. */
+export function harnessClash(main: AgentCommand, more: AgentCommands): string | undefined {
+  // a record's keys are distinct, so the only clash is the default agent's own target among them
+  const k = harnessOf(main);
+  return Object.hasOwn(more, k) ? `Two agents run the "${k}" harness: FLOWBENCH_ENGINE_AGENT's target and FLOWBENCH_ENGINE_AGENTS's "${k}". Keep one.` : undefined;
 }
 
 /** One MCP server a run may bind, by the name the bindings use. */

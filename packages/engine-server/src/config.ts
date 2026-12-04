@@ -6,7 +6,7 @@
 import { hostname } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fail, readConfig, type Result } from '@flowbench/contracts';
-import { AgentCommand, AgentCommands, ServerDefs, agentsByHarness } from '@flowbench/agent-acp';
+import { AgentCommand, AgentCommands, ServerDefs, harnessClash } from '@flowbench/agent-acp';
 import { z } from 'zod';
 
 export const ENV_PREFIX = 'FLOWBENCH_ENGINE_';
@@ -109,12 +109,8 @@ export function engineConfig(env: Readonly<Record<string, string | undefined>>, 
   // P13: on Windows the first bash on PATH is often WSL, which sees the repository another way
   if (platform === 'win32' && c.FLOWBENCH_ENGINE_BASH === undefined) return fail('invalid', 'The configuration is not valid: FLOWBENCH_ENGINE_BASH: on Windows, name Git Bash (…\\Git\\bin\\bash.exe); the bash on PATH may be WSL.', { problems: [{ name: 'FLOWBENCH_ENGINE_BASH', problem: 'is required on Windows' }] });
   // ADR-0043: one agent per harness, the default's own target among them
-  try {
-    agentsByHarness(c.FLOWBENCH_ENGINE_AGENT, c.FLOWBENCH_ENGINE_AGENTS);
-  } catch (e) {
-    const problem = e instanceof Error ? e.message : String(e);
-    return fail('invalid', `The configuration is not valid: FLOWBENCH_ENGINE_AGENTS: ${problem}`, { problems: [{ name: 'FLOWBENCH_ENGINE_AGENTS', problem }] });
-  }
+  const clash = harnessClash(c.FLOWBENCH_ENGINE_AGENT, c.FLOWBENCH_ENGINE_AGENTS);
+  if (clash !== undefined) return fail('invalid', `The configuration is not valid: FLOWBENCH_ENGINE_AGENTS: ${clash}`, { problems: [{ name: 'FLOWBENCH_ENGINE_AGENTS', problem: clash }] });
   return {
     ok: true,
     value: {

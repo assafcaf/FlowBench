@@ -149,10 +149,10 @@ describe('runs from the Gateway (source.ts)', () => {
   });
 
   it('a long run opens whole the first time, even from an engine whose last named only its page', async () => {
-    const bodies: EngineEventBody[] = [log[0]!, { type: 'InstanceReady', inst: 'main:design', attempt: 1 }];
+    const bodies: EngineEventBody[] = [started(plan, { request: 'Add CSV export' }), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }];
     for (let i = 0; i < 1100; i++) bodies.push(i % 2 ? { type: 'Resumed' } : { type: 'Stopped' });
     bodies.push({ type: 'RunEnded', result: 'success', notice: 'Done.' });
-    const all = logOf(bodies.map((b) => ('seq' in b ? (({ seq: _s, at: _a, ...x }) => x)(b as EngineEvent) : b)) as EngineEventBody[]);
+    const all = logOf(bodies);
     const f = fakeGateway({ 'run-1': { mine: {}, events: all } }, 1000);
     // engine-api/1.3: `last` was the page's own last event
     f.gw.events = (_id, after) => {

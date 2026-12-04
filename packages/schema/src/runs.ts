@@ -31,7 +31,15 @@ export interface CopyRow {
   startedAt?: string;
   endedAt?: string;
   steps: StepRow[];            // the nested workflow's rows for this copy, keyed as if it ran alone ("<wf>.<step>")
+  merges?: CopyMerge[];        // its work merged back into the run's branch (the workspace does these one at a time)
   copies?: CopySet[];          // copies this copy started in turn
+}
+
+/** A copy's work merged back into the run's branch: asked for at `from`, done at `at` (the wait for the other merges included). */
+export interface CopyMerge {
+  from: string;
+  at: string;
+  ok: boolean;                 // false: it conflicted, and the step halted
 }
 
 /** One pass of a block that runs copies: a loop that runs the block again starts a new pass. */

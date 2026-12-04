@@ -10,7 +10,7 @@
  */
 import { checkEvent, checkRunPlan, type EffectInput, type EngineEvent, type InstanceId, type PlanStep, type PlanWf, type RunPlanContract, type ScopeId } from '@flowbench/contracts';
 import { EngineFault, apply as applyCore, childScope, emptyState, inFlight, instId, label, parseInst, type InstState, type RunState as CoreState } from '@flowbench/engine';
-import type { AnswerOption, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
+import type { AnswerOption, CopyMerge, CopyPass, CopyRow, CopySet, Lane, NeedsItem, PlanEntry, RunState, RunSummary, RunView, StepRow, StepStatus, TranscriptLine } from '@flowbench/schema/runs';
 import { LIMIT_NAMES, RunViewFault, VIEW_LIMITS, need, room, type ViewLimits } from './fault.js';
 import { answerLabel, copyLabel, firstLine, itemTitle, outputPaths, short, shown, sumTokens, type RawTokens } from './words.js';
 
@@ -121,6 +121,10 @@ export class RunFold {
   /** What a loop sent back to each step (shown until that step is done again). */
   private readonly tries = new Map<InstanceId, { k: number; max: number; loop: string }>();
   private readonly passes = new Map<InstanceId, PassRec[]>();
+  /** When each merge back into the run's branch was asked for (effect id → at). */
+  private readonly mergeAsked = new Map<string, string>();
+  /** The merges of each copy's work into the run's branch (copy id → merges, in order). */
+  private readonly merges = new Map<string, CopyMerge[]>();
   private passCount = 0;
   private readonly lines: TranscriptLine[] = [];
   /** The text or thought line the last progress chunk went to: the next chunk of the same turn joins it. */
@@ -395,6 +399,10 @@ export class RunFold {
 
   private requested(id: string, input: EffectInput, inst: InstanceId | undefined, at: string): void {
     if (inst === undefined) return;
+    if (input.kind === 'integrate' && this.scopes.get(parseInst(inst).scope)?.copy !== undefined) {
+      room(this.mergeAsked.size, this.limits.places, 'The merges of the run');
+      this.mergeAsked.set(id, at);
+    }
     let lane = this.currentLane(inst);
     if (!lane && (input.kind === 'turn' || input.kind === 'script')) lane = this.newLane(inst, input, at);
     if (!lane) return;
@@ -457,6 +465,14 @@ export class RunFold {
       const ef = this.core.effects.get(e.id);
       const branches = ef?.input.kind === 'integrate' ? ef.input.branches : [];
       this.push({ at: e.at, kind: 'milestone', text: `integrate ${branches.join(' ')}`, verb: 'integrate', fields: branches, ok: r.ok, ...(r.ok ? {} : { error: `Conflicts in ${r.files.join(', ')}` }) });
+      // a copy's work merged back (one at a time, by the workspace): its own phase on the copies' timeline
+      const copy = ef?.input.kind === 'integrate' ? this.scopes.get(parseInst(ef.input.inst).scope)?.copy : undefined;
+      const from = this.mergeAsked.get(e.id);
+      if (copy !== undefined && from !== undefined) {
+        const list = this.merges.get(copy) ?? [];
+        list.push({ from, at: e.at, ok: r.ok });
+        this.merges.set(copy, list);
+      }
     }
     const lane = this.laneOfEffect(e.id);
     if (!lane) return;
@@ -984,6 +1000,9 @@ export class RunFold {
         let status = statusOf(st, false);
         if (status !== 'done' && status !== undefined && this.haltedWithin(scope)) status = 'blocked';
         const { label: lbl, title } = copyLabel(rec?.line, String(n));
+        const cid = this.scopes.get(scope)?.copy;
+        // this copy's merges: those since it began (a later pass reuses the copy's id)
+        const merged = (cid !== undefined ? (this.merges.get(cid) ?? []) : []).filter((m) => rec?.startedAt === undefined || m.from >= rec.startedAt);
         return {
           id: String(n),
           label: lbl,
@@ -993,6 +1012,7 @@ export class RunFold {
           ...(rec?.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),
           ...(status !== undefined && status !== 'start' && rec?.endedAt !== undefined ? { endedAt: rec.endedAt } : {}),
           steps,
+          ...(merged.length ? { merges: merged } : {}),
           ...(inner.length ? { copies: inner } : {}),
         };
       });

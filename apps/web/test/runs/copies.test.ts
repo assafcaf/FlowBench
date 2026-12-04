@@ -7,9 +7,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
 import { describe, expect, it } from 'vitest';
-import type { CopySet, Lane, RunView, StepRow } from '../../src/runs/api';
-import { copyAt, copyRun, copyState, lanesOfCopy, lastPass, runnerOf, unscope } from '../../src/runs/copies';
-import { blockStates, progressWord } from '../../src/runs/graph';
+import type { CopyRow, CopySet, Lane, RunView, StepRow } from '../../src/runs/api';
+import { copyAt, copyRun, copyState, itemsDone, lanesOfCopy, lastPass, peakOf, roundWord, runnerOf, timelineOf, unscope } from '../../src/runs/copies';
+import { badgeOf, blockStates, progressWord } from '../../src/runs/graph';
 import { copyName, holds, kidName, kidsOf, stepKeyOf, voiceGroups, voicesOf } from '../../src/runs/activity';
 
 const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
@@ -51,7 +51,7 @@ describe('a copy as it sees the run', () => {
       ['build.1.implement', '1'],
     ]);
     expect(lanesOfCopy(lanes, '1')).toEqual([]);
-    expect(runnerOf(lanes, set, '2')?.id).toBe('a-r2');
+    expect(runnerOf(lanes, set, set.passes[1]!.copies[1]!)?.id).toBe('a-r2');
   });
   it('says where a copy is and how it stands', () => {
     const c = set.passes[1]!.copies[1]!;
@@ -68,10 +68,68 @@ describe('a copy as it sees the run', () => {
     expect(lastPass({ ...set, passes: [] })).toEqual({ n: 1, copies: [] });
     expect(lastPass(set)).toBe(set.passes.at(-1));
   });
-  it('counts the block in copies of its latest pass', () => {
+  it('counts the block in items over every round, each by its latest copy, and names the round', () => {
     const b = blockStates(doc, 'ship', run).get('build')!;
-    expect(b.progress).toEqual({ done: 1, total: 2, of: 'copies' });
-    expect(progressWord(b.progress!)).toBe('1 of 2 done');
+    expect(b.progress).toEqual({ done: 2, total: 3, of: 'copies', round: 2 });
+    expect(progressWord(b.progress!)).toBe('2 of 3 done');
+    expect(badgeOf(b)).toBe('2 of 3 done · round 2');
+  });
+});
+
+describe('rounds and the copies on one clock', () => {
+  const at = (m: number, s = 0) => new Date(Date.UTC(2026, 11, 4, 11, m, s)).toISOString();
+  const S = (key: string, name: string, status: StepRow['status'], from: number, to?: number): StepRow => ({ key, name, kind: 'agent', depth: 0, status, startedAt: at(from), ...(to !== undefined ? { endedAt: at(to) } : {}) });
+  const copy = (id: string, label: string, from: number, tests: number, impl: number, end?: number, merged?: [number, number]): CopyRow => ({
+    id,
+    label,
+    item: `- ${label}: task`,
+    status: end !== undefined ? 'done' : 'start',
+    startedAt: at(from),
+    ...(end !== undefined ? { endedAt: at(end) } : {}),
+    steps: [S('build.write-tests', 'Write tests', 'done', tests, impl), S('build.implement', 'Implement', end !== undefined ? 'done' : 'start', impl, end)],
+    ...(merged ? { merges: [{ from: at(merged[0]), at: at(merged[1]), ok: true }] } : {}),
+  });
+  // five tasks, three at a time: T4 and T5 wait for a place; T1–T3 merge one after the other;
+  // a loop runs the block again for T4 and T5 on the new base
+  const r1 = [copy('1', 'T1', 22, 22, 24, 28, [28, 29]), copy('2', 'T2', 22, 22, 25, 29, [28, 30]), copy('3', 'T3', 22, 22, 25, 30, [30, 31]), copy('4', 'T4', 22, 28, 29, 32), copy('5', 'T5', 22, 29, 30, 33)];
+  const r2 = [copy('1', 'T4', 34, 34, 35), copy('2', 'T5', 34, 34, 35)];
+  const two: CopySet = { key: 'ship.build', workflow: 'build', passes: [{ n: 1, copies: r1 }, { n: 2, copies: r2 }] };
+  const live = { state: 'running', items: [] } as unknown as RunView;
+  it('names a later round by the items it does again', () => {
+    expect(roundWord(two, two.passes[0]!)).toBe('Round 1 · 5 copies');
+    expect(roundWord(two, two.passes[1]!)).toBe('Round 2 · redo T4, T5');
+    expect(roundWord({ ...two, passes: [two.passes[0]!] }, two.passes[0]!)).toBe('');
+    expect(itemsDone(two)).toEqual({ done: 3, total: 5 });
+  });
+  it('puts every copy on one clock: lanes, the wait for a place, the peak at once, the merges one at a time', () => {
+    const now = Date.parse(at(36));
+    const t = timelineOf(two, live, now);
+    expect(t.from).toBe(Date.parse(at(22)));
+    expect(t.to).toBe(now);
+    expect(t.rounds.map((r) => [r.word, r.tracks.length, r.peak])).toEqual([
+      ['Round 1 · 5 copies', 5, 3],
+      ['Round 2 · redo T4, T5', 2, 2],
+    ]);
+    // T4 waited for a place from 11:22 to 11:28: hatched, and not work
+    expect(t.rounds[0]!.tracks[3]!.spans[0]).toMatchObject({ tone: 'wait', from: Date.parse(at(22)), to: Date.parse(at(28)) });
+    // only the latest round can be followed; its copies at work run to now
+    expect(t.rounds.map((r) => r.tracks.every((k) => k.live))).toEqual([false, true]);
+    expect(t.rounds[1]!.tracks[0]!.spans.at(-1)).toMatchObject({ tone: 'running', to: now });
+    expect(t.merges.map((m) => m.label)).toEqual(['T1', 'T2', 'T3']);
+    // T4 + T5's round 2 overlaps T1–T3's work? no: three at most at any moment
+    expect(t.peak).toBe(3);
+  });
+  it('shows a copy only the agents of its own round (a later round reuses copy ids)', () => {
+    const old = { ...lane('a-old', 'build.1.write-tests', 'test-designer', '1', undefined, 'done'), startedAt: at(22) };
+    const mine = { ...lane('a-new', 'build.1.write-tests', 'test-designer', '1'), startedAt: at(34, 5) };
+    const v = copyRun({ ...run, lanes: [old, mine] } as RunView, two, two.passes[1]!.copies[0]!);
+    expect(v.lanes!.map((l) => l.id)).toEqual(['a-new']);
+    // and an earlier round's copy keeps its own, not the later round's
+    expect(copyRun({ ...run, lanes: [old, mine] } as RunView, two, two.passes[0]!.copies[0]!).lanes!.map((l) => l.id)).toEqual(['a-old']);
+  });
+  it('counts back to back as one after the other, not at once', () => {
+    expect(peakOf([{ from: 0, to: 5 }, { from: 5, to: 9 }])).toBe(1);
+    expect(peakOf([{ from: 0, to: 5 }, { from: 4, to: 9 }, { from: 4, to: 6 }])).toBe(3);
   });
 });
 

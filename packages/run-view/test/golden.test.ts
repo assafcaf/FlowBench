@@ -96,6 +96,23 @@ describe('RV16 copies: one set per block, a pass per run of it, each copy with i
     expect(present(set.passes[1]?.startedAt, 'pass 2 start') > present(set.passes[0]?.startedAt, 'pass 1 start')).toBe(true);
   });
 
+  it('RV16: each copy carries its merges back into the run branch, asked for and done', async () => {
+    const { plan, workflow } = golden('examples/dogfood/copies.runplan.json');
+    const write = plan.workflows['one']?.steps['write'];
+    if (write?.kind !== 'agent') throw new Error('copies.runplan.json: one.write is no agent');
+    write.worktree = true;
+    const d = await drive(plan, { workflow });
+    const set = present(foldAll(d.log).view().run.copies?.[0], 'a copy set');
+    const copies = present(set.passes[0], 'pass 1').copies;
+    expect(copies.map((c) => c.merges?.length)).toEqual([1, 1]);
+    for (const c of copies) {
+      const m = present(c.merges?.[0], 'a merge');
+      expect(m.ok).toBe(true);
+      expect(m.from <= m.at).toBe(true);
+      expect(m.from >= present(c.startedAt, 'copy start')).toBe(true);
+    }
+  });
+
   it('RV16: a copy whose step halted is blocked, and so is the block when every open copy is', async () => {
     const { plan, workflow } = golden('examples/dogfood/copies.runplan.json');
     const d = await drive(plan, { workflow, answer: (i) => (i.kind === 'script' ? { kind: 'script', passed: false, output: 'Too long.' } : undefined) });

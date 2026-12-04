@@ -23,7 +23,7 @@
         "name": "planner",
         "description": "Turns a ticket into a plan",
         "model": "sonnet",
-        "system": "You plan changes. Read the ticket and the code, then write the plan. Read the test command with `bash .flowbench/bin/fb.sh config test_command`.",
+        "system": "You plan changes. Read the ticket and the code, then write the plan. Before you finish, run `npm test` and fix what fails.",
         "tools": [
           "Read",
           "Grep",

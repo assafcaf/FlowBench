@@ -67,7 +67,7 @@ describe('needs', () => {
   it('names each server of a pick after the need, so a plugin with two servers gets tracker and tracker-2', () => {
     const TWO: PluginDef = { name: 'two', description: 'Two servers', provides: ['tracker'], servers: [{ name: 'a', transport: 'http', url: 'https://a' }, { name: 'b', transport: 'http', url: 'https://b' }] };
     const f = withNeed([JIRA, TWO]);
-    must(f.library.agents.find((a) => a.name === 'planner'), 'f.library.agents.find((a) => a.name === \'planner\')').tools = ['Read'];
+    must(f.library.agents.find((a) => a.name === 'planner'), 'f.library.agents.find((a) => a.name === \'planner\')').tools = ['Read', 'Write'];
     const tools = String(front(must(at(must(compile(f, opts).tree, 'compile(f, opts).tree').files, 'payload/claude/agents/planner.md'), 'at(compile(f, opts).tree.files, \'payload/claude/agents/planner.md\')').content)['tools']);
     expect(tools).toContain('mcp__tracker__*');
     expect(tools).toContain('mcp__tracker-2__*');

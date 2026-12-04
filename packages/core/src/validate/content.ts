@@ -186,33 +186,36 @@ function checkParams(ctx: Ctx): void {
   }
 }
 
-/** Names of the harness's own run kit, which agents neither get nor need. */
-const RUN_KIT = /(^|[^A-Za-z0-9_.-])(?:\.flowbench\/bin\/)?fb\.sh\b/;
+/** The platform's own plumbing, by name: its run kit and the words its old protocol printed. */
+const PLUMBING = /(^|[^A-Za-z0-9_.-])(?:\.flowbench\/bin\/|fb\.sh\b|SCRIPT OK\b)/;
 
 /**
- * F26 (warning): text an agent reads (its system text, its rules and skills, a step's task and
- * done-when) never tells it to run fb.sh. The engine runs the workflow and gives each step the
- * values of the settings it names, so an agent sent to the run kit only goes looking for it.
+ * F26: text an agent reads (its system text, its rules and skills, a step's task and done-when)
+ * names none of the platform's plumbing (ADR-0041). The engine runs a rule's check after the
+ * turn, fills repository settings in and gives run files by their paths; an agent told to do
+ * that itself goes looking for a tool, or stops. Plumbing in a user's text is an error, never
+ * the user's intent.
  */
 function checkAgentText(ctx: Ctx): void {
   const lib = ctx.file.library;
-  const fix = 'Name a repository setting as {{name}} (the engine fills in its value) and leave running the workflow to its blocks.';
-  const hit = (text: string | undefined) => !!text && RUN_KIT.test(text);
+  const fix = 'Say what the agent must do or never do, and leave how it is proven to the platform: put a check script in the rule\'s check field (the engine runs it after the turn), name a repository setting as {{name}}, and a run file by its path.';
+  const hit = (text: string | undefined) => !!text && PLUMBING.test(text);
+  const say = (where: string) => `${where} names the platform's own run kit (fb.sh), which is not the workflow's to call. ${fix}`;
   lib.agents.forEach((x, i) => {
-    if (hit(x.system)) ctx.report('F26', { entity: { kind: 'agent', name: x.name }, pointer: `/library/agents/${i}/system` }, `The system prompt of agent "${x.name}" tells it to run fb.sh, which agents do not get. ${fix}`);
+    if (hit(x.system)) ctx.report('F26', { entity: { kind: 'agent', name: x.name }, pointer: `/library/agents/${i}/system` }, say(`The system prompt of agent "${x.name}"`));
   });
   lib.skills.forEach((x, i) => {
-    if (hit(x.instructions)) ctx.report('F26', { entity: { kind: 'skill', name: x.name }, pointer: `/library/skills/${i}/instructions` }, `Skill "${x.name}" tells its agent to run fb.sh, which agents do not get. ${fix}`);
+    if (hit(x.instructions)) ctx.report('F26', { entity: { kind: 'skill', name: x.name }, pointer: `/library/skills/${i}/instructions` }, say(`Skill "${x.name}"`));
   });
   lib.rules.forEach((x, i) => {
-    if (hit(x.text)) ctx.report('F26', { entity: { kind: 'rule', name: x.name }, pointer: `/library/rules/${i}/text` }, `Rule "${x.name}" tells agents to run fb.sh, which they do not get. ${fix}`);
+    if (hit(x.text)) ctx.report('F26', { entity: { kind: 'rule', name: x.name }, pointer: `/library/rules/${i}/text` }, say(`Rule "${x.name}"`));
   });
   for (const { wf, wi, g } of ctx.workflows()) {
     for (const s of g.steps) {
       if (s.kind !== 'agent') continue;
-      if (hit(s.task)) ctx.report('F26', stepAt(wf, wi, s, '/task'), `The task of "${s.name}" tells its agent to run fb.sh, which agents do not get. ${fix}`);
+      if (hit(s.task)) ctx.report('F26', stepAt(wf, wi, s, '/task'), say(`The task of "${s.name}"`));
       (s.doneWhen ?? []).forEach((d, j) => {
-        if (hit(d.text)) ctx.report('F26', stepAt(wf, wi, s, `/doneWhen/${j}/text`), `A done-when of "${s.name}" tells its agent to run fb.sh, which agents do not get. ${fix}`);
+        if (hit(d.text)) ctx.report('F26', stepAt(wf, wi, s, `/doneWhen/${j}/text`), say(`A done-when of "${s.name}"`));
       });
     }
   }

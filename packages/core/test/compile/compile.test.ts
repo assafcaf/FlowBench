@@ -220,12 +220,15 @@ describe('compile', () => {
     expect(validate(f).some((d) => d.rule === 'S0' && /decision name/.test(d.message))).toBe(true);
   });
 
-  it('writes a settings fragment that runs scripts only through fb.sh, plus the agents permissions', () => {
+  it('writes a settings fragment with the agents\' permissions and nothing the platform grants itself (ADR-0041)', () => {
     const { tree, manifest } = run();
     const s = JSON.parse(file(tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]>; worktree: unknown };
-    expect(must(s.permissions['allow'], 's.permissions[\'allow\']')[0]).toBe('Bash(bash .flowbench/bin/fb.sh *)');
-    for (const sc of manifest.scripts) expect(must(s.permissions['allow'], 's.permissions[\'allow\']').join(' ')).not.toContain(sc.file);
-    expect(s.permissions['allow']).toContain('Bash(git branch --show-current)');
+    const allow = must(s.permissions['allow'], 's.permissions[\'allow\']');
+    for (const sc of manifest.scripts) expect(allow.join(' ')).not.toContain(sc.file);
+    // every allow rule is one an agent of the workflow declares
+    const declared = load('pad-like/workflow.json').library.agents.flatMap((a) => a.permissions?.allow ?? []);
+    for (const r of allow) expect(declared, r).toContain(r);
+    expect(allow.join(' ')).not.toMatch(/fb\.sh|git branch|git merge/);
     expect(s.permissions['allow']).toContain('Bash(git commit *)');
     expect(s.permissions['deny']).toEqual(['Edit(.flowbench/**)', 'Write(.flowbench/**)', 'Bash(git push *)']);
     expect(manifest.permissions.deny).toEqual(s.permissions['deny']);
@@ -331,15 +334,12 @@ describe('compile · review round 1', () => {
 /** Review round 2 (docs/review/round-2.md): the compiled harness follows the fb.sh v3 contract. */
 describe('compile · review round 2', () => {
 
-  it('denies edits to the harness files fb.sh runs, and lets worktree owners merge (2, 6)', () => {
+  it('denies edits to the harness files the engine runs, with or without worktree agents (2, 6)', () => {
     const s = JSON.parse(file(run().tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]> };
     for (const r of ['Edit(.flowbench/**)', 'Write(.flowbench/**)']) expect(s.permissions['deny']).toContain(r);
-    expect(s.permissions['allow']).toContain('Bash(git merge *)');
-    // no worktree agent: no merge rule, the deny rules stay
     const f = load('pad-like/workflow.json');
     for (const a of f.library.agents) delete a.workspace;
     const t = JSON.parse(file(run(f).tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]> };
-    expect(t.permissions['allow']).not.toContain('Bash(git merge *)');
     expect(t.permissions['deny']).toContain('Edit(.flowbench/**)');
   });
 

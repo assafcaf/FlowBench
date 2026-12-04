@@ -1,6 +1,6 @@
 {
   "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
-  "harness": "sha256:72335f22c5699fdfd494961223e8d405014ee852155c81aaf96240367dea7638",
+  "harness": "sha256:962a663cd444155ce4e94dbf8787f26d7fc07b6dbb7a928c5dca755a9505a176",
   "source": "sha256:6927b4907d590e410611e6ac3237cb24add3bd01ba8c71d5fb822b4cdc70d69c",
   "targets": [
     "claude"
@@ -16,7 +16,7 @@
       "path": "README.md",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "5f4018ab56413cc1c846a0d45b2c1c15b385d6a1efe900b3c9f43c969aa7a44f"
+      "sha256": "a5b667a8422da208996ace6adb82361d8a0178346b77ab0acf56c6ee7c7711d8"
     },
     {
       "path": "VERSION",
@@ -40,7 +40,7 @@
       "path": "harness.lock.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "4a1a3fb901dbfca340129bf4d81e6d99bd36e631a7403042dd051637ae53cf63"
+      "sha256": "b15ce1efeee077fe9d19f8029548527083af897fccae0bbf575efd0c74647e37"
     },
     {
       "path": "install.sh",
@@ -52,13 +52,13 @@
       "path": "manifest.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "0229c181498902dd19f9655f6e8ef9b755a3b1ea4cbe994bf639b8416070d8fb"
+      "sha256": "f8bdaeb34bf3e5b6cede00b6c62e72b9ff57b947e0023a1ebe4cc4b47027ce9b"
     },
     {
       "path": "origins.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "5c64919baa4586c226eea74782e215c3a62c151a4fdc691777872cfbdc626bc7"
+      "sha256": "3d94fd739ffb4645dcb5ae64a2bb784e25f8bb36d03b17972f0cadcaa7d4abe6"
     },
     {
       "path": "payload/claude/agents/writer.md",
@@ -86,7 +86,7 @@
       "target": ".flowbench/manifest.json",
       "policy": "managed",
       "mode": "644",
-      "sha256": "0229c181498902dd19f9655f6e8ef9b755a3b1ea4cbe994bf639b8416070d8fb"
+      "sha256": "f8bdaeb34bf3e5b6cede00b6c62e72b9ff57b947e0023a1ebe4cc4b47027ce9b"
     },
     {
       "path": "payload/flowbench/workflow.json",
@@ -114,7 +114,7 @@
       "target": ".claude/settings.json",
       "policy": "json-merge",
       "mode": "644",
-      "sha256": "df25d992b4d96eb4d64be84db474232503d1f6f082d7d9e83dfc267cc206cf53"
+      "sha256": "269482745db217ea47f61fb2a6583d68acb7abd2009ad6da9e16c18ca6a5a3f1"
     },
     {
       "path": "uninstall.sh",

@@ -900,9 +900,6 @@
   ],
   "permissions": {
     "allow": [
-      "Bash(bash .flowbench/bin/fb.sh *)",
-      "Bash(git branch --show-current)",
-      "Bash(git merge *)",
       "Bash(git status)",
       "Bash(git diff *)",
       "Bash(git add *)",

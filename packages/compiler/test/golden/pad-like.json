@@ -1,6 +1,6 @@
 {
   "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
-  "harness": "sha256:3c5b9ead689754a2462d423ca97c3dc7c444b7f0b34bb723ffe70e2246f17ff7",
+  "harness": "sha256:c814e9039cf08f037afce7b0707e22b7b07a3a2a1ad1c1ca04620b0fe131b0c1",
   "source": "sha256:2b2f7547351c9b9429e2471336f2e3f690734f1623d050f8530450160b8ccc99",
   "targets": [
     "claude"
@@ -16,7 +16,7 @@
       "path": "README.md",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "75f9b6dca4a9b6c43f54d72abee225275e4dfa38146789889e8d7e93db899a44"
+      "sha256": "d723565a65481dfc7b0f997102ec15191857e301030bb50878069f614f61ab68"
     },
     {
       "path": "VERSION",
@@ -40,7 +40,7 @@
       "path": "harness.lock.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "70a8117661a9f1f25b1b03158f30486628d13ff79deafbbeb8fb67f7de2546a8"
+      "sha256": "ab312a8dc95f786f7ceb63d868ad8ef591e1f01330162461f0561930b279616a"
     },
     {
       "path": "install.sh",
@@ -52,13 +52,13 @@
       "path": "manifest.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "6b2fd577d1540dd6246bd8353a5baa20f3d3fd348e5b12318e9b37172b8d21c5"
+      "sha256": "4269aa9536dab7b63f7662a8a23cfdc426b4caf69672e6d09778ebc3bff7c685"
     },
     {
       "path": "origins.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "2dee3a8cb3e3a0cd35c2a0ff4790dca53360aa9d2b022b478d41497c8b78469b"
+      "sha256": "b6dbd0f7fbf61430d29de46e2f6b44647f84e80eef9f952ec20fcd08b8e84f58"
     },
     {
       "path": "payload/claude/agents/owner.md",
@@ -128,7 +128,7 @@
       "target": ".flowbench/manifest.json",
       "policy": "managed",
       "mode": "644",
-      "sha256": "6b2fd577d1540dd6246bd8353a5baa20f3d3fd348e5b12318e9b37172b8d21c5"
+      "sha256": "4269aa9536dab7b63f7662a8a23cfdc426b4caf69672e6d09778ebc3bff7c685"
     },
     {
       "path": "payload/flowbench/rules/no-main-push.md",
@@ -198,7 +198,7 @@
       "target": ".claude/settings.json",
       "policy": "json-merge",
       "mode": "644",
-      "sha256": "aeedb1bf9391343820c9f8f8b3cec6f5a61e3397dfc514ca12921f86c8d07e34"
+      "sha256": "dc6c693c841b00d9197475c2c08fecd32fd60d6a029a15e8126fe78a117de942"
     },
     {
       "path": "uninstall.sh",

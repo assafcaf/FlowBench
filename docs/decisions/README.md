@@ -48,6 +48,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0038-agent-prompts-name-run-files-as-the-workflow-wrote-them.md](0038-agent-prompts-name-run-files-as-the-workflow-wrote-them.md) | Agent prompts name run files as the workflow wrote them: no relative rewrite | Accepted |
 | [0039-old-flowbench-images-are-removed-by-their-label.md](0039-old-flowbench-images-are-removed-by-their-label.md) | Old FlowBench images are removed by their label, and only theirs | Proposed |
 | [0040-agents-get-repository-settings-from-the-engine.md](0040-agents-get-repository-settings-from-the-engine.md) | Agents get repository settings from the engine, never from fb.sh | Accepted |
+| [0041-platform-plumbing-never-touches-the-users-definitions.md](0041-platform-plumbing-never-touches-the-users-definitions.md) | Platform plumbing never touches the user's definitions; crossings are compile errors | Accepted |
 
 ## Decisions to write next
 

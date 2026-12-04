@@ -64,7 +64,7 @@ describe('install.sh', () => {
     const settings = JSON.parse(readFileSync(join(t, '.claude/settings.json'), 'utf8')) as { model: string; permissions: { allow: string[]; deny: string[] } };
     expect(settings.model).toBe('sonnet');
     expect(settings.permissions.allow[0]).toBe('Bash(ls *)');
-    expect(settings.permissions.allow).toContain('Bash(bash .flowbench/bin/fb.sh *)');
+    expect(settings.permissions.allow.join(' ')).not.toContain('fb.sh');
     expect(settings.permissions.deny).toContain('Bash(git push *)');
     const md = readFileSync(join(t, 'CLAUDE.md'), 'utf8');
     expect(md).toBe(USER_CLAUDE_MD);

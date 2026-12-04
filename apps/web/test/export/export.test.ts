@@ -135,7 +135,9 @@ describe('plan as consequences', () => {
     const snap = sampleSnapshot(tree);
     const c = consequences(planFor(tree, snap), snap.files);
     const of = (k: string) => c.find((x) => x.key === k)?.items.map((i) => i.text) ?? [];
-    expect(of('grants')).toEqual(expect.arrayContaining(['git commit *', 'git merge *']));
+    expect(of('grants')).toContain('git commit *');
+    // the platform grants itself nothing (ADR-0041)
+    expect(of('grants').join(' ')).not.toMatch(/fb\.sh|git merge|git branch/);
     expect(of('grants')).not.toContain('npm test');
     expect(of('blocks')).toContain('git push *');
     expect(of('exec')).toContain('.flowbench/bin/fb.sh');

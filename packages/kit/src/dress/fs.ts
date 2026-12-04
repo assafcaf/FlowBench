@@ -120,6 +120,18 @@ export function readHarness(dir: string): FileTree {
 
 /* ───────────── target repo → TargetSnapshot ───────────── */
 
+/**
+ * Flags for a git call that only reads a checkout's state (status). `--no-optional-locks`: it never
+ * rewrites the index, so it neither races a run's own git in that checkout nor ping-pongs stat data
+ * with another git that shares the checkout. `core.checkStat=minimal` + `core.trustctime=false`:
+ * a file counts as unchanged when its size and mtime seconds match the index, so a checkout whose
+ * index another OS wrote (a Windows clone bind-mounted into a Linux container, where inode, owner,
+ * device and ctime always differ) is not re-read file by file on every look. git documents both for
+ * exactly that case (git-config: core.checkStat, core.trustctime). Racy entries are still compared
+ * by content, and a commit or a checkout uses plain git.
+ */
+export const GIT_READ: readonly string[] = ['--no-optional-locks', '-c', 'core.checkStat=minimal', '-c', 'core.trustctime=false'];
+
 function git(cwd: string, args: string[]): string | undefined {
   try {
     return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
@@ -131,7 +143,7 @@ function git(cwd: string, args: string[]): string | undefined {
 function gitState(target: string): TargetSnapshot['git'] {
   if (git(target, ['rev-parse', '--is-inside-work-tree'])?.trim() !== 'true') return { isRepo: false, dirtyPaths: [] };
   const prefix = (git(target, ['rev-parse', '--show-prefix']) ?? '').trim();
-  const raw = git(target, ['status', '--porcelain=v1', '-z', '--untracked-files=all']) ?? '';
+  const raw = git(target, [...GIT_READ, 'status', '--porcelain=v1', '-z', '--untracked-files=all']) ?? '';
   const parts = raw.split('\0');
   const dirty: string[] = [];
   for (let i = 0; i < parts.length; i++) {

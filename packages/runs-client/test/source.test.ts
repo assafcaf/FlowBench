@@ -11,7 +11,7 @@ function fakeGateway(logs: Record<string, { mine: Partial<MyRun>; events: Engine
   const commands: Array<{ runId: string; type: string; body: unknown }> = [];
   const starts: unknown[] = [];
   const pages: number[] = [];
-  const mine = (id: string): MyRun => ({ runId: id, project: 'p1', version: 3, createdAt: AT, engine: { runId: id, status: 'running', seq: 1, workflow: 'main', project: 'p1', startedAt: AT }, ...logs[id]?.mine });
+  const mine = (id: string): MyRun => ({ runId: id, project: 'p1', version: 3, createdAt: AT, engine: { runId: id, status: 'running', seq: logs[id]?.events.length ?? 0, workflow: 'main', project: 'p1', startedAt: AT }, ...logs[id]?.mine });
   const gw: Gateway = {
     me: () => Promise.resolve(ok({ person: 'ana', expiresAt: AT })),
     runs: (before) => Promise.resolve(ok({ runs: before === undefined ? Object.keys(logs).map(mine) : [], ...(next !== undefined && before === undefined ? { next } : {}) })),
@@ -39,7 +39,11 @@ function fakeGateway(logs: Record<string, { mine: Partial<MyRun>; events: Engine
     files: (_id, path) => Promise.resolve(path === 'missing' ? fail('not_found', 'No such file.') : ok({ kind: 'file' as const, path: path ?? '', size: 2, mtime: AT, text: 'hi' })),
     deleteRun: (runId, branches) => Promise.resolve(runId === 'run-busy' ? fail('conflict', 'It is still going. Abandon it first, then delete it.') : ok({ runId, removed: { lines: 2, files: true, branches: branches ? [`flowbench/${runId}`] : [] } })),
   };
-  return { gw, commands, starts, pages };
+  const grow = (id: string, events: EngineEvent[]): void => {
+    const l = logs[id];
+    if (l) l.events = events;
+  };
+  return { gw, commands, starts, pages, grow };
 }
 
 const log = logOf([started(plan, { request: 'Add CSV export\nmore' }), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }]);
@@ -60,7 +64,11 @@ describe('runs from the Gateway (source.ts)', () => {
     const all = await s.list('p1');
     expect(all.map((r) => [r.rid, r.title, r.state])).toEqual([['r1', 'Add CSV export', 'running']]);
     expect(f.pages).toEqual([0]);
-    // a second read asks only for what is new
+    // a run whose log has not grown is not read again: the list's summary names its last event
+    await s.list('p1');
+    expect(f.pages).toEqual([0]);
+    // one that grew is read from what the fold holds
+    f.grow('run-1', logOf([...log.map(({ seq: _s, at: _a, ...b }) => b), { type: 'EffectRequested', id: 'e1', inst: 'main:design', input: { kind: 'turn', inst: 'main:design', agent: 'a-design', step: 'design', fresh: true, prompt: 'Do design.', outputs: [] } }]));
     await s.list('p1');
     expect(f.pages).toEqual([0, 2]);
   });

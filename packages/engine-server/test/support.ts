@@ -134,6 +134,7 @@ export function config(dataDir: string, repos: Record<string, string>, extra: Pa
     instance: 'engine-A',
     agent: { command: 'my-agent', args: [], env: {} },
     servers: {},
+    user: undefined,
     ...extra,
   };
 }

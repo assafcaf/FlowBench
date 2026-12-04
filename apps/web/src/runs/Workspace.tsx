@@ -11,8 +11,9 @@ import { Button, Segmented } from '../ui/controls';
 import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
-import { messageRun, openTalk, readRunFile, sayInTalk, stopTalk, type Lane, type NeedsItem, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
-import { loadTalk, useRuns } from './store';
+import { answerItem, messageRun, openTalk, readRunFile, sayInTalk, stopTalk, type Lane, type NeedsItem, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { loadTalk, markAnswered, useRuns } from './store';
+import { replyTarget } from './needsModel';
 import { talkHint, TalkAsks, TalkLines } from './TalkPanel';
 import { useFollow } from '../ui/useFollow';
 import { copySetOf, copyState, lastPass } from './copies';
@@ -744,11 +745,21 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
   const lane = to.kind === 'lane' ? to.lane : undefined;
   // A script can't be talked to: then the box speaks to the run, and says so.
   const who = to.kind === 'lane' ? to.name : to.why ? 'the run' : 'the agent at work';
+  // an agent waiting on its question takes no message: what is typed here is its reply
+  const asked = replyTarget(run.items, lane?.id);
   const send = async () => {
     const t = text.trim();
     if (!t || sending) return;
+    if (asked && !asked.answer) return setSaid({ tone: 'failed', text: 'Not sent: its question takes one of the answers on its card above. Pick one there.' });
     setSending(true);
     try {
+      if (asked?.answer) {
+        await answerItem(run.rid, { item: asked.item.id, answer: asked.answer.id, comment: t });
+        markAnswered(asked.item.id, { answer: asked.answer.id, label: asked.answer.label, comment: t });
+        setText('');
+        setSaid({ tone: 'ok', text: `Answered ${asked.item.asks ?? who}'s question.` });
+        return;
+      }
       const r = await messageRun(run.rid, t, false, lane?.id);
       setText('');
       setSaid(r === 'queued' ? { tone: 'wait', text: 'Waiting: it reaches the run when its current turn ends.' } : { tone: 'ok', text: r === 'delivered' ? `Delivered to ${who}.` : `Sent to ${who}.` });
@@ -758,7 +769,7 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
       setSending(false);
     }
   };
-  const hint = said?.text ?? agentHint(run.state, lane ? who : undefined, !!run.answersNow);
+  const hint = said?.text ?? (asked ? (asked.answer ? 'It waits on its question: what you send here is your answer.' : 'It waits on its question: pick one of the answers on its card.') : agentHint(run.state, lane ? who : undefined, !!run.answersNow));
   return (
     <form className="x-tcompose" onSubmit={(e) => (e.preventDefault(), void send())}>
       <div className="x-to">
@@ -766,8 +777,8 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
         <textarea
           className="fb-input fb-area"
           rows={1}
-          aria-label={`Message to ${who}`}
-          placeholder={to.kind === 'run' && to.why ? to.why : lane?.state === 'waiting' ? 'Answer its question' : `Message ${who}`}
+          aria-label={asked ? `Answer to ${who}'s question` : `Message to ${who}`}
+          placeholder={asked ? 'Answer its question' : to.kind === 'run' && to.why ? to.why : `Message ${who}`}
           value={text}
           disabled={sending}
           onChange={(e) => setText(e.target.value)}
@@ -778,8 +789,8 @@ function Compose({ run, to, onParent, onAsk }: { run: RunView; to: Recipient; on
             }
           }}
         />
-        <Button type="submit" size="md" disabled={sending || !text.trim()} title="Enter sends · Shift+Enter for a new line">
-          Send
+        <Button type="submit" size="md" disabled={sending || !text.trim()} title={asked ? "Enter answers the question it asks · Shift+Enter for a new line" : 'Enter sends · Shift+Enter for a new line'}>
+          {asked ? 'Answer' : 'Send'}
         </Button>
       </div>
       <span className={`x-hint${said ? ` is-${said.tone}` : ''}`} role="status">

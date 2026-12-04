@@ -15,7 +15,7 @@ import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
 import type { Probe } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
-import { fillJson, fillParams, fillVars, type AgentCommand, type ServerDefs, type TurnVars } from './config.js';
+import { agentEnv, fillEnv, fillJson, fillParams, fillVars, type AgentCommand, type ServerDefs, type TurnVars } from './config.js';
 import { Story, detailOf, modelOf, tokensOf } from './updates.js';
 
 /** P16: after Stop, the agent has 2 s to end its turn before its process is ended. */
@@ -54,7 +54,7 @@ export interface AcpRunnerOptions {
   servers: ServerDefs;
   /** The secret values of a call, by param (the engine's `CallSecrets`); never logged. */
   secretsOf: (call: string) => ReadonlyMap<string, string>;
-  /** The environment the agent inherits (the engine's own). */
+  /** The engine's environment: the agent inherits it less the engine's own and the servers' secret variables (`agentEnv`); servers' `${NAME}` read it. */
   env: Readonly<Record<string, string | undefined>>;
   connect?: Connect;
   /** Whether the agent's program can be started here (the `runner` readiness check). */
@@ -150,7 +150,7 @@ async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise
     args: o.agent.args.map((a) => fillVars(a, vars)),
     cwd: c.cwd,
     // the machine's, then the configured agent's, then the run's own (its kit, ADR-0035): the run names its own checkout
-    env: { ...definedOf(o.env), ...Object.fromEntries(Object.entries(o.agent.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
+    env: { ...agentEnv(o.env, o.servers), ...Object.fromEntries(Object.entries(o.agent.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);
@@ -172,7 +172,7 @@ async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise
     if (isStopped()) throw new Error('Stopped.');
     const init = await race(conn.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
     const caps = init.agentCapabilities ?? {};
-    const mcpServers = serversFor(o.servers, c, init, secrets);
+    const mcpServers = serversFor(o.servers, c, init, secrets, o.env);
     const meta = o.agent.meta === undefined ? undefined : Object.fromEntries(Object.entries(o.agent.meta).map(([k, v]) => [k, fillJson(v, vars)]));
     const extraDirs = c.readDirs.filter((d) => d !== c.cwd);
     const base: NewSessionRequest = { cwd: c.cwd, mcpServers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}), ...(meta !== undefined ? { _meta: meta } : {}) };
@@ -257,13 +257,14 @@ export function canSteer(init: InitializeResponse): boolean {
 
 /**
  * The MCP servers of one turn: exactly the ones its bindings name (`RunStarted.bindings`), each as
- * configured, its `{param:…}` filled from the turn's secrets. In the session a server goes by its
+ * configured, its `${NAME}` filled from the engine's environment `env` and its `{param:…}` from
+ * the turn's secrets. In the session a server goes by its
  * capability, as the compiled harness allows its tools (`mcp__<capability>__*`, then
  * `<capability>-2`… for a plugin with more servers: @flowbench/core `needServerName`), whichever
  * plugin the repository picked. A server that is not configured, or one the agent cannot reach
  * (HTTP to an agent without HTTP MCP), fails the turn naming it.
  */
-export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings'>, init: InitializeResponse, secrets: ReadonlyMap<string, string>): McpServer[] {
+export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings'>, init: InitializeResponse, secrets: ReadonlyMap<string, string>, env: Readonly<Record<string, string | undefined>>): McpServer[] {
   const named = new Map<string, string>();
   for (const b of c.bindings ?? []) b.servers.forEach((server, i) => named.set(i ? `${b.capability}-${String(i + 1)}` : b.capability, server));
   return [...named].map(([name, server]): McpServer => {
@@ -271,16 +272,10 @@ export function serversFor(defs: ServerDefs, c: Pick<TurnCall, 'bindings'>, init
     if (d === undefined) throw new Error(`The run binds the tool server "${server}", and this engine has none by that name. Add it to FLOWBENCH_ENGINE_SERVERS.`);
     if (d.type === 'http') {
       if (init.agentCapabilities?.mcpCapabilities?.http !== true) throw new Error(`The tool server "${server}" is reached over HTTP, and this agent takes only local servers.`);
-      return { type: 'http', name, url: d.url, headers: Object.entries(d.headers).map(([k, v]) => ({ name: k, value: fillParams(v, secrets, true) })) };
+      return { type: 'http', name, url: d.url, headers: Object.entries(d.headers).map(([k, v]) => ({ name: k, value: fillParams(fillEnv(v, env, server), secrets, true) })) };
     }
-    return { name, command: d.command, args: d.args, env: Object.entries(d.env).map(([k, v]) => ({ name: k, value: fillParams(v, secrets, true) })) };
+    return { name, command: d.command, args: d.args, env: Object.entries(d.env).map(([k, v]) => ({ name: k, value: fillParams(fillEnv(v, env, server), secrets, true) })) };
   });
-}
-
-function definedOf(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(env)) if (v !== undefined) out[k] = v;
-  return out;
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

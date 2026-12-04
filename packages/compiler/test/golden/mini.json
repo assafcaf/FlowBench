@@ -1,6 +1,6 @@
 {
   "compiler": "@flowbench/core 0.1.0 · kit 0.7.0",
-  "harness": "sha256:72335f22c5699fdfd494961223e8d405014ee852155c81aaf96240367dea7638",
+  "harness": "sha256:57f53995a18a3dacd01e86210c6cd281e6c486bf6bcb44684028cf2872657b17",
   "source": "sha256:6927b4907d590e410611e6ac3237cb24add3bd01ba8c71d5fb822b4cdc70d69c",
   "targets": [
     "claude"
@@ -28,7 +28,7 @@
       "path": "bin/dress.mjs",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "4e00b29d04f7527d5fbd98c91f4f9c8fb60213a1259a39382b72c07339ce8e1e"
+      "sha256": "66024c84c3530fe4715c309efb0e9020ac72f579d038df93266364e5e8bd84ce"
     },
     {
       "path": "harness.json",
@@ -40,7 +40,7 @@
       "path": "harness.lock.json",
       "policy": "harness-only",
       "mode": "644",
-      "sha256": "4a1a3fb901dbfca340129bf4d81e6d99bd36e631a7403042dd051637ae53cf63"
+      "sha256": "f7cb29796157907aaa0bb7eb43f243747681103c75f19b323a71180b6fa4ca18"
     },
     {
       "path": "install.sh",

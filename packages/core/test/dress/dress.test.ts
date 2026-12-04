@@ -88,6 +88,20 @@ describe('managed policy (one test per row)', () => {
     expect(actions(f)).toEqual({ [A]: 'backup' });
     expect(apply(t, f, h).files[A + '.bak']).toBe('my own planner\n');
   });
+  it('conflict with replace → the harness version is written over yours, no companion, no backup; other paths untouched', () => {
+    const B = '.claude/agents/other.md';
+    const h = tree({ managed: { [A]: v1, [B]: 'theirs\n' } });
+    const t = repo({ [A]: 'my own planner\n', [B]: 'my own other\n' });
+    const p = planDress(h, t, { replace: [A, '.claude/agents/not-in-harness.md'] });
+    expect(actions(p)).toEqual({ [A]: 'update', [B]: 'conflict', [B + '.flowbench-new']: 'create' });
+    expect(must(p.steps.find((s) => s.path === A), 'step A').reason).toContain('stays in git history');
+    expect(p.lock.files.map((f) => f.path)).toEqual([A]);
+    const after = apply(t, p, h);
+    expect(after.files[A]).toBe(v1);
+    expect(after.files[A + '.bak']).toBeUndefined();
+    // once replaced, the harness owns it: the next dress has nothing to settle
+    expect(actions(planDress(h, after))[A]).toBe('skip');
+  });
   it('in lock, gone from the new harness → delete if unedited, orphan if edited', () => {
     const B = '.claude/agents/old.md';
     const t = dressed(tree({ managed: { [A]: v1, [B]: 'old\n' } }));

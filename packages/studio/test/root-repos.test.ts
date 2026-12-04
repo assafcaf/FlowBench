@@ -114,7 +114,7 @@ describe('adding a repository in the repositories folder (ADR-0044)', { timeout:
     expect(adds.clones().map((c) => [c.name, c.state, c.error])).toEqual([
       ['gone', 'failed', 'There is no repository at that address, or it is private.'],
       ['other', 'failed', 'The address could not be reached from FlowBench. Check it, and that FlowBench may reach that site.'],
-      ['private', 'failed', 'The repository asked to sign in. FlowBench clones public repositories only; put a private one in the repositories folder yourself.'],
+      ['private', 'failed', 'The repository asked to sign in: it is private, or there is none at that address. FlowBench clones public repositories only; put a private one in the repositories folder yourself.'],
     ]);
     expect(readdirSync(root)).toEqual([]);
     expect(adds.dismiss({ name: 'gone' })).toEqual({ ok: true, text: 'Dismissed.' });

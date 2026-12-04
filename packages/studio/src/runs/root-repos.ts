@@ -57,7 +57,7 @@ export function cloneSource(text: string): { url: string; name: string } | { err
 
 /** Why a clone failed, in plain words, from git's own. */
 function cloneError(output: string): string {
-  if (/could not read Username|Authentication failed|terminal prompts disabled|403|401/i.test(output)) return 'The repository asked to sign in. FlowBench clones public repositories only; put a private one in the repositories folder yourself.';
+  if (/could not read Username|Authentication failed|terminal prompts disabled|403|401/i.test(output)) return 'The repository asked to sign in: it is private, or there is none at that address. FlowBench clones public repositories only; put a private one in the repositories folder yourself.';
   if (/not found|does not exist|404/i.test(output)) return 'There is no repository at that address, or it is private.';
   if (/Could not resolve host|unable to access|Failed to connect|timed out/i.test(output)) return 'The address could not be reached from FlowBench. Check it, and that FlowBench may reach that site.';
   return 'git could not clone it.';

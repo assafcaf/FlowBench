@@ -94,9 +94,10 @@ export function useFolders({ project, harness, folder }: { project: string; harn
         await reread(r.path);
         setFixNote({ path: r.path, text: r.text });
       } else {
-        const r = await cloneRepo(adder.url.trim(), adder.name);
+        // the list shows it cloning, then the repository (or why it failed)
+        await cloneRepo(adder.url.trim(), adder.name);
         setAdder(undefined);
-        setAddNote({ text: r.text });
+        setAddNote(undefined);
         await reread(undefined, false);
       }
     } catch (e) {

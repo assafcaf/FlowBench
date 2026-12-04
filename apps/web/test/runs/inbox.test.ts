@@ -86,7 +86,8 @@ describe('inboxGroups', () => {
   });
 
   it('firstLine drops Markdown marks and blank lines', () => {
-    expect(firstLine('\n\n- **Pick** one\nmore')).toBe('**Pick** one');
+    expect(firstLine('\n\n- **Pick** one\nmore')).toBe('Pick one');
+    expect(firstLine('**Implement** failed: `npm test` exited 1')).toBe('Implement failed: npm test exited 1');
     expect(firstLine('> quoted')).toBe('quoted');
   });
 });

@@ -1,12 +1,13 @@
 /** A workspace file replaced by a new one (a docker compose watch sync, some git pulls) reaches the page every time. */
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer, type ViteDevServer } from 'vite';
+import { createServer, normalizePath, type ViteDevServer } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import { watchDirs } from '../../vite-watch';
 
-const dir = mkdtempSync(join(tmpdir(), 'fb-watch-'));
+// the long, real path (Windows gives a short 8.3 temp path that Vite resolves differently)
+const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'fb-watch-')));
 let server: ViteDevServer | undefined;
 afterAll(async () => {
   await server?.close();
@@ -30,7 +31,7 @@ describe('dev server watch', () => {
     writeFileSync(join(dir, 'root', 'main.ts'), 'import { v } from "../pkg/m.ts";\nconsole.log(v);\n');
     server = await createServer({ configFile: false, root: join(dir, 'root'), logLevel: 'silent', plugins: [watchDirs([join(dir, 'pkg')])], server: { middlewareMode: true, fs: { allow: [dir] } }, optimizeDeps: { noDiscovery: true } });
     await server.transformRequest('/main.ts');
-    const url = `/@fs${m}`;
+    const url = `/@fs/${normalizePath(m).replace(/^\//, '')}`;
     expect(await served(url)).toBe('v = 1');
     for (const n of [2, 3, 4]) {
       replace(m, `export const v = ${n};\n`);

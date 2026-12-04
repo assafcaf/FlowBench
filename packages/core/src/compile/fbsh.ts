@@ -1,7 +1,7 @@
 /** fb.sh, the harness's runtime entry (`.flowbench/bin/fb.sh`): how generated text calls it, the
  *  permission rules that let agents run it (and only it), and its state keys. */
 import type { Slug } from '@flowbench/schema';
-import { code, decap, oneLine } from '../text/prose.js';
+import { code } from '../text/prose.js';
 
 export const FB = 'bash .flowbench/bin/fb.sh';
 export const FB_ALLOW = 'Bash(bash .flowbench/bin/fb.sh *)';
@@ -22,7 +22,3 @@ export const keyOf = (wf: Slug, id: Slug): string => `${wf}.${id}`;
 
 /** `fb.sh <args>` as a code span, in prose that says once that `fb.sh` is short for `FB`. */
 export const fbc = (args: string): string => code(`fb.sh ${args}`);
-
-/** The line prose gets for a target param it uses: where to read it, and whether it may be empty. */
-export const paramLine = (p: { name: string; description: string; optional?: boolean }): string =>
-  `\`${p.name}\` differs per repository (${decap(oneLine(p.description))}): print it with \`${FB} config ${p.name}\`.${p.optional ? ' It may be empty in a repository: then there is nothing to do for it.' : ''}`;

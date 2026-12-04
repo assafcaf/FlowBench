@@ -62,6 +62,32 @@ describe('no words of our own (docs/engine.md)', () => {
     }
   });
 
+  it('a setting an agent, its rules or its skills name reaches the step as a value, never as a command', () => {
+    const src = structuredClone(SRC) as { params: Array<Record<string, unknown>>; library: { agents: Array<{ name: string; system: string }>; rules: Array<{ name: string; text: string }>; skills: Array<{ name: string; instructions: string }> } };
+    src.params.push({ name: 'tracker_key', description: 'The tracker project', scope: 'target', optional: true });
+    must(src.library.agents.find((a) => a.name === 'planner'), 'planner').system += '\n\nPlans are for the {{tracker_key}} project.';
+    must(src.library.skills.find((k) => k.name === 'write-plan'), 'write-plan').instructions += '\n\nTasks pass `{{test_command}}`.';
+    must(src.library.rules.find((r) => r.name === 'tests-first'), 'tests-first').text += ' Run {{test_command}} first.';
+    for (const targets of [['claude'], ['codex'], ['pi']] as const) {
+      const r = compile(src, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION, targets: [...targets] });
+      if (!r.ok) throw new Error(JSON.stringify(r.diagnostics));
+      const defs = must(r.tree, 'r.tree').files.filter((f) => /^payload\/(claude\/agents|claude\/skills|flowbench\/agents|flowbench\/rules)\//.test(f.path));
+      for (const f of defs) expect(f.content, f.path).not.toMatch(PROTOCOL);
+    }
+    const p = planOf(src);
+    const c = checkRunPlan(p, p.entries[0]?.workflow ?? '');
+    expect(c.ok ? '' : c.error.message).toBe('');
+    const plan = must(p.workflows['ship'], 'ship').steps['plan'] as Extract<PlanStep, { kind: 'agent' }>;
+    expect(plan.brief.text).toContain('Repository settings:\n- tracker_key (empty: not used in this repository): {param:tracker_key}\n- test_command: {param:test_command}');
+    expect(plan.brief.params).toEqual(expect.arrayContaining([{ name: 'tracker_key', optional: true }, { name: 'test_command' }]));
+    expect(plan.brief.text).not.toMatch(PROTOCOL);
+    const build = Object.values(p.workflows).flatMap((w) => Object.values(w.steps)).find((s) => s.kind === 'agent' && s.agent.endsWith('owner')) as Extract<PlanStep, { kind: 'agent' }>;
+    expect(build.brief.text).toContain('- test_command: {param:test_command}');
+    // a step whose definitions name no setting gets no such section
+    const spec = must(p.workflows['ship'], 'ship').steps['spec'] as Extract<PlanStep, { kind: 'agent' }>;
+    expect(spec.brief.text).not.toContain('Repository settings:');
+  });
+
   it('adds no tools of its own: an agent gets the tools its definition gives', () => {
     const MINI = JSON.parse(readFileSync(join(FIXTURE, '../../examples/dogfood/mini.workflow.json'), 'utf8')) as unknown;
     const r = compile(MINI, { kit: KIT_STUB, compilerVersion: COMPILER_VERSION });

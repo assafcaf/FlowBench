@@ -53,6 +53,7 @@ export function checkContent(ctx: Ctx): void {
   }
 
   checkParams(ctx);
+  checkAgentText(ctx);
 
   // F9: an item pattern (artifact `items`) must be a regular expression a dispatch can split by.
   file.library.artifacts.forEach((art, i) => {
@@ -144,7 +145,7 @@ function checkParams(ctx: Ctx): void {
   const scan = (text: string | undefined, label: string, at: DiagnosticTarget) => {
     if (!text) return;
     for (const name of paramRefs(text)) {
-      if (!ctx.params.has(name)) ctx.report('C4', { ...at, entity: at.entity ?? { kind: 'param', name } }, `${label} uses {{${name}}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; a script reads it with fb.sh config ${name}).`);
+      if (!ctx.params.has(name)) ctx.report('C4', { ...at, entity: at.entity ?? { kind: 'param', name } }, `${label} uses {{${name}}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; the engine gives an agent its value, and a script reads it with fb.sh config ${name}).`);
     }
   };
   const lib = file.library;
@@ -181,6 +182,38 @@ function checkParams(ctx: Ctx): void {
       if (s.kind === 'script' || s.kind === 'check') (s.args ?? []).forEach((x, j) => { scan(x, `An argument of "${s.name}"`, at(`/args/${j}`)); });
       if (s.kind === 'gate') scan(s.question, `The question of "${s.name}"`, at('/question'));
       if (s.kind === 'end') scan(s.deliver, `What "${s.name}" delivers`, at('/deliver'));
+    }
+  }
+}
+
+/** Names of the harness's own run kit, which agents neither get nor need. */
+const RUN_KIT = /(^|[^A-Za-z0-9_.-])(?:\.flowbench\/bin\/)?fb\.sh\b/;
+
+/**
+ * F26 (warning): text an agent reads (its system text, its rules and skills, a step's task and
+ * done-when) never tells it to run fb.sh. The engine runs the workflow and gives each step the
+ * values of the settings it names, so an agent sent to the run kit only goes looking for it.
+ */
+function checkAgentText(ctx: Ctx): void {
+  const lib = ctx.file.library;
+  const fix = 'Name a repository setting as {{name}} (the engine fills in its value) and leave running the workflow to its blocks.';
+  const hit = (text: string | undefined) => !!text && RUN_KIT.test(text);
+  lib.agents.forEach((x, i) => {
+    if (hit(x.system)) ctx.report('F26', { entity: { kind: 'agent', name: x.name }, pointer: `/library/agents/${i}/system` }, `The system prompt of agent "${x.name}" tells it to run fb.sh, which agents do not get. ${fix}`);
+  });
+  lib.skills.forEach((x, i) => {
+    if (hit(x.instructions)) ctx.report('F26', { entity: { kind: 'skill', name: x.name }, pointer: `/library/skills/${i}/instructions` }, `Skill "${x.name}" tells its agent to run fb.sh, which agents do not get. ${fix}`);
+  });
+  lib.rules.forEach((x, i) => {
+    if (hit(x.text)) ctx.report('F26', { entity: { kind: 'rule', name: x.name }, pointer: `/library/rules/${i}/text` }, `Rule "${x.name}" tells agents to run fb.sh, which they do not get. ${fix}`);
+  });
+  for (const { wf, wi, g } of ctx.workflows()) {
+    for (const s of g.steps) {
+      if (s.kind !== 'agent') continue;
+      if (hit(s.task)) ctx.report('F26', stepAt(wf, wi, s, '/task'), `The task of "${s.name}" tells its agent to run fb.sh, which agents do not get. ${fix}`);
+      (s.doneWhen ?? []).forEach((d, j) => {
+        if (hit(d.text)) ctx.report('F26', stepAt(wf, wi, s, `/doneWhen/${j}/text`), `A done-when of "${s.name}" tells its agent to run fb.sh, which agents do not get. ${fix}`);
+      });
     }
   }
 }

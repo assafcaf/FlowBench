@@ -233,7 +233,7 @@ describe('compile', () => {
     expect(manifest.permissions.allow).toEqual(s.permissions['allow']);
   });
 
-  it('bakes compile params in and points target params at fb.sh config', () => {
+  it('bakes compile params in; scripts read target params with fb.sh config', () => {
     const { tree } = run();
     // the source (harness.json, and its copy dressed into the repo) keeps its placeholders
     const all = tree.files.filter((f) => f.path !== 'harness.json' && f.path !== 'payload/flowbench/workflow.json').map((f) => f.content).join('\n');

@@ -143,7 +143,10 @@ tokens to an agent's calls, for any ACP harness. What reaches an agent:
   `CompileOptions.engine` (no "How you are run", no report protocol, no fb.sh).
 - **Its brief**, the first message (`PlanAgent.brief`, `core/compile/brief.ts`): the step's task,
   the files it reads and writes (`Reads:` / `Writes:`), its done-when, step rules and skills, the
-  item of a fanned-out step (`Item <n>: <line>`), repository values filled in. A loop's feedback
+  item of a fanned-out step (`Item <n>: <line>`), repository values filled in. A repository
+  setting its definition names (agent system text, rules, skills) stays its name in that file, and
+  its value for this run comes in the brief under `Repository settings:` (ADR-0040); no file tells
+  an agent to run `fb.sh`. A loop's feedback
   (a reviewer's words, a check's report) and a Retry note follow it as written.
 - **The person's words, as typed**: an answer, a message while it works, a Retry note.
 - **A failed output check's own output**, as is, at most twice (`CHECK_TRIES`).

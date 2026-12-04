@@ -7,9 +7,11 @@
  *
  * Paths keep the Model's templates (`{run}`, `{item}`, `{copy}`); `{param:<name>}` stands for a
  * value that differs per repository; `{line}` is the one item of a step run per item. The engine
- * fills all of them in (the run plan contract lists where each may stand).
+ * fills all of them in (the run plan contract lists where each may stand). A repository value the
+ * step's agent, rules or skills name is listed under `Repository settings:` the same way, so no
+ * file the agent reads tells it to look one up (ADR-0040).
  */
-import type { AgentStep, Slug } from '@flowbench/schema';
+import type { AgentStep, Param, Slug } from '@flowbench/schema';
 import { decap, endDot, oneLine } from '../text/prose.js';
 import type { Model, WfInfo } from './model.js';
 import { must } from '../fault.js';
@@ -109,5 +111,28 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   const skills = (s.skills ?? []).map((k) => m.skills.get(k)).filter((k) => k !== undefined);
   if (skills.length) parts.push(`Skills: ${skills.map((k) => code(`${m.ns}${k.name}`)).join(', ')}`);
 
+  // The repository settings the step's definitions name (its agent's system text and rules, its
+  // skills): those files name a setting as written, so its value for this run comes here, filled
+  // in by the engine like the task's. Never a command to look one up (docs/engine.md).
+  const settings = definitionParams(m, s).filter((p) => p.scope === 'target');
+  if (settings.length) {
+    parts.push(['Repository settings:', ...settings.map((p) => `- ${p.name}${p.optional ? ' (empty: not used in this repository)' : ''}: {param:${p.name}}`)].join('\n'));
+    for (const p of settings) params.set(p.name, { name: p.name, ...(p.optional ? { optional: true } : {}) });
+  }
+
   return { text: parts.filter(Boolean).join('\n\n'), outputs, checks, params: [...params.values()], ...(question ? { question } : {}) };
+}
+
+/** The params the files a step runs with name as `{{name}}`: its agent's system text, the rules
+ *  on its agent, and the skills of its agent and of the step (in the order they first appear). */
+function definitionParams(m: Model, s: AgentStep): Param[] {
+  const a = m.agents.get(s.agent);
+  const texts = [
+    a?.system ?? '',
+    ...m.rulesForAgent(s.agent).map((r) => r.text),
+    ...[...new Set([...(a?.skills ?? []), ...(s.skills ?? [])])].map((k) => m.skills.get(k)?.instructions ?? ''),
+  ];
+  const out: Param[] = [];
+  for (const t of texts) for (const p of m.prose(t).params) if (!out.includes(p)) out.push(p);
+  return out;
 }

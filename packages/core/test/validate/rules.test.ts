@@ -15,6 +15,20 @@ const conn = (f: WorkflowFile, id: string, wi = 0) => must(f.workflows[wi], 'f.w
 describe('rule edges beyond the fixtures', () => {
   it('the base is valid', () => { expect(validate(base())).toEqual([]); });
 
+  it('F26: every text an agent reads that sends it to fb.sh, and nothing else', () => {
+    const f = padLike();
+    must(f.library.skills[0], 'skill').instructions += '\nRun fb.sh config test_command first.';
+    must(f.library.rules[0], 'rule').text += ' Check with bash .flowbench/bin/fb.sh path.';
+    const plan = must(must(f.workflows[0], 'ship').steps.find((x) => x.id === 'plan'), 'plan') as AgentStep;
+    plan.task += ' Ask fb.sh for the default branch.';
+    must(plan.doneWhen?.[0], 'doneWhen').text += ' (see fb.sh)';
+    // a script reading a setting through the run kit, and a word that only ends in fb.sh, are fine
+    must(f.library.agents[0], 'agent').system += ' Keep notes in notes-fb.sh.md and myfb.sh.';
+    const d = validate(f).filter((x) => x.rule === 'F26');
+    expect(d.map((x) => x.at.pointer)).toEqual(['/library/skills/0/instructions', '/library/rules/0/text', '/workflows/0/steps/3/task', '/workflows/0/steps/3/doneWhen/0/text']);
+    expect(d.every((x) => x.level === 'warning')).toBe(true);
+  });
+
   it('C2: out of range', () => {
     const f = base();
     conn(f, 'c4').maxAttempts = 25;

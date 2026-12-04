@@ -28,8 +28,10 @@ describe.skipIf(skip !== undefined)('build in the editor, then run', () => {
     await ed.saveVersion();
 
     const run = await ui.startRun({ repo: s.repos['drafts'] ?? '', inputs: ['Draft a welcome line'] });
-    const gate = (await run.steps()).find((st) => st.key.endsWith('approve-note'))?.key;
-    expect(gate).toBeDefined();
+    // the step list shows a step once it has started: the gate's row comes when the writer is done
+    const gateKey = async () => (await run.steps()).find((st) => st.key.endsWith('approve-note'))?.key;
+    await expect.poll(gateKey, { timeout: 60_000, interval: 250 }).toBeDefined();
+    const gate = await gateKey();
     await run.decide(gate ?? '', 'Reject', 'Shorter, please.');
     await run.decide(gate ?? '', 'Approve');
     await run.waitForStatus(/done/i);

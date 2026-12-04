@@ -37,6 +37,7 @@
           "name": "Write note",
           "kind": "agent",
           "agent": "writer",
+          "harness": "claude",
           "me": "write",
           "canAsk": false,
           "worktree": false,

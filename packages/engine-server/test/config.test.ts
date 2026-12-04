@@ -23,6 +23,7 @@ describe('the engine configuration (ES1)', () => {
       bash: 'bash',
       python: undefined,
       agent: { command: 'my-agent', args: [], env: {} },
+      agents: {},
       servers: {},
       user: undefined,
     });
@@ -70,8 +71,13 @@ describe('the engine configuration (ES1)', () => {
     }
   });
 
+  it('reads more agents, one per harness (ADR-0043)', () => {
+    const r = engineConfig({ ...base, FLOWBENCH_ENGINE_AGENTS: JSON.stringify({ codex: { command: 'codex-acp', options: { mode: 'auto' } } }) }, 1, 'x', 'linux');
+    expect(r).toMatchObject({ ok: true, value: { agents: { codex: { command: 'codex-acp', args: [], env: {}, options: { mode: 'auto' } } } } });
+  });
+
   it('refuses an agent or tool servers it cannot read, naming the variable only', () => {
-    for (const [k, v] of [['FLOWBENCH_ENGINE_AGENT', '{"args": []}'], ['FLOWBENCH_ENGINE_AGENT', 'not json'], ['FLOWBENCH_ENGINE_SERVERS', '{"t": {"type": "ftp"}}']]) {
+    for (const [k, v] of [['FLOWBENCH_ENGINE_AGENT', '{"args": []}'], ['FLOWBENCH_ENGINE_AGENT', 'not json'], ['FLOWBENCH_ENGINE_SERVERS', '{"t": {"type": "ftp"}}'], ['FLOWBENCH_ENGINE_AGENTS', '{"Codex": {"command": "codex-acp"}}'], ['FLOWBENCH_ENGINE_AGENTS', '{"claude": {"command": "another"}}']]) {
       const r = engineConfig({ ...base, [k ?? '']: v }, 1, 'x', 'linux');
       expect(r).toMatchObject({ ok: false, error: { message: expect.stringContaining(k ?? '') as string } });
     }

@@ -73,7 +73,7 @@ async function main(): Promise<void> {
   }
   if (dropped.note !== undefined) log('info', dropped.note);
   const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
-    acpRunner({ agent: cfg.agent, servers: cfg.servers, secretsOf, env: process.env, installed: async () => (await findProgram(cfg.agent.command, process.env, process.platform)) !== undefined });
+    acpRunner({ agent: cfg.agent, agents: cfg.agents, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
   const engine = await startEngine(cfg, {
     runner: (calls) => make((id) => calls.of(id)).run,
     runnerReady: () => make(() => new Map()).ready(),

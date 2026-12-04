@@ -19,6 +19,9 @@ import { join, relative, resolve, sep } from 'node:path';
  *  file imports the real type; a test type-checks it against Pi when Pi is installed. */
 type TextContent = { type: 'text'; text: string };
 interface ExtensionAPI {
+  on(event: 'session_start', handler: (event: unknown, ctx: unknown) => Promise<void>): void;
+  on(event: 'before_agent_start', handler: (event: { systemPrompt: string }, ctx: unknown) => Promise<{ systemPrompt: string } | undefined>): void;
+  setActiveTools(names: string[]): void;
   on(event: 'tool_call', handler: (event: { toolName: string; input: unknown }, ctx: unknown) => Promise<{ block: boolean; reason: string } | undefined>): void;
   on(event: 'tool_result', handler: (event: { toolName: string; input: Record<string, unknown>; content: TextContent[] }, ctx: unknown) => Promise<{ content: TextContent[] } | undefined>): void;
 }
@@ -28,6 +31,7 @@ type Hook = { agent: string; event: 'PreToolUse' | 'PostToolUse'; matcher?: stri
 
 export const RULES: { allow: Rule[]; ask: Rule[]; deny: Rule[] } = { allow: [], ask: [], deny: [] };
 export const HOOKS: Hook[] = [];
+export const TOOLS: Record<string, string[]> = {};
 
 // ──────────────── GUARD BODY: emitted from the next line on ────────────────
 type Ctx = { cwd: string; hasUI: boolean; ui: { confirm(title: string, message: string): Promise<boolean> } };
@@ -84,6 +88,16 @@ const hooksFor = (event: Hook['event'], call: Call): Hook[] =>
   HOOKS.filter((h) => h.event === event && h.agent === process.env.FLOWBENCH_AGENT && (!h.matcher || new RegExp('^(?:' + h.matcher + ')$').test(CLAUDE_NAME[call.toolName] ?? call.toolName)));
 
 export default function flowbenchGuard(pi: ExtensionAPI): void {
+  // the agent the engine started (ADR-0043): its tools, as its definition lists them (Pi's default set when it lists none)
+  pi.on('session_start', async () => {
+    const tools = TOOLS[process.env.FLOWBENCH_AGENT ?? ''];
+    if (tools) pi.setActiveTools(tools);
+  });
+  // and its definition, appended to Pi's own system prompt: the text of its role file, which the engine passes as FLOWBENCH_ROLE
+  pi.on('before_agent_start', async (event) => {
+    const role = process.env.FLOWBENCH_ROLE;
+    return role ? { systemPrompt: `${event.systemPrompt}\n\n${role}` } : undefined;
+  });
   pi.on('tool_call', async (event, ctx) => {
     const call: Call = { toolName: event.toolName, input: event.input as Record<string, unknown> };
     const c = ctx as unknown as Ctx;

@@ -12,7 +12,7 @@ import { basename, join } from 'node:path';
 import type { EngineAgent, EngineEvent } from '@flowbench/contracts';
 import { fold, inFlight } from '@flowbench/engine';
 import { planContinue, whyNotContinue } from '@flowbench/run-view';
-import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, runBindings, baseCopies, envValue, basePath, compile, lockChanged, planDress, runPlan, planIsNoop, planUndress, resolveTargets, validate } from '@flowbench/core';
+import { COMPILER_VERSION, CONFIG_PATH, LOCK_PATH, applySet, needHint, providersOf, runBindings, baseCopies, envValue, basePath, compile, lockChanged, planDress, runPlan, planIsNoop, planUndress, resolveTargets, runHarnesses, validate } from '@flowbench/core';
 import { KIT } from '@flowbench/kit';
 import { applyPlan, hasLegacyBase, readTarget } from '@flowbench/kit/node';
 import type { DressAction, DressLock, DressPlan, FileTree, Manifest, TargetSnapshot, WorkflowFile } from '@flowbench/schema';
@@ -207,14 +207,17 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       return finish();
     }
     const targets: string[] = resolveTargets(doc).map((t) => t.id);
-    // the harness the engine's agent reads (ES28): its own target's files (Claude Code's agents, or the exec layer Codex and Pi read)
+    // the harnesses the engine's agents read (ES28): their targets' files (Claude Code's agents, or the exec layer Codex and Pi read)
     if (harness !== undefined && 'error' in harness) {
       fail('compile', `The engine could not say which agent runs: ${harness.error}`, 'Check that FlowBench is running, then look again.');
       return finish();
     }
-    if (harness !== undefined && !targets.includes(harness.target)) {
-      const name = targetName(harness.target);
-      fail('compile', `The engine runs ${name}, so ${v} needs the ${name} target.`, 'Add it in Project settings, save a version, then Run.');
+    // each agent runs on its harness (ADR-0043): the engine must run an agent for every one of them
+    const served = harness === undefined ? undefined : (harness.harnesses ?? [harness.target]);
+    const missing = served === undefined ? [] : runHarnesses(doc, targets).filter((h) => !served.includes(h));
+    if (served !== undefined && missing.length > 0) {
+      const names = missing.map(targetName).join(' and ');
+      fail('compile', `${v} runs agents on ${names}, and FlowBench runs no ${names} agent here (it runs ${served.map(targetName).join(', ')}).`, `Set ${missing.length > 1 ? 'them' : 'it'} up in FLOWBENCH_ENGINE_AGENTS (see docs/docker.md), or run those agents on another harness.`);
       return finish();
     }
     const res = compile(doc, { kit: KIT, compilerVersion: COMPILER_VERSION, targets });

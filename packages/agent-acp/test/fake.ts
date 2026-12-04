@@ -22,6 +22,8 @@ export interface Script {
   /** The answer to a steering request. */
   steer?: 'injected' | 'idle' | 'fail' | undefined;
   usage?: unknown;
+  /** The session's config options (default: one model option, "small"); `session/set_config_option` changes their current values. */
+  options?: Array<{ id: string; name: string; category?: string; type: 'select'; currentValue: string; options: Array<{ value: string; name: string }> }>;
 }
 
 export interface Log {
@@ -32,6 +34,8 @@ export interface Log {
   prompts: string[];
   steered: string[];
   cancelled: string[];
+  /** Every `session/set_config_option`, in order. */
+  sets: Array<{ configId: string; value: string }>;
   closed: number;
   /** Resolves once `test` holds of the log (checked whenever the fake records something). */
   when: (test: (l: Log) => boolean) => Promise<void>;
@@ -54,6 +58,7 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
     prompts: [],
     steered: [],
     cancelled: [],
+    sets: [],
     closed: 0,
     when: (test) =>
       new Promise<void>((go) => {
@@ -65,7 +70,7 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
   const exited = new Promise<never>((_, reject) => (fail = reject));
   exited.catch(() => undefined);
   const caps = script.caps ?? {};
-  const options = [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'small', options: [{ value: 'small', name: 'Small' }] }];
+  const options = structuredClone(script.options) ?? [{ id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: 'small', options: [{ value: 'small', name: 'Small' }] }];
   const app = agentApp({ name: 'fake' })
     .onRequest(methods.agent.initialize, () => ({
       protocolVersion: 1,
@@ -75,12 +80,12 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
     }))
     .onRequest(methods.agent.session.new, ({ params }) => {
       log.news.push(params);
-      return { sessionId: `s${String(log.news.length)}`, configOptions: options as never };
+      return { sessionId: `s${String(log.news.length)}`, configOptions: options };
     })
     .onRequest(methods.agent.session.resume, ({ params }) => {
       if (script.resumeFails === true) throw new Error('no such session');
       log.resumed.push(params.sessionId);
-      return { configOptions: options as never };
+      return { configOptions: options };
     })
     .onRequest(methods.agent.session.load, async ({ params, client }) => {
       if (script.resumeFails === true) throw new Error('no such session');
@@ -88,6 +93,14 @@ export function fake(script: Script): { connect: Connect; log: Log; exit: (e: Er
       // a load replays the history: none of it is this turn's
       await client.notify(methods.client.session.update, { sessionId: params.sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'old words' } } });
       return {};
+    })
+    .onRequest(methods.agent.session.setConfigOption, ({ params }) => {
+      const value = String(params.value);
+      log.sets.push({ configId: params.configId, value });
+      const o = options.find((x) => x.id === params.configId);
+      if (o === undefined) throw new Error(`no option ${params.configId}`);
+      o.currentValue = value;
+      return { configOptions: options };
     })
     .onNotification(methods.agent.session.cancel, ({ params }) => {
       log.cancelled.push(params.sessionId);

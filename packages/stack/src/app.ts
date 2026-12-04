@@ -179,7 +179,7 @@ export async function startApp(env: Env, deps: AppDeps = {}): Promise<RunningApp
     if (!ec.ok) throw new Error(ec.error.message);
     const cfg = ec.value;
     const make = (secretsOf: (call: string) => ReadonlyMap<string, string>) =>
-      acpRunner({ agent: cfg.agent, servers: cfg.servers, secretsOf, env: process.env, installed: async () => (await findProgram(cfg.agent.command, process.env, process.platform)) !== undefined });
+      acpRunner({ agent: cfg.agent, agents: cfg.agents, servers: cfg.servers, secretsOf, env: process.env, installed: async (a) => (await findProgram(a.command, process.env, process.platform)) !== undefined });
     const every = (ms: number, f: () => void): (() => void) => {
       const t = setInterval(f, ms);
       t.unref();

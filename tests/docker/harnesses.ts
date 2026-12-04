@@ -1,0 +1,251 @@
+/**
+ * The harness smoke test (ADR-0043): one run whose agents run on two harnesses that are not Claude
+ * Code, Codex then Pi, in the shipped compose.yaml with its shipped FLOWBENCH_ENGINE_AGENTS, built
+ * from this checkout. It proves the engine image carries both agents, that the shipped config
+ * starts them, gives each its role, its model and its tools, and that each one's work lands in the
+ * run.
+ *
+ * No model is called: tests/docker/fake-model.mjs runs inside the engine container and plays the
+ * model for both (OpenAI Responses for Codex, Chat Completions for Pi), and each agent is pointed
+ * at it in its own home (`~/.codex/config.toml`, `~/.pi/agent/models.json`), the way a person
+ * points them at a provider of their own.
+ *
+ * 1. A fresh git repository and the fake model in a folder that becomes FLOWBENCH_REPOS_DIR.
+ * 2. `docker compose up --build --wait`; the agents' homes and the fake model set up in the engine.
+ * 3. Through the Gateway: create a project whose `draft` step's agent runs on Codex and whose
+ *    `polish` step's agent runs on Pi; start it through the Run dialog (which plans, dresses the
+ *    repository with the compiled Codex and Pi files and starts it); follow it to success.
+ * 4. What the fake model was sent: each agent's role text reached it, each under its own model,
+ *    and each was offered its shell tool; each step's output in the run's checkout names who wrote it.
+ * 5. Down, removing the volumes.
+ *
+ * Run: npx tsx tests/docker/harnesses.ts (Docker with compose v2). FB_SMOKE_KEEP=1 leaves it up.
+ * Each wait is bounded (compose's --wait, the run's limit); nothing sleeps for a guessed time.
+ */
+import { execFileSync } from 'node:child_process';
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { ok, type EngineEvent } from '@flowbench/contracts';
+import { GatewayClient } from '@flowbench/gateway-client';
+import { openOf } from '@flowbench/testkit';
+
+const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..');
+const PROJECT = `fbharness${String(process.pid)}`;
+const GATEWAY_PORT = process.env['FB_SMOKE_GATEWAY_PORT'] ?? '17431';
+const WEB_PORT = process.env['FB_SMOKE_WEB_PORT'] ?? '15181';
+/** The longest the run may take here; past it the test fails, naming where the run was. */
+const RUN_LIMIT_MS = 240_000;
+/** How long the published port may take to reach the Gateway after compose says it is healthy. */
+const PUBLISH_LIMIT_MS = 60_000;
+/** Each agent's role carries one of these, so the test can find it in what the model was sent. */
+const ROLE = { codex: 'ROLE-MARK-DRAFTER-7f3a', pi: 'ROLE-MARK-POLISHER-9c1e' } as const;
+
+function step(what: string): void {
+  process.stdout.write(`\n── ${what}\n`);
+}
+function check(cond: boolean, what: string): void {
+  if (!cond) throw new Error(`Harness test failed: ${what}`);
+  process.stdout.write(`   ✓ ${what}\n`);
+}
+
+// 1. the repository, and the fake model where the engine container sees it (/repos/.fake)
+const reposDir = mkdtempSync(join(tmpdir(), 'fb-harness-'));
+const repo = join(reposDir, 'notes');
+mkdirSync(repo);
+const git = (...args: string[]): string => execFileSync('git', ['-c', 'user.name=smoke', '-c', 'user.email=smoke@flowbench.invalid', ...args], { cwd: repo, encoding: 'utf8' }).trim();
+git('init', '-q', '-b', 'main');
+writeFileSync(join(repo, 'README.md'), '# Notes\n');
+git('add', '.');
+git('commit', '-qm', 'first');
+mkdirSync(join(reposDir, '.fake'));
+copyFileSync(join(ROOT, 'tests/docker/fake-model.mjs'), join(reposDir, '.fake', 'fake-model.mjs'));
+// the containers run as uid 1000; the host's user may be another (a CI runner is 1001)
+execFileSync('chmod', ['-R', 'a+rwX', reposDir]);
+chmodSync(reposDir, 0o777);
+
+// the default agent and the Assistant's are the mock (this run has no Claude Code step); Codex and
+// Pi come from compose.yaml's own FLOWBENCH_ENGINE_AGENTS, which is left unset here on purpose
+const mock = JSON.stringify({ command: 'node', args: ['/app/packages/testkit/src/acp/mock-agent.mjs'], env: {} });
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  COMPOSE_PROJECT_NAME: PROJECT,
+  FLOWBENCH_REPOS_DIR: reposDir,
+  FLOWBENCH_ENGINE_REPOS: JSON.stringify({ notes: '/repos/notes' }),
+  FLOWBENCH_ENGINE_AGENT: mock,
+  FLOWBENCH_ASSISTANT_AGENT: mock,
+  FLOWBENCH_GATEWAY_PUBLISH: GATEWAY_PORT,
+  FLOWBENCH_WEB_PUBLISH: WEB_PORT,
+  FLOWBENCH_PERSON: 'smoke',
+  // Codex reads its provider's key from here (the fake model takes any)
+  OPENAI_API_KEY: 'fake-key',
+};
+delete env['FLOWBENCH_ENGINE_AGENTS'];
+const compose = (args: string[], input?: string): string =>
+  execFileSync('docker', ['compose', '-f', join(ROOT, 'compose.yaml'), ...args], { cwd: ROOT, env, encoding: 'utf8', input, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'inherit'], maxBuffer: 64 * 1024 * 1024 });
+/** Writes `text` to `path` in the engine container, as the user the agents run as. */
+const put = (path: string, text: string): void => {
+  compose(['exec', '-T', '-u', 'node', 'engine', 'sh', '-c', 'mkdir -p "$(dirname "$1")" && cat > "$1"', 'put', path], text);
+};
+
+const CODEX_CONFIG = `model = "fake-model"
+model_provider = "fake"
+[model_providers.fake]
+name = "fake"
+base_url = "http://127.0.0.1:18080/v1"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"
+`;
+const PI_MODELS = { providers: { fake: { baseUrl: 'http://127.0.0.1:18080/v1', api: 'openai-completions', apiKey: 'fake-key', models: [{ id: 'fake-model', name: 'fake-model', cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] } } };
+const PI_SETTINGS = { defaultProvider: 'fake', defaultModel: 'fake-model', quietStartup: true };
+
+/** start → draft (Codex) → polish (Pi) → done. */
+const doc = {
+  format: 'flowbench.workflow/v1',
+  harness: { name: 'harnesses', version: '0.1.0', description: 'A draft on Codex, polished on Pi.' },
+  params: [],
+  library: {
+    agents: [
+      { name: 'drafter', description: 'Drafts a note', system: `${ROLE.codex}. You draft one short note.`, harness: 'codex', model: 'inherit', models: { codex: 'fake-model' }, tools: ['Read', 'Write', 'Bash'] },
+      { name: 'polisher', description: 'Polishes a note', system: `${ROLE.pi}. You polish a note.`, harness: 'pi', model: 'inherit', models: { pi: 'fake-model' }, tools: ['Read', 'Write', 'Bash'] },
+    ],
+    skills: [],
+    rules: [],
+    artifacts: [
+      { name: 'request', description: 'What the note is about', format: 'markdown' },
+      { name: 'draft', description: 'The draft', format: 'markdown', path: '.work/runs/{run}/draft.md' },
+      { name: 'final', description: 'The polished note', format: 'markdown', path: '.work/runs/{run}/final.md' },
+    ],
+    scripts: [],
+  },
+  workflows: [
+    {
+      id: 'main',
+      name: 'Harnesses',
+      description: 'Draft on Codex, polish on Pi.',
+      steps: [
+        { id: 'start', kind: 'trigger', name: 'Start', on: 'manual', command: 'harnesses', outputs: [{ name: 'request', artifact: 'request' }] },
+        { id: 'draft', kind: 'agent', name: 'Draft', agent: 'drafter', task: 'Draft the note.', inputs: [{ name: 'request', artifact: 'request' }], outputs: [{ name: 'draft', artifact: 'draft' }] },
+        { id: 'polish', kind: 'agent', name: 'Polish', agent: 'polisher', task: 'Polish the draft.', inputs: [{ name: 'draft', artifact: 'draft' }], outputs: [{ name: 'final', artifact: 'final' }] },
+        { id: 'done', kind: 'end', name: 'Done', result: 'success', inputs: [{ name: 'final', artifact: 'final' }] },
+      ],
+      connections: [
+        { id: 'c1', kind: 'handoff', from: { step: 'start', port: 'request' }, to: { step: 'draft', port: 'request' } },
+        { id: 'c2', kind: 'handoff', from: { step: 'draft', port: 'draft' }, to: { step: 'polish', port: 'draft' } },
+        { id: 'c3', kind: 'handoff', from: { step: 'polish', port: 'final' }, to: { step: 'done', port: 'final' } },
+      ],
+    },
+  ],
+  root: 'main',
+};
+
+async function reachable(url: string): Promise<void> {
+  const until = Date.now() + PUBLISH_LIMIT_MS;
+  for (;;) {
+    try {
+      const r = await fetch(`${url}/readyz`, { signal: AbortSignal.timeout(5000) });
+      if (r.ok) return;
+    } catch {
+      /* not forwarded yet */
+    }
+    if (Date.now() > until) throw new Error(`The Gateway did not answer on ${url} within ${String(PUBLISH_LIMIT_MS / 1000)} s of being healthy.`);
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+async function signedIn(): Promise<GatewayClient> {
+  const url = `http://127.0.0.1:${GATEWAY_PORT}`;
+  await reachable(url);
+  const token = compose(['exec', '-T', 'gateway', 'cat', '/data/web-token/web.token']).trim();
+  const s = await new GatewayClient({ url, client: 'cli' }).signIn(token);
+  if (!s.ok) throw new Error(`Sign-in refused: ${s.error.message}`);
+  const session = s.value.session;
+  return new GatewayClient({ url, client: 'cli', session: () => session });
+}
+
+/** One Run dialog call, as the page makes it: through the web door, naming its client. */
+async function dialog(method: 'GET' | 'POST', route: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> {
+  const r = await fetch(`http://127.0.0.1:${WEB_PORT}/__flowbench/gateway/v1/launch${route}`, {
+    method,
+    headers: { 'flowbench-client': 'web', ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(120_000),
+  });
+  return { status: r.status, json: (await r.json()) as Record<string, unknown> };
+}
+
+/** One logged request to the fake model. */
+type Sent = { url: string; body: { model?: string; tools?: Array<{ name?: string; function?: { name?: string } }> } | null };
+
+async function main(): Promise<void> {
+  try {
+    step('2. docker compose up --build --wait; the agents pointed at the fake model');
+    compose(['up', '-d', '--build', '--wait', '--wait-timeout', '600']);
+    check(true, 'every service is healthy (the engine found codex-acp and pi-acp)');
+    put('/home/node/.codex/config.toml', CODEX_CONFIG);
+    put('/home/node/.pi/agent/models.json', JSON.stringify(PI_MODELS));
+    put('/home/node/.pi/agent/settings.json', JSON.stringify(PI_SETTINGS));
+    compose(['exec', '-d', '-u', 'node', '-e', 'FAKE_LOG=/tmp/fake-model.log', 'engine', 'node', '/repos/.fake/fake-model.mjs']);
+    const listening = compose(['exec', '-T', '-u', 'node', 'engine', 'node', '-e', `
+      const until = Date.now() + 30000;
+      const go = () => fetch('http://127.0.0.1:18080/v1/models').then(() => console.log('up'), () => Date.now() < until ? setTimeout(go, 200) : console.log('down'));
+      go();`]).trim();
+    check(listening === 'up', 'the fake model answers inside the engine container');
+
+    step('3. a run on Codex and Pi through the Gateway');
+    const c = await signedIn();
+    const made = await c.projectCreate(`create-${PROJECT}`, { project: 'harnesses', name: 'Harnesses', doc, note: 'harness smoke' });
+    check(made.ok, `the Registry makes the project, compiled by the Compiler${made.ok ? '' : `: ${made.error.message}`}`);
+    // the Run dialog's path, as the page takes it: plan (it checks the engine serves every harness
+    // the run uses), then dress, commit and start; the compiled Codex and Pi files go in the checkout
+    const planned = await dialog('POST', '/launch/plan', { project: 'harnesses', workflow: 'main', version: 1, doc, folder: '/repos/notes' });
+    const plan = planned.json['plan'] as { ok?: boolean; token?: string } | undefined;
+    check(planned.status === 200 && plan?.ok === true && typeof plan.token === 'string', `the Run dialog plans the launch (${JSON.stringify(planned.json).slice(0, 800)})`);
+    const launched = await dialog('POST', '/launch', { token: plan?.token, inputs: { request: 'A note about harnesses.' } });
+    check(launched.status === 200 && launched.json['ok'] === true && typeof launched.json['rid'] === 'string', `the Run dialog dresses, commits and starts the run (${JSON.stringify(launched.json).slice(0, 1200)})`);
+    const runId = String(launched.json['rid']);
+    const events: EngineEvent[] = [];
+    const stream = c.stream(runId, 0, AbortSignal.timeout(RUN_LIMIT_MS));
+    while (openOf(events).ended === undefined) {
+      const next = await stream.next();
+      if (next.done === true) throw new Error(`The run's stream ended before the run did (${next.value.ok ? 'closed' : next.value.error.message}); last events: ${JSON.stringify(events.slice(-4)).slice(0, 2000)}`);
+      events.push(next.value);
+    }
+    await stream.return(ok(null));
+    check(openOf(events).ended === 'success', `the run ended in success (${String(events.length)} events; last: ${JSON.stringify(events.slice(-3)).slice(0, 1500)})`);
+
+    step('4. what each agent was told, and what each wrote');
+    const log = compose(['exec', '-T', '-u', 'node', 'engine', 'cat', '/tmp/fake-model.log']);
+    const sent = log.split('\n').filter((l) => l.trim() !== '').map((l) => JSON.parse(l) as Sent);
+    const codex = sent.filter((s) => s.url.includes('/responses'));
+    const pi = sent.filter((s) => s.url.includes('/chat/completions'));
+    check(codex.length >= 2 && pi.length >= 2, `both agents called the model, each through its tool and back (Codex ${String(codex.length)}, Pi ${String(pi.length)})`);
+    check(codex.every((s) => JSON.stringify(s).includes(ROLE.codex)) && !codex.some((s) => JSON.stringify(s).includes(ROLE.pi)), 'Codex was given the drafter\'s role, and only that');
+    check(pi.every((s) => JSON.stringify(s).includes(ROLE.pi)) && !pi.some((s) => JSON.stringify(s).includes(ROLE.codex)), 'Pi was given the polisher\'s role, and only that');
+    check([...codex, ...pi].every((s) => s.body?.model === 'fake-model'), 'each ran on the model its agent names');
+    const piTools = new Set((pi[0]?.body?.tools ?? []).map((t) => t.function?.name ?? t.name));
+    check(['read', 'write', 'bash'].every((t) => piTools.has(t)) && !piTools.has('edit'), `Pi was offered exactly the polisher's tools (${[...piTools].join(', ')})`);
+    // the run's own checkout in the engine, where each step's outputs are
+    const committed = (p: string): string => compose(['exec', '-T', '-u', 'node', 'engine', 'cat', `/data/engine/runs/${runId}/checkout/.work/runs/${runId}/${p}`]);
+    check(committed('draft.md').includes('Written by codex.'), 'the draft is Codex\'s work');
+    check(committed('final.md').includes('Written by pi.'), 'the polished note is Pi\'s work');
+  } catch (e) {
+    process.stderr.write(`\n${e instanceof Error ? e.message : String(e)}\n`);
+    try {
+      process.stderr.write(compose(['logs', '--no-color', '--tail', '200', 'engine']));
+    } catch {
+      /* the logs are a help, not the result */
+    }
+    process.exitCode = 1;
+  } finally {
+    if (process.env['FB_SMOKE_KEEP'] === '1') process.stdout.write(`\nLeft up as compose project ${PROJECT} (FB_SMOKE_KEEP=1); repos in ${reposDir}.\n`);
+    else {
+      step('5. down, removing the volumes');
+      compose(['down', '-v']);
+    }
+  }
+}
+
+await main();
+if (process.exitCode === undefined) process.stdout.write('\nHarness test passed.\n');

@@ -56,6 +56,33 @@ The dialog says so itself (`FLOWBENCH_ADD_REPO_HOW`, set by the web container).
 The dress commit is authored as `FlowBench <flowbench@localhost>` unless the repository names its
 own author: `git config user.name …` and `git config user.email …` inside it (its own config wins).
 
+## Codex and Pi
+
+A Library agent says which harness it runs on ("Runs on" in its form: Claude Code, Codex or Pi;
+ADR-0043). The engine image carries the ACP agents for both (`codex-acp`, `pi-acp` and Pi, pinned
+in `docker/agents/`), and compose starts them with a default `FLOWBENCH_ENGINE_AGENTS`. They only
+need a sign-in, kept in the `codex-home` and `pi-home` volumes:
+
+- **Codex:** set `OPENAI_API_KEY` (or `CODEX_API_KEY`) in `.env`. To use your ChatGPT sign-in
+  instead, sign in with Codex on your own machine (`codex login`) and copy its `auth.json` in once:
+  `docker compose cp ~/.codex/auth.json engine:/home/node/.codex/auth.json`, then
+  `docker compose exec -u root engine chown node:node /home/node/.codex/auth.json`. (The image
+  carries `codex-acp`, which holds Codex itself, but not the `codex` command line.)
+- **Pi:** set the key of the provider your agent's model uses (`ANTHROPIC_API_KEY`,
+  `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OPENROUTER_API_KEY`) in `.env`, or run
+  `docker compose exec -it -u node engine pi` and `/login`.
+
+The agent's model for that harness comes from its `models` (e.g. `{"codex": "gpt-5.2-codex"}`,
+`{"pi": "anthropic/claude-sonnet-4-5"}`), set over ACP; a name the agent does not offer fails the
+step and lists what it offers. Codex runs with its own sandbox off (`mode: full-access`): the
+container is the sandbox, and Codex's sandbox needs bubblewrap, which the image does not carry.
+Pi cannot be given tool servers yet, so a step with needs cannot run on Pi (compile error T9).
+
+A run whose agents need a harness the engine does not run is refused in the Run dialog and at
+start, naming the setting. To change the commands, set `FLOWBENCH_ENGINE_AGENTS` in `.env` (a JSON
+object keyed by harness, each an ACP agent as in `FLOWBENCH_ENGINE_AGENT`, plus `options` set by
+id); `{agent}`, `{cwd}`, `{role}` and `{roleFile}` are filled per turn, `{x|json}` as a JSON string.
+
 ## Tool servers (a tracker, …)
 
 A step that needs an outside tool gets the MCP servers its run binds, as the engine knows them by
@@ -137,10 +164,16 @@ no `npm ci` is needed. Extra arguments go to compose: `npm run docker:up -- engi
 - **Windows line endings.** The engine works in its own checkout inside its volume. Keep
   `core.autocrlf=false` in repositories whose scripts must stay LF, as for the dev previews.
 - **Another agent.** `FLOWBENCH_ENGINE_AGENT` and `FLOWBENCH_ASSISTANT_AGENT` take any ACP agent
-  (ADR-0026). Name the harness the engine's agent reads with `"target"` (`codex` or `pi`; default
-  `claude`): the Run dialog checks each version compiles for it (ADR-0034). Its program must be in the image (the lockfile's agents are).
+  (ADR-0026). Name the harness the engine's agent reads with `"target"` (default `claude`). For
+  more harnesses side by side use `FLOWBENCH_ENGINE_AGENTS` (see "Codex and Pi"). Its program must
+  be in the image (the lockfiles' agents are).
 - **Behind a TLS-inspecting proxy.** Build with the proxy's CA as a build secret:
   `docker build --secret id=ca,src=<ca.pem> ...` (npm trusts it while installing).
+- **Harness test.** `npm run docker:harnesses` runs one run whose first step's agent runs on Codex
+  and whose second runs on Pi, in the shipped compose with its shipped `FLOWBENCH_ENGINE_AGENTS`,
+  through the Run dialog. A fake model inside the engine container plays the model for both, so
+  it needs no key; it checks each agent got its own role, model and tools and wrote its output.
+  CI runs it in the `docker` job.
 - **Smoke test.** `npm run docker:smoke` builds the images, runs one real run end to end through
   the Gateway on the mock agent, checks the web door, restarts everything keeping the volumes, and
   removes them. CI runs it on every PR (`docker` job).

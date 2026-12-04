@@ -75,6 +75,9 @@ and the description file, and leaves publishing to the person.
 
 ### Which harness runs a step
 
+In the engine service each Library agent names its harness and the engine runs one ACP agent per
+harness (ADR-0043, docs/docker.md "Codex and Pi"). What follows is the studio's own local path.
+
 Every agent step is an ACP session of the agent chosen on Settings · Agent
 (`packages/studio/src/agents.ts`, `step`), run as one agent of the workflow. Its definition is the
 harness's own system prompt, never a message of ours:

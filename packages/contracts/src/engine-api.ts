@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.4';
+export const ENGINE_API_CONTRACT = 'engine-api/1.5';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -103,11 +103,12 @@ export const RunLookupAnswer = z.strictObject({ runs: z.array(RunSummary).max(EN
 export type RunLookupAnswer = z.infer<typeof RunLookupAnswer>;
 
 /**
- * `GET /v1/agent` (1.2): what the engine's agent needs of a workflow, from the engine's own
- * configuration: the compile target whose harness files it reads. The Run dialog checks a version
- * compiles for it before dressing (ADR-0034).
+ * `GET /v1/agent` (1.2): what the engine's agents need of a workflow, from the engine's own
+ * configuration: `target`, the compile target whose harness files its default agent reads (a plan
+ * step that names no harness runs on it), and (1.5, ADR-0043) `harnesses`, every harness it runs
+ * an agent for, that one first. The Run dialog checks a version's plan names only those.
  */
-export const EngineAgent = z.strictObject({ target: z.string().min(1).max(40) });
+export const EngineAgent = z.strictObject({ target: z.string().min(1).max(40), harnesses: z.array(z.string().min(1).max(40)).min(1).max(20).optional() });
 export type EngineAgent = z.infer<typeof EngineAgent>;
 
 /** `GET /v1/runs/<id>/events`: events with seq above `after`, at most `limit`. */

@@ -10,13 +10,14 @@
  * process. The engine adds nothing of its own to what the agent is told (no tokens of ours).
  */
 import { spawn, type ChildProcess } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { client, methods, ndJsonStream, PROTOCOL_VERSION, type ClientApp, type ClientContext, type InitializeResponse, type McpServer, type NewSessionRequest, type Stream } from '@agentclientprotocol/sdk';
 import type { Probe } from '@flowbench/contracts';
 import type { TurnCall, TurnEnd, TurnRunner } from '@flowbench/engine-node';
-import { agentEnv, fillEnv, fillJson, fillParams, fillVars, type AgentCommand, type ServerDefs, type TurnVars } from './config.js';
-import { Story, detailOf, modelOf, tokensOf } from './updates.js';
+import { agentEnv, agentsByHarness, fillEnv, fillJson, fillParams, fillVars, harnessOf, usesRole, type AgentCommand, type AgentCommands, type ServerDefs, type TurnVars } from './config.js';
+import { Story, detailOf, modelOf, selectChoices, tokensOf } from './updates.js';
 
 /** P16: after Stop, the agent has 2 s to end its turn before its process is ended. */
 export const STOP_GRACE_MS = 2_000;
@@ -49,7 +50,10 @@ export interface Launch {
 }
 
 export interface AcpRunnerOptions {
+  /** The default agent: it runs a turn that names no harness, and the harness it reads (`target`). */
   agent: AgentCommand;
+  /** More agents, by the harness each runs (ADR-0043); a turn naming a harness gets that one. */
+  agents?: AgentCommands;
   /** The tool servers runs may bind, by name. */
   servers: ServerDefs;
   /** The secret values of a call, by param (the engine's `CallSecrets`); never logged. */
@@ -57,8 +61,8 @@ export interface AcpRunnerOptions {
   /** The engine's environment: the agent inherits it less the engine's own and the servers' secret variables (`agentEnv`); servers' `${NAME}` read it. */
   env: Readonly<Record<string, string | undefined>>;
   connect?: Connect;
-  /** Whether the agent's program can be started here (the `runner` readiness check). */
-  installed: () => Promise<boolean>;
+  /** Whether an agent's program can be started here (the `runner` readiness check asks it for each one). */
+  installed: (a: AgentCommand) => Promise<boolean>;
 }
 
 export interface AcpRunner {
@@ -112,14 +116,39 @@ export const spawnAgent: Connect = (app, l) => {
 
 export function acpRunner(o: AcpRunnerOptions): AcpRunner {
   const connect = o.connect ?? spawnAgent;
+  const agents = agentsByHarness(o.agent, o.agents ?? {});
   return {
-    ready: async () => ((await o.installed()) ? { name: 'runner', ok: true } : { name: 'runner', ok: false, reason: `The agent program "${o.agent.command}" is not installed on this machine. Install it, or name another in FLOWBENCH_ENGINE_AGENT.` }),
-    run: (c) => turn(o, connect, c),
+    ready: async () => {
+      const missing: string[] = [];
+      for (const [h, a] of agents) if (!(await o.installed(a))) missing.push(`"${a.command}" (${h})`);
+      if (missing.length === 0) return { name: 'runner', ok: true };
+      return { name: 'runner', ok: false, reason: `The agent program${missing.length > 1 ? 's' : ''} ${missing.join(', ')} ${missing.length > 1 ? 'are' : 'is'} not installed on this machine. Install ${missing.length > 1 ? 'them' : 'it'}, or take ${missing.length > 1 ? 'them' : 'it'} out of FLOWBENCH_ENGINE_AGENT / FLOWBENCH_ENGINE_AGENTS.` };
+    },
+    run: async (c) => turn(o, agentFor(agents, o.agent, c.harness), connect, c),
   };
 }
 
-async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise<TurnEnd> {
-  const vars: TurnVars = { agent: c.agent, cwd: c.cwd, roleFile: join(c.cwd, '.flowbench', 'agents', `${c.agent}.md`) };
+/** The agent that runs a turn: the one serving its harness, else (no harness named) the default. */
+export function agentFor(agents: ReadonlyMap<string, AgentCommand>, main: AgentCommand, harness: string | undefined): AgentCommand {
+  if (harness === undefined) return main;
+  const a = agents.get(harness);
+  if (a === undefined) throw new Error(`This step runs on the "${harness}" harness, and this engine runs no agent for it (it runs ${[...agents.keys()].map((k) => `"${k}"`).join(', ')}). Add one to FLOWBENCH_ENGINE_AGENTS.`);
+  return a;
+}
+
+/** The text of the agent's role file, which the exec targets emit (`.flowbench/agents/<agent>.md`); its absence fails the turn, naming it. */
+async function readRole(file: string, agent: string, harness: string): Promise<string> {
+  try {
+    return await readFile(file, 'utf8');
+  } catch (e) {
+    throw new Error(`The ${harness} agent needs the definition of "${agent}" at ${file}, and it is not there (${message(e)}). Compile the workflow for the "${harness}" target and dress the repository again.`, { cause: e });
+  }
+}
+
+async function turn(o: AcpRunnerOptions, cmd: AgentCommand, connect: Connect, c: TurnCall): Promise<TurnEnd> {
+  const harness = harnessOf(cmd);
+  const roleFile = join(c.cwd, '.flowbench', 'agents', `${c.agent}.md`);
+  const vars: TurnVars = { agent: c.agent, cwd: c.cwd, roleFile, ...(usesRole(cmd) ? { role: await readRole(roleFile, c.agent, harness) } : {}) };
   const secrets = o.secretsOf(c.ctx.id);
   // a turn's own secret params are filled in its words; any other `{param:…}` is the workflow's text
   const fill = (t: string) => fillParams(t, secrets, false);
@@ -146,11 +175,11 @@ async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise
     });
 
   const launch: Launch = {
-    command: fillVars(o.agent.command, vars),
-    args: o.agent.args.map((a) => fillVars(a, vars)),
+    command: fillVars(cmd.command, vars),
+    args: cmd.args.map((a) => fillVars(a, vars)),
     cwd: c.cwd,
     // the machine's, then the configured agent's, then the run's own (its kit, ADR-0035): the run names its own checkout
-    env: { ...agentEnv(o.env, o.servers), ...Object.fromEntries(Object.entries(o.agent.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
+    env: { ...agentEnv(o.env, o.servers), ...Object.fromEntries(Object.entries(cmd.env).map(([k, v]) => [k, fillVars(v, vars)])), ...c.env },
   };
   const conn = connect(app, launch);
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, conn.exited]);
@@ -173,7 +202,7 @@ async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise
     const init = await race(conn.agent.request(methods.agent.initialize, { protocolVersion: PROTOCOL_VERSION, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'flowbench-engine', version: '0.1.0' } }));
     const caps = init.agentCapabilities ?? {};
     const mcpServers = serversFor(o.servers, c, init, secrets, o.env);
-    const meta = o.agent.meta === undefined ? undefined : Object.fromEntries(Object.entries(o.agent.meta).map(([k, v]) => [k, fillJson(v, vars)]));
+    const meta = cmd.meta === undefined ? undefined : Object.fromEntries(Object.entries(cmd.meta).map(([k, v]) => [k, fillJson(v, vars)]));
     const extraDirs = c.readDirs.filter((d) => d !== c.cwd);
     const base: NewSessionRequest = { cwd: c.cwd, mcpServers, ...(extraDirs.length > 0 ? { additionalDirectories: extraDirs } : {}), ...(meta !== undefined ? { _meta: meta } : {}) };
 
@@ -209,6 +238,16 @@ async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise
     }
     const sid = sessionId;
     c.ctx.progress({ kind: 'session', session: sid });
+    // the agent's configured options, then the step's model and effort, as the session offers them (ADR-0043)
+    const set = async (choice: ReturnType<typeof selectChoices>, want: string, what: string): Promise<void> => {
+      const value = pickChoice(choice, want, what, harness);
+      if (choice === undefined || choice.current === value) return;
+      const r = await race(conn.agent.request(methods.agent.session.setConfigOption, { sessionId: sid, configId: choice.id, value }));
+      options = r.configOptions;
+    };
+    for (const [id, want] of Object.entries(cmd.options ?? {})) await set(selectChoices(options, id, 'id'), fillVars(want, vars), `the option "${id}"`);
+    if (c.model !== undefined) await set(selectChoices(options, 'model'), c.model, 'a model');
+    if (c.effort !== undefined) await set(selectChoices(options, 'thought_level'), c.effort, 'an effort level');
     if (canSteer(init)) {
       c.ctx.onMessage((words) => {
         if (ended) return false;
@@ -246,6 +285,24 @@ async function turn(o: AcpRunnerOptions, connect: Connect, c: TurnCall): Promise
     c.ctx.signal.removeEventListener('abort', onStop);
     if (!isStopped()) conn.close();
   }
+}
+
+/**
+ * The value of a session option that `want` names: a choice's value, else its name, else the one
+ * choice whose value or name holds it (case aside), so "sonnet" picks "anthropic/claude-sonnet-5"
+ * when nothing else matches. No option, no match, or several: an error naming what is offered.
+ */
+export function pickChoice(choice: ReturnType<typeof selectChoices>, want: string, what: string, harness: string): string {
+  if (choice === undefined) throw new Error(`The ${harness} agent offers no ${what.replace(/^(a|an|the) /, '')} to set, and this step asks for "${want}".`);
+  const exact = choice.options.find((x) => x.value === want) ?? choice.options.find((x) => x.name === want);
+  if (exact !== undefined) return exact.value;
+  const w = want.toLowerCase();
+  const near = choice.options.filter((x) => x.value.toLowerCase().includes(w) || x.name.toLowerCase().includes(w));
+  const only = near.length === 1 ? near[0] : undefined;
+  if (only !== undefined) return only.value;
+  const list = (near.length > 1 ? near : choice.options).slice(0, 12).map((x) => x.value);
+  const more = (near.length > 1 ? near : choice.options).length > list.length ? ', …' : '';
+  throw new Error(`The ${harness} agent ${near.length > 1 ? `has several of ${what} that match "${want}"` : `does not offer ${what} "${want}"`} (${near.length > 1 ? 'they are' : 'it offers'}: ${list.join(', ')}${more}). Name one exactly in the agent's models.`);
 }
 
 /** Whether the agent says it takes the person's words in a running turn. */

@@ -1,6 +1,6 @@
 import { ENGINE_API_CONTRACT, ENGINE_API_LIMITS, checkEvent, type EngineEvent } from '@flowbench/contracts';
 import { describe, expect, it } from 'vitest';
-import { TOKEN, command, engine, settled, startBody } from './support.js';
+import { TOKEN, agent, clone, command, engine, settled, startBody } from './support.js';
 
 const types = (events: unknown): string[] =>
   (events as unknown[]).map((l) => {
@@ -35,16 +35,34 @@ describe('the engine over HTTP', () => {
     }
   });
 
-  it('says which harness its agent reads, from its configuration (ES28)', async () => {
-    const claude = await engine();
+  it('refuses a start whose plan runs agents on a harness it has no agent for, naming it (ADR-0043)', async () => {
+    const c = clone();
+    const plain = await engine({ clone: c });
     try {
-      expect(await claude.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude' } });
+      const r = await plain.send(command('start', 'r1', startBody(c.base, [{ ...agent('write'), harness: 'pi' }])));
+      expect(r.body).toMatchObject({ code: 'refused', message: 'This run\'s workflow runs agents on "pi", and this engine runs none for it (it runs "claude"). Add it to FLOWBENCH_ENGINE_AGENTS, then start the run again.' });
+    } finally {
+      await plain.close();
+    }
+    const both = await engine({ clone: c, cfg: { agents: { pi: { command: 'pi-acp', args: [], env: {} } } } });
+    try {
+      expect((await both.send(command('start', 'r2', startBody(c.base, [{ ...agent('write'), harness: 'pi' }])))).status).toBe(200);
+      await settled(both, 'r2');
+    } finally {
+      await both.close();
+    }
+  });
+
+  it('says which harness its agent reads, and every harness it runs an agent for, from its configuration (ES28)', async () => {
+    const claude = await engine({ cfg: { agents: { codex: { command: 'codex-acp', args: [], env: {} }, pi: { command: 'pi-acp', args: [], env: {} } } } });
+    try {
+      expect(await claude.get('/v1/agent')).toEqual({ status: 200, body: { target: 'claude', harnesses: ['claude', 'codex', 'pi'] } });
     } finally {
       await claude.close();
     }
     const codex = await engine({ cfg: { agent: { command: 'codex-acp', args: [], env: {}, target: 'codex' } } });
     try {
-      expect(await codex.get('/v1/agent')).toEqual({ status: 200, body: { target: 'codex' } });
+      expect(await codex.get('/v1/agent')).toEqual({ status: 200, body: { target: 'codex', harnesses: ['codex'] } });
       expect((await fetch(`${codex.url}/v1/agent`)).status).toBe(401);
     } finally {
       await codex.close();

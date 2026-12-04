@@ -22,5 +22,5 @@
   "payload/flowbench/workflow.json": [{"from":1,"to":788,"origin":{"kind":"harness","id":"","field":"source"}}],
   "payload/gitattributes.lines": [{"from":1,"to":3,"origin":{"kind":"compiler","id":"","field":"gitattributes"}}],
   "payload/gitignore.lines": [{"from":1,"to":3,"origin":{"kind":"compiler","id":"","field":"gitignore"}}],
-  "payload/pi/extensions/flowbench-guard.ts": [{"from":1,"to":11,"origin":{"kind":"compiler","id":"","field":"pi-guard"}},{"from":12,"to":12,"origin":{"kind":"compiler","id":"","field":"permissions"}},{"from":13,"to":13,"origin":{"kind":"compiler","id":"","field":"hooks"}},{"from":14,"to":91,"origin":{"kind":"compiler","id":"","field":"pi-guard"}}]
+  "payload/pi/extensions/flowbench-guard.ts": [{"from":1,"to":12,"origin":{"kind":"compiler","id":"","field":"pi-guard"}},{"from":13,"to":13,"origin":{"kind":"compiler","id":"","field":"permissions"}},{"from":14,"to":14,"origin":{"kind":"compiler","id":"","field":"hooks"}},{"from":15,"to":15,"origin":{"kind":"compiler","id":"","field":"tools"}},{"from":16,"to":103,"origin":{"kind":"compiler","id":"","field":"pi-guard"}}]
 }

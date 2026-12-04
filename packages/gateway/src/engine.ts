@@ -1,5 +1,5 @@
 /**
- * The engine as the Gateway reaches it (`engine-api/1.4`, ADR-0024): every request with the service
+ * The engine as the Gateway reaches it (`engine-api/1.5`, ADR-0024): every request with the service
  * token and the contract header, every answer proven before it is used (R4). A refusal the engine
  * gives travels on as it is; an engine that does not answer is `unavailable`, naming its URL.
  */
@@ -172,7 +172,7 @@ export class EngineClient {
   }
 
   private broken(what: string, why: string): Result<never> {
-    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.4 does not allow: ${why}.`);
+    return fail('unavailable', `The engine at ${this.url} answered ${what} with something engine-api/1.5 does not allow: ${why}.`);
   }
 }
 

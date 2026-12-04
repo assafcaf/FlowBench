@@ -1,8 +1,10 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { methods } from '@agentclientprotocol/sdk';
 import type { TurnCall } from '@flowbench/engine-node';
 import { describe, expect, it } from 'vitest';
-import { AgentCommand, ServerDefs, acpRunner, agentEnv, canSteer, envRefsOf, harnessOf, serversFor, type AcpRunnerOptions } from '../src/index.js';
+import { AgentCommand, AgentCommands, ServerDefs, acpRunner, agentEnv, agentsByHarness, canSteer, envRefsOf, fillVars, harnessOf, pickChoice, serversFor, usesRole, type AcpRunnerOptions } from '../src/index.js';
 import { ctx, fake, type Script } from './fake.js';
 
 const agent = AgentCommand.parse({ command: 'my-agent', args: ['--as', '{agent}'], env: { WHO: '{agent}' }, meta: { harness: { options: { agent: '{agent}', role: '{roleFile}', at: '{cwd}' } } } });
@@ -186,7 +188,94 @@ describe('one agent turn over ACP', () => {
 
   it('says whether it can start an agent here', async () => {
     expect(await acpRunner(options(fake({}))).ready()).toEqual({ name: 'runner', ok: true });
-    expect(await acpRunner(options(fake({}), { installed: () => Promise.resolve(false) })).ready()).toMatchObject({ name: 'runner', ok: false, reason: expect.stringContaining('"my-agent" is not installed') as string });
+    expect(await acpRunner(options(fake({}), { installed: () => Promise.resolve(false) })).ready()).toMatchObject({ name: 'runner', ok: false, reason: expect.stringContaining('"my-agent" (claude) is not installed') as string });
+    // every agent it serves is asked, by its own program
+    const more = { codex: AgentCommand.parse({ command: 'codex-acp' }), pi: AgentCommand.parse({ command: 'pi-acp' }) };
+    const asked: string[] = [];
+    const r = await acpRunner(options(fake({}), { agents: more, installed: (a) => (asked.push(a.command), Promise.resolve(a.command !== 'pi-acp')) })).ready();
+    expect(asked).toEqual(['my-agent', 'codex-acp', 'pi-acp']);
+    expect(r).toMatchObject({ ok: false, reason: expect.stringContaining('"pi-acp" (pi) is not installed') as string });
+  });
+});
+
+describe('an engine with an agent per harness (ADR-0043)', () => {
+  const codex = AgentCommand.parse({
+    command: 'codex-acp',
+    args: ['-c', 'developer_instructions={role|json}', '-c', 'projects.{cwd|json}.trust_level="trusted"'],
+    env: { FLOWBENCH_AGENT: '{agent}' },
+    options: { mode: 'auto' },
+  });
+  const modes = { id: 'mode', name: 'Approval Preset', category: 'mode', type: 'select' as const, currentValue: 'read-only', options: [{ value: 'read-only', name: 'Read Only' }, { value: 'auto', name: 'Default' }] };
+  const models = { id: 'model', name: 'Model', category: 'model', type: 'select' as const, currentValue: 'gpt-5.4', options: [{ value: 'gpt-5.4', name: 'gpt-5.4' }, { value: 'gpt-5.5', name: 'GPT-5.5' }, { value: 'gpt-5.4-mini', name: 'GPT-5.4-Mini' }] };
+  const effort = { id: 'reasoning', name: 'Reasoning', category: 'thought_level', type: 'select' as const, currentValue: 'medium', options: [{ value: 'low', name: 'Low' }, { value: 'medium', name: 'Medium' }, { value: 'high', name: 'High' }] };
+  const role = mkdtempSync(join(tmpdir(), 'fb-role-'));
+  mkdirSync(join(role, '.flowbench', 'agents'), { recursive: true });
+  writeFileSync(join(role, '.flowbench', 'agents', 'writer.md'), 'You write "notes".\nShort ones.\n');
+
+  it('starts the agent of the step\'s harness, its role file\'s text filled in, and sets the session as configured and as the step asks', async () => {
+    const f = fake({ options: [modes, models, effort] });
+    const end = await acpRunner(options(f, { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex', model: 'gpt-5.5', effort: 'high' }));
+    expect(f.log.launches[0]).toMatchObject({ command: 'codex-acp', args: ['-c', `developer_instructions=${JSON.stringify('You write "notes".\nShort ones.\n')}`, '-c', `projects.${JSON.stringify(role)}.trust_level="trusted"`], env: { HOME: '/home/x', FLOWBENCH_AGENT: 'writer' } });
+    expect(f.log.sets).toEqual([{ configId: 'mode', value: 'auto' }, { configId: 'model', value: 'gpt-5.5' }, { configId: 'reasoning', value: 'high' }]);
+    expect(end.model).toBe('gpt-5.5');
+  });
+
+  it('a turn naming no harness runs on the default agent; one naming the default\'s own target too', async () => {
+    const f = fake({});
+    await acpRunner(options(f, { agents: { codex } })).run(call(ctx()));
+    await acpRunner(options(f, { agents: { codex } })).run(call(ctx(), { harness: 'claude' }));
+    expect(f.log.launches.map((l) => l.command)).toEqual(['my-agent', 'my-agent']);
+  });
+
+  it('a harness it runs no agent for fails the turn, naming the ones it does', async () => {
+    await expect(acpRunner(options(fake({}), { agents: { codex } })).run(call(ctx(), { harness: 'pi' }))).rejects.toThrow('This step runs on the "pi" harness, and this engine runs no agent for it (it runs "claude", "codex"). Add one to FLOWBENCH_ENGINE_AGENTS.');
+  });
+
+  it('a role file that is not there fails the turn before the agent starts, naming it', async () => {
+    const f = fake({ options: [modes] });
+    await expect(acpRunner(options(f, { agents: { codex } })).run(call(ctx(), { cwd: join(role, 'nowhere'), harness: 'codex' }))).rejects.toThrow(/The codex agent needs the definition of "writer" at .*writer\.md, and it is not there .*Compile the workflow for the "codex" target/);
+    expect(f.log.launches).toEqual([]);
+  });
+
+  it('an option, model or effort the session does not offer fails the turn, naming what it offers', async () => {
+    await expect(acpRunner(options(fake({ options: [models] }), { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex' }))).rejects.toThrow('The codex agent offers no option "mode" to set, and this step asks for "auto".');
+    await expect(acpRunner(options(fake({ options: [modes, models] }), { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex', model: 'o9' }))).rejects.toThrow('The codex agent does not offer a model "o9" (it offers: gpt-5.4, gpt-5.5, gpt-5.4-mini). Name one exactly in the agent\'s models.');
+    await expect(acpRunner(options(fake({ options: [modes, models] }), { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex', effort: 'high' }))).rejects.toThrow('The codex agent offers no effort level to set, and this step asks for "high".');
+  });
+
+  it('a session already on the value is left as it is', async () => {
+    const f = fake({ options: [{ ...modes, currentValue: 'auto' }, models] });
+    await acpRunner(options(f, { agents: { codex } })).run(call(ctx(), { cwd: role, harness: 'codex', model: 'gpt-5.4' }));
+    expect(f.log.sets).toEqual([]);
+  });
+});
+
+describe('picking a session option by what the workflow wrote', () => {
+  const choice = { id: 'model', current: 'a/x', options: [{ value: 'anthropic/claude-sonnet-5', name: 'Claude Sonnet 5' }, { value: 'anthropic/claude-opus-5', name: 'Claude Opus 5' }, { value: 'openai/gpt-5.5', name: 'GPT-5.5' }] };
+  it('takes a value, else a name, else the one choice that holds it', () => {
+    expect(pickChoice(choice, 'openai/gpt-5.5', 'a model', 'pi')).toBe('openai/gpt-5.5');
+    expect(pickChoice(choice, 'GPT-5.5', 'a model', 'pi')).toBe('openai/gpt-5.5');
+    expect(pickChoice(choice, 'sonnet', 'a model', 'pi')).toBe('anthropic/claude-sonnet-5');
+  });
+  it('several that hold it is an error naming them', () => {
+    expect(() => pickChoice(choice, 'claude', 'a model', 'pi')).toThrow('The pi agent has several of a model that match "claude" (they are: anthropic/claude-sonnet-5, anthropic/claude-opus-5). Name one exactly in the agent\'s models.');
+  });
+});
+
+describe('the agents an engine serves', () => {
+  it('are the default under its target, then the others under theirs; two for one harness is an error', () => {
+    const main = AgentCommand.parse({ command: 'claude-agent-acp' });
+    expect([...agentsByHarness(main, AgentCommands.parse({ codex: { command: 'codex-acp' } })).entries()]).toEqual([['claude', main], ['codex', { command: 'codex-acp', args: [], env: {}, target: 'codex' }]]);
+    expect(() => agentsByHarness(main, AgentCommands.parse({ claude: { command: 'other' } }))).toThrow('Two agents run the "claude" harness');
+    expect(AgentCommands.safeParse({ codex: { command: 'x', target: 'pi' } }).success).toBe(false);
+    expect(AgentCommands.safeParse({ 'Not A Target': { command: 'x' } }).success).toBe(false);
+  });
+  it('fill {role} and |json only where named', () => {
+    expect(usesRole(AgentCommand.parse({ command: 'x', env: { R: '{role}' } }))).toBe(true);
+    expect(usesRole(AgentCommand.parse({ command: 'x', meta: { a: ['{role|json}'] } }))).toBe(true);
+    expect(usesRole(AgentCommand.parse({ command: 'x', args: ['{roleFile}'] }))).toBe(false);
+    expect(fillVars('{cwd|json} {agent}', { agent: 'w', cwd: 'C:\\r "x"', roleFile: 'f' })).toBe('"C:\\\\r \\"x\\"" w');
+    expect(() => fillVars('{role}', { agent: 'w', cwd: '/r', roleFile: 'f' })).toThrow('{role} has no value in this turn.');
   });
 });
 

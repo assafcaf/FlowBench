@@ -1,0 +1,12 @@
+{
+  "name": "flowbench-engine-agents",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The ACP agents the engine image carries besides Claude Code's (ADR-0043): Codex through codex-acp, Pi through pi-acp. Installed from this lockfile with no install scripts (ADR-0011) into /opt/flowbench-agents.",
+  "license": "SEE LICENSE IN ../../LICENSE.md",
+  "dependencies": {
+    "@zed-industries/codex-acp": "0.16.0",
+    "pi-acp": "0.0.35",
+    "@earendil-works/pi-coding-agent": "1.8.0"
+  }
+}

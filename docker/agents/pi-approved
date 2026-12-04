@@ -1,0 +1,5 @@
+#!/bin/sh
+# pi-acp starts Pi through this program (PI_ACP_PI_COMMAND, ADR-0043): `-a` trusts the run's
+# checkout for this Pi process only, so the harness's own `.pi/extensions/flowbench-guard.ts`
+# loads (it gives the agent its tools and definition and enforces the workflow's rules).
+exec pi -a "$@"

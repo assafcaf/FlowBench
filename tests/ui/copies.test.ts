@@ -39,6 +39,12 @@ describe.skipIf(skip !== undefined)('parallel copies with a check loop', () => {
     const copies = await run.copies('main.each');
     expect(copies.map((c) => c.state)).toEqual(['done', 'done', 'done']);
     for (const item of ['alpha', 'beta', 'gamma']) expect(copies.some((c) => c.label.includes(item))).toBe(true);
+    // the copies on one clock: a lane each, the one open followed, and how many worked at once
+    const lanes = await run.lanes('main.each');
+    expect(lanes.lanes.map((l) => l.state)).toEqual(['done', 'done', 'done']);
+    expect(lanes.lanes.filter((l) => l.on)).toHaveLength(1);
+    expect(lanes.head).toBe('3 copies · 2 at once');
+    await ui.shot('copies-lanes');
     // per-agent tokens: the lister's own figures (300 in, 30 out)
     const workers = await run.workers('main.list');
     expect(workers.map((w) => w.name)).toEqual(['lister']);

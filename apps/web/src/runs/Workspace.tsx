@@ -11,12 +11,12 @@ import { Button, Segmented } from '../ui/controls';
 import { EmptyState } from '../ui';
 import { Icon, TypeIcon } from '../ui/Icon';
 import { STEP } from '../ui/types';
-import { answerItem, messageRun, openTalk, readRunFile, sayInTalk, stopTalk, type Lane, type NeedsItem, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
+import { answerItem, messageRun, type CopySet, openTalk, readRunFile, sayInTalk, stopTalk, type Lane, type NeedsItem, type RunView, type Talk, type TalkLine, type TranscriptLine } from './api';
 import { loadTalk, markAnswered, useRuns } from './store';
 import { replyTarget } from './needsModel';
 import { talkHint, TalkAsks, TalkLines } from './TalkPanel';
 import { useFollow } from '../ui/useFollow';
-import { copySetOf, copyState, lastPass } from './copies';
+import { copySetOf, copyState, lastPass, roundWord } from './copies';
 import { laneSays, laneTime, proofName, tallyWords, voiceName } from './activity';
 import { blockWord, progressWord, type BlockRun, type BlockState } from './graph';
 import { judgedBy } from './progress';
@@ -135,7 +135,7 @@ export function Workspace(p: WorkspaceProps) {
   };
   return (
     <div className="fb-rws">
-      <RunBand doc={doc} scope={scope} selected={stepId} onPick={(id) => pickAt(scope.path, id)} onPath={up} />
+      <RunBand doc={doc} scope={scope} selected={stepId} onPick={(id) => pickAt(scope.path, id)} onPath={up} now={now} />
       <div className="fb-rcols">
         <StepTree doc={doc} root={root} run={run} scope={scope} sel={sel} onPick={pickAt} onSel={setPicked} onOpen={open} talks={p.talks} onAsk={ask} engine={engineOf(run)} />
         <Middle {...p} onTalk={ask} scope={scope} sel={sel} step={step} onLane={pickLane} onSel={setPicked} onAsk={ask} onPlace={openPlace} />
@@ -157,6 +157,34 @@ function stepTag(s: Step, b: BlockRun | undefined, scope: Scope): string | undef
   }
   if (s.kind === 'workflow' && b.progress) return progressWord(b.progress);
   return undefined;
+}
+
+/** The rounds before the latest (a loop ran the block again): folded, each copy with how it ended there. */
+function EarlierRounds({ set }: { set: CopySet }) {
+  const earlier = set.passes.slice(0, -1).reverse();
+  return (
+    <details className="x-earlier">
+      <summary>{earlier.length === 1 ? roundWord(set, earlier[0]!) : `${earlier.length} earlier rounds`}</summary>
+      {earlier.map((p) => (
+        <div key={p.n}>
+          {earlier.length > 1 ? <div className="x-round">{roundWord(set, p)}</div> : null}
+          <ol className="x-copies is-past">
+            {p.copies.map((c) => (
+              <li key={c.id} className="x-copy">
+                <span className="x-row" title={c.item ?? c.label}>
+                  <span className="x-n">
+                    {c.label}
+                    {c.title ? <span className="x-t"> {c.title}</span> : null}
+                  </span>
+                  <StateMark state={c.status === 'done' ? 'done' : c.status === 'failed' ? 'failed' : 'stopped'} />
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ))}
+    </details>
+  );
 }
 
 const sameLevel = (a: Level[], b: Level[]) => a.length === b.length && a.every((x, i) => x.block === b[i]!.block && (x.copy ?? '') === (b[i]!.copy ?? ''));
@@ -271,6 +299,8 @@ function StepTree(t: TreeProps) {
                 </div>
                 {open ? (
                   copies.length ? (
+                    <>
+                    {set && set.passes.length > 1 ? <div className="x-round" data-round={lastPass(set).n}>{roundWord(set, lastPass(set))}</div> : null}
                     <ol className="x-copies">
                       {copies.map((c, i) => {
                         const at: Level[] = [...lv, { block: x.id, copy: c.id }];
@@ -296,6 +326,8 @@ function StepTree(t: TreeProps) {
                         );
                       })}
                     </ol>
+                    {set && set.passes.length > 1 ? <EarlierRounds set={set} /> : null}
+                    </>
                   ) : (
                     level(inner, depth + 1)
                   )

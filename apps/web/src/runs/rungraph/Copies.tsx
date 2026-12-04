@@ -25,7 +25,7 @@ export function Copies({ wf, set, run, depth }: { wf: Workflow; set: CopySet; ru
     <div className="fb-copies" data-copies={set.key}>
       <div className="x-cbar">
         <span className="x-cw">
-          {set.passes.length > 1 ? `Pass ${last.n} · ` : ''}
+          {set.passes.length > 1 ? `Round ${last.n} · ` : ''}
           {n === 1 ? 'One copy' : `${n} copies`}, one per item · {copiesWord(last)}
         </span>
         {n > 1 ? (
@@ -43,12 +43,12 @@ export function Copies({ wf, set, run, depth }: { wf: Workflow; set: CopySet; ru
       {earlier.length ? (
         <details className="x-earlier">
           <summary>
-            {earlier.length === 1 ? 'An earlier pass' : `${earlier.length} earlier passes`} · {plural(earlier.reduce((k, p) => k + p.copies.length, 0), 'copy', 'copies')}
+            {earlier.length === 1 ? 'An earlier round' : `${earlier.length} earlier rounds`} · {plural(earlier.reduce((k, p) => k + p.copies.length, 0), 'copy', 'copies')}
           </summary>
           {earlier.map((p) => (
             <div key={p.n} className="x-pass">
               <div className="x-cw">
-                Pass {p.n} · {copiesWord(p)}
+                Round {p.n} · {copiesWord(p)}
               </div>
               <CopyList wf={wf} set={set} pass={p} run={run} depth={depth} past />
             </div>

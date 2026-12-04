@@ -53,12 +53,43 @@ orchestrator's story as one flat list named by whatever the model typed.
 - **Progress.** The block's row counts copies ("1 of 3 done"). Opened, it lists one row per copy:
   state glyph, label, title, a strip of its steps, where it is now. A copy opens to its own steps,
   drawn by the same rows as everywhere (`copyRun` gives the run as the copy sees it). "By step"
-  shows each step of the nested workflow with every copy's mark. Earlier passes fold under the
+  shows each step of the nested workflow with every copy's mark. Earlier rounds fold under the
   latest. Below 600 px the same rows, the time on a second line.
 - **Transcript.** The left list is a tree: a copy's runner sits under the block that started it,
   named by its item; its agents sit under it, named by their step; `+N` on a closed one. The header
   says where the agent is ("Build › T3 Lists can be renamed"). A copy's row on the run page links
   to its runner's transcript.
+
+## Parallel at a glance (2026-12-04)
+
+A real run had five build copies working at the same time, and the page read as one after the
+other: it follows one copy (its graph, its conversation), and the others were only a list. A
+second round (a loop ran the block again for two items) read as "2 of 2", as if the other three
+were gone.
+
+**What leading tools do.** Buildkite's waterfall puts every job on one clock, a bar per job, so
+parallel jobs are bars side by side, and it shows jobs waiting on a concurrency group as waiting,
+not working. Temporal's timeline draws child workflows and activities as overlapping bars over the
+workflow's history. Airflow's Gantt view draws each task instance's queued and running time on a
+shared axis. GitHub Actions groups a matrix under its job in the graph with a live mark per
+variant, but without time, which is what makes a matrix read as a list (the anti-pattern here).
+
+**What the page does.**
+
+- **The copies on one clock** (`CopyLanes.tsx`, model `timelineOf` in `copies.ts`). Inside a copy,
+  the band shows a lane per copy above the graph: its steps as stretches in their state colour,
+  the time before its first step hatched (waiting for a place, or setting up). The head says how
+  many and the most at once ("5 copies · 3 at once"). The lane of the copy shown is marked; a press
+  on another lane follows that one (it replaces the copy picker). The path names the copy
+  ("Build · T1").
+- **Rounds.** Each round of the block is a group on the same clock, named by what it does again
+  ("Round 2 · redo T4, T5", `roundWord`). Only the latest round's lanes can be followed. The block
+  counts its items over every round, each by its latest copy ("5 of 5 done", `itemsDone`), and the
+  graph's badge adds the round ("5 of 5 done · round 2"). The steps list names the latest round
+  over its copies and folds the earlier ones under it.
+- **Merges.** The engine merges each copy's work into the run's branch one at a time. The run view
+  records them per copy (`CopyRow.merges`: asked for, done, ok) and the timeline draws them in one
+  lane of their own under the copies, so the serial phase reads as serial.
 
 ## Each copy keeps its own files (kit 2026-11-30, fb.sh v8)
 

@@ -62,7 +62,8 @@ export function scopeAt(doc: WorkflowFile, root: Workflow, run: RunView, path: L
     }
     wf = sub;
     kept.push({ block: step.id, ...(copy ? { copy: copy.id } : {}) });
-    crumbs.push({ name: step.name, path: [...kept] });
+    // a copy among several is named by its item: "Build · T1" (the copies' lanes in the band pick another)
+    crumbs.push({ name: copy && (all.length > 1 || (set?.passes.length ?? 0) > 1) ? `${step.name} · ${copy.label}` : step.name, path: [...kept] });
   }
   return { wf, run: at, states: blockStates(doc, wf.id, at), crumbs, ...(copies ? { copies } : {}), path: kept };
 }

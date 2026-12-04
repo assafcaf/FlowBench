@@ -21,6 +21,7 @@ export const SELECTORS = {
   runStatus: '.fb-rmeta .fb-badge',
   runMeta: '.fb-rmeta',
   runStep: '.fb-rtree .x-step[data-key]',
+  copyLanes: '.fb-rband [data-copy-lanes]',
   stepRow: '.x-row',
   needsCard: '.fb-needs',
   needsAnswer: '.fb-needs .x-ans',
@@ -345,6 +346,29 @@ export class RunPage {
         state: [...e.classList].find((c) => c.startsWith('is-'))?.slice(3) ?? '',
       })),
     );
+  }
+
+  /**
+   * The copies of the block `key` on one clock, as the band draws them once a copy is open: the
+   * head ("3 copies · 2 at once") and each lane (label, state, whether the page follows it).
+   */
+  async lanes(key: string): Promise<{ head: string; lanes: { label: string; state: string; on: boolean }[] }> {
+    await this.copies(key);
+    await this.page.locator(`${SELECTORS.runStep}[data-key="${key}"] > .x-copies > .x-copy > .x-wfrow > .x-row`).first().click();
+    const box = this.page.locator(`${SELECTORS.copyLanes}[data-copy-lanes="${key}"]`);
+    await box.waitFor().catch(async (e: unknown) => {
+      await this.app.shot(`failed-lanes-${key}`);
+      throw e;
+    });
+    const head = ((await box.locator('.x-head .x-what').textContent()) ?? '').replace(/\s+/g, ' ').trim();
+    const lanes = await box.locator('.x-lane[data-copy]').evaluateAll((els) =>
+      els.map((e) => ({
+        label: (e.querySelector('.x-n b')?.textContent ?? '').trim(),
+        state: [...e.classList].find((c) => c.startsWith('is-') && c !== 'is-on' && c !== 'is-past')?.slice(3) ?? '',
+        on: e.getAttribute('aria-current') === 'true',
+      })),
+    );
+    return { head, lanes };
   }
 
   /** Who works in the step `key`, as its status panel lists them: each agent's name and its line (tools, tokens). */

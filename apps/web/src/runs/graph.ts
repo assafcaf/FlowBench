@@ -12,6 +12,7 @@
 import type { Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import type { Lane, NeedsItem, RunView, StepRow } from './api';
 import { lanesOf } from './activity';
+import { itemsDone } from './copies';
 import type { StateWord } from './words';
 import { BLOCK_STATE, between } from './words';
 
@@ -19,7 +20,7 @@ export type BlockState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 
 export interface BlockRun {
   state: BlockState;
   rows: StepRow[];
-  progress?: { done: number; total: number; of: 'items' | 'steps' | 'copies' };
+  progress?: { done: number; total: number; of: 'items' | 'steps' | 'copies'; round?: number };
 }
 
 /** What a run carries since runs belong to a project (design-2 §4.1); absent on older records. */
@@ -99,10 +100,13 @@ export function blockStates(doc: WorkflowFile, workflowId: Slug, run: Pick<RunVi
     const has = (st: StepRow['status']) => judged.some((r) => r.status === st);
 
     let progress: BlockRun['progress'];
-    const copies = s.kind === 'workflow' ? run.copies?.find((c) => c.key === own)?.passes.at(-1)?.copies : undefined;
-    if (copies?.length) {
-      // A block that runs a copy per item counts its copies, not one copy's steps.
-      progress = { done: copies.filter((c) => c.status === 'done').length, total: copies.length, of: 'copies' };
+    const set = s.kind === 'workflow' ? run.copies?.find((c) => c.key === own) : undefined;
+    const copies = set?.passes.at(-1)?.copies;
+    if (set && copies?.length) {
+      // A block that runs a copy per item counts its items, each by its latest copy, over every
+      // round: "5 of 5 done" after round 2 redid two of five, never round 2's own "2 of 2".
+      const n = set.passes.at(-1)!.n;
+      progress = { ...itemsDone(set), of: 'copies', ...(set.passes.length > 1 ? { round: n } : {}) };
     } else if (s.kind === 'workflow') {
       const sub = workflowOf(doc, s.workflow);
       const counted = (sub?.steps ?? []).filter((x) => x.kind !== 'trigger');
@@ -218,7 +222,7 @@ export function summaryParts(wf: Workflow, states: Map<Slug, BlockRun>, run: Pic
 }
 
 /** The badge text of a block for the graph: its progress, once it has started. */
-export const badgeOf = (b: BlockRun): string | undefined => (b.progress && b.state !== 'idle' ? progressWord(b.progress) : undefined);
+export const badgeOf = (b: BlockRun): string | undefined => (b.progress && b.state !== 'idle' ? `${progressWord(b.progress)}${b.progress.round ? ` · round ${b.progress.round}` : ''}` : undefined);
 
 /** The step's time: "running 3 min" while it runs ("waiting" while it needs you), else how long it took. */
 export function stepTime(s: StepRow, now: number): string {

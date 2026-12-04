@@ -370,7 +370,10 @@ export class RunHost {
     const first = checkEvent(h.first);
     if (!first.ok || first.value.type !== 'RunStarted') throw new EngineFault(h.run, `the first line of its log is not a valid RunStarted: ${first.ok ? first.value.type : first.error.message}`);
     const held = this.runs.get(h.run);
-    const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : 'running';
+    // halted (1.3): a step halted and waits on the person's Retry or Abandon; the held state says so
+    // whatever came after, a run held elsewhere only by its last event
+    const halted = held !== undefined ? [...held.state.insts.values()].some((st) => st.status === 'halted') : h.lastType === 'Halted';
+    const status = h.lastType === 'RunEnded' ? 'ended' : h.lastType === 'RunFaulted' ? 'faulted' : held?.state.stopped === true || h.lastType === 'Stopped' ? 'stopped' : halted ? 'halted' : 'running';
     return { runId: h.run, status, seq: h.seq, workflow: first.value.workflow, project: first.value.project, startedAt: first.value.at };
   }
 

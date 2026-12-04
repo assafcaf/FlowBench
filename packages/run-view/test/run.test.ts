@@ -431,6 +431,11 @@ describe('RV21 a halt asks the person to Retry or Abandon', () => {
     expect(row(v, 'main.ok').status).toBe('start');
   });
 
+  it('a halted run reads needs-you in the list, with the halt as its note', () => {
+    const log = logOf([started(reviewPlan()), { type: 'InstanceReady', inst: 'main:design', attempt: 1 }, { type: 'Halted', inst: 'main:design', why: 'No brief' }]);
+    expect(foldAll(log).summary()).toMatchObject({ state: 'needs-you', open: 1, note: 'No brief' });
+  });
+
   it('RV21: a halt whose step a loop reset expires', () => {
     const p = reviewPlan();
     const log = logOf([

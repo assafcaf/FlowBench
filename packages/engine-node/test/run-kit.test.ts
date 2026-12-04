@@ -37,13 +37,16 @@ const BUILD = [
   '',
 ].join('\n');
 
+/** The shipped reference workflow's merge script (tests/scenarios/workflows/ship-v2.json), as a repo runs it. */
+const MERGE = ((JSON.parse(readFileSync(fileURLToPath(new URL('../../../tests/scenarios/workflows/ship-v2.json', import.meta.url)), 'utf8')) as { library: { scripts: Array<{ name: string; body: string }> } }).library.scripts.find((s) => s.name === 'merge-to-main')?.body ?? '');
+
 /** A clone dressed with `build`, its config and the fb.sh entry point; `.work/` deliberately not ignored. */
 function clone(): { dir: string; base: string } {
   const dir = tmp('fb-kit-clone-');
   sh(dir, 'init', '-q', '-b', 'main');
   sh(dir, 'config', 'user.email', 't@t');
   sh(dir, 'config', 'user.name', 't');
-  dress(dir, { build: { file: '.flowbench/scripts/build.sh', body: BUILD } });
+  dress(dir, { build: { file: '.flowbench/scripts/build.sh', body: BUILD }, merge: { file: '.flowbench/scripts/merge.sh', body: MERGE } });
   mkdirSync(join(dir, '.flowbench', 'bin'), { recursive: true });
   writeFileSync(join(dir, '.flowbench', 'bin', 'fb.sh'), ENTRY);
   writeFileSync(join(dir, '.flowbench', 'config.env'), 'test_command=npm test\n# a comment\nquoted="a b"\n');
@@ -64,11 +67,12 @@ const ctxOf = (place: RunPlace, branch: string): WorkerCtx => ({
 });
 
 /** A run in a folder of the engine's own, with its kit in place. */
-async function run(): Promise<{ c: { dir: string; base: string }; place: RunPlace; ws: Workspace }> {
+async function run(from?: (c: { dir: string; base: string }) => { base: string; baseRef?: string }): Promise<{ c: { dir: string; base: string }; place: RunPlace; ws: Workspace }> {
   const c = clone();
-  const place = await makeRunPlace(c.dir, join(tmp('fb-kit-data-'), 'runs', 'run-1'), 'run-1', { base: c.base, branch: 'flowbench/run-1' });
+  const pin = from?.(c) ?? { base: c.base };
+  const place = await makeRunPlace(c.dir, join(tmp('fb-kit-data-'), 'runs', 'run-1'), 'run-1', { base: pin.base, branch: 'flowbench/run-1' });
   const ws = new Workspace(place);
-  ws.prepareKit(KIT, { repo: 'shop', branch: 'flowbench/run-1', base: c.base });
+  ws.prepareKit(KIT, { repo: 'shop', branch: 'flowbench/run-1', base: pin.base, ...(pin.baseRef !== undefined ? { baseRef: pin.baseRef } : {}) });
   return { c, place, ws };
 }
 
@@ -109,10 +113,42 @@ describe('the run kit (ADR-0035)', () => {
   it('is in the run checkout, with the run facts in run.env and the link to the run files', async () => {
     const { c, place } = await run();
     expect(readFileSync(join(place.checkout, ...RUN_KIT_PATH.split('/')), 'utf8')).toBe(KIT);
-    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\n`);
+    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\nbase_commit=${c.base}\n`);
     expect(lstatSync(join(place.checkout, '.work', 'runs', 'run-1')).isSymbolicLink()).toBe(true);
     // nothing in the person's clone
     expect(existsSync(join(c.dir, '.work'))).toBe(false);
+  });
+
+  it('names the branch the run started from as base (fb-sh contract), and the commit it is pinned to as base_commit', async () => {
+    const { c, place } = await run((x) => ({ base: x.base, baseRef: 'main' }));
+    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=main\nbase_commit=${c.base}\n`);
+  });
+
+  it("the reference merge script, as written to the contract, merges a run started from main and refuses one started from another branch", async () => {
+    const merge = (ws: Workspace) => runScript(ws, { kind: 'script', inst: 'main:m', script: 'merge', args: ['.work/runs/run-1/merge.md'], check: false, report: '.work/runs/run-1/merge.md', try: 1 }, never, { env, tools: TOOLS });
+    // started from main's tip, pinned to its commit id
+    const ok = await run((x) => ({ base: x.base, baseRef: 'main' }));
+    writeFileSync(join(ok.place.checkout, 'feature.md'), 'f\n');
+    sh(ok.place.checkout, 'add', 'feature.md');
+    sh(ok.place.checkout, 'commit', '-qm', 'feature');
+    expect(await merge(ok.ws)).toMatchObject({ kind: 'script', passed: true, report: expect.stringContaining('Merged flowbench/run-1 into main.') as string });
+    expect(readFileSync(join(ok.c.dir, 'feature.md'), 'utf8')).toBe('f\n');
+    // started from a branch with a commit main does not have
+    const off = await run((x) => {
+      sh(x.dir, 'checkout', '-qb', 'other');
+      writeFileSync(join(x.dir, 'other.md'), 'o\n');
+      sh(x.dir, 'add', 'other.md');
+      sh(x.dir, 'commit', '-qm', 'other');
+      const base = sh(x.dir, 'rev-parse', 'HEAD').trim();
+      sh(x.dir, 'checkout', '-q', 'main');
+      return { base, baseRef: 'other' };
+    });
+    writeFileSync(join(off.place.checkout, 'f2.md'), 'f\n');
+    sh(off.place.checkout, 'add', 'f2.md');
+    sh(off.place.checkout, 'commit', '-qm', 'f2');
+    const r = await merge(off.ws);
+    expect(r).toMatchObject({ kind: 'script', passed: false, output: expect.stringContaining('The run started from other, not main') as string });
+    expect(existsSync(join(off.c.dir, 'other.md'))).toBe(false);
   });
 
   it('answers what a step may ask, and refuses the rest, another run and paths outside the run', async () => {

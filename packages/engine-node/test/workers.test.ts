@@ -132,14 +132,23 @@ describe('a note to an agent at work (ADR-0019)', () => {
       });
     });
     const steering: Array<(t: string) => boolean> = [];
-    const ctx = { runId: 'r1', id: 'e1', signal: new AbortController().signal, progress: () => undefined, permission: () => Promise.resolve(undefined), onMessage: (t: (x: string) => boolean) => steering.push(t), pinned: pinOf(place) };
+    let steered: () => void = () => undefined;
+    const live = new Promise<void>((r) => {
+      steered = r;
+    });
+    const onMessage = (t: (x: string) => boolean): void => {
+      steering.push(t);
+      steered();
+    };
+    const ctx = { runId: 'r1', id: 'e1', signal: new AbortController().signal, progress: () => undefined, permission: () => Promise.resolve(undefined), onMessage, pinned: pinOf(place) };
     const note = { kind: 'deliver' as const, inst: 'main:a', to: 'main:b', file: '.work/runs/r1/a-to-b.md' };
     expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: false, why: 'The note .work/runs/r1/a-to-b.md is not there.' });
     mkdirSync(join(place.dir, '.work', 'runs', 'r1'), { recursive: true });
     writeFileSync(join(place.dir, '.work', 'runs', 'r1', 'a-to-b.md'), 'Use the second file.\n');
     expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: false, why: 'main:b is not taking words now.' });
     const turn = w.perform({ kind: 'turn', inst: 'main:b', agent: 'b', step: 'b', fresh: true, prompt: 'Do b.', outputs: [] }, ctx);
-    for (let i = 0; i < 50 && !steering.length; i++) await Promise.resolve();
+    // the session is live once the turn has started (after the workspace links the run's files into its worktrees)
+    await live;
     expect(await w.perform(note, ctx)).toEqual({ kind: 'deliver', delivered: true });
     expect(heard).toEqual(['Use the second file.\n']);
     // the engine's own steering hook was given the same session

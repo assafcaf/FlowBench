@@ -12,7 +12,7 @@
  * its absence, or a folder that is not there, is an error naming what failed (standard R6).
  */
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
@@ -160,7 +160,17 @@ export const RUN_KIT_PATH = '.work/engine/fb.sh';
 export interface RunFacts {
   repo: string;
   branch: string;
+  /** The full commit id the run starts from. */
   base: string;
+  /** The branch the base was taken from, when there was one. */
+  baseRef?: string | undefined;
+}
+
+/** Whether two paths are one folder (followed through links): by device and file id, so a short (8.3) or long Windows name, a link and its target all agree. */
+function sameFolder(a: string, b: string): boolean {
+  const x = unlessAbsent(() => statSync(a, { bigint: true }));
+  const y = unlessAbsent(() => statSync(b, { bigint: true }));
+  return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
 }
 
 /** A path as bash on this machine reads it: Git Bash takes `D:/x`, and a backslash is no separator to bash. */
@@ -206,16 +216,68 @@ export class Workspace {
    * anything else there is an error naming it. A junction on Windows (no rights needed), a symbolic
    * link elsewhere.
    */
-  linkRunFiles(dir: string): void {
+  linkRunFiles(dir: string, o: { adopt?: boolean } = {}): void {
     const at = join(dir, '.work', 'runs', this.place.runId);
     const st = unlessAbsent(() => lstatSync(at));
     if (st !== undefined) {
       // the link made before, or the run's files themselves (a layout that keeps them in the checkout)
-      if ((st.isSymbolicLink() || st.isDirectory()) && realpathSync(at) === realpathSync(this.place.files)) return;
-      throw new Error(`${at} is there but is not the link to run ${this.place.runId}'s files (${this.place.files}). Move it away; a run's files are the engine's.`);
+      if ((st.isSymbolicLink() || st.isDirectory()) && sameFolder(at, this.place.files)) return;
+      if (!o.adopt || !st.isDirectory()) throw new Error(`${at} is there but is not the link to run ${this.place.runId}'s files (${this.place.files}). Move it away; a run's files are the engine's.`);
+      this.adopt(at);
     }
     mkdirSync(dirname(at), { recursive: true });
     symlinkSync(resolve(this.place.files), at, 'junction');
+  }
+
+  /**
+   * Run files an agent wrote under `.work/runs/<run>` in a worktree that had no link yet (one the
+   * workflow made during the turn): each file the run's files do not have moves there, so it is
+   * read where the plan names it. A file the run's files already have stays where it was written,
+   * in the folder kept beside the link as `<run>.unlinked`; nothing is overwritten.
+   */
+  private adopt(at: string): void {
+    const walk = (from: string, to: string): boolean => {
+      let left = false;
+      for (const d of readdirSync(from, { withFileTypes: true })) {
+        const src = join(from, d.name);
+        const dst = join(to, d.name);
+        if (d.isDirectory()) {
+          if (walk(src, dst)) left = true;
+          else rmSync(src, { recursive: true });
+        } else if (existsSync(dst)) left = true;
+        else {
+          mkdirSync(to, { recursive: true });
+          renameSync(src, dst);
+        }
+      }
+      return left;
+    };
+    if (walk(at, this.place.files)) renameSync(at, `${at}.unlinked-${String(Date.now())}`);
+    else rmSync(at, { recursive: true });
+  }
+
+  /**
+   * The link to the run's files in every git worktree of the run that lies in the run's folders
+   * (ADR-0035, ADR-0042): the engine's own, and any the workflow makes itself (a script that checks
+   * out a task in a worktree of its own), so `.work/runs/<run>/…` names the run's files from every
+   * folder an agent works in. Run files written there before the link existed are taken in
+   * (`adopt`). A worktree outside the run's folders (the person's clone, another run) is left alone.
+   */
+  linkWorktrees(signal?: AbortSignal): Promise<void> {
+    return this.one(async () => {
+      const list = await gitOk(this.git, this.place.checkout, ['worktree', 'list', '--porcelain'], `Could not list the worktrees of ${this.place.checkout}`);
+      // git names a worktree by its long path (`C:/Users/runneradmin/…`), a temp folder may hold a short one
+      // (`RUNNER~1`): the native realpath resolves both to one name; Windows paths compare without case
+      const real = (p: string) => unlessAbsent(() => realpathSync.native(p));
+      const key = (p: string) => (sep === '\\' ? p.toLowerCase() : p);
+      const roots = [this.place.checkout, this.place.worktrees].map(real).filter((p): p is string => p !== undefined);
+      for (const line of list.split(/\r?\n/)) {
+        if (!line.startsWith('worktree ')) continue;
+        const dir = real(line.slice('worktree '.length));
+        if (dir === undefined || !roots.some((r) => key(dir) === key(r) || key(dir).startsWith(key(r) + sep))) continue;
+        this.linkRunFiles(dir, { adopt: true });
+      }
+    }, signal);
   }
 
   /**
@@ -225,8 +287,10 @@ export class Workspace {
    */
   prepareKit(kit: string, facts: RunFacts): void {
     writeIfChanged(join(this.place.checkout, ...RUN_KIT_PATH.split('/')), kit, 0o755);
-    for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base]] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
-    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.base}\n`);
+    for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base], ['base ref', facts.baseRef ?? '']] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
+    // the harness contract (docs/fb-sh-contract.md): base= is the branch the run started from (the
+    // commit itself when it started on none), and base_commit= the commit id the run is pinned to
+    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.baseRef ?? facts.base}\nbase_commit=${facts.base}\n`);
     this.linkRunFiles(this.place.checkout);
   }
 

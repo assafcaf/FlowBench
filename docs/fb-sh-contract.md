@@ -121,4 +121,4 @@ The FlowBench engine runs the workflow itself, so in its runs `.flowbench/bin/fb
 - `path <run> <relpath>` prints `<run checkout>/.work/runs/<run>/<relpath>`; `put <run> <relpath>` writes stdin there → `PUT <relpath>`. Both take only this run (`FLOWBENCH_RUN`) and a relative path with no `..`; a path may be given with its `.work/runs/<run>/` prefix.
 - Anything else (`step`, `gate`, `check`, `script`, `attempt`, `feedback`, …) exits 2 saying the engine does it.
 
-`.work/runs/<run>/` names the run's own files from the run checkout and from every worktree (a link the engine makes), so a script's arguments are passed exactly as written. `run.env` in the run's files holds `run`, `repo`, `branch` and `base`.
+`.work/runs/<run>/` names the run's own files from the run checkout and from every worktree (a link the engine makes), so a script's arguments are passed exactly as written. `run.env` in the run's files holds `run`, `repo`, `branch`, `base` (the branch the run started from; the commit id when it started on none) and `base_commit` (the full commit id the run is pinned to).

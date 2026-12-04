@@ -1,6 +1,6 @@
 /** The workspace worker on real git repos: every answer, and every failure named (R6). */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { Workspace, commitAll, git, hashOf, itemsIn, makeRunPlace, removeRunPlace, runPlaceIn, type Git } from '../src/index.js';
@@ -294,6 +294,31 @@ describe("the run's own folder (ADR-0022)", () => {
     // the person's own working folder is untouched: still on main, nothing new in it
     expect(sh(c.clone, 'rev-parse', '--abbrev-ref', 'HEAD').trim()).toBe('main');
     expect(sh(c.clone, 'status', '--porcelain').trim()).toBe('');
+  });
+
+  it("links the run's files into the workflow's own worktrees, takes in what was written there before, and leaves the clone alone", async () => {
+    const c = clone();
+    const place = await makeRunPlace(c.clone, c.dir, 'r1', { base: c.base, branch: 'flowbench/r1' });
+    const ws = new Workspace(place);
+    ws.linkRunFiles(place.checkout);
+    writeFileSync(join(place.files, 'kept.md'), 'engine\n');
+    const t = join(place.checkout, '.work', 'task-wt', 'r1', 'T2');
+    sh(place.checkout, 'worktree', 'add', '-q', '-b', 'task/T2', t, 'HEAD');
+    // written before the link: one new file, one the run's files already have
+    mkdirSync(join(t, '.work', 'runs', 'r1', 'copies'), { recursive: true });
+    writeFileSync(join(t, '.work', 'runs', 'r1', 'copies', 'new.md'), 'new\n');
+    writeFileSync(join(t, '.work', 'runs', 'r1', 'kept.md'), 'stray\n');
+    await ws.linkWorktrees();
+    expect(readFileSync(join(place.files, 'copies', 'new.md'), 'utf8')).toBe('new\n');
+    expect(readFileSync(join(place.files, 'kept.md'), 'utf8')).toBe('engine\n');
+    expect(realpathSync(join(t, '.work', 'runs', 'r1'))).toBe(realpathSync(place.files));
+    // nothing is overwritten: the file the run already had stays beside the link
+    const left = readdirSync(join(t, '.work', 'runs')).filter((n) => n.startsWith('r1.unlinked-'));
+    expect(left).toHaveLength(1);
+    expect(readFileSync(join(t, '.work', 'runs', left[0] ?? '', 'kept.md'), 'utf8')).toBe('stray\n');
+    // asked again, nothing changes; the person's clone gets no link
+    await ws.linkWorktrees();
+    expect(existsSync(join(c.clone, '.work', 'runs', 'r1'))).toBe(false);
   });
 
   it('answers the same folder when asked again, and refuses one on another branch', async () => {

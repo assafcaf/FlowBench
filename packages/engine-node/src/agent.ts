@@ -56,6 +56,8 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
   // a session goes on only when the effect names one and words to tell it (the engine's rule, W12)
   const goOn = !e.fresh && e.session !== undefined && e.say !== undefined ? { session: e.session, say: e.say } : undefined;
   const text = goOn === undefined ? brief : goOn.say;
+  // `.work/runs/<run>` reaches the run's files from every worktree of the run, the workflow's own too (ADR-0035)
+  await ws.linkWorktrees(ctx.signal);
   // the harness files the agent reads get the run's settings where the workflow named them (ADR-0041)
   if (e.fill !== undefined && e.fill.files.length > 0) await ws.fill(cwd, e.fill.files, e.fill.params, ctx.signal);
   const end = await runner({
@@ -76,6 +78,8 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     ctx,
   });
   if (ctx.signal.aborted) throw new Error('Stopped.');
+  // a worktree the agent made during the turn: what it wrote there under `.work/runs/<run>` is taken in
+  await ws.linkWorktrees(ctx.signal);
   return {
     kind: 'turn',
     stopReason: end.stopReason,

@@ -76,6 +76,14 @@ const head = (dir: string): Promise<string> =>
     });
   });
 
+/** The branch checked out in `dir`, or undefined on a detached HEAD: the branch a run's base is taken from. */
+const branchOf = (dir: string): Promise<string | undefined> =>
+  new Promise((resolve) => {
+    execFile('git', ['symbolic-ref', '--short', '-q', 'HEAD'], { cwd: dir, windowsHide: true, timeout: 30_000 }, (e, stdout) => {
+      resolve(e ? undefined : stdout.trim() || undefined);
+    });
+  });
+
 const same = async (a: string, b: string): Promise<boolean> => {
   try {
     return (await realpath(a)) === (await realpath(b));
@@ -110,11 +118,14 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
     if (repo === undefined) throw new Error(`The engine does not know ${s.dir}. Add it to FLOWBENCH_ENGINE_REPOS (for the engine and this server), then Run again.`);
     const c = s.continues;
     const base = c?.base ?? (await head(s.dir));
+    // the branch the base was taken from (run.env base=, as the harness contract says), for scripts; a
+    // continued run keeps the old run's base commit, which no branch here need still point at
+    const baseRef = c === undefined ? await branchOf(s.dir) : undefined;
     const key = o.key();
     const body = {
       project: s.project,
       version: s.version,
-      place: { repo, base, branch: `flowbench/run-${o.random()}` },
+      place: { repo, base, ...(baseRef !== undefined ? { baseRef } : {}), branch: `flowbench/run-${o.random()}` },
       inputs: s.inputs,
       params: s.params,
       bindings: s.bindings,

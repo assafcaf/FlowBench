@@ -9,8 +9,8 @@
  */
 import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
-import { fail, ok, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
-import { harnessOf } from '@flowbench/agent-acp';
+import { fail, ok, planHarnesses, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
+import { agentsByHarness, harnessOf } from '@flowbench/agent-acp';
 import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
@@ -59,6 +59,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
   const runDir = (runId: string): string => join(cfg.dataDir, 'runs', runId);
   // ADR-0044: a repository by name, from FLOWBENCH_ENGINE_REPOS or the repositories folder, read when asked (one added since this engine started is found)
   const repoOf = (name: string): string | undefined => repoFolder(cfg.repos, cfg.reposRoot, name);
+  // every harness this engine runs an agent for (ADR-0043), the default agent's first
+  const harnesses = [...agentsByHarness(cfg.agent, cfg.agents).keys()];
   const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance });
   const commands = new CommandStore(join(cfg.dataDir, 'commands.db'));
   const calls = new CallSecrets();
@@ -104,13 +106,18 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     onDeleted: (runId) => {
       hub.end(runId);
     },
-    admit: (start) => (repoOf(start.place.repo) === undefined ? fail('refused', `This engine has no clone of the repository "${start.place.repo}". ${ADD_IT} Then start the run again.`) : ok(undefined)),
+    admit: (start) => {
+      if (repoOf(start.place.repo) === undefined) return fail('refused', `This engine has no clone of the repository "${start.place.repo}". ${ADD_IT} Then start the run again.`);
+      // ADR-0043: every harness the plan names has an agent here, or nothing starts
+      const missing = planHarnesses(start.plan).filter((h) => !harnesses.includes(h));
+      return missing.length === 0 ? ok(undefined) : fail('refused', `This run's workflow runs agents on ${missing.map((h) => `"${h}"`).join(', ')}, and this engine runs none for ${missing.length > 1 ? 'them' : 'it'} (it runs ${harnesses.map((h) => `"${h}"`).join(', ')}). Add ${missing.length > 1 ? 'them' : 'it'} to FLOWBENCH_ENGINE_AGENTS, then start the run again.`);
+    },
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);
   await host.sweep();
 
-  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, agent: { target: harnessOf(cfg.agent) }, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
+  const server: Server = createServer(engineApi({ host, hub, idempotent, filesOf: (runId) => runPlaceIn(runDir(runId), runId, '').files, agent: { target: harnessOf(cfg.agent), harnesses }, token: d.token, probes: async () => [await d.runnerReady()], report: d.report }));
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(cfg.port, cfg.host, () => {

@@ -42,12 +42,15 @@ export class Ctx {
 
   /** The target ids validation is for: `opts.targets`, else the file's, default ["claude"]. */
   readonly targetIds: string[];
+  /** How many of `targetIds` were listed (`opts.targets` or the file's); the rest are agents' harnesses (ADR-0043). */
+  readonly listedTargets: number;
 
   constructor(
     readonly file: WorkflowFile,
     opts: { targets?: readonly string[] } = {},
   ) {
     this.targetIds = targetConfigs(file, opts.targets).map((t) => t.id);
+    this.listedTargets = opts.targets?.length ? opts.targets.length : Math.max(1, file.harness.targets?.length ?? 0);
     const lib = file.library;
     this.agents = firstBy(lib.agents);
     this.skills = firstBy(lib.skills);

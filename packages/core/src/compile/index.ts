@@ -21,8 +21,8 @@ import { must } from '../fault.js';
 
 export { Model } from './model.js';
 export { writeJson, tag, Tagged, treeHash } from './files.js';
-export { piTools } from './targets/pi.js';
-export { resolveTargets, targetConfigs, parseTargetList, isTargetId, type ResolvedTarget } from './targets/config.js';
+export { piTools, piToolList } from './targets/pi.js';
+export { resolveTargets, targetConfigs, agentHarnesses, harnessOfAgent, runHarnesses, parseTargetList, isTargetId, type ResolvedTarget } from './targets/config.js';
 
 export function compile(input: unknown, opts: CompileOptions): CompileResult {
   const parsed = parseWorkflow(input);
@@ -89,5 +89,5 @@ export function runPlan(input: unknown, opts: { targets?: CompileOptions['target
   if (!parsed.ok) return { ok: false, diagnostics: parsed.diagnostics };
   const diagnostics = validateWorkflow(parsed.value, opts.targets === undefined ? {} : { targets: opts.targets });
   if (hasErrors(diagnostics)) return { ok: false, diagnostics };
-  return { ok: true, plan: runPlanOf(new Model(parsed.value)) };
+  return { ok: true, plan: runPlanOf(new Model(parsed.value), opts.targets) };
 }

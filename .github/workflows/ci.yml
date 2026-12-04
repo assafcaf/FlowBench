@@ -81,6 +81,8 @@ jobs:
         run: FLOWBENCH_REPOS_DIR=/tmp docker compose config --quiet
       - name: Build the four images, run one real run through the Gateway, restart keeping the volumes (ADR-0032)
         run: npm run docker:smoke
+      - name: Codex and Pi, one run with a step on each, in the shipped compose with a fake model (ADR-0043)
+        run: npm run docker:harnesses
       - name: Old images, every image is labelled and the prune removes only FlowBench's untagged ones (ADR-0039)
         run: npm run docker:images-smoke
       - name: Dev mode, an edit reaches the running services with no rebuild (compose.dev.yaml)

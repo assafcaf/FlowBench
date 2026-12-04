@@ -45,10 +45,20 @@ services:
       # ADR-0044: every git repository in /repos is a repository by its folder's name, found when a run names it
       FLOWBENCH_ENGINE_REPOS_ROOT: /repos
       FLOWBENCH_ENGINE_AGENT: ${FLOWBENCH_ENGINE_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}}}}
+      # the agents for the other harnesses a workflow's agents may run on (ADR-0043, docs/docker.md
+      # "Codex and Pi"): Codex with its own sandbox off (the container is the sandbox: it has no
+      # bubblewrap), Pi through pi-approved so the harness's guard extension loads
+      FLOWBENCH_ENGINE_AGENTS: ${FLOWBENCH_ENGINE_AGENTS:-{"codex":{"command":"codex-acp","args":["-c","developer_instructions={role|json}","-c","projects={ {cwd|json} = { trust_level = \"trusted\" } }"],"env":{"FLOWBENCH_AGENT":"{agent}"},"options":{"mode":"full-access"}},"pi":{"command":"pi-acp","args":[],"env":{"PI_ACP_PI_COMMAND":"/opt/flowbench-agents/pi-approved","FLOWBENCH_AGENT":"{agent}","FLOWBENCH_ROLE":"{role}"}}}}
       # tool servers runs may bind, by name (docs/docker.md "Tool servers"); their programs can live in /tools
       FLOWBENCH_ENGINE_SERVERS: ${FLOWBENCH_ENGINE_SERVERS:-{}}
       ANTHROPIC_API_KEY:
       CLAUDE_CODE_OAUTH_TOKEN:
+      # Codex signs in with one of these, or once with `codex login` in the container (kept in codex-home)
+      OPENAI_API_KEY:
+      CODEX_API_KEY:
+      # Pi uses the provider keys it finds (ANTHROPIC_API_KEY and OPENAI_API_KEY above too), or `pi auth login` (kept in pi-home)
+      GEMINI_API_KEY:
+      OPENROUTER_API_KEY:
     # the tool servers' own settings (a tracker's URL, its token…), as KEY=value lines; optional
     env_file:
       - path: ${FLOWBENCH_TOOLS_ENV:-./docker/tools.env}
@@ -56,6 +66,9 @@ services:
     volumes:
       - engine:/data/engine
       - keys:/data/keys:ro
+      # Codex's and Pi's own sign-ins and sessions, kept across restarts
+      - codex-home:/home/node/.codex
+      - pi-home:/home/node/.pi
       - ${FLOWBENCH_REPOS_DIR:?Set FLOWBENCH_REPOS_DIR to the folder that holds your repositories (see .env.example)}:/repos
       # programs and files the tool servers need that the image does not carry, read-only
       - ${FLOWBENCH_TOOLS_DIR:-./docker/tools}:/tools:ro
@@ -150,3 +163,5 @@ volumes:
   library:
   web-token:
   web:
+  codex-home:
+  pi-home:

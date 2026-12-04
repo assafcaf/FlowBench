@@ -16,6 +16,8 @@ import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
 import { MERGE_TRIES, keyOf } from './fbsh.js';
 import { COPY_DIR, gathered, ownList, relRun } from './paths.js';
 import { must } from '../fault.js';
+import { harnessOfAgent, resolveTargets } from './targets/config.js';
+import { effortFor, modelFor } from './targets/exec.js';
 
 /** The plan's format is the contract's: one constant, so the compiler and the engine name the same format. */
 export { RUN_PLAN_FORMAT };
@@ -70,6 +72,15 @@ export interface PlanAgent extends PlanBase {
   kind: 'agent';
   /** The emitted agent name (`.claude/agents/<agent>.md`). */
   agent: string;
+  /**
+   * The coding-agent CLI the engine starts for it (ADR-0043): the agent's `harness`, else the
+   * workflow's first target. `model` and `effort` are set where that CLI's files cannot carry them
+   * (Codex, Pi: the engine picks them in the session); Claude Code reads them from its agent file.
+   * The compiler always names it; a plan stored before it did runs on the engine's default agent.
+   */
+  harness?: string;
+  model?: string;
+  effort?: string;
   /** Its instance name in the run's state: `<id>`, or `<id>-<n>` per item. */
   me: string;
   canAsk: boolean;
@@ -181,9 +192,10 @@ export interface RunPolicy {
 }
 
 /** The plan of every workflow in the model (pure). */
-export function runPlanOf(m: Model): RunPlan {
+export function runPlanOf(m: Model, targets?: readonly string[]): RunPlan {
+  const runs = agentRuns(m, targets);
   const workflows: Record<Slug, PlanWf> = {};
-  for (const info of m.wfs) workflows[info.wf.id] = planWf(m, info);
+  for (const info of m.wfs) workflows[info.wf.id] = planWf(m, info, runs);
   const entries: RunPlan['entries'] = [];
   for (const info of m.wfs) {
     if (!info.isRoot) continue;
@@ -192,21 +204,37 @@ export function runPlanOf(m: Model): RunPlan {
   return { format: RUN_PLAN_FORMAT, workflows, entries };
 }
 
-function planWf(m: Model, info: WfInfo): PlanWf {
+/** How each library agent runs (ADR-0043): its harness, and the model and effort that harness's session takes. */
+type AgentRun = Pick<PlanAgent, 'harness' | 'model' | 'effort'>;
+
+function agentRuns(m: Model, override?: readonly string[]): Map<string, AgentRun> {
+  const out = new Map<string, AgentRun>();
+  const targets = resolveTargets(m.file, override);
+  for (const a of m.agents.values()) {
+    const harness = harnessOfAgent(m.file, a, override);
+    const t = harness === 'claude' ? undefined : targets.find((x) => x.id === harness);
+    const model = t ? modelFor(a, t) : undefined;
+    const effort = t ? effortFor(a, t) : undefined;
+    out.set(a.name, { harness, ...(model !== undefined ? { model } : {}), ...(effort !== undefined ? { effort } : {}) });
+  }
+  return out;
+}
+
+function planWf(m: Model, info: WfInfo, runs: ReadonlyMap<string, AgentRun>): PlanWf {
   const wf = info.wf.id;
   const steps: Record<Slug, PlanStep> = {};
-  for (const s of info.g.steps) steps[s.id] = planStep(m, info, s);
+  for (const s of info.g.steps) steps[s.id] = planStep(m, info, s, runs);
   return { id: wf, name: info.wf.name, stages: info.st.stages.map((ids) => [...ids]), steps, isRoot: info.isRoot };
 }
 
-function planStep(m: Model, info: WfInfo, s: Step): PlanStep {
+function planStep(m: Model, info: WfInfo, s: Step, runs: ReadonlyMap<string, AgentRun>): PlanStep {
   const wf = info.wf.id;
   const base = { id: s.id, key: keyOf(wf, s.id), name: s.name };
   switch (s.kind) {
     case 'trigger':
       return triggerPlan(m, info, s, base);
     case 'agent':
-      return agentPlan(m, info, s, base);
+      return agentPlan(m, info, s, base, runs);
     case 'script':
       return scriptPlan(m, info, s, base);
     case 'check':
@@ -240,7 +268,7 @@ function itemsOf(m: Model, wf: Slug, disp: Connection): PlanItems | undefined {
   return { list, ...(match ? { match } : {}), max: disp.fanOut ?? 1, first: disp.join === 'first' };
 }
 
-function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAgent {
+function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase, runs: ReadonlyMap<string, AgentRun>): PlanAgent {
   const wf = info.wf.id;
   const disp = m.dispatchIn(wf, s.id);
   const by = m.dispatcher(wf, s.id);
@@ -250,6 +278,7 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
     ...base,
     kind: 'agent',
     agent: m.agentName(s.agent),
+    ...must(runs.get(s.agent), 'the agent of an agent step'),
     me: m.instanceName(wf, s.id),
     canAsk: !!s.canAskHuman,
     worktree: m.inWorktree(s),

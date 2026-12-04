@@ -135,6 +135,11 @@ export const EffectInput = z.discriminatedUnion('kind', [
     kind: z.literal('turn'),
     inst,
     agent: nonEmpty,
+    /** The coding-agent CLI to start (the plan step's `harness`, ADR-0043); absent: the engine's default agent. */
+    harness: nonEmpty.optional(),
+    /** The model and effort the session is set to (the plan step's), where its CLI's files cannot say them. */
+    model: nonEmpty.optional(),
+    effort: nonEmpty.optional(),
     step: nonEmpty,
     fresh: z.boolean(),
     prompt: str,

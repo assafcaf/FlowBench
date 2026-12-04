@@ -64,6 +64,14 @@ const Agent = z.strictObject({
   ...Base,
   kind: z.literal('agent'),
   agent: z.string().min(1),
+  /**
+   * The coding-agent CLI the engine starts for this step (ADR-0043), a compile target id. Absent
+   * (a plan made before it was named): the engine's default agent. `model` and `effort` are what
+   * the session is set to where the CLI's own files cannot say it (ACP config options).
+   */
+  harness: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/).optional(),
+  model: z.string().min(1).optional(),
+  effort: z.string().min(1).optional(),
   me: z.string().min(1),
   /** Whether the step may ask the person; it asks only through `brief.question`, which it then must name. */
   canAsk: z.boolean(),
@@ -341,6 +349,13 @@ function placeholders(plan: RunPlanContract): string[] {
 export type PlanWf = RunPlanContract['workflows'][string];
 export type PlanStep = PlanWf['steps'][string];
 export type PlanAgent = Extract<PlanStep, { kind: 'agent' }>;
+
+/** Every harness a plan's agent steps name (ADR-0043), in order of first use; steps that name none run on the engine's default. */
+export function planHarnesses(plan: { workflows: Record<string, { steps: Record<string, { kind: string; harness?: string | undefined }> }> }): string[] {
+  const out: string[] = [];
+  for (const wf of Object.values(plan.workflows)) for (const s of Object.values(wf.steps)) if (s.kind === 'agent' && s.harness !== undefined && !out.includes(s.harness)) out.push(s.harness);
+  return out;
+}
 export type PlanScript = Extract<PlanStep, { kind: 'script' | 'check' }>;
 export type PlanGate = Extract<PlanStep, { kind: 'gate' }>;
 export type PlanWorkflow = Extract<PlanStep, { kind: 'workflow' }>;

@@ -5,7 +5,8 @@
  * properties). Editing keeps every row in the same place and swaps each value for its control.
  * Fields that reference another entity are picked, never typed.
  */
-import type { AgentDef, ArtifactType, Effort, PluginDef, RuleDef, ScriptDef, SkillDef, Slug, TargetId, WorkflowFile } from '@flowbench/schema';
+import { TARGET_IDS, type AgentDef, type ArtifactType, type Effort, type PluginDef, type RuleDef, type ScriptDef, type SkillDef, type Slug, type TargetId, type WorkflowFile } from '@flowbench/schema';
+import { harnessOfAgent, isTargetId } from '@flowbench/core';
 import { useState, type ReactNode } from 'react';
 import { FROM_WORDS, TARGET_NAME, modelOn, targetsOf } from '../targets/targets';
 import { editor, useEditor } from '../store/editor';
@@ -156,6 +157,9 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
   const doc = useEditor((s) => s.doc);
   const targets = targetsOf(doc);
   const multi = targets.length > 1 || targets[0]?.id !== 'claude';
+  // ADR-0043: the harness this agent runs on, its own or the workflow's first target
+  const runsOn = harnessOfAgent(doc, a);
+  const defaultHarness = targetsOf({ ...doc, library: { ...doc.library, agents: [] } })[0]?.id ?? 'claude';
   const model = a.model ?? 'inherit';
   const alias = ['inherit', 'sonnet', 'opus', 'haiku'].includes(model);
   const applying = doc.library.rules.filter((r) => !a.rules?.includes(r.name) && (r.appliesTo === '*' || r.appliesTo.includes(a.name)));
@@ -166,6 +170,18 @@ function AgentDefs({ a, edit, more, showMore }: { a: AgentDef; edit: boolean; mo
   const folded = edit && !more && !(a.disallowedTools?.length && a.permissions?.allow?.length && a.permissions?.ask?.length && a.permissions?.deny?.length && a.hooks?.length && a.workspace && a.memory && a.effort && a.limits?.maxTurns && a.files?.length);
   return (
     <Defs label={`What ${n} is`}>
+      <Def label="Runs on">
+        {edit ? (
+          <Pick<TargetId | ''>
+            label="Runs on"
+            value={isTargetId(a.harness ?? '') ? (a.harness as TargetId) : ''}
+            onChange={(v) => ed((e) => setOpt(e, 'harness', v || undefined))}
+            options={[{ value: '', label: `The workflow's default (${TARGET_NAME[defaultHarness]})` }, ...TARGET_IDS.map((x) => ({ value: x, label: TARGET_NAME[x] }))]}
+          />
+        ) : (
+          <span title={a.harness === undefined ? 'The workflow\'s first target' : undefined}>{isTargetId(runsOn) ? TARGET_NAME[runsOn] : runsOn}</span>
+        )}
+      </Def>
       <Def label="Model">
         {edit ? (
           <span className="x-line">

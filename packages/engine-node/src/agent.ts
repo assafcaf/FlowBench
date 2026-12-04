@@ -15,6 +15,11 @@ export interface TurnCall {
   inst: string;
   /** The agent as the harness names it (`.claude/agents/<agent>.md`). */
   agent: string;
+  /** The coding-agent CLI to start (a compile target id, ADR-0043); absent: the runner's default agent. */
+  harness?: string;
+  /** The model and effort to set the session to (ACP config options), where its CLI's files cannot say them. */
+  model?: string;
+  effort?: string;
   step: string;
   cwd: string;
   /** The first message of a new session, or what a continued session is told. */
@@ -64,6 +69,9 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
     runId: ws.place.runId,
     inst: e.inst,
     agent: e.agent,
+    ...(e.harness !== undefined ? { harness: e.harness } : {}),
+    ...(e.model !== undefined ? { model: e.model } : {}),
+    ...(e.effort !== undefined ? { effort: e.effort } : {}),
     step: e.step,
     cwd,
     text,

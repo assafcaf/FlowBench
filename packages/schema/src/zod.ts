@@ -90,6 +90,7 @@ export const AgentDefSchema = z.strictObject({
   system: z.string(),
   model: ModelRefSchema.exactOptional(),
   effort: z.enum(['low', 'medium', 'high', 'xhigh', 'max']).exactOptional(),
+  harness: z.string().exactOptional(),
   tools: z.array(z.string()).exactOptional(),
   disallowedTools: z.array(z.string()).exactOptional(),
   permissions: PermissionSetSchema.exactOptional(),

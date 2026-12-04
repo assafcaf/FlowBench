@@ -23,6 +23,7 @@
     "ui": "vitest run --root tests/ui",
     "docker:smoke": "tsx tests/docker/smoke.ts",
     "docker:dev-smoke": "tsx tests/docker/dev-smoke.ts",
+    "docker:harnesses": "tsx tests/docker/harnesses.ts",
     "docker:screens": "tsx tests/docker/screens.ts",
     "docker:prune": "node packages/stack/src/docker-images-main.ts prune",
     "docker:up": "node packages/stack/src/docker-images-main.ts up",

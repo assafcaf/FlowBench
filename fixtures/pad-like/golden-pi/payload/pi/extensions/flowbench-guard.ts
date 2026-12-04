@@ -1,7 +1,8 @@
 // FlowBench guard for Pi, harness "ship" (generated: do not edit; dress again).
 // Pi has no permission prompts: this extension blocks the harness's deny rules, asks for its ask rules
 // (and blocks them where nobody can be asked: `pi -p`), and runs the agents' hooks for the agent that
-// fb.sh dispatch started (FLOWBENCH_AGENT). Pi loads it only in a trusted project, or with -a.
+// the engine started (FLOWBENCH_AGENT); it gives that agent its tools and appends its definition
+// (FLOWBENCH_ROLE) to Pi's system prompt. Pi loads it only in a trusted project, or with -a.
 import { spawnSync } from 'node:child_process';
 import { join, relative, resolve, sep } from 'node:path';
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
@@ -11,6 +12,7 @@ type Hook = { agent: string; event: 'PreToolUse' | 'PostToolUse'; matcher?: stri
 
 export const RULES: { allow: Rule[]; ask: Rule[]; deny: Rule[] } = {"allow":[{"tool":"Bash","tokens":["git","status"],"exact":true,"rule":"Bash(git status)"},{"tool":"Bash","tokens":["git","diff"],"exact":false,"rule":"Bash(git diff *)"},{"tool":"Bash","tokens":["git","add"],"exact":false,"rule":"Bash(git add *)"},{"tool":"Bash","tokens":["git","commit"],"exact":false,"rule":"Bash(git commit *)"}],"ask":[],"deny":[{"tool":"Edit","arg":".flowbench/**","rule":"Edit(.flowbench/**)"},{"tool":"Write","arg":".flowbench/**","rule":"Write(.flowbench/**)"},{"tool":"Bash","tokens":["git","push"],"exact":false,"rule":"Bash(git push *)"}]};
 export const HOOKS: Hook[] = [{"agent":"owner","event":"PreToolUse","matcher":"Edit|Write","runtime":"bash","script":".flowbench/scripts/no-main-branch.sh"}];
+export const TOOLS: Record<string, string[]> = {"spec-writer":["read","grep","find","write"],"planner":["read","grep","find","write"],"test-designer":["read","grep","find","write","edit","bash"],"owner":["read","edit","write","bash","grep","find"]};
 type Ctx = { cwd: string; hasUI: boolean; ui: { confirm(title: string, message: string): Promise<boolean> } };
 type Call = { toolName: string; input: Record<string, unknown> };
 
@@ -65,6 +67,16 @@ const hooksFor = (event: Hook['event'], call: Call): Hook[] =>
   HOOKS.filter((h) => h.event === event && h.agent === process.env.FLOWBENCH_AGENT && (!h.matcher || new RegExp('^(?:' + h.matcher + ')$').test(CLAUDE_NAME[call.toolName] ?? call.toolName)));
 
 export default function flowbenchGuard(pi: ExtensionAPI): void {
+  // the agent the engine started (ADR-0043): its tools, as its definition lists them (Pi's default set when it lists none)
+  pi.on('session_start', async () => {
+    const tools = TOOLS[process.env.FLOWBENCH_AGENT ?? ''];
+    if (tools) pi.setActiveTools(tools);
+  });
+  // and its definition, appended to Pi's own system prompt: the text of its role file, which the engine passes as FLOWBENCH_ROLE
+  pi.on('before_agent_start', async (event) => {
+    const role = process.env.FLOWBENCH_ROLE;
+    return role ? { systemPrompt: `${event.systemPrompt}\n\n${role}` } : undefined;
+  });
   pi.on('tool_call', async (event, ctx) => {
     const call: Call = { toolName: event.toolName, input: event.input as Record<string, unknown> };
     const c = ctx as unknown as Ctx;

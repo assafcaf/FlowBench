@@ -146,6 +146,9 @@
                   "max"
                 ]
               },
+              "harness": {
+                "type": "string"
+              },
               "tools": {
                 "type": "array",
                 "items": {

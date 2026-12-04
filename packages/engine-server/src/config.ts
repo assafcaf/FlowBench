@@ -6,7 +6,7 @@
 import { hostname } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { fail, readConfig, type Result } from '@flowbench/contracts';
-import { AgentCommand, ServerDefs } from '@flowbench/agent-acp';
+import { AgentCommand, AgentCommands, ServerDefs, harnessClash } from '@flowbench/agent-acp';
 import { z } from 'zod';
 
 export const ENV_PREFIX = 'FLOWBENCH_ENGINE_';
@@ -66,7 +66,8 @@ const Schema = z.object({
   FLOWBENCH_ENGINE_EFFECT_DEADLINE_MS: ms(1_000, 7 * 24 * 60 * 60 * 1000).default(DEFAULT_EFFECT_DEADLINE_MS),
   FLOWBENCH_ENGINE_BASH: z.string().min(1).optional(),
   FLOWBENCH_ENGINE_PYTHON: z.string().min(1).optional(),
-  FLOWBENCH_ENGINE_AGENT: jsonVar(AgentCommand, 'a JSON object naming the ACP agent: {"command", "args", "env", "meta", "target"}'),
+  FLOWBENCH_ENGINE_AGENT: jsonVar(AgentCommand, 'a JSON object naming the ACP agent: {"command", "args", "env", "meta", "options", "target"}'),
+  FLOWBENCH_ENGINE_AGENTS: jsonVar(AgentCommands, 'a JSON object of harness (a target id such as "codex") to an ACP agent: {"command", "args", "env", "meta", "options"}').default({}),
   FLOWBENCH_ENGINE_USER: z.string().regex(/^[a-z_][a-z0-9_-]{0,31}$/, 'a user name such as "node"').optional(),
   FLOWBENCH_ENGINE_SERVERS: jsonVar(ServerDefs, 'a JSON object of tool server name to {"type": "stdio", "command", …} or {"type": "http", "url", …}').default({}),
 });
@@ -90,8 +91,10 @@ export interface EngineConfig {
   python: string | undefined;
   /** This process's name in leases. */
   instance: string;
-  /** The ACP agent every turn starts (A1 in the agent-acp register). */
+  /** The default ACP agent: it runs a turn whose plan names no harness (A1 in the agent-acp register). */
   agent: AgentCommand;
+  /** More ACP agents, by the harness each runs (ADR-0043). */
+  agents: AgentCommands;
   /** The tool servers runs may bind, by name. */
   servers: ServerDefs;
   /** Started as root, the user the engine becomes before it opens anything (`dropTo`, ADR-0040). */
@@ -108,6 +111,9 @@ export function engineConfig(env: Readonly<Record<string, string | undefined>>, 
   const c = r.value;
   // P13: on Windows the first bash on PATH is often WSL, which sees the repository another way
   if (platform === 'win32' && c.FLOWBENCH_ENGINE_BASH === undefined) return fail('invalid', 'The configuration is not valid: FLOWBENCH_ENGINE_BASH: on Windows, name Git Bash (…\\Git\\bin\\bash.exe); the bash on PATH may be WSL.', { problems: [{ name: 'FLOWBENCH_ENGINE_BASH', problem: 'is required on Windows' }] });
+  // ADR-0043: one agent per harness, the default's own target among them
+  const clash = harnessClash(c.FLOWBENCH_ENGINE_AGENT, c.FLOWBENCH_ENGINE_AGENTS);
+  if (clash !== undefined) return fail('invalid', `The configuration is not valid: FLOWBENCH_ENGINE_AGENTS: ${clash}`, { problems: [{ name: 'FLOWBENCH_ENGINE_AGENTS', problem: clash }] });
   return {
     ok: true,
     value: {
@@ -126,6 +132,7 @@ export function engineConfig(env: Readonly<Record<string, string | undefined>>, 
       python: c.FLOWBENCH_ENGINE_PYTHON,
       instance: c.FLOWBENCH_ENGINE_INSTANCE ?? `${hostname()}:${String(pid)}:${suffix}`,
       agent: c.FLOWBENCH_ENGINE_AGENT,
+      agents: c.FLOWBENCH_ENGINE_AGENTS,
       servers: c.FLOWBENCH_ENGINE_SERVERS,
       user: c.FLOWBENCH_ENGINE_USER,
     },

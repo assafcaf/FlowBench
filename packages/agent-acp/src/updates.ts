@@ -211,12 +211,13 @@ export interface ModelOption {
 }
 
 /**
- * The session's model option (category "model", type "select"): its id, its current value and every
- * choice, groups flattened. Undefined when the agent offers no model choice.
+ * A session's select option, by its category ("model", "thought_level", "mode"…) or, with `by:
+ * 'id'`, by its id: the option's id, its current value and every choice, groups flattened.
+ * Undefined when the agent offers no such option.
  */
-export function modelChoices(options: unknown): { id: string; current: string; options: ModelOption[] } | undefined {
+export function selectChoices(options: unknown, key: string, by: 'category' | 'id' = 'category'): { id: string; current: string; options: ModelOption[] } | undefined {
   if (!Array.isArray(options)) return undefined;
-  const o: unknown = options.find((x: unknown) => isObj(x) && x['category'] === 'model' && x['type'] === 'select');
+  const o: unknown = options.find((x: unknown) => isObj(x) && x[by] === key && x['type'] === 'select');
   if (!isObj(o) || typeof o['id'] !== 'string' || typeof o['currentValue'] !== 'string' || !Array.isArray(o['options'])) return undefined;
   const flat: ModelOption[] = [];
   const add = (c: unknown): void => {
@@ -230,4 +231,9 @@ export function modelChoices(options: unknown): { id: string; current: string; o
     else add(item);
   }
   return { id: o['id'], current: o['currentValue'], options: flat };
+}
+
+/** The session's model option (category "model", type "select"), or undefined when the agent offers no model choice. */
+export function modelChoices(options: unknown): { id: string; current: string; options: ModelOption[] } | undefined {
+  return selectChoices(options, 'model');
 }

@@ -25,7 +25,7 @@ Pure substitution: the engine puts a value only where the workflow's own text na
 
 - An agent never needs Bash, a file of the harness or the run kit to know a setting's value.
 - The harness as dressed is the same for every repository; the values exist only in the run's own checkout and worktrees, and the run's log records them (RunStarted params).
-- Scripts get the run's own facts from `run.env` (ADR-0035 §4), never from the prompt: `base` is the commit id the run is pinned to, and `base_ref` (2026-12-04) is the branch it was taken from. Before `base_ref`, a script that compared `base` with a branch name (`case "$base" in main|origin/main`) refused every engine run, because the engine pins `base` to a commit id. Compare `base_ref`, or ask git whether the target contains `base`.
+- Scripts get the run's own facts from `run.env` (ADR-0035 §4), never from the prompt: `base` is the branch the run started from, as the harness contract says, and `base_commit` (2026-12-04) is the commit id the run is pinned to.
 - A workflow already published with `fb.sh` in agent text shows F26 until its author rewrites the text as `{{name}}`. The platform does not rewrite it: the workflow is the author's.
 
 ## Alternatives considered

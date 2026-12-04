@@ -280,10 +280,10 @@ export class Workspace {
    */
   prepareKit(kit: string, facts: RunFacts): void {
     writeIfChanged(join(this.place.checkout, ...RUN_KIT_PATH.split('/')), kit, 0o755);
-    for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base], ['base_ref', facts.baseRef ?? '']] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
-    // base: the commit the run is pinned to; base_ref: the branch it was taken from, for a script that compares branch names
-    const ref = facts.baseRef !== undefined ? `base_ref=${facts.baseRef}\n` : '';
-    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.base}\n${ref}`);
+    for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base], ['base ref', facts.baseRef ?? '']] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
+    // the harness contract (docs/fb-sh-contract.md): base= is the branch the run started from (the
+    // commit itself when it started on none), and base_commit= the commit id the run is pinned to
+    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.baseRef ?? facts.base}\nbase_commit=${facts.base}\n`);
     this.linkRunFiles(this.place.checkout);
   }
 

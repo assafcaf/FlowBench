@@ -118,7 +118,7 @@ export function engineStart(o: StartOptions): (s: StartSpec) => Promise<string> 
     if (repo === undefined) throw new Error(`The engine does not know ${s.dir}. Add it to FLOWBENCH_ENGINE_REPOS (for the engine and this server), then Run again.`);
     const c = s.continues;
     const base = c?.base ?? (await head(s.dir));
-    // the branch the base was taken from (run.env base_ref), for scripts that compare branch names; a
+    // the branch the base was taken from (run.env base=, as the harness contract says), for scripts; a
     // continued run keeps the old run's base commit, which no branch here need still point at
     const baseRef = c === undefined ? await branchOf(s.dir) : undefined;
     const key = o.key();

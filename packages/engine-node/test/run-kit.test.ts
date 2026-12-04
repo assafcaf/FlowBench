@@ -113,18 +113,18 @@ describe('the run kit (ADR-0035)', () => {
   it('is in the run checkout, with the run facts in run.env and the link to the run files', async () => {
     const { c, place } = await run();
     expect(readFileSync(join(place.checkout, ...RUN_KIT_PATH.split('/')), 'utf8')).toBe(KIT);
-    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\n`);
+    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\nbase_commit=${c.base}\n`);
     expect(lstatSync(join(place.checkout, '.work', 'runs', 'run-1')).isSymbolicLink()).toBe(true);
     // nothing in the person's clone
     expect(existsSync(join(c.dir, '.work'))).toBe(false);
   });
 
-  it('names the base commit and the branch it was taken from (base_ref), when there is one', async () => {
+  it('names the branch the run started from as base (fb-sh contract), and the commit it is pinned to as base_commit', async () => {
     const { c, place } = await run((x) => ({ base: x.base, baseRef: 'main' }));
-    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=${c.base}\nbase_ref=main\n`);
+    expect(readFileSync(join(place.files, 'run.env'), 'utf8')).toBe(`run=run-1\nrepo=shop\nbranch=flowbench/run-1\nbase=main\nbase_commit=${c.base}\n`);
   });
 
-  it("the reference merge script merges a run pinned to a commit of main, and refuses one from a branch main does not contain", async () => {
+  it("the reference merge script, as written to the contract, merges a run started from main and refuses one started from another branch", async () => {
     const merge = (ws: Workspace) => runScript(ws, { kind: 'script', inst: 'main:m', script: 'merge', args: ['.work/runs/run-1/merge.md'], check: false, report: '.work/runs/run-1/merge.md', try: 1 }, never, { env, tools: TOOLS });
     // started from main's tip, pinned to its commit id
     const ok = await run((x) => ({ base: x.base, baseRef: 'main' }));
@@ -147,7 +147,7 @@ describe('the run kit (ADR-0035)', () => {
     sh(off.place.checkout, 'add', 'f2.md');
     sh(off.place.checkout, 'commit', '-qm', 'f2');
     const r = await merge(off.ws);
-    expect(r).toMatchObject({ kind: 'script', passed: false, output: expect.stringContaining('The run started from other, which main does not contain') as string });
+    expect(r).toMatchObject({ kind: 'script', passed: false, output: expect.stringContaining('The run started from other, not main') as string });
     expect(existsSync(join(off.c.dir, 'other.md'))).toBe(false);
   });
 

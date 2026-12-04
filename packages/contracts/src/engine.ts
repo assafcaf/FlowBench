@@ -32,7 +32,7 @@ export const RunPlace = z.strictObject({
   repo: z.string().min(1),
   /** The full commit id the run starts from (40 hex digits for SHA-1 repositories, 64 for SHA-256). */
   base: z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, 'a base is a full commit id'),
-  /** The branch `base` was taken from (its tip when the run started), when the run started on one: what a script compares with a branch name (run.env `base_ref`). */
+  /** The branch `base` was taken from (its tip when the run started), when the run started on one: run.env's `base`, which scripts compare with a branch name (docs/fb-sh-contract.md); `base` itself is run.env's `base_commit`. */
   baseRef: z.string().min(1).regex(/^[^\r\n]+$/, 'a branch name is one line').optional(),
   branch: z.string().min(1),
 });

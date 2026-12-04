@@ -25,7 +25,7 @@ The same mistake ran both ways. The platform's plumbing leaked into the user's t
 | Need | Owner | How |
 |---|---|---|
 | Repository settings (target params) | engine | `{param:name}` stays where the author wrote `{{name}}`. The worker fills the value into the agent's own files before the turn, and those files are kept out of the run's commits (ADR-0041). |
-| Run files (`.work/runs/<run>/…`) | engine | A link in the run checkout and in every worktree, plus the run's files folder as a read directory (ADR-0035, ADR-0038). The agent uses the path its step names, with its own Read and Write. It needs no fb.sh and no Bash. |
+| Run files (`.work/runs/<run>/…`) | engine | A link in the run checkout and in every worktree of the run, the engine's own and any the workflow makes inside the run's folders (linked before and after each agent turn; run files written there before the link are moved in, never overwriting), plus the run's files folder as a read directory (ADR-0035, ADR-0038). The agent uses the path its step names, with its own Read and Write. It needs no fb.sh and no Bash. |
 | Proving a rule (a check script) | engine | The rule's `check` field. The engine runs it after the turn and sends its output back. The agent is never told to run it. |
 | Output validators | engine | Run after the turn (`brief.checks`). |
 | Commits, worktrees, merging branches | engine | `commit`, `worktree`, `save` and `integrate` effects. A merge conflict halts and names the branch for the person. Agents need no git. |

@@ -1,10 +1,10 @@
 /** The agent worker: it sends only what the engine gives, and reports what the outputs hold after. */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkerCtx } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
 import { Workspace, hashOf, runTurn, type TurnCall } from '../src/index.js';
-import { repo } from './support.js';
+import { repo, sh } from './support.js';
 
 const ctx = (signal = new AbortController().signal): WorkerCtx => ({
   runId: 'r1',
@@ -40,6 +40,37 @@ describe('an agent turn', () => {
     expect(got?.needs).toEqual([{ capability: 'tracker', optional: false }]);
     expect(got?.readDirs).toEqual([p.dir, p.files]);
     expect(r).toEqual({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's1', tokens: { input: 1, output: 2 }, hashes: { 'out.md': hashOf(join(p.dir, 'out.md')) } });
+  });
+
+  it('reaches the run files from a worktree the workflow made, before the turn and for one made during it (ADR-0035)', async () => {
+    const p = repo();
+    const ws = new Workspace(p);
+    // a script step made a task worktree of its own inside the run checkout
+    sh(p.dir, 'worktree', 'add', '-q', '-b', 'task/T2', join(p.dir, '.work', 'task-wt', 'r1', 'T2'), 'HEAD');
+    const t2 = join(p.dir, '.work', 'task-wt', 'r1', 'T2');
+    const t3 = join(p.dir, '.work', 'task-wt', 'r1', 'T3');
+    await runTurn(
+      ws,
+      () => {
+        // the agent writes its result by the run path, from inside the task worktree
+        mkdirSync(join(t2, '.work', 'runs', 'r1', 'copies', '2'), { recursive: true });
+        writeFileSync(join(t2, '.work', 'runs', 'r1', 'copies', '2', 'task-result.md'), 'two\n');
+        // and makes another worktree mid-turn, writing there before any link exists
+        sh(p.dir, 'worktree', 'add', '-q', '-b', 'task/T3', t3, 'HEAD');
+        mkdirSync(join(t3, '.work', 'runs', 'r1', 'copies', '3'), { recursive: true });
+        writeFileSync(join(t3, '.work', 'runs', 'r1', 'copies', '3', 'task-result.md'), 'three\n');
+        return Promise.resolve({ stopReason: 'end_turn', last: 'Done.' });
+      },
+      turn,
+      ctx(),
+    );
+    expect(ws.read('.work/runs/r1/copies/2/task-result.md')).toBe('two\n');
+    expect(ws.read('.work/runs/r1/copies/3/task-result.md')).toBe('three\n');
+    // both worktrees now hold the link, and no commit of theirs sees it
+    for (const d of [t2, t3]) {
+      expect(realpathSync(join(d, '.work', 'runs', 'r1'))).toBe(realpathSync(p.files));
+      expect(sh(d, 'status', '--porcelain').trim()).toBe('');
+    }
   });
 
   it('fills the settings into the files the agent reads before its session starts, and sends the prompt as is (ADR-0041)', async () => {

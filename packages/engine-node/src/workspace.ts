@@ -12,7 +12,7 @@
  * its absence, or a folder that is not there, is an error naming what failed (standard R6).
  */
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readFileSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, promises as fsp, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { EffectInput, EffectResult } from '@flowbench/contracts';
 import { asError, settle, unlessAbsent } from './fail.js';
@@ -206,16 +206,65 @@ export class Workspace {
    * anything else there is an error naming it. A junction on Windows (no rights needed), a symbolic
    * link elsewhere.
    */
-  linkRunFiles(dir: string): void {
+  linkRunFiles(dir: string, o: { adopt?: boolean } = {}): void {
     const at = join(dir, '.work', 'runs', this.place.runId);
     const st = unlessAbsent(() => lstatSync(at));
     if (st !== undefined) {
       // the link made before, or the run's files themselves (a layout that keeps them in the checkout)
       if ((st.isSymbolicLink() || st.isDirectory()) && realpathSync(at) === realpathSync(this.place.files)) return;
-      throw new Error(`${at} is there but is not the link to run ${this.place.runId}'s files (${this.place.files}). Move it away; a run's files are the engine's.`);
+      if (!o.adopt || !st.isDirectory()) throw new Error(`${at} is there but is not the link to run ${this.place.runId}'s files (${this.place.files}). Move it away; a run's files are the engine's.`);
+      this.adopt(at);
     }
     mkdirSync(dirname(at), { recursive: true });
     symlinkSync(resolve(this.place.files), at, 'junction');
+  }
+
+  /**
+   * Run files an agent wrote under `.work/runs/<run>` in a worktree that had no link yet (one the
+   * workflow made during the turn): each file the run's files do not have moves there, so it is
+   * read where the plan names it. A file the run's files already have stays where it was written,
+   * in the folder kept beside the link as `<run>.unlinked`; nothing is overwritten.
+   */
+  private adopt(at: string): void {
+    const walk = (from: string, to: string): boolean => {
+      let left = false;
+      for (const d of readdirSync(from, { withFileTypes: true })) {
+        const src = join(from, d.name);
+        const dst = join(to, d.name);
+        if (d.isDirectory()) {
+          if (walk(src, dst)) left = true;
+          else rmSync(src, { recursive: true });
+        } else if (existsSync(dst)) left = true;
+        else {
+          mkdirSync(to, { recursive: true });
+          renameSync(src, dst);
+        }
+      }
+      return left;
+    };
+    if (walk(at, this.place.files)) renameSync(at, `${at}.unlinked-${String(Date.now())}`);
+    else rmSync(at, { recursive: true });
+  }
+
+  /**
+   * The link to the run's files in every git worktree of the run that lies in the run's folders
+   * (ADR-0035, ADR-0042): the engine's own, and any the workflow makes itself (a script that checks
+   * out a task in a worktree of its own), so `.work/runs/<run>/…` names the run's files from every
+   * folder an agent works in. Run files written there before the link existed are taken in
+   * (`adopt`). A worktree outside the run's folders (the person's clone, another run) is left alone.
+   */
+  linkWorktrees(signal?: AbortSignal): Promise<void> {
+    return this.one(async () => {
+      const list = await gitOk(this.git, this.place.checkout, ['worktree', 'list', '--porcelain'], `Could not list the worktrees of ${this.place.checkout}`);
+      const real = (p: string) => unlessAbsent(() => realpathSync(p));
+      const roots = [this.place.checkout, this.place.worktrees].map(real).filter((p): p is string => p !== undefined);
+      for (const line of list.split(/\r?\n/)) {
+        if (!line.startsWith('worktree ')) continue;
+        const dir = real(line.slice('worktree '.length));
+        if (dir === undefined || !roots.some((r) => dir === r || dir.startsWith(r + sep))) continue;
+        this.linkRunFiles(dir, { adopt: true });
+      }
+    }, signal);
   }
 
   /**

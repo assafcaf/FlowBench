@@ -155,7 +155,7 @@ describe('runs from the Gateway (source.ts)', () => {
     const all = logOf(bodies.map((b) => ('seq' in b ? (({ seq: _s, at: _a, ...x }) => x)(b as EngineEvent) : b)) as EngineEventBody[]);
     const f = fakeGateway({ 'run-1': { mine: {}, events: all } }, 1000);
     // engine-api/1.3: `last` was the page's own last event
-    f.gw.events = (id, after) => {
+    f.gw.events = (_id, after) => {
       const page = all.filter((e) => e.seq > (after ?? 0)).slice(0, 1000);
       return Promise.resolve(ok({ events: page, last: page.at(-1)?.seq ?? after ?? 0 }));
     };

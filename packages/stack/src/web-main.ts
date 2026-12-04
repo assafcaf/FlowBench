@@ -3,7 +3,8 @@
  * in apps/web, its door on the Gateway (`FLOWBENCH_GATEWAY_URL`, `FLOWBENCH_WEB_TOKEN_FILE`), on
  * `FLOWBENCH_WEB_HOST`:`FLOWBENCH_WEB_PORT` (default 0.0.0.0:5173: the container's own network;
  * the compose file publishes it on the host's loopback only). The folders runs start in are the
- * engine's repositories (`FLOWBENCH_ENGINE_REPOS`), as in `startApp`. Signals pass to the server;
+ * engine's repositories (`FLOWBENCH_ENGINE_REPOS`), as in `startApp`, and those in the
+ * repositories folder (`FLOWBENCH_REPOS_ROOT`, ADR-0044), which the studio reads live. Signals pass to the server;
  * its exit code is this process's. Wiring only: proven by the compose smoke test (tests/docker).
  */
 import { spawn } from 'node:child_process';
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { readRepos } from './start.js';
 
 /** How a person adds a repository to FlowBench on containers: the repositories folder and its names (docs/docker.md). */
-export const ADD_REPO_HOW = 'Add a repository by putting it in FlowBench\'s repositories folder (FLOWBENCH_REPOS_DIR), naming it in FLOWBENCH_ENGINE_REPOS, then running docker compose up -d again.';
+export const ADD_REPO_HOW = 'Add a repository by putting it in FlowBench\'s repositories folder (FLOWBENCH_REPOS_DIR) with FLOWBENCH_REPOS_ROOT set, or by naming it in FLOWBENCH_ENGINE_REPOS and running docker compose up -d again.';
 
 const ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
 

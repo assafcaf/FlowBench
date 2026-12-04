@@ -308,6 +308,14 @@ export interface UpdatePlan {
   blocked?: string;            // why it cannot continue now
 }
 
+/** A repository the app is cloning into the repositories folder, or failed to (ADR-0044); `GET /runs/folders` `clones`. */
+export interface RepoClone {
+  name: string;                // the folder it goes in
+  url: string;                 // the https address it comes from
+  state: 'cloning' | 'failed';
+  error?: string;              // why it failed, in plain words (failed only)
+}
+
 /** `GET /runs/folders` rows. */
 export interface FolderInfo {
   path: string;

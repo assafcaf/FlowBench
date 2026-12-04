@@ -61,3 +61,21 @@ A harness holds every workflow of the project, so its settings list is the union
 - The Run dialog asks only for the chosen workflow's empty settings.
 - A setting without the list (a harness compiled before this) or that no workflow was seen to use
   counts for every workflow, so nothing gets less checked than before.
+
+## From anywhere: the repositories folder (2026-12-04, ADR-0044)
+
+assaf, 2026-12-04: "Add repos from the app: today a repo has to be placed in the repos folder by
+hand." In containers the folder picker above cannot open, so the server names a **repositories
+folder** (`FLOWBENCH_REPOS_ROOT`; the engine's `FLOWBENCH_ENGINE_REPOS_ROOT`; `/repos` in compose).
+Every folder in it is listed, read each time; every git repository in it can run, by its folder's
+name, with no restart. Under the list the dialog then offers:
+
+- **Clone a repository…**: a public https address and a folder name (from the address unless typed).
+  The row "Cloning shop…" stays until it is done; then the repository is listed and picked. A failure
+  says why in plain words (asked to sign in, not found, could not be reached) and is dismissed with ×.
+- **New repository…**: a name; git on main, a README and a first commit.
+
+Both go through the Gateway (`/v1/launch/folders/create`, `/folders/clone`, `/folders/clone/dismiss`,
+gateway/1.4), so they work wherever the page reaches it. Private repositories are put in the folder by
+hand. Patterns: GitHub Desktop's "Clone a repository" (URL tab, local name from the URL), VS Code's
+"Clone Git Repository…", Replit's and Vercel's "Import from GitHub".

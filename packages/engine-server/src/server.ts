@@ -11,7 +11,7 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 import { fail, ok, type Probe, type RunPlace as RunPin } from '@flowbench/contracts';
 import { harnessOf } from '@flowbench/agent-acp';
-import { urlOf } from '@flowbench/service-node';
+import { repoFolder, urlOf } from '@flowbench/service-node';
 import type { Workers } from '@flowbench/engine';
 import { SqliteLogStore, makeRunPlace, nodeWorkers, removeRunPlace, runPlaceIn, type MachineTools, type TurnRunner } from '@flowbench/engine-node';
 import { CommandStore, Idempotent, KEY_DAYS } from './commands.js';
@@ -21,6 +21,9 @@ import { RunHost, type Clock } from './host.js';
 import { engineApi } from './http.js';
 import { secretsIn } from './secrets.js';
 import { StreamHub } from './stream.js';
+
+/** How a repository becomes known to the engine. */
+const ADD_IT = 'Add it from the Run dialog, put it in the repositories folder (FLOWBENCH_ENGINE_REPOS_ROOT), or name it in FLOWBENCH_ENGINE_REPOS.';
 
 export interface EngineDeps {
   /** Runs agent turns. It reads the secret values of its call from `calls`. */
@@ -54,6 +57,8 @@ const HOUR = 60 * 60 * 1000;
 export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<RunningEngine> {
   // a run's own folder (ADR-0022): its files, its checkout and its worktrees
   const runDir = (runId: string): string => join(cfg.dataDir, 'runs', runId);
+  // ADR-0044: a repository by name, from FLOWBENCH_ENGINE_REPOS or the repositories folder, read when asked (one added since this engine started is found)
+  const repoOf = (name: string): string | undefined => repoFolder(cfg.repos, cfg.reposRoot, name);
   const store = new SqliteLogStore(join(cfg.dataDir, 'engine.db'), { owner: cfg.instance });
   const commands = new CommandStore(join(cfg.dataDir, 'commands.db'));
   const calls = new CallSecrets();
@@ -65,8 +70,8 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     let ready: Promise<Workers> | undefined;
     const get = (pin: RunPin): Promise<Workers> =>
       (ready ??= (async () => {
-        const clone = cfg.repos[pin.repo];
-        if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". Add it to FLOWBENCH_ENGINE_REPOS.`);
+        const clone = repoOf(pin.repo);
+        if (clone === undefined) throw new Error(`This engine has no clone of the repository "${pin.repo}". ${ADD_IT}`);
         const place = await makeRunPlace(clone, runDir(runId), runId, { base: pin.base, branch: pin.branch });
         return guarded(nodeWorkers({ place, runner, tools: d.tools }), { turnDeadlineMs: cfg.turnDeadlineMs, effectDeadlineMs: cfg.effectDeadlineMs, secrets, calls });
       })());
@@ -95,11 +100,11 @@ export async function startEngine(cfg: EngineConfig, d: EngineDeps): Promise<Run
     onEvents: (id, evs) => {
       hub.publish(id, evs);
     },
-    clear: (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : cfg.repos[repo], runDir(runId), branches),
+    clear: (runId, repo, branches) => removeRunPlace(repo === undefined ? undefined : repoOf(repo), runDir(runId), branches),
     onDeleted: (runId) => {
       hub.end(runId);
     },
-    admit: (start) => (cfg.repos[start.place.repo] === undefined ? fail('refused', `This engine has no clone of the repository "${start.place.repo}". Add it to FLOWBENCH_ENGINE_REPOS, then start the run again.`) : ok(undefined)),
+    admit: (start) => (repoOf(start.place.repo) === undefined ? fail('refused', `This engine has no clone of the repository "${start.place.repo}". ${ADD_IT} Then start the run again.`) : ok(undefined)),
   });
   const idempotent = new Idempotent(commands, () => d.clock.ms());
   commands.forget(d.clock.ms() - KEY_DAYS * 24 * HOUR);

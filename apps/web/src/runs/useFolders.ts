@@ -3,12 +3,19 @@
  * a blocked row's one fix, and adding a folder or a new repository. The rows are read once when
  * the dialog opens and again after each change, and the changed repo is picked when it can be.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { RepoClone } from '@flowbench/schema';
 import { errorText } from '../server/http';
-import { addFolder, fixFolder, newRepo, pickPlace, readFolders, removeFolder, type RunFolder } from './api';
+import { addFolder, cloneRepo, createRepo, dismissClone, fixFolder, newRepo, pickPlace, readFolders, removeFolder, type RunFolder } from './api';
 import { folderOrder, folderState, repoNameProblem, type FolderState } from './dialogModel';
 
 export type FolderFix = 'switch' | 'undress' | 'init' | 'stash' | 'remove';
+
+/** How often the list is read again while a repository is being cloned (RR4). */
+export const CLONE_POLL_MS = 2000;
+
+/** The form that adds a repository in the repositories folder (ADR-0044): a clone of an address, or a new one. */
+export type Adder = { kind: 'clone' | 'new'; url: string; name: string; error?: string };
 
 export function useFolders({ project, harness, folder }: { project: string; harness: { name: string; hash?: string }; folder?: string }) {
   const [folders, setFolders] = useState<RunFolder[] | undefined>();
@@ -24,12 +31,18 @@ export function useFolders({ project, harness, folder }: { project: string; harn
   const [path, setPath] = useState<string | undefined>();
   const [fixing, setFixing] = useState<string | undefined>();
   const [fixNote, setFixNote] = useState<{ path: string; text: string; error?: boolean } | undefined>();
+  /** ADR-0044: the repositories folder the app adds to, and its clones; unset where there is none. */
+  const [into, setInto] = useState<string | undefined>();
+  const [clones, setClones] = useState<RepoClone[]>([]);
+  const [adder, setAdder] = useState<Adder | undefined>();
+  /** The names being cloned at the last read: one gone from the list since has finished. */
+  const cloning = useRef<string[]>([]);
   const stateOf = (f: RunFolder): FolderState => folderState(f, harness);
 
   /** Reads the rows again. `pick` (after a fix, an add, a new repo) picks `want`; otherwise a row the
    *  person already picked stays picked while it can still be used: a read that lands late (the
    *  dialog's first read, twice in development) never replaces their choice. */
-  const reread = (want: string | undefined, pick = true) =>
+  const reread = (want: string | undefined, pick = true): Promise<void> =>
     readFolders(project).then(
       (r) => {
         const ok = (f: RunFolder) => folderState(f, harness).ok;
@@ -38,10 +51,19 @@ export function useFolders({ project, harness, folder }: { project: string; harn
         setCanAdd(!!r.canAdd);
         setAddHow(r.addHow);
         setPlace((p) => p ?? r.place);
-        const next = (sorted.find((f) => f.path === want && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path;
-        setPath((cur) => (!pick && cur !== undefined && sorted.some((f) => f.path === cur && ok(f)) ? cur : next));
+        setInto(r.into);
+        const now = r.clones ?? [];
+        setClones(now);
+        // a clone that finished since the last read: its repository is picked, and says so
+        const done = sorted.find((f) => cloning.current.includes(f.name) && !now.some((c) => c.name === f.name));
+        cloning.current = now.filter((c) => c.state === 'cloning').map((c) => c.name);
+        if (done) setFixNote({ path: done.path, text: `Cloned ${done.name}.` });
+        const target = done ? done.path : want;
+        const keep = !pick && !done;
+        const next = (sorted.find((f) => f.path === target && ok(f)) ?? sorted.find((f) => f.recent && ok(f)))?.path;
+        setPath((cur) => (keep && cur !== undefined && sorted.some((f) => f.path === cur && ok(f)) ? cur : next));
         // a repo just added but blocked (not a git repo yet): its row is shown, its fix next to it
-        if (want && !next) document.querySelector<HTMLElement>(`[data-folder="${CSS.escape(want)}"]`)?.scrollIntoView({ block: 'nearest' });
+        if (target && !next) document.querySelector<HTMLElement>(`[data-folder="${CSS.escape(target)}"]`)?.scrollIntoView({ block: 'nearest' });
       },
       (e: Error) => setLoadErr(e.message),
     );
@@ -49,6 +71,47 @@ export function useFolders({ project, harness, folder }: { project: string; harn
     void reread(folder, false);
     // Once, when the dialog opens.
   }, []);
+  // while a repository is being cloned, the list is read again until it is there (or failed)
+  const anyCloning = clones.some((c) => c.state === 'cloning');
+  useEffect(() => {
+    if (!anyCloning) return;
+    const t = setTimeout(() => void reread(undefined, false), CLONE_POLL_MS);
+    return () => clearTimeout(t);
+  }, [anyCloning, clones]);
+
+  /** ADR-0044: clone an address, or make a new repository, in the repositories folder. */
+  const addIn = async () => {
+    if (!adder) return;
+    if (adder.kind === 'new') {
+      const bad = repoNameProblem(adder.name, folders?.map((f) => f.name));
+      if (bad) return setAdder({ ...adder, error: bad });
+    } else if (!adder.url.trim()) return setAdder({ ...adder, error: 'Paste the repository\'s https address.' });
+    setAdding('new');
+    try {
+      if (adder.kind === 'new') {
+        const r = await createRepo(adder.name.trim());
+        setAdder(undefined);
+        await reread(r.path);
+        setFixNote({ path: r.path, text: r.text });
+      } else {
+        const r = await cloneRepo(adder.url.trim(), adder.name);
+        setAdder(undefined);
+        setAddNote({ text: r.text });
+        await reread(undefined, false);
+      }
+    } catch (e) {
+      setAdder({ ...adder, error: errorText(e, adder.kind === 'new' ? 'The repository could not be made.' : 'It could not be cloned.') });
+    } finally {
+      setAdding(undefined);
+    }
+  };
+  const dismiss = async (name: string) => {
+    try {
+      await dismissClone(name);
+    } finally {
+      await reread(undefined, false);
+    }
+  };
 
   /** A blocked row's one fix: the server does it, then the rows are read again and the fixed repo is picked. */
   const fix = async (f: RunFolder, action: FolderFix) => {
@@ -109,5 +172,5 @@ export function useFolders({ project, harness, folder }: { project: string; harn
     }
   };
 
-  return { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create };
+  return { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss };
 }

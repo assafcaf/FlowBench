@@ -71,14 +71,16 @@ function services(server: ViteDevServer): Promise<Wired> {
     const token = () => node.readSecretFile(tokenFile, process.platform !== 'win32');
     const keeper = stack.sessionKeeper({ gateway, token });
     const repos = stack.readRepos(process.env.FLOWBENCH_ENGINE_REPOS);
+    // ADR-0044: the repositories folder; its git repositories are known by their folders' names
+    const root = process.env.FLOWBENCH_REPOS_ROOT ? { root: process.env.FLOWBENCH_REPOS_ROOT } : {};
     const report = (what: string, e: unknown) => server.config.logger.error(`flowbench door: ${what}: ${e instanceof Error ? e.message : String(e)}`);
     const keyFile = process.env.FLOWBENCH_WEB_LAUNCHER_KEY_FILE;
     const grants: LaunchGrants | undefined = keyFile ? { key: () => node.readSecretFile(keyFile, process.platform !== 'win32'), person: stack.sessionPerson({ gateway, keeper }) } : undefined;
     return {
       ...(grants ? { grants } : {}),
       door: stack.gatewayDoor({ prefix: '/__flowbench/gateway', gateway, token, keeper, report }),
-      start: stack.engineStart({ gateway, keeper, repos, random: () => crypto.randomBytes(6).toString('hex'), key: () => crypto.randomUUID() }),
-      engine: stack.engineRuns({ gateway, keeper, repos }),
+      start: stack.engineStart({ gateway, keeper, repos, ...root, random: () => crypto.randomBytes(6).toString('hex'), key: () => crypto.randomUUID() }),
+      engine: stack.engineRuns({ gateway, keeper, repos, ...root }),
     };
   }));
 }

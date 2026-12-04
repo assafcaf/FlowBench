@@ -50,6 +50,7 @@ Each file here records one decision: its context, what was decided, what follows
 | [0040-tool-server-tokens-stay-out-of-agents-reach.md](0040-tool-server-tokens-stay-out-of-agents-reach.md) | Tool server tokens come from the engine's environment and stay out of its agents' reach | Proposed |
 | [0041-agents-get-repository-settings-from-the-engine.md](0041-agents-get-repository-settings-from-the-engine.md) | Agents get repository settings from the engine, never from fb.sh | Accepted |
 | [0042-platform-plumbing-never-touches-the-users-definitions.md](0042-platform-plumbing-never-touches-the-users-definitions.md) | Platform plumbing never touches the user's definitions; crossings are compile errors | Accepted |
+| [0044-repositories-are-added-from-the-app-into-one-folder.md](0044-repositories-are-added-from-the-app-into-one-folder.md) | Repositories are added from the app (new, or cloned from an https address) into one repositories folder every service reads live | Proposed |
 
 ## Decisions to write next
 

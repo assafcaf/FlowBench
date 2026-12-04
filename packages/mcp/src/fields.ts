@@ -16,7 +16,7 @@ export const FIELD_DOCS: Record<string, string> = {
   'harness.targets': '[{id, orchestration?, models?, effort?}]: the coding agents to compile for, ids claude, codex, pi; default [{id: "claude"}]. models maps a model as authored to the target\'s ({"sonnet": "gpt-5.5"}); effort maps low…max to its reasoning level. claude runs native subagents, codex and pi run each agent step through fb.sh dispatch.',
   'param.name': 'Slug, used as {{name}} in text.',
   'param.description': 'What the value is.',
-  'param.scope': 'compile = baked in at compile time (needs value); target = per repository, written to config.env on dress and read at run time with `fb.sh config <name>` (scripts must read it that way).',
+  'param.scope': 'compile = baked in at compile time (needs value); target = per repository, written to config.env on dress. Agent text names it as {{name}} and the engine gives the step its value; never tell an agent to run fb.sh. A script reads it with `bash .flowbench/bin/fb.sh config <name>`.',
   'param.value': 'Required for compile; the default for target.',
 
   // Library

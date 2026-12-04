@@ -13,6 +13,7 @@ import { checkEmitted, checkReferences, checkUnique } from './references.js';
 import { checkStructure } from './structure.js';
 import { checkTargets } from './targets.js';
 import { checkNeeds, checkPlugins } from './plugins.js';
+import { checkCapabilities } from './capabilities.js';
 
 export { RULES, KNOWN_TOOLS, type RuleInfo } from './rules.js';
 export { MAX_ATTEMPTS, MAX_DEPTH, MAX_FANOUT } from './connections.js';
@@ -44,6 +45,7 @@ export function validateWorkflow(file: WorkflowFile, opts: ValidateOptions = {})
   checkTargets(ctx);
   checkPlugins(ctx);
   checkNeeds(ctx);
+  checkCapabilities(ctx);
   return sortDiagnostics(ctx, ctx.diags);
 }
 

@@ -309,7 +309,7 @@ describe('kit 0.3 → 0.4: the runtime moves from .claude/flowbench/ to .flowben
     const settings = JSON.parse(read(repo, SETTINGS)) as { permissions: { deny: string[]; allow: string[] } };
     expect(settings.permissions.deny).toContain('Edit(.flowbench/**)');
     expect(settings.permissions.deny).not.toContain('Edit(.claude/flowbench/**)');
-    expect(settings.permissions.allow).toContain('Bash(bash .flowbench/bin/fb.sh *)');
+    expect(settings.permissions.allow.join(' ')).not.toContain('fb.sh');
     expect(settings.permissions.allow).not.toContain('Bash(bash .claude/flowbench/bin/fb.sh *)');
     // kit 0.3 put a block in CLAUDE.md; the harness has none now, so the dress takes it out
     expect(read(repo, 'CLAUDE.md')).not.toContain('flowbench:begin');

@@ -1,5 +1,5 @@
 /** The agent worker: it sends only what the engine gives, and reports what the outputs hold after. */
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkerCtx } from '@flowbench/engine';
 import { describe, expect, it } from 'vitest';
@@ -40,6 +40,26 @@ describe('an agent turn', () => {
     expect(got?.needs).toEqual([{ capability: 'tracker', optional: false }]);
     expect(got?.readDirs).toEqual([p.dir, p.files]);
     expect(r).toEqual({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's1', tokens: { input: 1, output: 2 }, hashes: { 'out.md': hashOf(join(p.dir, 'out.md')) } });
+  });
+
+  it('fills the settings into the files the agent reads before its session starts, and sends the prompt as is (ADR-0041)', async () => {
+    const p = repo();
+    const ws = new Workspace(p);
+    writeFileSync(join(p.dir, 'role.md'), 'For {param:jira}.\n');
+    let seen = '';
+    let text = '';
+    await runTurn(
+      ws,
+      (c) => {
+        seen = readFileSync(join(p.dir, 'role.md'), 'utf8');
+        text = c.text;
+        return Promise.resolve({ stopReason: 'end_turn', last: 'Done.' });
+      },
+      { ...turn, fill: { files: ['role.md'], params: { jira: 'PROJ' } } },
+      ctx(),
+    );
+    expect(seen).toBe('For PROJ.\n');
+    expect(text).toBe(turn.prompt);
   });
 
   it('passes the bound servers, the secrets by name and the model; reports cache tokens', async () => {

@@ -27,7 +27,7 @@ const MINI = {
   library: {
     agents: [
       { name: 'writer', description: 'Writes a short note', system: 'You write one short note of two sentences. Nothing else.', model: 'haiku', tools: ['Read', 'Write'] },
-      { name: 'reader', description: 'Reads the note', system: 'You read the note and say if it is clear.', model: 'haiku', tools: ['Read'] },
+      { name: 'reader', description: 'Reads the note', system: 'You read the note and say if it is clear.', model: 'haiku', tools: ['Read', 'Write'] },
     ],
     skills: [],
     rules: [],

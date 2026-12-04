@@ -53,6 +53,7 @@ export function checkContent(ctx: Ctx): void {
   }
 
   checkParams(ctx);
+  checkAgentText(ctx);
 
   // F9: an item pattern (artifact `items`) must be a regular expression a dispatch can split by.
   file.library.artifacts.forEach((art, i) => {
@@ -144,7 +145,7 @@ function checkParams(ctx: Ctx): void {
   const scan = (text: string | undefined, label: string, at: DiagnosticTarget) => {
     if (!text) return;
     for (const name of paramRefs(text)) {
-      if (!ctx.params.has(name)) ctx.report('C4', { ...at, entity: at.entity ?? { kind: 'param', name } }, `${label} uses {{${name}}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; a script reads it with fb.sh config ${name}).`);
+      if (!ctx.params.has(name)) ctx.report('C4', { ...at, entity: at.entity ?? { kind: 'param', name } }, `${label} uses {{${name}}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; the engine gives an agent its value, and a script reads it with fb.sh config ${name}).`);
     }
   };
   const lib = file.library;
@@ -181,6 +182,41 @@ function checkParams(ctx: Ctx): void {
       if (s.kind === 'script' || s.kind === 'check') (s.args ?? []).forEach((x, j) => { scan(x, `An argument of "${s.name}"`, at(`/args/${j}`)); });
       if (s.kind === 'gate') scan(s.question, `The question of "${s.name}"`, at('/question'));
       if (s.kind === 'end') scan(s.deliver, `What "${s.name}" delivers`, at('/deliver'));
+    }
+  }
+}
+
+/** The platform's own plumbing, by name: its run kit and the words its old protocol printed. */
+const PLUMBING = /(^|[^A-Za-z0-9_.-])(?:\.flowbench\/bin\/|fb\.sh\b|SCRIPT OK\b)/;
+
+/**
+ * F26: text an agent reads (its system text, its rules and skills, a step's task and done-when)
+ * names none of the platform's plumbing (ADR-0042). The engine runs a rule's check after the
+ * turn, fills repository settings in and gives run files by their paths; an agent told to do
+ * that itself goes looking for a tool, or stops. Plumbing in a user's text is an error, never
+ * the user's intent.
+ */
+function checkAgentText(ctx: Ctx): void {
+  const lib = ctx.file.library;
+  const fix = 'Say what the agent must do or never do, and leave how it is proven to the platform: put a check script in the rule\'s check field (the engine runs it after the turn), name a repository setting as {{name}}, and a run file by its path.';
+  const hit = (text: string | undefined) => !!text && PLUMBING.test(text);
+  const say = (where: string) => `${where} names the platform's own run kit (fb.sh), which is not the workflow's to call. ${fix}`;
+  lib.agents.forEach((x, i) => {
+    if (hit(x.system)) ctx.report('F26', { entity: { kind: 'agent', name: x.name }, pointer: `/library/agents/${i}/system` }, say(`The system prompt of agent "${x.name}"`));
+  });
+  lib.skills.forEach((x, i) => {
+    if (hit(x.instructions)) ctx.report('F26', { entity: { kind: 'skill', name: x.name }, pointer: `/library/skills/${i}/instructions` }, say(`Skill "${x.name}"`));
+  });
+  lib.rules.forEach((x, i) => {
+    if (hit(x.text)) ctx.report('F26', { entity: { kind: 'rule', name: x.name }, pointer: `/library/rules/${i}/text` }, say(`Rule "${x.name}"`));
+  });
+  for (const { wf, wi, g } of ctx.workflows()) {
+    for (const s of g.steps) {
+      if (s.kind !== 'agent') continue;
+      if (hit(s.task)) ctx.report('F26', stepAt(wf, wi, s, '/task'), say(`The task of "${s.name}"`));
+      (s.doneWhen ?? []).forEach((d, j) => {
+        if (hit(d.text)) ctx.report('F26', stepAt(wf, wi, s, `/doneWhen/${j}/text`), say(`A done-when of "${s.name}"`));
+      });
     }
   }
 }

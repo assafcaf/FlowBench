@@ -563,6 +563,13 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
       const cfgNow = join(dir, CONFIG_PATH);
       const cfgRead = existsSync(cfgNow) ? readFileSync(cfgNow, 'utf8') : '';
       const picks = runBindings(kept.body.doc, (k) => envValue(cfgRead, k));
+      // every repository setting the workflow uses, as config.env holds it now: a step's brief
+      // names them as {param:<name>} for the engine to fill (the ones just asked for included)
+      const fromCfg: Record<string, string> = {};
+      for (const p of paramsFor(a.manifest!.params, kept.body.workflow)) {
+        const v = envValue(cfgRead, p.name);
+        if (v) fromCfg[p.name] = v;
+      }
       const missed = picks.missing[0];
       if (missed) return stop('start', `A step needs a ${missed.capability}, and ${a.plan.folderName} picks none.`, `Set ${missed.key} in ${CONFIG_PATH} to ${missed.choices.length ? missed.choices.join(' or ') : 'a Library plugin that provides it'}, then Run again.`);
       const wrongPick = picks.wrong[0];
@@ -574,7 +581,7 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
           project,
           version,
           inputs: Object.fromEntries(Object.entries(inputs).filter((e): e is [string, string] => typeof e[1] === 'string')),
-          params: a.cont ? { ...a.cont.params, ...settings } : settings,
+          params: { ...(a.cont?.params ?? {}), ...fromCfg, ...settings },
           bindings: picks.bindings,
           workflow: kept.body.workflow,
           ...(continues ? { continues } : {}),

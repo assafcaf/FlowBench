@@ -11,7 +11,7 @@ import { RUN_PLAN_FORMAT } from '@flowbench/contracts';
 import type { AgentStep, CheckStep, Connection, EndStep, GateStep, ScriptStep, Slug, Step, TriggerStep, WorkflowStep } from '@flowbench/schema';
 import { decisionsOf } from '../graph/index.js';
 import { needsOf, type Need } from '../needs/index.js';
-import { briefOf, type PlanBrief } from './brief.js';
+import { briefOf, definitionParams, type PlanBrief } from './brief.js';
 import { CHECK_FAIL, CHECK_PASS, type Model, type WfInfo } from './model.js';
 import { MERGE_TRIES, keyOf } from './fbsh.js';
 import { COPY_DIR, gathered, ownList, relRun } from './paths.js';
@@ -87,6 +87,8 @@ export interface PlanAgent extends PlanBase {
   sends?: Array<{ to: Slug; file: string }>;
   /** Kinds of outside tool it needs (needs/index.ts): the engine gives it the servers of the plugin the repo picked. */
   needs?: Need[];
+  /** Harness files its agent reads that name a repository setting as `{param:<name>}` (its definition, rules, skills; dressed paths, every target): the engine fills them in where the agent works before each turn (ADR-0041). */
+  fills?: string[];
 }
 
 export interface PlanScript extends PlanBase {
@@ -243,6 +245,7 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
   const disp = m.dispatchIn(wf, s.id);
   const by = m.dispatcher(wf, s.id);
   const items = disp ? itemsOf(m, wf, disp) : undefined;
+  const fills = definitionParams(m, s).files;
   return {
     ...base,
     kind: 'agent',
@@ -257,6 +260,7 @@ function agentPlan(m: Model, info: WfInfo, s: AgentStep, base: PlanBase): PlanAg
     talksTo: m.liveWith(wf, s.id),
     ...(needsOf(s).length ? { needs: needsOf(s) } : {}),
     ...(sendsOf(m, info, s).length ? { sends: sendsOf(m, info, s) } : {}),
+    ...(fills.length ? { fills } : {}),
   };
 }
 

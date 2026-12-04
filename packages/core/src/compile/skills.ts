@@ -2,7 +2,6 @@
 import type { FileEntry, SkillDef } from '@flowbench/schema';
 import { LineWriter, yamlField } from '../text/index.js';
 import { oneLine } from '../text/prose.js';
-import { paramLine } from './fbsh.js';
 import { entryOf } from './files.js';
 import { O, type Model } from './model.js';
 
@@ -20,11 +19,7 @@ export function emitSkill(m: Model, k: SkillDef, root = 'payload/claude/skills')
   if (k.allowedTools?.length) w.add(yamlField('allowed-tools', k.allowedTools.join(', ')), o('allowedTools'));
   if (k.context === 'fork') w.add(yamlField('context', 'fork'), o('context'));
   w.add('---', c);
-  w.add(m.prose(k.instructions).text.trim(), o('instructions'));
-  for (const p of m.prose(k.instructions).params) {
-    w.blank(O.ent('param', p.name));
-    w.add(paramLine(p), O.ent('param', p.name));
-  }
+  w.add(m.defText(k.instructions).text.trim(), o('instructions'));
   const dir = `${root}/${m.ns}${k.name}`;
   const out = [entryOf(`${dir}/SKILL.md`, w)];
   for (const f of k.files ?? []) out.push(entryOf(`${dir}/${f.path}`, new LineWriter().add(f.content, o('files')), f.executable ?? false));

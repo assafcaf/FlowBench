@@ -385,6 +385,15 @@ describe('an agent step halts, naming why', () => {
     const turn = d.seen.find((i) => i.kind === 'turn');
     expect(turn?.kind === 'turn' ? turn.prompt : '').toBe('Use PROJ .');
   });
+  it('gives the worker the files its agent reads that name settings, with the plain values, and its prompt unchanged (ADR-0041)', async () => {
+    const d = await drive(planOf([agent('a', { fills: ['.claude/agents/a.md'], brief: { ...noOutputs, text: 'Do a.', params: [{ name: 'jira' }, { name: 'extra', optional: true }] } })], [['a']]), undefined, { jira: 'PROJ' });
+    const turn = d.seen.find((i) => i.kind === 'turn');
+    expect(turn).toMatchObject({ prompt: 'Do a.', fill: { files: ['.claude/agents/a.md'], params: { jira: 'PROJ', extra: '' } } });
+  });
+  it('fills nothing for a step whose files name no setting', async () => {
+    const d = await drive(planOf([agent('a', { brief: { ...noOutputs, text: 'Use {param:jira}.', params: [{ name: 'jira' }] } })], [['a']]), undefined, { jira: 'PROJ' });
+    expect(d.seen.find((i) => i.kind === 'turn')).not.toHaveProperty('fill');
+  });
   it('when a worker could not do its part', async () => {
     const d = await drive(planOf([agent('a')], [['a']]), (i) => {
       if (i.kind === 'snapshot') throw new Error('The disk is full.');

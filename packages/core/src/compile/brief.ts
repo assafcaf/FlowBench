@@ -7,12 +7,16 @@
  *
  * Paths keep the Model's templates (`{run}`, `{item}`, `{copy}`); `{param:<name>}` stands for a
  * value that differs per repository; `{line}` is the one item of a step run per item. The engine
- * fills all of them in (the run plan contract lists where each may stand).
+ * fills all of them in (the run plan contract lists where each may stand). A repository value the
+ * step's agent, rules or skills name stays where the workflow wrote it, in those files: the brief
+ * only declares it, and the engine fills the files in (ADR-0041).
  */
-import type { AgentStep, Slug } from '@flowbench/schema';
+import type { AgentStep, Param, Slug } from '@flowbench/schema';
 import { decap, endDot, oneLine } from '../text/prose.js';
 import type { Model, WfInfo } from './model.js';
 import { must } from '../fault.js';
+import { targetOf } from './files.js';
+import { AGENTS_SKILLS } from './targets/shared.js';
 
 export interface PlanBrief {
   /** The step's first message (a template). */
@@ -109,5 +113,43 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   const skills = (s.skills ?? []).map((k) => m.skills.get(k)).filter((k) => k !== undefined);
   if (skills.length) parts.push(`Skills: ${skills.map((k) => code(`${m.ns}${k.name}`)).join(', ')}`);
 
+  // the settings the files its agent reads name (agent, rules, skills): declared, so a missing one
+  // halts the step before its turn; their values go into those files, never into this text (ADR-0041)
+  for (const p of definitionParams(m, s).params) params.set(p.name, { name: p.name, ...(p.optional ? { optional: true } : {}) });
+
   return { text: parts.filter(Boolean).join('\n\n'), outputs, checks, params: [...params.values()], ...(question ? { question } : {}) };
+}
+
+/**
+ * The harness files a step's agent reads that name a repository setting (`{param:<name>}`, see
+ * `Model.defText`), as dressed paths for every target, and the settings they name: its agent's
+ * definition, the rules on its agent, the skills of its agent and of the step. The engine fills
+ * them in where the agent works before each turn (ADR-0041). A file a target does not emit is
+ * simply not there.
+ */
+export function definitionParams(m: Model, s: AgentStep): { files: string[]; params: Param[] } {
+  const files: string[] = [];
+  const params: Param[] = [];
+  const take = (text: string, paths: string[]) => {
+    const used = m.defText(text).params;
+    if (!used.length) return false;
+    for (const p of used) if (!params.includes(p)) params.push(p);
+    for (const x of paths) if (!files.includes(x)) files.push(x);
+    return true;
+  };
+  const to = (payload: string) => must(targetOf(payload), payload);
+  const a = must(m.agents.get(s.agent), 'm.agents.get(s.agent)');
+  const name = m.agentName(s.agent);
+  const agentFiles = [to(`payload/claude/agents/${name}.md`), to(`payload/flowbench/agents/${name}.md`)];
+  take(a.system, agentFiles);
+  for (const r of m.rulesForAgent(s.agent)) {
+    // a rule is written into the agent's definition and into its own file
+    take(r.text, [...agentFiles, to(`payload/flowbench/rules/${r.name}.md`)]);
+  }
+  for (const r of m.rulesForStep(s)) take(r.text, [to(`payload/flowbench/rules/${r.name}.md`)]);
+  for (const k of new Set([...(a.skills ?? []), ...(s.skills ?? [])])) {
+    const sk = must(m.skills.get(k), 'm.skills.get(k)');
+    take(sk.instructions, [to(`payload/claude/skills/${m.ns}${sk.name}/SKILL.md`), to(`${AGENTS_SKILLS}/${m.ns}${sk.name}/SKILL.md`)]);
+  }
+  return { files: files.sort(), params };
 }

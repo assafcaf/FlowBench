@@ -18,7 +18,7 @@
       {
         "name": "spec-writer",
         "description": "Turns a request into a spec",
-        "system": "You write a short spec for the request. Read the test command with `bash .flowbench/bin/fb.sh config test_command`.",
+        "system": "You write a short spec for the request. The tests run with `{{test_command}}`.",
         "model": "haiku",
         "tools": [
           "Read",

@@ -48,7 +48,7 @@ describe('codex', () => {
   const rules = fileOf(['codex'], 'payload/codex/rules/flowbench.rules');
   it('writes prefix rules for the Bash permissions only', () => {
     expect(rules).toContain('prefix_rule(pattern=["git", "push"], decision="forbidden"');
-    expect(rules).toContain('prefix_rule(pattern=["bash", ".flowbench/bin/fb.sh"], decision="allow")');
+    expect(rules).not.toContain('fb.sh');
     expect(rules).not.toContain('Edit(');
   });
 
@@ -57,7 +57,6 @@ describe('codex', () => {
     writeFileSync(f, rules);
     const check = (...cmd: string[]) => JSON.parse(spawnSync('codex', ['execpolicy', 'check', '-r', f, ...cmd], { encoding: 'utf8' }).stdout) as { decision?: string };
     expect(check('git', 'push', 'origin', 'main').decision).toBe('forbidden');
-    expect(check('bash', '.flowbench/bin/fb.sh', 'state', 'r1').decision).toBe('allow');
     expect(check('git', 'commit', '-m', 'x').decision).toBe('allow');
     expect(check('rm', '-rf', '/').decision).toBeUndefined();
   });

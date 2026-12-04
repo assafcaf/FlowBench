@@ -17,10 +17,10 @@
           "Read",
           "Grep",
           "Glob",
+          "Write",
           "WebSearch",
           "WebFetch"
-        ],
-        "workspace": "readonly"
+        ]
       },
       {
         "name": "architect",

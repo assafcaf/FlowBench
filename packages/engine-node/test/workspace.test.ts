@@ -179,6 +179,41 @@ describe('the workspace', () => {
     await expect(ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['main'] })).rejects.toThrow(/is not on a branch/);
   });
 
+  it('fills settings into the files an agent reads, where the workflow named them, and no commit takes them (ADR-0041)', async () => {
+    const p = repo();
+    const ws = new Workspace(p);
+    mkdirSync(join(p.dir, '.claude', 'agents'), { recursive: true });
+    const def = 'Plans are for {param:jira}; tests pass `{param:test}`; {param:secret} stays.\n';
+    writeFileSync(join(p.dir, '.claude', 'agents', 'a.md'), def);
+    sh(p.dir, 'add', '-A');
+    sh(p.dir, 'commit', '-qm', 'harness');
+    const files = ['.claude/agents/a.md', '.flowbench/agents/a.md'];
+    await ws.fill(p.dir, files, { jira: 'PROJ', test: 'npm test' });
+    expect(readFileSync(join(p.dir, '.claude', 'agents', 'a.md'), 'utf8')).toBe('Plans are for PROJ; tests pass `npm test`; {param:secret} stays.\n');
+    expect(existsSync(join(p.dir, '.flowbench', 'agents', 'a.md'))).toBe(false);
+    // the run's commits and its worktrees keep the harness as dressed
+    writeFileSync(join(p.dir, 'c.md'), 'c\n');
+    await ws.perform({ kind: 'commit', message: 'work' });
+    expect(sh(p.dir, 'show', 'HEAD:.claude/agents/a.md')).toBe(def);
+    expect(sh(p.dir, 'status', '--porcelain').trim()).toBe('');
+    const w = await ws.perform({ kind: 'worktree', inst: 'main:w', attempt: 1 });
+    if (w.kind !== 'worktree') throw new Error('expected a worktree');
+    expect(readFileSync(join(w.dir, '.claude', 'agents', 'a.md'), 'utf8')).toBe(def);
+    await ws.fill(w.dir, files, { jira: 'PROJ', test: 'npm test' });
+    // asked again (the next turn), nothing changes
+    await ws.fill(w.dir, files, { jira: 'PROJ', test: 'npm test' });
+    expect(readFileSync(join(w.dir, '.claude', 'agents', 'a.md'), 'utf8')).toContain('for PROJ;');
+    writeFileSync(join(w.dir, 'n.md'), 'n\n');
+    await ws.perform({ kind: 'save', inst: 'main:w', message: 'work', cwd: w.dir });
+    expect(await ws.perform({ kind: 'integrate', inst: 'main:w', branches: [w.branch] })).toEqual({ kind: 'integrate', ok: true });
+    expect(sh(p.dir, 'show', 'HEAD:.claude/agents/a.md')).toBe(def);
+    // a file the run made itself is filled too, and is not git's to keep out
+    writeFileSync(join(p.dir, 'own.md'), 'x {param:jira}\n');
+    await ws.fill(p.dir, ['own.md'], { jira: 'PROJ' });
+    expect(readFileSync(join(p.dir, 'own.md'), 'utf8')).toBe('x PROJ\n');
+    await expect(ws.fill(p.dir, ['.work/runs/other/x.md'], {})).rejects.toThrow(/another run's files/);
+  });
+
   it('commits the run checkout', async () => {
     const p = repo();
     const ws = new Workspace(p);

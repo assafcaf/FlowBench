@@ -4,6 +4,7 @@
 - **Date:** 2026-12-03
 - **Decided by:** the coordinator, on assaf's standing delegation (2026-12-02), after a real run of a dressed harness on the engine in Docker halted at its first Build script. It meets the core principles: the engine runs exactly what the workflow defines (a script's arguments are no longer rewritten), the same rule holds for every workflow and nothing in it is tuned to one, and it adds no words of the platform's own to any agent call. Confirmed by the independent reviewer, 2026-12-03.
 - **Supersedes:** the part of ADR-0022 that rewrote run paths in a script's arguments.
+- **Superseded in part by:** ADR-0041 (agents no longer read repository values with `fb.sh config`; only scripts do).
 
 ## Context
 

@@ -15,6 +15,61 @@ const conn = (f: WorkflowFile, id: string, wi = 0) => must(f.workflows[wi], 'f.w
 describe('rule edges beyond the fixtures', () => {
   it('the base is valid', () => { expect(validate(base())).toEqual([]); });
 
+  it('F27: a command for an agent with no Bash, wherever it is written; a prohibition or a shell agent is fine', () => {
+    const f = padLike();
+    const lib = f.library;
+    const agent = (n: string) => must(lib.agents.find((a) => a.name === n), n);
+    const step = (wi: number, id: string) => must(must(f.workflows[wi], 'wf').steps.find((x) => x.id === id), id) as AgentStep;
+    agent('spec-writer').system += ' Never run `git push`; do not use `npm publish`.';
+    agent('planner').system += '\n\n```bash\n$ npm run lint\n```\n';
+    lib.rules.push({ name: 'lint-first', text: 'Run `./scripts/lint.sh --fix` first.', appliesTo: ['planner', 'owner'] });
+    step(0, 'spec').task += ' Then run `npx prettier -w .`.';
+    lib.skills.push({ name: 'fmt', description: 'Formats', instructions: 'Use `node fmt.js`.' });
+    step(0, 'spec').skills = ['fmt'];
+    const d = validate(f).filter((x) => x.rule === 'F27');
+    expect(d.map((x) => x.message.split(',')[0])).toEqual([
+      'Its system prompt tells agent "planner" to run `npm run lint`',
+      'Rule "lint-first" tells agent "planner" to run `./scripts/lint.sh --fix`',
+      'The task of "Write spec" tells "Write spec" to run `npx prettier -w .`',
+      'Skill "fmt" tells "Write spec" to run `node fmt.js`',
+    ]);
+    expect(d.every((x) => x.level === 'error')).toBe(true);
+  });
+
+  it('F27: outputs and questions need a way to write a file; what the step needs is never a denied tool', () => {
+    const f = padLike();
+    const lib = f.library;
+    const agent = (n: string) => must(lib.agents.find((a) => a.name === n), n);
+    agent('spec-writer').tools = ['Read', 'Grep'];
+    agent('planner').workspace = 'readonly';
+    agent('test-designer').workspace = 'readonly'; // it has Bash: it can still write
+    agent('owner').disallowedTools = ['Skill', 'SendMessage'];
+    const impl = must(must(f.workflows[1], 'build').steps.find((x) => x.id === 'implement'), 'implement') as AgentStep;
+    impl.skills = ['write-plan'];
+    impl.peers = ['write-tests'];
+    const d = validate(f).filter((x) => x.rule === 'F27').map((x) => x.message);
+    expect(d.some((m) => m.includes('"Write spec" may ask the person'))).toBe(true);
+    expect(d.some((m) => /"Write spec" must write its outputs.*none of Write, Edit or Bash/.test(m))).toBe(true);
+    expect(d.some((m) => /must write its outputs, but its agent "planner" works read-only and has no Bash/.test(m))).toBe(true);
+    expect(d.some((m) => m.includes('"test-designer"'))).toBe(false);
+    expect(d.some((m) => m.includes('denies the Skill tool'))).toBe(true);
+    expect(d.some((m) => m.includes('denies the SendMessage tool'))).toBe(true);
+  });
+
+  it('F26: every text an agent reads that names the platform\'s plumbing, and nothing else', () => {
+    const f = padLike();
+    must(f.library.skills[0], 'skill').instructions += '\nRun fb.sh config test_command first.';
+    must(f.library.rules[0], 'rule').text += ' Check with bash .flowbench/bin/fb.sh path.';
+    const plan = must(must(f.workflows[0], 'ship').steps.find((x) => x.id === 'plan'), 'plan') as AgentStep;
+    plan.task += ' Ask fb.sh for the default branch.';
+    must(plan.doneWhen?.[0], 'doneWhen').text += ' (see fb.sh)';
+    // a script reading a setting through the run kit, and a word that only ends in fb.sh, are fine
+    must(f.library.agents[0], 'agent').system += ' Keep notes in notes-fb.sh.md and myfb.sh.';
+    const d = validate(f).filter((x) => x.rule === 'F26');
+    expect(d.map((x) => x.at.pointer)).toEqual(['/library/skills/0/instructions', '/library/rules/0/text', '/workflows/0/steps/3/task', '/workflows/0/steps/3/doneWhen/0/text']);
+    expect(d.every((x) => x.level === 'error')).toBe(true);
+  });
+
   it('C2: out of range', () => {
     const f = base();
     conn(f, 'c4').maxAttempts = 25;

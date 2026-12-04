@@ -3,7 +3,6 @@ import type { AgentDef, FileEntry, HookDef } from '@flowbench/schema';
 import { LineWriter, yamlField } from '../text/index.js';
 import { entryOf } from './files.js';
 import { O, type Model } from './model.js';
-import { paramLine } from './fbsh.js';
 import { scriptFile } from './paths.js';
 import { oneLine } from '../text/prose.js';
 
@@ -69,12 +68,8 @@ export function emitRole(m: Model, a: AgentDef): FileEntry {
 }
 
 function roleBody(m: Model, a: AgentDef, w: LineWriter): void {
-  const sys = m.prose(a.system);
-  w.add(sys.text.trim(), ENTITY(a, 'system'));
-  for (const p of sys.params) {
-    w.blank(O.ent('param', p.name));
-    w.add(paramLine(p), O.ent('param', p.name));
-  }
+  // a repository setting stays `{param:<name>}` where the workflow named it; the engine fills it in (ADR-0041)
+  w.add(m.defText(a.system).text.trim(), ENTITY(a, 'system'));
 
   const rules = m.rulesForAgent(a.name);
   if (rules.length) {
@@ -82,7 +77,7 @@ function roleBody(m: Model, a: AgentDef, w: LineWriter): void {
     w.add('## Rules', O.compiler('rules'));
     w.blank(O.compiler('rules'));
     for (const r of rules) {
-      w.add(`- ${oneLine(m.prose(r.text).text)} (rule ${r.name})`, O.ent('rule', r.name, 'text'));
+      w.add(`- ${oneLine(m.defText(r.text).text)} (rule ${r.name})`, O.ent('rule', r.name, 'text'));
     }
   }
 

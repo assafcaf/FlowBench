@@ -50,9 +50,6 @@ Written once to `.flowbench/config.env`; set them on install with `--set name=va
 
 Merged into `.claude/settings.json` (your own rules are kept):
 
-- allow `Bash(bash .flowbench/bin/fb.sh *)`
-- allow `Bash(git branch --show-current)`
-- allow `Bash(git merge *)`
 - allow `Bash(git status)`
 - allow `Bash(git diff *)`
 - allow `Bash(git add *)`

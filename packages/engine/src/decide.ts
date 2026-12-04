@@ -365,6 +365,9 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
     const needs = p.needs ?? [];
     const bound = s.bindings.filter((x) => needs.some((nd) => nd.capability === x.capability));
     const secret = Object.entries(s.secrets).filter(([name]) => b.includes(`{param:${name}}`));
+    // the files its agent reads get the plain values its brief declares, exactly where the workflow
+    // named them; a secret never goes to disk, so it stays a placeholder there (ADR-0041)
+    const fillParams = Object.fromEntries(p.brief.params.filter((x) => !x.secret && s.secrets[x.name] === undefined).map((x) => [x.name, s.params[x.name] ?? '']));
     return [
       effect(st.id, {
         kind: 'turn',
@@ -378,6 +381,7 @@ function agent(s: RunState, sc: ScopeState, p: PlanAgent, st: InstState, n?: num
         ...(needs.length ? { needs: needs.map((x) => ({ capability: x.capability, optional: x.optional })) } : {}),
         ...(bound.length ? { bindings: bound } : {}),
         ...(secret.length ? { secrets: secret.map(([param, name]) => ({ param, secret: name })) } : {}),
+        ...(p.fills?.length ? { fill: { files: p.fills, params: fillParams } } : {}),
         outputs: watched,
         ...cwd,
       }),

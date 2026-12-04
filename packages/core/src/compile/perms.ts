@@ -2,7 +2,7 @@
  *  Code's settings.json shape), the Claude settings fragment and `.mcp.json`. */
 import type { FileEntry, PermissionSet } from '@flowbench/schema';
 import { LineWriter } from '../text/index.js';
-import { BRANCH_ALLOW, FB_ALLOW, HARNESS_DENY, MERGE_ALLOW } from './fbsh.js';
+import { HARNESS_DENY } from './fbsh.js';
 import { entryOf, tag, writeJson } from './files.js';
 import { O, type Model } from './model.js';
 
@@ -20,14 +20,10 @@ export function permissionsOf(m: Model): Perms {
   const push = (list: Perms['allow'], rule: string, o: Perms['allow'][number]['o']) => {
     if (!list.some((x) => x.rule === rule)) list.push({ rule, o });
   };
-  // Scripts run only through `fb.sh check|script <name>` (manifest names), so the fb.sh rule
-  // covers them; no rule lets an agent run a script file, or anything else, directly.
-  push(p.allow, FB_ALLOW, O.compiler('permissions'));
+  // The platform grants nothing (ADR-0042): the engine runs scripts, checks, commits and merges
+  // itself, so no agent needs fb.sh or git for the platform's sake. Its one rule of its own keeps
+  // agents off the harness files the engine runs, which no workflow asks an agent to edit.
   for (const r of HARNESS_DENY) push(p.deny, r, O.compiler('permissions'));
-  if (m.usedAgents.some((a) => a.workspace === 'worktree')) {
-    push(p.allow, BRANCH_ALLOW, O.compiler('worktree'));
-    push(p.allow, MERGE_ALLOW, O.compiler('worktree'));
-  }
   for (const a of m.usedAgents) {
     const ps: PermissionSet = a.permissions ?? {};
     for (const r of ps.allow ?? []) push(p.allow, m.sub(r), O.ent('agent', a.name, 'permissions'));

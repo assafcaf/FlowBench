@@ -617,13 +617,15 @@ describe('repo settings (config.env) before preflight', { timeout: 60_000 }, () 
 
   it('asks for a setting the repo leaves empty, writes and commits it before preflight', async () => {
     const d = repo();
-    const { launcher, calls } = setup([d]);
+    const { launcher, calls, started } = setup([d]);
     // the first dress: one setting with a default
     let p = await launcher.plan(body(d, withParam([['test_command', 'npm test']])));
     expect(p.settings).toBeUndefined();
     let a = await launcher.launch({ token: p.token, inputs: { request: 'one' } });
     expect(a.ok).toBe(true);
     expect(readFileSync(join(d, '.flowbench/config.env'), 'utf8')).toContain('test_command=npm test');
+    // the engine gets the value config.env holds, so a step that names it gets it filled in
+    expect(started[0]?.params).toEqual({ test_command: 'npm test' });
 
     // v2 needs two more: one with a default (the re-dress adds it), one without (asked for)
     const v2 = withParam([['test_command', 'npm test'], ['game_command', undefined], ['lint_command', 'npm run lint']]);
@@ -638,6 +640,8 @@ describe('repo settings (config.env) before preflight', { timeout: 60_000 }, () 
     a = await launcher.launch({ token: p.token, inputs: { request: 'two' }, settings: { game_command: 'npm start' } });
     expect(a).toMatchObject({ ok: true });
     expect(calls.filter((c) => c[0] === 'preflight')).toHaveLength(before + 1);
+    // the one just asked for and the ones already set alike
+    expect(started.at(-1)?.params).toEqual({ test_command: 'npm test', game_command: 'npm start', lint_command: 'npm run lint' });
     const cfg = readFileSync(join(d, '.flowbench/config.env'), 'utf8');
     expect(cfg).toContain('test_command=npm test');
     expect(cfg).toContain('lint_command=npm run lint');

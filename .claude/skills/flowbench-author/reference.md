@@ -17,8 +17,8 @@ The contract is `packages/schema/src/types.ts`; the JSON Schema is `get_schema` 
 
 - `root` is the main workflow. Each workflow has one Trigger: a manual one is a slash command (any
   workflow), a `called` one runs only from a `workflow` block.
-- `params` are used as `{{name}}` in text. `compile` = baked in; `target` = per repo, read at run
-  time with `fb.sh config <name>`.
+- `params` are used as `{{name}}` in text. `compile` = baked in; `target` = per repo: the engine
+  gives each agent step the values its text names; a script reads one with `fb.sh config <name>`.
 - `layout` is canvas only (not hashed). Never move positions you did not mean to.
 
 ## Library (primitives, referenced by name)
@@ -100,8 +100,10 @@ you add it (F1 until it exists); F12 says "not connected after it yet" until the
 ## Params
 
 `{{name}}` in text must be a param. Two scopes, pick one: `compile` (needs `value`; baked in, also
-in script bodies) or `target` (per repository; prose says where to read it, and a script body
-reads it with `bash .flowbench/bin/fb.sh config <name>`, never as `{{name}}`).
+in script bodies) or `target` (per repository). In text an agent reads (agent system, skills, rules,
+task, done-when) write a target param as `{{name}}`: the engine gives the step its value. Never tell
+an agent to run fb.sh (error F26): agents get no run kit. A script body reads a target param with
+`bash .flowbench/bin/fb.sh config <name>`, never as `{{name}}`.
 
 ## What a script may ask of its run
 
@@ -110,6 +112,11 @@ file from wherever the step works. Through `bash .flowbench/bin/fb.sh` it may as
 `default-branch`, `path <run> <relpath>` (where a run file is) and `put <run> <relpath>` (write
 stdin there). `.work/runs/<run>/run.env` holds the run's `run`, `repo`, `branch` and `base`. The
 engine runs everything else (steps, gates, loops, commits): `fb.sh` refuses those calls.
+An agent never runs `fb.sh` (error F26, ADR-0042): it reads and writes run files by the paths its
+step names, the engine runs a rule's `check` and the validators after its turn, and a setting
+reaches it as `{{name}}` filled in. Write a rule as intent only ("never commit to the default
+branch") and put its proof in `check`. An agent must be able to do what it is told (error F27):
+a command written as code needs Bash, outputs and questions need Write (or Bash).
 
 ## MCP results
 

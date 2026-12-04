@@ -46,7 +46,7 @@ export function nodeWorkers(o: NodeWorkersOptions): Workers & { workspace: Works
       }
       if (!kitReady) {
         try {
-          ws.prepareKit(kit, { repo: ctx.pinned.place.repo, branch: ctx.pinned.place.branch, base: ctx.pinned.place.base });
+          ws.prepareKit(kit, { repo: ctx.pinned.place.repo, branch: ctx.pinned.place.branch, base: ctx.pinned.place.base, baseRef: ctx.pinned.place.baseRef });
         } catch (err) {
           return Promise.reject(new Error(`Could not put the run kit in place: ${asError(err).message}`, { cause: err }));
         }

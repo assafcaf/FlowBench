@@ -160,7 +160,10 @@ export const RUN_KIT_PATH = '.work/engine/fb.sh';
 export interface RunFacts {
   repo: string;
   branch: string;
+  /** The full commit id the run starts from. */
   base: string;
+  /** The branch the base was taken from, when there was one. */
+  baseRef?: string | undefined;
 }
 
 /** A path as bash on this machine reads it: Git Bash takes `D:/x`, and a backslash is no separator to bash. */
@@ -274,8 +277,10 @@ export class Workspace {
    */
   prepareKit(kit: string, facts: RunFacts): void {
     writeIfChanged(join(this.place.checkout, ...RUN_KIT_PATH.split('/')), kit, 0o755);
-    for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base]] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
-    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.base}\n`);
+    for (const [k, v] of [['repo', facts.repo], ['branch', facts.branch], ['base', facts.base], ['base_ref', facts.baseRef ?? '']] as const) if (/[\r\n]/.test(v)) throw new Error(`The run's ${k} holds a line break: ${JSON.stringify(v)}.`);
+    // base: the commit the run is pinned to; base_ref: the branch it was taken from, for a script that compares branch names
+    const ref = facts.baseRef !== undefined ? `base_ref=${facts.baseRef}\n` : '';
+    writeIfChanged(join(this.place.files, 'run.env'), `run=${this.place.runId}\nrepo=${facts.repo}\nbranch=${facts.branch}\nbase=${facts.base}\n${ref}`);
     this.linkRunFiles(this.place.checkout);
   }
 

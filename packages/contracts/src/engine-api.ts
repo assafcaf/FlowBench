@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.2';
+export const ENGINE_API_CONTRACT = 'engine-api/1.3';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -72,7 +72,8 @@ export const CommandAnswer = z.strictObject({ runId: RunId, seq: z.number().int(
 export type CommandAnswer = z.infer<typeof CommandAnswer>;
 
 /** Where a run is, as a list shows it: the fold's own words (engine core), never a second guess. */
-export const RunStatus = z.enum(['running', 'stopped', 'ended', 'faulted']);
+/** 1.3: `halted`, a step halted and the run waits on the person's Retry or Abandon (it was `running`). */
+export const RunStatus = z.enum(['running', 'halted', 'stopped', 'ended', 'faulted']);
 export type RunStatus = z.infer<typeof RunStatus>;
 
 export const RunSummary = z.strictObject({

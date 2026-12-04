@@ -38,8 +38,15 @@ function laneIn(l: Lane, copy: string): Lane | undefined {
 export const lanesOfCopy = (lanes: Lane[] | undefined, copy: string): Lane[] => (lanes ?? []).flatMap((l) => laneIn(l, copy) ?? []);
 
 /** The copy's runner: the agent that follows the nested workflow for it. */
-export const runnerOf = (lanes: Lane[] | undefined, set: CopySet, copy: string): Lane | undefined =>
-  (lanes ?? []).filter((l) => l.copy === copy && l.key === `${set.workflow}.${copy}`).pop();
+export const runnerOf = (lanes: Lane[] | undefined, set: CopySet, c: CopyRow): Lane | undefined =>
+  (lanes ?? []).filter((l) => l.copy === c.id && l.key === `${set.workflow}.${c.id}` && inRound(l, c)).pop();
+
+/**
+ * Whether an agent worked in this round's copy: a later round reuses copy ids ("1" was T1 in round
+ * 1 and is T4 in round 2), so a lane counts only when it started while the copy ran.
+ */
+export const inRound = (l: Pick<Lane, 'startedAt'>, c: Pick<CopyRow, 'startedAt' | 'endedAt'>): boolean =>
+  l.startedAt === undefined || c.startedAt === undefined || (l.startedAt >= c.startedAt && (c.endedAt === undefined || l.startedAt <= c.endedAt));
 
 /** The run as one copy sees it: the nested workflow's rows are the copy's, its agents are the copy's, its copies are the ones it started. */
 export function copyRun<T extends RunView>(run: T, set: CopySet, c: CopyRow): T {
@@ -52,7 +59,7 @@ export function copyRun<T extends RunView>(run: T, set: CopySet, c: CopyRow): T 
   return {
     ...run,
     steps: [...run.steps.filter((r) => !mine.has(r.key)), ...c.steps],
-    lanes: lanesOfCopy(run.lanes, c.id),
+    lanes: lanesOfCopy(run.lanes, c.id).filter((l) => inRound(l, c)),
     items,
     copies: c.copies ?? [],
   };

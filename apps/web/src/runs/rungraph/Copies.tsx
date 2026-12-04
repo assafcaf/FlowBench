@@ -83,7 +83,7 @@ function CopyLine({ wf, set, c, state, run, depth, open, onToggle }: { wf: Workf
   const strip = stripRows(c);
   const time = stepTime({ key: c.id, name: c.label, kind: 'copy', depth: 0, ...(c.status ? { status: c.status } : {}), ...(c.startedAt ? { startedAt: c.startedAt } : {}), ...(c.endedAt ? { endedAt: c.endedAt } : {}), ...(state === 'stopped' || state === 'abandoned' ? { stopped: true as const } : {}) }, now);
   const where = state === 'done' ? '' : at ? at.name : '';
-  const runner = runnerOf(run.lanes, set, c.id);
+  const runner = runnerOf(run.lanes, set, c);
   const inner = useMemo(() => (open ? copyRun(run, set, c) : undefined), [open, run, set, c]);
   return (
     <li className={`x-copy is-${state}${open ? ' is-open' : ''}`} data-copy={c.id}>

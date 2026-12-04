@@ -51,7 +51,7 @@ describe('a copy as it sees the run', () => {
       ['build.1.implement', '1'],
     ]);
     expect(lanesOfCopy(lanes, '1')).toEqual([]);
-    expect(runnerOf(lanes, set, '2')?.id).toBe('a-r2');
+    expect(runnerOf(lanes, set, set.passes[1]!.copies[1]!)?.id).toBe('a-r2');
   });
   it('says where a copy is and how it stands', () => {
     const c = set.passes[1]!.copies[1]!;
@@ -118,6 +118,14 @@ describe('rounds and the copies on one clock', () => {
     expect(t.merges.map((m) => m.label)).toEqual(['T1', 'T2', 'T3']);
     // T4 + T5's round 2 overlaps T1–T3's work? no: three at most at any moment
     expect(t.peak).toBe(3);
+  });
+  it('shows a copy only the agents of its own round (a later round reuses copy ids)', () => {
+    const old = { ...lane('a-old', 'build.1.write-tests', 'test-designer', '1', undefined, 'done'), startedAt: at(22) };
+    const mine = { ...lane('a-new', 'build.1.write-tests', 'test-designer', '1'), startedAt: at(34, 5) };
+    const v = copyRun({ ...run, lanes: [old, mine] } as RunView, two, two.passes[1]!.copies[0]!);
+    expect(v.lanes!.map((l) => l.id)).toEqual(['a-new']);
+    // and an earlier round's copy keeps its own, not the later round's
+    expect(copyRun({ ...run, lanes: [old, mine] } as RunView, two, two.passes[0]!.copies[0]!).lanes!.map((l) => l.id)).toEqual(['a-old']);
   });
   it('counts back to back as one after the other, not at once', () => {
     expect(peakOf([{ from: 0, to: 5 }, { from: 5, to: 9 }])).toBe(1);

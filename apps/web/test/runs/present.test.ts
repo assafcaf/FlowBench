@@ -63,6 +63,21 @@ describe('the run page reads what any harness sends', () => {
   });
 });
 
+describe('a text with more than one list', () => {
+  it('takes the list the question offers, not a later list of topics with one marked suggested', () => {
+    const q = 'Which unit should the log use?\n\n- **A**: kilograms\n- **B**: pounds\n- **C**: both, picked per user\n\nOnce that is settled I will cover:\n\n1. Rest timers (suggested next)\n2. Plate maths\n3. Export';
+    const c = choicesOf(q)!;
+    expect(c.choices.map((x) => x.reply)).toEqual(['A: kilograms', 'B: pounds', 'C: both, picked per user']);
+    expect(c.choices.some((x) => x.suggested)).toBe(false);
+    expect(c.lead).toContain('Rest timers');
+  });
+  it('a marked list wins over a plain one under a question; among equals the last', () => {
+    expect(choicesOf('Where to?\n- Here\n- There\n\nOr pick:\n- **A**: up\n- **B**: down')!.choices.map((x) => x.label)).toEqual(['Up', 'Down']);
+    expect(choicesOf('Which?\n- **A**: one\n- **B**: two\n\nThen I cover:\n- **1 (suggested)**: timers\n- **2**: export')!.choices.map((x) => x.label)).toEqual(['One', 'Two']);
+    expect(choicesOf('First?\n- **A**: one\n- **B**: two\n\nSecond?\n- **A**: three\n- **B**: four')!.choices.map((x) => x.label)).toEqual(['Three', 'Four']);
+  });
+});
+
 describe('choices written in other common shapes', () => {
   it('reads "**A (my suggestion)**: …" and "B - …"', () => {
     const c = choicesOf('How should it look?\n\n- **A (my suggestion)**: a switch row - one tap\n- **B**: a select\n- C - leave it')!;

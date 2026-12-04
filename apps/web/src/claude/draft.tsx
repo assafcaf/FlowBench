@@ -13,7 +13,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { editor, useEditor } from '../store/editor';
-import { changeCount, draftChanges, type DraftChange } from '../store/persist';
+import { draftChanges, type DraftChange } from '../store/persist';
 import { entityHref, href, isEditable, stepHref, wireHref, workflowHref } from '../store/route';
 import type { EntityKind } from '../ui/types';
 import { COLLECTION } from '../ui/types';
@@ -36,13 +36,18 @@ export function startEdit(): void {
 /** Number of the latest saved version (1 before any is recorded). */
 const latest = () => versions.getState().list[0]?.n ?? 1;
 
+/**
+ * Save version. A new version gets its number from the Registry when the publish lands, so the
+ * "Saved vN" toast is said there (store/projects.ts), with the number the Registry gave; here only
+ * a draft that made no version is answered. The harness version (semver) lives in Settings and
+ * Compile; the toast names the version only.
+ */
 export function update(): void {
   const st = editor().getState();
   if (!st.draft) return;
-  const changed = changeCount(st.draft.base, st.doc) > 0;
+  const saves = st.saves;
   st.commitDraft();
-  // The harness version (semver) lives in Settings and Compile; the toast names the version only.
-  st.toast(changed ? `Saved ${versionWord(latest())}` : `No changes: still ${versionWord(latest())}.`);
+  if (editor().getState().saves === saves) st.toast(`No changes: still ${versionWord(latest())}.`);
 }
 
 export function discard(): void {

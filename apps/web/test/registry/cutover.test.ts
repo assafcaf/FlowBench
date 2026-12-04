@@ -11,6 +11,7 @@ import { registryClient } from '../../src/registry/client';
 import { LEGACY } from '../../src/registry/legacy';
 import * as P from '../../src/store/projects';
 import { openAsDraft, versions } from '../../src/store/versions';
+import { update } from '../../src/claude/draft';
 import { inProcess, memoryStorage } from './support';
 
 const r = inProcess();
@@ -109,14 +110,22 @@ describe('the draft', () => {
     st.startDraft();
     const base = editor().getState().doc;
     st.edit((d) => void (d.workflows[0]!.description = 'shipped'));
-    st.commitDraft();
+    update();
     const saved = editor().getState().doc;
     await P.flushRegistry();
+    // The toast names the version the Registry gave, not the one before it.
+    expect(toast()).toBe('Saved v3');
     const list = await other.listVersions('q1');
     expect(list.map((v) => v.version)).toEqual([3, 2, 1]);
     expect(list[0]!.note).toBe(changeSummary(base, saved));
     expect(versions.getState().list[0]).toMatchObject({ n: 3, note: list[0]!.note, hash: list[0]!.hash });
     expect((await other.getProject('q1')).draftChanged).toBe(false);
+    // A draft that made no version says so, with the current number.
+    editor().getState().startDraft();
+    update();
+    await P.flushRegistry();
+    expect(versions.getState().list[0]!.n).toBe(3);
+    expect(toast()).toBe('No changes: still v3.');
   });
 
   it('opens an earlier version as a draft: that doc is saved as the draft', async () => {

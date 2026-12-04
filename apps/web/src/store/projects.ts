@@ -24,6 +24,7 @@ import type { Route } from './route';
 import { fromDoc, registryClient, RegistryError, type RegistryClient } from '../registry/client';
 import { importLegacy, type ImportReport, type KeyStore } from '../registry/legacy';
 import { KEYS, readText, writeText } from '../storage';
+import { versionWord } from '../ui/stateWords';
 
 export interface ProjectMeta {
   id: string;
@@ -217,6 +218,8 @@ async function publish(doc: WorkflowFile, note: string): Promise<void> {
   const v = await client.publish(p.id, p.revision, note.slice(0, 2000));
   p.revision += 1;
   versions.getState().set([{ id: `${p.id}@v${v.version}`, n: v.version, at: Date.parse(v.publishedAt), note: v.note, hash: v.hash, doc }, ...versions.getState().list]);
+  // The number is the Registry's (another tab may have saved meanwhile): said only now that it is known.
+  editor().getState().toast(`Saved ${versionWord(v.version)}`);
   // The project's name follows its harness name.
   const name = doc.harness.name.trim();
   if (name && name !== p.name) {

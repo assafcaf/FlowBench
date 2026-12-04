@@ -31,40 +31,64 @@ export interface Choice {
 const MARK = /^(?:\*\*)?(?:\(([A-Za-z]|\d{1,2})(?:[,;]\s*([^)]*))?\)|([A-Za-z]|\d{1,2})(?:\s+\(([^)]*)\))?(?:\*\*)?\s*(?:[).:]|\s?[-–—]\s))(?:\*\*)?\s*:?\s*/;
 const SUGGESTS = /\b(?:my suggestion|suggested|recommended|recommend|default|preferred)\b/i;
 
+const ITEM = /^\s*(?:[-*+]|\d{1,2}[.)])\s+/;
+
+/** A list in the text: its items (wrapped lines joined) and the lines it spans, [start, end). */
+interface ListBlock {
+  start: number;
+  end: number;
+  items: string[];
+}
+
+/** Every list in the text, in order; a blank line between two items keeps them in one list. */
+function listsOf(lines: string[]): ListBlock[] {
+  const out: ListBlock[] = [];
+  let cur: ListBlock | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!;
+    if (ITEM.test(l)) {
+      if (!cur) out.push((cur = { start: i, end: i + 1, items: [] }));
+      cur.items.push(l.replace(ITEM, ''));
+      cur.end = i + 1;
+    } else if (cur && /^\s{2,}\S/.test(l)) {
+      cur.items[cur.items.length - 1] += ` ${l.trim()}`;
+      cur.end = i + 1;
+    } else if (cur && !l.trim() && ITEM.test(lines.slice(i + 1).find((x) => x.trim()) ?? '')) continue;
+    else cur = undefined;
+  }
+  return out;
+}
+
 /**
- * The choices a question offers, read from its words: the last list in the message, when its items
- * are marked (A/B/C, 1/2/3) or there are two to six of them right after a line that asks. The
+ * The choices a question offers, read from the words the agent wrote it in (the run page passes
+ * its question file, ADR-0016, never its reply). A text can hold more than one list (the choices,
+ * and the topics or steps it mentions around them), so each list is weighed by its shape: one whose
+ * items are all marked (A/B/C, "(1)", "**B**:") wins over one that is not, then one right under a
+ * line that asks ("…?") over one under a line that introduces ("…:"), over one under neither;
+ * among equals the last. A list that is not
+ * marked counts only right under a line that asks with no words after it. Two to six items. The
  * person can always write their own answer instead. Undefined when the words offer no list.
  */
 export function choicesOf(text: string): { lead: string; choices: Choice[] } | undefined {
   const lines = cleanText(text)
     .split(/\r?\n/)
     .map((l) => l.replace(/^\s*>\s?/, ''));
-  // the last run of list items (bullets or numbers), allowing wrapped lines inside an item
-  let end = -1;
-  for (let i = lines.length - 1; i >= 0; i--) if (/^\s*(?:[-*+]|\d{1,2}[.)])\s+/.test(lines[i]!)) { end = i; break; }
-  if (end < 0) return undefined;
-  let start = end;
-  for (let i = end - 1; i >= 0; i--) {
-    const l = lines[i]!;
-    if (/^\s*(?:[-*+]|\d{1,2}[.)])\s+/.test(l)) start = i;
-    else if (/^\s{2,}\S/.test(l)) continue;
-    else break;
+  let best: { block: ListBlock; score: number } | undefined;
+  for (const block of listsOf(lines)) {
+    if (block.items.length < 2 || block.items.length > 6) continue;
+    const marked = block.items.every((it) => MARK.test(it));
+    const above = lines.slice(0, block.start).filter((l) => l.trim()).at(-1) ?? '';
+    // a line that asks ("…?") weighs more than one that only introduces ("…:")
+    const asks = /\?\s*$/.test(above) ? 1 : /:\s*$/.test(above) ? 0.5 : 0;
+    const after = lines.slice(block.end).some((l) => l.trim());
+    if (!marked && !(asks && !after)) continue;
+    const score = (marked ? 2 : 0) + asks;
+    if (!best || score >= best.score) best = { block, score };
   }
-  const items: string[] = [];
-  for (let i = start; i < lines.length; i++) {
-    const l = lines[i]!;
-    if (/^\s*(?:[-*+]|\d{1,2}[.)])\s+/.test(l)) items.push(l.replace(/^\s*(?:[-*+]|\d{1,2}[.)])\s+/, ''));
-    else if (/^\s{2,}\S/.test(l) && items.length) items[items.length - 1] += ` ${l.trim()}`;
-    else if (!l.trim()) continue;
-    else return undefined; // words after the list: it is not the answer list
-  }
-  if (items.length < 2 || items.length > 6) return undefined;
-  const before = lines.slice(0, start).join('\n').trim();
-  const marked = items.every((it) => MARK.test(it));
-  const asks = /\?\s*$|:\s*$/.test(before.split(/\r?\n/).filter(Boolean).at(-1) ?? '');
-  if (!marked && !asks) return undefined;
-  const choices = items.map((raw, i): Choice => {
+  if (!best) return undefined;
+  const { block } = best;
+  const lead = [...lines.slice(0, block.start), ...lines.slice(block.end)].join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  const choices = block.items.map((raw, i): Choice => {
     const m = raw.match(MARK);
     const mark = m ? (m[1] ?? m[3])! : String(i + 1);
     const note = m?.[2] ?? m?.[4] ?? '';
@@ -76,7 +100,7 @@ export function choicesOf(text: string): { lead: string; choices: Choice[] } | u
     const detail = cut > 0 && cut < 80 ? words.slice(cut).replace(/^\s*[-–—:.]\s*/, '').trim() : undefined;
     return { reply: m ? `${mark}: ${words}` : words, label: label.charAt(0).toUpperCase() + label.slice(1), ...(detail ? { detail } : {}), ...(suggested ? { suggested: true } : {}) };
   });
-  return { lead: before, choices };
+  return { lead, choices };
 }
 
 /** The kinds of act a tool call is, from the protocol's kind or, in older transcripts, the tool's name. */

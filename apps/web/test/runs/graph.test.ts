@@ -176,6 +176,34 @@ describe('a stopped run', () => {
   });
 });
 
+describe('an abandoned run', () => {
+  it('the step it waited on reads "Abandoned during this step" with the time it ran, never "Needs you · waiting"', () => {
+    // a halted step (its halt answered by Abandon) and a gate still marked waiting in an older record
+    const steps = [row('ship.start', 'done', { startedAt: T(0), endedAt: T(0) }), row('ship.spec', 'blocked', { waiting: true, startedAt: T(1), endedAt: T(5) }), row('ship.approve-spec', 'start', { waiting: true, startedAt: T(6) })];
+    const run = settle({ state: 'abandoned' as const, steps, lanes: [], endedAt: T(20) });
+    for (const r of run.steps.slice(1)) {
+      expect(r.waiting).toBeUndefined();
+      expect(r.abandoned).toBe(true);
+    }
+    expect(run.steps[1]!.endedAt).toBe(T(5));
+    expect(run.steps[2]!.endedAt).toBe(T(20));
+    const m = blockStates(doc, 'ship', { steps: run.steps, items: [] });
+    expect(m.get('spec')!.state).toBe('abandoned');
+    expect(m.get('approve-spec')!.state).toBe('abandoned');
+    expect(BLOCK_STATE.abandoned.word).toBe('Abandoned during this step');
+    expect(blockTime(m.get('spec')!, Date.parse(T(50)))).toBe('ran 4 min');
+    expect(summaryParts(ship, m, run).map((p) => p.state)).not.toContain('needs-you');
+  });
+  it('a failed run waits on nobody either; a stopped one can go on, so its wait stays', () => {
+    const waiting = [row('ship.spec', 'blocked', { waiting: true, startedAt: T(1), endedAt: T(5) })];
+    const failed = settle({ state: 'failed' as const, steps: waiting, lanes: [] });
+    expect(failed.steps[0]).toMatchObject({ status: 'blocked' });
+    expect(failed.steps[0]!.waiting).toBeUndefined();
+    expect(failed.steps[0]!.abandoned).toBeUndefined();
+    expect(settle({ state: 'stopped' as const, steps: waiting, lanes: [] }).steps[0]!.waiting).toBe(true);
+  });
+});
+
 describe('askTime: a step whose agent asked you something waits on you', () => {
   const now = Date.parse('2026-12-01T08:00:00Z');
   const q = { id: 'q', rid: 'r', kind: 'question' as const, lane: 'a-1', since: '2026-12-01T07:53:00Z', answers: [], show: [] };

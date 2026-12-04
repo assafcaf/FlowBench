@@ -89,7 +89,10 @@ variant, but without time, which is what makes a matrix read as a list (the anti
   over its copies and folds the earlier ones under it.
 - **Merges.** The engine merges each copy's work into the run's branch one at a time. The run view
   records them per copy (`CopyRow.merges`: asked for, done, ok) and the timeline draws them in one
-  lane of their own under the copies, so the serial phase reads as serial.
+  lane of their own under the copies, so the serial phase reads as serial. A merge counts for the
+  copy whose worktree made the branch, whether the copy asks for it or a step outside it lands
+  several copies' branches at once (in order; a conflict stops the rest). A later round reuses
+  copy ids, so a copy shows only the agents that started while it ran (`inRound`).
 
 ## Each copy keeps its own files (kit 2026-11-30, fb.sh v8)
 

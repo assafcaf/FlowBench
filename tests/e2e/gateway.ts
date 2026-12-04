@@ -25,6 +25,8 @@ export interface EngineRun {
   log: EngineEvent[];
   /** The files its turns wrote (path → order written). */
   files: ReadonlyMap<string, number>;
+  /** What its question files hold (served for any questions/ file), when a test needs their words. */
+  question?: string;
   /** Waits until the workers have answered every effect they do not hold. */
   settle(): Promise<void>;
 }
@@ -36,7 +38,7 @@ const TASKS = ['- T1: Add the theme tokens', '- T2: Wire the theme toggle', '- T
  * written, every check and script passing, Implement's list three tasks) unless `worker` says
  * otherwise. Its clock starts `minutesAgo` before now and moves a second each time it is read.
  */
-export async function engineRun(o: { runId: string; project: string; version?: number; minutesAgo: number; inputs?: Record<string, string>; worker?: Worker; restartOf?: string }): Promise<EngineRun> {
+export async function engineRun(o: { runId: string; project: string; version?: number; minutesAgo: number; inputs?: Record<string, string>; worker?: Worker; restartOf?: string; question?: string }): Promise<EngineRun> {
   const plan = checkRunPlan(JSON.parse(readFileSync(PAD_PLAN, 'utf8')), 'ship');
   if (!plan.ok) throw new Error(`${PAD_PLAN}: ${plan.error.message}`);
   let t = Date.now() - o.minutesAgo * 60_000;
@@ -123,7 +125,7 @@ export async function engineRun(o: { runId: string; project: string; version?: n
     if (errors.length) throw new Error(`the engine reported: ${errors.map(String).join('; ')}`);
   };
   await settle();
-  return { runId: o.runId, project: o.project, version: o.version ?? 1, createdAt: log[0]?.at ?? new Date().toISOString(), run, log, files, settle };
+  return { runId: o.runId, project: o.project, version: o.version ?? 1, createdAt: log[0]?.at ?? new Date().toISOString(), run, log, files, settle, ...(o.question !== undefined ? { question: o.question } : {}) };
 }
 
 /** The open item of a kind in a run's log (its id), for a test to answer. */
@@ -190,7 +192,7 @@ export async function gatewayRuns(ctx: any, st: GatewayState): Promise<void> {
       const shown = r.log.flatMap((e) => (e.type === 'AskedPerson' ? e.show : []));
       const own = [...r.files.keys(), ...shown].map((p) => p.replace(/^\.work\/runs\/[^/]+\//, ''));
       const at = new Date().toISOString();
-      if (own.includes(want)) return json({ kind: 'file', path: want, size: 12, mtime: at, text: `# ${want}\n` });
+      if (own.includes(want)) return json({ kind: 'file', path: want, size: 12, mtime: at, text: r.question !== undefined && /(^|\/)questions\//.test(want) ? r.question : `# ${want}\n` });
       const under = own.filter((p) => want === '' || p.startsWith(`${want}/`));
       if (under.length) return json({ kind: 'folder', path: want, entries: under.map((p) => ({ path: p, kind: 'file', size: 12, mtime: at })) });
       return refuse('not_found', `The run has no file ${want}.`, 404);

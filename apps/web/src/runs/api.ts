@@ -16,6 +16,7 @@ export type { Tokens, RunState, StepStatus, CopyRow, CopyPass, CopySet, AnswerOp
 /** A step row as the page holds it: the server's, plus what the page works out itself. */
 export type StepRow = WireStepRow & {
   stopped?: true; // set on the client (graph.ts settle): it was under way when the run stopped; endedAt = when
+  abandoned?: true; // set on the client (graph.ts settle): the run was given up while this step was under way or waiting
 };
 /** A run as the page holds it: its steps carry what the page works out (graph.ts settle). */
 export type RunView = Omit<WireRunView, 'steps'> & { steps: StepRow[] };

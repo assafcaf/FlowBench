@@ -91,7 +91,7 @@ export function phasesOf(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick<Ru
 const phaseName = (steps: ProgressStep[]): string => (steps.find((s) => s.step.kind === 'agent') ?? steps[0]!).step.name;
 
 /** The order states win in for a phase or a check mark: what needs you first, then trouble, then work. */
-const RANK: BlockState[] = ['needs-you', 'failed', 'rejected', 'blocked', 'stopped', 'running'];
+const RANK: BlockState[] = ['needs-you', 'abandoned', 'failed', 'rejected', 'blocked', 'stopped', 'running'];
 
 /** A phase's state: needs you / failed / … / running if any step is; done when every step is done or skipped; else not started. */
 export function phaseState(p: Phase, states: Map<Slug, BlockRun>): BlockState {

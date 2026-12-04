@@ -125,7 +125,7 @@ function StepLine({ wf, ps, states, run, depth, open, onToggle, pulse }: { wf: W
   // An agent of it asked you something: the step needs you (its glyph says so too).
   const sw = asksYou(asks) && b.state === 'running' ? BLOCK_STATE['needs-you'] : w;
   const hasMore = b.state !== 'idle' && b.rows.length > 0 && (step.kind === 'workflow' || lanes.length > 0 || items.length > 0 || !!own?.gate?.comment || outputsOf([own, ...items].filter((r): r is RowWithOutputs => !!r)).some((o) => o.state !== 'made'));
-  const second = marks.length || retry || own?.gate || made.length || items.length > 1 || tally || b.state === 'stopped';
+  const second = marks.length || retry || own?.gate || made.length || items.length > 1 || tally || b.state === 'stopped' || b.state === 'abandoned';
   return (
     <li className={`x-st is-${b.state}${open ? ' is-open' : ''}`} data-key={key}>
       <button type="button" className="x-row" aria-expanded={hasMore ? open : undefined} disabled={!hasMore} onClick={onToggle}>
@@ -161,7 +161,7 @@ function StepLine({ wf, ps, states, run, depth, open, onToggle, pulse }: { wf: W
             </span>
           ) : null}
           {own?.gate ? <span className="x-dec">{pastOf(own.gate.decision)}</span> : null}
-          {b.state === 'stopped' ? <span className="x-stop">{w.word}</span> : null}
+          {b.state === 'stopped' || b.state === 'abandoned' ? <span className="x-stop">{w.word}</span> : null}
           {/* Open, its files are listed below with the rest: each file once. */}
           {(open && hasMore ? [] : made).map((o) =>
             o.state === 'made' ? (

@@ -1,9 +1,9 @@
 /**
  * One "needs you" item, answered in place (design §4.2): gate, halt, question or permission.
  * Open: who asks and what, the evidence, one button per answer with its consequence inside it,
- * and how long it has waited. A question that offers a list of answers in its own words (present.ts
- * reads it, the agent is never asked for a shape) shows them as numbered buttons, with "Something
- * else…" for your own words. A note is folded behind "Add a note" until an answer needs one. Answered: one line with
+ * and how long it has waited. A question whose question file (ADR-0016) offers a list of answers in
+ * its own words (present.ts reads it, the agent is never asked for a shape) shows them as numbered
+ * buttons, with "Something else…" for your own words. A note is folded behind "Add a note" until an answer needs one. Answered: one line with
  * the outcome and no buttons (n8n "show outcome and remove buttons"). The pure part is needsModel.ts.
  */
 import { sendsOnEnter } from './keys';
@@ -65,6 +65,24 @@ function Evidence({ rid, show, onFile }: { rid: string; show: NeedsItem['show'];
   );
 }
 
+/** An open question's file as the agent wrote it (its first evidence, the file the engine asked on); undefined until read, or when it can't be. */
+function useQuestionFile(item: NeedsItem, open: boolean): string | undefined {
+  const path = open && item.kind === 'question' ? item.show[0]?.path : undefined;
+  const [text, setText] = useState<{ path: string; text: string }>();
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    readRunFile(item.rid, path).then(
+      (read) => live && !read.dir && setText({ path, text: read.text }),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [item.rid, path]);
+  return path && text?.path === path ? text.text : undefined;
+}
+
 export function NeedsCard({
   item,
   onFile,
@@ -86,7 +104,10 @@ export function NeedsCard({
   const [comment, setComment] = useState('');
   const { busy, err, setErr, run } = useServerAction();
   const field = useRef<HTMLTextAreaElement>(null);
-  const offer = v.open && item.kind === 'question' ? choicesOf(item.question) : undefined;
+  const asked = useQuestionFile(item, v.open);
+  // The answers it offers come from its question file (ADR-0016), never from its reply: a reply can
+  // hold other lists (topics, next steps), and a chip from one of those would send an unrelated answer.
+  const offer = asked !== undefined ? choicesOf(asked) : undefined;
   // The note (or your own reply) is folded until you ask for it, or an answer needs it.
   const [writing, setWriting] = useState(false);
   const [focusNote, setFocusNote] = useState(false);

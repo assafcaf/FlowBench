@@ -37,6 +37,22 @@ describe('RV27 a run given up is abandoned', () => {
     expect(v.items[0]?.answered).toMatchObject({ answer: 'abandon', label: 'Abandon', comment: 'Not needed any more', by: 'you' });
     expect(run(d, 'bo').items[0]?.answered?.by).toBe('elsewhere');
   });
+
+  it('RV27: once given up, no step waits on the person any more (a gate asking, a halted step)', async () => {
+    const asking = await drive(reviewPlan);
+    expect(row(run(asking), 'main.ok').waiting).toBe(true);
+    await asking.run.abandon({ why: 'Not needed any more', by: 'ana' });
+    expect(run(asking).steps.filter((s) => s.waiting)).toEqual([]);
+
+    const halted = await drive(reviewPlan);
+    await halted.run.answer({ item: open(run(halted), 'gate').id, answer: 'stop' });
+    await halted.settle();
+    const before = run(halted);
+    expect(row(before, 'main.ok')).toMatchObject({ status: 'blocked', waiting: true });
+    await halted.run.abandon({ why: 'Wrong plan' });
+    expect(row(run(halted), 'main.ok')).toMatchObject({ status: 'blocked' });
+    expect(row(run(halted), 'main.ok').waiting).toBeUndefined();
+  });
 });
 
 describe('RV28 an item join: first no longer needs is cancelled', () => {

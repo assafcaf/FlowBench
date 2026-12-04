@@ -59,6 +59,10 @@ describe('a copy as it sees the run', () => {
     expect(copyState(c, run)).toBe('running');
     expect(copyState(c, { ...run, state: 'stopped' })).toBe('stopped');
     expect(copyState(c, { ...run, items: [{ id: 'x', rid: 'r', kind: 'halt', key: 'build.2.implement', question: '?', answers: [], show: [], since: '' }] } as unknown as RunView)).toBe('needs-you');
+    // a run given up waits on nobody: a copy it left halted or under way was abandoned there
+    const halted = { ...c, steps: c.steps.map((r, i) => (i === 0 ? { ...r, status: 'blocked' as const, waiting: true as const } : r)) };
+    expect(copyState(halted, { ...run, state: 'abandoned' })).toBe('abandoned');
+    expect(copyState(halted, { ...run, state: 'failed' })).not.toBe('needs-you');
   });
   it('a set that has no pass yet (it just started) shows an empty one', () => {
     expect(lastPass({ ...set, passes: [] })).toEqual({ n: 1, copies: [] });

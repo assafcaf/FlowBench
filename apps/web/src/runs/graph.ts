@@ -15,7 +15,7 @@ import { lanesOf } from './activity';
 import type { StateWord } from './words';
 import { BLOCK_STATE, between } from './words';
 
-export type BlockState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skipped' | 'stopped';
+export type BlockState = 'idle' | 'running' | 'needs-you' | 'done' | 'failed' | 'rejected' | 'blocked' | 'skipped' | 'stopped' | 'abandoned';
 export interface BlockRun {
   state: BlockState;
   rows: StepRow[];
@@ -37,18 +37,29 @@ function lastSign(run: Pick<RunView, 'steps' | 'lanes'> & { endedAt?: string }):
 }
 
 /**
- * A run that no longer works (stopped, failed, abandoned) leaves steps that fb.sh still calls
+ * A run that no longer works (stopped, failed, abandoned) leaves steps that the engine still calls
  * started. They read "Stopped during this step" with the time they ran, not "Running" with a
- * timer that keeps counting. A step with an open wait still needs you. Pure; the same run back
- * when it is running or waits on you.
+ * timer that keeps counting. A stopped run can go on, so a step with an open wait there still
+ * needs you; a run that ended (failed, abandoned) waits on nobody, so its waits are dropped too
+ * (records folded before the view dropped them itself). In an abandoned run every step it left
+ * unfinished (under way, waiting or halted) reads "Abandoned during this step". Pure; the same
+ * run back when it is running or waits on you.
  */
 export function settle<T extends Pick<RunView, 'state' | 'steps' | 'lanes'> & { endedAt?: string }>(run: T): T {
   if (run.state === 'running' || run.state === 'needs-you' || run.state === 'done') return run;
-  if (!run.steps.some((r) => r.status === 'start' && !r.waiting)) return run;
+  const ended = run.state === 'failed' || run.state === 'abandoned';
+  const abandoned = run.state === 'abandoned';
+  const left = (r: StepRow): boolean => (r.status === 'start' && (ended || !r.waiting)) || (abandoned && r.status === 'blocked');
+  if (!run.steps.some((r) => left(r) || (ended && r.waiting))) return run;
   const at = lastSign(run);
+  const unwait = ({ waiting: _waiting, ...r }: StepRow): StepRow => r;
   return {
     ...run,
-    steps: run.steps.map((r) => (r.status === 'start' && !r.waiting ? { ...r, stopped: true as const, ...(at && r.startedAt && Date.parse(at) >= Date.parse(r.startedAt) ? { endedAt: at } : {}) } : r)),
+    steps: run.steps.map((r) => {
+      if (!left(r)) return ended && r.waiting ? unwait(r) : r;
+      const end = r.endedAt ?? (at && r.startedAt && Date.parse(at) >= Date.parse(r.startedAt) ? at : undefined);
+      return { ...(ended ? unwait(r) : r), stopped: true as const, ...(abandoned ? { abandoned: true as const } : {}), ...(end ? { endedAt: end } : {}) };
+    }),
   };
 }
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -108,6 +119,8 @@ export function blockStates(doc: WorkflowFile, workflowId: Slug, run: Pick<RunVi
     const state: BlockState =
       open.some((i) => i.key && (i.key === own || inside(i.key))) || rows.some((r) => r.waiting)
         ? 'needs-you'
+        : rows.some((r) => r.abandoned)
+          ? 'abandoned'
         : has('failed')
           ? 'failed'
           : has('rejected')
@@ -161,9 +174,9 @@ export function defaultPick(wf: Workflow, states: Map<Slug, BlockRun>, run: Pick
   const order = inStageOrder(wf, states, run);
   const by = (st: BlockState) => order.find((s) => states.get(s.id)?.state === st)?.id;
   const finished = order
-    .filter((s) => s.kind !== 'trigger' && ['done', 'failed', 'rejected', 'blocked', 'stopped'].includes(states.get(s.id)?.state ?? ''))
+    .filter((s) => s.kind !== 'trigger' && ['done', 'failed', 'rejected', 'blocked', 'stopped', 'abandoned'].includes(states.get(s.id)?.state ?? ''))
     .sort((a, b) => endOf(states.get(b.id)!) - endOf(states.get(a.id)!));
-  return by('needs-you') ?? by('running') ?? by('stopped') ?? finished[0]?.id ?? order.find((s) => states.get(s.id)?.state === 'done')?.id;
+  return by('needs-you') ?? by('running') ?? by('abandoned') ?? by('stopped') ?? finished[0]?.id ?? order.find((s) => states.get(s.id)?.state === 'done')?.id;
 }
 
 /** The step list's row keys → the block of the run's workflow that holds them. */
@@ -198,6 +211,7 @@ export function summaryParts(wf: Workflow, states: Map<Slug, BlockRun>, run: Pic
     ...named('rejected', 'rejected'),
     ...named('blocked', 'blocked'),
     ...named('stopped', 'stopped during the step'),
+    ...named('abandoned', 'abandoned during the step'),
     ...counted('skipped', 'skipped'),
     ...counted('idle', 'not started'),
   ];
@@ -222,7 +236,7 @@ export function blockTime(b: BlockRun, now: number): string {
   const from = new Date(Math.min(...starts)).toISOString();
   if (b.state === 'needs-you') return `waiting ${between(b.rows.find((r) => r.waiting)?.startedAt ?? from, undefined, now)}`;
   if (b.state === 'running') return `running ${between(from, undefined, now)}`;
-  if (b.state === 'stopped') {
+  if (b.state === 'stopped' || b.state === 'abandoned') {
     const ends = b.rows.filter((r) => r.endedAt).map((r) => Date.parse(r.endedAt!));
     return ends.length ? `ran ${between(from, Math.max(...ends), now)}` : '';
   }

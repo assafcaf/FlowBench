@@ -918,7 +918,9 @@ export class RunFold {
     const opened = !st && p.kind === 'trigger' && this.core.scopes.has(parseInst(inst).scope) ? this.scopes.get(parseInst(inst).scope)?.at : undefined;
     if (opened !== undefined) return { key, name: p.name, kind: kind ?? p.kind, depth, status: 'done', startedAt: opened, endedAt: opened };
     const status = statusOf(st, this.failedScript(inst));
-    const waiting = st?.status === 'waiting-person' || st?.status === 'halted';
+    // a run that ended (abandoned, failed, done) or faulted waits on nobody, whatever its steps' marks say
+    const over = this.core.ended !== undefined || this.core.faulted !== undefined;
+    const waiting = !over && (st?.status === 'waiting-person' || st?.status === 'halted');
     const rec = this.insts.get(inst);
     const tries = this.tries.get(inst);
     const outs = outputPaths(outputs, { run: this.core.runId, ...(n !== undefined ? { item: n } : {}), ...(copy !== undefined ? { copy } : {}) });

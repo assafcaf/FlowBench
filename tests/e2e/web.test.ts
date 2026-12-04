@@ -678,14 +678,16 @@ describe.skipIf(!pw || !HAS_GRAPH)('The run as a workspace', () => {
       await p.waitForFunction((b: string | null) => document.querySelector('.fb-runcanvas .x-zoom')?.textContent !== b, before);
       // (a test script's live tally, "236 of 412", is not in the engine's events yet)
 
-      // a question that offers answers: numbered buttons, a suggested one, and your own words
+      // a question that offers answers: numbered buttons, a suggested one, and your own words. The
+      // answers come from its question file; the reply's other list (what comes next) offers none.
       const q1 = await engineRun({
         runId: 'q1-feature',
         project: project(),
         minutesAgo: 5,
+        question: 'Settings has no switch row yet. How should the toggle look?\n\n- **A (my suggestion)**: a switch row like Notifications - one tap, fits the page\n- **B**: a select with Light, Dark and System\n- **C**: leave it to the system setting',
         worker: (i) =>
           i.kind === 'turn' && i.inst === 'ship:spec'
-            ? { kind: 'turn', stopReason: 'end_turn', last: 'Settings has no switch row yet. How should the toggle look?\n\n- **A (my suggestion)**: a switch row like Notifications - one tap, fits the page\n- **B**: a select with Light, Dark and System\n- **C**: leave it to the system setting', session: 's-q', hashes: Object.fromEntries(i.outputs.map((o) => [o, o.includes('/questions/') ? 'q1' : null])), tokens: { input: 1, output: 1 } }
+            ? { kind: 'turn', stopReason: 'end_turn', last: 'I wrote my question in the question file. After it the spec covers:\n\n- **1 (suggested)**: the toggle\n- **2**: the saved choice', session: 's-q', hashes: Object.fromEntries(i.outputs.map((o) => [o, o.includes('/questions/') ? 'q1' : null])), tokens: { input: 1, output: 1 } }
             : undefined,
       });
       gw.runs.push(q1);

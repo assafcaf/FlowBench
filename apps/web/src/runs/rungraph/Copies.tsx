@@ -81,7 +81,7 @@ function CopyLine({ wf, set, c, state, run, depth, open, onToggle }: { wf: Workf
   const w = BLOCK_STATE[state];
   const at = copyAt(c);
   const strip = stripRows(c);
-  const time = stepTime({ key: c.id, name: c.label, kind: 'copy', depth: 0, ...(c.status ? { status: c.status } : {}), ...(c.startedAt ? { startedAt: c.startedAt } : {}), ...(c.endedAt ? { endedAt: c.endedAt } : {}), ...(state === 'stopped' ? { stopped: true as const } : {}) }, now);
+  const time = stepTime({ key: c.id, name: c.label, kind: 'copy', depth: 0, ...(c.status ? { status: c.status } : {}), ...(c.startedAt ? { startedAt: c.startedAt } : {}), ...(c.endedAt ? { endedAt: c.endedAt } : {}), ...(state === 'stopped' || state === 'abandoned' ? { stopped: true as const } : {}) }, now);
   const where = state === 'done' ? '' : at ? at.name : '';
   const runner = runnerOf(run.lanes, set, c.id);
   const inner = useMemo(() => (open ? copyRun(run, set, c) : undefined), [open, run, set, c]);
@@ -134,7 +134,7 @@ function ByStep({ wf, pass, run }: { wf: Workflow; pass: CopyPass; run: RunView 
             <span className="x-marks">
               {started.length
                 ? started.map(({ c, r }) => {
-                    const sw = r!.status === 'start' && run.state !== 'running' && run.state !== 'needs-you' ? BLOCK_STATE.stopped : stepWord(r!);
+                    const sw = run.state === 'abandoned' && (r!.status === 'start' || r!.status === 'blocked') ? BLOCK_STATE.abandoned : r!.status === 'start' && run.state !== 'running' && run.state !== 'needs-you' ? BLOCK_STATE.stopped : stepWord(r!);
                     return (
                       <span key={c.id} className={`x-mark is-${sw.tone}`} title={`${c.label}${c.title ? ` ${c.title}` : ''}: ${sw.word}`}>
                         <Icon name={sw.icon} size={14} />

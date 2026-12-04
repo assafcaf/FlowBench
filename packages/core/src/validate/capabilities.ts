@@ -1,5 +1,5 @@
 /**
- * F27: an agent can do what it is told (ADR-0041). For every agent step, the text its agent reads
+ * F27: an agent can do what it is told (ADR-0042). For every agent step, the text its agent reads
  * (its system text, the rules that reach it, its skills and the step's, the step's task and
  * done-when) is read for what it demands, and each demand is held against the tools the agent
  * has. A demand the agent cannot meet is an error: it would only show up mid-run, as an agent that

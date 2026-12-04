@@ -220,7 +220,7 @@ describe('compile', () => {
     expect(validate(f).some((d) => d.rule === 'S0' && /decision name/.test(d.message))).toBe(true);
   });
 
-  it('writes a settings fragment with the agents\' permissions and nothing the platform grants itself (ADR-0041)', () => {
+  it('writes a settings fragment with the agents\' permissions and nothing the platform grants itself (ADR-0042)', () => {
     const { tree, manifest } = run();
     const s = JSON.parse(file(tree.files, 'payload/settings.json').content) as { permissions: Record<string, string[]>; worktree: unknown };
     const allow = must(s.permissions['allow'], 's.permissions[\'allow\']');

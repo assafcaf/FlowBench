@@ -1,9 +1,9 @@
-# ADR-0041: Platform plumbing never touches the user's definitions
+# ADR-0042: Platform plumbing never touches the user's definitions
 
 - **Status:** Accepted
 - **Date:** 2026-12-04
 - **Decided by:** assaf (2026-12-04: "we need to understand what is the separation between the platform plumbing and the user's desire and make sure they NEVER crash"; "we must deterministically verify this … and make a compilation error"), worked out by the coordinator on his standing delegation.
-- **Builds on:** ADR-0035 (the run kit), ADR-0038 (prompts pass as written), ADR-0040 (settings filled in by the engine).
+- **Builds on:** ADR-0035 (the run kit), ADR-0038 (prompts pass as written), ADR-0041 (settings filled in by the engine).
 
 ## Context
 
@@ -24,7 +24,7 @@ The same mistake ran both ways. The platform's plumbing leaked into the user's t
 
 | Need | Owner | How |
 |---|---|---|
-| Repository settings (target params) | engine | `{param:name}` stays where the author wrote `{{name}}`. The worker fills the value into the agent's own files before the turn, and those files are kept out of the run's commits (ADR-0040). |
+| Repository settings (target params) | engine | `{param:name}` stays where the author wrote `{{name}}`. The worker fills the value into the agent's own files before the turn, and those files are kept out of the run's commits (ADR-0041). |
 | Run files (`.work/runs/<run>/…`) | engine | A link in the run checkout and in every worktree, plus the run's files folder as a read directory (ADR-0035, ADR-0038). The agent uses the path its step names, with its own Read and Write. It needs no fb.sh and no Bash. |
 | Proving a rule (a check script) | engine | The rule's `check` field. The engine runs it after the turn and sends its output back. The agent is never told to run it. |
 | Output validators | engine | Run after the turn (`brief.checks`). |

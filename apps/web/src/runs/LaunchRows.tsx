@@ -15,10 +15,11 @@ export function Said({ text }: { text: string }): ReactNode {
 export type SaveAction = 'commit' | 'stash';
 
 /** `onSave`: the check's uncommitted files get one-press fixes (commit, set aside); `saving` is the one under way. */
-export function StageRow({ s, onSave, saving }: { s: LaunchStep; onSave?: (action: SaveAction, paths: string[]) => void; saving?: SaveAction }) {
+export function StageRow({ s, onSave, saving, onReplace, replacing }: { s: LaunchStep; onSave?: (action: SaveAction, paths: string[]) => void; saving?: SaveAction; onReplace?: (paths: string[]) => void; replacing?: boolean }) {
   const show = STATE_SHOW[s.state];
   const files = onSave && s.dirty?.length ? s.dirty : undefined;
   const one = files?.length === 1;
+  const swap = onReplace && s.state === 'failed' && s.replace?.length ? s.replace : undefined;
   return (
     <li className={`x-stage is-${s.state}`} aria-label={`${STAGE_WORD[s.stage]}: ${show.word}. ${s.text}`}>
       <Icon name={show.icon} size={16} className={`x-g${s.state === 'running' ? ' is-pulse' : ''}`} />
@@ -43,6 +44,13 @@ export function StageRow({ s, onSave, saving }: { s: LaunchStep; onSave?: (actio
                 </a>
               </>
             ) : null}
+          </span>
+        ) : null}
+        {swap ? (
+          <span className="x-sfix">
+            <Button size="md" disabled={!!replacing} title={`Write the workflow's ${swap.join(', ')} over yours; yours stay in git history`} onClick={() => onReplace!(swap)}>
+              {replacing ? 'Looking again…' : swap.length === 1 ? "Use the workflow's version" : "Use the workflow's versions"}
+            </Button>
           </span>
         ) : null}
         {files ? (

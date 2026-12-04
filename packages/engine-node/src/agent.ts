@@ -56,7 +56,7 @@ export async function runTurn(ws: Workspace, runner: TurnRunner, e: Extract<Effe
   // a session goes on only when the effect names one and words to tell it (the engine's rule, W12)
   const goOn = !e.fresh && e.session !== undefined && e.say !== undefined ? { session: e.session, say: e.say } : undefined;
   const text = goOn === undefined ? brief : goOn.say;
-  // the harness files the agent reads get the run's settings where the workflow named them (ADR-0040)
+  // the harness files the agent reads get the run's settings where the workflow named them (ADR-0041)
   if (e.fill !== undefined && e.fill.files.length > 0) await ws.fill(cwd, e.fill.files, e.fill.params, ctx.signal);
   const end = await runner({
     runId: ws.place.runId,

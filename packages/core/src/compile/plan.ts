@@ -87,7 +87,7 @@ export interface PlanAgent extends PlanBase {
   sends?: Array<{ to: Slug; file: string }>;
   /** Kinds of outside tool it needs (needs/index.ts): the engine gives it the servers of the plugin the repo picked. */
   needs?: Need[];
-  /** Harness files its agent reads that name a repository setting as `{param:<name>}` (its definition, rules, skills; dressed paths, every target): the engine fills them in where the agent works before each turn (ADR-0040). */
+  /** Harness files its agent reads that name a repository setting as `{param:<name>}` (its definition, rules, skills; dressed paths, every target): the engine fills them in where the agent works before each turn (ADR-0041). */
   fills?: string[];
 }
 

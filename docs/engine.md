@@ -146,7 +146,7 @@ tokens to an agent's calls, for any ACP harness. What reaches an agent:
   item of a fanned-out step (`Item <n>: <line>`), repository values filled in. A repository
   setting its definition names (agent system text, rules, skills) is `{param:<name>}` in that file,
   and the worker puts the run's value there before the turn, kept out of the run's commits
-  (`fills`, ADR-0040); nothing is added to the brief, and no file tells an agent to run `fb.sh`. A loop's feedback
+  (`fills`, ADR-0041); nothing is added to the brief, and no file tells an agent to run `fb.sh`. A loop's feedback
   (a reviewer's words, a check's report) and a Retry note follow it as written.
 - **The person's words, as typed**: an answer, a message while it works, a Retry note.
 - **A failed output check's own output**, as is, at most twice (`CHECK_TRIES`).

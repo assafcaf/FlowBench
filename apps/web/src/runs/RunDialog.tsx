@@ -71,7 +71,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create } = useFolders({ project, harness: { name: doc.harness.name, ...(hash ? { hash } : {}) }, ...(folder ? { folder } : {}) });
-  const { plan, planning, phase, note, setNote, look, start, steps } = useLaunchPlan({
+  const { plan, planning, phase, note, setNote, look, start, steps, replaceFiles } = useLaunchPlan({
     project,
     workflow,
     version,
@@ -308,7 +308,12 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
           ) : (
             <ol className="x-stages">
               {steps.map((s) => (
-                <StageRow key={s.stage} s={s} {...(s.stage === 'check' && phase === 'plan' ? { onSave: (a: SaveAction, ps: string[]) => void save(a, ps), ...(saving ? { saving } : {}) } : {})} />
+                <StageRow
+                  key={s.stage}
+                  s={s}
+                  {...(s.stage === 'check' && phase === 'plan' ? { onSave: (a: SaveAction, ps: string[]) => void save(a, ps), ...(saving ? { saving } : {}) } : {})}
+                  {...(s.stage === 'dress' && phase === 'plan' ? { onReplace: (ps: string[]) => void replaceFiles(ps), replacing: planning } : {})}
+                />
               ))}
             </ol>
           )}

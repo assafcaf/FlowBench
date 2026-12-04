@@ -770,6 +770,10 @@ export interface TargetSnapshot {
 export interface DressOptions {
   dryRun?: boolean;
   force?: boolean;
+  /** Managed files whose conflict is settled by writing the harness's version over yours (no
+   *  `.flowbench-new`, no backup: a committed file of yours stays in git history). Only conflicts
+   *  of managed files are settled this way; other paths are ignored. */
+  replace?: readonly string[];
   allowDirty?: boolean;
   noGit?: boolean;
   /** Target-scope param values (`--set k=v`), used only when config.env is created. */

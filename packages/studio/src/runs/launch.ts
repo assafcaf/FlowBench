@@ -30,6 +30,9 @@ const SHOWN = 3;
 const WRITES = new Set<DressAction>(['create', 'update', 'merge', 'delete', 'backup']);
 const PROJECT = /^[A-Za-z0-9_.-]{1,64}$/;
 const SLUG = /^[A-Za-z0-9_.-]{1,80}$/;
+/** A path inside the repository as git names it: relative, forward slashes, one line. */
+const REL_PATH = /^(?!\/)[^\0\r\n\\]{1,500}$/;
+const MAX_REPLACE = 500;
 
 /** `POST /runs/launch/plan` body. A launch from a workflow file (the MCP `start_run`) has no
  *  project and no saved version: its run then shows in every project, like a run started in a
@@ -44,6 +47,9 @@ export interface LaunchBody {
   continues?: string;
   /** Step keys kept although they changed (the person's choice on the plan). */
   force?: string[];
+  /** Files of the repo that conflict with the harness's and that the person chose to replace with
+   *  the harness's version (the dress stage's `replace`). Yours stay in git history. */
+  replace?: string[];
 }
 
 /** The commit message, as `commitCommand` in apps/web/src/export/commands.ts words it. */
@@ -60,9 +66,10 @@ export function launchBody(b: Record<string, unknown>): LaunchBody {
   if (version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 1)) throw new RunError(400, 'Send the saved version number.');
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new RunError(400, 'Send the saved version (doc).');
   if (typeof folder !== 'string' || !folder) throw new RunError(400, 'Pick a repository.');
-  const { continues, force } = b;
+  const { continues, force, replace } = b;
   if (continues !== undefined && (typeof continues !== 'string' || !continues)) throw new RunError(400, 'Send the run to continue.');
   if (force !== undefined && (!Array.isArray(force) || force.some((k) => typeof k !== 'string' || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(k)))) throw new RunError(400, 'Send the steps to keep as step keys.');
+  if (replace !== undefined && (!Array.isArray(replace) || replace.length > MAX_REPLACE || replace.some((p) => typeof p !== 'string' || !REL_PATH.test(p) || p.split('/').includes('..')))) throw new RunError(400, 'Send the files to replace as paths in the repository.');
   return {
     ...(project !== undefined ? { project } : {}),
     workflow,
@@ -71,6 +78,7 @@ export function launchBody(b: Record<string, unknown>): LaunchBody {
     folder,
     ...(continues ? { continues } : {}),
     ...(force?.length ? { force: [...new Set(force as string[])].sort() } : {}),
+    ...(replace?.length ? { replace: [...new Set(replace as string[])].sort() } : {}),
   };
 }
 
@@ -249,12 +257,13 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     plan.dress = same ? 'same' : lock && lock.harness.name === name ? 'update' : 'new';
     const owned = ownedBy(lock);
     const set = Object.fromEntries((doc.params ?? []).filter((p) => p.scope === 'target' && p.value !== undefined && p.value !== '').map((p) => [p.name, String(p.value)]));
+    const replace = body.replace ?? [];
     // Uncommitted files the harness does not own and the dress does not write stay out of the dress
     // commit, and the run's worktree starts from the last commit, so they never reach the run: they
     // do not block it. The rest (harness files, files the dress writes) still do.
     const written = (): Set<string> => {
       try {
-        return new Set(planDress(tree, snap, { set, allowDirty: true }).steps.filter((s) => WRITES.has(s.action)).map((s) => s.path));
+        return new Set(planDress(tree, snap, { set, replace, allowDirty: true }).steps.filter((s) => WRITES.has(s.action)).map((s) => s.path));
       } catch {
         return new Set(g.dirty);
       }
@@ -283,22 +292,32 @@ export function createLauncher(runs: RunManager, o: { now?: () => number; start?
     if (at('check').state === 'failed') return finish(g);
 
     /* 3 · Dress */
-    const dp = planDress(tree, snap, { set });
+    const dp = planDress(tree, snap, { set, replace });
     out.dress = dp;
     out.noop = same && planIsNoop(dp, snap, tree) && !hasLegacyBase(dir);
     if (dp.summary.conflict > 0) {
-      fail('dress', `${plural(dp.summary.conflict, 'file')} conflict with yours`, 'Resolve them on Dress, then Run again.', { link: 'dress', output: dp.steps.filter((s) => s.action === 'conflict').map((s) => `${s.path}: ${s.reason}`).join('\n') });
+      const conflicts = dp.steps.filter((s) => s.action === 'conflict');
+      // a managed file of yours in the harness's place can be replaced with the harness's version
+      // here, from the dialog (it works wherever the dialog does, a container too); a merge file
+      // that is not valid JSON must be fixed by hand
+      const replaceable = conflicts.filter((s) => s.policy === 'managed').map((s) => s.path);
+      const all = replaceable.length === conflicts.length;
+      fail('dress', `${plural(conflicts.length, 'file')} ${conflicts.length === 1 ? 'conflicts' : 'conflict'} with yours`, all ? `The workflow brings its own ${listed(replaceable)}. Replace yours with the workflow's version (yours ${replaceable.length === 1 ? 'stays' : 'stay'} in git history), then Run again.` : 'Fix them in the repository, then Run again.', {
+        output: conflicts.map((s) => `${s.path}: ${s.reason}`).join('\n'),
+        ...(replaceable.length ? { replace: replaceable } : {}),
+      });
       return finish(g, dp);
     }
     if (dp.blockers.length) {
       fail('dress', dp.blockers[0]!, 'Fix it on Dress, then Run again.', { link: 'dress', output: dp.blockers.join('\n') });
       return finish(g, dp);
     }
+    const replaced = dp.steps.filter((s) => s.action === 'update' && replace.includes(s.path)).map((s) => s.path);
     if (!out.noop) {
       plan.files = dp.steps.filter((s) => WRITES.has(s.action)).map((s) => ({ path: s.path, action: s.action === 'backup' ? 'update' : (s.action as 'create' | 'update' | 'merge' | 'delete') }));
       const b = baseCopies(tree, snap, dp);
       out.candidates = [...plan.files.map((f) => f.path), ...Object.keys(b.write).map(basePath), ...b.remove.map(basePath), ...(lockChanged(dp, snap) ? [LOCK_PATH] : [])];
-      Object.assign(at('dress'), { state: 'todo', text: `Writes ${plural(plan.files.length, 'file')}` });
+      Object.assign(at('dress'), { state: 'todo', text: `Writes ${plural(plan.files.length, 'file')}`, ...(replaced.length ? { note: `Replaces your ${listed(replaced)} with the workflow's version; yours ${replaced.length === 1 ? 'stays' : 'stay'} in git history.` } : {}) });
     } else Object.assign(at('dress'), { state: 'skip', text: 'Already dressed with this harness · skipped' });
     if (recover) out.candidates.push(...held);
 

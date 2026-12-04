@@ -385,7 +385,7 @@ describe('an agent step halts, naming why', () => {
     const turn = d.seen.find((i) => i.kind === 'turn');
     expect(turn?.kind === 'turn' ? turn.prompt : '').toBe('Use PROJ .');
   });
-  it('gives the worker the files its agent reads that name settings, with the plain values, and its prompt unchanged (ADR-0040)', async () => {
+  it('gives the worker the files its agent reads that name settings, with the plain values, and its prompt unchanged (ADR-0041)', async () => {
     const d = await drive(planOf([agent('a', { fills: ['.claude/agents/a.md'], brief: { ...noOutputs, text: 'Do a.', params: [{ name: 'jira' }, { name: 'extra', optional: true }] } })], [['a']]), undefined, { jira: 'PROJ' });
     const turn = d.seen.find((i) => i.kind === 'turn');
     expect(turn).toMatchObject({ prompt: 'Do a.', fill: { files: ['.claude/agents/a.md'], params: { jira: 'PROJ', extra: '' } } });

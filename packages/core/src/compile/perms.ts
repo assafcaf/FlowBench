@@ -20,7 +20,7 @@ export function permissionsOf(m: Model): Perms {
   const push = (list: Perms['allow'], rule: string, o: Perms['allow'][number]['o']) => {
     if (!list.some((x) => x.rule === rule)) list.push({ rule, o });
   };
-  // The platform grants nothing (ADR-0041): the engine runs scripts, checks, commits and merges
+  // The platform grants nothing (ADR-0042): the engine runs scripts, checks, commits and merges
   // itself, so no agent needs fb.sh or git for the platform's sake. Its one rule of its own keeps
   // agents off the harness files the engine runs, which no workflow asks an agent to edit.
   for (const r of HARNESS_DENY) push(p.deny, r, O.compiler('permissions'));

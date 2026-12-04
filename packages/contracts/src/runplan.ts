@@ -81,7 +81,7 @@ const Agent = z.strictObject({
    */
   sends: z.array(z.strictObject({ to: id, file: z.string().min(1) })).optional(),
   /**
-   * Harness files its agent reads that name a repository setting as `{param:<name>}` (ADR-0040):
+   * Harness files its agent reads that name a repository setting as `{param:<name>}` (ADR-0041):
    * before each turn the worker fills them in where the agent works, from the values its brief
    * declares, and keeps them out of the run's commits. A path the checkout does not hold is skipped.
    */

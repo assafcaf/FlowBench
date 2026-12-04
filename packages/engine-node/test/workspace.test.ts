@@ -179,7 +179,7 @@ describe('the workspace', () => {
     await expect(ws.perform({ kind: 'integrate', inst: 'main:w', branches: ['main'] })).rejects.toThrow(/is not on a branch/);
   });
 
-  it('fills settings into the files an agent reads, where the workflow named them, and no commit takes them (ADR-0040)', async () => {
+  it('fills settings into the files an agent reads, where the workflow named them, and no commit takes them (ADR-0041)', async () => {
     const p = repo();
     const ws = new Workspace(p);
     mkdirSync(join(p.dir, '.claude', 'agents'), { recursive: true });

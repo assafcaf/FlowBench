@@ -301,7 +301,7 @@ export class Model {
 
   /** Text an agent reads from a harness file (its system text, a rule, a skill): compile params
    *  baked in, a target param left as `{param:<name>}` exactly where the workflow named it. The
-   *  engine fills it in where the agent works before its turn (ADR-0040); nothing else is added. */
+   *  engine fills it in where the agent works before its turn (ADR-0041); nothing else is added. */
   defText(text: string): { text: string; params: Param[] } {
     const used: Param[] = [];
     const out = this.sub(text).replace(/\{\{\s*([A-Za-z][A-Za-z0-9_-]*)\s*\}\}/g, (whole, name: string) => {

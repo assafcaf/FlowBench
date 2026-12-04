@@ -231,7 +231,7 @@ export class Workspace {
   }
 
   /**
-   * Put a run's repository settings into the harness files an agent reads (ADR-0040), in `cwd`
+   * Put a run's repository settings into the harness files an agent reads (ADR-0041), in `cwd`
    * (the run checkout or a worktree): each `{param:<name>}` the values name becomes its value,
    * exactly where the workflow wrote it, and nothing else changes. A file that is not there is
    * skipped. The filled files are marked skip-worktree, so no commit of the run takes them: the

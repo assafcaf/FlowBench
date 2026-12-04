@@ -112,7 +112,7 @@ file from wherever the step works. Through `bash .flowbench/bin/fb.sh` it may as
 `default-branch`, `path <run> <relpath>` (where a run file is) and `put <run> <relpath>` (write
 stdin there). `.work/runs/<run>/run.env` holds the run's `run`, `repo`, `branch` and `base`. The
 engine runs everything else (steps, gates, loops, commits): `fb.sh` refuses those calls.
-An agent never runs `fb.sh` (error F26, ADR-0041): it reads and writes run files by the paths its
+An agent never runs `fb.sh` (error F26, ADR-0042): it reads and writes run files by the paths its
 step names, the engine runs a rule's `check` and the validators after its turn, and a setting
 reaches it as `{{name}}` filled in. Write a rule as intent only ("never commit to the default
 branch") and put its proof in `check`. An agent must be able to do what it is told (error F27):

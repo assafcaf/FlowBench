@@ -58,6 +58,9 @@ export const backoff = (n: number): Promise<void> => new Promise<void>((r) => se
 
 const FINISHED = new Set(['done', 'failed', 'abandoned']);
 
+/** The run's log holds events after `seq` (the list's summary names its last); unknown: assume so. */
+const behind = (m: MyRun, seq: number): boolean => m.engine === null || m.engine.seq > seq;
+
 export class RunsSource {
   private readonly held = new Map<string, Held>();
   private viewer: Promise<string | undefined> | undefined;
@@ -140,8 +143,9 @@ export class RunsSource {
             if (h.old.page) out.push(h.old.page.run);
             return;
           }
-          // a finished run's summary does not change: read it once
-          if (h.fold.seq === 0 || !FINISHED.has(h.fold.summary().state)) await this.catchUp(h);
+          // only a run whose log grew past what the fold holds is read again (the list names each
+          // run's last event); a finished run's summary does not change: read it once
+          if (h.fold.seq === 0 || (!FINISHED.has(h.fold.summary().state) && behind(m, h.fold.seq))) await this.catchUp(h);
           out.push(h.fold.summary());
         }),
     );

@@ -72,8 +72,15 @@ any workflow:
   engine, for what a local server needs that the image does not have: its script or build, a config
   file. It is never built into an image or committed.
 - `FLOWBENCH_TOOLS_ENV` (default `./docker/tools.env`, optional): `KEY=value` lines the engine
-  container gets in its environment, so a server started there inherits them (a tracker's site,
-  user and token). Keep it out of git; it never enters an image.
+  container gets in its environment (a tracker's site, user and token). Keep it out of git; it never
+  enters an image. Name a token in a server's `headers` or `env` as `${NAME}` and the engine fills
+  it when a turn starts, so the definition holds no secret:
+  `FLOWBENCH_ENGINE_SERVERS='{"github":{"type":"http","url":"https://api.githubcopilot.com/mcp/","headers":{"Authorization":"Bearer ${GITHUB_PERSONAL_ACCESS_TOKEN}"}}}'`
+  in `.env` (single quotes, so compose leaves `${…}` for the engine) with
+  `GITHUB_PERSONAL_ACCESS_TOKEN=…` in this file. A variable named that way, and every
+  `FLOWBENCH_*` variable, is kept out of the agents' environment, and the engine (started as root,
+  then node: `FLOWBENCH_ENGINE_USER`) keeps its own environment from them too (ADR-0040). A variable
+  no server names is still inherited, and so readable by agents.
 
 A server a dressed repository names in its own `.mcp.json` runs the same way, in the engine
 container: point its command at `/tools/…` or at a program the image has (`node`, `npx`, `python3`,

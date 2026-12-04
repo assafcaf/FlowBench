@@ -4,7 +4,9 @@
  * program, arguments, environment and session `_meta`; `{agent}`, `{cwd}` and `{roleFile}` in any
  * of its strings are filled for each turn. A tool server (`ServerDef`) is an MCP server by name;
  * `{param:<name>}` in its environment or headers is filled, for one call only, from the secrets the
- * turn names (ADR-0023), never written anywhere.
+ * turn names (ADR-0023), never written anywhere; `${NAME}` there is filled from the engine's own
+ * environment (ADR-0040), and that variable is then kept out of every agent's environment, as is
+ * every `FLOWBENCH_*` variable (`agentEnv`).
  */
 import { z } from 'zod';
 
@@ -71,6 +73,43 @@ export function fillJson(j: Json, v: TurnVars): Json {
 }
 
 const PARAM = /\{param:([A-Za-z0-9_.-]+)\}/g;
+
+const ENV_REF = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+/** The engine's own variables: its configuration (the tool servers' definitions among them). */
+export const ENGINE_ENV_PREFIX = 'FLOWBENCH_';
+
+/**
+ * Fill `${NAME}` from the engine's environment `env` (a tool server's token, kept in the engine's
+ * environment and out of its definition). A name with no value, or an empty one, is an error
+ * naming the variable and the server, never a value.
+ */
+export function fillEnv(s: string, env: Readonly<Record<string, string | undefined>>, server: string): string {
+  return s.replace(ENV_REF, (_m, name: string) => {
+    const v = env[name];
+    if (v === undefined || v === '') throw new Error(`The tool server "${server}" needs the variable ${name}, and the engine's environment has none. Set it where the engine starts (in Docker: FLOWBENCH_TOOLS_ENV).`);
+    return v;
+  });
+}
+
+/** Every variable a server's headers or environment name as `${NAME}`. */
+export function envRefsOf(defs: ServerDefs): Set<string> {
+  const out = new Set<string>();
+  for (const d of Object.values(defs)) for (const v of Object.values(d.type === 'http' ? d.headers : d.env)) for (const m of v.matchAll(ENV_REF)) out.add(m[1] as string);
+  return out;
+}
+
+/**
+ * The environment an agent inherits from the engine's: everything but the engine's own variables
+ * (`FLOWBENCH_*`, which hold its configuration, the tool servers' definitions among them) and the
+ * variables the tool servers name as `${NAME}` (their tokens): an agent reaches a tool through its
+ * server, never through the server's credentials.
+ */
+export function agentEnv(machine: Readonly<Record<string, string | undefined>>, defs: ServerDefs): Record<string, string> {
+  const secret = envRefsOf(defs);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(machine)) if (v !== undefined && !k.toUpperCase().startsWith(ENGINE_ENV_PREFIX) && !secret.has(k)) out[k] = v;
+  return out;
+}
 
 /**
  * Fill `{param:<name>}` from `values`; a placeholder whose name has no value is left as it is when

@@ -39,7 +39,7 @@ export function createFolders(o: Pick<RunManagerOptions, 'readDirs' | 'repos' | 
     const fromEnv = o.readDirs.map((x) => realPath(x));
     const gits = await Promise.all(
       ordered.map(async (path) => {
-        const g = await gitInfoAsync(path);
+        const g = await gitInfoAsync(path, 'normal');
         return { g, base: isRunBranch(g.branch) ? ((await defaultBranchAsync(path)) ?? 'main') : undefined };
       }),
     );

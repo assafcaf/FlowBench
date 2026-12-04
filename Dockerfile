@@ -69,9 +69,13 @@ CMD ["node", "--import", "tsx", "packages/stack/src/gateway-main.ts"]
 FROM tools AS engine
 COPY --from=app --chown=node:node /app /app
 RUN mkdir -p /data/engine /data/keys && chown -R node:node /data && chmod 700 /data/keys
-USER node
+# starts as root and becomes node before it opens anything (ADR-0040): the change of user makes
+# the process undumpable, so its environment (tool server tokens) is not readable by the agents
+# and scripts it starts, which run as node
+USER root
 ENV PATH=/app/node_modules/.bin:$PATH \
     HOME=/home/node \
+    FLOWBENCH_ENGINE_USER=node \
     FLOWBENCH_ENGINE_HOST=0.0.0.0 \
     FLOWBENCH_ENGINE_PORT=7431 \
     FLOWBENCH_ENGINE_DATA_DIR=/data/engine

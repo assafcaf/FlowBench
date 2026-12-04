@@ -42,7 +42,7 @@ describe('an agent turn', () => {
     expect(r).toEqual({ kind: 'turn', stopReason: 'end_turn', last: 'Done.', session: 's1', tokens: { input: 1, output: 2 }, hashes: { 'out.md': hashOf(join(p.dir, 'out.md')) } });
   });
 
-  it('fills the settings into the files the agent reads before its session starts, and sends the prompt as is (ADR-0040)', async () => {
+  it('fills the settings into the files the agent reads before its session starts, and sends the prompt as is (ADR-0041)', async () => {
     const p = repo();
     const ws = new Workspace(p);
     writeFileSync(join(p.dir, 'role.md'), 'For {param:jira}.\n');

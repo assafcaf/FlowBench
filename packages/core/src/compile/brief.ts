@@ -9,7 +9,7 @@
  * value that differs per repository; `{line}` is the one item of a step run per item. The engine
  * fills all of them in (the run plan contract lists where each may stand). A repository value the
  * step's agent, rules or skills name stays where the workflow wrote it, in those files: the brief
- * only declares it, and the engine fills the files in (ADR-0040).
+ * only declares it, and the engine fills the files in (ADR-0041).
  */
 import type { AgentStep, Param, Slug } from '@flowbench/schema';
 import { decap, endDot, oneLine } from '../text/prose.js';
@@ -114,7 +114,7 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
   if (skills.length) parts.push(`Skills: ${skills.map((k) => code(`${m.ns}${k.name}`)).join(', ')}`);
 
   // the settings the files its agent reads name (agent, rules, skills): declared, so a missing one
-  // halts the step before its turn; their values go into those files, never into this text (ADR-0040)
+  // halts the step before its turn; their values go into those files, never into this text (ADR-0041)
   for (const p of definitionParams(m, s).params) params.set(p.name, { name: p.name, ...(p.optional ? { optional: true } : {}) });
 
   return { text: parts.filter(Boolean).join('\n\n'), outputs, checks, params: [...params.values()], ...(question ? { question } : {}) };
@@ -124,7 +124,7 @@ export function briefOf(m: Model, info: WfInfo, s: AgentStep): PlanBrief {
  * The harness files a step's agent reads that name a repository setting (`{param:<name>}`, see
  * `Model.defText`), as dressed paths for every target, and the settings they name: its agent's
  * definition, the rules on its agent, the skills of its agent and of the step. The engine fills
- * them in where the agent works before each turn (ADR-0040). A file a target does not emit is
+ * them in where the agent works before each turn (ADR-0041). A file a target does not emit is
  * simply not there.
  */
 export function definitionParams(m: Model, s: AgentStep): { files: string[]; params: Param[] } {

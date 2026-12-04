@@ -3,6 +3,7 @@
  * is checked out, its HEAD, what is uncommitted; and the one commit a launch makes.
  */
 import { execFile, spawnSync } from 'node:child_process';
+import { GIT_READ } from '@flowbench/kit/node';
 
 export interface GitResult {
   code: number;
@@ -25,11 +26,10 @@ export interface GitInfo {
   dirty: string[];
 }
 
-/** The two git calls `gitInfo` makes: where the folder is in its repo, then its status with the branch. */
-const INFO_ARGS = [
-  ['rev-parse', '--is-inside-work-tree', '--show-prefix'],
-  ['status', '--porcelain=v2', '--branch', '-z', '--untracked-files=all'],
-];
+/** The two git calls `gitInfo` makes: where the folder is in its repo, then its status with the
+ *  branch, read only (`GIT_READ`: fast on a checkout whose index another OS wrote). */
+const WHERE_ARGS = ['rev-parse', '--is-inside-work-tree', '--show-prefix'];
+export const statusArgs = (untracked: 'all' | 'normal'): string[] => [...GIT_READ, 'status', '--porcelain=v2', '--branch', '-z', `--untracked-files=${untracked}`];
 
 /** The folder's git facts from those two calls' output (status v2: `# branch.*` headers, then entries). */
 function infoOf(where: GitResult, status: GitResult): GitInfo {
@@ -60,9 +60,9 @@ function infoOf(where: GitResult, status: GitResult): GitInfo {
 }
 
 export function gitInfo(dir: string): GitInfo {
-  const where = git(dir, INFO_ARGS[0]!);
+  const where = git(dir, WHERE_ARGS);
   if (where.stdout.split('\n')[0]?.trim() !== 'true') return { repo: false, dirty: [] };
-  return infoOf(where, git(dir, INFO_ARGS[1]!));
+  return infoOf(where, git(dir, statusArgs('all')));
 }
 
 /** `git` without blocking the server: for lists of folders that each ask git. */
@@ -75,11 +75,15 @@ export function gitAsync(cwd: string, args: string[]): Promise<GitResult> {
   });
 }
 
-/** `gitInfo` without blocking the server. */
-export async function gitInfoAsync(dir: string): Promise<GitInfo> {
-  const where = await gitAsync(dir, INFO_ARGS[0]!);
+/**
+ * `gitInfo` without blocking the server, for a list of folders. `untracked: 'normal'` names an
+ * untracked folder once instead of walking every file in it: enough to say whether the checkout
+ * has changes, and much less to read on a slow mount. `dirty` then counts entries, not files.
+ */
+export async function gitInfoAsync(dir: string, untracked: 'all' | 'normal' = 'all'): Promise<GitInfo> {
+  const where = await gitAsync(dir, WHERE_ARGS);
   if (where.stdout.split('\n')[0]?.trim() !== 'true') return { repo: false, dirty: [] };
-  return infoOf(where, await gitAsync(dir, INFO_ARGS[1]!));
+  return infoOf(where, await gitAsync(dir, statusArgs(untracked)));
 }
 
 /** `defaultBranch` without blocking the server. */

@@ -144,7 +144,7 @@ export const EffectInput = z.discriminatedUnion('kind', [
     bindings: z.array(Binding).optional(),
     /** Secret params the prompt names as `{param:<name>}`, left for the worker to fill from the secret store. */
     secrets: z.array(z.strictObject({ param: nonEmpty, secret: nonEmpty })).optional(),
-    /** Harness files that name repository settings as `{param:<name>}`, and the plain values to put there, where the agent works, before the turn (ADR-0040). */
+    /** Harness files that name repository settings as `{param:<name>}`, and the plain values to put there, where the agent works, before the turn (ADR-0041). */
     fill: z.strictObject({ files: z.array(nonEmpty), params: z.record(nonEmpty, str) }).optional(),
     outputs: z.array(nonEmpty),
     cwd: nonEmpty.optional(),

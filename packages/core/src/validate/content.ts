@@ -191,7 +191,7 @@ const PLUMBING = /(^|[^A-Za-z0-9_.-])(?:\.flowbench\/bin\/|fb\.sh\b|SCRIPT OK\b)
 
 /**
  * F26: text an agent reads (its system text, its rules and skills, a step's task and done-when)
- * names none of the platform's plumbing (ADR-0041). The engine runs a rule's check after the
+ * names none of the platform's plumbing (ADR-0042). The engine runs a rule's check after the
  * turn, fills repository settings in and gives run files by their paths; an agent told to do
  * that itself goes looking for a tool, or stops. Plumbing in a user's text is an error, never
  * the user's intent.

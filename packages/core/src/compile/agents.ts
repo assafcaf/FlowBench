@@ -68,7 +68,7 @@ export function emitRole(m: Model, a: AgentDef): FileEntry {
 }
 
 function roleBody(m: Model, a: AgentDef, w: LineWriter): void {
-  // a repository setting stays `{param:<name>}` where the workflow named it; the engine fills it in (ADR-0040)
+  // a repository setting stays `{param:<name>}` where the workflow named it; the engine fills it in (ADR-0041)
   w.add(m.defText(a.system).text.trim(), ENTITY(a, 'system'));
 
   const rules = m.rulesForAgent(a.name);

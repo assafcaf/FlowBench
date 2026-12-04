@@ -403,12 +403,51 @@ describe('POST /runs/launch', { timeout: 60_000 }, () => { // git + dress + bash
     sh(d, 'commit', '-q', '-am', 'mine');
     const before = sh(d, 'rev-parse', 'HEAD');
     const c = await launcher.plan(body(d, withSystem('Theirs: write a limerick.'), 5));
-    expect(stage(c, 'dress')).toMatchObject({ state: 'failed', text: expect.stringMatching(/conflicts? with yours/), link: 'dress' });
+    expect(stage(c, 'dress')).toMatchObject({ state: 'failed', text: '1 file conflicts with yours', replace: [agentFile], fix: expect.stringContaining('stays in git history') });
+    expect(stage(c, 'dress').link).toBeUndefined();
     expect(c.ok).toBe(false);
     const r = await launcher.launch({ token: c.token, inputs: { request: 'x' } });
     expect(r).toMatchObject({ ok: false });
     expect(sh(d, 'rev-parse', 'HEAD')).toBe(before);
     expect(sh(d, 'status', '--porcelain', '--', '.', ':!.work')).toBe('');
+  });
+
+  it('a file of the repo own where the workflow writes one: replacing it from the dialog dresses, commits and runs', async () => {
+    // a repo with its own agent of the same name (any workflow, any agent): learn the path from a dress elsewhere
+    const probe = repo();
+    const first = setup([probe]);
+    const pp = await first.launcher.plan(body(probe));
+    expect(await first.launcher.launch({ token: pp.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
+    const agentFile = sh(probe, 'ls-files', '.claude/agents').trim().split('\n')[0]!;
+    const d = repo();
+    mkdirSync(join(d, agentFile, '..'), { recursive: true });
+    writeFileSync(join(d, agentFile), '---\nname: mine\n---\nMy own agent.\n');
+    sh(d, 'add', '-A');
+    sh(d, 'commit', '-q', '-m', 'my own agent');
+    const mine = sh(d, 'rev-parse', 'HEAD').trim();
+    const { launcher, started } = setup([d]);
+    const c = await launcher.plan(body(d));
+    expect(stage(c, 'dress')).toMatchObject({ state: 'failed', replace: [agentFile] });
+    // planning again with the person's choice: the dress writes the workflow's version over it, nothing beside it
+    const p = await launcher.plan({ ...body(d), replace: [agentFile] });
+    expect(p.ok).toBe(true);
+    expect(stage(p, 'dress')).toMatchObject({ state: 'todo', note: expect.stringContaining(`Replaces your ${agentFile}`) });
+    expect(p.files).toContainEqual({ path: agentFile, action: 'update' });
+    expect(p.files.some((f) => f.path.endsWith('.flowbench-new'))).toBe(false);
+    expect(p.token).not.toBe(c.token);
+    expect(await launcher.launch({ token: p.token, inputs: { request: 'x' } })).toMatchObject({ ok: true });
+    expect(started.length).toBe(1);
+    expect(readFileSync(join(d, agentFile), 'utf8')).toBe(readFileSync(join(probe, agentFile), 'utf8'));
+    // yours is in git history, the dress commit holds the replacement, and nothing is left behind
+    expect(sh(d, 'show', `${mine}:${agentFile}`)).toContain('My own agent.');
+    expect(sh(d, 'log', '-1', '--name-only', '--format=')).toContain(agentFile);
+    expect(sh(d, 'status', '--porcelain', '--untracked-files=all', '--', '.', ':!.work')).toBe('');
+  });
+
+  it('refuses a replace list that is not paths in the repository', async () => {
+    const d = repo();
+    const { launcher } = setup([d]);
+    for (const replace of ['x', [1], ['/etc/passwd'], ['a/../../b'], ['a\nb']]) await expect(launcher.plan({ ...body(d), replace })).rejects.toMatchObject({ status: 400 });
   });
 
   it('a failed commit stops at Commit; the next plan offers to commit what was written', async () => {

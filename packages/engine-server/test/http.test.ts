@@ -26,6 +26,10 @@ describe('the engine over HTTP', () => {
       expect(list.body).toEqual({ runs: [{ runId: 'run1', status: 'ended', seq: evs.length, workflow: 'main', project: 'p1', startedAt: evs[0]?.at }] });
       // a page after the end is empty, and its last is where the client already is
       expect((await e.get(`/v1/runs/run1/events?after=${String(evs.length)}`)).body).toEqual({ runId: 'run1', events: [], last: evs.length });
+      // a page shorter than the log names the log's last seq (1.4), so a reader knows to read on
+      const first = (await e.get('/v1/runs/run1/events?limit=2')).body as { events: EngineEvent[]; last: number };
+      expect(first.events.map((x) => x.seq)).toEqual([1, 2]);
+      expect(first.last).toBe(evs.length);
     } finally {
       await e.close();
     }

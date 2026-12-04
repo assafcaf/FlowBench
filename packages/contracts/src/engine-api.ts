@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { Actor, type ErrorCode } from './envelope.js';
 import { EngineCommands } from './engine.js';
 
-export const ENGINE_API_CONTRACT = 'engine-api/1.3';
+export const ENGINE_API_CONTRACT = 'engine-api/1.4';
 export const ENGINE_API_SERVICE = 'engine-api';
 
 /** The header every request names its contract in, and the one that carries the service token. */
@@ -114,7 +114,11 @@ export type EngineAgent = z.infer<typeof EngineAgent>;
 export const EventPageQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit });
 export type EventPageQuery = z.infer<typeof EventPageQuery>;
 
-/** One event of a run as it travels: the stored line, whole. Proven by the reader with `checkEvent`. */
+/**
+ * A page of a run's events: each the stored line, whole, proven by the reader with `checkEvent`.
+ * `last` is the seq of the log's last event (1.4; before, the page's own last), so a reader reads on
+ * while its seq is below it.
+ */
 export const EventPage = z.strictObject({ runId: RunId, events: z.array(z.unknown()).max(ENGINE_API_LIMITS.page), last: z.number().int().nonnegative() });
 export type EventPage = z.infer<typeof EventPage>;
 

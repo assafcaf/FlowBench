@@ -193,7 +193,7 @@ export const ImportPart = z.strictObject({
   from: z.number().int().positive(),
   events: z.array(ImportedEventBody).min(1).max(1 + IMPORT_LIMITS.lines / IMPORT_LIMITS.chunk),
   last: z.boolean(),
-});
+}).meta({ direction: 'command' });
 export type ImportPart = z.infer<typeof ImportPart>;
 
 /** What a part answers: the run and the seq of the last event the engine holds for it. */

@@ -77,12 +77,14 @@ export function AddInFolder({
           {adder.kind === 'clone' ? (
             <label className="x-newname">
               <span className="x-l">Clone a repository</span>
-              <input className="fb-input" autoFocus value={adder.url} placeholder="https://github.com/owner/repo.git" spellCheck={false} aria-invalid={!!adder.error} disabled={busy} onChange={(e) => setAdder({ ...adder, url: e.target.value, error: undefined })} />
+              <input className="fb-input" autoFocus value={adder.url} spellCheck={false} aria-invalid={!!adder.error} disabled={busy} onChange={(e) => setAdder({ ...adder, url: e.target.value, error: undefined })} />
+              <span className="fb-hint">e.g. https://github.com/owner/repo.git</span>
             </label>
           ) : null}
           <label className="x-newname">
             <span className="x-l">{adder.kind === 'clone' ? 'Folder name' : 'New repository'}</span>
-            <input className="fb-input" autoFocus={adder.kind === 'new'} value={adder.name} placeholder={adder.kind === 'clone' ? 'From the address' : 'Name'} spellCheck={false} aria-invalid={!!adder.error} disabled={busy} onChange={(e) => setAdder({ ...adder, name: e.target.value, error: undefined })} />
+            <input className="fb-input" autoFocus={adder.kind === 'new'} value={adder.name} spellCheck={false} aria-invalid={!!adder.error} disabled={busy} onChange={(e) => setAdder({ ...adder, name: e.target.value, error: undefined })} />
+            {adder.kind === 'clone' ? <span className="fb-hint">Empty: the name in the address.</span> : null}
           </label>
           <div className="x-where">
             <Icon name="folder" size={14} />

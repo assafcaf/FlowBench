@@ -9,8 +9,8 @@
 # service runs from its sources under `tsx watch` (the images run built JavaScript), which restarts
 # it when a file it imported changes; the web app's server is Vite's, which hot-reloads the page and
 # loads its own server-side code (the Gateway door, the Run dialog, the agent panel) again after any
-# package source changes (ADR-0055). A change to package.json or package-lock.json
-# rebuilds the images (new dependencies). node_modules is never synced: each image keeps its own,
+# package source changes (ADR-0055). A change to package.json, package-lock.json, the Dockerfile or
+# docker/ (entrypoint, build) rebuilds the images. node_modules is never synced: each image keeps its own,
 # installed for Linux.
 
 x-dev-watch: &dev-watch
@@ -32,6 +32,13 @@ x-dev-watch: &dev-watch
     path: ./package.json
   - action: rebuild
     path: ./package-lock.json
+  # what the images are built from beyond the sources: a change rebuilds them, never runs stale (ADR-0055)
+  - action: rebuild
+    path: ./Dockerfile
+  - action: rebuild
+    path: ./docker/entrypoint.sh
+  - action: rebuild
+    path: ./docker/build.mjs
 
 services:
   engine:

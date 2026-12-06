@@ -148,7 +148,7 @@ export function RunGraph({ run, now, onFile }: { run: RunWithVersion; now: numbe
   // the versions kept here are the open project's: another project's vN is another workflow
   const kept = run.version !== undefined && run.project && run.project === projectScope() ? versionOf(versions, run.version) : undefined;
   // named as the run's plan named its blocks (ADR-0052), never by today's naming
-  const doc = kept ? asRun(kept.doc, run.steps) : undefined;
+  const doc = kept ? asRun(kept.doc, run) : undefined;
   const wf = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const states = useMemo(() => (doc && wf ? blockStates(doc, wf.id, run) : undefined), [doc, wf, run]);
   const phases = useMemo(() => (wf && states ? phasesOf(wf, states, run) : []), [wf, states, run]);

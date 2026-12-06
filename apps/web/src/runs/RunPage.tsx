@@ -251,7 +251,7 @@ export function RunPage({ rid, item, review }: { rid: string; item?: string; rev
   const pinnedRaw = ownVersion(run)?.doc ?? pinnedDoc;
   // every block named as the run's plan named it when it was compiled (ADR-0052), so the
   // workspace reads `name` and an old run keeps its names
-  const doc = pinnedRaw ? asRun(pinnedRaw, run.steps) : undefined;
+  const doc = pinnedRaw ? asRun(pinnedRaw, run) : undefined;
   const root = doc ? workflowOf(doc, run.workflowId ?? doc.root) : undefined;
   const open = run.items.filter((i) => !i.answered && !i.expired);
   const last = !open.length ? run.items[0] : undefined;

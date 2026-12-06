@@ -52,16 +52,16 @@ export const GATEWAY_LIMITS = {
 } as const;
 
 /** A person's name: lower-case letters, digits, `.`, `_`, `-`, 1 to 64 long (it prefixes their idempotency keys). */
-export const Person = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, 'a person is 1 to 64 lower-case letters, digits, ".", "_" or "-", starting with a letter or digit');
+export const Person = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/, 'a person is 1 to 64 lower-case letters, digits, ".", "_" or "-", starting with a letter or digit').meta({ direction: 'command' });
 export type Person = z.infer<typeof Person>;
 
 /** A client's idempotency key: printable, no spaces, at most `keyChars`. */
-export const ClientKey = z.string().regex(/^[\x21-\x7e]+$/, 'an idempotency key is printable characters with no spaces').max(GATEWAY_LIMITS.keyChars);
+export const ClientKey = z.string().regex(/^[\x21-\x7e]+$/, 'an idempotency key is printable characters with no spaces').max(GATEWAY_LIMITS.keyChars).meta({ direction: 'command' });
 /** A client's name, as `CLIENT_HEADER` gives it. */
-export const ClientName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a client name is 1 to 40 lower-case letters, digits or "-", starting with a letter');
+export const ClientName = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, 'a client name is 1 to 40 lower-case letters, digits or "-", starting with a letter').meta({ direction: 'command' });
 
 /** `POST /v1/sign-in`: the access token issued to the person. */
-export const SignIn = z.strictObject({ token: z.string().min(1).max(512) });
+export const SignIn = z.strictObject({ token: z.string().min(1).max(512) }).meta({ direction: 'command' });
 export type SignIn = z.infer<typeof SignIn>;
 /** A session: what every request after sign-in carries as `Authorization: Bearer <session>`. */
 export const SessionAnswer = z.strictObject({ session: z.string().min(1), person: Person, expiresAt: z.iso.datetime() });
@@ -87,7 +87,7 @@ export const StartRequest = z.strictObject({
   secrets: StartRun.shape.secrets,
   restartOf: RunId.optional(),
   continues: StartRun.shape.continues,
-});
+}).meta({ direction: 'command' });
 export type StartRequest = z.infer<typeof StartRequest>;
 export type StartRequestInput = z.input<typeof StartRequest>;
 
@@ -100,7 +100,7 @@ export const isRunCommand = (type: string): type is RunCommandType => (RUN_COMMA
 export const RunCommand = z.strictObject({
   type: z.string().refine(isRunCommand, { error: `a command type is one of ${RUN_COMMANDS.join(', ')}` }),
   body: z.unknown(),
-});
+}).meta({ direction: 'command' });
 export type RunCommand = z.infer<typeof RunCommand>;
 
 /** A person's run as the Gateway lists it: what it started, and where the engine has it (none yet: the start did not reach the engine). */
@@ -120,7 +120,7 @@ export type MyRun = z.infer<typeof MyRun>;
 export const MyRunPageQuery = z.strictObject({
   before: RunId.optional(),
   limit: z.coerce.number().int().min(1).max(GATEWAY_LIMITS.page).default(GATEWAY_LIMITS.defaultPage),
-});
+}).meta({ direction: 'command' });
 export const MyRunPage = z.strictObject({ runs: z.array(MyRun).max(GATEWAY_LIMITS.page), next: RunId.optional() });
 export type MyRunPage = z.infer<typeof MyRunPage>;
 
@@ -130,5 +130,5 @@ export type MyRunPage = z.infer<typeof MyRunPage>;
  * (its id, time, who acts and the person's own idempotency key), so a client cannot name another
  * actor. The Registry proves the body by the schema of its type.
  */
-export const RegistryCall = z.strictObject({ type: z.string().min(1).max(100), v: z.literal(1), body: z.unknown() });
+export const RegistryCall = z.strictObject({ type: z.string().min(1).max(100), v: z.literal(1), body: z.unknown() }).meta({ direction: 'command' });
 export type RegistryCall = z.infer<typeof RegistryCall>;

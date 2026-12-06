@@ -1,5 +1,5 @@
 /** Small controls shared by every screen. */
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, type Ref } from 'react';
 import { GlyphIcon, Icon, TypeIcon, type TypeIconKind } from './Icon';
 import type { IconName } from './icons';
 
@@ -115,20 +115,37 @@ export function ReadOnly({ label, children, hint }: { label: string; children: R
   );
 }
 
+/**
+ * What an empty field means, or what to type, said under the field (authoring #22). A field never
+ * carries a placeholder: grey text inside it reads as a value that is not there. The hint is tied
+ * to the field with aria-describedby.
+ */
+function Hinted({ hint, children }: { hint: string | undefined; children: (describedBy: string | undefined) => ReactNode }) {
+  const id = useId();
+  if (!hint) return <>{children(undefined)}</>;
+  return (
+    <span className="fb-hinted">
+      {children(id)}
+      <span id={id} className="fb-hint">
+        {hint}
+      </span>
+    </span>
+  );
+}
+
 /** Text input bound to the doc on every keystroke (the store folds the keystrokes into one undo). */
-export function TextInput({ value, onChange, placeholder, mono, ariaLabel }: { value: string; onChange: (v: string) => void; placeholder?: string; mono?: boolean; ariaLabel?: string }) {
-  return <input className={`fb-input${mono ? ' is-mono' : ''}`} value={value} placeholder={placeholder} aria-label={ariaLabel} onChange={(e) => onChange(e.target.value)} />;
+export function TextInput({ value, onChange, hint, mono, ariaLabel }: { value: string; onChange: (v: string) => void; hint?: string; mono?: boolean; ariaLabel?: string }) {
+  return <Hinted hint={hint}>{(d) => <input className={`fb-input${mono ? ' is-mono' : ''}`} value={value} aria-label={ariaLabel} aria-describedby={d} onChange={(e) => onChange(e.target.value)} />}</Hinted>;
 }
 
 /** Text input that commits on blur or Enter (names and ids: cleaned up before they land). */
-export function CommitInput({ value, onCommit, placeholder, mono, ariaLabel }: { value: string; onCommit: (v: string) => void; placeholder?: string; mono?: boolean; ariaLabel?: string }) {
+export function CommitInput({ value, onCommit, mono, ariaLabel }: { value: string; onCommit: (v: string) => void; mono?: boolean; ariaLabel?: string }) {
   const [v, setV] = useState(value);
   useEffect(() => setV(value), [value]);
   return (
     <input
       className={`fb-input${mono ? ' is-mono' : ''}`}
       value={v}
-      placeholder={placeholder}
       aria-label={ariaLabel}
       onChange={(e) => setV(e.target.value)}
       onBlur={() => v !== value && onCommit(v)}
@@ -144,9 +161,11 @@ export function TextArea({ value, onChange, rows = 4, placeholder, mono, ariaLab
   return <textarea className={`fb-input fb-area${mono ? ' is-mono' : ''}`} rows={rows} value={value} placeholder={placeholder} aria-label={ariaLabel} onChange={(e) => onChange(e.target.value)} />;
 }
 
-export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: { value: number | undefined; min: number; max: number; onChange: (v: number | undefined) => void; ariaLabel: string; placeholder?: string }) {
+export function Stepper({ value, min, max, onChange, ariaLabel, hint }: { value: number | undefined; min: number; max: number; onChange: (v: number | undefined) => void; ariaLabel: string; hint?: string }) {
   const clamp = (n: number) => Math.min(max, Math.max(min, n));
   return (
+    <Hinted hint={hint}>
+      {(d) => (
     <div className="fb-stepper" aria-label={ariaLabel}>
       <button type="button" aria-label="Fewer" onClick={() => onChange(clamp((value ?? min + 1) - 1))} disabled={value !== undefined && value <= min}>
         <Icon name="minus" size={14} />
@@ -154,7 +173,8 @@ export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: {
       <input
         inputMode="numeric"
         value={value ?? ''}
-        placeholder={placeholder}
+        aria-label={ariaLabel}
+        aria-describedby={d}
         onChange={(e) => {
           const t = e.target.value.trim();
           if (!t) return onChange(undefined);
@@ -166,6 +186,8 @@ export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: {
         <Icon name="add" size={14} />
       </button>
     </div>
+      )}
+    </Hinted>
   );
 }
 
@@ -173,14 +195,14 @@ export function Stepper({ value, min, max, onChange, ariaLabel, placeholder }: {
 export function TagInput({
   values,
   onChange,
-  placeholder,
+  hint,
   suggestions,
   clean,
   mono,
 }: {
   values: string[];
   onChange: (v: string[]) => void;
-  placeholder?: string;
+  hint?: string;
   suggestions?: string[];
   clean?: (s: string) => string;
   mono?: boolean;
@@ -193,6 +215,8 @@ export function TagInput({
     setDraft('');
   };
   return (
+    <Hinted hint={hint}>
+      {(d) => (
     <div className="fb-tags">
       {values.map((v) => (
         <span key={v} className={`fb-token${mono ? '' : ' is-sans'}`}>
@@ -206,7 +230,8 @@ export function TagInput({
         className="x-add"
         value={draft}
         list={suggestions ? id : undefined}
-        placeholder={placeholder ?? 'Add…'}
+        placeholder="Add…"
+        aria-describedby={d}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => draft && add()}
         onKeyDown={(e) => {
@@ -225,6 +250,8 @@ export function TagInput({
         </datalist>
       ) : null}
     </div>
+      )}
+    </Hinted>
   );
 }
 

@@ -7,7 +7,7 @@ import { Actor, check, fail, type Result } from './envelope.js';
 import { ImportPart, ImportedEventBody, type ImportedEvent } from './imported.js';
 
 /** `POST /v1/runs/import` on the engine. */
-export const EngineImport = z.strictObject({ by: Actor, part: ImportPart });
+export const EngineImport = z.strictObject({ by: Actor, part: ImportPart }).meta({ direction: 'command' });
 export type EngineImport = z.infer<typeof EngineImport>;
 
 const Place = z.strictObject({ seq: z.number().int().positive(), at: z.iso.datetime({ offset: true }) });

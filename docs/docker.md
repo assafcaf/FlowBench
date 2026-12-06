@@ -173,7 +173,7 @@ container: point its command at `/tools/…` or at a program the image has (`nod
 npm run docker:dev
 ```
 
-(`docker compose -f compose.yaml -f compose.dev.yaml up --watch`, plus removing the old images each
+(`docker compose -f compose.yaml -f compose.dev.yaml up --build --watch`, plus removing the old images each
 rebuild leaves: see "Old images"). Same services, images and volumes, but the services run from
 their sources instead of the built JavaScript the images carry (`docker/build.mjs` bundles each
 service at image build; the web image serves the built app, so no tsx, esbuild or Vite runs in a
@@ -190,12 +190,27 @@ plain `up`):
   door, the Run dialog, the agent panel) is loaded again before the next request after any package
   source changes, so it never runs code older than the services it talks to (ADR-0055). It waits
   while a run's turn is in flight in the studio.
-- A change to `package.json` or `package-lock.json` rebuilds the images (new dependencies).
+- A change to `package.json`, `package-lock.json`, the `Dockerfile`, `docker/entrypoint.sh` or
+  `docker/build.mjs` rebuilds the images.
 - `git pull` is an edit like any other: the changed files are copied and the services restart.
+- A pull that changes the setup itself (compose files, `.env*.example`) is not something a running
+  watch can take in: it keeps the setup it started with. The services see that (each knows the
+  deployment version it needs, ADR-0055) and refuse to serve, saying "FlowBench was updated but
+  started with its old setup: run npm run docker:dev (or docker:up) again." on every screen. Stop
+  the old watch and run `npm run docker:dev` again.
 
 Needs Docker Desktop 4.24 or later (compose 2.22+). `npm run docker:dev-smoke` proves it: an edit
 to a Gateway file restarts the Gateway, reaches the web container and is loaded by the web app's
 server code, with no rebuild. CI runs it.
+
+## Which FlowBench is running
+
+`npm run docker:up` and `npm run docker:dev` always build, with this checkout's commit: each image
+carries it (`io.flowbench.commit`), and each service names it in `/readyz` as `build`. Before they
+start, they say what is stale in the FlowBench already running: "The running images were built
+from 1a2b3c4; this checkout is 5d6e7f8: rebuilding them.", or an older setup, which they start
+again with this checkout's. The Gateway's readiness (Settings) names a service whose image was
+built from another commit than its own: every image of one FlowBench is built from one checkout.
 
 Services may still run different versions for a moment (one restarts before another). That is
 safe within a contract's major: a reader drops fields and skips event types it does not know, and
@@ -211,8 +226,8 @@ FlowBench's untagged images that no container uses (ADR-0039):
 
 | Command | What it does |
 |---|---|
-| `npm run docker:up` | `docker compose up -d --build --wait`, then removes the old images |
-| `npm run docker:dev` | dev mode (`up --watch`); after every rebuild, once compose has restarted the services, removes the old images |
+| `npm run docker:up` | `docker compose up -d --build --wait` with this checkout's commit, then removes the old images |
+| `npm run docker:dev` | dev mode (`up --build --watch`); after every rebuild, once compose has restarted the services, removes the old images |
 | `npm run docker:prune` | removes the old images now (`docker image prune -f --filter label=io.flowbench.project=flowbench`) |
 | `npm run docker:prune -- --unlabelled` | also removes old images built before the label (they set `FLOWBENCH_` variables); once per machine |
 

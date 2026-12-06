@@ -20,6 +20,7 @@ describe('connect from the keyboard', () => {
     const blank = wfOf(doc, 'ship')!.steps.find((s) => s.id === id)!;
     blank.inputs = [];
     blank.outputs = [];
+    if (blank.kind === 'agent') blank.task = 'Do the work.';
     const origin = { step: id, dir: 'in' as const };
     const pairs = pairOptions(doc, 'ship', origin, 'spec');
     const ok = pairs.find((p) => p.ok && p.newPort);

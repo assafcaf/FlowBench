@@ -1,10 +1,12 @@
 /**
  * The real Registry in process, as the web app's transport: the envelope the Gateway would build
  * (id, time, actor, key) is built here, and the Registry's refusals come back as RegistryErrors.
- * The compiler port is a fake: versions are kept, not runnable (the web app never runs them here).
+ * The compiler port judges with core's run plan, as the Compiler does: a file with an error is not
+ * runnable (its errors are the problems). The harness hash is a placeholder (no kit is built here).
  */
 import { randomUUID } from 'node:crypto';
 import { Registry, SqliteRegistryStore } from '@flowbench/registry';
+import { runPlan } from '@flowbench/core';
 import { RegistryError, registryClient, type DoorRequest, type Transport } from '../../src/registry/client';
 
 export interface InProcess {
@@ -21,7 +23,7 @@ export interface InProcess {
 export function inProcess(): InProcess {
   const registry = new Registry({
     store: new SqliteRegistryStore(':memory:'),
-    definitions: { compiler: 'web tests (never compiles)', compile: () => Promise.resolve({ runnable: false, problems: [{ message: 'Not compiled in the web tests.' }] }) },
+    definitions: { compiler: 'web tests (core run plan, no kit)', compile: (doc) => Promise.resolve(judge(doc)) },
     now: () => new Date().toISOString(),
     newId: () => randomUUID(),
     onError: () => {},
@@ -50,4 +52,11 @@ export function memoryStorage(init: Record<string, unknown> = {}) {
     setItem: (k: string, v: string) => void mem.set(k, v),
     removeItem: (k: string) => void mem.delete(k),
   };
+}
+
+/** Runnable when core makes a run plan; else its errors are the problems. */
+function judge(doc: unknown): unknown {
+  const p = runPlan(doc);
+  if (p.ok) return { runnable: true, plan: p.plan, harness: `sha256:${'0'.repeat(64)}` };
+  return { runnable: false, problems: p.diagnostics.filter((d) => d.level === 'error').map((d) => ({ message: d.message })) };
 }

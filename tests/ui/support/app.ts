@@ -204,6 +204,12 @@ export class Editor {
     throw new Error(`No wire from "${from}" to "${to}" on the canvas; its wires: ${heads.join('; ')}.`);
   }
 
+  /** Selects block `step` and writes its task in the inspector (an agent step needs one, F32). */
+  async writeTask(step: string, text: string): Promise<void> {
+    await this.page.locator(`${SELECTORS.canvasBlock}[data-step="${step}"]`).click();
+    await this.page.locator(`${SELECTORS.inspector} textarea[aria-label="Task"]`).fill(text);
+  }
+
   /** The canvas's problems pill ("No errors", "2 errors"…). */
   async problems(): Promise<string> {
     return (await this.page.locator(SELECTORS.canvasProblems).innerText()).trim();

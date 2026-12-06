@@ -2,7 +2,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { NODE_MINIMUM } from '@flowbench/contracts';
+import { LIBRARY_CONTRACT, NODE_MINIMUM } from '@flowbench/contracts';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DATABASE_FILE, openLibrary, type StartInput } from '../src/index.js';
 import { catalogOf, clock, ids, testJudge, testRanker } from './support.js';
@@ -36,7 +36,7 @@ describe('openLibrary', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.value.database).toBe(join(d, DATABASE_FILE));
-    expect(await r.value.library.ready()).toEqual({ ok: true, value: { service: 'library', version: '0.1.0', ready: true, checks: [{ name: 'database', ok: true }] } });
+    expect(await r.value.library.ready()).toEqual({ ok: true, value: { service: 'library', version: '0.1.0', ready: true, checks: [{ name: 'database', ok: true }], contracts: [LIBRARY_CONTRACT] } });
     r.value.store.close();
   });
 

@@ -22,6 +22,7 @@ import {
   RequestEnvelope,
   ResetDraft,
   SaveDraft,
+  StarterProject,
   checkRunPlan,
   fail,
   isRegistryCommand,
@@ -46,7 +47,7 @@ import {
 import type { z } from 'zod';
 import { REQUEST_BOUNDS, canonicalOf, hashText, type Canonical } from './canonical.js';
 import { compileProven, DefinitionsFault, type Definitions } from './definitions.js';
-import type { ProjectRow, RegistryStore, VersionHead, VersionRow, Write } from './store.js';
+import { nameKey, type ProjectRow, type RegistryStore, type VersionHead, type VersionRow, type Write } from './store.js';
 
 export interface RegistryOptions {
   store: RegistryStore;
@@ -121,7 +122,7 @@ export class Registry {
     } catch (e) {
       probe = { name: 'database', ok: false, reason: `The Registry database does not answer: ${errorOf(e).message}` };
     }
-    return readiness(REGISTRY_SERVICE, this.o.version, [probe]);
+    return readiness(REGISTRY_SERVICE, this.o.version, [probe], [REGISTRY_CONTRACT]);
   }
 
   /**
@@ -151,6 +152,8 @@ export class Registry {
         return this.command(r, r.type, CreateProject, (act, b) => this.create(act, b));
       case 'project.import':
         return this.command(r, r.type, ImportProject, (act, b) => this.import(act, b));
+      case 'project.starter':
+        return this.command(r, r.type, StarterProject, (act, b) => this.starter(act, b));
       case 'draft.save':
         return this.command(r, r.type, SaveDraft, (act, b) => this.saveDraft(act, b));
       case 'version.publish':
@@ -187,17 +190,46 @@ export class Registry {
     const checked = docOf(act.type, b.doc, 'doc');
     if (!checked.ok) return checked;
     const doc = checked.value;
-    if ((await this.o.store.project(b.project)) !== undefined) return taken(b.project);
-    const version = await this.versionRow(b.project, 1, b.doc, doc, b.note, act.by, act.at);
-    const project: ProjectRow = { project: b.project, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
+    // The id is the system's (ADR-0052): made here unless an older client still names one.
+    const id = b.project ?? this.o.newId().toLowerCase();
+    if ((await this.o.store.project(id)) !== undefined) return taken(id);
+    const version = await this.versionRow(id, 1, b.doc, doc, b.note, act.by, act.at);
+    const project: ProjectRow = { project: id, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
     const answer = summaryOf(project);
     return this.write(act, answer, {
       expected: 'new',
       project,
+      uniqueName: true,
       draft: { doc: b.doc, text: doc.text },
       versions: [{ row: version, text: doc.text }],
-      event: { ...this.eventBase(act), type: 'ProjectCreated', body: { project: b.project, revision: 1, name: b.name, version: 1, hash: doc.hash } },
+      event: { ...this.eventBase(act), type: 'ProjectCreated', body: { project: id, revision: 1, name: b.name, version: 1, hash: doc.hash } },
     });
+  }
+
+  /** G18: the first project, made once by the Registry itself; every caller gets the same one. */
+  private async starter(act: Act, b: Body<typeof StarterProject>): Promise<Result<unknown>> {
+    const first = async (): Promise<Result<unknown>> => {
+      const [p] = await this.o.store.projects(undefined, 1);
+      if (p === undefined) throw new RegistryFault('project.starter found a live project, then none: the store broke its own answer.');
+      return ok({ made: false, project: summaryOf(p) });
+    };
+    if ((await this.o.store.projects(undefined, 1)).length) return first();
+    const checked = docOf(act.type, b.doc, 'doc');
+    if (!checked.ok) return checked;
+    const doc = checked.value;
+    // p1: the id the old app gave the first project; a new one if p1 was used and retired (G8).
+    const id = (await this.o.store.project('p1')) === undefined ? 'p1' : this.o.newId().toLowerCase();
+    const version = await this.versionRow(id, 1, b.doc, doc, b.note, act.by, act.at);
+    const project: ProjectRow = { project: id, name: b.name, revision: 1, latest: 1, latestHash: doc.hash, basedOn: 1, draftHash: doc.hash, savedAt: act.at, createdAt: act.at, updatedAt: act.at, deletedAt: null };
+    const answer: RegistryAnswer<'project.starter'> = { made: true, project: summaryOf(project) };
+    const out = await this.write(act, answer, {
+      expected: 'first',
+      project,
+      draft: { doc: b.doc, text: doc.text },
+      versions: [{ row: version, text: doc.text }],
+      event: { ...this.eventBase(act), type: 'ProjectCreated', body: { project: id, revision: 1, name: b.name, version: 1, hash: doc.hash } },
+    });
+    return out === NOT_FIRST ? first() : out;
   }
 
   private async import(act: Act, b: Body<typeof ImportProject>): Promise<Result<unknown>> {
@@ -234,6 +266,7 @@ export class Registry {
     return this.write(act, summaryOf(project), {
       expected: 'new',
       project,
+      uniqueName: true,
       draft: { doc: b.draft, text: draft.text },
       versions,
       event: { ...this.eventBase(act), type: 'ProjectImported', body: { project: b.project, revision: 1, name: b.name, versions: versions.length, latest: newest.row.version, hash: newest.row.hash } },
@@ -299,7 +332,7 @@ export class Registry {
     const p = await this.live(b.project, b.expectedRevision);
     if (!p.ok) return p;
     const project: ProjectRow = { ...p.value, name: b.name, revision: p.value.revision + 1, updatedAt: act.at };
-    return this.write(act, summaryOf(project), { expected: p.value.revision, project, versions: [], event: { ...this.eventBase(act), type: 'ProjectRenamed', body: { project: b.project, revision: project.revision, name: b.name } } });
+    return this.write(act, summaryOf(project), { expected: p.value.revision, project, uniqueName: true, versions: [], event: { ...this.eventBase(act), type: 'ProjectRenamed', body: { project: b.project, revision: project.revision, name: b.name } } });
   }
 
   private async remove(act: Act, b: Body<typeof DeleteProject>): Promise<Result<unknown>> {
@@ -419,7 +452,11 @@ export class Registry {
       case 'taken':
         return taken(change.project.project);
       case 'stale':
-        return stale(change.project.project, change.expected === 'new' ? 0 : change.expected, out.revision);
+        return stale(change.project.project, typeof change.expected === 'number' ? change.expected : 0, out.revision);
+      case 'nameTaken':
+        return nameTaken(change.project.name, out.names);
+      case 'notFirst':
+        return NOT_FIRST;
     }
   }
 
@@ -431,6 +468,9 @@ export class Registry {
 }
 
 /* ─────────── refusals, said plainly ─────────── */
+
+/** The starter project lost its race to another one (G18): the caller answers with the first live project instead. */
+const NOT_FIRST: Failure = fail('conflict', 'Another request made the first project meanwhile.');
 
 /** A document a command carries, within the document bounds (G1); the request's own bounds are wider. */
 function docOf(type: RegistryCommandType, doc: unknown, where: string): Result<Canonical> {
@@ -451,6 +491,16 @@ function badQuery(type: string, e: z.ZodError): Failure {
 
 function taken(project: string): Failure {
   return fail('refused', `The project id ${project} is taken (ids are never reused, even after a delete). Pick another id.`);
+}
+
+/** G17: a name another live project uses, with the first free "<name> <n>" to use instead. */
+function nameTaken(name: string, names: readonly string[]): Failure {
+  const used = new Set(names.map(nameKey));
+  const base = name.trim().replace(/\s+\d+$/u, '');
+  let n = 2;
+  while (used.has(nameKey(`${base} ${String(n)}`))) n++; // ends: each pass skips one used name, and there are names.length of them
+  const suggestion = `${base} ${String(n)}`;
+  return fail('refused', `A project named "${name.trim()}" already exists. Pick another name, such as "${suggestion}".`, { suggestion });
 }
 
 function stale(project: string, expected: number, now: number): Failure {

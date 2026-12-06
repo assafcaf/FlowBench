@@ -102,7 +102,7 @@ export class Compiler {
 
   /** `/readyz`: the Compiler keeps nothing and calls nothing, so it is ready once it has started with a proven kit. */
   ready(): Result<Readiness> {
-    return readiness(COMPILER_SERVICE, this.o.version, [{ name: 'kit', ok: true }]);
+    return readiness(COMPILER_SERVICE, this.o.version, [{ name: 'kit', ok: true }], [COMPILER_CONTRACT]);
   }
 
   /** One request. The answer is the contract's answer for its type (`CompilerAnswers`), or a ServiceError that says what is wrong. */

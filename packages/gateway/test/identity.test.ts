@@ -51,14 +51,17 @@ describe('who a request is (GW2, GW3)', () => {
     }
   });
 
-  it('a client cannot act as someone else: the engine records the signed-in person, whatever the body says', async () => {
+  it('a client cannot act as someone else: a body that names a person is refused, and the engine records the signed-in person', async () => {
     const w = await world({ hold: true });
     try {
       const session = await w.signIn('assaf');
       const started = await w.call('/v1/runs', { method: 'POST', session, key: newKey(), body: startOf(w.base), headers: { 'flowbench-client': 'cli' } });
       expect(started.status).toBe(200);
       const runId = (started.body as { runId: string }).runId;
-      const gone = await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'abandon', body: { why: 'Wrong ticket.', by: 'dana' } } });
+      // ADR-0055: a command is read strictly, so a field the engine does not take (here, who acts) is refused, never dropped
+      const forged = await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'abandon', body: { why: 'Wrong ticket.', by: 'dana' } } });
+      expect(forged).toMatchObject({ status: 400, body: { code: 'invalid', message: expect.stringContaining('"by"') as string } });
+      const gone = await w.call(`/v1/runs/${runId}/commands`, { method: 'POST', session, key: newKey(), body: { type: 'abandon', body: { why: 'Wrong ticket.' } } });
       expect(gone.status).toBe(200);
       await settled(w, runId);
       const page = await w.call(`/v1/runs/${runId}/events`, { session });

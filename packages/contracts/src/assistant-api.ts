@@ -12,7 +12,9 @@
  * starts a turn; the agent's words, tool calls, plan and questions follow; one `turn.ended` ends it.
  */
 import { z } from 'zod';
+import { ok, type Result } from './envelope.js';
 import { Person } from './gateway-api.js';
+import { isSkipped, readAnswer, readEvent } from './readers.js';
 
 export const ASSISTANT_CONTRACT = 'assistant-api/1.3';
 export const ASSISTANT_SERVICE = 'assistant-api';
@@ -262,7 +264,9 @@ export const AssistantEvent = z.discriminatedUnion('type', [
   z.strictObject({ ...head, type: z.literal('notice'), text: short }),
   /** 1.2: `agent`, the agent's own name for itself (ACP `agentInfo`), when it gave one. */
   z.strictObject({ ...head, type: z.literal('turn.ended'), outcome: TurnOutcome, stopReason: short.optional(), error: short.optional(), tokens: Tokens.optional(), model: short.optional(), agent: short.optional() }),
-]);
+])
+  // ADR-0055: a minor version may add an event type; a reader skips one it does not know (readEvent)
+  .meta({ open: true });
 export type AssistantEvent = z.infer<typeof AssistantEvent>;
 export type AssistantEventType = AssistantEvent['type'];
 
@@ -270,6 +274,38 @@ export type AssistantEventType = AssistantEvent['type'];
 export const AssistantEventPageQuery = z.strictObject({ after: z.coerce.number().int().nonnegative().default(0), limit: z.coerce.number().int().min(1).max(ASSISTANT_LIMITS.page).default(ASSISTANT_LIMITS.defaultPage) });
 export const AssistantEventPage = z.strictObject({ conversation: ConversationId, events: z.array(AssistantEvent).max(ASSISTANT_LIMITS.page), last: seq });
 export type AssistantEventPage = z.infer<typeof AssistantEventPage>;
+
+/** A page as a reader takes it in: the events are proven one by one (readAssistantEventPage). */
+const AssistantEventLines = AssistantEventPage.extend({ events: z.array(z.unknown()).max(ASSISTANT_LIMITS.page) });
+/** Where an event sits in its conversation, whatever its type: what a reader needs to follow a stream past one it skips. */
+const AssistantPlace = z.object({ seq });
+
+/**
+ * A page of a conversation's events as another service reads it (ADR-0055): fields this reader does
+ * not know are dropped, and an event of a type a newer Assistant added is left out of `events`
+ * (`last` still says how far the page went).
+ */
+export function readAssistantEventPage(json: unknown): Result<AssistantEventPage> {
+  const page = readAnswer(AssistantEventLines, json);
+  if (!page.ok) return page;
+  const events: AssistantEvent[] = [];
+  for (const line of page.value.events) {
+    const e = readEvent(AssistantEvent, line);
+    if (!e.ok) return e;
+    if (!isSkipped(e.value)) events.push(e.value);
+  }
+  return ok({ ...page.value, events });
+}
+
+/** One event of a conversation's stream as another service reads it: known, or skipped at its place (`seq`). */
+export function readAssistantEvent(json: unknown): Result<AssistantEvent | { unknownType: string; seq: number }> {
+  const e = readEvent(AssistantEvent, json);
+  if (!e.ok) return e;
+  if (!isSkipped(e.value)) return ok(e.value);
+  const unknownType = e.value.unknownType;
+  const place = readAnswer(AssistantPlace, json);
+  return place.ok ? ok({ unknownType, seq: place.value.seq }) : place;
+}
 
 /**
  * A live piece of what the agent is saying, on the stream only (`event: delta`, no id). The log keeps

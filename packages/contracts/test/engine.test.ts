@@ -57,7 +57,7 @@ describe('checkEvent', () => {
 describe('envelope details', () => {
   it('names the service a hello asked for when the service\'s own version cannot be read', () => {
     const r = welcome({ service: 'engine', contract: 'engine/1.0', client: 'web', capabilities: [] }, 'not a version');
-    expect(r.ok ? '' : r.error.message).toBe('web speaks engine/1.0; engine speaks not a version. Update the older one.');
+    expect(r.ok ? '' : r.error.message).toBe('The web app speaks engine/1.0, and the engine does not speak engine at all (it speaks not a version). Check that the web app is pointed at the engine.');
   });
   it('carries details when given', () => {
     expect(fail('invalid', 'x', { n: 1 }).error.details).toEqual({ n: 1 });

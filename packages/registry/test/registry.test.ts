@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { hashText } from '../src/index.js';
 import { changed, doc, hashOf, rig } from './support.js';
 
-const create = (r: ReturnType<typeof rig>, project = 'mini', d = doc()) => r.must('project.create', { project, name: 'Mini', doc: d, note: 'Starting point' }, { person: 'assaf' });
+const create = (r: ReturnType<typeof rig>, project = 'mini', d = doc()) => r.must('project.create', { project, name: project === 'mini' ? 'Mini' : `Mini ${project}`, doc: d, note: 'Starting point' }, { person: 'assaf' });
 
 describe('a project', () => {
   it('is made with v1 holding its document and a draft that starts there (REG1)', async () => {
@@ -38,7 +38,7 @@ describe('a project', () => {
     await r.must('project.rename', { project: 'b', expectedRevision: 1, name: 'Bee' });
     const first = await r.must('project.list', { limit: 2 });
     expect(first.items.map((p) => [p.project, p.name])).toEqual([
-      ['a', 'Mini'],
+      ['a', 'Mini a'],
       ['b', 'Bee'],
     ]);
     expect(first.next).toBe('b');

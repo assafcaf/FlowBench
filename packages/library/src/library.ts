@@ -120,7 +120,7 @@ export class Library {
     } catch (e) {
       probe = { name: 'database', ok: false, reason: `The Library database does not answer: ${errorOf(e).message}` };
     }
-    return readiness(LIBRARY_SERVICE, this.o.version, [probe]);
+    return readiness(LIBRARY_SERVICE, this.o.version, [probe], [LIBRARY_CONTRACT]);
   }
 
   /**

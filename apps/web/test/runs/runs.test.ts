@@ -12,7 +12,7 @@ import { launchOrder, lastFolder, rowLine, workflowsOf } from '../../src/runs/li
 import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, runVoiceName } from '../../src/runs/words';
-import { ACTION_WORD, commandsOf, commitExtra, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
+import { ACTION_WORD, commandsOf, commitExtra, defaultFolder, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
 import { followLaunches, launch, parseEvent, readFolders, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
 import type { Talk } from '../../src/runs/api';
@@ -439,12 +439,23 @@ describe('Run dialog', () => {
     expect(order.map((x) => x.name)).toEqual(['z', 'a', 'c', 'b']);
   });
 
+  it('picks the asked-for, the recent, or the only usable repository', () => {
+    const f = (name: string, o: Partial<RunFolder> = {}): RunFolder => ({ name, path: `/r/${name}`, ...o }) as RunFolder;
+    const ok = (x: RunFolder) => x.name !== 'blocked';
+    expect(defaultFolder([f('demo')], ok)).toBe('/r/demo');
+    expect(defaultFolder([f('demo'), f('blocked')], ok)).toBe('/r/demo');
+    expect(defaultFolder([f('a'), f('b')], ok)).toBeUndefined();
+    expect(defaultFolder([f('a'), f('b', { recent: true })], ok)).toBe('/r/b');
+    expect(defaultFolder([f('a'), f('b', { recent: true })], ok, '/r/a')).toBe('/r/a');
+    expect(defaultFolder([f('blocked')], ok, '/r/blocked')).toBeUndefined();
+  });
+
   it('checks a new repository name as the server does, and names the settings still empty', () => {
     expect(repoNameProblem('')).toBe('Give it a name.');
     expect(repoNameProblem('todo-app')).toBeUndefined();
     expect(repoNameProblem('../x')).toMatch(/letters, digits/);
     expect(repoNameProblem('x.')).toMatch(/letters, digits/);
-    expect(repoNameProblem('Mini-Repo', ['mini-repo'])).toBe('Mini-Repo is already in the list.');
+    expect(repoNameProblem('Mini-Repo', ['mini-repo'])).toBe('There is already a repository named Mini-Repo.');
     expect(settingsMissing({ settings: [{ name: 'a' }, { name: 'b' }] }, { a: ' x ', b: '  ' })).toEqual(['b']);
     // a need with a hint counts as picked until the person changes it
     expect(settingsMissing({ settings: [{ name: 'use_tracker', need: 'tracker', hint: 'linear' }, { name: 'use_docs', need: 'docs' }] }, {})).toEqual(['use_docs']);

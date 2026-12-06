@@ -84,8 +84,8 @@ describe('adding a repository in the repositories folder (ADR-0044)', { timeout:
     expect(sh(join(root, 'todo'), 'config', '--local', 'core.filemode').trim()).toBe('false');
     expect(sh(join(root, 'todo'), 'config', '--local', 'core.autocrlf').trim()).toBe('false');
     expect((await runs.folders()).map((f) => [f.name, f.git.repo])).toEqual([['notes', false], ['todo', true]]);
-    expect(() => adds.create({ name: 'todo' })).toThrow(/already in the repositories folder/);
-    for (const bad of ['', '../x', 'a/b', '.git', 'con']) expect(() => adds.create({ name: bad })).toThrow(/Name it with letters/);
+    expect(() => adds.create({ name: 'todo' })).toThrow(/already a repository named todo/);
+    for (const bad of ['', '../x', 'a/b', '.git', 'con']) expect(() => adds.create({ name: bad })).toThrow(/Give it a name|letters, digits|Windows keeps/);
   });
 
   it('clones into a hidden folder and moves it into place only when done', async () => {

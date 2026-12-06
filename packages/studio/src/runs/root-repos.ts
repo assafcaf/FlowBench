@@ -12,6 +12,7 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { REPO_NAME_RULE, repoNameProblem } from '@flowbench/contracts';
 import { repoFolderName } from '@flowbench/service-node';
 import type { RepoClone } from '@flowbench/schema';
 import { RunError } from './common.js';
@@ -47,7 +48,6 @@ export const gitClone: Cloner = (url, dest) =>
     });
   });
 
-const NAME_RULE = 'Name it with letters, digits, dots, dashes or underscores, starting with a letter, digit or underscore.';
 
 /** The address to clone, proven, and the folder name it suggests; or why it cannot be cloned. */
 export function cloneSource(text: string): { url: string; name: string } | { error: string } {
@@ -101,8 +101,9 @@ export function createRootRepos(root: string, o: { clone?: Cloner } = {}) {
     const n = name.trim();
     const cannot = unwritable(root, process.getuid?.());
     if (cannot !== undefined) throw new RunError(409, cannot);
-    if (!repoFolderName(n)) throw new RunError(400, NAME_RULE);
-    if (existsSync(join(root, n))) throw new RunError(409, `${n} is already in the repositories folder. Pick another name.`);
+    const bad = repoNameProblem(n);
+    if (bad !== undefined) throw new RunError(400, bad);
+    if (existsSync(join(root, n))) throw new RunError(409, repoNameProblem(n, [n]) ?? n);
     if (clones.get(n)?.state === 'cloning') throw new RunError(409, `${n} is being cloned already.`);
     return n;
   }
@@ -138,7 +139,7 @@ export function createRootRepos(root: string, o: { clone?: Cloner } = {}) {
       const src = cloneSource(typeof b.url === 'string' ? b.url : '');
       if ('error' in src) throw new RunError(400, src.error);
       const asked = typeof b.name === 'string' && b.name.trim() !== '' ? b.name : src.name;
-      if (asked === '') throw new RunError(400, `Name the folder it goes in. ${NAME_RULE}`);
+      if (asked === '') throw new RunError(400, `Name the folder it goes in. ${REPO_NAME_RULE}`);
       const name = free(asked);
       if ([...clones.values()].filter((c) => c.state === 'cloning').length >= CLONES_AT_ONCE) throw new RunError(429, `${String(CLONES_AT_ONCE)} repositories are being cloned already. Wait for one of them.`);
       const temp = join(root, `.cloning-${name}`);

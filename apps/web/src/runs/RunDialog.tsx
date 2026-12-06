@@ -20,7 +20,7 @@ import { useDraftChanges } from '../claude/draft';
 import { compileDoc, KIT, shortHash } from '../preview/compile';
 import { wfOf } from '../store/ops';
 import { Dialog } from './FileViewer';
-import { commandsOf, primaryLabel, runBlocker, runTitle, settingsMissing } from './dialogModel';
+import { commandsOf, primaryLabel, repoNameProblem, runBlocker, runTitle, settingsMissing } from './dialogModel';
 import { Confirm, Said, StageRow, type SaveAction } from './LaunchRows';
 import { fixFolder } from './api';
 import { errorText } from '../server/http';
@@ -72,6 +72,10 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
   const [cmd, setCmd] = useState(commands[0]?.command);
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const { folders, canAdd, addHow, place, creating, setCreating, adding, addNote, loadErr, path, setPath, fixing, fixNote, stateOf, fix, addExisting, changePlace, create, into, clones, adder, setAdder, addIn, dismiss } = useFolders({ project, harness: { name: doc.harness.name, ...(hash ? { hash } : {}) }, ...(folder ? { folder } : {}) });
+  // the server's name rule for a new repository, checked as you type
+  const taken = useMemo(() => (folders ?? []).map((f) => f.name), [folders]);
+  const creatingTyped = creating?.name.trim() ? repoNameProblem(creating.name, taken) : undefined;
+  const creatingMsg = creating?.error ?? creatingTyped;
   const { plan, planning, phase, note, setNote, look, start, steps, replaceFiles } = useLaunchPlan({
     project,
     workflow,
@@ -199,7 +203,7 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
             <p className="x-quiet">No repositories this app may use yet.</p>
           )}
           {into !== undefined ? (
-            <AddInFolder into={into} clones={clones} adder={adder} setAdder={setAdder} busy={!!adding} locked={phase === 'launching'} addNote={addNote} onAdd={() => void addIn()} onDismiss={(n) => void dismiss(n)} />
+            <AddInFolder into={into} taken={taken} clones={clones} adder={adder} setAdder={setAdder} busy={!!adding} locked={phase === 'launching'} addNote={addNote} onAdd={() => void addIn()} onDismiss={(n) => void dismiss(n)} />
           ) : !canAdd ? (
             <p className="x-foot">{addHow ?? 'This server cannot add a repository from here.'}</p>
           ) : creating ? (
@@ -246,17 +250,20 @@ export function RunDialog({ version, workflow, draftChanges, folder, onClose }: 
                   {adding === 'place' ? 'Choose on your computer…' : place ? 'Change…' : 'Choose…'}
                 </Button>
               </div>
-              <p className="x-quiet x-cap">A new folder with git on main, a README and a first commit.</p>
-              {creating.error ? (
-                <p className="x-err" role="alert">
-                  <Icon name="error" size={14} /> {creating.error}
-                </p>
-              ) : null}
+              <p className={creatingMsg ? 'x-err x-cap' : 'x-quiet x-cap'} aria-live="polite">
+                {creatingMsg ? (
+                  <>
+                    <Icon name="error" size={14} /> {creatingMsg}
+                  </>
+                ) : (
+                  'A new folder with git on main, a README and a first commit.'
+                )}
+              </p>
               <div className="x-newacts">
                 <Button size="md" onClick={() => setCreating(undefined)} disabled={adding === 'new'}>
                   Cancel
                 </Button>
-                <Button size="md" type="submit" disabled={!place || !creating.name.trim() || !!adding}>
+                <Button size="md" type="submit" disabled={!place || !creating.name.trim() || !!creatingTyped || !!adding}>
                   {adding === 'new' ? 'Creating…' : 'Create'}
                 </Button>
               </div>

@@ -20,8 +20,13 @@ export {
   CHECK_PASS,
   DEFAULT_DECISIONS,
   REPORT_ARTIFACT,
+  TYPING_KINDS,
+  callPorts,
   decisionsOf,
+  filePorts,
   workflowPorts,
   type EffectivePort,
+  type PortSource,
   type StepPorts,
 } from './ports.js';
+export { adoptDerived, baseName, namesIn, stepName, shownName, stepNames, withStepNames } from './names.js';

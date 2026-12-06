@@ -28,7 +28,7 @@ services:
   keys:
     build: { <<: *build, target: gateway }
     image: flowbench/gateway:${FLOWBENCH_TAG:-local}
-    command: ["node", "--import", "tsx", "packages/stack/src/keys-main.ts"]
+    command: ["node", "packages/stack/dist/keys.mjs"]
     environment:
       FLOWBENCH_KEYS_DIR: /data/keys
       FLOWBENCH_ENTRY_KEYS: "1"
@@ -96,11 +96,11 @@ services:
       FLOWBENCH_ASSISTANT_AGENT: ${FLOWBENCH_ASSISTANT_AGENT:-{"command":"claude-agent-acp","args":[],"env":{"ENABLE_CLAUDEAI_MCP_SERVERS":"false"},"meta":{"claudeCode":{"options":{"settingSources":["project"],"agent":"{agent}"}}}}}
       FLOWBENCH_ASSISTANT_PROFILES: ${FLOWBENCH_ASSISTANT_PROFILES:-{"run-ask":{"description":"Questions about a run, beside it","needsRef":true},"run-review":{"description":"A look back at a run, with the person","needsRef":true,"instructions":"/app/packages/stack/profiles/run-review.md"},"find":{"description":"Picks the workflows that fit a use case, from the ones Find sends","needsRef":false,"instructions":"/app/packages/stack/profiles/find.md"},"editor":{"description":"The editor's Assistant, about a project","needsRef":true,"instructions":"/data/assistant/editor.md","servers":["flowbench"],"allow":["flowbench"],"gate":{"server":"flowbench","reads":["compile_preview","describe","explain_rule","get_example","get_schema","list_examples","list_library","validate"]},"reads":{"folders":["/repos"],"ask":true}}}}
       # the workflow tools on the conversation's project, as the person, through the Gateway (docs/workflow-tools-spec.md)
-      FLOWBENCH_ASSISTANT_SERVERS: ${FLOWBENCH_ASSISTANT_SERVERS:-{"flowbench":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/node_modules/tsx/dist/cli.mjs","/app/packages/mcp/src/draft-main.ts","--project","{param:ref}","--grant-file","{param:grantFile}","--mode-file","{param:modeFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}}}}
+      FLOWBENCH_ASSISTANT_SERVERS: ${FLOWBENCH_ASSISTANT_SERVERS:-{"flowbench":{"type":"stdio","command":"/usr/local/bin/node","args":["/app/packages/stack/dist/draft.mjs","--project","{param:ref}","--grant-file","{param:grantFile}","--mode-file","{param:modeFile}"],"env":{"FLOWBENCH_TOOLS_GATEWAY_URL":"http://gateway:7430"}}}}
       ANTHROPIC_API_KEY:
       CLAUDE_CODE_OAUTH_TOKEN:
     # the editor's instructions (from the authoring skill) are written before the Assistant starts
-    command: ["sh", "-c", "node --import tsx packages/stack/src/editor-main.ts /data/assistant/editor.md /repos && exec node --import tsx packages/assistant/src/main.ts"]
+    command: ["sh", "-c", "node packages/stack/dist/editor.mjs /data/assistant/editor.md /repos && exec node packages/stack/dist/assistant.mjs"]
     volumes:
       # a TLS-inspecting proxy's certificate (FLOWBENCH_PROXY_CA); the entrypoint adds it to the
       # system trust store when it is not empty (ADR-0054)

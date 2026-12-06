@@ -3,6 +3,7 @@
  * a copy's state, the block's progress counted in copies, and the transcript's tree of agents.
  * Fixture: fixtures/pad-like (ship › build).
  */
+import { asShown } from '../../src/store/names';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { WorkflowFile } from '@flowbench/schema';
@@ -12,7 +13,8 @@ import { copyAt, copyRun, copyState, itemsDone, lanesOfCopy, lastPass, peakOf, r
 import { badgeOf, blockStates, progressWord } from '../../src/runs/graph';
 import { copyName, holds, kidName, kidsOf, stepKeyOf, voiceGroups, voicesOf } from '../../src/runs/activity';
 
-const doc = JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile;
+// as the run page draws it: named and with nested ports (ADR-0052)
+const doc = asShown(JSON.parse(readFileSync(join(__dirname, '../../../../fixtures/pad-like/workflow.json'), 'utf8')) as WorkflowFile);
 const R = (key: string, name: string, kind: string, status?: StepRow['status'], depth = 0): StepRow => ({ key, name, kind, depth, ...(status ? { status } : {}) });
 const copySteps = (w?: StepRow['status'], i?: StepRow['status']) => [R('build.start', 'Start build', 'trigger'), R('build.write-tests', 'Write tests', 'agent', w), R('build.implement', 'Implement', 'agent', i), R('build.run-tests', 'Tests pass?', 'check'), R('build.finish', 'Build done', 'end')];
 const set: CopySet = {

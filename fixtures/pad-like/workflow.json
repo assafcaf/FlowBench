@@ -267,7 +267,6 @@
         {
           "id": "approve-spec",
           "kind": "gate",
-          "name": "Approve spec",
           "question": "Build this spec?",
           "inputs": [
             {
@@ -311,28 +310,7 @@
         {
           "id": "build",
           "kind": "workflow",
-          "name": "Build",
-          "workflow": "build",
-          "inputs": [
-            {
-              "name": "plan",
-              "artifact": "plan"
-            },
-            {
-              "name": "tasks",
-              "artifact": "task-list"
-            }
-          ],
-          "outputs": [
-            {
-              "name": "change",
-              "artifact": "diff"
-            },
-            {
-              "name": "tests",
-              "artifact": "test-suite"
-            }
-          ]
+          "workflow": "build"
         },
         {
           "id": "summarize",
@@ -373,7 +351,6 @@
         {
           "id": "done",
           "kind": "end",
-          "name": "Done",
           "result": "success",
           "deliver": "Open a pull request from the change, with the summary as its description.",
           "inputs": [

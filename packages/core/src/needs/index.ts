@@ -11,6 +11,7 @@
  */
 import type { McpServerDef, PluginDef, Slug, Step, StepNeed, WorkflowFile } from '@flowbench/schema';
 import { must } from '../fault.js';
+import { stepNames } from '../graph/names.js';
 
 export interface Need {
   capability: Slug;
@@ -58,9 +59,11 @@ export interface NeedInfo {
 export function needsIn(file: Pick<WorkflowFile, 'library' | 'workflows'>): NeedInfo[] {
   const by = new Map<string, NeedInfo>();
   const seen = new Set<string>();
+  const names = stepNames(file);
   for (const wf of file.workflows) {
     if (seen.has(wf.id)) continue;
     seen.add(wf.id);
+    const shown = names.get(wf.id);
     for (const s of wf.steps)
       for (const n of needsOf(s)) {
         let x = by.get(n.capability);
@@ -69,7 +72,7 @@ export function needsIn(file: Pick<WorkflowFile, 'library' | 'workflows'>): Need
           by.set(n.capability, x);
         }
         x.optional &&= n.optional;
-        x.steps.push({ workflow: wf.id, step: s.id, name: s.name, optional: n.optional });
+        x.steps.push({ workflow: wf.id, step: s.id, name: must(shown?.get(s.id), `the name of block "${s.id}"`), optional: n.optional });
       }
   }
   return [...by.values()];

@@ -4,6 +4,7 @@ import { portRefs } from '../text/params.js';
 import { BUILTIN_AGENTS, BUILTIN_COMMANDS } from './rules.js';
 import { cap, connAt, list, pickOr, stepAt, type Ctx } from './context.js';
 import { must } from '../fault.js';
+import { shownName } from '../graph/index.js';
 
 export function checkReferences(ctx: Ctx): void {
   const { file } = ctx;
@@ -151,6 +152,15 @@ export function checkUnique(ctx: Ctx): void {
     }
     for (const { x, i } of dups(wf.connections, (c) => c.id)) {
       ctx.report('C16', { workflow: wf.id, connection: x.id, pointer: `/workflows/${wi}/connections/${i}/id` }, `Two connections in "${wf.name}" have the id "${x.id}". Give one a new id.`);
+    }
+    // F30 (warning): runs show blocks by name, so two blocks of one workflow should not share one.
+    // Derived names are numbered apart (ADR-0052), so only a name the person typed can repeat.
+    const byName = new Map<string, Step>();
+    for (const s of wf.steps) {
+      const key = shownName(s).toLowerCase();
+      const first = byName.get(key);
+      if (!first) byName.set(key, s);
+      else if (first.id !== s.id) ctx.report('F30', stepAt(wf, wi, s, '/name'), `Two blocks in "${wf.name}" are named "${shownName(s)}". Runs show blocks by name: rename one, or clear its name so it shows the one it gets from what it runs.`);
     }
   });
   const kinds = [

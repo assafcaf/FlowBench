@@ -13,6 +13,7 @@ import { stepTime } from '../../src/runs/graph';
 import { atWork, parseTarget, targetValue } from '../../src/runs/TalkPanel';
 import { agentHint, endWord, runVoiceName } from '../../src/runs/words';
 import { ACTION_WORD, commandsOf, commitExtra, defaultFolder, fileFold, folderOrder, folderState, liveSteps, openNote, primaryLabel, repoNameProblem, runBlocker, settingsMissing, runTitle as runButtonTitle } from '../../src/runs/dialogModel';
+import type { Subscribe, TopicFrame } from '@flowbench/gateway-client';
 import { followLaunches, launch, parseEvent, readFolders, planLaunch, runPath, type LaunchPlan, type LaunchStep, type NeedsItem, type RunFolder, type RunState, type RunSummary, type RunView, type StepStatus } from '../../src/runs/api';
 import { exampleDoc } from '../../src/store/persist';
 import type { Talk } from '../../src/runs/api';
@@ -254,13 +255,15 @@ describe('store', () => {
     s = reduceRuns(s, { type: 'launch', token: 't', step: { stage: 'dress', state: 'done', text: 'Wrote 14 files' } });
     expect(s.launches.t!.map((x) => `${x.stage}:${x.state}`)).toEqual(['compile:done', 'dress:done']);
     expect(mergeStep(undefined, { stage: 'start', state: 'todo', text: '' }).length).toBe(1);
-    expect(parseEvent(JSON.stringify({ type: 'launch', token: 't', step: { stage: 'check', state: 'done', text: 'clean' } }))?.type).toBe('launch');
+    expect(parseEvent({ type: 'launch', token: 't', step: { stage: 'check', state: 'done', text: 'clean' } })?.type).toBe('launch');
   });
-  it('the studio stream carries launch progress only: anything else is ignored', () => {
-    expect(parseEvent(JSON.stringify({ type: 'summary', run: summary() }))).toBeUndefined();
-    expect(parseEvent(JSON.stringify({ type: 'line', rid: 'r', line: { at: 'x', kind: 'text', text: 't' } }))).toBeUndefined();
+  it('the launch topic carries launch progress only: anything else is ignored', () => {
+    expect(parseEvent({ type: 'summary', run: summary() })).toBeUndefined();
+    expect(parseEvent({ type: 'line', rid: 'r', line: { at: 'x', kind: 'text', text: 't' } })).toBeUndefined();
     expect(parseEvent('not json')).toBeUndefined();
-    expect(parseEvent('{"type":"other"}')).toBeUndefined();
+    expect(parseEvent(null)).toBeUndefined();
+    expect(parseEvent({ type: 'other' })).toBeUndefined();
+    expect(parseEvent({ type: 'launch', token: '', step: { stage: 'x' } })).toBeUndefined();
   });
 });
 
@@ -611,7 +614,7 @@ describe('Talk beside a run', () => {
     s = reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line });
     s = reduceRuns(s, { type: 'talkline', rid: 'r1', tid: 'b', line });
     expect(s.view!.talkLines!.b).toHaveLength(1);
-    expect(parseEvent(JSON.stringify({ type: 'talk', rid: 'r1', talk: talk() }))).toBeUndefined();
+    expect(parseEvent({ type: 'talk', rid: 'r1', talk: talk() })).toBeUndefined();
   });
   it('a refreshed list keeps the view of a talk whose events were read (what it waits on)', async () => {
     const { keepRead } = await import('../../src/runs/store');
@@ -634,23 +637,29 @@ describe('Enter sends a message', () => {
   });
 });
 
-describe('launch progress through the Gateway (ADR-0033)', () => {
-  it('reads the stream with a named client, passes each data payload on, and follows again after a break', async () => {
-    const got: string[] = [];
+describe('launch progress on the live stream (ADR-0033, ADR-0050)', () => {
+  it('reads the launch topic from the start, passes each live event on, and unsubscribes when the signal ends', () => {
+    const got: unknown[] = [];
     const ctl = new AbortController();
-    let calls = 0;
-    const f = (async (u: string, init?: RequestInit) => {
-      calls += 1;
-      expect(u).toBe('/__flowbench/gateway/v1/launch/stream');
-      expect(new Headers(init?.headers).get('flowbench-client')).toBe('web');
-      if (calls === 1) return new Response('data: one\n\n: ping\n\ndata: two\n\n', { headers: { 'content-type': 'text/event-stream' } });
-      if (calls === 2) throw new Error('down');
-      ctl.abort();
-      return new Response('data: three\n\n', { headers: { 'content-type': 'text/event-stream' } });
-    }) as typeof fetch;
-    await followLaunches((d) => got.push(d), ctl.signal, f, () => Promise.resolve());
-    expect(got).toEqual(['one', 'two', 'three']);
-    expect(calls).toBe(3);
+    const subs: Array<[string, number]> = [];
+    let on: ((f: TopicFrame) => void) | undefined;
+    let offs = 0;
+    const subscribe: Subscribe = (topic, after, f) => {
+      subs.push([topic, after]);
+      on = f;
+      return () => {
+        offs += 1;
+      };
+    };
+    followLaunches((d) => got.push(d), ctl.signal, subscribe);
+    on?.({ kind: 'link', state: 'open' });
+    on?.({ kind: 'live', event: { type: 'launch', token: 't' } });
+    expect(subs).toEqual([['launch', 0]]);
+    expect(got).toEqual([{ type: 'launch', token: 't' }]);
+    ctl.abort();
+    expect(offs).toBe(1);
+    followLaunches(() => undefined, ctl.signal, subscribe);
+    expect(subs).toHaveLength(1);
   });
 });
 

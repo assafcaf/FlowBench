@@ -31,7 +31,6 @@ describe('message templates', () => {
     ['f10-dispatch-too-deep', '"Split 4" would run 4 levels below the main session; Claude Code allows 3. Dispatch it from a higher step.'],
     ['c19-peers-also-connected', '"Plan" and "Review" are peers and also connected. Keep one.'],
     ['c29-workflow-contains-itself', 'Workflow "Draft" contains itself through "Again". Remove that block.'],
-    ['f11-workflow-block-ports', '"Draft plan" block has input "spec", but workflow "Draft" starts with "ticket".'],
     ['c24-script-writes-unknown-port', '"Stamp" writes "log", which is not one of its outputs.'],
     ['c4-unknown-param', 'Task of "Plan" uses {{tracker}}, which is not a param. Add it under Params: scope "compile" with a value (baked into the harness), or scope "target" (set per repository; the engine gives an agent its value, and a script reads it with fb.sh config tracker).'],
     ['f13-absolute-artifact-path', 'Artifact "plan" has path "/tmp/plan.md". Use a repo-relative path such as .work/runs/{run}/plan.md.'],

@@ -5,7 +5,7 @@
  * diagnostics come before workflow ones; ties keep rule order.
  */
 import { parseWorkflow, type Diagnostic, type WorkflowFile } from '@flowbench/schema';
-import { checkConnections } from './connections.js';
+import { checkConnections, checkPortTypes } from './connections.js';
 import { checkContent } from './content.js';
 import { Ctx } from './context.js';
 import { checkNesting } from './nesting.js';
@@ -43,6 +43,7 @@ export function validateWorkflow(file: WorkflowFile, opts: ValidateOptions = {})
   checkEmitted(ctx);
   checkStructure(ctx);
   checkConnections(ctx);
+  checkPortTypes(ctx);
   checkNesting(ctx);
   checkContent(ctx);
   checkTargets(ctx);

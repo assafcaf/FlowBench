@@ -442,7 +442,8 @@ describe.skipIf(!pw)('harness targets (task 2.3)', () => {
 });
 
 /** The Runs screens (design §4, design-2) against a stubbed runs server: the studio routes under
- *  /__flowbench/claude/runs are answered in the page, and the stream is an EventSource that stays open. */
+ *  /__flowbench/claude/runs are answered in the page. Live updates come over the browser's one live
+ *  stream (ADR-0050), which these stubs leave silent: the page reads what an action changed again. */
 const WEB_SHOTS = join(APP, 'screenshots');
 // The run's graph (RunGraph.tsx) is built by its own task of the same design; until it is on this
 // branch the run page still shows its step list, and the test checks that instead.
@@ -494,7 +495,6 @@ function runsStub(o: { rid: string; launched: () => Promise<void> }) {
     // ADR-0033: the page asks the Gateway (/v1/launch…), which passes the request to the studio's /runs…
     const path = url.pathname.replace(/^.*\/__flowbench\/(claude\/runs|gateway\/v1\/launch)/, '');
     const json = (b: unknown, status = 200) => r.fulfill({ status, contentType: 'application/json', body: JSON.stringify(b) });
-    if (path === '/stream') return r.fulfill({ status: 200, contentType: 'text/event-stream', body: ': connected\n\n' });
     // adding a repo is asked of this machine's own server; the stub offers none
     if (path === '/folders/adding') return json({ ok: true });
     if (path === '/folders')
@@ -557,16 +557,6 @@ async function runsPage(width: number, scheme: 'light' | 'dark', errors: string[
       localStorage.clear();
       sessionStorage.setItem('e2e', '1');
     }
-    // The studio's launch stream: one that stays open (a fulfilled route would end it and the app would reconnect).
-    (window as unknown as { EventSource: unknown }).EventSource = class {
-      static CLOSED = 2;
-      readyState = 1;
-      onopen?: () => void;
-      constructor() {
-        setTimeout(() => this.onopen?.(), 20);
-      }
-      close() {}
-    };
   });
   await ctx.route('**/__flowbench/claude/runs**', stub.route);
   await ctx.route('**/__flowbench/gateway/v1/launch**', stub.route);

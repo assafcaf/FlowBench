@@ -4,7 +4,9 @@
  */
 import type { DeletePlan, FolderInfo, LaunchPlan, LaunchStep, RepoClone, RunEvent, RunSummary, RunView as WireRunView, StepRow as WireStepRow, Talk, TalkLine, TranscriptLine } from '@flowbench/schema';
 import { BASE, call as serverCall, reach, send, ServerError, type CallOptions, type Fetch } from '../server/http';
-import { GatewayClient, SseParser } from '@flowbench/gateway-client';
+import { GatewayClient, type Subscribe } from '@flowbench/gateway-client';
+import { LAUNCH_TOPIC } from '@flowbench/contracts';
+import { onLive } from '../live';
 import { RunsSource, runPath } from '@flowbench/runs-client';
 import type { RunReview } from '@flowbench/run-view';
 import * as talks from './talks';
@@ -37,8 +39,8 @@ export const LAUNCH = `${DOOR}/v1/launch`;
 /** The door takes only requests that name their client. */
 const viaDoor = (init?: RequestInit): RequestInit => ({ ...init, headers: { ...((init?.headers as Record<string, string> | undefined) ?? {}), 'flowbench-client': 'web' } });
 let source: RunsSource | undefined;
-/** The app's one source of runs, through the door. */
-export const runsSource = (): RunsSource => (source ??= new RunsSource(new GatewayClient({ url: DOOR, client: 'web' })));
+/** The app's one source of runs, through the door; a run's events come over the browser's one live stream (ADR-0050). */
+export const runsSource = (): RunsSource => (source ??= new RunsSource(new GatewayClient({ url: DOOR, client: 'web', live: onLive })));
 
 /** A failed call, in plain words (the server's own `error` when it sent one): the app's one ServerError. */
 export { ServerError as RunsError } from '../server/http';
@@ -200,43 +202,22 @@ export async function readRunFile(rid: string, path: string, _f: Fetch = fetch):
   return { dir: true, files };
 }
 
-/** The launcher's stream, through the Gateway: it carries only the Run dialog's launch progress (runs come from the engine). */
-export const STREAM = `${LAUNCH}/stream`;
-
 /**
- * Follows the launch progress until `signal` ends it, reconnecting after a break (an EventSource
- * cannot name its client, which the door asks for). Each `data:` payload goes to `onData`.
+ * Follows the Run dialog's launch progress (dress, commit, preflight, start) until `signal` ends
+ * it: the `launch` topic of the browser's one live stream (ADR-0050). Each launch event goes to
+ * `onEvent`; a dropped link is opened again by the stream itself.
  */
-export async function followLaunches(onData: (data: string) => void, signal: AbortSignal, f: Fetch = fetch, wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<void> {
-  for (let attempt = 0; !signal.aborted; attempt++) {
-    try {
-      const r = await f(STREAM, viaDoor({ headers: { accept: 'text/event-stream' }, signal }));
-      if (r.ok && r.body) {
-        attempt = 0;
-        const parser = new SseParser();
-        const text = new TextDecoder();
-        const reader = r.body.getReader();
-        for (;;) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          for (const ev of parser.push(text.decode(chunk.value, { stream: true }))) onData(ev.data);
-        }
-      } else await r.body?.cancel();
-    } catch {
-      /* a break: try again below */
-    }
-    if (signal.aborted) return;
-    await wait(Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5)));
-  }
+export function followLaunches(onEvent: (event: unknown) => void, signal: AbortSignal, subscribe: Subscribe = onLive): void {
+  if (signal.aborted) return;
+  const off = subscribe(LAUNCH_TOPIC, 0, (f) => {
+    if (f.kind === 'live') onEvent(f.event);
+  });
+  signal.addEventListener('abort', off, { once: true });
 }
 
-/** One SSE `data:` payload as a launch event, or undefined when it is not one. */
-export function parseEvent(data: string): Extract<RunEvent, { type: 'launch' }> | undefined {
-  try {
-    const e = JSON.parse(data) as RunEvent;
-    if (e && e.type === 'launch' && e.token && e.step?.stage) return e;
-  } catch {
-    /* a comment or a partial line */
-  }
+/** One launch topic event as a launch event, or undefined when it is not one. */
+export function parseEvent(data: unknown): Extract<RunEvent, { type: 'launch' }> | undefined {
+  const e = data as RunEvent | null;
+  if (e !== null && typeof e === 'object' && e.type === 'launch' && typeof e.token === 'string' && e.token !== '' && typeof e.step === 'object' && typeof e.step.stage === 'string') return e;
   return undefined;
 }

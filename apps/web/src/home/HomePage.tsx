@@ -24,6 +24,7 @@ import { MiniGraph } from './MiniGraph';
 import { readDress } from './dressRecord';
 import { ago } from './bits';
 import './home.css';
+import { asShown } from '../store/names';
 
 const KINDS: EntityKind[] = ['agent', 'skill', 'rule', 'artifact', 'script', 'plugin'];
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -153,7 +154,7 @@ function Gallery({ doc, adding, add, done }: { doc: WorkflowFile; adding: boolea
   return (
     <ul className="x-gallery" aria-label="Workflows">
       {cells.map(({ node, unused }) => {
-        const wf = doc.workflows.find((w) => w.id === node.id)!;
+        const wf = asShown(doc).workflows.find((w) => w.id === node.id)!;
         const where = node.commands.length ? node.commands.map((c) => `/${ns}${c}`).join(' ') : unused ? 'Not used' : node.usedIn.length > 1 ? `In ${node.usedIn.length} workflows` : node.usedIn[0] ? `In ${node.usedIn[0]}` : undefined;
         return (
           <li key={node.id}>

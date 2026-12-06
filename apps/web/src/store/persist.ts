@@ -1,10 +1,18 @@
 /** What changed between versions, open / save a workflow .json, and the default example. The
  *  project, its draft and its versions are kept by the Registry (store/projects.ts). */
+import { nameOf } from './names';
+import { adoptDerived } from '@flowbench/core';
 import { parseWorkflowText, type WorkflowFile } from '@flowbench/schema';
 import example from '../../../../examples/pad-like/workflow.json';
 
 /** The PAD-like example (examples/pad-like/workflow.json): the first project of an empty Registry. */
-export const exampleDoc = (): WorkflowFile => structuredClone(example as unknown as WorkflowFile);
+/** The example project, in the shape the app saves (ADR-0052): blocks keep only names of their
+ *  own, Workflow blocks no stored ports. */
+export function exampleDoc(): WorkflowFile {
+  const d = structuredClone(example as unknown as WorkflowFile);
+  adoptDerived(d);
+  return d;
+}
 
 /** One published version of the project, as the Registry keeps it (version.list / version.get).
  *  v1 is where it started; every Save version makes the next one. */
@@ -102,16 +110,29 @@ export function draftChanges(a: WorkflowFile, b: WorkflowFile): DraftChange[] {
     const removed = new Set([...sa.keys()].filter((k) => !sb.has(k)));
     for (const x of w.steps) {
       const was = sa.get(x.id);
-      if (!was) out.push({ label: `Added ${x.name}`, to: { kind: 'step', workflow: w.id, step: x.id } });
-      else if (!same(was, x)) out.push({ label: `Changed ${x.name}`, to: { kind: 'step', workflow: w.id, step: x.id } });
+      if (!was)
+        out.push({
+          label: `Added ${nameOf(b, w.id, x.id)}`,
+          to: { kind: 'step', workflow: w.id, step: x.id },
+        });
+      else if (!same(was, x))
+        out.push({
+          label: `Changed ${nameOf(b, w.id, x.id)}`,
+          to: { kind: 'step', workflow: w.id, step: x.id },
+        });
     }
-    for (const x of o.steps) if (removed.has(x.id)) out.push({ label: `Removed ${x.name}`, to: { kind: 'workflow', workflow: w.id } });
+    for (const x of o.steps)
+      if (removed.has(x.id))
+        out.push({
+          label: `Removed ${nameOf(a, w.id, x.id)}`,
+          to: { kind: 'workflow', workflow: w.id },
+        });
     // Connections: only the ones no block change explains.
     const ca = new Map(o.connections.map((c) => [c.id, c]));
     const cb = new Map(w.connections.map((c) => [c.id, c]));
     const touches = (c: { from: { step: string }; to: { step: string } }) => added.has(c.from.step) || added.has(c.to.step) || removed.has(c.from.step) || removed.has(c.to.step);
-    const nameOf = (id: string) => (sb.get(id) ?? sa.get(id))?.name ?? id;
-    const wireWords = (c: { from: { step: string }; to: { step: string } }) => `${nameOf(c.from.step)} → ${nameOf(c.to.step)}`;
+    const stepWord = (id: string) => (sb.has(id) ? nameOf(b, w.id, id) : nameOf(a, w.id, id));
+    const wireWords = (c: { from: { step: string }; to: { step: string } }) => `${stepWord(c.from.step)} → ${stepWord(c.to.step)}`;
     // A block inserted on a wire: the old wire's ends now reach the new block.
     const spliced = (c: { from: { step: string }; to: { step: string } }) =>
       [...added].some((s) => w.connections.some((x) => x.from.step === c.from.step && x.to.step === s) && w.connections.some((x) => x.from.step === s && x.to.step === c.to.step));

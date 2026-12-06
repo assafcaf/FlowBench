@@ -14,6 +14,7 @@ import type { CopyRow, CopySet, Lane, NeedsItem, RunView } from './api';
 import { copyRun, copySetOf, copyState, lastPass } from './copies';
 import { blockStates, inStageOrder, workflowOf, type BlockRun, type BlockState } from './graph';
 import { lanesOf } from './activity';
+import { shownName } from '@flowbench/core';
 
 /* ─────────── levels: the root workflow, or a nested one opened in place ─────────── */
 
@@ -63,7 +64,10 @@ export function scopeAt(doc: WorkflowFile, root: Workflow, run: RunView, path: L
     wf = sub;
     kept.push({ block: step.id, ...(copy ? { copy: copy.id } : {}) });
     // a copy among several is named by its item: "Build · T1" (the copies' lanes in the band pick another)
-    crumbs.push({ name: copy && (all.length > 1 || (set?.passes.length ?? 0) > 1) ? `${step.name} · ${copy.label}` : step.name, path: [...kept] });
+    crumbs.push({
+      name: copy && (all.length > 1 || (set?.passes.length ?? 0) > 1) ? `${shownName(step)} · ${copy.label}` : shownName(step),
+      path: [...kept],
+    });
   }
   return { wf, run: at, states: blockStates(doc, wf.id, at), crumbs, ...(copies ? { copies } : {}), path: kept };
 }

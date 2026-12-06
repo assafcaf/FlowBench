@@ -9,6 +9,7 @@ import { AssistantClient } from '@flowbench/gateway-client';
 import { Ref, type AssistantEvent, type Conversation, type Result, type SendMessageInput } from '@flowbench/contracts';
 import type { Talk, TalkLine } from '@flowbench/schema';
 import { ServerError } from '../server/http';
+import { onLive } from '../live';
 import { REVIEW_PROFILE } from './review';
 
 /** The profile Ask opens; the Assistant's configuration says what it gets (ADR-0029). */
@@ -17,8 +18,8 @@ export const ASK_PROFILE = 'run-ask';
 const DOOR = '/__flowbench/gateway';
 
 let client: AssistantClient | undefined;
-/** The app's one Assistant client, through the door. */
-export const assistant = (): AssistantClient => (client ??= new AssistantClient({ url: DOOR, client: 'web' }));
+/** The app's one Assistant client, through the door; a conversation's events come over the browser's one live stream (ADR-0050). */
+export const assistant = (): AssistantClient => (client ??= new AssistantClient({ url: DOOR, client: 'web', live: onLive }));
 
 /** A fresh idempotency key: one per press; a retry of the same press is not made here. */
 const key = (): string => crypto.randomUUID();

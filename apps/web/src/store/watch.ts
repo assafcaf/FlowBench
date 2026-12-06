@@ -9,6 +9,7 @@
 import type { Slug, Workflow } from '@flowbench/schema';
 import type { StoreApi } from 'zustand/vanilla';
 import { currentWorkflow, type EditorState } from './editor';
+import { asShown } from './names';
 import { wfOf } from './ops';
 
 type Pos = Record<Slug, { x: number; y: number }>;
@@ -44,7 +45,8 @@ function freezeShown(store: StoreApi<EditorState>, s: EditorState, prev: EditorS
   // The edit placed blocks itself (a drag, Tidy up, a block put on a wire): leave it.
   if (wf.steps.some((x) => !same(saved[x.id], old[x.id]) && was.steps.some((y) => y.id === x.id))) return;
   const complete = wf.steps.every((x) => saved[x.id]);
-  if (complete && !shown.overlaps(wf, saved)) return;
+  // measured as drawn: cards are as wide as the names they show (ADR-0052)
+  if (complete && !shown.overlaps(wfOf(asShown(s.doc), wfId) ?? wf, saved)) return;
   const positions = { ...saved };
   for (const x of wf.steps) if (shown.positions[x.id]) positions[x.id] = shown.positions[x.id]!;
   const doc = { ...s.doc, workflows: s.doc.workflows.map((w) => (w.id === wfId ? { ...w, layout: { ...(w.layout ?? {}), positions } } : w)) };

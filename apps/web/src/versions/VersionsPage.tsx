@@ -18,6 +18,7 @@ import { ago, when } from '../home/bits';
 import { MiniGraph } from '../home/MiniGraph';
 import { blockSummary, diffDocs, type DocDiff, type Mark, type WorkflowDiff } from './diff';
 import './versions.css';
+import { asShown } from '../store/names';
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const MARK_WORD: Record<Mark, string> = { added: 'Added', removed: 'Removed', changed: 'Changed', same: 'Same' };
@@ -312,7 +313,8 @@ function WorkflowChange({ w, exists }: { w: WorkflowDiff; exists: boolean }) {
 }
 
 /** The first version: what it held, as pictures. */
-function Snapshot({ doc }: { doc: WorkflowFile }) {
+function Snapshot({ doc: raw }: { doc: WorkflowFile }) {
+  const doc = asShown(raw);
   return (
     <div className="x-diff">
       <section>

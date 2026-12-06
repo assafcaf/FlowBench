@@ -5,6 +5,8 @@
  */
 import type { Connection, Slug, Step, Workflow, WorkflowFile } from '@flowbench/schema';
 import { COLLECTION, type EntityKind } from '../ui/types';
+import { asShown } from '../store/names';
+import { shownName } from '@flowbench/core';
 
 export type Mark = 'added' | 'removed' | 'changed' | 'same';
 
@@ -142,13 +144,34 @@ function diffWorkflow(a: Workflow | undefined, b: Workflow | undefined): Workflo
   const blocks: BlockChange[] = [];
   for (const s of b?.steps ?? []) {
     const o = sa.get(s.id);
-    if (!o) blocks.push({ id: s.id, name: s.name, kind: s.kind, mark: 'added', fields: [] });
+    if (!o)
+      blocks.push({
+        id: s.id,
+        name: shownName(s),
+        kind: s.kind,
+        mark: 'added',
+        fields: [],
+      });
     else {
       const fields = fieldsChanged(o, s, ['id']);
-      blocks.push({ id: s.id, name: s.name, kind: s.kind, mark: fields.length ? 'changed' : 'same', fields });
+      blocks.push({
+        id: s.id,
+        name: shownName(s),
+        kind: s.kind,
+        mark: fields.length ? 'changed' : 'same',
+        fields,
+      });
     }
   }
-  for (const s of a?.steps ?? []) if (!sb.has(s.id)) blocks.push({ id: s.id, name: s.name, kind: s.kind, mark: 'removed', fields: [] });
+  for (const s of a?.steps ?? [])
+    if (!sb.has(s.id))
+      blocks.push({
+        id: s.id,
+        name: shownName(s),
+        kind: s.kind,
+        mark: 'removed',
+        fields: [],
+      });
 
   const ca = new Map((a?.connections ?? []).map((c) => [c.id, c]));
   const cb = new Map((b?.connections ?? []).map((c) => [c.id, c]));
@@ -168,7 +191,11 @@ function diffWorkflow(a: Workflow | undefined, b: Workflow | undefined): Workflo
   return { id: w.id, name: w.name, mark, blocks, wires, moved: !!a && !!b && !same(a.layout, b.layout), ...(renamed ? { renamed } : {}), merged };
 }
 
-export function diffDocs(a: WorkflowFile, b: WorkflowFile): DocDiff {
+/** What changed from `before` to `after`, compared as they are shown (ADR-0052): blocks by the names
+ *  and ports they show, so a stored name that equals the derived one is no change. */
+export function diffDocs(before: WorkflowFile, after: WorkflowFile): DocDiff {
+  const a = asShown(before);
+  const b = asShown(after);
   const ids = [...new Set([...b.workflows.map((w) => w.id), ...a.workflows.map((w) => w.id)])];
   const workflows = ids.map((id) => diffWorkflow(a.workflows.find((w) => w.id === id), b.workflows.find((w) => w.id === id)));
 

@@ -6,6 +6,7 @@
  *  pan, not a second row. Card geometry lives here so the card (BlockNode) and the estimates
  *  agree: a card is as wide as its name (CARD_MIN..CARD_MAX); Trigger and End are small pills. */
 import type { Slug, Step, Workflow } from '@flowbench/schema';
+import { shownName } from '@flowbench/core';
 
 /** A card's narrowest and widest width (canvas.css `.fb-block`); the name decides in between. */
 export const CARD_MIN = 168;
@@ -63,7 +64,7 @@ function measure(text: string, size: number, weight: number): number {
 /** Card width: the wider of the name line and the reference line, within CARD_MIN..CARD_MAX. A
  *  pill hugs its name. `ref` is the text of the second line (agent or script name, "+n", the peek). */
 export function cardWidth(step: Step, ref = ''): number {
-  const name = CARD.padX * 2 + CARD.icon + CARD.gap + measure(step.name, 14, 600) + 4;
+  const name = CARD.padX * 2 + CARD.icon + CARD.gap + measure(shownName(step), 14, 600) + 4;
   if (isPill(step)) return Math.max(PILL.min, name);
   const second = ref ? CARD.padX * 2 + 24 + measure(ref, 14, 400) + 4 : 0;
   return Math.min(CARD_MAX, Math.max(CARD_MIN, name, second));

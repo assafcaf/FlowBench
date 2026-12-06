@@ -4,6 +4,7 @@
  * splitWorkflow; the Trigger keeps its slash command). It goes through the ✎ Edit draft, like any
  * change: the draft opens if it is not open, and Update keeps it.
  */
+import { nameNow } from './names';
 import { splitWorkflow, type SplitResult } from '@flowbench/core';
 import type { Slug, WorkflowFile } from '@flowbench/schema';
 import { editor } from './editor';
@@ -32,7 +33,7 @@ export function splitTriggers(doc: WorkflowFile, wfId: Slug, triggers?: Slug[]):
     summary.workflows.push({ id: r.workflow, name: nw.name, ...(trig?.kind === 'trigger' && trig.on !== 'called' ? { command: trig.command ?? trig.id } : {}), moved: r.moved.length });
     const orig = wfOf(cur, wfId);
     for (const s of r.shared) {
-      const name = orig?.steps.find((x) => x.id === s)?.name ?? s;
+      const name = orig?.steps.some((x) => x.id === s) ? nameNow(cur, wfId, s) : s;
       if (!summary.shared.includes(name)) summary.shared.push(name);
     }
     summary.cut += r.cut.length;

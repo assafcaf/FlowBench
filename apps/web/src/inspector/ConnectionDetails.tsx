@@ -3,6 +3,7 @@
  * drafting; the header says it), and the loop or dispatch settings. Delete is in the header's ⋯.
  * View only shows values as text, and the kind only in the header.
  */
+import { nameOf as stepNameOf } from '../store/names';
 import { MAX_ATTEMPTS, MAX_FANOUT } from '@flowbench/core';
 import type { Connection, Slug, WorkflowFile } from '@flowbench/schema';
 import { useMemo } from 'react';
@@ -105,7 +106,11 @@ export function ConnectionDetails({ doc, wf, conn }: { doc: WorkflowFile; wf: Sl
               <Stepper ariaLabel="Most tries" min={1} max={MAX_ATTEMPTS} value={conn.maxAttempts} placeholder="3" onChange={(v) => editConn(wf, conn.id, (c) => (v === undefined ? delete c.maxAttempts : (c.maxAttempts = v)))} />
             </Row>
             <Row label="Then">
-              {target ? <StepChip step={target} workflow={wf} picks aria-label={`Then ${target.name}. Change where to go`} onClick={pickThenTarget} /> : <span>Stop and ask you</span>}
+              {target ? (
+                <StepChip step={target} workflow={wf} picks aria-label={`Then ${stepNameOf(doc, wf, target.id)}. Change where to go`} onClick={pickThenTarget} />
+              ) : (
+                <span>Stop and ask you</span>
+              )}
               {!target ? (
                 <Button kind="quiet" size="md" onClick={pickThenTarget}>
                   Go to a block…
